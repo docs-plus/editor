@@ -383,6 +383,17 @@ describe("documented degradations", () => {
     );
   });
 
+  it("drops a stored direction (Markdown has no dir; the text decides again)", () => {
+    const rtl = (text: string): JSONContent => ({
+      type: "paragraph",
+      attrs: { dir: "rtl" },
+      content: [{ type: "text", text }],
+    });
+    expect(
+      importedBlocks(rtl("Next.js در ایران")).map((block) => block.attrs?.dir),
+    ).toEqual([null]);
+  });
+
   it("keeps a heading ending in ` #`", () => {
     const heading: JSONContent = {
       type: "heading",
@@ -483,7 +494,7 @@ describe("documented degradations", () => {
     expect(table.content?.[1]?.content?.[0]?.content).toEqual([
       {
         type: "paragraph",
-        attrs: { textAlign: null },
+        attrs: { dir: null, textAlign: null },
         content: [
           { type: "text", text: "one" },
           { type: "hardBreak" },

@@ -91,10 +91,12 @@ export function StyleMenuItems({
 }
 
 const ALIGNS = ["left", "center", "right", "justify"] as const;
+const DIRECTIONS = ["auto", "ltr", "rtl"] as const;
 
 /**
  * Align ▾ (and the T3 ¶ menu's first group): the `align.*` actions, with
- * their icons and shortcuts like Outdent and Indent beside them in ¶.
+ * their icons and shortcuts like Outdent and Indent beside them in ¶, then
+ * the block's text direction (`dir.*`, P2.13).
  */
 export function AlignMenuItems({
   editor,
@@ -105,19 +107,37 @@ export function AlignMenuItems({
   value: string;
   onPicked: () => void;
 }) {
+  const direction = useActionView("dir.auto", editor)?.value ?? "auto";
   return (
-    <DropdownMenuRadioGroup value={value}>
-      {ALIGNS.map((align) => (
-        <ActionRadioItem
-          key={align}
-          id={`align.${align}`}
-          value={align}
-          editor={editor}
-          onPicked={onPicked}
-          decorated
-        />
-      ))}
-    </DropdownMenuRadioGroup>
+    <>
+      <DropdownMenuRadioGroup value={value}>
+        {ALIGNS.map((align) => (
+          <ActionRadioItem
+            key={align}
+            id={`align.${align}`}
+            value={align}
+            editor={editor}
+            onPicked={onPicked}
+            decorated
+          />
+        ))}
+      </DropdownMenuRadioGroup>
+      <DropdownMenuSeparator />
+      <MenuGroup label="Text direction">
+        <DropdownMenuRadioGroup value={direction}>
+          {DIRECTIONS.map((dir) => (
+            <ActionRadioItem
+              key={dir}
+              id={`dir.${dir}`}
+              value={dir}
+              editor={editor}
+              onPicked={onPicked}
+              decorated
+            />
+          ))}
+        </DropdownMenuRadioGroup>
+      </MenuGroup>
+    </>
   );
 }
 

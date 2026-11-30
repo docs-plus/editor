@@ -15,6 +15,7 @@ import { TextAlign } from "@tiptap/extension-text-align";
 import { UniqueID } from "@tiptap/extension-unique-id";
 import { StarterKit } from "@tiptap/starter-kit";
 
+import { BlockDirection } from "@/extensions/block-direction/block-direction";
 import { FastTableOfContents } from "@/extensions/table-of-contents/fast-table-of-contents";
 import { FontSize, TextColor } from "@/extensions/text-style-marks";
 import { TitleDocument } from "@/extensions/title-document";
@@ -298,6 +299,7 @@ export function buildHeadlessSchemaExtensions(): AnyExtension[] {
     HeadlessTitleDocument,
     HorizontalRule,
     TextAlign.configure({ types: ["heading", "paragraph"] }),
+    BlockDirection,
     TaskList,
     TaskItem.configure({ nested: true }),
     TokenHighlight.configure({ multicolor: true }),

@@ -9,6 +9,45 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Right-to-left document blocks (P2.13)
+
+Persian, Arabic and Hebrew text now reads right to left block by block,
+in any document (details E5, languages design §4.7).
+
+- **Editor:** every paragraph and heading follows its own first letter
+  (`dir="auto"`), so a Persian paragraph in an English document reads and
+  aligns right to left. An empty line after right-to-left text starts on
+  the right, so the caret no longer jumps sides after Enter.
+- **Editor:** Align ▾ gains Text direction (Automatic, Left to right,
+  Right to left), also in the palette, for a paragraph that starts with
+  an English word ("Next.js در …"). An override is stored on the block,
+  and in a list, quote or table cell on its container too, so list markers
+  and the quote bar move to the right. Align shows "Align right" for a
+  right-to-left block with no alignment of its own.
+- **Editor:** pasted HTML keeps a direction only where it overrides the
+  text (Google Docs marks every paragraph `ltr`). Code stays left to
+  right inside right-to-left text, and lists, quotes, table headers and
+  collaborators' caret flags use logical CSS. Outline titles are isolated
+  (`<bdi>`), so a Persian heading reads right to left in the outline too.
+- **Schema:** `dir` (default `null`, never stored until set) on
+  paragraphs, headings, quotes, the three lists and their items, and
+  table cells and headers; the snapshot and the headless schema follow.
+  No client schema bump: an older open tab drops a stored direction from
+  the block it edits and the containers around it (its list item, the
+  list and any enclosing quote), keeping the text and never freezing, and
+  Hocus's ingress checks names, not attributes. Markdown export drops
+  `dir`.
+- **Editor chunk:** +1,187 B gz against P2.13's 350 B ledger line (the
+  direction actions' three icons sit in the eager registry);
+  `EDITOR_CHUNK_LEDGER_BYTES` rises by the 837 B over, to 3,127 B.
+- **Tests:** `rtl-blocks.spec.ts` on `chromium` and `firefox` (P2.13's
+  exit, test strategy Q7), with the Persian letter-spacing check (both
+  engines keep joined letters together, so no CSS rule is needed); unit
+  tests for `textDir`, parse and render, the Yjs storage of `null`, the
+  actions, Align and the empty-block rule.
+
+**Deploy:** none.
+
 ### Tests: the `firefox` Playwright project, nightly
 
 Test strategy Q7 defines the one `firefox` project: the chromium suite on

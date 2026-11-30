@@ -13,6 +13,7 @@ import { TextAlign } from "@tiptap/extension-text-align";
 import { UniqueID } from "@tiptap/extension-unique-id";
 import { StarterKit } from "@tiptap/starter-kit";
 
+import { BlockDirection } from "@/extensions/block-direction/block-direction";
 import { HeadingFilter } from "@/extensions/heading-filter";
 import { HeadingFold, headingFoldPluginKey } from "@/extensions/heading-fold";
 import { HeadingScale } from "@/extensions/heading-scale";
@@ -61,6 +62,7 @@ export const DEFAULT_EXTENSIONS = [
   }),
   HorizontalRule,
   TextAlign.configure({ types: ["heading", "paragraph"] }),
+  BlockDirection,
   TokenHighlight.configure({ multicolor: true }),
   HyperMultimediaKit,
   TaskList,

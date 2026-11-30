@@ -342,9 +342,9 @@ export function TocSidebar({
                     <span className="toc-sidebar-drag-ghost-badge">
                       H{displayLevel}
                     </span>
-                    <span className="toc-sidebar-drag-ghost-text">
+                    <bdi className="toc-sidebar-drag-ghost-text">
                       {activeItem.textContent}
-                    </span>
+                    </bdi>
                   </div>
                 ) : null}
               </DragOverlay>,

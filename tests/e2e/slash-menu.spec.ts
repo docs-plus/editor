@@ -669,10 +669,9 @@ test.describe("slash menu", () => {
     page,
   }) => {
     await openDoc(page);
-    await page.evaluate(() =>
-      document.documentElement.setAttribute("dir", "rtl"),
-    );
-    await typeAtEnd(page, "/");
+    // Each block takes its own direction (P2.13): Persian makes this one
+    // right to left, whatever the interface's direction.
+    await typeAtEnd(page, "سلام /");
     await expect(menu(page)).toBeVisible();
     const caretX = await page.evaluate(() => {
       const view = window.__tiptap_editor?.view;
@@ -1248,10 +1247,9 @@ test.describe("the + on an empty line", () => {
 
   test("sits in the right margin of an RTL line", async ({ page }) => {
     await openDoc(page);
-    await page.evaluate(() =>
-      document.documentElement.setAttribute("dir", "rtl"),
-    );
-    await emptyLine(page);
+    // An empty line after Persian continues right to left (P2.13).
+    await typeAtEnd(page, "سلام");
+    await page.keyboard.press("Enter");
     await expect(plus(page)).toBeVisible();
     const gap = await page.evaluate(() => {
       const view = window.__tiptap_editor?.view;

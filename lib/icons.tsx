@@ -75,6 +75,8 @@ export {
   PanelLeftClose as PanelLeftCloseIcon,
   Pencil as PencilIcon,
   Pilcrow as PilcrowIcon,
+  PilcrowLeft as PilcrowLeftIcon,
+  PilcrowRight as PilcrowRightIcon,
   Pin as PinIcon,
   PinOff as PinOffIcon,
   Plus as PlusIcon,

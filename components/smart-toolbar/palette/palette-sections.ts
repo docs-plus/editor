@@ -51,6 +51,7 @@ export const PALETTE_GROUP_OF: Readonly<Record<ActionGroup, GroupHeading>> = {
   size: "Format",
   list: "Format",
   align: "Format",
+  direction: "Format",
   indent: "Format",
   format: "Format",
   table: "Format",
@@ -111,7 +112,11 @@ const VALUE_IN_LABEL = "table.mergeOrSplit";
  */
 const BARE_OPTION_GROUPS: ReadonlySet<ActionGroup> = new Set(["color", "size"]);
 /** Groups of mutually exclusive choices: the active row is marked current. */
-const CURRENT_GROUPS: ReadonlySet<ActionGroup> = new Set(["style", "align"]);
+const CURRENT_GROUPS: ReadonlySet<ActionGroup> = new Set([
+  "style",
+  "align",
+  "direction",
+]);
 
 export interface PaletteItem {
   /** Unique per palette; also what Recent remembers. */

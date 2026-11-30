@@ -71,6 +71,8 @@ const TRACK_PREFIXES = {
     "format.",
     "list.",
     "align.",
+    // Text direction (P2.13), beside alignment in the block actions.
+    "dir.",
     "indent.",
     "section.",
     "table.",
@@ -198,6 +200,7 @@ describe("action types (PR D1)", () => {
       "size",
       "list",
       "align",
+      "direction",
       "indent",
       "insert",
       "section",

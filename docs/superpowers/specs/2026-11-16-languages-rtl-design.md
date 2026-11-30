@@ -380,6 +380,16 @@ Grep estimate on `main` at `e93169d` (regex, so ±10 %):
 3. **Reuse the core `setTextDirection` / `unsetTextDirection` commands** for Format › Text Direction, limited to text blocks.
 4. **The schema bump still goes through the rollout runbook** (details E5): older clients drop an unknown `dir` attribute when they rewrite a block's attributes. **Verify in P2.13** how y-tiptap stores `null` attributes and what an old client does to a stored `dir`.
 
+**As built in P2.13 (2026-11-30):**
+
+- Items 1 and 4 hold. **Verified:** y-tiptap never stores a `null` attribute (it removes the key), so documents stay unchanged until someone overrides a block, and an older bundle removes a stored `dir` from the block it edits **and every container on that path** (y-tiptap's `updateYFragment` rewrites the attributes of each element it walks into: the list item, the list and any enclosing quote), keeping the content and never freezing. Untouched siblings keep theirs. A unit test runs a schema without the attribute through `updateYFragment` and reads the Yjs fragment back. Hocus's ingress checks node and mark names, not attributes. So there is no client schema bump: the runbook's gate and allowlist steps are not needed, and the cost of an old tab is lost overrides on the path it edits.
+- Item 2 changed: **containers** (quotes, the three lists and their items, table cells and headers) get the attribute too, but render it only when stored. `dir="auto"` skips descendants that carry their own `dir`, so an `auto` list item around `auto` paragraphs would always resolve left to right. Setting a direction in a list sets the list, its item and its text, so the markers move with it; in a nested list it sets every list and item around the selection, up to the outermost list (a decision, review of #220).
+- Item 3 changed: the core commands call `setNodeMarkup` on every non-text node in the range, atoms and table rows included, one step each even where nothing changes. The `dir.*` actions set it only on blocks that have the attribute and only where it changes, in one transaction.
+- Pasted HTML keeps a text block's `dir` only where it differs from what its first letter gives (Google Docs marks every paragraph `ltr`), and a container's only when it is `rtl`.
+- **Letter spacing (§5.3), checked on Chromium and Gecko:** both keep joined Arabic-script letters together at 0.12em and space only word breaks and non-joining letters (`rtl-blocks.spec.ts` measures a fully joined word against a Latin one). The planned `.tiptap :dir(rtl) { letter-spacing: normal }` is therefore not needed for joining, and it would not work as written: Lightning CSS lowers `:dir()` to a `:lang()` list for our targets (Chrome < 120), which misses `dir="auto"` blocks. L4 should scope any tracking rule with `[dir="rtl"]` or a decoration, not `:dir()`. WebKit is still unchecked.
+- Markdown export drops `dir` (Markdown has no direction; the text decides again on import), listed in the Markdown mapping's "Lost" column. Outline titles are isolated with `<bdi>` (§4.6).
+- Not built: « » by script (first in the cut order) and logical gutters for the heading fold, drag and filter controls, which stay on the interface's side.
+
 **Known quirks and mitigations:**
 
 | Quirk | Mitigation |
