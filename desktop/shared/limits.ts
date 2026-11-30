@@ -34,3 +34,11 @@ export const MAX_PLACE_LENGTH = 80;
 export const MAX_VIEW_JSON_LENGTH = 1_000;
 /** A folder's sort, view or group column. */
 export const MAX_VIEW_COLUMN_LENGTH = 32;
+/** Link rows and heading rows per document in `derive.put` (offline revision §4.3). */
+export const MAX_DERIVED_ROWS = 5000;
+/** A derived heading or link text, and a `data-toc-id` (§4.3 step 2). */
+export const MAX_DERIVED_TEXT = 160;
+/** A derived link's surrounding text (§4.3 step 2). */
+export const MAX_DERIVED_CONTEXT = 240;
+/** Ids the derive queue skips (`MAX_FAILED` in `lib/links/derive-queue.ts`). */
+export const MAX_DERIVE_SKIP = 500;

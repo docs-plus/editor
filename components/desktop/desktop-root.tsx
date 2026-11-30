@@ -115,6 +115,58 @@ export function renameThroughSession(
   };
 }
 
+/**
+ * Starts the derive queue's Web Worker (offline revision §4.3, LK4a): it
+ * derives Linked from, headings, title and snippet for documents no editor
+ * has open. Every window starts one; main hands documents to one window at
+ * a time. It throttles while any app window has focus (`app.focusChanged`),
+ * looks again on `index.changed` and on focus (the window that ran the
+ * queue may have closed), and stops with the page. Returns the stop.
+ */
+export function startDeriveQueue(
+  bridge: TinydocyBridge,
+  appFocused: boolean,
+): () => void {
+  let stopped = false;
+  let stop = () => {
+    stopped = true;
+  };
+  void Promise.all([
+    import("@/lib/links/derive-worker-host"),
+    import("@/lib/platform/desktop/derive-rpc"),
+  ])
+    .then(([host, rpc]) => {
+      if (stopped) return;
+      const queue = host.startDeriveWorker(rpc.createIpcDeriveStorage(bridge), {
+        focused: appFocused,
+        onEvent: (event) => {
+          if (event.type === "failed" || event.type === "halted")
+            console.warn(`[derive] ${event.type}`, event);
+        },
+      });
+      const wake = () => queue.wake();
+      const offChanged = bridge.on("index.changed", wake);
+      const offFocus = bridge.on("app.focusChanged", ({ focused }) =>
+        queue.setFocused(focused),
+      );
+      window.addEventListener("focus", wake);
+      window.addEventListener("pagehide", stop);
+      stop = () => {
+        stopped = true;
+        offChanged();
+        offFocus();
+        window.removeEventListener("focus", wake);
+        window.removeEventListener("pagehide", stop);
+        queue.stop();
+      };
+    })
+    .catch((error: unknown) => {
+      // Linked from waits for the next launch; the library works without it.
+      console.warn("[derive] the queue did not start", error);
+    });
+  return () => stop();
+}
+
 function devBridgeConfig(): DevBridgeConfig | null {
   if (window.__TINYDOCY_DEV_BRIDGE) return window.__TINYDOCY_DEV_BRIDGE;
   const url = process.env.NEXT_PUBLIC_DESKTOP_BRIDGE_URL;
@@ -160,9 +212,11 @@ async function startPackaged(
     await index.written().catch(() => undefined);
     await session.flush();
   });
+  const stopDerive = startDeriveQueue(bridge, hello.value.appFocused);
   onClose(() => {
     offChanged();
     offFlush();
+    stopDerive();
     index.destroy();
   });
   return {

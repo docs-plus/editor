@@ -22,6 +22,8 @@ import {
   type LibraryChannel,
 } from "../shared/ipc-contract";
 import type { StorageOp, StorageOps } from "../storage/protocol";
+import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
+import type { SafeFields } from "./diagnostics";
 import type { OpenDocRegistry } from "./registry";
 
 export type StorageCall = <K extends StorageOp>(
@@ -52,6 +54,10 @@ export type DocHandlerDeps = {
    * document is gone, or the window asked too often).
    */
   openWindow?: (windowId: number, docId: string) => Promise<boolean>;
+  /** Main's diagnostics ring (refusals main logs). */
+  log?: (event: string, fields: SafeFields) => void;
+  /** Whether any app window has focus (`app.hello`, then `app.focusChanged`). */
+  appFocused?: () => boolean;
 };
 
 export type DocHandler = (
@@ -87,7 +93,8 @@ export type DocHandlers = {
 
 export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
   const greeted = new Set<number>();
-  const handlers = createRawHandlers(deps, greeted);
+  const derive = createDeriveHandlers(deps);
+  const handlers = createRawHandlers(deps, greeted, derive);
   return {
     handlers,
     dispatch(channel, windowId, raw) {
@@ -97,6 +104,7 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
     },
     forgetWindow(windowId) {
       greeted.delete(windowId);
+      derive.forgetWindow(windowId);
     },
   };
 }
@@ -104,6 +112,7 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
 function createRawHandlers(
   deps: DocHandlerDeps,
   greeted: Set<number>,
+  derive: DeriveHandlers,
 ): Record<CallChannel, DocHandler> {
   const { registry, call, focusWindow } = deps;
   const build = deps.build ?? IPC_BUILD;
@@ -157,7 +166,10 @@ function createRawHandlers(
         return fail("build_mismatch");
       }
       greeted.add(windowId);
-      return ok({ docId: deps.windowDoc(windowId) });
+      return ok({
+        docId: deps.windowDoc(windowId),
+        appFocused: deps.appFocused?.() ?? true,
+      });
     }),
 
     "app.flushed": typed("app.flushed", async (windowId, { requestId }) => {
@@ -238,5 +250,8 @@ function createRawHandlers(
         return { id: created.id };
       }),
     ),
+
+    "derive.next": derive["derive.next"],
+    "derive.put": derive["derive.put"],
   };
 }

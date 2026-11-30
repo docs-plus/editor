@@ -19,6 +19,7 @@ import { RENDERER_ORIGINS } from "./doc-origins";
 import type { ErrorCode, IpcResult } from "./errors";
 import {
   arr,
+  bool,
   bytes,
   type Guard,
   hex32,
@@ -35,6 +36,10 @@ import {
 import {
   MAX_BATCH_BYTES,
   MAX_BUILD_ID_LENGTH,
+  MAX_DERIVE_SKIP,
+  MAX_DERIVED_CONTEXT,
+  MAX_DERIVED_ROWS,
+  MAX_DERIVED_TEXT,
   MAX_DOC_BYTES,
   MAX_DOC_SCHEMA,
   MAX_LIBRARY_ITEMS,
@@ -238,12 +243,51 @@ export const LIBRARY_OPS = Object.fromEntries(
     .map(([op, channel]) => [channel, op]),
 ) as Record<LibraryChannel, Exclude<keyof typeof LIBRARY_CHANNELS, "flush">>;
 
+/** One `links` row from the derive queue (offline revision §4.3 step 2). */
+const derivedLink = obj({
+  ord: int(0, MAX_DERIVED_ROWS - 1),
+  src_toc_id: str(MAX_DERIVED_TEXT),
+  target_key: hex32,
+  target_toc_id: str(MAX_DERIVED_TEXT),
+  text: str(MAX_DERIVED_TEXT),
+  context: str(MAX_DERIVED_CONTEXT),
+});
+
+/** One `doc_headings` row from the derive queue (§4.3 step 2). */
+const derivedHeading = obj({
+  ord: int(0, MAX_DERIVED_ROWS - 1),
+  toc_id: str(MAX_DERIVED_TEXT),
+  level: int(1, 6),
+  text: str(MAX_DERIVED_TEXT),
+});
+
+/**
+ * `derive.put`'s rows. The guard caps the shape; the storage worker strips
+ * C0, C1 and bidi controls, checks `ord` order and hashes the rows itself
+ * (`engine/derive.ts` `checkDerivedRows`), so nothing the renderer sends
+ * is stored unchecked.
+ */
+const derivedRows = obj({
+  links: arr(derivedLink, MAX_DERIVED_ROWS),
+  headings: arr(derivedHeading, MAX_DERIVED_ROWS),
+  title: str(MAX_TITLE_LENGTH),
+  snippet: str(MAX_SNIPPET_LENGTH),
+});
+
+/** The derive queue's next document (storage `nextDerive`). */
+export type DeriveJobResult = {
+  docId: string;
+  atSeq: number;
+  snapshot: Uint8Array | null;
+  updates: Uint8Array[];
+} | null;
+
 /** renderer → main (`ipcRenderer.invoke`). `res` documents the result type. */
 export const calls = {
   /** First call from every window: build check, and which document it is for. */
   "app.hello": {
     req: obj({ build: str(MAX_BUILD_ID_LENGTH) }),
-    res: {} as { docId: string | null },
+    res: {} as { docId: string | null; appFocused: boolean },
   },
   /** Reply to `app.flushRequested` once every batch is acked. */
   "app.flushed": {
@@ -295,6 +339,24 @@ export const calls = {
     res: {} as { opened: boolean },
   },
   ...libraryCalls,
+  /**
+   * The derive queue's next stale document (LK4a, offline revision §4.3):
+   * one no window holds and not in `skip` (the queue's failures). Main
+   * remembers the id for this window, so its `derive.put` is authorised.
+   */
+  "derive.next": {
+    req: obj({ skip: arr(safeId, MAX_DERIVE_SKIP) }),
+    res: null as DeriveJobResult,
+  },
+  /**
+   * Derived rows for a document main handed this window in `derive.next`,
+   * or one it holds open (SEC-003); anything else is `forbidden` and
+   * logged. `stale` when an append landed after `atSeq`.
+   */
+  "derive.put": {
+    req: obj({ docId: safeId, atSeq: int(), rows: derivedRows }),
+    res: "ok" as "ok" | "stale" | "gone",
+  },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;
@@ -334,6 +396,11 @@ export const events = {
       100_000,
     ),
   }),
+  /**
+   * Whether any of the app's windows has focus (`app-focus.ts`): the
+   * derive queue's duty cycle (offline revision §4.3).
+   */
+  "app.focusChanged": obj({ focused: bool }),
 } as const satisfies Record<string, Guard<unknown>>;
 
 export type EventChannel = keyof typeof events;

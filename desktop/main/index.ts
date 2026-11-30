@@ -19,10 +19,11 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 
-import { app, type BrowserWindow } from "electron";
+import { app, BrowserWindow } from "electron";
 
 import { DEEP_LINK_SCHEME } from "../shared/app-identity";
 import { StorageClient } from "../storage/client";
+import { createAppFocus } from "./app-focus";
 import { installAppProtocol, registerAppScheme } from "./app-protocol";
 import {
   DEEP_LINK_PROBES,
@@ -185,6 +186,10 @@ function start(): void {
     },
   });
   const rendererReloads = new Map<number, number>();
+  const isAppFocused = () => {
+    const focused = BrowserWindow.getFocusedWindow();
+    return focused !== null && windows.isOurs(focused.id);
+  };
 
   const handlers = createDocHandlers({
     registry,
@@ -206,6 +211,8 @@ function start(): void {
       });
       return outcome === "opened" || outcome === "focused";
     },
+    log: (event, fields) => diagnostics.log(event, fields),
+    appFocused: isAppFocused,
   });
 
   const focusOrCreate = () => {
@@ -338,6 +345,16 @@ function start(): void {
     event.preventDefault();
     void quit.quit();
   });
+
+  const appFocus = createAppFocus({
+    isFocused: isAppFocused,
+    broadcast: (focused) => {
+      for (const id of windows.ids())
+        windows.get(id)?.webContents.send("app.focusChanged", { focused });
+    },
+  });
+  app.on("browser-window-focus", () => appFocus.changed());
+  app.on("browser-window-blur", () => appFocus.changed());
 
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();
