@@ -9,6 +9,42 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: Load for remote images, with the per-document consent (OF2 follow-up)
+
+#### Added
+
+- **Remote images on desktop wait for the user, then load through the
+  app.** A document that opens with remote (`http`/`https`) images shows
+  the "Remote images blocked" banner with it (UX §5.3): "This document has
+  images from the internet. Loading them tells those sites you opened
+  it." **Load Images** ("Always load images in this document") is saved
+  for that document only (`doc_view.remote_images`, never a setting), and
+  every image in it loads, now and each time it opens. Each image's
+  placeholder has **Load** (that image, until the window reloads), named
+  "Load image from example.com" for screen readers; Enter or Space on a
+  selected placeholder does the same. An image pasted later gets its
+  placeholder only, never the banner.
+- **The fetch is main's, after a check.** The CSP keeps `img-src 'self'`.
+  A loaded image draws from `app://tinydocy/_remote/<docId>/<src>`, which
+  main answers only while a window holds the document and its consent is
+  on or that window loaded the image, and refuses (403, logged) before
+  any request otherwise. Main fetches in its own in-memory session (no
+  shared cookies or cache, no Referer), only `http(s)` on a public host
+  (no credentials, loopback, private or link-local literals, redirects
+  included), at most 2 MiB in 20 s, and serves only PNG, JPEG, GIF or
+  WebP within the pixel caps.
+- **IPC:** `remoteImages.get`, `remoteImages.set` and
+  `remoteImages.allowOne`, each behind the holder check; storage ops
+  `remoteImages` and `setRemoteImages`.
+- **Tests:** `tests/electron/remote-images.spec.ts` counts every request
+  a local image server gets: none before consent (the route's 403 and the
+  CSP's `img-src` refusal included), one per image after. Unit tests
+  cover the guards, the route, the path codec and fetch rule, the storage
+  row and the gate. Video and audio stay placeholders. Web build
+  unchanged (+0 B editor chunk).
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
