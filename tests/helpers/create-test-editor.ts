@@ -16,6 +16,7 @@ import { StarterKit } from "@tiptap/starter-kit";
 import { HeadingFilter } from "@/extensions/heading-filter";
 import { HeadingFold, headingFoldPluginKey } from "@/extensions/heading-fold";
 import { HeadingScale } from "@/extensions/heading-scale";
+import { PasteRuleBudget } from "@/extensions/paste-rule-budget";
 import { FontSize, TextColor } from "@/extensions/text-style-marks";
 import { TitleDocument } from "@/extensions/title-document";
 import { TokenHighlight } from "@/extensions/token-highlight";
@@ -67,6 +68,7 @@ export const DEFAULT_EXTENSIONS = [
   // After every existing mark, as in document-editor-config.ts.
   TextColor,
   FontSize,
+  PasteRuleBudget,
 ] as Extension[];
 
 export interface CreateTestEditorOptions {

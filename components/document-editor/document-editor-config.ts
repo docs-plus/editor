@@ -57,6 +57,7 @@ import {
 import { HeadingFold, headingFoldPluginKey } from "@/extensions/heading-fold";
 import { HeadingScale } from "@/extensions/heading-scale";
 import { HyperMultimediaKit } from "@/extensions/hyper-multimedia/hyper-multimedia-kit";
+import { PasteRuleBudget } from "@/extensions/paste-rule-budget";
 import {
   CaretBlockVisible,
   CollaborationRenderOnce,
@@ -307,6 +308,8 @@ export function buildDocumentEditorExtensions({
     CaretBlockVisible,
     RepeatFormatting,
     SlashTrigger,
+    // Runs every paste rule with a per-paste match budget (quadratic paste).
+    PasteRuleBudget,
     // The caret reads only `provider.awareness` (3.x runtime), so it gets
     // the session's Awareness and works with no provider at all. UniqueID
     // finds this option too and waits for its "synced" event: forwarded to
