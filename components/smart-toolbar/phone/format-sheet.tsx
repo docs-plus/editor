@@ -16,6 +16,7 @@ import { editorActions } from "@/lib/editor-actions";
 import { runAction } from "@/lib/editor-actions/registry";
 import type { ContextKind } from "@/lib/editor-actions/types";
 import { ChevronRightIcon, FileTextIcon } from "@/lib/icons";
+import { PAGE_LOAD_FAILED } from "@/lib/prefs/page-copy";
 import type { RecentColor } from "@/lib/remembered-choice";
 // Installs the per-item lift behind the text styles (spec §7.2) in the
 // registry, keeping it out of the editor chunk (`core/blocks.ts`).
@@ -272,9 +273,6 @@ function SlotSection({
     </Section>
   );
 }
-
-const PAGE_LOAD_FAILED =
-  "Couldn’t open page settings. Check your connection and try again.";
 
 /**
  * Page (preferences design §4.3): the Page panel (text size, spacing,
