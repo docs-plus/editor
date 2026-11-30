@@ -256,7 +256,7 @@ persists for a week.
 
 1. Confirm the file is ours: compare its SHA-256 with `SHA256SUMS` from the
    release job and check the signature (`Get-AuthenticodeSignature
-   .\TinyDocy-Setup-<version>.exe` shows our publisher name and `Valid`).
+   .\tinydocy-<version>-setup.exe` shows our publisher name and `Valid`).
 2. Halt the Windows manifest if more than one person is blocked.
 3. Submit it at the Microsoft Security Intelligence portal,
    <https://www.microsoft.com/wdsi/filesubmission>:
