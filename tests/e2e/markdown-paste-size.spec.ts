@@ -1,15 +1,14 @@
 /**
- * Markdown paste on the main thread (details spec E2, P2.12): Tiptap's
- * Markdown tokenizers are quadratic on runs of unmatched delimiters (on
- * `main`, 24 KB of `"*a "` took the rule 4.6 s in Chromium, and the
- * 256 KiB cap allowed minutes), so the rule declines text that would keep
- * the parser busy (`markdownParseCost`, `MARKDOWN_PASTE_MAX_CHARS`) and it
- * pastes as plain text. Ordinary Markdown still pastes formatted.
+ * Markdown paste off the main thread (details spec E2, P2.12): a text paste
+ * that looks like Markdown is held back, converted in the paste worker
+ * (`lib/markdown/paste-worker.ts`) and inserted when it answers within
+ * 150 ms; otherwise, or when the guard declines it, it pastes as plain
+ * text. On `main`, 24 KB of `"*a "` kept the tab busy for 4.6 s in the
+ * paste rule alone.
  *
- * The rule is timed through `clipboardTextParser`, as ProseMirror calls
- * it. A whole paste is timed only at a small size: the plain-text path's
- * own mark paste rules (Tiptap's, not this rule) are also slow on these
- * inputs, a separate issue.
+ * Timed here: how long the paste event blocks the page, and how long
+ * until the text lands. Plain-text pastes still run Tiptap's own mark
+ * paste rules on the main thread, which `fix/paste-rules-quadratic` bounds.
  */
 import { expect, type Page, test } from "@playwright/test";
 
@@ -27,24 +26,62 @@ const DOC = {
   ],
 };
 
-/** Pastes `text` as plain text; resolves with the paste's duration in ms. */
-const pasteText = (page: Page, value: string) =>
-  page.evaluate((text) => {
-    const editor = window.__tiptap_editor;
-    if (!editor) throw new Error("editor missing");
-    editor.commands.focus("end");
-    const data = new DataTransfer();
-    data.setData("text/plain", text);
-    const started = performance.now();
-    editor.view.dom.dispatchEvent(
-      new ClipboardEvent("paste", {
-        clipboardData: data,
-        bubbles: true,
-        cancelable: true,
+type Landed = { blockMs: number; decideMs: number; landMs: number };
+
+/**
+ * Pastes `text` as plain text (Shift held for ⌘⇧V). Resolves once the
+ * document changed, with how long the paste event blocked, how long until
+ * the paste was decided (the replay through `view.pasteText`, or the event
+ * itself for an immediate paste), and how long until it landed.
+ */
+const paste = (page: Page, value: string, shift = false) =>
+  page.evaluate(
+    ({ text, shift }) =>
+      new Promise<Landed>((resolve, reject) => {
+        const editor = window.__tiptap_editor;
+        if (!editor) throw new Error("editor missing");
+        editor.commands.focus("end");
+        const view = editor.view;
+        const before = editor.state.doc;
+        let decidedAt = -1;
+        const replay = view.pasteText.bind(view);
+        view.pasteText = (replayed, event) => {
+          decidedAt = performance.now();
+          view.pasteText = replay;
+          return replay(replayed, event);
+        };
+        view.dom.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Shift", shiftKey: shift }),
+        );
+        const data = new DataTransfer();
+        data.setData("text/plain", text);
+        const started = performance.now();
+        view.dom.dispatchEvent(
+          new ClipboardEvent("paste", {
+            clipboardData: data,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        const blockMs = performance.now() - started;
+        view.dom.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift" }));
+        const check = () => {
+          if (editor.state.doc !== before) {
+            view.pasteText = replay;
+            resolve({
+              blockMs,
+              decideMs:
+                (decidedAt < 0 ? started + blockMs : decidedAt) - started,
+              landMs: performance.now() - started,
+            });
+          } else if (performance.now() - started > 10_000) {
+            reject(new Error(`nothing landed (${text.slice(0, 40)})`));
+          } else setTimeout(check, 2);
+        };
+        check();
       }),
-    );
-    return performance.now() - started;
-  }, value);
+    { text: value, shift },
+  );
 
 const marksIn = (page: Page) =>
   page.evaluate(() => {
@@ -54,6 +91,13 @@ const marksIn = (page: Page) =>
     });
     return [...names].sort();
   });
+
+const bodyTypes = (page: Page) =>
+  page.evaluate(() =>
+    (window.__tiptap_editor?.getJSON().content ?? [])
+      .slice(1)
+      .map((node) => node.type),
+  );
 
 const reset = (page: Page) =>
   page.evaluate((content) => {
@@ -68,98 +112,115 @@ async function open(page: Page) {
   const editorPage = new EditorPage(page);
   await editorPage.goto();
   await editorPage.waitForSync();
-  await reset(page);
-  // The rule's chunk loads when the browser is first idle after sync.
+  // The rule's chunk and its worker load when the browser is first idle.
   await expect
-    .poll(async () => {
-      await reset(page);
-      await pasteText(page, "**warm**");
-      return marksIn(page);
-    })
-    .toContain("bold");
+    .poll(
+      async () => {
+        await reset(page);
+        await paste(page, "## warm\n\n- a");
+        return bodyTypes(page);
+      },
+      { timeout: 20_000 },
+    )
+    .toContain("bulletList");
   await reset(page);
 }
 
-/** Calls the editor's `clipboardTextParser` as a paste would. */
-const runRule = (page: Page, value: string) =>
-  page.evaluate((text) => {
-    const editor = window.__tiptap_editor;
-    if (!editor) throw new Error("editor missing");
-    const parser = editor.view.someProp("clipboardTextParser");
-    if (!parser) throw new Error("no clipboardTextParser");
-    const started = performance.now();
-    const slice = parser(
-      text,
-      editor.state.selection.$from,
-      false,
-      editor.view,
-    );
-    return { ms: performance.now() - started, markdown: Boolean(slice) };
-  }, value);
-
-const PATHOLOGICAL: [string, (n: number) => string][] = [
-  ["unmatched *", (n) => `**b** ${"*a ".repeat(n)}`],
-  ["unmatched **", (n) => `**b** ${"**a ".repeat(n)}`],
-  ["unmatched _", (n) => `**b** ${"_a ".repeat(n)}`],
-  ["unmatched ~~", (n) => `**b** ${"~~a ".repeat(n)}`],
-  ["unmatched `", (n) => `**b** ${"`a ".repeat(n)}`],
+/**
+ * Shapes whose plain-text paste is quick at 8 KiB, so the whole paste must
+ * land in time there.
+ */
+const LANDING: [string, (n: number) => string][] = [
   ["unclosed links", (n) => `**b** ${"[a](".repeat(n)}`],
+  ["emails", (n) => `**b**\n\n${"a@b.c\n\n".repeat(n)}`],
+  ["Http words", (n) => `**b** ${"Http ".repeat(n)}`],
+  ["cell counts differ", (n) => `**b**\n\n${"a|b\n-|-|-\n".repeat(n)}`],
+  ["loose task items", (n) => `**b**\n\n${"- [ ] a\n\n".repeat(n)}`],
   [
-    "quoted lines",
-    (n) => `**b**\n\n${"> *a *a *a *a *a *a *a *a *a *a\n".repeat(n)}`,
+    "deep lists",
+    (n) => `**b**\n\n${`${"- ".repeat(400)}a\n`.repeat(Math.ceil(n / 400))}`,
   ],
-  [
-    "nested quotes",
-    (n) => `**b**\n\n${"> > *a *a *a *a *a *a *a *a *a *a\n".repeat(n)}`,
-  ],
-  [
-    "indented quotes",
-    (n) => `**b**\n\n${"  > *a *a *a *a *a *a *a *a *a *a\n".repeat(n)}`,
-  ],
-  [
-    "pipe lines, no table",
-    (n) => `**b**\n\n${"| *a *a *a *a *a *a *a *a *a *a\n".repeat(n)}`,
-  ],
-  ["www.", (n) => `**b** ${"www.a ".repeat(n)}`],
-  ["http://", (n) => `**b** ${"http://a ".repeat(n)}`],
-  ["heading", (n) => `**b**\n\n# ${"*a ".repeat(n)}`],
+  ["unclosed <u>", (n) => `**b** ${"<u>a ".repeat(n)}`],
+  ["stray </u>", (n) => `**b** ${"x </u> ".repeat(n)}`],
 ];
 
-test.describe("Markdown paste size guard", () => {
-  test("the rule declines pathological Markdown at once, up to the size cap", async ({
+/**
+ * Shapes whose plain-text paste runs Tiptap's mark paste rules, which are
+ * themselves quadratic until `fix/paste-rules-quadratic` lands (at 64 KiB
+ * they crash the tab on `main` too, ⌘⇧V included): only the decision is
+ * timed.
+ */
+const DECIDING: [string, (n: number) => string][] = [
+  ["unmatched *", (n) => `**b** ${"*a ".repeat(n)}`],
+  ["unmatched **", (n) => `**b** ${"**a ".repeat(n)}`],
+  ["unmatched ~~", (n) => `**b** ${"~~a ".repeat(n)}`],
+  ["unmatched `", (n) => `**b** ${"`a ".repeat(n)}`],
+  ["quoted lines", (n) => `**b**\n\n${"> *a *a *a *a\n".repeat(n)}`],
+  ["pipe lines, no table", (n) => `**b**\n\n${"| *a *a\n".repeat(n)}`],
+  ["paragraphs", (n) => `**b**\n\n${"a\n\n".repeat(n)}`],
+  ["rules", (n) => `**b**\n\n${"---\n".repeat(n)}`],
+  ["hard breaks", (n) => `**b**\n\n${"a  \n".repeat(n)}`],
+];
+
+const CAP = 64 * 1024 - 1;
+const SMALL = 8 * 1024 - 1;
+
+test.describe("Markdown paste off the main thread", () => {
+  test("pathological Markdown is decided off the main thread and lands in time", async ({
     page,
   }) => {
+    test.setTimeout(180_000);
     await open(page);
-    for (const [name, make] of PATHOLOGICAL) {
-      // Just under 64 KiB: the largest text the rule would parse.
-      const text = make(15_000).slice(0, 64 * 1024 - 1);
-      const { ms, markdown } = await runRule(page, text);
-      expect(markdown, name).toBe(false);
-      expect(ms, name).toBeLessThan(100);
+    for (const [name, make] of [...LANDING, ...DECIDING]) {
+      await reset(page);
+      const landing = LANDING.some(([other]) => other === name);
+      const { blockMs, decideMs, landMs } = await paste(
+        page,
+        make(SMALL).slice(0, SMALL),
+      );
+      expect.soft(blockMs, `${name}: the paste event`).toBeLessThan(50);
+      expect.soft(decideMs, `${name}: decided`).toBeLessThan(250);
+      if (landing) expect.soft(landMs, `${name}: landed`).toBeLessThan(250);
+    }
+    // At the size cap, the decision still never blocks. (Landing then is
+    // ProseMirror's own plain-text paste of thousands of lines; for deep
+    // lists and `<u>` / `</u>` runs it takes seconds, as a ⌘⇧V paste of
+    // them does today: `fix/paste-rules-quadratic`.)
+    const slowPlain = new Set(["deep lists", "unclosed <u>", "stray </u>"]);
+    for (const [name, make] of LANDING.filter(([n]) => !slowPlain.has(n))) {
+      await reset(page);
+      const { blockMs, decideMs } = await paste(page, make(CAP).slice(0, CAP));
+      expect
+        .soft(blockMs, `${name} at the cap: the paste event`)
+        .toBeLessThan(50);
+      expect.soft(decideMs, `${name} at the cap: decided`).toBeLessThan(250);
     }
   });
 
-  test("a small pathological paste goes the plain-text way and finishes", async ({
-    page,
-  }) => {
-    await open(page);
-    const text = `**b** ${"*a ".repeat(600)}`;
-    expect((await runRule(page, text)).markdown).toBe(false);
-    // The plain-text path (with Tiptap's own mark paste rules) runs instead.
-    expect(await pasteText(page, text)).toBeLessThan(1_000);
-    await expect(page.locator(".tiptap")).toContainText("a a a");
-  });
-
-  test("a formatted README still pastes as Markdown", async ({ page }) => {
+  test("ordinary Markdown converts, as one undo step", async ({ page }) => {
     await open(page);
     const readme = (
       "## Section\n\nSome *emphasis* and **strong** text with `code` and " +
       "[a link](https://example.com).\n\n- one\n- **two**\n- three\n\n"
     ).repeat(60);
-    const ms = await pasteText(page, readme);
+    const { landMs } = await paste(page, readme);
+    expect(landMs).toBeLessThan(250);
     expect(await marksIn(page)).toEqual(
       expect.arrayContaining(["bold", "hyperlink", "inlineCode", "italic"]),
     );
-    expect(ms).toBeLessThan(500);
+    expect(await bodyTypes(page)).toContain("bulletList");
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(() => bodyTypes(page)).toEqual(["paragraph"]);
+  });
+
+  test("⌘⇧V pastes plain text at once", async ({ page }) => {
+    await open(page);
+    const { landMs } = await paste(
+      page,
+      "## Not a heading\n\n- nor a list",
+      true,
+    );
+    expect(landMs).toBeLessThan(50);
+    expect(await bodyTypes(page)).not.toContain("bulletList");
   });
 });

@@ -30,7 +30,7 @@ function escapeHighlightSyntax(target: MarkdownManager): void {
  * instance (the module-wide default would collect every caller's
  * tokenizers). The manager keeps no per-call state between `parse` calls.
  */
-function getMarkdownManager(): MarkdownManager {
+export function getMarkdownManager(): MarkdownManager {
   if (!manager) {
     manager = new MarkdownManager({
       marked: createLinearMarked(),

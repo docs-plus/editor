@@ -11,6 +11,7 @@ import { join } from "node:path";
 
 import { buildBootScript } from "@/lib/prefs/boot-script";
 
+import { buildWorkers } from "./build-workers";
 import { checkDesktopExport } from "./desktop-export";
 
 async function main(): Promise<number> {
@@ -20,6 +21,8 @@ async function main(): Promise<number> {
     ...process.env,
     NEXT_PUBLIC_APP_TARGET: "desktop",
   };
+  // The paste worker is built outside Next.js (see scripts/build-workers.ts).
+  await buildWorkers();
   const build = Bun.spawn(["bun", "next", "build"], {
     stdio: ["ignore", "inherit", "inherit"],
     env,

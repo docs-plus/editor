@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, mock } from "bun:test";
 
 import { Editor, type JSONContent } from "@tiptap/core";
 import type { Awareness } from "y-protocols/awareness";
@@ -9,11 +9,26 @@ import type * as MarkdownPaste from "@/extensions/markdown-paste/markdown-paste"
 
 import { importFresh, resetModules } from "../../helpers/import-fresh";
 
+// The app loads the separately built worker by URL; tests run its source.
+const client = await import("@/lib/markdown/paste-worker-client");
+mock.module("@/lib/markdown/paste-worker-client", () => ({
+  ...client,
+  createAppPasteConverter: () =>
+    client.createPasteConverter({
+      createWorker: () =>
+        new Worker(
+          new URL("../../../lib/markdown/paste-worker.ts", import.meta.url),
+          { type: "module" },
+        ),
+    }),
+}));
+
 /**
  * The eager half of the Markdown paste (details spec E2): the
- * `clipboardTextParser` prop the editor's `EDITOR_PROPS` carries, with the
- * rule in a lazy chunk. Pasted through ProseMirror's own paste handler, as
- * the browser delivers a clipboard with only plain text.
+ * `clipboardTextParser` and `handlePaste` props the editor's `EDITOR_PROPS`
+ * carries, with the rule in a lazy chunk that converts in a worker. Pasted
+ * through ProseMirror's own paste handler, as the browser delivers a
+ * clipboard with only plain text.
  */
 let editor: Editor | undefined;
 
@@ -40,7 +55,10 @@ async function setup() {
   editor = new Editor({
     element: document.createElement("div"),
     extensions,
-    editorProps: { clipboardTextParser: paste.markdownTextParser },
+    editorProps: {
+      clipboardTextParser: paste.markdownTextParser,
+      handlePaste: paste.markdownPasteHandler,
+    },
     content: {
       type: "doc",
       content: [
@@ -55,6 +73,20 @@ async function setup() {
   });
   editor.commands.setTextSelection(editor.state.doc.content.size - 1);
   return { paste, editor };
+}
+
+/** The rule's worker is up (the first paste would otherwise wait for it). */
+async function warm() {
+  const rule = await import("@/extensions/markdown-paste/markdown-paste-rule");
+  await rule.warmMarkdownPaste();
+}
+
+async function waitFor(check: () => boolean, ms = 5_000) {
+  const until = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > until) throw new Error("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
 }
 
 /** A paste event whose clipboard holds only `text/plain`. */
@@ -96,15 +128,44 @@ describe("Markdown paste hook", () => {
     expect(e.state.doc.textContent).toContain("## Section");
   });
 
-  it("pastes Markdown as formatting once the rule has loaded", async () => {
+  it("pastes Markdown as formatting once the worker answers", async () => {
     const { paste, editor: e } = await setup();
     await paste.loadMarkdownPaste();
+    await warm();
     pastePlainText(e, MARKDOWN);
+    // Nothing lands until the worker's slice does.
+    expect(e.state.doc.textContent).not.toContain("Section");
+    await waitFor(() => formattedBlocks(e).length > 0);
     expect(formattedBlocks(e)).toEqual(["heading", "bulletList"]);
     expect(e.state.doc.textContent).not.toContain("##");
   });
 
-  it("keeps ⌘⇧V plain text with the rule loaded", async () => {
+  it("lands at the original place after edits made while converting", async () => {
+    const { paste, editor: e } = await setup();
+    await paste.loadMarkdownPaste();
+    await warm();
+    pastePlainText(e, MARKDOWN);
+    // A collaborator's (or the writer's) edit before the caret.
+    e.chain().setMeta("addToHistory", false).insertContentAt(1, "New ").run();
+    await waitFor(() => formattedBlocks(e).length > 0);
+    expect(e.state.doc.firstChild?.textContent).toBe("New Title");
+    expect(formattedBlocks(e)).toEqual(["heading", "bulletList"]);
+  });
+
+  it("pastes plain text for Markdown the guard declines", async () => {
+    const { paste, editor: e } = await setup();
+    await paste.loadMarkdownPaste();
+    await warm();
+    // Over the guard's cost limit, small enough for the plain-text path.
+    const hostile = `**b** ${"*a ".repeat(1_000)}`;
+    pastePlainText(e, hostile);
+    // Lands as plain text (Tiptap's own mark paste rules may still turn
+    // `*a *` into italics there, as on any plain-text paste).
+    await waitFor(() => e.state.doc.textContent.length > 1_500);
+    expect(formattedBlocks(e)).toEqual([]);
+  });
+
+  it("keeps ⌘⇧V plain text with the rule loaded, at once", async () => {
     const { paste, editor: e } = await setup();
     await paste.loadMarkdownPaste();
     pastePlainText(e, MARKDOWN, true);
