@@ -169,9 +169,16 @@ test("never-opened documents get titles, headings and Linked from", async () => 
     `Linked from ${TRIPS} documents`,
     { timeout: 30_000 },
   );
-  await expect(
-    page.locator(".document-editor-content > .linked-from"),
-  ).toHaveCount(1);
+  // Inside the page card, after the document's last block.
+  expect(
+    await page.evaluate(() => {
+      const card = document.querySelector(".document-editor-content");
+      const kids = [...(card?.children ?? [])];
+      const editor = kids.findIndex((kid) => kid.matches(".ProseMirror"));
+      const section = kids.findIndex((kid) => kid.matches(".linked-from"));
+      return editor >= 0 && section === kids.length - 1 && editor < section;
+    }),
+  ).toBe(true);
   await linkedFrom.getByRole("button", { name: /^Linked from/ }).click();
   const row = linkedFrom.getByRole("link", { name: /Trip log 2/ });
   await expect(row).toContainText("Camp 2 checklist");
