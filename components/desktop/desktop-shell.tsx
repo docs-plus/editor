@@ -47,6 +47,7 @@ import {
 import { LibraryList, placeTitle } from "@/components/library/library-list";
 import { LibrarySidebar } from "@/components/library/library-sidebar";
 import { PageFrame } from "@/components/prefs/page-frame";
+import { ShortcutSheetLoader } from "@/components/shortcut-sheet/shortcut-sheet-loader";
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import { announce } from "@/lib/announce";
 import { FileTextIcon, FlaskConicalIcon } from "@/lib/icons";
@@ -198,6 +199,19 @@ function useNarrow(): boolean {
     },
     () => window.innerWidth < NARROW,
     () => false,
+  );
+}
+
+/** ⌘S / Ctrl+S, which has nothing to save (onboarding §2.1 `save-key`). */
+function isSaveKey(event: KeyboardEvent, mac: boolean): boolean {
+  const primary = mac
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
+  return (
+    primary &&
+    !event.shiftKey &&
+    !event.altKey &&
+    (event.key.toLowerCase() === "s" || event.code === "KeyS")
   );
 }
 
@@ -516,6 +530,8 @@ export function DesktopShell(props: DesktopShellProps) {
   const finishWelcome = useCallback(() => {
     setWelcome(false);
     onboarding?.done();
+    // No hint in the first minute after the sheet (§2.1).
+    void import("@/lib/hints").then(({ holdHints }) => holdHints());
   }, [onboarding]);
 
   // Start Writing (§1.2): "Untitled" at the Library root, caret in its
@@ -842,6 +858,13 @@ function ShellLayout({
       } else if (isNewDocumentKey(event, mac)) {
         event.preventDefault();
         actions.createDocumentHere();
+      } else if (isSaveKey(event, mac)) {
+        // Nothing to save: documents save as you type. The key is taken
+        // so nothing else answers it, and says so once (OB2, §2.1).
+        event.preventDefault();
+        void import("@/lib/hints").then(({ showHintOnce, HINT_COPY }) =>
+          showHintOnce("save-key", HINT_COPY["save-key"].desktop),
+        );
       } else if (event.key === "Escape" && narrow && sidebarOpen) {
         setSidebarOpen(false);
       }
@@ -897,6 +920,7 @@ function ShellLayout({
           <MainArea view={view} images={images} playgroundId={playgroundId} />
         </section>
       </div>
+      <ShortcutSheetLoader target="desktop" />
       {view.kind === "doc" ? null : (
         // The editor shows notices itself; lists and empty states get the
         // same pill here (Undo after a move or a trash).

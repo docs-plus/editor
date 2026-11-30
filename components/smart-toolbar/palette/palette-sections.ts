@@ -207,6 +207,18 @@ function runnableFirst(items: PaletteItem[]): PaletteItem[] {
   ];
 }
 
+/**
+ * "Keyboard shortcuts" (onboarding design §2.2): opens the shortcut sheet
+ * through `openShortcutSheet()`, never `runAction`.
+ */
+export const SHORTCUT_SHEET_ITEM: PaletteItem = {
+  key: "shortcuts.open",
+  actionId: "shortcuts.open",
+  label: "Keyboard shortcuts",
+  keywords: ["keys", "hotkeys", "help", "keyboard"],
+  shortcut: "Mod-/",
+};
+
 export function buildPaletteSections(input: {
   ctx: Ctx;
   actions: readonly AnyAction[];
@@ -243,6 +255,12 @@ export function buildPaletteSections(input: {
       items.some((i) => !i.disabledReason && !i.detail?.startsWith("Plain"));
     if (offeredHere || always) offered.push(...items);
   }
+  // Keyboard shortcuts (OB2): the sheet is the shell's, not an action, so
+  // the registry (and the editor chunk) never carries it.
+  const view = byHeading.get("View") ?? [];
+  view.push(SHORTCUT_SHEET_ITEM);
+  byHeading.set("View", view);
+  all.set(SHORTCUT_SHEET_ITEM.key, SHORTCUT_SHEET_ITEM);
   // Only the runnable ones are worth suggesting; each shows once.
   const suggested = runnableFirst(offered).slice(0, MAX_SUGGESTED);
   const shown = new Set(suggested);

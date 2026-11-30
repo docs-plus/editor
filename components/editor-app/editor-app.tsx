@@ -11,6 +11,7 @@ import {
 import { FindLoader } from "@/components/find/find-loader";
 import { PageFrame } from "@/components/prefs/page-frame";
 import { OfflineBanner } from "@/components/pwa/offline-banner";
+import { ShortcutSheetLoader } from "@/components/shortcut-sheet/shortcut-sheet-loader";
 import { TabBar } from "@/components/tab-bar";
 import { useConnectionState } from "@/hooks/use-connection-state";
 import { useSyncedTabs } from "@/hooks/use-synced-tabs";
@@ -190,6 +191,7 @@ export function EditorApp({ intro }: EditorAppProps) {
           check is `FIND_ENABLED` inlined here, so a build with Find off
           leaves the loader out (an imported constant would not). */}
       {process.env.NEXT_PUBLIC_FIND !== "0" ? <FindLoader /> : null}
+      <ShortcutSheetLoader target="web" />
     </div>
   );
 }

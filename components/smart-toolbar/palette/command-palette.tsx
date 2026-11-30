@@ -12,6 +12,7 @@ import type { Editor } from "@tiptap/core";
 import { defaultFilter } from "cmdk";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
+import { openShortcutSheet } from "@/components/shortcut-sheet/open-shortcut-sheet";
 import {
   Command,
   CommandEmpty,
@@ -45,6 +46,7 @@ import {
   buildPaletteSections,
   type PaletteItem,
   recentKeyOf,
+  SHORTCUT_SHEET_ITEM,
 } from "./palette-sections";
 import type { PaletteMode } from "./palette-store";
 // Installs the per-item lift behind the text styles (spec §7.2) in the
@@ -285,6 +287,12 @@ export function CommandPalette({
       // A trailing no-break space toggles, so the same reason is read again.
       const text = `${item.label}: ${item.disabledReason}`;
       setNotice((last) => (last === text ? `${text}\u00a0` : text));
+      return;
+    }
+    if (item.actionId === SHORTCUT_SHEET_ITEM.actionId) {
+      close();
+      rememberPaletteRecent(recentKeyOf(item));
+      openShortcutSheet();
       return;
     }
     if (item.actionId === formatsSaveAction.id && item.arg === undefined) {
