@@ -62,6 +62,10 @@ const playgroundRow = (page: Page) =>
     .getByRole("navigation", { name: "Files" })
     .getByRole("button", { name: "Playground", exact: true });
 
+/** The status pill's visible text (its live-region twin is hidden). */
+const pillText = (page: Page, text: string) =>
+  page.locator('span[aria-hidden="true"]', { hasText: text });
+
 /** Every request the page made that isn't the app's own origin. */
 function watchRequests(page: Page): string[] {
   const leaving: string[] = [];
@@ -219,7 +223,7 @@ test("⌘/ and Help › Keyboard Shortcuts open the sheet; ⌘S says it saves as
 
   // ⌘S: nothing to save; the hint shows once.
   await page.keyboard.press(`${mod}+s`);
-  await expect(page.getByText("TinyDocy saves as you type.")).toBeVisible();
+  await expect(pillText(page, "TinyDocy saves as you type.")).toBeVisible();
 
   const sheet = page.getByTestId("shortcut-sheet");
   await page.keyboard.press(`${mod}+Slash`);
