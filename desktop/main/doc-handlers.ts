@@ -86,6 +86,11 @@ export type DocHandlerDeps = {
   /** Pops the application menu at a point in the window (`app.popupMenu`). */
   popupMenu?: (windowId: number, x: number, y: number) => void;
   /**
+   * Tells every document window that Settings reset (or put back) the
+   * documents' own widths (`view.widthsChanged`). Absent: nobody is told.
+   */
+  docWidthsChanged?: () => void;
+  /**
    * Import, export, daily copies and Show in Finder (P2.8b). Absent in
    * the dev storage host, which refuses those channels (`forbidden`).
    */
@@ -102,11 +107,6 @@ export type DocHandlerDeps = {
   now?: () => number;
   /** Settings, backups and About (P2.9b). Absent: those calls fail. */
   settings?: SettingsDeps;
-  /**
-   * Tells every document window that Settings reset (or put back) the
-   * documents' own widths (`view.widthsChanged`). Absent: nobody is told.
-   */
-  docWidthsChanged?: () => void;
 };
 
 /** What the Settings calls reach in main (P2.9b). */
