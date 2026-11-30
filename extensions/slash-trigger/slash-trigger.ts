@@ -25,6 +25,8 @@ export type SlashState =
       readonly from: number;
       /** The text typed after the "/" up to the caret. */
       readonly query: string;
+      /** `[[` (LK3): `from` is the first "[", the query follows "[[". */
+      readonly kind?: "link";
     };
 
 /** A longer query closes the menu ("/usr/bin…" is just text). */
@@ -34,10 +36,18 @@ const CLOSED: SlashState = { open: false };
 
 export const slashTriggerKey = new PluginKey<SlashState>("slashTrigger");
 
-/** The trigger's state; closed in a read-only or destroyed editor. */
-export function getSlashState(editor: Editor): SlashState {
-  if (editor.isDestroyed || !editor.isEditable) return CLOSED;
-  return slashTriggerKey.getState(editor.state) ?? CLOSED;
+/**
+ * The "/" menu's state (`link` false) or the `[[` link trigger's (LK3,
+ * read by the link host's chunk); closed in a read-only or destroyed
+ * editor, or while the other one is open.
+ */
+export function getSlashState(editor: Editor, link = false): SlashState {
+  const state =
+    (!editor.isDestroyed &&
+      editor.isEditable &&
+      slashTriggerKey.getState(editor.state)) ||
+    CLOSED;
+  return state.open && !state.kind === link ? CLOSED : state;
 }
 
 /** Closes the menu, leaving "/query" as typed text (meta only). */
@@ -54,12 +64,14 @@ export function closeSlash(editor: Editor): void {
  * outside inline code, at the block start or after whitespace or an
  * inline node. Ordinary typing costs the first check.
  */
-function typedSlash(tr: Transaction, state: EditorState): number | null {
+function typedSlash(tr: Transaction, state: EditorState): SlashState | null {
   if (tr.steps.length !== 1) return null;
   const { from, to, slice } = tr.steps[0] as ReplaceStep;
   const text =
     slice?.content.childCount === 1 ? slice.content.firstChild : null;
-  if (text?.text !== "/" || from !== to) return null;
+  // A second "[" opens the link trigger at the first (LK3).
+  const link = text?.text === "[";
+  if ((text?.text !== "/" && !link) || from !== to) return null;
   if (tr.getMeta("uiEvent") || tr.getMeta(ySyncPluginKey)) return null;
   const { selection, doc } = state;
   if (!selection.empty || selection.head !== from + 1) return null;
@@ -67,7 +79,13 @@ function typedSlash(tr: Transaction, state: EditorState): number | null {
   if ($from.parent.type.name !== "paragraph") return null;
   if (text.marks.some((mark) => mark.type.spec.code)) return null;
   const before = $from.nodeBefore;
-  return before?.isText && !/\s$/.test(before.text ?? "") ? null : from;
+  const prior = before?.isText ? before.text : "";
+  if (link) {
+    return /(^|\s)\[$/.test(prior ?? "")
+      ? { open: true, from: from - 1, query: "", kind: "link" }
+      : null;
+  }
+  return /\S$/.test(prior ?? "") ? null : { open: true, from, query: "" };
 }
 
 /**
@@ -86,16 +104,22 @@ function track(
     ? head - 1 - prev.query.length
     : tr.mapping.map(prev.from, -1);
   if (!selection.empty || from < 0 || head <= from) return CLOSED;
-  if (head > doc.resolve(from).end() || doc.textBetween(from, head)[0] !== "/")
-    return CLOSED;
-  const query = doc.textBetween(from + 1, head);
-  // "1 / 2", "/usr/bin", a sentence: text, not a block query.
-  if (query.length > SLASH_MAX_QUERY || /^\s|\/|\s\s/.test(query)) {
+  const mark = prev.kind ? "[[" : "/";
+  const at = from + mark.length;
+  if (head < at || head > doc.resolve(from).end()) return CLOSED;
+  const query = doc.textBetween(at, head);
+  // "1 / 2", "/usr/bin", a sentence: text, not a query. "]" ends a link
+  // query ("[[x]]" stays text), and titles run longer than block names.
+  if (
+    doc.textBetween(from, at) !== mark ||
+    query.length > (prev.kind ? 96 : SLASH_MAX_QUERY) ||
+    /^\s|\s\s|[/[\]]/.test(query)
+  ) {
     return CLOSED;
   }
   return from === prev.from && query === prev.query
     ? prev
-    : { open: true, from, query };
+    : { ...prev, from, query };
 }
 
 export const SlashTrigger = Extension.create({
@@ -110,8 +134,7 @@ export const SlashTrigger = Extension.create({
           init: () => CLOSED,
           apply(tr, prev, _old, state) {
             if (!prev.open) {
-              const from = editor.isEditable ? typedSlash(tr, state) : null;
-              return from === null ? prev : { open: true, from, query: "" };
+              return (editor.isEditable && typedSlash(tr, state)) || prev;
             }
             if (tr.getMeta(slashTriggerKey) || tr.getMeta("blur")) {
               return CLOSED;
