@@ -6,17 +6,27 @@
  * - runs one call at a time per window, so at most one of its calls is
  *   ever ahead of another window's save;
  * - waits in a short queue, refused past `maxPending`;
- * - spends a row budget before it runs (a call's rows, at least 1);
- * - spends a time budget after it runs (the call's measured time), and is
- *   refused while the window has none left. Rows alone don't price the
- *   work: a sidebar read or a folder trash touches the whole library or
- *   subtree whatever the request names.
+ * - is refused while the window has no time budget left; otherwise spends
+ *   its rows (at least 1) from a row budget, refused past it;
+ * - spends its time after it runs: the worker's own time on the request
+ *   (the reply's `ms`, through the meter), so a call is never charged for
+ *   the queue it waited in behind other windows' work; wall time only
+ *   when no worker time comes back (tests, the dev host). Rows alone
+ *   don't price the work: a sidebar read or a folder trash touches the
+ *   whole library or subtree whatever the request names;
+ * - gives up waiting after `timeoutMs`, so a reply that never comes (a
+ *   hung worker) can't stop the window's queue forever. The caller gets
+ *   {@link TIMED_OUT}; a late reply is dropped.
  * Saves themselves (`doc.append`, `doc.compact`, `doc.close`) never queue
- * here. Pure: the clock is injected.
+ * here. Pure: the clock and timers are injected.
  */
 import { FixedWindowLimiter } from "./rate-limit";
 
 export const REFUSED: unique symbol = Symbol("window-work-refused");
+export const TIMED_OUT: unique symbol = Symbol("window-work-timed-out");
+
+/** The worker's own time on a call, filled in by the storage client. */
+export type WorkMeter = { ms?: number };
 
 export type WindowWorkOptions = {
   /** Calls a window may have queued or running. */
@@ -26,7 +36,10 @@ export type WindowWorkOptions = {
   /** Measured milliseconds per window of time. */
   timeMs: number;
   windowMs: number;
+  /** How long a running call may take before the queue moves on. */
+  timeoutMs: number;
   now?: () => number;
+  setTimer?: (ms: number, run: () => void) => () => void;
   /** Once per window of time, when a window is first refused. */
   onRefused?: (windowId: number, reason: "pending" | "rows" | "time") => void;
 };
@@ -37,10 +50,17 @@ export class WindowWork {
   private readonly rows: FixedWindowLimiter;
   private readonly time: FixedWindowLimiter;
   private readonly now: () => number;
+  private readonly setTimer: (ms: number, run: () => void) => () => void;
   private readonly logged: FixedWindowLimiter;
 
   constructor(private readonly options: WindowWorkOptions) {
     this.now = options.now ?? (() => performance.now());
+    this.setTimer =
+      options.setTimer ??
+      ((ms, run) => {
+        const timer = setTimeout(run, ms);
+        return () => clearTimeout(timer);
+      });
     this.rows = new FixedWindowLimiter(
       options.rows,
       options.windowMs,
@@ -60,30 +80,39 @@ export class WindowWork {
   }
 
   /**
-   * Runs `task` after the window's earlier calls, or answers
-   * {@link REFUSED} at once (queue full, rows or time spent) or when its
-   * turn comes (time spent meanwhile).
+   * Runs `task` after the window's earlier calls. Answers {@link REFUSED}
+   * at once (queue full, no time left, rows spent) or when its turn comes
+   * (time spent meanwhile), and {@link TIMED_OUT} when it ran too long.
    */
   run<T>(
     windowId: number,
     rows: number,
-    task: () => Promise<T>,
-  ): Promise<T | typeof REFUSED> {
+    task: (meter: WorkMeter) => Promise<T>,
+  ): Promise<T | typeof REFUSED | typeof TIMED_OUT> {
     if (this.pendingOf(windowId) >= this.options.maxPending)
       return Promise.resolve(this.refuse(windowId, "pending"));
-    if (this.rows.take(windowId, rows) !== "ok")
-      return Promise.resolve(this.refuse(windowId, "rows"));
     if (!this.hasTime(windowId))
       return Promise.resolve(this.refuse(windowId, "time"));
+    if (this.rows.take(windowId, rows) !== "ok")
+      return Promise.resolve(this.refuse(windowId, "rows"));
     this.pending.set(windowId, this.pendingOf(windowId) + 1);
     const before = this.chains.get(windowId) ?? Promise.resolve();
     const result = before.then(async () => {
       if (!this.hasTime(windowId)) return this.refuse(windowId, "time");
       const start = this.now();
+      const meter: WorkMeter = {};
+      let cancel = () => {};
+      const timedOut = new Promise<typeof TIMED_OUT>((resolve) => {
+        cancel = this.setTimer(this.options.timeoutMs, () =>
+          resolve(TIMED_OUT),
+        );
+      });
       try {
-        return await task();
+        return await Promise.race([task(meter), timedOut]);
       } finally {
-        this.time.take(windowId, Math.max(0, this.now() - start));
+        cancel();
+        const wall = Math.max(0, this.now() - start);
+        this.time.take(windowId, meter.ms ?? wall);
       }
     });
     const settled = result.then(

@@ -15,6 +15,7 @@ import type { StorageErrorEnvelope } from "./engine/errors";
 import type { LibraryStatus } from "./engine/library";
 import type { IndexChange } from "./engine/library-index";
 import {
+  type CallMeter,
   type StorageMessage,
   type StorageOp,
   type StorageOps,
@@ -33,7 +34,11 @@ export class StorageCallError extends Error {
   }
 }
 
-type Pending = { resolve(value: unknown): void; reject(error: Error): void };
+type Pending = {
+  resolve(value: unknown): void;
+  reject(error: Error): void;
+  meter?: CallMeter;
+};
 
 export type StorageClientEvents = {
   onIndexChanged?: (rev: number, changes: IndexChange[]) => void;
@@ -64,6 +69,8 @@ export class StorageClient {
         const pending = this.pending.get(message.id);
         if (!pending) return;
         this.pending.delete(message.id);
+        if (pending.meter && message.ms !== undefined)
+          pending.meter.ms = message.ms;
         if (message.result.ok) pending.resolve(message.result.value);
         else pending.reject(new StorageCallError(message.result.error));
       } else if (message.type === "index_changed") {
@@ -121,9 +128,15 @@ export class StorageClient {
     });
   }
 
+  /**
+   * Sends one request. With `meter`, the reply's own time on the worker
+   * (`ms`) is written there: main charges a window for what its request
+   * cost, not for the queue it waited in.
+   */
   call<K extends StorageOp>(
     op: K,
     args: StorageOps[K]["args"],
+    meter?: CallMeter,
   ): Promise<StorageOps[K]["result"]> {
     if (this.closing && op !== "shutdown")
       return Promise.reject(
@@ -138,6 +151,7 @@ export class StorageClient {
       this.pending.set(id, {
         resolve: resolve as (value: unknown) => void,
         reject,
+        meter,
       });
       this.worker.postMessage({ id, op, args }, transferablesOf(args));
     });

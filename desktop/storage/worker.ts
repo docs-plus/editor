@@ -226,8 +226,10 @@ port.on("message", (request: StorageRequest) => {
     void shutDown(open, request);
     return;
   }
+  const started = performance.now();
   const result = dispatch(open, request);
-  post({ type: "reply", id: request.id, result });
+  const ms = performance.now() - started;
+  post({ type: "reply", id: request.id, result, ms });
   announceChanges(open);
 });
 

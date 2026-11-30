@@ -133,6 +133,9 @@ export type StorageOps = {
 
 export type StorageOp = keyof StorageOps;
 
+/** Filled in when a call's reply arrives: the worker's own time on it. */
+export type CallMeter = { ms?: number };
+
 export type Result<T> =
   | { ok: true; value: T }
   | { ok: false; error: StorageErrorEnvelope };
@@ -146,7 +149,11 @@ export type StorageRequest = {
 export type StorageMessage =
   | { type: "ready"; status: LibraryStatus; openMs: number }
   | { type: "open_failed"; error: StorageErrorEnvelope }
-  | { type: "reply"; id: number; result: Result<unknown> }
+  /**
+   * `ms`: how long the worker spent on this request itself, not counting
+   * the time it waited behind others (main charges it to the window).
+   */
+  | { type: "reply"; id: number; result: Result<unknown>; ms?: number }
   /** Metadata changed (architecture §7 `index.changed`); main fans it out. */
   | { type: "index_changed"; rev: number; changes: IndexChange[] };
 
