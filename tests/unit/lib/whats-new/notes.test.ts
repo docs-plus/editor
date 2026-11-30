@@ -8,6 +8,7 @@ import {
   channelOf,
   compareVersions,
   formatReleaseDate,
+  isSecurityRelease,
   MAX_BULLETS,
   parseInline,
   parseReleaseNotes,
@@ -113,5 +114,21 @@ describe("versions", () => {
     expect(channelOf("1.0.0")).toBe("Stable");
     expect(versionAnchor("1.2.0-beta.1")).toBe("1-2-0-beta-1");
     expect(formatReleaseDate("2026-12-08")).toBe("8 December 2026");
+  });
+});
+
+describe("isSecurityRelease", () => {
+  test("a bullet that starts with **Security:** marks the release", () => {
+    const parsed = parseReleaseNotes(
+      GOOD.replace(
+        "- **Report a Problem**",
+        "- **Security:** fixes a crash.\n- **Report a Problem**",
+      ),
+    );
+    if (!parsed.ok) throw new Error(parsed.problems.join("; "));
+    expect(isSecurityRelease(parsed.notes)).toBe(true);
+    const plain = parseReleaseNotes(GOOD);
+    if (!plain.ok) throw new Error(plain.problems.join("; "));
+    expect(isSecurityRelease(plain.notes)).toBe(false);
   });
 });

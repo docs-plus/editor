@@ -9,16 +9,19 @@ import {
 
 /**
  * Every notes file in `desktop/whats-new/`, newest first. Build time only
- * (a server component of the static export). A file that doesn't parse
- * fails the build: the unit tests catch it first.
+ * (server components of the static export and `/releases`). A file that
+ * doesn't parse fails the build: the unit tests catch it first.
+ *
+ * The paths are written out from `process.cwd()` so Next's file tracing
+ * sees one folder; a path built from a parameter traces the whole project.
  */
-export function readBundledNotes(
-  dir = join(process.cwd(), "desktop/whats-new"),
-): ReleaseNotes[] {
+export function readBundledNotes(): ReleaseNotes[] {
   const releases: ReleaseNotes[] = [];
-  for (const file of readdirSync(dir)) {
+  for (const file of readdirSync(join(process.cwd(), "desktop", "whats-new"))) {
     if (!file.endsWith(".md") || file === "README.md") continue;
-    const result = parseReleaseNotes(readFileSync(join(dir, file), "utf8"));
+    const result = parseReleaseNotes(
+      readFileSync(join(process.cwd(), "desktop", "whats-new", file), "utf8"),
+    );
     if (!result.ok) throw new Error(`${file}: ${result.problems.join("; ")}`);
     releases.push(result.notes);
   }

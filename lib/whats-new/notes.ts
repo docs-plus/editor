@@ -151,6 +151,14 @@ export function parseReleaseNotes(source: string): ParseResult {
   };
 }
 
+/** A security release: a bullet that starts with **Security:** (strategy §5.7). */
+export function isSecurityRelease(release: ReleaseNotes): boolean {
+  return release.bullets.some((runs) => {
+    const first = runs[0];
+    return first?.kind === "strong" && /^Security:?$/.test(first.text.trim());
+  });
+}
+
 function compareIdentifiers(a: string, b: string): number {
   const numeric = /^\d+$/;
   if (numeric.test(a) && numeric.test(b)) return Number(a) - Number(b);

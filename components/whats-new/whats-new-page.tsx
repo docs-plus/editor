@@ -1,30 +1,11 @@
-import {
-  formatReleaseDate,
-  type Inline,
-  type ReleaseNotes,
-  versionAnchor,
-} from "@/lib/whats-new/notes";
+import type { ReleaseNotes } from "@/lib/whats-new/notes";
+
+import { ReleaseSection } from "./release-section";
 
 import "./whats-new.css";
 
 const CHANGELOG_URL =
   "https://github.com/docs-plus/editor/blob/main/CHANGELOG.md";
-
-function Runs({ runs }: { runs: Inline[] }) {
-  return runs.map((run, index) => {
-    const key = `${index}-${run.kind}`;
-    if (run.kind === "strong") return <strong key={key}>{run.text}</strong>;
-    // A plain link: main sends a click on it to the system browser
-    // (`session-hardening.ts`), and the window itself never navigates.
-    if (run.kind === "link")
-      return (
-        <a key={key} href={run.href}>
-          {run.text}
-        </a>
-      );
-    return <span key={key}>{run.text}</span>;
-  });
-}
 
 /**
  * Help › What's New (test and release strategy §5.4; onboarding design
@@ -41,29 +22,7 @@ export function WhatsNewPage({ releases }: { releases: ReleaseNotes[] }) {
         </p>
       ) : (
         releases.map((release) => (
-          <section
-            key={release.version}
-            className="wn-release"
-            aria-labelledby={versionAnchor(release.version)}
-          >
-            <h2 id={versionAnchor(release.version)} className="wn-version">
-              TinyDocy {release.version}
-            </h2>
-            <p className="wn-meta">
-              <time dateTime={release.date}>
-                {formatReleaseDate(release.date)}
-              </time>
-              <span className="wn-channel">{release.channel}</span>
-            </p>
-            <ul className="wn-list">
-              {release.bullets.map((runs) => (
-                <li key={runs.map((run) => run.text).join("")}>
-                  <Runs runs={runs} />
-                </li>
-              ))}
-            </ul>
-            <p className="wn-formats">{release.formats}</p>
-          </section>
+          <ReleaseSection key={release.version} release={release} />
         ))
       )}
       <p className="wn-footer">

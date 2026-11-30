@@ -25,14 +25,20 @@
 }
 
 .wn-release {
-  padding-block: 16px;
+  padding-block: 20px;
   border-top: 1px solid var(--border);
 }
 
-.wn-version {
+/* Two classes, so it wins over the site page's `h2` margins on /releases. */
+.wn-release .wn-version {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
+}
+
+/* /releases: a page heading size in the website's wider column. */
+.site-page-content .wn-release .wn-version {
+  font-size: 1.25rem;
 }
 
 .wn-meta {
@@ -51,6 +57,12 @@
   font-size: 11px;
   font-weight: 500;
   line-height: 18px;
+}
+
+/* A security release (brand design §4.4, strategy §5.7). */
+.wn-security {
+  border-color: currentColor;
+  color: var(--primary-ink, var(--foreground));
 }
 
 .wn-list {
