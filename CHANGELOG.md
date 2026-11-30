@@ -9,6 +9,20 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Markdown paste: the replay's slice in a named helper
+
+- **Refactor:** the replayed paste's slice (the worker's, or a main-thread
+  parse for inline HTML) is chosen by `replaySlice` in
+  `extensions/markdown-paste/markdown-paste-rule.ts` instead of a nested
+  ternary. No behaviour change. A unit test now covers the inline-HTML
+  path.
+- **Editor chunk:** +3 B gz with no editor code: the editor's loader list
+  names the rule's lazy chunk, whose content hash changed (clean A/B
+  builds, +19,882 → +19,885 B on `main` at `c57b825`). A D23 ledger line
+  (`EDITOR_CHUNK_LEDGER_BYTES` 5,117 → 5,120 B).
+
+**Deploy:** none.
+
 ### Paint format: the pill stays put when an early brush press arms
 
 #### Fixed
