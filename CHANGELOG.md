@@ -9,6 +9,48 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop P2.9b: the Settings window, backups and Restore This Version
+
+The packaged app gets its Settings window (UX §7; preferences design §4.1,
+§4.6, §4.7) and restores a document to a daily snapshot with Undo (UX
+§5.5). Desktop only: the web build is unchanged (Settings is a page of
+the desktop export, styled in plain CSS outside Tailwind's sources).
+
+#### Added
+
+- **Desktop:** Settings… (⌘, and the app menu on macOS, File on Windows
+  and Linux) opens one Settings window, 680 px wide, on the last pane used
+  or the one its opener names. A vertical tablist (↑ ↓ Home End) holds
+  General, Page, Writing, Storage and About; Esc or ⌘W closes it. Every
+  change applies at once in every window, and General, Page and Writing
+  end with Reset to defaults, with Undo on the pill.
+- **Desktop:** General: Appearance (System, Light, Dark) and Interface zoom
+  (75–200 %), which main keeps in the library (`meta('prefs')`) and applies
+  to every window (`nativeTheme.themeSource`, the zoom factor). ⋯ › Switch
+  theme now sets the app's Appearance too.
+- **Desktop:** Page: the Page popover's Style, Text size, Width and Spacing,
+  for all documents on this computer. Writing: spelling (not on Linux yet,
+  #100), smart quotes, the simplified toolbar, Remember my place, and
+  Forget my formatting choices… with Undo.
+- **Desktop:** Storage: the library folder with Show in Finder, the daily
+  snapshots ("7 kept · last taken today."), Back up now (takes today's
+  snapshot at once, in the copy thread) and Show snapshots. About: the
+  versions, Copy Version Info, and links to the licence, source code,
+  release notes and privacy policy.
+- **Desktop:** Daily Snapshots… has Restore This Version: the day's content
+  becomes the document's again as one edit the editor's undo tracks, and
+  the pill says "Restored “Q4 plan” to how it was yesterday." with Undo.
+- **Desktop:** IPC `prefs.get`, `prefs.set`, `settings.open`,
+  `backup.status`, `backup.now`, `backup.showSnapshots` and `app.about`
+  (calls), `prefs.changed` and `settings.pane` (events), and storage ops
+  `readPrefs`, `writePrefs` and `backupNow`. The Settings window may call
+  only these, `app.hello`, `shell.openLink` and `shell.reveal`.
+
+#### Changed
+
+- **Desktop:** a zoom key or gesture now resets to the interface zoom, not
+  to 100 %.
+
 ### Desktop P2.9a: window chrome and the native menu
 
 The packaged app gets each OS's window chrome and a full native menu (UX

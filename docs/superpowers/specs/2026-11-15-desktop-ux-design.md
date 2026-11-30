@@ -771,6 +771,12 @@ The [preferences design](2026-11-16-preferences-design.md) §4.1 owns the full l
 | **About** | Version, build, channel, `format_version`, Electron/Chrome/Node versions | Text + [Copy Version Info] | — |
 | | Licence (MIT), Third-party notices (including the bundled fonts' OFL), Source code, Release notes, Privacy policy | Links (bundled pages for notices; external links open the browser) | — |
 
+**As built in P2.9b (#TBD).** The window, its tablist, General (Appearance, Interface zoom), Page (the Page popover's Style, Text size, Width and Spacing), Writing (all rows; spelling disabled on Linux while #100 stands), Storage and About, with Reset to defaults and Undo on General, Page and Writing. Differences from the table, until the work they wait on lands:
+- **General:** "When TinyDocy opens" and "Show recent documents in the Dock" wait for window restore and the Dock menu; "Your name and colour" for Live.
+- **Page:** Font and Letter spacing come with P2.9c-2's rest; "Show the outline" stays per window (⋯ and View) until it updates open windows live; the "documents have their own width" line comes with per-document width.
+- **Storage:** Backups are the library's daily snapshots (D-A6): status, **Back up now** (today's snapshot at once) and **Show snapshots**. The readable backup folder, its [Change…], **Restore from backup…**, Export all… and the Trash line come with P2.8b's mirror and P2.7's Trash count. Restoring one document is **Restore This Version** in its Daily Snapshots… dialog (§5.5), with Undo.
+- **Updates** arrives with P3.3. Spelling languages wait for bundled dictionaries.
+
 Reading mode is not a setting: it is per window, from View › Reading Mode (⌥⌘R) and the Page popover, and it resets when the window closes. Hide Comments is per window too.
 
 **Not a setting, on purpose:**
