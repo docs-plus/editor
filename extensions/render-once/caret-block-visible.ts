@@ -50,15 +50,18 @@ function caretBlockStarts(state: EditorState): number[] {
  * An empty block has no letter, so `dir="auto"` makes it left to right and
  * the caret jumps sides after Enter in a Persian paragraph (P2.13). While
  * the caret's empty text block has no stored direction, it takes the
- * direction of the nearest text before it that has one: the start of the
- * block when that is right to left, else -1. Decoration only, never stored.
+ * direction of the nearest text before it that has one, up to 20 text
+ * blocks back: the start of the block when that is right to left, else -1.
+ * Decoration only, never stored.
  */
 function rtlCaretStart(state: EditorState): number {
   const { $from, empty } = state.selection;
   const block = $from.parent;
   // `dir` is undefined where blocks have none (code), set when stored.
   if (!empty || block.content.size || block.attrs.dir !== null) return -1;
-  for (let $pos = $from; $pos.depth; ) {
+  // At most 20 text blocks back: a long run of empty lines is not worth a
+  // walk on every caret move.
+  for (let $pos = $from, left = 20; left--; ) {
     const previous = Selection.findFrom(
       state.doc.resolve($pos.before()),
       -1,
