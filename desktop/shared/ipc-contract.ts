@@ -43,6 +43,7 @@ import {
   MAX_DERIVED_TEXT,
   MAX_DOC_BYTES,
   MAX_DOC_SCHEMA,
+  MAX_ERROR_CODE_LENGTH,
   MAX_LIBRARY_ITEMS,
   MAX_LINK_LENGTH,
   MAX_NAME_LENGTH,
@@ -365,6 +366,25 @@ export const calls = {
     req: obj({ docId: safeId, atSeq: int(), rows: derivedRows }),
     res: "ok" as "ok" | "stale" | "gone",
   },
+  /**
+   * Renames a document through the window that holds it (G4): main sends
+   * that window `doc.renameRequested` and answers with its reply, without
+   * bringing it forward. `forwarded: false` when no other window holds it,
+   * so the caller renames through its own session.
+   */
+  "doc.rename": {
+    req: obj({ docId: uuid, title: str(MAX_TITLE_LENGTH) }),
+    res: {} as { forwarded: boolean },
+  },
+  /** The holder's answer to `doc.renameRequested`. */
+  "doc.renamed": {
+    req: obj({
+      requestId: int(1),
+      ok: bool,
+      code: opt(str(MAX_ERROR_CODE_LENGTH)),
+    }),
+    res: null,
+  },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;
@@ -409,6 +429,15 @@ export const events = {
    * derive queue's duty cycle (offline revision §4.3).
    */
   "app.focusChanged": obj({ focused: bool }),
+  /**
+   * Another window asks this one, which holds `docId`, to rename it
+   * through its session (`doc.rename`); answer with `doc.renamed`.
+   */
+  "doc.renameRequested": obj({
+    requestId: int(1),
+    docId: uuid,
+    title: str(MAX_TITLE_LENGTH),
+  }),
 } as const satisfies Record<string, Guard<unknown>>;
 
 export type EventChannel = keyof typeof events;

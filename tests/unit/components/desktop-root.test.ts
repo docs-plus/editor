@@ -1,15 +1,19 @@
 /**
  * DesktopRoot's dev-bridge retry (a reload's `load` may reach the storage
  * host before the old connection's close has released the document), and
- * the library's rename through the session (G4).
+ * the library's rename through the session (G4), forwarded to the window
+ * that holds the document when another window renames it.
  */
 import { describe, expect, it } from "bun:test";
 
 import {
+  answerRenameRequests,
+  renameAcrossWindows,
   renameThroughSession,
   reportLibraryError,
   retryWhileReleasing,
 } from "@/components/desktop/desktop-root";
+import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { getNotice } from "@/lib/announce";
 import {
   describeDoc,
@@ -139,5 +143,79 @@ describe("reportLibraryError", () => {
     } finally {
       console.warn = warn;
     }
+  });
+});
+
+describe("renames across windows", () => {
+  function bridge(answers: Record<string, unknown>) {
+    const sent: Array<{ channel: string; args: unknown }> = [];
+    const listeners = new Map<string, (payload: unknown) => unknown>();
+    const fake = {
+      build: "test",
+      invoke: async (channel: string, args: unknown) => {
+        sent.push({ channel, args });
+        return answers[channel] ?? { ok: true, value: null };
+      },
+      on: (channel: string, listener: (payload: unknown) => unknown) => {
+        listeners.set(channel, listener);
+        return () => listeners.delete(channel);
+      },
+    } as unknown as TinydocyBridge;
+    return { fake, sent, listeners };
+  }
+
+  it("renames here when main didn't forward it", async () => {
+    const { fake } = bridge({
+      "doc.rename": { ok: true, value: { forwarded: false } },
+    });
+    const here: Array<[string, string]> = [];
+    await renameAcrossWindows(fake, async (id, title) => {
+      here.push([id, title]);
+    })("doc", "New");
+    expect(here).toEqual([["doc", "New"]]);
+  });
+
+  it("leaves it to the holder when main forwarded it, and reports a refusal", async () => {
+    const forwarded = bridge({
+      "doc.rename": { ok: true, value: { forwarded: true } },
+    });
+    const here: string[] = [];
+    await renameAcrossWindows(forwarded.fake, async (id) => {
+      here.push(id);
+    })("doc", "New");
+    expect(here).toEqual([]);
+
+    const refused = bridge({
+      "doc.rename": {
+        ok: false,
+        error: { code: "library_unavailable", retryable: true },
+      },
+    });
+    const error = await renameAcrossWindows(refused.fake, async () => {})(
+      "doc",
+      "New",
+    ).catch((e) => e);
+    expect((error as { code: string }).code).toBe("library_unavailable");
+  });
+
+  it("the holder renames through its session and answers main", async () => {
+    const { fake, sent, listeners } = bridge({});
+    const off = answerRenameRequests(fake, async (id, title) => {
+      if (title === "bad")
+        throw Object.assign(new Error("ro"), { code: "library_read_only" });
+      expect(id).toBe("doc");
+    });
+    const request = listeners.get("doc.renameRequested");
+    await request?.({ requestId: 4, docId: "doc", title: "New" });
+    await request?.({ requestId: 5, docId: "doc", title: "bad" });
+    expect(sent).toEqual([
+      { channel: "doc.renamed", args: { requestId: 4, ok: true } },
+      {
+        channel: "doc.renamed",
+        args: { requestId: 5, ok: false, code: "library_read_only" },
+      },
+    ]);
+    off();
+    expect(listeners.has("doc.renameRequested")).toBe(false);
   });
 });

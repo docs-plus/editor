@@ -67,3 +67,5 @@ export const MAX_DERIVED_TEXT = 160;
 export const MAX_DERIVED_CONTEXT = 240;
 /** Ids the derive queue skips (`MAX_FAILED` in `lib/links/derive-queue.ts`). */
 export const MAX_DERIVE_SKIP = 500;
+/** An error code a window reports back (`doc.renamed`); main keeps only known codes. */
+export const MAX_ERROR_CODE_LENGTH = 40;

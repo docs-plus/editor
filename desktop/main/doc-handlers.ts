@@ -31,6 +31,10 @@ import type { StorageOp, StorageOps } from "../storage/protocol";
 import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
 import type { SafeFields } from "./diagnostics";
 import type { OpenDocRegistry } from "./registry";
+import {
+  createRenameForwarding,
+  type RenameRequest,
+} from "./rename-forwarding";
 import { REFUSED, WindowWork } from "./window-work";
 
 export type StorageCall = <K extends StorageOp>(
@@ -61,6 +65,8 @@ export type DocHandlerDeps = {
    * document is gone, or the window asked too often).
    */
   openWindow?: (windowId: number, docId: string) => Promise<boolean>;
+  /** Sends `doc.renameRequested` to the holder; false if it is gone. */
+  sendRenameRequest?: (windowId: number, request: RenameRequest) => boolean;
   /** Main's diagnostics ring (refusals, a window out of its library budget). */
   log?: (event: string, fields?: SafeFields) => void;
   /** Whether any app window has focus (`app.hello`, then `app.focusChanged`). */
@@ -117,12 +123,23 @@ export type DocHandlers = {
 export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
   const greeted = new Set<number>();
   const derive = createDeriveHandlers(deps);
+  const renames = createRenameForwarding({
+    registry: deps.registry,
+    send: (windowId, request) =>
+      deps.sendRenameRequest?.(windowId, request) ?? false,
+  });
   /**
    * Each window's page generation: a reset (reload, crash) moves it on, so
    * a reply the old page was waiting for can't touch the new page's claims.
    */
   const generations = new Map<number, number>();
-  const handlers = createRawHandlers(deps, greeted, derive, generations);
+  const handlers = createRawHandlers(
+    deps,
+    greeted,
+    derive,
+    renames,
+    generations,
+  );
   return {
     handlers,
     dispatch(channel, windowId, raw) {
@@ -133,6 +150,7 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
     forgetWindow(windowId) {
       greeted.delete(windowId);
       derive.forgetWindow(windowId);
+      renames.forgetWindow(windowId);
       generations.set(windowId, (generations.get(windowId) ?? 0) + 1);
     },
   };
@@ -142,6 +160,7 @@ function createRawHandlers(
   deps: DocHandlerDeps,
   greeted: Set<number>,
   derive: DeriveHandlers,
+  renames: ReturnType<typeof createRenameForwarding>,
   generations: Map<number, number> = new Map(),
 ): Record<CallChannel, DocHandler> {
   const { registry, call, focusWindow } = deps;
@@ -316,5 +335,17 @@ function createRawHandlers(
 
     "derive.next": derive["derive.next"],
     "derive.put": derive["derive.put"],
+
+    "doc.rename": typed("doc.rename", (windowId, { docId, title }) =>
+      renames.request(windowId, docId, title),
+    ),
+
+    "doc.renamed": typed(
+      "doc.renamed",
+      async (windowId, { requestId, ok: done, code }) =>
+        renames.answer(windowId, requestId, done, code)
+          ? ok(null)
+          : fail("forbidden"),
+    ),
   };
 }

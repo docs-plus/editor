@@ -230,6 +230,12 @@ function start(): void {
     },
     log: (event, fields) => diagnostics.log(event, fields),
     appFocused: isAppFocused,
+    sendRenameRequest: (windowId, request) => {
+      const contents = windows.get(windowId)?.webContents;
+      if (!contents) return false;
+      contents.send("doc.renameRequested", request);
+      return true;
+    },
   });
 
   const focusOrCreate = () => {
