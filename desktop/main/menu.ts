@@ -111,7 +111,16 @@ export class AppMenu {
    * Help › Report a Problem… (P3.4): the native dialog, then the mail app
    * or the issue form. Only versions go out, never document content.
    */
+  private reporting = false;
+
   private async reportProblem(): Promise<void> {
+    // One dialog at a time: a second click (or a stuck key) while it shows
+    // does nothing (#239 review).
+    if (this.reporting) {
+      diagnostics.log("report_already_open");
+      return;
+    }
+    this.reporting = true;
     const options = reportDialog(FEEDBACK_EMAIL !== null);
     const parent = this.deps.focusedWindow();
     const box = {
@@ -140,6 +149,8 @@ export class AppMenu {
       if (url) openFromMain(url);
     } catch {
       diagnostics.log("report_failed");
+    } finally {
+      this.reporting = false;
     }
   }
 

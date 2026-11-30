@@ -152,6 +152,51 @@ test("Report a Problem: email by default, GitHub, or nothing", async () => {
   const issue = new URL(urls[1] ?? "");
   expect(issue.searchParams.get("template")).toBe("desktop-bug.yml");
   expect(issue.searchParams.get("version")).toBe(version);
+  expect(issue.searchParams.get("os")).toMatch(/^(macOS|Windows|Linux) /);
+});
+
+test("Report a Problem shows one dialog at a time", async () => {
+  current = await launch({ env: { TINYDOCY_EXTERNAL_OPEN: "open" } });
+  const launched = current;
+  await documentWindow(launched);
+  // A dialog that stays open until the test answers it.
+  await launched.app.evaluate(({ dialog }) => {
+    const state = globalThis as {
+      __shown?: number;
+      __answer?: (value: {
+        response: number;
+        checkboxChecked: boolean;
+      }) => void;
+    };
+    state.__shown = 0;
+    dialog.showMessageBox = (() => {
+      state.__shown = (state.__shown ?? 0) + 1;
+      return new Promise((resolve) => {
+        state.__answer = resolve;
+      });
+    }) as unknown as typeof dialog.showMessageBox;
+  });
+  const shown = () =>
+    launched.app.evaluate(() => (globalThis as { __shown?: number }).__shown);
+  await clickMenu(launched, "help.report");
+  await clickMenu(launched, "help.report");
+  await expect.poll(shown).toBe(1);
+  // Cancel it; the next click shows a dialog again.
+  await launched.app.evaluate(() => {
+    const state = globalThis as {
+      __answer?: (value: {
+        response: number;
+        checkboxChecked: boolean;
+      }) => void;
+    };
+    state.__answer?.({ response: -1, checkboxChecked: false });
+  });
+  await expect
+    .poll(async () => {
+      await clickMenu(launched, "help.report");
+      return shown();
+    })
+    .toBe(2);
 });
 
 test("Report a Problem without an alias offers GitHub only", async () => {

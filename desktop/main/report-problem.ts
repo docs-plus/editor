@@ -20,10 +20,12 @@ import { REPORT_URL } from "../shared/app-identity";
 
 /**
  * A plain address only: no display name, no `?` or `&` that could add
- * `mailto:` headers (cc, bcc, body), no spaces or angle brackets.
+ * `mailto:` headers (cc, bcc, body), no spaces or angle brackets, and no
+ * `%`: a mail app decodes `%0D%0A` or `%3F` in the address into a header
+ * break or a `?` (#239 review).
  */
 const EMAIL =
-  /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+$/;
+  /^[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+$/;
 
 /** The validated alias, or null when it is unset or unusable. */
 export function feedbackAddress(raw: string | undefined): string | null {
@@ -93,8 +95,26 @@ export function reportMailto(to: string, context: ReportContext): string {
   return `mailto:${to}?subject=${subject}&body=${body}`;
 }
 
-export function reportIssueUrl(version: string): string {
-  return `${REPORT_URL}&version=${encodeURIComponent(version)}`;
+/**
+ * The `desktop-bug` form's OS dropdown option for this machine. A prefill
+ * must match an option's label exactly, so this picks one rather than
+ * sending `osLine()`: Windows 11 reports itself as 10.0 with build 22000
+ * or later.
+ */
+export function formOs(context: ReportContext): string {
+  if (context.platform === "darwin")
+    return context.arch === "arm64" ? "macOS (Apple silicon)" : "macOS (Intel)";
+  if (context.platform === "win32") {
+    const build = Number(context.osVersion.split(".")[2] ?? 0);
+    return build >= 22000 ? "Windows 11" : "Windows 10";
+  }
+  return "Linux (other)";
+}
+
+export function reportIssueUrl(context: ReportContext): string {
+  const version = encodeURIComponent(context.version);
+  const os = encodeURIComponent(formOs(context));
+  return `${REPORT_URL}&version=${version}&os=${os}`;
 }
 
 export type ReportChoice = "email" | "github" | "cancel";
@@ -145,6 +165,6 @@ export function reportTarget(
   context: ReportContext,
 ): string | null {
   if (choice === "email" && to) return reportMailto(to, context);
-  if (choice === "github") return reportIssueUrl(context.version);
+  if (choice === "github") return reportIssueUrl(context);
   return null;
 }
