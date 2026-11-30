@@ -476,6 +476,7 @@ export const calls = {                           // renderer → main (ipcRender
   "prefs.get": …, "prefs.set": …,                 // P2.9b; main validates against lib/prefs/schema.ts and stores meta('prefs')
   "asset.put": …, "asset.has": …, "asset.ensure": …, "asset.recount": …,  // P2.6b; main re-hashes and sniffs every put
   "view.get": …, "view.setWidth": …,              // P2.9c-2 (#262); a document's own page width in doc_view: any document window reads (metered), the holder writes
+  "view.widthCount": …, "view.resetWidths": …, "view.undoResetWidths": …,  // Settings window only; Settings › Page "Reset them", Undo from main's memory; event "view.widthsChanged" to document windows
 } as const;
 export const events = {                          // main → renderer (webContents.send)
   "index.changed": obj({ rev: int(), fromRev: int(), changes: arr(IndexChange) }), "app.health": Health,  // at most one per second during a burst, spanning fromRev…rev (index-fanout.ts, T22)

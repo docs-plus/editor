@@ -9,6 +9,20 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: reset every document's own width
+
+#### Added
+
+- **Settings › Page (preferences §4.6, §5.8):** under Width, "3 documents
+  have their own width." with **Reset them**, which makes every document
+  follow the default width in one step; the pill says "3 documents now use
+  your default width." with Undo, and open documents change at once. The
+  reset and its Undo are Settings-window-only channels; main keeps the
+  removed widths for Undo. Reset to defaults now says that documents with
+  their own width keep it.
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
 ### Desktop: a page width per document
 
 #### Added
