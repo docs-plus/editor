@@ -15,6 +15,10 @@ approves the run. `sign` checks out nothing and installs nothing of its own:
 - **macOS** uses only the runner's own tools:
   1. It imports the Developer ID Application certificate into a temporary
      keychain and checks there is exactly one identity for `APPLE_TEAM_ID`.
+     `security import` takes the `.p12` password only as a command-line
+     argument. The runner is single-use and the value is masked in the log.
+     The `.p12` file is deleted when the step ends, and the keychain is
+     deleted even if the import fails.
   2. For each DMG it makes a writable copy and signs the app inside out:
      every Mach-O file, then each framework and helper, then the app. Every
      signature carries the hardened runtime and a secure timestamp, and the
@@ -28,13 +32,26 @@ approves the run. `sign` checks out nothing and installs nothing of its own:
      hardened runtime, and `spctl` must report "Notarized Developer ID" for
      the app and accept the DMG.
   7. It deletes the keychain, even on failure.
-- **Windows** signs `*-setup.exe` with Azure Artifact Signing over OIDC:
-  `azure/login`, then `azure/artifact-signing-action`. These are the only
-  actions a job with secrets may use besides artifact upload and download
-  (`workflow-permissions.test.ts`). The signing action fetches Microsoft's
-  pinned signing tools, never from the Actions cache. No Windows secret is
-  stored. The job then checks that the signature is valid and timestamped,
-  and that its certificate CN is exactly `WINDOWS_PUBLISHER_NAME`.
+- **Windows** signs `*-setup.exe` with Azure Artifact Signing over OIDC,
+  using the runner's own `signtool`:
+  1. **Before any credential exists**, it downloads Microsoft's signing
+     client (the NuGet package `Microsoft.ArtifactSigning.Client`, which
+     holds the signtool "dlib"). The version and SHA-256 are pinned in the
+     workflow, and the DLL must carry Microsoft's valid Authenticode
+     signature. Nothing is installed: the package is unzipped into the
+     runner's temp folder.
+  2. `azure/login` exchanges the job's OIDC token for an Azure CLI session.
+     Besides artifact upload and download, it's the only action a job with
+     secrets may use (`workflow-permissions.test.ts`). No Windows secret is
+     stored.
+  3. `signtool sign /dlib … /dmdf metadata.json` signs and timestamps
+     (`timestamp.acs.microsoft.com`). The dlib reads the CLI session.
+  4. The job checks that each signature is valid and timestamped, and that
+     its certificate CN is exactly `WINDOWS_PUBLISHER_NAME`.
+
+  Not `azure/artifact-signing-action`: it installs a PowerShell module and
+  NuGet tools at run time, after the login, which the secrets-job rule
+  forbids.
 - **Both:** it rewrites `sha512` and `size` in every `latest*.yml` and
   `beta*.yml` for the re-signed files, and deletes their block maps, so
   updaters download the signed files whole. Linux has nothing to sign: its
@@ -103,6 +120,29 @@ ID>)", is the signer name that D33 locks at the first signed Gate 3 build.
 None of these is a secret: OIDC replaces the client secret, and the job can
 sign only after the environment's approval.
 
+**What limits the OIDC token to releases:**
+- The federated credential trusts the environment
+  (`environment:desktop-release`), not a ref.
+- So the scoping rests on the environment allowing only tags `desktop-v*`,
+  on the tag ruleset (only the owner creates those tags), and on the
+  required approval.
+- Both `sign` legs hold `id-token: write`, because one matrix job has one
+  token. Only the Windows leg uses it.
+- Want the ref in the trust as well? Customise the repository's OIDC
+  subject claim to include `ref` (`gh api -X PUT
+  repos/docs-plus/editor/actions/oidc/customization/sub`), then match
+  `…:environment:desktop-release:ref:refs/tags/desktop-v…` in Azure. That's
+  an owner choice; the defaults above already need the owner's tag and
+  approval.
+
+**Updating the signing client:**
+1. Pick a newer `Microsoft.ArtifactSigning.Client` version (check its
+   README's .NET requirement against the runner).
+2. Download the `.nupkg` from `api.nuget.org/v3-flatcontainer/…`.
+3. Check `bin/x64/Azure.CodeSigning.Dlib.dll` is signed by Microsoft.
+4. Change `CLIENT_VERSION` and `CLIENT_SHA256` together in
+   `release-desktop.yml`.
+
 **If Azure validation isn't available for the organisation:** today an OV
 certificate comes in a cloud HSM (CA/B Forum rules since June 2023, so
 there is no `.pfx` to store). Its vendor's signing tool would be a new
@@ -130,8 +170,24 @@ codesign -dv --verbose=2 /Applications/TinyDocy.app 2>&1 | grep -E 'Authority|Te
 spctl --assess --type execute -vv /Applications/TinyDocy.app   # source=Notarized Developer ID
 ```
 
-A fresh download that opens with no Gatekeeper prompt beyond "downloaded
-from the internet" meets the P3.2 exit criterion.
+Then **launch the app and open a document**: double-click a `.tinydoc`
+file, or create a document in the library and type in it. That covers the
+main process and a renderer under the hardened runtime. A fresh download
+that opens with no Gatekeeper prompt beyond "downloaded from the internet"
+meets the P3.2 exit criterion.
+
+**How `allow-jit` alone was proven (2026-11-30):**
+- The `0.2.0-beta.1` DMG was re-signed with the workflow's own signing
+  step, ad hoc, with the hardened runtime and `allow-jit`.
+- `desktop/build/release-smoke.ts` then passed: library opened, second
+  instance handed over, no inspector, clean close. No renderer crash was
+  reported.
+- Ad hoc signatures carry no Team ID, so that run also needed
+  `disable-library-validation`; without it dyld refuses Electron
+  Framework. A real Developer ID gives every component the same Team ID,
+  so the shipped entitlements leave it out.
+- The first signed build is the check that this holds with the real
+  identity: the launch above, on each Mac tester's machine at Gate 3.
 
 **Windows (PowerShell):**
 

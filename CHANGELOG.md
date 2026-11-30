@@ -24,9 +24,12 @@ since the previous tag.
     and `spctl` "Notarized Developer ID"). The update zip is rebuilt from
     the notarized app.
   - **Windows:** the installer is signed with Azure Artifact Signing over
-    OIDC (`azure/login`, `azure/artifact-signing-action` with no Actions
-    cache). The job checks the signature is valid and timestamped, and its
-    CN is the publisher name.
+    OIDC. The job fetches Microsoft's signing client before `azure/login`,
+    pinned by version and SHA-256 and checked for Microsoft's
+    Authenticode. It then signs with the runner's `signtool` and that
+    client. It installs nothing: no signing action, no PowerShell module.
+    It checks the signature is valid and timestamped, and its CN is the
+    publisher name.
   - **Both:** `sha512` and `size` in the update manifests are rewritten for
     re-signed files, and their stale block maps are dropped.
   - Credentials are all or none per OS. None leaves the files unsigned and
@@ -38,7 +41,7 @@ since the previous tag.
 - **Builder:** `electron-builder.yml` gains the hardened runtime, the
   entitlements and `notarize: false`. These are inert while
   `identity: null`, so PR builds stay ad-hoc signed.
-- **Tests:** the secrets-job allowlist adds the two Azure actions. Workflow
+- **Tests:** the secrets-job allowlist adds `azure/login` only. Workflow
   tests cover every credential missing on its own, the step conditions,
   the manifest rewrite, and (on macOS) an ad-hoc sign of a tiny app inside
   a DMG.

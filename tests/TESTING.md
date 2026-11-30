@@ -775,7 +775,8 @@ Each client gets a unique identity token (`load-client-{i}-{docId}`).
   `refs/heads/main`. For signing (P3.2) it covers:
   - the all-or-none credential rule, with each credential missing on its own;
   - every signing step running only for its OS and only with credentials;
-  - the Azure actions with `cache-dependencies: false`;
+  - the Windows signing client fetched (pinned version and SHA-256,
+    Microsoft Authenticode) before `azure/login`, the only Azure action;
   - the signer variables set only on tag runs;
   - the one entitlement;
   - the update-manifest rewrite (sums, sizes, dropped block maps, an unknown
