@@ -500,13 +500,33 @@ export class Library {
   }
 
   close(docId: string, owner: string): void {
-    if (this.holders.get(docId) === owner) this.holders.delete(docId);
+    if (this.holders.get(docId) !== owner) return;
+    this.holders.delete(docId);
+    this.leftDocument(docId);
   }
 
   /** A window closed or its renderer died: every hold it had is released. */
   releaseOwner(owner: string): void {
     for (const [docId, holder] of this.holders)
-      if (holder === owner) this.holders.delete(docId);
+      if (holder === owner) {
+        this.holders.delete(docId);
+        this.leftDocument(docId);
+      }
+  }
+
+  /**
+   * A window stopped showing `docId` (closed it, switched away, or went
+   * away): what it watched there, someone else's changes included, is seen,
+   * so the Updated marker (P4.8) compares against now. Never fails a close.
+   */
+  private leftDocument(docId: string): void {
+    if (this.status.readOnly) return;
+    try {
+      index.markOpened(this.conn, docId, this.host.now());
+      this.changed("doc", docId);
+    } catch {
+      // A read-only or busy library keeps the open time it had.
+    }
   }
 
   isOpen(docId: string): boolean {

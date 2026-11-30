@@ -191,7 +191,8 @@ export function append(
            title = COALESCE(?, title),
            title_key = COALESCE(?, title_key),
            snippet = COALESCE(?, snippet),
-           schema = COALESCE(?, schema)
+           schema = COALESCE(?, schema),
+           remote_changed_at = CASE WHEN ? THEN ? ELSE remote_changed_at END
          WHERE id = ?`,
       )
       .run(
@@ -204,6 +205,9 @@ export function append(
           ? null
           : input.snippet.slice(0, MAX_SNIPPET_LENGTH),
         input.schemaTo ?? null,
+        // Someone else's change: the Updated marker (P4.8, format 3).
+        input.origin === "remote" ? 1 : 0,
+        now,
         docId,
       );
     if (updated.changes === 0)
