@@ -362,6 +362,10 @@ export class RpcLibraryIndex implements LibraryIndex {
    * retries, and a later write never overtakes an earlier one.
    */
   private readonly call: LibraryCall;
+  /** Set by {@link stopRetries}: the page is going away (quit, close). */
+  private retriesStopped = false;
+  /** Wakes every backoff wait at once. */
+  private readonly wakers = new Set<() => void>();
 
   constructor(options: RpcLibraryIndexOptions) {
     this.options = options;
@@ -374,9 +378,15 @@ export class RpcLibraryIndex implements LibraryIndex {
         try {
           return await options.call(op, args as never);
         } catch (error) {
-          if (!isRetryable(error) || attempt >= delays.length || this.destroyed)
+          if (
+            !isRetryable(error) ||
+            attempt >= delays.length ||
+            this.destroyed ||
+            this.retriesStopped
+          )
             throw error;
-          await sleep(delays[attempt]);
+          await this.backoff(sleep, delays[attempt]);
+          if (this.retriesStopped) throw error;
         }
       }
     }) as LibraryCall;
@@ -408,6 +418,32 @@ export class RpcLibraryIndex implements LibraryIndex {
     void this.run(async () => {
       this.reloadQueued = false;
       await this.reload("change");
+    });
+  }
+
+  /**
+   * The window is about to flush for a quit or a close (3 s in all): any
+   * backoff ends now and nothing is retried again, so `written()` settles
+   * at once instead of after the retries; a write still refused is
+   * reported (`onError`). Saves (`DocSession.flush`) never wait on this.
+   */
+  stopRetries(): void {
+    this.retriesStopped = true;
+    for (const wake of [...this.wakers]) wake();
+  }
+
+  /** `sleep(ms)`, cut short by {@link stopRetries}. */
+  private backoff(
+    sleep: (ms: number) => Promise<void>,
+    ms: number,
+  ): Promise<void> {
+    return new Promise<void>((done) => {
+      const wake = () => {
+        this.wakers.delete(wake);
+        done();
+      };
+      this.wakers.add(wake);
+      void sleep(ms).then(wake, wake);
     });
   }
 

@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 
+import { flushForQuit } from "@/components/desktop/desktop-root";
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import type { Library } from "@/desktop/storage/engine/library";
 import { createNodeHost } from "@/desktop/storage/node-host";
@@ -69,8 +70,9 @@ function setup(limited: Record<string, number>) {
   } as unknown as TinydocyBridge;
   const waits: number[] = [];
   const errors: string[] = [];
+  const call = createIpcLibraryCall(bridge);
   const index = new RpcLibraryIndex({
-    call: createIpcLibraryCall(bridge),
+    call,
     renameTitle: async () => {},
     sleep: async (ms) => {
       waits.push(ms);
@@ -78,7 +80,7 @@ function setup(limited: Record<string, number>) {
     onError: (error, op) =>
       errors.push(`${op}: ${(error as { code?: string }).code}`),
   });
-  return { library, index, refused, waits, errors };
+  return { library, index, call, refused, waits, errors };
 }
 
 describe("RpcLibraryIndex retries a rate-limited write", () => {
@@ -125,5 +127,54 @@ describe("RpcLibraryIndex retries a rate-limited write", () => {
     expect(errors).toEqual(["createDoc: rate_limited"]);
     expect(library.sidebar().docs).toEqual([]);
     expect(index.snapshot().items).toEqual([]);
+  });
+});
+
+describe("a quit or close flush during a retry", () => {
+  /**
+   * An index whose write is refused forever and whose backoff never ends
+   * on its own: only stopRetries can let `written()` settle, so a broken
+   * one hangs the test (no wall-clock budget needed).
+   */
+  async function stuckInBackoff(errors: string[]) {
+    const { call } = setup({ createDoc: 100 });
+    let waiting = 0;
+    const index = new RpcLibraryIndex({
+      call,
+      renameTitle: async () => {},
+      sleep: () => {
+        waiting += 1;
+        return new Promise<void>(() => {});
+      },
+      onError: (error, op) =>
+        errors.push(`${op}: ${(error as { code?: string }).code}`),
+    });
+    await index.load();
+    index.create({ title: "Pending" });
+    while (waiting === 0) await new Promise((r) => setTimeout(r, 0));
+    return index;
+  }
+
+  test("stopRetries ends the backoff and reports the write", async () => {
+    const errors: string[] = [];
+    const index = await stuckInBackoff(errors);
+    index.stopRetries();
+    await index.written();
+    expect(errors).toEqual(["createDoc: rate_limited"]);
+  });
+
+  test("the window's saves start at once, not behind the library's backoff", async () => {
+    const errors: string[] = [];
+    const index = await stuckInBackoff(errors);
+    let saving = false;
+    const flushed = flushForQuit(index, {
+      async flush() {
+        saving = true;
+      },
+    });
+    // Started in the same turn as the request, before any backoff ends.
+    expect(saving).toBe(true);
+    await flushed;
+    expect(errors).toEqual(["createDoc: rate_limited"]);
   });
 });

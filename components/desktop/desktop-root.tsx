@@ -132,6 +132,19 @@ export function reportLibraryError(error: unknown, op: string): void {
   );
 }
 
+/**
+ * Main's flush request (quit or window close; 3 s at most). The document
+ * saves start at once, never behind the library: its retry backoff ends
+ * (`stopRetries`) and its last writes settle alongside the saves.
+ */
+export async function flushForQuit(
+  index: { stopRetries(): void; written(): Promise<void> },
+  session: { flush(): Promise<void> },
+): Promise<void> {
+  index.stopRetries();
+  await Promise.all([session.flush(), index.written().catch(() => undefined)]);
+}
+
 function devBridgeConfig(): DevBridgeConfig | null {
   if (window.__TINYDOCY_DEV_BRIDGE) return window.__TINYDOCY_DEV_BRIDGE;
   const url = process.env.NEXT_PUBLIC_DESKTOP_BRIDGE_URL;
@@ -169,10 +182,9 @@ async function startPackaged(
   );
   // Main asks before a quit or a window close; the preload answers once
   // this settles (3 s at most). Library writes queue on the same flush.
-  const offFlush = bridge.on("app.flushRequested", async () => {
-    await index.written().catch(() => undefined);
-    await session.flush();
-  });
+  const offFlush = bridge.on("app.flushRequested", () =>
+    flushForQuit(index, session),
+  );
   onClose(() => {
     offChanged();
     offFlush();
