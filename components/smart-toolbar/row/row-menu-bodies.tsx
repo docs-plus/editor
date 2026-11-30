@@ -354,7 +354,7 @@ function DownloadMenu({
         <FileDownIcon aria-hidden="true" />
         <span>Download</span>
       </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent className="min-w-56">
+      <DropdownMenuSubContent className="min-w-52">
         {DOWNLOADS.map(([id, label]) => (
           <ActionMenuItem
             key={id}

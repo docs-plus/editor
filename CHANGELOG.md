@@ -15,9 +15,9 @@ The web gets its offline way into the library and the desktop app
 (local-first design P2.10, web library §5.2). Download makes the file in the
 browser, with no server request, from a lazy chunk prefetched when ⋯ opens.
 Against this branch's base (#209 and #210 merged; clean builds, gzipped),
-the editor chunk group grows 74 B (394,791 → 394,865 B): two more
+the editor chunk group grows 69 B (394,791 → 394,860 B): two more
 registry stubs. That is a D23 ledger line (`EDITOR_CHUNK_LEDGER_BYTES` 2,500
-→ 2,574 B). The desktop build has no Download and its editor chunk
+→ 2,569 B). The desktop build has no Download and its editor chunk
 group is unchanged.
 
 #### Added
