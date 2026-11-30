@@ -22,6 +22,7 @@ export const TEST_HOOK_MARKERS = [
   "TINYDOCY_RATE_WINDOW_MS",
   "TINYDOCY_UPDATE_TEST_FEED",
   "TINYDOCY_UPDATE_TEST_KEY",
+  "TINYDOCY_UPDATE_TEST_PUBLISHER",
   "__tinydocyDiagnostics",
 ] as const;
 

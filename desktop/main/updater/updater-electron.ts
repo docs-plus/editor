@@ -29,13 +29,18 @@ import {
 } from "../../shared/update-contract";
 import { diagnostics } from "../diagnostics";
 import { testHooks } from "../test-hooks";
-import { linuxFormat, resolveFeed } from "./feed-config";
 import {
+  linuxFormat,
+  parsePublisherName,
+  resolveFeed,
+  updateConfigYaml,
+} from "./feed-config";
+import {
+  type AcceptedStore,
   FeedProvider,
   type FeedProviderOptions,
-  type IssuedAtStore,
 } from "./feed-provider";
-import { publicKeyFromBase64 } from "./manifest-signature";
+import { type Accepted, publicKeyFromBase64 } from "./manifest-signature";
 import {
   UPDATER_CHANNEL,
   UpdateController,
@@ -45,6 +50,9 @@ import {
 /** Set by `desktop/build/build.ts` (`define`); empty in a dev run. */
 const BUILD_FEED = process.env.TINYDOCY_UPDATE_FEED_URL;
 const BUILD_KEY = process.env.TINYDOCY_UPDATE_PUBLIC_KEY;
+/** The signing certificate's subject: set only on a build that is signed. */
+const BUILD_PUBLISHER = process.env.TINYDOCY_UPDATE_PUBLISHER_NAME;
+const BUILD_TIME = process.env.TINYDOCY_BUILD_TIME;
 
 /** electron-updater's own session partition (`electronHttpExecutor.ts`). */
 const UPDATER_PARTITION = "electron-updater";
@@ -66,23 +74,35 @@ function archNote(): ArchNote {
   return null;
 }
 
-/** The newest manifest issue time per channel file, in `userData`. */
-function issuedAtStore(path: string): IssuedAtStore {
-  let state: Record<string, number> = {};
+/** The newest manifest accepted per channel file, in `userData`. */
+function acceptedStore(path: string): AcceptedStore {
+  let state: Record<string, Accepted> = {};
   try {
     const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
     if (typeof raw === "object" && raw !== null && !Array.isArray(raw))
-      for (const [file, value] of Object.entries(raw))
-        if (typeof value === "number" && Number.isFinite(value))
-          state[file] = value;
+      for (const [file, value] of Object.entries(raw)) {
+        const entry = value as Partial<Accepted> | null;
+        if (
+          typeof entry?.issuedAt === "number" &&
+          Number.isFinite(entry.issuedAt) &&
+          typeof entry.sha512 === "string"
+        )
+          state[file] = { issuedAt: entry.issuedAt, sha512: entry.sha512 };
+      }
   } catch {
     state = {};
   }
   return {
     get: (file) => state[file] ?? null,
-    set: (file, issuedAt) => {
-      if ((state[file] ?? 0) >= issuedAt) return;
-      state = { ...state, [file]: issuedAt };
+    set: (file, accepted) => {
+      const current = state[file];
+      if (
+        current &&
+        current.issuedAt === accepted.issuedAt &&
+        current.sha512 === accepted.sha512
+      )
+        return;
+      state = { ...state, [file]: accepted };
       try {
         writeFileSync(path, JSON.stringify(state));
       } catch {
@@ -156,6 +176,7 @@ function setUp(
     version: string;
     chosen: UpdateChannel | null;
     publicKey: KeyObject | null;
+    publisherName: string | null;
   },
 ): AppUpdater {
   const updater = autoUpdater;
@@ -163,25 +184,24 @@ function setUp(
   updater.autoDownload = false;
   const userData = app.getPath("userData");
   const configPath = join(userData, CONFIG_FILE);
-  // electron-updater reads its cache folder's name from here; the URL is
-  // the provider's below.
+  // Its cache folder's name, and the Windows publisher (feed-config.ts).
   writeFileSync(
     configPath,
-    [
-      "provider: generic",
-      `url: ${url.href}`,
-      `updaterCacheDirName: ${options.testBuild ? "tinydocy-updater-test" : "tinydocy-updater"}`,
-      "",
-    ].join("\n"),
+    updateConfigYaml({
+      url,
+      testBuild: options.testBuild,
+      publisherName: options.publisherName,
+    }),
   );
   updater.updateConfigPath = configPath;
   // An unpackaged test run (a test feed) must still check.
   if (!app.isPackaged) updater.forceDevUpdateConfig = true;
   // The same options electron-updater opens its partition with.
-  confineSession(
-    session.fromPartition(UPDATER_PARTITION, { cache: false }),
-    url.origin,
-  );
+  const updaterSession = session.fromPartition(UPDATER_PARTITION, {
+    cache: false,
+  });
+  confineSession(updaterSession, url.origin);
+  const builtAt = Date.parse(BUILD_TIME ?? "");
   const providerOptions: FeedProviderOptions = {
     provider: "custom",
     updateProvider: FeedProvider,
@@ -193,8 +213,11 @@ function setUp(
         ? UPDATER_CHANNEL[defaultChannel(options.version)]
         : null,
     publicKey: options.publicKey,
-    issuedAt: issuedAtStore(join(userData, STATE_FILE)),
+    accepted: acceptedStore(join(userData, STATE_FILE)),
+    notBefore: Number.isFinite(builtAt) ? builtAt : null,
     now: () => Date.now(),
+    // The updater's own session: confined to the feed's origin above.
+    fetch: (target) => updaterSession.fetch(target.href, { cache: "no-store" }),
     onRefused: (reason) =>
       diagnostics.log("update_manifest_refused", { reason }),
   };
@@ -215,6 +238,9 @@ export function createUpdates(options: {
   const publicKey = publicKeyFromBase64(
     testBuild ? testHooks?.updateTestKey : BUILD_KEY,
   );
+  const publisherName = parsePublisherName(
+    testBuild ? testHooks?.updateTestPublisher : BUILD_PUBLISHER,
+  );
   const feed = resolveFeed({
     platform: process.platform,
     packaged: app.isPackaged,
@@ -222,6 +248,7 @@ export function createUpdates(options: {
     buildFeed: BUILD_FEED,
     testFeed: testHooks?.updateTestFeed,
     hasManifestKey: publicKey !== null,
+    publisherName,
     linuxFormat: linuxFormat(readPackageType(), process.env.APPIMAGE),
   });
   diagnostics.log("update_feed_resolved", {
@@ -238,6 +265,7 @@ export function createUpdates(options: {
         version,
         chosen: options.prefs().channel,
         publicKey: process.platform === "linux" ? publicKey : null,
+        publisherName,
       });
     } catch {
       // A userData folder it can't write: no updates this run, never a
