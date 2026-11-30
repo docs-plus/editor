@@ -8,7 +8,8 @@
  *   verified." and Go to scrolls A to B's caret (A's own caret stays put).
  * - B's caret moving changes nothing in A's bar (the coarse store).
  * - A name sent straight into awareness (past B's own checks) is cleaned
- *   with the F2 rules and shown as text; a viewer mark shows as Viewer.
+ *   with the F2 rules and shown as text; a viewer mark a client sets on
+ *   itself outside a share is dropped by the server.
  *
  * `PRESENCE_SHOTS=<dir>` saves the design-review screenshots (light, dark,
  * 1280 and 390 px wide).
@@ -137,6 +138,10 @@ test("A sees B, reads the People list and goes to B's caret", async ({
     ]);
     const caret = a.page.locator(".collaboration-carets__caret");
     await expect(caret).toHaveCount(1);
+    // The caret carries B's name (it was broadcast as null before P4.7).
+    await expect(caret.locator(".collaboration-carets__label")).toHaveText(
+      "Bea",
+    );
     const inView = () =>
       caret.evaluate((node) => {
         const rect = node.getBoundingClientRect();
@@ -158,7 +163,7 @@ test("A sees B, reads the People list and goes to B's caret", async ({
   }
 });
 
-test("names from awareness are cleaned (F2) and shown as text; viewers are marked", async ({
+test("names from awareness are cleaned (F2) and shown as text; a self-set viewer mark is dropped", async ({
   browser,
 }) => {
   const docId = `presence-x-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -186,12 +191,19 @@ test("names from awareness are cleaned (F2) and shown as text; viewers are marke
       "rgb(158, 158, 158)",
     );
 
-    // A viewer (in a share, the server sets this; P4.2b).
+    // `viewer` is the server's: a client marking itself a viewer outside a
+    // share is still an editor (the guard deletes the field). Rendering a
+    // real viewer is the unit tests'.
     await setAwareness(b.page, "viewer", true);
-    await expect(list.locator(".presence-person").nth(1)).toContainText(
+    await setAwareness(b.page, "cursor", null);
+    await setAwareness(b.page, "user", { name: "Bea", color: "#64B5F6" });
+    await expect(list.locator(".presence-name").nth(1)).toHaveText("Bea");
+    await expect(list.locator(".presence-person").nth(1)).not.toContainText(
       "Viewer",
     );
-    await expect(list.getByRole("button", { name: /^Go to/ })).toHaveCount(0);
+    await expect(list.getByRole("button", { name: "Go to Bea" })).toHaveCount(
+      1,
+    );
   } finally {
     await a.context.close();
     await b.context.close();
@@ -225,7 +237,6 @@ test("design screenshots: light, dark, 1280 and 390 px", async ({
         [5, "Ola", "#4DB6AC"],
       ] as const)
         others.push(await open(browser, docId, `p${i}`, { name, color }));
-      await setAwareness(others[4].page, "viewer", true);
       try {
         await expect(a.page.locator(".presence-row")).toHaveAttribute(
           "aria-label",
