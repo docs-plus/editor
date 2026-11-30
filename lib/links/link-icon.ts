@@ -19,8 +19,8 @@ import {
 import type { LinkState } from "@/lib/links/resolve";
 
 /** lucide's own shape: `[tag, attributes]` per SVG child. */
-type IconNode = readonly (readonly [
-  tag: "path" | "line",
+export type IconNode = readonly (readonly [
+  tag: "path" | "line" | "rect" | "circle",
   attrs: Readonly<Record<string, string>>,
 ])[];
 
@@ -123,12 +123,13 @@ function applyPresentation(
   }
 }
 
-function buildSvg(presentation: LinkPresentation): SVGSVGElement {
+/** A lucide drawing as an SVG element, 1em square in `currentColor`. */
+export function buildIconSvg(node: IconNode): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
   for (const [name, value] of Object.entries(SVG_ATTRS)) {
     svg.setAttribute(name, value);
   }
-  for (const [tag, attrs] of ICONS[presentation]) {
+  for (const [tag, attrs] of node) {
     const child = document.createElementNS(SVG_NS, tag);
     for (const [name, value] of Object.entries(attrs)) {
       child.setAttribute(name, value);
@@ -143,10 +144,10 @@ type GetLinkState = (href: string) => LinkState | null;
 const svgs = new Map<LinkPresentation, SVGSVGElement>();
 
 /** A fresh copy of the presentation's drawing (one template each). */
-function svgFor(presentation: LinkPresentation): SVGSVGElement {
+export function svgFor(presentation: LinkPresentation): SVGSVGElement {
   let template = svgs.get(presentation);
   if (!template) {
-    template = buildSvg(presentation);
+    template = buildIconSvg(ICONS[presentation]);
     svgs.set(presentation, template);
   }
   return template.cloneNode(true) as SVGSVGElement;

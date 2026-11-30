@@ -1,0 +1,362 @@
+/*
+ * The link card (search-linking §4.5a): the hover card inside the
+ * extension's `.hyperlink-hovercard` frame, and the preview dialog, which
+ * draws its own frame. Loads with the host's lazy chunk (with
+ * `doc-links.css` and the extension's `hovercard.css`), never with the
+ * editor chunk.
+ *
+ * Grid: the state icon on the 12px inset, every text line on the 34px
+ * column (12 + 16 + 6). One elevation (shadow-md) per surface; radii are
+ * the app's (`--radius` card and menu, `--radius-md` buttons and rows).
+ */
+
+.hyperlink-hovercard:has(> .doc-link-card) {
+  --hl-hovercard-width: 20rem;
+  /* The ⋯ menu is a child of the card: it must not be clipped. */
+  overflow: visible;
+  border-color: var(--border);
+  border-radius: var(--radius);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow:
+    0 4px 6px -1px rgb(0 0 0 / 0.1),
+    0 2px 4px -2px rgb(0 0 0 / 0.1);
+}
+
+.doc-link-card {
+  position: relative;
+  box-sizing: border-box;
+  color: var(--popover-foreground);
+  /* Longhands: an unset `--font-sans` must not drop the size too. */
+  font-family: var(--font-sans, Inter), Inter, system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: start;
+}
+
+.doc-link-card[data-mode="dialog"] {
+  width: 20rem;
+  max-width: calc(100vw - 1rem);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--popover);
+  box-shadow:
+    0 4px 6px -1px rgb(0 0 0 / 0.1),
+    0 2px 4px -2px rgb(0 0 0 / 0.1);
+}
+
+.doc-link-card:focus {
+  outline: none;
+}
+
+.doc-link-card:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.doc-link-card-body {
+  padding: 10px 12px 12px;
+}
+
+.doc-link-card-head {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: 6px;
+  align-items: start;
+}
+
+.doc-link-card-icon {
+  display: flex;
+  margin-top: 2px;
+  color: var(--muted-foreground);
+}
+
+.doc-link-card-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.doc-link-card-htext {
+  min-width: 0;
+}
+
+.doc-link-card-title {
+  display: flex;
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.doc-link-card-run {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.doc-link-card-t {
+  flex: 0 1 auto;
+  min-width: 4em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-link-card-h {
+  flex: none;
+  max-width: calc(100% - 4em);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+
+.doc-link-card-sep {
+  flex: none;
+  margin-inline: 0.3em;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+
+/* No heading: the title alone takes two lines. */
+.doc-link-card-title.is-clamped {
+  display: block;
+}
+
+.doc-link-card-title.is-clamped .doc-link-card-run {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.doc-link-card-title.is-clamped .doc-link-card-t {
+  white-space: normal;
+}
+
+.doc-link-card-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.doc-link-card-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.doc-link-card-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.doc-link-card-dot,
+.doc-link-card-date,
+.doc-link-card-state {
+  flex: none;
+}
+
+.doc-link-card-date {
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-link-card-state {
+  font-weight: 500;
+  color: var(--popover-foreground);
+}
+
+.doc-link-card-snippet {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--popover-foreground);
+  text-align: match-parent;
+}
+
+.doc-link-card-msg {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.doc-link-card-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted-foreground);
+}
+
+/* Loading: one static bar; no shimmer. */
+.doc-link-card-skeleton {
+  display: block;
+  width: 132px;
+  height: 8px;
+  margin: 6px 0 2px;
+  border-radius: 4px;
+  background: var(--border);
+}
+
+.doc-link-card-foot {
+  padding: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.doc-link-card-foot[hidden] {
+  display: none;
+}
+
+.doc-link-card-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.doc-link-card-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-md, calc(var(--radius) * 0.8));
+  background: transparent;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.doc-link-card-btn svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+/* Open: its arrow on the 12px inset, its label on the 34px column. */
+.doc-link-card-btn.is-primary {
+  padding-inline: 6px 8px;
+  color: var(--popover-foreground);
+}
+
+.doc-link-card-btn.is-icon {
+  width: 28px;
+  padding: 0;
+}
+
+.doc-link-card-row > .doc-link-card-btn.is-primary + .doc-link-card-btn.is-icon,
+.doc-link-card-row > .doc-link-card-btn.is-icon:first-child {
+  margin-inline-start: auto;
+}
+
+.doc-link-card-btn:hover,
+.doc-link-card-btn[aria-expanded="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.doc-link-card-btn:focus {
+  outline: none;
+}
+
+.doc-link-card-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* ⋯ menu: DropdownMenu's geometry; the default variant only (never red). */
+.doc-link-card-menu {
+  position: absolute;
+  z-index: 3;
+  top: calc(100% + 4px);
+  inset-inline-end: 6px;
+  min-width: 12rem;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow:
+    0 4px 6px -1px rgb(0 0 0 / 0.1),
+    0 2px 4px -2px rgb(0 0 0 / 0.1);
+  white-space: nowrap;
+}
+
+.doc-link-card-menu[data-side="top"] {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+.doc-link-card-menu[hidden] {
+  display: none;
+}
+
+.doc-link-card-menu:focus {
+  outline: none;
+}
+
+.doc-link-card-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius-md, calc(var(--radius) * 0.8));
+  cursor: default;
+  user-select: none;
+}
+
+.doc-link-card-item svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--muted-foreground);
+}
+
+.doc-link-card-item:hover,
+.doc-link-card-item:focus {
+  outline: none;
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.doc-link-card-sep-line {
+  height: 1px;
+  margin: 4px -4px;
+  background: var(--border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hyperlink-hovercard:has(> .doc-link-card) > * {
+    animation: none;
+  }
+}
+
+/* Directional arrows mirror in a right-to-left card. */
+.doc-link-card:dir(rtl) .doc-link-card-btn.is-primary svg,
+.doc-link-card:dir(rtl) .doc-link-card-item.is-directional svg {
+  transform: scaleX(-1);
+}
