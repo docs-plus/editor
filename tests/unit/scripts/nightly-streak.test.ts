@@ -595,6 +595,7 @@ const TEST_STEPS = [
   "Typecheck and build the harness",
   "Run the pwa project",
   "Palette budget",
+  "Slash menu budget",
   "Yjs reconnection and rapid tab switch",
   "Multi-user soak (30 s, 3 users)",
   "Single-user soak (5 min, 50 headings)",
