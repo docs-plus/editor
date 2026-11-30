@@ -9,6 +9,35 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Smart chips: the node, its view and its card (LK2 part 2, chips 1 of 3)
+
+#### Added
+
+- **`docChip`** (search-linking §4.2a): an inline atom `{ href, label }`
+  that shows a document's **current** title in library documents, resolved
+  only when it renders (a rename repaints the chip's DOM, never a
+  transaction; no title is ever written to Yjs). Every §4.2a state has its
+  icon and its name ("Q4 budget, document", "…, in Trash", "…, not in your
+  library", "…, section", "…, needs a newer version of TinyDocy"); there is
+  no `href` in the editor DOM. A click while editing opens the card (focus
+  on its first action, never Remove Link), ⌘-click, ⌥↵ and Enter in read-only
+  follow, ⌘K next to a chip opens the card, and Remove Link leaves the label
+  as text. Chips are never in the title. Blue chip tokens (C10's default),
+  broken states Neutral and dashed, forced colours and print rules.
+- **Data paths:** the headless schema (export, derive, IM1) reads chips;
+  Markdown writes the label; the links pass and share consent count chips,
+  and a private chip becomes its label when stripped; local imports accept
+  `docChip`. The sandbox's Hocus still refuses it (`SCHEMA_NODE_NAMES`
+  unchanged). A host schema snapshot (`schema-snapshot-host.json`) sits
+  beside the sandbox's.
+
+Nothing can insert a chip yet: pasting chip HTML makes one only with
+`NEXT_PUBLIC_DOC_CHIPS=1` (off), and the picker's Insert as comes with the
+next PR. Editor chunk group: +14 B (the `linkHost.extensions` spread,
+inside LK1's 60 B ledger line).
+
+**Deploy:** none.
+
 ### Document links in exports and imported notes (LK5)
 
 #### Added
