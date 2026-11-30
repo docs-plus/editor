@@ -152,8 +152,12 @@ export type StorageOps = {
   };
   findLineage: { args: { lineage: string }; result: Out<"findLineage"> };
   docIdentity: { args: { docId: string }; result: Out<"docIdentity"> };
-  /** The quit flush's last step: checkpoint, clear `unclean_exit`, close. */
-  shutdown: { args: Record<string, never>; result: null };
+  /**
+   * The quit flush's last step: checkpoint, clear `unclean_exit`, close.
+   * `deadlineAt` (`Date.now()` time) is when main stops waiting for the
+   * worker to exit; a stopped copy's cleanup never runs past it (#223).
+   */
+  shutdown: { args: { deadlineAt?: number }; result: null };
   // Images (P2.6b): main has checked the window holds `docId`.
   putAsset: {
     args: { owner: string; input: PutAssetInput };

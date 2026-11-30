@@ -257,4 +257,32 @@ describe("StorageSupervisor", () => {
       code: "library_unavailable",
     });
   });
+
+  test("waiting for a worker still opening comes out of the same budget (#223)", async () => {
+    const now = { t: 0 };
+    const budgets: number[] = [];
+    let open: () => void = () => {};
+    const sup = new StorageSupervisor({
+      registry: new OpenDocRegistry(),
+      now: () => now.t,
+      start: async () => {
+        await new Promise<void>((resolve) => {
+          open = resolve;
+        });
+        return {
+          call: (async () => null) as StorageCall,
+          shutdown: async (ms?: number) => {
+            budgets.push(ms ?? -1);
+            return "clean" as const;
+          },
+        };
+      },
+    });
+    void sup.start();
+    const closing = sup.shutdown(2000);
+    now.t = 1500; // the open took 1.5 s of the quit's 2 s
+    open();
+    expect(await closing).toBe("clean");
+    expect(budgets).toEqual([500]);
+  });
 });

@@ -916,7 +916,8 @@ async function caseQuitDuringCopy(runs: number): Promise<CaseResult> {
   const previousHash = hashOf(previousPath);
   let midCopy = 0;
   // How each running copy was stopped: "answered" (it closed its own files),
-  // or a terminate() fallback; and whether the partial was then deleted.
+  // or a terminate() fallback (with the step it was stuck in); and whether
+  // the partial was then deleted.
   const stops: Record<string, number> = {};
   const quitMs: number[] = [];
   const exitLagMs: number[] = [];
@@ -930,8 +931,13 @@ async function caseQuitDuringCopy(runs: number): Promise<CaseResult> {
       (line) => {
         if (line.startsWith("COPY_BEGIN")) began = true;
         if (line.startsWith("COPY_STOPPED ")) {
-          const [, outcome, , removed] = line.split(" ");
-          const key = `${outcome}/${removed}`;
+          // `<outcome> <ms> <removed|left> <step>`: a stop the thread
+          // couldn't answer also names the copy step it was stuck in (#223).
+          const [, outcome, , removed, step] = line.split(" ");
+          const key =
+            outcome === "answered"
+              ? `${outcome}/${removed}`
+              : `${outcome}/${removed}/${step ?? "?"}`;
           stops[key] = (stops[key] ?? 0) + 1;
           if (removed !== "removed")
             failures.push(`run ${i}: the partial copy was not deleted at quit`);
