@@ -15,6 +15,7 @@ export const CATALOG_LOADERS: Record<
     core: () => import("./en/core.json"),
     insert: () => import("./en/insert.json"),
     menus: () => import("./en/menus.json"),
+    palette: () => import("./en/palette.json"),
     reasons: () => import("./en/reasons.json"),
   },
 };

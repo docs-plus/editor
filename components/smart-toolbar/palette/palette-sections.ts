@@ -18,6 +18,13 @@ import type {
   Ctx,
   IconComponent,
 } from "@/lib/editor-actions/types";
+import {
+  actionKeywords,
+  actionLabel,
+  optionLabel,
+  reasonText,
+} from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 
 export type PaletteHeading =
   | "Recent"
@@ -39,6 +46,28 @@ export const PALETTE_HEADINGS: readonly PaletteHeading[] = [
   "View",
   "History",
 ];
+
+/** A heading's text, in the interface language (the id stays English). */
+export function paletteHeading(heading: PaletteHeading): string {
+  switch (heading) {
+    case "Recent":
+      return t("palette.heading.recent", "Recent");
+    case "Suggested here":
+      return t("palette.heading.suggested", "Suggested here");
+    case "Format":
+      return t("palette.heading.format", "Format");
+    case "Your formats":
+      return t("palette.heading.formats", "Your formats");
+    case "Insert":
+      return t("palette.heading.insert", "Insert");
+    case "Section":
+      return t("palette.heading.section", "Section");
+    case "View":
+      return t("palette.heading.view", "View");
+    default:
+      return t("palette.heading.history", "History");
+  }
+}
 
 type GroupHeading = Exclude<PaletteHeading, "Recent" | "Suggested here">;
 
@@ -151,30 +180,52 @@ function swatchOf(action: AnyAction, token: unknown): Swatch | undefined {
   return { kind, token: typeof token === "string" ? token : null } as Swatch;
 }
 
+/**
+ * The English words a translated row still matches (spec §3.3: people who
+ * learned the English names find them): none in English, so its search
+ * and ranking stay as they were.
+ */
+const english = (shown: string, source: string) =>
+  shown === source ? [] : [source];
+
 function itemsOf(action: AnyAction, ctx: Ctx): PaletteItem[] {
   const enabled = availability(action, ctx);
-  const disabledReason = enabled === true ? undefined : enabled.reason;
+  const disabledReason =
+    enabled === true ? undefined : reasonText(enabled.reason);
   const base = {
     actionId: action.id,
     shortcut: action.shortcut,
     disabledReason,
     icon: action.icon,
   };
-  const keywords = [...(action.keywords ?? [])];
+  const name = actionLabel(action);
+  const keywords = [...actionKeywords(action), ...english(name, action.label)];
   const options = action.options?.(ctx) ?? [];
   const bare =
     BARE_OPTION_GROUPS.has(action.group) || action.id.startsWith(FORMATS);
   if (options.length > 0) {
-    return options.map((option) => ({
-      ...base,
-      key: `${action.id}:${String(option.value)}`,
-      arg: option.value,
-      label: bare ? option.label : `${action.label}: ${option.label}`,
-      keywords: [...keywords, ...(option.keywords ?? [])],
-      shortcut: undefined,
-      swatch: swatchOf(action, option.value),
-      bundle: option.bundle,
-    }));
+    return options.map((option) => {
+      const choice = optionLabel(action, option);
+      return {
+        ...base,
+        key: `${action.id}:${String(option.value)}`,
+        arg: option.value,
+        label: bare
+          ? choice
+          : t("palette.row.option", "{action}: {option}", {
+              action: name,
+              option: choice,
+            }),
+        keywords: [
+          ...keywords,
+          ...(option.keywords ?? []),
+          ...english(choice, option.label),
+        ],
+        shortcut: undefined,
+        swatch: swatchOf(action, option.value),
+        bundle: option.bundle,
+      };
+    });
   }
   const value =
     action.id === VALUE_IN_LABEL || action.id === REPEAT
@@ -187,7 +238,9 @@ function itemsOf(action: AnyAction, ctx: Ctx): PaletteItem[] {
     {
       ...base,
       key: action.id,
-      label: inLabel ? `${action.label}: ${value}` : action.label,
+      label: inLabel
+        ? t("palette.row.value", "{action}: {value}", { action: name, value })
+        : name,
       keywords,
       swatch: swatchOf(action, null),
       ...(value && !inLabel ? { detail: value } : {}),
