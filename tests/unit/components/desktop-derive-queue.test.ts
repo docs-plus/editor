@@ -135,3 +135,17 @@ test("pagehide stops the queue that is running, not a placeholder", async () => 
   expect(handle.stop.mock.calls.length).toBe(stops + 1);
   expect(count("index.changed")).toBe(0);
 });
+
+test("a quit or window close flush stops the queue and releases it", async () => {
+  const { bridge, emit, invoked, count } = fakeBridge();
+  const before = started.length;
+  const stops = handle.stop.mock.calls.length;
+  startDeriveQueue(bridge as never, true);
+  await until(() => started.length > before);
+  emit("app.flushRequested", { requestId: 1, reason: "quit" });
+  await settle();
+  // No new load goes ahead of the flush's saves on the storage thread.
+  expect(handle.stop.mock.calls.length).toBe(stops + 1);
+  expect(invoked).toEqual(["derive.release"]);
+  expect(count("app.flushRequested")).toBe(0);
+});

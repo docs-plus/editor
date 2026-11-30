@@ -526,8 +526,10 @@ describe("the renderer's derive storage", () => {
       invoke: async () => answers[Math.min(calls++, answers.length - 1)],
       on: () => () => undefined,
     } as unknown as TinydocyBridge;
-    const storage = createIpcDeriveStorage(bridge, async (ms) => {
-      waits.push(ms);
+    const storage = createIpcDeriveStorage(bridge, {
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
     });
     expect(await storage.putDerived(DOC, 3, rows())).toBe("ok");
     expect(waits).toEqual(DERIVE_RETRY_MS.slice(0, 2));
@@ -537,10 +539,39 @@ describe("the renderer's derive storage", () => {
       invoke: async () => answers[0],
       on: () => () => undefined,
     } as unknown as TinydocyBridge;
-    const error = await createIpcDeriveStorage(always, async () => {})
+    const error = await createIpcDeriveStorage(always, {
+      sleep: async () => {},
+    })
       .nextDerive([])
       .catch((e) => e);
     expect((error as DeriveCallError).code).toBe("rate_limited");
+  });
+
+  test("a stopped queue stops retrying and sends nothing more", async () => {
+    let sent = 0;
+    const bridge = {
+      build: "test",
+      invoke: async () => {
+        sent += 1;
+        return { ok: false, error: { code: "rate_limited", retryable: true } };
+      },
+      on: () => () => undefined,
+    } as unknown as TinydocyBridge;
+    const stop = new AbortController();
+    const storage = createIpcDeriveStorage(bridge, {
+      signal: stop.signal,
+      sleep: async () => {
+        stop.abort();
+      },
+    });
+    const error = await storage.nextDerive([]).catch((e) => e);
+    expect(sent).toBe(1);
+    expect((error as DeriveCallError).code).toBe("stopped");
+    // After the stop, nothing reaches main (no lease taken back).
+    expect(await storage.putDerived(DOC, 3, rows()).catch((e) => e.code)).toBe(
+      "stopped",
+    );
+    expect(sent).toBe(1);
   });
 
   test("a refusal rejects as a DeriveCallError with its code", async () => {
