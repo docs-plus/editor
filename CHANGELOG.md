@@ -13,6 +13,23 @@ since the previous tag. An entry that changes the desktop app adds
 
 ## [Unreleased]
 
+### Onboarding OB3: the What's New pill (desktop)
+
+#### Added
+
+- **Desktop:** after an update to a new minor or major release, the
+  first document's window shows one pill, 10 s after the document is on
+  screen: "TinyDocy is updated to 1.4." with [What's New], which opens
+  Help › What's New (onboarding design §1.5). Never at the first run,
+  never for a patch or a prerelease step, never after a downgrade, never
+  over a dialog or another pill (it waits for a quiet moment, then gives
+  up until the next launch), and it never takes focus. The library keeps
+  `meta('last_seen_version')`; it is recorded once the pill has shown.
+- **Desktop IPC:** `onboarding.whatsNewShown` and
+  `onboarding.openWhatsNew`; `onboarding.state` also names the release.
+
+**Deploy:** none.
+
 ### Onboarding OB2: the keyboard shortcut sheet and one-time hints
 
 #### Added
