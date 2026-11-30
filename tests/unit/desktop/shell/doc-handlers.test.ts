@@ -56,15 +56,16 @@ const docId = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const record = { origin: "local", update: new Uint8Array([1, 2, 3]) };
 
 describe("doc-handlers", () => {
-  test("app.hello refuses another build and returns the window's document", async () => {
+  test("app.hello refuses another build and returns the window's document and app focus", async () => {
     const { handlers } = setup({ windowDocs: { [A]: docId } });
     expect(await handlers["app.hello"](A, { build: "other" })).toEqual({
       ok: false,
       error: { code: "build_mismatch", retryable: false },
     });
+    // App focus is true unless main says otherwise (the derive queue's duty cycle).
     expect(await handlers["app.hello"](A, { build: "test-build" })).toEqual({
       ok: true,
-      value: { docId },
+      value: { docId, appFocused: true },
     });
   });
 

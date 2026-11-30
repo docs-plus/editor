@@ -142,6 +142,94 @@ export function renameThroughSession(
   };
 }
 
+/** Queue events after which this window's queue won't run again. */
+const QUEUE_ENDED = new Set(["halted", "refused"]);
+
+/**
+ * Starts the derive queue's Web Worker (offline revision §4.3, LK4a): it
+ * derives Linked from, headings, title and snippet for documents no editor
+ * has open. Every window starts one; main hands documents to one window at
+ * a time. It throttles while any app window has focus (`app.focusChanged`),
+ * looks again on `index.changed` and on focus (the window that ran the
+ * queue may have closed), and stops with the page. A queue that halts, is
+ * refused or whose worker fails releases the queue (`derive.release`), so
+ * another window takes it at once, and so does a quit or a window close
+ * (`app.flushRequested`). Returns the stop.
+ */
+export function startDeriveQueue(
+  bridge: TinydocyBridge,
+  appFocused: boolean,
+): () => void {
+  let stopped = false;
+  let teardown = () => {};
+  // Ends the storage calls' retries too (`derive-rpc.ts`).
+  const abort = new AbortController();
+  const stop = () => {
+    stopped = true;
+    abort.abort();
+    teardown();
+    teardown = () => {};
+  };
+  // Another window may take the queue at once (`derive.release`).
+  const release = () => {
+    void bridge.invoke("derive.release", {}).catch(() => undefined);
+  };
+  void Promise.all([
+    import("@/lib/links/derive-worker-host"),
+    import("@/lib/platform/desktop/derive-rpc"),
+  ])
+    .then(([host, rpc]) => {
+      if (stopped) return;
+      const storage = rpc.createIpcDeriveStorage(bridge, {
+        signal: abort.signal,
+      });
+      const queue = host.startDeriveWorker(storage, {
+        focused: appFocused,
+        onEvent: (event) => {
+          if (event.type === "failed" || QUEUE_ENDED.has(event.type))
+            console.warn(`[derive] ${event.type}`, event);
+          const dead =
+            QUEUE_ENDED.has(event.type) ||
+            (event.type === "error" && event.code === "worker_error");
+          if (dead) {
+            stop();
+            release();
+          }
+        },
+      });
+      const wake = () => queue.wake();
+      const offChanged = bridge.on("index.changed", wake);
+      const offFocus = bridge.on("app.focusChanged", ({ focused }) =>
+        queue.setFocused(focused),
+      );
+      // A quit or a window close: the page is going, and no 8 MiB load
+      // may sit ahead of the flush's saves on the storage thread.
+      const offFlush = bridge.on("app.flushRequested", () => {
+        stop();
+        release();
+      });
+      window.addEventListener("focus", wake);
+      teardown = () => {
+        offChanged();
+        offFocus();
+        offFlush();
+        window.removeEventListener("focus", wake);
+        queue.stop();
+      };
+    })
+    .catch((error: unknown) => {
+      // Linked from waits for the next launch; the library works without it.
+      console.warn("[derive] the queue did not start", error);
+      release();
+    });
+  // A stable handler: it always runs the current teardown.
+  window.addEventListener("pagehide", stop, { once: true });
+  return () => {
+    window.removeEventListener("pagehide", stop);
+    stop();
+  };
+}
+
 /**
  * A library change storage refused after every retry (`RpcLibraryIndex`
  * retries retryable refusals such as `rate_limited` first). The change is
@@ -204,17 +292,20 @@ async function startPackaged(
     renameTitle: renameThroughSession(session, title.setTitleText),
     onError: reportLibraryError,
   });
-  const offChanged = ipcLibrary.onIndexChanged(bridge, (rev, changes) =>
-    index.indexChanged(rev, changes),
+  const offChanged = ipcLibrary.onIndexChanged(
+    bridge,
+    (rev, changes, fromRev) => index.indexChanged(rev, changes, fromRev),
   );
   // Main asks before a quit or a window close; the preload answers once
   // this settles (3 s at most). Library writes queue on the same flush.
   const offFlush = bridge.on("app.flushRequested", () =>
     flushForQuit(index, session),
   );
+  const stopDerive = startDeriveQueue(bridge, hello.value.appFocused);
   onClose(() => {
     offChanged();
     offFlush();
+    stopDerive();
     index.destroy();
   });
   return {

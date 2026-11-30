@@ -48,6 +48,11 @@ export class OpenDocRegistry {
     return released;
   }
 
+  /** Every claimed document id (the derive queue skips them). */
+  docIds(): string[] {
+    return [...this.byDoc.keys()];
+  }
+
   /** Every claim, for replaying into a restarted worker. */
   entries(): Array<{ docId: string; windowId: number }> {
     return [...this.byDoc].map(([docId, windowId]) => ({ docId, windowId }));

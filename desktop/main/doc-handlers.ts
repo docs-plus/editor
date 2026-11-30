@@ -37,6 +37,8 @@ import type {
 } from "../shared/prefs-contract";
 import type { CallMeter, StorageOp, StorageOps } from "../storage/protocol";
 import type { FileOps } from "./file-ops";
+import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
+import type { SafeFields } from "./diagnostics";
 import type { OpenDocRegistry } from "./registry";
 import { REFUSED, TIMED_OUT, WindowWork, type WorkMeter } from "./window-work";
 
@@ -82,10 +84,12 @@ export type DocHandlerDeps = {
    * the dev storage host, which refuses those channels (`forbidden`).
    */
   files?: FileOps;
+  /** Main's diagnostics ring (refusals, a window out of its library budget). */
+  log?: (event: string, fields?: SafeFields) => void;
+  /** Whether any app window has focus (`app.hello`, then `app.focusChanged`). */
+  appFocused?: () => boolean;
   /** The clock of the library budget (tests pass their own). */
   now?: () => number;
-  /** Diagnostics: a window ran out of its library budget (once a window). */
-  log?: (event: string, fields?: Record<string, number>) => void;
   /** Settings, backups and About (P2.9b). Absent: those calls fail. */
   settings?: SettingsDeps;
 };
@@ -142,18 +146,25 @@ export type DocHandlers = {
     windowId: number,
     raw: unknown,
   ): Promise<IpcResult<unknown>>;
-  /** The window closed or loaded a new document: it must say hello again. */
+  /** The window loaded a new page (reload, crash): it must say hello again. */
   forgetWindow(windowId: number): void;
+  /**
+   * The window closed. Its page generation is kept (window ids are never
+   * reused): a library call the old page queued must still see a newer
+   * generation when its turn comes, and never run.
+   */
+  closeWindow(windowId: number): void;
 };
 
 export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
   const greeted = new Set<number>();
+  const derive = createDeriveHandlers(deps);
   /**
    * Each window's page generation: a reset (reload, crash) moves it on, so
    * a reply the old page was waiting for can't touch the new page's claims.
    */
   const generations = new Map<number, number>();
-  const handlers = createRawHandlers(deps, greeted, generations);
+  const handlers = createRawHandlers(deps, greeted, derive, generations);
   return {
     handlers,
     dispatch(channel, windowId, raw) {
@@ -163,10 +174,16 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
     },
     forgetWindow(windowId) {
       greeted.delete(windowId);
+      derive.forgetWindow(windowId);
       // The old page's queued library calls see the new generation when
       // their turn comes and never run (`budgeted`). Its spent budget
       // stays: a page can reload itself, so a reset here would let it
       // reload its way past the budget.
+      generations.set(windowId, (generations.get(windowId) ?? 0) + 1);
+    },
+    closeWindow(windowId) {
+      greeted.delete(windowId);
+      derive.closeWindow(windowId);
       generations.set(windowId, (generations.get(windowId) ?? 0) + 1);
     },
   };
@@ -175,6 +192,7 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
 function createRawHandlers(
   deps: DocHandlerDeps,
   greeted: Set<number>,
+  derive: DeriveHandlers,
   generations: Map<number, number> = new Map(),
 ): Record<CallChannel, DocHandler> {
   const { registry, call, focusWindow, files, settings } = deps;
@@ -271,7 +289,10 @@ function createRawHandlers(
         return fail("build_mismatch");
       }
       greeted.add(windowId);
-      return ok({ docId: deps.windowDoc(windowId) });
+      return ok({
+        docId: deps.windowDoc(windowId),
+        appFocused: deps.appFocused?.() ?? true,
+      });
     }),
 
     "app.flushed": typed("app.flushed", async (windowId, { requestId }) => {
@@ -429,5 +450,8 @@ function createRawHandlers(
     "app.about": typed("app.about", async () =>
       settings ? forward(() => settings.about()) : fail("library_unavailable"),
     ),
+    "derive.next": derive["derive.next"],
+    "derive.put": derive["derive.put"],
+    "derive.release": derive["derive.release"],
   };
 }

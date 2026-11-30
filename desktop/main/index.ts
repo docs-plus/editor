@@ -23,6 +23,7 @@ import { app, BrowserWindow, nativeTheme } from "electron";
 
 import { DEEP_LINK_SCHEME } from "../shared/app-identity";
 import { StorageClient } from "../storage/client";
+import { createAppFocus } from "./app-focus";
 import { installAppProtocol, registerAppScheme } from "./app-protocol";
 import {
   DEEP_LINK_PROBES,
@@ -35,6 +36,7 @@ import { diagnostics } from "./diagnostics";
 import { createDocHandlers, ownerOf } from "./doc-handlers";
 import { createFileOps } from "./file-ops";
 import { electronFileOpsDeps } from "./file-ops-electron";
+import { createIndexFanout } from "./index-fanout";
 import { installIpc } from "./ipc";
 import { type LaunchIntent, parseLaunchArgs, userArgs } from "./launch-args";
 import { AppMenu } from "./menu";
@@ -109,6 +111,14 @@ function start(): void {
   let ready = false;
   const pending: Array<{ args: string[]; cwd: string }> = [];
 
+  const indexFanout = createIndexFanout({
+    send: (rev, fromRev, changes) => {
+      for (const id of windows.ids())
+        windows
+          .get(id)
+          ?.webContents.send("index.changed", { rev, fromRev, changes });
+    },
+  });
   const storage = new StorageSupervisor({
     registry,
     start: (events) =>
@@ -125,10 +135,7 @@ function start(): void {
         return client;
       }),
     log: (event, fields) => diagnostics.log(event, fields),
-    onIndexChanged: (rev, changes) => {
-      for (const id of windows.ids())
-        windows.get(id)?.webContents.send("index.changed", { rev, changes });
-    },
+    onIndexChanged: (rev, changes) => indexFanout.changed(rev, changes),
   });
 
   const quit = new QuitCoordinator({
@@ -153,7 +160,7 @@ function start(): void {
       menu.forget(windowId);
       popupGuard.forget(windowId);
       registry.releaseWindow(windowId);
-      handlers.forgetWindow(windowId);
+      handlers.closeWindow(windowId);
       files.forgetWindow(windowId);
       quit.forgetWindow(windowId);
       if (quit.phase === "running")
@@ -210,6 +217,10 @@ function start(): void {
         .catch(() => undefined);
     },
     docOf: (windowId) => windows.docOf(windowId),
+  };
+  const isAppFocused = () => {
+    const focused = BrowserWindow.getFocusedWindow();
+    return focused !== null && windows.isOurs(focused.id);
   };
 
   // Settings (P2.9b): one window, main's preferences in `meta('prefs')`.
@@ -291,7 +302,6 @@ function start(): void {
         menu.popup(window, Math.round(x * zoom), Math.round(y * zoom));
       else diagnostics.log("popup_refused");
     },
-    log: (event, fields) => diagnostics.log(event, fields),
     openWindow: async (windowId, docId) => {
       const outcome = await openDocFromLink(docId, {
         ...linkDeps,
@@ -301,6 +311,8 @@ function start(): void {
       });
       return outcome === "opened" || outcome === "focused";
     },
+    log: (event, fields) => diagnostics.log(event, fields),
+    appFocused: isAppFocused,
   });
 
   const focusOrCreate = () => {
@@ -438,6 +450,16 @@ function start(): void {
     event.preventDefault();
     void quit.quit();
   });
+
+  const appFocus = createAppFocus({
+    isFocused: isAppFocused,
+    broadcast: (focused) => {
+      for (const id of windows.ids())
+        windows.get(id)?.webContents.send("app.focusChanged", { focused });
+    },
+  });
+  app.on("browser-window-focus", () => appFocus.changed());
+  app.on("browser-window-blur", () => appFocus.changed());
 
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();

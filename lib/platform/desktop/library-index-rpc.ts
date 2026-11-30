@@ -77,6 +77,8 @@ import type {
   TrashResult,
 } from "@/lib/platform/document-index";
 
+import { RevLedger } from "./rev-ledger";
+
 /** The storage ops this index sends. */
 export type LibraryOp =
   | "sidebar"
@@ -352,8 +354,8 @@ export class RpcLibraryIndex implements LibraryIndex {
   private ready = false;
   private destroyed = false;
   private chain: Promise<void> = Promise.resolve();
-  /** The highest rev this index's own calls returned. */
-  private ownRev = 0;
+  /** The revs this index already reflects (its loads and own writes). */
+  private readonly revs = new RevLedger();
   private reloadQueued = false;
 
   /**
@@ -404,15 +406,22 @@ export class RpcLibraryIndex implements LibraryIndex {
   /** Applies a load read elsewhere: ready at once, emits `load`. */
   hydrate(load: LibraryLoad): void {
     if (this.destroyed) return;
-    this.ownRev = Math.max(this.ownRev, load.sidebar.rev);
+    this.revs.loadedAt(load.sidebar.rev);
     this.confirmed = stateFromLoad(load);
     this.ready = true;
     this.rebuild("load");
   }
 
-  /** The worker's `index_changed`: reloads unless the change is this index's. */
-  indexChanged(rev: number, _changes: readonly unknown[] = []): void {
-    if (!this.ready || this.destroyed || rev <= this.ownRev) return;
+  /**
+   * The worker's `index_changed` for revs `[fromRev, rev]` (main merges a
+   * burst): reloads unless every one of them is already reflected here.
+   */
+  indexChanged(
+    rev: number,
+    _changes: readonly unknown[] = [],
+    fromRev = rev,
+  ): void {
+    if (!this.ready || this.destroyed || this.revs.covers(fromRev, rev)) return;
     if (this.reloadQueued) return;
     this.reloadQueued = true;
     void this.run(async () => {
@@ -722,7 +731,7 @@ export class RpcLibraryIndex implements LibraryIndex {
           folderId,
         });
         if (!result.ok) throw new RefusedError(`moveItems: ${result.reason}`);
-        this.ownRev = Math.max(this.ownRev, result.rev);
+        this.revs.wrote(result.rev);
         if (keys.size > 0)
           return this.call("setSortKeys", {
             keys: [...keys].map(([id, key]) => ({ id, key: key ?? "" })),
@@ -1045,7 +1054,10 @@ export class RpcLibraryIndex implements LibraryIndex {
     args: StorageOps[K]["args"],
   ): Promise<StorageOps[K]["result"]> {
     const result = await this.call(op, args);
-    this.ownRev = Math.max(this.ownRev, revOf(result));
+    // A sidebar read reflects the whole library at its rev; anything else
+    // that returns a rev is one of this index's writes.
+    if (op === "sidebar") this.revs.loadedAt(revOf(result));
+    else this.revs.wrote(revOf(result));
     return result;
   }
 
@@ -1078,7 +1090,7 @@ export class RpcLibraryIndex implements LibraryIndex {
     void this.run(async () => {
       let failed = false;
       try {
-        this.ownRev = Math.max(this.ownRev, revOf(await persist()));
+        this.revs.wrote(revOf(await persist()));
         this.confirmed = apply(this.confirmed);
       } catch (error) {
         failed = true;

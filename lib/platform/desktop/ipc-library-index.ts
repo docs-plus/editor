@@ -66,9 +66,10 @@ export function onIndexChanged(
   listener: (
     rev: number,
     changes: EventPayload<"index.changed">["changes"],
+    fromRev: number,
   ) => void,
 ): () => void {
-  return bridge.on("index.changed", ({ rev, changes }) =>
-    listener(rev, changes),
+  return bridge.on("index.changed", ({ rev, changes, fromRev }) =>
+    listener(rev, changes, fromRev),
   );
 }

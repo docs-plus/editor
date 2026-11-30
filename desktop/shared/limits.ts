@@ -84,3 +84,24 @@ export const MAX_FILE_NAME_LENGTH = 255;
 export const MAX_IMPORT_TAGS = 20;
 /** An export's bytes (`dialog.export`). */
 export const MAX_EXPORT_BYTES = 64 * 1024 * 1024;
+/** Link rows and heading rows per document in `derive.put` (offline revision §4.3). */
+export const MAX_DERIVED_ROWS = 5000;
+/** A derived heading or link text, and a `data-toc-id` (§4.3 step 2). */
+export const MAX_DERIVED_TEXT = 160;
+/** A derived link's surrounding text (§4.3 step 2). */
+export const MAX_DERIVED_CONTEXT = 240;
+/** Ids the derive queue skips (`MAX_FAILED` in `lib/links/derive-queue.ts`). */
+export const MAX_DERIVE_SKIP = 500;
+/**
+ * The derive queue's own share of the storage worker (`derive.*`, LK4a),
+ * apart from a window's library budget: calls and measured milliseconds
+ * per {@link DERIVE_BUDGET_WINDOW_MS}. A drain spends at most this much of
+ * the worker's time; the renderer waits and retries a `rate_limited`.
+ */
+export const DERIVE_BUDGET_UNITS = 2_000;
+export const DERIVE_BUDGET_TIME_MS = 3_000;
+export const DERIVE_BUDGET_WINDOW_MS = 10_000;
+/** A derive call (a load of up to 8 MiB, or a write) that runs longer fails. */
+export const DERIVE_CALL_TIMEOUT_MS = 30_000;
+/** The window running the queue loses it after this long without a call, if another window asks. */
+export const DERIVE_LEASE_IDLE_MS = 15_000;
