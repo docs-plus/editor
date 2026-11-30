@@ -84,11 +84,14 @@ describe("desktop/storage/engine", () => {
   // The pure normalizer core and the tag-name key (offline revision §3.2):
   // the engine writes title_key and name_key with them (amended in §3.3).
   // `DERIVE_VERSION`, a constant: a mismatch at open resets derivation
-  // (offline revision §3.2, §4.5; LK4a).
+  // (offline revision §3.2, §4.5; LK4a). The image checks: magic bytes and
+  // header sizes, pure, and the limits they read (image store §3.2, P2.6b).
   const ENGINE_LIB = [
     "lib/search/normalize.ts",
     "lib/library/tag-rules.ts",
     "lib/links/derive-version.ts",
+    "lib/assets/sniff.ts",
+    "lib/assets/limits.ts",
   ];
 
   test("stays inside desktop/storage/engine, but for the pure key functions", () => {

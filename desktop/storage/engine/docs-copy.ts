@@ -84,10 +84,13 @@ export function duplicateDoc(
       `INSERT INTO doc_view (doc_id, width, place, remote_images)
        SELECT ?, width, place, remote_images FROM doc_view WHERE doc_id = ?`,
     ).run(id, sourceId);
+    // Every live reference of the source, provisional ones included (an
+    // image inserted since its last recount): the copy's state holds it,
+    // so the copy must keep it alive even if the source then drops it.
     db.prepare(
       `INSERT INTO doc_blobs (doc_id, hash, kind, dropped_at)
-       SELECT ?, hash, 'current', NULL FROM doc_blobs
-       WHERE doc_id = ? AND kind = 'current' AND dropped_at IS NULL`,
+       SELECT DISTINCT ?, hash, 'current', NULL FROM doc_blobs
+       WHERE doc_id = ? AND kind <> 'version' AND dropped_at IS NULL`,
     ).run(id, sourceId);
   });
   return { id, linkKey, rev };

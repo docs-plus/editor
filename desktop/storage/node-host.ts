@@ -6,14 +6,19 @@
 
 import { createHash } from "node:crypto";
 import {
+  closeSync,
   existsSync,
+  fsyncSync,
+  lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -73,7 +78,22 @@ export function createNodeHost(
     // it: retry briefly (at most ~60 ms) before giving up.
     remove: (path) =>
       rmSync(path, { force: true, maxRetries: 3, retryDelay: 10 }),
-    rename: (from, to) => renameSync(from, to),
+    // The same Windows busy window as `remove`: retry EPERM, EBUSY and
+    // EACCES a few times (at most ~60 ms) before giving up.
+    rename(from, to) {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          renameSync(from, to);
+          return;
+        } catch (error) {
+          const busy = ["EPERM", "EBUSY", "EACCES"].some((code) =>
+            isErrno(error, code),
+          );
+          if (!busy || attempt >= 3) throw error;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+        }
+      }
+    },
     readText(path) {
       try {
         return readFileSync(path, "utf8");
@@ -101,6 +121,51 @@ export function createNodeHost(
       }
     },
     sha256,
+    writeFileDurable(path, bytes) {
+      const fd = openSync(path, "wx", 0o600);
+      try {
+        let written = 0;
+        while (written < bytes.byteLength)
+          written += writeSync(fd, bytes, written);
+        // libuv's fsync is F_FULLFSYNC on macOS.
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+    },
+    syncDir(path) {
+      if (process.platform === "win32") return;
+      const fd = openSync(path, "r");
+      try {
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+    },
+    readBytes(path) {
+      try {
+        const buffer = readFileSync(path);
+        return new Uint8Array(
+          buffer.buffer,
+          buffer.byteOffset,
+          buffer.byteLength,
+        );
+      } catch (error) {
+        if (isErrno(error, "ENOENT")) return null;
+        throw error;
+      }
+    },
+    statFile(path) {
+      try {
+        const stats = lstatSync(path);
+        return stats.isFile()
+          ? { size: stats.size, mtimeMs: stats.mtimeMs }
+          : null;
+      } catch (error) {
+        if (isErrno(error, "ENOENT")) return null;
+        throw error;
+      }
+    },
     ...overrides,
   };
 }

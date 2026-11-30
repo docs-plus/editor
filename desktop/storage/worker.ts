@@ -7,8 +7,8 @@
  *
  * Messages: `ready` (or `open_failed`) once, then one `reply` per request,
  * and `index_changed` after a metadata write. Idle jobs run between
- * requests after 30 s without a write: the Trash purge here, and the daily
- * copy in its own thread (`copy-worker.ts`), so a long copy never holds an
+ * requests after 30 s without a write: the Trash purge and the image GC
+ * (P2.6b) here, and the daily copy in its own thread (`copy-worker.ts`), so a long copy never holds an
  * append or the quit flush.
  *
  * With `trace`, the engine's protocol lines (`BATCH_BEGIN`, `ACK <seq>`,
@@ -197,8 +197,10 @@ if (library) {
         if (job) startCopy(open, job, options.copyWorkerPath);
       }
       open.purgeExpiredTrash();
+      // One batch per pass (yields between batches of 100), at most daily.
+      open.collectAssetsWhenIdle();
     } catch {
-      // A failed purge or copy start retries on the next pass.
+      // A failed purge, GC or copy start retries on the next pass.
     }
     announceChanges(open);
   }, options.idlePollMs ?? 5000);

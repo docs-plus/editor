@@ -38,4 +38,18 @@ export interface StorageHost {
   isPidAlive(pid: number): boolean;
   /** A new SHA-256 hasher. Synchronous, so `Library.open` can use it. */
   sha256(): Hasher;
+  /**
+   * Writes `bytes` to a new file (mode 0600) and syncs it to the disk
+   * before returning (`F_FULLFSYNC` on macOS). Fails if `path` exists.
+   */
+  writeFileDurable(path: string, bytes: Uint8Array): void;
+  /**
+   * Syncs a directory, so a rename into it survives a power cut. A no-op
+   * where directories can't be synced (Windows: NTFS journals renames).
+   */
+  syncDir(path: string): void;
+  /** A file's bytes, or null when it doesn't exist. */
+  readBytes(path: string): Uint8Array | null;
+  /** A regular file's size and modification time, or null (missing, a symlink or a folder). */
+  statFile(path: string): { size: number; mtimeMs: number } | null;
 }

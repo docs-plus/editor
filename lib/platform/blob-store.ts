@@ -5,7 +5,7 @@
  *
  * Implementations:
  * - desktop: `IpcBlobStore` → main → storage worker, files under
- *   `<userData>/assets/` (P2.6b);
+ *   `<library>/assets/` (P2.6b, `desktop/storage/engine/assets.ts`);
  * - web library: `IdbBlobStore` over IndexedDB (W11);
  * - tests and the dev bridge: `MemoryBlobStore`.
  * Every one passes `tests/helpers/blob-store-contract.ts`.
@@ -63,6 +63,13 @@ export interface BlobStore {
    * the web, which renders through the object-URL cache).
    */
   url(hex: AssetHex): string | null;
+  /**
+   * Optional, for stores whose `<img>` must load `url(hex)` itself (desktop:
+   * its CSP allows no `blob:` object URLs): checks presence (and, for a
+   * Live document, fetches the bytes, P4.4) and resolves with `url(hex)`,
+   * or `null` when missing. The resolver prefers it to `get`.
+   */
+  ensure?(hex: AssetHex): Promise<string | null>;
   /** The bytes, typed with their sniffed type, or `null` when missing. */
   get(hex: AssetHex): Promise<Blob | null>;
   /** Which of `hexes` are present, in the order given. */
