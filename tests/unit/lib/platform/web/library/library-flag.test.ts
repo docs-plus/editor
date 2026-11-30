@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
@@ -8,6 +8,16 @@ type FlagModule = typeof import("@/lib/platform/web/library/library-flag");
 
 const ROOT = path.resolve(import.meta.dir, "../../../../../..");
 const original = process.env.NEXT_PUBLIC_LIBRARY;
+/** The app's own code: what the web build, the desktop app and scripts run. */
+const APP_DIRS = [
+  "app",
+  "components",
+  "hooks",
+  "extensions",
+  "lib",
+  "scripts",
+  "desktop",
+];
 
 afterEach(() => {
   if (original === undefined) delete process.env.NEXT_PUBLIC_LIBRARY;
@@ -52,17 +62,33 @@ describe("NEXT_PUBLIC_LIBRARY (web library §2.8)", () => {
   // That nothing imports the library is checked, import by import, in
   // `tests/unit/lib/import-boundaries.test.ts` ("web library lands dark").
 
-  it("never wipes the library: the module deletes nothing", () => {
-    const dir = path.join(ROOT, "lib/platform/web/library");
-    // The one exception is the person's own "Delete my library" (§6.5),
-    // which the switch's module never reaches.
-    const deleter = path.join(dir, "delete-library.ts");
-    for (const file of sourceFiles(dir)) {
-      if (file === deleter) continue;
-      expect(readFileSync(file, "utf8")).not.toContain("deleteDatabase");
+  it("never wipes the library: only the person's own Delete my library deletes it", () => {
+    // Across the app's code, nothing but `delete-library.ts` deletes the
+    // library database (other databases, such as the offline cache's, may
+    // be deleted by their own modules).
+    const deleter = "lib/platform/web/library/delete-library.ts";
+    const libraryName = /LIBRARY_DB_NAME|["'`]tinydocy-library["'`]/;
+    // Who may import the deleter: the §6.5 dialog (W6) and its tests.
+    const importers = new Set(["components/library/delete-library-dialog.tsx"]);
+    const reached: string[] = [];
+    for (const dir of APP_DIRS) {
+      const full = path.join(ROOT, dir);
+      if (!existsSync(full)) continue;
+      for (const file of sourceFiles(full)) {
+        const rel = path.relative(ROOT, file);
+        if (rel === deleter) continue;
+        const text = readFileSync(file, "utf8");
+        if (text.includes("deleteDatabase") && libraryName.test(text))
+          reached.push(`${rel} deletes the library database`);
+        if (
+          /["']@\/lib\/platform\/web\/library\/delete-library["']|["']\.\/delete-library["']/.test(
+            text,
+          ) &&
+          !importers.has(rel)
+        )
+          reached.push(`${rel} imports delete-library`);
+      }
     }
-    expect(
-      readFileSync(path.join(dir, "library-flag.ts"), "utf8"),
-    ).not.toContain("delete-library");
+    expect(reached).toEqual([]);
   });
 });

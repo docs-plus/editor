@@ -45,6 +45,8 @@ export function mainAreaState(input: {
   if (!input.enabled) return "library_off";
   if (!input.available) return "library_unavailable";
   if (input.documentCount > 0) return "documents";
+  // The marker is the `localStorage` one (`eviction.ts`); the §3.4 marker
+  // cookie waits for owner question Q3 and would be one more input here.
   if (libraryWasCleared(input.marker, input.sentinel)) return "library_removed";
   if (input.engine === "webkit" && input.standalone)
     return "installed_safari_empty";
@@ -66,6 +68,7 @@ export type StateAction =
   | "try_again"
   | "remind_in_a_week"
   | "dont_remind_again"
+  | "reload"
   | "reconnect_folder"
   | "choose_another_folder";
 
@@ -73,6 +76,8 @@ export type StateCopy = {
   title?: string;
   lines: string[];
   actions: StateAction[];
+  /** A text link after the actions (§9 "link: …"). */
+  link?: { label: string; action: StateAction };
 };
 
 export const MAIN_AREA_COPY: Record<
@@ -110,6 +115,7 @@ export const MAIN_AREA_COPY: Record<
       "Had documents here before? Your browser may have removed them.",
     ],
     actions: ["new_document", "import"],
+    link: { label: "Try the public Playground", action: "open_sandbox" },
   },
 };
 
@@ -139,6 +145,7 @@ export type StorageCardInput = {
 export function usageLine(bytes: number | null): string | null {
   if (bytes === null || !Number.isFinite(bytes) || bytes < 0) return null;
   const mb = bytes / (1024 * 1024);
+  // Proposed copy (§9 shows only "About 12 MB used."): owner to confirm.
   if (mb < 1) return "Less than 1 MB used.";
   if (mb >= 1024) return `About ${(mb / 1024).toFixed(1)} GB used.`;
   return `About ${Math.round(mb)} MB used.`;
@@ -240,7 +247,8 @@ export function storageAlmostFullCopy(left: number): StateCopy {
 
 /**
  * The reminder card: "You changed 4 documents since your last backup on
- * 2 Nov." (or "…since you started", before any backup).
+ * 2 Nov." The "…since you started" form, before any backup, is proposed
+ * copy (not in §9): owner to confirm.
  */
 export function reminderCardCopy(input: {
   changed: number;
@@ -308,13 +316,39 @@ export function countChangedSince(
 /** [Delete everything] stays disabled this long ("Available in 2 seconds"). */
 export const DELETE_CONFIRM_DELAY_MS = 2000;
 
+/**
+ * The §6.5 dialog's question. The dialog owns its [Delete everything]
+ * (disabled for `DELETE_CONFIRM_DELAY_MS`) and [Cancel] buttons; `actions`
+ * lists only [Export all…].
+ */
 export function deleteLibraryCopy(documentCount: number): StateCopy {
-  const docs =
-    documentCount === 1 ? "1 document" : `all ${documentCount} documents`;
-  return {
-    lines: [
-      `Delete ${docs} stored in this browser? This can't be undone. Export a backup first if you might need them.`,
-    ],
-    actions: ["export_all"],
-  };
+  const lines =
+    documentCount === 0
+      ? // Proposed copy (§6.5 counts documents): owner to confirm.
+        "Delete the library stored in this browser? This can't be undone."
+      : `Delete ${documentCount === 1 ? "1 document" : `all ${documentCount} documents`} stored in this browser? This can't be undone. Export a backup first if you might need them.`;
+  return { lines: [lines], actions: documentCount === 0 ? [] : ["export_all"] };
 }
+
+/**
+ * Proposed copy (not in §9; owner to confirm) for the states a delete in
+ * another tab causes:
+ * - `deletedElsewhere`: this tab gets `library_deleted` (`library-db.ts`);
+ *   the root drops its queued edits and disarms `beforeunload`.
+ * - `deleteBlocked`: the deleting tab's `onBlocked`, while another tab
+ *   holds the library open.
+ */
+export const DELETE_ELSEWHERE_COPY = {
+  deletedElsewhere: {
+    lines: [
+      "Your documents in this browser were deleted from another tab. Reload to start an empty library.",
+    ],
+    actions: ["reload"],
+  } satisfies StateCopy,
+  deleteBlocked: {
+    lines: [
+      "Close your other TinyDocy tabs to finish deleting. The documents are deleted as soon as they close.",
+    ],
+    actions: [],
+  } satisfies StateCopy,
+};

@@ -56,6 +56,10 @@ describe("main area state (§9)", () => {
       "start_empty",
     ]);
     expect(MAIN_AREA_COPY.first_run.title).toBe("My documents");
+    expect(MAIN_AREA_COPY.first_run.link).toEqual({
+      label: "Try the public Playground",
+      action: "open_sandbox",
+    });
     expect(MAIN_AREA_COPY.library_unavailable.lines[0]).toContain(
       "The public sandbox still works.",
     );
@@ -169,6 +173,12 @@ describe("banners and dialogs (§9, §6.5)", () => {
     expect(FOLDER_COPY.failing("TinyDocy Backups").lines[0]).toBe(
       'Backups aren\'t being written to "TinyDocy Backups". Your documents are still in this browser.',
     );
+    expect(deleteLibraryCopy(0)).toEqual({
+      lines: [
+        "Delete the library stored in this browser? This can't be undone.",
+      ],
+      actions: [],
+    });
     expect(deleteLibraryCopy(120).lines[0]).toBe(
       "Delete all 120 documents stored in this browser? This can't be undone. Export a backup first if you might need them.",
     );
@@ -193,29 +203,79 @@ describe("library queries and Delete my library", () => {
     expect(await countChangedSince(library, 200, browser.keyRange)).toBe(1);
   });
 
-  it("deletes the database and its marker, waiting for another tab to let go", async () => {
+  function markerStore(initial: string | null) {
+    const values = new Map<string, string>();
+    if (initial !== null) values.set(EVICTION_MARKER_KEY, initial);
+    return {
+      values,
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+      removeItem: (key: string) => void values.delete(key),
+    };
+  }
+
+  it("deletes the database and its marker; another tab closes and hears library_deleted", async () => {
     const browser = createFakeBrowser();
     const mine = await browser.open();
-    const other = await browser.open();
+    const events: string[] = [];
+    let hookRan = false;
+    const other = await browser.open({ onEvent: (e) => events.push(e) });
+    other.addCloseHook(async () => {
+      hookRan = true;
+    });
     await createLibraryDoc(mine, { id: "a" });
-    const removed: string[] = [];
+    const marker = markerStore("lib-1");
     let blocked = 0;
     mine.close();
     const result = await deleteLibrary({
       factory: browser.factory,
       markerKey: EVICTION_MARKER_KEY,
-      markerStorage: { removeItem: (key) => void removed.push(key) },
+      markerStorage: marker,
       onBlocked: () => {
         blocked += 1;
       },
     });
     expect(result).toBe("deleted");
-    expect(removed).toEqual([EVICTION_MARKER_KEY]);
-    // The other tab was asked to close (versionchange), not left blocking.
+    expect(marker.values.size).toBe(0);
     expect(other.closed).toBe(true);
+    // Not "updated in another tab": nothing is drained into a deleted library.
+    expect(events).toEqual(["library_deleted"]);
+    expect(hookRan).toBe(false);
     expect(blocked).toBe(0);
     const fresh = await browser.open();
     open.push(fresh);
     expect(await countChangedSince(fresh, null, browser.keyRange)).toBe(0);
+  });
+
+  it("puts the marker back when the delete fails", async () => {
+    const marker = markerStore("lib-1");
+    const failing = {
+      deleteDatabase: () => {
+        const request = {} as IDBOpenDBRequest;
+        queueMicrotask(() => request.onerror?.(new Event("error")));
+        return request;
+      },
+    } as unknown as IDBFactory;
+    expect(
+      await deleteLibrary({
+        factory: failing,
+        markerKey: EVICTION_MARKER_KEY,
+        markerStorage: marker,
+      }),
+    ).toBe("failed");
+    expect(marker.values.get(EVICTION_MARKER_KEY)).toBe("lib-1");
+    const throwing = {
+      deleteDatabase: () => {
+        throw new Error("no");
+      },
+    } as unknown as IDBFactory;
+    expect(
+      await deleteLibrary({
+        factory: throwing,
+        markerKey: EVICTION_MARKER_KEY,
+        markerStorage: marker,
+      }),
+    ).toBe("failed");
+    expect(marker.values.get(EVICTION_MARKER_KEY)).toBe("lib-1");
   });
 });
