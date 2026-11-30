@@ -97,7 +97,9 @@ Markdown syntax typed as text is escaped so it comes back unchanged (tested): `*
 
 **Unsafe links.** A `javascript:` or `data:` link or image source comes back with an empty `href` or `src`, because the extensions refuse those schemes. Raw `<a href="javascript:…">` becomes plain text (tested). The link or image node itself stays, though. IM1 should turn such links into their text and drop such images.
 
-**Left to IM1:** the link scheme filter (`http`, `https`, `mailto` only), the sanitiser for raw HTML, wikilink and relative-path bookkeeping, footnotes and callouts, Notion id stripping, the images pipeline, and size caps.
+**Done in P2.8b** (`lib/import/single-file.ts`, the desktop's single-file import): links whose `href` isn't `http`, `https` or `mailto` lose the link and keep their text; images other than `https` or a raster `data:` URL, and embeds other than `https`, are dropped; non-empty headings get outline ids; the result is a fresh Y.Doc. Text files are capped at 5 MiB and parsed on the renderer thread.
+
+**Left to IM1:** the sanitiser for raw HTML, wikilink and relative-path bookkeeping, footnotes and callouts, Notion id stripping, the images pipeline, and size caps.
 
 ## File names
 
