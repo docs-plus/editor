@@ -35,9 +35,13 @@ since the previous tag.
 
 - **Awareness ownership (Hocus):** a connection can no longer write or
   remove awareness for a client id another connection owns (it could
-  overwrite someone else's name and caret), logged as
-  `ws_awareness_foreign_client`. `viewer` is the server's on every
-  document: shares set it for view-only links, everything else drops it.
+  overwrite someone else's name and caret). Dropped states are logged as
+  `ws_awareness_foreign_client` once per document per minute; dropped
+  removals are silent (clients send them when a peer's computer sleeps).
+  An id is owned only while the server holds its state, so a reconnect is
+  accepted once the old state times out. `viewer` is the server's on
+  every document: shares set it for view-only links, everything else
+  drops it.
 
 **Deploy:** none (`NEXT_PUBLIC_PRESENCE` stays unset). The awareness check
 ships with Hocus on deploy; watch `ws_awareness_foreign_client` in the
