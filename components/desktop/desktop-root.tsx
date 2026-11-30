@@ -129,12 +129,13 @@ async function startPackaged(
   bridge: TinydocyBridge,
   onClose: (close: () => void) => void,
 ): Promise<Packaged> {
-  const [ipc, local, rpc, ipcLibrary, title] = await Promise.all([
+  const [ipc, local, rpc, ipcLibrary, title, ipcFiles] = await Promise.all([
     import("@/lib/platform/desktop/ipc-doc-store"),
     import("@/lib/platform/local-session"),
     import("@/lib/platform/desktop/library-index-rpc"),
     import("@/lib/platform/desktop/ipc-library-index"),
     import("@/lib/platform/desktop/doc-title"),
+    import("@/lib/platform/desktop/ipc-files"),
   ]);
   const hello = await bridge.invoke("app.hello", { build: bridge.build });
   if (!hello.ok) throw new Error(hello.error.code);
@@ -174,6 +175,7 @@ async function startPackaged(
     openInNewWindow: (id) => {
       void bridge.invoke("app.openWindow", { docId: id });
     },
+    files: ipcFiles.createIpcFiles(bridge),
     flush: () => session.flush(),
   };
 }

@@ -24,6 +24,7 @@ import {
   FilePlusIcon,
   FileTextIcon,
   FolderPlusIcon,
+  ImportIcon,
   LibraryIcon,
   PinIcon,
   SearchIcon,
@@ -200,8 +201,9 @@ export function LibrarySidebar({
   currentPlace = null,
   footer,
 }: LibrarySidebarProps) {
-  const { snapshot, actions } = useLibrary();
+  const { snapshot, actions, fileActions } = useLibrary();
   const mac = useIsMac();
+  const importFiles = fileActions?.importFiles;
   const recent = useMemo(
     () =>
       snapshot.items
@@ -298,6 +300,17 @@ export function LibrarySidebar({
           >
             <FolderPlusIcon aria-hidden="true" />
           </Button>
+          {importFiles ? (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Import…"
+              title="Import…"
+              onClick={() => importFiles(null)}
+            >
+              <ImportIcon aria-hidden="true" />
+            </Button>
+          ) : null}
           <Button
             variant="ghost"
             size="icon-xs"
