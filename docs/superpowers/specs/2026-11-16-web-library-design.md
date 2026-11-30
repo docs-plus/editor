@@ -681,6 +681,8 @@ Documents/<folder path>/<clean title>-<short id>.md        (front matter: tags, 
 | **Not in this browser** | Unknown id in `history.state` or in an imported link | Main area | "This document isn't in this browser. Documents in My documents are stored only in the browser that created them." | [Go to My documents] |
 | **Backup folder needs permission** | `queryPermission` = prompt | Card, Settings | "Reconnect your backup folder to keep backing up." | [Reconnect] |
 | **Backup folder failing** | Write error | Chip ⚠, Settings | "Backups aren't being written to "TinyDocy Backups". Your documents are still in this browser." | [Choose another folder] |
+| **Deleted in another tab** *(proposed, owner to confirm)* | `versionchange` with no new version (another tab ran Delete my library) | Banner (`alert`) | "Your documents in this browser were deleted from another tab. Reload to start an empty library." Queued edits are dropped and `beforeunload` is disarmed. | [Reload] |
+| **Delete waiting on other tabs** *(proposed, owner to confirm)* | `deleteDatabase` `onblocked` | Delete dialog | "Close your other TinyDocy tabs to finish deleting. The documents are deleted as soon as they close." | none |
 | **Library turned off** | `NEXT_PUBLIC_LIBRARY=0` | Main area | "My documents is turned off on this site for now. Your documents are still stored in this browser." | [Export all…] |
 | **Copy received** (§5.2) | `postMessage` | Dialog | "Add "Q4 plan" to My documents? It becomes a private copy in this browser. Later changes in the sandbox won't reach it." | [Add] [Cancel] |
 

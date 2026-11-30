@@ -28,11 +28,16 @@ since the previous tag.
     since your last backup on 2 Nov."), the backup-folder states, and the
     Delete my library dialog with its 2-second delay.
   - `countChangedSince`, and `deleteLibrary` in its own file
-    (`delete-library.ts`). The database goes after other tabs close, and
-    the eviction marker is cleared first, so a half-finished delete reads
-    as a fresh start. The kill-switch guard test now allows
-    `deleteDatabase` in that one file only, and checks that the flag's
-    module never imports it.
+    (`delete-library.ts`). The eviction marker is cleared first, so a
+    half-finished delete reads as a fresh start, and it is put back if
+    the delete fails. The kill-switch guard test now scans the app's
+    code: only `delete-library.ts` may delete the library database, and
+    only the §6.5 dialog may import it.
+  - Other tabs: a delete reaches them as `versionchange` with no new
+    version. They now close at once without draining into the deleted
+    library, and report `library_deleted` instead of "updated in another
+    tab". Proposed §9 copy for that state and for a delete waiting on
+    other tabs is marked for the owner.
 
 Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
 the card, banners and pages are W5/W6 components. Editor chunk +0 B.
