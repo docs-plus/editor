@@ -1,11 +1,12 @@
 "use client";
 
 import type { Editor } from "@tiptap/react";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 
 import {
   DropdownMenuCheckboxItem,
   DropdownMenuGroup,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -17,9 +18,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useActionView } from "@/hooks/use-editor-context";
 import { useToolbarDensity } from "@/hooks/use-toolbar-density";
+import { announceLater } from "@/lib/announce-later";
 import { editorActions } from "@/lib/editor-actions";
 import { runAction } from "@/lib/editor-actions/registry";
 import { SquareCheckIcon, SquareIcon } from "@/lib/icons";
+import { WIDTH_LABELS, WIDTH_ORDER } from "@/lib/prefs/page-copy";
+import type { PageWidth } from "@/lib/prefs/schema";
 import {
   readThemePreference,
   setTheme,
@@ -165,6 +169,109 @@ function AppearanceMenu() {
   );
 }
 
+const PAGE_LOAD_FAILED =
+  "Couldn’t open page settings. Check your connection and try again.";
+
+/**
+ * The page controls' lazy chunk (`components/prefs/page-popover`): the
+ * Page popover and the prefs store's page write path, which Page width
+ * uses too. One chunk, fetched when ⋯ opens: the menu chunk carries none
+ * of the store, and Page… opens at once.
+ */
+const loadPageControls = () =>
+  import("@/components/prefs/page-popover/page-host");
+
+/**
+ * View › Page width ▸ (bubble design §9.1, preferences design §4.5): the
+ * app-wide width in the sandbox, at once (§2.1 row 7). In `classic` no
+ * width is checked; a pick leaves it for Default, with Undo on the pill.
+ * Read when the submenu opens, like Appearance.
+ */
+function PageWidthMenu() {
+  const [value, setValue] = useState<PageWidth | null>(null);
+  // Fetched as ⋯ opens, so the submenu's first open has it.
+  useEffect(() => {
+    loadPageControls().catch(() => undefined);
+  }, []);
+  return (
+    <DropdownMenuSub
+      onOpenChange={(open) => {
+        if (!open) return;
+        loadPageControls().then(
+          ({ currentPageWidth }) => setValue(currentPageWidth()),
+          () => undefined,
+        );
+      }}
+    >
+      <DropdownMenuSubTrigger inset>
+        <span>Page width</span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="min-w-32">
+        <DropdownMenuRadioGroup
+          value={value}
+          onValueChange={(next) => {
+            const width = next as PageWidth;
+            setValue(width);
+            loadPageControls().then(
+              ({ choosePageKnob }) => choosePageKnob("width", width),
+              () => announceLater(PAGE_LOAD_FAILED),
+            );
+          }}
+        >
+          {WIDTH_ORDER.map((width) => (
+            <DropdownMenuRadioItem key={width} value={width} closeOnClick>
+              {WIDTH_LABELS[width]}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
+
+/** ⋯ while its menu is open: the popover's anchor and focus return. */
+const MORE_TRIGGER =
+  '[data-toolbar-group="more"] [aria-haspopup="menu"][aria-expanded="true"]';
+
+/**
+ * Page… (preferences design §4.3, §4.5): the Page popover beside ⋯, once
+ * this menu has closed and handed focus back to ⋯. Like Appearance, it
+ * leaves focus on ⋯ (no `onPicked`), and the popover returns it there.
+ */
+function PageMenuItem({ editor }: { editor: Editor }) {
+  return (
+    <DropdownMenuItem
+      inset
+      aria-haspopup="dialog"
+      onClick={(event) => {
+        const menu = event.currentTarget.closest('[role="menu"]');
+        const anchor = document.querySelector<HTMLElement>(MORE_TRIGGER);
+        const toggleOutline = () => {
+          const action = editorActions.get("view.outline");
+          if (action) runAction(editor, action);
+        };
+        const open = () =>
+          loadPageControls().then(
+            ({ openPage }) =>
+              openPage(
+                anchor
+                  ? { kind: "popover", anchor, editor, toggleOutline }
+                  : { kind: "sheet" },
+                menu,
+              ),
+            () =>
+              announceLater(PAGE_LOAD_FAILED, {
+                action: { label: "Retry", run: open },
+              }),
+          );
+        open();
+      }}
+    >
+      Page…
+    </DropdownMenuItem>
+  );
+}
+
 /** Hides the base check: Simplified toolbar draws its own box in the icon slot. */
 const OWN_BOX = "*:data-[slot=dropdown-menu-checkbox-item-indicator]:hidden";
 
@@ -241,8 +348,9 @@ const redoInMore = () =>
 
 /**
  * ⋯ More formatting (spec §9.2): Text (superscript, subscript, inline code,
- * clear formatting, paint format), View (Simplified toolbar, Appearance),
- * Help (All actions…), then Forget my choices on its own. Every row keeps
+ * clear formatting, paint format), View (Page width, Page…, Simplified
+ * toolbar, Appearance), Help (All actions…), then Forget my choices on its
+ * own. Every row keeps
  * the 16 px leading slot, so the labels line up. On a touch tablet whose
  * row hides Redo, Redo leads, on its own (`TOUCH_ROW_REDO_IN_MORE`).
  */
@@ -284,7 +392,8 @@ export function OverflowMenuItems({
       </MenuGroup>
       <DropdownMenuSeparator />
       <MenuGroup label="View">
-        {/* P2.9c-2 adds "Page width ▸" here, as the first item of View. */}
+        <PageWidthMenu />
+        <PageMenuItem editor={editor} />
         <DensityMenuItem editor={editor} />
         <AppearanceMenu />
       </MenuGroup>

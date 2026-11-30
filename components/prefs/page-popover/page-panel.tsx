@@ -1,0 +1,351 @@
+"use client";
+
+import type { Editor } from "@tiptap/core";
+import {
+  type ReactNode,
+  useCallback,
+  useId,
+  useSyncExternalStore,
+} from "react";
+
+import { Button } from "@/components/ui/button";
+import {
+  choosePage,
+  choosePageKnob,
+  pageWidthOf,
+  stepPageTextSize,
+} from "@/lib/prefs/page-choices";
+import {
+  CLASSIC_LINE,
+  NOT_SAVED_LINE,
+  SCOPE_LINE,
+  SPACING_LABELS,
+  WIDTH_HINTS,
+  WIDTH_LABELS,
+} from "@/lib/prefs/page-copy";
+import { isReadingMode, setReadingMode } from "@/lib/prefs/reading-mode";
+import {
+  CLASSIC_TEXT_SIZE,
+  effectivePage,
+  PAGE_STYLE_IDS,
+  PAGE_WIDTHS,
+  type PageStyleId,
+  SPACINGS,
+  TEXT_SIZES,
+} from "@/lib/prefs/schema";
+import { getPrefs, subscribePrefs } from "@/lib/prefs/store-web";
+
+import { PageSwitch, Segmented } from "./controls";
+import { LargerTextIcon, SmallerTextIcon } from "./text-size-icons";
+
+/** `NEXT_PUBLIC_REMEMBER_CHOICES`: 0 keeps every choice for this tab only. */
+const REMEMBER = process.env.NEXT_PUBLIC_REMEMBER_CHOICES !== "0";
+
+const STYLE_COPY: Record<PageStyleId, { label: string; hint: string }> = {
+  default: { label: "Default", hint: "Balanced for reading and writing." },
+};
+
+const WIDTH_OPTIONS = PAGE_WIDTHS.map(
+  (width) => [width, WIDTH_LABELS[width]] as const,
+);
+const SPACING_OPTIONS = SPACINGS.map(
+  (spacing) => [spacing, SPACING_LABELS[spacing]] as const,
+);
+const SMALLEST = TEXT_SIZES[0];
+const LARGEST = TEXT_SIZES[TEXT_SIZES.length - 1];
+
+export const usePrefs = () => useSyncExternalStore(subscribePrefs, getPrefs);
+
+const subscribeReading = (listener: () => void) => {
+  const observer = new MutationObserver(listener);
+  observer.observe(document.documentElement, {
+    attributeFilter: ["data-reading"],
+  });
+  return () => observer.disconnect();
+};
+
+/** Reading mode (`data-reading` on `<html>`), per tab and never stored. */
+export const useReadingMode = () =>
+  useSyncExternalStore(subscribeReading, isReadingMode);
+
+type OutlineState = "none" | "shown" | "hidden";
+
+/**
+ * The editor's outline beside the page (§2.1 row 12): offered only where
+ * it docks. Below the threshold it is the overlay, which the row's own
+ * toggle opens and which starts closed (§5.9), so the panel leaves it out.
+ */
+function outlineState(editor: Editor | null): OutlineState {
+  if (!editor || editor.isDestroyed) return "none";
+  const area = editor.view.dom.closest(".editor-with-toc");
+  const frame = area?.closest<HTMLElement>(".page-frame");
+  if (!area || !frame) return "none";
+  const panel = area.querySelector(":scope > .outline-panel");
+  if (panel) {
+    return panel.getAttribute("data-mode") === "docked" ? "shown" : "none";
+  }
+  const dockMin = Number.parseFloat(
+    getComputedStyle(frame).getPropertyValue("--page-dock-min"),
+  );
+  return frame.getBoundingClientRect().width >= dockMin ? "hidden" : "none";
+}
+
+function useOutline(editor: Editor | null): OutlineState {
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const area = editor?.isDestroyed
+        ? null
+        : editor?.view.dom.closest(".editor-with-toc");
+      const observer = new MutationObserver(listener);
+      if (area) observer.observe(area, { childList: true });
+      const unsubscribe = subscribePrefs(listener);
+      window.addEventListener("resize", listener);
+      return () => {
+        observer.disconnect();
+        unsubscribe();
+        window.removeEventListener("resize", listener);
+      };
+    },
+    [editor],
+  );
+  return useSyncExternalStore(subscribe, () => outlineState(editor));
+}
+
+/** A labelled row: the label above (or beside) its control, the hint under it. */
+function Field({
+  labelId,
+  hintId,
+  label,
+  hint,
+  inline = false,
+  className = "",
+  children,
+}: {
+  labelId: string;
+  hintId?: string;
+  label: string;
+  hint?: string;
+  inline?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className={`page-field${inline ? " page-field-inline" : ""} ${className}`}
+    >
+      <span id={labelId} className="page-label">
+        {label}
+      </span>
+      {children}
+      {hint ? (
+        <p id={hintId} className="page-hint">
+          {hint}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Text size: A− · "16 px" · A+ in a named group (§4.7). The buttons are
+ * icons, so their names ("Smaller text") are the only label (WCAG 2.5.3).
+ */
+function TextSizeStepper({ size }: { size: number }) {
+  const labelId = useId();
+  const hintId = useId();
+  const atSmallest = size <= SMALLEST;
+  const atLargest = size >= LARGEST;
+  return (
+    <Field
+      labelId={labelId}
+      hintId={hintId}
+      label="Text size"
+      hint="To make selected words bigger, use Font size in the toolbar."
+      inline
+    >
+      <div
+        role="group"
+        aria-labelledby={labelId}
+        aria-describedby={hintId}
+        className="page-stepper"
+      >
+        {/* aria-disabled, not disabled: focus stays on the button at a limit. */}
+        <Button
+          variant="outline"
+          size="icon-sm"
+          aria-label={atSmallest ? "Smallest text size" : "Smaller text"}
+          aria-disabled={atSmallest || undefined}
+          onClick={() => {
+            if (!atSmallest) stepPageTextSize(-1);
+          }}
+        >
+          <SmallerTextIcon aria-hidden="true" />
+        </Button>
+        {/* <output> is a polite status: the new size is read once. */}
+        <output className="page-stepper-value">{size} px</output>
+        <Button
+          variant="outline"
+          size="icon-sm"
+          aria-label={atLargest ? "Largest text size" : "Larger text"}
+          aria-disabled={atLargest || undefined}
+          onClick={() => {
+            if (!atLargest) stepPageTextSize(1);
+          }}
+        >
+          <LargerTextIcon aria-hidden="true" />
+        </Button>
+      </div>
+    </Field>
+  );
+}
+
+/**
+ * The Page panel (preferences design §4.3, sandbox host): Style, Text size,
+ * Width and Spacing for all documents in this browser, then the outline
+ * and reading mode. Every change applies at once through the prefs store
+ * (`page-choices.ts`), never through the editor.
+ */
+export function PagePanel({
+  editor,
+  toggleOutline,
+  onReadingMode,
+}: {
+  /** The editor whose ⋯ opened the panel; none from the phone sheet. */
+  editor: Editor | null;
+  /** Toggles that editor's outline (from ⋯). */
+  toggleOutline?: () => void;
+  /** Turning reading mode on hides the toolbar: the surface closes. */
+  onReadingMode: () => void;
+}) {
+  const { page } = usePrefs();
+  const reading = useReadingMode();
+  const outline = useOutline(editor);
+  const knobs = effectivePage(page);
+  const classic = page.style === "classic";
+  const custom = !classic && Object.keys(page).length > 1;
+  const width = pageWidthOf(page);
+  const ids = {
+    scope: useId(),
+    style: useId(),
+    width: useId(),
+    widthHint: useId(),
+    spacing: useId(),
+    spacingHint: useId(),
+    outline: useId(),
+    outlineHint: useId(),
+    reading: useId(),
+    readingHint: useId(),
+  };
+  return (
+    <div className="page-panel">
+      <p id={ids.scope} className="page-hint page-scope">
+        {REMEMBER ? SCOPE_LINE : NOT_SAVED_LINE}
+      </p>
+      {classic ? <p className="page-classic">{CLASSIC_LINE}</p> : null}
+
+      <Field labelId={ids.style} label="Style">
+        <div className="page-styles">
+          <Segmented
+            labelledBy={ids.style}
+            value={classic ? null : page.style}
+            options={PAGE_STYLE_IDS.map(
+              (id) =>
+                [
+                  id,
+                  custom && id === page.style
+                    ? `${STYLE_COPY[id].label} · Custom`
+                    : STYLE_COPY[id].label,
+                ] as const,
+            )}
+            onChange={(style) => choosePage({ style })}
+          />
+          {custom ? (
+            <Button
+              variant="link"
+              size="sm"
+              className="page-reset"
+              onClick={() => choosePage({ style: page.style as PageStyleId })}
+            >
+              Reset to {STYLE_COPY[page.style as PageStyleId].label}
+            </Button>
+          ) : null}
+        </div>
+        {classic ? null : (
+          <p className="page-hint">
+            {STYLE_COPY[page.style as PageStyleId].hint}
+          </p>
+        )}
+      </Field>
+
+      <TextSizeStepper size={knobs?.size ?? CLASSIC_TEXT_SIZE} />
+
+      {/* Phones never show it: below 640 px the page fills the width. */}
+      <Field
+        labelId={ids.width}
+        hintId={ids.widthHint}
+        label="Width"
+        hint={width ? WIDTH_HINTS[width] : undefined}
+        className="page-width-field"
+      >
+        <Segmented
+          labelledBy={ids.width}
+          describedBy={width ? ids.widthHint : undefined}
+          value={width}
+          options={WIDTH_OPTIONS}
+          onChange={(next) => choosePageKnob("width", next)}
+        />
+      </Field>
+
+      <Field
+        labelId={ids.spacing}
+        hintId={ids.spacingHint}
+        label="Spacing"
+        hint="Space between lines and paragraphs."
+      >
+        <Segmented
+          labelledBy={ids.spacing}
+          describedBy={ids.spacingHint}
+          value={knobs?.spacing ?? null}
+          options={SPACING_OPTIONS}
+          onChange={(next) => choosePageKnob("spacing", next)}
+        />
+      </Field>
+
+      <hr className="page-separator" />
+
+      {outline === "none" || !toggleOutline ? null : (
+        <Field
+          labelId={ids.outline}
+          hintId={ids.outlineHint}
+          label="Show the outline"
+          hint="It docks beside the page when the window has room."
+          inline
+        >
+          <PageSwitch
+            labelledBy={ids.outline}
+            describedBy={ids.outlineHint}
+            checked={outline === "shown"}
+            onChange={toggleOutline}
+          />
+        </Field>
+      )}
+      <Field
+        labelId={ids.reading}
+        hintId={ids.readingHint}
+        label="Reading mode"
+        hint="Read without changing anything. For this tab only."
+        inline
+      >
+        <PageSwitch
+          labelledBy={ids.reading}
+          describedBy={ids.readingHint}
+          checked={reading}
+          onChange={(on) => {
+            setReadingMode(on);
+            if (on) onReadingMode();
+          }}
+        />
+      </Field>
+    </div>
+  );
+}

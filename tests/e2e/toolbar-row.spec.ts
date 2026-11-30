@@ -522,11 +522,21 @@ test.describe("more menu groups", () => {
       "repeat.copy",
     ]);
     const view = more.getByRole("group", { name: "View" });
-    expect(await idsIn(view)).toEqual(["view.simpleToolbar", "Appearance"]);
+    // P2.9c-2: Page width ▸ and Page… lead View (bubble design §9.2).
+    expect(await idsIn(view)).toEqual([
+      "Page width",
+      "Page…",
+      "view.simpleToolbar",
+      "Appearance",
+    ]);
     await expect(view.getByRole("menuitemcheckbox")).toHaveAccessibleName(
       "Simplified toolbar",
     );
-    await expect(view.getByRole("menuitem")).toHaveAccessibleName("Appearance");
+    await expect(view.getByRole("menuitem")).toHaveText([
+      "Page width",
+      "Page…",
+      "Appearance",
+    ]);
     // Help and Forget are asserted unconditionally: this app always
     // registers palette.open and memory.forget.
     const help = more.getByRole("group", { name: "Help" });
@@ -575,6 +585,8 @@ test.describe("more menu groups", () => {
       "repeat.copy",
     ]);
     expect(seen.slice(5)).toEqual([
+      "Page width",
+      "Page…",
       "view.simpleToolbar",
       "Appearance",
       "palette.open",
