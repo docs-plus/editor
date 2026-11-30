@@ -8,9 +8,12 @@
  *       A new Ed25519 pair: `<dir>/update-signing-key.pem` (private, 0600,
  *       never committed) and the public key's base64 on stdout, for
  *       `TINYDOCY_UPDATE_PUBLIC_KEY`.
- *   bun scripts/update-feed.ts sign --key <pem> --feed <url> <file.yml>...
- *       Writes `<file.yml>.sig` (the Linux manifests' signed envelope).
- *   bun scripts/update-feed.ts stage <percent> [--key <pem> --feed <url>] <file.yml>...
+ *   bun scripts/update-feed.ts sign --key <pem> --feed <url> [--days 30] <file.yml>...
+ *       Writes `<file.yml>.sig` (the Linux manifests' signed envelope),
+ *       valid for `--days` (default 30, at most 90). Re-sign before it
+ *       expires: an expired manifest is refused, and Linux installs stop
+ *       finding updates until it is signed again.
+ *   bun scripts/update-feed.ts stage <percent> [--key <pem> --feed <url>] [--days 30] <file.yml>...
  *       Sets `stagingPercentage` (0 halts a rollout, test strategy §5.5)
  *       and signs the Linux files again. A `-linux` file needs `--key`.
  *   bun scripts/update-feed.ts verify --public <base64> --feed <url> <file.yml>...
@@ -27,6 +30,7 @@ import { basename, join } from "node:path";
 
 import { parseFeedUrl } from "../desktop/main/updater/feed-config";
 import {
+  DEFAULT_VALIDITY_DAYS,
   privateKeyFromPem,
   publicKeyFromBase64,
   rawPublicKeyBase64,
@@ -69,6 +73,7 @@ export function signFile(
   pem: string,
   feed: string,
   now = new Date(),
+  days = DEFAULT_VALIDITY_DAYS,
 ): void {
   const manifest = readFileSync(path);
   const signature = signManifest({
@@ -77,6 +82,7 @@ export function signFile(
     feed: feedArg(feed),
     version: manifestVersion(manifest.toString("utf8")),
     issuedAt: now,
+    expiresAt: new Date(now.getTime() + days * 24 * 60 * 60 * 1000),
     privateKey: privateKeyFromPem(pem),
   });
   writeFileSync(`${path}.sig`, signature);
@@ -111,6 +117,11 @@ function main(argv: string[]): number {
     const percent = command === "stage" ? Number(args.shift()) : null;
     const keyPath = option(args, "--key");
     const feed = option(args, "--feed");
+    const daysArg = option(args, "--days");
+    const days =
+      daysArg === undefined ? DEFAULT_VALIDITY_DAYS : Number(daysArg);
+    if (!Number.isInteger(days) || days < 1 || days > 90)
+      throw new Error("--days must be a whole number from 1 to 90");
     if (args.length === 0) throw new Error(`${command} needs channel files`);
     const pem = keyPath ? readFileSync(keyPath, "utf8") : null;
     for (const path of args) {
@@ -123,7 +134,7 @@ function main(argv: string[]): number {
       if (command === "sign" || linux) {
         if (!pem || !feed)
           throw new Error(`${basename(path)} needs --key and --feed to sign`);
-        signFile(path, pem, feed);
+        signFile(path, pem, feed, new Date(), days);
       }
       console.log(
         `[update-feed] ${basename(path)}${percent === null ? "" : ` stagingPercentage ${percent}`}${command === "sign" || linux ? " signed" : ""}`,
@@ -147,7 +158,8 @@ function main(argv: string[]): number {
         versionOf: (bytes) =>
           manifestVersion(Buffer.from(bytes).toString("utf8")),
         now: Date.now(),
-        newestIssuedAt: null,
+        newest: null,
+        notBefore: null,
       });
       if (!verdict.ok) failed += 1;
       console.log(
