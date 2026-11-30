@@ -107,6 +107,14 @@ export type RestoreRequest = {
   /** The snapshot's day (`YYYY-MM-DD`). */
   date: string;
   json: JSONContent;
+  /** The pill after it (default: {@link restoredMessage} for `date`). */
+  message?: string;
+  /**
+   * Runs once the editor is there and editable, before the content
+   * changes (version history saves the current text as a version). False
+   * stops the restore; it says why itself.
+   */
+  beforeApply?: () => Promise<boolean>;
   /** Opens the document in this window (or finds it already shown). */
   open: (docId: string) => Promise<OpenOutcome>;
   /** The window still shows the document (the person hasn't moved on). */
@@ -148,6 +156,8 @@ export async function restoreVersion(
     announce("This document can't be changed now, so nothing was restored.");
     return false;
   }
+  if (request.beforeApply && !(await request.beforeApply())) return false;
+  if (editor.isDestroyed) return false;
   const manager = undoManagerOf(editor);
   const before = manager?.undoStack.length;
   if (!applyVersion(editor, request.json)) {
@@ -164,7 +174,7 @@ export async function restoreVersion(
   }
   // Undo reverts the restore only while it is still the last step.
   const step = manager?.undoStack.at(-1);
-  announce(restoredMessage(request.title, request.date), {
+  announce(request.message ?? restoredMessage(request.title, request.date), {
     done: true,
     action: {
       label: "Undo",

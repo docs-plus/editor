@@ -234,6 +234,35 @@
   color: var(--muted-foreground);
   font-style: italic;
 }
+/* Version history (P4.8): name over time in each row; Save on the left. */
+.dk-version {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.dk-version-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dk-version-when {
+  font-size: 12px;
+  font-weight: 400;
+}
+.dk-version-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.dk-version-form input {
+  flex: 1;
+  min-width: 160px;
+}
+.dk-version-footer .dk-version-save {
+  margin-inline-end: auto;
+}
 .dk-snap-note {
   margin: 0;
   font-size: 12px;

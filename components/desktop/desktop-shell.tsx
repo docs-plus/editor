@@ -54,6 +54,7 @@ import { entryTitle } from "@/lib/library/tree-rows";
 import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
+import type { DocVersions } from "@/lib/platform/doc-versions";
 import type { LibraryIndex } from "@/lib/platform/document-index";
 import { subscribePrefs } from "@/lib/prefs/store-web";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
@@ -106,6 +107,8 @@ export interface DesktopShellProps {
   showDocument?(id: string | null): void;
   /** The library's image store (P2.6b): `asset:` images and stored uploads. */
   images?: ImageStoreHost;
+  /** Version history (P4.8): each document's saved versions. */
+  versions?: DocVersions;
 }
 
 type FileModules = [
@@ -199,6 +202,7 @@ export function DesktopShell(props: DesktopShellProps) {
     files,
     showDocument,
     images,
+    versions,
   } = props;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -417,6 +421,31 @@ export function DesktopShell(props: DesktopShellProps) {
     };
   }, [files, index, loadFileModules, runImport, session]);
 
+  // Version history (P4.8): its own lazy chunk and dialog.
+  const [historyDialog, setHistoryDialog] = useState<{
+    docId: string;
+    title: string;
+  } | null>(null);
+  const [history, setHistory] = useState<
+    typeof import("./version-history") | null
+  >(null);
+  const libraryFileActions = useMemo<LibraryFileActions | null>(() => {
+    if (!versions) return fileActions;
+    return {
+      ...fileActions,
+      openVersions: (id) => {
+        void import("./version-history").then((module) => {
+          setHistory(module);
+          const entry = index.snapshot().items.find((doc) => doc.id === id);
+          setHistoryDialog({
+            docId: id,
+            title: entry ? entryTitle(entry) : "",
+          });
+        });
+      },
+    };
+  }, [fileActions, index, versions]);
+
   // Files opened with the app (Open With, argv): main keeps them as jobs
   // until this window takes them, at start and on each nudge.
   useEffect(() => {
@@ -460,7 +489,7 @@ export function DesktopShell(props: DesktopShellProps) {
         onOpenDocument={onOpenDocument}
         onOpenPlace={onOpenPlace}
         activeDocumentId={view.kind === "doc" ? view.id : null}
-        fileActions={fileActions}
+        fileActions={libraryFileActions}
       >
         <ShellLayout
           view={view}
@@ -496,6 +525,42 @@ export function DesktopShell(props: DesktopShellProps) {
                   json,
                   open: openDocument,
                   isCurrent: () => shownDoc.current === docId,
+                }),
+              );
+            }}
+          />
+        ) : null}
+        {history && versions && historyDialog ? (
+          <history.VersionHistoryDialog
+            versions={versions}
+            docId={historyDialog.docId}
+            title={historyDialog.title}
+            beforeSave={() => session.flush()}
+            onClose={() => setHistoryDialog(null)}
+            onRestore={(version, json) => {
+              const { docId, title } = historyDialog;
+              acted.current = true;
+              void import("./restore-version").then(({ restoreVersion }) =>
+                restoreVersion({
+                  docId,
+                  title,
+                  date: "",
+                  json,
+                  message: history.restoredVersionMessage(title, version),
+                  open: openDocument,
+                  isCurrent: () => shownDoc.current === docId,
+                  // The text as it is now becomes an automatic version
+                  // first, so the restore can be undone after this session.
+                  beforeApply: async () => {
+                    try {
+                      await session.flush();
+                      await versions.save(docId, null);
+                      return true;
+                    } catch {
+                      announce(history.VERSION_COPY.keepFailed);
+                      return false;
+                    }
+                  },
                 }),
               );
             }}

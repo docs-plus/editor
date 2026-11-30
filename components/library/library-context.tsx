@@ -83,6 +83,8 @@ export interface LibraryFileActions {
   exportDocument?(id: string, format: "md" | "tinydoc"): void;
   /** Daily Snapshots…: a read-only look at the document's daily copies. */
   openSnapshots?(id: string): void;
+  /** Version History…: the document's saved versions (P4.8). */
+  openVersions?(id: string): void;
 }
 
 export const RECENT_DESTINATIONS = 3;
