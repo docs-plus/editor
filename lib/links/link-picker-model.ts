@@ -31,6 +31,8 @@ export interface PickerHeading {
   readonly tocId: string;
   readonly text: string;
   readonly level: number;
+  /** The document's title (its first block), which Whole document stands for. */
+  readonly title?: boolean;
 }
 
 export type PickerRow =
@@ -128,13 +130,64 @@ function matchHeadings(
 }
 
 /**
- * Headings that can be linked: those with an id, less the title (the
- * first heading), which Whole document stands for.
+ * Headings that can be linked: those with an id, less the title, which
+ * Whole document stands for.
  */
 export function linkableHeadings(
   headings: readonly PickerHeading[],
 ): PickerHeading[] {
-  return headings.slice(1).filter((heading) => heading.tocId);
+  return headings.filter((heading) => heading.tocId && !heading.title);
+}
+
+/** Whitespace collapsed, for comparing a heading with a stored title. */
+const plain = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/**
+ * A closed document's headings (`doc_headings`, title first when the
+ * title has an id) with the title marked. A blank title has no id and no
+ * row, so the first row is the title only when its text is the
+ * document's stored title; an Untitled document keeps its first section.
+ */
+export function markTitle(
+  headings: readonly PickerHeading[],
+  storedTitle: string,
+): PickerHeading[] {
+  const [first, ...rest] = headings;
+  if (!first) return [];
+  const title = plain(storedTitle);
+  return [
+    title !== "" && plain(first.text) === title
+      ? { ...first, title: true }
+      : first,
+    ...rest,
+  ];
+}
+
+/** The open document's top-level headings; its first block is the title. */
+export function documentHeadings(doc: {
+  forEach(
+    f: (
+      node: {
+        type: { name: string };
+        attrs: Record<string, unknown>;
+        textContent: string;
+      },
+      offset: number,
+      index: number,
+    ) => void,
+  ): void;
+}): PickerHeading[] {
+  const out: PickerHeading[] = [];
+  doc.forEach((node, _offset, index) => {
+    if (node.type.name !== "heading") return;
+    out.push({
+      tocId: String(node.attrs["data-toc-id"] ?? ""),
+      text: node.textContent,
+      level: Number(node.attrs.level ?? 1),
+      title: index === 0,
+    });
+  });
+  return out;
 }
 
 /**

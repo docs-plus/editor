@@ -55,6 +55,7 @@ import {
   type OpenTarget,
 } from "@/lib/library/library-keys";
 import { entryTitle } from "@/lib/library/tree-rows";
+import { docHref } from "@/lib/links/doc-link";
 import type { PickerHeading } from "@/lib/links/link-picker-model";
 import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
@@ -402,6 +403,15 @@ export function DesktopShell(props: DesktopShellProps) {
   const fileActions = useMemo<LibraryFileActions | null>(() => {
     if (!files) return null;
     return {
+      copyDocumentLink: (id) => {
+        const entry = index.snapshot().items.find((doc) => doc.id === id);
+        if (!entry?.linkKey) return;
+        void import("@/lib/links/copy-link").then(({ copyDocLink }) =>
+          copyDocLink(docHref(entry.linkKey as string), entryTitle(entry)).then(
+            (ok) => announce(ok ? "Link copied" : "Couldn't copy the link."),
+          ),
+        );
+      },
       importFiles: (folderId) => {
         void files
           .pickImport()
@@ -710,7 +720,15 @@ function ShellLayout({
       } else if (isQuickOpenKey(event, mac)) {
         event.preventDefault();
         actions.openQuickOpen();
-      } else if (links && isBackKey(event, mac)) {
+      } else if (
+        links &&
+        !event.defaultPrevented &&
+        !(
+          event.target instanceof Element &&
+          event.target.closest("[role=dialog]")
+        ) &&
+        isBackKey(event, mac)
+      ) {
         event.preventDefault();
         void links.back();
       } else if (isNewDocumentKey(event, mac)) {

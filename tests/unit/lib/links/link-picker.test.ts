@@ -281,4 +281,22 @@ describe("createLinkPicker", () => {
     type("");
     expect(root.textContent).not.toMatch(/tinydocy:|[0-9a-f]{32}/);
   });
+
+  it("lists an Untitled document's first section in its heading step (#256 review)", async () => {
+    const blank = { id: "d-blank", title: "", createdAt: 3, linkKey: key(3) };
+    const { type, press, options } = setup({
+      deps: {
+        getLibrary: () => ({ items: [...DOCS, blank], folders: [] }),
+        // A blank title has no id, so storage has no row for it.
+        loadHeadings: async () => [
+          { tocId: toc(30), text: "Intro", level: 2 },
+          { tocId: toc(31), text: "Plan", level: 2 },
+        ],
+      },
+    });
+    type("untitled");
+    press("Tab");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(options()).toEqual(["Whole document", "Intro", "Plan"]);
+  });
 });
