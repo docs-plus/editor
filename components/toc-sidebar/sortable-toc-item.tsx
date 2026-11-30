@@ -127,7 +127,9 @@ export const SortableTocItem = memo(function SortableTocItem({
         style={{ paddingLeft: `${(item.level - 1) * 12}px` }}
         onClick={() => onClick(item)}
       >
-        {item.textContent}
+        {/* Each title in its own direction, aligned to the interface's
+            start (languages design §4.6). */}
+        <bdi>{item.textContent}</bdi>
       </button>
     </div>
   );
