@@ -3,11 +3,10 @@
 import { useCallback, useRef } from "react";
 
 import { useActionView } from "@/hooks/use-editor-context";
-import {
-  FONT_SIZE_LABELS,
-  FONT_SIZE_SHORT,
-} from "@/lib/editor-actions/surface-actions";
+import { FONT_SIZE_SHORT } from "@/lib/editor-actions/surface-actions";
 import { READ_ONLY_REASON } from "@/lib/editor-actions/types";
+import { reasonText } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import {
   BaselineIcon,
   ChevronDownIcon,
@@ -19,8 +18,9 @@ import {
 import { FONT_SIZE_LADDER, type FontSizeStep } from "@/lib/text-style-tokens";
 
 import { ColorPopoverButton } from "./color-controls";
-import { SLOT_LABELS } from "./context-slot/context-slot";
+import { slotLabel } from "./context-slot/context-slot";
 import { useSlotTarget } from "./context-slot/use-slot-target";
+import { fontSizeName } from "./font-size-stepper";
 import { menuBody } from "./lazy-menu";
 import { ToolbarMenu, useMenuFocus, useSurfaceEditor } from "./row/action-menu";
 import type { SurfaceProps } from "./types";
@@ -55,19 +55,27 @@ export function SizeCollapseMenu({ editor: provided }: SurfaceProps) {
       ? view.value
       : "md"
   ) as FontSizeStep;
+  const fontSize = t("core.size.font", "Font size");
   return (
     <ToolbarMenu
-      label={`Font size: ${FONT_SIZE_LABELS[step]}`}
-      tooltip="Font size"
+      label={t("core.size.menu", "Font size: {size}", {
+        size: fontSizeName(step),
+      })}
+      tooltip={fontSize}
       readOnly={isReadOnly(view.enabled)}
       icon={<span aria-hidden="true">{FONT_SIZE_SHORT[step]}</span>}
       showLabel={false}
       open={menu.open}
       onOpenChange={menu.onOpenChange}
       finalFocus={menu.finalFocus}
-      contentLabel="Font size"
+      contentLabel={fontSize}
     >
-      <SizeMenuItems editor={editor} value={step} onPicked={menu.markPicked} />
+      <SizeMenuItems
+        editor={editor}
+        value={step}
+        onPicked={menu.markPicked}
+        sizeName={fontSizeName}
+      />
     </ToolbarMenu>
   );
 }
@@ -82,17 +90,18 @@ export function ParagraphCollapseMenu({ editor: provided }: SurfaceProps) {
   const view = useActionView("align.left", editor);
   const menu = useMenuFocus(editor);
   if (!editor || !view) return null;
+  const layout = t("core.row.layout", "Layout");
   return (
     <ToolbarMenu
-      label="Layout"
-      tooltip="Alignment and indent"
+      label={layout}
+      tooltip={t("core.row.alignIndent", "Alignment and indent")}
       readOnly={isReadOnly(view.enabled)}
       icon={<PilcrowIcon aria-hidden="true" />}
       showLabel={false}
       open={menu.open}
       onOpenChange={menu.onOpenChange}
       finalFocus={menu.finalFocus}
-      contentLabel="Layout"
+      contentLabel={layout}
     >
       <ParagraphMenuItems
         editor={editor}
@@ -129,11 +138,11 @@ export function SlotCollapseButton({ editor: provided }: SurfaceProps) {
   const { kind, headingId } = useSlotTarget(editor);
   const menu = useMenuFocus(editor);
   const ids = SLOT_ITEMS[kind];
-  const label = SLOT_LABELS[kind];
+  const label = slotLabel(kind);
   if (!editor || !ids || !label) return null;
   return (
     <ToolbarMenu
-      label={`Block: ${label}`}
+      label={t("core.slot.block", "Block: {name}", { name: label })}
       tooltip={label}
       readOnly={!editor.isEditable}
       icon={<SlidersHorizontalIcon aria-hidden="true" />}
@@ -159,12 +168,13 @@ export function ColorCollapseButton({ editor: provided }: SurfaceProps) {
   const editor = useSurfaceEditor(provided);
   const view = useActionView("color.text.apply", editor);
   if (!editor || !view) return null;
-  const reason = view.enabled === true ? undefined : view.enabled.reason;
+  const reason =
+    view.enabled === true ? undefined : reasonText(view.enabled.reason);
   return (
     <ColorPopoverButton
       editor={editor}
       focusKind="text"
-      label="Text and highlight colours"
+      label={t("core.row.colours", "Text and highlight colours")}
       className="w-auto gap-0.5 px-1.5"
       reason={reason}
     >
@@ -199,17 +209,18 @@ export function ViewCollapseMenu({
     openingOverlay.current = false;
     return false;
   }, [menuFinalFocus]);
+  const view = t("core.row.view", "View");
   return (
     <ToolbarMenu
-      label="View"
-      tooltip="View"
+      label={view}
+      tooltip={view}
       readOnly={false}
       icon={<PanelLeftIcon aria-hidden="true" />}
       showLabel={false}
       open={menu.open}
       onOpenChange={menu.onOpenChange}
       finalFocus={finalFocus}
-      contentLabel="View"
+      contentLabel={view}
     >
       <ViewMenuItems
         tocVisible={tocVisible}
@@ -230,17 +241,18 @@ export function AaCollapseMenu({ editor: provided }: SurfaceProps) {
   const view = useActionView("mark.underline", editor);
   const menu = useMenuFocus(editor);
   if (!editor || !view) return null;
+  const format = t("core.row.format", "Format");
   return (
     <ToolbarMenu
-      label="Format"
-      tooltip="Underline and strikethrough"
+      label={format}
+      tooltip={t("core.row.underlineStrike", "Underline and strikethrough")}
       readOnly={isReadOnly(view.enabled)}
       icon={<TypeIcon aria-hidden="true" />}
       showLabel={false}
       open={menu.open}
       onOpenChange={menu.onOpenChange}
       finalFocus={menu.finalFocus}
-      contentLabel="Format"
+      contentLabel={format}
     >
       <AaMenuItems editor={editor} onPicked={menu.markPicked} />
     </ToolbarMenu>

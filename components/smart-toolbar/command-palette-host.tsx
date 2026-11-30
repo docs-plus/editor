@@ -6,6 +6,7 @@ import { lazy, useEffect, useSyncExternalStore } from "react";
 import { announceLater } from "@/lib/announce-later";
 import { emitUiIntent, onUiIntent } from "@/lib/editor-actions/ui-intents";
 import { loadV11Engine } from "@/lib/editor-actions/v11-actions";
+import { t } from "@/lib/i18n/t-core";
 import { stylesApplied } from "@/lib/styles-applied";
 
 import { SurfaceBoundary } from "./lazy-surface";
@@ -35,10 +36,6 @@ const loadPalette = () =>
 
 /** Loaded on the first open only. */
 let CommandPalette = lazy(loadPalette);
-
-/** Why the palette did not open (design pass §8): never stay silent. */
-const LOAD_FAILED =
-  "Couldn’t open actions. Check your connection and try again.";
 
 /**
  * Alt+/ (fallback Alt+Shift+Z) palette host (spec §4.4). Mounted once per
@@ -81,9 +78,19 @@ export function CommandPaletteHost({ editor: provided }: SurfaceProps) {
         // had not rendered. The status pill says so, with Retry.
         CommandPalette = lazy(loadPalette);
         closePalette();
-        announceLater(LOAD_FAILED, {
-          action: { label: "Retry", run: () => openPalette(editor) },
-        });
+        // Why the palette did not open (design pass §8): never silent.
+        announceLater(
+          t(
+            "core.load.palette",
+            "Couldn’t open actions. Check your connection and try again.",
+          ),
+          {
+            action: {
+              label: t("core.retry", "Retry"),
+              run: () => openPalette(editor),
+            },
+          },
+        );
       }}
     >
       <CommandPalette

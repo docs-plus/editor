@@ -7,10 +7,9 @@ import { ActionButton } from "@/components/smart-toolbar/action-button";
 import { useActionView } from "@/hooks/use-editor-context";
 import { editorActions } from "@/lib/editor-actions";
 import { runAction } from "@/lib/editor-actions/registry";
-import {
-  FONT_SIZE_LABELS,
-  FONT_SIZE_SHORT,
-} from "@/lib/editor-actions/surface-actions";
+import { FONT_SIZE_SHORT } from "@/lib/editor-actions/surface-actions";
+import { reasonText } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import {
   FONT_SIZE_EM,
   FONT_SIZE_LADDER,
@@ -26,10 +25,29 @@ const BODY_FONT_PX = 15;
 const isStep = (value: string | null): value is FontSizeStep =>
   value !== null && (FONT_SIZE_LADDER as readonly string[]).includes(value);
 
+/** A size step's name ("Extra small"), in the interface language. */
+export function fontSizeName(step: FontSizeStep): string {
+  switch (step) {
+    case "xs":
+      return t("core.size.xs", "Extra small");
+    case "sm":
+      return t("core.size.sm", "Small");
+    case "lg":
+      return t("core.size.lg", "Large");
+    case "xl":
+      return t("core.size.xl", "Extra large");
+    default:
+      return t("core.size.md", "Medium");
+  }
+}
+
 export function sizeValueText(step: FontSizeStep, mixed: boolean): string {
-  if (mixed) return "Mixed sizes";
+  if (mixed) return t("core.size.mixed", "Mixed sizes");
   const px = Math.round(BODY_FONT_PX * FONT_SIZE_EM[step]);
-  return `${FONT_SIZE_LABELS[step]}, about ${px} pixels`;
+  return t("core.size.about", "{size}, about {px} pixels", {
+    size: fontSizeName(step),
+    px,
+  });
 }
 
 /**
@@ -47,7 +65,8 @@ export function FontSizeStepper({ editor: providedEditor }: SurfaceProps) {
 
   const step = isStep(view.value) ? view.value : "md";
   const index = FONT_SIZE_LADDER.indexOf(step);
-  const reason = view.enabled === true ? undefined : view.enabled.reason;
+  const reason =
+    view.enabled === true ? undefined : reasonText(view.enabled.reason);
 
   const setStep = (next: FontSizeStep | undefined) => {
     const action = editorActions.get("size.set");
@@ -81,14 +100,15 @@ export function FontSizeStepper({ editor: providedEditor }: SurfaceProps) {
     if (!reason) setStep(keys[event.key]);
   };
 
+  const fontSize = t("core.size.font", "Font size");
   return (
-    <div className="st-stepper" role="group" aria-label="Font size">
+    <div className="st-stepper" role="group" aria-label={fontSize}>
       <ActionButton id="size.decrease" editor={editor} />
       <div
         role="spinbutton"
         tabIndex={0}
         className="st-stepper-value"
-        aria-label="Font size"
+        aria-label={fontSize}
         aria-valuemin={0}
         aria-valuemax={FONT_SIZE_LADDER.length - 1}
         aria-valuenow={index}

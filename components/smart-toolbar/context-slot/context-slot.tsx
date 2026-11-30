@@ -18,6 +18,8 @@ import {
   type IconComponent,
   READ_ONLY_REASON,
 } from "@/lib/editor-actions/types";
+import { reasonText } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import { Columns3Icon, LockIcon, Rows3Icon } from "@/lib/icons";
 
 import { useSlotTarget, useToolbarHold } from "./use-slot-target";
@@ -29,14 +31,25 @@ const ActionMenuItems = menuBody((bodies) => bodies.ActionMenuItems);
 /** Fixed width so the row never shifts as the context changes (spec §4.2). */
 const SLOT_WIDTH = 168;
 
-export const SLOT_LABELS: Partial<Record<ContextKind, string>> = {
-  heading: "Section tools",
-  title: "Title",
-  code: "Code block tools",
-  mermaid: "Diagram tools",
-  table: "Table tools",
-  media: "Media tools",
-};
+/** The slot's name for a context kind; none for an empty slot. */
+export function slotLabel(kind: ContextKind): string | undefined {
+  switch (kind) {
+    case "heading":
+      return t("core.slot.heading", "Section tools");
+    case "title":
+      return t("core.slot.title", "Title");
+    case "code":
+      return t("core.slot.code", "Code block tools");
+    case "mermaid":
+      return t("core.slot.mermaid", "Diagram tools");
+    case "table":
+      return t("core.slot.table", "Table tools");
+    case "media":
+      return t("core.slot.media", "Media tools");
+    default:
+      return undefined;
+  }
+}
 
 function LanguageMenu({
   id,
@@ -59,7 +72,10 @@ function LanguageMenu({
     <ToolbarMenu
       label={label}
       // The visible value may truncate; the tooltip keeps it whole.
-      tooltip={`${tooltip}: ${label}`}
+      tooltip={t("core.slot.langValue", "{name}: {value}", {
+        name: tooltip,
+        value: label,
+      })}
       triggerClassName="min-w-0 shrink max-w-[7.5rem]"
       readOnly={readOnly}
       open={menu.open}
@@ -134,7 +150,7 @@ function SlotContents({
       return (
         <span className="flex items-center gap-1 px-2 text-xs text-muted-foreground">
           <LockIcon className="size-3.5" aria-hidden="true" />
-          <span className="sr-only">Title is always H1.</span>
+          <span className="sr-only">{reasonText("Title is always H1.")}</span>
         </span>
       );
     case "code":
@@ -143,7 +159,7 @@ function SlotContents({
           <LanguageMenu
             id="code.language"
             editor={editor}
-            tooltip="Code language"
+            tooltip={t("core.slot.codeLanguage", "Code language")}
           />
           <ActionButton id="code.copy" editor={editor} />
         </>
@@ -154,7 +170,7 @@ function SlotContents({
           <LanguageMenu
             id="mermaid.language"
             editor={editor}
-            tooltip="Diagram language"
+            tooltip={t("core.slot.diagramLanguage", "Diagram language")}
           />
           <ActionButton id="mermaid.copySource" editor={editor} />
         </>
@@ -163,13 +179,13 @@ function SlotContents({
       return (
         <>
           <ItemsMenu
-            label="Row"
+            label={t("core.slot.row", "Row")}
             icon={Rows3Icon}
             editor={editor}
             ids={["table.addRowBefore", "table.addRowAfter", "table.deleteRow"]}
           />
           <ItemsMenu
-            label="Column"
+            label={t("core.slot.column", "Column")}
             icon={Columns3Icon}
             editor={editor}
             ids={[
@@ -204,7 +220,7 @@ export function ContextSlot({ editor: provided }: { editor?: Editor | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const { kind, headingId } = useSlotTarget(editor);
   useToolbarHold(editor, ref);
-  const label = SLOT_LABELS[kind];
+  const label = slotLabel(kind);
   const style = { width: SLOT_WIDTH, minWidth: SLOT_WIDTH };
   if (!editor || !label) {
     return (

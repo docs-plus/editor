@@ -11,6 +11,7 @@ import {
   toShortcutKeys,
 } from "@/lib/editor-actions/key-combo";
 import { runAction } from "@/lib/editor-actions/registry";
+import { actionLabel, reasonText } from "@/lib/i18n/registry-labels";
 import { isMac } from "@/lib/shortcuts";
 
 /** Keeps the editor selection: act on click, never move focus on press. */
@@ -38,11 +39,12 @@ export function useBubbleReason(
   reason: string | undefined,
 ): string | undefined {
   const code = useActionView("mark.inlineCode", editor);
-  return reason !== undefined &&
-    code?.active &&
-    GENERIC_MARK_REASONS.has(reason)
-    ? INLINE_CODE_REASON
-    : reason;
+  if (reason === undefined) return undefined;
+  return reasonText(
+    code?.active && GENERIC_MARK_REASONS.has(reason)
+      ? INLINE_CODE_REASON
+      : reason,
+  );
 }
 
 /**
@@ -75,22 +77,23 @@ export function BubbleActionButton({
   if (!action || !view) return null;
   const Icon = action.icon;
   const toggle = action.isActive !== undefined;
+  const label = actionLabel(action);
   const tooltip = action.markdownHint ? (
     <span className="flex items-center gap-1.5">
-      {action.label}
+      {label}
       <span className="font-mono text-muted-foreground">
         {action.markdownHint.trim()}
       </span>
     </span>
   ) : (
-    action.label
+    label
   );
   return (
     <ToolbarButton
       type="button"
       data-action-id={id}
       data-surface="bubble"
-      aria-label={action.label}
+      aria-label={label}
       tooltip={tooltip}
       shortcutKeys={
         action.shortcut ? toShortcutKeys(action.shortcut) : undefined

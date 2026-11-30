@@ -1,0 +1,22 @@
+{
+  "colour.caption.current": "Current: {text}, {highlight}",
+  "colour.caption.mixedHighlight": "mixed highlights",
+  "colour.caption.mixedText": "mixed text colours",
+  "colour.colours": "Colours",
+  "colour.defaultTextLower": "default text",
+  "colour.dotted": "Dotted: hard to read with {name}",
+  "colour.grid.highlight": "Highlight",
+  "colour.grid.text": "Text colour",
+  "colour.lowContrast": "Low contrast with the current text colour",
+  "colour.mixed": "Mixed",
+  "colour.recent": "Recent",
+  "colour.rows.defaultText": "Default",
+  "colour.rows.highlight": "Highlight",
+  "colour.rows.moreHighlight": "More highlights",
+  "colour.rows.moreText": "More colours",
+  "colour.rows.noHighlight": "No highlight",
+  "colour.rows.text": "Text",
+  "colour.title.low": "{name}: low contrast",
+  "colour.title.reason": "{name}: {reason}",
+  "colour.undo": "Undo"
+}

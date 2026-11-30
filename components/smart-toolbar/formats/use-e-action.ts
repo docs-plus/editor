@@ -9,6 +9,7 @@ import { availability } from "@/lib/editor-actions/registry";
 import type { AnyAction } from "@/lib/editor-actions/types";
 import { useV11EngineReady } from "@/lib/editor-actions/v11-engine-ready";
 import { getEditorContextStore } from "@/lib/editor-context/store";
+import { reasonText } from "@/lib/i18n/registry-labels";
 import {
   readSavedFormats,
   type SavedFormat,
@@ -33,7 +34,7 @@ export function useEActionReason(
     action,
     getEditorContextStore(editor).getContext(),
   );
-  return enabled === true ? undefined : enabled.reason;
+  return enabled === true ? undefined : reasonText(enabled.reason);
 }
 
 const NO_FORMATS: readonly SavedFormat[] = [];

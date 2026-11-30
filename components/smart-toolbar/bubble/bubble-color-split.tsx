@@ -6,14 +6,14 @@ import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { useActionView } from "@/hooks/use-editor-context";
 import { editorActions } from "@/lib/editor-actions";
 import { runAction } from "@/lib/editor-actions/registry";
-import { colorLabel } from "@/lib/editor-actions/surface-actions";
+import { t } from "@/lib/i18n/t-core";
 import { BaselineIcon, ChevronDownIcon } from "@/lib/icons";
 import {
   TEXT_COLOR_CHOICE,
   useRememberedChoice,
 } from "@/lib/remembered-choice";
 
-import { swatchStyle } from "../color/swatch";
+import { colourName, swatchStyle } from "../color/swatch";
 import { ColorPopoverButton } from "../color-controls";
 import { useBubbleReason } from "./bubble-action-button";
 import type { BubblePlacement } from "./bubble-rules";
@@ -43,7 +43,9 @@ export function BubbleColorSplit({
     !view || view.enabled === true ? undefined : view.enabled.reason,
   );
   if (!view) return null;
-  const faceLabel = `Apply text colour: ${colorLabel(remembered.last)}`;
+  const faceLabel = t("menus.bubble.applyText", "Apply text colour: {colour}", {
+    colour: colourName(remembered.last),
+  });
   return (
     <div className="st-split" data-color-kind="text">
       <ToolbarButton
@@ -69,7 +71,7 @@ export function BubbleColorSplit({
       <ColorPopoverButton
         editor={editor}
         focusKind="text"
-        label="More text colours"
+        label={t("menus.bubble.moreText", "More text colours")}
         className="st-split-chevron"
         reason={reason}
         side={placement}
