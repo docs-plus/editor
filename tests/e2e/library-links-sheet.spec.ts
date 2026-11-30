@@ -16,9 +16,13 @@ const sheet = (page: Page) => page.locator(".doc-link-sheet");
 
 async function longPress(page: Page, target: Locator) {
   await target.scrollIntoViewIfNeeded();
-  const box = await target.boundingBox();
-  if (!box) throw new Error("no target box");
-  const point = { x: box.x + box.width / 2 + 6, y: box.y + box.height / 2 };
+  // The first line box: a wrapped link's bounding box centre can fall
+  // between its lines, on the paragraph.
+  const point = await target.evaluate((el) => {
+    const rect = el.getClientRects()[0];
+    if (!rect) throw new Error("no line box");
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Input.dispatchTouchEvent", {
     type: "touchStart",
@@ -65,7 +69,9 @@ test("a long-press opens the sheet with every action, the page inert", async ({
   // No preview popover alongside it, and the page is inert.
   await expect(page.locator(".doc-link-preview")).toHaveCount(0);
   await expect(page.locator(".h-app")).toHaveJSProperty("inert", true);
-  await expect(sheet(page).getByRole("button", { name: "Open" })).toBeFocused();
+  await expect(
+    sheet(page).getByRole("button", { name: "Open", exact: true }),
+  ).toBeFocused();
 
   await sheet(page).getByRole("button", { name: "Restore" }).click();
   await expect(sheet(page)).toHaveCount(0);
