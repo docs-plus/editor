@@ -63,8 +63,13 @@ export const MAX_VIEW_COLUMN_LENGTH = 32;
 // File operations (P2.8b).
 /** Files one import dialog or Open With may hand over (single files; IM1 adds folders). */
 export const MAX_IMPORT_FILES = 100;
-/** A Markdown or text file (onboarding §4.5: 5 MiB per text file). */
+/** A plain-text file (onboarding §4.5: 5 MiB per text file). */
 export const MAX_IMPORT_TEXT_BYTES = 5 * 1024 * 1024;
+/**
+ * A Markdown file: lower, because Tiptap's Markdown tokenizers are
+ * quadratic on some inputs (`MAX_MARKDOWN_FILE_BYTES` in `lib/import`).
+ */
+export const MAX_IMPORT_MARKDOWN_BYTES = 1024 * 1024;
 /** A `.tinydoc` file, and an imported document's state (the import guard's cap). */
 export const MAX_IMPORT_STATE_BYTES = 64 * 1024 * 1024;
 /** A file name main shows or suggests (one path component). */

@@ -5,41 +5,72 @@
  * manager window; the `electron` specs stub the dialogs from Playwright.
  */
 import { randomUUID } from "node:crypto";
-import {
-  lstat,
-  readFile,
-  realpath,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { constants, type Stats } from "node:fs";
+import { lstat, open, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import { type BrowserWindow, dialog, shell } from "electron";
 
 import {
   type BackupChoice,
+  backupMessage,
   type FileOpsDeps,
   type FileOpsFs,
+  type FileStat,
   IMPORT_EXTENSIONS,
-  shortDate,
 } from "./file-ops";
 import { testHooks } from "./test-hooks";
 
+const statOf = (stat: Stats): FileStat => ({
+  isFile: stat.isFile(),
+  isSymbolicLink: stat.isSymbolicLink(),
+  size: stat.size,
+  mtimeMs: stat.mtimeMs,
+  dev: stat.dev,
+  ino: stat.ino,
+});
+
+/**
+ * `O_NOFOLLOW`: a final symlink fails the open (ELOOP). `O_NONBLOCK`: a
+ * FIFO swapped in never blocks main. Windows has neither flag; there the
+ * dev/ino check against the pick still catches a swap.
+ */
+const READ_FLAGS =
+  constants.O_RDONLY |
+  (constants.O_NOFOLLOW ?? 0) |
+  (constants.O_NONBLOCK ?? 0);
+
 export const nodeFileOpsFs: FileOpsFs = {
-  async lstat(path) {
-    const stat = await lstat(path);
-    return {
-      isFile: stat.isFile(),
-      isSymbolicLink: stat.isSymbolicLink(),
-      size: stat.size,
-      mtimeMs: stat.mtimeMs,
-    };
-  },
-  realpath: (path) => realpath(path),
-  async readFile(path) {
-    const buffer = await readFile(path);
-    return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  lstat: async (path) => statOf(await lstat(path)),
+  async open(path) {
+    const handle = await open(path, READ_FLAGS);
+    try {
+      const stat = statOf(await handle.stat());
+      return {
+        stat,
+        async read(max) {
+          const buffer = new Uint8Array(Math.min(max, stat.size + 1));
+          let filled = 0;
+          // Reads until the end or `max`: a file that grew since the fstat
+          // fills the spare byte, and the caller refuses it.
+          while (filled < buffer.length) {
+            const { bytesRead } = await handle.read(
+              buffer,
+              filled,
+              buffer.length - filled,
+              filled,
+            );
+            if (bytesRead === 0) break;
+            filled += bytesRead;
+          }
+          return buffer.subarray(0, filled);
+        },
+        close: () => handle.close(),
+      };
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      throw error;
+    }
   },
   async writeFileAtomic(path, data) {
     const temp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
@@ -97,10 +128,10 @@ export function electronFileOpsDeps(
         : await dialog.showSaveDialog(options);
       return result.canceled || !result.filePath ? null : result.filePath;
     },
-    async askAboutBackup(windowId, { title, fileDate }): Promise<BackupChoice> {
+    async askAboutBackup(windowId, info): Promise<BackupChoice> {
       const options: Electron.MessageBoxOptions = {
         type: "question",
-        message: `This is a backup of “${title || "Untitled"}” from ${shortDate(fileDate)}.`,
+        message: backupMessage(info),
         detail:
           "Open the document you have, or import this file as a separate copy.",
         buttons: ["Open Current", "Open as Separate Copy", "Cancel"],

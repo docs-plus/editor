@@ -322,6 +322,8 @@ const fileCalls = {
       tags: arr(str(MAX_NAME_LENGTH), MAX_IMPORT_TAGS),
       createdAt: nullable(int()),
       modifiedAt: nullable(int()),
+      /** A `.tinydoc` header's own save time, for the backup question. */
+      savedAt: nullable(int()),
       folderId: nullable(safeId),
     }),
     res: null as unknown as {

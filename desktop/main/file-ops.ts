@@ -30,6 +30,7 @@ import type {
 import {
   MAX_FILE_NAME_LENGTH,
   MAX_IMPORT_FILES,
+  MAX_IMPORT_MARKDOWN_BYTES,
   MAX_IMPORT_STATE_BYTES,
   MAX_IMPORT_TEXT_BYTES,
 } from "../shared/limits";
@@ -50,17 +51,45 @@ export type FileStat = {
   isSymbolicLink: boolean;
   size: number;
   mtimeMs: number;
+  /** Device and inode: the file a job pinned when it was made. */
+  dev: number;
+  ino: number;
+};
+
+/** A file opened for reading; its stat is the open handle's (`fstat`). */
+export type OpenedFile = {
+  stat: FileStat;
+  /** Reads from the start, at most `max` bytes. */
+  read(max: number): Promise<Uint8Array>;
+  close(): Promise<void>;
 };
 
 export type FileOpsFs = {
+  /** Never follows a link (`lstat`). */
   lstat(path: string): Promise<FileStat>;
-  realpath(path: string): Promise<string>;
-  readFile(path: string): Promise<Uint8Array>;
+  /**
+   * Opens without following a final symlink and without blocking on a
+   * FIFO (`O_RDONLY | O_NOFOLLOW | O_NONBLOCK`), so one lookup decides
+   * which file is read.
+   */
+  open(path: string): Promise<OpenedFile>;
   /** Writes to a temp file beside `path`, then renames it over `path`. */
   writeFileAtomic(path: string, data: Uint8Array): Promise<void>;
 };
 
 export type BackupChoice = "current" | "copy" | "cancel";
+
+export type BackupInfo =
+  | { title: string; savedAt: number }
+  | { title: string; fileDate: number };
+
+/** The backup sheet's message: the header's date is "from", a file date is only "dated". */
+export function backupMessage(info: BackupInfo): string {
+  const title = info.title || "Untitled";
+  return "savedAt" in info
+    ? `This is a backup of “${title}” from ${shortDate(info.savedAt)}.`
+    : `This is a backup of “${title}” (file dated ${shortDate(info.fileDate)}).`;
+}
 
 export type FileOpsDeps = {
   call: StorageCall;
@@ -73,11 +102,12 @@ export type FileOpsDeps = {
     suggestedName: string,
     format: "md" | "tinydoc",
   ): Promise<string | null>;
-  /** "This is a backup of “Q4 plan” from 12 Nov." (plan §5.3). */
-  askAboutBackup(
-    windowId: number,
-    info: { title: string; fileDate: number },
-  ): Promise<BackupChoice>;
+  /**
+   * "This is a backup of “Q4 plan” from 12 Nov." (plan §5.3). `savedAt`
+   * is the file's own header time; without it only the file system's
+   * date is known, and the sheet says so.
+   */
+  askAboutBackup(windowId: number, info: BackupInfo): Promise<BackupChoice>;
   /** `shell.showItemInFolder`. */
   reveal(path: string): void;
   /** The library folder (Show Library in Finder). */
@@ -92,7 +122,8 @@ type JobEntry = {
   name: string;
   size: number;
   mtimeMs: number;
-  realPath: string | null;
+  /** The file picked: reads must open this same file. */
+  fileId: { dev: number; ino: number } | null;
   refused: ImportRefusal | null;
   committed: boolean;
 };
@@ -114,7 +145,8 @@ export function importCapFor(name: string): number | null {
   const ext = extensionOf(name);
   if (!ext || !(IMPORT_EXTENSIONS as readonly string[]).includes(ext))
     return null;
-  return ext === "tinydoc" ? MAX_IMPORT_STATE_BYTES : MAX_IMPORT_TEXT_BYTES;
+  if (ext === "tinydoc") return MAX_IMPORT_STATE_BYTES;
+  return ext === "txt" ? MAX_IMPORT_TEXT_BYTES : MAX_IMPORT_MARKDOWN_BYTES;
 }
 
 /**
@@ -180,7 +212,7 @@ export function createFileOps(deps: FileOpsDeps) {
       name,
       size: 0,
       mtimeMs: 0,
-      realPath: null,
+      fileId: null,
       refused: null,
       committed: false,
     };
@@ -190,12 +222,11 @@ export function createFileOps(deps: FileOpsDeps) {
       const stat = await deps.fs.lstat(path);
       if (stat.isSymbolicLink || !stat.isFile)
         return { ...entry, refused: "unreadable" };
-      const realPath = await deps.fs.realpath(path);
       return {
         ...entry,
         size: stat.size,
         mtimeMs: stat.mtimeMs,
-        realPath,
+        fileId: { dev: stat.dev, ino: stat.ino },
         refused: stat.size > cap ? "too_large" : null,
       };
     } catch {
@@ -292,18 +323,33 @@ export function createFileOps(deps: FileOpsDeps) {
       const entry = entryOf(windowId, jobId, index);
       if (!entry) return fail("forbidden");
       const cap = importCapFor(entry.name) ?? 0;
+      let file: OpenedFile;
       try {
-        // Re-checked now: the file may have been swapped for a link or grown.
-        const stat = await deps.fs.lstat(entry.path);
+        file = await deps.fs.open(entry.path);
+      } catch {
+        // ELOOP: the name is a symlink now (O_NOFOLLOW).
+        return fail("not_found");
+      }
+      try {
+        // One lookup: the open handle is what gets checked and read, so a
+        // swap (link, FIFO, another file) after the pick can't slip in.
+        const { stat } = file;
         if (stat.isSymbolicLink || !stat.isFile) return fail("forbidden");
-        if ((await deps.fs.realpath(entry.path)) !== entry.realPath)
+        if (
+          !entry.fileId ||
+          stat.dev !== entry.fileId.dev ||
+          stat.ino !== entry.fileId.ino
+        )
           return fail("forbidden");
         if (stat.size > cap) return fail("import_too_large");
-        const bytes = await deps.fs.readFile(entry.path);
+        // A file still growing: never more than the cap is read.
+        const bytes = await file.read(cap + 1);
         if (bytes.byteLength > cap) return fail("import_too_large");
         return ok(bytes);
       } catch {
         return fail("not_found");
+      } finally {
+        await file.close().catch(() => undefined);
       }
     },
 
@@ -313,28 +359,32 @@ export function createFileOps(deps: FileOpsDeps) {
     ): Promise<IpcResult<CallResult<"import.commit">>> {
       const entry = entryOf(windowId, args.jobId, args.index);
       if (!entry) return fail("forbidden");
+      // Claimed before the first await, so a second commit of the same
+      // file, sent while this one waits, is refused.
+      entry.committed = true;
+      const release = <T>(result: T): T => {
+        entry.committed = false;
+        return result;
+      };
       if (args.lineage !== null) {
         const found = await forward(() =>
           deps.call("findLineage", { lineage: args.lineage as string }),
         );
-        if (!found.ok) return found;
+        if (!found.ok) return release(found);
         if (found.value) {
           const choice = await deps.askAboutBackup(windowId, {
             title: found.value.title,
-            fileDate: entry.mtimeMs,
+            ...(args.savedAt !== null
+              ? { savedAt: args.savedAt }
+              : { fileDate: entry.mtimeMs }),
           });
           if (choice === "cancel")
-            return ok({ outcome: "cancelled", id: null });
-          if (choice === "current") {
-            entry.committed = true;
+            return release(ok({ outcome: "cancelled", id: null }));
+          if (choice === "current")
             return ok({ outcome: "existing", id: found.value.id });
-          }
           // "Open as Separate Copy": the engine mints a new lineage.
         }
       }
-      // Claimed before the write, so a second commit of the same file waits
-      // for nothing and is refused.
-      entry.committed = true;
       const created = await forward(() =>
         deps.call("importDoc", {
           input: {
@@ -350,10 +400,7 @@ export function createFileOps(deps: FileOpsDeps) {
           state: args.state,
         }),
       );
-      if (!created.ok) {
-        entry.committed = false;
-        return created;
-      }
+      if (!created.ok) return release(created);
       deps.log("import_committed");
       return ok({ outcome: "imported", id: created.value.id });
     },
@@ -383,7 +430,11 @@ export function createFileOps(deps: FileOpsDeps) {
           deps.call("docIdentity", { docId: docId as string }),
         );
         if (!identity.ok) return identity;
-        bytes = encodeTinydoc({ state: data, ...identity.value });
+        bytes = encodeTinydoc({
+          state: data,
+          ...identity.value,
+          savedAt: deps.now(),
+        });
       }
       const suggested = safeExportName(name, format);
       const path = await deps.pickExportPath(windowId, suggested, format);
