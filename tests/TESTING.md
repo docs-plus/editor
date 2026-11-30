@@ -837,22 +837,29 @@ run's length squared over 250 (`markdownParseCost`). `*`, `_`, `~` and
 holds, so nesting reads the run again at every level); any other
 delimiter is charged the rest of its run. An email local part ending in
 `@` (`first.last@`) is charged its length times the rest of the run over
-10: marked stops at each of its characters and reads on from each. Many short paragraphs cost far
-less than one long one. On 2026-11-30 the highest were
-`2026-11-15-desktop-architecture.md` (68%), this file (66%) and
-`2026-11-13-smart-toolbar-v1-contract.md` and the details spec (58%);
-at the cap the worst adversarial shape (nested emphasis pairs) parsed in
-18 ms in Chromium and 61 ms in Bun (Apple M5 Max), and the specs in under
-5 ms. If a spec goes over, split its longest paragraphs or table cells;
-never raise the cap without timing the worst shapes at the new cap in
-Chromium (see the constant's comment).
+10: marked stops at each of its characters and reads on from each. Each
+inline HTML tag (`<b>`, `</span>`) costs `MARKDOWN_PASTE_TAG_COST` (700):
+`@tiptap/markdown` parses each with a `DOMParser`, on the main thread.
+Many short paragraphs cost far less than one long one.
+
+On 2026-12-01 the highest were `2026-11-15-desktop-architecture.md`
+(69%), this file (67%), the details spec (66%) and
+`2026-11-13-smart-toolbar-v1-contract.md` (64%). At the cap the worst
+shapes parsed in Chromium in 22 ms (inline `<span>` tags in list items)
+and 15–18 ms (nested emphasis pairs; 61 ms in Bun), on an Apple M5 Max,
+and the specs in under 5 ms. If a spec goes over, split its longest
+paragraphs or table cells; never raise the cap without timing the worst
+shapes at the new cap in Chromium (see the constant's comment).
 
 The "admitted just under the cost cap" cases keep each shape to one run
 under 8,000 characters, so its length squared alone can't decline it,
 and search the delimiter count up to just under the cap: the paste is
 admitted, and its parse is timed. They include a long email local part,
 alone, after inline HTML (the worker answers `main` and the main thread
-parses it) and several through one run.
+parses it) and several through one run. Inline HTML is timed in Chromium
+instead (`markdown-paste-size.spec.ts`): happy-dom's `DOMParser` is
+several times slower than a browser's, so a Bun budget would not say
+what a paste costs.
 
 ## Clipboard fixtures (text style paste)
 
