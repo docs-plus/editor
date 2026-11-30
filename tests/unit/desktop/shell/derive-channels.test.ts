@@ -92,7 +92,7 @@ function setup(stale: string[] = [DOC], clock = { now: 0 }) {
     if (op === "putDerived") return "ok";
     return null;
   }) as StorageCall;
-  const { handlers, forgetWindow } = createDocHandlers({
+  const { handlers, forgetWindow, closeWindow } = createDocHandlers({
     registry,
     call,
     focusWindow: () => undefined,
@@ -101,7 +101,17 @@ function setup(stale: string[] = [DOC], clock = { now: 0 }) {
     log: (event, fields) => logged.push({ event, fields }),
     now: () => clock.now,
   });
-  return { handlers, forgetWindow, registry, seen, logged, queue, gate, clock };
+  return {
+    handlers,
+    forgetWindow,
+    closeWindow,
+    registry,
+    seen,
+    logged,
+    queue,
+    gate,
+    clock,
+  };
 }
 
 describe("derive guards (§4.3 step 2)", () => {
@@ -291,6 +301,38 @@ describe("derive.put authorisation (SEC-003)", () => {
     expect(
       await handlers["derive.put"](A, { ...put(), docId: "../x" }),
     ).toMatchObject({ ok: false, error: { code: "invalid_argument" } });
+  });
+
+  test("a write refused by the time budget keeps its grant for the retry", async () => {
+    const { handlers, gate, clock, logged, seen } = setup();
+    // The load measures the whole time budget: the write that follows is
+    // refused for now, not forbidden.
+    gate.meterMs = DERIVE_BUDGET_TIME_MS;
+    await handlers["derive.next"](A, { skip: [] });
+    gate.meterMs = 0;
+    expect(await handlers["derive.put"](A, put())).toMatchObject({
+      ok: false,
+      error: { code: "rate_limited" },
+    });
+    expect(seen.filter((s) => s.op === "putDerived")).toEqual([]);
+    clock.now += DERIVE_BUDGET_WINDOW_MS;
+    expect(await handlers["derive.put"](A, put())).toEqual({
+      ok: true,
+      value: "ok",
+    });
+    expect(logged.filter((e) => e.event === "derive_refused")).toEqual([]);
+    // Spent once the write ran.
+    expect((await handlers["derive.put"](A, put())).ok).toBe(false);
+  });
+
+  test("a closed window leaves no derive state behind", async () => {
+    const { handlers, closeWindow } = setup([DOC, OTHER]);
+    await handlers["derive.next"](A, { skip: [] });
+    closeWindow(A);
+    expect((await handlers["derive.put"](A, put())).ok).toBe(false);
+    // The queue is free at once.
+    const job = await handlers["derive.next"](B, { skip: [] });
+    expect(job.ok && (job.value as { docId: string }).docId).toBe(OTHER);
   });
 
   test("main remembers a bounded number of hand-outs per window", async () => {

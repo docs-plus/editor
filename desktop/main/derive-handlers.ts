@@ -77,8 +77,10 @@ export type DeriveHandlers = {
   "derive.next": Handler<"derive.next">;
   "derive.put": Handler<"derive.put">;
   "derive.release": Handler<"derive.release">;
-  /** The window closed or reloaded: its batch and queue went with its worker. */
+  /** The window reloaded: its batch and queue went with its worker. */
   forgetWindow(windowId: number): void;
+  /** The window closed: everything main kept for it goes. */
+  closeWindow(windowId: number): void;
 };
 
 /** The id of a `derive.put`, read before the full guard, or null. */
@@ -206,18 +208,22 @@ export function createDeriveHandlers(deps: DeriveHandlerDeps): DeriveHandlers {
         log("derive_refused", { window: windowId, reason: "not_granted" });
         return fail("forbidden");
       }
-      // One write per hand-out, valid or not: a `stale` answer sends the
-      // queue back to `derive.next`, which hands the document out again.
-      grants.get(windowId)?.delete(docId);
       if (!calls["derive.put"].req(raw)) {
+        // Refused for good: the queue skips the document, so the hand-out
+        // is spent.
+        grants.get(windowId)?.delete(docId);
         log("derive_refused", { window: windowId, reason: "shape" });
         return fail("invalid_argument");
       }
       const { atSeq, rows } = raw as CallArgs<"derive.put">;
       touch(windowId);
-      const answer = await budgeted(windowId, (meter) =>
-        call("putDerived", { docId, atSeq, rows }, meter),
-      );
+      // One write per hand-out, spent when the write runs: a `rate_limited`
+      // refusal keeps it for the renderer's retry, and a `stale` answer
+      // sends the queue back to `derive.next`, which hands it out again.
+      const answer = await budgeted(windowId, (meter) => {
+        grants.get(windowId)?.delete(docId);
+        return call("putDerived", { docId, atSeq, rows }, meter);
+      });
       touch(windowId);
       return answer;
     },
@@ -232,6 +238,14 @@ export function createDeriveHandlers(deps: DeriveHandlerDeps): DeriveHandlers {
     forgetWindow(windowId) {
       grants.delete(windowId);
       generations.set(windowId, generationOf(windowId) + 1);
+      if (queue?.windowId === windowId) queue = null;
+    },
+
+    closeWindow(windowId) {
+      // Window ids are never reused, and a load still running for it can't
+      // grant anything: the queue is no longer its own.
+      grants.delete(windowId);
+      generations.delete(windowId);
       if (queue?.windowId === windowId) queue = null;
     },
   };

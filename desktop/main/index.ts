@@ -148,7 +148,7 @@ function start(): void {
   const windows: WindowManager = new WindowManager(appPath, {
     onClosed: (windowId) => {
       registry.releaseWindow(windowId);
-      handlers.forgetWindow(windowId);
+      handlers.closeWindow(windowId);
       quit.forgetWindow(windowId);
       if (quit.phase === "running")
         void storage
