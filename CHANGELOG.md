@@ -9,6 +9,38 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Languages L2c: the tab strip, outline and shell notices in `t()`
+
+The fourth L2 step (languages design §9, L2c): the tab strip and Recently
+closed, the outline, the offline banner and notices, install and retry,
+the analytics consent and the shared dialog's Close now go through `t()`
+(`components/tab-bar`, `toc-sidebar`, `pwa`, `analytics`, `editor-app`,
+`ui`, and the tab messages in `hooks/use-synced-tabs.ts`,
+`lib/closed-tabs-api.ts` and `lib/tab-restore.ts`). Tab titles in the strip
+and in Recently closed are isolated in `<bdi>` (§4.6), as outline titles
+already were. English is unchanged (the English snapshot matches), and
+nothing visible changes on the site.
+
+#### Changed
+
+- **i18n:** new catalogs `tabs` (36), `pwa` (15) and `consent` (9); the
+  outline's text is in `core` (it renders from the editor chunk), and the
+  outline and tab strip pass dnd-kit's drag instructions and role
+  description through `t()`. The tab strip and the outline join the en-XA
+  detector.
+- **Editor chunk:** −61 B gz on clean builds (+23,148 → +23,087 B); the
+  ledger is unchanged.
+
+#### Still in English after L2
+
+Areas other tracks are changing now keep their text until their work
+lands: `components/library`, `settings`, `desktop` and `prefs` (Page width
+and the Page popover), the phone bar and `mobile-toolbar-content.tsx`, the
+comments UI, onboarding, `components/site-intro` and `site-page`, and
+public SEO copy (English by design, §11). Rich text that needs tags is
+marked `i18n-ignore` for L1b; `bun run i18n:hardcoded <path>` lists what
+is left in any folder.
+
 ### Languages L2b: the editor's strings in `t()`
 
 The third L2 step (languages design §9, L2b): every interface string in
