@@ -511,10 +511,6 @@ export class RpcLibraryIndex implements LibraryIndex {
   }
 
   /**
-   * The documents linking to `linkKey` (Linked from, LK4): the derived
-   * `links` rows with each source's title and section heading.
-   */
-  /**
    * The link card's snippet and heading for a closed document (LK4, Q10):
    * the host's `peek` (`createLinkHost`), local storage only.
    */
@@ -529,6 +525,10 @@ export class RpcLibraryIndex implements LibraryIndex {
     };
   }
 
+  /**
+   * The documents linking to `linkKey` (Linked from, LK4): the derived
+   * `links` rows with each source's title and section heading.
+   */
   async backlinks(linkKey: string): Promise<BacklinkPage> {
     const page = await this.call("linkedFrom", { linkKey });
     return {
