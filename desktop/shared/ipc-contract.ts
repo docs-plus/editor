@@ -31,6 +31,7 @@ import {
   opt,
   safeId,
   str,
+  unique,
   uuid,
 } from "./guard";
 import {
@@ -88,9 +89,9 @@ const appendRecord = ((value: unknown) =>
 const empty = obj({});
 const byId = obj({ id: safeId });
 const keys = obj({
-  keys: arr(
-    obj({ id: safeId, key: str(MAX_SORT_KEY_LENGTH) }),
-    MAX_LIBRARY_ITEMS,
+  keys: unique(
+    arr(obj({ id: safeId, key: str(MAX_SORT_KEY_LENGTH) }), MAX_LIBRARY_ITEMS),
+    (entry) => entry.id,
   ),
 });
 const viewColumn = nullable(str(MAX_VIEW_COLUMN_LENGTH));
@@ -104,7 +105,16 @@ const docTag = obj({ docId: safeId, tagId: safeId });
  *
  * New rows a renderer creates carry UUIDs it minted (the port answers
  * synchronously); a renderer never picks a `kind` (templates) or a
- * `schema`. Rows it acts on may have any engine id ({@link safeId}).
+ * `schema`. Rows it acts on may have any engine id ({@link safeId}): that
+ * is the engine's own bound, safe in SQL, file names and logs, and the
+ * shared `LibraryIndex` contract's fixtures use such ids.
+ *
+ * Opening stays UUID-only (`doc.*`, `app.openWindow`): an opened id
+ * becomes a window, a deep link (`tinydocy://local/<uuid>`, which
+ * `launch-args.ts` accepts only as a UUID) and, with P2.8, a mirror file
+ * name. Every document anything creates in a real library is a UUID
+ * (`createDoc` mints one, the port mints one, a backup restore keeps the
+ * backup's), so no openable row is left out.
  */
 const libraryCalls = {
   "index.sidebar": { req: empty, res: null as unknown },
@@ -142,9 +152,12 @@ const libraryCalls = {
   },
   "index.moveItems": {
     req: obj({
-      items: arr(
-        obj({ kind: oneOf(["doc", "folder"] as const), id: safeId }),
-        MAX_LIBRARY_ITEMS,
+      items: unique(
+        arr(
+          obj({ kind: oneOf(["doc", "folder"] as const), id: safeId }),
+          MAX_LIBRARY_ITEMS,
+        ),
+        (item) => `${item.kind}:${item.id}`,
       ),
       folderId: nullable(safeId),
     }),
@@ -190,7 +203,7 @@ const libraryCalls = {
     res: null as unknown,
   },
   "index.snippets": {
-    req: obj({ ids: arr(safeId, MAX_SNIPPET_IDS) }),
+    req: obj({ ids: unique(arr(safeId, MAX_SNIPPET_IDS), (id) => id) }),
     res: null as unknown,
   },
   "index.searchTitles": { req: query, res: null as unknown },
@@ -323,11 +336,6 @@ export const calls = {
   "shell.openLink": {
     req: obj({ url: str(MAX_LINK_LENGTH) }),
     res: {} as { opened: boolean },
-  },
-  /** Creates an empty document with a minted id (a window's first document). */
-  "index.create": {
-    req: obj({ title: opt(str(MAX_TITLE_LENGTH)) }),
-    res: {} as { id: string },
   },
   /**
    * Opens a document in its own window (the library's "Open in New

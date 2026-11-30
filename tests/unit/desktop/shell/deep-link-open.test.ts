@@ -175,3 +175,25 @@ describe("FixedWindowLimiter", () => {
     ]);
   });
 });
+
+describe("openDocFromLink budgets", () => {
+  test("with a budget key, each asking window has its own window budget", async () => {
+    const { deps, created } = setup();
+    const ids = Array.from({ length: DEEP_LINK_WINDOWS + 1 }, () =>
+      crypto.randomUUID(),
+    );
+    const outcomes = [];
+    for (const id of ids)
+      outcomes.push(await openDocFromLink(id, { ...deps, budgetKey: 1 }));
+    expect(outcomes.filter((o) => o === "opened")).toHaveLength(
+      DEEP_LINK_WINDOWS,
+    );
+    expect(outcomes.at(-1)).toBe("throttled");
+    // Window 2 and links from the OS still have theirs.
+    expect(
+      await openDocFromLink(crypto.randomUUID(), { ...deps, budgetKey: 2 }),
+    ).toBe("opened");
+    expect(await openDocFromLink(crypto.randomUUID(), deps)).toBe("opened");
+    expect(created).toHaveLength(DEEP_LINK_WINDOWS + 2);
+  });
+});

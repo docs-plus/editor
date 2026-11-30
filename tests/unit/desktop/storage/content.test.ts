@@ -311,6 +311,7 @@ describe("one window per document (registry)", () => {
 
   test("main's content writes refuse an open document", () => {
     library.load(docId, "w1");
+    library.trashDoc(docId);
     expect(codeOf(() => library.purgeDoc(docId))).toBe("document_open");
     library.close(docId, "w1");
     library.purgeDoc(docId);

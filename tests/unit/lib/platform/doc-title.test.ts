@@ -116,3 +116,24 @@ describe("setTitleText", () => {
     expect(describeDoc(doc)).toEqual({ title: "Named", snippet: "Body" });
   });
 });
+
+describe("describeDoc cost", () => {
+  test("stops at the snippet cap: later blocks are never read", () => {
+    const blocks = Array.from({ length: 2_000 }, (_, at) =>
+      paragraph(`Paragraph ${at} with enough words to fill a line.`),
+    );
+    const doc = docWith(heading("Long"), ...blocks);
+    const fragment = doc.getXmlFragment("default");
+    // Reading the whole document (toArray or toDelta of every block)
+    // would touch this one: the 2,000th paragraph throws if read.
+    const last = fragment.get(fragment.length - 1) as Y.XmlElement;
+    const run = last.firstChild as Y.XmlText;
+    run.toDelta = () => {
+      throw new Error("read past the snippet");
+    };
+    fragment.toArray = () => {
+      throw new Error("copied every block");
+    };
+    expect(describeDoc(doc).snippet.startsWith("Paragraph 0 with")).toBe(true);
+  });
+});

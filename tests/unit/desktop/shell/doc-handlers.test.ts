@@ -202,11 +202,14 @@ describe("doc-handlers", () => {
     });
   });
 
-  test("index.create returns only the new id", async () => {
+  test("index.createDoc takes the renderer's UUID and forwards it", async () => {
     const { handlers, calls } = setup();
-    const result = await handlers["index.create"](A, { title: "Notes" });
-    expect(result.ok && Object.keys(result.value as object)).toEqual(["id"]);
-    expect(calls).toEqual([{ op: "createDoc", args: { title: "Notes" } }]);
+    const id = crypto.randomUUID();
+    const result = await handlers["index.createDoc"](A, { id, title: "Notes" });
+    expect(result.ok).toBe(true);
+    expect(calls).toEqual([{ op: "createDoc", args: { id, title: "Notes" } }]);
+    // The id-less create this replaced is gone.
+    expect(Object.hasOwn(handlers, "index.create")).toBe(false);
   });
 
   test("shell.openLink answers whether main opened it (N2)", async () => {
