@@ -432,6 +432,12 @@ focuses Open, tabs to Copy Link and ⋯, and the ⋯ menu opens with Enter or
 Not available card focuses itself, never Remove Link. Use Current Title
 and Restore act on the hovered link.
 
+`library-links-sheet.spec.ts` (same project, a 390px touch viewport) runs
+the link card's phone sheet with a real long-press (CDP touch events): the
+rows in the spec's order, the page inert, Open and Remove Link, a Not
+available sheet focusing itself and Esc back to the editor, a tap still
+showing the preview, and a mouse hold opening nothing.
+
 `library-links-backlinks.spec.ts` (same project) runs Linked from (LK4,
 §5) there: hidden when nothing links here, a region named "Linked from 2
 documents", collapsed, its toggle in the Tab order, rows from a document

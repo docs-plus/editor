@@ -950,6 +950,8 @@ The footer is the same on the hover card and the dialog. ⋯ holds three groups 
 > - **`--hl-shadow`** stays unmapped globally: the shadow-md, border and radius are scoped to `.hyperlink-hovercard:has(> .doc-link-card)` in the lazy CSS, so the editor chunk's CSS is unchanged.
 > - **Not built here:** the phone long-press sheet (phones M19), Turn into Chip or Link (smart chips), the Live and shared views (no Live documents yet), and wiring a production host (LK2: the desktop shell passes no `linkHost` yet). The heading of a closed document's heading link shows when the host's `peek` names it (Q10); without it the card shows the title and `docs.snippet`.
 
+> **Built (LK4 part 3, `feat/lk4-link-sheet`):** the phone sheet: `lib/links/link-long-press.ts` (touch only, 500 ms within 10 px, cancelled by a lift, a scroll or a move; it swallows the touch's own `touchend`, on which 2.3.0 opens the preview, and its compatibility mouse events and context menu, on the pressed link only) and `components/links/link-sheet.tsx` (`components/ui/sheet`, its own lazy root; the card body from `renderLinkCardBody`, rows from `sheetGroups`). The host passes it as `openSheet`. **Turn into Chip / Turn into Link is not built:** it needs smart chips (`docChip`, §4.2a), which LK2 owns; `sheetGroups` and ⋯ leave a place for it in the edits group.
+
 #### Acceptance criteria
 
 **Anti-slop (design review fails the PR on any one):**
