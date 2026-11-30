@@ -19,6 +19,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   type ComponentType,
+  type ReactNode,
   useCallback,
   useEffect,
   useRef,
@@ -64,6 +65,8 @@ interface TabBarProps {
   /** Restores tabs picked from Recently closed. */
   onRestore: (tabs: readonly RestorableTab[]) => void;
   onPlaygroundRegenerate?: () => void;
+  /** Rows after the tab actions: the Public chip and My documents (W5). */
+  trailing?: ReactNode;
 }
 
 /** History button and its lazy Recently closed menu. Needs the server. */
@@ -219,6 +222,7 @@ export function TabBar({
   onReorder,
   onRestore,
   onPlaygroundRegenerate,
+  trailing,
 }: TabBarProps) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -363,6 +367,7 @@ export function TabBar({
           <PanelLeftCloseIcon size={14} />
         </button>
         <RecentlyClosedButton offline={offline} onRestore={onRestore} />
+        {trailing}
       </DndContext>
     </div>
   );

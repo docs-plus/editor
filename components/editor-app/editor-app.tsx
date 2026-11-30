@@ -12,6 +12,7 @@ import { FindLoader } from "@/components/find/find-loader";
 import { PageFrame } from "@/components/prefs/page-frame";
 import { OfflineBanner } from "@/components/pwa/offline-banner";
 import { TabBar } from "@/components/tab-bar";
+import { SandboxPlaceChip } from "@/components/tab-bar/sandbox-place-chip";
 import { useConnectionState } from "@/hooks/use-connection-state";
 import { useSyncedTabs } from "@/hooks/use-synced-tabs";
 import { trackEvent } from "@/lib/analytics";
@@ -169,6 +170,11 @@ export function EditorApp({ intro }: EditorAppProps) {
         onRestore={restoreTabs}
         onReorder={reorderTab}
         onPlaygroundRegenerate={handlePlaygroundRegenerate}
+        // W5: the Public chip and My documents, only with the library on.
+        // The flag is checked inline, so a build without it drops both.
+        trailing={
+          process.env.NEXT_PUBLIC_LIBRARY === "1" ? <SandboxPlaceChip /> : null
+        }
       />
       {offline && !bannerDismissed && (
         <OfflineBanner onDismiss={() => setBannerDismissed(true)} />
