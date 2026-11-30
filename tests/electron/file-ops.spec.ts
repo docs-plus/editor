@@ -244,6 +244,32 @@ test("import, export with Show in Finder, and opening a backup you have", async 
   });
 });
 
+test("a file that makes the Markdown parser crawl is stopped; the window stays responsive", async () => {
+  current = await launch();
+  const { app } = current;
+  const page = await firstPage(app);
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  const { dir } = fixtures();
+  // Quadratic in Tiptap's tokenizers: never finishes at this size.
+  const evil = join(dir, "evil.md");
+  writeFileSync(evil, "*a ".repeat(300_000));
+  await stubOpen(app, [evil]);
+  const started = Date.now();
+  await files(page).getByRole("button", { name: "Import…" }).click();
+  // While the worker grinds, the renderer thread answers at once.
+  for (let i = 0; i < 5; i++) {
+    const before = Date.now();
+    await page.evaluate(() => document.title);
+    expect(Date.now() - before).toBeLessThan(1_000);
+    await page.waitForTimeout(500);
+  }
+  const report = page.getByTestId("import-problems");
+  await expect(report).toBeVisible({ timeout: 40_000 });
+  await expect(report).toContainText("“evil.md” wasn't imported.");
+  await expect(report).toContainText("This file took too long to convert.");
+  expect(Date.now() - started).toBeLessThan(35_000);
+});
+
 test("a file opened with the app is imported and opened", async () => {
   const { md } = fixtures();
   current = await launch({ args: [md] });

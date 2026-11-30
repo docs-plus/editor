@@ -48,13 +48,30 @@ new guarded channel.
   is re-checked when read (regular file, same real path, under its cap).
   The storage worker runs the import guard before `importDoc` writes the
   document, its tags and its `import_sources` row in one transaction.
-- **Desktop:** imported headings get outline ids, as typed ones do.
-  Without them the outline could crash when an imported document opened.
+- **Desktop:** files convert in a dedicated import worker
+  (`lib/import/convert-worker.ts`), never on the window's thread, and a
+  file still converting after 20 s is stopped and reported ("This file
+  took too long to convert."). Tiptap's Markdown tokenizers are quadratic
+  on some inputs (`"*a "` repeated: 30 KB took 4 s, 900 KB never ended),
+  so Markdown files are capped at 1 MiB; plain text stays at 5 MiB.
+- **Desktop:** main reads an import from one open (`O_NOFOLLOW`,
+  `O_NONBLOCK`): the handle must be the regular file picked (same device
+  and inode), and at most the cap plus one byte is read. A commit claims
+  its file before it waits, so two at once can't both import it.
+- **Desktop:** the backup question says "from 12 Nov" only for the
+  `.tinydoc` header's own save time (`savedAt`, now written on export);
+  otherwise "(file dated 12 Nov)".
+- **Editor:** imported headings get outline ids, as typed ones do, and the
+  outline skips a heading without one instead of crashing (+6 B gz, a new
+  editor-chunk ledger line).
 - **Tests:** unit tests for the `TINYDOC2` codec, the converter (hostile
   links, history stripped from a `.tinydoc`, newer schemas refused), the
-  engine's `importDoc`, and main's jobs, guards, backup question, export
-  and reveal. A new `electron` spec covers import, Open With, export with
-  Show in Finder, the backup question and daily snapshots.
+  import worker (a pathological file killed at the timeout, 1 MiB of prose
+  under 5 s), the outline's id guard, the engine's `importDoc`, and main's
+  jobs, guards, swapped and growing files, concurrent commits, backup
+  question, export and reveal. A new `electron` spec covers import, a
+  pathological file with the window staying responsive, Open With, export
+  with Show in Finder, the backup question and daily snapshots.
 
 ### Desktop: the library in the packaged app
 
