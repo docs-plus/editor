@@ -116,16 +116,21 @@ const SECRET_REF = /\$\{\{[^}]*\bsecrets\b(?!\.GITHUB_TOKEN\b)/;
 
 /**
  * The only actions a job with secrets or an environment may use. An
- * allowlist: every other action (a signing action, a local
- * `./.github/actions/*`, `docker://`, a cache restore) brings code or state
- * from outside the job and needs a decision here. P3.2 adds its signing
- * actions to this list, each pinned to a SHA and named in its PR (e.g.
- * `azure/login@` for Trusted Signing over OIDC); it never adds a `setup-*`,
+ * allowlist: every other action (a local `./.github/actions/*`,
+ * `docker://`, a cache restore, any other signing action) brings code or
+ * state from outside the job and needs a decision here. Never a `setup-*`,
  * cache or package action.
  */
 const SECRET_JOB_ACTIONS = [
   "actions/download-artifact@",
   "actions/upload-artifact@",
+  // P3.2, Windows signing in release-desktop.yml's `sign` job: Azure
+  // Artifact Signing over OIDC, so no Windows secret is stored. azure/login
+  // exchanges the job's OIDC token; the signing action fetches Microsoft's
+  // pinned signing tools (it runs with `cache-dependencies: false`, so no
+  // Actions cache feeds it). Both are SHA-pinned like every action.
+  "azure/login@",
+  "azure/artifact-signing-action@",
 ] as const;
 
 /** Shell commands that download or install code, by name. */
@@ -271,6 +276,17 @@ describe("secretJobProblems", () => {
     expect(secretJobProblems(signing([{ uses }]))).toEqual([
       `uses an action outside the allowlist: ${uses}`,
     ]);
+  });
+
+  it("passes the two allowlisted Azure signing actions", () => {
+    expect(
+      secretJobProblems(
+        signing([
+          { uses: `azure/login@${SHA}` },
+          { uses: `azure/artifact-signing-action@${SHA}` },
+        ]),
+      ),
+    ).toEqual([]);
   });
 
   it("fails containers and service containers", () => {
