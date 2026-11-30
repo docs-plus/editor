@@ -23,6 +23,7 @@ export const SERIAL_FILES = [
   "tests/unit/helpers/spawn-hocus.test.ts",
   "tests/unit/lib/links/extract-perf.test.ts",
   "tests/unit/lib/markdown-parse.test.ts",
+  "tests/unit/lib/markdown-paste-budget.test.ts",
   "tests/unit/lib/security/hocus-document-guard.test.ts",
 ] as const;
 

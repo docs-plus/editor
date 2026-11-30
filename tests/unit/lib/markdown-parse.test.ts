@@ -9,8 +9,10 @@ import { Marked, type marked } from "marked";
 import {
   hasMarkdownFormatting,
   hasMarkdownSyntax,
+  lexBlocks,
   MARKDOWN_PASTE_MAX_CHARS,
   MARKDOWN_PASTE_MAX_COST,
+  MARKDOWN_PASTE_MAX_RUNS,
   markdownParseCost,
   markdownPasteSlice,
   parseMarkdownFragment,
@@ -320,12 +322,10 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
         instance: parser().instance,
       };
       const text = make(20_000).slice(0, MARKDOWN_PASTE_MAX_CHARS - 1);
-      const started = performance.now();
       expect(
         markdownPasteSlice(counting, editor.schema, text, MODEL),
       ).toBeNull();
       expect(parsed).toBe(false);
-      expect(performance.now() - started).toBeLessThan(100);
     },
   );
 
@@ -334,38 +334,64 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
       "## Section\n\nSome *emphasis* and **strong** text with `code` and " +
       "[a link](https://example.com).\n\n- one\n- **two**\n- three\n\n"
     ).repeat(250);
-    expect(markdownParseCost(readme)).toBeLessThan(MARKDOWN_PASTE_MAX_COST);
+    expect(markdownParseCost(parser(), readme)).toBeLessThan(
+      MARKDOWN_PASTE_MAX_COST,
+    );
     expect(
       markdownPasteSlice(parser(), editor.schema, readme, MODEL),
     ).not.toBeNull();
   });
 
-  it("keeps a real table, one run per row, as Markdown", () => {
-    const table = `| a | **b** | \`c\` |\n|---|:---:|---|\n${"| x | *y* | `z` |\n".repeat(1_500)}`;
-    expect(markdownParseCost(table)).toBeLessThan(MARKDOWN_PASTE_MAX_COST);
+  it("keeps a real table, one run per cell, as Markdown", () => {
+    const table = `| a | **b** | \`c\` |\n|---|:---:|---|\n${"| x | *y* | `z` |\n".repeat(1_000)}`;
+    expect(markdownParseCost(parser(), table)).toBeLessThan(
+      MARKDOWN_PASTE_MAX_COST,
+    );
     expect(
       markdownPasteSlice(parser(), editor.schema, table, MODEL),
     ).not.toBeNull();
   });
 
-  it("estimates the cost in linear time", () => {
-    const text = "*a ".repeat(MARKDOWN_PASTE_MAX_CHARS / 3);
-    const started = performance.now();
-    expect(markdownParseCost(text)).toBeGreaterThan(MARKDOWN_PASTE_MAX_COST);
-    expect(performance.now() - started).toBeLessThan(50);
-  });
-
-  it("charges each run, not the whole text", () => {
-    // 1,000 list items with **bold**: each item is its own run.
+  it("charges the runs the parser builds, not a model of them", () => {
+    // Quoted lines join one paragraph; list items are runs of their own.
+    expect(lexBlocks(parser(), "> a *x*\n> b\n\npara").runs).toEqual([
+      "a *x*\nb",
+      "para",
+    ]);
     const list = Array.from(
       { length: 1_000 },
       (_, i) => `- **item ${i}**`,
     ).join("\n");
-    expect(markdownParseCost(list)).toBeLessThan(MARKDOWN_PASTE_MAX_COST);
-    // The same delimiters in one paragraph are charged together.
-    expect(markdownParseCost(list.replaceAll("- ", ""))).toBeGreaterThan(
+    expect(markdownParseCost(parser(), list)).toBeLessThan(
       MARKDOWN_PASTE_MAX_COST,
     );
+    // The same delimiters in one paragraph are charged together.
+    expect(
+      markdownParseCost(parser(), list.replaceAll("- ", "")),
+    ).toBeGreaterThan(MARKDOWN_PASTE_MAX_COST);
+  });
+
+  it(`declines more than ${MARKDOWN_PASTE_MAX_RUNS} runs`, () => {
+    const many = "a\n\n".repeat(MARKDOWN_PASTE_MAX_RUNS + 1);
+    expect(
+      markdownPasteSlice(parser(), editor.schema, `**b**\n\n${many}`, MODEL),
+    ).toBeNull();
+  });
+
+  it("keeps the code mark where bold and inline code overlap", () => {
+    const slice = markdownPasteSlice(
+      parser(),
+      editor.schema,
+      "A **`code`** word",
+      MODEL,
+    );
+    expect(slice).not.toBeNull();
+    const marks: string[] = [];
+    slice?.content.descendants((node) => {
+      if (node.text === "code")
+        marks.push(...node.marks.map((m) => m.type.name));
+    });
+    expect(marks).toEqual(["inlineCode"]);
   });
 });
 

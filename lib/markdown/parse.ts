@@ -7,7 +7,7 @@
  * ProseMirror model classes (`MarkdownModel`).
  */
 import type { JSONContent } from "@tiptap/core";
-import type { Fragment, Schema, Slice } from "@tiptap/pm/model";
+import type { Fragment, Mark as PMMark, Schema, Slice } from "@tiptap/pm/model";
 
 /**
  * `Fragment` and `Slice` from `@tiptap/pm/model`, passed in rather than
@@ -39,7 +39,20 @@ interface MarkdownToken {
  * with, so the rule can look for raw HTML blocks first.
  */
 export interface MarkdownPasteParser extends MarkdownParser {
-  instance: { lexer(markdown: string): MarkdownToken[] };
+  instance: {
+    lexer(markdown: string): MarkdownToken[];
+    /** marked's lexer class and the instance's options (extensions included). */
+    Lexer: new (
+      options: never,
+    ) => InlineRunLexer;
+    defaults: unknown;
+  };
+}
+
+/** The part of marked's `Lexer` the cost estimate drives. */
+interface InlineRunLexer {
+  lex(markdown: string): unknown;
+  inlineTokens(src: string, tokens?: unknown[]): unknown[];
 }
 
 /**
@@ -50,77 +63,76 @@ export interface MarkdownPasteParser extends MarkdownParser {
 export const MARKDOWN_PASTE_MAX_CHARS = 64 * 1024;
 
 /**
- * Most parse work the paste rule allows on the main thread, in
- * {@link markdownParseCost} units: at most about 25 ns each in the
- * shapes measured (unmatched `*` in a paragraph, quoted or piped lines; a
- * heading costs about 6× a paragraph per character, so its runs are
- * weighted ×6), so about 25 ms on a desktop and under ~100 ms on a
- * slower phone.
+ * Most inline work the paste rule allows on the main thread, in
+ * {@link markdownParseCost} units: at most about 25 ns each in the shapes
+ * measured (unmatched `*` or `~~` in one paragraph), so about 25 ms on a
+ * desktop and under ~100 ms on a slower phone.
  */
 export const MARKDOWN_PASTE_MAX_COST = 1_000_000;
 
-/** Leading indentation and blockquote markers (`> > `): the line's container. */
-const CONTAINER = /^(?:[ \t]*>)*[ \t]*/;
-/** After the container: a line that starts a new block (and so a new run). */
-const BLOCK_START =
-  /^(?:$|#{1,6}(?:[ \t]|$)|[-*+][ \t]|\d{1,9}[.)][ \t]|```|~~~)/;
-const HEADING = /^#{1,6}(?:[ \t]|$)/;
-/** A table's delimiter row (`|---|:---:|`): only after one are pipe rows runs of their own. */
-const TABLE_DELIMITER_ROW =
-  /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 /**
  * What an inline tokenizer may scan ahead from: emphasis, strike and
  * highlight delimiters, code spans, links and images, HTML, escapes, table
- * pipes, and the start of an autolink (`://`, `www.`).
+ * pipes, emails, and the start of an autolink (`://`, `www.`).
  */
-const DELIMITER = /[*_~=`<>[\]!|\\]|:\/\/|www\./g;
-/** A heading's inline work per unit, against a paragraph's (measured ~6×). */
-const HEADING_WEIGHT = 6;
+const DELIMITER = /[*_~=`<>[\]!|\\@]|:\/\/|www\./g;
 
 /**
- * An upper bound on the Markdown parser's inline work. The tokenizers try
- * each delimiter against the rest of its inline run, so a run with many
- * unmatched delimiters (`"*a "` repeated) is quadratic: 20 KB after one
- * `**b**` takes about 3 s, and unmatched backticks, `<`, `[`, `~~` and
- * autolinks behave the same, more slowly. The cost is, per run, its
- * delimiters times its length (six times that for a heading).
- *
- * A run is what the parser joins into one paragraph: consecutive lines,
- * whatever blockquote markers or indentation they carry, until a blank
- * line or a line that starts a heading, a list item or a fence. Pipe rows
- * are runs of their own only inside a table (after its delimiter row);
- * without one they are paragraph text. Linear.
+ * Most inline runs (paragraphs, list items, cells…) the rule converts.
+ * Each costs a few µs to parse and turn into nodes; the longest design
+ * docs here have about 1,100 in their first 64 KiB.
  */
-export function markdownParseCost(text: string): number {
-  let cost = 0;
-  let length = 0;
-  let delimiters = 0;
-  let weight = 1;
-  let inTable = false;
-  let previousWasPipe = false;
-  const flush = () => {
-    cost += delimiters * length * weight;
-    length = 0;
-    delimiters = 0;
-    weight = 1;
+export const MARKDOWN_PASTE_MAX_RUNS = 4_000;
+
+/** A run's length squared, in delimiter units (calibrated, see below). */
+const LENGTH_SQUARED_DIVISOR = 250;
+
+/**
+ * The block pass with inline lexing stubbed out: marked's block tokens
+ * (enough for the raw HTML check) and, exactly, the inline runs it would
+ * tokenize. The block tokenizers are linear (`extensions/markdown-linear`),
+ * so this is one cheap pass.
+ */
+export function lexBlocks(
+  parser: MarkdownPasteParser,
+  text: string,
+): { tokens: MarkdownToken[]; runs: string[] } {
+  const runs: string[] = [];
+  const lexer = new parser.instance.Lexer(parser.instance.defaults as never);
+  lexer.inlineTokens = (src, tokens = []) => {
+    runs.push(src);
+    return tokens;
   };
-  for (const line of text.split("\n")) {
-    const body = line.slice(CONTAINER.exec(line)?.[0].length ?? 0);
-    const pipe = body.includes("|");
-    if (!pipe) inTable = false;
-    else if (!inTable && previousWasPipe && TABLE_DELIMITER_ROW.test(body))
-      inTable = true;
-    previousWasPipe = pipe;
-    const heading = HEADING.test(body);
-    if (BLOCK_START.test(body) || (inTable && pipe)) flush();
-    if (heading) weight = HEADING_WEIGHT;
-    length += line.length + 1;
-    delimiters += line.match(DELIMITER)?.length ?? 0;
-    // A heading is one line: what follows starts a new run.
-    if (heading) flush();
-  }
-  flush();
+  return { tokens: lexer.lex(text) as MarkdownToken[], runs };
+}
+
+/** {@link markdownParseCost} of a set of inline runs. */
+function runsCost(runs: readonly string[]): number {
+  let cost = 0;
+  for (const run of runs)
+    cost +=
+      (run.match(DELIMITER)?.length ?? 0) * run.length +
+      (run.length * run.length) / LENGTH_SQUARED_DIVISOR;
   return cost;
+}
+
+/**
+ * An upper bound on marked's inline work, from the runs the block pass
+ * finds (never from a model of Markdown's block rules):
+ * - its emphasis, strike and link tokenizers try each delimiter against
+ *   the rest of its run, so many unmatched delimiters (`"*a "` repeated)
+ *   are quadratic: 20 KB after one `**b**` takes about 3 s. Charged as
+ *   delimiters times the run's length;
+ * - at every inline stop marked copies the rest of the run for the start
+ *   hooks (`src.slice(1)`), so a long run is quadratic even without
+ *   delimiters (hard breaks, `Http ` repeated). Charged as the run's
+ *   length squared over {@link LENGTH_SQUARED_DIVISOR}.
+ */
+export function markdownParseCost(
+  parser: MarkdownPasteParser,
+  text: string,
+): number {
+  return runsCost(lexBlocks(parser, text).runs);
 }
 
 /**
@@ -184,14 +196,30 @@ export function hasMarkdownFormatting(content: JSONContent): boolean {
  * empties an unsafe href (`javascript:`, `data:`) where an HTML paste
  * drops the link: either way the text stays, unlinked.
  */
-function withoutEmptyLinks(content: JSONContent): JSONContent {
+/** A mark as ProseMirror JSON. */
+type JSONMark = NonNullable<JSONContent["marks"]>[number];
+
+/**
+ * Links without an `href` lose their mark, and each node's marks are
+ * resolved as the schema allows (`addToSet`): ``**`code`**`` gives bold
+ * and inline code, which exclude each other, so the code mark wins, as in
+ * an HTML paste. Without this the whole paste fell back to plain text.
+ */
+function withAllowedMarks(schema: Schema, content: JSONContent): JSONContent {
   const result: JSONContent = { ...content };
   if (content.marks) {
-    result.marks = content.marks.filter(
-      (mark) => !isLinkMark(mark.type) || !!mark.attrs?.href,
-    );
+    let set: readonly PMMark[] = [];
+    for (const mark of content.marks) {
+      const type = schema.marks[mark.type];
+      if (!type || (isLinkMark(mark.type) && !mark.attrs?.href)) continue;
+      set = type.create(mark.attrs).addToSet(set);
+    }
+    result.marks = set.map((mark) => mark.toJSON() as JSONMark);
   }
-  if (content.content) result.content = content.content.map(withoutEmptyLinks);
+  if (content.content)
+    result.content = content.content.map((child) =>
+      withAllowedMarks(schema, child),
+    );
   return result;
 }
 
@@ -221,7 +249,7 @@ export function parseMarkdownFragment(
 ): Fragment {
   return checkedFragment(
     schema,
-    withoutEmptyLinks(parser.parse(markdown)),
+    withAllowedMarks(schema, parser.parse(markdown)),
     model,
   );
 }
@@ -262,12 +290,17 @@ export function markdownPasteSlice(
 ): Slice | null {
   if (text.length > MARKDOWN_PASTE_MAX_CHARS) return null;
   if (!hasMarkdownSyntax(text)) return null;
-  // Text that would keep the parser busy pastes as plain text instead.
-  if (markdownParseCost(text) > MARKDOWN_PASTE_MAX_COST) return null;
   let fragment: Fragment;
   try {
-    if (hasHtmlBlock(parser.instance.lexer(text))) return null;
-    const json = withoutEmptyLinks(parser.parse(text));
+    const { tokens, runs } = lexBlocks(parser, text);
+    // Text that would keep the parser busy pastes as plain text instead.
+    if (
+      runs.length > MARKDOWN_PASTE_MAX_RUNS ||
+      runsCost(runs) > MARKDOWN_PASTE_MAX_COST
+    )
+      return null;
+    if (hasHtmlBlock(tokens)) return null;
+    const json = withAllowedMarks(schema, parser.parse(text));
     if (!hasMarkdownFormatting(json)) return null;
     fragment = checkedFragment(schema, json, model);
   } catch {
