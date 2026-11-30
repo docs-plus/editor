@@ -9,6 +9,24 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Palette: every page and view preference
+
+#### Added
+
+- **Palette (preferences §4.5):** Alt+/ now reaches every page and view
+  preference: Page settings, Appearance, Larger text, Smaller text and
+  Reset text size, Page style, Page width, Font, Spacing, Letter spacing,
+  Reading mode, Check spelling while typing, Smart quotes and dashes,
+  Remember my place, Increase contrast and Reduce motion (web) and the
+  Settings panes (desktop). Each applies at once, changes nothing in the
+  document, and shows a check on the choice in effect. They live in a lazy
+  `lib/editor-actions/prefs-actions.ts` that reaches the prefs store
+  through `lib/prefs/prefs-api.ts`, which the page now loads on idle in
+  place of the prefs runtime, so the palette's first open stays at
+  19,762 B gz (budget 20 KB) and the editor chunk group is unchanged.
+
+**Deploy:** none.
+
 ### Page fonts: Arabic-script and Hebrew fallback faces
 
 #### Added
