@@ -53,18 +53,24 @@ export function ShareHandoff({ shareId }: { shareId: string }) {
   const captured = useRef<HandoffLink | null>(null);
 
   useEffect(() => {
+    // `null` state: through Next's patch, an entry Next didn't write makes
+    // its router adopt the new URL; its own state (`__NA`) would skip that.
+    const strip = () =>
+      window.history.replaceState(null, "", strippedUrl(window.location.href));
     if (!captured.current) {
       captured.current = readHandoffLink(shareId, window.location.hash);
       // In memory only (never sessionStorage), and out of the address bar
       // and history before anything else can read it.
-      window.history.replaceState(
-        window.history.state,
-        "",
-        strippedUrl(window.location.href),
-      );
+      strip();
     }
     setLink(captured.current);
     setActions(readPlatform());
+    // Next's router patches `replaceState` in its own effect, which runs
+    // after this one, so the strip above never reached its canonical URL
+    // (a refresh, a server action or a Link would write `#e=…` back).
+    // Strip again once the patch is in place.
+    const timer = setTimeout(strip, 0);
+    return () => clearTimeout(timer);
   }, [shareId]);
 
   if (joined) return <ShareView link={joined} />;

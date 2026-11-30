@@ -75,6 +75,8 @@ type Opened = {
   page: Page;
   sockets: string[];
   frames: Buffer[];
+  /** Every request URL, recorded from before the page loads. */
+  requests: string[];
 };
 
 /** Opens a link in a fresh browser profile, watching its sockets and frames. */
@@ -90,6 +92,8 @@ async function open(
   }, hocus.url);
   const sockets: string[] = [];
   const frames: Buffer[] = [];
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(request.url()));
   page.on("websocket", (ws) => {
     // Only the share server's: `next dev` has its own HMR socket.
     if (!ws.url().startsWith(hocus.url)) return;
@@ -99,7 +103,7 @@ async function open(
     });
   });
   await page.goto(url);
-  return { context, page, sockets, frames };
+  return { context, page, sockets, frames, requests };
 }
 
 async function continueInBrowser({ page }: Opened) {
@@ -144,7 +148,7 @@ test("an unknown id shape is a 404", async ({ request }) => {
   expect((await request.get("/s/not-a-share")).status()).toBe(404);
 });
 
-test("before the click nothing connects, and the secret leaves the address bar and history", async ({
+test("before the click nothing connects; the secret leaves the address bar and stays out after a router refresh and a reload", async ({
   browser,
 }) => {
   const share = await createShare();
@@ -157,12 +161,25 @@ test("before the click nothing connects, and the secret leaves the address bar a
   expect(await page.evaluate(() => window.location.hash)).toBe("");
   expect(await page.title()).toBe("A live document on TinyDocy");
   // Wait as a scanner would, then check: no socket, no share request.
-  const requests: string[] = [];
-  page.on("request", (r) => requests.push(r.url()));
   await page.waitForTimeout(1500);
   expect(opened.sockets).toEqual([]);
-  expect(requests.filter((url) => url.startsWith(httpOrigin))).toEqual([]);
-  // Back/forward and a reload never bring the secret back.
+  expect(opened.requests.filter((url) => url.startsWith(httpOrigin))).toEqual(
+    [],
+  );
+  expect(opened.requests.some((url) => url.includes(share.e))).toBe(false);
+  // Next's router keeps its own copy of the URL: a refresh must not write
+  // the fragment back (it would if the strip kept the router's state).
+  await page.evaluate(() =>
+    (
+      window as Window & { next?: { router?: { refresh(): void } } }
+    ).next?.router?.refresh(),
+  );
+  await page.waitForTimeout(1000);
+  expect(await page.evaluate(() => window.location.href)).not.toContain("#");
+  expect(
+    JSON.stringify(await page.evaluate(() => window.history.state)),
+  ).not.toContain(share.e);
+  // A reload never brings the secret back.
   await page.reload();
   await expect(page.getByText("use the link you were sent")).toBeVisible();
   expect(opened.sockets).toEqual([]);
