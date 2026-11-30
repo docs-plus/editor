@@ -29,6 +29,11 @@ export function saveFailedMessage(error: unknown): string {
   return `Couldn't save this image (${SAVE_REASONS[code] ?? SAVE_REASONS.io_error}). It wasn't added.`;
 }
 
+/**
+ * `store` should be the window's `withPendingRefs` store, so images stored
+ * here (uploads and the migration) stay counted until a stored state
+ * includes them.
+ */
 export function createDesktopImages(store: BlobStore): ImageStoreHost {
   // The view's chunk loads now, so the first image never shows its cold box.
   void loadAssetImages();
@@ -48,6 +53,21 @@ export function createDesktopImages(store: BlobStore): ImageStoreHost {
       } catch (error) {
         throw new Error(saveFailedMessage(error));
       }
+    },
+    watch(docId, doc, canWrite) {
+      let stop: (() => void) | null = null;
+      let stopped = false;
+      // `store` keeps what the migration stores counted until a stored
+      // state (the next compaction, or the next open) recounts it; the
+      // live document is never recounted, since it may be ahead of storage.
+      void import("@/lib/assets/inline-image-migration").then((migration) => {
+        if (!stopped)
+          stop = migration.watchInlineImages(doc, { docId, store, canWrite });
+      });
+      return () => {
+        stopped = true;
+        stop?.();
+      };
     },
     maxFileBytes: MAX_ASSET_INPUT_BYTES,
     limit: ASSET_UPLOAD_LIMIT,
