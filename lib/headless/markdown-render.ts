@@ -22,6 +22,8 @@ import type {
 import type { MarkdownManager } from "@tiptap/markdown";
 import type { Node as PMNode } from "@tiptap/pm/model";
 
+import { isOurScheme } from "@/lib/links/scheme";
+
 import { documentTitle } from "./document-text";
 import { writeFrontMatter } from "./front-matter";
 
@@ -234,11 +236,30 @@ export function escapeHighlightSyntax(target: MarkdownManager): void {
 const DROPPED_NODES = new Set(["imageUpload"]);
 
 /**
- * The document as Markdown writes it: dropped nodes removed, and ordered
- * lists numbered with digits. Letter and roman markers (`c.`) are
- * ambiguous in Markdown: `c` reads back as the roman numeral 100.
+ * A document link (`tinydocy:`, search-linking §4.7) means nothing outside
+ * the app: a single-document export keeps its text and drops the link.
+ * Export all relinks to files first (`lib/links/export-links.ts`).
+ */
+function withoutDocLinks(node: JSONContent): JSONContent {
+  const marks = node.marks?.filter(
+    (mark) =>
+      mark.type !== "hyperlink" ||
+      typeof mark.attrs?.href !== "string" ||
+      !isOurScheme(mark.attrs.href),
+  );
+  if (!marks || marks.length === node.marks?.length) return node;
+  const { marks: _dropped, ...rest } = node;
+  return marks.length > 0 ? { ...rest, marks } : rest;
+}
+
+/**
+ * The document as Markdown writes it: dropped nodes removed, document
+ * links as their text, and ordered lists numbered with digits. Letter and
+ * roman markers (`c.`) are ambiguous in Markdown: `c` reads back as the
+ * roman numeral 100.
  */
 export function prepareForMarkdown(node: JSONContent): JSONContent {
+  if (node.type === "text") return withoutDocLinks(node);
   const prepared =
     node.type === "orderedList"
       ? { ...node, attrs: { ...node.attrs, type: null } }
