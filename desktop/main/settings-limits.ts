@@ -13,6 +13,9 @@ export const SETTINGS_LIMITS: Readonly<Record<string, [number, number]>> = {
   "backup.now": [3, 60_000],
   "backup.showSnapshots": [3, 10_000],
   "app.about": [5, 1_000],
+  // The readable backup folder: a picker and a file manager each.
+  "backup.chooseFolder": [3, 10_000],
+  "backup.showFolder": [3, 10_000],
 };
 
 export class SettingsLimits {

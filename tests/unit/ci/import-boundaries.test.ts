@@ -123,6 +123,10 @@ const LIB_ALLOWED = [
   /^lib\/sharing\/(deep-link|link|share-name)\.ts$/,
   // The `.tinydoc` codec (P2.8b): main wraps exports, backups write it.
   /^lib\/tinydoc\/format\.ts$/,
+  // Safe file names for the backup folder and exports (architecture §5.4
+  // `filenames.ts`), and the text cleaner they use. Pure.
+  /^lib\/filenames\.ts$/,
+  /^lib\/clean-text\.ts$/,
 ];
 
 describe("desktop/storage", () => {
@@ -141,6 +145,34 @@ describe("desktop/storage", () => {
     expect([...bare.keys()].filter((spec) => spec.startsWith("bun:"))).toEqual(
       [],
     );
+  });
+});
+
+describe("desktop/backup-thread", () => {
+  // The readable backups' Markdown thread: the headless serializer runs
+  // here, in its own bundle, never in main (architecture §3.3).
+  const { files, bare } = reach(
+    filesUnder(join(ROOT, "desktop/backup-thread")),
+  );
+
+  test("never imports React, bun:*, Electron or the renderer's code", () => {
+    expect(
+      [...bare.keys()].filter((spec) => /^(react|bun:|electron$)/.test(spec)),
+    ).toEqual([]);
+    expect(
+      [...files]
+        .map(rel)
+        .filter((file) => /^(app|components|hooks|desktop\/main)\//.test(file)),
+    ).toEqual([]);
+  });
+
+  test("main takes only its protocol's types, never its code", () => {
+    const main = reach(filesUnder(join(ROOT, "desktop/main")));
+    expect(
+      [...main.files]
+        .map(rel)
+        .filter((file) => file.startsWith("desktop/backup-thread/")),
+    ).toEqual([]);
   });
 });
 

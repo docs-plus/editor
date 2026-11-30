@@ -112,6 +112,9 @@ export type SettingsDeps = {
   backupNow: () => Promise<{ started: boolean }>;
   showSnapshots: () => Promise<boolean>;
   about: () => Promise<AboutInfo>;
+  /** The readable backup folder (the mirror): main's picker and Show. */
+  chooseBackupFolder: () => Promise<CallResult<"backup.chooseFolder">>;
+  showBackupFolder: () => Promise<boolean>;
 };
 
 export type DocHandler = (
@@ -507,6 +510,18 @@ function createRawHandlers(
 
     "app.about": typed("app.about", async () =>
       settings ? forward(() => settings.about()) : fail("library_unavailable"),
+    ),
+
+    "backup.chooseFolder": typed("backup.chooseFolder", async () =>
+      settings
+        ? forward(() => settings.chooseBackupFolder())
+        : fail("library_unavailable"),
+    ),
+
+    "backup.showFolder": typed("backup.showFolder", async () =>
+      settings
+        ? forward(async () => ({ opened: await settings.showBackupFolder() }))
+        : fail("library_unavailable"),
     ),
     "derive.next": derive["derive.next"],
     "derive.put": derive["derive.put"],

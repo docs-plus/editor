@@ -13,8 +13,10 @@
 import {
   DEFAULT_PREFS,
   type DesktopPrefs,
+  type MainPrefs,
   mergePrefs,
   type PrefsPatch,
+  parseBackupFolder,
   parsePrefs,
 } from "../shared/prefs-contract";
 
@@ -34,7 +36,7 @@ export class PrefsStore {
   private writes: Promise<void> = Promise.resolve();
   private loaded = false;
   /** Changes made before storage answered; written on load. */
-  private pendingPatch: PrefsPatch | null = null;
+  private pendingPatch: (PrefsPatch & MainPrefs) | null = null;
 
   constructor(private readonly deps: PrefsStoreDeps) {}
 
@@ -77,6 +79,25 @@ export class PrefsStore {
     }
     await this.queueWrite(json);
     return this.prefs;
+  }
+
+  /** The backup folder the person chose, or null for the default (main only). */
+  backupFolder(): string | null {
+    return parseBackupFolder(this.stored);
+  }
+
+  /**
+   * Stores the backup folder main's picker returned (null: the default).
+   * Never broadcast: no window holds it. Before storage answers it is kept
+   * for this run, like any early change.
+   */
+  async setBackupFolder(path: string | null): Promise<void> {
+    this.stored = mergePrefs(this.stored, { backupFolder: path });
+    if (!this.loaded) {
+      this.pendingPatch = { ...this.pendingPatch, backupFolder: path };
+      return;
+    }
+    await this.queueWrite(this.stored);
   }
 
   private queueWrite(json: string): Promise<void> {

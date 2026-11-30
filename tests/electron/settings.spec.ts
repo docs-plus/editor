@@ -186,11 +186,11 @@ test("Storage: Back up now takes today's snapshot", async () => {
   await documentWindow(launched);
   const settings = await openSettings(launched);
   await settings.getByRole("tab", { name: "Storage" }).click();
-  await expect(settings.locator(".st-status")).toHaveText(
+  await expect(settings.getByTestId("snapshot-status")).toHaveText(
     /No daily snapshots yet|kept/,
   );
   await settings.getByRole("button", { name: "Back up now" }).click();
-  await expect(settings.locator(".st-status")).toHaveText(
+  await expect(settings.getByTestId("snapshot-status")).toHaveText(
     /1 kept · last taken today\./,
     { timeout: 20_000 },
   );

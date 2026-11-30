@@ -49,6 +49,39 @@ export const DEFAULT_PREFS: Readonly<DesktopPrefs> = Object.freeze({
 /** A write: any subset of the fields a person can change. */
 export type PrefsPatch = Partial<Omit<DesktopPrefs, "v">>;
 
+/**
+ * Preferences only main reads or writes (preferences design §2.1 row 21):
+ * stored in the same `meta('prefs')` JSON, never in {@link DesktopPrefs},
+ * so no window is sent them and no `prefs.set` can change them. The
+ * backup folder is set only from main's native picker (`backup.chooseFolder`).
+ */
+export type MainPrefs = {
+  /** An absolute path main checked when it was chosen; null: the default. */
+  backupFolder?: string | null;
+};
+
+/** Longest stored backup folder path; longer reads as the default. */
+export const MAX_BACKUP_FOLDER_LENGTH = 4096;
+
+/** The stored backup folder, or null (the default) when absent or invalid. */
+export function parseBackupFolder(json: string | null): string | null {
+  try {
+    const raw: unknown = json === null ? null : JSON.parse(json);
+    const value =
+      typeof raw === "object" && raw !== null && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>).backupFolder
+        : null;
+    return typeof value === "string" &&
+      value.length > 0 &&
+      value.length <= MAX_BACKUP_FOLDER_LENGTH &&
+      !value.includes("\0")
+      ? value
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The fields General's [Reset to defaults] resets (never the pane). */
 export const GENERAL_FIELDS = ["appearance", "zoom"] as const;
 
@@ -83,7 +116,10 @@ export function parsePrefs(json: string | null): DesktopPrefs {
  * The stored payload after a patch. A newer build's unknown fields are
  * kept (§5.2 "Versions": a downgraded app never drops them).
  */
-export function mergePrefs(stored: string | null, patch: PrefsPatch): string {
+export function mergePrefs(
+  stored: string | null,
+  patch: PrefsPatch | MainPrefs,
+): string {
   let raw: Record<string, unknown> = {};
   try {
     const parsed: unknown = stored === null ? null : JSON.parse(stored);

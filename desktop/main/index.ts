@@ -19,13 +19,20 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 
-import { app, BrowserWindow, nativeTheme } from "electron";
+import { app, BrowserWindow, dialog, nativeTheme } from "electron";
 
 import { DEEP_LINK_SCHEME } from "../shared/app-identity";
 import { StorageClient } from "../storage/client";
 import { ASSETS_DIR } from "../storage/engine/assets";
 import { createAppFocus } from "./app-focus";
 import { installAppProtocol, registerAppScheme } from "./app-protocol";
+import { BackupWorkerClient } from "./backup/backup-worker-client";
+import { createBackups } from "./backup/backups";
+import {
+  DEFAULT_BACKUP_FOLDER_NAME,
+  defaultBackupFolder,
+} from "./backup/names";
+import { nodeBackupFs } from "./backup/node-backup-fs";
 import {
   DEEP_LINK_PROBES,
   DEEP_LINK_WINDOW_MS,
@@ -70,6 +77,17 @@ function libraryDir(): string {
   )
     return join(process.env.LOCALAPPDATA, "TinyDocy", "library");
   return join(app.getPath("userData"), "library");
+}
+
+/**
+ * The readable backups' default folder: `~/TinyDocy Backups` (plan §3.2).
+ * A test userData keeps it inside, so a spec never writes to the home
+ * folder.
+ */
+function defaultBackupDir(): string {
+  return testHooks?.userData
+    ? join(testHooks.userData, DEFAULT_BACKUP_FOLDER_NAME)
+    : defaultBackupFolder(app.getPath("home"));
 }
 
 /** Set by the build (`desktop/build/build.ts`) from the renderer's build env. */
@@ -250,6 +268,27 @@ function start(): void {
     log: (event) => diagnostics.log(event),
   });
 
+  // The readable backup folder (the mirror): Markdown in its own thread.
+  const backupWorker = new BackupWorkerClient(
+    join(appPath, "backup-worker.cjs"),
+  );
+  const backupFolder = () => {
+    const chosen = prefs.backupFolder();
+    return chosen
+      ? { path: chosen, isDefault: false }
+      : { path: defaultBackupDir(), isDefault: true };
+  };
+  const backups = createBackups({
+    call: storage.call,
+    fs: nodeBackupFs,
+    render: (input) => backupWorker.render(input),
+    stopRender: () => backupWorker.stop(),
+    folder: () => backupFolder().path,
+    isDefaultFolder: () => backupFolder().isDefault,
+    now: () => Date.now(),
+    log: (event, fields) => diagnostics.log(event, fields),
+  });
+
   const popupGuard = new PopupGuard();
   const menu = new AppMenu({
     // Never a document behind a focused Settings window (#216 review).
@@ -294,6 +333,24 @@ function start(): void {
       prefs,
       openSettings: (pane) => settingsWindow.open(pane),
       log: (event) => diagnostics.log(event),
+      backups,
+      backupFolder,
+      setBackupFolder: (path) =>
+        prefs.setBackupFolder(path === defaultBackupDir() ? null : path),
+      pickFolder: async (current) => {
+        const options: Electron.OpenDialogOptions = {
+          title: "Choose a Backup Folder",
+          buttonLabel: "Choose",
+          defaultPath: current,
+          properties: ["openDirectory", "createDirectory"],
+        };
+        const parent = settingsWindow.get();
+        const result =
+          parent && !parent.isDestroyed()
+            ? await dialog.showOpenDialog(parent, options)
+            : await dialog.showOpenDialog(options);
+        return result.canceled ? null : (result.filePaths[0] ?? null);
+      },
     }),
     popupMenu: (windowId, x, y) => {
       const window = windows.get(windowId);
@@ -456,6 +513,7 @@ function start(): void {
     // Main owns quitting: hold it until every window flushed (or 3 s) and
     // the worker checkpointed (or 2 s). Re-entrant calls are ignored.
     event.preventDefault();
+    backups.stop();
     void quit.quit();
   });
 
@@ -492,7 +550,10 @@ function start(): void {
       isSettings: (windowId) => settingsWindow.isOurs(windowId),
     });
     const storageReady = storage.start();
-    void storageReady.then(() => prefs.load());
+    void storageReady
+      .then(() => prefs.load())
+      .then(() => backups.start())
+      .catch(() => undefined);
     if (app.isPackaged && process.platform === "win32")
       // `"…\TinyDocy.exe" -- "%1"`: the link is always last and after
       // `--`, so it can never be read as a switch (SEC-001).
