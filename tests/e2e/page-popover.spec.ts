@@ -295,6 +295,13 @@ test.describe("Page popover", () => {
     await expect(dialog.getByText("Page settings…")).toHaveCount(0);
   });
 
+  /** Each page font's metric-matched fallback faces (`_page-text.scss`). */
+  const FALLBACK_FACES = {
+    serif: ["Source Serif 4 Fallback", "Source Serif 4 Fallback Times"],
+    mono: ["JetBrains Mono Fallback"],
+    legible: ["Atkinson Hyperlegible Fallback"],
+  } as const;
+
   for (const font of ["serif", "mono", "legible"] as const) {
     test(`a ${font} page loads with little layout shift (#218 review)`, async ({
       page,
@@ -350,6 +357,32 @@ test.describe("Page popover", () => {
       const cls = await page.evaluate(
         () => (window as unknown as { __cls: number }).__cls,
       );
+      // Which metric-matched fallback face this machine has (a `local()`
+      // font: Georgia or Times New Roman / Liberation Serif / Tinos for
+      // Serif, and so on). The bound holds only where one exists; a machine
+      // with none still reports its CLS.
+      const loaded = await page.evaluate(
+        async (families: string[]) => {
+          const faces = [...document.fonts].filter((face) =>
+            families.includes(face.family.replace(/^"|"$/g, "")),
+          );
+          await Promise.allSettled(faces.map((face) => face.load()));
+          return faces
+            .filter((face) => face.status === "loaded")
+            .map((face) => face.family.replace(/^"|"$/g, ""));
+        },
+        [...FALLBACK_FACES[font]],
+      );
+      test.info().annotations.push({
+        type: "cls",
+        description: `${font}: ${cls.toFixed(5)} with ${loaded.join(", ") || "no fallback face"}`,
+      });
+      if (loaded.length === 0) {
+        console.warn(
+          `[cls] ${font}: no metric-matched fallback font here; CLS ${cls}`,
+        );
+        return;
+      }
       // Measured with the fallback faces: under 0.0001; without them the
       // serif and legible swaps shift about 0.025.
       expect(cls).toBeLessThan(0.005);

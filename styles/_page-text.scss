@@ -89,6 +89,12 @@ $spacings: (
 // metrics", as `next/font` does for Inter). The values are `next/font`'s
 // formula over the Capsize metrics Next ships; `font-fallbacks.test.ts`
 // recomputes them.
+//
+// Each face lists every local font with the same metrics (`local()`
+// matches a full or PostScript name), so it works where the Microsoft
+// fonts are missing: Linux has the metric-compatible Liberation (and
+// Chrome OS's Croscore) families. Serif has no Georgia twin, so it chains
+// two faces: Georgia, then the Times New Roman group.
 @font-face {
   font-family: "Source Serif 4 Fallback";
   src: local("Georgia");
@@ -98,8 +104,21 @@ $spacings: (
   line-gap-override: 0%;
 }
 @font-face {
+  font-family: "Source Serif 4 Fallback Times";
+  src:
+    local("Times New Roman"), local("TimesNewRomanPSMT"),
+    local("Liberation Serif"), local("LiberationSerif"), local("Tinos"),
+    local("Tinos-Regular");
+  size-adjust: 117.91%;
+  ascent-override: 87.87%;
+  descent-override: 28.41%;
+  line-gap-override: 0%;
+}
+@font-face {
   font-family: "JetBrains Mono Fallback";
-  src: local("Courier New");
+  src:
+    local("Courier New"), local("CourierNewPSMT"), local("Liberation Mono"),
+    local("LiberationMono"), local("Cousine"), local("Cousine-Regular");
   size-adjust: 99.98%;
   ascent-override: 102.02%;
   descent-override: 30%;
@@ -107,7 +126,9 @@ $spacings: (
 }
 @font-face {
   font-family: "Atkinson Hyperlegible Fallback";
-  src: local("Arial");
+  src:
+    local("Arial"), local("ArialMT"), local("Liberation Sans"),
+    local("LiberationSans"), local("Arimo"), local("Arimo-Regular");
   size-adjust: 99.37%;
   ascent-override: 95.6%;
   descent-override: 29.18%;
@@ -116,8 +137,8 @@ $spacings: (
 
 :root[data-page-font="serif"] {
   --page-font:
-    "Source Serif 4 Variable", "Source Serif 4 Fallback", Georgia,
-    "Times New Roman", serif;
+    "Source Serif 4 Variable", "Source Serif 4 Fallback",
+    "Source Serif 4 Fallback Times", Georgia, "Times New Roman", serif;
 }
 :root[data-page-font="mono"] {
   --page-font:

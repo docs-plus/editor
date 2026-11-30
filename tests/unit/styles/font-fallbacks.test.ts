@@ -51,37 +51,73 @@ function face(family: string): Record<string, string> {
   return Object.fromEntries(
     [...block[1].matchAll(/([a-z-]+):\s*([^;]+);/g)].map(([, key, value]) => [
       key,
-      value.trim(),
+      value.replace(/\s+/g, " ").trim(),
     ]),
   );
 }
 
 describe("page font fallbacks", () => {
+  // Each face's local() fonts, and the Capsize families whose metrics it
+  // is computed from: a face lists only fonts with the same metrics
+  // (Liberation and Croscore are metric-compatible with the Microsoft
+  // fonts, so the overrides hold on Linux too: #222 CI).
   test.each([
-    ["Source Serif 4 Fallback", "sourceSerif4", "georgia", 'local("Georgia")'],
+    ["Source Serif 4 Fallback", "sourceSerif4", ["georgia"], ["Georgia"]],
+    [
+      "Source Serif 4 Fallback Times",
+      "sourceSerif4",
+      ["timesNewRoman", "tinos"],
+      [
+        "Times New Roman",
+        "TimesNewRomanPSMT",
+        "Liberation Serif",
+        "LiberationSerif",
+        "Tinos",
+        "Tinos-Regular",
+      ],
+    ],
     [
       "JetBrains Mono Fallback",
       "jetBrainsMono",
-      "courierNew",
-      'local("Courier New")',
+      ["courierNew", "cousine"],
+      [
+        "Courier New",
+        "CourierNewPSMT",
+        "Liberation Mono",
+        "LiberationMono",
+        "Cousine",
+        "Cousine-Regular",
+      ],
     ],
     // Capsize has Atkinson Hyperlegible, the Next family's predecessor with
     // the same vertical metrics and near-identical widths.
     [
       "Atkinson Hyperlegible Fallback",
       "atkinsonHyperlegible",
-      "arial",
-      'local("Arial")',
+      ["arial", "arimo"],
+      [
+        "Arial",
+        "ArialMT",
+        "Liberation Sans",
+        "LiberationSans",
+        "Arimo",
+        "Arimo-Regular",
+      ],
     ],
-  ])("%s matches its metrics", (family, font, fallback, src) => {
+  ] as const)("%s matches its metrics", (family, font, fallbacks, locals) => {
     const declared = face(family);
-    expect(declared.src).toBe(src);
-    for (const [key, value] of Object.entries(overrides(font, fallback)))
-      expect(declared[key]).toBe(value === "0%" ? "0%" : value);
+    const names = [...declared.src.matchAll(/local\("([^"]+)"\)/g)].map(
+      ([, name]) => name,
+    );
+    expect(names).toEqual([...locals]);
+    for (const fallback of fallbacks)
+      for (const [key, value] of Object.entries(overrides(font, fallback)))
+        expect(declared[key]).toBe(value);
   });
 
   test("each page font lists its fallback face right after it", () => {
     for (const [font, fallback] of [
+      ["Source Serif 4 Fallback", "Source Serif 4 Fallback Times"],
       ["Source Serif 4 Variable", "Source Serif 4 Fallback"],
       ["JetBrains Mono Variable", "JetBrains Mono Fallback"],
       ["Atkinson Hyperlegible Next Variable", "Atkinson Hyperlegible Fallback"],
