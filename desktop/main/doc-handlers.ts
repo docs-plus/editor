@@ -45,6 +45,7 @@ import {
   type RenameAnswer,
   type RenameRequest,
 } from "./rename-forwarding";
+import { parseVersion, whatsNewDecision } from "./whats-new-pill";
 import { REFUSED, TIMED_OUT, WindowWork, type WorkMeter } from "./window-work";
 
 /**
@@ -103,6 +104,8 @@ export type DocHandlerDeps = {
   settings?: SettingsDeps;
   /** Tests (`TINYDOCY_ONBOARDING=off`): no Playground, no welcome sheet. */
   onboardingOff?: boolean;
+  /** `app.getVersion()`, for the What's New pill (OB3). */
+  appVersion?: () => string;
 };
 
 /** What the Settings calls reach in main (P2.9b). */
@@ -549,14 +552,38 @@ function createRawHandlers(
     // Onboarding (OB1): the Playground's row and the first-run flag.
     "onboarding.state": typed("onboarding.state", async () => {
       if (deps.onboardingOff)
-        return ok({ firstRun: false, playgroundId: null });
+        return ok({ firstRun: false, playgroundId: null, whatsNew: null });
       return forward(async () => {
         const state = await call("onboarding", { ensurePlayground: true });
+        const firstRun = !state.firstRunDone && state.playgroundId !== null;
+        const current = deps.appVersion?.() ?? "";
+        const decision = whatsNewDecision({
+          current,
+          lastSeen: state.lastSeenVersion,
+          firstRun,
+        });
+        if (decision.markSeen && current !== state.lastSeenVersion)
+          await call("setLastSeenVersion", { version: current }).catch(
+            () => null,
+          );
         return {
-          firstRun: !state.firstRunDone && state.playgroundId !== null,
+          firstRun,
           playgroundId: state.playgroundId,
+          whatsNew: decision.release,
         };
       });
+    }),
+
+    "onboarding.whatsNewShown": typed("onboarding.whatsNewShown", async () => {
+      const current = deps.appVersion?.() ?? "";
+      if (!parseVersion(current)) return fail("invalid_argument");
+      return forward(() => call("setLastSeenVersion", { version: current }));
+    }),
+
+    "onboarding.openWhatsNew": typed("onboarding.openWhatsNew", async () => {
+      if (!settings) return fail("library_unavailable");
+      settings.openWhatsNew();
+      return ok(null);
     }),
 
     "onboarding.done": typed("onboarding.done", async () =>

@@ -160,6 +160,7 @@ export type StorageOps = {
     result: Out<"onboarding">;
   };
   setFirstRunDone: { args: None; result: null };
+  setLastSeenVersion: { args: { version: string }; result: null };
   // Images (P2.6b): main has checked the window holds `docId`.
   putAsset: {
     args: { owner: string; input: PutAssetInput };
@@ -383,6 +384,8 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.onboarding(request.args.ensurePlayground === true);
     case "setFirstRunDone":
       return library.setFirstRunDone();
+    case "setLastSeenVersion":
+      return library.setLastSeenVersion(request.args.version);
   }
 }
 

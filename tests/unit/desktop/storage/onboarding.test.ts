@@ -53,6 +53,7 @@ test("without ensurePlayground nothing is made", () => {
     expect(library.onboarding(false)).toEqual({
       playgroundId: null,
       firstRunDone: false,
+      lastSeenVersion: null,
     });
   });
 });
@@ -100,5 +101,15 @@ test("the protocol carries both ops", () => {
       args: { ensurePlayground: true },
     });
     expect(after).toMatchObject({ ok: true, value: { firstRunDone: true } });
+  });
+});
+
+test("last_seen_version round-trips and refuses junk (OB3)", () => {
+  withLibrary((library) => {
+    expect(library.onboarding(false).lastSeenVersion).toBeNull();
+    library.setLastSeenVersion("1.4.0");
+    expect(library.onboarding(false).lastSeenVersion).toBe("1.4.0");
+    expect(() => library.setLastSeenVersion("")).toThrow();
+    expect(() => library.setLastSeenVersion("x".repeat(65))).toThrow();
   });
 });
