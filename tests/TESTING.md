@@ -173,6 +173,11 @@ happy-dom has no IndexedDB, so the web library's tests use `fake-indexeddb` thro
 - **Reload-only recovery** (`idb-local-session.test.ts`): with `local-session` over `IdbDocStore`, a session drain registered as a close hook writes a queued batch before another tab's upgrade closes the connection; without it the batch stays queued and fails with `library_unavailable`.
 - **Not covered by `fake-indexeddb`:** `durability: "strict"`, the `[docId, Infinity]` key range, `onblocked` and `onversionchange` timing and real quota aborts are only modelled. No test runs the library in a real browser.
 
+### Web library archive (`tests/unit/lib/archive/`, W7)
+
+- **Zip** (`zip.test.ts`): write and read round trips (deflated and stored, from bytes and from a `Blob`); the writer refuses paths the reader would refuse, waits for a slow sink before the next file, aborts its sink, and rejects on a failing one. Hostile archives: traversal, absolute, drive and backslash names, duplicate names, more entries than the cap, an entry or a total over the cap counted on inflated bytes, a 64 MiB zip bomb (stopped at the ratio cap), non-zip, empty, truncated and damaged input, and an unknown compression method. Directory entries and `__MACOSX/` / `.DS_Store` are skipped.
+- **Layout** (`backup-layout.test.ts`): the zip's local-date name, folder paths with cleaned names, same-title documents kept apart, Trash flat, folder cycles and hostile names staying inside `Documents/` within 240 characters, and `assets/<hex>.<ext>`.
+
 ### Desktop image store (`tests/unit/desktop/storage/`, P2.6b)
 
 The engine's `assets/` files and `blobs`/`doc_blobs` rows on `bun:sqlite` with real files (image store spec §3.2, §3.4):

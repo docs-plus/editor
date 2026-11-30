@@ -9,6 +9,28 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web library backups: the zip archive module (W7), dark
+
+#### Added
+
+- **Archive module** (`lib/archive/`): streaming zip writing and reading
+  for the web library's Export all and Import, on `fflate` (new
+  dependency, loaded only when an export or import starts). The writer
+  hands each file to its sink before the next one, so memory stays near
+  the largest document. The reader treats a zip as hostile: entry names
+  must be safe relative paths (no `..`, absolute or drive paths,
+  backslashes or controls), duplicates and unknown compression methods
+  are refused, and entry count, per-entry size, total size and the
+  inflation ratio are capped on the inflated bytes as they come out, so
+  a zip bomb stops at the first byte over a cap. `backup-layout.ts`
+  names the files: `library.json`, `Documents/<folders>/<title>-<id>`
+  `.tinydoc` and `.md`, `Trash/`, and `assets/<hex>.<ext>`.
+
+Nothing imports it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`).
+Editor chunk +0 B.
+
+**Deploy:** none (one new dependency, installed from the lockfile).
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
