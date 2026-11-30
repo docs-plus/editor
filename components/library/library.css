@@ -945,3 +945,29 @@ button.lib-colbtn:not(:disabled):hover {
     outline: 2px solid Highlight;
   }
 }
+
+/* The writer-lease banner above a library document (web library §9, W3). */
+.lib-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--muted);
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.lib-banner-text {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+
+@media (forced-colors: active) {
+  .lib-banner {
+    border-color: CanvasText;
+  }
+}
