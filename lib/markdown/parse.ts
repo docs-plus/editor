@@ -71,9 +71,10 @@ export const MARKDOWN_PASTE_MAX_CHARS = 64 * 1024;
  * main-thread parse; inserting the 339 items takes it to 65–74 ms);
  * nested emphasis pairs (`*a ` … ` a*`), 15–18 ms (61 ms in Bun);
  * unmatched `_` or `*` spread through one paragraph, 12–13 ms; hard breaks
- * and a long email local part, about 10 ms. One known exception, fixed in
- * `extensions/markdown-linear` next: closing parentheses after a URL. The
- * specs' first 64 KiB cost at most 69% of it and parse in under 5 ms.
+ * and a long email local part, about 10 ms; closing parentheses after a
+ * URL, 0.3 ms (55 ms before `extensions/markdown-linear` trimmed them in
+ * one step). The specs' first 64 KiB cost at most 69% of it and parse in
+ * under 5 ms.
  */
 export const MARKDOWN_PASTE_MAX_COST = 1_000_000;
 
