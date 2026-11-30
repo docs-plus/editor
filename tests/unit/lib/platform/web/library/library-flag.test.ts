@@ -49,8 +49,9 @@ describe("NEXT_PUBLIC_LIBRARY (web library §2.8)", () => {
     expect(await flagWith(" 1 ")).toBe(true);
   });
 
-  // That nothing imports the library is checked, import by import, in
-  // `tests/unit/lib/import-boundaries.test.ts` ("web library lands dark").
+  // That only the library route imports the library is checked, import by
+  // import, in `tests/unit/lib/import-boundaries.test.ts` ("web library
+  // stays on its route").
 
   it("never wipes the library: the module deletes nothing", () => {
     const dir = path.join(ROOT, "lib/platform/web/library");
