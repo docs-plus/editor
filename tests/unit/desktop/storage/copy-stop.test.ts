@@ -117,9 +117,11 @@ describe("stopCopyThread (#223)", () => {
     const { temp, partial } = partialFile();
     const { thread, state, remove } = fakeThread({ stuckFor: 900 });
     const t0 = performance.now();
+    // In "verify" when the stop is sent, stuck in "integrity" by the time
+    // the answer budget runs out: the report names where it stuck.
     const { released } = await stopCopyThread(thread, partial, {
       remove,
-      step: () => "integrity",
+      step: () => (performance.now() - t0 < 100 ? "verify" : "integrity"),
     });
     // Phase 1 (the library may close now) ends at the answer budget…
     const closeAt = performance.now() - t0;
@@ -155,12 +157,21 @@ describe("stopCopyThread (#223)", () => {
     temp.cleanUp();
   });
 
-  test("stop, close and release together fit the 2 s quit budget", () => {
-    // The quit coordinator's budget covers the stop, the library's close
-    // (checkpoint, which never waits for the copy's reader) and the
-    // worker's exit; the release leaves room for the close and the exit.
-    expect(COPY_ANSWER_MS).toBeLessThan(COPY_RELEASE_MS);
-    expect(COPY_RELEASE_MS + 500).toBeLessThanOrEqual(2000);
+  test("phase 2 ends at main's deadline when that comes first", async () => {
+    // Final-flush appends queued ahead of the shutdown used part of main's
+    // budget: the release gives up at main's deadline, not 1.3 s.
+    const { temp, partial } = partialFile();
+    const { thread, remove } = fakeThread({ stuckFor: 5000 });
+    const t0 = performance.now();
+    const { released } = await stopCopyThread(thread, partial, {
+      remove,
+      releaseBy: t0 + 700,
+    });
+    await released;
+    const total = performance.now() - t0;
+    expect(total).toBeGreaterThanOrEqual(695);
+    expect(total).toBeLessThan(700 + SLACK_MS);
+    temp.cleanUp();
   });
 });
 

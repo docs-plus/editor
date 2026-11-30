@@ -34,6 +34,7 @@ import {
   dispatch,
   type Result,
   type StorageMessage,
+  type StorageOps,
   type StorageRequest,
   type StorageWorkerOptions,
   transferablesOf,
@@ -94,6 +95,9 @@ function announceChanges(open: Library) {
   if (changed) post({ type: "index_changed", ...changed });
 }
 
+/** Set once quit starts stopping the copy: `stopCopyThread` owns its delete. */
+let stopping = false;
+
 /** The daily copy running in its own thread, if any (decision 5). */
 let copy: { job: DailyCopyJob; thread: Worker; progress: Int32Array } | null =
   null;
@@ -132,7 +136,7 @@ function startCopy(open: Library, job: DailyCopyJob, copyWorkerPath: string) {
   // have, so the engine's own delete can miss on Windows. Retry it (quit
   // deletes its own partial, in `stopCopyThread`).
   thread.once("exit", () => {
-    if (copy?.thread !== thread && library !== null)
+    if (!stopping && copy?.thread !== thread)
       void removeUntil(job.partial, performance.now() + 420);
   });
 }
@@ -212,18 +216,25 @@ function backupNow(open: Library): Result<{ started: boolean }> {
  */
 async function shutDown(open: Library, request: StorageRequest) {
   if (idleTimer) clearInterval(idleTimer);
+  stopping = true;
   const running = copy;
   copy = null;
-  const stopping = running
+  const { deadlineAt } = request.args as StorageOps["shutdown"]["args"];
+  const stop = running
     ? await stopCopyThread(running.thread, running.job.partial, {
         step: () => readCopyStep(running.progress),
+        // Main's deadline, moved onto this thread's clock.
+        releaseBy:
+          deadlineAt === undefined
+            ? undefined
+            : performance.now() + (deadlineAt - Date.now()),
       })
     : null;
   const result = dispatch(open, request);
   library = null;
   post({ type: "reply", id: request.id, result });
-  if (stopping) {
-    const stopped = await stopping.released;
+  if (stop) {
+    const stopped = await stop.released;
     if (options.trace)
       line(
         `COPY_STOPPED ${stopped.outcome} ${stopped.ms} ${stopped.removed ? "removed" : "left"} ${stopped.step}`,

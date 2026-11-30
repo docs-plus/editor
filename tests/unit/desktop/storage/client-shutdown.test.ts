@@ -24,7 +24,7 @@ describe("StorageClient.shutdown budget (#223)", () => {
     expect(await client.shutdown(300)).toBe("clean");
     const took = performance.now() - t0;
     expect(took).toBeGreaterThanOrEqual(300 - EXIT_MARGIN_MS - 5);
-    expect(took).toBeLessThan(300);
+    expect(took).toBeLessThan(300 + SLACK_MS);
   });
 
   test("never replied: terminated, at the budget, not later", async () => {

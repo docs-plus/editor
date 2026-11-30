@@ -19,8 +19,8 @@ since the previous tag.
   without an answer the storage worker terminates the thread and closes
   the library anyway (the copy only reads it, and the quit checkpoint
   never waits for readers), replies, and deletes the partial copy once
-  the thread lets go of it (until 1.3 s after the stop; the next open
-  sweeps anything left). Main counts that reply as a clean close and no
+  the thread lets go of it (until 1.3 s after the stop, or main's own
+  deadline if sooner; the next open sweeps anything left). Main counts that reply as a clean close and no
   longer waits past the 2 s budget for the worker's exit, and the wait
   for a worker still opening comes out of the same budget. The copy now
   yields between every step of its verify tail and writes batches of

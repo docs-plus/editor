@@ -14,10 +14,12 @@
  *    doesn't answer in time, `terminate()` it and move on. Either way the
  *    library can now close: the copy only ever reads it through its own
  *    read-only connection, and the quit checkpoint never waits for readers.
- * 2. **release** (until {@link COPY_RELEASE_MS} after the stop): wait for
- *    the thread to let go of the partial file, then delete it, retrying
- *    while Windows reports it busy. Whatever is still held then is left to
- *    the next open's sweep; the earlier copies are never touched.
+ * 2. **release** (until {@link COPY_RELEASE_MS} after the stop, or main's
+ *    `releaseBy` if that comes first: appends queued ahead of the shutdown
+ *    may have used part of main's budget): wait for the thread to let go of
+ *    the partial file, then delete it, retrying while Windows reports it
+ *    busy. Whatever is still held then is left to the next open's sweep;
+ *    the earlier copies are never touched.
  *
  * Electron-free and clock-injected, so the budget is unit-tested.
  */
@@ -46,7 +48,7 @@ export type CopyStopReport = {
   /** Stop to release, rounded. */
   ms: number;
   removed: boolean;
-  /** The step the thread was in when the stop was sent. */
+  /** The step the thread was in when the stop was answered or timed out. */
   step: CopyStep;
 };
 
@@ -56,6 +58,8 @@ export type CopyStopDeps = {
   remove?: (path: string) => Promise<void>;
   /** The thread's current step, from its shared progress word. */
   step?: () => CopyStep;
+  /** The latest moment (on `now`'s clock) phase 2 may run to. */
+  releaseBy?: number;
 };
 
 /** A shared word the copy thread writes its step into (see `copy-worker`). */
@@ -129,21 +133,27 @@ function settleWithin(
 export async function stopCopyThread(
   thread: CopyThread,
   partial: string,
-  { now = () => performance.now(), remove, step }: CopyStopDeps = {},
+  {
+    now = () => performance.now(),
+    remove,
+    step = () => "idle",
+    releaseBy = Number.POSITIVE_INFINITY,
+  }: CopyStopDeps = {},
 ): Promise<{ released: Promise<CopyStopReport> }> {
   const started = now();
-  const deadline = started + COPY_RELEASE_MS;
-  const stepAtStop = step?.() ?? "idle";
+  const deadline = Math.min(started + COPY_RELEASE_MS, releaseBy);
   thread.postMessage({ type: "stop" });
   const answer = await settleWithin(thread, COPY_ANSWER_MS, [
     "message",
     "exit",
   ]);
+  // Read once the stop has had its chance: where a stuck thread really is.
+  const stuckIn = step();
   const report = (outcome: string, removed: boolean): CopyStopReport => ({
     outcome,
     ms: Math.round(now() - started),
     removed,
-    step: stepAtStop,
+    step: stuckIn,
   });
   if (answer !== "timed_out") {
     // It closed its own files before answering: the delete is immediate.

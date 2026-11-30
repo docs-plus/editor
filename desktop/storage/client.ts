@@ -179,7 +179,9 @@ export class StorageClient {
     const exited = new Promise<"exited">((resolve) =>
       this.worker.once("exit", () => resolve("exited")),
     );
-    const replied = this.call("shutdown", {}).then(
+    const replied = this.call("shutdown", {
+      deadlineAt: Date.now() + timeoutMs - EXIT_MARGIN_MS,
+    }).then(
       () => "clean" as const,
       () => "terminated" as const,
     );
