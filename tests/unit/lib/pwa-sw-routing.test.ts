@@ -45,6 +45,17 @@ describe("classifyRequest", () => {
     ],
     ["static chunk", req(`${origin}/_next/static/chunks/a.js`), "static"],
     [
+      "a content-hashed worker",
+      req(`${origin}/workers/markdown-paste.aad6ec811dfa8463.js`),
+      "static",
+    ],
+    [
+      "an unhashed worker",
+      req(`${origin}/workers/markdown-paste.js`),
+      "bypass",
+    ],
+    ["the worker manifest", req(`${origin}/workers/manifest.json`), "bypass"],
+    [
       "the worker itself",
       req(`${origin}/_next/static/service-worker/sw.js`),
       "bypass",

@@ -75,13 +75,17 @@ describe("createPasteConverter", () => {
     expect(fake.terminated()).toBe(1);
   });
 
-  it("leaves a worker that is still starting up running", async () => {
+  it("leaves a worker that is still starting up running, and waits longer for it", async () => {
     const fake = fakeWorker(() => undefined);
     const converter = createPasteConverter({
       createWorker: () => fake.worker as never,
-      deadlineMs: 20,
+      deadlineMs: 5,
+      coldDeadlineMs: 60,
     });
+    const started = Date.now();
     expect(await converter.convert("**a**")).toEqual({ kind: "plain" });
+    // The cold deadline, not the warm one.
+    expect(Date.now() - started).toBeGreaterThanOrEqual(50);
     expect(await converter.convert("**b**")).toEqual({ kind: "plain" });
     expect(fake.terminated()).toBe(0);
   });
