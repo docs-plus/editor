@@ -159,7 +159,8 @@ function lines(options: TeachingOptions) {
       title:
         "Click the title and rename this document. This is a practice copy: close this tab to start fresh.",
       page: "Open ⋯ › Page… and pick Wide.",
-      documents: "Open ⋯ and look at New from Template and Import.",
+      // §1.3 adds New from Template once templates ship (TM1).
+      documents: "Open ⋯ and look at Import.",
       shortcuts: `Press ${keys("Mod", "/")} to see every shortcut.`,
     };
   }
@@ -167,7 +168,9 @@ function lines(options: TeachingOptions) {
     title:
       "Click the title and rename this document. Nothing here can break; Reset Playground in the Document menu puts it back.",
     page: `Press ${keys("Mod", "+")} twice, then ${keys("Mod", "0")}.`,
-    documents: "Open the File menu and look at New from Template.",
+    // §1.3's line names New from Template, which TM1 adds; until then the
+    // line points at what the File menu has (like Sharing, held back).
+    documents: "Open the File menu and look at Import.",
     shortcuts: `Press ${keys("Mod", "/")} to see every shortcut.`,
   };
 }
@@ -324,9 +327,6 @@ export function buildTeachingPlayground(options: TeachingOptions): JSONContent {
               desktop
                 ? "New Document starts an empty one, in the folder you are in."
                 : "New document starts an empty one.",
-            ),
-            listItem(
-              "New from Template starts one from meeting notes, a journal entry, a weekly plan or a project plan.",
             ),
             listItem("Import brings in Markdown and text files."),
           ],
