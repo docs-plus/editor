@@ -59,6 +59,25 @@ export interface ThreadCardProps {
   ref?: (node: HTMLElement | null) => void;
 }
 
+/** Focuses the card before or after `card` in its list or rail. */
+function moveFocus(card: HTMLElement, by: 1 | -1): boolean {
+  const scope = card.closest(".cm-list, .cm-rail");
+  if (!scope) return false;
+  const cards = [...scope.querySelectorAll<HTMLElement>("[data-comment-card]")];
+  const next = cards[cards.indexOf(card) + by];
+  if (!next) return false;
+  next.focus();
+  next.scrollIntoView({ block: "nearest" });
+  return true;
+}
+
+/** R: the reply field, once the activated card has rendered it. */
+function focusReply(card: HTMLElement) {
+  requestAnimationFrame(() => {
+    card.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+  });
+}
+
 const replyCount = (thread: Thread) => Math.max(0, thread.messages.length - 1);
 
 /** The author's caret colour: always a palette entry (§4.3). */
@@ -218,6 +237,42 @@ export function ThreadCard({
         // this card and shrink the last active one between mousedown and
         // click, moving the button out from under the pointer.
         if (!active && event.target === event.currentTarget) ctx.activate(tid);
+      }}
+      onKeyDown={(event) => {
+        // Card keys (§11.5) work only with focus on the card itself, never
+        // in a field or on a button.
+        if (event.target !== event.currentTarget) return;
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        const key = event.key;
+        const handled = (() => {
+          if (key === "ArrowDown" || key === "j" || key === "J") {
+            return moveFocus(event.currentTarget, 1);
+          }
+          if (key === "ArrowUp" || key === "k" || key === "K") {
+            return moveFocus(event.currentTarget, -1);
+          }
+          if (key === "Enter") {
+            ctx.goTo(tid);
+            return true;
+          }
+          if (readOnly || !ctx.canWrite) return false;
+          if (key === "r" || key === "R") {
+            if (resolved) return false;
+            ctx.activate(tid);
+            focusReply(event.currentTarget);
+            return true;
+          }
+          if (key === "e" || key === "E") {
+            resolve(!resolved);
+            return true;
+          }
+          if ((key === "Delete" || key === "Backspace") && canDeleteThread) {
+            setConfirmDelete(true);
+            return true;
+          }
+          return false;
+        })();
+        if (handled) event.preventDefault();
       }}
       onMouseDown={(event) => {
         if (!active && !(event.target as HTMLElement).closest("button")) {

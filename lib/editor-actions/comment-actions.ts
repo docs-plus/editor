@@ -1,7 +1,7 @@
 import type { Editor } from "@tiptap/core";
 
 import type { AnyAction, Enabled } from "@/lib/editor-actions/types";
-import { emitUiIntent } from "@/lib/editor-actions/ui-intents";
+import { emitUiIntent, type UiIntent } from "@/lib/editor-actions/ui-intents";
 
 /**
  * Comments (P4.9, contract A19). Prefix `comment.`. The comments design
@@ -48,4 +48,30 @@ const addCommentAction: AnyAction = {
     commentGate(editor) && emitUiIntent(editor, { type: "comment.add" }),
 };
 
-export const commentActions: readonly AnyAction[] = [addCommentAction];
+/**
+ * The palette's comment views (§11.5, §11.2), offered wherever comments
+ * are mounted, view links included:
+ * the panel, Next and Previous comment (no default key), and Hide
+ * Comments. Each only asks the comments layer (P4.10) through an intent.
+ */
+/** Comments are mounted here: a view link reads them too (§6.1). */
+const commentsOn = (editor: Editor) => gates.has(editor);
+
+const view = (id: string, label: string, intent: UiIntent): AnyAction => ({
+  id,
+  label,
+  group: "view",
+  contexts: "any",
+  mutates: false,
+  offered: (ctx) => ctx.can("comments", commentsOn),
+  enabled: () => true,
+  run: (editor) => commentsOn(editor) && emitUiIntent(editor, intent),
+});
+
+export const commentActions: readonly AnyAction[] = [
+  addCommentAction,
+  view("comment.panel", "Comments", { type: "comments.panel" }),
+  view("comment.next", "Next comment", { type: "comments.step", dir: 1 }),
+  view("comment.prev", "Previous comment", { type: "comments.step", dir: -1 }),
+  view("comment.hide", "Hide Comments", { type: "comments.hide" }),
+];

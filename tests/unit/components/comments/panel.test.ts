@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 
 import { panelThreads } from "@/components/comments/comments-panel";
 import { readHidden, writeHidden } from "@/components/comments/hidden";
+import { stepFrom } from "@/components/comments/layout";
 import type { Thread } from "@/lib/comments/threads";
 
 const author = { id: "A".repeat(22), n: "Ana", k: "#64B5F6" as const };
@@ -102,5 +103,27 @@ describe("Hide Comments", () => {
       JSON.stringify({ v: 2, hideComments: true }),
     );
     expect(readHidden()).toBe(false);
+  });
+});
+
+describe("Next and Previous comment", () => {
+  const ranges = new Map([
+    ["a", { from: 10, to: 15 }],
+    ["b", { from: 30, to: 35 }],
+    ["c", { from: 50, to: 55 }],
+  ]);
+  const order = ["a", "b", "c"];
+
+  it("moves to the next thread's start after the caret, wrapping", () => {
+    expect(stepFrom(order, ranges, 0, 1)).toBe("a");
+    expect(stepFrom(order, ranges, 10, 1)).toBe("b");
+    expect(stepFrom(order, ranges, 60, 1)).toBe("a");
+  });
+
+  it("moves to the previous one before the caret, wrapping", () => {
+    expect(stepFrom(order, ranges, 40, -1)).toBe("b");
+    expect(stepFrom(order, ranges, 30, -1)).toBe("a");
+    expect(stepFrom(order, ranges, 5, -1)).toBe("c");
+    expect(stepFrom([], ranges, 5, -1)).toBeNull();
   });
 });

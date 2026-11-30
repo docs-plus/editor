@@ -35,7 +35,7 @@ import {
   visibleRange,
 } from "./geometry";
 import { readHidden, writeHidden } from "./hidden";
-import { markerLines, placeCards, surfaceFor } from "./layout";
+import { markerLines, placeCards, stepFrom, surfaceFor } from "./layout";
 import { type CardContext, ThreadCard } from "./thread-card";
 
 import "./comments.css";
@@ -300,8 +300,32 @@ export function CommentsLayer({
       case "comments.hide":
         setHidden(!hidden);
         break;
+      case "comments.step": {
+        const tid = stepFrom(
+          order,
+          controller.getSnapshot().ranges,
+          editor.state.selection.from,
+          request.intent.dir,
+        );
+        if (tid) goTo(tid);
+        else showPill(mac ? COMMENT_COPY.emptyOpenMac : COMMENT_COPY.emptyOpen);
+        break;
+      }
     }
-  }, [request, startDraft, openPanel, active, order, hidden, setHidden]);
+  }, [
+    request,
+    startDraft,
+    openPanel,
+    active,
+    order,
+    hidden,
+    setHidden,
+    controller,
+    editor,
+    goTo,
+    showPill,
+    mac,
+  ]);
 
   // The draft opens at the top of the panel when there is no rail.
   useEffect(() => {

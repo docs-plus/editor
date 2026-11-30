@@ -102,6 +102,29 @@ export function markerLines(
   return lines;
 }
 
+/**
+ * Next comment (§11.5): the first open thread starting after `caret`, or
+ * for `-1` the last one starting before it; wraps around.
+ */
+export function stepFrom(
+  order: readonly string[],
+  ranges: ReadonlyMap<string, { from: number }>,
+  caret: number,
+  dir: 1 | -1,
+): string | null {
+  if (!order.length) return null;
+  const starts = order.map((tid) => ranges.get(tid)?.from ?? 0);
+  if (dir === 1) {
+    const at = starts.findIndex((from) => from > caret);
+    return order[at < 0 ? 0 : at];
+  }
+  let at = -1;
+  starts.forEach((from, index) => {
+    if (from < caret) at = index;
+  });
+  return order[at < 0 ? order.length - 1 : at];
+}
+
 /** "14:10" today, "Nov 3" this year, else "Nov 3, 2025". */
 export function formatCommentTime(at: number, now = Date.now()): string {
   const date = new Date(at);
