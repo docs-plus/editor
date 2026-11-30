@@ -13,22 +13,29 @@
  *   crash) never sees half a file.
  * - A pass that can't list the library writes nothing and moves nothing:
  *   files only go to `Deleted/` for a document that is gone from a
- *   library that answered.
+ *   library that answered, and that listed it (`library` in the
+ *   manifest). A library that suddenly lacks many documents (an empty
+ *   library, a repair) moves nothing: the pass holds them back and says so.
+ * - `Deleted/` and `assets/` are never written through a link.
  */
 
 import { join } from "node:path";
 
 import { nameKey } from "@/lib/filenames";
 
+import type { RenderedMarkdown } from "../../backup-thread/protocol";
 import {
   type AssetIndex,
+  assertNotLink,
   type BackupFs,
+  ensureDir,
   type FolderProblem,
   folderProblemOf,
   readAssetIndex,
   writeDocFiles,
 } from "./doc-files";
 import {
+  claimManifest,
   emptyManifest,
   type MirrorManifest,
   parseManifest,
@@ -43,6 +50,7 @@ import {
   MIRROR_MANIFEST,
   mirrorStem,
 } from "./names";
+import { TEMP_FILE } from "./node-backup-fs";
 
 /** A document the library holds (live or in the Trash). */
 export type MirrorDoc = {
@@ -55,25 +63,48 @@ export type MirrorDoc = {
 
 /** A document changed this recently is still being edited: next pass. */
 export const MIRROR_SETTLE_MS = 30_000;
-/** The manifest is saved after this many documents, and at the end. */
-const SAVE_EVERY = 25;
+/** The manifest is saved at most this often during a pass, and at the end. */
+export const MIRROR_SAVE_MS = 2_000;
+/**
+ * The brake on moves to `Deleted/`: more than this share of the folder's
+ * documents gone in one pass (and more than {@link BRAKE_MIN} of them), or
+ * a library with no documents at all, moves nothing.
+ */
+export const BRAKE_SHARE = 0.2;
+export const BRAKE_MIN = 10;
 
 export type MirrorDeps = {
   fs: BackupFs;
   /** The document's merged state (storage `stateOf`). */
   state(docId: string): Promise<Uint8Array>;
   identity(docId: string): Promise<{ lineage: string; schema: number }>;
-  /** Markdown with front matter, off main's thread; rejects when it can't. */
+  /** Markdown and image refs, off main's thread; rejects when it can't. */
   render(input: {
     state: Uint8Array;
     tags: readonly string[];
     createdAt: number;
     modifiedAt: number;
-  }): Promise<string>;
+  }): Promise<RenderedMarkdown>;
   readAsset(hex: string): Promise<{ bytes: Uint8Array; mime: string } | null>;
   now(): number;
   /** True once the pass should stop (quit, folder changed). */
   stopped(): boolean;
+  /** This library's id (`meta.library_id`): whose entries the manifest lists. */
+  libraryId: string;
+  /** Wall-clock milliseconds, for spacing manifest saves (defaults to `Date.now`). */
+  clock?: () => number;
+};
+
+export type MirrorOptions = {
+  /** Mirror documents changed in the last {@link MIRROR_SETTLE_MS} too (Back up now). */
+  force?: boolean;
+  /** Sweep temp files a quit left (the folder's first pass this session). */
+  sweep?: boolean;
+  /**
+   * The folder had a manifest before: without one now, it isn't the folder
+   * it was (an unplugged drive's empty mount point), so nothing is written.
+   */
+  requireManifest?: boolean;
 };
 
 export type MirrorResult =
@@ -83,8 +114,12 @@ export type MirrorResult =
       written: number;
       /** Documents whose Markdown couldn't be made (the `.tinydoc` was). */
       markdownFailed: number;
+      /** Documents whose files couldn't be written (tried again next pass). */
+      failed: number;
       /** Documents moved to `Deleted/`. */
       moved: number;
+      /** Documents gone from the library but held back by the brake. */
+      heldBack: number;
       /** Documents left for the next pass (being edited, or stopped). */
       pending: number;
       /** When the folder was last brought up to date, if ever. */
@@ -92,16 +127,21 @@ export type MirrorResult =
     }
   | { ok: false; problem: FolderProblem | "unavailable" };
 
+const MAX_MANIFEST_READ = 8 * 1024 * 1024;
+
+/** The folder's manifest, and whether there was one. */
 export async function readManifest(
   fs: BackupFs,
   folder: string,
-): Promise<MirrorManifest> {
+): Promise<MirrorManifest & { found: boolean }> {
   try {
-    return parseManifest(
-      await fs.readText(childPath(folder, MIRROR_MANIFEST), 8 * 1024 * 1024),
+    const text = await fs.readText(
+      childPath(folder, MIRROR_MANIFEST),
+      MAX_MANIFEST_READ,
     );
+    return { ...parseManifest(text), found: text !== null };
   } catch {
-    return emptyManifest();
+    return { ...emptyManifest(), found: false };
   }
 }
 
@@ -119,7 +159,7 @@ async function saveManifest(
 /** Moves a stem's files into `Deleted/` (whichever exist). */
 async function moveToDeleted(fs: BackupFs, folder: string, stem: string) {
   const deleted = childPath(folder, DELETED_DIR);
-  await fs.mkdir(deleted);
+  await ensureDir(fs, deleted);
   for (const name of Object.values(docFileNames(stem))) {
     try {
       await fs.rename(childPath(folder, name), childPath(deleted, name));
@@ -128,9 +168,6 @@ async function moveToDeleted(fs: BackupFs, folder: string, stem: string) {
     }
   }
 }
-
-/** A temp file `writeAtomic` names `.<name>.<uuid>.tmp`. */
-const TEMP_FILE = /^\.[^/\\]+\.[0-9a-f]{8}-[0-9a-f-]{27}\.tmp$/;
 
 /** Temp files a quit or a crash left mid-write (one pass runs at a time). */
 async function sweepTemp(fs: BackupFs, folder: string) {
@@ -145,37 +182,73 @@ async function removeStem(fs: BackupFs, folder: string, stem: string) {
 }
 
 /**
- * One pass over `docs` into `folder`. `force` mirrors documents changed in
- * the last {@link MIRROR_SETTLE_MS} too (Back up now).
+ * The files of a renamed document's old stem, once the new ones are
+ * written. A rename that only changes case or normalisation (`Q4` → `q4`)
+ * wrote over the same file on a case-insensitive disk, so the old name is
+ * removed only when it is still there as a separate entry; otherwise that
+ * one entry is renamed to the new case.
  */
+async function removeOldStem(
+  fs: BackupFs,
+  folder: string,
+  oldStem: string,
+  newStem: string,
+) {
+  if (nameKey(oldStem) !== nameKey(newStem))
+    return removeStem(fs, folder, oldStem);
+  const present = new Set(await fs.list(folder));
+  const oldNames = docFileNames(oldStem);
+  const newNames = docFileNames(newStem);
+  for (const key of ["tinydoc", "md"] as const) {
+    const [from, to] = [oldNames[key], newNames[key]];
+    if (from === to || !present.has(from)) continue;
+    // Case-sensitive disk: two entries, so the old one goes. Otherwise
+    // the write landed on the old entry: rename it to the new case.
+    if (present.has(to)) await fs.remove(childPath(folder, from));
+    else await fs.rename(childPath(folder, from), childPath(folder, to));
+  }
+}
+
+/** One pass over `docs` (the library's documents, live and in the Trash) into `folder`. */
 export async function runMirror(
   folder: string,
   docs: readonly MirrorDoc[],
   deps: MirrorDeps,
-  { force = false }: { force?: boolean } = {},
+  { force = false, sweep = true, requireManifest = false }: MirrorOptions = {},
 ): Promise<MirrorResult> {
   const { fs } = deps;
+  const clock = deps.clock ?? Date.now;
   try {
     if (!(await fs.isDirectory(folder)))
       return { ok: false, problem: "missing" };
-    await sweepTemp(fs, folder);
     const manifest = await readManifest(fs, folder);
+    if (requireManifest && !manifest.found)
+      return { ok: false, problem: "missing" };
+    await assertNotLink(fs, childPath(folder, DELETED_DIR));
+    await assertNotLink(fs, childPath(folder, BACKUP_ASSETS_DIR));
+    if (sweep) await sweepTemp(fs, folder);
     let assets: AssetIndex | null = null;
     let written = 0;
     let markdownFailed = 0;
     let moved = 0;
+    let heldBack = 0;
     let pending = 0;
-    let unsaved = 0;
+    let failed = 0;
+    // Another library's entries (a reinstall) are kept, never moved.
+    let unsaved = claimManifest(manifest, deps.libraryId) ? 1 : 0;
+    let savedAt = clock();
     const save = async () => {
       if (unsaved === 0) return;
       await saveManifest(fs, folder, manifest);
       unsaved = 0;
+      savedAt = clock();
     };
 
     // Which document each stem belongs to, so two never share files.
     const owners = new Map<string, string>();
     for (const [id, entry] of manifest.docs)
       owners.set(nameKey(entry.stem), id);
+    for (const stem of manifest.others) owners.set(nameKey(stem), "");
     const stemFor = (title: string, id: string) => {
       const short = mirrorStem(title, id);
       const owner = owners.get(nameKey(short));
@@ -194,7 +267,12 @@ export async function runMirror(
       }
       const stem = stemFor(doc.title, id);
       const entry = manifest.docs.get(id);
-      if (entry && entry.modifiedAt === doc.modifiedAt && entry.stem === stem)
+      if (
+        entry &&
+        entry.modifiedAt === doc.modifiedAt &&
+        entry.stem === stem &&
+        entry.md !== false
+      )
         continue;
       if (!force && deps.now() - doc.modifiedAt < MIRROR_SETTLE_MS) {
         pending += 1;
@@ -212,47 +290,73 @@ export async function runMirror(
         pending += 1;
         continue;
       }
-      let markdown: string | null = null;
+      let rendered: RenderedMarkdown = { markdown: null, hexes: [] };
       try {
-        markdown = await deps.render({
+        rendered = await deps.render({
           state,
           tags: doc.tags,
           createdAt: doc.createdAt,
           modifiedAt: doc.modifiedAt,
         });
       } catch {
-        markdownFailed += 1;
+        // Stopped mid-document (quit, folder changed): next pass.
+        if (deps.stopped()) {
+          pending += 1;
+          continue;
+        }
       }
+      if (rendered.markdown === null) markdownFailed += 1;
       assets ??= await readAssetIndex(fs, folder);
-      await writeDocFiles(
-        fs,
-        folder,
-        stem,
-        { state, ...identity, markdown },
-        deps.now(),
-        assets,
-        deps.readAsset,
-      );
-      // Renamed: the old files go once the new ones are there.
+      try {
+        await writeDocFiles(
+          fs,
+          folder,
+          stem,
+          { state, ...identity, ...rendered },
+          deps.now(),
+          assets,
+          deps.readAsset,
+        );
+      } catch (error) {
+        // The folder itself failing ends the pass; one file failing doesn't.
+        if (folderProblemOf(error) !== null) throw error;
+        failed += 1;
+        continue;
+      }
       if (entry && entry.stem !== stem)
-        await removeStem(fs, folder, entry.stem);
-      manifest.docs.set(id, { stem, modifiedAt: doc.modifiedAt });
+        await removeOldStem(fs, folder, entry.stem, stem);
+      manifest.docs.set(id, {
+        stem,
+        modifiedAt: doc.modifiedAt,
+        // A `.md` that couldn't be made is tried again next pass.
+        ...(rendered.markdown === null ? { md: false as const } : {}),
+      });
       owners.set(nameKey(stem), id);
       written += 1;
       unsaved += 1;
-      if (unsaved >= SAVE_EVERY) await save();
+      if (clock() - savedAt >= MIRROR_SAVE_MS) await save();
     }
 
     if (!deps.stopped()) {
-      // Deleted forever: the files move to `Deleted/` for 30 days.
-      for (const [id, entry] of manifest.docs) {
-        if (live.has(id)) continue;
-        await moveToDeleted(fs, folder, entry.stem);
-        manifest.docs.delete(id);
-        manifest.deleted.set(entry.stem, deps.now());
-        moved += 1;
-        unsaved += 1;
-      }
+      // Deleted forever: the files move to `Deleted/` for 30 days, unless
+      // so many went at once that the library itself looks wrong.
+      const gone = [...manifest.docs.keys()].filter((id) => !live.has(id));
+      const braked =
+        gone.length > 0 &&
+        (live.size === 0 ||
+          (gone.length > BRAKE_MIN &&
+            gone.length > BRAKE_SHARE * manifest.docs.size));
+      if (braked) heldBack = gone.length;
+      else
+        for (const id of gone) {
+          const entry = manifest.docs.get(id);
+          if (!entry) continue;
+          await moveToDeleted(fs, folder, entry.stem);
+          manifest.docs.delete(id);
+          manifest.deleted.set(entry.stem, deps.now());
+          moved += 1;
+          unsaved += 1;
+        }
       const deletedDir = childPath(folder, DELETED_DIR);
       for (const [stem, at] of manifest.deleted) {
         if (deps.now() - at < DELETED_RETENTION_MS) continue;
@@ -264,7 +368,11 @@ export async function runMirror(
     // "Last backup" moves when a pass changed something, was asked for
     // (Back up now) or is the folder's first, so an unchanged library
     // doesn't rewrite a synced folder every few minutes.
-    if (pending === 0 && (unsaved > 0 || force || manifest.at === null)) {
+    if (
+      pending === 0 &&
+      failed === 0 &&
+      (unsaved > 0 || force || manifest.at === null)
+    ) {
       manifest.at = deps.now();
       unsaved += 1;
     }
@@ -273,7 +381,9 @@ export async function runMirror(
       ok: true,
       written,
       markdownFailed,
+      failed,
       moved,
+      heldBack,
       pending,
       lastBackup: manifest.at,
     };

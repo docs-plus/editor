@@ -23,7 +23,7 @@ import { basename, dirname, join } from "node:path";
 
 import type { InspectedBackup } from "../../backup-thread/protocol";
 import type { RestoreFailure, RestoreReport } from "../../shared/ipc-contract";
-import { MAX_IMPORT_FILES, MAX_IMPORT_STATE_BYTES } from "../../shared/limits";
+import { MAX_ASSET_BYTES, MAX_IMPORT_STATE_BYTES } from "../../shared/limits";
 import type { StorageCall } from "../doc-handlers";
 import type { FileOpsFs, OpenedFile } from "../file-ops";
 import { BackupWorkerError } from "./backup-worker-client";
@@ -31,8 +31,6 @@ import { BACKUP_ASSETS_DIR } from "./names";
 
 /** A `.tinydoc` is its state plus a small header. */
 export const MAX_BACKUP_FILE_BYTES = MAX_IMPORT_STATE_BYTES + 1024 * 1024;
-/** `MAX_ASSET_FILE_BYTES` of the image store. */
-const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 /** The storage owner a restore claims a new document under, for its images. */
 export const RESTORE_OWNER = "main:restore";
 
@@ -47,7 +45,8 @@ export type { RestoreFailure, RestoreReport };
 
 export type RestoreDeps = {
   fs: Pick<FileOpsFs, "open">;
-  inspect: (bytes: Uint8Array) => Promise<InspectedBackup>;
+  /** Converts a file as an import does, in the backup thread (bytes transferred). */
+  inspect: (name: string, bytes: Uint8Array) => Promise<InspectedBackup>;
   call: StorageCall;
   now: () => number;
   log: (event: string, fields?: Record<string, string | number>) => void;
@@ -79,7 +78,7 @@ async function readRegular(
 
 const failureOf = (error: unknown): RestoreFailure => {
   if (error instanceof BackupWorkerError)
-    return error.code === "too_new" || error.code === "schema"
+    return error.code === "too_new"
       ? "too_new"
       : error.code === "too_large"
         ? "too_large"
@@ -119,7 +118,7 @@ async function restoreImages(
         const bytes = await readRegular(
           deps.fs,
           join(dir, BACKUP_ASSETS_DIR, `${hex}.${ext}`),
-          MAX_IMAGE_BYTES,
+          MAX_ASSET_BYTES,
         );
         if (!(bytes instanceof Uint8Array)) continue;
         try {
@@ -147,9 +146,16 @@ export async function restoreFromBackup(
   paths: readonly string[],
   deps: RestoreDeps,
 ): Promise<RestoreReport> {
-  const report: RestoreReport = { restored: 0, existing: 0, failed: [] };
+  const report: RestoreReport = {
+    restored: 0,
+    existing: 0,
+    inTrash: 0,
+    failed: [],
+  };
   let images = 0;
-  for (const path of paths.slice(0, MAX_IMPORT_FILES)) {
+  let imagesMissing = 0;
+  // One file at a time, however many were picked (nothing is held at once).
+  for (const path of paths) {
     const name = basename(path).slice(0, 255);
     if (!/\.tinydoc$/i.test(name)) {
       report.failed.push({ name, reason: "unsupported" });
@@ -164,12 +170,19 @@ export async function restoreFromBackup(
       continue;
     }
     try {
-      const backup = await deps.inspect(bytes);
-      if (
-        backup.lineage !== null &&
-        (await deps.call("findLineage", { lineage: backup.lineage }))
-      ) {
+      const backup = await deps.inspect(name, bytes);
+      // Here already, live or waiting in the Trash: left as it is, so a
+      // second restore never adds a second copy.
+      const here =
+        backup.lineage === null
+          ? null
+          : await deps.call("lineageStatus", { lineage: backup.lineage });
+      if (here === "live") {
         report.existing += 1;
+        continue;
+      }
+      if (here === "trashed") {
+        report.inTrash += 1;
         continue;
       }
       const now = deps.now();
@@ -191,12 +204,20 @@ export async function restoreFromBackup(
         state: backup.state,
       });
       report.restored += 1;
-      images += await restoreImages(
-        deps,
-        dirname(path),
-        created.id,
-        backup.hexes,
-      );
+      // An image that can't be restored is a broken image in a restored
+      // document, never a failed file.
+      try {
+        const stored = await restoreImages(
+          deps,
+          dirname(path),
+          created.id,
+          backup.hexes,
+        );
+        images += stored;
+        imagesMissing += backup.hexes.length - stored;
+      } catch {
+        imagesMissing += backup.hexes.length;
+      }
     } catch (error) {
       report.failed.push({ name, reason: failureOf(error) });
     }
@@ -204,8 +225,10 @@ export async function restoreFromBackup(
   deps.log("restore_from_backup", {
     restored: report.restored,
     existing: report.existing,
+    in_trash: report.inTrash,
     failed: report.failed.length,
     images,
+    images_missing: imagesMissing,
   });
   return report;
 }

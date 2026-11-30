@@ -18,24 +18,61 @@ export const MAX_MANIFEST_BYTES = 8 * 1024 * 1024;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export type MirrorEntry = { stem: string; modifiedAt: number };
+export type MirrorEntry = {
+  stem: string;
+  modifiedAt: number;
+  /** False when the `.md` couldn't be made: the next pass tries again. */
+  md?: false;
+};
+
+/** A stem of ours ends in its document's short or full id (`mirrorStem`). */
+const STEM_ID = /-([0-9a-f]{8}|[0-9a-f]{32})$/;
+
+/**
+ * True when `stem` is a safe name ending in `id`'s short or full hex, so
+ * a manifest entry can only ever name a file the mirror itself made for
+ * that document, never a person's own `notes.md`.
+ */
+export function stemMatchesId(stem: unknown, id: string): stem is string {
+  if (!isSafeName(stem)) return false;
+  const suffix = STEM_ID.exec(stem)?.[1];
+  const hex = id.toLowerCase().replaceAll("-", "");
+  return suffix === hex || suffix === hex.slice(0, 8);
+}
+
+/** A safe name shaped like one of our stems (for `others` and `Deleted/`). */
+export const isMirrorStem = (stem: unknown): stem is string =>
+  isSafeName(stem) && STEM_ID.test(stem);
 
 export type MirrorManifest = {
   v: number;
+  /**
+   * The library whose documents `docs` lists (`meta.library_id`). A
+   * different library (a reinstall, a folder another computer also uses)
+   * adopts the folder without touching the files listed for the old one.
+   */
+  library: string | null;
   /** When a pass last finished with nothing left over (epoch ms). */
   at: number | null;
   /** docId → what the folder holds for it. */
   docs: Map<string, MirrorEntry>;
   /** A stem in `Deleted/` → when it moved there (epoch ms). */
   deleted: Map<string, number>;
+  /**
+   * Stems written for another library, never moved or deleted by this
+   * one (until a restore adopts them, `adoptStem`).
+   */
+  others: Set<string>;
 };
 
 export function emptyManifest(): MirrorManifest {
   return {
     v: MANIFEST_VERSION,
+    library: null,
     at: null,
     docs: new Map(),
     deleted: new Map(),
+    others: new Set(),
   };
 }
 
@@ -61,16 +98,29 @@ export function parseManifest(text: string | null): MirrorManifest {
   // A newer build's manifest: start over rather than misread it.
   if (root.v !== MANIFEST_VERSION) return manifest;
   if (isTime(root.at)) manifest.at = root.at;
+  if (
+    typeof root.library === "string" &&
+    /^[A-Za-z0-9_-]{1,64}$/.test(root.library)
+  )
+    manifest.library = root.library;
   for (const [id, value] of Object.entries(recordOf(root.docs))) {
     const entry = recordOf(value);
-    if (UUID.test(id) && isSafeName(entry.stem) && isTime(entry.modifiedAt))
+    if (
+      UUID.test(id) &&
+      stemMatchesId(entry.stem, id) &&
+      isTime(entry.modifiedAt)
+    )
       manifest.docs.set(id.toLowerCase(), {
         stem: entry.stem,
         modifiedAt: entry.modifiedAt,
+        ...(entry.md === false ? { md: false as const } : {}),
       });
   }
   for (const [stem, at] of Object.entries(recordOf(root.deleted)))
-    if (isSafeName(stem) && isTime(at)) manifest.deleted.set(stem, at);
+    if (isMirrorStem(stem) && isTime(at)) manifest.deleted.set(stem, at);
+  if (Array.isArray(root.others))
+    for (const stem of root.others)
+      if (isMirrorStem(stem)) manifest.others.add(stem);
   return manifest;
 }
 
@@ -78,11 +128,30 @@ export function serializeManifest(manifest: MirrorManifest): string {
   return `${JSON.stringify(
     {
       v: MANIFEST_VERSION,
+      library: manifest.library,
       at: manifest.at,
       docs: Object.fromEntries(manifest.docs),
       deleted: Object.fromEntries(manifest.deleted),
+      others: [...manifest.others],
     },
     null,
     1,
   )}\n`;
+}
+
+/**
+ * Makes `manifest` this library's. Entries written for another library
+ * (or before the manifest named one) become `others`: kept as they are,
+ * so an empty new library never moves a reinstall's backups to `Deleted/`.
+ * True when anything changed.
+ */
+export function claimManifest(
+  manifest: MirrorManifest,
+  libraryId: string,
+): boolean {
+  if (manifest.library === libraryId) return false;
+  for (const entry of manifest.docs.values()) manifest.others.add(entry.stem);
+  manifest.docs.clear();
+  manifest.library = libraryId;
+  return true;
 }

@@ -63,7 +63,10 @@ export function backupTime(at: number, now = new Date()): string {
 const PROBLEM_REASONS: Record<BackupProblem, string> = {
   permission: "TinyDocy isn't allowed to write to this folder.",
   disk_full: "The disk is full.",
-  missing: "The folder can't be found.",
+  missing:
+    "The folder can't be found, or it isn't the one TinyDocy was backing up to.",
+  unsafe:
+    "Its Deleted or assets folder links to somewhere else, so TinyDocy won't write there.",
   unavailable: "TinyDocy couldn't read the library.",
 };
 
@@ -120,13 +123,13 @@ const documents = (n: number) => `${n} document${n === 1 ? "" : "s"}`;
  * words of a single document's Restore This Version (UX §5.5).
  */
 export function restoreLine(report: RestoreReport): string {
-  const { restored, existing, failed } = report;
-  const total = restored + existing + failed.length;
+  const { restored, existing, inTrash, failed } = report;
+  const total = restored + existing + inTrash + failed.length;
   const parts: string[] = [];
   if (failed.length > 0) {
     parts.push(
       restored > 0
-        ? `${restored} of ${documents(total - existing)} were restored.`
+        ? `${restored} of ${documents(total - existing - inTrash)} were restored.`
         : "Nothing was restored.",
     );
     const list = failed
@@ -140,7 +143,7 @@ export function restoreLine(report: RestoreReport): string {
   }
   if (existing > 0)
     parts.push(
-      restored === 0 && failed.length === 0
+      restored === 0 && failed.length === 0 && inTrash === 0
         ? existing === 1
           ? "This document is already in your library, so nothing was restored."
           : "These documents are already in your library, so nothing was restored."
@@ -148,7 +151,21 @@ export function restoreLine(report: RestoreReport): string {
           ? "1 was already in your library and was left as it is."
           : `${existing} were already in your library and were left as they are.`,
     );
+  if (inTrash > 0)
+    parts.push(
+      inTrash === 1
+        ? "1 is in the Trash. Restore it from there."
+        : `${inTrash} are in the Trash. Restore them from there.`,
+    );
   return parts.join(" ");
+}
+
+/** The brake's note: files kept in place when many documents went at once. */
+export function heldNote(held: number): string | null {
+  if (held === 0) return null;
+  return held === 1
+    ? "1 document is gone from the library, but its backup files were kept in place. TinyDocy moves them to Deleted only when a few documents go at a time."
+    : `${held} documents are gone from the library, but their backup files were kept in place. TinyDocy moves them to Deleted only when a few documents go at a time.`;
 }
 
 /** Export all's progress or result line (UX §5.4). */
@@ -305,7 +322,7 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
       );
       return;
     }
-    if (!result.value.changed) return;
+    // A new folder, or the same one taken again: follow its first pass.
     waiting.current = true;
     settle(await refresh());
   };
@@ -438,6 +455,11 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
                 </p>
               ) : null}
               {note ? <p className="st-hint">{note}</p> : null}
+              {status && heldNote(status.backupHeld) ? (
+                <p className="st-hint" data-testid="backup-held">
+                  {heldNote(status.backupHeld)}
+                </p>
+              ) : null}
               <p
                 className="st-status"
                 id={backupLineId}

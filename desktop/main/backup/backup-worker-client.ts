@@ -12,6 +12,7 @@ import type {
   BackupWorkerReply,
   BackupWorkerRequest,
   InspectedBackup,
+  RenderedMarkdown,
 } from "../../backup-thread/protocol";
 
 /** One document's Markdown; the import worker's deadline is 20 s too. */
@@ -50,21 +51,29 @@ export class BackupWorkerClient {
     private readonly options: { timeoutMs?: number; idleMs?: number } = {},
   ) {}
 
-  /** Markdown with front matter for a document's state. */
+  /**
+   * Markdown with front matter for a document's state (null when the
+   * schema can't read it) and the images it references. The state is
+   * copied: the caller still writes it to the `.tinydoc`.
+   */
   async render(input: {
     state: Uint8Array;
     tags: readonly string[];
     createdAt: number;
     modifiedAt: number;
-  }): Promise<string> {
+  }): Promise<RenderedMarkdown> {
     const reply = await this.request({ op: "render", ...input });
-    if (!("markdown" in reply)) throw new BackupWorkerError("crashed");
-    return reply.markdown;
+    if (!("rendered" in reply)) throw new BackupWorkerError("crashed");
+    return reply.rendered;
   }
 
-  /** A backup file's contents (Restore from backup…); main never parses it. */
-  async inspect(bytes: Uint8Array): Promise<InspectedBackup> {
-    const reply = await this.request({ op: "inspect", bytes });
+  /**
+   * A backup file's contents (Restore from backup…), converted as an import
+   * is; main never parses it. The bytes are transferred: the caller must
+   * not use them afterwards.
+   */
+  async inspect(name: string, bytes: Uint8Array): Promise<InspectedBackup> {
+    const reply = await this.request({ op: "inspect", name, bytes });
     if (!("inspected" in reply)) throw new BackupWorkerError("crashed");
     return reply.inspected;
   }
@@ -101,8 +110,15 @@ export class BackupWorkerClient {
         this.options.timeoutMs ?? RENDER_TIMEOUT_MS,
       );
       this.waiting.set(id, { resolve, reject, timer });
-      // Copied, not transferred: the caller may still write the state.
-      worker.postMessage({ ...message, id });
+      // A render's state is copied (the mirror still writes it to the
+      // `.tinydoc`); an inspect's file bytes are the caller's to give.
+      const transfer =
+        message.op === "inspect" &&
+        message.bytes.byteOffset === 0 &&
+        message.bytes.byteLength === message.bytes.buffer.byteLength
+          ? [message.bytes.buffer as ArrayBuffer]
+          : [];
+      worker.postMessage({ ...message, id }, transfer);
     });
   }
 

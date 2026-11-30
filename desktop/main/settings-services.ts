@@ -74,6 +74,7 @@ export function createSettingsServices(deps: {
   pickExportFolder: () => Promise<string | null>;
 }): SettingsDeps {
   const { call } = deps;
+  let restoring = false;
   return {
     getPrefs: () => deps.prefs.get(),
     setPrefs: (patch) => deps.prefs.set(patch),
@@ -96,16 +97,18 @@ export function createSettingsServices(deps: {
         lastBackup: mirror.lastBackup,
         backupRunning: mirror.running,
         backupProblem: mirror.problem,
+        backupHeld: mirror.heldBack,
       };
     },
     backupNow: async () => {
       // The readable folder too; its pass reports through the status.
-      void deps.backups.runNow(true);
+      const mirroring = deps.backups.canRun();
+      if (mirroring) void deps.backups.runNow(true);
       const result = await call("backupNow", {}).catch(() => ({
         started: false,
       }));
       deps.log(result.started ? "backup_now_started" : "backup_now_skipped");
-      return { started: true };
+      return { started: mirroring || result.started };
     },
     chooseBackupFolder: async () => {
       const current = deps.backupFolder();
@@ -123,17 +126,26 @@ export function createSettingsServices(deps: {
           problem: problem === "library" ? "library" : "root",
         };
       }
-      if (picked === current.path) return { changed: false, problem: null };
+      // The same folder again (say, a drive plugged back in, or its
+      // manifest gone): it is taken as new and filled from scratch.
       await deps.setBackupFolder(picked);
       deps.log("backup_folder_changed");
       deps.backups.folderChanged();
-      return { changed: true, problem: null };
+      return { changed: picked !== current.path, problem: null };
     },
     restoreFromBackup: async () => {
-      const { path } = deps.backupFolder();
-      const paths = await deps.pickBackupFiles(path);
-      if (!paths || paths.length === 0) return { picked: false };
-      return { picked: true, ...(await deps.restore(paths)) };
+      // One at a time: a second request while one runs is refused.
+      if (restoring)
+        throw Object.assign(new Error("busy"), { code: "rate_limited" });
+      restoring = true;
+      try {
+        const { path } = deps.backupFolder();
+        const paths = await deps.pickBackupFiles(path);
+        if (!paths || paths.length === 0) return { picked: false };
+        return { picked: true, ...(await deps.restore(paths)) };
+      } finally {
+        restoring = false;
+      }
     },
     exportAll: async () => {
       if (deps.exports.status().running)

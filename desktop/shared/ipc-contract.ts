@@ -360,6 +360,7 @@ export type BackupProblem =
   | "permission"
   | "disk_full"
   | "missing"
+  | "unsafe"
   | "unavailable";
 
 /** A sync service that copies the backup folder (UX §5.1, informational). */
@@ -382,7 +383,10 @@ export type RestoreFailure =
 /** What Restore from backup… did (base names only, never a path). */
 export type RestoreReport = {
   restored: number;
+  /** Already in the library: left as they are. */
   existing: number;
+  /** Their document is in the Trash: left there (restore it from the Trash). */
+  inTrash: number;
   failed: { name: string; reason: RestoreFailure }[];
 };
 
@@ -415,6 +419,11 @@ export type BackupFolderStatus = {
   backupRunning: boolean;
   /** Why the last pass failed, or null. */
   backupProblem: BackupProblem | null;
+  /**
+   * Documents gone from the library whose backup files were kept in place
+   * because too many went at once (the brake), or 0.
+   */
+  backupHeld: number;
 };
 
 export type AboutInfo = {

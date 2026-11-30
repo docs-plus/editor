@@ -109,10 +109,29 @@ const fail = (failure: ImportFailure): ConvertResult => ({
 
 /** Images may be https or an inline raster data URL; never SVG. */
 const ALLOWED_IMAGE_DATA = /^data:image\/(png|jpeg|gif|webp);base64,/i;
+/** A library image ref (`lib/assets/asset-ref.ts`), exactly. */
+const ASSET_IMAGE_REF = /^asset:sha256-[0-9a-f]{64}$/;
 
-function allowedMediaSrc(src: string, type: string): boolean {
+export type ConvertOptions = {
+  /**
+   * Keep `asset:sha256-<hex>` image refs (a desktop backup restore, whose
+   * images come from the `assets/` folder beside the file). Off for an
+   * ordinary import, which has no image store to point into.
+   */
+  allowAssetRefs?: boolean;
+};
+
+function allowedMediaSrc(
+  src: string,
+  type: string,
+  options: ConvertOptions,
+): boolean {
   if (/^\s*https:/i.test(src)) return true;
-  return type === "image" && ALLOWED_IMAGE_DATA.test(src);
+  if (type !== "image") return false;
+  return (
+    ALLOWED_IMAGE_DATA.test(src) ||
+    (options.allowAssetRefs === true && ASSET_IMAGE_REF.test(src))
+  );
 }
 
 /**
@@ -121,7 +140,10 @@ function allowedMediaSrc(src: string, type: string): boolean {
  * node with a `src` that isn't https (or a raster data URL for an image)
  * is dropped. Returns the counts for the result.
  */
-export function filterAddresses(doc: JSONContent): {
+export function filterAddresses(
+  doc: JSONContent,
+  options: ConvertOptions = {},
+): {
   doc: JSONContent;
   removedLinks: number;
   removedMedia: number;
@@ -133,7 +155,7 @@ export function filterAddresses(doc: JSONContent): {
     if (
       typeof src === "string" &&
       src !== "" &&
-      !allowedMediaSrc(src, node.type ?? "")
+      !allowedMediaSrc(src, node.type ?? "", options)
     ) {
       removedMedia += 1;
       return null;
@@ -253,8 +275,9 @@ function finish(
     title?: string;
     savedAt?: number | null;
   },
+  options: ConvertOptions = {},
 ): ConvertResult {
-  const filtered = filterAddresses(json);
+  const filtered = filterAddresses(json, options);
   const { removedLinks, removedMedia } = filtered;
   const doc = assignHeadingIds(filtered.doc);
   let ydoc: Y.Doc;
@@ -287,6 +310,7 @@ function finish(
 function convertTinydoc(
   bytes: Uint8Array,
   migrations: readonly DocMigration[],
+  options: ConvertOptions,
 ): ConvertResult {
   const decoded = decodeTinydoc(bytes);
   if (!decoded.ok)
@@ -311,13 +335,17 @@ function convertTinydoc(
     Y.applyUpdate(scratch, state);
     runDocMigrations(scratch, plan, "import");
     const json = yDocToJSON(scratch);
-    return finish(json, {
-      tags: [],
-      createdAt: null,
-      modifiedAt: null,
-      lineage: header.lineage,
-      savedAt: header.savedAt,
-    });
+    return finish(
+      json,
+      {
+        tags: [],
+        createdAt: null,
+        modifiedAt: null,
+        lineage: header.lineage,
+        savedAt: header.savedAt,
+      },
+      options,
+    );
   } catch (error) {
     return fail(error instanceof SchemaMismatchError ? "too_new" : "corrupt");
   } finally {
@@ -333,11 +361,12 @@ export function convertImportFile(
   name: string,
   bytes: Uint8Array,
   migrations: readonly DocMigration[] = DOC_MIGRATIONS,
+  options: ConvertOptions = {},
 ): ConvertResult {
   const kind = importKindOf(name);
   if (!kind) return fail("unsupported");
   if (bytes.byteLength > maxBytesFor(kind)) return fail("too_large");
-  if (kind === "tinydoc") return convertTinydoc(bytes, migrations);
+  if (kind === "tinydoc") return convertTinydoc(bytes, migrations, options);
 
   const text = decodeText(bytes);
   if (text === null || text.includes("\u0000")) return fail("corrupt");

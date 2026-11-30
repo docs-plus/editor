@@ -10,14 +10,11 @@ import { parentPort } from "node:worker_threads";
 import * as Y from "yjs";
 
 import { collectAssetRefs } from "@/lib/assets/doc-asset-refs";
-import { documentTitle } from "@/lib/headless/document-text";
-import {
-  SchemaMismatchError,
-  yDocToProseMirror,
-} from "@/lib/headless/headless-schema";
+import { DOC_MIGRATIONS } from "@/lib/doc-migrations";
 import { exportMarkdown } from "@/lib/headless/markdown-export";
-import { decodeTinydoc } from "@/lib/tinydoc/format";
+import { convertImportFile } from "@/lib/import/single-file";
 
+import { MAX_ASSET_HASHES } from "../shared/limits";
 import type {
   BackupWorkerReply,
   BackupWorkerRequest,
@@ -25,33 +22,48 @@ import type {
   RenderRequest,
 } from "./protocol";
 
-/** A backup file: decoded, applied to a throwaway doc, titled. */
+/**
+ * A backup file, converted as an import is (`convertImportFile`, with
+ * `asset:` image refs kept), plus the images it references, at most
+ * {@link MAX_ASSET_HASHES}: more is a damaged or hostile file.
+ */
 function inspect(request: InspectRequest): BackupWorkerReply {
-  const decoded = decodeTinydoc(request.bytes);
-  if (!decoded.ok) return { id: request.id, ok: false, code: decoded.error };
-  const { header, state } = decoded.file;
+  const converted = convertImportFile(
+    request.name,
+    request.bytes,
+    DOC_MIGRATIONS,
+    { allowAssetRefs: true },
+  );
+  if (!converted.ok)
+    return {
+      id: request.id,
+      ok: false,
+      code:
+        converted.failure === "too_new" || converted.failure === "too_large"
+          ? converted.failure
+          : "corrupt",
+    };
+  const { file } = converted;
   const doc = new Y.Doc();
   try {
-    Y.applyUpdate(doc, state);
-    const title = documentTitle(yDocToProseMirror(doc)).trim();
+    Y.applyUpdate(doc, file.state);
+    const hexes = collectAssetRefs(doc);
+    if (hexes.length > MAX_ASSET_HASHES)
+      return { id: request.id, ok: false, code: "too_large" };
     return {
       id: request.id,
       ok: true,
       inspected: {
-        state,
-        lineage: header.lineage,
-        schema: header.schema,
-        savedAt: header.savedAt,
-        title,
-        hexes: collectAssetRefs(doc),
+        state: file.state,
+        lineage: file.lineage,
+        schema: file.schema,
+        savedAt: file.savedAt,
+        title: file.title,
+        hexes,
       },
     };
-  } catch (error) {
-    return {
-      id: request.id,
-      ok: false,
-      code: error instanceof SchemaMismatchError ? "schema" : "corrupt",
-    };
+  } catch {
+    return { id: request.id, ok: false, code: "corrupt" };
   } finally {
     doc.destroy();
   }
@@ -61,25 +73,37 @@ function render(request: RenderRequest): BackupWorkerReply {
   const doc = new Y.Doc();
   try {
     Y.applyUpdate(doc, request.state);
-    const markdown = exportMarkdown(doc, {
-      tags: request.tags,
-      createdAt: request.createdAt,
-      modifiedAt: request.modifiedAt,
-    });
-    return { id: request.id, ok: true, markdown };
-  } catch (error) {
-    return {
-      id: request.id,
-      ok: false,
-      code: error instanceof SchemaMismatchError ? "schema" : "corrupt",
-    };
+  } catch {
+    doc.destroy();
+    return { id: request.id, ok: false, code: "corrupt" };
+  }
+  try {
+    const hexes = collectAssetRefs(doc);
+    let markdown: string | null = null;
+    try {
+      markdown = exportMarkdown(doc, {
+        tags: request.tags,
+        createdAt: request.createdAt,
+        modifiedAt: request.modifiedAt,
+      });
+    } catch {
+      // SchemaMismatchError (or a serializer bug): the `.tinydoc` and the
+      // images are still backed up.
+      markdown = null;
+    }
+    return { id: request.id, ok: true, rendered: { markdown, hexes } };
   } finally {
     doc.destroy();
   }
 }
 
 parentPort?.on("message", (request: BackupWorkerRequest) => {
+  const reply = request.op === "inspect" ? inspect(request) : render(request);
+  // A restore's fresh state goes back without a copy.
   parentPort?.postMessage(
-    request.op === "inspect" ? inspect(request) : render(request),
+    reply,
+    reply.ok && "inspected" in reply
+      ? [reply.inspected.state.buffer as ArrayBuffer]
+      : [],
   );
 });
