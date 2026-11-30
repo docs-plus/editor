@@ -1,98 +1,66 @@
 import {
   type EnableRules,
+  type ExtendedRegExpMatchArray,
   Extension,
   getExtensionField,
   getSchemaTypeByName,
   isExtensionRulesEnabled,
   isRegExp,
   PasteRule,
-  type PasteRuleFinder,
+  type PasteRuleMatch,
   pasteRulesPlugin,
   sortExtensions,
 } from "@tiptap/core";
-import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, type Transaction } from "@tiptap/pm/state";
 
 /**
- * The most matches one paste converts, across every paste rule. Tiptap
- * applies a rule's matches as steps on one transaction, each step mapping
- * through the ones before it and rebuilding the block, so the work grows
- * with the square of the matches: 16 KB of `` `a` `` took 10 s and 63 KB
- * crashed the tab. 100 matches take about 15 ms. A rule whose matches do
- * not fit in what is left keeps its syntax as typed (all of it: a rule
- * converts every match or none), like a Markdown paste over its cost limit.
+ * Tiptap's paste rules apply a rule's matches as steps on one transaction,
+ * and each match maps through every step before it and rebuilds its
+ * block, so a rule's work grows with the square of its matches: 16 KB of
+ * `` `a` `` in one block took 10 s and 63 KB crashed the tab. Two caps
+ * bound it. Past either, a rule converts its first matches and leaves the
+ * rest as typed.
+ *
+ * The matches one textblock converts, across every rule: the cost is worst
+ * where the matches share a block.
  */
-export const PASTE_RULE_MAX_MATCHES = 100;
+export const PASTE_RULE_MAX_MATCHES_PER_BLOCK = 100;
 
-/** The range one paste changed, as Tiptap's paste rules scan it. */
-interface PasteRange {
-  from: number;
-  to: number;
-}
+/** The matches one paste converts, across every rule and block. */
+export const PASTE_RULE_MAX_MATCHES = 500;
 
-/** The paste being applied and the matches it may still convert. */
-interface PasteBudget extends PasteRange {
-  left: number;
-}
+/** Where a regex rule's own match rides through `PasteRuleMatch.data`. */
+const REGEX_MATCH = "pasteRuleBudgetMatch";
 
-/**
- * Counts the matches `find` has in `from`–`to`, as Tiptap's paste rules see
- * the text (each textblock outside code, leaf nodes as U+FFFC), stopping
- * once the count passes `limit`.
- */
-export function countPasteRuleMatches(
-  doc: PMNode,
-  { from, to }: PasteRange,
-  find: PasteRuleFinder,
-  limit: number,
-): number {
-  let count = 0;
-  doc.nodesBetween(from, Math.min(to, doc.content.size), (node, pos) => {
-    if (count > limit) return false;
-    if (!node.isTextblock) return true;
-    if (node.type.spec.code) return false;
-    const start = Math.max(from, pos) - pos;
-    const end = Math.min(to, pos + node.content.size) - pos;
-    if (start >= end) return false;
-    const text = node.textBetween(start, end, undefined, "\ufffc");
-    if (isRegExp(find)) {
-      for (const _ of text.matchAll(find)) if (++count > limit) break;
-    } else {
-      count += find(text, null)?.length ?? 0;
-    }
-    return false;
-  });
-  return count;
-}
-
-/** The range a paste, drop or `applyPasteRules` insert changed, if any. */
-function pastedRange(
-  tr: Transaction,
-  before: PMNode,
-  after: PMNode,
-): PasteRange | null {
+/** Whether `tr` makes Tiptap's paste rules run. */
+function runsPasteRules(tr: Transaction): boolean {
   const ui = tr.getMeta("uiEvent");
-  if (ui !== "paste" && ui !== "drop" && !tr.getMeta("applyPasteRules")) {
-    return null;
-  }
-  const from = before.content.findDiffStart(after.content);
-  const to = before.content.findDiffEnd(after.content);
-  if (from == null || !to || from === to.b) return null;
-  // The same bounds Tiptap's paste rules scan.
-  return { from: Math.max(from - 1, 0), to: to.b - 1 };
+  return ui === "paste" || ui === "drop" || !!tr.getMeta("applyPasteRules");
 }
 
 /**
  * Owns every extension's paste rules (bold, italic, strike, inline code,
- * highlight, links, media embeds) and gives each paste a match budget.
+ * highlight, links, media embeds) and caps the matches they convert.
+ *
  * Tiptap builds one paste-rule plugin per extension with no hook to wrap
- * them, so before the plugins are built this turns `enablePasteRules` off
- * and builds the same rules itself: those the editor would have enabled, in
- * Tiptap's order and `this` context, behind a plugin that records the range
- * each paste changed. A rule's first match in a paste counts the rule's
- * matches in that range; when they do not fit in the paste's budget
- * (`PASTE_RULE_MAX_MATCHES`) it returns null, which drops the rule's
- * transaction before it holds any steps.
+ * the rules, so before the plugins are built this turns `enablePasteRules`
+ * off and builds the same rules itself: those the editor would have
+ * enabled, in Tiptap's order and `this` context. A host that sets
+ * `enablePasteRules` again (`setOptions`, before or after the view mounts)
+ * gets Tiptap's own, unbudgeted rule plugins beside these whenever the
+ * plugins are rebuilt.
+ *
+ * The caps apply in each rule's `find`, so a match past them never reaches
+ * Tiptap's handler loop, where even a skipped match maps through every
+ * step. The budget is counted on exactly the text Tiptap scans, whatever
+ * range a paste, drop or `applyPasteRules` insert gives it. (Tiptap sizes
+ * an `applyPasteRules` range by the inserted string, which overshoots once
+ * matches lose their delimiters, and throws on main for three or more; the
+ * app makes no such inserts.)
+ *
+ * The rules run from this extension's place in the plugin list rather than
+ * each mark's: after Hyperlink's autolink, before TitleDocument's title and
+ * trailing-node fixes (pinned in the unit tests).
  */
 export const PasteRuleBudget = Extension.create<
   Record<string, never>,
@@ -113,27 +81,73 @@ export const PasteRuleBudget = Extension.create<
     const { editor } = this;
     const { enabled } = this.storage;
 
-    // Set and read inside one `applyTransaction`, the paste's.
-    let paste: PasteBudget | null = null;
-    const verdicts = new WeakMap<Transaction, boolean>();
+    // The paste being applied: what it may still convert, in all and per
+    // textblock. Reset by the plugin below, which runs before the rules in
+    // the same `applyTransaction`. Every rule scans the same textblocks in
+    // the same order (Tiptap calls `find` once per textblock outside code),
+    // so a block is its index in the current rule's scan. A media rule that
+    // turns a line into an embed shifts later rules' indices by one; the
+    // paste cap still holds.
+    let left = PASTE_RULE_MAX_MATCHES;
+    let perBlock: number[] = [];
+    let scanning: PasteRule | null = null;
+    let block = 0;
 
-    const budget = (rule: PasteRule) =>
-      new PasteRule({
-        find: rule.find,
-        handler: (props) => {
-          const { tr } = props.state;
-          let allowed = verdicts.get(tr);
-          if (allowed === undefined) {
-            const count = paste
-              ? countPasteRuleMatches(tr.doc, paste, rule.find, paste.left)
-              : 0;
-            allowed = !paste || count <= paste.left;
-            if (paste && allowed) paste.left -= count;
-            verdicts.set(tr, allowed);
+    /** Opens the next textblock of `rule`'s scan; returns what it may take. */
+    const take = (rule: PasteRule): number => {
+      block = rule === scanning ? block + 1 : 0;
+      scanning = rule;
+      return Math.min(
+        PASTE_RULE_MAX_MATCHES_PER_BLOCK - (perBlock[block] ?? 0),
+        left,
+      );
+    };
+    const spend = (count: number) => {
+      left -= count;
+      perBlock[block] = (perBlock[block] ?? 0) + count;
+    };
+
+    const budget = (rule: PasteRule): PasteRule => {
+      const { find } = rule;
+      if (!isRegExp(find)) {
+        return new PasteRule({
+          find: (text, event) => {
+            const limit = take(rule);
+            const found =
+              limit > 0 ? (find(text, event) ?? []).slice(0, limit) : [];
+            spend(found.length);
+            return found;
+          },
+          handler: rule.handler,
+        });
+      }
+      // As a function, so it can stop early; Tiptap would hand a function's
+      // match to the handler without its groups, so the regex match rides
+      // in `data` and goes back in before the rule's handler sees it.
+      return new PasteRule({
+        find: (text) => {
+          const found: PasteRuleMatch[] = [];
+          const limit = take(rule);
+          if (limit > 0) {
+            for (const match of text.matchAll(find)) {
+              found.push({
+                index: match.index,
+                text: match[0],
+                data: { [REGEX_MATCH]: match },
+              });
+              if (found.length === limit) break;
+            }
           }
-          return allowed ? rule.handler(props) : null;
+          spend(found.length);
+          return found;
         },
+        handler: (props) =>
+          rule.handler({
+            ...props,
+            match: props.match.data?.[REGEX_MATCH] as ExtendedRegExpMatchArray,
+          }),
       });
+    };
 
     const rules = sortExtensions(
       [...editor.extensionManager.extensions].reverse(),
@@ -153,16 +167,19 @@ export const PasteRuleBudget = Extension.create<
       return addPasteRules?.() ?? [];
     });
 
-    const recordRange = new Plugin({
-      appendTransaction(transactions, oldState, newState) {
-        const range = pastedRange(transactions[0], oldState.doc, newState.doc);
-        paste = range && { ...range, left: PASTE_RULE_MAX_MATCHES };
+    const resetBudget = new Plugin({
+      appendTransaction([tr]) {
+        if (runsPasteRules(tr)) {
+          left = PASTE_RULE_MAX_MATCHES;
+          perBlock = [];
+          scanning = null;
+        }
         return null;
       },
     });
 
     return rules.length
-      ? [recordRange, ...pasteRulesPlugin({ editor, rules: rules.map(budget) })]
+      ? [resetBudget, ...pasteRulesPlugin({ editor, rules: rules.map(budget) })]
       : [];
   },
 });

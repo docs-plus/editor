@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { Editor } from "@tiptap/core";
 
 import {
-  countPasteRuleMatches,
   PASTE_RULE_MAX_MATCHES,
+  PASTE_RULE_MAX_MATCHES_PER_BLOCK,
 } from "@/extensions/paste-rule-budget";
 import {
   createTestEditor,
@@ -19,8 +19,9 @@ import {
 /**
  * Tiptap's paste rules convert each match with steps on one transaction,
  * so a paste costs matches² (main: 12 KB of `` `a` `` took 10 s here).
- * `PasteRuleBudget` caps the matches one paste converts. These budgets are
- * a few times what the fix measures and a small fraction of main's time.
+ * `PasteRuleBudget` caps the matches a rule converts in one block and in
+ * one paste. These budgets are a few times what the fix measures and a
+ * small fraction of main's time.
  */
 const KB = 1024;
 
@@ -81,18 +82,33 @@ describe("PasteRuleBudget: ordinary pastes still convert", () => {
     );
   });
 
-  it("converts exactly the budget, in one block or across lines", () => {
-    const line = open();
-    pasteText("`a` ".repeat(PASTE_RULE_MAX_MATCHES), line);
-    expect(marksIn(line).inlineCode).toBe(PASTE_RULE_MAX_MATCHES);
-    line.destroy();
-
-    const lines = open();
-    pasteText("*a*\n".repeat(PASTE_RULE_MAX_MATCHES), lines);
-    expect(marksIn(lines).italic).toBe(PASTE_RULE_MAX_MATCHES);
+  it("converts a whole block's budget", () => {
+    const target = open();
+    pasteText("`a` ".repeat(PASTE_RULE_MAX_MATCHES_PER_BLOCK), target);
+    expect(marksIn(target).inlineCode).toBe(PASTE_RULE_MAX_MATCHES_PER_BLOCK);
   });
 
-  it("converts applyPasteRules inserts within the budget", () => {
+  it("converts every line of an ordinary multi-line paste", () => {
+    const links = open();
+    pasteText("see https://example.com/page\n".repeat(500), links);
+    expect(marksIn(links).hyperlink).toBe(500);
+    links.destroy();
+
+    const code = open();
+    pasteText("run `cmd` now\n".repeat(500), code);
+    expect(marksIn(code).inlineCode).toBe(500);
+  });
+
+  it("converts rules that follow one that changed the block", () => {
+    const target = open();
+    pasteText(`${"`c` ".repeat(50)}${"**b** x ".repeat(50)}tail`, target);
+    expect(marksIn(target)).toEqual({ inlineCode: 50, bold: 50 });
+    expect(textOf(target)).toMatch(/^[^`*]*c b x[^`*]*b x tail$/);
+  });
+
+  // Two matches: on main, an insert with three or more throws inside
+  // Tiptap's own scan (its range is the inserted string's length).
+  it("converts applyPasteRules inserts", () => {
     const target = open();
     target.commands.insertContent("x `one` y `two`", { applyPasteRules: true });
     expect(marksIn(target).inlineCode).toBe(2);
@@ -100,28 +116,28 @@ describe("PasteRuleBudget: ordinary pastes still convert", () => {
 });
 
 describe("PasteRuleBudget: over the budget", () => {
-  it("keeps a rule's syntax as typed past the budget", () => {
+  it("converts a block's first matches and keeps the rest as typed", () => {
     const target = open();
-    const text = "`a` ".repeat(PASTE_RULE_MAX_MATCHES + 1);
-    pasteText(text, target);
-    expect(marksIn(target)).toEqual({});
-    expect(textOf(target)).toContain(text);
+    const extra = "`z` `z`";
+    pasteText(
+      `${"`a` ".repeat(PASTE_RULE_MAX_MATCHES_PER_BLOCK)}${extra}`,
+      target,
+    );
+    expect(marksIn(target).inlineCode).toBe(PASTE_RULE_MAX_MATCHES_PER_BLOCK);
+    expect(textOf(target)).toContain(` ${extra}`);
   });
 
-  it("shares one budget between the rules of a paste", () => {
+  it("converts a paste's first matches across lines and rules", () => {
     const target = open();
     const half = PASTE_RULE_MAX_MATCHES / 2 + 10;
-    pasteText(`${"`c` ".repeat(half)}${"https://a.b/ ".repeat(half)}`, target);
-    // One rule fits; the other's matches no longer do and stay as typed.
-    expect(Object.values(marksIn(target))).toEqual([half]);
-  });
-
-  it("budgets applyPasteRules inserts", () => {
-    const target = open();
-    target.commands.insertContent("`a` ".repeat(PASTE_RULE_MAX_MATCHES + 1), {
-      applyPasteRules: true,
-    });
-    expect(marksIn(target)).toEqual({});
+    pasteText(
+      `${"`c`\n".repeat(half)}${"https://a.b/\n".repeat(half)}`,
+      target,
+    );
+    const marks = marksIn(target);
+    expect((marks.inlineCode ?? 0) + (marks.hyperlink ?? 0)).toBe(
+      PASTE_RULE_MAX_MATCHES,
+    );
   });
 });
 
@@ -155,9 +171,15 @@ describe("PasteRuleBudget: pathological pastes stay linear", () => {
   }
 
   it("pastes 8 KB of one-match lines within budget", () => {
-    // 2,048 paragraphs; the paste itself (no rules) is most of the time.
+    // 2,048 paragraphs, the paste's cap of them converted.
     pasteText("warm `up`");
     expect(pasteText("`a`\n".repeat(2 * KB))).toBeLessThan(250);
+  });
+
+  it("pastes 64 KB of every rule on every line within budget", () => {
+    pasteText("warm `up`");
+    const line = "**b** *i* `c` ~~s~~ ==h== https://x.y/\n";
+    expect(pasteText(fill(line, 64 * KB))).toBeLessThan(250);
   });
 });
 
@@ -181,30 +203,32 @@ describe("PasteRuleBudget: editor options", () => {
   });
 });
 
-describe("countPasteRuleMatches", () => {
-  it("counts textblock matches outside code and stops past the limit", () => {
-    const target = createTestEditor({
-      content: {
-        type: "doc",
-        content: [
-          {
-            type: "heading",
-            attrs: { level: 1 },
-            content: [{ type: "text", text: "`h`" }],
-          },
-          { type: "paragraph", content: [{ type: "text", text: "`a` `b`" }] },
-          { type: "codeBlock", content: [{ type: "text", text: "`c` `d`" }] },
-        ],
-      },
+describe("PasteRuleBudget: plugin order", () => {
+  // The rules run from this extension's place in the plugin list, not from
+  // each mark's: after Hyperlink's autolink and before TitleDocument's
+  // title and trailing-node fixes. Pinned so a reorder shows up here.
+  it("links a pasted URL once", () => {
+    const target = open();
+    pasteText("see https://example.com/a now", target);
+    const hrefs: string[] = [];
+    target.state.doc.descendants((node) => {
+      for (const mark of node.marks) {
+        if (mark.type.name === "hyperlink") hrefs.push(mark.attrs.href);
+      }
     });
-    editor = target;
+    expect(hrefs).toEqual(["https://example.com/a"]);
+  });
+
+  it("keeps the title and trailing paragraph on a whole-document paste", () => {
+    const target = open();
+    target.commands.selectAll();
+    pasteText("*Title* x\nbody `c`", target);
     const { doc } = target.state;
-    const all = { from: 0, to: doc.content.size };
-    const find = /`([^`]+)`/g;
-    expect(countPasteRuleMatches(doc, all, find, 100)).toBe(3);
-    expect(countPasteRuleMatches(doc, all, find, 1)).toBe(2);
-    const finder = (text: string) =>
-      text.includes("`a`") ? [{ index: 0, text: "`a`" }] : [];
-    expect(countPasteRuleMatches(doc, all, finder, 100)).toBe(1);
+    // As on main: the title stays an empty H1 and the lines follow it.
+    expect(doc.firstChild?.type.name).toBe("heading");
+    expect(doc.firstChild?.attrs.level).toBe(1);
+    expect(doc.child(1).textContent).toBe("Title x");
+    expect(marksIn(target)).toEqual({ italic: 1, inlineCode: 1 });
+    expect(doc.lastChild?.type.name).toBe("paragraph");
   });
 });
