@@ -13,6 +13,9 @@
  *
  * - `server` is a host with an optional port (`docs.example.com:8443`), in
  *   the form a URL's `host` takes: lowercase, no scheme, path or user info.
+ *   A default port is refused, not dropped (`tiny.docs.plus:443` is not a
+ *   link), so the `/s/` page must write `location.host` as is (it never
+ *   carries `:443`) and never add a port of its own.
  * - `id` is a server-minted share id (a lowercase UUID v4).
  * - The fragment is the share link's own (S1b, `lib/sharing/link.ts`).
  * - Other query keys are ignored, so a later build can add hints; a
