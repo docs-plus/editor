@@ -120,7 +120,7 @@ The stores mirror the desktop tables (architecture §5.3, details spec §3, §4,
 
 | Item | Owner | State |
 |---|---|---|
-| `IdbDocumentIndex` with the rev feed, on the shared `LibraryIndex` contract suite | W2b, the next library storage PR | Not started |
+| `IdbDocumentIndex` with the rev feed, on the shared `LibraryIndex` contract suite | W2b, built with W5 | Done on `fake-indexeddb` (W5, 2026-11-30); the three-browser run stays with Q7 |
 | The `DocStore` contract suite in Chromium, Firefox and WebKit (real `durability: "strict"`, key ranges, `onblocked` and `onversionchange` timing, quota aborts) | The CI session's Q7 `browsers` job | Not started |
 | The property test at 50,000 runs | Nightly `library-property` job (`.github/workflows/nightly.yml`) | Wired 2026-11-22; one local pass so far (437 s) |
 | Typing latency within 5% in `perf` with strict commits | The CI session's Q7 job | Not started |
@@ -630,6 +630,18 @@ Documents/<folder path>/<clean title>-<short id>.md        (front matter: tags, 
 - **Composition.** `components/library-web/library-root.tsx` opens `LibraryDb`, `IdbDocStore` and the W3 session, registers the session's drain as a close hook (§2.2), and runs `BrowserShell` (`lib/platform/web/library/browser-shell.ts`). `library_reload`, `library_upgrade_blocked`, `library_too_new` (read-only), `library_unavailable` and "Not in this browser" use the §9 copy. The basic list is `listLibraryDocs`; W5 replaces it with `components/library` on `IdbDocumentIndex`.
 - **Bundle.** The library group (`scripts/check-library-chunk-size.ts`, in CI) is 20,866 B gz. The editor group grew 702 B, recorded in the D23 ledger: the library is the editor's second importer, so the sandbox-only wrapper moves into a file of its own; the bytes move, the split costs compression. The editor's `DocumentNotice` leaves `open_elsewhere` to the lease banner.
 - **`doc-title`** moved from `lib/platform/desktop/` to `lib/platform/` (§7.1: a pure module both hosts use).
+
+**As built (W5, 2026-11-30),** still dark behind `NEXT_PUBLIC_LIBRARY`:
+- **`IdbDocumentIndex`** (`lib/platform/web/library/idb-document-index.ts`, W2b) is a row model over `docs`, `folders`, `tags` and `doc_tags`, with the desktop meaning of each column (trash groups, `trashed_from`, `pin_key`, `sort_key`), so `library.json` can round-trip. It loads every row once, applies each operation to its snapshot synchronously (the contract) and stores it next in one `strict` transaction that bumps `meta.rev` (`opened_at` alone is `relaxed`). It passes the shared `LibraryIndex` contract with durability on `fake-indexeddb`.
+  - **Content columns are never written by the index.** Doc writes patch only the index columns of the stored row, read in the same transaction, so `IdbDocStore`'s title, snippet, size and modified time always win. A rename edits the title heading (`WebDocSession.rename`: here, through the writer tab's `rename` message, or by opening it here), never the column (G4).
+  - **Rev feed:** every index write, and every append whose title or snippet differs from the listed one, posts `index-changed` on `tinydocy-library`; each tab's index then re-reads the rows once its own writes are done, and also on `pageshow` from bfcache and on becoming visible.
+  - **List choices** are one `meta` row (`list_views`) for every place, folders included, instead of the folder row's `sort`/`view`/`group` columns: one write path; W7's archive module reads it from there.
+  - **Purge:** `purgeTrash()` deletes trashed documents with their content rows and trashed folders; Trash purge after 30 days (under the maintenance lock) and Empty Trash arrive with W6/W7.
+- **The shell** (`components/library-web/library-root.tsx`) is the shared `components/library` UI: the files sidebar (search, Recent, Pinned, Library tree, Tags, Trash), lists with sort, group and filter, Move to…, tag dialogs and Quick Open (⌘O / Ctrl+O). The sidebar's landmark is "My documents" (`LibrarySidebar` gains a `label` prop), headed "My documents · Stored in this browser", with "Public sandbox ↗ · Everyone can see and edit these" under Trash (§5.1). Below 720 px the sidebar is an overlay. The header has the **This browser** chip (§3.2 copy for persistent, best-effort and Safari tabs); its [Back up…] waits for Export all (W7).
+- **Views in `history.state`:** `doc` for a document, `place` for a list. ⌘-click (new tab) passes the document as the new tab's `window.name`, so no id ever reaches a URL.
+- **Sandbox:** with the flag on, the tab bar ends with the **Public** chip (§5.1 copy, [Open My documents]) and a "My documents" link, both full page loads. The flag is checked inline in `EditorApp`, so a build without it leaves both out.
+- **Bundle:** the library group grows to 95,887 B gz (+75,021 B, ledger line in `check-library-chunk-size.ts`): the shared library UI as desktop loads it. The editor group +7 B (loader-hash churn, ledger line). 1,000 documents list in the sidebar about 420 ms after navigation on a production build (the §10 target is 600 ms).
+- **Not in W5:** the per-document width (`doc_view`, D10) is T3's P2.9c-2 follow-up; the page preferences popover works as in the sandbox. W-D7's host flag for the phone list-first layout is the phones work (M18–M28). Copy to My documents is W9.
 
 ## 8. Sharing from the web (the Live milestone, in the combined v1, D6)
 
