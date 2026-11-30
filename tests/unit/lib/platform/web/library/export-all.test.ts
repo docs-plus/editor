@@ -174,9 +174,11 @@ describe("exportAll", () => {
     expect(paths.some((path) => path.startsWith("Trash/"))).toBe(true);
   });
 
-  it("records the export: the reminder clock and each document's exported_at", async () => {
+  it("records the export at its start: the reminder clock and each document's exported_at", async () => {
     const { library } = await setup();
-    await exportAll({ library, sink: sink(), now: () => NOW });
+    let clock = NOW;
+    // Time moves on while the export runs; the record keeps the start.
+    await exportAll({ library, sink: sink(), now: () => clock++ });
     expect((await readReminderMeta(library)).lastFullExportAt).toBe(NOW);
     expect((await docRow(library, "doc-1"))?.exported_at).toBe(NOW);
   });
