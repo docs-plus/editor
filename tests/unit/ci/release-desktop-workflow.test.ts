@@ -370,7 +370,11 @@ describe("release-desktop.yml scripts", () => {
       cwd: release,
       env: { PATH: process.env.PATH ?? "", RUNNER_TEMP: temp },
     });
-    return { release, exitCode: result.exitCode };
+    return {
+      release,
+      exitCode: result.exitCode,
+      stdout: result.stdout.toString(),
+    };
   };
 
   const writeFiles = (release: string, files: Record<string, string>) => {
@@ -405,26 +409,32 @@ describe("release-desktop.yml scripts", () => {
   );
 
   it.skipIf(!hasSha256sum)("fails closed on an empty release folder", () => {
-    const { release, exitCode } = writeSums("sums-empty", () => {});
+    const { release, exitCode, stdout } = writeSums("sums-empty", () => {});
     expect(exitCode).not.toBe(0);
+    expect(stdout).toContain("::error::the release folder is empty");
     expect(existsSync(path.join(release, "SHA256SUMS"))).toBe(false);
   });
 
   it.skipIf(!hasSha256sum)("fails closed on a subdirectory", () => {
-    const { release, exitCode } = writeSums("sums-dir", (folder) => {
+    const { release, exitCode, stdout } = writeSums("sums-dir", (folder) => {
       writeFiles(folder, { "tinydocy-1.0.0-setup.exe": "exe" });
       mkdirSync(path.join(folder, "mac-arm64"));
     });
     expect(exitCode).not.toBe(0);
+    // The guard refused it, not sha256sum tripping over a folder.
+    expect(stdout).toContain("::error::not a plain file: mac-arm64");
     expect(existsSync(path.join(release, "SHA256SUMS"))).toBe(false);
   });
 
   it.skipIf(!hasSha256sum)("fails closed on a symbolic link", () => {
-    const { exitCode } = writeSums("sums-link", (folder) => {
+    const { exitCode, stdout } = writeSums("sums-link", (folder) => {
       writeFiles(folder, { "tinydocy-1.0.0-setup.exe": "exe" });
       symlinkSync("/etc/hosts", path.join(folder, "tinydocy-1.0.0-x64.dmg"));
     });
     expect(exitCode).not.toBe(0);
+    expect(stdout).toContain(
+      "::error::not a plain file: tinydocy-1.0.0-x64.dmg",
+    );
   });
 
   it("fails closed when credentials are set before the signing steps exist", () => {
