@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import path from "node:path";
 
+import { deriveYDoc } from "@/lib/headless/derive";
 import { jsonToYDoc } from "@/lib/headless/headless-schema";
 import { exportMarkdown } from "@/lib/headless/markdown-export";
 
@@ -47,6 +48,8 @@ describe("headless module runtimes", () => {
     // Without a DOMParser, raw HTML (`<u>`, `<sup>`, `<sub>`) stays text;
     // the renderer's HTML step turns it back into marks (onboarding §4.6).
     expect(result.text).toContain("<sup>");
+    // The derive (LK4a) gives the same rows with no DOM.
+    expect(result.derived).toEqual(deriveYDoc(jsonToYDoc(ALL_NODES_DOC)));
   }, 30_000);
 
   it("bundles for the browser without React, the editor or Node modules", async () => {
@@ -55,6 +58,7 @@ describe("headless module runtimes", () => {
         "lib/headless/markdown-export.ts",
         "lib/headless/markdown-import.ts",
         "lib/filenames.ts",
+        "lib/links/derive-worker.ts",
       ].map((entry) => path.join(ROOT, entry)),
       root: ROOT,
       target: "browser",
