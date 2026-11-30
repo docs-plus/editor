@@ -32,8 +32,10 @@ next-env.d.ts
 !.cursor/skills/
 !.cursor/rules/
 
-# claude code — local preview config
+# claude code — local preview config, agent worktrees and agent memory
 .claude/launch.json
+.claude/worktrees/
+.claude/agent-memory/
 
 # hocuspocus (SQLite main + WAL mode sidecar files)
 db.sqlite
