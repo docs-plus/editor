@@ -166,6 +166,17 @@ const BUILT: [string, (size: number) => string][] = [
     "a wide table, CR only",
     (size) => wideTable(size, "a\n").replaceAll("\n", "\r"),
   ],
+  // Each delimiter is charged the rest of its run, so unmatched ones ahead
+  // of a long plain tail are charged (and scan) the whole tail.
+  [
+    "unmatched delimiters, then a long tail",
+    (size) =>
+      `${"_a *a ".repeat(Math.floor(size / 48))}${"word ".repeat(size)}`,
+  ],
+  [
+    "unmatched delimiters, then hard breaks",
+    (size) => `${"*a ".repeat(Math.floor(size / 24))}${"a  \n".repeat(size)}`,
+  ],
 ];
 
 const SIZES = [8 * 1024, 16 * 1024, 32 * 1024, MAX];

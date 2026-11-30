@@ -309,6 +309,11 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     ["www.", (n) => `**b** ${"www.a ".repeat(n)}`],
     ["http://", (n) => `**b** ${"http://a ".repeat(n)}`],
     ["heading", (n) => `**b**\n\n# ${"*a ".repeat(n)}`],
+    // Charged as the rest of the run: ahead of a long tail, the whole tail.
+    [
+      "delimiters, then a long tail",
+      (n) => `**b** ${"*a ".repeat(n / 10)}${"word ".repeat(n)}`,
+    ],
   ];
 
   it.each(SHAPES)(
@@ -370,6 +375,37 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     expect(
       markdownParseCost(parser(), list.replaceAll("- ", "")),
     ).toBeGreaterThan(MARKDOWN_PASTE_MAX_COST);
+  });
+
+  it("charges each delimiter the rest of its run, which is what it scans", () => {
+    const plain = "word ".repeat(2_000);
+    const delimiters = "*a ".repeat(100);
+    const lengthSquared = (plain.length + delimiters.length) ** 2 / 250;
+    // Ahead of the plain text, each one scans all of it.
+    expect(
+      markdownParseCost(parser(), delimiters + plain) - lengthSquared,
+    ).toBeGreaterThan(100 * plain.length);
+    // After it, each scans only what follows it.
+    expect(
+      markdownParseCost(parser(), plain + delimiters) - lengthSquared,
+    ).toBeLessThan(100 * delimiters.length);
+  });
+
+  it("keeps long paragraphs with code spans (the specs' shape)", () => {
+    // About 1,350 characters and a delimiter every 40 or so a paragraph, as
+    // in the architecture spec's longest table cells. Charged per whole run,
+    // 24 of them came to about 1.2 million, over the cap.
+    const paragraph =
+      "Each document keeps its tags in one table, so the sidebar reads `doc_tags` once and never scans the whole library again. "
+        .repeat(11)
+        .trim();
+    const text = Array.from({ length: 24 }, () => paragraph).join("\n\n");
+    expect(markdownParseCost(parser(), text)).toBeLessThan(
+      MARKDOWN_PASTE_MAX_COST * 0.8,
+    );
+    expect(
+      markdownPasteSlice(parser(), editor.schema, text, MODEL),
+    ).not.toBeNull();
   });
 
   it(`declines more than ${MARKDOWN_PASTE_MAX_RUNS} runs`, () => {

@@ -65,8 +65,11 @@ export const MARKDOWN_PASTE_MAX_CHARS = 64 * 1024;
 /**
  * Most inline work the paste rule allows on the main thread, in
  * {@link markdownParseCost} units: at most about 25 ns each in the shapes
- * measured (unmatched `*` or `~~` in one paragraph), so about 25 ms on a
- * desktop and under ~100 ms on a slower phone.
+ * measured, so about 25 ms on a desktop and under ~100 ms on a slower
+ * phone. Worst measured at the cap (2026-11-30, Apple M5 Max): unmatched
+ * `_` or `*` spread through one paragraph, 23 ms in Chromium and in Bun;
+ * hard breaks, 9 ms in Chromium and 22 ms in Bun. The specs' first 64 KiB
+ * cost at most 61% of it and parse in under 5 ms.
  */
 export const MARKDOWN_PASTE_MAX_COST = 1_000_000;
 
@@ -201,13 +204,20 @@ export function lexBlocks(
   return { tokens: lexer.lex(text) as MarkdownToken[], runs };
 }
 
+/** What each delimiter in `run` can scan: the run from it to its end. */
+function delimiterReach(run: string): number {
+  let reach = 0;
+  for (const match of run.matchAll(DELIMITER))
+    reach += run.length - match.index;
+  return reach;
+}
+
 /** {@link markdownParseCost} of a set of inline runs. */
 function runsCost(runs: readonly string[]): number {
   let cost = 0;
   for (const run of runs)
     cost +=
-      (run.match(DELIMITER)?.length ?? 0) * run.length +
-      (run.length * run.length) / LENGTH_SQUARED_DIVISOR;
+      delimiterReach(run) + (run.length * run.length) / LENGTH_SQUARED_DIVISOR;
   return cost;
 }
 
@@ -216,8 +226,11 @@ function runsCost(runs: readonly string[]): number {
  * finds (never from a model of Markdown's block rules):
  * - its emphasis, strike and link tokenizers try each delimiter against
  *   the rest of its run, so many unmatched delimiters (`"*a "` repeated)
- *   are quadratic: 20 KB after one `**b**` takes about 3 s. Charged as
- *   delimiters times the run's length;
+ *   are quadratic: 20 KB after one `**b**` takes about 3 s. Charged, per
+ *   delimiter, as the rest of its run: what the tokenizer scans (charging
+ *   the whole run counted delimiters spread through a run twice over, so
+ *   a long table cell full of `code` and **bold** cost as much as an
+ *   attack);
  * - at every inline stop marked copies the rest of the run for the start
  *   hooks (`src.slice(1)`), so a long run is quadratic even without
  *   delimiters (hard breaks, `Http ` repeated). Charged as the run's
