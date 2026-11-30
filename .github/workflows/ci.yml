@@ -197,6 +197,11 @@ jobs:
       - name: Editor chunk size
         run: bun scripts/check-editor-chunk-size.ts
 
+      # Desktop branches fold away on the web: no desktop-only code (the
+      # remote media gate, the X link card) may reach the web build.
+      - name: No desktop-only code in the web build
+        run: bun scripts/check-web-build.ts
+
   e2e:
     name: Playwright shard ${{ matrix.shard }}/4
     needs: changes
