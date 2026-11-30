@@ -64,6 +64,7 @@ const EDGE_CASES: JSONContent = {
       attrs: { start: 1, type: "a" },
       content: [{ type: "listItem", content: [p(text("lettered"))] }],
     },
+    p(text("ends with a no-break space\u00a0")),
     {
       type: "table",
       content: [
@@ -74,6 +75,7 @@ const EDGE_CASES: JSONContent = {
         { type: "tableRow", content: [cell("a"), cell("b")] },
       ],
     },
+    p(text("last\u3000")),
   ],
 };
 

@@ -278,9 +278,11 @@ export function markdownFile(
     modifiedAt: meta.modifiedAt,
   });
   // The editor keeps an empty paragraph after a final list or table
-  // (the trailing node); it would only add blank lines at the end.
+  // (the trailing node); it would only add blank lines at the end. Only
+  // newlines go: `trimEnd()` would also take content such as a trailing
+  // no-break or ideographic space.
   const body = serialize(
     prepareForMarkdown(doc.toJSON() as JSONContent),
-  ).trimEnd();
+  ).replace(/\n+$/, "");
   return body ? `${frontMatter}\n${body}\n` : frontMatter;
 }
