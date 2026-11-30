@@ -13,6 +13,25 @@ since the previous tag. An entry that changes the desktop app adds
 
 ## [Unreleased]
 
+### Releases page and feed (dark)
+
+#### Added
+
+- **`/releases`** (brand design §4.4, B6): the desktop release notes from
+  `desktop/whats-new/*.md`, newest first, each with its version anchor
+  (`#1-2-0`), date, channel and a **Security** label for a release with a
+  `**Security:**` bullet, plus the format and schema line. It renders with
+  the same `ReleaseSection` as the app's Help › What's New. An Atom feed of
+  the same notes is at **`/releases/feed.xml`** (linked from the page's head
+  and text). Both are built once at build time; nothing is fetched.
+- **`NEXT_PUBLIC_PRODUCT_PAGES`**, off by default: off, `/releases` and the
+  feed answer 404 and stay out of the sitemap; on, the sitemap lists
+  `/releases` and the desktop app's Settings › About gains "All releases".
+  The web's ⋯ › Help › What's new still links to this CHANGELOG.
+
+**Deploy:** none. The pages stay dark until the owner sets
+`NEXT_PUBLIC_PRODUCT_PAGES=1` in `.env.production` (Gate 5).
+
 ### Desktop: Report a Problem and What's New
 
 #### Added
