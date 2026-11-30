@@ -9,6 +9,24 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Quit during a daily copy stays inside the 2 s budget on Windows (#223)
+
+#### Fixed
+
+- **Desktop:** quitting while the daily copy runs no longer waits on a
+  copy thread stuck in one native SQLite call (a slow write on a loaded
+  Windows disk, `integrity_check`, the `COMMIT` fsync). After 400 ms
+  without an answer the storage worker terminates the thread and closes
+  the library anyway (the copy only reads it, and the quit checkpoint
+  never waits for readers), replies, and deletes the partial copy once
+  the thread lets go of it (until 1.3 s after the stop; the next open
+  sweeps anything left). Main counts that reply as a clean close and no
+  longer waits past the 2 s budget for the worker's exit, and the wait
+  for a worker still opening comes out of the same budget. The copy now
+  yields between every step of its verify tail and writes batches of
+  1 MiB instead of 4 MiB, and soak `T4-copy` names the copy step any
+  terminated stop was stuck in.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
