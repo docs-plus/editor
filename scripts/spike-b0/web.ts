@@ -14,12 +14,13 @@
  *   bun scripts/spike-b0/web.ts [--sizes 1,2,4,8] [--runs 3] [--out file.json]
  *
  * `B0_PORT` (default 4590) serves `next start`; Hocus takes the next port.
+ * The build bakes the Hocus URL in: a different `B0_PORT` needs a rebuild
+ * with `NEXT_PUBLIC_HOCUS_URL=ws://127.0.0.1:<B0_PORT + 1>`.
  * Every request to another host is aborted, so nothing leaves the machine.
  */
 
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { type Browser, chromium } from "@playwright/test";
@@ -35,12 +36,34 @@ import {
   waitOpen,
   waitSettled,
 } from "./measure";
-import { machine, parseArgs, percentile, summarize } from "./report";
+import {
+  machine,
+  onInterrupt,
+  parseArgs,
+  percentile,
+  removeTempDir,
+  summarize,
+  tempDir,
+} from "./report";
 
 const PORT = Number(process.env.B0_PORT ?? 4590);
 const HOCUS_PORT = PORT + 1;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const HOCUS_URL = `ws://127.0.0.1:${HOCUS_PORT}`;
+
+/** Resolves once `url` answers anything over HTTP (Hocus answers a plain GET too). */
+async function waitForServer(url: string, timeoutMs = 60_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      await fetch(url);
+      return;
+    } catch {
+      if (Date.now() > deadline) throw new Error(`${url} did not start`);
+      await Bun.sleep(200);
+    }
+  }
+}
 
 type WebDoc = {
   id: string;
@@ -120,7 +143,7 @@ async function trial(browser: Browser, doc: WebDoc, n: number): Promise<Trial> {
 if (import.meta.main) {
   const args = parseArgs(process.argv.slice(2));
   const sizes = args.sizes.filter((mib) => mib <= 8);
-  const dir = mkdtempSync(join(tmpdir(), "tinydocy-b0-web-"));
+  const dir = tempDir("tinydocy-b0-web-");
   const dbPath = join(dir, "db.sqlite");
   const docs = seed(dbPath, sizes);
   // `instrument` starts `t0` at 0: times run from navigation start.
@@ -150,7 +173,14 @@ if (import.meta.main) {
       stderr: "inherit",
     },
   );
-  await Bun.sleep(4000);
+  onInterrupt(() => {
+    next.kill();
+    hocus.kill();
+  });
+  await Promise.all([
+    waitForServer(ORIGIN),
+    waitForServer(`http://127.0.0.1:${HOCUS_PORT}`),
+  ]);
   const browser = await chromium.launch();
   const trials = new Map<string, Trial[]>(docs.map((d) => [d.id, []]));
   try {
@@ -172,7 +202,7 @@ if (import.meta.main) {
     next.kill();
     hocus.kill();
     await Promise.all([next.exited, hocus.exited]);
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
     const results = docs.map((doc) => summarize(doc, trials.get(doc.id) ?? []));
     console.log(JSON.stringify(results, null, 2));
     if (args.out)

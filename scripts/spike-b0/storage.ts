@@ -16,8 +16,7 @@
  *
  *   bun scripts/spike-b0/storage.ts [--sizes 1,2,4,8,32] [--runs 5] [--out file.json]
  */
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import * as Y from "yjs";
@@ -28,7 +27,7 @@ import { createNodeHost } from "@/desktop/storage/node-host";
 import { EDITOR_FRAGMENT_NAME } from "@/lib/yjs-mark-migration";
 
 import { generateLongDocument, MIB, targetBytes } from "./long-document";
-import { machine, median, parseArgs } from "./report";
+import { machine, median, parseArgs, removeTempDir, tempDir } from "./report";
 
 const OWNER = "b0";
 const TYPING_ROWS = 200;
@@ -85,7 +84,7 @@ export type StorageResult = {
   peakRssMib: number;
 };
 
-function measure(mib: number, runs: number): StorageResult {
+async function measure(mib: number, runs: number): Promise<StorageResult> {
   const docState = generateLongDocument(targetBytes(mib));
   const rows = typingRows(docState.state);
   const samples: Omit<
@@ -93,7 +92,9 @@ function measure(mib: number, runs: number): StorageResult {
     "mib" | "stateBytes" | "headings" | "links" | "threads"
   >[] = [];
   for (let run = 0; run < runs; run++) {
-    const dir = mkdtempSync(join(tmpdir(), "tinydocy-b0-"));
+    // Yield, so Ctrl+C can run its clean-up between runs.
+    await Bun.sleep(0);
+    const dir = tempDir("tinydocy-b0-");
     try {
       let library = open(dir);
       const { id } = library.createDoc({ title: "Long" });
@@ -142,7 +143,7 @@ function measure(mib: number, runs: number): StorageResult {
         peakRssMib: peak / MIB,
       });
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTempDir(dir);
     }
   }
   const pick = (key: keyof (typeof samples)[number]) =>
@@ -168,7 +169,7 @@ if (import.meta.main) {
   const args = parseArgs(process.argv.slice(2));
   const results: StorageResult[] = [];
   for (const mib of args.sizes) {
-    const result = measure(mib, args.runs);
+    const result = await measure(mib, args.runs);
     results.push(result);
     console.log(JSON.stringify(result));
   }

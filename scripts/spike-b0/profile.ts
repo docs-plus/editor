@@ -8,9 +8,8 @@
  *
  *   bun scripts/spike-b0/profile.ts [mib=8] [--cpuprofile out.cpuprofile]
  */
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { _electron, type CDPSession } from "@playwright/test";
@@ -26,6 +25,7 @@ import {
   waitOpen,
   waitSettled,
 } from "./measure";
+import { onInterrupt, removeTempDir, tempDir } from "./report";
 import { seedLibrary } from "./seed";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -125,9 +125,19 @@ async function trace(
 }
 
 if (import.meta.main) {
-  const mib = Number(process.argv[2] ?? 8);
-  const outAt = process.argv.indexOf("--cpuprofile");
-  const template = mkdtempSync(join(tmpdir(), "tinydocy-b0-profile-"));
+  const argv = process.argv.slice(2);
+  const outAt = argv.indexOf("--cpuprofile");
+  const sizeArg = argv.find(
+    (arg, i) => !arg.startsWith("--") && i !== outAt + 1,
+  );
+  const mib = sizeArg === undefined ? 8 : Number(sizeArg);
+  if (!Number.isFinite(mib) || mib <= 0)
+    throw new Error(
+      `the size must be a positive number of MiB, got ${sizeArg}`,
+    );
+  if (outAt >= 0 && !argv[outAt + 1])
+    throw new Error("--cpuprofile needs a file path");
+  const template = tempDir("tinydocy-b0-profile-");
   const library = Library.open({
     dir: join(template, "library"),
     host: createNodeHost(),
@@ -135,7 +145,7 @@ if (import.meta.main) {
   });
   const doc = seedLibrary(library, [mib])[1];
   library.shutdown();
-  const userData = mkdtempSync(join(tmpdir(), "tinydocy-b0-profile-app-"));
+  const userData = tempDir("tinydocy-b0-profile-app-");
   cpSync(template, userData, { recursive: true });
   const app = await _electron.launch({
     executablePath: createRequire(join(ROOT, "package.json"))(
@@ -149,6 +159,7 @@ if (import.meta.main) {
       TINYDOCY_EXTERNAL_OPEN: "log",
     },
   });
+  const unregister = onInterrupt(() => app.process().kill("SIGKILL"));
   try {
     const page = await app.firstWindow();
     const row = page.locator(`[role="row"][data-key="doc:${doc.id}"]`);
@@ -211,8 +222,7 @@ if (import.meta.main) {
     }
     await page.waitForTimeout(3000);
     const { profile } = await cdp.send("Profiler.stop");
-    if (outAt > 0)
-      writeFileSync(process.argv[outAt + 1], JSON.stringify(profile));
+    if (outAt > 0) writeFileSync(argv[outAt + 1], JSON.stringify(profile));
     const top = topFunctions(profile as never);
     console.log(`\nself time per key (${KEYS} keys):\n${top.self.join("\n")}`);
     console.log(`\ninclusive time per key:\n${top.inclusive.join("\n")}`);
@@ -220,7 +230,8 @@ if (import.meta.main) {
     const proc = app.process();
     await Promise.race([app.close().catch(() => {}), Bun.sleep(8000)]);
     if (proc.exitCode === null) proc.kill("SIGKILL");
-    rmSync(userData, { recursive: true, force: true });
-    rmSync(template, { recursive: true, force: true });
+    unregister();
+    removeTempDir(userData);
+    removeTempDir(template);
   }
 }

@@ -14,9 +14,8 @@
  * `B0_SHOW=1` shows the windows; by default they stay hidden
  * (`TINYDOCY_HIDDEN=1`), and the runner checks that frames still run.
  */
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { _electron } from "@playwright/test";
@@ -34,7 +33,16 @@ import {
   waitOpen,
   waitSettled,
 } from "./measure";
-import { machine, median, parseArgs, percentile, summarize } from "./report";
+import {
+  machine,
+  median,
+  onInterrupt,
+  parseArgs,
+  percentile,
+  removeTempDir,
+  summarize,
+  tempDir,
+} from "./report";
 import { type Seeded, seedLibrary } from "./seed";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -46,7 +54,7 @@ const ELECTRON = createRequire(join(ROOT, "package.json"))(
 type ElectronTrial = Trial & { mainMib: number; rendererMib: number };
 
 async function trial(template: string, doc: Seeded): Promise<ElectronTrial> {
-  const userData = mkdtempSync(join(tmpdir(), "tinydocy-b0-app-"));
+  const userData = tempDir("tinydocy-b0-app-");
   cpSync(template, userData, { recursive: true });
   const app = await _electron.launch({
     executablePath: ELECTRON,
@@ -59,6 +67,7 @@ async function trial(template: string, doc: Seeded): Promise<ElectronTrial> {
     },
     timeout: 60_000,
   });
+  const unregister = onInterrupt(() => app.process().kill("SIGKILL"));
   try {
     const page = await app.firstWindow();
     await app.evaluate(({ BrowserWindow }) => {
@@ -95,13 +104,14 @@ async function trial(template: string, doc: Seeded): Promise<ElectronTrial> {
     const proc = app.process();
     await Promise.race([app.close().catch(() => {}), Bun.sleep(10_000)]);
     if (proc.exitCode === null) proc.kill("SIGKILL");
-    rmSync(userData, { recursive: true, force: true });
+    unregister();
+    removeTempDir(userData);
   }
 }
 
 if (import.meta.main) {
   const args = parseArgs(process.argv.slice(2));
-  const template = mkdtempSync(join(tmpdir(), "tinydocy-b0-template-"));
+  const template = tempDir("tinydocy-b0-template-");
   const library = Library.open({
     dir: join(template, "library"),
     host: createNodeHost(),
@@ -124,7 +134,7 @@ if (import.meta.main) {
           );
       }
   } finally {
-    rmSync(template, { recursive: true, force: true });
+    removeTempDir(template);
   }
   const results = docs.map((doc) =>
     summarize(doc, trials.get(doc.id) ?? [], (runs) => ({

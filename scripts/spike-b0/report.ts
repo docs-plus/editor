@@ -1,5 +1,18 @@
-/** Spike B0's shared bits: arguments, medians and the machine record. */
-import { arch, cpus, loadavg, platform, release, totalmem } from "node:os";
+/**
+ * Spike B0's shared bits: arguments, medians, the machine record, and
+ * clean-up on Ctrl+C (temp libraries and child processes).
+ */
+import { mkdtempSync, rmSync } from "node:fs";
+import {
+  arch,
+  cpus,
+  loadavg,
+  platform,
+  release,
+  tmpdir,
+  totalmem,
+} from "node:os";
+import { join } from "node:path";
 
 export type Args = { sizes: number[]; runs: number; out: string | null };
 
@@ -80,5 +93,48 @@ export function summarize<T extends TrialLike>(
     keyMaxMs: keys.length ? Math.max(...keys) : null,
     keyP95MedianMs: median(runs.map((t) => percentile(t.keys, 95))),
     ...extra(runs),
+  };
+}
+
+const tempDirs = new Set<string>();
+const onExit = new Set<() => void>();
+let trapped = false;
+
+function trapInterrupts(): void {
+  if (trapped) return;
+  trapped = true;
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.on(signal, () => {
+      for (const stop of onExit) {
+        try {
+          stop();
+        } catch {
+          // Best effort: the process is going away.
+        }
+      }
+      for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+      process.exit(130);
+    });
+}
+
+/** A temp directory that is removed on Ctrl+C too. */
+export function tempDir(prefix: string): string {
+  trapInterrupts();
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.add(dir);
+  return dir;
+}
+
+export function removeTempDir(dir: string): void {
+  rmSync(dir, { recursive: true, force: true });
+  tempDirs.delete(dir);
+}
+
+/** Runs `stop` on Ctrl+C (a child process to kill); returns the unregister. */
+export function onInterrupt(stop: () => void): () => void {
+  trapInterrupts();
+  onExit.add(stop);
+  return () => {
+    onExit.delete(stop);
   };
 }
