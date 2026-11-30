@@ -8,8 +8,10 @@ Code: [`scripts/spike-b0/`](../../scripts/spike-b0/), committed and reproducible
 **Verdict: the storage side is ready for long documents; the editor isn't.**
 
 - Loading 8 MiB from SQLite takes 3 ms, and compacting it 191 ms.
-- In the editor, typing at `long-8m` takes 1.0–1.5 s per key. T20's typing mark is a 50 ms max: B0 is 30 times over it at p95 and 88 times over at the max.
-- Typing stays under 50 ms p95 up to about 1 MiB and crosses it between 1 and 2 MiB. So the §5.1 soft notice at 2 MiB is in the right place.
+- In the editor, typing at `long-8m` takes 0.7–2 s per key: p95 1,282 ms at the end of the document and 2,012 ms in the title (a heading). T20's typing mark is a 50 ms max.
+- Typing at the end stays under 50 ms p95 at 2 MiB (37 ms) and is over it by 4 MiB (105 ms). Typing in a heading is over it at 2 MiB (82 ms). So the §5.1 soft notice at 2 MiB is in the right place.
+
+**Correction (2026-12-01).** On macOS, `ControlOrMeta+End` doesn't move the caret in Chromium, so B0's typing runs (and the profile) typed into the title, not at the end of the document as first written. The key columns of the Results tables are typing in the title. The scripts now put the caret with ⌘↑ / ⌘↓ (Ctrl+Home / Ctrl+End elsewhere), check the caret's block, and type in both places; [Typing at the end and in the title](#typing-at-the-end-and-in-the-title) has the new run.
 - At the 32 MiB cap the app opens the document without crashing (T20b), but it takes 56 s to open and 16 s per key.
 
 Per §5.3, the provisional marks become B0's medians plus 25% headroom. That makes them a regression ceiling for today's editor, not a target:
@@ -19,21 +21,25 @@ Per §5.3, the provisional marks become B0's medians plus 25% headroom. That mak
 | Open, `long-8m`, Mac | ≤ 2.0 s | 3.97 s (range 3.76–5.05 s) | **≤ 5.0 s**, provisional (context machine) until the owner's M1 run |
 | Open, `long-8m`, Windows | ≤ 3.0 s | not measured | **≤ 7.5 s**, provisional (Mac × 1.5, the provisional ratio) until Windows is measured |
 | Compaction, `long-8m` | ≤ 320 ms | 191 ms (31 ms encode + 160 ms `compact` with I10) | **≤ 240 ms**, provisional (context machine) until the owner's M1 run |
-| Typing: max input latency ≤ 50 ms, background on/off ratio ≤ 1.10 | not provisional | p95 1,478 ms, max 4,412 ms | unchanged: T20 fails it until LD1 (below) lands |
+| Typing: max input latency ≤ 50 ms, background on/off ratio ≤ 1.10 | not provisional | at the end p95 1,282 ms, max 1,517 ms; in the title p95 1,478–2,012 ms, max 4,412–5,282 ms | unchanged: T20 fails it until LD1 (below) lands |
 | T20b at the cap: opens, no OOM | not provisional | opens in 55.7 s, no crash; JS heap 1.34 GiB, renderer 2.4 GiB, main 151 MiB, storage 317 MiB peak | unchanged |
 
 **Proposed new row: LD1, long-document editing** (the per-keystroke work that grows with the document; the diagnosis is below):
 1. **Outline rebuild is quadratic.** `collectTocItems` (`extensions/table-of-contents/table-of-contents-items.ts:48`) calls `view.nodeDOM(pos)` for every heading. `nodeDOM` resolves through prosemirror-view's `descAt`, which scans the top-level children from the start. So each rebuild costs headings × blocks: 5,373 × 18,202 at `long-8m`. It runs at most every 250 ms while typing. Fix: map headings to DOM in one pass over the top-level children, and rebuild only when a step touches a heading.
-2. **The outline re-renders every row; the trigger is unknown.** React takes about 150 ms per key, and the profile puts most of it in the outline's rows (`SortableTocItem` 64 ms per key, their icons 13 ms, `TocSidebar` itself on every key). That shouldn't happen: a rebuild calls `onUpdate` only when the outline changed (`sameTocItems`), and the rows are `memo`'d. Something above `TocSidebar` or `DndContext` re-renders, or a context consumer bypasses the memo. LD1 should find the trigger with the React Profiler and fix it, and virtualize only if profiling still asks for it.
-3. **The first key after focus re-styles the whole document, once per focus.** At `long-8m` that was one 3.8 s recalc of 36,438 elements. It is not a per-key cost. The trace shows a `PseudoClass` change on the editor root, with "Invalidation set invalidates subtree" on `.ProseMirror-focused`, and the insertion of the title as `H1.is-caret-block`. Two candidates; LD1 should measure with each removed:
-   - a focus-dependent rule with a descendant part (it re-styles the subtree when the root gains `:focus` or `.ProseMirror-focused`);
-   - the `> :is([style*="float: left"], [style*="float: right"]) ~ *` general-sibling rule in `document-editor.scss` (`OFF-SCREEN BLOCKS`), with the `is-caret-block` insertion: a sibling combinator makes a change at one top-level block re-style the blocks after it.
+2. **The outline re-renders every row.** React takes about 150 ms per key, and the profile puts most of it in the outline's rows (`SortableTocItem` 64 ms per key, their icons 13 ms). Found in LD1 (render counters in the built app, then a unit test):
+   - The outline does change: B0 typed in the title, so its text changed every rebuild.
+   - dnd-kit's `DndContext` hands every draggable a new `transform` object through `ActiveDraggableContext` on each of its renders. So every `TocSidebar` render re-renders every row, `memo` or not: 69,849 row renders for 10 keys at 8 MiB.
+3. **Inserting a top-level block re-styles every block after it.** At `long-8m`, the first key typed in the title spent 3.8 s in one recalc of 36,438 elements. The trace shows a `PseudoClass` change on the editor root and the title re-inserted as `H1.is-caret-block`. LD1 measured each candidate removed, at runtime through CSSOM, on fresh launches:
+   - the `:focus *` utility (`focus:**:text-accent-foreground` in `components/ui/dropdown-menu.tsx`): 3.4 s, no change;
+   - the general-sibling rule `> :is([style*="float: left"], [style*="float: right"]) ~ *` in `document-editor.scss` (`OFF-SCREEN BLOCKS`): 0.09 s.
+
+   The sibling combinator makes Chromium re-style the siblings after any inserted top-level block. Inserting at the end costs little; inserting near the top costs the whole document. Gating the rule on a root class that is set only while a block floats gives the same 0.08 s, since Chromium rejects the rule before it looks at siblings.
 4. **Heading sizes cost blocks × headings per key.** The `forChild` time (about 141 ms per key self) is prosemirror-view's `DecorationSet.forChild`, not its view diff. On every update, the view asks the decoration set for each top-level child's decorations, and `forChild` scans the root set's whole `local` array each time (prosemirror-view 1.42.9, `dist/index.js:4345`). `extensions/heading-scale/heading-scale.ts:103` adds one `Decoration.node` per heading, 5,373 at `long-8m`, all in that root `local` array, so each update costs blocks × headings. A review micro-benchmark: 4,551 blocks / 1,343 decorations 9.6 ms; 9,101 / 2,685 61 ms; 18,202 / 5,370 370 ms; without them about 0.1 ms. Fix heading-scale (a node view, a plugin view that sets the style only on headings that changed, or a nested set) and keep the extension portable. Its header's "O(log H)" claim is wrong too.
 
 **Decisions for the owner:**
 - Whether to adopt LD1 before T20 joins the Gate 2 streak. Until it lands, T20 fails on typing by design.
 - The 32 MiB hard cap. B0 shows a document at the cap is unusable, though it doesn't crash. Two options:
-  - (a) Keep 32 MiB as a data-safety cap (an existing or imported document is never refused) and add a "very long document" notice at 4 MiB suggesting a split. Recommended: typing p95 is 262 ms there.
+  - (a) Keep 32 MiB as a data-safety cap (an existing or imported document is never refused) and add a "very long document" notice at 4 MiB suggesting a split. Recommended: typing p95 is 105 ms at the end and 272 ms in a heading there.
   - (b) Lower the cap to 8 MiB until LD1 lands. That makes larger imports read-only.
 
 ## Results
@@ -42,7 +48,7 @@ Per §5.3, the provisional marks become B0's medians plus 25% headroom. That mak
 
 From the click on the document's row. Key latency: p50 / p95 / max over all 120 keys, and the median of the per-round p95.
 
-| Size | Open | Settle | Longest task | JS heap | DOM nodes | Renderer / main RSS | Key p50 / p95 / max | Per-round p95 |
+| Size | Open | Settle | Longest task | JS heap | DOM nodes | Renderer / main RSS | Key in the title, p50 / p95 / max | Per-round p95 |
 |---|---|---|---|---|---|---|---|---|
 | baseline | 117 ms | 117 ms | 58 ms | 15 MiB | 900 | 533 / 230 MiB | 2 / 11 / 18 ms | 11 ms |
 | 1 MiB | 248 ms | 263 ms | 102 ms | 33 MiB | 19,934 | 584 / 229 MiB | 10 / 19 / 129 ms | 19 ms |
@@ -57,7 +63,7 @@ Open time grows faster than size: about 2.9× per doubling from 2 to 8 MiB, and 
 
 From navigation start, so the app's own start-up (the baseline) is in every number. The web library caps documents at 8 MiB.
 
-| Size | Open | Settle | Longest task | JS heap | Key p50 / p95 / max | Per-round p95 |
+| Size | Open | Settle | Longest task | JS heap | Key in the title, p50 / p95 / max | Per-round p95 |
 |---|---|---|---|---|---|---|
 | baseline | 457 ms | 457 ms | 65 ms | 13 MiB | 10 / 17 / 18 ms | 17 ms |
 | 1 MiB | 568 ms | 644 ms | 118 ms | 31 MiB | 13 / 22 / 103 ms | 20 ms |
@@ -68,6 +74,18 @@ From navigation start, so the app's own start-up (the baseline) is in every numb
 - The web build shows the same curve as the desktop. The heap is the same, so the cost is the editor's, not the transport's.
 - T25's "a 2 MiB document opens ≤ 1.5 s" holds here: 0.59 s open, 0.83 s settled. That is the sandbox route; the web library's own open is W-rows' to measure.
 - "Open" comes before "settle" here because the blocks reach the DOM before the outline and decorations finish.
+
+### Typing at the end and in the title
+
+The desktop app on `origin/main` (`f3f33b1`), the same context machine (load average 14–32), 2026-11-30, 3 rounds, 40 keys each, from keydown to the next frame:
+
+| Size | At the end, p50 / p95 / max | In the title, p50 / p95 / max |
+|---|---|---|
+| 2 MiB | 28 / 37 / 70 ms | 29 / 82 / 387 ms |
+| 4 MiB | 73 / 105 / 163 ms | 76 / 272 / 1,196 ms |
+| 8 MiB | 702 / 1,282 / 1,517 ms | 1,009 / 2,012 / 5,282 ms |
+
+Typing in a heading costs more because it also changes the outline (LD1 item 2) and its first key re-inserts the title (item 3).
 
 ### Storage engine (`bun:sqlite`, the app's pragmas), medians of 5 runs
 
@@ -96,7 +114,7 @@ From navigation start, so the app's own start-up (the baseline) is in every numb
 | GC | ~23 | — |
 | **Busy per key** | **≈ 530** | out of ≈ 780 ms of wall time per key |
 
-- **The first key after focus** costs one more style recalc: 3.8 s for 36,438 elements, once per focus. The trace shows a `PseudoClass` change on the editor root ("Invalidation set invalidates subtree" on `.ProseMirror-focused`) and the title inserted as `H1.is-caret-block`. LD1 item 3 lists the two candidate rules.
+- **The first key in the title** costs one more style recalc: 3.8 s for 36,438 elements. The trace shows a `PseudoClass` change on the editor root and the title re-inserted as `H1.is-caret-block`. LD1 item 3 traces it to the general-sibling rule.
 - The trace also shows the content-visibility reattach of every block (`Removed from layout` / `Added to layout`, 10,731 paragraphs).
 
 ## Reproduce
@@ -151,7 +169,7 @@ Before T20's marks are fixed (§5.3): how long do 1, 2, 4, 8 and 32 MiB document
   - **settle:** the end of the last long task, once none has run for 1.5 s (outline, decorations, comment anchors, the derive queue);
   - **longest task** during the open;
   - **heap:** the JS heap after a forced GC, plus the DOM node count, and the resident memory of main (which holds the storage worker) and of the renderer (`app.getAppMetrics()`);
-  - **typing:** 40 keys, 80 ms apart, at the end of the document, measured from keydown to the next frame (`requestAnimationFrame`, then a message). Reported as p50, p95 and max over every key, and as the median of the per-round p95.
+  - **typing:** 40 keys, 80 ms apart, measured from keydown to the next frame (`requestAnimationFrame`, then a message). Reported as p50, p95 and max over every key, and as the median of the per-round p95. The first runs typed in the title (see the correction); the scripts now type at the end of the document and then in the title, and check where the caret is.
 - Rounds: 3, with the sizes interleaved in each round.
 - Windows stay hidden (`TINYDOCY_HIDDEN=1`). Frames still run (the baseline's keys take 2–11 ms), but there is no vsync wait, so the latencies leave out up to one frame of compositor time.
 

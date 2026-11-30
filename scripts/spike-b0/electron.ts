@@ -11,7 +11,8 @@
  *   bun run build:desktop && bun run build:desktop-app -- --flavor test
  *   bun scripts/spike-b0/electron.ts [--sizes 1,2,4,8,32] [--runs 5] [--out file.json]
  *
- * `B0_SHOW=1` shows the windows; by default they stay hidden
+ * `B0_STAGE=<dir>` launches another staged app (to compare builds
+ * round by round). `B0_SHOW=1` shows the windows; by default they stay hidden
  * (`TINYDOCY_HIDDEN=1`), and the runner checks that frames still run.
  */
 import { cpSync, writeFileSync } from "node:fs";
@@ -46,7 +47,8 @@ import {
 import { type Seeded, seedLibrary } from "./seed";
 
 const ROOT = resolve(import.meta.dir, "../..");
-const STAGE = join(ROOT, "dist/desktop-app");
+/** The staged app; `B0_STAGE` measures another build (an A/B run). */
+const STAGE = process.env.B0_STAGE ?? join(ROOT, "dist/desktop-app");
 const ELECTRON = createRequire(join(ROOT, "package.json"))(
   "electron",
 ) as string;
