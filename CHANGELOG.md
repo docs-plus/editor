@@ -12,20 +12,46 @@ since the previous tag.
 ### Markdown paste: never freeze the tab on pathological text
 
 - **Web, desktop:** the Markdown paste rule (P2.12) parses on the main
-  thread, and Tiptap's Markdown tokenizers are quadratic on runs of
-  unmatched delimiters: 24 KB of `"*a "` after one `**b**` kept the tab
-  busy for 4.6 s in Chromium, and the rule allowed 256 KiB (minutes).
-  Text whose parse would be slow (`markdownParseCost` over
-  `MARKDOWN_PASTE_MAX_COST`, about 25 ms of work on a desktop) now pastes
-  as plain text at once, and the rule's size cap drops from 256 KiB to
-  64 KiB. The estimate charges each run the parser joins into one
-  paragraph (quoted, nested and indented quote lines, and pipe lines
-  outside a table, included), counts autolinks, and weights headings ×6. Ordinary Markdown, a formatted README of tens of KB included,
-  still pastes formatted. Editor chunk +0 B (the rule is a lazy chunk).
-- **Tests:** unit tests time sixteen pathological shapes at the cap and check
-  the cost estimate is linear and charged per run; a new e2e spec
-  (`markdown-paste-size.spec.ts`) times the rule through
-  `clipboardTextParser` in Chromium. It fails on `main`.
+  thread, and several Markdown tokenizers re-read the whole rest of the
+  document at every block or inline stop, so parsing was quadratic: on
+  `main`, 24 KB of `"*a "` after one `**b**` kept the tab busy for 4.6 s
+  in Chromium, 64 KiB of plain paragraphs (`"a\n\n"`) for over 20 s.
+  Root causes fixed (`extensions/markdown-linear`, used by the editor and
+  the headless schema):
+  - the task list tokenizer split the whole remainder into lines at every
+    block (`parseIndentedBlocks`); it now runs only when the first line is
+    a task item, on the list's own lines;
+  - the table tokenizer's `start` and `tokenize` split the whole
+    remainder; they now read the next two lines and the table's own text;
+  - underline's `start` lowercased the whole remainder at every inline
+    stop; it now looks at a short window (marked stops at every `<` anyway);
+  - marked's URL trim removed trailing punctuation one pass at a time; a
+    long run is cut first;
+  - `@tiptap/markdown` rebuilt the whole schema for every inline HTML tag
+    (`generateJSON`); a `bun patch` caches it per manager (about 75× faster
+    on HTML-heavy text).
+- **Web, desktop:** a backstop remains for marked's own emphasis, strike
+  and link tokenizers, which are quadratic on unmatched delimiters: the
+  block pass (now linear) runs with inline lexing stubbed out to find the
+  exact inline runs, and text whose runs would take too long (delimiters
+  times length, plus length squared for marked's per-stop copy of the run)
+  or that has more than 4,000 runs pastes as plain text. The size cap is
+  64 KiB.
+- **Web, desktop:** Markdown where bold and inline code overlap
+  (``**`code`**``) pasted as plain text, because the two marks exclude each
+  other; the code mark now wins, as in an HTML paste, so design docs paste
+  formatted.
+- **Editor chunk:** +559 B gz, a new ledger line (the tokenizers have to
+  be in the editor's extension list).
+- **Tests:** a seeded fuzz test (`markdown-paste-budget.test.ts`, serial)
+  times the paste decision on 37 repeated shapes at three sizes and 150
+  random mixes up to 64 KiB and fails if any takes 100 ms; `tests/TESTING.md`
+  and every spec's first 64 KiB must still convert. The linear tokenizers
+  are checked against the stock ones on a corpus. The e2e spec times the
+  rule in Chromium.
+- **Upstream:** issues to file with Tiptap (`parseIndentedBlocks`, the
+  table tokenizer, underline's `start`, `parseHTMLToken`'s schema) and
+  marked (the URL backpedal loop).
 
 ### Desktop storage: lock waits, and derived rows without the fsync
 
