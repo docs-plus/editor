@@ -9,8 +9,11 @@
  * is `createRpcDocStore` over `window.tinydocy.invoke` with a channel map
  * ({@link DOC_STORE_CHANNELS}).
  *
- * Channels this PR serves (P2.5). Later PRs add `index.*`, `dialog.*`,
- * `prefs.*` and `asset.*` here, each with its guard.
+ * The library port's calls are `index.<op>`, one per storage op that
+ * `RpcLibraryIndex` sends (P2.6e `LibraryOp`), with the op's own argument
+ * shape: main checks the guard and forwards the arguments unchanged
+ * ({@link LIBRARY_CHANNELS}). Later PRs add `dialog.*`, `prefs.*` and
+ * `asset.*` here, each with its guard.
  */
 import { RENDERER_ORIGINS } from "./doc-origins";
 import type { ErrorCode, IpcResult } from "./errors";
@@ -18,12 +21,16 @@ import {
   arr,
   bytes,
   type Guard,
+  hex32,
   type Infer,
   int,
+  nullable,
   obj,
   oneOf,
   opt,
+  safeId,
   str,
+  unique,
   uuid,
 } from "./guard";
 import {
@@ -31,9 +38,17 @@ import {
   MAX_BUILD_ID_LENGTH,
   MAX_DOC_BYTES,
   MAX_DOC_SCHEMA,
+  MAX_LIBRARY_ITEMS,
   MAX_LINK_LENGTH,
+  MAX_NAME_LENGTH,
+  MAX_PLACE_LENGTH,
+  MAX_QUERY_LENGTH,
+  MAX_SNIPPET_IDS,
   MAX_SNIPPET_LENGTH,
+  MAX_SORT_KEY_LENGTH,
   MAX_TITLE_LENGTH,
+  MAX_VIEW_COLUMN_LENGTH,
+  MAX_VIEW_JSON_LENGTH,
 } from "./limits";
 
 /** Replaced with the git SHA by `desktop/build/build.ts` (`define`). */
@@ -65,6 +80,176 @@ const appendRecord = ((value: unknown) =>
   appendRecordShape(value) &&
   (value.schemaTo === undefined ||
     value.origin === "migration")) as typeof appendRecordShape;
+
+const empty = obj({});
+const byId = obj({ id: safeId });
+const keys = obj({
+  keys: unique(
+    arr(obj({ id: safeId, key: str(MAX_SORT_KEY_LENGTH) }), MAX_LIBRARY_ITEMS),
+    (entry) => entry.id,
+  ),
+});
+const viewColumn = nullable(str(MAX_VIEW_COLUMN_LENGTH));
+const query = obj({ query: str(MAX_QUERY_LENGTH) });
+const docTag = obj({ docId: safeId, tagId: safeId });
+
+/**
+ * The library port's calls. Results are the engine's (`StorageOps` in
+ * `desktop/storage/protocol.ts`, which this folder may not import), so
+ * they are typed on the renderer side, by `LibraryCall`.
+ *
+ * New rows a renderer creates carry UUIDs it minted (the port answers
+ * synchronously); a renderer never picks a `kind` (templates) or a
+ * `schema`. Rows it acts on may have any engine id ({@link safeId}): that
+ * is the engine's own bound, safe in SQL, file names and logs, and the
+ * shared `LibraryIndex` contract's fixtures use such ids.
+ *
+ * Opening stays UUID-only (`doc.*`, `app.openWindow`): an opened id
+ * becomes a window, a deep link (`tinydocy://local/<uuid>`, which
+ * `launch-args.ts` accepts only as a UUID) and, with P2.8, a mirror file
+ * name. Every document anything creates in a real library is a UUID
+ * (`createDoc` mints one, the port mints one, a backup restore keeps the
+ * backup's), so no openable row is left out.
+ */
+const libraryCalls = {
+  "index.sidebar": { req: empty, res: null as unknown },
+  "index.trashList": { req: empty, res: null as unknown },
+  "index.placeViews": { req: empty, res: null as unknown },
+  "index.createDoc": {
+    req: obj({
+      id: uuid,
+      linkKey: opt(hex32),
+      title: opt(str(MAX_TITLE_LENGTH)),
+      folderId: opt(nullable(safeId)),
+      sortKey: opt(str(MAX_SORT_KEY_LENGTH)),
+    }),
+    res: null as unknown,
+  },
+  "index.createFolder": {
+    req: obj({
+      id: uuid,
+      name: str(MAX_NAME_LENGTH),
+      parentId: opt(nullable(safeId)),
+      sortKey: opt(str(MAX_SORT_KEY_LENGTH)),
+    }),
+    res: null as unknown,
+  },
+  "index.renameFolder": {
+    req: obj({ id: safeId, name: str(MAX_NAME_LENGTH) }),
+    res: null as unknown,
+  },
+  "index.setFolderView": {
+    req: obj({
+      id: safeId,
+      columns: obj({ sort: viewColumn, view: viewColumn, group: viewColumn }),
+    }),
+    res: null as unknown,
+  },
+  "index.moveItems": {
+    req: obj({
+      items: unique(
+        arr(
+          obj({ kind: oneOf(["doc", "folder"] as const), id: safeId }),
+          MAX_LIBRARY_ITEMS,
+        ),
+        (item) => `${item.kind}:${item.id}`,
+      ),
+      folderId: nullable(safeId),
+    }),
+    res: null as unknown,
+  },
+  "index.trashFolder": { req: byId, res: null as unknown },
+  "index.restoreFolder": { req: byId, res: null as unknown },
+  "index.purgeFolder": { req: byId, res: null as unknown },
+  "index.trashDoc": { req: byId, res: null as unknown },
+  "index.restoreDoc": { req: byId, res: null as unknown },
+  "index.purgeDoc": { req: byId, res: null as unknown },
+  "index.markOpened": { req: byId, res: null as unknown },
+  "index.createTag": {
+    req: obj({
+      name: str(MAX_NAME_LENGTH),
+      color: opt(nullable(str(MAX_VIEW_COLUMN_LENGTH))),
+      id: opt(uuid),
+    }),
+    res: null as unknown,
+  },
+  "index.renameTag": {
+    req: obj({ id: safeId, name: str(MAX_NAME_LENGTH) }),
+    res: null as unknown,
+  },
+  "index.mergeTags": {
+    req: obj({ fromId: safeId, intoId: safeId }),
+    res: null as unknown,
+  },
+  "index.addTag": { req: docTag, res: null as unknown },
+  "index.removeTag": { req: docTag, res: null as unknown },
+  "index.pinDoc": {
+    req: obj({ id: safeId, pinKey: str(MAX_SORT_KEY_LENGTH) }),
+    res: null as unknown,
+  },
+  "index.unpinDoc": { req: byId, res: null as unknown },
+  "index.setPinKeys": { req: keys, res: null as unknown },
+  "index.setSortKeys": { req: keys, res: null as unknown },
+  "index.setPlaceView": {
+    req: obj({
+      place: str(MAX_PLACE_LENGTH),
+      json: nullable(str(MAX_VIEW_JSON_LENGTH)),
+    }),
+    res: null as unknown,
+  },
+  "index.snippets": {
+    req: obj({ ids: unique(arr(safeId, MAX_SNIPPET_IDS), (id) => id) }),
+    res: null as unknown,
+  },
+  "index.searchTitles": { req: query, res: null as unknown },
+  "index.searchHeadings": { req: query, res: null as unknown },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
+ * Library op → channel. `flush` is `doc.flush`: one flush covers every
+ * write the window sent, content and metadata alike. Main forwards each
+ * `index.<op>` to storage op `<op>`.
+ */
+export const LIBRARY_CHANNELS = {
+  sidebar: "index.sidebar",
+  trashList: "index.trashList",
+  placeViews: "index.placeViews",
+  createDoc: "index.createDoc",
+  createFolder: "index.createFolder",
+  renameFolder: "index.renameFolder",
+  setFolderView: "index.setFolderView",
+  moveItems: "index.moveItems",
+  trashFolder: "index.trashFolder",
+  restoreFolder: "index.restoreFolder",
+  purgeFolder: "index.purgeFolder",
+  trashDoc: "index.trashDoc",
+  restoreDoc: "index.restoreDoc",
+  purgeDoc: "index.purgeDoc",
+  markOpened: "index.markOpened",
+  createTag: "index.createTag",
+  renameTag: "index.renameTag",
+  mergeTags: "index.mergeTags",
+  addTag: "index.addTag",
+  removeTag: "index.removeTag",
+  pinDoc: "index.pinDoc",
+  unpinDoc: "index.unpinDoc",
+  setPinKeys: "index.setPinKeys",
+  setSortKeys: "index.setSortKeys",
+  setPlaceView: "index.setPlaceView",
+  snippets: "index.snippets",
+  searchTitles: "index.searchTitles",
+  searchHeadings: "index.searchHeadings",
+  flush: "doc.flush",
+} as const satisfies Record<string, CallChannel>;
+
+export type LibraryChannel = keyof typeof libraryCalls;
+
+/** `index.<op>` → `<op>`, for main's forwarding handlers. */
+export const LIBRARY_OPS = Object.fromEntries(
+  Object.entries(LIBRARY_CHANNELS)
+    .filter(([, channel]) => Object.hasOwn(libraryCalls, channel))
+    .map(([op, channel]) => [channel, op]),
+) as Record<LibraryChannel, Exclude<keyof typeof LIBRARY_CHANNELS, "flush">>;
 
 /** renderer → main (`ipcRenderer.invoke`). `res` documents the result type. */
 export const calls = {
@@ -108,11 +293,16 @@ export const calls = {
     req: obj({ url: str(MAX_LINK_LENGTH) }),
     res: {} as { opened: boolean },
   },
-  /** Creates an empty document (the library's `createDoc`); P2.7 grows `index.*`. */
-  "index.create": {
-    req: obj({ title: opt(str(MAX_TITLE_LENGTH)) }),
-    res: {} as { id: string },
+  /**
+   * Opens a document in its own window (the library's "Open in New
+   * Window"): focuses the window that holds it, else opens one for it.
+   * Main rate-limits it per window.
+   */
+  "app.openWindow": {
+    req: docId,
+    res: {} as { opened: boolean },
   },
+  ...libraryCalls,
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;

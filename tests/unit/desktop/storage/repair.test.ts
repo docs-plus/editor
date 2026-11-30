@@ -268,6 +268,7 @@ describe("check mode", () => {
       db.prepare(
         "INSERT INTO doc_blobs (doc_id, hash, kind) VALUES (?, ?, 'current')",
       ).run(doc, hash);
+    library.trashDoc(purged);
     library.purgeDoc(purged);
     // The engine's purge stamps dropped_at: nothing to report.
     expect(check().orphanBlobRows).toBe(0);

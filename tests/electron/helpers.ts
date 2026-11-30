@@ -16,7 +16,11 @@ import {
 
 export const ROOT = resolve(__dirname, "../..");
 const STAGE = join(ROOT, "dist/desktop-app");
-/** The port the renderer was exported with (`NEXT_PUBLIC_HOCUS_URL`). */
+/**
+ * The sync server's port, as the renderer was exported with
+ * (`NEXT_PUBLIC_HOCUS_URL`). `E2E_HOCUS_PORT` moves both off the default,
+ * for a machine where 1234 is taken.
+ */
 export const HOCUS_PORT = process.env.E2E_HOCUS_PORT || "1234";
 
 export type DiagnosticEvent = { t: number; event: string } & Record<
@@ -57,14 +61,19 @@ export type Launched = {
 };
 
 export async function launch(
-  options: { args?: string[]; userData?: string } = {},
+  options: {
+    args?: string[];
+    userData?: string;
+    /** More environment for main (test hooks such as `TINYDOCY_RATE_WINDOW_MS`). */
+    env?: Record<string, string>;
+  } = {},
 ): Promise<Launched> {
   const userData = options.userData ?? newUserData();
   const { executable, args } = command(options.args ?? []);
   const app = await _electron.launch({
     executablePath: executable,
     args,
-    env: appEnv(userData),
+    env: { ...appEnv(userData), ...options.env },
     timeout: 60_000,
   });
   const stdout: string[] = [];

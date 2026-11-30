@@ -344,6 +344,66 @@ measurement ID would ask for consent and then load gtag.js
 - **Tests:** `tests/unit/lib/analytics.test.ts` sets the GA ID through env
   and a fresh import instead of `mock.module`, whose mock outlived the file
   and leaked the ID into later files.
+### Desktop: the library in the packaged app
+
+The packaged app opens on the SQLite library instead of one default
+document. The shared files sidebar, list views, Quick Open and Move to…
+(P2.7a/b) now run against the storage worker (P2.6e), through the renderer,
+preload, main and worker.
+
+- **Desktop:** each window shows the files sidebar next to one place: a
+  document or a list (Recent, Pinned, Library, a folder, a tag, Trash).
+  The following all write to the library: create, rename, move, pin,
+  Trash, restore, tags, sort, view and filters. ⌘N creates a document by
+  the fixed rule, ⌘O opens Quick Open and F6 moves between regions.
+  Below 720 px the sidebar becomes an overlay.
+- **Desktop:** opening a document loads it through the window's
+  `DocSession` before the editor switches to it. If another window holds
+  the document, that window comes forward and this window keeps what it
+  shows. "Open in New Window" goes to main (`app.openWindow`), which runs
+  the deep link's checks with a budget of its own. A new window reopens
+  the last document it showed. A window in an empty library starts with
+  one new document. Otherwise it shows Recent.
+- **Desktop:** titles and snippets come from the content. The first
+  heading travels with each save. A rename from the sidebar edits that
+  heading through the session (G4), whether the document is open or not.
+- **Desktop:** IPC contract: there is one `index.<op>` channel for each
+  library storage op. Each channel has its own guard, and main forwards
+  the arguments unchanged. A renderer creates only UUID rows, and it can
+  never choose a template kind or a schema. New guards: `safeId`, `hex32`,
+  `nullable` and `unique`. The id-less `index.create` channel is gone.
+- **Desktop (security):** a request names at most 10,000 rows, each once.
+  Each window's library work (`index.*`, `doc.open`, `doc.flush`) runs one
+  call at a time behind a queue of 32. It spends 20,000 rows and 2 s of
+  measured time per 10 s; past that, calls are refused with
+  `rate_limited`. Before this, one call could hold the storage worker, and
+  every window's saves behind it, for 19 s.
+- **Desktop:** the library retries a `rate_limited` write with backoff
+  instead of dropping it, and says so if the write still fails. A quit or
+  close flush starts the document saves at once and ends any retry
+  backoff.
+- **Desktop:** a window is charged the worker's own time on each call (the
+  worker reports it), not the time it waited behind others. A library call
+  with no reply after 30 s frees its window's queue. A call the old page
+  queued before a reload never runs for the new page.
+- **Desktop (security):** `purgeDoc` deletes only a document in Trash. A
+  live document is refused with `not_found`.
+- **Desktop:** a same-origin reload releases the documents the old page
+  held, in the registry and in the worker, as a renderer crash does. It
+  keeps only the window's own document. Before this, the held documents
+  could never be opened by another window again.
+- **Desktop:** "Open in New Window" budgets are per asking window.
+  `describeDoc` stops reading once the snippet is full; it no longer
+  copies every block on each save.
+- **Tests:** the `LibraryIndex` contract now also runs over IPC (main's
+  guards and handlers, with the engine on `bun:sqlite`). The new unit tests
+  cover the channel map, the refusals, the title helpers and the
+  session-based rename. A fuzz test checks every accepted library request
+  against a bounds check written without the guards. A new `electron`
+  spec covers the sidebar, folders, Move to…, ⌘N, rename, Quick Open, the
+  lists, Trash, the narrow overlay, a relaunch, Open in New Window with
+  its budget, and a reload. `E2E_HOCUS_PORT` moves the electron specs' sync server
+  off port 1234.
 
 **Deploy:** none.
 

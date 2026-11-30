@@ -43,6 +43,7 @@ import { hardenSession, openExternally } from "./session-hardening";
 import { installSpellcheckGuard } from "./spellcheck";
 import { StorageSupervisor } from "./storage-supervisor";
 import { testHooks } from "./test-hooks";
+import { resetWindow, type WindowResetDeps } from "./window-reset";
 import { hidden, WindowManager } from "./windows";
 
 /**
@@ -158,17 +159,20 @@ function start(): void {
         if (!window.isDestroyed()) window.destroy();
       });
     },
-    onNewDocument: (windowId) => handlers.forgetWindow(windowId),
+    // A committed navigation (a same-origin reload, a router fallback) is
+    // a new page: the old page's documents go to Closing, like a crash.
+    onNewDocument: (windowId) => {
+      const released = resetWindow(windowId, windowReset);
+      if (released.length > 0)
+        diagnostics.log("navigation_released", { count: released.length });
+    },
     onRendererGone: (window: BrowserWindow) => {
-      // Architecture §6.2: the document goes to Closing. In-flight appends
-      // died with the renderer; the worker forgets this owner.
+      // Architecture §6.2: the documents go to Closing. In-flight appends
+      // died with the renderer; the worker forgets this owner. The window
+      // keeps its own document (claimed again unless another window took
+      // it meanwhile) for the reload.
       const id = window.id;
-      registry.releaseWindow(id);
-      handlers.forgetWindow(id);
-      quit.forgetWindow(id);
-      void storage
-        .call("releaseOwner", { owner: ownerOf(id) })
-        .catch(() => undefined);
+      resetWindow(id, windowReset);
       if (quit.phase !== "running" || window.isDestroyed()) return;
       const now = Date.now();
       const last = rendererReloads.get(id) ?? 0;
@@ -178,14 +182,22 @@ function start(): void {
         return;
       }
       rendererReloads.set(id, now);
-      // The window keeps its document: claim it again unless another
-      // window took it meanwhile, then reload (the page says hello again).
-      const docId = windows.docOf(id);
-      if (docId) registry.claim(docId, id);
+      // The page says hello again.
       window.webContents.reload();
     },
   });
   const rendererReloads = new Map<number, number>();
+  const windowReset: WindowResetDeps = {
+    registry,
+    forgetHello: (windowId) => handlers.forgetWindow(windowId),
+    forgetFlush: (windowId) => quit.forgetWindow(windowId),
+    releaseOwner: (windowId) => {
+      void storage
+        .call("releaseOwner", { owner: ownerOf(windowId) })
+        .catch(() => undefined);
+    },
+    docOf: (windowId) => windows.docOf(windowId),
+  };
 
   const handlers = createDocHandlers({
     registry,
@@ -199,6 +211,16 @@ function start(): void {
     },
     onFlushed: (windowId, requestId) =>
       quit.confirmFlushed(windowId, requestId),
+    log: (event, fields) => diagnostics.log(event, fields),
+    openWindow: async (windowId, docId) => {
+      const outcome = await openDocFromLink(docId, {
+        ...linkDeps,
+        probeLimiter: openWindowProbeLimiter,
+        limiter: openWindowLimiter,
+        budgetKey: windowId,
+      });
+      return outcome === "opened" || outcome === "focused";
+    },
   });
 
   const focusOrCreate = () => {
@@ -228,18 +250,35 @@ function start(): void {
     DEEP_LINK_PROBES,
     DEEP_LINK_WINDOW_MS,
   );
+  // "Open in New Window" from the library (`app.openWindow`): the same
+  // checks as a link, with budgets of its own, per asking window, so
+  // neither path (nor one window) can use up another's.
+  const openWindowMs = testHooks?.rateWindowMs ?? DEEP_LINK_WINDOW_MS;
+  const openWindowLimiter = new FixedWindowLimiter(
+    DEEP_LINK_WINDOWS,
+    openWindowMs,
+  );
+  const openWindowProbeLimiter = new FixedWindowLimiter(
+    DEEP_LINK_PROBES,
+    openWindowMs,
+  );
+
+  const linkDeps = {
+    registry,
+    isOurs: (windowId: number) => windows.isOurs(windowId),
+    focus: (windowId: number) => windows.focus(windowId),
+    create: (id: string) => windows.create(id),
+    discard: (windowId: number) => windows.get(windowId)?.destroy(),
+    docExists,
+    log: (event: string, fields?: Record<string, number>) =>
+      diagnostics.log(event, fields),
+  };
 
   const openDoc = async (docId: string): Promise<void> => {
     const outcome = await openDocFromLink(docId, {
-      registry,
-      isOurs: (windowId) => windows.isOurs(windowId),
-      focus: (windowId) => windows.focus(windowId),
-      create: (id) => windows.create(id),
-      discard: (windowId) => windows.get(windowId)?.destroy(),
-      docExists,
+      ...linkDeps,
       probeLimiter: deepLinkProbeLimiter,
       limiter: deepLinkLimiter,
-      log: (event, fields) => diagnostics.log(event, fields),
     });
     // A link that opened nothing still brings the app forward.
     if (outcome !== "opened" && outcome !== "focused") focusOrCreate();
