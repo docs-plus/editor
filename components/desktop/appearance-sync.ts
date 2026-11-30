@@ -55,16 +55,28 @@ export function paintAppearance(appearance: Appearance): void {
   );
 }
 
+/**
+ * The interface zoom as `--dk-zoom` on `<html>`, for chrome measured in
+ * window points (the traffic lights' inset, Windows' caption area), which
+ * the page's zoom doesn't scale (#216 review).
+ */
+export function paintZoom(zoom: number): void {
+  document.documentElement.style.setProperty("--dk-zoom", String(zoom / 100));
+}
+
 /** Returns the stop. */
 export function installAppearanceSync(bridge: TinydocyBridge): () => void {
   const onChange = () => void handOver(bridge);
   window.addEventListener(THEME_CHANGE_EVENT, onChange);
-  const offChanged = bridge.on("prefs.changed", ({ appearance }) =>
-    paintAppearance(appearance),
-  );
+  const offChanged = bridge.on("prefs.changed", ({ appearance, zoom }) => {
+    paintAppearance(appearance);
+    paintZoom(zoom);
+  });
   void handOver(bridge).then(async () => {
     const prefs = await bridge.invoke("prefs.get", {});
-    if (prefs.ok) paintAppearance(prefs.value.appearance);
+    if (!prefs.ok) return;
+    paintAppearance(prefs.value.appearance);
+    paintZoom(prefs.value.zoom);
   });
   return () => {
     window.removeEventListener(THEME_CHANGE_EVENT, onChange);

@@ -217,6 +217,53 @@ describe("Settings window", () => {
   });
 });
 
+describe("Storage › Back up now (#216 review)", () => {
+  it("a copy that finished before the status check clears the spinner and says so", async () => {
+    const fake = fakeBridge({ settingsPane: "storage" });
+    let taken = false;
+    const invoke = fake.bridge.invoke.bind(fake.bridge);
+    (fake.bridge as { invoke: unknown }).invoke = async (
+      channel: string,
+      args: unknown,
+    ) => {
+      if (channel === "backup.now") {
+        taken = true;
+        return { ok: true, value: { started: true } };
+      }
+      if (channel === "backup.status")
+        return {
+          ok: true,
+          value: {
+            libraryPath: "~/library",
+            lastCopy: taken ? "2026-11-30" : null,
+            copies: taken ? 1 : 0,
+            running: false,
+            failed: false,
+            readOnly: false,
+          },
+        };
+      return invoke(channel as never, args as never);
+    };
+    const container = await renderSettings(fake.bridge);
+    const button = [...container.querySelectorAll("button")].find((node) =>
+      node.textContent?.includes("Back up now"),
+    ) as HTMLButtonElement;
+    expect(button.getAttribute("aria-describedby")?.split(" ")).toHaveLength(2);
+    await act(async () => {
+      button.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const announce = await import("@/lib/announce");
+    expect(announce.getNotice()?.text).toBe("Snapshot taken.");
+    expect(button.getAttribute("aria-busy")).toBeNull();
+    expect(container.querySelector(".st-spinner")).toBeNull();
+    // The status line is not a second live region.
+    expect(
+      container.querySelector(".st-status")?.getAttribute("aria-live"),
+    ).toBeNull();
+  });
+});
+
 describe("pane helpers", () => {
   it("snapshot lines", async () => {
     const { snapshotLine } = await import(

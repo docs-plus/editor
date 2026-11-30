@@ -124,6 +124,29 @@ function toggleSimpleToolbar(): void {
   });
 }
 
+/**
+ * A text field of the page's own (Find, a rename, Quick Open), not the
+ * document: Edit › Undo and Redo act on it, as its keys do.
+ */
+export function isOwnTextField(element: Element | null): boolean {
+  if (!(element instanceof HTMLElement)) return false;
+  if (element.closest(".ProseMirror")) return false;
+  return (
+    element instanceof HTMLInputElement ||
+    element instanceof HTMLTextAreaElement ||
+    element.isContentEditable
+  );
+}
+
+/** Undo or Redo: the focused field's own, else the document's (Yjs). */
+function runHistory(which: "undo" | "redo"): void {
+  if (isOwnTextField(document.activeElement)) {
+    document.execCommand(which);
+    return;
+  }
+  void runEditorAction(`history.${which}`);
+}
+
 /** Runs one menu intent in this window. */
 export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
   startPrefsRuntime();
@@ -138,10 +161,10 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
       shell.importFiles();
       break;
     case "edit.undo":
-      void runEditorAction("history.undo");
+      runHistory("undo");
       break;
     case "edit.redo":
-      void runEditorAction("history.redo");
+      runHistory("redo");
       break;
     case "spellcheck.toggle":
       setBooleanPref("spellcheck", !getPrefs().spellcheck);

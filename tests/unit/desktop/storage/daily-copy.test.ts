@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 
 import * as Y from "yjs";
 
@@ -224,6 +226,37 @@ describe("Back up now (Settings › Storage, P2.9b)", () => {
     expect(text).toContain("first");
     expect(text).toContain("second");
     expect(library.stats().lastDailyCopy).toBe(localDate(clock.now));
+  });
+});
+
+describe("Back up now keeps today's earlier snapshot (#216 review)", () => {
+  test("the day's previous copy survives as .prev, and is pruned with its day", async () => {
+    const docId = library.createDoc().id;
+    write(docId, "morning");
+    clock.advance(IDLE_MS);
+    await library.runIdleJobs();
+    const day = localDate(clock.now);
+    write(docId, " afternoon");
+    const job = library.beginBackupNow();
+    await copyLibraryBatched(openBunSqlite, job!.source, job!.partial, {
+      yieldNow: async () => {},
+    });
+    library.completeDailyCopy(job!);
+    const folder = join(temp.dir, "daily");
+    expect(readdirSync(folder).sort()).toEqual([
+      `library-${day}.prev.sqlite`,
+      `library-${day}.sqlite`,
+    ]);
+    // The restore list still shows one entry a day.
+    expect(library.listDailyCopies()).toEqual([day]);
+    // A week later the day and its .prev go together.
+    for (let i = 0; i < DAILY_KEEP; i += 1) {
+      clock.advance(DAY);
+      write(docId, ` day ${i}`);
+      clock.advance(IDLE_MS);
+      await library.runIdleJobs();
+    }
+    expect(readdirSync(folder).some((file) => file.includes(day))).toBe(false);
   });
 });
 

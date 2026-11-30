@@ -11,8 +11,8 @@ import { fail } from "../shared/errors";
 import {
   CALL_CHANNELS,
   type CallChannel,
-  channelAllowed,
   type SenderKind,
+  senderMayCall,
 } from "../shared/ipc-contract";
 import {
   CSP_REPORT_WINDOW_MS,
@@ -23,6 +23,7 @@ import { diagnostics } from "./diagnostics";
 import type { DocHandlers } from "./doc-handlers";
 import { FixedWindowLimiter } from "./rate-limit";
 import { isAppUrl } from "./session-hardening";
+import { SettingsLimits } from "./settings-limits";
 import type { WindowManager } from "./windows";
 
 /** The windows main created: document windows and the Settings window. */
@@ -58,12 +59,17 @@ function trustedSender(
 }
 
 export function installIpc(handlers: DocHandlers, app: AppWindows): void {
+  const limits = new SettingsLimits();
   for (const channel of CALL_CHANNELS) {
     ipcMain.handle(channel, (event: IpcMainInvokeEvent, raw: unknown) => {
       const sender = trustedSender(event, app);
-      if (sender === null || !channelAllowed(sender.kind, channel)) {
+      if (sender === null || !senderMayCall(sender.kind, channel, raw)) {
         diagnostics.log("sender_refused", { channel });
         return fail("forbidden");
+      }
+      if (!limits.allow(sender.windowId, channel)) {
+        diagnostics.log("settings_rate_limited", { channel });
+        return fail("rate_limited");
       }
       return handlers.dispatch(channel as CallChannel, sender.windowId, raw);
     });

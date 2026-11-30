@@ -195,8 +195,17 @@ describe("Settings channels", () => {
       "app.menuState",
     ])
       expect(channelAllowed("settings", channel)).toBe(false);
+    // A document window gets every channel but the Settings window's own.
+    const settingsOnly = [
+      "backup.status",
+      "backup.now",
+      "backup.showSnapshots",
+      "app.about",
+    ];
     for (const channel of CALL_CHANNELS)
-      expect(channelAllowed("document", channel)).toBe(true);
+      expect(channelAllowed("document", channel)).toBe(
+        !settingsOnly.includes(channel),
+      );
   });
 
   test("handlers forward to main's services, or fail without them", async () => {

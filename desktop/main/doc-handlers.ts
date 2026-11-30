@@ -77,15 +77,15 @@ export type DocHandlerDeps = {
   onMenuState?: (windowId: number, state: CallArgs<"app.menuState">) => void;
   /** Pops the application menu at a point in the window (`app.popupMenu`). */
   popupMenu?: (windowId: number, x: number, y: number) => void;
-  /** The clock of the library budget (tests pass their own). */
-  now?: () => number;
-  /** Diagnostics: a window ran out of its library budget (once a window). */
-  log?: (event: string, fields?: Record<string, number>) => void;
   /**
    * Import, export, daily copies and Show in Finder (P2.8b). Absent in
    * the dev storage host, which refuses those channels (`forbidden`).
    */
   files?: FileOps;
+  /** The clock of the library budget (tests pass their own). */
+  now?: () => number;
+  /** Diagnostics: a window ran out of its library budget (once a window). */
+  log?: (event: string, fields?: Record<string, number>) => void;
   /** Settings, backups and About (P2.9b). Absent: those calls fail. */
   settings?: SettingsDeps;
 };

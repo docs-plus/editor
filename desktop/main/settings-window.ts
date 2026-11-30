@@ -22,6 +22,14 @@ import { diagnostics } from "./diagnostics";
 import { testHooks } from "./test-hooks";
 
 export const SETTINGS_SIZE = { width: 680, height: 520 } as const;
+const MIN_HEIGHT = 360;
+/** No real height limit: the window is resizable in height only. */
+const MAX_HEIGHT = 100_000;
+
+/** The window's width at an interface zoom: 680 CSS px of panes. */
+export function settingsWidth(zoom: number): number {
+  return Math.round(SETTINGS_SIZE.width * zoom);
+}
 
 const BACKGROUND = { light: "#ffffff", dark: "#0a0a0a" } as const;
 
@@ -59,12 +67,13 @@ export class SettingsWindow {
       }
       return existing;
     }
+    const zoom = this.options.zoomFactor();
     const window = new BrowserWindow({
-      width: SETTINGS_SIZE.width,
+      width: settingsWidth(zoom),
       height: SETTINGS_SIZE.height,
-      minWidth: SETTINGS_SIZE.width,
-      maxWidth: SETTINGS_SIZE.width,
-      minHeight: 360,
+      minWidth: settingsWidth(zoom),
+      maxWidth: settingsWidth(zoom),
+      minHeight: MIN_HEIGHT,
       maximizable: false,
       fullscreenable: false,
       minimizable: true,
@@ -115,10 +124,19 @@ export class SettingsWindow {
     return window;
   }
 
-  /** Applies the interface zoom (Settings › General) to this window. */
+  /**
+   * Applies the interface zoom (Settings › General) to this window, which
+   * grows with it so the panes keep their 680 px layout (#216 review).
+   */
   setZoomFactor(factor: number): void {
     const window = this.get();
-    if (window) window.webContents.setZoomFactor(factor);
+    if (!window) return;
+    window.webContents.setZoomFactor(factor);
+    const width = settingsWidth(factor);
+    const [, height] = window.getSize();
+    window.setMinimumSize(width, MIN_HEIGHT);
+    window.setMaximumSize(width, MAX_HEIGHT);
+    window.setSize(width, Math.max(height, MIN_HEIGHT));
   }
 
   /** Follows the theme: the background shown while it paints. */
