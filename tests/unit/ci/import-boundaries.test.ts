@@ -92,6 +92,15 @@ describe("desktop/storage/engine", () => {
     "lib/links/derive-version.ts",
     "lib/assets/sniff.ts",
     "lib/assets/limits.ts",
+    // `library.json` v1 (LJ1), pure: Export all, Restore from backup and the
+    // backup mirror (P2.9b) read and write it in the worker.
+    "lib/library-format/fields.ts",
+    "lib/library-format/read.ts",
+    "lib/library-format/rows.ts",
+    "lib/library-format/schema.ts",
+    "lib/library-format/validate.ts",
+    "lib/library-format/write.ts",
+    "lib/library/folder-rules.ts",
   ];
 
   test("stays inside desktop/storage/engine, but for the pure key functions", () => {
@@ -123,6 +132,9 @@ const LIB_ALLOWED = [
   /^lib\/sharing\/(deep-link|link|share-name)\.ts$/,
   // The `.tinydoc` codec (P2.8b): main wraps exports, backups write it.
   /^lib\/tinydoc\/format\.ts$/,
+  // `library.json` v1 (LJ1), pure, and the folder depth its reader checks.
+  /^lib\/library-format\//,
+  /^lib\/library\/folder-rules\.ts$/,
 ];
 
 describe("desktop/storage", () => {
