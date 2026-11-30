@@ -9,6 +9,23 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Long documents: heading sizes no longer cost blocks × headings (LD1)
+
+#### Changed
+
+- **Performance:** heading sizes no longer slow typing in long
+  documents. HeadingScale put one node decoration on every heading, and
+  ProseMirror scans all of them for every top-level block on every
+  keystroke. It now puts the common level sizes on the editor root
+  (`--hd-l1`…`--hd-l6`) and decorates only headings a section sizes
+  differently, so a document with one title section has none. Sizes are
+  unchanged. In the desktop app at 8 MiB (5,373 headings), typing p95 at
+  the end of the document drops from 829 to 250 ms and open from 3.56 to
+  2.75 s (spike B0's scripts, interleaved with `main`). Editor chunk
+  +275 B gz (ledger line recorded).
+
+**Deploy:** none.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
