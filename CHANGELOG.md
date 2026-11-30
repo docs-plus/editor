@@ -9,6 +9,32 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: Linux spellcheck, offline with a bundled dictionary
+
+Linux spellcheck was off because Chromium downloads its Hunspell dictionary
+from Google at startup (#100). It is now on, with no network.
+
+- **Desktop:** the Linux app ships Chromium's en-US Hunspell dictionary
+  (`en-US-10-2.bdic`, byte-identical to the one Electron 45.3.2 downloads).
+  Before `ready`, main copies it into `<userData>/Dictionaries/`, where
+  Chromium looks first, and turns spellcheck on for en-US. The download URL
+  stays on a closed loopback port, so a missing or renamed dictionary fails
+  on the machine; if nothing could be copied, spellcheck stays off. A
+  `file://` download URL isn't possible: Electron's downloader refuses
+  `file:` (`ERR_UNKNOWN_URL_SCHEME`). macOS and Windows keep the OS
+  spellchecker.
+- **Desktop:** source, commit, SHA-256 and licences (SCOWL's notice and
+  Chromium's licence file) live in `desktop/resources/dictionaries/`. The
+  build refuses a dictionary that doesn't match its pinned size and SHA-256.
+  Installers grow by about 580 KB (uncompressed) on every OS.
+- **Tests:** on Linux the `electron` specs require the bundled dictionary
+  to load (`spellcheck_dictionary_ready`) and no download attempt on any
+  OS. The offline net-log spec proves it while spellcheck is on. Unit tests
+  cover the copy (once, atomic, a truncated copy replaced) and the build
+  check.
+
+**Deploy:** none.
+
 ### Desktop storage: lock waits, and derived rows without the fsync
 
 Two Windows soak failures on #170 and #171, fixed in the engine.
