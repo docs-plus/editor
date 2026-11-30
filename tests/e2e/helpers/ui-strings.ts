@@ -90,12 +90,13 @@ export function collectStrings(
 
 /**
  * {@link collectStrings} once the surface stops changing: lazy menu bodies
- * and their sections (Your formats) arrive a little after the menu opens.
+ * and their sections (Your formats) arrive a little after the menu opens,
+ * later on a busy machine, so it waits for 800 ms without a change.
  */
 async function collectStable(page: Page, selector: string): Promise<string[]> {
   let last = await collectStrings(page, selector);
   let still = 0;
-  for (let i = 0; i < 40 && still < 3; i++) {
+  for (let i = 0; i < 60 && still < 8; i++) {
     await page.waitForTimeout(100);
     const next = await collectStrings(page, selector);
     still = JSON.stringify(next) === JSON.stringify(last) ? still + 1 : 0;
