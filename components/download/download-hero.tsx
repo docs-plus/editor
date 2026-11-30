@@ -13,7 +13,7 @@ import { useEffect, useState } from "react";
 import type { DesktopRelease, DesktopReleaseFile } from "@/lib/desktop-release";
 import { type DetectedDownload, detectDownload } from "@/lib/download-detect";
 
-import { downloadLinkName, primaryFile } from "./download-words";
+import { chosenFile, downloadLinkName, primaryFile } from "./download-words";
 
 type UaData = {
   platform?: string;
@@ -97,16 +97,7 @@ export function DownloadHero({
     );
   }
 
-  const chosen =
-    detected?.kind === "mac"
-      ? detected.arch === "x64" && intel
-        ? intel
-        : mac
-      : detected?.kind === "windows"
-        ? windows
-        : detected?.kind === "linux"
-          ? linux
-          : null;
+  const chosen = chosenFile(release, detected);
 
   if (chosen) {
     const name =

@@ -28,8 +28,29 @@ export function readDesktopRelease(path?: string): DesktopRelease | null {
   if (
     typeof release?.version !== "string" ||
     !Array.isArray(release.files) ||
-    release.files.length === 0
+    release.files.length === 0 ||
+    feedHostOf(release) === null
   )
     return null;
   return release;
+}
+
+/**
+ * The one https host every file comes from (the feed host), or null when a
+ * link isn't https or the files name more than one host: the page then
+ * offers nothing rather than a link nobody vouched for.
+ */
+export function feedHostOf(release: DesktopRelease): string | null {
+  const hosts = new Set<string>();
+  for (const file of release.files) {
+    let url: URL;
+    try {
+      url = new URL(file.url);
+    } catch {
+      return null;
+    }
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    hosts.add(url.host);
+  }
+  return hosts.size === 1 ? [...hosts][0] : null;
 }

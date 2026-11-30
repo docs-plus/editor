@@ -11,13 +11,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   buildLabel,
   buildNote,
+  chosenFile,
   downloadLinkName,
-  feedHosts,
   isBeta,
   primaryFile,
   releaseDay,
+  signingOf,
 } from "@/components/download/download-words";
-import { readDesktopRelease } from "@/components/download/read-release";
+import {
+  feedHostOf,
+  readDesktopRelease,
+} from "@/components/download/read-release";
 import type { DesktopRelease } from "@/lib/desktop-release";
 import { detectDownload, formatBytes } from "@/lib/download-detect";
 
@@ -104,13 +108,52 @@ describe("build words", () => {
     expect(isBeta({ ...sample, version: "1.0.0", channel: "stable" })).toBe(
       false,
     );
-    expect(feedHosts(sample)).toEqual(["releases.example.test"]);
+    expect(feedHostOf(sample)).toBe("releases.example.test");
     expect(releaseDay("2027-03-08")).toBe("8 Mar 2027");
   });
 
   test("no record, or one with no files, reads as no release", () => {
     expect(readDesktopRelease(join(ROOT, "nope.json"))).toBeNull();
     expect(sample.files).toHaveLength(5);
+  });
+});
+
+describe("#293 review", () => {
+  test("files must be https on one feed host, or there's no release", () => {
+    const http = {
+      ...sample,
+      files: sample.files.map((file, i) =>
+        i === 0 ? { ...file, url: file.url.replace("https:", "http:") } : file,
+      ),
+    };
+    expect(feedHostOf(http)).toBeNull();
+    const twoHosts = {
+      ...sample,
+      files: sample.files.map((file, i) =>
+        i === 0 ? { ...file, url: "https://elsewhere.test/x.dmg" } : file,
+      ),
+    };
+    expect(feedHostOf(twoHosts)).toBeNull();
+  });
+
+  test("signing reads as unsigned unless the record names who signed", () => {
+    expect(signingOf(sample)).toEqual({ mac: null, windows: null });
+    expect(
+      signingOf({
+        ...sample,
+        signing: { mac: "Developer ID Application: X (T1)", windows: " " },
+      }),
+    ).toEqual({ mac: "Developer ID Application: X (T1)", windows: null });
+  });
+
+  test("the hero's build for each detection", () => {
+    expect(chosenFile(sample, { kind: "mac", arch: "x64" })?.arch).toBe("x64");
+    expect(chosenFile(sample, { kind: "mac", arch: "arm64" })?.arch).toBe(
+      "arm64",
+    );
+    expect(chosenFile(sample, { kind: "linux" })?.format).toBe("deb");
+    expect(chosenFile(sample, { kind: "phone" })).toBeNull();
+    expect(chosenFile(sample, null)).toBeNull();
   });
 });
 

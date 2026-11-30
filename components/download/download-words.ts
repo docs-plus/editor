@@ -2,7 +2,11 @@
  * The download page's names for builds (brand design §4.2): links are named
  * in full ("Download for Mac, Apple Silicon, DMG, 142 MB"). Pure.
  */
-import type { DesktopRelease, DesktopReleaseFile } from "@/lib/desktop-release";
+import type {
+  DesktopRelease,
+  DesktopReleaseFile,
+  DesktopSigning,
+} from "@/lib/desktop-release";
 import { formatBytes } from "@/lib/download-detect";
 
 const OS_NAMES = { mac: "Mac", windows: "Windows", linux: "Linux" } as const;
@@ -55,17 +59,35 @@ export function primaryFile(
   );
 }
 
-/** Hosts the release's files come from, for the "official sources" line. */
-export function feedHosts(release: DesktopRelease): string[] {
-  const hosts = new Set<string>();
-  for (const file of release.files) {
-    try {
-      hosts.add(new URL(file.url).host);
-    } catch {
-      // A bad URL is B3's to refuse; the line just leaves it out.
+/** Who signed each OS's builds; unsigned when the record doesn't say. */
+export function signingOf(release: DesktopRelease): DesktopSigning {
+  const signing = release.signing;
+  const name = (value: unknown) =>
+    typeof value === "string" && value.trim() ? value.trim() : null;
+  return { mac: name(signing?.mac), windows: name(signing?.windows) };
+}
+
+/** The hero's build for what was detected, or null for the neutral hero. */
+export function chosenFile(
+  release: DesktopRelease,
+  detected: { kind: string; arch?: "arm64" | "x64" } | null,
+): DesktopReleaseFile | null {
+  switch (detected?.kind) {
+    case "mac": {
+      const intel = release.files.find(
+        (file) => file.os === "mac" && file.arch === "x64",
+      );
+      return detected.arch === "x64" && intel
+        ? intel
+        : primaryFile(release, "mac", "arm64");
     }
+    case "windows":
+      return primaryFile(release, "windows");
+    case "linux":
+      return primaryFile(release, "linux");
+    default:
+      return null;
   }
-  return [...hosts];
 }
 
 /** A beta badge until 1.0.0, or on the beta channel (§4.2). */

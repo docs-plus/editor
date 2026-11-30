@@ -37,10 +37,20 @@ since the previous tag. An entry that changes the desktop app adds
 No change on tiny.docs.plus while the flag is off; editor chunk group
 unchanged.
 
+- **Release record:** `lib/desktop-release.json` gains an optional
+  `signing` (`{ mac, windows }`: the Developer ID and the Windows
+  publisher, null while unsigned), kept from the current record by
+  `scripts/desktop-web-release.ts` like `notice`. The page's identity
+  lines and first-launch notes follow it; a record without it reads as
+  unsigned. The page refuses a record whose files aren't https on one
+  feed host.
+
 **Deploy:** none. Turning it on is the Gate 5 switch:
 `NEXT_PUBLIC_PRODUCT_PAGES=1` in `.env.production` (a build-time value),
-with `lib/desktop-release.json` from the first release and
-`NEXT_PUBLIC_SIGNING_PUBLISHER` once the signing name is decided.
+with `lib/desktop-release.json` from the first release (and its
+`signing` filled in once builds are signed). My documents links point to
+`NEXT_PUBLIC_LIBRARY_SITE_URL` (default `https://my.tiny.docs.plus`),
+which needs the web library (W5) live before the flag turns on.
 
 ### Product copy, the download share image and desktop JSON-LD (dark)
 

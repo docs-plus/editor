@@ -14,7 +14,6 @@ import {
   PRIVACY_PROMISE,
   PRODUCT_OPERATING_SYSTEMS,
   REPO_URL,
-  SIGNING_PUBLISHER,
   SITE_NAME,
   SITE_URL,
 } from "@/lib/site-config";
@@ -25,11 +24,12 @@ import {
   buildLabel,
   buildNote,
   downloadLinkName,
-  feedHosts,
   isBeta,
   primaryFile,
   releaseDay,
+  signingOf,
 } from "./download-words";
+import { feedHostOf } from "./read-release";
 
 import "./download.scss";
 
@@ -177,7 +177,8 @@ function AllDownloads({
   host: string;
 }) {
   const files = [...release.files].sort(compareFiles);
-  const sources = [host, ...feedHosts(release)].join(" and ");
+  const feed = feedHostOf(release);
+  const signing = signingOf(release);
   return (
     <section aria-labelledby="all-downloads">
       <h2 id="all-downloads">All downloads</h2>
@@ -214,8 +215,22 @@ function AllDownloads({
           <code>gh attestation verify {"<file>"} --repo docs-plus/editor</code>
         </li>
       </ul>
+      <ul>
+        <li>
+          {signing.mac
+            ? `macOS: signed by “${signing.mac}” and notarized by Apple.`
+            : "macOS: this release isn't signed yet."}
+        </li>
+        <li>
+          {signing.windows
+            ? `Windows: the publisher is “${signing.windows}”.`
+            : "Windows: this release isn't signed yet."}
+        </li>
+      </ul>
       <p>
-        <strong>Official downloads come only from {sources}.</strong>
+        <strong>
+          Official downloads come only from {host}/download and {feed}.
+        </strong>
       </p>
     </section>
   );
@@ -245,17 +260,16 @@ function FileRow({ file }: { file: DesktopReleaseFile }) {
 
 function FirstLaunch({ release }: { release: DesktopRelease | null }) {
   const deb = release?.files.find((file) => file.format === "deb")?.name;
+  const signing = release ? signingOf(release) : { mac: null, windows: null };
   return (
     <section aria-labelledby="dl-first-launch">
       <h2 id="dl-first-launch">First launch</h2>
       <details>
         <summary>Windows</summary>
         <p>
-          Windows may show “Windows protected your PC” for a new version during
-          its first days.{" "}
-          {SIGNING_PUBLISHER
-            ? `Check that the publisher is ${SIGNING_PUBLISHER}, then choose More info › Run anyway.`
-            : "Check the publisher, then choose More info › Run anyway."}
+          {signing.windows
+            ? `Windows may show “Windows protected your PC” for a new version during its first days. Check that the publisher is ${signing.windows}, then choose More info › Run anyway.`
+            : "This release isn't signed yet, so Windows shows “Windows protected your PC” and names no publisher. Install it only if you downloaded it from this page: choose More info › Run anyway."}
         </p>
       </details>
       <details>
@@ -272,9 +286,11 @@ function FirstLaunch({ release }: { release: DesktopRelease | null }) {
       <details>
         <summary>macOS</summary>
         <p>
-          Nothing to do: the app is signed and notarized. On a Mac with Apple
-          silicon, choose the Apple Silicon download; the Intel build would run,
-          and keep updating, under Rosetta.
+          {signing.mac
+            ? "Nothing to do: the app is signed and notarized."
+            : "This release isn't signed yet, so macOS won't open it with a double-click the first time. In Applications, Control-click TinyDocy, choose Open, then Open again."}{" "}
+          On a Mac with Apple silicon, choose the Apple Silicon download; the
+          Intel build would run, and keep updating, under Rosetta.
         </p>
       </details>
     </section>

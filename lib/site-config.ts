@@ -78,14 +78,6 @@ export const PRIVATE_OPTIONS =
 export const LIBRARY_SITE_URL =
   process.env.NEXT_PUBLIC_LIBRARY_SITE_URL || "https://my.tiny.docs.plus";
 
-/**
- * The name that signs the Windows and macOS builds, which `/download` asks
- * people to check (brand design §4.2; owner question 3). Empty until the
- * owner decides it.
- */
-export const SIGNING_PUBLISHER =
-  process.env.NEXT_PUBLIC_SIGNING_PUBLISHER?.trim() ?? "";
-
 /** `/download`'s path for people who already use My documents (§1.6). */
 export const LIBRARY_TO_DESKTOP =
   "Already using My documents? Export all from there, then import the zip in the app.";

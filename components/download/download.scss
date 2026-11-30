@@ -233,6 +233,10 @@
   &:hover {
     background: var(--muted);
   }
+
+  &[data-copied] {
+    font-weight: 600;
+  }
 }
 
 .dl-page details {
