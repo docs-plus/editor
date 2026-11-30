@@ -107,6 +107,12 @@ interface DocumentEditorProps {
    */
   readOnly?: boolean;
   /**
+   * Why `readOnly` is set: `"reading"` (reading mode) still allows
+   * comments (comments design §6.2); any other reason, or none, blocks
+   * them, so a host never makes a trashed document commentable by accident.
+   */
+  readOnlyReason?: string | null;
+  /**
    * Document links (search-linking §4.1), from `createLinkHost`. Keep one
    * object for the editor's life: a new one rebuilds the extensions.
    */
@@ -238,6 +244,7 @@ function DocumentEditorContent({
   rejectedReason,
   serverSynced,
   comments,
+  readOnlyReason,
 }: DocumentEditorContentProps) {
   const isMobile = useIsBreakpoint();
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -541,7 +548,9 @@ function DocumentEditorContent({
             editor={editor}
             ydoc={ydoc}
             comments={mountedComments}
-            readOnlyReason={reason ?? (readOnly ? "reading" : null)}
+            readOnlyReason={
+              reason ?? (readOnly ? (readOnlyReason ?? "read-only") : null)
+            }
           />
         )}
         {reason && <DocumentNotice reason={reason} />}
