@@ -19,6 +19,8 @@ export const SITE_INDEXABLE = process.env.SEO_NOINDEX !== "1";
  * feed now; brand design §4.1). Off by default: every merge deploys
  * tiny.docs.plus, and the desktop app isn't public before Gate 5. Off, the
  * pages answer 404 and stay out of the sitemap, JSON-LD and `llms.txt`.
+ * Turn it on only once `/download` (OB4) is live: the JSON-LD node's
+ * `downloadUrl` and the `llms.txt` section link there (#263 review).
  */
 export const PRODUCT_PAGES = process.env.NEXT_PUBLIC_PRODUCT_PAGES === "1";
 

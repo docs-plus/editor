@@ -105,7 +105,15 @@ test.describe("desktop product pages (dark until Gate 5)", () => {
   test("/releases and its feed answer 404 and stay out of the sitemap", async ({
     page,
   }) => {
-    expect((await page.request.get("/releases")).status()).toBe(404);
+    const releases = await page.request.get("/releases");
+    expect(releases.status()).toBe(404);
+    // The 404 carries none of the page's metadata (#259 review).
+    const body = await releases.text();
+    expect(body).not.toContain("desktop app");
+    expect(body).not.toContain("application/atom+xml");
+    expect(body).not.toContain(
+      'rel="canonical" href="https://tiny.docs.plus/releases"',
+    );
     expect((await page.request.get("/releases/feed.xml")).status()).toBe(404);
     const sitemap = await (await page.request.get("/sitemap.xml")).text();
     expect(sitemap).not.toContain("/releases");
