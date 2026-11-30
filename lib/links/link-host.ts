@@ -13,6 +13,7 @@
  */
 import {
   buildPreviewOptionsFromAnchor,
+  copyToClipboard,
   openPreviewHyperlink,
 } from "@docs.plus/extension-hyperlink";
 import type { Editor } from "@tiptap/core";
@@ -21,16 +22,24 @@ import { findTocAnchor } from "@/extensions/table-of-contents/table-of-contents-
 import type { ScrollBlock } from "@/lib/heading-navigation";
 import { isOurScheme, isWebLink, parseDocLink } from "@/lib/links/doc-link";
 import { trackLinkGestures } from "@/lib/links/gestures";
+import { type LinkCardModel, sheetGroups } from "@/lib/links/link-card";
 import { LINK_COPY } from "@/lib/links/link-copy";
 import {
   linkDetails,
   type PeekLink,
   snapshotDetails,
 } from "@/lib/links/link-details";
+import { removeLinkAt, replaceLinkText } from "@/lib/links/link-edits";
 import type { LinkHost } from "@/lib/links/link-host-types";
-import { createDocLinkHovercard } from "@/lib/links/link-hovercard";
+import {
+  createDocLinkHovercard,
+  hereHeading,
+  linkTextOf,
+} from "@/lib/links/link-hovercard";
 import { createLinkIcon, refreshLinkIcons } from "@/lib/links/link-icon";
+import { trackLinkLongPress } from "@/lib/links/link-long-press";
 import { createLinkPopovers } from "@/lib/links/link-preview";
+import type { OpenLinkSheet } from "@/lib/links/link-sheet-types";
 import {
   createLinkNavigator,
   type LinkNavigatorDeps,
@@ -62,6 +71,12 @@ export interface LinkHostDeps
   peek?: PeekLink;
   /** The card's Restore (In Trash, editable). */
   restore?(docId: string): void;
+  /**
+   * Opens the link card as a bottom sheet on a long-press (§4.5a, Phone):
+   * `openLinkSheet` from `components/links/link-sheet.tsx`. Without it a
+   * long-press does what the platform does.
+   */
+  openSheet?: OpenLinkSheet;
 }
 
 /**
@@ -144,6 +159,25 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
     follow,
     restore,
   });
+  const openSheet = deps.openSheet;
+  const stopLongPress = openSheet
+    ? trackLinkLongPress(document, {
+        accepts: (link) =>
+          isOurScheme(link.getAttribute("href") ?? "") &&
+          editorOf(link) !== null,
+        onLongPress: (link) => {
+          const request = sheetRequest(link, {
+            resolve,
+            follow,
+            restore,
+            snapshotDetails: (state) =>
+              snapshotDetails(deps.getSnapshot(), state),
+            moreDetails: deps.peek ? moreDetails : undefined,
+          });
+          if (request) openSheet(request);
+        },
+      })
+    : () => {};
   const host: LinkHost = Object.freeze({
     isAllowedUri: isAllowedLinkUri,
     navigate,
@@ -168,7 +202,78 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
     dispose: () => {
       gestures.dispose();
       hovercard.dispose();
+      stopLongPress();
     },
+  };
+}
+
+/** The editor a link renders in (Tiptap keeps it on its view's DOM). */
+function editorOf(link: Element): Editor | null {
+  const dom = link.closest(".ProseMirror") as
+    | (HTMLElement & { editor?: Editor })
+    | null;
+  const editor = dom?.editor;
+  return editor && !editor.isDestroyed ? editor : null;
+}
+
+interface SheetDeps {
+  resolve(href: string): LinkState | null;
+  follow(href: string, newTab: boolean): void;
+  restore?(docId: string): void;
+  snapshotDetails(state: LinkState): ReturnType<typeof snapshotDetails>;
+  moreDetails?(state: LinkState): ReturnType<typeof linkDetails>;
+}
+
+/** The phone sheet's request for one long-pressed link. */
+function sheetRequest(link: HTMLAnchorElement, deps: SheetDeps) {
+  const editor = editorOf(link);
+  const href = link.getAttribute("href");
+  if (!editor || !href) return null;
+  const state = deps.resolve(href) ?? ({ state: "invalid" } as const);
+  const editable = editor.isEditable;
+  const model: LinkCardModel = {
+    state,
+    linkText: linkTextOf(link),
+    details:
+      state.state === "here"
+        ? { path: [], heading: hereHeading(editor, state.tocId) }
+        : (deps.snapshotDetails(state) ?? { path: [] }),
+  };
+  const restore = deps.restore;
+  const handlers = {
+    open: (newTab: boolean) => deps.follow(href, newTab),
+    copy: () => {
+      void copyToClipboard(href);
+    },
+    restore:
+      state.state === "in_trash" && restore
+        ? () => restore(state.docId)
+        : undefined,
+    useCurrentTitle: editable
+      ? (title: string) => {
+          replaceLinkText(editor, link, title);
+        }
+      : undefined,
+    removeLink: editable
+      ? () => {
+          removeLinkAt(editor, link);
+        }
+      : undefined,
+  };
+  const page =
+    editor.view.dom.closest<HTMLElement>(".app-shell, .dk-shell, .h-app") ??
+    (editor.view.dom as HTMLElement);
+  return {
+    model,
+    actionsFor: (next: LinkCardModel) => sheetGroups(next, handlers, editable),
+    // Editing: back to the editor, the selection unchanged. Reading: the
+    // link itself.
+    returnFocus: editable ? (editor.view.dom as HTMLElement) : link,
+    page,
+    moreDetails:
+      deps.moreDetails && state.state !== "here"
+        ? deps.moreDetails(state)
+        : undefined,
   };
 }
 

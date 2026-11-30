@@ -34,6 +34,7 @@ import { useEffect, useRef, useState } from "react";
 import { LibraryProvider } from "@/components/library/library-context";
 import { LibrarySidebar } from "@/components/library/library-sidebar";
 import { LinkedFrom } from "@/components/library/linked-from";
+import { openLinkSheet } from "@/components/links/link-sheet";
 import { announce } from "@/lib/announce";
 import { docHref, hereHref } from "@/lib/links/doc-link";
 import { createIconRefresher } from "@/lib/links/icon-refresh";
@@ -351,6 +352,8 @@ export function LinksHarness() {
       peek: async (id, tocId) => ({
         heading: tocId ? headingIn(CONTENT[id], tocId) : null,
       }),
+      // A long-press on a touch screen opens the card as a sheet.
+      openSheet: openLinkSheet,
       restore: (id) => {
         const entry = index.snapshot().trashed?.find((doc) => doc.id === id);
         if (entry) void index.restore([{ id, title: entry.title }]);
