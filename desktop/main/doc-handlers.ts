@@ -72,7 +72,7 @@ export type DocHandlerDeps = {
    */
   openWindow?: (windowId: number, docId: string) => Promise<boolean>;
   /** The window now shows `docId` (main reopens it after a reload). */
-  showDocument?: (windowId: number, docId: string) => void;
+  showDocument?: (windowId: number, docId: string | null) => void;
   /** Sends `doc.renameRequested` to the holder; false if it is gone. */
   sendRenameRequest?: (windowId: number, request: RenameRequest) => boolean;
   /** Main's diagnostics ring (refusals, a window out of its library budget). */
@@ -365,7 +365,7 @@ function createRawHandlers(
     "app.showDocument": typed(
       "app.showDocument",
       async (windowId, { docId }) => {
-        const refused = requireHolder(docId, windowId);
+        const refused = docId === null ? null : requireHolder(docId, windowId);
         if (refused) return refused;
         deps.showDocument?.(windowId, docId);
         return ok(null);

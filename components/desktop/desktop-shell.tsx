@@ -73,10 +73,11 @@ export interface DesktopShellProps {
   /** Opens a document in its own window (`app.openWindow`). */
   openInNewWindow(id: string): void;
   /**
-   * The window now shows `id` (`app.showDocument`), so a reload or a
-   * renderer crash reopens it rather than the window's first document.
+   * The window now shows `id`, or a list when null (`app.showDocument`),
+   * so a reload or a renderer crash reopens what it shows rather than the
+   * window's first document.
    */
-  showDocument?(id: string): void;
+  showDocument?(id: string | null): void;
 }
 
 function readLastDoc(): string | null {
@@ -244,6 +245,13 @@ export function DesktopShell(props: DesktopShellProps) {
     },
     [narrow, openDocument, openInNewWindow],
   );
+
+  // A list (Recent, Trash…): main forgets the document, so a reload or a
+  // crash doesn't bring back one the person has left.
+  const showingList = view.kind === "place";
+  useEffect(() => {
+    if (showingList) showDocument?.(null);
+  }, [showingList, showDocument]);
 
   const onOpenPlace = useCallback(
     (place: LibraryPlace, _target: OpenTarget) => {

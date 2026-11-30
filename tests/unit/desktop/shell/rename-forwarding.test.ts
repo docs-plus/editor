@@ -134,7 +134,7 @@ describe("rename forwarding", () => {
 describe("doc.rename, doc.renamed and app.showDocument through main", () => {
   function handlers() {
     const registry = new OpenDocRegistry();
-    const shown: Array<[number, string]> = [];
+    const shown: Array<[number, string | null]> = [];
     const requests: Array<[number, RenameRequest]> = [];
     const { handlers: raw, forgetWindow } = createDocHandlers({
       registry,
@@ -165,6 +165,15 @@ describe("doc.rename, doc.renamed and app.showDocument through main", () => {
       value: null,
     });
     expect(shown).toEqual([[A, DOC]]);
+    // A list: main forgets the document, held or not.
+    expect(await raw["app.showDocument"](A, { docId: null })).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(shown).toEqual([
+      [A, DOC],
+      [A, null],
+    ]);
     expect((await raw["app.showDocument"](A, { docId: "not-a-uuid" })).ok).toBe(
       false,
     );

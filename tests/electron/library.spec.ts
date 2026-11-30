@@ -484,6 +484,19 @@ test("a reload reopens the document the window showed, not its first", async () 
   await expect(titleHeading(page)).toHaveText("Second", { timeout: 60_000 });
 });
 
+test("a window that moves to a list forgets its document for a reload", async () => {
+  current = await launch();
+  const page = await firstPage(current.app);
+  await switchToSecond(page);
+  await files(page)
+    .getByRole("button", { name: "Library", exact: true })
+    .click();
+  await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
+  await page.evaluate(() => window.location.reload());
+  await bridgeReady(page);
+  expect(await windowDoc(page)).toBeNull();
+});
+
 test("after a renderer crash the window keeps the document it showed", async () => {
   current = await launch();
   const launched = current;

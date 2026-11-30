@@ -373,11 +373,12 @@ export const calls = {
    */
   "derive.release": { req: obj({}), res: null },
   /**
-   * The document this window now shows (the shell switched to it). Main
-   * reopens it after a reload or a renderer crash instead of the one it
-   * opened the window for. Only a document the window holds.
+   * The document this window now shows (the shell switched to it), or
+   * `null` for a list. Main reopens it after a reload or a renderer crash
+   * instead of the one it opened the window for. Only a document the
+   * window holds.
    */
-  "app.showDocument": { req: docId, res: null },
+  "app.showDocument": { req: obj({ docId: nullable(uuid) }), res: null },
   /**
    * Renames a document through the window that holds it (G4): main sends
    * that window `doc.renameRequested` and answers with its reply, without

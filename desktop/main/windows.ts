@@ -52,10 +52,10 @@ export class WindowManager {
   }
 
   /**
-   * The window now shows `docId` (`app.showDocument`): a reload or a
+   * The window now shows `docId`, or a list when null (`app.showDocument`): a reload or a
    * renderer crash reopens it, not the one main opened the window for.
    */
-  setDoc(windowId: number, docId: string): void {
+  setDoc(windowId: number, docId: string | null): void {
     if (this.docs.has(windowId)) this.docs.set(windowId, docId);
   }
 
