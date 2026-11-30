@@ -32,6 +32,11 @@ since the previous tag.
 - **Reading mode allows comments:** reading mode blocks text edits but
   comments still post, reply and resolve (§6.2); an e2e case checks the
   text stays untouched.
+- **Fixes:** with Hide Comments on, Comment opens the draft in the
+  panel (there is no rail to hold it); the count button comes back when
+  the row is re-created (crossing the phone width and back); the
+  Resolved count counts resolved threads directly; Hide Comments applies
+  as the controller attaches, so highlights never flash.
 - **Fix:** clicking a button on an inactive card no longer misses when
   activating it would collapse the previous card's reply field under
   the pointer.

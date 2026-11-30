@@ -28,23 +28,36 @@ export function CommentCount({
 }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
 
+  // The row is re-created when the window crosses the phone breakpoint
+  // and back: watch the pane and put the group back in the new row.
   useEffect(() => {
-    const toolbar = wrapper.querySelector<HTMLElement>(
-      ':scope > [role="toolbar"]',
-    );
-    if (!toolbar) return;
-    const group = document.createElement("div");
-    group.setAttribute("role", "group");
-    group.setAttribute("aria-label", COMMENT_COPY.panel);
-    group.setAttribute("data-toolbar-group", "comments");
-    group.className = "cm-count-group";
-    toolbar.insertBefore(
-      group,
-      toolbar.querySelector(':scope > [data-toolbar-group="theme"]'),
-    );
-    setSlot(group);
+    let group: HTMLElement | null = null;
+    const place = () => {
+      const toolbar = wrapper.querySelector<HTMLElement>(
+        ':scope > [role="toolbar"]',
+      );
+      if (group?.isConnected && group.parentElement === toolbar) return;
+      group?.remove();
+      group = null;
+      if (toolbar) {
+        group = document.createElement("div");
+        group.setAttribute("role", "group");
+        group.setAttribute("aria-label", COMMENT_COPY.panel);
+        group.setAttribute("data-toolbar-group", "comments");
+        group.className = "cm-count-group";
+        toolbar.insertBefore(
+          group,
+          toolbar.querySelector(':scope > [data-toolbar-group="theme"]'),
+        );
+      }
+      setSlot(group);
+    };
+    place();
+    const watch = new MutationObserver(place);
+    watch.observe(wrapper, { childList: true });
     return () => {
-      group.remove();
+      watch.disconnect();
+      group?.remove();
       setSlot(null);
     };
   }, [wrapper]);

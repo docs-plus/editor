@@ -58,6 +58,20 @@ const IDENTITY: CommentsLayerProps["identity"] = {
   load: loadIdentityDialog,
 };
 
+/**
+ * Hide Comments in this tab (`sessionStorage` `tinydocy-window`, written by
+ * the layer's `components/comments/hidden.ts`). Read inline: a module both
+ * this chunk and the lazy layer import would split the editor chunk.
+ */
+function hiddenInThisTab(): boolean {
+  try {
+    const slot = JSON.parse(sessionStorage.getItem("tinydocy-window") ?? "{}");
+    return slot?.v === 1 && slot.hideComments === true;
+  } catch {
+    return false;
+  }
+}
+
 /** The sharer, or the owner of a Local or library document (§6.1). */
 const managesAll = ({ role, kind }: { role: CommentRole; kind: string }) =>
   role === "owner" || (kind !== "share" && role !== "view");
@@ -96,7 +110,12 @@ export function CommentsMount({
       lineage: comments.lineage,
       canComment: () => canComment(gateRef.current),
       canManageAll: () => managesAll(gateRef.current),
-      onAttach: setController,
+      onAttach: (attached) => {
+        // Hide Comments applies before the first paint, not once the layer
+        // loads (it owns the slot; read here inline so no module is shared).
+        if (hiddenInThisTab()) attached.setHidden(true);
+        setController(attached);
+      },
     });
     const offIntent = onUiIntent(editor, (intent) => {
       if (!intent.type.startsWith("comment")) return false;

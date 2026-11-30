@@ -170,6 +170,8 @@ export function CommentsLayer({
   const surface = geometry
     ? surfaceFor(geometry.rightSpace, geometry.viewportWidth)
     : "highlights";
+  // Hidden comments have no rail: the draft opens in the panel instead.
+  const railShown = surface === "rail" && !hidden;
   const canWrite = canComment();
   const blocked = canWrite ? null : blockedCopy(role, readOnlyReason);
 
@@ -303,8 +305,8 @@ export function CommentsLayer({
 
   // The draft opens at the top of the panel when there is no rail.
   useEffect(() => {
-    if (draftOpen && geometry && surface !== "rail") openPanel(null);
-  }, [draftOpen, geometry, surface, openPanel]);
+    if (draftOpen && geometry && !railShown) openPanel(null);
+  }, [draftOpen, geometry, railShown, openPanel]);
 
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -520,7 +522,7 @@ export function CommentsLayer({
             : openPanel(active ?? order[0] ?? null)
         }
       />
-      {surface === "rail" && geometry && !hidden && (
+      {railShown && geometry && (
         <CommentsRail
           left={geometry.railLeft}
           order={order}
@@ -555,7 +557,7 @@ export function CommentsLayer({
           detached={snapshot.detached}
           active={active}
           focus={panelFocus}
-          draft={surface === "rail" ? null : draftCard}
+          draft={railShown ? null : draftCard}
           ctx={ctx}
           blocked={blocked}
           top={geometry?.panelTop ?? 0}
@@ -568,7 +570,7 @@ export function CommentsLayer({
           onToggleHidden={() => setHidden(!hidden)}
           onClose={() => {
             setPanelOpen(false);
-            if (draftOpen && surface !== "rail") closeDraft();
+            if (draftOpen && !railShown) closeDraft();
             view.focus();
           }}
         />
