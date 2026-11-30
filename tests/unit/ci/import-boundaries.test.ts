@@ -116,6 +116,8 @@ const LIB_ALLOWED = [
   /^lib\/library\/tag-rules\.ts$/,
   // The derive version, a constant (LK4a).
   /^lib\/links\/derive-version\.ts$/,
+  // The share deep link and fragment grammar the argv filter reads (S5b).
+  /^lib\/sharing\/(deep-link|link|share-name)\.ts$/,
 ];
 
 describe("desktop/storage", () => {

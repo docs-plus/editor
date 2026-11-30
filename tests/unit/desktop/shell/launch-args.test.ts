@@ -73,6 +73,53 @@ describe("parseLaunchArgs", () => {
     expect(refused).toBe(bad.length);
   });
 
+  test("keeps the server of a share deep link (S5b)", () => {
+    const e = "AAECAwQFBgcICQoLDA0ODw";
+    const share = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b";
+    const { intents, refused } = parseLaunchArgs(
+      [
+        `tinydocy://open?server=tiny.docs.plus&id=${share}#e=${e}`,
+        `tinydocy://open?server=self.example:8443&id=${share}#e=${e}`,
+        `tinydocy://open?server=tiny.docs.plus&id=${share}#k=next`,
+        `tinydocy://open?server=tiny.docs.plus&id=${share}`,
+        "tinydocy://open?server=tiny.docs.plus&id=nope#e=x",
+      ],
+      options,
+    );
+    expect(refused).toBe(1);
+    expect(intents).toEqual([
+      {
+        kind: "openShare",
+        link: {
+          kind: "join",
+          server: "tiny.docs.plus",
+          shareId: share,
+          role: "edit",
+          secret: e,
+        },
+      },
+      {
+        kind: "openShare",
+        link: { kind: "other_server", server: "self.example:8443" },
+      },
+      {
+        kind: "openShare",
+        link: { kind: "newer", server: "tiny.docs.plus", shareId: share },
+      },
+      {
+        kind: "openShare",
+        link: { kind: "incomplete", server: "tiny.docs.plus", shareId: share },
+      },
+    ]);
+    // A build configured for another default host joins only that one.
+    expect(
+      classifyArg(`tinydocy://open?server=localhost:4291&id=${share}#e=${e}`, {
+        ...options,
+        shareHost: "localhost:4291",
+      }),
+    ).toMatchObject({ kind: "openShare", link: { kind: "join" } });
+  });
+
   test("skips switches silently (Chromium, Playwright)", () => {
     const { intents, refused } = parseLaunchArgs(
       ["--inspect=0", "--remote-debugging-port=0", "--no-sandbox"],
@@ -132,6 +179,8 @@ describe("parseLaunchArgs", () => {
       if (result.kind === "openDoc") expect(result.docId).toBe(id);
       if (result.kind === "openFile")
         expect(existing.has(result.path)).toBe(true);
+      if (result.kind === "openShare")
+        expect(result.link.kind).not.toBe("join");
     }
   });
 });
