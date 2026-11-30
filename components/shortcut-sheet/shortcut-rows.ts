@@ -10,6 +10,7 @@ import {
   type AppKeyGroup,
   type AppKeyTarget,
 } from "@/lib/app-keymap";
+import { TAB_BAR_SHORTCUTS, type TabBarCommand } from "@/lib/app-shortcuts";
 import type {
   ActionGroup,
   AnyAction,
@@ -64,12 +65,30 @@ export interface SheetSection {
   rows: SheetRow[];
 }
 
+const TAB_LABELS: Readonly<Record<TabBarCommand, string>> = {
+  newTab: "New tab",
+  closeTab: "Close tab",
+  previousTab: "Previous tab",
+  nextTab: "Next tab",
+};
+
+/**
+ * Tab keys a browser keeps for itself: ⌘T and ⌘W open and close the
+ * browser's tab, so the sheet lists them only in the installed app.
+ */
+const BROWSER_TAB_KEYS: ReadonlySet<TabBarCommand> = new Set([
+  "newTab",
+  "closeTab",
+]);
+
 export function buildShortcutSections(input: {
   actions: readonly AnyAction[];
   target: AppKeyTarget;
   mac: boolean;
+  /** The web app runs installed (no browser tab around it). */
+  standalone?: boolean;
 }): SheetSection[] {
-  const { actions, target, mac } = input;
+  const { actions, target, mac, standalone = false } = input;
   const byGroup = new Map<SheetGroup, SheetRow[]>(
     SHEET_GROUPS.map((group) => [group, []]),
   );
@@ -98,6 +117,19 @@ export function buildShortcutSections(input: {
       combo,
     });
   }
+  // The sandbox's tab bar (web only), from its own key table.
+  if (target === "web")
+    for (const [command, combo] of Object.entries(TAB_BAR_SHORTCUTS) as [
+      TabBarCommand,
+      string,
+    ][]) {
+      if (!standalone && BROWSER_TAB_KEYS.has(command)) continue;
+      byGroup.get("Documents and tabs")?.push({
+        key: `tab:${command}`,
+        label: TAB_LABELS[command],
+        combo,
+      });
+    }
   byGroup.get("Markdown you can type")?.push(...markdown);
   return SHEET_GROUPS.map((group) => ({
     group,

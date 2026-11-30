@@ -5,6 +5,9 @@
  * keyboard shortcut sheet for its rows, so the two can't drift. Editor keys
  * stay in the action registry (`lib/editor-actions`).
  *
+ * The web's tab keys are the tab bar's own (`TAB_BAR_SHORTCUTS` in
+ * `lib/app-shortcuts.ts`); the sheet reads them there.
+ *
  * Dependency-free (types only), so main, the app shell and the lazy sheet
  * can all import it.
  */
@@ -29,7 +32,6 @@ export interface AppKey {
 
 const both: readonly AppKeyTarget[] = ["desktop", "web"];
 const desktop: readonly AppKeyTarget[] = ["desktop"];
-const web: readonly AppKeyTarget[] = ["web"];
 
 /**
  * ProseMirror notation (`Mod` is ⌘ on macOS, Ctrl elsewhere; `Meta` is ⌘
@@ -76,38 +78,6 @@ export const APP_KEYMAP = [
     mac: "Mod-w",
     other: "Mod-w",
     targets: desktop,
-  },
-  {
-    id: "tab.new",
-    label: "New tab",
-    group: "Documents and tabs",
-    mac: "Mod-t",
-    other: "Mod-t",
-    targets: web,
-  },
-  {
-    id: "tab.close",
-    label: "Close tab",
-    group: "Documents and tabs",
-    mac: "Mod-w",
-    other: "Mod-w",
-    targets: web,
-  },
-  {
-    id: "tab.previous",
-    label: "Previous tab",
-    group: "Documents and tabs",
-    mac: "Mod-Shift-[",
-    other: "Mod-Shift-[",
-    targets: web,
-  },
-  {
-    id: "tab.next",
-    label: "Next tab",
-    group: "Documents and tabs",
-    mac: "Mod-Shift-]",
-    other: "Mod-Shift-]",
-    targets: web,
   },
   {
     id: "find.open",

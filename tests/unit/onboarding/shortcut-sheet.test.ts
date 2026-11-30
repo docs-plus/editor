@@ -9,6 +9,7 @@ import {
   spokenCombo,
 } from "@/components/shortcut-sheet/shortcut-rows";
 import { APP_KEYMAP, type AppKey, toAccelerator } from "@/lib/app-keymap";
+import { TAB_BAR_SHORTCUTS } from "@/lib/app-shortcuts";
 import { editorActions } from "@/lib/editor-actions";
 import { formatKeyCombo } from "@/lib/editor-actions/key-combo";
 
@@ -70,15 +71,33 @@ describe("buildShortcutSections", () => {
     },
   );
 
-  test("web lists the tab keys, desktop the window's", () => {
-    const keys = (target: "web" | "desktop") =>
-      buildShortcutSections({ actions, target, mac: true })
+  test("web lists the tab bar's keys, desktop the window's", () => {
+    const keys = (target: "web" | "desktop", standalone = false) =>
+      buildShortcutSections({ actions, target, mac: true, standalone })
         .flatMap((s) => s.rows)
         .map((r) => r.key);
-    expect(keys("web")).toContain("app:tab.close");
+    // ⌘T and ⌘W belong to the browser, except in the installed app.
+    expect(keys("web")).toEqual(
+      expect.arrayContaining(["tab:previousTab", "tab:nextTab"]),
+    );
+    expect(keys("web")).not.toContain("tab:closeTab");
+    expect(keys("web", true)).toContain("tab:closeTab");
     expect(keys("web")).not.toContain("app:doc.new");
     expect(keys("desktop")).toContain("app:doc.new");
-    expect(keys("desktop")).not.toContain("app:tab.close");
+    expect(keys("desktop")).not.toContain("tab:nextTab");
+  });
+
+  test("the tab rows are TAB_BAR_SHORTCUTS, so they can't drift", () => {
+    const rows = buildShortcutSections({
+      actions,
+      target: "web",
+      mac: true,
+      standalone: true,
+    })
+      .flatMap((s) => s.rows)
+      .filter((r) => r.key.startsWith("tab:"));
+    for (const [command, combo] of Object.entries(TAB_BAR_SHORTCUTS))
+      expect(rows.find((r) => r.key === `tab:${command}`)?.combo).toBe(combo);
   });
 
   test("Markdown rows come from the registry's hints", () => {

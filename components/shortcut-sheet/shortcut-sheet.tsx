@@ -28,10 +28,23 @@ export interface ShortcutSheetProps {
   onClose: () => void;
 }
 
+/** The installed web app (no browser tab of its own around it). */
+const standalone = () =>
+  typeof window.matchMedia === "function" &&
+  window.matchMedia(
+    "(display-mode: standalone), (display-mode: window-controls-overlay)",
+  ).matches;
+
 export function ShortcutSheet({ target, mac, onClose }: ShortcutSheetProps) {
   const [query, setQuery] = useState("");
   const sections = useMemo(
-    () => buildShortcutSections({ actions: editorActions.list(), target, mac }),
+    () =>
+      buildShortcutSections({
+        actions: editorActions.list(),
+        target,
+        mac,
+        standalone: standalone(),
+      }),
     [target, mac],
   );
   const shown = (row: SheetRow) =>
@@ -86,8 +99,15 @@ export function ShortcutSheet({ target, mac, onClose }: ShortcutSheetProps) {
                     <dt>{row.label}</dt>
                     <dd>
                       {row.combo ? (
-                        <kbd dir="ltr" aria-label={spokenCombo(row.combo, mac)}>
-                          {formatKeyCombo(row.combo, mac)}
+                        // The glyphs for the eye, the keys in words for a
+                        // screen reader ("Command Shift 7", §5.3).
+                        <kbd dir="ltr">
+                          <span aria-hidden="true">
+                            {formatKeyCombo(row.combo, mac)}
+                          </span>
+                          <span className="shortcut-sheet-sr">
+                            {spokenCombo(row.combo, mac)}
+                          </span>
                         </kbd>
                       ) : (
                         <kbd dir="ltr" className="shortcut-sheet-md">

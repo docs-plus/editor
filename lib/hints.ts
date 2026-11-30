@@ -29,13 +29,25 @@ export type HintId = (typeof HINT_IDS)[number];
 const isHintId = (value: unknown): value is HintId =>
   (HINT_IDS as readonly unknown[]).includes(value);
 
-export const HINTS_CHOICE: ChoiceSpec<readonly HintId[]> = {
+/**
+ * Stored ids: any short list of strings, so an id a newer build added (or
+ * one this build dropped) never makes every seen hint show again; reads
+ * keep only the ids this build knows ({@link seenHints}).
+ */
+export const HINTS_CHOICE: ChoiceSpec<readonly string[]> = {
   slot: "hints",
   maxRecent: 0,
-  validate: (value: unknown): value is readonly HintId[] =>
-    Array.isArray(value) && value.every(isHintId),
+  validate: (value: unknown): value is readonly string[] =>
+    Array.isArray(value) &&
+    value.length <= 32 &&
+    value.every((id) => typeof id === "string" && id.length <= 32),
   fallback: [],
 };
+
+/** The hints already shown, as ids this build knows. */
+export function seenHints(): HintId[] {
+  return readChoice(HINTS_CHOICE).last.filter(isHintId);
+}
 
 /** At most one hint per window this often (§2.1). */
 export const HINT_INTERVAL_MS = 10 * 60_000;
@@ -75,14 +87,16 @@ export function showHintOnce(
   action?: NoticeAction,
 ): boolean {
   if (shownHere.has(id)) return false;
-  if (readChoice(HINTS_CHOICE).last.includes(id)) return false;
+  if (seenHints().includes(id)) return false;
   const at = now();
   if (at < heldUntil || at - lastShownAt < HINT_INTERVAL_MS || busy())
     return false;
   shownHere.add(id);
   lastShownAt = at;
-  const seen = readChoice(HINTS_CHOICE).last;
-  rememberChoice(HINTS_CHOICE, [...seen.filter((s) => s !== id), id]);
+  rememberChoice(HINTS_CHOICE, [
+    ...seenHints().filter((seen) => seen !== id),
+    id,
+  ]);
   announce(message, action ? { action } : {});
   return true;
 }

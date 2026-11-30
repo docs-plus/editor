@@ -49,7 +49,9 @@ test.describe("Keyboard shortcut sheet", () => {
     // Editor rows from the registry, app rows from the keymap (web: tabs).
     for (const group of ["Text", "Lists", "Find", "Markdown you can type"])
       await expect(sheet.getByRole("heading", { name: group })).toBeVisible();
-    await expect(sheet.getByText("Close tab", { exact: true })).toBeVisible();
+    // ⌘W closes the browser's tab: listed only in the installed app.
+    await expect(sheet.getByText("Next tab", { exact: true })).toBeVisible();
+    await expect(sheet.getByText("Close tab", { exact: true })).toHaveCount(0);
     await expect(sheet.getByText("New document", { exact: true })).toHaveCount(
       0,
     );
