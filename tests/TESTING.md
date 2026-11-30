@@ -206,7 +206,7 @@ What WebKit does differently, and how the specs handle it:
 
 ### Firefox (Gecko)
 
-The `firefox` project (test strategy Q7, the only one) runs the chromium suite in Firefox, except the phone bar's `mobile-bar*` specs: Playwright's Firefox cannot emulate a phone (`isMobile`, a meta viewport), and phones run on Chromium and WebKit. The nightly workflow runs it in 4 shards (`firefox` in `nightly.yml`); run it by hand before a change that touches selection, focus, paste or right-to-left text:
+The `firefox` project (test strategy Q7, the only one) runs the chromium suite in Firefox, except the phone bar's `mobile-bar*` specs: Playwright's Firefox cannot emulate a phone (`isMobile`, a meta viewport), and phones run on Chromium and WebKit. Other specs with an `isMobile` describe still run there, but Firefox ignores `isMobile`, so they check touch at a narrow viewport, not phone behaviour. The nightly workflow runs it in 4 shards on the 03:41 run only (`firefox` in `nightly.yml`). It is **informational until it has a green week**: the job has `continue-on-error`, so a red shard leaves the night green, and `scripts/nightly-streak.ts` lists it in `INFORMATIONAL_JOBS` so it never decides a streak day; remove both together. Run it by hand before a change that touches selection, focus, paste or right-to-left text:
 
 ```bash
 bun playwright install firefox   # once
@@ -216,7 +216,7 @@ CI= bun playwright test --project=firefox --workers=3
 What Firefox does differently, and how the specs handle it:
 
 - **No DevTools protocol or clipboard permissions, and forced colours checked in Chromium only.** The same skips as WebKit ("CDP only", `NO_FORCED_COLOURS`: Gecko maps forced colours its own way, which axe's contrast check misreads), plus the clipboard-permission copy test and the IME specs that drive composition through CDP.
-- **Playwright's Gecko build segfaults on some role queries.** Reading named groups in an open menu or the palette through the role engine (`getByRole("group", { name }).getByRole("option").evaluateAll(...)`) crashes the content process ("Page crashed"); plain DOM reads don't. The four affected cases skip with `GECKO_ROLE_CRASH` (`helpers/a11y.ts`) until Playwright fixes it.
+- **Playwright's Gecko build segfaults on some role queries.** Reading named groups in an open menu or the palette through the role engine (`getByRole("group", { name }).getByRole("option").evaluateAll(...)`) crashes the content process ("Page crashed"); plain DOM reads don't. The affected cases (the palette's two axe tests and its rows test, and the ⋯ menu's groups test) skip with `GECKO_ROLE_CRASH` (`helpers/a11y.ts`) until Playwright fixes it.
 - **Rounded corners hit-test strictly.** A click just outside a rounded panel lands on its parent. That found a real bug: the selection bubble's root let such a click take focus out of the editor.
 - **Autoscroll.** A middle-click over text starts Gecko's autoscroll (Playwright's build turns it on), and the next click only ends it, so a spec that middle-clicks a link would lose its following click. The project sets `general.autoScroll: false`.
 - **Computed styles serialize differently** (`font-family` without quotes, fractional heights), so `page-classic-styles.spec.ts`, whose snapshot is Chromium's, runs on chromium only.

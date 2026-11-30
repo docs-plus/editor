@@ -29,7 +29,10 @@ Gecko, run nightly in 4 shards (the `firefox` job in `nightly.yml`).
 - **Tests:** synthetic paste and copy events go through one helper
   (`tests/e2e/helpers/clipboard-event.ts`). Gecko's `ClipboardEvent`
   constructor drops `clipboardData`, so those pastes were empty there.
-- **CI:** the nightly `firefox` job is new; pull requests are unchanged.
+- **CI:** the nightly `firefox` job is new, on the 03:41 run only, and
+  informational until it has a green week: `continue-on-error`, and the
+  nightly streak ignores it (`INFORMATIONAL_JOBS`). Pull requests are
+  unchanged.
   The web library's `browsers` job (WebKit and Firefox on every pull
   request) waits for W2's library specs.
 
