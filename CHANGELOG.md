@@ -9,6 +9,24 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop release smoke: close the app only once it has a window
+
+The Windows release smoke failed once in batch #214: the app did not exit
+within 20 s of `taskkill`. The smoke sent the close as soon as
+`library.sqlite` appeared, plus a 1.5 s inspector check. With a deep link
+the first window opens only after storage confirms the document. On a cold
+runner that can come later, and `taskkill` without `/F` then has no window
+to post WM_CLOSE to, so nothing asked the app to quit. Once a window
+exists, the app's close path is bounded (3 s window flush, 6 s quit
+watchdog; it normally closes in about 320 ms).
+
+- **Tests:** on Windows `desktop/build/release-smoke.ts` waits (up to 30 s)
+  for a visible window before the close, checks `taskkill`'s answer, and
+  prints the process state if the app still doesn't exit: a hung main thread
+  (`Responding` false) or a close that never reached a window.
+
+**Deploy:** none.
+
 ### Heading extensions: portable folders, app names as options
 
 The heading stack (fold, filter, drag, scale) and its `extensions/shared`
