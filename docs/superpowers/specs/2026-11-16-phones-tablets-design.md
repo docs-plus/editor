@@ -350,6 +350,7 @@ Keep today's behaviour: opens on a typed "/", taps keep the keyboard up, 44 px r
 - **Risk:** Gboard suggestions and autocorrect are where ProseMirror's Android bugs live (Enter with a bolded suggestion, duplicated text after a 5 s pause). Our `prosemirror-view` is 1.42.9, after the published fixes. M18 runs the IME list (§5.8) with autocorrect on before M19 merges; if a data-corrupting bug appears, M19 ships `autocapitalize="sentences"` alone and leaves `autocorrect="off"`.
 - **iOS Smart Punctuation** curls quotes and dashes at the keyboard, independent of the D20 smart-quotes switch and of `autocorrect` **[device: confirm it ignores `autocorrect="off"` inside code]**. If it curls quotes in code, the code-block docs say so; we don't fight the OS. The preferences design notes that Smart Punctuation ignores the D20 smart-quotes switch (v8).
 - **Bytes:** the root attributes cost nothing extra (strings change). The code-block and inline-code attributes add a few bytes to the editor chunk **[measure in M19]**; they go on the D23 ledger as D41's attributes line (≤ 40 B).
+- **As built (M19):** `lib/prose-typing.ts` picks the attributes once per build from `NEXT_PUBLIC_PROSE_AUTOCORRECT` (inlined by `next.config.ts`): `off` (the default, today's `autocorrect="off"` and `autocapitalize="off"`), `caps` (`autocapitalize="sentences"`, autocorrect stays off: the fallback above) or `on` (`sentences` and the browser's autocorrect). With `caps` or `on`, inline code and code blocks get `autocorrect="off"`, `autocapitalize="off"` and `spellcheck="false"` through `HTMLAttributes`. The desktop build ignores the flag. **It ships off** because M18 hasn't run: the owner sets it at build time once the §5.8 list passes (`caps` if it finds corruption with autocorrect on). Measured with clean builds on `f3f33b1`: +11 B with the flag off, +61 B on (21 B over the 40 B line, added to the ledger in the same PR).
 
 ### 5.8 IME composition with Yjs
 
@@ -366,6 +367,19 @@ Keep today's behaviour: opens on a typed "/", taps keep the keyboard up, 44 px r
   5. Dictation (iOS microphone key, Gboard voice).
   6. Undo after each, with the bar's ↶.
   Pass: the text equals what was typed on both clients, no duplicated characters, caret where expected.
+- **As built (M19): the composition audit.** Every `dispatch` in the eager editor chunk and its lazy helpers was checked for a path that can run while `view.composing` is true without being the reply to the composing input:
+
+  | Plugin or path | Dispatches | Verdict |
+  |---|---|---|
+  | `render-once` (`CollaborationRenderOnce`, `NodeViewsRenderOnce`, `CaretBlockVisible`) | None (render and decorations only) | Clean |
+  | TOC (`FastTableOfContents`, `toc-id-plugin`) | Ids at create, before any input; later ids in `appendTransaction`, which already skips composition transactions | Clean |
+  | `slash-trigger` | State only; `closeSlash` runs from a menu pick or Esc | Clean |
+  | Action preview | Meta-only, from a swatch hover (no hover on touch) | Clean |
+  | Heading fold | The animation end, a meta-only transaction on a 400 ms timer | **Fixed:** the timer waits while `view.composing` and tries again (unit test in `heading-fold-unfold.test.ts`) |
+  | Markdown paste (lazy rule) | The replay, when the worker answers up to 150 ms after the paste | **Fixed:** `afterComposition()` holds the replay until `compositionend`; the paste point keeps being mapped meanwhile (unit test in `markdown-paste.test.ts`) |
+  | Find, heading filter, block move, fold toggles, link and media popovers | From a click, a key or a field outside the editor | Clean (a tap or a key in another field ends the composition first) |
+  | Third party: `UniqueID`'s first fill on the provider's `synced` | `setNodeMarkup` on blocks without ids, once per load | Left to M18: it can land mid-composition only when the writer types before the first sync; a fix needs an upstream change |
+  | Third party: `y-tiptap` remote updates | Every remote change | The §5.8 risk itself; M18 tests it (item 2) |
 
 ### 5.9 Undo and redo by gesture
 
@@ -373,6 +387,7 @@ Keep today's behaviour: opens on a typed "/", taps keep the keyboard up, 44 px r
 - **iOS shake to undo and three-finger swipe / tap:** routed to the editor's undo. A tiny eager handler in the editor chunk listens to `beforeinput` with `inputType` `historyUndo` or `historyRedo`, calls `preventDefault()`, and runs the Yjs `undo`/`redo` command. This is the same contract `prosemirror-history` implements for non-collaborative editors.
 - **Before building:** M18 records what iOS 26 Safari and Chrome Android actually send for these gestures in a Tiptap + Collaboration editor, and whether native undo changes the DOM today. If nothing is sent, M19 drops the handler.
 - **Bytes:** an estimated 60–80 B gz **[estimate]**. **D41:** a conditional ledger line of ≤ 80 B, spent only if M18 shows native undo mutates the DOM.
+- **As built (M19): not built.** M18 hasn't recorded what the gestures send, and D41 spends the 80 B only on that evidence. If M18 shows native undo reaches the DOM, the handler is a follow-up PR on the same line.
 
 ### 5.10 iPad with a hardware keyboard or trackpad
 

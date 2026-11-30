@@ -9,6 +9,24 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Phones M19: writing on phone keyboards (dark)
+
+#### Added
+
+- **`NEXT_PUBLIC_PROSE_AUTOCORRECT`** (build time, `off` by default;
+  phones and tablets design §5.7, PR M19): `on` lets a phone keyboard
+  autocorrect prose and capitalise sentences, `caps` capitalises only.
+  Either way inline code and code blocks are never corrected,
+  capitalised or spellchecked. The desktop build ignores it. It stays
+  off until the M18 real-device checks (§5.8) pass. Editor chunk group
+  +11 B gz off, +61 B on (ledger raised by the 21 B over M19's line).
+
+#### Fixed
+
+- **IME composition (§5.8 audit):** a heading fold's animation end and a
+  Markdown paste whose conversion finishes mid-word no longer dispatch
+  into a phone keyboard's composition; both wait for it to end.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
