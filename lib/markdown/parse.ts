@@ -43,10 +43,56 @@ export interface MarkdownPasteParser extends MarkdownParser {
 }
 
 /**
- * Longest plain text the paste rule parses (256 KiB). It runs on the main
- * thread during the paste, so anything longer pastes as plain text.
+ * Longest plain text the paste rule parses (64 KiB). It runs on the main
+ * thread during the paste, so anything longer pastes as plain text: a
+ * 64 KiB list of formatted items still takes about 80 ms in Chromium.
  */
-export const MARKDOWN_PASTE_MAX_CHARS = 256 * 1024;
+export const MARKDOWN_PASTE_MAX_CHARS = 64 * 1024;
+
+/**
+ * Most parse work the paste rule allows on the main thread, in
+ * {@link markdownParseCost} units: at most about 30 ns each (unmatched
+ * `*` runs, the slowest shape measured), so about 30 ms on a desktop and
+ * under ~100 ms on a slower phone.
+ */
+export const MARKDOWN_PASTE_MAX_COST = 1_000_000;
+
+/** A line that starts its own inline run: a blank line or a block marker. */
+const SEGMENT_START =
+  /^ {0,3}(?:$|#{1,6}[ \t]|[-*+][ \t]|\d{1,9}[.)][ \t]|>|```|~~~|\|)/;
+/**
+ * Characters an inline tokenizer may scan ahead from: emphasis, strike and
+ * highlight delimiters, code spans, links and images, autolinks and HTML,
+ * escapes and table pipes.
+ */
+const DELIMITER = /[*_~=`<>[\]!|\\]/g;
+
+/**
+ * An upper bound on the Markdown parser's inline work. The tokenizers try
+ * each emphasis delimiter against the rest of its inline run, so a run
+ * with many unmatched delimiters (`"*a "` repeated) is quadratic: 20 KB
+ * after one `**b**` takes about 3 s, and unmatched backticks, `<`, `[` or
+ * `~~` behave the same, more slowly. The cost is, per run (a paragraph, a
+ * list item, a heading), its special characters times its length. A
+ * formatted README of 20–40 KB stays far below the limit. Linear.
+ */
+export function markdownParseCost(text: string): number {
+  let cost = 0;
+  let length = 0;
+  let delimiters = 0;
+  const flush = () => {
+    cost += delimiters * length;
+    length = 0;
+    delimiters = 0;
+  };
+  for (const line of text.split("\n")) {
+    if (SEGMENT_START.test(line)) flush();
+    length += line.length + 1;
+    delimiters += line.match(DELIMITER)?.length ?? 0;
+  }
+  flush();
+  return cost;
+}
 
 /**
  * Explicit Markdown syntax: a block marker at a line start, or paired
@@ -171,7 +217,9 @@ function hasHtmlBlock(tokens: readonly MarkdownToken[]): boolean {
  * The paste rule (E2): when the clipboard holds only plain text and it
  * parses as Markdown with formatting, the slice to paste; otherwise null,
  * and the editor pastes plain text as it always has. Also null for text
- * over `MARKDOWN_PASTE_MAX_CHARS` and for Markdown with a raw HTML block.
+ * over `MARKDOWN_PASTE_MAX_CHARS`, for text whose parse would be slow
+ * (`markdownParseCost` over `MARKDOWN_PASTE_MAX_COST`) and for Markdown
+ * with a raw HTML block.
  * The slice is opened as deep as it goes, as ProseMirror opens a parsed
  * HTML paste, so one formatted line joins the paragraph at the caret.
  * Returned from `clipboardTextParser`, it then goes through the same
@@ -185,6 +233,8 @@ export function markdownPasteSlice(
 ): Slice | null {
   if (text.length > MARKDOWN_PASTE_MAX_CHARS) return null;
   if (!hasMarkdownSyntax(text)) return null;
+  // Text that would keep the parser busy pastes as plain text instead.
+  if (markdownParseCost(text) > MARKDOWN_PASTE_MAX_COST) return null;
   let fragment: Fragment;
   try {
     if (hasHtmlBlock(parser.instance.lexer(text))) return null;

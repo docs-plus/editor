@@ -9,6 +9,22 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Markdown paste: never freeze the tab on pathological text
+
+- **Web, desktop:** the Markdown paste rule (P2.12) parses on the main
+  thread, and Tiptap's Markdown tokenizers are quadratic on runs of
+  unmatched delimiters: 24 KB of `"*a "` after one `**b**` kept the tab
+  busy for 4.6 s in Chromium, and the rule allowed 256 KiB (minutes).
+  Text whose parse would be slow (`markdownParseCost` over
+  `MARKDOWN_PASTE_MAX_COST`, about 30 ms of work on a desktop) now pastes
+  as plain text at once, and the rule's size cap drops from 256 KiB to
+  64 KiB. Ordinary Markdown, a formatted README of tens of KB included,
+  still pastes formatted. Editor chunk +0 B (the rule is a lazy chunk).
+- **Tests:** unit tests time nine pathological shapes at the cap and check
+  the cost estimate is linear and charged per run; a new e2e spec
+  (`markdown-paste-size.spec.ts`) times the rule through
+  `clipboardTextParser` in Chromium. It fails on `main`.
+
 ### Desktop storage: lock waits, and derived rows without the fsync
 
 Two Windows soak failures on #170 and #171, fixed in the engine.

@@ -10,6 +10,8 @@ import {
   hasMarkdownFormatting,
   hasMarkdownSyntax,
   MARKDOWN_PASTE_MAX_CHARS,
+  MARKDOWN_PASTE_MAX_COST,
+  markdownParseCost,
   markdownPasteSlice,
   parseMarkdownFragment,
 } from "@/lib/markdown/parse";
@@ -265,6 +267,75 @@ describe("markdownPasteSlice (details spec E2)", () => {
     expect(long.length).toBeGreaterThan(MARKDOWN_PASTE_MAX_CHARS);
     expect(markdownPasteSlice(counting, editor.schema, long, MODEL)).toBeNull();
     expect(parsed).toBe(false);
+  });
+});
+
+describe("markdownPasteSlice on text that would keep the parser busy", () => {
+  // The tokenizers try every unmatched delimiter against the rest of its
+  // run: on `main`, 24 KB of `"*a "` after one `**b**` took the rule 4.6 s
+  // in Chromium, and 256 KiB was allowed.
+  const SHAPES: [string, (n: number) => string][] = [
+    ["*", (n) => `**b** ${"*a ".repeat(n)}`],
+    ["**", (n) => `**b** ${"**a ".repeat(n)}`],
+    ["_", (n) => `**b** ${"_a ".repeat(n)}`],
+    ["~~", (n) => `**b** ${"~~a ".repeat(n)}`],
+    ["`", (n) => `**b** ${"`a ".repeat(n)}`],
+    ["[a](", (n) => `**b** ${"[a](".repeat(n)}`],
+    ["![a", (n) => `**b** ${"![a".repeat(n)}`],
+    ["<a", (n) => `**b** ${"<a ".repeat(n)}`],
+    ["lines of *", (n) => `**b**\n${"*a *a *a\n".repeat(n)}`],
+  ];
+
+  it.each(SHAPES)(
+    "declines a run of unmatched %p without parsing it",
+    (_name, make) => {
+      let parsed = false;
+      const counting = {
+        parse: (text: string) => {
+          parsed = true;
+          return parser().parse(text);
+        },
+        instance: parser().instance,
+      };
+      const text = make(20_000).slice(0, MARKDOWN_PASTE_MAX_CHARS - 1);
+      const started = performance.now();
+      expect(
+        markdownPasteSlice(counting, editor.schema, text, MODEL),
+      ).toBeNull();
+      expect(parsed).toBe(false);
+      expect(performance.now() - started).toBeLessThan(100);
+    },
+  );
+
+  it("keeps a formatted README of tens of KB as Markdown", () => {
+    const readme = (
+      "## Section\n\nSome *emphasis* and **strong** text with `code` and " +
+      "[a link](https://example.com).\n\n- one\n- **two**\n- three\n\n"
+    ).repeat(250);
+    expect(markdownParseCost(readme)).toBeLessThan(MARKDOWN_PASTE_MAX_COST);
+    expect(
+      markdownPasteSlice(parser(), editor.schema, readme, MODEL),
+    ).not.toBeNull();
+  });
+
+  it("estimates the cost in linear time", () => {
+    const text = "*a ".repeat(MARKDOWN_PASTE_MAX_CHARS / 3);
+    const started = performance.now();
+    expect(markdownParseCost(text)).toBeGreaterThan(MARKDOWN_PASTE_MAX_COST);
+    expect(performance.now() - started).toBeLessThan(50);
+  });
+
+  it("charges each run, not the whole text", () => {
+    // 1,000 list items with **bold**: each item is its own run.
+    const list = Array.from(
+      { length: 1_000 },
+      (_, i) => `- **item ${i}**`,
+    ).join("\n");
+    expect(markdownParseCost(list)).toBeLessThan(MARKDOWN_PASTE_MAX_COST);
+    // The same delimiters in one paragraph are charged together.
+    expect(markdownParseCost(list.replaceAll("- ", ""))).toBeGreaterThan(
+      MARKDOWN_PASTE_MAX_COST,
+    );
   });
 });
 
