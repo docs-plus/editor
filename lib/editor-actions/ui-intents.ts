@@ -32,7 +32,9 @@ export type UiIntent =
    * Open the Comments panel and focus the active thread, or the first
    * (comments design §11.2; ⌥⌘⇧M, View › Comments, the count button).
    */
-  | { type: "comments.panel" };
+  | { type: "comments.panel" }
+  /** Hide Comments, or show them again (§11.2): this window only. */
+  | { type: "comments.hide" };
 
 /**
  * Return `true` only for an intent this listener handled. D1, D2 and E all

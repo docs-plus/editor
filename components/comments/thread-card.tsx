@@ -213,8 +213,11 @@ export function ThreadCard({
       aria-label={label}
       tabIndex={-1}
       style={style}
-      onFocus={() => {
-        if (!active) ctx.activate(tid);
+      onFocus={(event) => {
+        // Only the card itself: activating on a button's focus would grow
+        // this card and shrink the last active one between mousedown and
+        // click, moving the button out from under the pointer.
+        if (!active && event.target === event.currentTarget) ctx.activate(tid);
       }}
       onMouseDown={(event) => {
         if (!active && !(event.target as HTMLElement).closest("button")) {

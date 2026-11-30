@@ -24,8 +24,9 @@ import type { UiIntent } from "@/lib/editor-actions/ui-intents";
 import { MessageSquareIcon } from "@/lib/icons";
 import type { NameResult, UserIdentity } from "@/lib/user-identity";
 
+import { CommentCount } from "./comment-count";
 import { CommentField } from "./comment-field";
-import { CommentsPanel } from "./comments-panel";
+import { CommentsPanel, type PanelSort, type PanelTab } from "./comments-panel";
 import { blockedCopy, COMMENT_COPY } from "./copy";
 import {
   lineTop,
@@ -33,6 +34,7 @@ import {
   type PageGeometry,
   visibleRange,
 } from "./geometry";
+import { readHidden, writeHidden } from "./hidden";
 import { markerLines, placeCards, surfaceFor } from "./layout";
 import { type CardContext, ThreadCard } from "./thread-card";
 
@@ -66,6 +68,8 @@ export interface CommentsLayerProps {
   role: CommentRole;
   readOnlyReason: string | null;
   identity: CommentsIdentity;
+  /** macOS: ⌥⌘M is bound, so the copy names it. */
+  mac: boolean;
 }
 
 /** Threads placed beyond the viewport on each side (§8: one screen). */
@@ -105,6 +109,13 @@ const sameLines = (a: Map<string, number>, b: Map<string, number>) => {
 
 const DRAFT_ID = "draft";
 
+/** Open threads with no line (Detached): counted, shown only in the panel. */
+const countDetachedOpen = (
+  threads: readonly Thread[],
+  detached: ReadonlySet<Id>,
+) =>
+  threads.filter((thread) => isOpen(thread) && detached.has(thread.tid)).length;
+
 /**
  * The comments UI on one editor (comments design §11, P4.10): the draft
  * card, highlights' tints and activation, the rail, markers and the panel.
@@ -123,6 +134,7 @@ export function CommentsLayer({
   role,
   readOnlyReason,
   identity,
+  mac,
 }: CommentsLayerProps) {
   const snapshot = useSyncExternalStore(
     controller.subscribe,
@@ -136,6 +148,10 @@ export function CommentsLayer({
   const [active, setActiveState] = useState<Id | null>(null);
   const [draftOpen, setDraftOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [tab, setTab] = useState<PanelTab>("open");
+  const [sort, setSort] = useState<PanelSort>("document");
+  // Hide Comments, per window (preferences design: `tinydocy-window`).
+  const [hidden, setHiddenState] = useState(readHidden);
   const [panelFocus, setPanelFocus] = useState<{ id: Id | null; n: number }>({
     id: null,
     n: 0,
@@ -165,6 +181,16 @@ export function CommentsLayer({
     () => new Map(snapshot.threads.map((thread) => [thread.tid, thread])),
     [snapshot],
   );
+
+  const setHidden = useCallback((next: boolean) => {
+    setHiddenState(next);
+    writeHidden(next);
+  }, []);
+
+  // Hidden: no highlights (the controller's layer), no rail, no markers.
+  useLayoutEffect(() => {
+    controller.setHidden(hidden);
+  }, [controller, hidden]);
 
   const setActive = useCallback(
     (tid: Id | null) => {
@@ -218,6 +244,7 @@ export function CommentsLayer({
 
   const openPanel = useCallback((focus: Id | null) => {
     setPanelOpen(true);
+    setTab("open");
     setPanelFocus((last) => ({ id: focus, n: last.n + 1 }));
   }, []);
 
@@ -268,8 +295,11 @@ export function CommentsLayer({
       case "comments.panel":
         openPanel(active ?? order[0] ?? null);
         break;
+      case "comments.hide":
+        setHidden(!hidden);
+        break;
     }
-  }, [request, startDraft, openPanel, active, order]);
+  }, [request, startDraft, openPanel, active, order, hidden, setHidden]);
 
   // The draft opens at the top of the panel when there is no rail.
   useEffect(() => {
@@ -469,7 +499,19 @@ export function CommentsLayer({
 
   return (
     <>
-      {surface === "rail" && geometry && (
+      <CommentCount
+        wrapper={wrapper}
+        count={
+          order.length + countDetachedOpen(snapshot.threads, snapshot.detached)
+        }
+        panelOpen={panelOpen}
+        onOpen={() =>
+          panelOpen
+            ? setPanelOpen(false)
+            : openPanel(active ?? order[0] ?? null)
+        }
+      />
+      {surface === "rail" && geometry && !hidden && (
         <CommentsRail
           left={geometry.railLeft}
           order={order}
@@ -484,6 +526,7 @@ export function CommentsLayer({
       )}
       {surface === "markers" &&
         geometry &&
+        !hidden &&
         createPortal(
           <CommentMarkers
             left={geometry.railLeft - 12}
@@ -507,7 +550,13 @@ export function CommentsLayer({
           ctx={ctx}
           blocked={blocked}
           top={geometry?.panelTop ?? 0}
-          emptyCopy={COMMENT_COPY.emptyOpen}
+          emptyCopy={mac ? COMMENT_COPY.emptyOpenMac : COMMENT_COPY.emptyOpen}
+          tab={tab}
+          onTab={setTab}
+          sort={sort}
+          onSort={setSort}
+          hidden={hidden}
+          onToggleHidden={() => setHidden(!hidden)}
           onClose={() => {
             setPanelOpen(false);
             if (draftOpen && surface !== "rail") closeDraft();
