@@ -54,11 +54,20 @@ since the previous tag.
   build without a test feed, never checks. `allowDowngrade = false` is set
   after the channel setter before every check. electron-updater's
   `x-user-staging-id` header is dropped.
+- **Signed builds only:** Windows and macOS install updates in-app only
+  from a build made with `TINYDOCY_UPDATE_PUBLISHER_NAME` (the signing
+  certificate's subject, set by the signing release job). Windows then
+  requires every downloaded installer's Authenticode signature to name
+  it. Unsigned builds, every Gate 2 build included, offer Download update.
 - **Linux:** an AppImage built with `TINYDOCY_UPDATE_PUBLIC_KEY` installs
   only manifests whose Ed25519 envelope (channel file, feed URL, version,
-  issue time, SHA-512) checks out, and refuses one older than the newest
-  it accepted. A `.deb`, or a build without the key, offers Download
-  update.
+  issue time, expiry, SHA-512) checks out and is not expired. It refuses
+  one older than the newest it accepted (or a different one with the
+  same time), and one issued before the build itself. Signatures last 30
+  days by default (90 at most), so the owner re-signs at least monthly.
+  A `.deb`, or a build without the key, offers Download update. Channel
+  files are read with a size cap enforced while streaming, and verified
+  on the exact bytes received.
 - **Operator tool and runbook:** `bun scripts/update-feed.ts`
   (`keygen`, `sign`, `stage <percent>`, `verify`) and
   [the update feed runbook](docs/operations/desktop-update-feed.md):

@@ -17,10 +17,16 @@ import {
   isForbiddenFeedHost,
   linuxFormat,
   parseFeedUrl,
+  parsePublisherName,
   resolveFeed,
+  updateConfigYaml,
 } from "@/desktop/main/updater/feed-config";
 import {
+  type Accepted,
   MAX_CLOCK_SKEW_MS,
+  MAX_VALIDITY_MS,
+  manifestSha512,
+  parseIsoUtc,
   publicKeyFromBase64,
   rawPublicKeyBase64,
   signManifest,
@@ -132,6 +138,7 @@ describe("feed URL (K8, plan §8.3)", () => {
     buildFeed: FEED,
     testFeed: undefined,
     hasManifestKey: false,
+    publisherName: "docs.plus",
     linuxFormat: "other",
     ...patch,
   });
@@ -170,21 +177,92 @@ describe("feed URL (K8, plan §8.3)", () => {
     expect(linux({ linuxFormat: "other", hasManifestKey: true })).toBe(
       "manual",
     );
-    expect(resolveFeed(inputs({ platform: "win32" })).mode).toBe("in-app");
     expect(linuxFormat("deb\n", "/tmp/a.AppImage")).toBe("deb");
     expect(linuxFormat(null, "/tmp/a.AppImage")).toBe("appimage");
     expect(linuxFormat(null, undefined)).toBe("other");
   });
 
+  test("Windows and macOS install in-app only from a signed build (#240 review)", () => {
+    for (const platform of ["win32", "darwin"] as const) {
+      expect(resolveFeed(inputs({ platform }))).toMatchObject({
+        mode: "in-app",
+        reason: "enabled",
+      });
+      // Unsigned (every Gate 2 build): no Authenticode check on Windows,
+      // and Squirrel.Mac refuses the bundle, so Download update.
+      expect(
+        resolveFeed(inputs({ platform, publisherName: null })),
+      ).toMatchObject({
+        mode: "manual",
+        reason: "unsigned",
+      });
+      expect(
+        resolveFeed(
+          inputs({
+            platform,
+            publisherName: null,
+            testBuild: true,
+            testFeed: "http://127.0.0.1:9/feed/",
+          }),
+        ).mode,
+      ).toBe("manual");
+    }
+    // Linux doesn't depend on it: the manifest key decides.
+    expect(
+      resolveFeed(
+        inputs({
+          platform: "linux",
+          publisherName: null,
+          linuxFormat: "appimage",
+          hasManifestKey: true,
+        }),
+      ).mode,
+    ).toBe("in-app");
+    // A signed build tells NsisUpdater whose Authenticode signature to
+    // require; an unsigned one writes none (and installs nothing).
+    const yaml = (publisherName: string | null) =>
+      Bun.YAML.parse(
+        updateConfigYaml({
+          url: new URL(FEED),
+          testBuild: false,
+          publisherName,
+        }),
+      ) as Record<string, unknown>;
+    expect(yaml('docs.plus, "Inc."')).toEqual({
+      provider: "generic",
+      url: FEED,
+      updaterCacheDirName: "tinydocy-updater",
+      publisherName: ['docs.plus, "Inc."'],
+    });
+    expect(yaml(null).publisherName).toBeUndefined();
+    expect(parsePublisherName("docs.plus, Inc.")).toBe("docs.plus, Inc.");
+    expect(parsePublisherName("")).toBeNull();
+    expect(parsePublisherName("a\nb")).toBeNull();
+    expect(parsePublisherName("x".repeat(201))).toBeNull();
+  });
+
   test("build defines: release validates, test builds carry nothing", () => {
     const { publicKey } = generateKeyPairSync("ed25519");
     const key = rawPublicKeyBase64(publicKey);
-    expect(updateFeedDefines("release", {})).toEqual({
+    const now = new Date("2026-11-30T12:00:00.000Z");
+    expect(updateFeedDefines("release", {}, now)).toEqual({
       "process.env.TINYDOCY_UPDATE_FEED_URL": JSON.stringify(
         DEFAULT_UPDATE_FEED_URL,
       ),
       "process.env.TINYDOCY_UPDATE_PUBLIC_KEY": '""',
+      "process.env.TINYDOCY_UPDATE_PUBLISHER_NAME": '""',
+      "process.env.TINYDOCY_BUILD_TIME": JSON.stringify(now.toISOString()),
     });
+    expect(
+      updateFeedDefines("release", {
+        TINYDOCY_UPDATE_PUBLISHER_NAME: "docs.plus",
+      })["process.env.TINYDOCY_UPDATE_PUBLISHER_NAME"],
+    ).toBe('"docs.plus"');
+    expect(() =>
+      updateFeedDefines("release", {
+        TINYDOCY_UPDATE_PUBLISHER_NAME: "bad\u0007name",
+      }),
+    ).toThrow();
     expect(
       updateFeedDefines("release", {
         TINYDOCY_UPDATE_FEED_URL: FEED,
@@ -200,10 +278,19 @@ describe("feed URL (K8, plan §8.3)", () => {
       updateFeedDefines("release", { TINYDOCY_UPDATE_PUBLIC_KEY: "nope" }),
     ).toThrow();
     expect(
-      updateFeedDefines("test", { TINYDOCY_UPDATE_FEED_URL: FEED }),
+      updateFeedDefines(
+        "test",
+        {
+          TINYDOCY_UPDATE_FEED_URL: FEED,
+          TINYDOCY_UPDATE_PUBLISHER_NAME: "docs.plus",
+        },
+        now,
+      ),
     ).toEqual({
       "process.env.TINYDOCY_UPDATE_FEED_URL": '""',
       "process.env.TINYDOCY_UPDATE_PUBLIC_KEY": '""',
+      "process.env.TINYDOCY_UPDATE_PUBLISHER_NAME": '""',
+      "process.env.TINYDOCY_BUILD_TIME": JSON.stringify(now.toISOString()),
     });
   });
 
@@ -235,12 +322,15 @@ describe("signed Linux manifests (plan §7, S3 row 4)", () => {
   );
   const now = Date.parse("2026-11-30T12:00:00Z");
   const issuedAt = new Date("2026-11-30T11:00:00Z");
+  const expiresAt = new Date("2026-12-30T11:00:00Z");
+  const digest = manifestSha512(manifest);
   const signed = signManifest({
     manifest,
     file: "latest-linux.yml",
     feed: FEED,
     version: "1.4.0",
     issuedAt,
+    expiresAt,
     privateKey,
   });
   const versionOf = (bytes: Uint8Array) =>
@@ -255,14 +345,76 @@ describe("signed Linux manifests (plan §7, S3 row 4)", () => {
       feed: FEED,
       versionOf,
       now,
-      newestIssuedAt: null,
+      newest: null,
+      notBefore: null,
       ...patch,
     });
   };
 
-  test("a valid envelope passes and reports its issue time", () => {
-    expect(check()).toEqual({ ok: true, issuedAt: issuedAt.getTime() });
-    expect(check({ newestIssuedAt: issuedAt.getTime() }).ok).toBe(true);
+  test("a valid envelope passes and reports its issue time and digest", () => {
+    expect(check()).toEqual({
+      ok: true,
+      issuedAt: issuedAt.getTime(),
+      sha512: digest,
+    });
+    // The same manifest again (every check fetches it) is fine.
+    expect(
+      check({ newest: { issuedAt: issuedAt.getTime(), sha512: digest } }).ok,
+    ).toBe(true);
+  });
+
+  test("freeze and first-run replay: expiry, build floor, same-time swaps (#240 review)", () => {
+    expect(check({ now: expiresAt.getTime() + 1 })).toEqual({
+      ok: false,
+      reason: "expired",
+    });
+    expect(check({ now: expiresAt.getTime() }).ok).toBe(true);
+    // A new install starts from its build time: an older manifest is out.
+    expect(check({ notBefore: issuedAt.getTime() + 1 })).toEqual({
+      ok: false,
+      reason: "before_build",
+    });
+    expect(check({ notBefore: issuedAt.getTime() }).ok).toBe(true);
+    // Another manifest signed at the same instant is not the one accepted.
+    expect(
+      check({ newest: { issuedAt: issuedAt.getTime(), sha512: "other" } }),
+    ).toEqual({ ok: false, reason: "replayed" });
+    const resign = (patch: Record<string, string>) =>
+      JSON.stringify({ ...JSON.parse(signed), ...patch });
+    // Impossible or non-finite dates are malformed, never NaN comparisons.
+    for (const bad of [
+      "2026-13-45T00:00:00Z",
+      "2026-02-30T00:00:00Z",
+      "2026-11-30T25:00:00Z",
+    ]) {
+      expect(check({ signatureText: resign({ issuedAt: bad }) })).toEqual({
+        ok: false,
+        reason: "malformed",
+      });
+      expect(check({ signatureText: resign({ expiresAt: bad }) })).toEqual({
+        ok: false,
+        reason: "malformed",
+      });
+    }
+    expect(parseIsoUtc("2026-11-30T11:00:00.000Z")).toBe(issuedAt.getTime());
+    expect(parseIsoUtc("2026-02-29T00:00:00Z")).toBeNull();
+    // Expiry before issue, or more than 90 days on, is malformed.
+    expect(
+      check({
+        signatureText: resign({ expiresAt: "2026-11-30T10:00:00.000Z" }),
+      }),
+    ).toEqual({ ok: false, reason: "malformed" });
+    expect(() =>
+      signManifest({
+        manifest,
+        file: "latest-linux.yml",
+        feed: FEED,
+        version: "1.4.0",
+        issuedAt,
+        expiresAt: new Date(issuedAt.getTime() + MAX_VALIDITY_MS + 1),
+        privateKey,
+      }),
+    ).toThrow();
   });
 
   test("tampered, misplaced, replayed and forged manifests are refused", () => {
@@ -283,10 +435,9 @@ describe("signed Linux manifests (plan §7, S3 row 4)", () => {
       ok: false,
       reason: "wrong_version",
     });
-    expect(check({ newestIssuedAt: issuedAt.getTime() + 1 })).toEqual({
-      ok: false,
-      reason: "replayed",
-    });
+    expect(
+      check({ newest: { issuedAt: issuedAt.getTime() + 1, sha512: digest } }),
+    ).toEqual({ ok: false, reason: "replayed" });
     expect(check({ now: issuedAt.getTime() - MAX_CLOCK_SKEW_MS - 1 })).toEqual({
       ok: false,
       reason: "from_the_future",
@@ -298,6 +449,7 @@ describe("signed Linux manifests (plan §7, S3 row 4)", () => {
       feed: FEED,
       version: "1.4.0",
       issuedAt,
+      expiresAt,
       privateKey: other,
     });
     expect(check({ signatureText: forged })).toEqual({
@@ -686,17 +838,16 @@ describe("feed provider (one origin, signed manifests, no staging id)", () => {
     const { FeedProvider } = await import(
       "@/desktop/main/updater/feed-provider"
     );
-    const requests: Array<{ path: string; headers: unknown }> = [];
+    const requests: string[] = [];
     const refused: string[] = [];
-    let newest: number | null = null;
-    const executor = {
-      request: async (opts: { path?: string; headers?: unknown }) => {
-        const path = (opts.path ?? "").split("?")[0];
-        requests.push({ path, headers: opts.headers });
-        const name = path.replace("/desktop/", "");
-        if (!(name in files)) throw new Error(`404 ${name}`);
-        return files[name];
-      },
+    let newest: Accepted | null = null;
+    const fetchFeed = async (url: URL) => {
+      requests.push(url.pathname);
+      const name = url.pathname.replace("/desktop/", "");
+      const body = files[name];
+      return body === undefined
+        ? new Response("not found", { status: 404 })
+        : new Response(body);
     };
     const instance = new FeedProvider(
       {
@@ -705,19 +856,21 @@ describe("feed provider (one origin, signed manifests, no staging id)", () => {
         url: FEED,
         channel: options.channel ?? null,
         publicKey: options.signed ? key : null,
-        issuedAt: {
+        accepted: {
           get: () => newest,
-          set: (_file, value) => {
+          set: (_file: string, value: Accepted) => {
             newest = value;
           },
         },
+        notBefore: null,
         now: () => Date.parse("2026-11-30T12:00:00Z"),
+        fetch: fetchFeed,
         onRefused: (reason) => refused.push(reason),
       },
       { channel: options.updaterChannel ?? null } as never,
       {
         platform: "linux",
-        executor,
+        executor: null,
         isUseMultipleRangeRequest: false,
       } as never,
     );
@@ -731,6 +884,7 @@ describe("feed provider (one origin, signed manifests, no staging id)", () => {
       feed: FEED,
       version: "1.4.0",
       issuedAt: new Date(at),
+      expiresAt: new Date(Date.parse(at) + 30 * 24 * 60 * 60 * 1000),
       privateKey,
     });
 
@@ -775,6 +929,39 @@ describe("feed provider (one origin, signed manifests, no staging id)", () => {
     ).toBeNull();
   });
 
+  test("caps a manifest while streaming, with or without Content-Length", async () => {
+    const { readCapped, FeedRefusedError } = await import(
+      "@/desktop/main/updater/feed-provider"
+    );
+    expect(await readCapped(new Response("abc"), 3)).toEqual(
+      new TextEncoder().encode("abc"),
+    );
+    await expect(readCapped(new Response("abcd"), 3)).rejects.toBeInstanceOf(
+      FeedRefusedError,
+    );
+    // No Content-Length: an endless body stops at the cap.
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(1024));
+      },
+    });
+    await expect(
+      readCapped(new Response(endless), 4096),
+    ).rejects.toBeInstanceOf(FeedRefusedError);
+    expect(pulled).toBeLessThan(10);
+    await expect(
+      readCapped(new Response("x", { status: 404 }), 3),
+    ).rejects.toThrow("HTTP 404");
+    // Through the provider: refused as too_large, nothing parsed.
+    const big = await provider({
+      "latest-linux.yml": `${manifest()}#${"x".repeat(300 * 1024)}`,
+    });
+    await expect(big.instance.getLatestVersion()).rejects.toThrow("too_large");
+    expect(big.refused).toEqual(["too_large"]);
+  });
+
   test("refuses a manifest whose files leave the feed's origin", async () => {
     const { instance, refused } = await provider({
       "latest-linux.yml": manifest(
@@ -795,7 +982,7 @@ describe("feed provider (one origin, signed manifests, no staging id)", () => {
       { signed: true },
     );
     expect((await good.instance.getLatestVersion()).version).toBe("1.4.0");
-    expect(good.requests.map((request) => request.path)).toEqual([
+    expect(good.requests).toEqual([
       "/desktop/latest-linux.yml",
       "/desktop/latest-linux.yml.sig",
     ]);

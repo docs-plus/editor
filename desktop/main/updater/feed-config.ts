@@ -11,6 +11,14 @@
  *   build, stays `off` unless a test names its own feed
  *   (`TINYDOCY_UPDATE_TEST_FEED`, test flavor only), which may be
  *   `http://127.0.0.1`.
+ * - **Windows and macOS** install in-app only from a **signed** build:
+ *   one built with `TINYDOCY_UPDATE_PUBLISHER_NAME`, the signing
+ *   certificate's subject. Windows then checks each downloaded installer's
+ *   Authenticode signature against that name (electron-updater's
+ *   `publisherName`; without it nothing is checked), and Squirrel.Mac
+ *   refuses an update to an unsigned app anyway (spike S3 row 2d). An
+ *   unsigned build (every Gate 2 build) checks only and offers **Download
+ *   update** (#240 review).
  * - **Linux** installs in-app only from an AppImage whose manifest is
  *   signed (the build carries the public key). A `.deb` (pending the
  *   owner's polkit check), any other Linux build, or a build without the
@@ -78,6 +86,11 @@ export type FeedInputs = {
   testFeed: string | undefined;
   /** The Ed25519 key Linux manifests are checked with, if the build has one. */
   hasManifestKey: boolean;
+  /**
+   * The signing certificate's subject (`TINYDOCY_UPDATE_PUBLISHER_NAME`):
+   * a signed Windows or macOS build. Null for an unsigned one.
+   */
+  publisherName: string | null;
   linuxFormat: LinuxFormat;
 };
 
@@ -92,6 +105,7 @@ export type FeedConfig = {
     | "no_feed"
     | "bad_feed"
     | "enabled"
+    | "unsigned"
     | "linux_unverified";
 };
 
@@ -110,10 +124,21 @@ export function resolveFeed(inputs: FeedInputs): FeedConfig {
   }
   if (!url) return { mode: "off", url: null, reason: "bad_feed" };
   if (inputs.platform !== "linux")
-    return { mode: "in-app", url, reason: "enabled" };
+    return inputs.publisherName
+      ? { mode: "in-app", url, reason: "enabled" }
+      : { mode: "manual", url, reason: "unsigned" };
   if (inputs.linuxFormat === "appimage" && inputs.hasManifestKey)
     return { mode: "in-app", url, reason: "enabled" };
   return { mode: "manual", url, reason: "linux_unverified" };
+}
+
+/**
+ * A publisher name the build may carry: the certificate subject's common
+ * name or organisation, printable, at most 200 characters.
+ */
+export function parsePublisherName(raw: string | undefined): string | null {
+  const value = raw?.trim() ?? "";
+  return /^[\x20-\x7e]{1,200}$/.test(value) ? value : null;
 }
 
 /**
@@ -127,4 +152,26 @@ export function linuxFormat(
   if (packageType?.trim() === "deb") return "deb";
   if (appImage) return "appimage";
   return "other";
+}
+
+/**
+ * The `app-update.yml` main writes for electron-updater: its cache
+ * folder's name and, on a signed build, the publisher every downloaded
+ * Windows installer's Authenticode signature must name (NsisUpdater checks
+ * nothing without it). JSON strings are valid YAML scalars.
+ */
+export function updateConfigYaml(options: {
+  url: URL;
+  testBuild: boolean;
+  publisherName: string | null;
+}): string {
+  return [
+    "provider: generic",
+    `url: ${JSON.stringify(options.url.href)}`,
+    `updaterCacheDirName: ${options.testBuild ? "tinydocy-updater-test" : "tinydocy-updater"}`,
+    ...(options.publisherName
+      ? ["publisherName:", `  - ${JSON.stringify(options.publisherName)}`]
+      : []),
+    "",
+  ].join("\n");
 }

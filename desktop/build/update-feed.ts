@@ -9,12 +9,18 @@
  *   manifests are signed with. Optional; a value that isn't a key fails
  *   the build. Without it, Linux builds check only and offer "Download
  *   update".
+ * - `TINYDOCY_UPDATE_PUBLISHER_NAME`: the signing certificate's subject,
+ *   set by the release job that signs (P3.2). Windows checks every
+ *   downloaded installer's Authenticode signature against it; without it a
+ *   Windows or macOS build is unsigned and offers "Download update".
+ * - `TINYDOCY_BUILD_TIME`: when this was built (ISO). A Linux manifest
+ *   signed before it is refused, so a new install can't be fed an old one.
  *
- * A test build gets neither: it never checks the real feed, only a test's
- * own (`TINYDOCY_UPDATE_TEST_FEED`, a test hook).
+ * A test build gets none of the first three: it never checks the real
+ * feed, only a test's own (`TINYDOCY_UPDATE_TEST_FEED`, a test hook).
  */
 
-import { parseFeedUrl } from "../main/updater/feed-config";
+import { parseFeedUrl, parsePublisherName } from "../main/updater/feed-config";
 import { publicKeyFromBase64 } from "../main/updater/manifest-signature";
 import { DEFAULT_UPDATE_FEED_URL } from "../shared/app-identity";
 import type { Flavor } from "./sync-url";
@@ -22,11 +28,17 @@ import type { Flavor } from "./sync-url";
 export function updateFeedDefines(
   flavor: Flavor,
   env: Record<string, string | undefined>,
+  now: Date = new Date(),
 ): Record<string, string> {
+  const buildTime = {
+    "process.env.TINYDOCY_BUILD_TIME": JSON.stringify(now.toISOString()),
+  };
   if (flavor === "test")
     return {
       "process.env.TINYDOCY_UPDATE_FEED_URL": JSON.stringify(""),
       "process.env.TINYDOCY_UPDATE_PUBLIC_KEY": JSON.stringify(""),
+      "process.env.TINYDOCY_UPDATE_PUBLISHER_NAME": JSON.stringify(""),
+      ...buildTime,
     };
   const raw = env.TINYDOCY_UPDATE_FEED_URL?.trim() || DEFAULT_UPDATE_FEED_URL;
   const feed = parseFeedUrl(raw, { allowLoopbackHttp: false });
@@ -39,8 +51,15 @@ export function updateFeedDefines(
     throw new Error(
       "TINYDOCY_UPDATE_PUBLIC_KEY must be the base64 of a raw 32-byte Ed25519 key",
     );
+  const publisher = env.TINYDOCY_UPDATE_PUBLISHER_NAME?.trim() ?? "";
+  if (publisher && !parsePublisherName(publisher))
+    throw new Error(
+      "TINYDOCY_UPDATE_PUBLISHER_NAME must be printable ASCII, at most 200 characters",
+    );
   return {
     "process.env.TINYDOCY_UPDATE_FEED_URL": JSON.stringify(feed.href),
     "process.env.TINYDOCY_UPDATE_PUBLIC_KEY": JSON.stringify(key),
+    "process.env.TINYDOCY_UPDATE_PUBLISHER_NAME": JSON.stringify(publisher),
+    ...buildTime,
   };
 }
