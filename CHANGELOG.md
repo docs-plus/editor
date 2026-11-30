@@ -15,10 +15,10 @@ The packaged app gets its Settings window (UX §7; preferences design §4.1,
 §4.6, §4.7) and restores a document to a daily snapshot with Undo (UX
 §5.5). Desktop only: Settings is a page of the desktop export, styled in
 plain CSS outside Tailwind's sources. The editor chunk group grows 4 B
-(394,547 → 394,551 B gz, clean builds) with no editor code: its loader
-list names the Page popover chunk, whose hash changed when the panel took
-Settings' scope line. That is a D23 ledger line (`EDITOR_CHUNK_LEDGER_BYTES`
-2,242 → 2,246 B).
+(394,550 → 394,554 B gz over `integrate/wave-1-batch` at bcaf3d6, clean
+builds) with no editor code: its loader list names the Page popover chunk,
+whose hash changed when the panel took Settings' scope line. That is a D23
+ledger line (`EDITOR_CHUNK_LEDGER_BYTES` 2,256 → 2,260 B).
 
 #### Added
 
