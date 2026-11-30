@@ -54,8 +54,15 @@ describe("NEXT_PUBLIC_LIBRARY (web library §2.8)", () => {
 
   it("never wipes the library: the module deletes nothing", () => {
     const dir = path.join(ROOT, "lib/platform/web/library");
+    // The one exception is the person's own "Delete my library" (§6.5),
+    // which the switch's module never reaches.
+    const deleter = path.join(dir, "delete-library.ts");
     for (const file of sourceFiles(dir)) {
+      if (file === deleter) continue;
       expect(readFileSync(file, "utf8")).not.toContain("deleteDatabase");
     }
+    expect(
+      readFileSync(path.join(dir, "library-flag.ts"), "utf8"),
+    ).not.toContain("delete-library");
   });
 });
