@@ -85,8 +85,8 @@
 | **Backup folder** (W8, Chromium) | Hidden | Hidden on Android tablets | `showDirectoryPicker` doesn't exist on Android Chrome or iOS. The card never mentions it there. |
 | **Print / Save as PDF** (E6) | Yes: the OS print sheet (iOS can save or share the PDF) | Yes | The print stylesheet is shared. |
 | **Find and replace** (P2.11) | Find: yes, from ⋯ › Find, as a bar above the phone bar. Replace: in the same bar behind "Replace" | Yes; ⌘F with a hardware keyboard | Phones have no ⌘F, so ⋯ is the entry. |
-| **Word count** (E3) | Yes, ⋯ › Word count, as a sheet | Popover | — |
-| **Block move and duplicate** (E4, menu only) | In the Aa sheet's **Block** section | In ⋯ › Block | Menu only everywhere in v1, so phones lose nothing. |
+| **Word count** (E3) | Yes, ⋯ › Word count, as a sheet | Popover | *As built (P2.12):* phones reach it from the Aa sheet's **Document** section (Word count, Print), since the phone bar has no ⋯; it opens as a bottom sheet. |
+| **Block move and duplicate** (E4, menu only) | In the Aa sheet's **Block** section | In ⋯ › Block | Menu only everywhere in v1, so phones lose nothing. *As built (P2.12):* the web's ⋯ › Block is there at every width, and the palette lists them under Format. |
 | **Outline** | The existing overlay, as a full-width sheet from the left; each row has a **⋯** with Fold, Move up, Move down | Docked or overlay by width (details §4); drag with long-press | PT-D5. |
 | **Multiple tabs** (W3 mirrors, Edit here) | Yes; rare on phones | Yes | iOS suspends background tabs that hold locks, which is why W3 already has the 3 s timeout and **Edit here anyway**. |
 | **Command palette (Alt+/)** | No: phones have no keyboard shortcut to open it; every action is in the bar, the Aa sheet or ⋯ | With a hardware keyboard: yes | The palette is a keyboard surface (contract). No change. |
