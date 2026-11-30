@@ -1,0 +1,299 @@
+/**
+ * The desktop window's file flows (P2.8b) over a fake `DesktopFiles`:
+ * the import loop and its report, the export request, the snapshot days
+ * and the inert preview, and the row menu's file entries.
+ */
+import { describe, expect, test } from "bun:test";
+
+import * as Y from "yjs";
+
+import {
+  exportRequest,
+  importedMessage,
+  loadSnapshotDays,
+  problemMessage,
+  renderPreview,
+  revealLabel,
+  runImportJob,
+} from "@/components/desktop/file-actions";
+import { itemMenuEntries } from "@/components/library/item-menu";
+import type { LibraryActions } from "@/components/library/library-context";
+import { jsonToYDoc } from "@/lib/headless/headless-schema";
+import type {
+  DesktopFiles,
+  ImportCommit,
+  ImportJob,
+} from "@/lib/platform/desktop-files";
+import type { LibraryIndexSnapshot } from "@/lib/platform/document-index";
+
+const enc = (text: string) => new TextEncoder().encode(text);
+
+function stateOf(title: string, body: string): Uint8Array {
+  const doc = jsonToYDoc({
+    type: "doc",
+    content: [
+      {
+        type: "heading",
+        attrs: { level: 1 },
+        content: [{ type: "text", text: title }],
+      },
+      { type: "paragraph", content: [{ type: "text", text: body }] },
+    ],
+  });
+  try {
+    return Y.encodeStateAsUpdate(doc);
+  } finally {
+    doc.destroy();
+  }
+}
+
+function fakeFiles(over: Partial<DesktopFiles> = {}) {
+  const commits: ImportCommit[] = [];
+  const files: DesktopFiles = {
+    pickImport: async () => null,
+    read: async (_job, index) =>
+      index === 0 ? enc("# Notes\n\nHello") : enc("\u0000binary"),
+    commit: async (_job, index, doc) => {
+      commits.push(doc);
+      return { outcome: "imported", id: `doc-${index}` };
+    },
+    listDays: async () => [],
+    readDay: async () => {
+      throw Object.assign(new Error("x"), { code: "not_found" });
+    },
+    exportFile: async () => ({ saved: false }),
+    reveal: async () => true,
+    takeOffered: async () => [],
+    onImportRequested: () => () => undefined,
+    ...over,
+  };
+  return { files, commits };
+}
+
+const JOB: ImportJob = {
+  jobId: "0f8fad5b-d9cb-469f-a165-70867728950e",
+  files: [
+    { index: 0, name: "notes.md", size: 15, refused: null },
+    { index: 1, name: "bad.md", size: 8, refused: null },
+    { index: 2, name: "report.docx", size: 2, refused: "unsupported" },
+    { index: 3, name: "huge.md", size: 14 * 1024 * 1024, refused: "too_large" },
+  ],
+};
+
+describe("runImportJob", () => {
+  test("commits what converts and reports the rest, with UX copy", async () => {
+    const { files, commits } = fakeFiles();
+    const outcome = await runImportJob(files, JOB, "folder-1");
+    expect(outcome.imported).toEqual([{ id: "doc-0", name: "notes.md" }]);
+    expect(commits[0]).toMatchObject({
+      title: "Notes",
+      folderId: "folder-1",
+      lineage: null,
+    });
+    expect(outcome.problems).toEqual([
+      { name: "bad.md", message: "This file couldn't be read as text." },
+      {
+        name: "report.docx",
+        message: "This file type isn't supported. Use .md, .txt or .tinydoc.",
+      },
+      {
+        name: "huge.md",
+        message: "Too large to import (14 MB; the limit is 5 MB).",
+      },
+    ]);
+    expect(importedMessage(outcome)).toBe(
+      "Imported “notes.md”. The original file isn't changed.",
+    );
+  });
+
+  test("a refused commit is reported by its code; Open Current is kept apart", async () => {
+    const { files } = fakeFiles({
+      commit: async (_job, index) => {
+        if (index === 1)
+          throw Object.assign(new Error("x"), { code: "unknown_schema" });
+        return { outcome: "existing", id: "had-it" };
+      },
+      read: async () => enc("# A"),
+    });
+    const outcome = await runImportJob(
+      files,
+      { jobId: JOB.jobId, files: JOB.files.slice(0, 2) },
+      null,
+    );
+    expect(outcome.existing).toEqual(["had-it"]);
+    expect(outcome.imported).toEqual([]);
+    expect(outcome.problems).toEqual([
+      {
+        name: "bad.md",
+        message: "Made with a newer TinyDocy. Update to import it.",
+      },
+    ]);
+    expect(importedMessage(outcome)).toBeNull();
+  });
+
+  test("problem copy for a damaged .tinydoc", () => {
+    expect(problemMessage({ name: "a.tinydoc", size: 1 }, "corrupt")).toBe(
+      "This file is damaged or isn't a TinyDocy document.",
+    );
+  });
+});
+
+describe("exportRequest", () => {
+  test("Markdown carries front matter; .tinydoc a fresh state and the id", () => {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, stateOf("Q4 plan", "Ship"));
+    const meta = {
+      title: "Q4 plan",
+      tags: ["work"],
+      createdAt: null,
+      modifiedAt: null,
+    };
+    const md = exportRequest("id-1", doc, "md", meta);
+    expect(new TextDecoder().decode(md.data)).toContain("Ship");
+    expect(new TextDecoder().decode(md.data)).toContain("work");
+    expect("docId" in md).toBe(false);
+    const tiny = exportRequest("id-1", doc, "tinydoc", meta);
+    expect(tiny).toMatchObject({
+      name: "Q4 plan",
+      format: "tinydoc",
+      docId: "id-1",
+    });
+    const back = new Y.Doc();
+    Y.applyUpdate(back, tiny.data);
+    expect(back.getXmlFragment("default").toString()).toContain("Ship");
+    doc.destroy();
+    back.destroy();
+  });
+});
+
+describe("snapshots", () => {
+  test("days are read newest first; unchanged and missing days are marked", async () => {
+    const states: Record<string, Uint8Array> = {
+      "2026-11-22": stateOf("A", "new"),
+      "2026-11-21": stateOf("A", "old"),
+      "2026-11-20": stateOf("A", "old"),
+    };
+    const { files } = fakeFiles({
+      listDays: async () => [...Object.keys(states), "2026-11-19"],
+      readDay: async (date) => {
+        const state = states[date];
+        if (!state) throw Object.assign(new Error("x"), { code: "not_found" });
+        return state;
+      },
+    });
+    const days = await loadSnapshotDays(files, "doc");
+    expect(days.map((d) => [d.date, d.json !== null, d.unchanged])).toEqual([
+      ["2026-11-22", true, false],
+      ["2026-11-21", true, false],
+      ["2026-11-20", true, true],
+      ["2026-11-19", false, false],
+    ]);
+  });
+
+  test("the preview is inert: no links, no remote media, nothing editable", () => {
+    const container = document.createElement("div");
+    renderPreview(
+      {
+        type: "doc",
+        content: [
+          {
+            type: "heading",
+            attrs: { level: 1 },
+            content: [{ type: "text", text: "T" }],
+          },
+          {
+            type: "paragraph",
+            content: [
+              {
+                type: "text",
+                text: "link",
+                marks: [
+                  { type: "hyperlink", attrs: { href: "https://example.com" } },
+                ],
+              },
+            ],
+          },
+          {
+            type: "image",
+            attrs: { src: "https://example.com/a.png", alt: "Cat" },
+          },
+        ],
+      },
+      container,
+    );
+    expect(container.textContent).toContain("link");
+    expect(container.querySelector("[href], [src], img, iframe")).toBeNull();
+    expect(container.textContent).toContain("[Image: Cat]");
+  });
+
+  test("the reveal label follows the OS", () => {
+    expect(revealLabel("Macintosh")).toBe("Show in Finder");
+    expect(revealLabel("Windows NT")).toBe("Show in File Explorer");
+    expect(revealLabel("X11; Linux")).toBe("Show in Files");
+  });
+});
+
+describe("row menu file entries", () => {
+  const snapshot = {
+    ready: true,
+    items: [{ id: "d1", title: "Doc", createdAt: 0 }],
+    folders: [],
+    tags: [],
+  } as unknown as LibraryIndexSnapshot;
+  const actions = new Proxy(
+    {},
+    { get: () => () => undefined },
+  ) as LibraryActions;
+
+  test("appear only where the host offers them", () => {
+    const calls: string[] = [];
+    const docEntries = itemMenuEntries(
+      { kind: "doc", id: "d1" },
+      snapshot,
+      actions,
+      {
+        pinnedRow: false,
+        mac: true,
+        fileActions: {
+          exportDocument: (id, format) => calls.push(`${id}:${format}`),
+          openSnapshots: (id) => calls.push(`snap:${id}`),
+          importFiles: (folder) => calls.push(`import:${folder}`),
+        },
+      },
+    );
+    const ids = docEntries.map((entry) => entry?.id ?? "-");
+    expect(ids).toContain("export-md");
+    expect(ids).toContain("export-tinydoc");
+    expect(ids).toContain("snapshots");
+    expect(ids.at(-1)).toBe("trash");
+    for (const entry of docEntries)
+      if (entry && ["export-md", "snapshots"].includes(entry.id)) entry.run();
+    expect(calls).toEqual(["d1:md", "snap:d1"]);
+
+    const folderEntries = itemMenuEntries(
+      { kind: "folder", id: "f1" },
+      snapshot,
+      actions,
+      {
+        pinnedRow: false,
+        mac: true,
+        fileActions: {
+          importFiles: (folder) => calls.push(`import:${folder}`),
+        },
+      },
+    );
+    folderEntries.find((entry) => entry?.id === "import")?.run();
+    expect(calls.at(-1)).toBe("import:f1");
+
+    const plain = itemMenuEntries(
+      { kind: "doc", id: "d1" },
+      snapshot,
+      actions,
+      {
+        pinnedRow: false,
+        mac: true,
+      },
+    );
+    expect(plain.some((entry) => entry?.id.startsWith("export"))).toBe(false);
+  });
+});

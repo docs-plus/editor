@@ -1,0 +1,202 @@
+/**
+ * The `.tinydoc` file format, `TINYDOC2` (image store design §5.4; seam S8,
+ * D40). Pure and dependency-free: the desktop import, export and backups,
+ * and the web Download (P2.10) share it.
+ *
+ * Layout, all lengths unsigned 32-bit little-endian:
+ *
+ * ```text
+ * "TINYDOC2"  (8 bytes, ASCII)
+ * u32 header length, then the header as UTF-8 JSON
+ * u32 state length, then the Yjs state (one update)
+ * the asset bytes, concatenated in header order (none until P2.6b+)
+ * ```
+ *
+ * The header carries `v: 2`, `minReader: 2` and `enc: null`. A reader
+ * ignores keys it doesn't know and refuses a higher `minReader` or a
+ * non-null `enc` ("made with a newer TinyDocy"). It carries the lineage
+ * and the document schema, never the document id (S8c).
+ *
+ * `TINYDOC1` is neither written nor read (D40: nothing shipped with it).
+ */
+
+export const TINYDOC_MAGIC = "TINYDOC2";
+/** The format this build writes, and the highest `minReader` it reads. */
+export const TINYDOC_VERSION = 2;
+/** Yjs update encoding v1 (`Y.encodeStateAsUpdate`). */
+export const YJS_ENCODING = 1;
+/** A header is a few hundred bytes; anything near this is hostile. */
+export const MAX_HEADER_BYTES = 64 * 1024;
+/** `IMPORT_MAX_BYTES` of the import guard (`lib/doc-migrations`). */
+export const MAX_STATE_BYTES = 64 * 1024 * 1024;
+
+export type TinydocAsset = { hash: string; mime: string; size: number };
+
+export type TinydocHeader = {
+  v: number;
+  minReader: number;
+  enc: null;
+  lineage: string | null;
+  yjs_encoding: number;
+  schema: number;
+  /** An array in a self-contained file; `"external"` in a backup folder. */
+  assets: TinydocAsset[] | "external";
+};
+
+export type TinydocFile = {
+  header: TinydocHeader;
+  state: Uint8Array;
+  /** Asset bytes the header lists. Empty until the image store (P2.6b+). */
+  assetBytes: Uint8Array;
+};
+
+export type TinydocError =
+  /** Not a TinyDocy file, or a damaged one. */
+  | "corrupt"
+  /** A newer format, or an encrypted file. */
+  | "too_new"
+  /** The state is over {@link MAX_STATE_BYTES}. */
+  | "too_large";
+
+export type TinydocDecode =
+  | { ok: true; file: TinydocFile }
+  | { ok: false; error: TinydocError };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const encoder = new TextEncoder();
+
+export function encodeTinydoc(input: {
+  state: Uint8Array;
+  lineage: string | null;
+  schema: number;
+}): Uint8Array {
+  const header: TinydocHeader = {
+    v: TINYDOC_VERSION,
+    minReader: TINYDOC_VERSION,
+    enc: null,
+    lineage: input.lineage,
+    yjs_encoding: YJS_ENCODING,
+    schema: input.schema,
+    assets: [],
+  };
+  const magic = encoder.encode(TINYDOC_MAGIC);
+  const json = encoder.encode(JSON.stringify(header));
+  const out = new Uint8Array(
+    magic.length + 4 + json.length + 4 + input.state.length,
+  );
+  const view = new DataView(out.buffer);
+  let at = 0;
+  out.set(magic, at);
+  at += magic.length;
+  view.setUint32(at, json.length, true);
+  at += 4;
+  out.set(json, at);
+  at += json.length;
+  view.setUint32(at, input.state.length, true);
+  at += 4;
+  out.set(input.state, at);
+  return out;
+}
+
+/** True when `bytes` start with the `TINYDOC2` magic. */
+export function isTinydoc(bytes: Uint8Array): boolean {
+  if (bytes.length < TINYDOC_MAGIC.length) return false;
+  for (let i = 0; i < TINYDOC_MAGIC.length; i++)
+    if (bytes[i] !== TINYDOC_MAGIC.charCodeAt(i)) return false;
+  return true;
+}
+
+function parseHeader(json: unknown): TinydocHeader | TinydocError {
+  if (typeof json !== "object" || json === null || Array.isArray(json))
+    return "corrupt";
+  const raw = json as Record<string, unknown>;
+  const { v, minReader, enc } = raw;
+  if (!Number.isSafeInteger(v) || !Number.isSafeInteger(minReader))
+    return "corrupt";
+  if ((minReader as number) > TINYDOC_VERSION || enc !== null) return "too_new";
+  const yjsEncoding = raw.yjs_encoding ?? YJS_ENCODING;
+  if (yjsEncoding !== YJS_ENCODING) return "too_new";
+  const schema = raw.schema ?? 0;
+  if (!Number.isSafeInteger(schema) || (schema as number) < 0) return "corrupt";
+  const lineage =
+    typeof raw.lineage === "string" && UUID.test(raw.lineage)
+      ? raw.lineage.toLowerCase()
+      : null;
+  const assets = raw.assets ?? [];
+  let parsedAssets: TinydocAsset[] | "external";
+  if (assets === "external") parsedAssets = "external";
+  else if (Array.isArray(assets)) {
+    parsedAssets = [];
+    for (const entry of assets) {
+      const asset = entry as Partial<TinydocAsset> | null;
+      if (
+        !asset ||
+        typeof asset.hash !== "string" ||
+        typeof asset.mime !== "string" ||
+        !Number.isSafeInteger(asset.size) ||
+        (asset.size as number) < 0
+      )
+        return "corrupt";
+      parsedAssets.push({
+        hash: asset.hash,
+        mime: asset.mime,
+        size: asset.size as number,
+      });
+    }
+  } else return "corrupt";
+  return {
+    v: v as number,
+    minReader: minReader as number,
+    enc: null,
+    lineage,
+    yjs_encoding: YJS_ENCODING,
+    schema: schema as number,
+    assets: parsedAssets,
+  };
+}
+
+/**
+ * Reads a `.tinydoc`. Every length is checked against the bytes present
+ * and the caps before anything is copied, so a hostile file can't make the
+ * reader allocate more than it holds. The state is returned as bytes; the
+ * caller decodes it into a throwaway Y.Doc behind the import guard.
+ */
+export function decodeTinydoc(
+  bytes: Uint8Array,
+  { maxStateBytes = MAX_STATE_BYTES }: { maxStateBytes?: number } = {},
+): TinydocDecode {
+  if (!isTinydoc(bytes)) return { ok: false, error: "corrupt" };
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let at = TINYDOC_MAGIC.length;
+  if (bytes.length < at + 4) return { ok: false, error: "corrupt" };
+  const headerLength = view.getUint32(at, true);
+  at += 4;
+  if (headerLength > MAX_HEADER_BYTES || at + headerLength > bytes.length)
+    return { ok: false, error: "corrupt" };
+  let json: unknown;
+  try {
+    json = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(
+        bytes.subarray(at, at + headerLength),
+      ),
+    );
+  } catch {
+    return { ok: false, error: "corrupt" };
+  }
+  at += headerLength;
+  const header = parseHeader(json);
+  if (typeof header === "string") return { ok: false, error: header };
+  if (bytes.length < at + 4) return { ok: false, error: "corrupt" };
+  const stateLength = view.getUint32(at, true);
+  at += 4;
+  if (stateLength > maxStateBytes) return { ok: false, error: "too_large" };
+  if (stateLength === 0 || at + stateLength > bytes.length)
+    return { ok: false, error: "corrupt" };
+  const state = bytes.slice(at, at + stateLength);
+  at += stateLength;
+  return {
+    ok: true,
+    file: { header, state, assetBytes: bytes.slice(at) },
+  };
+}

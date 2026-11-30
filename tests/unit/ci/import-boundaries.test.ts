@@ -108,6 +108,8 @@ const LIB_ALLOWED = [
   // The normalizer core and tag keys (offline revision §3.2).
   /^lib\/search\/normalize\.ts$/,
   /^lib\/library\/tag-rules\.ts$/,
+  // The `.tinydoc` codec (P2.8b): main wraps exports, backups write it.
+  /^lib\/tinydoc\/format\.ts$/,
 ];
 
 describe("desktop/storage", () => {
