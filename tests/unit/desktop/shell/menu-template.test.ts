@@ -16,6 +16,7 @@ import {
   type MenuIntent,
   type MenuState,
 } from "@/desktop/shared/menu-intents";
+import { type AppKeyId, appKeyCombo, toAccelerator } from "@/lib/app-keymap";
 
 type Item = MenuItemConstructorOptions;
 
@@ -99,6 +100,48 @@ describe("Document menu (OB1)", () => {
       expect(on.sent).toEqual(["playground.reset"]);
     },
   );
+});
+
+describe("one source for keys (OB2, lib/app-keymap.ts)", () => {
+  test.each(["darwin", "win32", "linux"] as const)(
+    "%s: every keymap entry with a menu item shows the keymap's key",
+    (platform) => {
+      const mac = platform === "darwin";
+      const { template } = build(platform);
+      const ids: Record<string, string> = {
+        "doc.new": "doc.new",
+        "window.new": "window.new",
+        quickOpen: "quickOpen",
+        import: "import",
+        "sidebar.toggle": "sidebar.toggle",
+        "text.larger": "text.larger",
+        "text.smaller": "text.smaller",
+        "text.reset": "text.reset",
+        "reading.toggle": "reading.toggle",
+        "settings.open": "settings.open",
+        "shortcuts.open": "shortcuts.open",
+      };
+      for (const [keyId, menuId] of Object.entries(ids)) {
+        const combo = appKeyCombo(keyId as AppKeyId, mac);
+        expect(byId(template, menuId)?.accelerator).toBe(
+          combo ? toAccelerator(combo) : undefined,
+        );
+      }
+    },
+  );
+
+  test("Help › Keyboard Shortcuts shows ⌘/ and sends its intent", () => {
+    const { template, sent } = build("darwin");
+    const item = byId(template, "shortcuts.open");
+    expect(item?.label).toBe("Keyboard Shortcuts");
+    expect(item?.accelerator).toBe("CmdOrCtrl+/");
+    expect(item?.registerAccelerator).toBe(false);
+    click(item);
+    expect(sent).toEqual(["shortcuts.open"]);
+    expect(byId(build("win32").template, "shortcuts.open")?.label).toBe(
+      "Keyboard shortcuts",
+    );
+  });
 });
 
 describe("browser-isms stay out (UX §2.3)", () => {

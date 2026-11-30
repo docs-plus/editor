@@ -19,6 +19,8 @@
  */
 import type { MenuItemConstructorOptions } from "electron";
 
+import { type AppKeyId, menuAccelerator } from "@/lib/app-keymap";
+
 import {
   MENU_PAGE_FONTS,
   MENU_PAGE_WIDTHS,
@@ -78,8 +80,8 @@ export function buildMenuTemplate(
     click: () => send(intent),
     ...extra,
   });
-  /** The key shown on every OS, or on macOS only (AltGr elsewhere). */
-  const macOnly = (accelerator: string) => (mac ? { accelerator } : {});
+  /** The key from the app keymap (`lib/app-keymap.ts`), if this OS has one. */
+  const key = (id: AppKeyId) => menuAccelerator(id, mac);
   const hasDoc = state.hasDoc === true;
   const size = state.textSize;
   const atMax =
@@ -96,7 +98,7 @@ export function buildMenuTemplate(
   const settings: MenuItemConstructorOptions = {
     label: "Settings…",
     id: "settings.open",
-    accelerator: "CmdOrCtrl+,",
+    ...key("settings.open"),
     click: () => deps.openSettings(),
   };
 
@@ -123,22 +125,22 @@ export function buildMenuTemplate(
       // The page binds ⌘N and ⌘O (`desktop-shell.tsx`), so the menu only
       // shows them: one key press never runs twice.
       item("New Document", "doc.new", {
-        accelerator: "CmdOrCtrl+N",
+        ...key("doc.new"),
         registerAccelerator: false,
       }),
       {
         label: "New Window",
         id: "window.new",
         click: () => deps.newWindow(),
-        ...macOnly("Alt+Cmd+N"),
+        ...key("window.new"),
       },
       separator,
       item("Quick Open…", "quickOpen", {
-        accelerator: "CmdOrCtrl+O",
+        ...key("quickOpen"),
         registerAccelerator: false,
       }),
       item("Import…", "import", {
-        ...macOnly("Alt+Cmd+O"),
+        ...key("import"),
         enabled: state.canImport === true,
       }),
       separator,
@@ -147,7 +149,7 @@ export function buildMenuTemplate(
       {
         label: mac ? "Close Window" : "Close window",
         role: "close",
-        accelerator: "CmdOrCtrl+W",
+        ...key("window.close"),
       },
       ...(mac
         ? []
@@ -207,7 +209,7 @@ export function buildMenuTemplate(
     label: mac ? "Text Size" : "Text size",
     submenu: [
       item(mac ? "Larger Text" : "Larger text", "text.larger", {
-        accelerator: "CmdOrCtrl+=",
+        ...key("text.larger"),
         enabled: !atMax,
       }),
       // ⌘+ (Shift+= on US layouts, the numpad +) as a hidden twin, so
@@ -220,11 +222,11 @@ export function buildMenuTemplate(
         enabled: !atMax,
       }),
       item(mac ? "Smaller Text" : "Smaller text", "text.smaller", {
-        accelerator: "CmdOrCtrl+-",
+        ...key("text.smaller"),
         enabled: !atMin,
       }),
       item(mac ? "Actual Size" : "Actual size", "text.reset", {
-        accelerator: "CmdOrCtrl+0",
+        ...key("text.reset"),
       }),
     ],
   };
@@ -252,7 +254,7 @@ export function buildMenuTemplate(
             : "Hide sidebar",
         "sidebar.toggle",
         {
-          accelerator: mac ? "Ctrl+Cmd+S" : "Ctrl+Shift+D",
+          ...key("sidebar.toggle"),
           enabled: state.hasSidebar === true,
         },
       ),
@@ -280,12 +282,12 @@ export function buildMenuTemplate(
         type: "checkbox",
         checked: state.readingMode === true,
         enabled: hasDoc,
-        ...macOnly("Alt+Cmd+R"),
+        ...key("reading.toggle"),
       }),
       separator,
       {
         role: "togglefullscreen",
-        accelerator: mac ? "Ctrl+Cmd+F" : "F11",
+        ...key("fullscreen.toggle"),
       },
     ],
   };
@@ -325,6 +327,16 @@ export function buildMenuTemplate(
         click: () => deps.openHelp("help"),
         ...(mac ? {} : { accelerator: "F1" }),
       },
+      // ⌘/ (OB2): the page binds it by the physical key, so the menu only
+      // shows it.
+      item(
+        mac ? "Keyboard Shortcuts" : "Keyboard shortcuts",
+        "shortcuts.open",
+        {
+          ...key("shortcuts.open"),
+          registerAccelerator: false,
+        },
+      ),
       {
         label: mac ? "Report a Problem…" : "Report a problem…",
         id: "help.report",

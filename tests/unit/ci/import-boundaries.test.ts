@@ -123,6 +123,8 @@ const LIB_ALLOWED = [
   /^lib\/sharing\/(deep-link|link|share-name)\.ts$/,
   // The `.tinydoc` codec (P2.8b): main wraps exports, backups write it.
   /^lib\/tinydoc\/format\.ts$/,
+  // The app keymap (OB2): the menus' accelerators, pure data.
+  /^lib\/app-keymap\.ts$/,
 ];
 
 describe("desktop/storage", () => {
