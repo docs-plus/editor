@@ -2,8 +2,7 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 
-import { canMapDecorations, computeSection } from "@/extensions/shared";
-
+import { canMapDecorations, computeSection } from "../shared";
 import { saveFoldedIds } from "./helpers/fold-storage";
 
 type HeadingFoldMeta =

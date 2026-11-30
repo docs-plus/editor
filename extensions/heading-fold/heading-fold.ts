@@ -1,7 +1,6 @@
 import { Extension } from "@tiptap/core";
 
-import { computeSection } from "@/extensions/shared";
-
+import { computeSection } from "../shared";
 import {
   createHeadingFoldPlugin,
   findSectionDom,

@@ -1,8 +1,7 @@
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { DecorationSet } from "@tiptap/pm/view";
 
-import { canMapDecorations, computeSection } from "@/extensions/shared";
-
+import { canMapDecorations, computeSection } from "../shared";
 import {
   AUTO_SCROLL_SPEED,
   AUTO_SCROLL_ZONE,
