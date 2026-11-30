@@ -4,9 +4,14 @@
  * document content; the mail goes only to a plain, validated address.
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { parse } from "yaml";
 
 import {
   feedbackAddress,
+  formOs,
   osLine,
   type ReportContext,
   reportBody,
@@ -42,6 +47,9 @@ describe("the feedback address", () => {
       "a b@docs.plus",
       "a@docs.plus,b@docs.plus",
       "a@docs.plus\r\nbcc: x@evil.example",
+      // Percent-encoded: a mail app decodes them into a header break or a `?`.
+      "x%0D%0ABcc%3Aevil@example.com",
+      "a%3Fbcc%3Devil@example.com",
     ])
       expect(feedbackAddress(raw)).toBeNull();
   });
@@ -112,12 +120,13 @@ describe("the mail", () => {
 
 describe("the issue form", () => {
   test("opens desktop-bug with the version filled in", () => {
-    const url = new URL(reportIssueUrl("0.2.0-beta.1"));
+    const url = new URL(reportIssueUrl(context));
     expect(`${url.origin}${url.pathname}`).toBe(
       "https://github.com/docs-plus/editor/issues/new",
     );
     expect(url.searchParams.get("template")).toBe("desktop-bug.yml");
     expect(url.searchParams.get("version")).toBe("0.2.0-beta.1");
+    expect(url.searchParams.get("os")).toBe("macOS (Apple silicon)");
     expect(REPORT_URL).toContain("template=desktop-bug.yml");
   });
 
@@ -126,9 +135,41 @@ describe("the issue form", () => {
       "mailto:feedback@docs.plus?",
     );
     expect(reportTarget("email", null, context)).toBeNull();
-    expect(reportTarget("github", null, context)).toBe(
-      reportIssueUrl(context.version),
-    );
+    expect(reportTarget("github", null, context)).toBe(reportIssueUrl(context));
     expect(reportTarget("cancel", "feedback@docs.plus", context)).toBeNull();
+  });
+});
+
+describe("the form's OS field", () => {
+  const form = parse(
+    readFileSync(
+      join(
+        import.meta.dir,
+        "../../../../.github/ISSUE_TEMPLATE/desktop-bug.yml",
+      ),
+      "utf8",
+    ),
+  ) as { body: { id?: string; attributes: { options?: string[] } }[] };
+  const options =
+    form.body.find((field) => field.id === "os")?.attributes.options ?? [];
+
+  test("is prefilled with one of the dropdown's own labels", () => {
+    const cases: [ReportContext, string][] = [
+      [context, "macOS (Apple silicon)"],
+      [{ ...context, arch: "x64" }, "macOS (Intel)"],
+      [
+        { ...context, platform: "win32", osVersion: "10.0.26100", arch: "x64" },
+        "Windows 11",
+      ],
+      [
+        { ...context, platform: "win32", osVersion: "10.0.19045", arch: "x64" },
+        "Windows 10",
+      ],
+      [{ ...context, platform: "linux", osVersion: "6.8.0" }, "Linux (other)"],
+    ];
+    for (const [machine, label] of cases) {
+      expect(formOs(machine)).toBe(label);
+      expect(options).toContain(label);
+    }
   });
 });
