@@ -93,13 +93,14 @@ test.describe("TOC drag and drop", () => {
     );
 
     const handleB = rowB.locator(".toc-sidebar-drag-handle");
-    const boxA = await rowA.boundingBox();
-    const boxHandle = await handleB.boundingBox();
-
-    if (!boxA || !boxHandle) {
-      test.skip(true, "Could not get bounding boxes");
-      return;
-    }
+    const boxA = assertTruthy(
+      await rowA.boundingBox(),
+      "Section A's outline row has no bounding box (not rendered or hidden)",
+    );
+    const boxHandle = assertTruthy(
+      await handleB.boundingBox(),
+      "Section B's drag handle has no bounding box (not rendered or hidden)",
+    );
 
     const startX = boxHandle.x + boxHandle.width / 2;
     const startY = boxHandle.y + boxHandle.height / 2;
