@@ -152,6 +152,19 @@ start come next. Editor chunk group unchanged.
   the queue running in Electron.
 
 **Deploy:** none.
+### Sharing: the HKDF label registry (seam S1c)
+
+- **Sharing:** `lib/crypto/labels.ts` lists every key-derivation label
+  (`tinydocy/view/v1`, `tinydocy/auth/edit/v1`, `tinydocy/auth/view/v1`)
+  and the shared parameters (HKDF-SHA-256, empty salt, 32 bytes), the
+  retired `tinydocy-view` and the prefixes reserved for device sync and
+  private links (post-v1 roadmap S1c). Pure data; nothing in the app
+  derives keys yet.
+- **Tests:** frozen test vectors that Node `hkdfSync` and WebCrypto
+  `deriveBits` both match (plus RFC 5869 A.3); labels are unique,
+  versioned and never reused; a seam audit fails if a label appears
+  anywhere outside the registry. The share test helper now reads its
+  labels from the registry.
 
 ### Desktop storage: lock waits, and derived rows without the fsync
 
