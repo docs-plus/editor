@@ -5,7 +5,7 @@
  *
  * Only global addresses are ever connected to:
  * - **Before resolving:** `http(s)` only, no user name or password; the
- *   host's trailing dot is dropped, then single-label names (`router`) and
+ *   host's trailing dots are dropped, then single-label names (`router`) and
  *   local suffixes (`.local`, `.internal`, `.lan`, `.home.arpa`,
  *   `.localhost`, `localhost`) are refused.
  * - **Every address** a name resolves to (all of them, `dns.lookup` with
@@ -15,7 +15,8 @@
  * - **The socket connects to the address that was checked**: the resolver
  *   is the request's `lookup`, so there is no second lookup to rebind.
  * - **Redirects** are followed by hand, at most {@link MAX_REDIRECTS}, each
- *   through the same checks.
+ *   through the same checks, never from `https` to `http`; an unwanted
+ *   body is destroyed, never drained.
  * - At most `maxBytes` within `timeoutMs` (the whole chain), else null.
  *
  * It ignores the system proxy (the owner accepted that): a proxy would
@@ -135,9 +136,9 @@ const LOCAL_SUFFIXES = [
   ".localhost",
 ];
 
-/** The host to resolve, without its trailing dot; null when refused by name. */
+/** The host to resolve, without trailing dots; null when refused by name. */
 export function hostToResolve(hostname: string): string | null {
-  const host = hostname.toLowerCase().replace(/\.$/, "");
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
   if (!host) return null;
   if (host.startsWith("[") || isIP(host)) return host;
   if (!host.includes(".") || host === "localhost") return null;
@@ -215,6 +216,20 @@ export function guardedLookup(resolve: Resolve = systemResolve) {
   };
 }
 
+/**
+ * Where a redirect from `from` to `location` goes, or null: an unparsable
+ * location, or a downgrade from `https` (the rules then check the target).
+ */
+export function redirectTarget(from: URL, location: string): URL | null {
+  let next: URL;
+  try {
+    next = new URL(location, from);
+  } catch {
+    return null;
+  }
+  return from.protocol === "https:" && next.protocol !== "https:" ? null : next;
+}
+
 export type FetchImageOptions = FetchRules & {
   maxBytes: number;
   timeoutMs: number;
@@ -274,8 +289,8 @@ export async function fetchImageBytes(
   let url = new URL(src);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     if (!isFetchableUrl(url.href, options)) return null;
-    // A trailing dot resolves the same name outside the suffix rules' view.
-    url.hostname = url.hostname.replace(/\.$/, "");
+    // Trailing dots resolve the same name outside the suffix rules' view.
+    url.hostname = url.hostname.replace(/\.+$/, "");
     let response: IncomingMessage;
     try {
       response = await get(url, signal, lookup);
@@ -284,17 +299,17 @@ export async function fetchImageBytes(
     }
     const status = response.statusCode ?? 0;
     const location = response.headers.location;
+    // Never drain a body we don't want: an endless one would hold the
+    // fetch (and a slot) until the timeout.
     if (status >= 300 && status < 400 && location) {
-      response.resume();
-      try {
-        url = new URL(location, url);
-      } catch {
-        return null;
-      }
+      response.destroy();
+      const next = redirectTarget(url, location);
+      if (!next) return null;
+      url = next;
       continue;
     }
     if (status !== 200) {
-      response.resume();
+      response.destroy();
       return null;
     }
     if (Number(response.headers["content-length"]) > options.maxBytes) {

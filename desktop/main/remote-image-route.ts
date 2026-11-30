@@ -148,7 +148,9 @@ export function limitFetches(
             .catch(() => null)
             .then((bytes) => {
               active -= 1;
-              running.set(docId, (running.get(docId) ?? 1) - 1);
+              const left = (running.get(docId) ?? 1) - 1;
+              if (left > 0) running.set(docId, left);
+              else running.delete(docId);
               inFlight.delete(src);
               resolve(bytes);
               pump();

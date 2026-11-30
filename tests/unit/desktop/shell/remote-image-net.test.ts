@@ -16,6 +16,7 @@ import {
   isFetchableUrl,
   isGlobalAddress,
   MAX_REDIRECTS,
+  redirectTarget,
 } from "@/desktop/main/remote-image-net";
 import { contractImage } from "@/tests/helpers/blob-store-contract";
 
@@ -84,6 +85,8 @@ describe("names and URLs", () => {
     for (const host of [
       "localhost",
       "localhost.",
+      "localhost..",
+      "printer.local...",
       "app.localhost",
       "router",
       "router.",
@@ -137,6 +140,28 @@ describe("names and URLs", () => {
     expect(isFetchableUrl("http://127.0.0.1:4600/a.png", rules)).toBe(false);
     expect(isFetchableUrl("http://localhost:4599/a.png", rules)).toBe(false);
     expect(isFetchableUrl("http://10.0.0.1/a.png", rules)).toBe(false);
+  });
+});
+
+describe("redirectTarget", () => {
+  const from = (href: string) => new URL(href);
+  test("resolves relative locations and never downgrades https", () => {
+    expect(redirectTarget(from("https://a.example/x"), "/y.png")?.href).toBe(
+      "https://a.example/y.png",
+    );
+    expect(
+      redirectTarget(from("https://a.example/x"), "https://b.example/y")?.href,
+    ).toBe("https://b.example/y");
+    expect(
+      redirectTarget(from("http://a.example/x"), "https://b.example/y")?.href,
+    ).toBe("https://b.example/y");
+    expect(
+      redirectTarget(from("https://a.example/x"), "http://b.example/y"),
+    ).toBe(null);
+    expect(
+      redirectTarget(from("https://a.example/x"), "ftp://b.example/y"),
+    ).toBe(null);
+    expect(redirectTarget(from("https://a.example/x"), "http://[")).toBe(null);
   });
 });
 
@@ -207,6 +232,24 @@ describe("fetchImageBytes", () => {
         response.end();
         return;
       }
+      if (url.pathname === "/hang") return; // never answers
+      if (url.pathname === "/stream") {
+        // Chunked, no content-length: the cap applies while reading.
+        response.writeHead(200, { "content-type": "image/png" });
+        const chunk = Buffer.alloc(1024);
+        const timer = setInterval(() => response.write(chunk), 1);
+        response.on("close", () => clearInterval(timer));
+        return;
+      }
+      if (url.pathname === "/endless-302" || url.pathname === "/endless-500") {
+        const redirect = url.pathname === "/endless-302";
+        response.writeHead(redirect ? 302 : 500, {
+          ...(redirect ? { location: "/a.png?again=1" } : {}),
+        });
+        const timer = setInterval(() => response.write(Buffer.alloc(1024)), 1);
+        response.on("close", () => clearInterval(timer));
+        return;
+      }
       if (url.pathname === "/big") {
         response.writeHead(200, { "content-type": "image/png" });
         response.end(Buffer.alloc(4096));
@@ -265,6 +308,31 @@ describe("fetchImageBytes", () => {
 
   test("more than maxBytes fails", async () => {
     expect(await fetchImageBytes(`${base()}/big`, options())).toBeNull();
+  });
+
+  test("the cap holds on a streamed body with no content-length", async () => {
+    expect(await fetchImageBytes(`${base()}/stream`, options())).toBeNull();
+  });
+
+  test("a server that never answers fails at the timeout", async () => {
+    // Bun's 5 s test timeout fails the test if the fetch hangs.
+    const result = await fetchImageBytes(`${base()}/hang`, {
+      ...options(),
+      timeoutMs: 300,
+    });
+    expect(result).toBeNull();
+  });
+
+  test("an endless body on a redirect or an error is dropped, not drained", async () => {
+    // Draining either body would outlast Bun's 5 s test timeout.
+    for (const path of ["/endless-500", "/endless-302"]) {
+      const result = await fetchImageBytes(`${base()}${path}`, {
+        ...options(),
+        timeoutMs: 10_000,
+      });
+      if (path === "/endless-500") expect(result).toBeNull();
+      else expect(result).toEqual(png);
+    }
   });
 
   test("a name resolving to loopback is refused at lookup, before connecting", async () => {
