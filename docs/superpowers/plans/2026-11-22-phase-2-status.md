@@ -50,7 +50,7 @@ is on `main` through the batch. The editor-chunk fence's ledger
 | P2.11 | Find and replace (#158) | Merged (batch #184) |
 | P2.12 | Part 1 (#156): the engines and print stylesheet. Part 2 (#179): the paste hook. Surfaces (#209): ⋯ › Block (move up, move down, duplicate), ⋯ › Document (word count, print), the palette, the phone's Aa sheet and the one-time paste hint | Merged (batches #180, #184, #222) |
 | P2.13 | Right-to-left document blocks: `dir="auto"` per block, Text direction in Align ▾, a stored `dir` override (#220) | Merged (batch #222). Follow-ups in "Still open" |
-| Markdown paste guard | Linear tokenizers (`extensions/markdown-linear`) and a cost backstop, so pathological text pastes as plain text instead of freezing the tab; two `bun patch`es of Tiptap 3.34.0 (#217). Paste rules capped per textblock and per paste (`extensions/paste-rule-budget`, #219). Markdown converted in a Web Worker with a 150 ms deadline (`lib/markdown/paste-worker.ts`, #221) | Merged (batch #222) |
+| Markdown paste guard | Linear tokenizers (`extensions/markdown-linear`) and a cost backstop, so pathological text pastes as plain text instead of freezing the tab; two `bun patch`es of Tiptap (3.35.1 since #225) (#217). Paste rules capped per textblock and per paste (`extensions/paste-rule-budget`, #219). Markdown converted in a Web Worker with a 150 ms deadline (`lib/markdown/paste-worker.ts`, #221) | Merged (batch #222) |
 | A1 | Shared asset core (image store §9), on the §6.2 fallback until U1 (#166) | Merged (batch #178) |
 | W2 | Web library storage on IndexedDB, behind `NEXT_PUBLIC_LIBRARY=0` (#150) | Merged dark (batch #174) |
 | L0 | Translation-ready foundation (#153) | Merged (batch #174) |
@@ -89,8 +89,10 @@ Checked against `main` at `c57b825`.
   shutdown budget.
 - **T22 typing ratio:** the typing p95 while the derive queue drains
   (`T22_TYPING=1`) still needs a run on a quiet machine.
-- **Tiptap 3.35:** an update in progress that replaces #191 and ports the
-  two Tiptap `bun patch`es from #217. No PR yet.
+- **Tiptap 3.35:** done in #225 (replaces #191): every `@tiptap/*` package on
+  3.35.1 and y-tiptap 3.3.1, with the three Tiptap patches re-made unchanged,
+  and the daily update workflow now fails when a patched package is held back
+  or a patch no longer applies.
 - **Upstream issues:** drafted in the bodies of #217 (Tiptap and marked
   tokenizers) and #219 (paste rules). The owner files them.
 - **The paste-cost cap and the specs:** #217's test pastes the first

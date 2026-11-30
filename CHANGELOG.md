@@ -55,7 +55,7 @@ Documentation only; no app or server change.
 - **Docs:** the Phase 2 status page gives every row's state on `main` at
   `c57b825` (`v0.3.0`): #194, wave 1 (#214) and wave 2 (#222), and the
   three deploys on 2026-11-30. Its dated "Still open" list names the
-  owner's Gate 2 items, #223, the T22 typing run, the Tiptap 3.35 update,
+  owner's Gate 2 items, #223, the T22 typing run, the Tiptap 3.35 update (#225),
   the upstream issues drafted in #217 and #219, the architecture spec's
   margin under the paste-cost cap, and the remaining follow-ups and v1
   rows.
