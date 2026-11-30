@@ -17,9 +17,12 @@ import type { Thread, ThreadMessage } from "@/lib/comments/threads";
 
 import { CommentField } from "./comment-field";
 import {
+  appliedBy,
   COMMENT_COPY,
   deleteThreadQuestion,
+  refusalCopy,
   resolvedBy,
+  suggestionDescription,
   threadLabel,
 } from "./copy";
 import { formatCommentTime } from "./layout";
@@ -43,7 +46,7 @@ export interface CardContext {
   /** Enter on a card: the caret to the range's start, scrolled to the top. */
   goTo(tid: Id): void;
   /** The Undo pill (§9.1). */
-  pill(text: string, undo: () => void): void;
+  pill(text: string, undo?: () => void): void;
   /** Reports a reply's text, kept if the thread is deleted meanwhile. */
   replyChanged(tid: Id, body: string): void;
 }
@@ -155,6 +158,63 @@ function MessageView({
 }
 
 /**
+ * A thread's suggested replacement (§9.2): the old text struck through and
+ * the new one, then Apply (one undo step; the pill's Undo also reopens).
+ * Apply is disabled once the text changed ("Edit it by hand"), and a range
+ * with marks warns first that the formatting goes.
+ */
+function Suggestion({
+  tid,
+  quote,
+  suggestion,
+  canApply,
+  ctx,
+}: {
+  tid: Id;
+  quote: string;
+  suggestion: string;
+  canApply: boolean;
+  ctx: CardContext;
+}) {
+  const view = canApply ? ctx.controller.suggestion(tid) : null;
+  const stale = view !== null && !view.fresh;
+  const apply = () => {
+    const result = ctx.controller.applySuggestion(tid);
+    if (result.ok) ctx.pill(COMMENT_COPY.appliedPill, result.undo);
+    else ctx.pill(refusalCopy(result.reason));
+  };
+  return (
+    <div className="cm-suggestion" data-comment-suggestion>
+      <p className="cm-suggest-label">{COMMENT_COPY.suggestionLabel}</p>
+      <p className="cm-suggest-diff" dir="auto">
+        <span className="sr-only">
+          {suggestionDescription(quote, suggestion)}
+        </span>
+        <span aria-hidden="true">
+          <del>{quote}</del> <ins>{suggestion}</ins>
+        </span>
+      </p>
+      {view?.formatted && !stale && (
+        <p className="cm-muted">{COMMENT_COPY.replacesFormatting}</p>
+      )}
+      {canApply && (
+        <Button
+          size="xs"
+          variant="outline"
+          data-comment-apply
+          disabled={stale}
+          title={stale ? COMMENT_COPY.stale : undefined}
+          aria-description={stale ? COMMENT_COPY.stale : undefined}
+          onClick={apply}
+        >
+          {COMMENT_COPY.apply}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/**
  * One thread (§11.4–§11.8), in the rail beside its line or in the panel.
  * Text renders as plain text in React text nodes; links aren't clickable
  * (§4.3). An inactive rail card shows the opening message and the reply
@@ -241,12 +301,23 @@ export function ThreadCard({
             </blockquote>
           )}
           {resolved && thread.status && (
-            <p className="cm-muted">
-              {resolvedBy(
-                thread.status.by.n,
-                formatCommentTime(thread.status.at),
-              )}
+            <p className="cm-muted" data-comment-applied={thread.status.ap}>
+              {thread.status.ap
+                ? appliedBy(thread.status.by.n)
+                : resolvedBy(
+                    thread.status.by.n,
+                    formatCommentTime(thread.status.at),
+                  )}
             </p>
+          )}
+          {head.sg !== undefined && (
+            <Suggestion
+              tid={tid}
+              quote={head.q}
+              suggestion={head.sg}
+              canApply={expanded && ctx.canWrite && !resolved && !detached}
+              ctx={ctx}
+            />
           )}
           <ul className="cm-messages">
             {messages.map((message) => (
