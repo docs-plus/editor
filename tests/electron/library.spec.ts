@@ -12,7 +12,14 @@ import { join } from "node:path";
 
 import { expect, type Page, test } from "@playwright/test";
 
-import { bridgeReady, firstPage, type Launched, launch, ROOT } from "./helpers";
+import {
+  bridgeReady,
+  diagnostics,
+  firstPage,
+  type Launched,
+  launch,
+  ROOT,
+} from "./helpers";
 
 type Bridge = {
   invoke(
@@ -206,6 +213,32 @@ test("the files sidebar, lists and Quick Open run on the SQLite library", async 
   await page.getByRole("button", { name: "Show sidebar" }).click();
   await expect(files(page)).toBeVisible();
   await shot(page, "library-narrow");
+
+  // The status pill stays on one line and off the search field and the
+  // Trash row (the overlay's top and footer).
+  const planRow = tree(page).locator(
+    `[role="treeitem"][data-key="doc:${plan?.id}"]`,
+  );
+  await planRow.focus();
+  await page.keyboard.press("Delete");
+  const pill = page.locator('[data-status-pill="shell"]');
+  await expect(pill).toContainText("Moved “Q4 plan” to Trash.");
+  const box = await pill.boundingBox();
+  const search = await files(page).locator(".lib-search").boundingBox();
+  const trashRow = await files(page)
+    .getByRole("button", { name: /^Trash/ })
+    .boundingBox();
+  if (!box || !search || !trashRow) throw new Error("no layout");
+  expect(box.height).toBeLessThan(48);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  const clear = (a: typeof box, b: typeof box) =>
+    a.y + a.height <= b.y || b.y + b.height <= a.y;
+  expect(clear(box, search)).toBe(true);
+  expect(clear(box, trashRow)).toBe(true);
+  await shot(page, "library-narrow-pill");
+  await pill.getByRole("button", { name: /^Undo/ }).click();
+  await expect(planRow).toHaveCount(1);
 });
 
 test("the library and the last document come back after a relaunch", async () => {
@@ -378,4 +411,154 @@ test("a reload gives back the documents the old page opened", async () => {
   expect(await windowDoc(other)).toBe(held);
   await other.locator(EDITOR).first().waitFor({ timeout: 60_000 });
   expect(await windowCount(launched)).toBe(2);
+});
+
+test("renaming a document another window holds renames it there", async () => {
+  current = await launch();
+  const launched = current;
+  const page = await firstPage(launched.app);
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  const [away] = await createDocs(page, ["Away"]);
+  const second = launched.app.waitForEvent("window");
+  expect(await openWindow(page, away)).toEqual({
+    ok: true,
+    value: { opened: true },
+  });
+  const other = await bridgeReady(await second);
+  await other.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  const focused = async () =>
+    (await diagnostics(launched.app)).filter(
+      (e) => e.event === "window_focused",
+    ).length;
+  const focusedBefore = await focused();
+
+  // F2 on the row in this window's sidebar: the holder applies it.
+  const row = tree(page).locator(`[role="treeitem"][data-key="doc:${away}"]`);
+  await row.focus();
+  await page.keyboard.press("F2");
+  await page.getByRole("textbox", { name: "Title" }).fill("Away renamed");
+  await page.keyboard.press("Enter");
+  await expect(titleHeading(other)).toHaveText("Away renamed", {
+    timeout: 15_000,
+  });
+  await expect
+    .poll(
+      async () => (await stored(page)).docs.find((d) => d.id === away)?.title,
+      { timeout: 15_000 },
+    )
+    .toBe("Away renamed");
+  await expect(row).toContainText("Away renamed");
+  // Nothing was brought forward, and the holder still holds it.
+  expect(await focused()).toBe(focusedBefore);
+  expect(await windowCount(launched)).toBe(2);
+});
+
+/** A window that shows "First", then "Second" (⌘N); returns Second's id. */
+async function switchToSecond(page: Page): Promise<string> {
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  await titleHeading(page).click();
+  await page.keyboard.type("First");
+  await expect(tree(page).getByRole("treeitem", { name: /First/ })).toBeVisible(
+    { timeout: 15_000 },
+  );
+  await page.keyboard.press("ControlOrMeta+n");
+  await expect(titleHeading(page)).toHaveText("", { timeout: 15_000 });
+  await titleHeading(page).click();
+  await page.keyboard.type("Second");
+  await expect(
+    tree(page).getByRole("treeitem", { name: /Second/ }),
+  ).toBeVisible({ timeout: 15_000 });
+  const id = (await stored(page)).docs.find((d) => d.title === "Second")?.id;
+  if (!id) throw new Error("no Second");
+  return id;
+}
+
+test("a reload reopens the document the window showed, not its first", async () => {
+  current = await launch();
+  const page = await firstPage(current.app);
+  const second = await switchToSecond(page);
+  await page.evaluate(() => window.location.reload());
+  await bridgeReady(page);
+  // The new page's hello names it, and the shell opens it.
+  expect(await windowDoc(page)).toBe(second);
+  await expect(titleHeading(page)).toHaveText("Second", { timeout: 60_000 });
+});
+
+test("after a renderer crash the window keeps the document it showed", async () => {
+  current = await launch();
+  const launched = current;
+  const page = await firstPage(launched.app);
+  const second = await switchToSecond(page);
+  // A second window to look from: the crashed page can't be driven.
+  const [elsewhere] = await createDocs(page, ["Elsewhere"]);
+  const opened = launched.app.waitForEvent("window");
+  await openWindow(page, elsewhere);
+  const other = await bridgeReady(await opened);
+  await other.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+
+  // The first window (the lowest id) is the one showing Second.
+  await launched.app.evaluate(({ BrowserWindow }) => {
+    const [first] = BrowserWindow.getAllWindows().sort((a, b) => a.id - b.id);
+    first?.webContents.forcefullyCrashRenderer();
+  });
+  await expect
+    .poll(async () =>
+      (await diagnostics(launched.app)).some(
+        (e) => e.event === "renderer_gone",
+      ),
+    )
+    .toBe(true);
+  // Main claimed Second again for the crashed window, which reloads with
+  // it: Open in New Window from the other window focuses that window, and
+  // opening it here is refused.
+  expect(await openWindow(other, second)).toEqual({
+    ok: true,
+    value: { opened: true },
+  });
+  expect(await windowCount(launched)).toBe(2);
+  const claimed = await other.evaluate(
+    (docId) =>
+      (window as unknown as { tinydocy: Bridge }).tinydocy.invoke("doc.open", {
+        docId,
+      }),
+    second,
+  );
+  expect(claimed).toMatchObject({ ok: false, error: { code: "already_open" } });
+});
+
+test("design shots: the status pill over a list", async () => {
+  test.skip(!process.env.DESIGN_SHOTS, "DESIGN_SHOTS=<dir> takes them");
+  current = await launch();
+  const launched = current;
+  const page = await firstPage(launched.app);
+  await setSize(launched, 1280, 820);
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  const ids = await createDocs(page, ["Q4 plan", "Budget 2027"]);
+  await files(page)
+    .getByRole("button", { name: "Library", exact: true })
+    .click();
+  await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
+  const pill = page.locator('[data-status-pill="shell"]');
+  const trash = async (id: string | undefined) => {
+    const row = tree(page).locator(`[role="treeitem"][data-key="doc:${id}"]`);
+    await row.focus();
+    await page.keyboard.press("Delete");
+    await expect(pill).toBeVisible();
+    // Hovered, the pill stays (WCAG 1.4.13) while the shots are taken.
+    await pill.hover();
+  };
+  const both = async (name: string) => {
+    await shot(page, `${name}-light`);
+    await page.evaluate(() => document.documentElement.classList.add("dark"));
+    await shot(page, `${name}-dark`);
+    await page.evaluate(() =>
+      document.documentElement.classList.remove("dark"),
+    );
+  };
+  await trash(ids[0]);
+  await both("pill-desktop");
+  await setSize(launched, 390, 844);
+  await page.getByRole("button", { name: "Show sidebar" }).click();
+  await trash(ids[1]);
+  await both("pill-390");
 });
