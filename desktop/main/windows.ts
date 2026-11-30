@@ -8,6 +8,14 @@
  * - has no reload or DevTools item in the menu (menu.ts);
  * - knows which document main opened it for (`app.hello` returns it).
  *
+ * - has its OS's window chrome (P2.9a, UX §2.1): on macOS a unified 40 px
+ *   title bar row (`hiddenInset`) with the traffic lights centred in it; on
+ *   Windows a hidden title bar whose caption buttons Windows draws
+ *   (`titleBarOverlay`, recoloured with the theme); on Linux the native
+ *   frame and menu bar. The renderer draws the row (`desktop-titlebar.tsx`)
+ *   and learns full screen through `app.windowState`;
+ * - has a native context menu (`context-menu.ts`).
+ *
  * `TINYDOCY_HIDDEN=1` (test builds only, `test-hooks.ts`) never shows a
  * window, for local runs on a desktop that must stay undisturbed.
  */
@@ -16,9 +24,16 @@ import { join } from "node:path";
 import { app, BrowserWindow, nativeTheme } from "electron";
 
 import { APP_ORIGIN } from "../shared/app-identity";
+import { installContextMenu } from "./context-menu";
 import { diagnostics } from "./diagnostics";
 import { spellcheckEnabled } from "./spellcheck";
 import { testHooks } from "./test-hooks";
+import {
+  CAPTION_COLORS,
+  chromeOptions,
+  chromePlatform,
+  TITLEBAR_HEIGHT,
+} from "./window-chrome";
 
 export const hidden = testHooks?.hidden === true;
 
@@ -41,7 +56,23 @@ export class WindowManager {
   constructor(
     private readonly appPath: string,
     private readonly events: WindowEvents,
-  ) {}
+  ) {
+    // Windows draws the caption buttons: recolour them with the theme.
+    if (chromePlatform === "win32")
+      nativeTheme.on("updated", () => this.recolourCaptions());
+  }
+
+  private recolourCaptions(): void {
+    const colors =
+      CAPTION_COLORS[nativeTheme.shouldUseDarkColors ? "dark" : "light"];
+    for (const id of this.ids()) {
+      const window = this.get(id);
+      window?.setTitleBarOverlay({ ...colors, height: TITLEBAR_HEIGHT });
+      window?.setBackgroundColor(
+        nativeTheme.shouldUseDarkColors ? BACKGROUND.dark : BACKGROUND.light,
+      );
+    }
+  }
 
   isOurs(windowId: number): boolean {
     return this.docs.has(windowId);
@@ -87,6 +118,7 @@ export class WindowManager {
       minHeight: 400,
       show: false,
       title: "TinyDocy",
+      ...chromeOptions(chromePlatform, nativeTheme.shouldUseDarkColors),
       backgroundColor: nativeTheme.shouldUseDarkColors
         ? BACKGROUND.dark
         : BACKGROUND.light,
@@ -121,6 +153,18 @@ export class WindowManager {
       diagnostics.log("renderer_gone", { reason: details.reason });
       this.events.onRendererGone(window);
     });
+
+    installContextMenu(window);
+    const sendWindowState = () => {
+      if (!contents.isDestroyed())
+        contents.send("app.windowState", {
+          fullScreen: window.isFullScreen(),
+        });
+    };
+    window.on("enter-full-screen", sendWindowState);
+    window.on("leave-full-screen", sendWindowState);
+    // A reload starts with the row's default (not full screen).
+    contents.on("did-finish-load", sendWindowState);
 
     window.once("ready-to-show", () => {
       diagnostics.log("window_ready_to_show", { window: id });

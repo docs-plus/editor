@@ -12,8 +12,12 @@
  * the session first and switches the editor only once it loaded, so a
  * document another window holds (`already_open`: main brings that window
  * forward) or one that is gone never replaces what this window shows.
- * Window tabs, Back and Forward come with the window chrome (P2.9a); until
- * then "open in a new tab" opens in this window.
+ * Window tabs, Back and Forward come later; until then "open in a new
+ * tab" opens in this window.
+ *
+ * The packaged app passes {@link WindowChrome} (P2.9a): the title bar row,
+ * the native menu's intents and state, the window title, and ⌘ / Ctrl +
+ * wheel for Text size (`window-chrome.ts`).
  */
 import "./desktop-shell.css";
 
@@ -37,14 +41,25 @@ import { LibrarySidebar } from "@/components/library/library-sidebar";
 import { PageFrame } from "@/components/prefs/page-frame";
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import { announce } from "@/lib/announce";
-import { FileTextIcon, PanelLeftIcon } from "@/lib/icons";
+import { FileTextIcon } from "@/lib/icons";
 import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
 import { entryTitle } from "@/lib/library/tree-rows";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
 import type { LibraryIndex } from "@/lib/platform/document-index";
+import { subscribePrefs } from "@/lib/prefs/store-web";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
+import { subscribeChoices } from "@/lib/remembered-choice";
 import { isMac } from "@/lib/shortcuts";
+
+import { DesktopTitlebar } from "./desktop-titlebar";
+import {
+  installWheelTextSize,
+  menuStateOf,
+  runMenuIntent,
+  type WindowChrome,
+  windowTitle,
+} from "./window-chrome";
 
 /** Below this width the sidebar is an overlay (UX §4.5). */
 const NARROW = 720;
@@ -68,6 +83,8 @@ export interface DesktopShellProps {
   loaded: Promise<void>;
   /** Opens a document in its own window (`app.openWindow`). */
   openInNewWindow(id: string): void;
+  /** The native window chrome (the packaged app only). */
+  chrome?: WindowChrome;
 }
 
 function readLastDoc(): string | null {
@@ -139,10 +156,19 @@ function isNewDocumentKey(event: KeyboardEvent, mac: boolean): boolean {
 }
 
 export function DesktopShell(props: DesktopShellProps) {
-  const { session, index, initialDocId, written, loaded, openInNewWindow } =
-    props;
+  const {
+    session,
+    index,
+    initialDocId,
+    written,
+    loaded,
+    openInNewWindow,
+    chrome = null,
+  } = props;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  /** Wide windows: the person hid the sidebar (the title bar's ▤, ⌃⌘S). */
+  const [sidebarHidden, setSidebarHidden] = useState(false);
   const [view, setView] = useState<DesktopView>({ kind: "none" });
   /** The latest open wins: an older one that finishes later is dropped. */
   const serial = useRef(0);
@@ -253,10 +279,84 @@ export function DesktopShell(props: DesktopShellProps) {
           narrow={narrow}
           sidebarOpen={sidebarOpen}
           setSidebarOpen={setSidebarOpen}
+          sidebarHidden={sidebarHidden}
+          setSidebarHidden={setSidebarHidden}
+          chrome={chrome}
         />
       </LibraryProvider>
     </DocSessionProvider>
   );
+}
+
+/** The window's title: the document's, or the list's. */
+function useViewTitle(view: DesktopView): string {
+  const { snapshot } = useLibrary();
+  if (view.kind === "place") return placeTitle(view.place, snapshot);
+  if (view.kind === "doc") {
+    const entry =
+      snapshot.items.find((doc) => doc.id === view.id) ??
+      snapshot.trashed?.find((doc) => doc.id === view.id);
+    return entry ? entryTitle(entry) : "";
+  }
+  return "TinyDocy";
+}
+
+/**
+ * The native menu's side of this window: runs its intents, and tells main
+ * what it shows (check marks, radios, enablement) whenever that changes.
+ */
+function useNativeMenu(
+  chrome: WindowChrome | null,
+  shell: {
+    hasDoc: boolean;
+    sidebarShown: boolean;
+    newDocument(): void;
+    quickOpen(): void;
+    toggleSidebar(): void;
+  },
+): void {
+  const latest = useRef(shell);
+  latest.current = shell;
+
+  useEffect(() => {
+    if (!chrome) return;
+    return chrome.onMenuIntent((intent) =>
+      runMenuIntent(intent, {
+        newDocument: () => latest.current.newDocument(),
+        quickOpen: () => latest.current.quickOpen(),
+        toggleSidebar: () => latest.current.toggleSidebar(),
+      }),
+    );
+  }, [chrome]);
+
+  const { hasDoc, sidebarShown } = shell;
+  useEffect(() => {
+    if (!chrome) return;
+    let sent = "";
+    const report = () => {
+      const state = menuStateOf({ hasDoc, sidebar: sidebarShown });
+      const json = JSON.stringify(state);
+      if (json === sent) return;
+      sent = json;
+      chrome.reportMenuState(state);
+    };
+    report();
+    const offPrefs = subscribePrefs(report);
+    const offChoices = subscribeChoices(report);
+    // Reading mode is an attribute on <html> (`lib/prefs/reading-mode`).
+    const observer = new MutationObserver(report);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-reading"],
+    });
+    return () => {
+      offPrefs();
+      offChoices();
+      observer.disconnect();
+    };
+  }, [chrome, hasDoc, sidebarShown]);
+
+  useEffect(() => (chrome ? installWheelTextSize() : undefined), [chrome]);
 }
 
 function ShellLayout({
@@ -264,13 +364,38 @@ function ShellLayout({
   narrow,
   sidebarOpen,
   setSidebarOpen,
+  sidebarHidden,
+  setSidebarHidden,
+  chrome,
 }: {
   view: DesktopView;
   narrow: boolean;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
+  sidebarHidden: boolean;
+  setSidebarHidden: (hidden: boolean) => void;
+  chrome: WindowChrome | null;
 }) {
   const { actions } = useLibrary();
+  const showSidebar = narrow ? sidebarOpen : !sidebarHidden;
+  const toggleSidebar = useCallback(() => {
+    if (narrow) setSidebarOpen(!sidebarOpen);
+    else setSidebarHidden(!sidebarHidden);
+  }, [narrow, sidebarOpen, sidebarHidden, setSidebarOpen, setSidebarHidden]);
+  const title = useViewTitle(view);
+  const platform = chrome?.platform ?? null;
+
+  useEffect(() => {
+    if (platform) document.title = windowTitle(title, platform);
+  }, [platform, title]);
+
+  useNativeMenu(chrome, {
+    hasDoc: view.kind === "doc",
+    sidebarShown: showSidebar,
+    newDocument: () => actions.createDocumentHere(),
+    quickOpen: () => actions.openQuickOpen(),
+    toggleSidebar,
+  });
 
   useEffect(() => {
     const stop = trackRegionFocus(document.body);
@@ -297,21 +422,23 @@ function ShellLayout({
     };
   }, [actions, narrow, sidebarOpen, setSidebarOpen]);
 
-  const showSidebar = !narrow || sidebarOpen;
+  // Linux keeps its native frame: the row appears only when narrow, as in
+  // the dev bridge.
+  const titlebar = (platform !== null && platform !== "linux") || narrow;
   return (
-    <div className="dk-shell" data-narrow={narrow ? "" : undefined}>
-      {narrow ? (
-        <div className="dk-topbar">
-          <button
-            type="button"
-            className="dk-toggle"
-            aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-            aria-expanded={sidebarOpen}
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-          >
-            <PanelLeftIcon aria-hidden="true" />
-          </button>
-        </div>
+    <div
+      className="dk-shell"
+      data-narrow={narrow ? "" : undefined}
+      data-platform={platform ?? undefined}
+    >
+      {titlebar ? (
+        <DesktopTitlebar
+          platform={platform ?? "linux"}
+          chrome={chrome}
+          title={platform === null || platform === "linux" ? "" : title}
+          sidebarShown={showSidebar}
+          onToggleSidebar={toggleSidebar}
+        />
       ) : null}
       <div className="dk-body">
         {showSidebar ? (

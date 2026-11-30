@@ -35,7 +35,7 @@ import { diagnostics } from "./diagnostics";
 import { createDocHandlers, ownerOf } from "./doc-handlers";
 import { installIpc } from "./ipc";
 import { type LaunchIntent, parseLaunchArgs, userArgs } from "./launch-args";
-import { installMenu } from "./menu";
+import { AppMenu } from "./menu";
 import { QuitCoordinator } from "./quit-coordinator";
 import { FixedWindowLimiter } from "./rate-limit";
 import { OpenDocRegistry } from "./registry";
@@ -138,6 +138,7 @@ function start(): void {
 
   const windows: WindowManager = new WindowManager(appPath, {
     onClosed: (windowId) => {
+      menu.forget(windowId);
       registry.releaseWindow(windowId);
       handlers.forgetWindow(windowId);
       quit.forgetWindow(windowId);
@@ -186,6 +187,11 @@ function start(): void {
   });
   const rendererReloads = new Map<number, number>();
 
+  const menu = new AppMenu({
+    focusedWindow: () => windows.latest(),
+    newWindow: () => windows.create(null),
+  });
+
   const handlers = createDocHandlers({
     registry,
     call: storage.call,
@@ -198,6 +204,11 @@ function start(): void {
     },
     onFlushed: (windowId, requestId) =>
       quit.confirmFlushed(windowId, requestId),
+    onMenuState: (windowId, state) => menu.setState(windowId, state),
+    popupMenu: (windowId, x, y) => {
+      const window = windows.get(windowId);
+      if (window) menu.popup(window, x, y);
+    },
     openWindow: async (_windowId, docId) => {
       const outcome = await openDocFromLink(docId, {
         ...linkDeps,
@@ -355,7 +366,7 @@ function start(): void {
       runtimeStyleHashes: RUNTIME_STYLE_HASHES,
     });
     hardenSession();
-    installMenu();
+    menu.install();
     installIpc(handlers, windows);
     const storageReady = storage.start();
     if (app.isPackaged && process.platform === "win32")

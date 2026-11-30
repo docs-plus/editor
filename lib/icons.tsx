@@ -64,6 +64,7 @@ export {
   ListOrdered as ListOrderedIcon,
   ListTodo as ListTodoIcon,
   Lock as LockIcon,
+  Menu as MenuIcon,
   Minus as MinusIcon,
   Monitor as MonitorIcon,
   MonitorDown as InstallAppIcon,

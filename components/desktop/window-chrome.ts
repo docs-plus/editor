@@ -1,0 +1,267 @@
+/**
+ * The window's side of the native chrome (P2.9a; UX §2.1, §2.3, §2.4;
+ * preferences design §4.5): what the menu's items do here, what the menu
+ * shows (`app.menuState`), and ⌘ / Ctrl + wheel stepping the document's
+ * Text size. `DesktopShell` gets a {@link WindowChrome} from the composition
+ * root, so this file never imports the bridge (architecture §3.3).
+ *
+ * Every page choice goes through the prefs store's write path
+ * (`lib/prefs/page-choices.ts`), as the Page popover's do; the editor's own
+ * actions (Undo, Redo, the outline, Simplified toolbar) run through the
+ * action registry against the editor found in the DOM, so this module adds
+ * nothing to the editor chunk.
+ */
+import type { Editor, TiptapEditorHTMLElement } from "@tiptap/core";
+
+import type {
+  MenuIntent,
+  MenuPageWidth,
+  MenuState,
+} from "@/desktop/shared/menu-intents";
+import { announce } from "@/lib/announce";
+import { choosePageKnob, stepPageTextSize } from "@/lib/prefs/page-choices";
+import { isReadingMode, setReadingMode } from "@/lib/prefs/reading-mode";
+import { startPrefsRuntime } from "@/lib/prefs/runtime";
+import {
+  CLASSIC_TEXT_SIZE,
+  effectivePage,
+  PAGE_STYLES,
+  TEXT_SIZES,
+} from "@/lib/prefs/schema";
+import { getPrefs, setBooleanPref } from "@/lib/prefs/store-web";
+import {
+  OUTLINE_OPEN_CHOICE,
+  readChoice,
+  rememberChoice,
+  TOOLBAR_DENSITY_CHOICE,
+} from "@/lib/remembered-choice";
+
+export type ChromePlatform = "darwin" | "win32" | "linux";
+
+/** What the composition root hands the shell (built over the bridge). */
+export interface WindowChrome {
+  platform: ChromePlatform;
+  onMenuIntent(listener: (intent: MenuIntent) => void): () => void;
+  onFullScreen(listener: (fullScreen: boolean) => void): () => void;
+  reportMenuState(state: MenuState): void;
+  /** Windows: pops the application menu at a point in the window. */
+  popupMenu(x: number, y: number): void;
+}
+
+/** The shell's own part of an intent: the library and the sidebar. */
+export interface ShellIntents {
+  newDocument(): void;
+  quickOpen(): void;
+  toggleSidebar(): void;
+}
+
+/** The document's editor, found as Find finds it (no editor-chunk import). */
+export function documentEditor(): Editor | null {
+  const dom = document.querySelector<TiptapEditorHTMLElement>(
+    ".document-editor-content .ProseMirror",
+  );
+  const editor = dom?.editor;
+  return editor && !editor.isDestroyed ? editor : null;
+}
+
+/** Runs a registry action on the document's editor; false without one. */
+async function runEditorAction(id: string): Promise<boolean> {
+  const editor = documentEditor();
+  if (!editor) return false;
+  const [{ editorActions }, { runAction }] = await Promise.all([
+    import("@/lib/editor-actions"),
+    import("@/lib/editor-actions/registry"),
+  ]);
+  const action = editorActions.get(id);
+  return action ? runAction(editor, action) : false;
+}
+
+/** The text size the stepper shows: the style's, or 15 px in `classic`. */
+export function currentTextSize(): number {
+  return effectivePage(getPrefs().page)?.size ?? CLASSIC_TEXT_SIZE;
+}
+
+/** ⌘+ feedback (preferences §4.6): "Text size 18 px", or the limit. */
+function announceTextSize(before: number): void {
+  const after = currentTextSize();
+  if (after === before)
+    announce(
+      after >= TEXT_SIZES[TEXT_SIZES.length - 1]
+        ? "Largest text size"
+        : "Smallest text size",
+    );
+  else announce(`Text size ${after} px`);
+}
+
+export function stepTextSize(direction: 1 | -1): void {
+  const before = currentTextSize();
+  stepPageTextSize(direction);
+  announceTextSize(before);
+}
+
+/** ⌘0: the style's own size (drops the override). Nothing in `classic`. */
+export function resetTextSize(): void {
+  const page = getPrefs().page;
+  if (page.style === "classic") return;
+  const before = currentTextSize();
+  choosePageKnob("size", PAGE_STYLES[page.style].size);
+  if (currentTextSize() !== before) announceTextSize(before);
+}
+
+function toggleSimpleToolbar(): void {
+  // Without a document there is no editor to run the action on; the
+  // choice is the same one the action flips.
+  void runEditorAction("view.simpleToolbar").then((ran) => {
+    if (ran) return;
+    const next =
+      readChoice(TOOLBAR_DENSITY_CHOICE).last === "simple" ? "full" : "simple";
+    rememberChoice(TOOLBAR_DENSITY_CHOICE, next);
+  });
+}
+
+/** Runs one menu intent in this window. */
+export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
+  startPrefsRuntime();
+  switch (intent) {
+    case "doc.new":
+      shell.newDocument();
+      break;
+    case "quickOpen":
+      shell.quickOpen();
+      break;
+    case "import":
+      // P2.8 handles it; the menu keeps the item disabled until then.
+      break;
+    case "edit.undo":
+      void runEditorAction("history.undo");
+      break;
+    case "edit.redo":
+      void runEditorAction("history.redo");
+      break;
+    case "spellcheck.toggle":
+      setBooleanPref("spellcheck", !getPrefs().spellcheck);
+      break;
+    case "sidebar.toggle":
+      shell.toggleSidebar();
+      break;
+    case "outline.toggle":
+      void runEditorAction("view.outline");
+      break;
+    case "toolbar.simple.toggle":
+      toggleSimpleToolbar();
+      break;
+    case "page.width.narrow":
+    case "page.width.standard":
+    case "page.width.wide":
+    case "page.width.full":
+      choosePageKnob(
+        "width",
+        intent.slice("page.width.".length) as MenuPageWidth,
+      );
+      break;
+    case "text.larger":
+      stepTextSize(1);
+      break;
+    case "text.smaller":
+      stepTextSize(-1);
+      break;
+    case "text.reset":
+      resetTextSize();
+      break;
+    case "reading.toggle":
+      setReadingMode(!isReadingMode());
+      break;
+  }
+}
+
+/** The shell's part of the menu state. */
+export interface ShellMenuState {
+  hasDoc: boolean;
+  sidebar: boolean;
+}
+
+/** What the menu shows for this window now. */
+export function menuStateOf(shell: ShellMenuState): MenuState {
+  const prefs = getPrefs();
+  const page = effectivePage(prefs.page);
+  return {
+    hasDoc: shell.hasDoc,
+    hasSidebar: true,
+    sidebar: shell.sidebar,
+    outline: readChoice(OUTLINE_OPEN_CHOICE).last,
+    simpleToolbar: readChoice(TOOLBAR_DENSITY_CHOICE).last === "simple",
+    readingMode: isReadingMode(),
+    spellcheck: prefs.spellcheck,
+    ...(page ? { pageWidth: page.width } : {}),
+    textSize: page?.size ?? CLASSIC_TEXT_SIZE,
+    minTextSize: TEXT_SIZES[0],
+    maxTextSize: TEXT_SIZES[TEXT_SIZES.length - 1],
+  };
+}
+
+/** One Text size step per this many ms of wheel or pinch (preferences C2). */
+export const WHEEL_STEP_MS = 150;
+
+/**
+ * ⌘ / Ctrl + wheel and trackpad pinch (a wheel event with `ctrlKey`) step
+ * Text size, never page zoom (UX §2.3). Returns the stop.
+ */
+export function installWheelTextSize(
+  now: () => number = () => performance.now(),
+): () => void {
+  let last = Number.NEGATIVE_INFINITY;
+  const onWheel = (event: WheelEvent) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    if (event.deltaY === 0) return;
+    const time = now();
+    if (time - last < WHEEL_STEP_MS) return;
+    last = time;
+    startPrefsRuntime();
+    stepTextSize(event.deltaY < 0 ? 1 : -1);
+  };
+  window.addEventListener("wheel", onWheel, { passive: false });
+  return () => window.removeEventListener("wheel", onWheel);
+}
+
+/** Windows: Alt pressed and released alone, or F10, opens the menu (UX §2.1). */
+export function installMenuKeys(open: () => void): () => void {
+  let altAlone = false;
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "F10" && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      altAlone = false;
+      open();
+      return;
+    }
+    // AltGr arrives as Ctrl+Alt (or "AltGraph") and must not open it.
+    altAlone =
+      event.key === "Alt" && !event.ctrlKey && !event.metaKey && !event.repeat;
+  };
+  const onKeyUp = (event: KeyboardEvent) => {
+    if (event.key === "Alt" && altAlone) {
+      event.preventDefault();
+      open();
+    }
+    altAlone = false;
+  };
+  const reset = () => {
+    altAlone = false;
+  };
+  window.addEventListener("keydown", onKeyDown, true);
+  window.addEventListener("keyup", onKeyUp, true);
+  window.addEventListener("pointerdown", reset, true);
+  window.addEventListener("blur", reset);
+  return () => {
+    window.removeEventListener("keydown", onKeyDown, true);
+    window.removeEventListener("keyup", onKeyUp, true);
+    window.removeEventListener("pointerdown", reset, true);
+    window.removeEventListener("blur", reset);
+  };
+}
+
+/** The window title: "Q4 plan" on macOS, "Q4 plan – TinyDocy" elsewhere (UX §2.1). */
+export function windowTitle(title: string, platform: ChromePlatform): string {
+  const name = title.trim() || "Untitled";
+  return platform === "darwin" ? name : `${name} – TinyDocy`;
+}

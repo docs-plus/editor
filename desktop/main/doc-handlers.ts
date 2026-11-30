@@ -52,6 +52,10 @@ export type DocHandlerDeps = {
    * document is gone, or the window asked too often).
    */
   openWindow?: (windowId: number, docId: string) => Promise<boolean>;
+  /** The window's state the native menu mirrors (`app.menuState`, P2.9a). */
+  onMenuState?: (windowId: number, state: CallArgs<"app.menuState">) => void;
+  /** Pops the application menu at a point in the window (`app.popupMenu`). */
+  popupMenu?: (windowId: number, x: number, y: number) => void;
 };
 
 export type DocHandler = (
@@ -238,5 +242,15 @@ function createRawHandlers(
         return { id: created.id };
       }),
     ),
+
+    "app.menuState": typed("app.menuState", async (windowId, state) => {
+      deps.onMenuState?.(windowId, state);
+      return ok(null);
+    }),
+
+    "app.popupMenu": typed("app.popupMenu", async (windowId, { x, y }) => {
+      deps.popupMenu?.(windowId, x, y);
+      return ok(null);
+    }),
   };
 }

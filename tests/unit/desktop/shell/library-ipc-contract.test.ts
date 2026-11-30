@@ -79,6 +79,7 @@ async function overIpc(transport: LibraryTransport): Promise<LibraryTransport> {
   await handlers.dispatch("app.hello", WINDOW, { build: "test-build" });
   const bridge: TinydocyBridge = {
     build: "test-build",
+    platform: "darwin",
     invoke: (async (channel: string, args: unknown) =>
       structuredClone(
         await handlers.dispatch(
