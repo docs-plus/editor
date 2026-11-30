@@ -287,7 +287,12 @@ requests merged since the previous tag and linking to
 The `@docs.plus/extension-*` packages are refreshed daily (04:17 UTC) by
 `.github/workflows/docs-plus-extensions.yml`. It opens a pull request after a
 read-only verification job, which needs "Allow GitHub Actions to create and
-approve pull requests" in the repository's Actions settings.
+approve pull requests" in the repository's Actions settings. `bun update` never
+moves a package patched in `patches/`, so a newer release of one fails the
+daily run, and the run opens no pull request (no `@docs.plus` update either)
+until the patch is re-made on the new version with `bun patch`; the same goes
+for a patch that no longer applies. The run summary names each patch and the
+version it blocks.
 
 ## Documentation
 

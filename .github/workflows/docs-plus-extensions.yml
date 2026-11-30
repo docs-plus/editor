@@ -10,6 +10,8 @@ name: Refresh docs.plus extensions
 #           Updates with lifecycle scripts disabled (bunfig.toml also holds
 #           back releases younger than 3 days), then runs lint, typecheck,
 #           unit tests and the production build against the new packages.
+#           Fails, naming the patch, when a patched dependency would be left
+#           behind or a patch no longer applies (see patchedDependencies).
 #   pr      write token, but never installs or executes dependencies: it
 #           only commits the verified package.json / bun.lock with git/gh,
 #           then starts CI and Desktop shell on the branch (bot-made PRs
@@ -76,15 +78,76 @@ jobs:
 
       - name: Update @docs.plus extensions and Tiptap peers
         run: |
+          set -o pipefail
           # --ignore-scripts: no lifecycle script (project or trusted
           # dependency) runs while the new versions are resolved.
           # shellcheck disable=SC2086
-          bun update --ignore-scripts --latest $DOCS_PLUS_PACKAGES
+          bun update --ignore-scripts --latest $DOCS_PLUS_PACKAGES 2>&1 \
+            | tee "$RUNNER_TEMP/update.log"
           # Stay on Tiptap 3.x (caret range) but pick up the newest minor the
           # extensions may now peer on.
           tiptap=$(jq -r '.dependencies | keys[] | select(startswith("@tiptap/"))' package.json)
           # shellcheck disable=SC2086
-          bun update --ignore-scripts $tiptap
+          bun update --ignore-scripts $tiptap 2>&1 | tee -a "$RUNNER_TEMP/update.log"
+
+      # `bun update` never moves a package listed in patchedDependencies: it
+      # prints "kept <name>@<version> (patched, v<newer> available)", exits 0
+      # and leaves that package behind, so Tiptap would end up split across
+      # versions with nothing failing. A held-back patch has to be re-made
+      # by hand on the newer version (or dropped if upstream fixed it).
+      # Runs even when nothing else changed, so a held-back patch is never
+      # reported as "already up to date".
+      - name: Check no patch holds a package back
+        run: |
+          held=$(sed -nE 's/^kept (.+@[^ ]+) \(patched, v?([^ )]+) available\)$/\1 \2/p' \
+            "$RUNNER_TEMP/update.log")
+          # Independent of that wording: every @tiptap/* install except
+          # y-tiptap (versioned on its own), nested copies included, ends on
+          # one version. Package roots only, never a package.json inside a
+          # package's own folders (subpath exports may ship one).
+          split=$(find node_modules -path '*/@tiptap/*/package.json' \
+            | grep -E '(^|/)node_modules/@tiptap/[^/]+/package\.json$' \
+            | grep -v '/@tiptap/y-tiptap/' \
+            | while read -r file; do
+                printf '%s %s\n' "$(jq -r .version "$file")" "${file%/package.json}"
+              done | LC_ALL=C sort)
+          versions=$(cut -d' ' -f1 <<< "$split" | sort -u | wc -l)
+          if [ -z "$held" ] && [ "$versions" -le 1 ]; then
+            echo "No patched dependency is held back."
+            exit 0
+          fi
+          summary="$GITHUB_STEP_SUMMARY"
+          echo '### A patched dependency blocks the update' >> "$summary"
+          if [ -n "$held" ]; then
+            {
+              echo
+              echo '| Held back | Patch | Available |'
+              echo '|---|---|---|'
+            } >> "$summary"
+            while read -r key newer; do
+              patch=$(jq -r --arg k "$key" '.patchedDependencies[$k] // "?"' package.json)
+              echo "| \`$key\` | \`$patch\` | $newer |" >> "$summary"
+              echo "::error title=Patch holds back $key::$patch keeps $key while $newer is available. Re-make it on $newer with bun patch (or drop it if upstream fixed it)."
+            done <<< "$held"
+          fi
+          if [ "$versions" -gt 1 ]; then
+            {
+              echo
+              echo 'Installed Tiptap versions (must be one):'
+              echo
+              echo '```'
+              echo "$split"
+              echo '```'
+            } >> "$summary"
+            echo "::error title=Tiptap split across versions::$(cut -d' ' -f1 <<< "$split" | sort -u | paste -sd, -)"
+          fi
+          {
+            echo
+            echo 'Port each patch: `bun patch <name>@<new version>`, redo the change in'
+            echo '`node_modules/<name>`, `bun patch --commit node_modules/<name>`, remove the'
+            echo 'old patch file, and open the update by hand.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
       - name: Detect changes
         id: diff
@@ -97,6 +160,39 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
             git diff --stat -- package.json bun.lock
           fi
+
+      # A clean install from the new bun.lock proves it is complete and that
+      # every patch still applies to the version it names (bun stops with
+      # "failed to apply patchfile (<file>)" otherwise). --ignore-scripts:
+      # still no updated package code runs before the update is staged.
+      - name: Reinstall from the updated lockfile
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          set -o pipefail
+          rm -rf node_modules
+          if bun install --frozen-lockfile --ignore-scripts 2>&1 \
+            | tee "$RUNNER_TEMP/reinstall.log"; then
+            exit 0
+          fi
+          broken=$(sed -nE 's/.*failed to apply patchfile \((.+)\).*/\1/p' \
+            "$RUNNER_TEMP/reinstall.log" | sort -u)
+          for patch in $broken; do
+            echo "::error title=Patch no longer applies::$patch. Re-make it with bun patch on the new version."
+          done
+          {
+            echo '### The updated lockfile does not install'
+            echo
+            if [ -n "$broken" ]; then
+              echo 'Patches that no longer apply:'
+              echo
+              sed 's/^/- `/; s/$/`/' <<< "$broken"
+              echo
+            fi
+            echo '```'
+            tail -n 40 "$RUNNER_TEMP/reinstall.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
       # Staged (and fingerprinted) before any updated package code runs, so
       # the PR job can detect tampering by the steps below.
@@ -135,6 +231,10 @@ jobs:
             echo '```'
             git diff --stat -- package.json bun.lock
             echo '```'
+            echo
+            echo 'Patched dependencies, re-applied by a clean `bun install --frozen-lockfile`:'
+            echo
+            jq -r '.patchedDependencies // {} | to_entries[] | "- `\(.key)`: `\(.value)`"' package.json
           } > "$dir/pr-body.md"
 
           digest=$(cd "$dir" && sha256sum package.json bun.lock pr-body.md | sha256sum | cut -d' ' -f1)

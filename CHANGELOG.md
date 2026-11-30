@@ -9,6 +9,63 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tiptap 3.35.1, with the patches carried over
+
+#### Changed
+
+- **Dependencies:** every `@tiptap/*` package moves from 3.34.0 to
+  3.35.1 and `@tiptap/y-tiptap` from 3.3.0 to 3.3.1 (supersedes the
+  scheduled update #191). Upstream fixes: `nodeInputRule` no longer types
+  the last character twice, a Backspace right after focusing on Android
+  no longer misplaces the caret, "Ms." and "Dr." no longer start an
+  ordered list, and Markdown export keeps spaces outside mark delimiters.
+  None of the three Tiptap patches is fixed upstream, so each is re-made
+  unchanged on the new version: `@tiptap/core`'s `parseIndentedBlocks`
+  next-non-blank lookup, `@tiptap/markdown`'s one HTML schema per
+  manager, and `@tiptap/y-tiptap`'s `addToHistory` on appended
+  transactions. Editor chunk group +602 B gz (upstream code; ledger
+  line recorded).
+- **CI:** the daily docs.plus refresh now fails, naming the patch, when
+  a patched dependency would be left behind (`bun update` keeps a
+  patched package at its old version and exits 0, which would have split
+  Tiptap across versions) or when a patch no longer applies to the
+  updated lockfile (a clean `bun install --frozen-lockfile`). The run
+  summary lists each patch to re-make. `tests/unit/ci/tiptap-patches.test.ts`
+  checks that every Tiptap patch is applied and that the Tiptap packages
+  share one version.
+
+**Deploy:** none (dependencies install from the lockfile as usual).
+### Markdown paste: the replay's slice in a named helper
+
+- **Refactor:** the replayed paste's slice (the worker's, or a main-thread
+  parse for inline HTML) is chosen by `replaySlice` in
+  `extensions/markdown-paste/markdown-paste-rule.ts` instead of a nested
+  ternary. No behaviour change. A unit test now covers the inline-HTML
+  path.
+- **Editor chunk:** +3 B gz with no editor code: the editor's loader list
+  names the rule's lazy chunk, whose content hash changed (clean A/B
+  builds, +19,882 → +19,885 B on `main` at `c57b825`). A D23 ledger line
+  (`EDITOR_CHUNK_LEDGER_BYTES` 5,117 → 5,120 B).
+
+**Deploy:** none.
+### Docs: Phase 2 status after v0.3.0
+
+Documentation only; no app or server change.
+
+- **Docs:** the Phase 2 status page gives every row's state on `main` at
+  `c57b825` (`v0.3.0`): #194, wave 1 (#214) and wave 2 (#222), and the
+  three deploys on 2026-11-30. Its dated "Still open" list names the
+  owner's Gate 2 items, #223, the T22 typing run, the Tiptap 3.35 update (#225),
+  the upstream issues drafted in #217 and #219, the architecture spec's
+  margin under the paste-cost cap, and the remaining follow-ups and v1
+  rows.
+- **Docs:** `AGENTS.md` records the desktop library IPC and its per-window
+  budget, the derive queue, the asset store, the import worker, the
+  Settings window, the Markdown paste guard (linear tokenizers, the two
+  `bun patch`es, the paste worker and the paste-rule budget), right-to-left
+  `dir` attributes, the nightly `firefox` project and the tests'
+  time-budget helper.
+
 ### Paint format: the pill stays put when an early brush press arms
 
 #### Fixed
