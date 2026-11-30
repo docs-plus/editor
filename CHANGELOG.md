@@ -9,6 +9,33 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: version history and the Updated marker (P4.8)
+
+#### Added
+
+- **Version History…** in a document's row menu (desktop): the
+  document's saved versions, newest first, each with when it was saved,
+  and a read-only preview. **Save Version…** names the document as it is
+  now. **Restore This Version** first keeps the current text as an
+  automatic version, then brings the chosen one back as one forward edit
+  with Undo (the pill and ⌘Z). Only the text changes; comments and other
+  parts of the document are left alone. Not the daily snapshots, and not
+  a backup restore.
+- **Versions are P4.0's** (#276): built by the worker from the stored
+  document, never from the window's copy, with its limits (20 named, 14
+  automatic, a byte budget) and image protection. This adds the UI and
+  the `versions.*` channels over them.
+- **The Updated marker:** a dot (and "Updated" for screen readers) on a
+  document someone else changed since you last opened it, in the
+  sidebar and lists, never on the document a window shows. Every stored
+  `remote` update stamps `docs.remote_changed_at` (P4.0's format 3);
+  opening, closing or leaving the document clears it. Nothing stores
+  remote updates until Live, so it shows nowhere yet.
+- **IPC:** `versions.list`, `versions.read` and `versions.save` (no
+  `pre_wipe` from a window), in the window's library budget.
+
+**Deploy:** none (desktop only).
+
 ### P4.0 desktop sync foundations
 
 #### Added
