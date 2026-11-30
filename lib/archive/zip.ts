@@ -6,33 +6,48 @@
  * **Writing** ({@link createZipWriter}) streams: each file is deflated and
  * handed to the sink before the next one is added, and `add` waits for the
  * sink, so memory stays near the largest file. Paths are checked with the
- * same rules the reader enforces, so we never write an archive we refuse.
+ * same rules the reader enforces, and the writer refuses (with the same
+ * error codes) a file that would take the archive past the reader's
+ * limits or past 4 GiB (no ZIP64), so we never write an archive we refuse.
  *
- * **Reading** ({@link readZipEntries}) treats the archive as hostile:
- * - every entry name must be a relative path of safe segments
- *   ({@link checkArchivePath}): no absolute or drive paths, no `..`, no
- *   backslashes, controls or empty segments, bounded length and depth;
- * - at most `maxEntries` files, each at most `maxEntryBytes` and all
- *   together at most `maxTotalBytes`, counted on the **inflated** bytes as
- *   they come out (a header's claimed size is never trusted), so a zip
- *   bomb stops at the first byte over a cap;
- * - an entry that inflates to more than `maxRatio` times its compressed
- *   size (when the header gives it) is refused as a bomb;
- * - duplicate paths and unknown compression methods are
- *   refused, and macOS `__MACOSX/` and `.DS_Store` litter is skipped. An
- *   encrypted entry inflates to an error (`corrupt`) or, when stored, to
- *   ciphertext that the `.tinydoc` and Markdown readers refuse.
- * Entries are yielded one at a time, after the next chunk of input is read
- * only once the consumer took the previous ones, so an import never holds
- * more than one chunk of input and the entries of that chunk.
+ * **Reading** ({@link readZipEntries}) treats the archive as hostile, and
+ * uses fflate only for raw DEFLATE: the zip structure is parsed here, from
+ * the **central directory**, which is the archive's own index of entries
+ * (fflate's streaming `Unzip` follows local headers, and a local header
+ * claiming ZIP64 sizes without the extra field made it loop forever).
+ * Before a single byte is inflated:
+ * - the end record and the central directory must be well formed, within
+ *   `maxEntries` and a bounded directory size; ZIP64, encrypted entries
+ *   and compression methods other than stored and deflate are refused;
+ * - every name must be a safe relative path ({@link checkArchivePath}),
+ *   and no two may collide as file names do on macOS and Windows
+ *   (case- and normalisation-insensitive);
+ * - each entry's declared size is at most `maxEntryBytes`, all of them
+ *   together at most `maxTotalBytes`, and each at most `maxRatio` times
+ *   its compressed size (once over `ratioFloorBytes`);
+ * - entries must lie inside the file, before the directory, without
+ *   overlapping (overlapping entries are the classic non-recursive bomb),
+ *   and each local header must agree with its directory entry, so a
+ *   header smuggled between entries is never read.
+ * Then each entry inflates in 16 KiB slices, giving the page its thread
+ * back every few milliseconds, and
+ * must come out at exactly its declared size with its declared CRC-32:
+ * one byte more stops it. Memory is bounded by one entry
+ * (`maxEntryBytes`). Directory entries and macOS litter (`__MACOSX/`,
+ * `.DS_Store`) are skipped without being inflated.
  */
 import type * as Fflate from "fflate";
 
+import { nameKey } from "@/lib/filenames";
+
 let fflate: Promise<typeof Fflate> | null = null;
 
-/** `fflate`, imported on first use. */
+/** `fflate`, imported on first use (and again after a failed import). */
 export function loadFflate(): Promise<typeof Fflate> {
-  fflate ??= import("fflate");
+  fflate ??= import("fflate").catch((error: unknown) => {
+    fflate = null;
+    throw error;
+  });
   return fflate;
 }
 
@@ -51,8 +66,12 @@ export const MAX_ARCHIVE_PATH_CHARS = 1024;
 /** Deepest folder nesting accepted. */
 export const MAX_ARCHIVE_PATH_DEPTH = 32;
 
+/**
+ * C0 and C1 controls, DEL, and the bidi overrides and isolates that make a
+ * name display as something else (`exe.txt` shown for `txt.exe`).
+ */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing them is the point
-const CONTROL = /[\u0000-\u001F\u007F]/;
+const CONTROL = /[\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/;
 
 /**
  * Why `path` isn't a safe relative archive path, or null when it is. A
@@ -109,7 +128,7 @@ export class ZipError extends Error {
 export type ZipErrorCode =
   /** Not a zip, or a damaged one. */
   | "corrupt"
-  /** A compression method other than stored or deflate. */
+  /** ZIP64, an encrypted entry, or a method other than stored or deflate. */
   | "unsupported"
   | "unsafe_path"
   | "duplicate_path"
@@ -121,6 +140,18 @@ export type ZipErrorCode =
   /** `abort` was called, or the consumer stopped reading. */
   | "aborted";
 
+/**
+ * The archive's size bound without ZIP64, with room left for the central
+ * directory (60,000 entries of about 300 B).
+ */
+export const MAX_ARCHIVE_BYTES = 0xffffffff - 32 * 1024 * 1024;
+
+/** A file's most bytes in the archive: headers, name, and stored-size data. */
+function worstCaseBytes(path: string, size: number): number {
+  // Deflate never grows data by more than 5 B per 16 KiB block plus a few.
+  return 30 + 16 + path.length * 3 + size + Math.ceil(size / 16384) * 5 + 64;
+}
+
 /** fflate's default: a good balance for Yjs states and Markdown. */
 const DEFLATE_LEVEL = 6;
 
@@ -129,13 +160,20 @@ const DEFLATE_LEVEL = 6;
  * `add` resolves once its bytes reached the sink, so a slow disk throttles
  * the export instead of filling memory.
  */
-export async function createZipWriter(sink: ZipSink): Promise<ZipWriter> {
+export async function createZipWriter(
+  sink: ZipSink,
+  limits: ZipLimits = ZIP_IMPORT_LIMITS,
+): Promise<ZipWriter> {
   const { Zip, ZipDeflate, ZipPassThrough } = await loadFflate();
+  let entries = 0;
+  let total = 0;
+  let written = 0;
   let failure: unknown = null;
   let closed = false;
   // Sink writes, in order; `add` and `finish` wait on the tail.
   let tail: Promise<void> = Promise.resolve();
   const enqueue = (chunk: Uint8Array) => {
+    written += chunk.length;
     tail = tail.then(() => (failure ? undefined : sink.write(chunk)));
     tail.catch((error: unknown) => {
       failure ??= error;
@@ -166,8 +204,21 @@ export async function createZipWriter(sink: ZipSink): Promise<ZipWriter> {
       check();
       if (checkArchivePath(path) !== null || path.endsWith("/"))
         throw new ZipError("unsafe_path", path);
-      if (paths.has(path)) throw new ZipError("duplicate_path", path);
-      paths.add(path);
+      const key = nameKey(path);
+      if (paths.has(key)) throw new ZipError("duplicate_path", path);
+      // Never write what the reader refuses: its limits, and no ZIP64
+      // (offsets and sizes must stay under 4 GiB).
+      if (entries + 1 > limits.maxEntries)
+        throw new ZipError("too_many_entries");
+      if (data.length > limits.maxEntryBytes)
+        throw new ZipError("entry_too_large", path);
+      if (total + data.length > limits.maxTotalBytes)
+        throw new ZipError("too_large");
+      if (written + worstCaseBytes(path, data.length) > MAX_ARCHIVE_BYTES)
+        throw new ZipError("too_large");
+      paths.add(key);
+      entries += 1;
+      total += data.length;
       const file =
         options.compress === false
           ? new ZipPassThrough(path)
@@ -228,186 +279,339 @@ export type ZipLimits = {
  * Bounds for an imported backup. A 10,000-document library is about
  * 20,000 files plus its images; one `.tinydoc` is at most 64 MiB
  * (`MAX_TINYDOC_FILE_BYTES`); 2 GiB in all is far past any real library
- * and still bounded work. Yjs states and Markdown deflate about 3–10×, so
- * 200× on anything over 1 MiB is a bomb.
+ * and still bounded work. The hard bound is the declared sizes, checked
+ * before inflating and enforced byte by byte; the ratio adds a refusal of
+ * entries over 64 KiB that inflate 1000× or more, which only runs of one
+ * byte do (DEFLATE tops out near 1032×). Real documents, even very
+ * repetitive ones, stay far below it.
  */
 export const ZIP_IMPORT_LIMITS: ZipLimits = {
   maxEntries: 60_000,
   maxEntryBytes: 64 * 1024 * 1024,
   maxTotalBytes: 2 * 1024 * 1024 * 1024,
-  maxRatio: 200,
-  ratioFloorBytes: 1024 * 1024,
+  maxRatio: 1000,
+  ratioFloorBytes: 64 * 1024,
 };
+
+/** The largest central directory read (60,000 entries at about 100 B each, ×10). */
+const MAX_DIRECTORY_BYTES = 64 * 1024 * 1024;
+/**
+ * Inflation and reading go in slices this big. One slice of maximally
+ * compressed data inflates to about 16 MiB, the most a single step holds
+ * beyond the entry itself.
+ */
+const SLICE_BYTES = 16 * 1024;
+/** The page gets its thread back at least this often during a read. */
+const BUSY_MS = 8;
 
 export type ZipEntry = { path: string; data: Uint8Array };
 
-/** Where the reader gets its input: a `Blob`'s stream, or bytes in memory. */
+/** Where the reader gets its input: a picked `Blob`, or bytes in memory. */
 export type ZipInput = Blob | Uint8Array;
 
 const IGNORED = /(^|\/)(__MACOSX\/|\.DS_Store$)/;
 
-async function* chunksOf(
-  input: ZipInput,
-  size = 1024 * 1024,
-): AsyncGenerator<Uint8Array> {
+const SIG_LOCAL = 0x04034b50;
+const SIG_CENTRAL = 0x02014b50;
+const SIG_END = 0x06054b50;
+const SIG_END64_LOCATOR = 0x07064b50;
+
+/** Random access to the input, as bytes. */
+type Reader = {
+  size: number;
+  read(start: number, end: number): Promise<Uint8Array>;
+};
+
+function readerOf(input: ZipInput): Reader {
   if (input instanceof Uint8Array) {
-    for (let at = 0; at < input.length; at += size)
-      yield input.subarray(at, at + size);
-    return;
+    return {
+      size: input.length,
+      read: async (start, end) => input.subarray(start, end),
+    };
   }
-  const reader = input.stream().getReader();
+  return {
+    size: input.size,
+    read: async (start, end) =>
+      new Uint8Array(await input.slice(start, end).arrayBuffer()),
+  };
+}
+
+type DirectoryEntry = {
+  path: string;
+  method: number;
+  flags: number;
+  crc: number;
+  compressed: number;
+  size: number;
+  offset: number;
+  /** The raw name bytes, compared with the local header's. */
+  nameBytes: Uint8Array;
+};
+
+const latin1 = new TextDecoder("latin1");
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+function decodeName(bytes: Uint8Array, flags: number): string | null {
+  // Bit 11: the name is UTF-8; otherwise CP437, read here as Latin-1.
+  if ((flags & 0x800) === 0) return latin1.decode(bytes);
   try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return;
-      yield value;
-    }
-  } finally {
-    reader.releaseLock();
+    return utf8.decode(bytes);
+  } catch {
+    return null;
   }
 }
 
+/** The end-of-central-directory record: the last one in the final 64 KiB + 22 B. */
+async function readEnd(
+  reader: Reader,
+): Promise<{ count: number; dirSize: number; dirOffset: number }> {
+  const tail = Math.min(reader.size, 22 + 0xffff);
+  const bytes = await reader.read(reader.size - tail, reader.size);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let at = bytes.length - 22; at >= 0; at--) {
+    if (view.getUint32(at, true) !== SIG_END) continue;
+    // The comment must run exactly to the end of the file.
+    if (at + 22 + view.getUint16(at + 20, true) !== bytes.length) continue;
+    if (at >= 20 && view.getUint32(at - 20, true) === SIG_END64_LOCATOR)
+      throw new ZipError("unsupported", "ZIP64");
+    const disk = view.getUint16(at + 4, true);
+    const dirDisk = view.getUint16(at + 6, true);
+    const countHere = view.getUint16(at + 8, true);
+    const count = view.getUint16(at + 10, true);
+    const dirSize = view.getUint32(at + 12, true);
+    const dirOffset = view.getUint32(at + 16, true);
+    if (disk !== 0 || dirDisk !== 0 || countHere !== count)
+      throw new ZipError("unsupported", "multi-disk archive");
+    if (count === 0xffff || dirSize === 0xffffffff || dirOffset === 0xffffffff)
+      throw new ZipError("unsupported", "ZIP64");
+    const endAt = reader.size - tail + at;
+    if (dirOffset + dirSize !== endAt)
+      throw new ZipError("corrupt", "central directory out of place");
+    return { count, dirSize, dirOffset };
+  }
+  throw new ZipError("corrupt", "not a zip");
+}
+
+async function readDirectory(
+  reader: Reader,
+  limits: ZipLimits,
+): Promise<{ entries: DirectoryEntry[]; dirOffset: number }> {
+  const end = await readEnd(reader);
+  if (end.count > limits.maxEntries) throw new ZipError("too_many_entries");
+  if (end.dirSize > MAX_DIRECTORY_BYTES) throw new ZipError("too_large");
+  const bytes = await reader.read(end.dirOffset, end.dirOffset + end.dirSize);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const entries: DirectoryEntry[] = [];
+  const keys = new Set<string>();
+  let total = 0;
+  let at = 0;
+  for (let n = 0; n < end.count; n++) {
+    if (at + 46 > bytes.length || view.getUint32(at, true) !== SIG_CENTRAL)
+      throw new ZipError("corrupt", "bad central directory");
+    const flags = view.getUint16(at + 8, true);
+    const method = view.getUint16(at + 10, true);
+    const crc = view.getUint32(at + 16, true);
+    const compressed = view.getUint32(at + 20, true);
+    const size = view.getUint32(at + 24, true);
+    const nameLength = view.getUint16(at + 28, true);
+    const extraLength = view.getUint16(at + 30, true);
+    const commentLength = view.getUint16(at + 32, true);
+    const offset = view.getUint32(at + 42, true);
+    const next = at + 46 + nameLength + extraLength + commentLength;
+    if (next > bytes.length)
+      throw new ZipError("corrupt", "bad central directory");
+    const nameBytes = bytes.slice(at + 46, at + 46 + nameLength);
+    at = next;
+    const path = decodeName(nameBytes, flags);
+    if (path === null) throw new ZipError("unsafe_path", "name is not UTF-8");
+    if (checkArchivePath(path) !== null)
+      throw new ZipError("unsafe_path", path.slice(0, 200));
+    const key = nameKey(path);
+    if (keys.has(key)) throw new ZipError("duplicate_path", path);
+    keys.add(key);
+    if (flags & 0x1) throw new ZipError("unsupported", "encrypted entry");
+    if (method !== 0 && method !== 8)
+      throw new ZipError("unsupported", `compression ${method}`);
+    if (
+      compressed === 0xffffffff ||
+      size === 0xffffffff ||
+      offset === 0xffffffff
+    )
+      throw new ZipError("unsupported", "ZIP64");
+    const entry = {
+      path,
+      method,
+      flags,
+      crc,
+      compressed,
+      size,
+      offset,
+      nameBytes,
+    };
+    entries.push(entry);
+    // Directories and macOS litter are never inflated, so never counted.
+    if (path.endsWith("/") || IGNORED.test(path)) continue;
+    if (size > limits.maxEntryBytes)
+      throw new ZipError("entry_too_large", path);
+    total += size;
+    if (total > limits.maxTotalBytes) throw new ZipError("too_large");
+    if (method === 0 && compressed !== size)
+      throw new ZipError("corrupt", `${path}: stored size mismatch`);
+    if (
+      size > limits.ratioFloorBytes &&
+      size > Math.max(compressed, 1) * limits.maxRatio
+    )
+      throw new ZipError("bomb", path);
+  }
+  return { entries, dirOffset: end.dirOffset };
+}
+
 /**
- * The archive's files, in order, as they inflate. Throws {@link ZipError}
- * on the first problem; files yielded before it were whole and checked.
- * Stopping the loop early stops reading.
+ * Where an entry's data starts, after checking its local header. Its data
+ * must end by `limit`, where the next entry (or the directory) begins.
+ */
+async function dataStart(
+  reader: Reader,
+  entry: DirectoryEntry,
+  limit: number,
+): Promise<number> {
+  const head = await reader.read(entry.offset, entry.offset + 30);
+  const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
+  if (head.length < 30 || view.getUint32(0, true) !== SIG_LOCAL)
+    throw new ZipError("corrupt", `${entry.path}: no local header`);
+  if (view.getUint16(8, true) !== entry.method)
+    throw new ZipError("corrupt", `${entry.path}: header disagrees`);
+  const nameLength = view.getUint16(26, true);
+  const extraLength = view.getUint16(28, true);
+  const name = await reader.read(
+    entry.offset + 30,
+    entry.offset + 30 + nameLength,
+  );
+  if (
+    name.length !== entry.nameBytes.length ||
+    name.some((byte, i) => byte !== entry.nameBytes[i])
+  )
+    throw new ZipError("corrupt", `${entry.path}: header disagrees`);
+  const start = entry.offset + 30 + nameLength + extraLength;
+  // Overlapping entries are the classic non-recursive bomb.
+  if (start + entry.compressed > limit)
+    throw new ZipError("bomb", `${entry.path}: overlaps the next entry`);
+  return start;
+}
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes: Uint8Array, seed = 0): number {
+  let c = ~seed >>> 0;
+  for (let i = 0; i < bytes.length; i++)
+    c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return ~c >>> 0;
+}
+
+/** Gives the page its thread back once `BUSY_MS` of work has run. */
+function pacer(): () => Promise<void> {
+  let since = performance.now();
+  return async () => {
+    if (performance.now() - since < BUSY_MS) return;
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    since = performance.now();
+  };
+}
+
+/** One entry's bytes: exactly its declared size and CRC-32, or an error. */
+async function inflateEntry(
+  reader: Reader,
+  entry: DirectoryEntry,
+  start: number,
+  Inflate: typeof Fflate.Inflate,
+  breathe: () => Promise<void>,
+): Promise<Uint8Array> {
+  const out = new Uint8Array(entry.size);
+  let written = 0;
+  let over = false;
+  let ended = entry.method === 0;
+  const inflate =
+    entry.method === 8
+      ? new Inflate((chunk, final) => {
+          if (written + chunk.length > out.length) {
+            over = true;
+            return;
+          }
+          out.set(chunk, written);
+          written += chunk.length;
+          if (final) ended = true;
+        })
+      : null;
+  for (let at = 0; at < entry.compressed; at += SLICE_BYTES) {
+    const end = Math.min(at + SLICE_BYTES, entry.compressed);
+    const slice = await reader.read(start + at, start + end);
+    if (inflate) {
+      try {
+        inflate.push(slice, end === entry.compressed);
+      } catch (error) {
+        throw new ZipError(
+          "corrupt",
+          `${entry.path}: ${(error as Error).message}`,
+        );
+      }
+      // Stops at the first byte past the declared size.
+      if (over) throw new ZipError("bomb", entry.path);
+    } else {
+      out.set(slice, written);
+      written += slice.length;
+    }
+    await breathe();
+  }
+  if (!ended || written !== entry.size)
+    throw new ZipError("corrupt", `${entry.path}: size mismatch`);
+  if (crc32(out) !== entry.crc)
+    throw new ZipError("corrupt", `${entry.path}: checksum mismatch`);
+  return out;
+}
+
+/**
+ * The archive's files, in directory order, each checked and whole. Throws
+ * {@link ZipError} before inflating anything when the directory breaks a
+ * rule, or at the entry that does; entries yielded before it were whole
+ * and checked. Stopping the loop early stops reading.
  */
 export async function* readZipEntries(
   input: ZipInput,
   limits: ZipLimits = ZIP_IMPORT_LIMITS,
 ): AsyncGenerator<ZipEntry> {
-  const { Unzip, UnzipInflate, UnzipPassThrough } = await loadFflate();
-  const ready: ZipEntry[] = [];
-  const seen = new Set<string>();
-  let failure: ZipError | null = null;
-  let entries = 0;
-  let total = 0;
-  let sawEntry = false;
-  let pending = 0;
-
-  const fail = (error: ZipError) => {
-    failure ??= error;
-  };
-
-  const unzip = new Unzip((file) => {
-    sawEntry = true;
-    if (failure) return;
-    if (file.name.endsWith("/") && checkArchivePath(file.name) === null) return; // a directory entry
-    if (IGNORED.test(file.name)) return;
-    if (checkArchivePath(file.name) !== null) {
-      fail(new ZipError("unsafe_path", file.name.slice(0, 200)));
-      return;
-    }
-    if (seen.has(file.name)) {
-      fail(new ZipError("duplicate_path", file.name));
-      return;
-    }
-    seen.add(file.name);
-    entries += 1;
-    if (entries > limits.maxEntries) {
-      fail(new ZipError("too_many_entries"));
-      return;
-    }
-    if (file.compression !== 0 && file.compression !== 8) {
-      fail(new ZipError("unsupported", `compression ${file.compression}`));
-      return;
-    }
-    const parts: Uint8Array[] = [];
-    let size = 0;
-    pending += 1;
-    file.ondata = (error, chunk, final) => {
-      if (failure) return;
-      if (error) {
-        fail(new ZipError("corrupt", error.message));
-        return;
-      }
-      size += chunk.length;
-      total += chunk.length;
-      if (size > limits.maxEntryBytes) {
-        fail(new ZipError("entry_too_large", file.name));
-        file.terminate();
-        return;
-      }
-      if (total > limits.maxTotalBytes) {
-        fail(new ZipError("too_large"));
-        file.terminate();
-        return;
-      }
-      if (
-        file.size !== undefined &&
-        size > limits.ratioFloorBytes &&
-        size > file.size * limits.maxRatio
-      ) {
-        fail(new ZipError("bomb", file.name));
-        file.terminate();
-        return;
-      }
-      if (chunk.length > 0) parts.push(chunk);
-      if (!final) return;
-      pending -= 1;
-      if (
-        file.originalSize !== undefined &&
-        file.originalSize !== size &&
-        file.size !== undefined
-      ) {
-        fail(new ZipError("corrupt", `${file.name}: size mismatch`));
-        return;
-      }
-      ready.push({ path: file.name, data: join(parts, size) });
-    };
-    try {
-      file.start();
-    } catch (error) {
-      fail(new ZipError("unsupported", (error as Error).message));
-    }
+  const reader = readerOf(input);
+  if (reader.size < 22) throw new ZipError("corrupt", "not a zip");
+  const { Inflate } = await loadFflate();
+  const { entries, dirOffset } = await readDirectory(reader, limits);
+  const breathe = pacer();
+  // Each entry must end where the next one (by offset) or the directory
+  // begins.
+  const byOffset = [...entries].sort((a, b) => a.offset - b.offset);
+  const limitOf = new Map<DirectoryEntry, number>();
+  byOffset.forEach((entry, i) => {
+    const next = byOffset[i + 1];
+    if (next && next.offset === entry.offset)
+      throw new ZipError("bomb", "two entries share their data");
+    limitOf.set(entry, next ? next.offset : dirOffset);
   });
-  unzip.register(UnzipInflate);
-  unzip.register(UnzipPassThrough);
-
-  let first = true;
-  for await (const chunk of chunksOf(input)) {
-    if (first) {
-      first = false;
-      if (!startsLikeZip(chunk)) throw new ZipError("corrupt", "not a zip");
-    }
-    try {
-      unzip.push(chunk);
-    } catch (error) {
-      fail(new ZipError("corrupt", (error as Error).message));
-    }
-    if (failure) throw failure;
-    while (ready.length > 0) yield ready.shift() as ZipEntry;
+  for (const entry of entries) {
+    if (entry.path.endsWith("/") || IGNORED.test(entry.path)) continue;
+    const start = await dataStart(
+      reader,
+      entry,
+      limitOf.get(entry) ?? dirOffset,
+    );
+    yield {
+      path: entry.path,
+      data: await inflateEntry(reader, entry, start, Inflate, breathe),
+    };
   }
-  if (first) throw new ZipError("corrupt", "empty");
-  try {
-    unzip.push(new Uint8Array(0), true);
-  } catch (error) {
-    fail(new ZipError("corrupt", (error as Error).message));
-  }
-  if (failure) throw failure;
-  if (pending > 0) throw new ZipError("corrupt", "truncated entry");
-  if (!sawEntry) throw new ZipError("corrupt", "no entries");
-  while (ready.length > 0) yield ready.shift() as ZipEntry;
-}
-
-/** A local file header (`PK\3\4`) or an empty archive (`PK\5\6`). */
-function startsLikeZip(chunk: Uint8Array): boolean {
-  return (
-    chunk.length >= 4 &&
-    chunk[0] === 0x50 &&
-    chunk[1] === 0x4b &&
-    ((chunk[2] === 0x03 && chunk[3] === 0x04) ||
-      (chunk[2] === 0x05 && chunk[3] === 0x06))
-  );
-}
-
-function join(parts: readonly Uint8Array[], size: number): Uint8Array {
-  if (parts.length === 1) return parts[0];
-  const out = new Uint8Array(size);
-  let at = 0;
-  for (const part of parts) {
-    out.set(part, at);
-    at += part.length;
-  }
-  return out;
 }
