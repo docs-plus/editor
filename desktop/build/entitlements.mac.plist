@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Hardened-runtime entitlements for TinyDocy and its helper apps (P3.2).
+  release-desktop.yml's `sign` job signs the app and every helper with this
+  file; electron-builder.yml names it too, for a local signed build.
+
+  Only one entitlement:
+  - com.apple.security.cs.allow-jit: V8 (main process and every renderer
+    helper) compiles JavaScript and WebAssembly into MAP_JIT memory, which
+    the hardened runtime refuses without it.
+
+  Left out on purpose:
+  - allow-unsigned-executable-memory: Electron 45's V8 uses MAP_JIT only.
+    The re-signed app passed release-smoke.ts with allow-jit alone.
+  - disable-library-validation: every framework and helper is signed with
+    the same Team ID, and TinyDocy loads no third-party native module.
+  - device.audio-input and device.camera: the app denies media permissions.
+  - The app isn't sandboxed (no App Store build), so no sandbox or network
+    entitlements apply.
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+</dict>
+</plist>
