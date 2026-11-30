@@ -19,6 +19,7 @@ import { RENDERER_ORIGINS } from "./doc-origins";
 import type { ErrorCode, IpcResult } from "./errors";
 import {
   arr,
+  bool,
   bytes,
   type Guard,
   hex32,
@@ -56,6 +57,7 @@ import {
   MAX_VIEW_COLUMN_LENGTH,
   MAX_VIEW_JSON_LENGTH,
 } from "./limits";
+import { MENU_INTENTS, MENU_PAGE_WIDTHS, type MenuState } from "./menu-intents";
 
 /** Replaced with the git SHA by `desktop/build/build.ts` (`define`). */
 declare const __TINYDOCY_IPC_BUILD__: string | undefined;
@@ -276,6 +278,34 @@ export const LIBRARY_OPS = Object.fromEntries(
     .map(([op, channel]) => [channel, op]),
 ) as Record<LibraryChannel, Exclude<keyof typeof LIBRARY_CHANNELS, "flush">>;
 
+/**
+ * The window chrome's calls (P2.9a, UX §2.1, §2.4): the focused window's
+ * state the native menu mirrors, and the Windows ≡ button (Alt, F10)
+ * popping the application menu, which a hidden title bar has no bar for.
+ */
+const menuState: Guard<MenuState> = obj({
+  hasDoc: opt(bool),
+  hasSidebar: opt(bool),
+  sidebar: opt(bool),
+  outline: opt(bool),
+  simpleToolbar: opt(bool),
+  readingMode: opt(bool),
+  spellcheck: opt(bool),
+  canImport: opt(bool),
+  pageWidth: opt(oneOf(MENU_PAGE_WIDTHS)),
+  textSize: opt(int(1, 200)),
+  minTextSize: opt(int(1, 200)),
+  maxTextSize: opt(int(1, 200)),
+});
+
+const windowCalls = {
+  "app.menuState": { req: menuState, res: null },
+  "app.popupMenu": {
+    req: obj({ x: int(0, 100_000), y: int(0, 100_000) }),
+    res: null,
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
 /** Why main left a picked file out of an import job. */
 export type ImportRefusal = "unsupported" | "too_large" | "unreadable";
 
@@ -412,6 +442,7 @@ export const calls = {
     res: {} as { opened: boolean },
   },
   ...libraryCalls,
+  ...windowCalls,
   ...fileCalls,
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
@@ -452,6 +483,10 @@ export const events = {
       100_000,
     ),
   }),
+  /** A native menu item for the focused window (P2.9a, UX §2.4). */
+  "app.menuIntent": obj({ intent: oneOf(MENU_INTENTS) }),
+  /** The window entered or left full screen (the traffic lights hide). */
+  "app.windowState": obj({ fullScreen: bool }),
   /**
    * Files were opened with the app (Open With, a Dock drop, `argv`): the
    * window takes the jobs with `import.offered`. A nudge only, so a page
@@ -468,6 +503,8 @@ export const EVENT_CHANNELS = Object.keys(events) as EventChannel[];
 /** What the preload puts on `window.tinydocy`. */
 export interface TinydocyBridge {
   readonly build: string;
+  /** The OS, for the window chrome (UX §2.1): the title bar differs per OS. */
+  readonly platform: "darwin" | "win32" | "linux";
   invoke<C extends CallChannel>(
     channel: C,
     args: CallArgs<C>,

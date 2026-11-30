@@ -13,14 +13,50 @@
   color: var(--foreground);
 }
 
-.dk-topbar {
+/*
+ * The title bar row (P2.9a, UX §2.1). 40 px; empty space drags the window,
+ * buttons don't. macOS: the traffic lights take the leading 78 px, except
+ * in full screen. Windows: nothing under the caption buttons Windows draws
+ * (Window Controls Overlay's titlebar area, else their 138 px).
+ */
+.dk-titlebar {
+  position: relative;
   display: flex;
   align-items: center;
+  gap: 4px;
   flex-shrink: 0;
-  height: 36px;
+  height: 40px;
   padding-inline: 8px;
   background: var(--sidebar);
   border-block-end: 1px solid var(--sidebar-border);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.dk-titlebar[data-platform="darwin"]:not([data-full-screen]) {
+  padding-inline-start: 78px;
+}
+.dk-titlebar[data-platform="win32"] {
+  padding-inline-end: calc(
+    100vw -
+    env(titlebar-area-x, 0px) -
+    env(titlebar-area-width, calc(100vw - 138px))
+  );
+}
+.dk-titlebar button {
+  -webkit-app-region: no-drag;
+}
+
+.dk-titlebar-title {
+  position: absolute;
+  inset-inline: 160px;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .dk-toggle {
@@ -104,6 +140,15 @@
 .dk-empty svg {
   width: 32px;
   height: 32px;
+}
+
+/* Browser-isms off on desktop (UX §2.3): no hand over chrome buttons. */
+.dk-shell[data-platform] .dk-toggle,
+.dk-shell[data-platform] .dk-sidebar button {
+  cursor: default;
+}
+.dk-shell[data-platform] .dk-sidebar {
+  user-select: none;
 }
 
 /* File operations (P2.8b): the import report and the daily snapshots. */

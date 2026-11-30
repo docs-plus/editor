@@ -9,6 +9,41 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop P2.9a: window chrome and the native menu
+
+The packaged app gets each OS's window chrome and a full native menu (UX
+design §2.1, §2.3–§2.5; preferences design §4.5). Desktop only: the web
+build is unchanged (editor chunk group +0 B: 394,550 B gz with and
+without it, over `integrate/wave-1-batch` at bcaf3d6).
+
+#### Added
+
+- **Desktop:** a 40 px title bar row in the sidebar's tone. On macOS the
+  traffic lights sit in it (`hiddenInset`, none in full screen); on
+  Windows the caption buttons are Windows' own (`titleBarOverlay`,
+  recoloured with the theme) and a ≡ button, Alt and F10 open the menu;
+  Linux keeps its native frame and menu bar. The row shows the window's
+  title and a sidebar toggle; the window title is the document's ("Q4
+  plan", or "Q4 plan – TinyDocy" on Windows and Linux).
+- **Desktop:** the application menu: File (New Document, New Window, Quick
+  Open…, Import…, Close Window), Edit (Undo and Redo run the editor's Yjs
+  undo, never the native one; the clipboard roles; Spelling), View
+  (Show/Hide Sidebar ⌃⌘S, Show/Hide Outline, Simplified Toolbar, Page
+  Width ▸, Text Size ▸ ⌘+ / ⌘− / ⌘0, Reading Mode ⌥⌘R, Enter Full Screen),
+  Window and Help, with each platform's keys (AltGr combinations are
+  menu-only off macOS). Check marks follow the focused window.
+- **Desktop:** File › Import… (⌥⌘O on macOS) runs the library's import
+  (P2.8b) into the folder on screen, else the library's top level.
+- **Desktop:** ⌘ / Ctrl + wheel and trackpad pinch step the document's Text
+  size, once per 150 ms, and say "Text size 18 px" on the pill.
+- **Desktop:** a native context menu in the document: spelling suggestions
+  and Add to Dictionary, Cut / Copy / Paste / Paste and Match Style /
+  Select All, Open Link and Copy Link for `https` links, and Look Up on
+  macOS. Embedded frames get none.
+- **Desktop:** IPC `app.menuState` and `app.popupMenu` (calls), and
+  `app.menuIntent` and `app.windowState` (events), each with its guard.
+
+
 ### Desktop: import, daily snapshots and Show in Finder (P2.8b)
 
 The packaged app can bring files into the library, look at a document's

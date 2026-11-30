@@ -1,0 +1,307 @@
+/**
+ * The application menu as data (UX design §2.4, §4.6; preferences design
+ * §4.5 "Desktop View menu"). Electron-free apart from types, so a unit test
+ * checks every platform's menu: order, accelerators, roles and that no
+ * Reload, DevTools or zoom item exists (§2.3).
+ *
+ * Rules it follows:
+ * - Undo and Redo are intents, never the `undo` role, which would run
+ *   contenteditable's own undo and bypass ProseMirror and Yjs (§2.4). Keys
+ *   the page already binds (Undo, Redo, New Document, Quick Open) are shown
+ *   but not registered (`registerAccelerator: false`), so a key press never
+ *   runs twice; a click sends the intent.
+ * - Cut, Copy, Paste and Select All keep their roles: Chromium routes them
+ *   through the clipboard pipeline ProseMirror already handles.
+ * - ⌘+ / ⌘− / ⌘0 step the document's Text size (preferences C2). Interface
+ *   zoom has no key and no menu item.
+ * - Keys that are AltGr (Ctrl+Alt) off macOS are menu-only there (§4.6):
+ *   New Window, Import and Reading Mode.
+ */
+import type { MenuItemConstructorOptions } from "electron";
+
+import {
+  MENU_PAGE_WIDTHS,
+  type MenuIntent,
+  type MenuPageWidth,
+  type MenuState,
+} from "../shared/menu-intents";
+
+export type MenuPlatform = "darwin" | "win32" | "linux";
+
+export type MenuDeps = {
+  platform: MenuPlatform;
+  /** The focused window's state (an empty object when none said). */
+  state: MenuState;
+  /** Sends an intent to the focused app window. */
+  send: (intent: MenuIntent) => void;
+  /** Opens a window on Recent (UX §2.6: never an "Untitled" document). */
+  newWindow: () => void;
+  /** Opens TinyDocy's help or issue page in the system browser. */
+  openHelp: (page: "help" | "report") => void;
+  /** Windows and Linux "About TinyDocy" (macOS uses the role). */
+  showAbout: () => void;
+};
+
+const WIDTH_LABELS: Record<MenuPageWidth, string> = {
+  narrow: "Narrow",
+  standard: "Standard",
+  wide: "Wide",
+  full: "Full",
+};
+
+const separator: MenuItemConstructorOptions = { type: "separator" };
+
+export function buildMenuTemplate(
+  deps: MenuDeps,
+): MenuItemConstructorOptions[] {
+  const { platform, state, send } = deps;
+  const mac = platform === "darwin";
+  const item = (
+    label: string,
+    intent: MenuIntent,
+    extra: Partial<MenuItemConstructorOptions> = {},
+  ): MenuItemConstructorOptions => ({
+    label,
+    id: intent,
+    click: () => send(intent),
+    ...extra,
+  });
+  /** The key shown on every OS, or on macOS only (AltGr elsewhere). */
+  const macOnly = (accelerator: string) => (mac ? { accelerator } : {});
+  const hasDoc = state.hasDoc === true;
+  const size = state.textSize;
+  const atMax =
+    size !== undefined &&
+    state.maxTextSize !== undefined &&
+    size >= state.maxTextSize;
+  const atMin =
+    size !== undefined &&
+    state.minTextSize !== undefined &&
+    size <= state.minTextSize;
+
+  const appMenu: MenuItemConstructorOptions = {
+    role: "appMenu",
+    submenu: [
+      { role: "about" },
+      separator,
+      { role: "services" },
+      separator,
+      { role: "hide" },
+      { role: "hideOthers" },
+      { role: "unhide" },
+      separator,
+      { role: "quit" },
+    ],
+  };
+
+  const fileMenu: MenuItemConstructorOptions = {
+    label: "File",
+    submenu: [
+      // The page binds ⌘N and ⌘O (`desktop-shell.tsx`), so the menu only
+      // shows them: one key press never runs twice.
+      item("New Document", "doc.new", {
+        accelerator: "CmdOrCtrl+N",
+        registerAccelerator: false,
+      }),
+      {
+        label: "New Window",
+        id: "window.new",
+        click: () => deps.newWindow(),
+        ...macOnly("Alt+Cmd+N"),
+      },
+      separator,
+      item("Quick Open…", "quickOpen", {
+        accelerator: "CmdOrCtrl+O",
+        registerAccelerator: false,
+      }),
+      item("Import…", "import", {
+        ...macOnly("Alt+Cmd+O"),
+        enabled: state.canImport === true,
+      }),
+      separator,
+      // One document per window until tabs arrive, so ⌘W closes the
+      // window (UX §2.6: ⌘W on the last tab closes the window).
+      {
+        label: mac ? "Close Window" : "Close window",
+        role: "close",
+        accelerator: "CmdOrCtrl+W",
+      },
+      ...(mac ? [] : [separator, { role: "quit" as const }]),
+    ],
+  };
+
+  const spelling: MenuItemConstructorOptions = {
+    label: "Spelling",
+    submenu: [
+      item(
+        mac ? "Check Spelling While Typing" : "Check spelling while typing",
+        "spellcheck.toggle",
+        { type: "checkbox", checked: state.spellcheck !== false },
+      ),
+    ],
+  };
+
+  const editMenu: MenuItemConstructorOptions = {
+    label: "Edit",
+    submenu: [
+      item("Undo", "edit.undo", {
+        accelerator: "CmdOrCtrl+Z",
+        registerAccelerator: false,
+        enabled: hasDoc,
+      }),
+      item("Redo", "edit.redo", {
+        accelerator: mac ? "Shift+Cmd+Z" : "Ctrl+Y",
+        registerAccelerator: false,
+        enabled: hasDoc,
+      }),
+      separator,
+      { role: "cut" },
+      { role: "copy" },
+      { role: "paste" },
+      { role: "pasteAndMatchStyle" },
+      { role: "delete" },
+      separator,
+      { role: "selectAll" },
+      separator,
+      spelling,
+    ],
+  };
+
+  const pageWidth: MenuItemConstructorOptions = {
+    label: mac ? "Page Width" : "Page width",
+    enabled: hasDoc,
+    submenu: MENU_PAGE_WIDTHS.map((width) =>
+      item(WIDTH_LABELS[width], `page.width.${width}`, {
+        type: "radio",
+        checked: state.pageWidth === width,
+      }),
+    ),
+  };
+
+  const textSize: MenuItemConstructorOptions = {
+    label: mac ? "Text Size" : "Text size",
+    submenu: [
+      item(mac ? "Larger Text" : "Larger text", "text.larger", {
+        accelerator: "CmdOrCtrl+=",
+        enabled: !atMax,
+      }),
+      // ⌘+ (Shift+= on US layouts, the numpad +) as a hidden twin, so
+      // both keys work while the menu shows one.
+      item("Larger Text (+)", "text.larger", {
+        id: "text.larger.plus",
+        accelerator: "CmdOrCtrl+Plus",
+        visible: false,
+        acceleratorWorksWhenHidden: true,
+        enabled: !atMax,
+      }),
+      item(mac ? "Smaller Text" : "Smaller text", "text.smaller", {
+        accelerator: "CmdOrCtrl+-",
+        enabled: !atMin,
+      }),
+      item(mac ? "Actual Size" : "Actual size", "text.reset", {
+        accelerator: "CmdOrCtrl+0",
+      }),
+    ],
+  };
+
+  const viewMenu: MenuItemConstructorOptions = {
+    label: "View",
+    submenu: [
+      item(
+        state.sidebar === false
+          ? mac
+            ? "Show Sidebar"
+            : "Show sidebar"
+          : mac
+            ? "Hide Sidebar"
+            : "Hide sidebar",
+        "sidebar.toggle",
+        {
+          accelerator: mac ? "Ctrl+Cmd+S" : "Ctrl+Shift+D",
+          enabled: state.hasSidebar === true,
+        },
+      ),
+      item(
+        state.outline === false
+          ? mac
+            ? "Show Outline"
+            : "Show outline"
+          : mac
+            ? "Hide Outline"
+            : "Hide outline",
+        "outline.toggle",
+        { enabled: hasDoc },
+      ),
+      item(
+        mac ? "Simplified Toolbar" : "Simplified toolbar",
+        "toolbar.simple.toggle",
+        { type: "checkbox", checked: state.simpleToolbar === true },
+      ),
+      separator,
+      pageWidth,
+      textSize,
+      item(mac ? "Reading Mode" : "Reading mode", "reading.toggle", {
+        type: "checkbox",
+        checked: state.readingMode === true,
+        enabled: hasDoc,
+        ...macOnly("Alt+Cmd+R"),
+      }),
+      separator,
+      {
+        role: "togglefullscreen",
+        accelerator: mac ? "Ctrl+Cmd+F" : "F11",
+      },
+    ],
+  };
+
+  const windowMenu: MenuItemConstructorOptions = mac
+    ? {
+        role: "windowMenu",
+        submenu: [
+          { role: "minimize" },
+          { role: "zoom" },
+          separator,
+          { role: "front" },
+        ],
+      }
+    : {
+        label: "Window",
+        submenu: [{ role: "minimize" }],
+      };
+
+  const helpMenu: MenuItemConstructorOptions = {
+    role: "help",
+    submenu: [
+      {
+        label: mac ? "TinyDocy Help" : "TinyDocy help",
+        id: "help.open",
+        click: () => deps.openHelp("help"),
+        ...(mac ? {} : { accelerator: "F1" }),
+      },
+      {
+        label: mac ? "Report a Problem…" : "Report a problem…",
+        id: "help.report",
+        click: () => deps.openHelp("report"),
+      },
+      ...(mac
+        ? []
+        : [
+            separator,
+            {
+              label: "About TinyDocy",
+              id: "help.about",
+              click: () => deps.showAbout(),
+            },
+          ]),
+    ],
+  };
+
+  return [
+    ...(mac ? [appMenu] : []),
+    fileMenu,
+    editMenu,
+    viewMenu,
+    windowMenu,
+    helpMenu,
+  ];
+}

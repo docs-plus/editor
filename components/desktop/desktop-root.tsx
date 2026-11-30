@@ -36,6 +36,27 @@ import {
   loadThrough,
 } from "./desktop-shell";
 import { installLinkRouter } from "./link-router";
+import type { WindowChrome } from "./window-chrome";
+
+/** The native chrome over the preload's bridge (P2.9a). */
+export function bridgeChrome(bridge: TinydocyBridge): WindowChrome {
+  return {
+    platform: bridge.platform,
+    onMenuIntent: (listener) =>
+      bridge.on("app.menuIntent", ({ intent }) => listener(intent)),
+    onFullScreen: (listener) =>
+      bridge.on("app.windowState", ({ fullScreen }) => listener(fullScreen)),
+    reportMenuState: (state) => {
+      void bridge.invoke("app.menuState", state);
+    },
+    popupMenu: (x, y) => {
+      void bridge.invoke("app.popupMenu", {
+        x: Math.max(0, x),
+        y: Math.max(0, y),
+      });
+    },
+  };
+}
 
 type DevOpened = { session: DocSession; docId: string };
 
@@ -200,6 +221,7 @@ async function startPackaged(
     openInNewWindow: (id) => {
       void bridge.invoke("app.openWindow", { docId: id });
     },
+    chrome: bridgeChrome(bridge),
     files: ipcFiles.createIpcFiles(bridge),
     flush: () => session.flush(),
   };

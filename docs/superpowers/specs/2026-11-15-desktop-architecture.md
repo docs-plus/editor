@@ -477,6 +477,8 @@ export const events = {                          // main → renderer (webConten
 } as const;
 ```
 
+As built for the window chrome (P2.9a): calls `app.menuState` (the focused window's check marks, radios and enablement, `desktop/shared/menu-intents.ts`) and `app.popupMenu` (the Windows ≡ button, Alt and F10), events `app.menuIntent` (`oneOf(MENU_INTENTS)`) and `app.windowState` (`{ fullScreen }`); the bridge carries `platform` for the title bar row.
+
 - **Validation.**
   - `desktop/shared/guard.ts` holds about 150 lines of combinators: `str(max)`, `uuid`, `safeId` (the engine's `SAFE_ID`), `hex32`, `int`, `bytes(max)`, `oneOf`, `opt`, `nullable`, `arr(max)`, `unique` (an array whose items' keys differ), `obj` (which rejects unknown keys), and `Infer<>`.
   - **Ids (P2.7 on desktop).** A row the renderer creates carries a UUID it minted (`index.createDoc`, `index.createFolder`, `index.createTag`); a renderer never picks a template `kind` or a `schema`. Rows it acts on (`index.*`) take `safeId`, the engine's own bound. Opening (`doc.*`, `app.openWindow`) stays UUID-only, because an opened id becomes a window, a deep link and (P2.8) a mirror file name; every document a real library holds is a UUID.

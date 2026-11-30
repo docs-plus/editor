@@ -1,58 +1,123 @@
 /**
- * The production menu (UX design §2.3, §2.4). It has no Reload, Force
- * Reload, Toggle DevTools or zoom items, so their accelerators don't exist.
- * The Edit menu keeps the clipboard roles: on macOS ⌘C and ⌘V only reach
- * the page through it. Undo and Redo arrive with the menu intents in P2.9a
- * (they must run Yjs undo, not the native one, S1).
+ * The production menu (UX design §2.3, §2.4; P2.9a). The template is data
+ * (`menu-template.ts`); this module installs it and keeps it in step with
+ * the focused window:
+ * - each window reports what its menu shows (`app.menuState`): check marks,
+ *   radio items, enablement. Main rebuilds the menu when the focused
+ *   window's state changes and when focus moves to another window;
+ * - an item that acts on the document sends `app.menuIntent` to the
+ *   focused app window, which runs it (`components/desktop/menu-intents.ts`);
+ * - on Windows the hidden title bar has no menu bar, so the ≡ button, Alt
+ *   and F10 pop the same menu (`app.popupMenu`).
+ *
+ * There is still no Reload, Force Reload, Toggle DevTools or zoom item, so
+ * their accelerators don't exist.
  */
-import { Menu, type MenuItemConstructorOptions } from "electron";
+import {
+  app,
+  type BrowserWindow,
+  Menu,
+  type MenuItemConstructorOptions,
+  shell,
+} from "electron";
 
-const editMenu: MenuItemConstructorOptions = {
-  label: "Edit",
-  submenu: [
-    { role: "cut" },
-    { role: "copy" },
-    { role: "paste" },
-    { role: "pasteAndMatchStyle" },
-    { role: "delete" },
-    { type: "separator" },
-    { role: "selectAll" },
-  ],
+import { HELP_URL, REPORT_URL } from "../shared/app-identity";
+import type { MenuIntent, MenuState } from "../shared/menu-intents";
+import { diagnostics } from "./diagnostics";
+import { buildMenuTemplate } from "./menu-template";
+import { testHooks } from "./test-hooks";
+import { chromePlatform } from "./window-chrome";
+
+export type AppMenuDeps = {
+  /** The app window menus act on: the focused one, else the newest. */
+  focusedWindow: () => BrowserWindow | null;
+  /** Opens a window on Recent (File › New Window). */
+  newWindow: () => void;
 };
 
-export function installMenu(): void {
-  const template: MenuItemConstructorOptions[] =
-    process.platform === "darwin"
-      ? [
-          {
-            role: "appMenu",
-            submenu: [
-              { role: "about" },
-              { type: "separator" },
-              { role: "services" },
-              { type: "separator" },
-              { role: "hide" },
-              { role: "hideOthers" },
-              { role: "unhide" },
-              { type: "separator" },
-              { role: "quit" },
-            ],
-          },
-          editMenu,
-          {
-            role: "windowMenu",
-            submenu: [
-              { role: "minimize" },
-              { role: "zoom" },
-              { type: "separator" },
-              { role: "front" },
-              { role: "close" },
-            ],
-          },
-        ]
-      : [
-          { label: "File", submenu: [{ role: "close" }, { role: "quit" }] },
-          editMenu,
-        ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+/** At most one menu rebuild per this many ms from `app.menuState`. */
+export const REBUILD_MS = 16;
+
+export class AppMenu {
+  private readonly states = new Map<number, string>();
+  private shownFor: number | null = null;
+  private shownState = "";
+  private menu: Menu | null = null;
+
+  constructor(private readonly deps: AppMenuDeps) {}
+
+  install(): void {
+    this.rebuild();
+    app.on("browser-window-focus", () => this.rebuild());
+  }
+
+  /** A window's state; the menu follows it if that window is focused. */
+  setState(windowId: number, state: MenuState): void {
+    const json = JSON.stringify(state);
+    if (this.states.get(windowId) === json) return;
+    this.states.set(windowId, json);
+    if (this.deps.focusedWindow()?.id === windowId) this.scheduleRebuild();
+  }
+
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * A page reports on every change, and a hostile one could report in a
+   * loop: rebuilds coalesce to one per {@link REBUILD_MS}.
+   */
+  private scheduleRebuild(): void {
+    if (this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.rebuild();
+    }, REBUILD_MS);
+  }
+
+  forget(windowId: number): void {
+    this.states.delete(windowId);
+  }
+
+  /** The Windows ≡ button (and Alt, F10): the whole menu, under the button. */
+  popup(window: BrowserWindow, x: number, y: number): void {
+    this.rebuild();
+    this.menu?.popup({ window, x, y });
+  }
+
+  /** What the focused window's state says, as the menu reads it (tests). */
+  stateOf(windowId: number): MenuState {
+    const json = this.states.get(windowId);
+    return json ? (JSON.parse(json) as MenuState) : {};
+  }
+
+  private send(intent: MenuIntent): void {
+    const window = this.deps.focusedWindow();
+    if (!window || window.isDestroyed()) return;
+    diagnostics.log("menu_intent", { window: window.id });
+    window.webContents.send("app.menuIntent", { intent });
+  }
+
+  private rebuild(): void {
+    const focused = this.deps.focusedWindow();
+    const id = focused?.id ?? null;
+    const json = id === null ? "" : (this.states.get(id) ?? "");
+    if (this.menu && id === this.shownFor && json === this.shownState) return;
+    this.shownFor = id;
+    this.shownState = json;
+    const template: MenuItemConstructorOptions[] = buildMenuTemplate({
+      platform: chromePlatform,
+      state: json ? (JSON.parse(json) as MenuState) : {},
+      send: (intent) => this.send(intent),
+      newWindow: () => this.deps.newWindow(),
+      openHelp: (page) => {
+        diagnostics.log("help_opened");
+        if (testHooks?.externalOpenLogOnly) return;
+        void shell
+          .openExternal(page === "help" ? HELP_URL : REPORT_URL)
+          .catch(() => diagnostics.log("external_open_failed"));
+      },
+      showAbout: () => app.showAboutPanel(),
+    });
+    this.menu = Menu.buildFromTemplate(template);
+    Menu.setApplicationMenu(this.menu);
+  }
 }

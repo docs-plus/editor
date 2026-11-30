@@ -66,6 +66,10 @@ export type DocHandlerDeps = {
    * document is gone, or the window asked too often).
    */
   openWindow?: (windowId: number, docId: string) => Promise<boolean>;
+  /** The window's state the native menu mirrors (`app.menuState`, P2.9a). */
+  onMenuState?: (windowId: number, state: CallArgs<"app.menuState">) => void;
+  /** Pops the application menu at a point in the window (`app.popupMenu`). */
+  popupMenu?: (windowId: number, x: number, y: number) => void;
   /**
    * Import, export, daily copies and Show in Finder (P2.8b). Absent in
    * the dev storage host, which refuses those channels (`forbidden`).
@@ -358,5 +362,15 @@ function createRawHandlers(
     "doc.flush": typed("doc.flush", async (windowId) =>
       budgeted(windowId, 1, (meter) => forward(() => call("flush", {}, meter))),
     ),
+
+    "app.menuState": typed("app.menuState", async (windowId, state) => {
+      deps.onMenuState?.(windowId, state);
+      return ok(null);
+    }),
+
+    "app.popupMenu": typed("app.popupMenu", async (windowId, { x, y }) => {
+      deps.popupMenu?.(windowId, x, y);
+      return ok(null);
+    }),
   };
 }

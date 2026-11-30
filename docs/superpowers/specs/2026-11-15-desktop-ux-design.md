@@ -223,6 +223,13 @@ The order follows the macOS HIG: app menu, File, Edit, Format, View, then app me
 | **Window** | `windowMenu` role, then Next Tab · Previous Tab · Reopen Closed Tab · Back · Forward · the window list |
 | **Help** | TinyDocy Help · Getting Started · Where Are My Documents? · Backup and Restore · Moving Computers · Keyboard Shortcuts · Report a Problem… · Copy Diagnostics · *(Win/Linux)* About TinyDocy |
 
+**As built in P2.9a (#TBD).** The app menu (macOS), File, Edit, View, Window and Help, from `desktop/main/menu-template.ts` (data, unit tested per OS). Items that act on the document send `app.menuIntent` to the focused window, which runs them (`components/desktop/window-chrome.ts`); each window reports what its menu shows through `app.menuState`, and main rebuilds the menu when that or the focused window changes. Differences from the table, until the work they wait on lands:
+- **File:** New Document, New Window, Quick Open…, Import… (P2.8b's picker, into the folder on screen, else the library's top level; disabled where the window has no file actions), Close Window (⌘W, one document per window until tabs), Quit off macOS. New Folder, Open Recent, Export, Export All and Close Tab come with their features.
+- **Edit:** Undo and Redo (intents), the clipboard roles, Spelling ▸ Check Spelling While Typing (the `spellcheck` preference, on every OS now that Linux ships its dictionary, #100). Find comes with P2.11's menu items.
+- **View:** Show/Hide Sidebar, Show/Hide Outline, Simplified Toolbar, Page Width ▸ (the default width until per-document width, P2.9c-2), Text Size ▸, Reading Mode, Enter Full Screen. Font ▸ and Page… come with P2.9c-2's rest; Hide Comments with Live.
+- **Format** and **Document** are not built yet; **Help** has TinyDocy Help (the repository README until the bundled Help, P2.9b), Report a Problem… and, off macOS, About.
+- Keys the page already binds (Undo, Redo, ⌘N, ⌘O) are shown with `registerAccelerator: false`; ⌘= / ⌘+ (a hidden twin) / ⌘− / ⌘0, ⌃⌘S, ⌥⌘N, ⌥⌘R and ⌃⌘F are registered.
+
 Rules:
 
 - **Menu state follows focus.**
