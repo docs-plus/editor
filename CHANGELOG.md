@@ -9,6 +9,68 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Markdown paste: never freeze the tab on pathological text
+
+- **Web, desktop:** the Markdown paste rule (P2.12) parses on the main
+  thread, and several Markdown tokenizers re-read the whole rest of the
+  document at every block or inline stop, so parsing was quadratic: on
+  `main`, 24 KB of `"*a "` after one `**b**` kept the tab busy for 4.6 s
+  in Chromium, 64 KiB of plain paragraphs (`"a\n\n"`) for over 20 s.
+  Root causes fixed (`extensions/markdown-linear`, used by the editor and
+  the headless schema):
+  - the task list tokenizer split the whole remainder into lines at every
+    block, and `parseIndentedBlocks` (`@tiptap/core`) copied the rest of
+    the lines for every blank line; it now runs only when the first line
+    is a task item, on the list's own lines, and a `bun patch` finds the
+    next non-blank line once;
+  - the table tokenizer's `start` and `tokenize` split the whole
+    remainder, and `start` (called mid-line) cut one-character
+    paragraphs; `start` now never fires (marked's GFM paragraph rule ends a
+    paragraph at a table), and `tokenize` checks the header and delimiter
+    cell counts and reads only the table's own lines (a header needs no
+    pipe: `Name\n---|` is a one-column table, as in marked);
+  - marked's GFM paragraph rule checked "a table starts here" by reading
+    every following table row, at every line; its lookahead now stops
+    after the delimiter row (same answer), and marked's table tokenizer
+    declines rows with different cell counts at once;
+  - underline's `start` lowercased the whole remainder at every inline
+    stop; it now looks at a short window (marked stops at every `<` anyway);
+  - marked's URL trim removed trailing punctuation one pass at a time; a
+    long run is cut first;
+  - `@tiptap/markdown` rebuilt the whole schema for every inline HTML tag
+    (`generateJSON`); a `bun patch` caches it per manager (about 75× faster
+    on HTML-heavy text).
+- **Web, desktop:** a backstop remains for marked's own emphasis, strike
+  and link tokenizers, which are quadratic on unmatched delimiters: the
+  block pass (now linear) runs with inline lexing stubbed out to find the
+  exact inline runs, and text whose runs would take too long (delimiters
+  times length, plus length squared for marked's per-stop copy of the run)
+  or that has more than 4,000 runs and blank lines, containers nested
+  over 32 levels deep (`>`, list markers, indentation), or tables over
+  100,000 cells (header cells times table lines: marked pads every row to
+  the header's width), pastes as plain text. The size cap is 64 KiB. Line
+  endings are normalised first (`\r\n`, `\r`), as marked does, so every
+  check sees the lines the parser builds.
+- **Web, desktop:** Markdown where bold and inline code overlap
+  (``**`code`**``) pasted as plain text, because the two marks exclude each
+  other; the code mark now wins, as in an HTML paste, so design docs paste
+  formatted.
+- **Editor chunk:** +1,028 B gz, a new ledger line (the tokenizers have to
+  be in the editor's extension list and marked instance).
+- **Tests:** a seeded fuzz test (`markdown-paste-budget.test.ts`, serial)
+  times the paste decision on 42 repeated and 4 built shapes at four sizes
+  (8, 16, 32 and 64 KiB) and 150
+  random mixes up to 64 KiB (wide tables included) and fails if any takes
+  100 ms; `tests/TESTING.md`
+  and every spec's first 64 KiB must still convert. The linear tokenizers
+  are checked against the stock ones on a corpus and on 12,000 seeded
+  random inputs (one documented difference excluded). The e2e spec times the
+  rule in Chromium.
+- **Upstream:** issues to file with Tiptap (`parseIndentedBlocks`, the
+  table tokenizer, underline's `start`, `parseHTMLToken`'s schema) and
+  marked (the URL backpedal loop, the GFM paragraph rule's table
+  lookahead, quadratic emphasis matching).
+
 ### Paste: plain-text pastes no longer stall on Markdown-style syntax
 
 - **Editor:** Tiptap's paste rules (bold, italic, strike, inline code,

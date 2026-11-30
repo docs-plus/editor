@@ -5,16 +5,21 @@ import { type AnyExtension, Node } from "@tiptap/core";
 import { CodeBlock } from "@tiptap/extension-code-block";
 import { Heading } from "@tiptap/extension-heading";
 import { HorizontalRule } from "@tiptap/extension-horizontal-rule";
-import { TaskItem, TaskList } from "@tiptap/extension-list";
+import { TaskItem } from "@tiptap/extension-list";
 import { Paragraph } from "@tiptap/extension-paragraph";
 import { Subscript } from "@tiptap/extension-subscript";
 import { Superscript } from "@tiptap/extension-superscript";
-import { Table, TableKit } from "@tiptap/extension-table";
+import { TableKit } from "@tiptap/extension-table";
 import { TextAlign } from "@tiptap/extension-text-align";
 import { UniqueID } from "@tiptap/extension-unique-id";
 import { StarterKit } from "@tiptap/starter-kit";
 
 import { BlockDirection } from "@/extensions/block-direction/block-direction";
+import {
+  LinearTable,
+  LinearTaskList,
+  LinearUnderline,
+} from "@/extensions/markdown-linear";
 import { FastTableOfContents } from "@/extensions/table-of-contents/fast-table-of-contents";
 import { FontSize, TextColor } from "@/extensions/text-style-marks";
 import { TitleDocument } from "@/extensions/title-document";
@@ -78,7 +83,7 @@ const HeadlessParagraph = Paragraph.extend(MARKDOWN_RENDER_OVERRIDES.paragraph);
 
 const HeadlessHeading = Heading.extend(MARKDOWN_RENDER_OVERRIDES.heading);
 
-const HeadlessTable = Table.extend(MARKDOWN_RENDER_OVERRIDES.table);
+const HeadlessTable = LinearTable.extend(MARKDOWN_RENDER_OVERRIDES.table);
 
 /**
  * `@docs.plus` inline code wraps its text in single backticks, so a
@@ -161,7 +166,10 @@ export function buildHeadlessSchemaExtensions(): AnyExtension[] {
       // Replaced below by versions that escape their Markdown.
       paragraph: false,
       heading: false,
+      // Replaced right below (same mark rank, as in the editor).
+      underline: false,
     }),
+    LinearUnderline,
     HeadlessParagraph,
     HeadlessHeading,
     Hyperlink.configure({
@@ -177,7 +185,7 @@ export function buildHeadlessSchemaExtensions(): AnyExtension[] {
     HorizontalRule,
     TextAlign.configure({ types: ["heading", "paragraph"] }),
     BlockDirection,
-    TaskList,
+    LinearTaskList,
     TaskItem.configure({ nested: true }),
     TokenHighlight.configure({ multicolor: true }),
     HyperMultimediaKit,

@@ -9,7 +9,11 @@ import { Marked, type marked } from "marked";
 import {
   hasMarkdownFormatting,
   hasMarkdownSyntax,
+  lexBlocks,
   MARKDOWN_PASTE_MAX_CHARS,
+  MARKDOWN_PASTE_MAX_COST,
+  MARKDOWN_PASTE_MAX_RUNS,
+  markdownParseCost,
   markdownPasteSlice,
   parseMarkdownFragment,
 } from "@/lib/markdown/parse";
@@ -265,6 +269,129 @@ describe("markdownPasteSlice (details spec E2)", () => {
     expect(long.length).toBeGreaterThan(MARKDOWN_PASTE_MAX_CHARS);
     expect(markdownPasteSlice(counting, editor.schema, long, MODEL)).toBeNull();
     expect(parsed).toBe(false);
+  });
+});
+
+describe("markdownPasteSlice on text that would keep the parser busy", () => {
+  // The tokenizers try every unmatched delimiter against the rest of its
+  // run: on `main`, 24 KB of `"*a "` after one `**b**` took the rule 4.6 s
+  // in Chromium, and 256 KiB was allowed.
+  const SHAPES: [string, (n: number) => string][] = [
+    ["*", (n) => `**b** ${"*a ".repeat(n)}`],
+    ["**", (n) => `**b** ${"**a ".repeat(n)}`],
+    ["_", (n) => `**b** ${"_a ".repeat(n)}`],
+    ["~~", (n) => `**b** ${"~~a ".repeat(n)}`],
+    ["`", (n) => `**b** ${"`a ".repeat(n)}`],
+    ["[a](", (n) => `**b** ${"[a](".repeat(n)}`],
+    ["![a", (n) => `**b** ${"![a".repeat(n)}`],
+    ["<a", (n) => `**b** ${"<a ".repeat(n)}`],
+    ["lines of *", (n) => `**b**\n${"*a *a *a\n".repeat(n)}`],
+    // The parser joins quoted, nested-quoted and indented-quote lines into
+    // one paragraph, and pipe lines too when no delimiter row makes them a
+    // table: each was charged per line before, and took 25–35 s here.
+    [
+      "quoted lines",
+      (n) => `**b**\n\n${"> *a *a *a *a *a *a *a *a *a *a\n".repeat(n)}`,
+    ],
+    [
+      "nested quotes",
+      (n) => `**b**\n\n${"> > *a *a *a *a *a *a *a *a *a *a\n".repeat(n)}`,
+    ],
+    [
+      "indented quotes",
+      (n) => `**b**\n\n${"  > *a *a *a *a *a *a *a *a *a *a\n".repeat(n)}`,
+    ],
+    [
+      "pipe lines, no table",
+      (n) => `**b**\n\n${"| *a *a *a *a *a *a *a *a *a *a\n".repeat(n)}`,
+    ],
+    ["www.", (n) => `**b** ${"www.a ".repeat(n)}`],
+    ["http://", (n) => `**b** ${"http://a ".repeat(n)}`],
+    ["heading", (n) => `**b**\n\n# ${"*a ".repeat(n)}`],
+  ];
+
+  it.each(SHAPES)(
+    "declines a run of unmatched %p without parsing it",
+    (_name, make) => {
+      let parsed = false;
+      const counting = {
+        parse: (text: string) => {
+          parsed = true;
+          return parser().parse(text);
+        },
+        instance: parser().instance,
+      };
+      const text = make(20_000).slice(0, MARKDOWN_PASTE_MAX_CHARS - 1);
+      expect(
+        markdownPasteSlice(counting, editor.schema, text, MODEL),
+      ).toBeNull();
+      expect(parsed).toBe(false);
+    },
+  );
+
+  it("keeps a formatted README of tens of KB as Markdown", () => {
+    const readme = (
+      "## Section\n\nSome *emphasis* and **strong** text with `code` and " +
+      "[a link](https://example.com).\n\n- one\n- **two**\n- three\n\n"
+    ).repeat(250);
+    expect(markdownParseCost(parser(), readme)).toBeLessThan(
+      MARKDOWN_PASTE_MAX_COST,
+    );
+    expect(
+      markdownPasteSlice(parser(), editor.schema, readme, MODEL),
+    ).not.toBeNull();
+  });
+
+  it("keeps a real table, one run per cell, as Markdown", () => {
+    const table = `| a | **b** | \`c\` |\n|---|:---:|---|\n${"| x | *y* | `z` |\n".repeat(1_000)}`;
+    expect(markdownParseCost(parser(), table)).toBeLessThan(
+      MARKDOWN_PASTE_MAX_COST,
+    );
+    expect(
+      markdownPasteSlice(parser(), editor.schema, table, MODEL),
+    ).not.toBeNull();
+  });
+
+  it("charges the runs the parser builds, not a model of them", () => {
+    // Quoted lines join one paragraph; list items are runs of their own.
+    expect(lexBlocks(parser(), "> a *x*\n> b\n\npara").runs).toEqual([
+      "a *x*\nb",
+      "para",
+    ]);
+    const list = Array.from(
+      { length: 1_000 },
+      (_, i) => `- **item ${i}**`,
+    ).join("\n");
+    expect(markdownParseCost(parser(), list)).toBeLessThan(
+      MARKDOWN_PASTE_MAX_COST,
+    );
+    // The same delimiters in one paragraph are charged together.
+    expect(
+      markdownParseCost(parser(), list.replaceAll("- ", "")),
+    ).toBeGreaterThan(MARKDOWN_PASTE_MAX_COST);
+  });
+
+  it(`declines more than ${MARKDOWN_PASTE_MAX_RUNS} runs`, () => {
+    const many = "a\n\n".repeat(MARKDOWN_PASTE_MAX_RUNS + 1);
+    expect(
+      markdownPasteSlice(parser(), editor.schema, `**b**\n\n${many}`, MODEL),
+    ).toBeNull();
+  });
+
+  it("keeps the code mark where bold and inline code overlap", () => {
+    const slice = markdownPasteSlice(
+      parser(),
+      editor.schema,
+      "A **`code`** word",
+      MODEL,
+    );
+    expect(slice).not.toBeNull();
+    const marks: string[] = [];
+    slice?.content.descendants((node) => {
+      if (node.text === "code")
+        marks.push(...node.marks.map((m) => m.type.name));
+    });
+    expect(marks).toEqual(["inlineCode"]);
   });
 });
 

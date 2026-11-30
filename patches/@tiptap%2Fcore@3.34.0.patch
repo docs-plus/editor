@@ -1,0 +1,62 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 30371677b4e32734cd44d826b683d6affb0a368b..61f05bb00c714daa11ac12ddda4c0c7c066a0ea4 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -4879,6 +4879,13 @@ function parseContinuation(mainContent, nestedContent, lexer) {
+ */
+ function parseIndentedBlocks(src, config, lexer) {
+ 	const lines = src.split("\n");
++	// The next non-blank line after each line, found once: the lookahead
++	// below used to copy the rest of the lines for every blank one.
++	const nextNonBlank = new Array(lines.length);
++	for (let k = lines.length - 1, next = -1; k >= 0; k -= 1) {
++		nextNonBlank[k] = next;
++		if (lines[k].trim() !== "") next = k;
++	}
+ 	const items = [];
+ 	let totalRaw = "";
+ 	let i = 0;
+@@ -4904,9 +4911,9 @@ function parseIndentedBlocks(src, config, lexer) {
+ 			const nextLine = lines[i];
+ 			if (nextLine.trim() === "") {
+ 				var _nextNonEmpty$match;
+-				const nextNonEmptyIndex = lines.slice(i + 1).findIndex((l) => l.trim() !== "");
+-				if (nextNonEmptyIndex === -1) break;
+-				if ((((_nextNonEmpty$match = lines[i + 1 + nextNonEmptyIndex].match(/^(\s*)/)) === null || _nextNonEmpty$match === void 0 || (_nextNonEmpty$match = _nextNonEmpty$match[1]) === null || _nextNonEmpty$match === void 0 ? void 0 : _nextNonEmpty$match.length) || 0) > indentLevel) {
++				const nextNonEmpty = nextNonBlank[i];
++				if (nextNonEmpty === -1) break;
++				if ((((_nextNonEmpty$match = lines[nextNonEmpty].match(/^(\s*)/)) === null || _nextNonEmpty$match === void 0 || (_nextNonEmpty$match = _nextNonEmpty$match[1]) === null || _nextNonEmpty$match === void 0 ? void 0 : _nextNonEmpty$match.length) || 0) > indentLevel) {
+ 					itemContent.push(nextLine);
+ 					totalRaw = `${totalRaw}${nextLine}\n`;
+ 					i += 1;
+diff --git a/dist/index.js b/dist/index.js
+index 158d419e30c111209ff390b864013124767636e0..45de392ff21cea718789fa40565f5bcab334cffd 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -4867,6 +4867,13 @@ function parseContinuation(mainContent, nestedContent, lexer) {
+ */
+ function parseIndentedBlocks(src, config, lexer) {
+ 	const lines = src.split("\n");
++	// The next non-blank line after each line, found once: the lookahead
++	// below used to copy the rest of the lines for every blank one.
++	const nextNonBlank = new Array(lines.length);
++	for (let k = lines.length - 1, next = -1; k >= 0; k -= 1) {
++		nextNonBlank[k] = next;
++		if (lines[k].trim() !== "") next = k;
++	}
+ 	const items = [];
+ 	let totalRaw = "";
+ 	let i = 0;
+@@ -4892,9 +4899,9 @@ function parseIndentedBlocks(src, config, lexer) {
+ 			const nextLine = lines[i];
+ 			if (nextLine.trim() === "") {
+ 				var _nextNonEmpty$match;
+-				const nextNonEmptyIndex = lines.slice(i + 1).findIndex((l) => l.trim() !== "");
+-				if (nextNonEmptyIndex === -1) break;
+-				if ((((_nextNonEmpty$match = lines[i + 1 + nextNonEmptyIndex].match(/^(\s*)/)) === null || _nextNonEmpty$match === void 0 || (_nextNonEmpty$match = _nextNonEmpty$match[1]) === null || _nextNonEmpty$match === void 0 ? void 0 : _nextNonEmpty$match.length) || 0) > indentLevel) {
++				const nextNonEmpty = nextNonBlank[i];
++				if (nextNonEmpty === -1) break;
++				if ((((_nextNonEmpty$match = lines[nextNonEmpty].match(/^(\s*)/)) === null || _nextNonEmpty$match === void 0 || (_nextNonEmpty$match = _nextNonEmpty$match[1]) === null || _nextNonEmpty$match === void 0 ? void 0 : _nextNonEmpty$match.length) || 0) > indentLevel) {
+ 					itemContent.push(nextLine);
+ 					totalRaw = `${totalRaw}${nextLine}\n`;
+ 					i += 1;

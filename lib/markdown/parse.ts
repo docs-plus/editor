@@ -7,7 +7,7 @@
  * ProseMirror model classes (`MarkdownModel`).
  */
 import type { JSONContent } from "@tiptap/core";
-import type { Fragment, Schema, Slice } from "@tiptap/pm/model";
+import type { Fragment, Mark as PMMark, Schema, Slice } from "@tiptap/pm/model";
 
 /**
  * `Fragment` and `Slice` from `@tiptap/pm/model`, passed in rather than
@@ -39,14 +39,196 @@ interface MarkdownToken {
  * with, so the rule can look for raw HTML blocks first.
  */
 export interface MarkdownPasteParser extends MarkdownParser {
-  instance: { lexer(markdown: string): MarkdownToken[] };
+  instance: {
+    lexer(markdown: string): MarkdownToken[];
+    /** marked's lexer class and the instance's options (extensions included). */
+    Lexer: new (
+      options: never,
+    ) => InlineRunLexer;
+    defaults: unknown;
+  };
+}
+
+/** The part of marked's `Lexer` the cost estimate drives. */
+interface InlineRunLexer {
+  lex(markdown: string): unknown;
+  inlineTokens(src: string, tokens?: unknown[]): unknown[];
 }
 
 /**
- * Longest plain text the paste rule parses (256 KiB). It runs on the main
- * thread during the paste, so anything longer pastes as plain text.
+ * Longest plain text the paste rule parses (64 KiB). It runs on the main
+ * thread during the paste, so anything longer pastes as plain text: a
+ * 64 KiB list of formatted items still takes about 80 ms in Chromium.
  */
-export const MARKDOWN_PASTE_MAX_CHARS = 256 * 1024;
+export const MARKDOWN_PASTE_MAX_CHARS = 64 * 1024;
+
+/**
+ * Most inline work the paste rule allows on the main thread, in
+ * {@link markdownParseCost} units: at most about 25 ns each in the shapes
+ * measured (unmatched `*` or `~~` in one paragraph), so about 25 ms on a
+ * desktop and under ~100 ms on a slower phone.
+ */
+export const MARKDOWN_PASTE_MAX_COST = 1_000_000;
+
+/**
+ * What an inline tokenizer may scan ahead from: emphasis, strike and
+ * highlight delimiters, code spans, links and images, HTML, escapes, table
+ * pipes, emails, and the start of an autolink (`://`, `www.`).
+ */
+const DELIMITER = /[*_~=`<>[\]!|\\@]|:\/\/|www\./g;
+
+/**
+ * Most blocks the rule converts: inline runs (paragraphs, list items,
+ * cells…) plus blank lines, which inside a list item each become an empty
+ * paragraph. Each costs a few µs to tens of µs to parse and turn into
+ * nodes; the longest design docs here have about 2,500 in their first
+ * 64 KiB.
+ */
+export const MARKDOWN_PASTE_MAX_RUNS = 4_000;
+
+/** Blank lines in `text` (linear). */
+function blankLines(text: string): number {
+  return text.match(/\n[ \t]*(?=\n)/g)?.length ?? 0;
+}
+
+/**
+ * Deepest container nesting the rule parses: `>` markers, list markers and
+ * indentation (two columns a level) before a line's text. marked recurses
+ * once per level (`">".repeat(65000)` overflows the stack) and re-reads
+ * the nested text at each, so deeper text pastes as plain text.
+ */
+export const MARKDOWN_PASTE_MAX_DEPTH = 32;
+
+/** One container level: a quote marker, a list marker, or two columns. */
+const CONTAINER_LEVEL =
+  /(?: {0,3}>| {0,3}(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$)| {2}|\t)/y;
+
+/** The deepest container prefix of any line (linear, stops past the limit). */
+export function maxNestingDepth(
+  text: string,
+  limit = MARKDOWN_PASTE_MAX_DEPTH,
+): number {
+  let deepest = 0;
+  let at = 0;
+  while (at <= text.length) {
+    let depth = 0;
+    CONTAINER_LEVEL.lastIndex = at;
+    while (CONTAINER_LEVEL.exec(text)) {
+      depth++;
+      if (depth > limit) return depth;
+      // A marker may be followed by its space; it belongs to the level.
+      if (text[CONTAINER_LEVEL.lastIndex] === " ") CONTAINER_LEVEL.lastIndex++;
+    }
+    deepest = Math.max(deepest, depth);
+    const end = text.indexOf("\n", at);
+    if (end < 0) break;
+    at = end + 1;
+  }
+  return deepest;
+}
+
+/**
+ * Most table cells (header cells times table lines) the rule converts:
+ * marked pads every body row to the header's width, so a wide header over
+ * many rows is quadratic (8,000 columns over 16,000 lines took 23 s).
+ * 100,000 is a 50-column table of 2,000 rows.
+ */
+export const MARKDOWN_PASTE_MAX_TABLE_CELLS = 100_000;
+
+/** A table's delimiter row (marked: dashes, with a pipe or a colon). */
+const DELIMITER_ROW = /^[ \t|:]*-[ \t|:-]*$/;
+/** Blockquote markers and indentation before a line's text. */
+const QUOTE_PREFIX = /^(?:[ \t]*>)*[ \t]*/;
+
+/**
+ * Cells in a table row: unescaped pipes, minus the outer ones. The same
+ * rule as `cellCount` in `extensions/markdown-linear`, kept here because
+ * this lazy chunk must not share a module with the editor's chunk group.
+ */
+function rowCells(row: string): number {
+  let line = row.trim();
+  if (line.startsWith("|")) line = line.slice(1);
+  if (line.endsWith("|") && !line.endsWith("\\|")) line = line.slice(0, -1);
+  return line.split(/(?<!\\)\|/).length;
+}
+
+/**
+ * The cells marked would build for the tables in `text`: for each header
+ * line followed by a delimiter row, the header's cells times the table's
+ * lines (to the next blank line). Linear: each line is read once.
+ */
+export function tableCellWork(
+  text: string,
+  limit = MARKDOWN_PASTE_MAX_TABLE_CELLS,
+): number {
+  const lines = text.split("\n");
+  const body = (line: string) =>
+    line.slice(QUOTE_PREFIX.exec(line)?.[0].length ?? 0);
+  let work = 0;
+  for (let i = 0; i + 1 < lines.length; i++) {
+    const delimiter = body(lines[i + 1]);
+    if (!DELIMITER_ROW.test(delimiter) || !/[|:]/.test(delimiter)) continue;
+    const header = body(lines[i]);
+    if (header.trim() === "") continue;
+    let end = i + 2;
+    while (end < lines.length && body(lines[end]).trim() !== "") end++;
+    work += rowCells(header) * (end - i);
+    if (work > limit) return work;
+    i = end - 1;
+  }
+  return work;
+}
+
+/** A run's length squared, in delimiter units (calibrated, see below). */
+const LENGTH_SQUARED_DIVISOR = 250;
+
+/**
+ * The block pass with inline lexing stubbed out: marked's block tokens
+ * (enough for the raw HTML check) and, exactly, the inline runs it would
+ * tokenize. The block tokenizers are linear (`extensions/markdown-linear`),
+ * so this is one cheap pass.
+ */
+export function lexBlocks(
+  parser: MarkdownPasteParser,
+  text: string,
+): { tokens: MarkdownToken[]; runs: string[] } {
+  const runs: string[] = [];
+  const lexer = new parser.instance.Lexer(parser.instance.defaults as never);
+  lexer.inlineTokens = (src, tokens = []) => {
+    runs.push(src);
+    return tokens;
+  };
+  return { tokens: lexer.lex(text) as MarkdownToken[], runs };
+}
+
+/** {@link markdownParseCost} of a set of inline runs. */
+function runsCost(runs: readonly string[]): number {
+  let cost = 0;
+  for (const run of runs)
+    cost +=
+      (run.match(DELIMITER)?.length ?? 0) * run.length +
+      (run.length * run.length) / LENGTH_SQUARED_DIVISOR;
+  return cost;
+}
+
+/**
+ * An upper bound on marked's inline work, from the runs the block pass
+ * finds (never from a model of Markdown's block rules):
+ * - its emphasis, strike and link tokenizers try each delimiter against
+ *   the rest of its run, so many unmatched delimiters (`"*a "` repeated)
+ *   are quadratic: 20 KB after one `**b**` takes about 3 s. Charged as
+ *   delimiters times the run's length;
+ * - at every inline stop marked copies the rest of the run for the start
+ *   hooks (`src.slice(1)`), so a long run is quadratic even without
+ *   delimiters (hard breaks, `Http ` repeated). Charged as the run's
+ *   length squared over {@link LENGTH_SQUARED_DIVISOR}.
+ */
+export function markdownParseCost(
+  parser: MarkdownPasteParser,
+  text: string,
+): number {
+  return runsCost(lexBlocks(parser, text).runs);
+}
 
 /**
  * Explicit Markdown syntax: a block marker at a line start, or paired
@@ -109,14 +291,30 @@ export function hasMarkdownFormatting(content: JSONContent): boolean {
  * empties an unsafe href (`javascript:`, `data:`) where an HTML paste
  * drops the link: either way the text stays, unlinked.
  */
-function withoutEmptyLinks(content: JSONContent): JSONContent {
+/** A mark as ProseMirror JSON. */
+type JSONMark = NonNullable<JSONContent["marks"]>[number];
+
+/**
+ * Links without an `href` lose their mark, and each node's marks are
+ * resolved as the schema allows (`addToSet`): ``**`code`**`` gives bold
+ * and inline code, which exclude each other, so the code mark wins, as in
+ * an HTML paste. Without this the whole paste fell back to plain text.
+ */
+function withAllowedMarks(schema: Schema, content: JSONContent): JSONContent {
   const result: JSONContent = { ...content };
   if (content.marks) {
-    result.marks = content.marks.filter(
-      (mark) => !isLinkMark(mark.type) || !!mark.attrs?.href,
-    );
+    let set: readonly PMMark[] = [];
+    for (const mark of content.marks) {
+      const type = schema.marks[mark.type];
+      if (!type || (isLinkMark(mark.type) && !mark.attrs?.href)) continue;
+      set = type.create(mark.attrs).addToSet(set);
+    }
+    result.marks = set.map((mark) => mark.toJSON() as JSONMark);
   }
-  if (content.content) result.content = content.content.map(withoutEmptyLinks);
+  if (content.content)
+    result.content = content.content.map((child) =>
+      withAllowedMarks(schema, child),
+    );
   return result;
 }
 
@@ -146,7 +344,7 @@ export function parseMarkdownFragment(
 ): Fragment {
   return checkedFragment(
     schema,
-    withoutEmptyLinks(parser.parse(markdown)),
+    withAllowedMarks(schema, parser.parse(markdown)),
     model,
   );
 }
@@ -171,7 +369,9 @@ function hasHtmlBlock(tokens: readonly MarkdownToken[]): boolean {
  * The paste rule (E2): when the clipboard holds only plain text and it
  * parses as Markdown with formatting, the slice to paste; otherwise null,
  * and the editor pastes plain text as it always has. Also null for text
- * over `MARKDOWN_PASTE_MAX_CHARS` and for Markdown with a raw HTML block.
+ * over `MARKDOWN_PASTE_MAX_CHARS`, for text whose parse would be slow
+ * (`markdownParseCost` over `MARKDOWN_PASTE_MAX_COST`) and for Markdown
+ * with a raw HTML block.
  * The slice is opened as deep as it goes, as ProseMirror opens a parsed
  * HTML paste, so one formatted line joins the paragraph at the caret.
  * Returned from `clipboardTextParser`, it then goes through the same
@@ -180,15 +380,27 @@ function hasHtmlBlock(tokens: readonly MarkdownToken[]): boolean {
 export function markdownPasteSlice(
   parser: MarkdownPasteParser,
   schema: Schema,
-  text: string,
+  pasted: string,
   model: MarkdownModel,
 ): Slice | null {
-  if (text.length > MARKDOWN_PASTE_MAX_CHARS) return null;
+  if (pasted.length > MARKDOWN_PASTE_MAX_CHARS) return null;
+  // Line breaks as marked reads them, so every check below sees the lines
+  // the parser builds (a CRLF or CR-only table was invisible to them).
+  const text = pasted.replace(/\r\n?/g, "\n");
   if (!hasMarkdownSyntax(text)) return null;
   let fragment: Fragment;
   try {
-    if (hasHtmlBlock(parser.instance.lexer(text))) return null;
-    const json = withoutEmptyLinks(parser.parse(text));
+    if (maxNestingDepth(text) > MARKDOWN_PASTE_MAX_DEPTH) return null;
+    if (tableCellWork(text) > MARKDOWN_PASTE_MAX_TABLE_CELLS) return null;
+    const { tokens, runs } = lexBlocks(parser, text);
+    // Text that would keep the parser busy pastes as plain text instead.
+    if (
+      runs.length + blankLines(text) > MARKDOWN_PASTE_MAX_RUNS ||
+      runsCost(runs) > MARKDOWN_PASTE_MAX_COST
+    )
+      return null;
+    if (hasHtmlBlock(tokens)) return null;
+    const json = withAllowedMarks(schema, parser.parse(text));
     if (!hasMarkdownFormatting(json)) return null;
     fragment = checkedFragment(schema, json, model);
   } catch {
