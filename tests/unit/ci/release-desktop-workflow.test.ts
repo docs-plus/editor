@@ -140,7 +140,13 @@ describe("release-desktop.yml", () => {
   });
 
   it("builds in jobs with no secrets and no environment", () => {
-    for (const name of ["prepare", "renderer", "package", "release"]) {
+    for (const name of [
+      "prepare",
+      "renderer",
+      "package",
+      "release",
+      "attest",
+    ]) {
       expect(JSON.stringify(jobs[name]), name).not.toContain("secrets.");
       expect(jobs[name].environment, name).toBeUndefined();
     }
@@ -228,32 +234,42 @@ describe("release-desktop.yml", () => {
   });
 
   it("attests provenance and the SBOM only on tag runs, without checking out", () => {
-    const { release } = jobs;
-    expect(release.permissions).toEqual({
+    const { attest, release } = jobs;
+    // A dry run never holds an id-token: only `attest` may, on tag runs.
+    expect(release.permissions).toEqual({ contents: "read" });
+    expect(attest.if).toBe("needs.prepare.outputs.release == 'true'");
+    expect([attest.needs].flat()).toEqual(
+      expect.arrayContaining(["prepare", "release"]),
+    );
+    expect(attest.permissions).toEqual({
       contents: "read",
       "id-token": "write",
       attestations: "write",
     });
-    const attest = (release.steps ?? []).filter((step) =>
+    for (const [name, job] of Object.entries(jobs)) {
+      if (name === "attest") continue;
+      expect(job.permissions?.["id-token"], name).not.toBe("write");
+    }
+    const steps = (attest.steps ?? []).filter((step) =>
       step.uses?.startsWith("actions/attest-"),
     );
-    expect(attest.map((step) => step.uses?.split("@")[0]).sort()).toEqual([
+    expect(steps.map((step) => step.uses?.split("@")[0]).sort()).toEqual([
       "actions/attest-build-provenance",
       "actions/attest-sbom",
     ]);
-    for (const step of attest) {
-      expect(step.if).toBe("env.RELEASE == 'true'");
+    for (const step of steps) {
       // Exactly the files SHA256SUMS lists (B3).
       expect(step.with?.["subject-checksums"]).toBe("release/SHA256SUMS");
     }
-    const names = (release.steps ?? []).map((step) => step.name);
-    expect(names.indexOf("Write SHA256SUMS")).toBeGreaterThan(-1);
-    expect(names.indexOf("Write SHA256SUMS")).toBeLessThan(
-      names.indexOf("Attest build provenance"),
+    // `release` writes the sums into the artifact `attest` downloads.
+    expect((release.steps ?? []).map((step) => step.name)).toContain(
+      "Write SHA256SUMS",
     );
-    for (const step of release.steps ?? []) {
-      expect(step.uses?.startsWith("actions/checkout@") ?? false).toBe(false);
-      expect(step.run ?? "").not.toMatch(/\bbun\b/);
+    for (const job of [attest, release]) {
+      for (const step of job.steps ?? []) {
+        expect(step.uses?.startsWith("actions/checkout@") ?? false).toBe(false);
+        expect(step.run ?? "").not.toMatch(/\bbun\b/);
+      }
     }
   });
 
@@ -456,7 +472,11 @@ describe("release-desktop.yml scripts", () => {
       cwd: release,
       env: { PATH: process.env.PATH ?? "", RUNNER_TEMP: temp },
     });
-    return { release, exitCode: result.exitCode };
+    return {
+      release,
+      exitCode: result.exitCode,
+      stdout: result.stdout.toString(),
+    };
   };
 
   const writeFiles = (release: string, files: Record<string, string>) => {
@@ -491,26 +511,32 @@ describe("release-desktop.yml scripts", () => {
   );
 
   it.skipIf(!hasSha256sum)("fails closed on an empty release folder", () => {
-    const { release, exitCode } = writeSums("sums-empty", () => {});
+    const { release, exitCode, stdout } = writeSums("sums-empty", () => {});
     expect(exitCode).not.toBe(0);
+    expect(stdout).toContain("::error::the release folder is empty");
     expect(existsSync(path.join(release, "SHA256SUMS"))).toBe(false);
   });
 
   it.skipIf(!hasSha256sum)("fails closed on a subdirectory", () => {
-    const { release, exitCode } = writeSums("sums-dir", (folder) => {
+    const { release, exitCode, stdout } = writeSums("sums-dir", (folder) => {
       writeFiles(folder, { "tinydocy-1.0.0-setup.exe": "exe" });
       mkdirSync(path.join(folder, "mac-arm64"));
     });
     expect(exitCode).not.toBe(0);
+    // The guard refused it, not sha256sum tripping over a folder.
+    expect(stdout).toContain("::error::not a plain file: mac-arm64");
     expect(existsSync(path.join(release, "SHA256SUMS"))).toBe(false);
   });
 
   it.skipIf(!hasSha256sum)("fails closed on a symbolic link", () => {
-    const { exitCode } = writeSums("sums-link", (folder) => {
+    const { exitCode, stdout } = writeSums("sums-link", (folder) => {
       writeFiles(folder, { "tinydocy-1.0.0-setup.exe": "exe" });
       symlinkSync("/etc/hosts", path.join(folder, "tinydocy-1.0.0-x64.dmg"));
     });
     expect(exitCode).not.toBe(0);
+    expect(stdout).toContain(
+      "::error::not a plain file: tinydocy-1.0.0-x64.dmg",
+    );
   });
 
   const refresh = runOf(desktop.jobs.sign, "Refresh the update manifests");

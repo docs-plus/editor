@@ -26,6 +26,8 @@ interface Job {
 interface Workflow {
   on?: Record<string, unknown> | string | string[];
   permissions?: Permissions;
+  env?: Record<string, unknown>;
+  defaults?: unknown;
   jobs: Record<string, Job>;
 }
 
@@ -111,8 +113,10 @@ describe.each(WORKFLOW_FILES)("workflow %s", (file) => {
 // rules, and it installs nothing, so no package, toolchain or image runs next
 // to them. The job token (secrets.GITHUB_TOKEN) is governed by `permissions`,
 // not this rule. Any other mention of the secrets context counts:
-// `secrets.X`, `secrets['X']` and `toJSON(secrets)`.
-const SECRET_REF = /\$\{\{[^}]*\bsecrets\b(?!\.GITHUB_TOKEN\b)/;
+// `secrets.X`, `secrets['X']` and `toJSON(secrets)`, anywhere before the
+// expression's closing `}}` (an expression may hold a lone `}`, as in
+// `fromJSON('{"a":1}').a || secrets.X`).
+const SECRET_REF = /\$\{\{(?:(?!\}\})[\s\S])*\bsecrets\b(?!\.GITHUB_TOKEN\b)/;
 
 /**
  * The only actions a job with secrets or an environment may use. An
@@ -184,8 +188,22 @@ const secretJobProblems = (job: Job): string[] => {
   return problems;
 };
 
+/**
+ * Why a workflow's own `env` or `defaults` break the rule: they reach every
+ * job, including the ones that install dependencies, so they never hold a
+ * secret. Secrets belong in the step or job of the one job that needs them.
+ */
+const workflowSecretProblems = (workflow: Workflow): string[] =>
+  (["env", "defaults"] as const)
+    .filter((key) => SECRET_REF.test(JSON.stringify(workflow[key] ?? {})))
+    .map((key) => `workflow-level ${key} uses secrets`);
+
 describe.each(WORKFLOW_FILES)("secrets in workflow %s", (file) => {
   const { workflow } = readWorkflow(file);
+
+  it("keeps secrets out of the workflow-level env and defaults", () => {
+    expect(workflowSecretProblems(workflow)).toEqual([]);
+  });
 
   it("names an environment and installs nothing in every job with secrets", () => {
     for (const [name, job] of Object.entries(workflow.jobs)) {
@@ -232,6 +250,7 @@ describe("secretJobProblems", () => {
     ["$" + "{{ secrets['APPLE_CERTIFICATE_P12'] }}"],
     ["$" + "{{ toJSON(secrets) }}"],
     ["$" + "{{ secrets.GITHUB_TOKEN && secrets.OTHER }}"],
+    ["$" + "{{ fromJSON('{\"a\":1}').a || secrets.OTHER }}"],
   ])("counts %s as using secrets", (expression) => {
     expect(
       secretJobProblems({ steps: [{ run: "x", with: { v: expression } }] }),
@@ -577,4 +596,38 @@ it("accepts local reusable workflows and nothing unpinned", () => {
   expect(isPinned("actions/checkout@v7")).toBe(false);
   expect(isPinned("./.github/actions/setup")).toBe(false);
   expect(isPinned("docs-plus/editor/.github/workflows/x.yml@main")).toBe(false);
+});
+
+describe("workflowSecretProblems", () => {
+  const SECRET = "$" + "{{ secrets.APPLE_CERTIFICATE_P12 }}";
+
+  it("fails a secret in the workflow-level env, which every job inherits", () => {
+    expect(
+      workflowSecretProblems({
+        env: { APPLE_CERTIFICATE_P12: SECRET },
+        jobs: {},
+      }),
+    ).toEqual(["workflow-level env uses secrets"]);
+  });
+
+  it("fails a secret in the workflow-level defaults", () => {
+    expect(
+      workflowSecretProblems({
+        defaults: { run: { "working-directory": SECRET } },
+        jobs: {},
+      }),
+    ).toEqual(["workflow-level defaults uses secrets"]);
+  });
+
+  it("passes plain values and the job token", () => {
+    expect(
+      workflowSecretProblems({
+        env: {
+          NEXT_PUBLIC_HOCUS_URL: "wss://ws.tiny.docs.plus",
+          GH_TOKEN: "$" + "{{ secrets.GITHUB_TOKEN }}",
+        },
+        jobs: {},
+      }),
+    ).toEqual([]);
+  });
 });
