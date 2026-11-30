@@ -1,5 +1,6 @@
 import type { Editor, TiptapEditorHTMLElement } from "@tiptap/core";
 import type { Slice } from "@tiptap/pm/model";
+import type { Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
 import {
@@ -45,7 +46,11 @@ const getConverter = () => {
   return converter;
 };
 
-/** Starts the worker ahead of the first paste; resolves once it is up. */
+/**
+ * Starts the worker and resolves once it is up. The rule calls it on the
+ * first paste that looks like Markdown (not on idle: the worker is about
+ * 256 KB gz, and most visitors never paste Markdown); tests call it ahead.
+ */
 export function warmMarkdownPaste(): Promise<void> {
   return getConverter().warm();
 }
@@ -93,15 +98,25 @@ export const markdownPasteRule = {
     const editor = editorOf(view);
     if (!editor) return false;
 
-    let { from, to } = view.state.selection;
+    // Where the paste goes, mapped through every transaction until the
+    // worker answers. A caret maps before what is typed at it (assoc -1),
+    // so typing or Enter during the wait lands after the paste; a range
+    // shrinks away from text inserted at its edges, so a collaborator's
+    // insert there is never replaced. Node and cell selections map as
+    // ProseMirror maps them.
+    const original = view.state.selection;
+    const textual = !("node" in original) && !("$anchorCell" in original);
+    let selection = original;
+    let { from, to } = original;
     const collapsed = from === to;
-    const track = ({
-      transaction,
-    }: {
-      transaction: { mapping: { map(pos: number, assoc?: number): number } };
-    }) => {
-      from = transaction.mapping.map(from, collapsed ? 1 : -1);
-      to = transaction.mapping.map(to, 1);
+    const track = ({ transaction }: { transaction: Transaction }) => {
+      if (!textual)
+        selection = selection.map(transaction.doc, transaction.mapping);
+      else if (collapsed) from = to = transaction.mapping.map(from, -1);
+      else {
+        from = transaction.mapping.map(from, 1);
+        to = Math.max(from, transaction.mapping.map(to, -1));
+      }
     };
     editor.on("transaction", track);
 
@@ -109,25 +124,41 @@ export const markdownPasteRule = {
       .convert(text)
       .then((result) => {
         editor.off("transaction", track);
-        if (editor.isDestroyed) return;
+        // Read-only since (a deleted document, reading mode): drop it;
+        // `pasteText` does not check.
+        if (editor.isDestroyed || !editor.isEditable) return;
         let slice: Replay["slice"] = null;
         if (result.kind === "main") slice = "main";
         else if (result.kind === "slice") {
+          // The worker's JSON is checked against this editor's schema; any
+          // block that doesn't fit pastes the text plain instead.
           try {
-            slice = model.Slice.fromJSON(editor.schema, result.json);
+            const parsed = model.Slice.fromJSON(editor.schema, result.json);
+            parsed.content.forEach((node) => {
+              node.check();
+            });
+            slice = parsed;
           } catch {
             slice = null;
           }
         }
-        const size = editor.state.doc.content.size;
-        editor
-          .chain()
-          .setMeta("addToHistory", false)
-          .setTextSelection({
-            from: Math.min(from, size),
-            to: Math.min(Math.max(from, to), size),
-          })
-          .run();
+        if (textual) {
+          const size = editor.state.doc.content.size;
+          editor
+            .chain()
+            .setMeta("addToHistory", false)
+            .setTextSelection({
+              from: Math.min(from, size),
+              to: Math.min(Math.max(from, to), size),
+            })
+            .run();
+        } else {
+          view.dispatch(
+            view.state.tr
+              .setSelection(selection)
+              .setMeta("addToHistory", false),
+          );
+        }
         replays.set(view, { text, slice });
         try {
           view.pasteText(text);

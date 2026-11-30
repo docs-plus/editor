@@ -10,17 +10,40 @@ import type * as MarkdownPaste from "@/extensions/markdown-paste/markdown-paste"
 import { importFresh, resetModules } from "../../helpers/import-fresh";
 
 // The app loads the separately built worker by URL; tests run its source.
+// `corruptNextReply` makes the next answer a slice that doesn't fit the
+// schema (a heading inside a paragraph), as a stale or hostile worker could.
+let corruptNextReply = false;
 const client = await import("@/lib/markdown/paste-worker-client");
 mock.module("@/lib/markdown/paste-worker-client", () => ({
   ...client,
-  createAppPasteConverter: () =>
-    client.createPasteConverter({
+  createAppPasteConverter: () => {
+    const real = client.createPasteConverter({
       createWorker: () =>
         new Worker(
           new URL("../../../lib/markdown/paste-worker.ts", import.meta.url),
           { type: "module" },
         ),
-    }),
+    });
+    return {
+      ...real,
+      convert: async (text: string) => {
+        const result = await real.convert(text);
+        if (!corruptNextReply) return result;
+        corruptNextReply = false;
+        return {
+          kind: "slice" as const,
+          json: {
+            content: [
+              {
+                type: "paragraph",
+                content: [{ type: "heading", attrs: { level: 2 } }],
+              },
+            ],
+          },
+        };
+      },
+    };
+  },
 }));
 
 /**
@@ -150,6 +173,84 @@ describe("Markdown paste hook", () => {
     await waitFor(() => formattedBlocks(e).length > 0);
     expect(e.state.doc.firstChild?.textContent).toBe("New Title");
     expect(formattedBlocks(e)).toEqual(["heading", "bulletList"]);
+  });
+
+  it("pastes plain text when the worker's slice doesn't fit the schema", async () => {
+    const { paste, editor: e } = await setup();
+    await paste.loadMarkdownPaste();
+    await warm();
+    corruptNextReply = true;
+    pastePlainText(e, MARKDOWN);
+    await waitFor(() => e.state.doc.textContent.includes("Section"));
+    expect(formattedBlocks(e)).toEqual([]);
+    expect(e.state.doc.textContent).toContain("## Section");
+  });
+
+  it("inserts nothing when the editor became read-only meanwhile", async () => {
+    const { paste, editor: e } = await setup();
+    await paste.loadMarkdownPaste();
+    await warm();
+    const before = JSON.stringify(e.getJSON());
+    pastePlainText(e, MARKDOWN);
+    e.setEditable(false);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(JSON.stringify(e.getJSON())).toBe(before);
+  });
+
+  it("keeps a collaborator's insert at either edge of the selection", async () => {
+    const { paste, editor: e } = await setup();
+    await paste.loadMarkdownPaste();
+    await warm();
+    e.chain()
+      .setMeta("addToHistory", false)
+      .insertContent("keep XYZ keep")
+      .run();
+    const end = e.state.doc.content.size - 1;
+    // Select "XYZ" (before " keep").
+    e.commands.setTextSelection({ from: end - 8, to: end - 5 });
+    expect(e.state.doc.textBetween(end - 8, end - 5)).toBe("XYZ");
+    pastePlainText(e, MARKDOWN);
+    e.chain()
+      .setMeta("addToHistory", false)
+      .insertContentAt(end - 5, "R")
+      .run();
+    e.chain()
+      .setMeta("addToHistory", false)
+      .insertContentAt(end - 8, "L")
+      .run();
+    await waitFor(() => formattedBlocks(e).length > 0);
+    const text = e.state.doc.textContent;
+    expect(text).toContain("L");
+    expect(text).toContain("R");
+    expect(text).not.toContain("XYZ");
+  });
+
+  it("pastes before what is typed while it converts", async () => {
+    const { paste, editor: e } = await setup();
+    await paste.loadMarkdownPaste();
+    await warm();
+    pastePlainText(e, MARKDOWN);
+    e.commands.insertContent("z");
+    await waitFor(() => formattedBlocks(e).length > 0);
+    const text = e.state.doc.textContent;
+    expect(text.indexOf("two")).toBeLessThan(text.indexOf("z"));
+  });
+
+  it("pastes before a paragraph split while it converts", async () => {
+    const { paste, editor: e } = await setup();
+    await paste.loadMarkdownPaste();
+    await warm();
+    e.chain().setMeta("addToHistory", false).insertContent("ab").run();
+    pastePlainText(e, MARKDOWN);
+    e.commands.splitBlock();
+    await waitFor(() => formattedBlocks(e).length > 0);
+    // The split's new (empty) paragraph stays after the pasted blocks.
+    const blocks = body(e);
+    expect(blocks.at(-1)?.type).toBe("paragraph");
+    expect(blocks.at(-1)?.content ?? []).toEqual([]);
+    expect(e.state.doc.textContent.indexOf("ab")).toBeLessThan(
+      e.state.doc.textContent.indexOf("Section"),
+    );
   });
 
   it("pastes plain text for Markdown the guard declines", async () => {

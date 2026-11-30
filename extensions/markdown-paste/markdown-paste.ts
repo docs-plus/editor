@@ -9,12 +9,14 @@ const MODEL = { Fragment, Slice };
 /** The rule, once its lazy chunk has loaded; plain text pastes until then. */
 let rule: typeof markdownPasteRule | undefined;
 
-/** Fetches the rule (details spec E2) in its own chunk, and warms its worker. */
+/**
+ * Fetches the rule (details spec E2) in its own chunk. Its worker starts on
+ * the first paste that looks like Markdown.
+ */
 export function loadMarkdownPaste(): Promise<void> {
   return import("./markdown-paste-rule").then(
     (module) => {
       rule = module.markdownPasteRule;
-      void module.warmMarkdownPaste();
     },
     () => {},
   );
