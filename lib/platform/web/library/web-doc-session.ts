@@ -194,6 +194,11 @@ export interface WebDocSession extends DocSession {
    * tab edits it; storage is then at most about 1 s behind.
    */
   requestFlush(docId: string, timeoutMs?: number): Promise<boolean>;
+  /**
+   * Edits not yet saved: a batch queued, in flight or failed, or a released
+   * document still closing. Arms the `beforeunload` guard (§2.3).
+   */
+  hasUnsaved(): boolean;
   /** Releases every lock and channel and stops listening (root unmount). */
   dispose(): Promise<void>;
 }
@@ -835,6 +840,13 @@ export function createWebDocSession(
       );
       const refused = results.find((result) => result.status === "rejected");
       if (refused) throw (refused as PromiseRejectedResult).reason;
+    },
+    hasUnsaved() {
+      if (closing.size > 0) return true;
+      for (const entry of entries.values()) {
+        if ((entry.batcher?.unackedBytes ?? 0) > 0) return true;
+      }
+      return false;
     },
     lease(docId) {
       const entry = entries.get(docId);

@@ -54,6 +54,8 @@ const nextConfig: NextConfig = {
     // "dev" only for a desktop-target `next dev` over the dev storage host
     // (the `local` project); defined so release builds drop that branch.
     NEXT_PUBLIC_DESKTOP_BRIDGE: process.env.NEXT_PUBLIC_DESKTOP_BRIDGE ?? "",
+    // My documents (web library §2.8): defined so `0` drops the route's app.
+    NEXT_PUBLIC_LIBRARY: process.env.NEXT_PUBLIC_LIBRARY ?? "",
     // The Markdown paste worker's content-hashed URL (scripts/build-workers.ts).
     NEXT_PUBLIC_PASTE_WORKER_URL: workerUrl("markdownPaste"),
   },
