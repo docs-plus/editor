@@ -568,7 +568,7 @@ electron-builder documents `stagingPercentage` (0–100), set by editing `latest
 2. Post a note on the download page.
 3. Open an S0 or S1 incident issue.
 
-**Verify in P3.3:** a community report says a manual "Check for Updates" can bypass staging unless the value is exactly 0. Until that is confirmed, the halt always uses 0, never a small percentage.
+**Verify in P3.3:** a community report says a manual "Check for Updates" can bypass staging unless the value is exactly 0. Until that is confirmed, the halt always uses 0, never a small percentage. **Checked in P3.3 (electron-updater 6.8.11):** a manual check goes through the same `isUpdateAvailable` → `isStagingMatch` as the automatic one (an install is offered the update only when its own number is below the percentage), so there is no bypass in this version. The halt still uses 0, which offers it to nobody. The app also drops a download the feed has withdrawn at its next check (Windows and Linux), and **Download and Install** checks again first. Procedure: [update feed runbook](../../operations/desktop-update-feed.md).
 
 ### 5.6 Rollback, hotfix and the `format_version` guard
 

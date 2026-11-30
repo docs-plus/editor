@@ -656,6 +656,10 @@ This is Document › Restore from a Daily Snapshot…, a dialog with a preview:
 | The app menu after a download | TinyDocy › Restart to Update… (macOS) or Help › Restart to Update… | — | — |
 | Linux manifest unverified | Settings › Updates | TinyDocy 1.4 is available. Download it from the website to update. | [Download] (system browser) |
 | Update failed | Settings › Updates | Couldn't download the update. TinyDocy will try again later. | [Try Again] |
+| Check failed | Settings › Updates | Couldn't check for updates. TinyDocy will try again later. | [Check Now] |
+| Found, with automatic updates off | Settings › Updates | TinyDocy 1.4 is available. | [Download and Install] (checks again first) |
+
+**As built (P3.3).** "Linux manifest unverified" covers every Linux install that can't update itself: a `.deb` (until the owner's polkit check), an AppImage built without the manifest key, or a signature that fails. A refused signature shows "Couldn't check for updates" rather than an offer. The ready pill shows once per launch in the window in front. Check for Updates… opens Settings › Updates and checks.
 
 ---
 
@@ -776,7 +780,7 @@ The [preferences design](2026-11-16-preferences-design.md) §4.1 owns the full l
 - **General:** "When TinyDocy opens" and "Show recent documents in the Dock" wait for window restore and the Dock menu; "Your name and colour" for Live.
 - **Page:** Font and Letter spacing come with P2.9c-2's rest; "Show the outline" stays per window (⋯ and View) until it updates open windows live; the "documents have their own width" line comes with per-document width.
 - **Storage:** Backups are the library's daily snapshots (D-A6): status, **Back up now** (today's snapshot at once) and **Show snapshots**. The readable backup folder, its [Change…], **Restore from backup…**, Export all… and the Trash line come with P2.8b's mirror and P2.7's Trash count. Restoring one document is **Restore This Version** in its Daily Snapshots… dialog (§5.5), with Undo.
-- **Updates** arrives with P3.3. Spelling languages wait for bundled dictionaries.
+- **Updates** (P3.3): the switch, the channel (Stable / Beta, computed until chosen), the status line with its one button (Check Now, Download and Install when the switch is off, Download where the install can't update itself, Restart Now) and the privacy line. It also says when the x64 build runs on an Arm computer (Rosetta, Windows on Arm). Spelling languages wait for bundled dictionaries.
 
 Reading mode is not a setting: it is per window, from View › Reading Mode (⌥⌘R) and the Page popover, and it resets when the window closes. Hide Comments is per window too.
 
