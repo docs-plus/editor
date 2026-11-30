@@ -23,7 +23,19 @@ declare global {
   }
 }
 
+let running: (() => void) | null = null;
+
+/**
+ * Starts the runtime once per page: `PageFrame` starts it on idle, and the
+ * page controls (`lib/prefs/page-choices.ts`) before their first write, in
+ * case they are used first. Returns the stop.
+ */
 export function startPrefsRuntime(): () => void {
+  running ??= run();
+  return running;
+}
+
+function run(): () => void {
   const contrast =
     typeof window.matchMedia === "function"
       ? window.matchMedia(SYSTEM_CONTRAST_QUERY)
@@ -42,6 +54,7 @@ export function startPrefsRuntime(): () => void {
     window.__tinydocyPrefs = { ...store, setReadingMode };
   }
   return () => {
+    running = null;
     unsubscribe();
     contrast?.removeEventListener("change", apply);
     delete window.__tinydocyPrefs;

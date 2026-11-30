@@ -139,4 +139,36 @@ describe("web prefs store", () => {
     });
     expect(localStorage.getItem("tinydocy-ui")).toBeNull();
   });
+
+  it("clearing the page slot falls back by the look marker, keeping other slots", async () => {
+    localStorage.setItem("tinydocy-look", "classic");
+    localStorage.setItem(
+      "tinydocy-ui",
+      JSON.stringify({
+        v: 1,
+        slots: {
+          outlineOpen: { last: false, recent: [] },
+          page: { last: { style: "default", size: 18 }, recent: [] },
+        },
+      }),
+    );
+    const store = await importFresh<Store>("@/lib/prefs/store-web");
+    expect(store.getPrefs().page).toEqual({ style: "default", size: 18 });
+    store.clearPage();
+    expect(store.getPrefs().page).toEqual({ style: "classic" });
+    expect(ui()).toEqual({
+      v: 1,
+      slots: { outlineOpen: { last: false, recent: [] } },
+    });
+  });
+
+  it("under the kill switch, clearing the page drops the session copy", async () => {
+    process.env.NEXT_PUBLIC_REMEMBER_CHOICES = "0";
+    const store = await importFresh<Store>("@/lib/prefs/store-web");
+    store.setPageKnob("size", 20);
+    expect(store.getPrefs().page).toEqual({ style: "default", size: 20 });
+    store.clearPage();
+    expect(store.getPrefs().page).toEqual({ style: "classic" });
+    expect(localStorage.getItem("tinydocy-ui")).toBeNull();
+  });
 });
