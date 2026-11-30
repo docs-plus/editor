@@ -20,6 +20,10 @@ import type { AnchorBinding, CommentsDeps } from "@/lib/comments/deps";
 import { type Anchors, anchorKey, type Id } from "@/lib/comments/model";
 import { textBounds } from "@/lib/comments/selection";
 import type { CommentStore } from "@/lib/comments/store";
+import {
+  COMMENT_APPLY_META,
+  type CommentApply,
+} from "@/lib/comments/suggestion";
 
 /**
  * The meta `moveSection` sets: the moved slice `[from, to)` of the old
@@ -98,10 +102,16 @@ export function createRangeTracker(deps: CommentsDeps): RangeTracker {
   /** Maps every range; returns the zones to compare with, or `null` (all). */
   function mapAll(tr: Transaction, zones: CommentRange[] | null): Set<Id> {
     const move = tr.getMeta(SECTION_MOVE_META) as SectionMove | undefined;
+    // An Apply (§9.2): its thread now spans the new text, which mapping
+    // alone would collapse (a replace maps both ends past the insert).
+    const apply = tr.getMeta(COMMENT_APPLY_META) as CommentApply | undefined;
     const hit = new Set<Id>();
     for (const [tid, range] of ranges) {
       let next: CommentRange;
-      if (move && range.from >= move.from && range.to <= move.to) {
+      if (apply && tid === apply.tid) {
+        next = { from: apply.from, to: apply.to };
+        hit.add(tid);
+      } else if (move && range.from >= move.from && range.to <= move.to) {
         const shift = move.insertAt - move.from;
         next = { from: range.from + shift, to: range.to + shift };
         hit.add(tid);

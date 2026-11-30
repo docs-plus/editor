@@ -8,7 +8,7 @@
  */
 import type * as Y from "yjs";
 
-import { cleanBody } from "@/lib/comments/clean";
+import { cleanBody, cleanLine } from "@/lib/comments/clean";
 import {
   CLIENT_LIMITS,
   CLIENT_RATES,
@@ -49,7 +49,9 @@ export type CommentRefusal =
   /** Someone else's message, and this window may not manage all. */
   | "not-own"
   /** A thread from a newer TinyDocy: read-only here. */
-  | "newer";
+  | "newer"
+  /** A suggestion whose text changed since it was made (§9.2). */
+  | "stale";
 
 export type CommentResult<T = object> =
   | ({ ok: true } & T)
@@ -80,6 +82,8 @@ export interface CommentStore {
     anchors: Pick<Anchors, "s" | "e">;
     quote: string;
     body: string;
+    /** A suggested replacement for the quote (§9.2): one line. */
+    suggestion?: string;
   }): CommentResult<{ tid: Id }>;
   reply(tid: Id, body: string): CommentResult<{ mid: Id }>;
   edit(tid: Id, mid: Id, body: string): CommentResult;
@@ -89,6 +93,10 @@ export interface CommentStore {
   /** Undo of a delete: re-sets the keys missing now, never overwrites. */
   restore(removed: RemovedEntries): CommentResult;
   setResolved(tid: Id, resolved: boolean): CommentResult;
+  /** Resolved by Apply (§9.2): `{ r: true, ap: true }`. */
+  markApplied(tid: Id): CommentResult;
+  /** Why a write to `tid` would be refused now, or null. */
+  writable(tid: Id): CommentRefusal | null;
   /**
    * Writes `{ s, e }` and a fallback pair `ps`/`pe` (§5.2). Never capped
    * (§7.3).
@@ -215,11 +223,17 @@ export function createCommentStore({
   return {
     map,
 
-    create({ anchors, quote, body: raw }) {
+    create({ anchors, quote, body: raw, suggestion: rawSuggestion }) {
       if (!canComment()) return refuse("not-allowed");
       const checked = checkBody(raw);
       if (!checked.ok) return checked;
       if (!quote) return refuse("empty");
+      const sg =
+        rawSuggestion === undefined ? undefined : cleanLine(rawSuggestion);
+      if (sg !== undefined && !sg) return refuse("empty");
+      if (sg !== undefined && sg.length > limits.suggestion) {
+        return refuse("too-long");
+      }
       const at = now();
       if (
         !withinRate(recentThreads, rates.threads, at) ||
@@ -232,7 +246,13 @@ export function createCommentStore({
       const entries = [
         [
           threadKey(tid),
-          { v: THREAD_VERSION, q: quote, c: at, au } satisfies ThreadHead,
+          {
+            v: THREAD_VERSION,
+            q: quote,
+            c: at,
+            au,
+            ...(sg === undefined ? {} : { sg }),
+          } satisfies ThreadHead,
         ],
         [anchorKey(tid), { s: anchors.s, e: anchors.e } satisfies Anchors],
         [
@@ -313,6 +333,8 @@ export function createCommentStore({
 
     deleteThread,
 
+    writable,
+
     restore(removed) {
       if (!canComment()) return refuse("not-allowed");
       const missing = removed.filter(([key]) => !map.has(key));
@@ -343,6 +365,14 @@ export function createCommentStore({
       const status = map.get(statusKey(tid)) as Status | undefined;
       if ((status?.r ?? false) === resolved) return { ok: true };
       const next: Status = { r: resolved, at: now(), by: author() };
+      write(() => map.set(statusKey(tid), next));
+      return { ok: true };
+    },
+
+    markApplied(tid) {
+      const blocked = writable(tid);
+      if (blocked) return refuse(blocked);
+      const next: Status = { r: true, at: now(), by: author(), ap: true };
       write(() => map.set(statusKey(tid), next));
       return { ok: true };
     },
