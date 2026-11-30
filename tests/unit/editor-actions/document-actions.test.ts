@@ -74,15 +74,16 @@ describe("with the body installed", () => {
     await import("@/lib/editor-actions/document-actions-body");
   });
 
+  it("leaves Links to This Document out of the web build (LK4)", () => {
+    expect(
+      documentActions.some((stub) => stub.id === "document.linksToThis"),
+    ).toBe(false);
+  });
+
   it("offers every action with an icon", () => {
     editor = createTestEditor({ content: doc(p("One")) });
     const ctx = computeContext(editor);
     for (const stub of documentActions) {
-      // Library hosts only: the web sandbox has no Linked from (LK4).
-      if (stub.id === "document.linksToThis") {
-        expect(stub.offered?.(ctx)).toBe(false);
-        continue;
-      }
       expect(stub.offered?.(ctx)).toBe(true);
       expect(stub.icon).toBeDefined();
     }
