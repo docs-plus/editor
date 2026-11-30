@@ -328,11 +328,20 @@ export function attachComments({
     const pending = tracker.takePending();
     if (!pending.size) return;
     const current = binding();
+    const verified = new Set<Id>();
     if (current && canComment()) {
-      reanchor(deps, current, editor.state.doc, store, tracker, pending);
+      reanchor(
+        deps,
+        current,
+        editor.state.doc,
+        store,
+        tracker,
+        pending,
+        verified,
+      );
     }
-    for (const tid of pending) toResolve.add(tid);
-    requestFrame();
+    for (const tid of pending) if (!verified.has(tid)) toResolve.add(tid);
+    if (toResolve.size) requestFrame();
   }
 
   /** Keeps the draft's Yjs pair in step with its range (after local edits). */
@@ -399,8 +408,10 @@ export function attachComments({
     } else {
       tracker.local(transaction);
       // The sync plugin has written Yjs by now (Tiptap emits `transaction`
-      // after the view update).
+      // after the view update). The re-anchor asks for a frame only when it
+      // leaves threads to resolve, so typing schedules none.
       if (tracker.ranges.size) queueReanchor();
+      return;
     }
     requestFrame();
   };
