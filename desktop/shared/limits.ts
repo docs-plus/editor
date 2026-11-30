@@ -130,3 +130,6 @@ export const MAX_ASSET_HASHES = 10_000;
 export const MAX_IDENTITY_NAME_LENGTH = 320;
 /** A caret colour: `#rrggbb`, one of `CARET_COLORS`. */
 export const MAX_IDENTITY_COLOR_LENGTH = 7;
+
+/** A version's name (P4.8; mirrors the engine's `MAX_VERSION_LABEL`). */
+export const MAX_VERSION_LABEL = 100;

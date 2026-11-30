@@ -474,6 +474,53 @@ function createRawHandlers(
       },
     ),
 
+    // Version history (P4.8): library work, in the window's budget. A save
+    // reads the whole stored document, like a load.
+    "versions.list": typed("versions.list", async (windowId, { docId }) =>
+      budgeted(windowId, 1, (meter) =>
+        forward(async () =>
+          // Only what the list shows: no document id or seq leaves main.
+          (await call("listVersions", { docId }, meter)).map(
+            ({ id, createdAt, kind, label, sizeBytes }) => ({
+              id,
+              createdAt,
+              kind,
+              label,
+              sizeBytes,
+            }),
+          ),
+        ),
+      ),
+    ),
+
+    "versions.read": typed("versions.read", async (windowId, { docId, id }) =>
+      budgeted(windowId, 1, (meter) =>
+        forward(() => call("readVersion", { docId, id }, meter)),
+      ),
+    ),
+
+    "versions.save": typed(
+      "versions.save",
+      async (windowId, { docId, kind, label }) =>
+        budgeted(windowId, 1, (meter) =>
+          forward(async () => ({
+            id: (
+              await call(
+                "saveVersion",
+                {
+                  docId,
+                  input:
+                    kind === "labelled"
+                      ? { kind, label: label ?? "" }
+                      : { kind: "auto" },
+                },
+                meter,
+              )
+            ).id,
+          })),
+        ),
+    ),
+
     "doc.flush": typed("doc.flush", async (windowId) =>
       budgeted(windowId, 1, (meter) => forward(() => call("flush", {}, meter))),
     ),
