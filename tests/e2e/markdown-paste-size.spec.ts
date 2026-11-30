@@ -12,6 +12,8 @@
  */
 import { expect, type Page, test } from "@playwright/test";
 
+import { budget } from "@/tests/helpers/time-budget";
+
 import { EditorPage } from "./helpers/editor-page";
 
 const DOC = {
@@ -178,9 +180,10 @@ test.describe("Markdown paste off the main thread", () => {
         page,
         make(SMALL).slice(0, SMALL),
       );
-      expect.soft(blockMs, `${name}: the paste event`).toBeLessThan(50);
-      expect.soft(decideMs, `${name}: decided`).toBeLessThan(250);
-      if (landing) expect.soft(landMs, `${name}: landed`).toBeLessThan(250);
+      expect.soft(blockMs, `${name}: the paste event`).toBeLessThan(budget(50));
+      expect.soft(decideMs, `${name}: decided`).toBeLessThan(budget(250));
+      if (landing)
+        expect.soft(landMs, `${name}: landed`).toBeLessThan(budget(250));
     }
     // At the size cap, the decision still never blocks. (Landing then is
     // ProseMirror's own plain-text paste of thousands of lines; for deep
@@ -192,8 +195,10 @@ test.describe("Markdown paste off the main thread", () => {
       const { blockMs, decideMs } = await paste(page, make(CAP).slice(0, CAP));
       expect
         .soft(blockMs, `${name} at the cap: the paste event`)
-        .toBeLessThan(50);
-      expect.soft(decideMs, `${name} at the cap: decided`).toBeLessThan(250);
+        .toBeLessThan(budget(50));
+      expect
+        .soft(decideMs, `${name} at the cap: decided`)
+        .toBeLessThan(budget(250));
     }
   });
 
@@ -204,7 +209,7 @@ test.describe("Markdown paste off the main thread", () => {
       "[a link](https://example.com).\n\n- one\n- **two**\n- three\n\n"
     ).repeat(60);
     const { landMs } = await paste(page, readme);
-    expect(landMs).toBeLessThan(250);
+    expect(landMs).toBeLessThan(budget(250));
     expect(await marksIn(page)).toEqual(
       expect.arrayContaining(["bold", "hyperlink", "inlineCode", "italic"]),
     );
@@ -220,7 +225,7 @@ test.describe("Markdown paste off the main thread", () => {
       "## Not a heading\n\n- nor a list",
       true,
     );
-    expect(landMs).toBeLessThan(50);
+    expect(landMs).toBeLessThan(budget(50));
     expect(await bodyTypes(page)).not.toContain("bulletList");
   });
 });

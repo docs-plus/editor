@@ -13,6 +13,7 @@ import {
   PASTE_RULE_MAX_MATCHES,
   PASTE_RULE_MAX_MATCHES_PER_BLOCK,
 } from "@/extensions/paste-rule-budget";
+import { budget } from "@/tests/helpers/time-budget";
 
 import { EditorPage } from "./helpers/editor-page";
 
@@ -114,7 +115,7 @@ test.describe("paste rule budget", () => {
       "see https://example.com/page\n".repeat(PASTE_RULE_MAX_MATCHES),
     );
     expect(result.marks.hyperlink).toBe(PASTE_RULE_MAX_MATCHES);
-    expect(result.ms).toBeLessThan(200);
+    expect(result.ms).toBeLessThan(budget(200));
   });
 
   const shapes: Record<string, string> = {
@@ -133,7 +134,7 @@ test.describe("paste rule budget", () => {
       expect(result.text.length).toBeGreaterThanOrEqual(
         text.length - 4 * PASTE_RULE_MAX_MATCHES_PER_BLOCK,
       );
-      expect(result.ms).toBeLessThan(200);
+      expect(result.ms).toBeLessThan(budget(200));
     });
   }
 
@@ -164,7 +165,7 @@ test.describe("paste rule budget", () => {
       expect(
         Object.values(result.marks).reduce((sum, count) => sum + count, 0),
       ).toBe(PASTE_RULE_MAX_MATCHES);
-      expect(result.ms - plain.ms).toBeLessThan(250);
+      expect(result.ms - plain.ms).toBeLessThan(budget(250));
     });
   }
 });
