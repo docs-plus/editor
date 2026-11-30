@@ -585,7 +585,7 @@ Documents/<folder path>/<clean title>-<short id>.md        (front matter: tags, 
 | (Live) `SecretStore` | `IdbSecretStore` | The `remotes` store, **unencrypted** (§8.2) |
 | (Live) `ShareService` | `fetch` to the share endpoints | CORS for the library origin (P4.2c) |
 | (Live) `SyncAttachment` | `HocuspocusProvider` over the shared socket, `import()`ed when needed | |
-| Blobs (image store) | `IdbBlobStore` in the `blobs` store | Defined by the image store design |
+| Blobs (image store) | `IdbBlobStore` in the `blobs` and `doc_blobs` stores (`lib/platform/web/library/idb-blob-store.ts`, W11) | Defined by the image store design |
 
 ### 7.3 Routing, shell and `use-synced-tabs`
 
@@ -742,7 +742,7 @@ Documents/<folder path>/<clean title>-<short id>.md        (front matter: tags, 
 | **W8** | **Backup folder** (Chromium) | DE | W7 | S–M: 2–3 days | The OPFS-handle e2e passes. Reconnect works after a permission reset. **Cut first** if needed. |
 | **W9** | **Copy to My documents** from the sandbox: `postMessage` across origins, consent dialog, new lineage | SE + UX | W7, P2.10, W4 | S: 2 days | Cross-origin e2e passes. Messages from any other origin, or with no opener, are ignored. |
 | **W10** | **Web sharing:** share from the library (secrets from `getRandomValues`, tokens derived in the page, hashes only to the server; S1, v8), join into the library (the S1b `/join` grammar through `lib/sharing/link.ts`), `IdbSecretStore`, Manage sharing, every Live state from plan §5.5, the §8.3 copy, stop-sharing key (if Q2 = a). **Retry contract (plan §6, as built):** `share_unavailable` is never terminal; the library retries it with backoff, because a valid token gets it for up to a minute while its share is over the failed-token limit. Only the end reasons (`sharing_stopped`, `link_reset`, `expired`, `removed`) are terminal. `HocuspocusProvider` stops after `authenticationFailed`, so the library reconnects itself. | SE + UX | P4.0, P4.2a–e (with CORS for the library origin), P4.3, P4.4, W3, **Q2** | L: 6 days, 3 rounds | Share → join on a second browser, then stop sharing. Eviction followed by re-import shows the disconnected copy. A token refused as `share_unavailable` keeps its link and reconnects after a backoff. |
-| **W11** | **Image store, web adapter** (`blobs`) | SE | The image store design, W2 | Defined by that design | none |
+| **W11** | **Image store, web adapter** (`blobs`). **Built (2026-11-30), dark:** `IdbBlobStore` and `createWebLibraryImages`; the library root (W4) wires them (image store design status line). | SE | The image store design, W2 | Defined by that design | none |
 | **W12** | **Library soak and the `firefox` project** in nightly | QA | W3, W7 | S: 2 days | 7 green nights before release |
 | **P1.1b** | Sandbox merge-on-save (§11.1), next to P1.1 | SE | P1.1 | S: 1 day | A two-tab offline test loses no edits |
 

@@ -3,7 +3,7 @@
  * §6; P2.6b): the media kit that draws `asset:` images and the upload that
  * stores picked, dropped and pasted files. Desktop passes one built on its
  * `IpcBlobStore` (`components/desktop/desktop-images.ts`); the web library
- * will pass one on `IdbBlobStore` (W11). The public sandbox passes none and
+ * passes one on `IdbBlobStore` (`lib/platform/web/library/web-library-images.ts`, W11). The public sandbox passes none and
  * keeps inline data URLs (I7).
  *
  * Types only, so the sandbox's editor chunk carries none of the image

@@ -24,6 +24,7 @@
  * Synchronous, like the rest of the engine: the worker owns `assets/`, and
  * a 2 MiB write is a few milliseconds off the renderer's thread.
  */
+import { collectAssetRefsInBytes } from "@/lib/assets/asset-ref";
 import { checkImageBytes } from "@/lib/assets/sniff";
 
 import type { SqliteDriver } from "./driver";
@@ -339,29 +340,6 @@ export function gcAssets(
   };
 }
 
-const REF_PREFIX = new TextEncoder().encode("asset:sha256-");
-const HEX_BYTE = /^[0-9a-f]$/;
-
-/** Each `asset:sha256-<64 hex>` in `data` (Yjs keeps strings as UTF-8). */
-function refsIn(data: Uint8Array, into: Set<string>): void {
-  const first = REF_PREFIX[0];
-  for (let i = data.indexOf(first); i !== -1; i = data.indexOf(first, i + 1)) {
-    let match = true;
-    for (let j = 1; j < REF_PREFIX.length && match; j++)
-      match = data[i + j] === REF_PREFIX[j];
-    if (!match) continue;
-    const start = i + REF_PREFIX.length;
-    if (start + 64 > data.length) continue;
-    let hex = "";
-    for (let j = start; j < start + 64; j++) {
-      const char = String.fromCharCode(data[j]);
-      if (!HEX_BYTE.test(char)) break;
-      hex += char;
-    }
-    if (hex.length === 64) into.add(hex);
-  }
-}
-
 /**
  * Every asset hash the stored content names: one pass over each snapshot
  * and update row, read one at a time so a large library never sits in
@@ -372,12 +350,12 @@ function storedRefs(db: SqliteDriver): Set<string> {
   const snapshot = db.prepare("SELECT data FROM snapshots WHERE doc_id = ?");
   for (const row of db.prepare("SELECT doc_id FROM snapshots").all()) {
     const data = snapshot.get(String(row.doc_id))?.data;
-    if (data instanceof Uint8Array) refsIn(data, found);
+    if (data instanceof Uint8Array) collectAssetRefsInBytes(data, found);
   }
   const update = db.prepare("SELECT data FROM updates WHERE seq = ?");
   for (const row of db.prepare("SELECT seq FROM updates").all()) {
     const data = update.get(Number(row.seq))?.data;
-    if (data instanceof Uint8Array) refsIn(data, found);
+    if (data instanceof Uint8Array) collectAssetRefsInBytes(data, found);
   }
   return found;
 }
