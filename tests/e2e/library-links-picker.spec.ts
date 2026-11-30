@@ -122,7 +122,8 @@ test("a web address links as before; Esc closes and returns to the text", async 
 
 for (const theme of ["light", "dark"] as const) {
   test(`axe finds nothing in the open picker (${theme})`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme: theme });
+    // No fade-in: axe would blend the text with a half-opaque frame.
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
     if (theme === "dark") {
       await page.evaluate(() => document.documentElement.classList.add("dark"));
     }
