@@ -3,6 +3,10 @@
  * Accepts only:
  * - `tinydocy://` (bring the app forward),
  * - `tinydocy://local/<uuid>` (open that document),
+ * - `tinydocy://open?server=<host>&id=<share_id>#…` (join a live document,
+ *   seam S5b: `lib/sharing/deep-link.ts`). The server stays in the intent:
+ *   a link to another server becomes `other_server`, never a join against
+ *   the default one. Joining is P4.5; until then the app only comes forward.
  * - an existing file ending in `.md`, `.html` or `.tinydoc` (import, P2.8).
  *
  * Everything else is refused and counted, never echoed: a refusal is logged
@@ -15,7 +19,12 @@
 import { isAbsolute, resolve } from "node:path";
 
 import {
+  parseShareDeepLink,
+  type ShareDeepLink,
+} from "../../lib/sharing/deep-link";
+import {
   DEEP_LINK_SCHEME,
+  DEFAULT_SHARE_HOST,
   OPENABLE_EXTENSIONS,
   type OpenableKind,
 } from "../shared/app-identity";
@@ -23,7 +32,8 @@ import {
 export type LaunchIntent =
   | { kind: "focus" }
   | { kind: "openDoc"; docId: string }
-  | { kind: "openFile"; path: string; type: OpenableKind };
+  | { kind: "openFile"; path: string; type: OpenableKind }
+  | { kind: "openShare"; link: ShareDeepLink };
 
 export type LaunchArgs = { intents: LaunchIntent[]; refused: number };
 
@@ -31,6 +41,8 @@ export type LaunchArgOptions = {
   /** Resolves relative paths (`second-instance` passes the caller's). */
   cwd: string;
   isFile: (absolutePath: string) => boolean;
+  /** The one share server this build joins (S5b); default the website's. */
+  shareHost?: string;
 };
 
 /** Longer arguments are refused unread. */
@@ -63,7 +75,11 @@ export function classifyArg(
   if (arg.toLowerCase().startsWith(`${DEEP_LINK_SCHEME}:`)) {
     if (BARE_LINK.test(arg)) return { kind: "focus" };
     const match = DOC_LINK.exec(arg);
-    return match ? { kind: "openDoc", docId: match[1].toLowerCase() } : null;
+    if (match) return { kind: "openDoc", docId: match[1].toLowerCase() };
+    const link = parseShareDeepLink(arg, {
+      defaultHost: options.shareHost ?? DEFAULT_SHARE_HOST,
+    });
+    return link ? { kind: "openShare", link } : null;
   }
   // Any other scheme (`file:`, `https:`, `javascript:`) is refused; a
   // Windows drive path (`C:\…`) is a path, not a scheme.

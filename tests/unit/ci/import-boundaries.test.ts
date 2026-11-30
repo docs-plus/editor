@@ -108,6 +108,8 @@ const LIB_ALLOWED = [
   // The normalizer core and tag keys (offline revision §3.2).
   /^lib\/search\/normalize\.ts$/,
   /^lib\/library\/tag-rules\.ts$/,
+  // The share deep link and fragment grammar the argv filter reads (S5b).
+  /^lib\/sharing\/(deep-link|link|share-name)\.ts$/,
 ];
 
 describe("desktop/storage", () => {
