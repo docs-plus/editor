@@ -109,6 +109,7 @@ Search logs for these JSON event names:
   `ws_server_full`, `ws_upgrade_rate`
 - `ws_throttle_ban` (Throttle banned an IP), `ws_auth_timeout`
 - `ws_update_too_large`, `ws_awareness_too_large`
+- `ws_awareness_foreign_client`: an awareness state or removal naming a client id that another connection owns was dropped (someone overwriting another person's presence, P4.7)
 - `ws_unknown_schema_name` (an update or frame named a node or mark outside
   `lib/schema-names.ts`, put non-element content at the top of a document
   (`#text`), or could not be decoded, with `names: []`; that document's

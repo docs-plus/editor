@@ -29,6 +29,7 @@ import {
   HOCUS_SYNC_MESSAGE_TYPES,
 } from "@/lib/security/hocus-frame";
 import { repairTabsArray } from "@/lib/security/tabs-doc-repair";
+import { isShareNamespace } from "@/lib/sharing/share-name";
 import { EDITOR_FRAGMENT_NAME } from "@/lib/yjs-mark-migration";
 
 /** Close code for an update that would push a document past its cap. */
@@ -330,6 +331,23 @@ function logHeldSweeps(documentName: string, window: SweepLogWindow): void {
  * bytes until a store compacts them, so this overestimates and never lets a
  * document grow past `maxDocumentBytes` in memory between saves.
  */
+/** Client ids announced by connections to `document` other than `own`. */
+export function foreignClients(
+  document: {
+    getConnections(): unknown[];
+    getClients(c: unknown): Set<number>;
+  },
+  own: unknown,
+): Set<number> {
+  const foreign = new Set<number>();
+  for (const connection of document.getConnections()) {
+    if (connection === own) continue;
+    for (const clientId of document.getClients(connection))
+      foreign.add(clientId);
+  }
+  return foreign;
+}
+
 export class DocumentGuard implements Extension {
   extensionName = "DocumentGuard";
   /** Runs before Logger and persistence so rejected input is never logged or stored. */
@@ -440,11 +458,43 @@ export class DocumentGuard implements Extension {
       this.scheduleTabsRepair(documentName, document);
   }
 
+  /**
+   * Awareness is relayed for any client id a connection names, so without
+   * this a client could overwrite another person's presence (their name,
+   * their caret) or mark itself a viewer (P4.7 review).
+   * - A client id another connection already announced is that
+   *   connection's: a state or removal naming it from here is dropped.
+   *   The first connection to announce an id owns it until it leaves
+   *   (Hocuspocus removes its states then); a reconnecting client is
+   *   accepted again once its old connection is gone, and its states
+   *   renew every 15 s.
+   * - `viewer` is the server's: share documents set it per connection
+   *   (`share-server.ts`); everywhere else nobody is a viewer, so it is
+   *   deleted.
+   */
   async beforeHandleAwareness({
     states,
+    removedClients,
     documentName,
     requestHeaders,
+    document,
+    connection,
   }: beforeHandleAwarenessPayload): Promise<void> {
+    if (connection) {
+      const foreign = foreignClients(document, connection);
+      for (const clientId of [...states.keys(), ...removedClients]) {
+        if (!foreign.has(clientId)) continue;
+        states.delete(clientId);
+        removedClients.delete(clientId);
+        logAbuseEvent("ws_awareness_foreign_client", {
+          ip: getPinnedClientIp(requestHeaders),
+          documentName,
+        });
+      }
+    }
+    if (!isShareNamespace(documentName))
+      for (const state of states.values())
+        if (state && typeof state === "object") delete state.viewer;
     for (const [clientId, state] of states) {
       const bytes = JSON.stringify(state ?? null).length;
       if (bytes <= this.options.maxAwarenessStateBytes) continue;

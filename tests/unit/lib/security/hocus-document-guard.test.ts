@@ -1,8 +1,10 @@
 import { describe, expect, it, spyOn } from "bun:test";
 
+import { Document } from "@hocuspocus/server";
 import type { JSONContent } from "@tiptap/core";
 import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 import * as encoding from "lib0/encoding";
+import { Awareness, encodeAwarenessUpdate } from "y-protocols/awareness";
 import * as Y from "yjs";
 
 import { generatePlaygroundContent } from "@/components/document-editor/playground-scenarios";
@@ -531,5 +533,150 @@ describe("findDisallowedSchemaNames (B2)", () => {
         run(guardFor(), rawFrame([1], unknown)),
       ).resolves.toBeUndefined();
     });
+  });
+});
+
+describe("awareness ownership (P4.7 review)", () => {
+  /** An awareness update from a client with this id and state. */
+  function awarenessUpdate(clientId: number, state: Record<string, unknown>) {
+    const doc = new Y.Doc();
+    doc.clientID = clientId;
+    const awareness = new Awareness(doc);
+    awareness.setLocalState(state);
+    const update = encodeAwarenessUpdate(awareness, [clientId]);
+    awareness.destroy();
+    return update;
+  }
+
+  async function handle(
+    guard: DocumentGuard,
+    document: Document,
+    connection: unknown,
+    states: Map<number, Record<string, unknown>>,
+    removed: number[] = [],
+    documentName = "doc",
+  ) {
+    const removedClients = new Set(removed);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await guard.beforeHandleAwareness({
+        states,
+        removedClients,
+        documentName,
+        requestHeaders: new Headers(),
+        document,
+        connection,
+      } as unknown as Parameters<DocumentGuard["beforeHandleAwareness"]>[0]);
+      return { states, removedClients, logged: warn.mock.calls.map(String) };
+    } finally {
+      warn.mockRestore();
+    }
+  }
+
+  const guard = () =>
+    new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+    });
+  /** What Hocuspocus's broadcast needs of a connection. */
+  const fakeConnection = (id: string) => ({
+    id,
+    messageAddress: "doc",
+    send: () => undefined,
+  });
+
+  it("drops states and removals naming a client id another connection owns", async () => {
+    const document = new Document("doc");
+    const alice = fakeConnection("alice");
+    const mallory = fakeConnection("mallory");
+    document.addConnection(alice as never);
+    document.addConnection(mallory as never);
+    // Alice's client 101 announces itself: Hocuspocus records it as hers.
+    document.applyAwarenessUpdate(
+      alice as never,
+      awarenessUpdate(101, { user: { name: "Alice" } }),
+    );
+    expect([...document.getClients(alice as never)]).toEqual([101]);
+
+    const result = await handle(
+      guard(),
+      document,
+      mallory,
+      new Map([
+        [101, { user: { name: "Alice (fake)" }, cursor: null }],
+        [202, { user: { name: "Mallory" } }],
+      ]),
+      [101],
+    );
+    expect([...result.states.keys()]).toEqual([202]);
+    expect([...result.removedClients]).toEqual([]);
+    expect(result.logged.join()).toContain("ws_awareness_foreign_client");
+
+    // Alice's own updates (and removal) for her id are untouched.
+    const own = await handle(
+      guard(),
+      document,
+      alice,
+      new Map([[101, { user: { name: "Alice B" } }]]),
+      [101],
+    );
+    expect([...own.states.keys()]).toEqual([101]);
+    expect([...own.removedClients]).toEqual([101]);
+    expect(own.logged).toEqual([]);
+
+    // Server-internal writes (no connection) aren't checked.
+    const internal = await handle(
+      guard(),
+      document,
+      undefined,
+      new Map([[101, { user: { name: "Server" } }]]),
+    );
+    expect([...internal.states.keys()]).toEqual([101]);
+    document.destroy();
+  });
+
+  it("a client id is free again once its connection is gone", async () => {
+    const document = new Document("doc");
+    const old = fakeConnection("old");
+    const fresh = fakeConnection("fresh");
+    document.addConnection(old as never);
+    document.addConnection(fresh as never);
+    document.applyAwarenessUpdate(
+      old as never,
+      awarenessUpdate(7, { user: { name: "Bea" } }),
+    );
+    document.removeConnection(old as never);
+    const result = await handle(
+      guard(),
+      document,
+      fresh,
+      new Map([[7, { user: { name: "Bea" } }]]),
+    );
+    expect([...result.states.keys()]).toEqual([7]);
+    document.destroy();
+  });
+
+  it("only share documents may carry viewer, which the share server sets", async () => {
+    const document = new Document("doc");
+    const editor = fakeConnection("editor");
+    document.addConnection(editor as never);
+    const sandbox = await handle(
+      guard(),
+      document,
+      editor,
+      new Map([[5, { user: { name: "Ed" }, viewer: true }]]),
+    );
+    expect(sandbox.states.get(5)).toEqual({ user: { name: "Ed" } });
+    // A share document: `share-server.ts` owns the field there.
+    const shared = await handle(
+      guard(),
+      document,
+      editor,
+      new Map([[5, { user: { name: "Vi" }, viewer: true }]]),
+      [],
+      "share:abc",
+    );
+    expect(shared.states.get(5)?.viewer).toBe(true);
+    document.destroy();
   });
 });
