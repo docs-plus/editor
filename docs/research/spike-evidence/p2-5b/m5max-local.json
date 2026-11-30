@@ -1,0 +1,238 @@
+{
+  "electron": "45.3.2",
+  "platform": "darwin-arm64",
+  "cpus": "Apple M5 Max",
+  "trials": 20,
+  "portToWorker": "refused: Found invalid value in transferList.",
+  "transfer": {
+    "relay": {
+      "ms": -1,
+      "ok": false,
+      "error": "Error: no reply"
+    },
+    "utility": {
+      "ms": -1,
+      "ok": false,
+      "error": "Error: no reply"
+    },
+    "relayNullData": 1
+  },
+  "rows": [
+    {
+      "op": "load",
+      "mib": 1,
+      "arm": "invoke",
+      "roundTripMedianMs": 0.7,
+      "mainStallMedianMs": 0,
+      "mainStallMaxMs": 0.6,
+      "failed": 0
+    },
+    {
+      "op": "load",
+      "mib": 1,
+      "arm": "relay",
+      "roundTripMedianMs": 1,
+      "mainStallMedianMs": 0,
+      "mainStallMaxMs": 0.5,
+      "failed": 0
+    },
+    {
+      "op": "load",
+      "mib": 1,
+      "arm": "utility",
+      "roundTripMedianMs": 0.9,
+      "mainStallMedianMs": 0,
+      "mainStallMaxMs": 0.7,
+      "failed": 0
+    },
+    {
+      "op": "load",
+      "mib": 8,
+      "arm": "invoke",
+      "roundTripMedianMs": 3.6,
+      "mainStallMedianMs": 1.1,
+      "mainStallMaxMs": 5.7,
+      "failed": 0
+    },
+    {
+      "op": "load",
+      "mib": 8,
+      "arm": "relay",
+      "roundTripMedianMs": 4.9,
+      "mainStallMedianMs": 1.8,
+      "mainStallMaxMs": 4.5,
+      "failed": 0
+    },
+    {
+      "op": "load",
+      "mib": 8,
+      "arm": "utility",
+      "roundTripMedianMs": 4.4,
+      "mainStallMedianMs": 0.5,
+      "mainStallMaxMs": 1.6,
+      "failed": 0
+    },
+    {
+      "op": "load",
+      "mib": 32,
+      "arm": "invoke",
+      "roundTripMedianMs": 10.1,
+      "mainStallMedianMs": 4.5,
+      "mainStallMaxMs": 8.1,
+      "failed": 0
+    },
+    {
+      "op": "load",
+      "mib": 32,
+      "arm": "relay",
+      "roundTripMedianMs": 18.2,
+      "mainStallMedianMs": 8,
+      "mainStallMaxMs": 13.5,
+      "failed": 0
+    },
+    {
+      "op": "load",
+      "mib": 32,
+      "arm": "utility",
+      "roundTripMedianMs": 21.1,
+      "mainStallMedianMs": 1,
+      "mainStallMaxMs": 11.6,
+      "failed": 0
+    },
+    {
+      "op": "load",
+      "mib": 64,
+      "arm": "invoke",
+      "roundTripMedianMs": 20,
+      "mainStallMedianMs": 9.3,
+      "mainStallMaxMs": 23.2,
+      "failed": 0
+    },
+    {
+      "op": "load",
+      "mib": 64,
+      "arm": "relay",
+      "roundTripMedianMs": 37.3,
+      "mainStallMedianMs": 17.5,
+      "mainStallMaxMs": 61.7,
+      "failed": 0
+    },
+    {
+      "op": "load",
+      "mib": 64,
+      "arm": "utility",
+      "roundTripMedianMs": 35,
+      "mainStallMedianMs": 1.9,
+      "mainStallMaxMs": 9.2,
+      "failed": 0
+    },
+    {
+      "op": "compact",
+      "mib": 1,
+      "arm": "invoke",
+      "roundTripMedianMs": 0.8,
+      "mainStallMedianMs": 0,
+      "mainStallMaxMs": 0.5,
+      "failed": 0
+    },
+    {
+      "op": "compact",
+      "mib": 1,
+      "arm": "relay",
+      "roundTripMedianMs": 1,
+      "mainStallMedianMs": 0.1,
+      "mainStallMaxMs": 0.7,
+      "failed": 0
+    },
+    {
+      "op": "compact",
+      "mib": 1,
+      "arm": "utility",
+      "roundTripMedianMs": 0.8,
+      "mainStallMedianMs": 0,
+      "mainStallMaxMs": 0.6,
+      "failed": 0
+    },
+    {
+      "op": "compact",
+      "mib": 8,
+      "arm": "invoke",
+      "roundTripMedianMs": 4.7,
+      "mainStallMedianMs": 2.4,
+      "mainStallMaxMs": 25.7,
+      "failed": 0
+    },
+    {
+      "op": "compact",
+      "mib": 8,
+      "arm": "relay",
+      "roundTripMedianMs": 6.4,
+      "mainStallMedianMs": 3.2,
+      "mainStallMaxMs": 5.5,
+      "failed": 0
+    },
+    {
+      "op": "compact",
+      "mib": 8,
+      "arm": "utility",
+      "roundTripMedianMs": 6,
+      "mainStallMedianMs": 0.9,
+      "mainStallMaxMs": 2.8,
+      "failed": 0
+    },
+    {
+      "op": "compact",
+      "mib": 32,
+      "arm": "invoke",
+      "roundTripMedianMs": 22,
+      "mainStallMedianMs": 15.1,
+      "mainStallMaxMs": 45.4,
+      "failed": 0
+    },
+    {
+      "op": "compact",
+      "mib": 32,
+      "arm": "relay",
+      "roundTripMedianMs": 22.5,
+      "mainStallMedianMs": 12.7,
+      "mainStallMaxMs": 16.9,
+      "failed": 0
+    },
+    {
+      "op": "compact",
+      "mib": 32,
+      "arm": "utility",
+      "roundTripMedianMs": 24.8,
+      "mainStallMedianMs": 1.1,
+      "mainStallMaxMs": 6.7,
+      "failed": 0
+    },
+    {
+      "op": "compact",
+      "mib": 64,
+      "arm": "invoke",
+      "roundTripMedianMs": 52.2,
+      "mainStallMedianMs": 39,
+      "mainStallMaxMs": 91.6,
+      "failed": 0
+    },
+    {
+      "op": "compact",
+      "mib": 64,
+      "arm": "relay",
+      "roundTripMedianMs": 74.1,
+      "mainStallMedianMs": 27,
+      "mainStallMaxMs": 35.9,
+      "failed": 0
+    },
+    {
+      "op": "compact",
+      "mib": 64,
+      "arm": "utility",
+      "roundTripMedianMs": 81.3,
+      "mainStallMedianMs": 1.8,
+      "mainStallMaxMs": 23.3,
+      "failed": 0
+    }
+  ]
+}

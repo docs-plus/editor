@@ -17,6 +17,34 @@ since the previous tag.
 
 **Deploy:** none.
 
+### P2.5b direct storage port: measured, not built
+
+#### Added
+
+- **Docs:** `docs/research/2026-11-30-p2-5b-storage-port.md` measures the
+  direct renderer-to-storage port before anything was built. Electron 45
+  refuses a `MessagePortMain` in a `worker_thread`'s transfer list, so the
+  port can't reach the storage worker (D-A1). A port that main relays
+  stalls main longer than today's IPC: an 8 MiB load costs main 1.8 ms
+  that way, against 1.1 ms over IPC (median). Only a utility process takes
+  main out of the path. At the 32 MiB document cap, today's path stalls
+  main 15.1 ms median (45 ms worst) for a compaction, over S5's 8 ms
+  rule: an owner decision. T22 over today's path: typing p95 while the queue
+  drains is 0.94× idle. The probe that produced these numbers is in
+  `docs/research/spike-evidence/p2-5b/` and runs with
+  `node_modules/.bin/electron` alone. The write-up recommends closing
+  P2.5b and lists what a utility-process port would have to keep:
+  per-window authorisation, SEC-003, the library and derive budgets, the
+  guards, and teardown on reload.
+
+#### Changed
+
+- **Docs:** the offline revision's Transport paragraph and P2.5b row, and
+  architecture D-A1, record the measurement and leave the utility-process
+  choice to the owner.
+
+**Deploy:** none.
+
 ### Quit during a daily copy stays inside the 2 s budget on Windows (#223)
 
 #### Fixed

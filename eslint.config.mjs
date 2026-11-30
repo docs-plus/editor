@@ -17,6 +17,8 @@ const eslintConfig = defineConfig([
     "desktop/storage-harness/dist/**",
     // Built by scripts/build-workers.ts.
     "public/workers/**",
+    // Spike probes run as plain CommonJS under Electron (Biome skips them too).
+    "docs/research/spike-evidence/**",
   ]),
   {
     settings: {
