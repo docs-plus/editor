@@ -7,6 +7,8 @@
  */
 import { afterEach, describe, expect, it } from "bun:test";
 
+import { yUndoPluginKey } from "@tiptap/y-tiptap";
+
 import {
   restoredMessage,
   restoreVersion,
@@ -21,24 +23,42 @@ const iso = (date: Date) =>
 type FakeEditor = {
   isDestroyed: boolean;
   isEditable: boolean;
-  state: Record<string, never>;
+  state: Record<string, unknown>;
   calls: string[];
   commands: { setContent: (json: unknown, options: unknown) => boolean };
   chain: () => { focus: () => { undo: () => { run: () => boolean } } };
 };
 
 /** A document editor in the DOM, bound to `docId` like the shell binds it. */
-function mountEditor(docId: string, { valid = true } = {}): FakeEditor {
+function mountEditor(
+  docId: string,
+  {
+    valid = true,
+    undoStack,
+    addsStep = true,
+  }: { valid?: boolean; undoStack?: unknown[]; addsStep?: boolean } = {},
+): FakeEditor {
   const calls: string[] = [];
+  // y-tiptap's undo state, as `yUndoPluginKey.getState` reads it.
+  const manager = undoStack
+    ? { undoStack, stopCapturing: () => undefined }
+    : undefined;
   const editor: FakeEditor = {
     isDestroyed: false,
     isEditable: true,
-    state: {},
+    state: manager
+      ? {
+          [(yUndoPluginKey as unknown as { key: string }).key]: {
+            undoManager: manager,
+          },
+        }
+      : {},
     calls,
     commands: {
       setContent: (_json, options) => {
         calls.push(`setContent ${JSON.stringify(options)}`);
         if (!valid) throw new Error("invalid content");
+        if (manager && addsStep) manager.undoStack.push({ restore: true });
         return true;
       },
     },
@@ -138,6 +158,59 @@ describe("Restore This Version", () => {
     expect(ok).toBe(false);
     expect(other.calls).toEqual([]);
     expect(getNotice()?.text).toBe("Couldn't restore that version.");
+  });
+
+  it("content the document already has: no step, so no Undo (#216 review)", async () => {
+    const editor = mountEditor("doc-a", {
+      undoStack: [{ mine: "last edit" }],
+      addsStep: false,
+    });
+    const ok = await restoreVersion({
+      docId: "doc-a",
+      title: "Q4 plan",
+      date: iso(today),
+      json,
+      open: async () => "opened",
+      waitMs: 50,
+    });
+    expect(ok).toBe(true);
+    const notice = getNotice();
+    expect(notice?.text).toBe("“Q4 plan” already matches that version.");
+    expect(notice?.action).toBeUndefined();
+    expect(editor.calls).not.toContain("undo");
+  });
+
+  it("Undo after a restore that added a step reverts it", async () => {
+    const editor = mountEditor("doc-a", { undoStack: [{ mine: "edit" }] });
+    await restoreVersion({
+      docId: "doc-a",
+      title: "Q4 plan",
+      date: iso(today),
+      json,
+      open: async () => "opened",
+      waitMs: 50,
+    });
+    getNotice()?.action?.run();
+    expect(editor.calls.at(-1)).toBe("undo");
+  });
+
+  it("stops waiting quietly once the window shows something else", async () => {
+    let shown = true;
+    setTimeout(() => {
+      shown = false;
+    }, 20);
+    const before = getNotice();
+    const ok = await restoreVersion({
+      docId: "doc-a",
+      title: "Q4 plan",
+      date: iso(today),
+      json,
+      open: async () => "opened",
+      isCurrent: () => shown,
+      waitMs: 5_000,
+    });
+    expect(ok).toBe(false);
+    expect(getNotice()).toBe(before);
   });
 
   it("a document open in another window is restored there", async () => {

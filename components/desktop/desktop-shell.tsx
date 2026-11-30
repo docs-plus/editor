@@ -190,6 +190,11 @@ export function DesktopShell(props: DesktopShellProps) {
   /** Wide windows: the person hid the sidebar (the title bar's ▤, ⌃⌘S). */
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [view, setView] = useState<DesktopView>({ kind: "none" });
+  /**
+   * The document this window shows, set with every view change before the
+   * render, so a restore can tell the person moved on (#216 review).
+   */
+  const shownDoc = useRef<string | null>(null);
   /** The latest open wins: an older one that finishes later is dropped. */
   const serial = useRef(0);
   /** The person opened something: the first-place fallback stands down. */
@@ -219,6 +224,7 @@ export function DesktopShell(props: DesktopShellProps) {
       requestAnimationFrame(() => result.handle.release());
       if (mine !== serial.current) return "superseded";
       writeLastDoc(id);
+      shownDoc.current = id;
       setView({ kind: "doc", id });
       return "opened";
     },
@@ -417,6 +423,7 @@ export function DesktopShell(props: DesktopShellProps) {
       serial.current += 1;
       // A list opened from the keyboard takes focus.
       const focus = document.activeElement?.matches(":focus-visible") ?? false;
+      shownDoc.current = null;
       setView({ kind: "place", place, focus });
       if (narrow) setSidebarOpen(false);
     },
@@ -464,6 +471,7 @@ export function DesktopShell(props: DesktopShellProps) {
                   date,
                   json,
                   open: openDocument,
+                  isCurrent: () => shownDoc.current === docId,
                 }),
               );
             }}
