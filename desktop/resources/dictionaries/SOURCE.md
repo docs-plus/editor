@@ -23,8 +23,16 @@ and never read these files.
   (Kevin Atkinson and others), under the permissive notices in
   `README_en_US.txt`, which must ship with it. Chromium's own additions
   (`en_US.dic_delta`) are covered by the repository's `LICENSE`, copied here
-  as `LICENSE.chromium-hunspell-dictionaries`. Both files are copied
-  verbatim from the same commit.
+  as `LICENSE.chromium-hunspell-dictionaries`; `README.chromium` is the
+  repository's licence metadata. All three are copied verbatim from the
+  same commit. The repository has no `NOTICE` file (checked at that commit),
+  so Apache-2.0 §4(d) adds nothing to ship.
+- **Where they ship:** only the `.bdic` goes into `app.asar`. These notices
+  go outside it, into `<resources>/licenses/hunspell-dictionaries/`
+  (electron-builder.yml `extraResources`), where users can read them
+  (`TinyDocy.app/Contents/Resources/` on macOS, `resources/` beside the
+  executable on Windows and Linux). CI checks every installed app for them
+  (`desktop/build/check-licenses.ts`).
 
 ## Updating
 

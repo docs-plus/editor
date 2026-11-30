@@ -7,8 +7,8 @@ name: Desktop shell
 #    wrong segment-prefetch layout), and hands the same bytes to each OS.
 # 2. `package` (macOS, Windows, Linux), with the Node stub on PATH:
 #    - release flavor (what ships: no test hooks, inspect fuse off): builds
-#      and installs the installers, reads the fuses back out of the
-#      installed binary, starts it with its default userData, proves a deep
+#      and installs the installers, reads the fuses and the licence notices
+#      back out of the installed app, starts it with its default userData, proves a deep
 #      link plus --inspect=9229 opens no inspector, and closes it;
 #    - test flavor (never shipped: test hooks in, inspect fuse on): an
 #      unpacked build that the self-test and the `electron` specs drive.
@@ -276,6 +276,10 @@ jobs:
 
       - name: Check the fuses in the installed binary (inspect off)
         run: bun desktop/build/check-fuses.ts "$RELEASE_FUSE_TARGET" --inspect off
+
+      # Third-party licence notices outside app.asar (#100).
+      - name: Check the licence notices in the installed app
+        run: bun desktop/build/check-licenses.ts "$RELEASE_FUSE_TARGET"
 
       # Start with the default userData, open the library, hand a deep link
       # plus --inspect=9229 to a second instance, prove nothing listens on

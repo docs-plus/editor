@@ -13,8 +13,9 @@
  *    (SEC-009).
  * 3. Stages `dist/desktop-app/`: a `package.json` with only what
  *    electron-builder reads, the bundles, `renderer/` copied from `out/`,
- *    and `dictionaries/` (Linux spellcheck, #100; size and SHA-256 checked
- *    first). A renderer exported on Windows (`__next.*` directories, #103)
+ *    and the `.bdic` files in `dictionaries/` (Linux spellcheck, #100; size
+ *    and SHA-256 checked first). Their licence notices ship outside the
+ *    asar instead (`licenses.ts`). A renderer exported on Windows (`__next.*` directories, #103)
  *    or one that fails the export checks is refused.
  *
  * Build-time values (inlined with `define`):
@@ -193,9 +194,12 @@ async function main(): Promise<number> {
     )}\n`,
   );
   cpSync(OUT, join(STAGE, "renderer"), { recursive: true });
-  // #100: Linux spellcheck reads these (main copies them into userData);
-  // their licences and SOURCE.md travel with them.
-  cpSync(dictionaries, join(STAGE, DICTIONARIES_STAGED), { recursive: true });
+  // #100: Linux spellcheck reads these (main copies them into userData).
+  // Their licence notices ship outside the asar (electron-builder.yml
+  // `extraResources`, licenses.ts).
+  mkdirSync(join(STAGE, DICTIONARIES_STAGED));
+  for (const { file } of BUNDLED_DICTIONARIES)
+    cpSync(join(dictionaries, file), join(STAGE, DICTIONARIES_STAGED, file));
   console.log(`[desktop-build] staged ${relative(ROOT, STAGE)} (${FLAVOR})`);
   return 0;
 }

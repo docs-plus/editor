@@ -23,10 +23,14 @@ from Google at startup (#100). It is now on, with no network.
   `file://` download URL isn't possible: Electron's downloader refuses
   `file:` (`ERR_UNKNOWN_URL_SCHEME`). macOS and Windows keep the OS
   spellchecker.
-- **Desktop:** source, commit, SHA-256 and licences (SCOWL's notice and
-  Chromium's licence file) live in `desktop/resources/dictionaries/`. The
-  build refuses a dictionary that doesn't match its pinned size and SHA-256.
-  Installers grow by about 580 KB (uncompressed) on every OS.
+- **Desktop:** source, commit, SHA-256 and licences (SCOWL's notice,
+  Chromium's licence file and `README.chromium`; upstream has no `NOTICE`)
+  live in `desktop/resources/dictionaries/`. The build refuses a dictionary
+  that doesn't match its pinned size and SHA-256. The notices ship outside
+  `app.asar`, in `resources/licenses/hunspell-dictionaries/`, and CI checks
+  every installed app for them (`check-licenses.ts`). Main re-copies a
+  dictionary whose SHA-256 differs and deletes that language's older
+  versions. Installers grow by about 580 KB (uncompressed) on every OS.
 - **Tests:** on Linux the `electron` specs require the bundled dictionary
   to load (`spellcheck_dictionary_ready`) and no download attempt on any
   OS. The offline net-log spec proves it while spellcheck is on. Unit tests
