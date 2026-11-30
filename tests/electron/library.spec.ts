@@ -312,9 +312,22 @@ test("Open in New Window opens the document in its own window, a few per window 
   ).toBeVisible({ timeout: 15_000 });
 
   // From Quick Open: ⌥⌘↵ on macOS, Shift+Enter elsewhere (UX §4.1).
+  // Keys go where focus is, as for a person: focus the window's document
+  // first (as the other specs that type do), and type only once Quick
+  // Open's field has focus. On the macOS runner neither held when keys
+  // were sent at once, and the query and ⌥⌘↵ went nowhere.
+  await titleHeading(page).click();
   await page.keyboard.press("ControlOrMeta+o");
+  const search = page.getByRole("combobox", { name: "Quick Open" });
+  await expect(search).toBeFocused();
   await page.keyboard.type("elsewhere");
-  await expect(page.getByRole("option", { name: /^Elsewhere/ })).toBeVisible();
+  await expect(search).toHaveValue("elsewhere");
+  // The query applied: "Elsewhere" alone, and selected. (A new document is
+  // in the unfiltered Recent list too, so being visible proves nothing.)
+  const options = page.getByRole("listbox").getByRole("option");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toHaveAccessibleName(/^Elsewhere/);
+  await expect(options.first()).toHaveAttribute("aria-selected", "true");
   const second = launched.app.waitForEvent("window");
   await page.keyboard.press(
     process.platform === "darwin" ? "Alt+Meta+Enter" : "Shift+Enter",
