@@ -15,18 +15,26 @@ import {
 // the same files the desktop app bundles as Help › What's New.
 export const dynamic = "force-static";
 
-export const metadata: Metadata = {
-  title: { absolute: RELEASES_TITLE },
-  description: RELEASES_DESCRIPTION,
-  alternates: {
-    canonical: "/releases",
-    types: {
-      "application/atom+xml": [
-        { url: "/releases/feed.xml", title: RELEASES_TITLE },
-      ],
+/**
+ * Off, nothing: static `metadata` is resolved even when the page calls
+ * `notFound()`, so the dark 404 would carry the product description, the
+ * canonical URL and the feed link (#259 review).
+ */
+export function generateMetadata(): Metadata {
+  if (!PRODUCT_PAGES) return {};
+  return {
+    title: { absolute: RELEASES_TITLE },
+    description: RELEASES_DESCRIPTION,
+    alternates: {
+      canonical: "/releases",
+      types: {
+        "application/atom+xml": [
+          { url: "/releases/feed.xml", title: RELEASES_TITLE },
+        ],
+      },
     },
-  },
-};
+  };
+}
 
 /**
  * Desktop release notes, newest first. Behind `NEXT_PUBLIC_PRODUCT_PAGES`
