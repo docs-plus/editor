@@ -9,6 +9,19 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Right-to-left headings: the drag grip on the start side
+
+#### Fixed
+
+- **Editor:** the heading drag grip now sits on the start side of each
+  heading: on the right of a right-to-left heading (a `dir="auto"`
+  heading with Persian text included), on the left as before otherwise.
+  The fold widget's page-wide margins are logical. Editor chunk group
+  +6 B gz (ledger line recorded). Screenshots in
+  `docs/design/fix-rtl-heading-gutters/`.
+
+**Deploy:** none.
+
 ### Smart quotes by script: « » in Arabic-script text
 
 #### Added
