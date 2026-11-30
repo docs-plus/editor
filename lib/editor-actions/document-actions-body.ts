@@ -23,8 +23,10 @@ import {
   FileDownIcon,
   FileTextIcon,
   LetterTextIcon,
+  LinkIcon,
   PrinterIcon,
 } from "@/lib/icons";
+import { revealLinkedFrom } from "@/lib/links/linked-from-events";
 import { closingSurface, whenGone } from "@/lib/when-gone";
 
 /*
@@ -190,6 +192,26 @@ const print: DocumentActionBody = {
 };
 
 /**
+ * Links to This Document (search-linking §5, LK4): expands the Linked
+ * from section, scrolls to it and focuses its first row, once the surface
+ * that ran it has gone. Offered in library hosts only (the sandbox has no
+ * backlinks, §6); unavailable while nothing links here.
+ */
+const linksToThis: DocumentActionBody = {
+  icon: LinkIcon,
+  keywords: ["backlinks", "linked from", "references", "mentions"],
+  enabled: () =>
+    document.getElementById("linked-from")
+      ? true
+      : { reason: "No other document links here." },
+  run() {
+    const closing = closingSurface();
+    void whenGone(closing).then(() => revealLinkedFrom());
+    return true;
+  },
+};
+
+/**
  * The desktop app's session refuses downloads until managed export (P2.8)
  * owns them, so its build leaves Download out. Folded at build time.
  */
@@ -209,6 +231,8 @@ export const DOCUMENT_ACTION_BODIES: Partial<
       }
     : {}),
   "document.print": print,
+  // Library hosts only: the web sandbox has no Linked from (§6).
+  ...(WEB ? {} : { "document.linksToThis": linksToThis }),
 };
 
 setDocumentActionBodies(DOCUMENT_ACTION_BODIES);

@@ -50,7 +50,7 @@ const BLOCK_MOVE_IDS = ["block.moveUp", "block.moveDown", "block.duplicate"];
  */
 const DOCUMENT_IDS =
   process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
-    ? ["document.wordCount", "document.print"]
+    ? ["document.wordCount", "document.linksToThis", "document.print"]
     : [
         "document.wordCount",
         "document.downloadTinydoc",

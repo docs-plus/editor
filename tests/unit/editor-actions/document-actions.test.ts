@@ -78,6 +78,11 @@ describe("with the body installed", () => {
     editor = createTestEditor({ content: doc(p("One")) });
     const ctx = computeContext(editor);
     for (const stub of documentActions) {
+      // Library hosts only: the web sandbox has no Linked from (LK4).
+      if (stub.id === "document.linksToThis") {
+        expect(stub.offered?.(ctx)).toBe(false);
+        continue;
+      }
       expect(stub.offered?.(ctx)).toBe(true);
       expect(stub.icon).toBeDefined();
     }

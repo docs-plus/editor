@@ -22,12 +22,16 @@
  * - A region labelled by its `h2` whose toggle is a `button[aria-expanded]`
  *   in the normal Tab order, and an F6 stop (`data-region`). Expanding is
  *   instant.
+ * - Links to This Document (⋯, the palette, the word count's row) sends
+ *   `REVEAL_LINKED_FROM`: the section expands, scrolls to the top and
+ *   focuses its first row. `data-count` tells those surfaces the count.
  */
 import "./linked-from.css";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { ChevronDownIcon, ChevronRightIcon, FileTextIcon } from "@/lib/icons";
+import { REVEAL_LINKED_FROM } from "@/lib/links/linked-from-events";
 import type {
   Backlink,
   BacklinkPage,
@@ -156,6 +160,31 @@ export function LinkedFrom({
   const listId = useId();
   const [page, setPage] = useState<BacklinkPage>(EMPTY);
   const [expanded, setExpanded] = useState(false);
+  const sectionRef = useRef<HTMLElement>(null);
+  /** Bumped by Links to This Document; the effect below reveals. */
+  const [reveal, setReveal] = useState(0);
+
+  useEffect(() => {
+    const onReveal = () => {
+      setExpanded(true);
+      setReveal((n) => n + 1);
+    };
+    window.addEventListener(REVEAL_LINKED_FROM, onReveal);
+    return () => window.removeEventListener(REVEAL_LINKED_FROM, onReveal);
+  }, []);
+
+  // Once expanded: the section at the top, focus on its first row (or
+  // the toggle when the list is empty).
+  useEffect(() => {
+    if (reveal === 0) return;
+    const section = sectionRef.current;
+    if (!section) return;
+    section.scrollIntoView({ block: "start" });
+    const first =
+      section.querySelector<HTMLElement>(".linked-from-row") ??
+      section.querySelector<HTMLElement>(".linked-from-toggle");
+    first?.focus({ preventScroll: true });
+  }, [reveal]);
   const [linkKey, setLinkKey] = useState(() => linkKeyOf(index, docId));
 
   // A different document starts collapsed and empty.
@@ -219,6 +248,8 @@ export function LinkedFrom({
       aria-labelledby={headingId}
       data-region=""
       data-testid="linked-from"
+      data-count={documents}
+      ref={sectionRef}
     >
       <h2 id={headingId} className="linked-from-heading">
         <button

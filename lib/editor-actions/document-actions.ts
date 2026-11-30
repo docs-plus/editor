@@ -29,7 +29,8 @@ export type DocumentActionId =
   | "document.wordCount"
   | "document.downloadTinydoc"
   | "document.downloadMarkdown"
-  | "document.print";
+  | "document.print"
+  | "document.linksToThis";
 
 export interface DocumentActionBody {
   enabled(ctx: Ctx): Enabled;
@@ -92,4 +93,10 @@ export const documentActions: readonly AnyAction[] = [
   ),
   documentAction("document.downloadMarkdown", "Download .md", "view", false),
   documentAction("document.print", "Print…", "view", false),
+  documentAction(
+    "document.linksToThis",
+    "Links to This Document",
+    "view",
+    false,
+  ),
 ];

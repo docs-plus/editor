@@ -477,6 +477,7 @@ export function OverflowMenuItems({
       <DropdownMenuSeparator />
       <MenuGroup label="Document">
         {plain("document.wordCount")}
+        {plain("document.linksToThis")}
         <DownloadMenu editor={editor} onPicked={onPicked} />
         {plain("document.print")}
       </MenuGroup>

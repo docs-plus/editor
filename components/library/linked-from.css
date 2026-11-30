@@ -171,3 +171,8 @@
     margin-inline: 1.5rem;
   }
 }
+
+/* Revealed below the sticky toolbar, never under it (WCAG 2.4.11). */
+.linked-from {
+  scroll-margin-top: 4rem;
+}
