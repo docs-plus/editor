@@ -34,13 +34,6 @@ declare module "@tiptap/core" {
 export const HeadingFilter = Extension.create<HeadingFilterOptions>({
   name: "headingFilter",
 
-  addOptions() {
-    return {
-      onFilterChange: undefined,
-      foldAdapter: undefined,
-    };
-  },
-
   addCommands() {
     return {
       filterPreview:

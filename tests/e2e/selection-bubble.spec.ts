@@ -1052,9 +1052,10 @@ test.describe("selection bubble", () => {
   test("shows for a selection made before its chunk arrived", async ({
     page,
   }) => {
-    // Under load the bubble chunk can land after the selection. Dev
-    // StrictMode then registers the plugin twice with one root, and the
-    // first cleanup's deferred removal used to detach the shown bubble.
+    // Under load the bubble chunk can land after the selection. The bubble
+    // registers no plugin; in dev, StrictMode's second effect run replaces
+    // the first BubbleController (one per editor), and the first one's
+    // cleanup must not detach the bubble the second one shows.
     let release = () => {};
     const held = new Promise<void>((resolve) => {
       release = resolve;

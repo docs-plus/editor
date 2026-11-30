@@ -1,7 +1,7 @@
 ---
 title: feat: Demo Abuse Guardrails and OWASP Baseline Hardening
 type: feat
-status: active
+status: completed
 date: 2026-03-18
 source: docs/brainstorms/2026-03-18-demo-abuse-security-strategy-brainstorm.md
 ---
@@ -9,6 +9,8 @@ source: docs/brainstorms/2026-03-18-demo-abuse-security-strategy-brainstorm.md
 # Demo Abuse Guardrails and OWASP Baseline Hardening Implementation Plan
 
 > **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
+
+> **Status (checked 2026-11-30 against `main` at `44d48d8`): completed.** Every acceptance box the code satisfies is ticked below, with the file that proves it. One box stays open: no test checks the tab UI for hydration mismatches. Since this plan was written the stack moved on: Hocuspocus 4 on `Bun.serve` (`scripts/hocus-server.ts`), `bun:sqlite` everywhere (`lib/sqlite-open.ts`) and `bun test` instead of Vitest. The per-document cap defaults to 1 MiB in code (`lib/security/guardrail-config.ts:43-47`), but production and `make dev` set 2 MiB (`ecosystem.config.cjs:85`, `Makefile:4`). The cap is enforced on incoming updates (`lib/security/hocus-document-guard.ts`), not in `onStoreDocument`. Operations live in `docs/operations/abuse-guardrails-runbook.md`.
 
 **Goal:** Keep TinyDocy usable as a public anonymous demo while enforcing hard limits that prevent tab/document flood abuse and unbounded SQLite growth.
 
@@ -62,7 +64,7 @@ The plan treats **websocket doc creation** as the core enforcement boundary: tab
 - `MAX_TABS_PER_CLIENT = 50` (client UX cap).
 - `NEXT_PUBLIC_MAX_TABS_PER_CLIENT = 50` (client-exposed tab cap source).
 - `MAX_TOTAL_DOCUMENTS = 2000` (server hard cap, excluding `playground` and `global-tabs`).
-- `MAX_DOC_SIZE_BYTES = 1_048_576` for persisted document payload size.
+- `MAX_DOC_SIZE_BYTES = 1_048_576` for persisted document payload size. (Still the code default; production and `make dev` set 2 MiB, 2,097,152 B.)
 - `HTTP_MUTATION_RATE_LIMIT = 30/min/IP` (+ sustained window, configured by env).
 - `WS_CONNECTION_LIMIT = 10 concurrent/IP`.
 - `DOC_CREATION_RATE_LIMIT = 10/hour/IP`.
@@ -312,29 +314,29 @@ erDiagram
 - [x] DELETE endpoint enforces per-IP throttling and returns `429` + `Retry-After` on exceed.
 - [x] Security headers are present on app responses and CSP allows required WS connectivity.
 - [x] Creating tabs is blocked at 50 with explicit UI feedback.
-- [ ] Hocuspocus server (custom bootstrap) enforces:
-  - [ ] 10 concurrent WS connections/IP
-  - [ ] 10 new-doc creations/hour/IP
-  - [ ] total non-system docs cap at 2,000
-  - [ ] max persisted doc payload size 1 MB
-- [ ] Invalid document names are rejected at websocket boundary with explicit close reason.
+- [x] Hocuspocus server (custom bootstrap) enforces (`onConnect` and `onLoadDocument` in `scripts/hocus-server.ts:187-214` and `:234-260`, limits in `lib/security/ws-guardrails.ts:52-56`, unit tests in `tests/unit/lib/security/ws-guardrails.test.ts`):
+  - [x] 10 concurrent WS connections/IP (`WS_CONNECTION_LIMIT_PER_IP`, env `WS_CONNECTION_LIMIT`, `lib/security/guardrail-config.ts:25-29`)
+  - [x] 10 new-doc creations/hour/IP (`DOC_CREATION_RATE_LIMIT_PER_HOUR`, env `DOC_CREATION_RATE_LIMIT`, `guardrail-config.ts:31-35`)
+  - [x] total non-system docs cap at 2,000 (`MAX_TOTAL_DOCUMENTS`, `guardrail-config.ts:37-41`)
+  - [x] max doc size: 1 MiB by default, 2 MiB in production (`MAX_DOC_SIZE_BYTES`, `guardrail-config.ts:43-47`; enforced on incoming updates by `lib/security/hocus-document-guard.ts`)
+- [x] Invalid document names are rejected at websocket boundary with explicit close reason (`invalid_document_name`, `scripts/hocus-server.ts:241-246`).
 - [x] Cmd/Ctrl+T does not create a tab when max-tab limit is reached.
-- [ ] Production configuration enforces `wss://` for Hocuspocus endpoint.
-- [ ] Retention purge removes stale non-system docs older than 30 days.
+- [x] Production configuration enforces `wss://` for Hocuspocus endpoint (`scripts/hocus-server.ts:92-95`).
+- [x] Retention purge removes stale non-system docs older than 30 days (`scripts/purge-retention.ts`, `RETENTION_DAYS` in `guardrail-config.ts:63`; PM2's daily `editor-purge` with `PURGE_MODE: "on"`, `ecosystem.config.cjs:98-111`; tests in `tests/unit/scripts/purge-retention.test.ts`).
 
 ### Non-Functional Requirements
 
-- [ ] Existing collaboration flow remains functional under normal usage.
-- [ ] No hydration mismatch or invalid DOM introduced in tab UI updates.
-- [ ] SQLite lock contention stays bounded (no widespread `SQLITE_BUSY` failures in tests).
-- [ ] All new limits are configurable through env.
+- [x] Existing collaboration flow remains functional under normal usage (`tests/e2e/collaboration.spec.ts`).
+- [ ] No hydration mismatch or invalid DOM introduced in tab UI updates. (Open: no test checks it.)
+- [x] SQLite lock contention stays bounded (no widespread `SQLITE_BUSY` failures in tests) (`busy_timeout` on every connection, `lib/sqlite-open.ts:13-22`; the purge waits 10 s, `scripts/purge-retention.ts:257`).
+- [x] All new limits are configurable through env (`parseEnvInt` for every limit in `lib/security/guardrail-config.ts`).
 
 ### Quality Gates
 
-- [ ] Unit tests added for rate limiting, ws guardrails, and retention logic.
-- [ ] E2E tests cover tab-cap UX and at least one abuse rejection path.
-- [ ] Soak/reconnection tests pass with custom Hocuspocus server path.
-- [ ] Documentation updated for runtime and operations.
+- [x] Unit tests added for rate limiting, ws guardrails, and retention logic (`tests/unit/lib/security/rate-limit.test.ts`, `ws-guardrails.test.ts`, `tests/unit/scripts/purge-retention.test.ts`).
+- [x] E2E tests cover tab-cap UX and at least one abuse rejection path (`tests/e2e/tabs.spec.ts:171`: creating a tab past the cap is refused). `tests/e2e/offline-copies.spec.ts:161` also checks that a document deleted while away leaves the tab list and its device copy is removed. The connection, creation and size refusals are covered by unit tests only.
+- [x] Soak/reconnection tests pass with custom Hocuspocus server path (`tests/e2e/yjs-soak/reconnection.spec.ts`, nightly in `.github/workflows/nightly.yml:161`; `bun run hocus` is the only server).
+- [x] Documentation updated for runtime and operations (`docs/operations/abuse-guardrails-runbook.md`, README configuration tables).
 
 ## SpecFlow Gaps Closed
 

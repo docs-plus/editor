@@ -7,47 +7,44 @@ import {
 
 describe("fold-storage", () => {
   it("saveFoldedIds + loadFoldedIds → roundtrip Set<string>", () => {
-    const docId = "doc-1";
+    const key = "folds-doc-1";
     const ids = new Set(["a", "b", "c"]);
-    saveFoldedIds(docId, ids);
-    const loaded = loadFoldedIds(docId);
-    expect(loaded).toEqual(ids);
+    saveFoldedIds(key, ids);
+    expect(localStorage.getItem(key)).toBe('["a","b","c"]');
+    expect(loadFoldedIds(key)).toEqual(ids);
   });
 
   it("loadFoldedIds with no stored data → empty set", () => {
-    const loaded = loadFoldedIds("nonexistent");
-    expect(loaded).toEqual(new Set());
+    expect(loadFoldedIds("folds-nonexistent")).toEqual(new Set());
   });
 
   it("loadFoldedIds with corrupted JSON → empty set (graceful fallback)", () => {
-    const docId = "corrupt-doc";
-    localStorage.setItem(`tinydocy-folds-${docId}`, "not valid json {{{");
-    const loaded = loadFoldedIds(docId);
-    expect(loaded).toEqual(new Set());
+    const key = "folds-corrupt-doc";
+    localStorage.setItem(key, "not valid json {{{");
+    expect(loadFoldedIds(key)).toEqual(new Set());
   });
 
-  it("different document IDs → independent storage", () => {
-    saveFoldedIds("doc-a", new Set(["id1"]));
-    saveFoldedIds("doc-b", new Set(["id2"]));
-    expect(loadFoldedIds("doc-a")).toEqual(new Set(["id1"]));
-    expect(loadFoldedIds("doc-b")).toEqual(new Set(["id2"]));
+  it("different keys → independent storage", () => {
+    saveFoldedIds("folds-doc-a", new Set(["id1"]));
+    saveFoldedIds("folds-doc-b", new Set(["id2"]));
+    expect(loadFoldedIds("folds-doc-a")).toEqual(new Set(["id1"]));
+    expect(loadFoldedIds("folds-doc-b")).toEqual(new Set(["id2"]));
   });
 
   it("save empty set → removes from localStorage", () => {
-    const docId = "doc-empty";
-    saveFoldedIds(docId, new Set(["x"]));
-    expect(localStorage.getItem(`tinydocy-folds-${docId}`)).not.toBeNull();
-    saveFoldedIds(docId, new Set());
-    expect(localStorage.getItem(`tinydocy-folds-${docId}`)).toBeNull();
+    const key = "folds-doc-empty";
+    saveFoldedIds(key, new Set(["x"]));
+    expect(localStorage.getItem(key)).not.toBeNull();
+    saveFoldedIds(key, new Set());
+    expect(localStorage.getItem(key)).toBeNull();
   });
 
   it("non-string values in array → filtered out", () => {
-    const docId = "doc-filter";
+    const key = "folds-doc-filter";
     localStorage.setItem(
-      `tinydocy-folds-${docId}`,
+      key,
       JSON.stringify(["valid", 123, null, { foo: 1 }, "also-valid"]),
     );
-    const loaded = loadFoldedIds(docId);
-    expect(loaded).toEqual(new Set(["valid", "also-valid"]));
+    expect(loadFoldedIds(key)).toEqual(new Set(["valid", "also-valid"]));
   });
 });

@@ -10,11 +10,13 @@ import { useSlotTarget } from "@/components/smart-toolbar/context-slot/use-slot-
 import { FontSizeStepper } from "@/components/smart-toolbar/font-size-stepper";
 import { SheetFormats } from "@/components/smart-toolbar/formats/sheet-formats";
 import { useActionView } from "@/hooks/use-editor-context";
+import { announceLater } from "@/lib/announce-later";
 import { CODE_LANGUAGES } from "@/lib/code-language";
 import { editorActions } from "@/lib/editor-actions";
 import { runAction } from "@/lib/editor-actions/registry";
 import type { ContextKind } from "@/lib/editor-actions/types";
-import { ChevronRightIcon } from "@/lib/icons";
+import { ChevronRightIcon, FileTextIcon } from "@/lib/icons";
+import { PAGE_LOAD_FAILED } from "@/lib/prefs/page-copy";
 import type { RecentColor } from "@/lib/remembered-choice";
 // Installs the per-item lift behind the text styles (spec §7.2) in the
 // registry, keeping it out of the editor chunk (`core/blocks.ts`).
@@ -273,11 +275,49 @@ function SlotSection({
 }
 
 /**
+ * Page (preferences design §4.3): the Page panel (text size, spacing,
+ * reading mode) as a sheet of its own, from the Page popover's lazy chunk.
+ * It opens once this sheet has closed and handed focus back to Aa, and
+ * returns it there.
+ */
+function PageRow({ onClose }: { onClose: () => void }) {
+  return (
+    <button
+      type="button"
+      className="st-sheet-disclosure"
+      aria-haspopup="dialog"
+      onClick={(event) => {
+        const sheet = event.currentTarget.closest(
+          '[data-slot="sheet-content"]',
+        );
+        onClose();
+        const open = () =>
+          import("@/components/prefs/page-popover/page-host").then(
+            ({ openPage }) => openPage({ kind: "sheet" }, sheet),
+            () =>
+              announceLater(PAGE_LOAD_FAILED, {
+                action: { label: "Retry", run: open },
+              }),
+          );
+        open();
+      }}
+    >
+      <FileTextIcon className="size-3.5 shrink-0" aria-hidden="true" />
+      <span>Page</span>
+      <ChevronRightIcon
+        aria-hidden="true"
+        className="st-sheet-disclosure-chevron rtl:-scale-x-100"
+      />
+    </button>
+  );
+}
+
+/**
  * Body of the phone "Text format" sheet (spec §4.7, design pass §6, §13.1):
  * Style first (used more than colour, F16), then Colours, the slot's
  * tools (below 360px), Your formats, Size, Align and More (Redo
  * below 404px, Outdent, underline, strikethrough, clear formatting,
- * Link). Every control is a registry action (`ActionButton`,
+ * Link, Theme, Page). Every formatting control is a registry action (`ActionButton`,
  * `FontSizeStepper` over `size.*`, `ColorPanel` over `color.*`), so the
  * reasons (title, headings, code, read-only) and `aria-pressed` states are
  * the row's. Part of the phone bar's lazy chunk (contract A9).
@@ -337,6 +377,7 @@ export function FormatSheetBody({
           ))}
           <LinkRow editor={editor} onClose={onClose} />
           <ThemeToggle cycle />
+          <PageRow onClose={onClose} />
         </div>
       </Section>
     </div>

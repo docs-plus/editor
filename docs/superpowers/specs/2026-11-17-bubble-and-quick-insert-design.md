@@ -69,7 +69,7 @@ Each row is either a proposal (BQ*n*) or an owner choice (O*n*). Each owner choi
 | **O6** | **Phone Insert.** (a) The Insert cell opens a bottom **sheet**: a two-column grid with icons and labels, built from the "/" menu's items. An optional Suggested section sits on top; the fixed sections below never move. 44 px targets. (b) Keep today's dropdown. | **(a)** |
 | **O7** | **Keyboard selections.** (a) Show the bubble, as today. (b) Show it only after Shift is released and the selection has settled for 300 ms. (c) Never show it for keyboard selections; Alt+F10 still opens it. | **(b)** |
 | **O8** | **Touch tablets (≥ 768 px, coarse pointer).** (a) Keep "no bubble, the row only" (ph:47), but give the row's stand-ins a fixed word: **Format**, **Layout** and **Block**. (b) A selection bar docked at the bottom, made of the phone selection cells. It needs a real-iPad spike for the iOS callout. | **(a) now; spike (b)** |
-| **O9** | **Page width.** It is **not** a quick-access item. It goes in the row's ⋯ under a new "View" group and in the palette, routed to the preferences spec's `page.width` and `doc.width` (§9). "Make page wide" becomes the "Page width ▸" submenu. | Approve |
+| **O9** | **Page width.** It is **not** a quick-access item. It goes in the row's ⋯ under a new "View" group and in the palette, routed to the preferences spec's `page.width` and `doc.width` (§9). "Make page wide" becomes the "Page width ▸" submenu. **Superseded:** P2.9c-2 owns page width (§9.1). | Approve |
 | **O10** | **Motion token.** One token for every editor popover, including the bubble: enter 120 ms (opacity, scale 0.98 → 1, `cubic-bezier(0.2,0,0,1)`); exit 80 ms (opacity, linear). Under reduced motion, no animation. This amends tb:116 (140/90 ms). | Approve |
 | **BQ2** | **Engineering.** The bubble stops using Tiptap's React `<BubbleMenu>`, which calls `registerPlugin` from the lazy chunk. Instead, the lazy chunk listens to editor events and positions with `@floating-ui/dom`, which is already one shared copy in the editor chunk. The editor-chunk change is a **measured gate**, expected ≤ 0 B; the bubble chunk should shrink (§4.1, §12). | Approve. This is phase 0 and ships first, on its own. |
 | **BQ3** | **Anchor to the first selected line**, never the union rectangle (§10.1). The bubble and its menus **never cover the selection**. They may cover the line above it, as any bubble does. | Approve |
@@ -805,6 +805,8 @@ Labels, icons, shortcuts, Markdown hints, keywords and disabled reasons come fro
 
 ### 9.1 Page width
 
+> **Superseded (2026-11-22, coordinator decision in the [Phase 2 status page](../plans/2026-11-22-phase-2-status.md)):** P3.2 (Page width ▸) is dropped from the bubble work. P2.9c-2 owns all page-width UI. #183 shipped the ⋯ groups (BQ4) without a Page width item. The rest of this section is kept as the design input for P2.9c-2.
+
 - **"Make page wide" is a per-viewer view preference, never a document edit.** Prefs rows 7–8:
   - `page.width` is the app default: Narrow 30 em / Standard 33 em / Wide 46 em / Full.
   - `doc.width` is per document, per viewer and per device, and exists on desktop and in the web library only. It is never written to Yjs.
@@ -818,6 +820,8 @@ Labels, icons, shortcuts, Markdown hints, keywords and disabled reasons come fro
 - **Shortcut:** none. It is changed rarely, and every key is spoken for.
 
 ### 9.2 The row's ⋯, regrouped (BQ4)
+
+> As built (#183), the View group has no Page width item (§9.1).
 
 ```
 Text
@@ -969,7 +973,7 @@ Forget my choices…
 | `+` on the empty line | slash chunk, plus **a little eager JSX in `SlashMenuHost`**, which renders chunk code only while the menu is open | about +100–200 B (estimate), **inside** the 1,000 B slash cap; measure |
 | "/" Suggested, ghost hint, footer, badges | slash chunk; `INSERT_KIND_CHOICE.maxRecent` 0 → 3 is one constant | 0 to +4 B |
 
-**Lazy slash chunk budget (owner, 2026-11-22):** the quick-insert phase measured the slash chunk at 7,041 B gz (from 5,772 B), over its 6 KB test budget. The owner raised the budget to **7 KB (7,168 B gz)**. The growth by feature (gz): the `+`'s undo handling 336 B, the footer 269 B, the "Type to search" hint 258 B, Suggested 154 B, the RTL anchor 66 B; "New" badges compile out while none is declared. A later lazy piece for Suggested and the footer was rejected: both must render on the first frame. The `+` itself mounts from the bubble chunk (0 eager bytes), not the slash host.
+**Lazy slash chunk budget (owner, 2026-11-22):** the quick-insert phase measured the slash chunk at 7,041 B gz (from 5,772 B), over its 6 KB test budget. **Latest measurement:** 7,099 B gz on the P1–P4 integration (#183), by its own test (`SLASH_BUDGET=1`), as its CHANGELOG entry ("Selection bubble P1") records. The owner raised the budget to **7 KB (7,168 B gz)**. The growth by feature (gz): the `+`'s undo handling 336 B, the footer 269 B, the "Type to search" hint 258 B, Suggested 154 B, the RTL anchor 66 B; "New" badges compile out while none is declared. A later lazy piece for Suggested and the footer was rejected: both must render on the first frame. The `+` itself mounts from the bubble chunk (0 eager bytes), not the slash host.
 | Phone Insert sheet | phone chunk; the table and embed steps load only through `lazySurface(loadInsertStep)` (A9 measured +1.5 KB when phone imported menus statically) | 0 B |
 | ⋯ regroup and Page width | menus chunk | 0 B |
 | Comment button | comments PR's own ledger line (150 B) | — |
@@ -1093,7 +1097,7 @@ The **phone Insert sheet** is a `dialog` labelled "Insert". It has a heading per
 | **P0** | BQ2: bubble controller without `registerPlugin`; BQ3 first-line anchor; whitespace-only hide; IME and drag guards. Same items as today. | — | Yes: anchor and edge contrast. UI review gate. |
 | **P1** | BQ1 bubble v2: Style ▾ (O1), S, ‹›, colour named rows (O2), link handoff (§7.5), `linkOnPaste` check, empty 💬 slot, keyboard-selection timing (O7), motion token (O10) | P0 | Yes |
 | **P2** | Quick insert: `+` on the empty line (O5), the "/" menu amendments (§8.5, O12, BQ9), Insert alias hints, placeholder (OB2 if not already shipped) | slash chunk | Yes |
-| **P3** | Row ⋯ regroup (BQ4), Page width ▸ (O9) wired to prefs `page.width`/`doc.width` | prefs P2.9c | Yes |
+| **P3** | Row ⋯ regroup (BQ4). ~~Page width ▸ (O9) wired to prefs `page.width`/`doc.width`~~: superseded, P2.9c-2 owns it (§9.1). Shipped in #183 | — | Yes |
 | **P4** | Phone: Insert sheet (O6), Aa sheet reorder; tablet stand-in words (O8 a) | PR #102 merged (`phone.scss`) | Yes |
 | **P5** | 💬 wiring: comments PR P4.10 registers `comment.add`; reading-mode comment-only bubble | comments v1 | Yes |
 | **Spike** | O8 b iPad docked selection bar | real device | — |

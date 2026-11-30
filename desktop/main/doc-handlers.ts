@@ -25,17 +25,23 @@ import {
   LIBRARY_BUDGET_TIME_MS,
   LIBRARY_BUDGET_UNITS,
   LIBRARY_BUDGET_WINDOW_MS,
+  LIBRARY_CALL_TIMEOUT_MS,
   LIBRARY_MAX_PENDING,
 } from "../shared/limits";
-import type { StorageOp, StorageOps } from "../storage/protocol";
+import type { CallMeter, StorageOp, StorageOps } from "../storage/protocol";
 import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
 import type { SafeFields } from "./diagnostics";
 import type { OpenDocRegistry } from "./registry";
-import { REFUSED, WindowWork } from "./window-work";
+import { REFUSED, TIMED_OUT, WindowWork, type WorkMeter } from "./window-work";
 
+/**
+ * One storage request. `meter`, when given, receives the worker's own time
+ * on it (`StorageClient` fills it in; tests and the dev host may not).
+ */
 export type StorageCall = <K extends StorageOp>(
   op: K,
   args: StorageOps[K]["args"],
+  meter?: CallMeter,
 ) => Promise<StorageOps[K]["result"]>;
 
 export type DocHandlerDeps = {
@@ -133,6 +139,10 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
     forgetWindow(windowId) {
       greeted.delete(windowId);
       derive.forgetWindow(windowId);
+      // The old page's queued library calls see the new generation when
+      // their turn comes and never run (`budgeted`). Its spent budget
+      // stays: a page can reload itself, so a reset here would let it
+      // reload its way past the budget.
       generations.set(windowId, (generations.get(windowId) ?? 0) + 1);
     },
   };
@@ -184,19 +194,32 @@ function createRawHandlers(
     rows: LIBRARY_BUDGET_UNITS,
     timeMs: LIBRARY_BUDGET_TIME_MS,
     windowMs: LIBRARY_BUDGET_WINDOW_MS,
+    timeoutMs: LIBRARY_CALL_TIMEOUT_MS,
     now: deps.now,
     onRefused: (windowId, reason) =>
       deps.log?.(`library_rate_limited_${reason}`, { window: windowId }),
   });
 
-  /** Runs a window's library work in its turn, or refuses it. */
+  /**
+   * Runs a window's library work in its turn, or refuses it. The page that
+   * asked is the one current when the call arrived: if the window reset
+   * (reload, crash) before its turn came, the task never runs, so a call
+   * the old page queued can't claim or write anything for the new one.
+   */
   const budgeted = async <T>(
     windowId: number,
     rows: number,
-    task: () => Promise<IpcResult<T>>,
+    task: (meter: WorkMeter) => Promise<IpcResult<T>>,
   ): Promise<IpcResult<T>> => {
-    const result = await work.run(windowId, rows, task);
-    return result === REFUSED ? fail("rate_limited") : result;
+    const generation = generationOf(windowId);
+    const result = await work.run(windowId, rows, (meter) =>
+      generationOf(windowId) === generation
+        ? task(meter)
+        : Promise.resolve(fail("forbidden")),
+    );
+    if (result === REFUSED) return fail("rate_limited");
+    if (result === TIMED_OUT) return fail("library_unavailable");
+    return result;
   };
 
   /**
@@ -209,8 +232,8 @@ function createRawHandlers(
     (Object.keys(LIBRARY_OPS) as LibraryChannel[]).map((channel) => [
       channel,
       typed(channel, async (windowId, args) =>
-        budgeted(windowId, libraryCost(args), () =>
-          forward(() => call(LIBRARY_OPS[channel], args as never)),
+        budgeted(windowId, libraryCost(args), (meter) =>
+          forward(() => call(LIBRARY_OPS[channel], args as never, meter)),
         ),
       ),
     ]),
@@ -239,7 +262,7 @@ function createRawHandlers(
     // A load reads the whole document, so it spends the window's budget
     // like library work (a page re-opening what it holds, in a loop).
     "doc.open": typed("doc.open", async (windowId, { docId }) =>
-      budgeted(windowId, 1, async () => {
+      budgeted(windowId, 1, async (meter) => {
         const claimed = registry.claim(docId, windowId);
         if (!claimed.ok) {
           focusWindow(claimed.holder);
@@ -247,7 +270,7 @@ function createRawHandlers(
         }
         const generation = generationOf(windowId);
         const result = await forward(() =>
-          call("load", { docId, owner: ownerOf(windowId) }),
+          call("load", { docId, owner: ownerOf(windowId) }, meter),
         );
         // A load that fails leaves the document closed, unless main opened
         // this window for it (the window keeps its document either way),
@@ -311,7 +334,7 @@ function createRawHandlers(
     ),
 
     "doc.flush": typed("doc.flush", async (windowId) =>
-      budgeted(windowId, 1, () => forward(() => call("flush", {}))),
+      budgeted(windowId, 1, (meter) => forward(() => call("flush", {}, meter))),
     ),
 
     "derive.next": derive["derive.next"],

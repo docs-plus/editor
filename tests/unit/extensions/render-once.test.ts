@@ -109,6 +109,20 @@ describe("NodeViewsRenderOnce", () => {
     expect(editor.view.dom.querySelector(".node-view")).not.toBeNull();
   });
 
+  it("rebuilds when only some node views survived the clear", () => {
+    // Desktop's media gate keeps its own views through EditorContent's
+    // unmount; the rest must come back on the next mount.
+    editor = createBoxedEditor("node-view");
+    editor.view.setProps({
+      nodeViews: { other: () => ({ dom: document.createElement("div") }) },
+    });
+    expect(editor.view.dom.querySelector(".node-view")).toBeNull();
+
+    editor.createNodeViews();
+
+    expect(editor.view.dom.querySelector(".node-view")).not.toBeNull();
+  });
+
   it("rebuilds when a React node view rendered before the content existed", () => {
     editor = createBoxedEditor("react-renderer");
     const before = blockElements(editor);

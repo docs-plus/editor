@@ -1,0 +1,99 @@
+// Desktop placeholder for remote media (`remote-media-gate.ts`, OF2): an
+// embed waiting for Load, or a remote image, video or audio file. Shadcn
+// tokens only, so it follows the light and dark themes; drawn like the X
+// link card. Scoped under `.tiptap.ProseMirror` to outrank the editor's
+// selection styles. The host carries the kit's inline layout (display,
+// width, margin); the frame draws the card.
+.tiptap.ProseMirror {
+  .remote-media {
+    box-sizing: border-box;
+    max-width: 100%;
+    // The kit's inline margin (its layout attribute) wins over a margin
+    // here, so the breathing room is padding.
+    padding-block: 0.375rem;
+    user-select: none;
+
+    &.ProseMirror-selectednode .remote-media__frame {
+      outline: 2px solid var(--tt-brand-color-500);
+      outline-offset: 2px;
+    }
+  }
+
+  .remote-media__frame {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem 0.875rem;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+    background: var(--muted);
+    color: var(--foreground);
+    font-size: 0.875rem;
+    line-height: 1.4;
+  }
+
+  .remote-media__icon {
+    display: grid;
+    flex-shrink: 0;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 9999px;
+    background: var(--background);
+    color: var(--muted-foreground);
+  }
+
+  .remote-media__body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+  }
+
+  .remote-media__title,
+  .remote-media__url {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .remote-media__title {
+    font-weight: 600;
+  }
+
+  .remote-media__url {
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+  }
+
+  .remote-media__load {
+    flex-shrink: 0;
+    padding: 0.375rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
+    background: var(--background);
+    color: var(--foreground);
+    font-family: inherit;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      background: var(--accent);
+      color: var(--accent-foreground);
+    }
+
+    &:disabled {
+      color: var(--muted-foreground);
+      cursor: default;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--ring);
+      outline-offset: 2px;
+    }
+  }
+}

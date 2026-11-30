@@ -2,7 +2,8 @@ name: Nightly
 
 # The test layers CI skips on pull requests, twice a day on main:
 #   pwa    service worker and offline tests against a production build,
-#          then the palette budget (contract A7) on the same build
+#          then the palette (contract A7) and "/" menu chunk budgets on
+#          the same build
 #   soak   Yjs reconnection soak, a quick multi-user soak and a 5-minute
 #          single-user soak against next dev
 #   load   the Yjs load harness (100 clients, both scenarios) against
@@ -110,6 +111,16 @@ jobs:
           bun playwright test --project=chromium tests/e2e/palette.spec.ts
           --grep "palette budget" --trace retain-on-failure
           --output test-results/palette-budget
+
+      # The "/" menu chunk and the group its loader fetches stay within 7 KB
+      # gz (tests/e2e/slash-menu.spec.ts), measured on the same build.
+      - name: Slash menu budget
+        if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
+        run: >-
+          SLASH_BUDGET=1 E2E_BASE_URL=http://localhost:3847 CI=
+          bun playwright test --project=chromium tests/e2e/slash-menu.spec.ts
+          --grep "slash budget" --trace retain-on-failure
+          --output test-results/slash-budget
 
       - name: Upload failure artifacts
         if: failure()
@@ -454,8 +465,12 @@ jobs:
     with:
       kills: 200
 
+  # A called workflow cannot ask for more than its caller grants, and the
+  # shell's `changes` job reads a pull request's files (pull-requests: read).
+  # tests/unit/ci/workflow-permissions.test.ts checks every such call.
   desktop-shell:
     name: Desktop shell (installers, electron specs)
     permissions:
       contents: read
+      pull-requests: read
     uses: ./.github/workflows/desktop-shell.yml
