@@ -40,6 +40,24 @@ describe("the import worker", () => {
     doc.destroy();
   });
 
+  test("the bytes are transferred to the worker, not copied", async () => {
+    converter = createConverter({ createWorker: spawn });
+    const bytes = enc("# Moved");
+    const result = await converter.convert("a.md", bytes);
+    expect(result.ok).toBe(true);
+    // A transferred buffer is detached on this side.
+    expect(bytes.byteLength).toBe(0);
+  });
+
+  test("a view into a larger buffer moves only its own bytes", async () => {
+    converter = createConverter({ createWorker: spawn });
+    const backing = enc("xx# Slice");
+    const view = backing.subarray(2);
+    const result = await converter.convert("a.md", view);
+    expect(result.ok && result.file.title).toBe("Slice");
+    expect(backing.byteLength).toBe(9);
+  });
+
   test("a pathological file is killed at the timeout; the next one converts", async () => {
     converter = createConverter({ createWorker: spawn, timeoutMs: 1_000 });
     const hostile = enc("*a ".repeat(Math.floor(MAX_MARKDOWN_FILE_BYTES / 3)));

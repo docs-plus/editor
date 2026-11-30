@@ -29,6 +29,7 @@ type WorkerLike = Pick<
 >;
 
 export type Converter = {
+  /** Takes ownership of `bytes`: they are transferred to the worker. */
   convert(name: string, bytes: Uint8Array): Promise<WorkerConvertResult>;
   /** Ends the worker (the window closed, or after a batch). */
   dispose(): void;
@@ -79,8 +80,17 @@ export function createConverter({
       }, timeoutMs);
       current.addEventListener("message", onMessage as EventListener);
       current.addEventListener("error", onError);
-      // A copy goes to the worker; the caller keeps its bytes.
-      current.postMessage({ id, name, bytes } satisfies ConvertWorkerRequest);
+      // The bytes move to the worker (transferred, not copied): the caller
+      // hands them over and must not read them again. A view into a larger
+      // buffer is cut out first, so only the file itself moves.
+      const whole =
+        bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+          ? bytes
+          : bytes.slice();
+      current.postMessage(
+        { id, name, bytes: whole } satisfies ConvertWorkerRequest,
+        [whole.buffer as ArrayBuffer],
+      );
     });
 
   return {

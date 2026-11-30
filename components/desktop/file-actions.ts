@@ -110,14 +110,13 @@ export async function runImportJob(
     }
     try {
       const bytes = await files.read(job.jobId, file.index);
+      // The bytes move to the import worker; keep only their size.
+      const size = bytes.byteLength;
       const converted = await converter.convert(file.name, bytes);
       if (!converted.ok) {
         outcome.problems.push({
           name: file.name,
-          message: problemMessage(
-            { name: file.name, size: bytes.byteLength },
-            converted.failure,
-          ),
+          message: problemMessage({ name: file.name, size }, converted.failure),
         });
         continue;
       }
