@@ -27,16 +27,19 @@ in any document (details E5, languages design §4.7).
 - **Editor:** pasted HTML keeps a direction only where it overrides the
   text (Google Docs marks every paragraph `ltr`). Code stays left to
   right inside right-to-left text, and lists, quotes, table headers and
-  collaborators' caret flags use logical CSS.
+  collaborators' caret flags use logical CSS. Outline titles are isolated
+  (`<bdi>`), so a Persian heading reads right to left in the outline too.
 - **Schema:** `dir` (default `null`, never stored until set) on
   paragraphs, headings, quotes, the three lists and their items, and
   table cells and headers; the snapshot and the headless schema follow.
-  No client schema bump: an older open tab drops a stored direction only
-  from a block it edits (no content loss, no freeze), and Hocus's ingress
-  checks names, not attributes.
-- **Editor chunk:** +1,167 B gz against P2.13's 350 B ledger line (the
+  No client schema bump: an older open tab drops a stored direction from
+  the block it edits and the containers around it (its list item, the
+  list and any enclosing quote), keeping the text and never freezing, and
+  Hocus's ingress checks names, not attributes. Markdown export drops
+  `dir`.
+- **Editor chunk:** +1,187 B gz against P2.13's 350 B ledger line (the
   direction actions' three icons sit in the eager registry);
-  `EDITOR_CHUNK_LEDGER_BYTES` rises by the 817 B over, to 3,107 B.
+  `EDITOR_CHUNK_LEDGER_BYTES` rises by the 837 B over, to 3,127 B.
 - **Tests:** `rtl-blocks.spec.ts` on `chromium` and `firefox` (P2.13's
   exit, test strategy Q7), with the Persian letter-spacing check (both
   engines keep joined letters together, so no CSS rule is needed); unit

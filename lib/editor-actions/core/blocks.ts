@@ -352,7 +352,9 @@ export function blockDirOf(ctx: Ctx): BlockDir {
 /**
  * Sets (or, for "auto", clears) `dir` on every block in the selection that
  * has one: text blocks and their lists, items, quotes and cells, so a
- * list's markers move with its text. One transaction, one undo step.
+ * list's markers move with its text. The selection's ancestors count, so
+ * in a nested list it reaches the outermost list. One transaction, one
+ * undo step.
  */
 export function setBlockDir(editor: Editor, value: BlockDir): boolean {
   const dir = value === "auto" ? null : value;
