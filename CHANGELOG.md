@@ -13,26 +13,36 @@ since the previous tag.
 
 - **Web, desktop:** a text paste that looks like Markdown no longer parses
   on the main thread. It is held back, converted in a Web Worker on the
-  headless schema (`lib/markdown/paste-worker.ts`), and inserted when the
-  worker answers within 150 ms, at the original selection mapped through
-  any edits since (a collaborator's included), as one undo step: the
-  paste is replayed through ProseMirror's `pasteText`, so `transformPasted`
-  and the title paste handler run as for any paste. Late, failed or
-  declined, it pastes as plain text. ⌘⇧V never waits. Text with inline
+  headless schema (`lib/markdown/paste-worker.ts`), checked against the
+  editor's schema, and inserted when the worker answers within 150 ms, as
+  one undo step: the paste is replayed through ProseMirror's `pasteText`,
+  so `transformPasted` and the title paste handler run as for any paste.
+  It lands at the original selection mapped through any edits since: what
+  is typed (or a split with Enter) during the wait goes after it, and a
+  collaborator's insert at the selection's edge is kept. Late, failed,
+  declined, invalid, or after the editor became read-only: plain text, or
+  nothing when read-only. ⌘⇧V never waits. Text with inline
   HTML (`<sup>`) is still parsed on the main thread, under the same guard,
   because a worker has no `DOMParser`.
 - **Web, desktop:** the worker is built outside Next.js
   (`scripts/build-workers.ts`, run on `bun install`, `bun run dev`,
   `bun run build`, `make dev` and the desktop build) into
-  `public/workers/markdown-paste.js` (about 256 KB gz, fetched when the
-  browser is first idle). Through `new Worker(new URL(…))` Turbopack
-  re-chunked the editor group around the modules the worker shares with
-  it: +117 KB gz of first load, measured. Editor chunk +14 B gz (ledger
-  line). A worker still starting up is never killed by the deadline, so a
-  slow device's first pastes fall back to plain text until it is warm.
+  `public/workers/markdown-paste.<content hash>.js` (about 256 KB gz),
+  fetched on the first paste that looks like Markdown, which may wait up
+  to 1.5 s for it once. `next.config.ts` puts the URL in the build from
+  the manifest; earlier versions are kept so pages of the previous build
+  find theirs across a deploy; the service worker caches it like
+  `/_next/static`, so paste works offline once it has loaded. Through
+  `new Worker(new URL(…))` Turbopack re-chunked the editor group around
+  the modules the worker shares with it: +117 KB gz of first load,
+  measured. Editor chunk +14 B gz (ledger line). A worker still starting
+  up is never killed by the deadline.
 - **Tests:** unit tests for the worker client (deadline, a stuck or
-  missing worker, the real worker on the headless schema) and the paste
-  hook (held back, then converted; edits during the conversion; ⌘⇧V). The
+  missing worker, the cold deadline, the real worker on the headless
+  schema), the paste hook (held back, then converted; an edit before the
+  caret, typing, a split and a collaborator's edge inserts during the
+  conversion; read-only meanwhile; an invalid slice; ⌘⇧V), and the
+  service worker's routing of hashed workers. The
   e2e spec checks that every pathological shape's paste event blocks under
   50 ms and is decided within 250 ms, that ordinary Markdown converts as
   one undo step, and that ⌘⇧V is immediate.
