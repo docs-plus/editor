@@ -12,8 +12,16 @@
  * the session first and switches the editor only once it loaded, so a
  * document another window holds (`already_open`: main brings that window
  * forward) or one that is gone never replaces what this window shows.
- * Window tabs, Back and Forward come with the window chrome (P2.9a); until
- * then "open in a new tab" opens in this window.
+ * Window tabs, Back and Forward come later; until then "open in a new
+ * tab" opens in this window.
+ *
+ * The packaged app passes {@link WindowChrome} (P2.9a): the title bar row,
+ * the native menu's intents and state, the window title, and ⌘ / Ctrl +
+ * wheel for Text size (`window-chrome.ts`).
+ *
+ * No Playground row yet: the desktop Playground is OB1's fixed teaching
+ * document (onboarding design §1.3, UX §4.5), not the sandbox's generator,
+ * whose remote images would break the offline rule.
  */
 import "./desktop-shell.css";
 
@@ -21,13 +29,16 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 
 import { DocumentEditor } from "@/components/document-editor/document-editor";
+import type { ImageStoreHost } from "@/components/document-editor/image-store-host";
 import {
+  type LibraryFileActions,
   type LibraryPlace,
   LibraryProvider,
   useLibrary,
@@ -37,14 +48,29 @@ import { LibrarySidebar } from "@/components/library/library-sidebar";
 import { PageFrame } from "@/components/prefs/page-frame";
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import { announce } from "@/lib/announce";
-import { FileTextIcon, PanelLeftIcon } from "@/lib/icons";
+import { FileTextIcon } from "@/lib/icons";
 import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
 import { entryTitle } from "@/lib/library/tree-rows";
+import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
 import type { LibraryIndex } from "@/lib/platform/document-index";
+import { subscribePrefs } from "@/lib/prefs/store-web";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
+import { subscribeChoices } from "@/lib/remembered-choice";
 import { isMac } from "@/lib/shortcuts";
+
+import { DesktopTitlebar } from "./desktop-titlebar";
+import type { ImportProblem } from "./file-actions";
+import type { OpenOutcome } from "./restore-version";
+import {
+  installSettingsKey,
+  installWheelTextSize,
+  menuStateOf,
+  runMenuIntent,
+  type WindowChrome,
+  windowTitle,
+} from "./window-chrome";
 
 /** Below this width the sidebar is an overlay (UX §4.5). */
 const NARROW = 720;
@@ -68,7 +94,30 @@ export interface DesktopShellProps {
   loaded: Promise<void>;
   /** Opens a document in its own window (`app.openWindow`). */
   openInNewWindow(id: string): void;
+  /** The native window chrome (the packaged app only). */
+  chrome?: WindowChrome;
+  /** Import, export, daily snapshots and Show in Finder (P2.8b). */
+  files?: DesktopFiles;
+  /**
+   * The window now shows `id`, or a list when null (`app.showDocument`),
+   * so a reload or a renderer crash reopens what it shows rather than the
+   * window's first document.
+   */
+  showDocument?(id: string | null): void;
+  /** The library's image store (P2.6b): `asset:` images and stored uploads. */
+  images?: ImageStoreHost;
 }
+
+type FileModules = [
+  typeof import("./file-actions"),
+  typeof import("./file-dialogs"),
+  typeof import("@/lib/import/convert-client"),
+];
+
+type FileDialog =
+  | { kind: "problems"; problems: ImportProblem[]; total: number }
+  | { kind: "snapshots"; docId: string; title: string }
+  | null;
 
 function readLastDoc(): string | null {
   try {
@@ -139,18 +188,40 @@ function isNewDocumentKey(event: KeyboardEvent, mac: boolean): boolean {
 }
 
 export function DesktopShell(props: DesktopShellProps) {
-  const { session, index, initialDocId, written, loaded, openInNewWindow } =
-    props;
+  const {
+    session,
+    index,
+    initialDocId,
+    written,
+    loaded,
+    openInNewWindow,
+    chrome = null,
+    files,
+    showDocument,
+    images,
+  } = props;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  /** Wide windows: the person hid the sidebar (the title bar's ▤, ⌃⌘S). */
+  const [sidebarHidden, setSidebarHidden] = useState(false);
   const [view, setView] = useState<DesktopView>({ kind: "none" });
+  /**
+   * The document this window shows, set with every view change before the
+   * render, so a restore can tell the person moved on (#216 review).
+   */
+  const shownDoc = useRef<string | null>(null);
   /** The latest open wins: an older one that finishes later is dropped. */
   const serial = useRef(0);
   /** The person opened something: the first-place fallback stands down. */
   const acted = useRef(false);
 
+  /**
+   * Opens `id` in this window. "superseded" when a newer open replaced
+   * this one before it finished (#216 review): the caller must not act on
+   * what is on screen then.
+   */
   const openDocument = useCallback(
-    async (id: string): Promise<boolean> => {
+    async (id: string): Promise<OpenOutcome> => {
       serial.current += 1;
       const mine = serial.current;
       // A document created a moment ago is written first (`index.create`
@@ -159,19 +230,21 @@ export function DesktopShell(props: DesktopShellProps) {
       const result = await loadThrough(session, id);
       if (!result.ok) {
         // `already_open`: main brought the window that has it forward.
-        if (result.code !== "already_open" && mine === serial.current)
-          announce("Couldn't open that document.");
-        return false;
+        if (result.code === "already_open") return "already_open";
+        if (mine === serial.current) announce("Couldn't open that document.");
+        return mine === serial.current ? "failed" : "superseded";
       }
       // The editor opens its own handle on the same session; this one
       // goes once it has (release waits a second before closing).
       requestAnimationFrame(() => result.handle.release());
-      if (mine !== serial.current) return true;
+      if (mine !== serial.current) return "superseded";
       writeLastDoc(id);
+      shownDoc.current = id;
+      showDocument?.(id);
       setView({ kind: "doc", id });
-      return true;
+      return "opened";
     },
-    [session, written],
+    [session, written, showDocument],
   );
 
   // The first place: main's document, else the last one shown, else a
@@ -182,7 +255,7 @@ export function DesktopShell(props: DesktopShellProps) {
       const settled = () => cancelled || acted.current;
       for (const id of new Set([initialDocId, readLastDoc()])) {
         if (settled()) return;
-        if (id && (await openDocument(id))) return;
+        if (id && (await openDocument(id)) === "opened") return;
       }
       await loaded.catch(() => undefined);
       if (settled()) return;
@@ -214,7 +287,7 @@ export function DesktopShell(props: DesktopShellProps) {
       }
       if (narrow) setSidebarOpen(false);
       void openDocument(id).then((opened) => {
-        if (!opened) return;
+        if (opened !== "opened") return;
         // After an open, focus goes to the editor (UX §8.2).
         requestAnimationFrame(() =>
           requestAnimationFrame(() =>
@@ -228,12 +301,152 @@ export function DesktopShell(props: DesktopShellProps) {
     [narrow, openDocument, openInNewWindow],
   );
 
+  // File operations (P2.8b): the flows and dialogs are one lazy chunk,
+  // fetched on first use.
+  const [fileDialog, setFileDialog] = useState<FileDialog>(null);
+  const [dialogs, setDialogs] = useState<FileModules[1] | null>(null);
+  const fileModules = useRef<Promise<FileModules> | null>(null);
+  const loadFileModules = useCallback(() => {
+    fileModules.current ??= Promise.all([
+      import("./file-actions"),
+      import("./file-dialogs"),
+      import("@/lib/import/convert-client"),
+    ]).then((modules) => {
+      setDialogs(modules[1]);
+      return modules;
+    });
+    return fileModules.current;
+  }, []);
+
+  const runImport = useCallback(
+    async (job: ImportJob, folderId: string | null) => {
+      if (!files) return;
+      acted.current = true;
+      const [actions, , convert] = await loadFileModules();
+      const converter = convert.createImportConverter();
+      const outcome = await actions
+        .runImportJob(files, job, folderId, converter)
+        .finally(() => converter.dispose());
+      if (outcome.problems.length > 0) {
+        setFileDialog({
+          kind: "problems",
+          problems: outcome.problems,
+          total: job.files.length,
+        });
+      } else {
+        const message = actions.importedMessage(outcome);
+        if (message) announce(message);
+      }
+      // One document (or the one you already had) opens in this window.
+      const single =
+        outcome.imported.length + outcome.existing.length === 1
+          ? (outcome.imported[0]?.id ?? outcome.existing[0])
+          : null;
+      if (single) await openDocument(single);
+    },
+    [files, loadFileModules, openDocument],
+  );
+
+  const fileActions = useMemo<LibraryFileActions | null>(() => {
+    if (!files) return null;
+    return {
+      importFiles: (folderId) => {
+        void files
+          .pickImport()
+          .then((job) => (job ? runImport(job, folderId) : undefined))
+          .catch(() => announce("Couldn't import those files."));
+      },
+      exportDocument: (id, format) => {
+        void (async () => {
+          const [actions] = await loadFileModules();
+          const library = index.snapshot();
+          const entry = library.items.find((doc) => doc.id === id);
+          const title = entry ? entryTitle(entry) : "Untitled";
+          const opened = await loadThrough(session, id);
+          if (!opened.ok) {
+            announce(
+              opened.code === "already_open"
+                ? `“${title}” is open in another window. Export it from there.`
+                : "Couldn't export that document.",
+            );
+            return;
+          }
+          try {
+            const tagNames = new Map(
+              library.tags.map((tag) => [tag.id, tag.name]),
+            );
+            const request = actions.exportRequest(
+              id,
+              opened.handle.doc,
+              format,
+              {
+                title,
+                tags: (entry?.tagIds ?? [])
+                  .map((tagId) => tagNames.get(tagId))
+                  .filter((name): name is string => Boolean(name)),
+                createdAt: entry?.createdAt ?? null,
+                modifiedAt: entry?.modifiedAt ?? null,
+              },
+            );
+            const saved = await files.exportFile(request);
+            if (saved.saved) {
+              announce(`Exported “${saved.name}”.`, {
+                action: {
+                  label: actions.revealLabel(),
+                  run: () => void files.reveal({ token: saved.token }),
+                },
+              });
+            }
+          } catch {
+            announce(`Couldn't export “${title}”.`);
+          } finally {
+            opened.handle.release();
+          }
+        })();
+      },
+      openSnapshots: (id) => {
+        void loadFileModules().then(() => {
+          const entry = index.snapshot().items.find((doc) => doc.id === id);
+          setFileDialog({
+            kind: "snapshots",
+            docId: id,
+            title: entry ? entryTitle(entry) : "",
+          });
+        });
+      },
+    };
+  }, [files, index, loadFileModules, runImport, session]);
+
+  // Files opened with the app (Open With, argv): main keeps them as jobs
+  // until this window takes them, at start and on each nudge.
+  useEffect(() => {
+    if (!files) return;
+    const take = () => {
+      void files.takeOffered().then(
+        async (jobs) => {
+          for (const job of jobs) await runImport(job, null);
+        },
+        () => undefined,
+      );
+    };
+    take();
+    return files.onImportRequested(take);
+  }, [files, runImport]);
+
+  // A list (Recent, Trash…): main forgets the document, so a reload or a
+  // crash doesn't bring back one the person has left.
+  const showingList = view.kind === "place";
+  useEffect(() => {
+    if (showingList) showDocument?.(null);
+  }, [showingList, showDocument]);
+
   const onOpenPlace = useCallback(
     (place: LibraryPlace, _target: OpenTarget) => {
       acted.current = true;
       serial.current += 1;
       // A list opened from the keyboard takes focus.
       const focus = document.activeElement?.matches(":focus-visible") ?? false;
+      shownDoc.current = null;
       setView({ kind: "place", place, focus });
       if (narrow) setSidebarOpen(false);
     },
@@ -247,30 +460,188 @@ export function DesktopShell(props: DesktopShellProps) {
         onOpenDocument={onOpenDocument}
         onOpenPlace={onOpenPlace}
         activeDocumentId={view.kind === "doc" ? view.id : null}
+        fileActions={fileActions}
       >
         <ShellLayout
           view={view}
+          images={images}
           narrow={narrow}
           sidebarOpen={sidebarOpen}
           setSidebarOpen={setSidebarOpen}
+          sidebarHidden={sidebarHidden}
+          setSidebarHidden={setSidebarHidden}
+          chrome={chrome}
         />
+        {dialogs && files && fileDialog?.kind === "problems" ? (
+          <dialogs.ImportProblemsDialog
+            problems={fileDialog.problems}
+            total={fileDialog.total}
+            onClose={() => setFileDialog(null)}
+          />
+        ) : null}
+        {dialogs && files && fileDialog?.kind === "snapshots" ? (
+          <dialogs.SnapshotsDialog
+            files={files}
+            docId={fileDialog.docId}
+            title={fileDialog.title}
+            onClose={() => setFileDialog(null)}
+            onRestore={({ date, json }) => {
+              const { docId, title } = fileDialog;
+              acted.current = true;
+              void import("./restore-version").then(({ restoreVersion }) =>
+                restoreVersion({
+                  docId,
+                  title,
+                  date,
+                  json,
+                  open: openDocument,
+                  isCurrent: () => shownDoc.current === docId,
+                }),
+              );
+            }}
+          />
+        ) : null}
       </LibraryProvider>
     </DocSessionProvider>
   );
 }
 
+/** The window's title: the document's, or the list's. */
+function useViewTitle(view: DesktopView): string {
+  const { snapshot } = useLibrary();
+  if (view.kind === "place") return placeTitle(view.place, snapshot);
+  if (view.kind === "doc") {
+    const entry =
+      snapshot.items.find((doc) => doc.id === view.id) ??
+      snapshot.trashed?.find((doc) => doc.id === view.id);
+    return entry ? entryTitle(entry) : "";
+  }
+  return "TinyDocy";
+}
+
+/**
+ * The native menu's side of this window: runs its intents, and tells main
+ * what it shows (check marks, radios, enablement) whenever that changes.
+ */
+function useNativeMenu(
+  chrome: WindowChrome | null,
+  shell: {
+    hasDoc: boolean;
+    sidebarShown: boolean;
+    /** File › Import… works here (P2.8b's file actions exist). */
+    canImport: boolean;
+    newDocument(): void;
+    quickOpen(): void;
+    importFiles(): void;
+    toggleSidebar(): void;
+  },
+): void {
+  const latest = useRef(shell);
+  latest.current = shell;
+
+  useEffect(() => {
+    if (!chrome) return;
+    return chrome.onMenuIntent((intent) =>
+      runMenuIntent(intent, {
+        newDocument: () => latest.current.newDocument(),
+        quickOpen: () => latest.current.quickOpen(),
+        importFiles: () => latest.current.importFiles(),
+        toggleSidebar: () => latest.current.toggleSidebar(),
+      }),
+    );
+  }, [chrome]);
+
+  const { hasDoc, sidebarShown, canImport } = shell;
+  useEffect(() => {
+    if (!chrome) return;
+    let sent = "";
+    const report = () => {
+      const state = menuStateOf({
+        hasDoc,
+        sidebar: sidebarShown,
+        canImport,
+      });
+      const json = JSON.stringify(state);
+      if (json === sent) return;
+      sent = json;
+      chrome.reportMenuState(state);
+    };
+    report();
+    const offPrefs = subscribePrefs(report);
+    const offChoices = subscribeChoices(report);
+    // Reading mode is an attribute on <html> (`lib/prefs/reading-mode`).
+    const observer = new MutationObserver(report);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-reading"],
+    });
+    return () => {
+      offPrefs();
+      offChoices();
+      observer.disconnect();
+    };
+  }, [chrome, hasDoc, sidebarShown, canImport]);
+
+  useEffect(() => (chrome ? installWheelTextSize() : undefined), [chrome]);
+  useEffect(
+    () =>
+      chrome
+        ? installSettingsKey(
+            () => chrome.openSettings(),
+            chrome.platform === "darwin",
+          )
+        : undefined,
+    [chrome],
+  );
+}
+
 function ShellLayout({
   view,
+  images,
   narrow,
   sidebarOpen,
   setSidebarOpen,
+  sidebarHidden,
+  setSidebarHidden,
+  chrome,
 }: {
   view: DesktopView;
+  images?: ImageStoreHost;
   narrow: boolean;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
+  sidebarHidden: boolean;
+  setSidebarHidden: (hidden: boolean) => void;
+  chrome: WindowChrome | null;
 }) {
-  const { actions } = useLibrary();
+  const { actions, fileActions } = useLibrary();
+  const showSidebar = narrow ? sidebarOpen : !sidebarHidden;
+  const toggleSidebar = useCallback(() => {
+    if (narrow) setSidebarOpen(!sidebarOpen);
+    else setSidebarHidden(!sidebarHidden);
+  }, [narrow, sidebarOpen, sidebarHidden, setSidebarOpen, setSidebarHidden]);
+  const title = useViewTitle(view);
+  const platform = chrome?.platform ?? null;
+
+  useEffect(() => {
+    if (platform) document.title = windowTitle(title, platform);
+  }, [platform, title]);
+
+  useNativeMenu(chrome, {
+    hasDoc: view.kind === "doc",
+    sidebarShown: showSidebar,
+    canImport: fileActions?.importFiles !== undefined,
+    newDocument: () => actions.createDocumentHere(),
+    quickOpen: () => actions.openQuickOpen(),
+    // Into the folder on screen, else the library's top level (P2.8b).
+    importFiles: () =>
+      fileActions?.importFiles?.(
+        view.kind === "place" && view.place.kind === "folder"
+          ? view.place.id
+          : null,
+      ),
+    toggleSidebar,
+  });
 
   useEffect(() => {
     const stop = trackRegionFocus(document.body);
@@ -297,21 +668,23 @@ function ShellLayout({
     };
   }, [actions, narrow, sidebarOpen, setSidebarOpen]);
 
-  const showSidebar = !narrow || sidebarOpen;
+  // Linux keeps its native frame: the row appears only when narrow, as in
+  // the dev bridge.
+  const titlebar = (platform !== null && platform !== "linux") || narrow;
   return (
-    <div className="dk-shell" data-narrow={narrow ? "" : undefined}>
-      {narrow ? (
-        <div className="dk-topbar">
-          <button
-            type="button"
-            className="dk-toggle"
-            aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-            aria-expanded={sidebarOpen}
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-          >
-            <PanelLeftIcon aria-hidden="true" />
-          </button>
-        </div>
+    <div
+      className="dk-shell"
+      data-narrow={narrow ? "" : undefined}
+      data-platform={platform ?? undefined}
+    >
+      {titlebar ? (
+        <DesktopTitlebar
+          platform={platform ?? "linux"}
+          chrome={chrome}
+          title={platform === null || platform === "linux" ? "" : title}
+          sidebarShown={showSidebar}
+          onToggleSidebar={toggleSidebar}
+        />
       ) : null}
       <div className="dk-body">
         {showSidebar ? (
@@ -328,19 +701,25 @@ function ShellLayout({
           aria-label="Document"
           data-view={view.kind}
         >
-          <MainArea view={view} />
+          <MainArea view={view} images={images} />
         </section>
       </div>
       {view.kind === "doc" ? null : (
         // The editor shows notices itself; lists and empty states get the
         // same pill here (Undo after a move or a trash).
-        <StatusPill placement="desktop" />
+        <StatusPill placement="shell" />
       )}
     </div>
   );
 }
 
-function MainArea({ view }: { view: DesktopView }): ReactNode {
+function MainArea({
+  view,
+  images,
+}: {
+  view: DesktopView;
+  images?: ImageStoreHost;
+}): ReactNode {
   const { snapshot } = useLibrary();
   if (view.kind === "place") {
     return (
@@ -367,16 +746,21 @@ function MainArea({ view }: { view: DesktopView }): ReactNode {
               : "This document is in Trash. Restore it to keep editing."}
           </p>
         ) : null}
-        <PageFrame>
-          {({ readOnly, outlineOverlay }) => (
-            <DocumentEditor
-              key={view.id}
-              documentId={view.id}
-              readOnly={readOnly || trashed}
-              outlineOverlay={outlineOverlay}
-            />
-          )}
-        </PageFrame>
+        {/* Binds the editor to its document for Restore This Version
+            (`restore-version.ts`); `display: contents` keeps the layout. */}
+        <div className="dk-doc" data-document-id={view.id}>
+          <PageFrame>
+            {({ readOnly, outlineOverlay }) => (
+              <DocumentEditor
+                key={view.id}
+                documentId={view.id}
+                readOnly={readOnly || trashed}
+                outlineOverlay={outlineOverlay}
+                images={images}
+              />
+            )}
+          </PageFrame>
+        </div>
       </>
     );
   }

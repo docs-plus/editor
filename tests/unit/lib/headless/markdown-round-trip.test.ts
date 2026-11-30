@@ -383,6 +383,17 @@ describe("documented degradations", () => {
     );
   });
 
+  it("drops a stored direction (Markdown has no dir; the text decides again)", () => {
+    const rtl = (text: string): JSONContent => ({
+      type: "paragraph",
+      attrs: { dir: "rtl" },
+      content: [{ type: "text", text }],
+    });
+    expect(
+      importedBlocks(rtl("Next.js در ایران")).map((block) => block.attrs?.dir),
+    ).toEqual([null]);
+  });
+
   it("keeps a heading ending in ` #`", () => {
     const heading: JSONContent = {
       type: "heading",
@@ -483,7 +494,7 @@ describe("documented degradations", () => {
     expect(table.content?.[1]?.content?.[0]?.content).toEqual([
       {
         type: "paragraph",
-        attrs: { textAlign: null },
+        attrs: { dir: null, textAlign: null },
         content: [
           { type: "text", text: "one" },
           { type: "hardBreak" },
@@ -545,6 +556,20 @@ describe("exportMarkdown", () => {
     expect(markdown).not.toContain("secret comment");
     expect(markdown).not.toContain("s3cr3t-token");
   });
+
+  // The body loses only the trailing node's newlines: a trailing no-break
+  // or ideographic space is content (`trimEnd()` would drop it).
+  for (const [name, space] of [
+    ["no-break", "\u00a0"],
+    ["ideographic", "\u3000"],
+  ]) {
+    it(`keeps the ${name} space that ends the document`, () => {
+      const doc = paragraphs(`x${space}`);
+      const { markdown, imported } = roundTrip(doc);
+      expect(markdown.endsWith(`x${space}\n`)).toBe(true);
+      expect(canonical(imported.doc)).toEqual(canonical(doc));
+    });
+  }
 
   it("exports a never-opened (empty) document", () => {
     expect(exportMarkdown(new Y.Doc(), { tags: [] })).toBe(

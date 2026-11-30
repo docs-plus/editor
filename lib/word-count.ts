@@ -31,18 +31,23 @@ type Segment = { segment: string; isWordLike?: boolean };
  * inside a Persian word, CJK splits by dictionary) and characters by
  * grapheme (one emoji sequence is one character). Older engines without
  * it count runs of non-space as words and code points as characters.
+ * Iterated, never spread: a long document has a segment per character.
  */
-function segments(text: string, granularity: "word" | "grapheme"): Segment[] {
+function* segments(
+  text: string,
+  granularity: "word" | "grapheme",
+): Generator<Segment> {
   if (typeof Intl.Segmenter === "function") {
-    return [...new Intl.Segmenter(undefined, { granularity }).segment(text)];
+    yield* new Intl.Segmenter(undefined, { granularity }).segment(text);
+    return;
   }
   if (granularity === "grapheme") {
-    return [...text].map((segment) => ({ segment }));
+    for (const segment of text) yield { segment };
+    return;
   }
-  return (text.match(/\S+/g) ?? []).map((segment) => ({
-    segment,
-    isWordLike: /[\p{L}\p{N}]/u.test(segment),
-  }));
+  for (const [segment] of text.matchAll(/\S+/g)) {
+    yield { segment, isWordLike: /[\p{L}\p{N}]/u.test(segment) };
+  }
 }
 
 /** Counts plain text; `\n` marks a block break and is never a character. */

@@ -670,7 +670,12 @@ test.describe("on a 375px touch phone", () => {
   for (const mode of ["light", "dark", "forced"] as const) {
     test(`colour and size apply from the sheet with 44×44 targets (${mode})`, async ({
       page,
+      browserName,
     }) => {
+      test.skip(
+        mode === "forced" && browserName !== "chromium",
+        NO_FORCED_COLOURS,
+      );
       if (mode === "forced")
         await page.emulateMedia({ forcedColors: "active" });
       else await setTheme(page, mode);

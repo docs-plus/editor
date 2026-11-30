@@ -186,7 +186,7 @@ describe("Markdown paste against the production schema", () => {
         expect(bodyAfterHtmlPaste(`<p>a</p>${iframe}`)).toEqual([
           {
             type: "paragraph",
-            attrs: { textAlign: null },
+            attrs: { dir: null, textAlign: null },
             content: [{ type: "text", text: "a" }],
           },
         ]);

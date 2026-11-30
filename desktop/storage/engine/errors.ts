@@ -24,6 +24,9 @@ export const STORAGE_ERROR_CODES = [
   "import_too_large",
   "unknown_schema",
   "document_too_large",
+  // The image store (P2.6b): `BlobStoreError` codes in `lib/platform/blob-store.ts`.
+  "invalid_image",
+  "too_large",
 ] as const;
 
 export type StorageErrorCode = (typeof STORAGE_ERROR_CODES)[number];

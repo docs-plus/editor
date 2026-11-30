@@ -30,7 +30,7 @@
       "marks": "_",
       "inline": false,
       "atom": false,
-      "attrs": []
+      "attrs": ["dir"]
     },
     "bulletList": {
       "content": "listItem+",
@@ -38,7 +38,7 @@
       "marks": "_",
       "inline": false,
       "atom": false,
-      "attrs": []
+      "attrs": ["dir"]
     },
     "codeBlock": {
       "content": "text*",
@@ -70,7 +70,7 @@
       "marks": "_",
       "inline": false,
       "atom": false,
-      "attrs": ["data-toc-id", "id", "level", "textAlign"]
+      "attrs": ["data-toc-id", "dir", "id", "level", "textAlign"]
     },
     "horizontalRule": {
       "content": "",
@@ -114,7 +114,7 @@
       "marks": "_",
       "inline": false,
       "atom": false,
-      "attrs": []
+      "attrs": ["dir"]
     },
     "loom": {
       "content": "",
@@ -151,7 +151,7 @@
       "marks": "_",
       "inline": false,
       "atom": false,
-      "attrs": ["start", "type"]
+      "attrs": ["dir", "start", "type"]
     },
     "paragraph": {
       "content": "inline*",
@@ -159,7 +159,7 @@
       "marks": "_",
       "inline": false,
       "atom": false,
-      "attrs": ["textAlign"]
+      "attrs": ["dir", "textAlign"]
     },
     "soundcloud": {
       "content": "",
@@ -234,7 +234,7 @@
       "marks": "_",
       "inline": false,
       "atom": false,
-      "attrs": ["align", "colspan", "colwidth", "rowspan"]
+      "attrs": ["align", "colspan", "colwidth", "dir", "rowspan"]
     },
     "tableHeader": {
       "content": "block+",
@@ -242,7 +242,7 @@
       "marks": "_",
       "inline": false,
       "atom": false,
-      "attrs": ["align", "colspan", "colwidth", "rowspan"]
+      "attrs": ["align", "colspan", "colwidth", "dir", "rowspan"]
     },
     "tableRow": {
       "content": "(tableCell | tableHeader)*",
@@ -258,7 +258,7 @@
       "marks": "_",
       "inline": false,
       "atom": false,
-      "attrs": ["checked"]
+      "attrs": ["checked", "dir"]
     },
     "taskList": {
       "content": "taskItem+",
@@ -266,7 +266,7 @@
       "marks": "_",
       "inline": false,
       "atom": false,
-      "attrs": []
+      "attrs": ["dir"]
     },
     "text": {
       "content": "",

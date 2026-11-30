@@ -27,6 +27,11 @@ extraResources:
     filter:
       - "**/*"
       - "!*.bdic"
+  # The bundled page fonts' OFL notices (lib/font-notices.ts).
+  - from: ../resources/fonts
+    to: licenses/fonts
+    filter:
+      - "**/*"
 
 # Electron fuses (plan §7), flipped in the packaged binary and read back by
 # check-fuses.ts in CI. EnableNodeCliInspectArguments is off in every

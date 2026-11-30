@@ -9,9 +9,17 @@
  * No `node:*` imports: the dev storage host and unit tests dispatch to a
  * `Library` in-process with {@link dispatch}.
  */
+import { checkImport } from "@/lib/doc-migrations/import-guard";
+
+import type { PutAssetInput } from "./engine/assets";
 import type { AppendInput, LoadedContent } from "./engine/content";
 import type { DerivedRows } from "./engine/derive";
-import { type StorageErrorEnvelope, toEnvelope } from "./engine/errors";
+import type { ImportDocInput } from "./engine/docs-copy";
+import {
+  StorageError,
+  type StorageErrorEnvelope,
+  toEnvelope,
+} from "./engine/errors";
 import type { FolderMoveItem } from "./engine/folders";
 import type { Library, LibraryStatus } from "./engine/library";
 import type {
@@ -132,8 +140,39 @@ export type StorageOps = {
   listDailyCopies: { args: Record<string, never>; result: string[] };
   readDailyCopy: { args: { date: string; docId: string }; result: Uint8Array };
   stats: { args: Record<string, never>; result: ReturnType<Library["stats"]> };
+  // Settings (P2.9b): main's preferences and Back up now.
+  readPrefs: { args: None; result: string | null };
+  writePrefs: { args: { json: string }; result: null };
+  /** Starts today's copy now in the copy thread; `started` false if one runs. */
+  backupNow: { args: None; result: { started: boolean } };
+  // Single-file import (P2.8b).
+  importDoc: {
+    args: { input: ImportDocInput; state: Uint8Array };
+    result: Out<"importDoc">;
+  };
+  findLineage: { args: { lineage: string }; result: Out<"findLineage"> };
+  docIdentity: { args: { docId: string }; result: Out<"docIdentity"> };
   /** The quit flush's last step: checkpoint, clear `unclean_exit`, close. */
   shutdown: { args: Record<string, never>; result: null };
+  // Images (P2.6b): main has checked the window holds `docId`.
+  putAsset: {
+    args: { owner: string; input: PutAssetInput };
+    result: { hex: string };
+  };
+  hasAssets: { args: { hexes: string[] }; result: string[] };
+  recountAssets: {
+    args: { docId: string; owner: string; hexes: string[] };
+    result: null;
+  };
+  /** Tests and the dev host; the worker collects on its own idle passes. */
+  readAsset: {
+    args: { hex: string };
+    result: { bytes: Uint8Array; mime: string } | null;
+  };
+  gcAssets: {
+    args: { now?: number; graceMs?: number };
+    result: { deleted: number; bytes: number; orphans: number };
+  };
 };
 
 export type StorageOp = keyof StorageOps;
@@ -297,9 +336,43 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.readDailyCopy(request.args.date, request.args.docId);
     case "stats":
       return library.stats();
+    case "readPrefs":
+      return library.readPrefs();
+    case "writePrefs":
+      return library.writePrefs(request.args.json);
+    case "backupNow":
+      // The worker runs it in its copy thread (`worker.ts`); a host with no
+      // copy thread (the dev storage host) has no backups to take.
+      return { started: false };
+    case "importDoc": {
+      // The import guard (P2.6) before anything is written: size, Yjs,
+      // and only node, mark and root names this build knows.
+      const verdict = checkImport(request.args.state);
+      if (!verdict.ok) throw new StorageError(verdict.code, verdict.code);
+      return library.importDoc(request.args.input, request.args.state);
+    }
+    case "findLineage":
+      return library.findLineage(request.args.lineage);
+    case "docIdentity":
+      return library.docIdentity(request.args.docId);
     case "shutdown":
       library.shutdown();
       return null;
+    case "putAsset":
+      return library.putAsset(request.args.owner, request.args.input);
+    case "hasAssets":
+      return library.hasAssets(request.args.hexes);
+    case "recountAssets":
+      library.recountAssets(
+        request.args.docId,
+        request.args.owner,
+        request.args.hexes,
+      );
+      return null;
+    case "readAsset":
+      return library.readAsset(request.args.hex);
+    case "gcAssets":
+      return library.gcAssets(request.args.now, request.args.graceMs);
   }
 }
 

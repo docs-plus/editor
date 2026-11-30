@@ -24,18 +24,44 @@ import { PageFrame } from "@/components/prefs/page-frame";
 // The page rules the first paint doesn't need; this root is a lazy chunk
 // itself, so they load with it, before the editor renders.
 import "@/components/prefs/page-text-styles";
+
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { announce } from "@/lib/announce";
 import type { DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
 import { type DocStore, isDocStoreError } from "@/lib/platform/doc-store";
 
+import { installAppearanceSync } from "./appearance-sync";
 import {
   DesktopShell,
   type DesktopShellProps,
   loadThrough,
 } from "./desktop-shell";
 import { installLinkRouter } from "./link-router";
+import type { WindowChrome } from "./window-chrome";
+
+/** The native chrome over the preload's bridge (P2.9a). */
+export function bridgeChrome(bridge: TinydocyBridge): WindowChrome {
+  return {
+    platform: bridge.platform,
+    onMenuIntent: (listener) =>
+      bridge.on("app.menuIntent", ({ intent }) => listener(intent)),
+    onFullScreen: (listener) =>
+      bridge.on("app.windowState", ({ fullScreen }) => listener(fullScreen)),
+    reportMenuState: (state) => {
+      void bridge.invoke("app.menuState", state);
+    },
+    openSettings: () => {
+      void bridge.invoke("settings.open", {});
+    },
+    popupMenu: (x, y) => {
+      void bridge.invoke("app.popupMenu", {
+        x: Math.max(0, x),
+        y: Math.max(0, y),
+      });
+    },
+  };
+}
 
 type DevOpened = { session: DocSession; docId: string };
 
@@ -93,8 +119,8 @@ export function retryWhileReleasing(
  * The library's rename (G4): the title heading is the only title, so a
  * rename edits it through the session, on the window's open copy or on
  * one opened just for this (released at once; the session saves and
- * closes it a second later). A document another window holds can't be
- * renamed from here (`already_open`; main brings that window forward).
+ * closes it a second later). A document another window holds is renamed
+ * by that window ({@link renameAcrossWindows}).
  */
 export function renameThroughSession(
   session: DocSession,
@@ -113,6 +139,143 @@ export function renameThroughSession(
     } finally {
       handle.release();
     }
+  };
+}
+
+type Rename = (id: string, title: string) => Promise<void>;
+
+const renameError = (code: string) =>
+  Object.assign(new Error(`rename: ${code}`), { code });
+
+/**
+ * The library's rename in a window that may not hold the document: main
+ * forwards it to the window that does (`doc.rename`), which applies it
+ * through its own session and stays where it is; otherwise this window
+ * renames it through its session. A holder slow to answer doesn't revert
+ * the new title: the pill says it may take a moment.
+ */
+export function renameAcrossWindows(
+  bridge: TinydocyBridge,
+  renameHere: Rename,
+): Rename {
+  return async (id, title) => {
+    const asked = await bridge.invoke("doc.rename", { docId: id, title });
+    if (!asked.ok) throw renameError(asked.error.code);
+    if (asked.value.late) announce("Rename may take a moment.");
+    if (!asked.value.forwarded) await renameHere(id, title);
+  };
+}
+
+/**
+ * The holder's side of {@link renameAcrossWindows}: renames a document
+ * this window holds when another window asks, and answers main with the
+ * outcome (`doc.renamed`). Returns the unsubscribe.
+ */
+export function answerRenameRequests(
+  bridge: TinydocyBridge,
+  renameHere: Rename,
+): () => void {
+  return bridge.on("doc.renameRequested", async (request) => {
+    let answer: { ok: boolean; code?: string };
+    try {
+      await renameHere(request.docId, request.title);
+      answer = { ok: true };
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      answer = { ok: false, code: typeof code === "string" ? code : undefined };
+    }
+    // Main may be gone (quitting): the rename itself is already applied.
+    await bridge
+      .invoke("doc.renamed", { requestId: request.requestId, ...answer })
+      .catch(() => undefined);
+  });
+}
+
+/** Queue events after which this window's queue won't run again. */
+const QUEUE_ENDED = new Set(["halted", "refused"]);
+
+/**
+ * Starts the derive queue's Web Worker (offline revision §4.3, LK4a): it
+ * derives Linked from, headings, title and snippet for documents no editor
+ * has open. Every window starts one; main hands documents to one window at
+ * a time. It throttles while any app window has focus (`app.focusChanged`),
+ * looks again on `index.changed` and on focus (the window that ran the
+ * queue may have closed), and stops with the page. A queue that halts, is
+ * refused or whose worker fails releases the queue (`derive.release`), so
+ * another window takes it at once, and so does a quit or a window close
+ * (`app.flushRequested`). Returns the stop.
+ */
+export function startDeriveQueue(
+  bridge: TinydocyBridge,
+  appFocused: boolean,
+): () => void {
+  let stopped = false;
+  let teardown = () => {};
+  // Ends the storage calls' retries too (`derive-rpc.ts`).
+  const abort = new AbortController();
+  const stop = () => {
+    stopped = true;
+    abort.abort();
+    teardown();
+    teardown = () => {};
+  };
+  // Another window may take the queue at once (`derive.release`).
+  const release = () => {
+    void bridge.invoke("derive.release", {}).catch(() => undefined);
+  };
+  void Promise.all([
+    import("@/lib/links/derive-worker-host"),
+    import("@/lib/platform/desktop/derive-rpc"),
+  ])
+    .then(([host, rpc]) => {
+      if (stopped) return;
+      const storage = rpc.createIpcDeriveStorage(bridge, {
+        signal: abort.signal,
+      });
+      const queue = host.startDeriveWorker(storage, {
+        focused: appFocused,
+        onEvent: (event) => {
+          if (event.type === "failed" || QUEUE_ENDED.has(event.type))
+            console.warn(`[derive] ${event.type}`, event);
+          const dead =
+            QUEUE_ENDED.has(event.type) ||
+            (event.type === "error" && event.code === "worker_error");
+          if (dead) {
+            stop();
+            release();
+          }
+        },
+      });
+      const wake = () => queue.wake();
+      const offChanged = bridge.on("index.changed", wake);
+      const offFocus = bridge.on("app.focusChanged", ({ focused }) =>
+        queue.setFocused(focused),
+      );
+      // A quit or a window close: the page is going, and no 8 MiB load
+      // may sit ahead of the flush's saves on the storage thread.
+      const offFlush = bridge.on("app.flushRequested", () => {
+        stop();
+        release();
+      });
+      window.addEventListener("focus", wake);
+      teardown = () => {
+        offChanged();
+        offFocus();
+        offFlush();
+        window.removeEventListener("focus", wake);
+        queue.stop();
+      };
+    })
+    .catch((error: unknown) => {
+      // Linked from waits for the next launch; the library works without it.
+      console.warn("[derive] the queue did not start", error);
+      release();
+    });
+  // A stable handler: it always runs the current teardown.
+  window.addEventListener("pagehide", stop, { once: true });
+  return () => {
+    window.removeEventListener("pagehide", stop);
+    stop();
   };
 }
 
@@ -159,35 +322,59 @@ async function startPackaged(
   bridge: TinydocyBridge,
   onClose: (close: () => void) => void,
 ): Promise<Packaged> {
-  const [ipc, local, rpc, ipcLibrary, title] = await Promise.all([
+  const [
+    ipc,
+    local,
+    rpc,
+    ipcLibrary,
+    title,
+    ipcFiles,
+    ipcBlobs,
+    refs,
+    desktopImages,
+  ] = await Promise.all([
     import("@/lib/platform/desktop/ipc-doc-store"),
     import("@/lib/platform/local-session"),
     import("@/lib/platform/desktop/library-index-rpc"),
     import("@/lib/platform/desktop/ipc-library-index"),
     import("@/lib/platform/desktop/doc-title"),
+    import("@/lib/platform/desktop/ipc-files"),
+    import("@/lib/platform/desktop/ipc-blob-store"),
+    import("@/lib/assets/asset-recount"),
+    import("./desktop-images"),
   ]);
   const hello = await bridge.invoke("app.hello", { build: bridge.build });
   if (!hello.ok) throw new Error(hello.error.code);
+  // Images this window stores stay current until a stored state names them.
+  const blobs = refs.withPendingRefs(ipcBlobs.createIpcBlobStore(bridge));
   const session = local.createLocalSession({
     store: ipc.createIpcDocStore(bridge),
     describe: title.describeDoc,
+    // References follow each stored state, at open and compaction (§3.4).
+    onStoredState: refs.recountStoredStates(blobs),
   });
+  const renameHere = renameThroughSession(session, title.setTitleText);
+  const offRename = answerRenameRequests(bridge, renameHere);
   const index = new rpc.RpcLibraryIndex({
     call: ipcLibrary.createIpcLibraryCall(bridge),
-    renameTitle: renameThroughSession(session, title.setTitleText),
+    renameTitle: renameAcrossWindows(bridge, renameHere),
     onError: reportLibraryError,
   });
-  const offChanged = ipcLibrary.onIndexChanged(bridge, (rev, changes) =>
-    index.indexChanged(rev, changes),
+  const offChanged = ipcLibrary.onIndexChanged(
+    bridge,
+    (rev, changes, fromRev) => index.indexChanged(rev, changes, fromRev),
   );
   // Main asks before a quit or a window close; the preload answers once
   // this settles (3 s at most). Library writes queue on the same flush.
   const offFlush = bridge.on("app.flushRequested", () =>
     flushForQuit(index, session),
   );
+  const stopDerive = startDeriveQueue(bridge, hello.value.appFocused);
   onClose(() => {
     offChanged();
     offFlush();
+    offRename();
+    stopDerive();
     index.destroy();
   });
   return {
@@ -199,6 +386,14 @@ async function startPackaged(
     openInNewWindow: (id) => {
       void bridge.invoke("app.openWindow", { docId: id });
     },
+    chrome: bridgeChrome(bridge),
+    files: ipcFiles.createIpcFiles(bridge),
+    showDocument: (id) => {
+      void bridge
+        .invoke("app.showDocument", { docId: id })
+        .catch(() => undefined);
+    },
+    images: desktopImages.createDesktopImages(blobs),
     flush: () => session.flush(),
   };
 }
@@ -251,10 +446,13 @@ export function DesktopRoot() {
       const bridge = window.tinydocy;
       // Links leave through the bridge, never window.open (N2).
       const unroute = installLinkRouter(bridge);
+      // Appearance is main's (Settings › General); this page follows it.
+      const unsync = installAppearanceSync(bridge);
       let stop = () => {};
       close = () => {
         stop();
         unroute();
+        unsync();
       };
       startPackaged(bridge, (off) => {
         stop = off;

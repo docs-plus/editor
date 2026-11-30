@@ -19,6 +19,7 @@ import {
   resolveRgb,
   setTheme,
 } from "./helpers/a11y";
+import { dispatchClipboardEvent } from "./helpers/clipboard-event";
 import { EditorPage } from "./helpers/editor-page";
 import { CHUNK_MARKERS, holdChunk, interceptChunk } from "./helpers/lazy-chunk";
 import { listenerCounts } from "./helpers/listener-counts";
@@ -656,6 +657,25 @@ test.describe("selection bubble", () => {
     await expect(page.locator(".tiptap")).toContainText(
       "Select Z in this paragraph",
     );
+  });
+
+  test("a mousedown on the bubble's root, outside the panel, keeps the editor focused", async ({
+    page,
+  }) => {
+    // Gecko hands a click just outside the panel's rounded corners to the
+    // root; Chromium never does, so the event is dispatched there directly.
+    await openDoc(page);
+    await selectText(page, "some words");
+    await expectBubbleOpen(page);
+    const cancelled = await page.evaluate(() => {
+      const root = document.querySelector("[data-smart-bubble]");
+      if (!root) throw new Error("no bubble root");
+      return !root.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
+      );
+    });
+    expect(cancelled).toBe(true);
+    await expect(page.locator(".tiptap")).toBeFocused();
   });
 
   test("Alt+F10 goes to the row when the selection is scrolled out", async ({
@@ -1566,17 +1586,7 @@ const marksOn = (page: Page, needle: string) =>
 
 /** Pastes `text` as plain text through a real paste event on the editor. */
 const pasteText = (page: Page, value: string) =>
-  page.evaluate((text) => {
-    const data = new DataTransfer();
-    data.setData("text/plain", text);
-    window.__tiptap_editor?.view.dom.dispatchEvent(
-      new ClipboardEvent("paste", {
-        clipboardData: data,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-  }, value);
+  dispatchClipboardEvent(page, "paste", { "text/plain": value });
 
 test.describe("bubble link handoff and pills (spec §7.2, §7.5)", () => {
   test("click link and paste at once keeps the selected text", async ({

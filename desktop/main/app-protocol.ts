@@ -5,7 +5,9 @@
  * Windows segment layout are refused there). Every HTML response carries
  * the desktop CSP with that page's inline-script hashes; every other
  * response, a 404 included, carries a minimal one (SEC-008). Nothing is
- * served through a symlink (SEC-009, `safe-file.ts`).
+ * served through a symlink (SEC-009, `safe-file.ts`). Stored images are
+ * served at `/_asset/<hex>` from the library's `assets/` folder
+ * (`asset-route.ts`, P2.6b).
  */
 
 import { readFile, stat } from "node:fs/promises";
@@ -15,6 +17,12 @@ import { protocol } from "electron";
 
 import { APP_HOST, APP_SCHEME } from "../shared/app-identity";
 import { resolveExportFile } from "../shared/export-paths";
+import {
+  assetFilesIn,
+  assetHeaders,
+  isAssetPath,
+  readAssetResponse,
+} from "./asset-route";
 import { buildDesktopCsp, buildResourceCsp, hashInline } from "./csp";
 import { diagnostics } from "./diagnostics";
 import { safeFileCheck } from "./safe-file";
@@ -31,6 +39,8 @@ export function registerAppScheme(): void {
 
 export type AppProtocolOptions = {
   rendererDir: string;
+  /** The image store's folder (`<library>/assets`), served at `/_asset/<hex>`. */
+  assetsDir: string;
   syncUrl: string;
   runtimeStyleHashes: readonly string[];
 };
@@ -56,11 +66,25 @@ function notFound(): Response {
 export function installAppProtocol(options: AppProtocolOptions): void {
   const cspByFile = new Map<string, string>();
   const isFile = safeFileCheck(options.rendererDir);
+  const assetFiles = assetFilesIn(options.assetsDir);
 
   protocol.handle(APP_SCHEME, async (request) => {
     try {
       const url = new URL(request.url);
       if (url.host !== APP_HOST || request.method !== "GET") return notFound();
+      if (isAssetPath(url.pathname)) {
+        const asset = await readAssetResponse(url.pathname, assetFiles);
+        if (!asset) {
+          diagnostics.log("asset_404");
+          return notFound();
+        }
+        return new Response(asset.body as Uint8Array<ArrayBuffer>, {
+          headers: {
+            ...assetHeaders(asset.contentType),
+            "content-security-policy": buildResourceCsp(asset.contentType),
+          },
+        });
+      }
       const found = resolveExportFile(url.pathname, isFile);
       if (!found) {
         diagnostics.log("protocol_404");

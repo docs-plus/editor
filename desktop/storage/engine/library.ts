@@ -29,6 +29,7 @@
  */
 import { DERIVE_VERSION } from "@/lib/links/derive-version";
 
+import * as assets from "./assets";
 import { cloudFolderOf } from "./cloud-folder";
 import {
   type AppendInput,
@@ -74,6 +75,10 @@ import * as tags from "./tags";
 export const LIBRARY_FILE = "library.sqlite";
 /** Idle jobs (daily copy, Trash purge) wait for this long without a write. */
 export const IDLE_MS = 30_000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** `meta('prefs')` is a few hundred bytes; this caps a hostile write. */
+export const MAX_PREFS_CHARS = 16 * 1024;
 
 export type ReadOnlyReason = "library_too_new" | "migration_failed" | "corrupt";
 
@@ -84,6 +89,8 @@ export type LibraryStatus = {
   uncleanExit: boolean;
   /** `quick_check`'s verdict after an unclean exit; null when it didn't run. */
   quickCheck: "ok" | string | null;
+  /** With `quickCheck`: a sample of asset rows whose file must exist (P2.6b). */
+  assetSample: assets.AssetSample | null;
   libraryId: string;
 };
 
@@ -234,6 +241,7 @@ export class Library {
   private lastDailyCopyMs: number | null = null;
   private copyJob: DailyCopyJob | null = null;
   private readonly idleMs: number;
+  private readonly assetsRoot: string;
 
   private constructor(fields: {
     dir: string;
@@ -256,6 +264,7 @@ export class Library {
     this.trace = fields.trace;
     this.idleMs = fields.idleMs;
     this.lastWriteAt = fields.host.now();
+    this.assetsRoot = assets.assetsRoot(fields.host, fields.dir);
   }
 
   static open(options: OpenLibraryOptions): Library {
@@ -282,6 +291,7 @@ export class Library {
         formatVersion: version,
         uncleanExit: false,
         quickCheck: null,
+        assetSample: null,
         libraryId,
       };
       if (version > target) {
@@ -328,6 +338,12 @@ export class Library {
               options.deriveVersion ?? DERIVE_VERSION,
             );
           sweepPartialCopies(host, dir);
+          if (status.formatVersion >= 2) {
+            const root = assets.assetsRoot(host, dir);
+            assets.sweepAssetTmp(host, root);
+            if (status.uncleanExit)
+              status.assetSample = assets.sampleAssets(db, host, root);
+          }
         }
       }
       return new Library({
@@ -630,6 +646,33 @@ export class Library {
   }
 
   /**
+   * A single file's import (P2.8b): the import guard, then a new document
+   * with its content, tags and `import_sources` row in one transaction.
+   */
+  importDoc(input: docsCopy.ImportDocInput, state: Uint8Array) {
+    this.assertWritable();
+    const created = docsCopy.importDoc(
+      this.conn,
+      input,
+      state,
+      this.host.now(),
+    );
+    this.wrote();
+    this.changed("doc", created.id);
+    return created;
+  }
+
+  /** Lineage and schema, for a `.tinydoc` export's header. */
+  docIdentity(id: string): { lineage: string; schema: number } {
+    return docsCopy.docIdentity(this.conn, id);
+  }
+
+  /** The live document with this lineage ("This is a backup of …"). */
+  findLineage(lineage: string): { id: string; title: string } | null {
+    return docsCopy.findLineage(this.conn, lineage);
+  }
+
+  /**
    * T23: when more than 25% of the file is free pages after a compaction,
    * give them back (`auto_vacuum = INCREMENTAL`, set when a library is
    * created). A no-op on a library created without it.
@@ -833,6 +876,78 @@ export class Library {
     return derive.backlinks(this.conn, linkKey);
   }
 
+  // ── Images (P2.6b; image store spec §3.2, §3.4) ────────────────────────
+
+  /**
+   * Verifies and stores an image for a document this owner holds, durably,
+   * before it answers: the renderer inserts the node only after.
+   */
+  putAsset(owner: string, input: assets.PutAssetInput): { hex: string } {
+    this.assertWritable();
+    this.assertWriter(input.docId, owner);
+    const result = assets.putAsset(
+      this.conn,
+      this.host,
+      this.assetsRoot,
+      input,
+      this.host.now(),
+      this.trace,
+    );
+    this.wrote();
+    return result;
+  }
+
+  /** Which of `hexes` are stored with their bytes, in the order given. */
+  hasAssets(hexes: readonly string[]): string[] {
+    return assets.hasAssets(this.conn, this.host, this.assetsRoot, hexes);
+  }
+
+  /** One asset's bytes and type (tests, export later), or null. */
+  readAsset(hex: string): { bytes: Uint8Array; mime: string } | null {
+    return assets.readAsset(this.conn, this.host, this.assetsRoot, hex);
+  }
+
+  /** The document's full set of referenced hashes, at compaction and close. */
+  recountAssets(docId: string, owner: string, hexes: readonly string[]): void {
+    this.assertWritable();
+    this.assertWriter(docId, owner);
+    assets.recountAssets(this.conn, docId, hexes, this.host.now());
+  }
+
+  /** Runs GC passes until done (tests; the worker spreads them over idle passes). */
+  gcAssets(now = this.host.now(), graceMs?: number) {
+    this.assertWritable();
+    const total = { deleted: 0, bytes: 0, orphans: 0 };
+    for (;;) {
+      const pass = assets.gcAssets(this.conn, this.host, this.assetsRoot, now, {
+        graceMs,
+      });
+      total.deleted += pass.deleted;
+      total.bytes += pass.bytes;
+      total.orphans += pass.orphans;
+      if (!pass.more) return total;
+    }
+  }
+
+  /**
+   * The idle GC job (§3.4): at most once a day, one batch per idle pass
+   * until done, then stamps `asset_gc_at`.
+   */
+  collectAssetsWhenIdle(): assets.AssetGcResult | null {
+    if (!this.isIdle()) return null;
+    const now = this.host.now();
+    const last = Number(readMeta(this.conn, "asset_gc_at") ?? "0");
+    if (now - last < DAY_MS) return null;
+    const pass = assets.gcAssets(this.conn, this.host, this.assetsRoot, now);
+    if (!pass.more) writeMeta(this.conn, "asset_gc_at", String(now));
+    if (pass.deleted > 0) this.trace?.(`ASSET_GC ${pass.deleted}`);
+    return pass;
+  }
+
+  assetTotals() {
+    return assets.assetTotals(this.conn);
+  }
+
   // ── Restore points ────────────────────────────────────────────────────
 
   listDailyCopies(): string[] {
@@ -953,11 +1068,13 @@ export class Library {
     dailyCopy: string | null;
     dailyCopyMs: number | null;
     purged: number;
+    assetsCollected: number;
   }> {
     const result = {
       dailyCopy: null as string | null,
       dailyCopyMs: null as number | null,
       purged: 0,
+      assetsCollected: 0,
     };
     const job = this.beginDailyCopy();
     if (job) {
@@ -966,6 +1083,11 @@ export class Library {
       result.dailyCopyMs = performance.now() - started;
     }
     result.purged = this.purgeExpiredTrash();
+    for (;;) {
+      const pass = this.collectAssetsWhenIdle();
+      result.assetsCollected += pass?.deleted ?? 0;
+      if (!pass?.more) break;
+    }
     return result;
   }
 
@@ -983,6 +1105,40 @@ export class Library {
       );
       return null;
     }
+  }
+
+  /**
+   * Back up now (Settings › Storage, P2.9b): today's copy, taken now even
+   * when the library is busy or today already has one (which it then
+   * replaces). Null while a copy runs or when the library is read-only.
+   */
+  beginBackupNow(): DailyCopyJob | null {
+    if (this.copyJob || this.status.readOnly || this.db === null) return null;
+    this.copyJob = planDailyCopy(
+      this.conn,
+      this.host,
+      this.dir,
+      this.path,
+      this.host.now(),
+      true,
+    );
+    if (this.copyJob) this.trace?.(`COPY_BEGIN ${this.copyJob.date} now`);
+    return this.copyJob;
+  }
+
+  // ── Preferences (P2.9b) ───────────────────────────────────────────────
+
+  /** `meta('prefs')`: main's preferences JSON, validated by main. */
+  readPrefs(): string | null {
+    return readMeta(this.conn, "prefs");
+  }
+
+  writePrefs(json: string): null {
+    this.assertWritable();
+    if (json.length > MAX_PREFS_CHARS)
+      throw new StorageError("invalid_argument", "prefs too large");
+    writeMeta(this.conn, "prefs", json);
+    return null;
   }
 
   /** Forces today's daily copy now, ignoring idle (diagnostics, tests). */

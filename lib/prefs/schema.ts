@@ -56,17 +56,63 @@ export { FULL_TEXT_MEASURE, PAGE_MEASURES };
 export const SPACINGS = ["compact", "normal", "relaxed"] as const;
 export type Spacing = (typeof SPACINGS)[number];
 
-/** The knobs one style sets. P2.9c-2 adds font and letter spacing. */
+/** Font (§2.1 row 9): Default is Arial; the others are bundled (§5.13). */
+export const PAGE_FONTS = [
+  "default",
+  "sans",
+  "serif",
+  "mono",
+  "legible",
+] as const;
+export type PageFont = (typeof PAGE_FONTS)[number];
+
+/** Letter spacing (row 11, Q3): Wider is WCAG 1.4.12's 0.12 / 0.16 em. */
+export const LETTER_SPACINGS = ["normal", "wide", "wider"] as const;
+export type LetterSpacing = (typeof LETTER_SPACINGS)[number];
+
+/** The knobs one style sets. */
 export interface PageKnobs {
   size: TextSize;
   width: PageWidth;
   spacing: Spacing;
+  font: PageFont;
+  letters: LetterSpacing;
 }
 export type PageKnob = keyof PageKnobs;
 
-/** P2.9c-2 adds Comfortable reading, Compact and High legibility. */
+/**
+ * The page styles (§4.4), named by outcome. Choosing one sets every knob
+ * and drops the overrides.
+ */
 export const PAGE_STYLES = {
-  default: { size: 16, width: "standard", spacing: "normal" },
+  default: {
+    size: 16,
+    width: "standard",
+    spacing: "normal",
+    font: "default",
+    letters: "normal",
+  },
+  comfortable: {
+    size: 18,
+    width: "narrow",
+    spacing: "relaxed",
+    font: "serif",
+    letters: "normal",
+  },
+  compact: {
+    size: 14,
+    width: "wide",
+    spacing: "compact",
+    font: "sans",
+    letters: "normal",
+  },
+  legible: {
+    size: 20,
+    width: "narrow",
+    spacing: "relaxed",
+    font: "legible",
+    letters: "wider",
+  },
 } as const satisfies Record<string, PageKnobs>;
 export type PageStyleId = keyof typeof PAGE_STYLES;
 export const PAGE_STYLE_IDS = Object.keys(PAGE_STYLES) as PageStyleId[];
@@ -126,6 +172,8 @@ export const PREF_ATTRIBUTES = [
   "data-text-size",
   "data-page-width",
   "data-spacing",
+  "data-page-font",
+  "data-letters",
   "data-contrast",
   "data-motion",
   "data-smart-quotes",
@@ -149,6 +197,8 @@ const oneOf =
 export const isTextSize = oneOf(TEXT_SIZES);
 export const isPageWidth = oneOf(PAGE_WIDTHS);
 export const isSpacing = oneOf(SPACINGS);
+export const isPageFont = oneOf(PAGE_FONTS);
+export const isLetterSpacing = oneOf(LETTER_SPACINGS);
 export const isPageStyleId = oneOf(PAGE_STYLE_IDS);
 const isContrast = oneOf(CONTRASTS);
 const isMotion = oneOf(MOTIONS);
@@ -159,6 +209,8 @@ const KNOB_CHECKS: { [K in PageKnob]: (value: unknown) => boolean } = {
   size: isTextSize,
   width: isPageWidth,
   spacing: isSpacing,
+  font: isPageFont,
+  letters: isLetterSpacing,
 };
 const KNOBS = Object.keys(KNOB_CHECKS) as PageKnob[];
 
@@ -260,12 +312,13 @@ export function prefsAttributes(
 ): PrefAttributes {
   const { page } = prefs;
   const attributes: PrefAttributes = { "data-page-style": page.style };
-  if (page.style !== "classic") {
-    if (page.size !== undefined)
-      attributes["data-text-size"] = String(page.size);
-    if (page.width !== undefined) attributes["data-page-width"] = page.width;
-    if (page.spacing !== undefined) attributes["data-spacing"] = page.spacing;
-  }
+  const knobs = changedKnobs(page);
+  if (knobs.size !== undefined)
+    attributes["data-text-size"] = String(knobs.size);
+  if (knobs.width !== undefined) attributes["data-page-width"] = knobs.width;
+  if (knobs.spacing !== undefined) attributes["data-spacing"] = knobs.spacing;
+  if (knobs.font !== undefined) attributes["data-page-font"] = knobs.font;
+  if (knobs.letters !== undefined) attributes["data-letters"] = knobs.letters;
   if (
     prefs.a11y.contrast === "more" ||
     (systemContrast && page.style !== "classic")
@@ -289,16 +342,32 @@ export type PageProperties = Partial<
   Record<(typeof PAGE_PROPERTIES)[number], string>
 >;
 
+/**
+ * The knobs in effect that differ from Default's (none in `classic`): what
+ * the attributes and inline variables carry. CSS's own values are
+ * Default's, so a style needs no rules of its own, and Default with no
+ * overrides writes nothing (the parity table's original rows).
+ */
+export function changedKnobs(page: PageState): Partial<PageKnobs> {
+  const knobs = effectivePage(page);
+  if (!knobs) return {};
+  const changed: Record<string, unknown> = {};
+  for (const knob of KNOBS) {
+    if (knobs[knob] !== PAGE_STYLES.default[knob]) changed[knob] = knobs[knob];
+  }
+  return changed as Partial<PageKnobs>;
+}
+
 /** The inline knob variables of a page (none in `classic` or Default). */
 export function pageProperties(page: PageState): PageProperties {
   const properties: PageProperties = {};
-  if (page.style === "classic") return properties;
-  if (page.size !== undefined) {
-    properties["--page-size"] = `${page.size / 16}rem`;
+  const knobs = changedKnobs(page);
+  if (knobs.size !== undefined) {
+    properties["--page-size"] = `${knobs.size / 16}rem`;
   }
-  if (page.width !== undefined) {
+  if (knobs.width !== undefined) {
     properties["--page-measure"] = String(
-      PAGE_MEASURES[page.width] ?? FULL_CARD_MEASURE,
+      PAGE_MEASURES[knobs.width] ?? FULL_CARD_MEASURE,
     );
   }
   return properties;

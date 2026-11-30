@@ -1,4 +1,9 @@
-import type { PageWidth, Spacing } from "@/lib/prefs/schema";
+import type {
+  LetterSpacing,
+  PageFont,
+  PageWidth,
+  Spacing,
+} from "@/lib/prefs/schema";
 
 /**
  * The page controls' copy (preferences design §4.6), shared by the Page
@@ -27,6 +32,24 @@ export const SPACING_LABELS: Record<Spacing, string> = {
   compact: "Compact",
   normal: "Normal",
   relaxed: "Relaxed",
+};
+
+/** Font option labels (§4.6). */
+export const FONT_LABELS: Record<PageFont, string> = {
+  default: "Default (Arial)",
+  sans: "Sans (Inter)",
+  serif: "Serif (Source Serif)",
+  mono: "Mono (JetBrains Mono)",
+  legible: "Legible (Atkinson Hyperlegible)",
+};
+
+/** Font order for menus and selects, from the copy. */
+export const FONT_ORDER = Object.keys(FONT_LABELS) as PageFont[];
+
+export const LETTER_LABELS: Record<LetterSpacing, string> = {
+  normal: "Normal",
+  wide: "Wide",
+  wider: "Wider",
 };
 
 /** The scope line (§1 principle 5), or the kill switch's "not saved". */

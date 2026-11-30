@@ -1,6 +1,9 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { expectNoSeriousA11yViolations } from "./helpers/a11y";
+import {
+  expectNoSeriousA11yViolations,
+  GECKO_ROLE_CRASH,
+} from "./helpers/a11y";
 import { EditorPage } from "./helpers/editor-page";
 
 /*
@@ -75,6 +78,25 @@ async function shot(page: Page, name: string) {
   if (!SHOTS) return;
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
 }
+
+// Design review (P2.9c-2's rest): the styles and the Adjust disclosure,
+// light and dark, only with PAGE_UI_SHOTS_DIR (the phone sheet's own
+// shots below show the four styles at 390 px).
+test.describe("design shots: styles and Adjust", () => {
+  for (const dark of [false, true]) {
+    const theme = dark ? "dark" : "light";
+    test(`popover with Adjust open (${theme})`, async ({ page }) => {
+      test.skip(!SHOTS, "set PAGE_UI_SHOTS_DIR=<dir>");
+      await open(page, "new", { dark });
+      const dialog = await openPopover(page);
+      await dialog.getByRole("radio", { name: "Comfortable reading" }).click();
+      await dialog
+        .getByRole("button", { name: "Adjust font and spacing" })
+        .click();
+      await shot(page, `popover-adjust-${theme}`);
+    });
+  }
+});
 
 test.describe("⋯ › Page width", () => {
   test("is the first item of View; a pick applies at once and is kept", async ({
@@ -199,6 +221,10 @@ test.describe("Page popover", () => {
       "For tables and wide images.",
     );
 
+    // Spacing sits under "Adjust font and spacing" (P2.9c-2).
+    await dialog
+      .getByRole("button", { name: "Adjust font and spacing" })
+      .click();
     const spacing = dialog.getByRole("radiogroup", { name: "Spacing" });
     await spacing.getByRole("radio", { name: "Relaxed" }).click();
     await expect(html(page)).toHaveAttribute("data-spacing", "relaxed");
@@ -218,6 +244,150 @@ test.describe("Page popover", () => {
     await expect(html(page)).not.toHaveAttribute("data-spacing", /.*/);
     await expect(dialog.getByRole("radio", { name: "Default" })).toBeChecked();
   });
+
+  test("a style sets every knob, and a bundled font loads only once chosen", async ({
+    page,
+  }) => {
+    const fonts: string[] = [];
+    page.on("request", (request) => {
+      if (/\.woff2(\?|$)/.test(request.url())) fonts.push(request.url());
+    });
+    await open(page, "new");
+    const dialog = await openPopover(page);
+    // Default (Arial) needs no bundled face.
+    expect(
+      fonts.filter((url) => /source-serif|atkinson|jetbrains/.test(url)),
+    ).toEqual([]);
+
+    await dialog.getByRole("radio", { name: "Comfortable reading" }).click();
+    await expect(html(page)).toHaveAttribute("data-page-style", "comfortable");
+    await expect(html(page)).toHaveAttribute("data-page-font", "serif");
+    await expect(html(page)).toHaveAttribute("data-text-size", "18");
+    await expect(html(page)).toHaveAttribute("data-page-width", "narrow");
+    await expect(html(page)).toHaveAttribute("data-spacing", "relaxed");
+    const paragraph = page.locator(".tiptap p").first();
+    await expect
+      .poll(() => paragraph.evaluate((p) => getComputedStyle(p).fontFamily))
+      .toMatch(/^"Source Serif 4 Variable"/);
+    await expect
+      .poll(() => fonts.some((url) => /source-serif/.test(url)))
+      .toBe(true);
+
+    await dialog.getByRole("radio", { name: "High legibility" }).click();
+    await expect(html(page)).toHaveAttribute("data-letters", "wider");
+    // WCAG 1.4.12: 0.12 em letters and 0.16 em words at 20 px.
+    const spacing = await paragraph.evaluate((p) => {
+      const style = getComputedStyle(p);
+      return [style.letterSpacing, style.wordSpacing];
+    });
+    expect(spacing).toEqual(["2.4px", "3.2px"]);
+    await shot(page, "popover-legible-light");
+
+    await dialog
+      .getByRole("button", { name: "Adjust font and spacing" })
+      .click();
+    await dialog.getByLabel("Font").selectOption("mono");
+    await expect(html(page)).toHaveAttribute("data-page-font", "mono");
+    await expect(
+      dialog.getByRole("radio", { name: "High legibility · Custom" }),
+    ).toBeChecked();
+    // The web has no Settings dialog yet (W13): no "Page settings…".
+    await expect(dialog.getByText("Page settings…")).toHaveCount(0);
+  });
+
+  /** Each page font's metric-matched fallback faces (`_page-text.scss`). */
+  const FALLBACK_FACES = {
+    serif: ["Source Serif 4 Fallback", "Source Serif 4 Fallback Times"],
+    mono: ["JetBrains Mono Fallback"],
+    legible: ["Atkinson Hyperlegible Fallback"],
+  } as const;
+
+  for (const font of ["serif", "mono", "legible"] as const) {
+    test(`a ${font} page loads with little layout shift (#218 review)`, async ({
+      page,
+    }) => {
+      await page.addInitScript((chosen) => {
+        localStorage.setItem(
+          "tinydocy-ui",
+          JSON.stringify({
+            v: 1,
+            slots: {
+              page: { last: { style: "default", font: chosen }, recent: [] },
+            },
+          }),
+        );
+        // Every layout shift from the first paint on.
+        (window as unknown as { __cls: number }).__cls = 0;
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries() as unknown as {
+            value: number;
+            hadRecentInput: boolean;
+          }[])
+            if (!entry.hadRecentInput)
+              (window as unknown as { __cls: number }).__cls += entry.value;
+        }).observe({ type: "layout-shift", buffered: true });
+      }, font);
+      const editor = await open(page, "new");
+      // Enough text that a reflow in one paragraph moves the rest.
+      await page.locator(".tiptap h1").first().click();
+      await page.keyboard.type("Layout shift");
+      for (let i = 0; i < 8; i++) {
+        await page.keyboard.press("Enter");
+        await page.keyboard.type(
+          "The quick brown fox jumps over the lazy dog while the swap happens. ".repeat(
+            3,
+          ),
+        );
+      }
+      await editor.waitForSync();
+      // A fresh download of the face, as a first visit has.
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+      // A slow network: the fallback paints first, then the face swaps in.
+      await page.route(/\.woff2(\?|$)/, async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        await route.continue();
+      });
+      await page.reload();
+      await new EditorPage(page).waitForSync();
+      await expect(html(page)).toHaveAttribute("data-page-font", font);
+      await page.waitForTimeout(1_500);
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(300);
+      const cls = await page.evaluate(
+        () => (window as unknown as { __cls: number }).__cls,
+      );
+      // Which metric-matched fallback face this machine has (a `local()`
+      // font: Georgia or Times New Roman / Liberation Serif / Tinos for
+      // Serif, and so on). The bound holds only where one exists; a machine
+      // with none still reports its CLS.
+      const loaded = await page.evaluate(
+        async (families: string[]) => {
+          const faces = [...document.fonts].filter((face) =>
+            families.includes(face.family.replace(/^"|"$/g, "")),
+          );
+          await Promise.allSettled(faces.map((face) => face.load()));
+          return faces
+            .filter((face) => face.status === "loaded")
+            .map((face) => face.family.replace(/^"|"$/g, ""));
+        },
+        [...FALLBACK_FACES[font]],
+      );
+      test.info().annotations.push({
+        type: "cls",
+        description: `${font}: ${cls.toFixed(5)} with ${loaded.join(", ") || "no fallback face"}`,
+      });
+      if (loaded.length === 0) {
+        console.warn(
+          `[cls] ${font}: no metric-matched fallback font here; CLS ${cls}`,
+        );
+        return;
+      }
+      // Measured with the fallback faces: under 0.0001; without them the
+      // serif and legible swaps shift about 0.025.
+      expect(cls).toBeLessThan(0.005);
+    });
+  }
 
   test("the stepper names its limit and keeps focus there", async ({
     page,
@@ -314,7 +484,9 @@ test.describe("phone: the Page sheet", () => {
   for (const dark of [false, true]) {
     test(`Aa › Page opens the sheet, without Width (${dark ? "dark" : "light"})`, async ({
       page,
+      browserName,
     }) => {
+      test.skip(browserName === "firefox", GECKO_ROLE_CRASH);
       await open(page, "new", { dark });
       const bar = page.getByRole("toolbar", { name: "Formatting" });
       const aa = bar.getByRole("button", { name: "Text format" });

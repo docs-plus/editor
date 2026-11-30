@@ -39,6 +39,7 @@ export const ACTION_GROUPS = [
   "size",
   "list",
   "align",
+  "direction",
   "indent",
   "insert",
   "section",

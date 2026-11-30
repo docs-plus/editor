@@ -67,7 +67,22 @@ export interface LibraryHostProps {
   onRenameDocument?: (id: string, title: string) => void;
   /** The document open in this tab, if any (`aria-current`). */
   activeDocumentId?: string | null;
+  /** Import, Export and Daily Snapshots, where the host has files (desktop). */
+  fileActions?: LibraryFileActions | null;
   children?: ReactNode;
+}
+
+/**
+ * File operations a host offers (P2.8b): the desktop window passes them,
+ * the web library has none yet (IM4, P2.10). Each item appears only when
+ * its action is given.
+ */
+export interface LibraryFileActions {
+  /** Import… into a folder (null: the Library root). */
+  importFiles?(folderId: string | null): void;
+  exportDocument?(id: string, format: "md" | "tinydoc"): void;
+  /** Daily Snapshots…: a read-only look at the document's daily copies. */
+  openSnapshots?(id: string): void;
 }
 
 export const RECENT_DESTINATIONS = 3;
@@ -166,6 +181,7 @@ export interface LibraryContextValue {
   /** The tag being renamed in the sidebar. */
   renamingTag: string | null;
   actions: LibraryActions;
+  fileActions: LibraryFileActions | null;
 }
 
 const LibraryContext = createContext<LibraryContextValue | null>(null);
@@ -213,6 +229,7 @@ export function LibraryProvider({
   onOpenPlace,
   onRenameDocument,
   activeDocumentId = null,
+  fileActions = null,
   children,
 }: LibraryHostProps) {
   const subscribe = useCallback(
@@ -630,6 +647,7 @@ export function LibraryProvider({
       tagsOpen,
       renamingTag,
       actions,
+      fileActions,
     }),
     [
       index,
@@ -642,6 +660,7 @@ export function LibraryProvider({
       tagsOpen,
       renamingTag,
       actions,
+      fileActions,
     ],
   );
 

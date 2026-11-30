@@ -8,6 +8,7 @@ dev: ## Start Next.js and Hocuspocus dev servers in parallel
 	@$(MAKE) -j2 dev-next dev-hocus
 
 dev-next: ## Start Next.js dev server
+	bun scripts/build-workers.ts
 	HOCUS_ALLOW_ISOLATED_TABS_DOCS=1 bun next dev
 
 dev-hocus: ## Start Hocuspocus WebSocket + SQLite server (custom bootstrap)

@@ -21,6 +21,7 @@ import {
   systemClock,
 } from "@/lib/platform/batcher";
 import {
+  ASSET_MIGRATION_ORIGIN,
   type DocHandle,
   type DocHandleState,
   type DocSession,
@@ -59,7 +60,32 @@ export type LocalSessionOptions = {
   onHealth?: (docId: string, health: BatcherHealth) => void;
   /** Runs compaction off the typing path. Default `requestIdleCallback`. */
   scheduleIdle?: (fn: () => void) => void;
+  /**
+   * Sees each state known to be stored, while the document is held: the
+   * hydrated document at open, and the state a compaction encodes (also
+   * the one a close makes), read at the moment it is encoded. It reads
+   * what it needs synchronously and may return a step to run once that
+   * state is stored: at once after open, after the compaction otherwise.
+   * The image store recounts its references from it (image store spec
+   * §3.4): never from the live document, which may be ahead of storage. A
+   * failure is ignored; the next stored state tries again.
+   */
+  onStoredState?: (
+    docId: string,
+    doc: Y.Doc,
+  ) => (() => Promise<void> | void) | undefined;
 };
+
+/** Runs an `onStoredState` step, ignoring its failure. */
+async function runStoredStep(
+  step: (() => Promise<void> | void) | undefined,
+): Promise<void> {
+  try {
+    await step?.();
+  } catch {
+    // The next stored state recounts again.
+  }
+}
 
 const INITIAL_STATE: DocHandleState = {
   ready: false,
@@ -120,7 +146,8 @@ export function createLocalSession(options: LocalSessionOptions): DocSession {
   /** The stored origin of a Yjs transaction origin, or null if it came from storage. */
   function storedOrigin(origin: unknown): UpdateOrigin | null {
     if (origin === HYDRATE_ORIGIN || origin === STORAGE_ORIGIN) return null;
-    if (origin === MIGRATION_ORIGIN) return "migration";
+    if (origin === MIGRATION_ORIGIN || origin === ASSET_MIGRATION_ORIGIN)
+      return "migration";
     // (Live) the provider maps to "remote" once `SyncAttachment` lands.
     return "local";
   }
@@ -180,6 +207,9 @@ export function createLocalSession(options: LocalSessionOptions): DocSession {
       fail(entry, new DocStoreError("corrupt", String(error)));
       return;
     }
+    // The hydrated document is the stored state (plus any edits made
+    // before load, which can only add).
+    void runStoredStep(options.onStoredState?.(entry.docId, entry.doc));
     const batcher = new Batcher({
       store,
       docId: entry.docId,
@@ -230,11 +260,18 @@ export function createLocalSession(options: LocalSessionOptions): DocSession {
 
   function compact(entry: Entry): Promise<void> {
     if (!entry.batcher || entry.closed) return Promise.resolve();
+    let stored: (() => Promise<void> | void) | undefined;
     entry.compacting ??= entry.batcher
-      .compact(() => Y.encodeStateAsUpdate(entry.doc))
+      .compact(() => {
+        const state = Y.encodeStateAsUpdate(entry.doc);
+        // Read at the moment the stored state is encoded.
+        stored = options.onStoredState?.(entry.docId, entry.doc);
+        return state;
+      })
       .then(
-        ({ foreign }) => {
+        async ({ foreign }) => {
           if (foreign) Y.applyUpdate(entry.doc, foreign, STORAGE_ORIGIN);
+          await runStoredStep(stored);
         },
         // A failed compaction loses nothing: the rows stay and it runs again.
         () => {},

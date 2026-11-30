@@ -34,6 +34,8 @@ describe("page slot", () => {
       size: 16,
       width: "standard",
       spacing: "normal",
+      font: "default",
+      letters: "normal",
     });
     expect(effectivePage({ style: "default", width: "full" })?.width).toBe(
       "full",

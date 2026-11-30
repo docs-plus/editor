@@ -364,6 +364,42 @@ describe("local-session release", () => {
     expect(textIn(loaded)).toBe("kept");
   });
 
+  it("shows onStoredState the hydrated state, then the compacted one before the store closes", async () => {
+    await seed("stored");
+    const order: string[] = [];
+    const store = new SpyStore(new MemoryDocStore({ library }));
+    const close = store.close.bind(store);
+    store.close = async (docId) => {
+      order.push("close");
+      await close(docId);
+    };
+    const { session } = makeSession({
+      store,
+      onStoredState: (docId, doc) => {
+        // Read now, at the moment the state is stored.
+        const text = doc.getText("t").toString();
+        order.push(`read ${docId} ${text}`);
+        return async () => {
+          order.push(`stored ${text}`);
+          throw new Error("ignored");
+        };
+      },
+    });
+    const handle = session.open(DOC);
+    await settle();
+    handle.doc.getText("t").insert(0, "kept ");
+    handle.release();
+    await clock.advance(RELEASE_DELAY_MS);
+    expect(order).toEqual([
+      `read ${DOC} stored`,
+      "stored stored",
+      `read ${DOC} kept stored`,
+      "stored kept stored",
+      "close",
+    ]);
+    expect(store.compactions).toBe(1);
+  });
+
   it("opens a fresh session after close, with the saved content", async () => {
     const { session } = makeSession();
     const first = session.open(DOC);

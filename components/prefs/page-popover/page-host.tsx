@@ -16,6 +16,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { isReadingMode, setReadingMode } from "@/lib/prefs/reading-mode";
+import { whenGone } from "@/lib/when-gone";
 
 import { PagePanel, useReadingMode } from "./page-panel";
 
@@ -80,22 +81,6 @@ const closed = (open: boolean) => {
   update({ surface: null, returnTo: isReadingMode() ? state.returnTo : null });
 };
 
-/**
- * Resolves once `element` (the closing ⋯ menu or Aa sheet) has left the
- * page and handed focus back, at most 1 s: opening earlier would let its
- * focus return land after ours.
- */
-const gone = (element: Element | null) =>
-  new Promise<void>((resolve) => {
-    const start = performance.now();
-    const check = () => {
-      if (!element?.isConnected || performance.now() - start > 1000) {
-        requestAnimationFrame(() => resolve());
-      } else requestAnimationFrame(check);
-    };
-    check();
-  });
-
 let root: Root | null = null;
 
 /** Opens the Page popover or sheet, once `closing` has gone. */
@@ -110,7 +95,7 @@ export async function openPage(
     root = createRoot(container);
     root.render(<PageHost />);
   }
-  await gone(closing);
+  await whenGone(closing);
   const active = document.activeElement;
   const returnTo =
     surface.kind === "popover"

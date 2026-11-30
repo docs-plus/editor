@@ -60,15 +60,19 @@ interface TocSidebarProps {
   onNavigate?: () => void;
 }
 
-function filterItemsByFoldState(
+export function filterItemsByFoldState(
   items: TableOfContentData,
   foldedIds: Set<string>,
 ): { visible: TableOfContentData; foldableIds: Set<string> } {
   const visible: TableOfContentData = [];
   const foldableIds = new Set<string>();
+  // The title never folds. A heading without an id (stored without one)
+  // is never listed: dnd-kit throws on a null sortable id.
+  const title = items[0];
+  items = items.filter((item) => item.id);
 
   for (let i = 0; i < items.length; i++) {
-    if (i === 0) continue;
+    if (items[i] === title) continue;
     const next = items[i + 1];
     if (next && next.level > items[i].level) {
       foldableIds.add(items[i].id);
@@ -342,9 +346,9 @@ export function TocSidebar({
                     <span className="toc-sidebar-drag-ghost-badge">
                       H{displayLevel}
                     </span>
-                    <span className="toc-sidebar-drag-ghost-text">
+                    <bdi className="toc-sidebar-drag-ghost-text">
                       {activeItem.textContent}
-                    </span>
+                    </bdi>
                   </div>
                 ) : null}
               </DragOverlay>,

@@ -1,1 +1,5 @@
-export { loadMarkdownPaste, markdownTextParser } from "./markdown-paste";
+export {
+  loadMarkdownPaste,
+  markdownPasteHandler,
+  markdownTextParser,
+} from "./markdown-paste";

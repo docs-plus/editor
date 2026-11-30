@@ -14,6 +14,7 @@ import {
   licenseProblems,
   resourcesDirOf,
 } from "@/desktop/build/licenses";
+import { FONT_NOTICES } from "@/lib/font-notices";
 
 const ROOT = resolve(import.meta.dir, "../../../..");
 const BUILD = join(ROOT, "desktop/build");
@@ -29,21 +30,45 @@ test("electron-builder copies every notice, and no dictionary, out of the asar",
   const config = Bun.YAML.parse(
     await Bun.file(join(BUILD, "electron-builder.yml")).text(),
   ) as { extraResources: ExtraResource[] };
-  const entry = config.extraResources.find((r) =>
+  const entries = config.extraResources.filter((r) =>
     r.to.startsWith(`${LICENSES_DIR}/`),
   );
-  expect(entry).toEqual({
-    from: "../resources/dictionaries",
-    to: "licenses/hunspell-dictionaries",
-    filter: ["**/*", "!*.bdic"],
-  });
+  expect(entries).toEqual([
+    {
+      from: "../resources/dictionaries",
+      to: "licenses/hunspell-dictionaries",
+      filter: ["**/*", "!*.bdic"],
+    },
+    // #218 review: the bundled page fonts' OFL notices.
+    { from: "../resources/fonts", to: "licenses/fonts", filter: ["**/*"] },
+  ]);
   for (const { path, source } of LICENSE_NOTICES) {
-    // Each notice's repo file is the one that folder copies, at its path.
+    // Each notice's repo file is the one its folder copies, at its path.
+    const entry = entries.find((r) =>
+      `${LICENSES_DIR}/${path}`.startsWith(`${r.to}/`),
+    );
+    expect(entry).toBeDefined();
     expect(join(BUILD, entry?.from ?? "", path.split("/")[1])).toBe(
       join(ROOT, source),
     );
-    expect(`${LICENSES_DIR}/${path}`.startsWith(`${entry?.to}/`)).toBe(true);
     expect(await Bun.file(join(ROOT, source)).exists()).toBe(true);
+  }
+});
+
+test("each bundled font's notice is its package's LICENSE, word for word", async () => {
+  const fonts = LICENSE_NOTICES.filter(({ path }) => path.startsWith("fonts/"));
+  expect(fonts.map(({ path }) => path)).toEqual(
+    FONT_NOTICES.map(({ file }) => `fonts/${file}`),
+  );
+  for (const { pkg, file } of FONT_NOTICES) {
+    const shipped = await Bun.file(
+      join(ROOT, "desktop/resources/fonts", file),
+    ).text();
+    const upstream = await Bun.file(
+      join(ROOT, "node_modules", pkg, "LICENSE"),
+    ).text();
+    expect(shipped).toBe(upstream);
+    expect(shipped).toContain("SIL Open Font License");
   }
 });
 
@@ -80,4 +105,10 @@ test("licenseProblems reports a missing or empty notice", () => {
   expect(licenseProblems(resources)).toEqual([
     `${LICENSES_DIR}/${first} is empty`,
   ]);
+});
+
+test("/licenses shows every bundled font's notice", async () => {
+  const page = await Bun.file(join(ROOT, "app/licenses/page.tsx")).text();
+  for (const { file } of FONT_NOTICES)
+    expect(page).toContain(`"desktop/resources/fonts/${file}"`);
 });

@@ -19,10 +19,12 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 
-import { app, type BrowserWindow } from "electron";
+import { app, BrowserWindow, nativeTheme } from "electron";
 
 import { DEEP_LINK_SCHEME } from "../shared/app-identity";
 import { StorageClient } from "../storage/client";
+import { ASSETS_DIR } from "../storage/engine/assets";
+import { createAppFocus } from "./app-focus";
 import { installAppProtocol, registerAppScheme } from "./app-protocol";
 import {
   DEEP_LINK_PROBES,
@@ -33,13 +35,21 @@ import {
 } from "./deep-link-open";
 import { diagnostics } from "./diagnostics";
 import { createDocHandlers, ownerOf } from "./doc-handlers";
+import { createFileOps } from "./file-ops";
+import { electronFileOpsDeps } from "./file-ops-electron";
+import { createIndexFanout } from "./index-fanout";
 import { installIpc } from "./ipc";
 import { type LaunchIntent, parseLaunchArgs, userArgs } from "./launch-args";
-import { installMenu } from "./menu";
+import { AppMenu } from "./menu";
+import { menuTarget } from "./menu-target";
+import { PopupGuard } from "./popup-guard";
+import { PrefsStore } from "./prefs-store";
 import { QuitCoordinator } from "./quit-coordinator";
 import { FixedWindowLimiter } from "./rate-limit";
 import { OpenDocRegistry } from "./registry";
 import { hardenSession, openExternally } from "./session-hardening";
+import { createSettingsServices } from "./settings-services";
+import { SettingsWindow } from "./settings-window";
 import { installSpellcheckGuard } from "./spellcheck";
 import { StorageSupervisor } from "./storage-supervisor";
 import { testHooks } from "./test-hooks";
@@ -97,9 +107,19 @@ function start(): void {
 
   const appPath = app.getAppPath();
   const registry = new OpenDocRegistry();
+  /** The library opened read-only (too new, or a lock it can't write). */
+  let libraryReadOnly = false;
   let ready = false;
   const pending: Array<{ args: string[]; cwd: string }> = [];
 
+  const indexFanout = createIndexFanout({
+    send: (rev, fromRev, changes) => {
+      for (const id of windows.ids())
+        windows
+          .get(id)
+          ?.webContents.send("index.changed", { rev, fromRev, changes });
+    },
+  });
   const storage = new StorageSupervisor({
     registry,
     start: (events) =>
@@ -108,6 +128,7 @@ function start(): void {
         { dir: libraryDir() },
         events,
       ).then((client) => {
+        libraryReadOnly = Boolean(client.status.readOnly);
         diagnostics.log("storage_started", {
           readyMs: Math.round(client.timings.readyMs),
           readOnly: client.status.readOnly ?? "no",
@@ -115,10 +136,7 @@ function start(): void {
         return client;
       }),
     log: (event, fields) => diagnostics.log(event, fields),
-    onIndexChanged: (rev, changes) => {
-      for (const id of windows.ids())
-        windows.get(id)?.webContents.send("index.changed", { rev, changes });
-    },
+    onIndexChanged: (rev, changes) => indexFanout.changed(rev, changes),
   });
 
   const quit = new QuitCoordinator({
@@ -140,8 +158,11 @@ function start(): void {
 
   const windows: WindowManager = new WindowManager(appPath, {
     onClosed: (windowId) => {
+      menu.forget(windowId);
+      popupGuard.forget(windowId);
       registry.releaseWindow(windowId);
-      handlers.forgetWindow(windowId);
+      handlers.closeWindow(windowId);
+      files.forgetWindow(windowId);
       quit.forgetWindow(windowId);
       if (quit.phase === "running")
         void storage
@@ -198,9 +219,63 @@ function start(): void {
     },
     docOf: (windowId) => windows.docOf(windowId),
   };
+  const isAppFocused = () => {
+    const focused = BrowserWindow.getFocusedWindow();
+    return focused !== null && windows.isOurs(focused.id);
+  };
 
+  // Settings (P2.9b): one window, main's preferences in `meta('prefs')`.
+  const settingsWindow = new SettingsWindow(appPath, {
+    zoomFactor: () => windows.zoomFactor(),
+    onNewDocument: (windowId) => handlers.forgetWindow(windowId),
+    onClosed: (windowId) => handlers.forgetWindow(windowId),
+  });
+  const prefs = new PrefsStore({
+    read: () => storage.call("readPrefs", {}),
+    write: async (json) => {
+      await storage.call("writePrefs", { json });
+    },
+    apply: (next) => {
+      nativeTheme.themeSource = next.appearance;
+      const factor = next.zoom / 100;
+      windows.setZoomFactor(factor);
+      settingsWindow.setZoomFactor(factor);
+      settingsWindow.setBackground(nativeTheme.shouldUseDarkColors);
+    },
+    broadcast: (next) => {
+      for (const id of windows.ids())
+        windows.get(id)?.webContents.send("prefs.changed", next);
+      settingsWindow.get()?.webContents.send("prefs.changed", next);
+    },
+    log: (event) => diagnostics.log(event),
+  });
+
+  const popupGuard = new PopupGuard();
+  const menu = new AppMenu({
+    // Never a document behind a focused Settings window (#216 review).
+    focusedWindow: () =>
+      menuTarget(
+        BrowserWindow.getFocusedWindow(),
+        (id) => windows.isOurs(id),
+        () => windows.latest(),
+      ),
+    newWindow: () => windows.create(null),
+    openSettings: () => settingsWindow.open(),
+  });
+
+  const files = createFileOps(
+    electronFileOpsDeps(
+      {
+        call: storage.call,
+        libraryDir: libraryDir(),
+        log: (event, fields) => diagnostics.log(event, fields),
+      },
+      (windowId) => windows.get(windowId) ?? undefined,
+    ),
+  );
   const handlers = createDocHandlers({
     registry,
+    files,
     call: storage.call,
     focusWindow: (windowId) => windows.focus(windowId),
     windowDoc: (windowId) => windows.docOf(windowId),
@@ -211,7 +286,23 @@ function start(): void {
     },
     onFlushed: (windowId, requestId) =>
       quit.confirmFlushed(windowId, requestId),
-    log: (event, fields) => diagnostics.log(event, fields),
+    onMenuState: (windowId, state) => menu.setState(windowId, state),
+    settings: createSettingsServices({
+      call: storage.call,
+      libraryDir,
+      readOnly: () => libraryReadOnly || storage.state === "degraded",
+      prefs,
+      openSettings: (pane) => settingsWindow.open(pane),
+      log: (event) => diagnostics.log(event),
+    }),
+    popupMenu: (windowId, x, y) => {
+      const window = windows.get(windowId);
+      // The page sends CSS px; the menu pops in window points (zoom).
+      const zoom = windows.zoomFactor();
+      if (window && popupGuard.allow(windowId, window.isFocused()))
+        menu.popup(window, Math.round(x * zoom), Math.round(y * zoom));
+      else diagnostics.log("popup_refused");
+    },
     openWindow: async (windowId, docId) => {
       const outcome = await openDocFromLink(docId, {
         ...linkDeps,
@@ -220,6 +311,15 @@ function start(): void {
         budgetKey: windowId,
       });
       return outcome === "opened" || outcome === "focused";
+    },
+    log: (event, fields) => diagnostics.log(event, fields),
+    appFocused: isAppFocused,
+    showDocument: (windowId, docId) => windows.setDoc(windowId, docId),
+    sendRenameRequest: (windowId, request) => {
+      const contents = windows.get(windowId)?.webContents;
+      if (!contents) return false;
+      contents.send("doc.renameRequested", request);
+      return true;
     },
   });
 
@@ -288,9 +388,13 @@ function start(): void {
     for (const intent of intents) {
       if (intent.kind === "openDoc") await openDoc(intent.docId);
       else if (intent.kind === "openFile") {
-        // Import is P2.8: the file is accepted, nothing reads it yet.
+        // Open With, a Dock drop or argv: an import job for the frontmost
+        // window, which takes it when it starts or on the nudge (P2.8b).
         diagnostics.log("open_file_accepted", { type: intent.type });
-        focusOrCreate();
+        const window = windows.latest() ?? windows.create(null);
+        windows.focus(window.id);
+        await files.offer(window.id, [intent.path]);
+        window.webContents.send("import.requested", {});
       } else focusOrCreate();
     }
   };
@@ -355,6 +459,16 @@ function start(): void {
     void quit.quit();
   });
 
+  const appFocus = createAppFocus({
+    isFocused: isAppFocused,
+    broadcast: (focused) => {
+      for (const id of windows.ids())
+        windows.get(id)?.webContents.send("app.focusChanged", { focused });
+    },
+  });
+  app.on("browser-window-focus", () => appFocus.changed());
+  app.on("browser-window-blur", () => appFocus.changed());
+
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();
   });
@@ -367,13 +481,18 @@ function start(): void {
     diagnostics.log("app_ready");
     installAppProtocol({
       rendererDir: join(appPath, "renderer"),
+      assetsDir: join(libraryDir(), ASSETS_DIR),
       syncUrl: SYNC_URL,
       runtimeStyleHashes: RUNTIME_STYLE_HASHES,
     });
     hardenSession();
-    installMenu();
-    installIpc(handlers, windows);
+    menu.install();
+    installIpc(handlers, {
+      windows,
+      isSettings: (windowId) => settingsWindow.isOurs(windowId),
+    });
     const storageReady = storage.start();
+    void storageReady.then(() => prefs.load());
     if (app.isPackaged && process.platform === "win32")
       // `"…\TinyDocy.exe" -- "%1"`: the link is always last and after
       // `--`, so it can never be read as a switch (SEC-001).

@@ -9,6 +9,684 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Paint format: the pill stays put when an early brush press arms
+
+#### Fixed
+
+- **Toolbar:** a Paint format brush pressed before the lazy engine
+  loaded showed the pill at once, then the engine's arm announced it
+  again as a new notice, which remounted the pill mid-animation (a
+  flicker under the finger). That race made the phone e2e "the status
+  pill sits above the bar" flaky on loaded CI runners (8 of 40 runs under
+  load). `announce(…, { continues: true })` keeps a pill that already
+  shows the same text, and still speaks the fuller message; the arm uses
+  it only when it lands a pending press. A repeated message still
+  restarts the pill as before. Editor chunk group unchanged (`announce`
+  loads with lazy surfaces only).
+
+**Deploy:** none.
+
+### Markdown paste off the main thread
+
+- **Web, desktop:** a text paste that looks like Markdown no longer parses
+  on the main thread. It is held back, converted in a Web Worker on the
+  headless schema (`lib/markdown/paste-worker.ts`), checked against the
+  editor's schema, and inserted when the worker answers within 150 ms, as
+  one undo step: the paste is replayed through ProseMirror's `pasteText`,
+  so `transformPasted` and the title paste handler run as for any paste.
+  It lands at the original selection mapped through any edits since: what
+  is typed (or a split with Enter) during the wait goes after it, the
+  caret stays where the writer had moved it, and a collaborator's insert
+  at the selection's edge is kept. Late, failed,
+  declined, invalid, or after the editor became read-only: plain text, or
+  nothing when read-only. ⌘⇧V never waits. Text with inline
+  HTML (`<sup>`) is still parsed on the main thread, under the same guard,
+  because a worker has no `DOMParser`.
+- **Web, desktop:** the worker is built outside Next.js
+  (`scripts/build-workers.ts`, run on `bun install`, `bun run dev`,
+  `bun run build`, `make dev` and the desktop build) into
+  `public/workers/markdown-paste.<content hash>.js` (about 256 KB gz),
+  fetched on the first paste that looks like Markdown, which may wait up
+  to 1.5 s for it once. `next.config.ts` puts the URL in the build from
+  the manifest; earlier versions are kept so pages of the previous build
+  find theirs across a deploy; the service worker caches it like
+  `/_next/static`, so paste works offline once it has loaded. Through
+  `new Worker(new URL(…))` Turbopack re-chunked the editor group around
+  the modules the worker shares with it: +117 KB gz of first load,
+  measured. Editor chunk +14 B gz (ledger line). A worker still starting
+  up is never killed by the deadline.
+- **Tests:** unit tests for the worker client (deadline, a stuck or
+  missing worker, the cold deadline, the real worker on the headless
+  schema), the paste hook (held back, then converted; an edit before the
+  caret, typing, a split and a collaborator's edge inserts during the
+  conversion; read-only meanwhile; an invalid slice; ⌘⇧V), and the
+  service worker's routing of hashed workers. The
+  e2e spec checks that every pathological shape's paste event blocks under
+  50 ms and is decided within 250 ms, that ordinary Markdown converts as
+  one undo step, and that ⌘⇧V is immediate.
+- **Deploy:** none (the worker is built by `bun run build`).
+
+### Markdown paste: never freeze the tab on pathological text
+
+- **Web, desktop:** the Markdown paste rule (P2.12) parses on the main
+  thread, and several Markdown tokenizers re-read the whole rest of the
+  document at every block or inline stop, so parsing was quadratic: on
+  `main`, 24 KB of `"*a "` after one `**b**` kept the tab busy for 4.6 s
+  in Chromium, 64 KiB of plain paragraphs (`"a\n\n"`) for over 20 s.
+  Root causes fixed (`extensions/markdown-linear`, used by the editor and
+  the headless schema):
+  - the task list tokenizer split the whole remainder into lines at every
+    block, and `parseIndentedBlocks` (`@tiptap/core`) copied the rest of
+    the lines for every blank line; it now runs only when the first line
+    is a task item, on the list's own lines, and a `bun patch` finds the
+    next non-blank line once;
+  - the table tokenizer's `start` and `tokenize` split the whole
+    remainder, and `start` (called mid-line) cut one-character
+    paragraphs; `start` now never fires (marked's GFM paragraph rule ends a
+    paragraph at a table), and `tokenize` checks the header and delimiter
+    cell counts and reads only the table's own lines (a header needs no
+    pipe: `Name\n---|` is a one-column table, as in marked);
+  - marked's GFM paragraph rule checked "a table starts here" by reading
+    every following table row, at every line; its lookahead now stops
+    after the delimiter row (same answer), and marked's table tokenizer
+    declines rows with different cell counts at once;
+  - underline's `start` lowercased the whole remainder at every inline
+    stop; it now looks at a short window (marked stops at every `<` anyway);
+  - marked's URL trim removed trailing punctuation one pass at a time; a
+    long run is cut first;
+  - `@tiptap/markdown` rebuilt the whole schema for every inline HTML tag
+    (`generateJSON`); a `bun patch` caches it per manager (about 75× faster
+    on HTML-heavy text).
+- **Web, desktop:** a backstop remains for marked's own emphasis, strike
+  and link tokenizers, which are quadratic on unmatched delimiters: the
+  block pass (now linear) runs with inline lexing stubbed out to find the
+  exact inline runs, and text whose runs would take too long (delimiters
+  times length, plus length squared for marked's per-stop copy of the run)
+  or that has more than 4,000 runs and blank lines, containers nested
+  over 32 levels deep (`>`, list markers, indentation), or tables over
+  100,000 cells (header cells times table lines: marked pads every row to
+  the header's width), pastes as plain text. The size cap is 64 KiB. Line
+  endings are normalised first (`\r\n`, `\r`), as marked does, so every
+  check sees the lines the parser builds.
+- **Web, desktop:** Markdown where bold and inline code overlap
+  (``**`code`**``) pasted as plain text, because the two marks exclude each
+  other; the code mark now wins, as in an HTML paste, so design docs paste
+  formatted.
+- **Editor chunk:** +1,028 B gz, a new ledger line (the tokenizers have to
+  be in the editor's extension list and marked instance).
+- **Tests:** a seeded fuzz test (`markdown-paste-budget.test.ts`, serial)
+  times the paste decision on 42 repeated and 4 built shapes at four sizes
+  (8, 16, 32 and 64 KiB) and 150
+  random mixes up to 64 KiB (wide tables included) and fails if any takes
+  100 ms; `tests/TESTING.md`
+  and every spec's first 64 KiB must still convert. The linear tokenizers
+  are checked against the stock ones on a corpus and on 12,000 seeded
+  random inputs (one documented difference excluded). The e2e spec times the
+  rule in Chromium.
+- **Upstream:** issues to file with Tiptap (`parseIndentedBlocks`, the
+  table tokenizer, underline's `start`, `parseHTMLToken`'s schema) and
+  marked (the URL backpedal loop, the GFM paragraph rule's table
+  lookahead, quadratic emphasis matching).
+
+### Paste: plain-text pastes no longer stall on Markdown-style syntax
+
+- **Editor:** Tiptap's paste rules (bold, italic, strike, inline code,
+  highlight, links, media embeds) converted every match with steps on one
+  transaction, so a paste cost the square of its matches: 12 KB of `*a `
+  took 1.8 s, 12 KB of `` `a` `` about 10 s, and a 63 KB paste could crash
+  the tab. ⌘⇧V and pastes the Markdown rule declines both hit it.
+  `PasteRuleBudget` (`extensions/paste-rule-budget/`) now runs every paste
+  rule with two caps: 100 matches per textblock
+  (`PASTE_RULE_MAX_MATCHES_PER_BLOCK`, where the cost is worst) and 500
+  per paste (`PASTE_RULE_MAX_MATCHES`), both across rules. Past them a
+  paste converts its first matches and leaves the rest as typed. Ordinary
+  pastes convert as before, multi-line ones included (500 lines with a
+  link each all link). 64 KB pathological pastes in one block land in
+  about 30–50 ms in Chromium; the 500 conversions of a 64 KB paste of
+  lines add about 165 ms to the paste itself.
+- **Editor chunk:** +490 B gz, recorded as its own line in the D23 ledger
+  (`EDITOR_CHUNK_LEDGER_BYTES` 2,231 → 2,721 B).
+- **Tests:** `tests/helpers/paste-fuzz.ts` generates seeded,
+  delimiter-heavy paste text for timing fuzz tests (shared with the
+  Markdown paste work).
+
+### Desktop release smoke: close the app only once it has a window
+
+The Windows release smoke failed once in batch #214: the app did not exit
+within 20 s of `taskkill`. The smoke sent the close as soon as
+`library.sqlite` appeared, plus a 1.5 s inspector check. With a deep link
+the first window opens only after storage confirms the document. On a cold
+runner that can come later, and `taskkill` without `/F` then has no window
+to post WM_CLOSE to, so nothing asked the app to quit. Once a window
+exists, the app's close path is bounded (3 s window flush, 6 s quit
+watchdog; it normally closes in about 320 ms).
+
+- **Tests:** on Windows `desktop/build/release-smoke.ts` waits (up to 30 s)
+  for a visible window before the close, checks `taskkill`'s answer, and
+  prints the process state if the app still doesn't exit: a hung main thread
+  (`Responding` false) or a close that never reached a window.
+
+**Deploy:** none.
+
+### Web Download P2.10: save a document as .tinydoc or .md
+
+The web gets its offline way into the library and the desktop app
+(local-first design P2.10, web library §5.2). Download makes the file in the
+browser, with no server request, from a lazy chunk prefetched when ⋯ opens.
+Against this branch's base (#209 and #210 merged; clean builds, gzipped),
+the editor chunk group grows 69 B (394,791 → 394,860 B): two more
+registry stubs. That is a D23 ledger line (`EDITOR_CHUNK_LEDGER_BYTES` 2,500
+→ 2,569 B). The desktop build has no Download and its editor chunk
+group is unchanged.
+
+#### Added
+
+- **Editor:** ⋯ › Document › Download ▸ with TinyDocy document (.tinydoc)
+  and Markdown (.md), on the web. The `.tinydoc` is the shared `TINYDOC2`
+  file (`lib/tinydoc/format.ts`, seam S8: `v: 2`, `minReader: 2`,
+  `enc: null`) with the whole document state and a new lineage. The
+  desktop's import reads it back as the same document. The `.md` is the
+  Markdown export with front matter, written by the open editor and
+  byte-identical to the desktop export. Both are named from the title by
+  the shared filename rule ("Q4: plan/notes" → `Q4 plan notes.md`), and
+  the status pill says "Downloaded “Q4 plan notes.md”.".
+- **Editor:** the palette lists Download .tinydoc and Download .md under
+  View; the phone's Aa sheet lists them in its Document section. Both work
+  in a read-only document.
+
+#### Changed
+
+- **Export:** the Markdown export's renderers moved to
+  `lib/headless/markdown-render.ts`, so the headless schema and the open
+  editor share them. It no longer ends with blank lines when a document
+  ends in a list or table (the editor's trailing empty paragraph).
+
+### P2.12 surfaces: block move and duplicate, word count, print, and the Markdown paste hint
+
+The P2.12 engines that were already merged now have their entry points on
+the web and in the shared editor (details spec §5 E2, E3, E4, E6; contract
+A23). Against `integrate/wave-1-batch` at `bcaf3d6` (clean builds,
+gzipped), the editor chunk group grows 238 B (394,550 → 394,788 B): the
+five registry stubs (ids and labels only). That is a new D23 ledger line
+(`EDITOR_CHUNK_LEDGER_BYTES` 2,256 → 2,494 B). The block-move engine,
+word count and the paste hint stay in lazy chunks.
+
+#### Added
+
+- **Editor:** ⋯ › Block: Move block up, Move block down and Duplicate
+  block. A block is every top-level block the selection touches (a list or
+  table moves whole, a folded section moves as one), the title never moves
+  or copies, and each item says why when it can't run ("Already the first
+  block."). Each move is one undo step and is announced on the status
+  pill. Menu only, as the spec decides for v1: no keys.
+- **Editor:** ⋯ › Document › Word count, a popover beside ⋯ with words,
+  characters and characters without spaces, counted once when it opens;
+  with a selection each figure reads "12 of 340".
+- **Editor:** ⋯ › Document › Print…, the browser's print dialog with the
+  print stylesheet; it shows the browser's own ⌘P / Ctrl+P.
+- **Editor:** the palette (Alt+/) lists Move block up, Move block down and
+  Duplicate block under Format, and Word count and Print… under View.
+- **Phones:** the Aa sheet gains a Block section (it stays open, so a
+  block can move again) and a Document section (Word count as a bottom
+  sheet, Print).
+- **Editor:** the first time pasted plain text turns into formatting, the
+  status pill says "Pasted as formatted text. ⌘⇧V pastes plain text."
+  (⌥⇧⌘V in Safari) once, remembered in this browser (`tinydocy-ui`, kept by Forget my
+  choices).
+
+### Desktop P2.6c: inline images move into the asset store
+
+Inline (`data:`) images in desktop library documents are converted to
+stored images when the document opens (image store spec §5.5). Desktop
+only: the web sandbox keeps inline images.
+
+#### Added
+
+- **Migration:** once the editor is bound, on idle, the window that holds
+  the document decodes each raster data-URL image, strips and re-encodes
+  it, stores it durably, then swaps every matching `src` for its
+  `asset:` ref in one forward edit outside undo (stored as `migration`).
+  The stored images stay counted until the next stored-state recount
+  (compaction or open) names them; the live document is never recounted.
+  A `src` changed
+  meanwhile is left alone; SVG and unreadable images stay inline. It runs
+  again 2 s after an edit that brings in a data-URL image, never while
+  the document is read-only. A second run changes nothing; a crash leaves
+  each image either inline or converted, and the next open finishes.
+- **Tests:** the migration unit tests (10 images in one update, about
+  2.6 MB down to under 10 KB, idempotent, gated), T17 (SIGKILL at each
+  step, every stored ref keeps a live row, then resume) and an `electron`
+  case.
+
+#### Changed
+
+- **Storage:** a `migration` append no longer moves the document's
+  Modified date, and may pass the 32 MiB cap by up to 256 KiB, since
+  swapping data URLs for refs shrinks the document at its next compaction.
+  This covers every `migration` append: the schema migrations the open
+  hook runs (`DocMigration`) now also keep the Modified date and get the
+  same headroom; they are the app's edits, not the writer's.
+- **Editor chunk:** +36 B gz for starting the host's watch, recorded as a
+  D23 ledger line (`EDITOR_CHUNK_LEDGER_BYTES` 2,360 → 2,396 B).
+
+### Desktop P2.6b: images in the library's asset store
+
+Images in desktop documents are stored once, as files beside the library,
+and the document keeps only an `asset:sha256-…` reference (image store
+spec §3.2, §3.4). Desktop only: the web sandbox keeps inline images.
+
+#### Added
+
+- **Storage:** the worker keeps image bytes as immutable, content-addressed
+  files under `<library>/assets/<ab>/<hex>` (mode 0600), indexed by format
+  2's `blobs` and `doc_blobs` rows. Every write goes temp file → fsync →
+  rename → folder fsync, and only then the rows, so a document never
+  references bytes that aren't on disk. Interrupted writes are swept when
+  the library opens, orphan files after a day, and unreferenced images 30
+  days after their last reference was dropped, in a once-a-day idle job,
+  and never while any stored snapshot or update still names the image
+  (an undo after a recount, a crash). Duplicating a document keeps every
+  live image of the source, a just-inserted one included. An unclean exit
+  also samples asset rows for missing files.
+- **IPC:** `asset.put`, `asset.has` and `asset.recount`. The guards cap an
+  image at 2 MiB and allow only PNG, JPEG, WebP and GIF; main checks the
+  window holds the document; the worker sniffs the magic bytes and
+  recomputes the SHA-256, refusing a mismatch with the renderer's.
+- **Protocol:** `app://tinydocy/_asset/<hex>` serves a stored image from
+  disk with its sniffed type, `nosniff` and immutable caching. Only 64
+  lowercase hex characters match; links and anything else are 404.
+- **Editor:** pasted, dropped and picked images in desktop documents are
+  stripped of metadata, stored, then inserted (up to 10 at a time, 20 MB
+  each before preparing). They render from the app origin, with no `blob:`
+  URL. References are recounted from each stored state (when the document
+  opens and at each compaction, never from unsaved edits), and an image
+  this window stored stays counted until a stored state includes it, so a
+  crash between storing and saving never leads GC to an image a document
+  uses. A failed save
+  says why ("Couldn't save this image (the disk is full). It wasn't
+  added.").
+- **Tests:** the `BlobStore` contract (with the GC property test) on the
+  engine, T16 (SIGKILL at each write step) and T18 (a simulated year of
+  image churn) as unit tests, the route fuzz, the channel guards, and an
+  `electron` spec (paste, render, reload, traversal 404s, no off-origin
+  request).
+
+#### Changed
+
+- **Editor chunk:** +104 B gz for the editor's `images` option, recorded
+  as a D23 ledger line (`EDITOR_CHUNK_LEDGER_BYTES` 2,256 → 2,360 B).
+
+### Desktop: the library wiring's four gaps
+
+Follow-ups to the library in the packaged app. Editor chunk group: +1 B
+in clean A/B builds (`check-editor-chunk-size.ts`, +16,662 B → +16,663 B;
+the status pill's placements become one map and gain `shell`, whose
+layout is desktop CSS), recorded as a ledger line with
+`EDITOR_CHUNK_LEDGER_BYTES` raised to 2,257 B.
+
+#### Fixed
+
+- **Desktop:** renaming a document another window holds no longer fails
+  (and no longer brings that window forward). Main forwards the rename to
+  the holder (`doc.rename` → `doc.renameRequested` → `doc.renamed`), which
+  edits the title heading through its own session (G4). A holder that
+  closes or reloads fails the rename, and the sidebar reverts it; one that
+  hasn't answered in 5 s may still be applying it, so the new title stays
+  and the pill says "Rename may take a moment." (`index.changed` corrects
+  the sidebar either way). `doc.rename` is charged to the window's library
+  budget; the wait for the holder runs outside its queue.
+- **Desktop:** after a reload or a renderer crash, a window reopens the
+  document it showed, not the one it was first opened for. The shell
+  reports each switch (`app.showDocument`, only for a document the window
+  holds, and `null` when it moves to a list), and main claims that
+  document again for the new page.
+- **Desktop:** at 390 px the status pill over a list wrapped to four lines
+  and covered the sidebar's search field. It now sits at the bottom of the
+  main area on one line, above the Trash row while the sidebar is an
+  overlay.
+
+#### Not changed
+
+- **Desktop:** no Playground row yet. The desktop Playground is OB1's
+  fixed teaching document (onboarding design §1.3), not the sandbox's
+  generator, whose remote images would break the offline rule; the UX
+  spec now says so.
+
+**Deploy:** none.
+
+### Links between documents LK4a: the derive queue runs in the packaged app
+
+The desktop app now derives Linked from, headings, title and snippet for
+documents no editor has open (offline data-model revision §4.3, D-O2):
+the library window's Web Worker drains `docs_stale` through main.
+Editor chunk group unchanged; the worker is its own chunk in the desktop
+export.
+
+#### Added
+
+- **Desktop:** `derive.next` and `derive.put` IPC channels. Main's guards
+  cap the rows (§4.3 step 2: `target_key` 32 lowercase hex, `level` 1–6,
+  text ≤ 160, context ≤ 240, ≤ 5,000 link and heading rows, a skip list of
+  at most 500 ids); the storage worker still strips controls and hashes
+  the rows itself.
+- **Desktop (SEC-003):** main forwards `derive.put` only for a document it
+  handed that window in `derive.next` (once per hand-out) or one the
+  window holds open, checked on the id before the rows' shape; anything
+  else is `forbidden` and logged (`derive_refused`). `derive.next` skips
+  every document main's registry has claimed, and grants nothing to a
+  page that reset while its load ran.
+- **Desktop:** one window runs the queue at a time. It hands it on with
+  `derive.release` when its worker fails or halts or the library refuses
+  writes, and loses it after 15 s without a call when another window
+  asks. `derive.*` runs one call at a time per window on its own share of
+  the storage worker (2,000 calls and 3 s per 10 s); the renderer waits
+  out `rate_limited` and retries, and a hand-out is spent only when its
+  write runs. A stopped queue stops retrying, and a quit or window-close
+  flush stops the queue first, so no load sits ahead of the flush's saves.
+- **Desktop:** `app.focusChanged` tells every window whether any app
+  window has focus, and `app.hello` answers it too, so the queue takes one
+  document per 250 ms while the app is focused, whichever window runs it.
+- **Desktop renderer:** `DesktopRoot` starts the derive worker once per
+  window, wakes it on `index.changed` and on focus, and stops it with the
+  page. Refusals arrive with their storage code (`DeriveCallError`), so a
+  refused document is skipped and a read-only library stops the queue.
+- **Tests:** unit tests for the guards, the SEC-003 checks, the queue
+  lease, app focus and the fan-out; an `electron` spec that seeds a
+  library headlessly and sees titles, headings and Linked from appear with
+  no document opened, and refusal codes over the real IPC path; an opt-in
+  T22 typing measurement (`T22_TYPING=1`).
+
+#### Changed
+
+- **Desktop:** main sends `index.changed` at once after a quiet second
+  and at most once per second during a burst, merged. Each derived
+  document used to reload every window's sidebar: T22 measured typing p95
+  at 5.9× idle while the queue drained, against about 1.1× without the
+  reloads. A merged event carries `fromRev`, and the sidebar skips it
+  only when it already reflects every rev from `fromRev` to `rev` (its
+  last load or its own writes, `rev-ledger.ts`): a single highest-rev
+  watermark skipped another window's change merged with its own.
+
+**Deploy:** none.
+
+### Page controls P2.9c-2, the rest: styles, fonts and letter spacing
+
+The page gets its other three styles, a font choice with bundled fonts and
+letter spacing (preferences design §2.1 rows 9 and 11, §4.3, §4.4, §5.13),
+on the web and the desktop. Browsers in the previous look and on Default see
+no change (the classic pixel guard is green). The editor chunk group is
+unchanged (394,559 B gz over #216, clean builds), and so is first load: the
+font faces are declared in the page-text stylesheet, which loads with the
+editor.
+
+#### Added
+
+- **Page:** Style offers Default, Comfortable reading (Serif, 18 px, Narrow,
+  Relaxed), Compact (Sans, 14 px, Wide, Compact) and High legibility
+  (Legible, 20 px, Narrow, Relaxed, Wider letters).
+- **Page:** Adjust font and spacing (a disclosure in the Page popover and
+  sheet, open in Settings › Page) holds Font (Default (Arial), Sans
+  (Inter), Serif (Source Serif), Mono (JetBrains Mono), Legible (Atkinson
+  Hyperlegible)), Spacing and Letter spacing (Normal, Wide, Wider: WCAG
+  1.4.12's 0.12 em letters and 0.16 em words).
+- **Fonts:** Source Serif 4, JetBrains Mono and Atkinson Hyperlegible Next
+  are self-hosted from `@fontsource-variable/*` (OFL 1.1), roman and italic.
+  A browser downloads a face only when document text uses it; the files
+  are hashed into `/_next/static/media`, cached offline by the service
+  worker and shipped in the desktop export. Each has a metric-matched
+  fallback face (`size-adjust`, ascent, descent and line-gap overrides, by
+  `next/font`'s formula), so the swap barely moves the text: a layout
+  shift of under 0.0001 where it was about 0.025 for Serif and Legible.
+- **Licences:** the fonts' OFL notices ship in the desktop app's
+  `licenses/fonts/` (checked in every installed app by `check-licenses.ts`)
+  and on a new `/licenses` page, linked from `/about` and Settings ›
+  About.
+- **Page:** right-to-left and Arabic-script text keeps its normal letter
+  spacing (spacing breaks Arabic joining).
+- **Desktop:** View › Font ▸ (radio items, checked as the window's font),
+  and Page settings… in the Page popover, which opens Settings › Page.
+
+#### Changed
+
+- **Prefs:** each knob whose value in effect differs from Default's is an
+  attribute (`data-page-font` and `data-letters` are new), so a style needs
+  no CSS of its own. The boot script grows from about 2,550 to 2,851
+  characters (cap raised to 3,000).
+
+### Desktop P2.9b: the Settings window, backups and Restore This Version
+
+The packaged app gets its Settings window (UX §7; preferences design §4.1,
+§4.6, §4.7) and restores a document to a daily snapshot with Undo (UX
+§5.5). Desktop only: Settings is a page of the desktop export, styled in
+plain CSS outside Tailwind's sources. The editor chunk group grows 4 B
+(394,555 → 394,559 B gz over #203, clean
+builds) with no editor code: its loader list names the Page popover chunk,
+whose hash changed when the panel took Settings' scope line. That is a D23
+ledger line (`EDITOR_CHUNK_LEDGER_BYTES` 2,262 → 2,266 B).
+
+#### Added
+
+- **Desktop:** Settings… (⌘, and the app menu on macOS, File on Windows
+  and Linux) opens one Settings window, 680 px wide, on the last pane used
+  or the one its opener names. A vertical tablist (↑ ↓ Home End) holds
+  General, Page, Writing, Storage and About; Esc or ⌘W closes it. Every
+  change applies at once in every window, and General, Page and Writing
+  end with Reset to defaults, with Undo on the pill.
+- **Desktop:** General: Appearance (System, Light, Dark) and Interface zoom
+  (75–200 %), which main keeps in the library (`meta('prefs')`) and applies
+  to every window (`nativeTheme.themeSource`, the zoom factor). ⋯ › Switch
+  theme now sets the app's Appearance too.
+- **Desktop:** Page: the Page popover's Style, Text size, Width and Spacing,
+  for all documents on this computer. Writing: spelling, smart quotes,
+  the simplified toolbar, Remember my place, and Forget my formatting
+  choices… with Undo.
+- **Desktop:** Storage: the library folder with Show in Finder, the daily
+  snapshots ("7 kept · last taken today."), Back up now (takes today's
+  snapshot at once, in the copy thread, keeping the day's first one as
+  `library-<date>.prev.sqlite`, so the morning's restore point survives;
+  Daily Snapshots… lists the latest, Show snapshots reveals both) and
+  Show snapshots. About: the
+  versions, Copy Version Info, and links to the licence, source code,
+  release notes and privacy policy.
+- **Desktop:** Daily Snapshots… has Restore This Version: the day's content
+  becomes the document's again as one edit the editor's undo tracks, and
+  the pill says "Restored “Q4 plan” to how it was yesterday." with Undo
+  (offered only while the restore is still the last step; restoring the
+  content the document already has says so and offers none). It writes only
+  into the editor bound to that document, never one a later open put on
+  screen; a document open in another window says to restore it there; and
+  content that doesn't fit the schema is refused, never an empty document.
+- **Desktop:** IPC `prefs.get`, `prefs.set`, `settings.open`,
+  `backup.status`, `backup.now`, `backup.showSnapshots` and `app.about`
+  (calls), `prefs.changed` and `settings.pane` (events), and storage ops
+  `readPrefs`, `writePrefs` and `backupNow`. The Settings window may call
+  only these, `app.hello`, `shell.openLink` and `shell.reveal`; backups and
+  About are its alone, a document window may set only the appearance (its
+  ⋯ theme), and each Settings channel is rate-limited per window. With
+  Settings focused, the menu acts on no document.
+- **Desktop:** the interface zoom keeps the native chrome in step: the
+  traffic lights stay centred in the zoomed title bar row, Windows'
+  caption area is as tall, the Settings window widens with it, and the ≡
+  menu pops where its button is.
+
+#### Changed
+
+- **Desktop:** a zoom key or gesture now resets to the interface zoom, not
+  to 100 %.
+
+### Desktop P2.9a: window chrome and the native menu
+
+The packaged app gets each OS's window chrome and a full native menu (UX
+design §2.1, §2.3–§2.5; preferences design §4.5). Desktop only: the web
+build is unchanged (editor chunk group +0 B: 394,550 B gz with and
+without it, over `integrate/wave-1-batch` at bcaf3d6).
+
+#### Added
+
+- **Desktop:** a 40 px title bar row in the sidebar's tone. On macOS the
+  traffic lights sit in it (`hiddenInset`, none in full screen); on
+  Windows the caption buttons are Windows' own (`titleBarOverlay`,
+  recoloured with the theme) and a ≡ button, Alt and F10 open the menu;
+  Linux keeps its native frame and menu bar. The row shows the window's
+  title and a sidebar toggle; the window title is the document's ("Q4
+  plan", or "Q4 plan – TinyDocy" on Windows and Linux).
+- **Desktop:** the application menu: File (New Document, New Window, Quick
+  Open…, Import…, Close Window), Edit (Undo and Redo run the editor's Yjs
+  undo, never the native one; the clipboard roles; Spelling), View
+  (Show/Hide Sidebar ⌃⌘S, Show/Hide Outline, Simplified Toolbar, Page
+  Width ▸, Text Size ▸ ⌘+ / ⌘− / ⌘0, Reading Mode ⌥⌘R, Enter Full Screen),
+  Window and Help, with each platform's keys (AltGr combinations are
+  menu-only off macOS). Check marks follow the focused window.
+- **Desktop:** File › Import… (⌥⌘O on macOS) runs the library's import
+  (P2.8b) into the folder on screen, else the library's top level.
+- **Desktop:** ⌘ / Ctrl + wheel and trackpad pinch step the document's Text
+  size, once per 150 ms, and say "Text size 18 px" on the pill.
+- **Desktop:** a native context menu in the document: spelling suggestions
+  and Add to Dictionary, Cut / Copy / Paste / Paste and Match Style /
+  Select All, Open Link and Copy Link for `https` links, and Look Up on
+  macOS. Embedded frames get none.
+- **Desktop:** IPC `app.menuState` and `app.popupMenu` (calls), and
+  `app.menuIntent` and `app.windowState` (events), each with its guard.
+
+
+### Desktop: import, daily snapshots and Show in Finder (P2.8b)
+
+The packaged app can bring files into the library, look at a document's
+daily snapshots, export a document and reveal the file it wrote. Paths
+never reach the page: main keeps them, and every operation goes through a
+new guarded channel.
+
+- **Desktop:** Import… (the Library header, a folder's menu and the empty
+  Library or folder) takes `.md`, `.markdown`, `.txt` and `.tinydoc` files.
+  Each file becomes a new document: Markdown keeps its front matter title,
+  tags and dates; links that aren't `http`, `https` or `mailto` keep their
+  text; images with another address are left out. One file opens in the
+  window with "Imported “notes.md”. The original file isn't changed." Files
+  that can't be imported are listed in a sheet with the reason (UX §5.4).
+- **Desktop:** a file opened with the app (Open With, `argv`) is imported
+  the same way. The `.md`, `.html` and `.tinydoc` paths the P2.5 filter
+  already accepted no longer stop at "nothing reads it yet"; `.html` is
+  reported as not supported until HTML import (Gate 5).
+- **Desktop:** opening a `.tinydoc` of a document the library already has
+  (same lineage) asks "This is a backup of “Q4 plan” from 12 Nov." with
+  Open Current or Open as Separate Copy. Restore This Version joins it
+  with P2.9b.
+- **Desktop:** a document's menu has Export as Markdown… and Export as
+  TinyDocy Document…. The file is written to a temp file and renamed; the
+  pill's Show in Finder (File Explorer, Files) reveals it. `.tinydoc`
+  files use `TINYDOC2` (`lib/tinydoc/format.ts`, seam S8): main adds the
+  header with the stored lineage and schema, and the content is encoded
+  from a fresh document, so deleted text never leaves (SEC-001).
+- **Desktop:** Daily Snapshots… shows the days the library was copied
+  (P2.6's daily copies, opened read-only) and a static, read-only preview
+  of the document on each; days with no change or before the document
+  existed are disabled. No remote image or embed loads in the preview.
+- **Desktop:** IPC: `dialog.import`, `import.offered`, `import.read`,
+  `import.commit`, `restore.listDays`, `restore.readDay`, `dialog.export`
+  and `shell.reveal`, plus the `import.requested` nudge. Import jobs belong
+  to one window, expire after 10 minutes and commit each file once; a file
+  is re-checked when read (regular file, same real path, under its cap).
+  The storage worker runs the import guard before `importDoc` writes the
+  document, its tags and its `import_sources` row in one transaction.
+- **Desktop:** files convert in a dedicated import worker
+  (`lib/import/convert-worker.ts`), never on the window's thread, and a
+  file still converting after 20 s is stopped and reported ("This file
+  took too long to convert."). Tiptap's Markdown tokenizers are quadratic
+  on some inputs (`"*a "` repeated: 30 KB took 4 s, 900 KB never ended),
+  so Markdown files are capped at 1 MiB; plain text stays at 5 MiB.
+- **Desktop:** main reads an import from one open (`O_NOFOLLOW`,
+  `O_NONBLOCK`): the handle must be the regular file picked (same device
+  and inode), and at most the cap plus one byte is read. A commit claims
+  its file before it waits, so two at once can't both import it.
+- **Desktop:** the backup question says "from 12 Nov" only for the
+  `.tinydoc` header's own save time (`savedAt`, now written on export) when
+  it is plausible (2025 on, at most a day ahead); otherwise "(file dated
+  12 Nov)". Dates outside this year show the year. A commit whose question
+  fails gives its file back for another try.
+- **Editor:** imported headings get outline ids, as typed ones do, and the
+  outline skips a heading without one instead of crashing (+6 B gz, a new
+  editor-chunk ledger line).
+- **Tests:** unit tests for the `TINYDOC2` codec, the converter (hostile
+  links, history stripped from a `.tinydoc`, newer schemas refused), the
+  import worker (a pathological file killed at the timeout, 1 MiB of prose
+  under 5 s), the outline's id guard, the engine's `importDoc`, and main's
+  jobs, guards, swapped and growing files, concurrent commits, backup
+  question, export and reveal. A new `electron` spec covers import, a
+  pathological file with the window staying responsive, Open With, export
+  with Show in Finder, the backup question and daily snapshots.
+
+### Right-to-left document blocks (P2.13)
+
+Persian, Arabic and Hebrew text now reads right to left block by block,
+in any document (details E5, languages design §4.7).
+
+- **Editor:** every paragraph and heading follows its own first letter
+  (`dir="auto"`), so a Persian paragraph in an English document reads and
+  aligns right to left. An empty line after right-to-left text starts on
+  the right, so the caret no longer jumps sides after Enter.
+- **Editor:** Align ▾ gains Text direction (Automatic, Left to right,
+  Right to left), also in the palette, for a paragraph that starts with
+  an English word ("Next.js در …"). An override is stored on the block,
+  and in a list, quote or table cell on its container too, so list markers
+  and the quote bar move to the right. Align shows "Align right" for a
+  right-to-left block with no alignment of its own.
+- **Editor:** pasted HTML keeps a direction only where it overrides the
+  text (Google Docs marks every paragraph `ltr`). Code stays left to
+  right inside right-to-left text, and lists, quotes, table headers and
+  collaborators' caret flags use logical CSS. Outline titles are isolated
+  (`<bdi>`), so a Persian heading reads right to left in the outline too.
+- **Schema:** `dir` (default `null`, never stored until set) on
+  paragraphs, headings, quotes, the three lists and their items, and
+  table cells and headers; the snapshot and the headless schema follow.
+  No client schema bump: an older open tab drops a stored direction from
+  the block it edits and the containers around it (its list item, the
+  list and any enclosing quote), keeping the text and never freezing, and
+  Hocus's ingress checks names, not attributes. Markdown export drops
+  `dir`.
+- **Editor chunk:** +1,187 B gz against P2.13's 350 B ledger line (the
+  direction actions' three icons sit in the eager registry);
+  `EDITOR_CHUNK_LEDGER_BYTES` rises by the 837 B over, to 3,127 B.
+- **Tests:** `rtl-blocks.spec.ts` on `chromium` and `firefox` (P2.13's
+  exit, test strategy Q7), with the Persian letter-spacing check (both
+  engines keep joined letters together, so no CSS rule is needed); unit
+  tests for `textDir`, parse and render, the Yjs storage of `null`, the
+  actions, Align and the empty-block rule.
+
+**Deploy:** none.
+
+### Tests: the `firefox` Playwright project, nightly
+
+Test strategy Q7 defines the one `firefox` project: the chromium suite on
+Gecko, run nightly in 4 shards (the `firefox` job in `nightly.yml`).
+
+- **Editor:** in Firefox, a click in the selection bubble just outside its
+  rounded corners took focus out of the editor, so the bubble closed and
+  typing went nowhere. The bubble's root now keeps the editor's focus, as
+  its panel already did.
+- **Editor:** on macOS in Firefox and Safari, a click on a toolbar button
+  while the outline overlay was open could leave it open: those browsers
+  don't focus a clicked button, and an action that rebuilds the outline
+  removed the focused item without a blur. The overlay now also closes
+  when focus lands outside it from nowhere. Editor chunk +34 B gz, on a
+  ledger line of its own (`EDITOR_CHUNK_LEDGER_BYTES` 2,256 → 2,290 B).
+- **Tests:** `firefox` runs every chromium spec except the phone bar's
+  `mobile-bar*` (Playwright's Firefox can't emulate a phone; phones run on
+  Chromium and WebKit). Specs that need Chromium's DevTools protocol, forced
+  colours, clipboard permissions or Chromium's computed-style snapshot skip
+  there, each with its reason, and so do four whose role queries crash
+  Playwright's Gecko build (`GECKO_ROLE_CRASH`). Gecko's autoscroll is off
+  in the project: a middle-click over text started it, and it swallowed the
+  next click.
+- **Tests:** synthetic paste and copy events go through one helper
+  (`tests/e2e/helpers/clipboard-event.ts`). Gecko's `ClipboardEvent`
+  constructor drops `clipboardData`, so those pastes were empty there.
+- **CI:** the nightly `firefox` job is new, on the 03:41 run only, and
+  informational until it has a green week: `continue-on-error`, and the
+  nightly streak ignores it (`INFORMATIONAL_JOBS`). Pull requests are
+  unchanged.
+  The web library's `browsers` job (WebKit and Firefox on every pull
+  request) waits for W2's library specs.
+
 ### Heading extensions: portable folders, app names as options
 
 The heading stack (fold, filter, drag, scale) and its `extensions/shared`

@@ -8,7 +8,12 @@
 import { BrowserWindow, type IpcMainInvokeEvent, ipcMain } from "electron";
 
 import { fail } from "../shared/errors";
-import { CALL_CHANNELS, type CallChannel } from "../shared/ipc-contract";
+import {
+  CALL_CHANNELS,
+  type CallChannel,
+  type SenderKind,
+  senderMayCall,
+} from "../shared/ipc-contract";
 import {
   CSP_REPORT_WINDOW_MS,
   CSP_REPORTS_PER_WINDOW,
@@ -18,38 +23,55 @@ import { diagnostics } from "./diagnostics";
 import type { DocHandlers } from "./doc-handlers";
 import { FixedWindowLimiter } from "./rate-limit";
 import { isAppUrl } from "./session-hardening";
+import { SettingsLimits } from "./settings-limits";
 import type { WindowManager } from "./windows";
+
+/** The windows main created: document windows and the Settings window. */
+export type AppWindows = {
+  windows: WindowManager;
+  isSettings: (windowId: number) => boolean;
+};
+
+// The Settings window holds no document, so it gets the Settings channels
+// only (P2.9b, `channelAllowed`).
 
 /** CSP violations the preload reports, for diagnostics (directive only). */
 export const CSP_REPORT_CHANNEL = "diag.csp";
 
-function trustedWindowId(
+function trustedSender(
   event: {
     sender: Electron.WebContents;
     senderFrame: Electron.WebFrameMain | null;
   },
-  windows: WindowManager,
-): number | null {
+  app: AppWindows,
+): { windowId: number; kind: SenderKind } | null {
   const frame = event.senderFrame;
   if (!frame || frame.parent !== null) return null;
   const window = BrowserWindow.fromWebContents(event.sender);
-  if (!window || !windows.isOurs(window.id)) return null;
-  if (!isAppUrl(frame.url)) return null;
-  return window.id;
+  if (!window) return null;
+  const kind: SenderKind | null = app.windows.isOurs(window.id)
+    ? "document"
+    : app.isSettings(window.id)
+      ? "settings"
+      : null;
+  if (!kind || !isAppUrl(frame.url)) return null;
+  return { windowId: window.id, kind };
 }
 
-export function installIpc(
-  handlers: DocHandlers,
-  windows: WindowManager,
-): void {
+export function installIpc(handlers: DocHandlers, app: AppWindows): void {
+  const limits = new SettingsLimits();
   for (const channel of CALL_CHANNELS) {
     ipcMain.handle(channel, (event: IpcMainInvokeEvent, raw: unknown) => {
-      const windowId = trustedWindowId(event, windows);
-      if (windowId === null) {
+      const sender = trustedSender(event, app);
+      if (sender === null || !senderMayCall(sender.kind, channel, raw)) {
         diagnostics.log("sender_refused", { channel });
         return fail("forbidden");
       }
-      return handlers.dispatch(channel as CallChannel, windowId, raw);
+      if (!limits.allow(sender.windowId, channel)) {
+        diagnostics.log("settings_rate_limited", { channel });
+        return fail("rate_limited");
+      }
+      return handlers.dispatch(channel as CallChannel, sender.windowId, raw);
     });
   }
   // SEC-010: a page can't flush the diagnostics ring with reports.
@@ -60,7 +82,7 @@ export function installIpc(
   ipcMain.on(
     CSP_REPORT_CHANNEL,
     (event, directive: unknown, scheme: unknown) => {
-      const windowId = trustedWindowId(event, windows);
+      const windowId = trustedSender(event, app)?.windowId ?? null;
       if (windowId === null) return;
       const verdict = cspReports.take(windowId);
       if (verdict === "first_drop")

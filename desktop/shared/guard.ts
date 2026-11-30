@@ -52,6 +52,16 @@ export const safeId: Guard<string> = guard(
   (value) => typeof value === "string" && SAFE_ID_PATTERN.test(value),
 );
 
+/** A local calendar date, `YYYY-MM-DD` (a daily copy's day). */
+export const isoDate: Guard<string> = guard(
+  (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value),
+);
+
+/** 64 lowercase hex characters (a SHA-256: an image's `asset:` digest). */
+export const hex64: Guard<string> = guard(
+  (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value),
+);
+
 /** 32 lowercase hex characters (a `docs.link_key`). */
 export const hex32: Guard<string> = guard(
   (value) => typeof value === "string" && /^[0-9a-f]{32}$/.test(value),
@@ -79,6 +89,14 @@ export const bytes = (max: number): Guard<Uint8Array> =>
   guard((value) => value instanceof Uint8Array && value.byteLength <= max);
 
 export const oneOf = <const T extends readonly string[]>(
+  values: T,
+): Guard<T[number]> => {
+  const allowed = new Set<unknown>(values);
+  return guard((value) => allowed.has(value));
+};
+
+/** One of a fixed list of numbers (a select's steps). */
+export const numberIn = <const T extends readonly number[]>(
   values: T,
 ): Guard<T[number]> => {
   const allowed = new Set<unknown>(values);

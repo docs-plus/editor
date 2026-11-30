@@ -181,7 +181,7 @@ test("windows are sandboxed, shown on ready-to-show, with no reload, DevTools or
     process: typeof (window as unknown as { process?: unknown }).process,
   }));
   expect(surface).toEqual({
-    keys: ["build", "invoke", "on"],
+    keys: ["build", "invoke", "on", "platform"],
     require: "undefined",
     process: "undefined",
   });

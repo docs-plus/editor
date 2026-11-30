@@ -65,3 +65,60 @@ export const MAX_PLACE_LENGTH = 80;
 export const MAX_VIEW_JSON_LENGTH = 1_000;
 /** A folder's sort, view or group column. */
 export const MAX_VIEW_COLUMN_LENGTH = 32;
+
+// File operations (P2.8b).
+/** Files one import dialog or Open With may hand over (single files; IM1 adds folders). */
+export const MAX_IMPORT_FILES = 100;
+/** A plain-text file (onboarding §4.5: 5 MiB per text file). */
+export const MAX_IMPORT_TEXT_BYTES = 5 * 1024 * 1024;
+/**
+ * A Markdown file: lower, because Tiptap's Markdown tokenizers are
+ * quadratic on some inputs (`MAX_MARKDOWN_FILE_BYTES` in `lib/import`).
+ */
+export const MAX_IMPORT_MARKDOWN_BYTES = 1024 * 1024;
+/** A `.tinydoc` file, and an imported document's state (the import guard's cap). */
+export const MAX_IMPORT_STATE_BYTES = 64 * 1024 * 1024;
+/** A file name main shows or suggests (one path component). */
+export const MAX_FILE_NAME_LENGTH = 255;
+/** Tags an imported document may bring (`MAX_TAGS_PER_DOC`). */
+export const MAX_IMPORT_TAGS = 20;
+/** An export's bytes (`dialog.export`). */
+export const MAX_EXPORT_BYTES = 64 * 1024 * 1024;
+/** Link rows and heading rows per document in `derive.put` (offline revision §4.3). */
+export const MAX_DERIVED_ROWS = 5000;
+/** A derived heading or link text, and a `data-toc-id` (§4.3 step 2). */
+export const MAX_DERIVED_TEXT = 160;
+/** A derived link's surrounding text (§4.3 step 2). */
+export const MAX_DERIVED_CONTEXT = 240;
+/** Ids the derive queue skips (`MAX_FAILED` in `lib/links/derive-queue.ts`). */
+export const MAX_DERIVE_SKIP = 500;
+/** An error code a window reports back (`doc.renamed`); main keeps only known codes. */
+export const MAX_ERROR_CODE_LENGTH = 40;
+/**
+ * The derive queue's own share of the storage worker (`derive.*`, LK4a),
+ * apart from a window's library budget: calls and measured milliseconds
+ * per {@link DERIVE_BUDGET_WINDOW_MS}. A drain spends at most this much of
+ * the worker's time; the renderer waits and retries a `rate_limited`.
+ */
+export const DERIVE_BUDGET_UNITS = 2_000;
+export const DERIVE_BUDGET_TIME_MS = 3_000;
+export const DERIVE_BUDGET_WINDOW_MS = 10_000;
+/** A derive call (a load of up to 8 MiB, or a write) that runs longer fails. */
+export const DERIVE_CALL_TIMEOUT_MS = 30_000;
+/** The window running the queue loses it after this long without a call, if another window asks. */
+export const DERIVE_LEASE_IDLE_MS = 15_000;
+
+// ── Images (P2.6b; image store spec §2.2). Mirrors `lib/assets/limits.ts`
+// (this folder imports nothing outside itself; a unit test compares them).
+
+/** One stored image (`MAX_ASSET_BYTES`). */
+export const MAX_ASSET_BYTES = 2 * 1024 * 1024;
+/** The four stored types (`ASSET_MIME_TYPES`): never SVG. */
+export const ASSET_MIME_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+] as const;
+/** Hashes in one `asset.has` or `asset.recount` (a document's images). */
+export const MAX_ASSET_HASHES = 10_000;

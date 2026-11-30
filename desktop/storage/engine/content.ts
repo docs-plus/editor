@@ -140,10 +140,21 @@ export function clockRange(update: Uint8Array): Map<number, number> {
 }
 
 /**
+ * How far a `migration` append may take a document past its cap. The
+ * inline-image migration (P2.6c) swaps data URLs for 77-character refs, so
+ * the document shrinks at its next compaction: refusing it at the cap
+ * would halt the window's saves and keep the bloat. The headroom bounds
+ * what a renderer can add this way (about 1,000 images' worth of refs).
+ */
+export const MIGRATION_CAP_HEADROOM_BYTES = 256 * 1024;
+
+/**
  * One row, plus the document's list metadata, in one transaction. Returns
  * the row's seq once committed. `head_seq` rises to it in the same
  * transaction (staleness is structural: the derived rows are now behind).
- * `modified_at` changes here only (D-O5). The renderer's title is still
+ * `modified_at` changes here only (D-O5), and never for a `migration`
+ * append: the open hook's and the inline-image migration's edits are the
+ * app's, not the writer's, so the Modified date stays. The renderer's title is still
  * accepted for an open document; `title_key` follows it.
  */
 export function append(
@@ -157,9 +168,11 @@ export function append(
     const current = db
       .prepare("SELECT size_bytes, title FROM docs WHERE id = ?")
       .get(docId);
+    const migration = input.origin === "migration";
+    const cap = DOC_CAP_BYTES + (migration ? MIGRATION_CAP_HEADROOM_BYTES : 0);
     if (
       current &&
-      Number(current.size_bytes) + input.update.byteLength > DOC_CAP_BYTES &&
+      Number(current.size_bytes) + input.update.byteLength > cap &&
       !isDeleteOnly(input.update)
     )
       throw new StorageError("document_too_large", "document is at its cap");
@@ -173,7 +186,7 @@ export function append(
     const updated = db
       .prepare(
         `UPDATE docs SET
-           modified_at = ?,
+           modified_at = CASE WHEN ? THEN modified_at ELSE ? END,
            size_bytes = size_bytes + ?,
            title = COALESCE(?, title),
            title_key = COALESCE(?, title_key),
@@ -182,6 +195,7 @@ export function append(
          WHERE id = ?`,
       )
       .run(
+        migration ? 1 : 0,
         now,
         input.update.byteLength,
         title ?? null,

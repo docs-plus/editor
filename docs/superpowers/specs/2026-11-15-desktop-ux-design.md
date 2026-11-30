@@ -223,6 +223,13 @@ The order follows the macOS HIG: app menu, File, Edit, Format, View, then app me
 | **Window** | `windowMenu` role, then Next Tab · Previous Tab · Reopen Closed Tab · Back · Forward · the window list |
 | **Help** | TinyDocy Help · Getting Started · Where Are My Documents? · Backup and Restore · Moving Computers · Keyboard Shortcuts · Report a Problem… · Copy Diagnostics · *(Win/Linux)* About TinyDocy |
 
+**As built in P2.9a (#TBD).** The app menu (macOS), File, Edit, View, Window and Help, from `desktop/main/menu-template.ts` (data, unit tested per OS). Items that act on the document send `app.menuIntent` to the focused window, which runs them (`components/desktop/window-chrome.ts`); each window reports what its menu shows through `app.menuState`, and main rebuilds the menu when that or the focused window changes. Differences from the table, until the work they wait on lands:
+- **File:** New Document, New Window, Quick Open…, Import… (P2.8b's picker, into the folder on screen, else the library's top level; disabled where the window has no file actions), Close Window (⌘W, one document per window until tabs), Quit off macOS. New Folder, Open Recent, Export, Export All and Close Tab come with their features.
+- **Edit:** Undo and Redo (intents), the clipboard roles, Spelling ▸ Check Spelling While Typing (the `spellcheck` preference, on every OS now that Linux ships its dictionary, #100). Find comes with P2.11's menu items.
+- **View:** Show/Hide Sidebar, Show/Hide Outline, Simplified Toolbar, Page Width ▸ (the default width until per-document width, P2.9c-2), Text Size ▸, Reading Mode, Enter Full Screen. Font ▸ and Page… come with P2.9c-2's rest; Hide Comments with Live.
+- **Format** and **Document** are not built yet; **Help** has TinyDocy Help (the repository README until the bundled Help, P2.9b), Report a Problem… and, off macOS, About.
+- Keys the page already binds (Undo, Redo, ⌘N, ⌘O) are shown with `registerAccelerator: false`; ⌘= / ⌘+ (a hidden twin) / ⌘− / ⌘0, ⌃⌘S, ⌥⌘N, ⌥⌘R and ⌃⌘F are registered.
+
 Rules:
 
 - **Menu state follows focus.**
@@ -438,7 +445,7 @@ The palette's budget rule (A7, 20 KB gz) applies to the web chunk. On desktop th
   - The docked sidebar becomes an overlay that opens from the toggle and closes on Esc, on an outside click, or after an open.
   - The person's choice ("open" or "collapsed") is kept and comes back when the window is widened again.
   - That keeps "nothing changes on its own" honest: only the presentation follows the width, as the outline already does when the main area is narrower than the page card plus 302 px (plan §5.1, preferences design §5.9).
-- **Sections.** Plan §5.1 order: Search, Playground, Recent, Pinned (after the first pin), Library tree, Tags (collapsed by default, D7), then Trash in the footer row.
+- **Sections.** Plan §5.1 order: Search, Playground, Recent, Pinned (after the first pin), Library tree, Tags (collapsed by default, D7), then Trash in the footer row. The desktop Playground row arrives with OB1: it opens the fixed teaching document (onboarding design §1.3), never the sandbox generator, whose picsum images would break "no network with the Playground open". Until OB1, the packaged app's sidebar starts at Recent.
   - In the Local release there is **no Live section**. The Live release adds it after Pinned.
 - **Recent in the sidebar** shows the 5 most recent titles inline. Its header row opens the full Recent list.
 - **Live updates.**
@@ -764,6 +771,12 @@ The [preferences design](2026-11-16-preferences-design.md) §4.1 owns the full l
 | | Status | "TinyDocy 1.3.2 is up to date. Checked today at 09:14." + [Check Now] / [Restart Now] | — |
 | **About** | Version, build, channel, `format_version`, Electron/Chrome/Node versions | Text + [Copy Version Info] | — |
 | | Licence (MIT), Third-party notices (including the bundled fonts' OFL), Source code, Release notes, Privacy policy | Links (bundled pages for notices; external links open the browser) | — |
+
+**As built in P2.9b (#TBD).** The window, its tablist, General (Appearance, Interface zoom), Page (the Page popover's Style, Text size, Width and Spacing), Writing (all rows), Storage and About, with Reset to defaults and Undo on General, Page and Writing. Differences from the table, until the work they wait on lands:
+- **General:** "When TinyDocy opens" and "Show recent documents in the Dock" wait for window restore and the Dock menu; "Your name and colour" for Live.
+- **Page:** Font and Letter spacing come with P2.9c-2's rest; "Show the outline" stays per window (⋯ and View) until it updates open windows live; the "documents have their own width" line comes with per-document width.
+- **Storage:** Backups are the library's daily snapshots (D-A6): status, **Back up now** (today's snapshot at once) and **Show snapshots**. The readable backup folder, its [Change…], **Restore from backup…**, Export all… and the Trash line come with P2.8b's mirror and P2.7's Trash count. Restoring one document is **Restore This Version** in its Daily Snapshots… dialog (§5.5), with Undo.
+- **Updates** arrives with P3.3. Spelling languages wait for bundled dictionaries.
 
 Reading mode is not a setting: it is per window, from View › Reading Mode (⌥⌘R) and the Page popover, and it resets when the window closes. Hide Comments is per window too.
 

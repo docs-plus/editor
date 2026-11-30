@@ -1,0 +1,37 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 6f3600b5f409e5b0439cafbbdb9edf08a68673f0..fd04c02866241ce3ddf1cb31ce85e4b6bbd0f0ad 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -953,7 +953,9 @@ var MarkdownManager = class {
+ 		if (this.isUnrecognizedHtml(html)) return this.htmlAsLiteralText(html, !!token.block);
+ 		if (typeof window === "undefined" || typeof window.DOMParser === "undefined") return this.htmlAsLiteralText(html, !!token.block);
+ 		try {
+-			const parsed = (0, _tiptap_core.generateJSON)(html, this.baseExtensions);
++			// One schema per manager: it used to be rebuilt for every HTML token.
++			if (!this.htmlSchema) this.htmlSchema = (0, _tiptap_core.getSchema)(this.baseExtensions);
++			const parsed = require("@tiptap/pm/model").DOMParser.fromSchema(this.htmlSchema).parse((0, _tiptap_core.elementFromString)(html)).toJSON();
+ 			if (parsed.type === "doc" && parsed.content) {
+ 				if (token.block) return parsed.content;
+ 				const inlineContent = this.toInlineContent(parsed.content);
+diff --git a/dist/index.js b/dist/index.js
+index 8ba62a7921c6ba5fbfd9544d6e0aa56d13c02d2f..936bbc4f42d903a7a2472f07296f567409072ed3 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1,4 +1,5 @@
+-import { Extension, attrsEqual, callOrReturn, commands, decodeHtmlEntities, encodeHtmlEntities, flattenExtensions, generateJSON, getExtensionField, getSchema, marksEqual, sortExtensions } from "@tiptap/core";
++import { Extension, attrsEqual, callOrReturn, commands, decodeHtmlEntities, elementFromString, encodeHtmlEntities, flattenExtensions, getExtensionField, getSchema, marksEqual, sortExtensions } from "@tiptap/core";
++import { DOMParser as PMDOMParser } from "@tiptap/pm/model";
+ import { marked } from "marked";
+ //#region src/utils.ts
+ /**
+@@ -952,7 +953,9 @@ var MarkdownManager = class {
+ 		if (this.isUnrecognizedHtml(html)) return this.htmlAsLiteralText(html, !!token.block);
+ 		if (typeof window === "undefined" || typeof window.DOMParser === "undefined") return this.htmlAsLiteralText(html, !!token.block);
+ 		try {
+-			const parsed = generateJSON(html, this.baseExtensions);
++			// One schema per manager: it used to be rebuilt for every HTML token.
++			if (!this.htmlSchema) this.htmlSchema = getSchema(this.baseExtensions);
++			const parsed = PMDOMParser.fromSchema(this.htmlSchema).parse(elementFromString(html)).toJSON();
+ 			if (parsed.type === "doc" && parsed.content) {
+ 				if (token.block) return parsed.content;
+ 				const inlineContent = this.toInlineContent(parsed.content);

@@ -32,6 +32,9 @@ export const ERROR_CODES = {
   document_too_large: { retryable: false },
   unknown_schema: { retryable: false },
   doc_too_new: { retryable: false },
+  // Images (P2.6b): `BlobStoreError` codes in `lib/platform/blob-store.ts`
+  invalid_image: { retryable: false },
+  too_large: { retryable: false },
 } as const satisfies Record<string, { retryable: boolean }>;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

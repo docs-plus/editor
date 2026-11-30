@@ -54,6 +54,7 @@ export const SETUP_STEPS: readonly string[] = [
   "Set up Bun",
   "Install",
   "Install Chromium",
+  "Install Firefox",
   "Block Node.js",
   "Block Node.js (node.exe on Windows)",
   "Allow the Chromium sandbox (electron/electron#42510)",
@@ -80,6 +81,21 @@ const POST_STEP = /^Post /;
 export function isSetupStep(name: string): boolean {
   return SETUP_STEPS.includes(name) || POST_STEP.test(name);
 }
+
+/**
+ * Jobs that report but don't decide a night (`continue-on-error` in the
+ * workflow), matched as prefixes of job names: the firefox project until it
+ * has a green week (owner, #215). Their failures never make a run red or
+ * void, and a re-run never waits on them.
+ */
+export const INFORMATIONAL_JOBS: readonly string[] = ["Firefox ("];
+
+export function isInformationalJob(name: string): boolean {
+  return INFORMATIONAL_JOBS.some((prefix) => name.startsWith(prefix));
+}
+
+const decidingJobs = (jobs: readonly GhJob[]) =>
+  jobs.filter((job) => !isInformationalJob(job.name));
 
 export type Gate = {
   name: string;
@@ -147,7 +163,7 @@ export function classifyJobs(jobs: readonly GhJob[]): {
   verdict: "red" | "void";
   reason: string;
 } {
-  const failed = jobs.filter((job) => !passed(job.conclusion));
+  const failed = decidingJobs(jobs).filter((job) => !passed(job.conclusion));
   const voids: string[] = [];
   for (const job of failed) {
     const step = job.steps.find((s) => !passed(s.conclusion));
@@ -187,7 +203,11 @@ export function classifyRun({ run, attempts }: RunRecord): RunVerdict {
     return { ...classifyJobs(first ?? []), jobs: outcomes(first) };
   }
   // Re-run: the first attempt decides unless it was void.
-  if (first && first.length > 0 && first.every((job) => passed(job.conclusion)))
+  if (
+    first &&
+    first.length > 0 &&
+    decidingJobs(first).every((job) => passed(job.conclusion))
+  )
     return { verdict: "green", reason: "", jobs: outcomes(first) };
   const firstVerdict = classifyJobs(first ?? []);
   if (firstVerdict.verdict === "red")
@@ -205,7 +225,8 @@ export function classifyRun({ run, attempts }: RunRecord): RunVerdict {
     };
   const secondJobs = second ?? [];
   const secondVerdict =
-    secondJobs.length > 0 && secondJobs.every((job) => passed(job.conclusion))
+    secondJobs.length > 0 &&
+    decidingJobs(secondJobs).every((job) => passed(job.conclusion))
       ? { verdict: "green" as const, reason: "re-run after a void attempt" }
       : classifyJobs(secondJobs);
   return {

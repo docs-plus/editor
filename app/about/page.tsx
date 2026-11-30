@@ -140,7 +140,7 @@ export default function AboutPage() {
           <a href={PARENT_ORG.github} rel="noopener">
             docs.plus team
           </a>
-          .
+          . <Link href="/licenses">Third-party notices</Link>.
         </p>
       </article>
     </SitePage>

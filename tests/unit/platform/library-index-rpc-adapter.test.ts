@@ -185,6 +185,44 @@ describe("RpcLibraryIndex", () => {
     expect(two.snapshot().tags.map((tag) => tag.name)).toEqual(["Shared"]);
   });
 
+  it("reloads for a burst that merges another window's change with its own", async () => {
+    // Main merges a burst into one index.changed spanning [fromRev, rev]
+    // (index-fanout.ts): a foreign change at N with this index's write at
+    // N + 1 must still reload, though N + 1 is its own.
+    const lib = setup();
+    const transport = lib.transport();
+    const one = new RpcLibraryIndex({
+      call: transport.call,
+      renameTitle: titleWriter(transport.call),
+      initial: readLoad(lib.library),
+    });
+    cleanups.push(() => one.destroy());
+    const other = lib.indexOn(lib.transport());
+    other.createTag("Theirs");
+    await other.settle();
+    const foreign = lib.library.sidebar().rev;
+    one.createTag("Mine");
+    await one.settle();
+    const own = lib.library.sidebar().rev;
+    expect(own).toBe(foreign + 1);
+    // Their change alone was never delivered; the merged burst is.
+    one.indexChanged(own, [], foreign);
+    await one.settle();
+    await tick();
+    expect(
+      one
+        .snapshot()
+        .tags.map((tag) => tag.name)
+        .sort(),
+    ).toEqual(["Mine", "Theirs"]);
+    // Its own write alone is still skipped (no reload).
+    let events = 0;
+    one.subscribe(() => events++);
+    one.indexChanged(own, [], own);
+    await tick();
+    expect(events).toBe(0);
+  });
+
   it("stores list choices, pins, Manual order and moves", async () => {
     const lib = setup();
     const index = lib.indexOn(lib.transport());

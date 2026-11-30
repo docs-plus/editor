@@ -9,7 +9,7 @@
 > **Plan v8 (D40, 2026-11-16):** the asset endpoints take the S1 derived tokens: `PUT` and `missing` take `auth_edit`, `GET` takes either `auth_edit` or `auth_view` (§4.1). `TINYDOC2` is the only format; nothing reads `TINYDOC1` (§5.4). Asset refs stay plaintext-hash in content, while a future relay may key bytes differently (S17). The redirect seam (S6) and `assetBaseUrl` were dropped: no CDN work in v1.
 
 
-- **Status:** Draft for owner review (2026-11-16). **A1 built (2026-11-22)** with the §6.2 fallback, since U1 is not out yet. The upstream request is in [the U1 note](../../research/2026-11-22-hypermultimedia-2.4-u1-upstream-note.md). The rest is not built yet.
+- **Status:** Draft for owner review (2026-11-16). **A1 built (2026-11-22)** with the §6.2 fallback, since U1 is not out yet. The upstream request is in [the U1 note](../../research/2026-11-22-hypermultimedia-2.4-u1-upstream-note.md). **P2.6b built (2026-11-30):** the files live in the library folder, `<library>/assets/` (`<userData>/library/assets` on macOS and Linux, `%LOCALAPPDATA%\TinyDocy\library\assets` on Windows, so images never sit in the roaming profile), next to `library.sqlite` and under its cloud-folder check and lock; the IPC channels are `asset.put`, `asset.has` and `asset.recount` (`ensure` is the renderer's batched `has` until Live, P4.4); bytes are read back through `/_asset/<hex>`, never IPC. **P2.6c built (2026-11-30):** `lib/assets/inline-image-migration.ts` runs on the window's session Y.Doc once the editor is bound (on idle, then 2 s after any update whose bytes carry `data:image/`), gated by WriteGate and the schema guard, with `ASSET_MIGRATION_ORIGIN` stored as `"migration"`; the stored images stay counted (`withPendingRefs`) until the next stored-state recount, at compaction or open, and the live document is never recounted. A `migration` append keeps the Modified date and may pass the document cap by 256 KiB (`MIGRATION_CAP_HEADROOM_BYTES`), since it shrinks the document at its next compaction. The stock image node never parses a `data:` `<img>` from pasted HTML (`allowBase64: false`), so in practice inline images arrive only with stored content; conversion during import waits for the import itself (P2.8b). The rest is not built yet.
 - **Decision it implements:** D4, answered 2026-11-16: "an image store now" ([plan §13](2026-11-15-desktop-local-first-design.md#13-owner-decisions-answered-2026-11-16)).
 - **Parent documents:**
   - [Plan v7](2026-11-15-desktop-local-first-design.md): §2 (256 KiB data URLs, 2 MiB cap), §6 (server), §7 (security), K5 (abuse), §12 (costs)
@@ -27,7 +27,7 @@
 | I1 | **Content-addressed assets.** The document stores `asset:sha256-<64 lowercase hex>` in the image node's `src`, alongside the existing `width`, `height`, `alt` and `caption`. It never stores the bytes. |
 | I2 | **Types:** PNG, JPEG, WebP and GIF. **No SVG**, anywhere, ever: SVG is script-capable markup. No HEIC, AVIF or BMP as stored types. They are converted on insert where the browser can decode them, and refused otherwise. |
 | I3 | **Every insert strips metadata.** JPEG is always re-encoded. PNG and WebP keep their pixels and lose their metadata chunks. GIF passes through, and the server refuses JPEG files that still carry Exif. |
-| I4 | **Desktop keeps assets as immutable files on disk** (`<userData>/assets/ab/<hex>`). Only metadata lives in `library.sqlite`. Files are served through the app's protocol handler. |
+| I4 | **Desktop keeps assets as immutable files on disk** (`<library>/assets/ab/<hex>`). Only metadata lives in `library.sqlite`. Files are served through the app's protocol handler. |
 | I5 | **The web keeps assets in IndexedDB** behind the same `BlobStore` port and renders them through reference-counted object URLs. |
 | I6 | **The server stores assets per share,** as files under the `DB_PATH` directory. They are fetched with the share token **in a header**, from the Hocus process. Bytes are deduplicated on disk, but the API never reveals that (no existence oracle). |
 | I7 | **The public sandbox stays inline** (data URLs of up to 256 KiB). It has no server asset scope, because an anonymous upload endpoint would be an anonymous image host. |
@@ -149,8 +149,8 @@ The atomicity cost is paid once, in one module, so files win.
 **Layout**
 
 ```text
-<userData>/assets/3f/3f0c…e9a1      immutable, mode 0600; no extension (the type is sniffed when served)
-<userData>/assets/tmp/<uuid>        in-flight writes, swept at startup
+<library>/assets/3f/3f0c…e9a1      immutable, mode 0600; no extension (the type is sniffed when served)
+<library>/assets/tmp/<uuid>        in-flight writes, swept at startup
 ```
 
 **Tables** (P2.6b adds them to architecture §5.3)

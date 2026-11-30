@@ -1,5 +1,6 @@
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import type { NextConfig } from "next";
 import { PHASE_PRODUCTION_BUILD } from "next/constants";
@@ -30,6 +31,18 @@ function resolveBuildId(): string {
 // architecture §3.1 step 1). `bun run build:desktop` sets it.
 const isDesktop = process.env.NEXT_PUBLIC_APP_TARGET === "desktop";
 
+/** A worker's URL from `public/workers/manifest.json`, or "" when none was built. */
+function workerUrl(key: string): string {
+  try {
+    const manifest = JSON.parse(
+      readFileSync(join(process.cwd(), "public/workers/manifest.json"), "utf8"),
+    ) as Record<string, unknown>;
+    return typeof manifest[key] === "string" ? manifest[key] : "";
+  } catch {
+    return "";
+  }
+}
+
 const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_BUILD_ID: resolveBuildId(),
@@ -41,6 +54,8 @@ const nextConfig: NextConfig = {
     // "dev" only for a desktop-target `next dev` over the dev storage host
     // (the `local` project); defined so release builds drop that branch.
     NEXT_PUBLIC_DESKTOP_BRIDGE: process.env.NEXT_PUBLIC_DESKTOP_BRIDGE ?? "",
+    // The Markdown paste worker's content-hashed URL (scripts/build-workers.ts).
+    NEXT_PUBLIC_PASTE_WORKER_URL: workerUrl("markdownPaste"),
   },
   // Desktop routes are an allowlist: only `*.desktop.tsx` files (the root
   // page, and re-exports of the layout, error page and /about). Every plain

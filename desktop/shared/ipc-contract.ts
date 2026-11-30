@@ -12,19 +12,23 @@
  * The library port's calls are `index.<op>`, one per storage op that
  * `RpcLibraryIndex` sends (P2.6e `LibraryOp`), with the op's own argument
  * shape: main checks the guard and forwards the arguments unchanged
- * ({@link LIBRARY_CHANNELS}). Later PRs add `dialog.*`, `prefs.*` and
- * `asset.*` here, each with its guard.
+ * ({@link LIBRARY_CHANNELS}). P2.6b adds `asset.*`; later PRs add
+ * `dialog.*` and `prefs.*` here, each with its guard.
  */
 import { RENDERER_ORIGINS } from "./doc-origins";
 import type { ErrorCode, IpcResult } from "./errors";
 import {
   arr,
+  bool,
   bytes,
   type Guard,
   hex32,
+  hex64,
   type Infer,
   int,
+  isoDate,
   nullable,
+  numberIn,
   obj,
   oneOf,
   opt,
@@ -34,10 +38,23 @@ import {
   uuid,
 } from "./guard";
 import {
+  ASSET_MIME_TYPES,
+  MAX_ASSET_BYTES,
+  MAX_ASSET_HASHES,
   MAX_BATCH_BYTES,
   MAX_BUILD_ID_LENGTH,
+  MAX_DERIVE_SKIP,
+  MAX_DERIVED_CONTEXT,
+  MAX_DERIVED_ROWS,
+  MAX_DERIVED_TEXT,
   MAX_DOC_BYTES,
   MAX_DOC_SCHEMA,
+  MAX_ERROR_CODE_LENGTH,
+  MAX_EXPORT_BYTES,
+  MAX_FILE_NAME_LENGTH,
+  MAX_IMPORT_FILES,
+  MAX_IMPORT_STATE_BYTES,
+  MAX_IMPORT_TAGS,
   MAX_LIBRARY_ITEMS,
   MAX_LINK_LENGTH,
   MAX_NAME_LENGTH,
@@ -50,6 +67,18 @@ import {
   MAX_VIEW_COLUMN_LENGTH,
   MAX_VIEW_JSON_LENGTH,
 } from "./limits";
+import {
+  MENU_INTENTS,
+  MENU_PAGE_FONTS,
+  MENU_PAGE_WIDTHS,
+  type MenuState,
+} from "./menu-intents";
+import {
+  APPEARANCES,
+  type DesktopPrefs,
+  SETTINGS_PANES,
+  ZOOM_LEVELS,
+} from "./prefs-contract";
 
 /** Replaced with the git SHA by `desktop/build/build.ts` (`define`). */
 declare const __TINYDOCY_IPC_BUILD__: string | undefined;
@@ -82,6 +111,25 @@ const appendRecord = ((value: unknown) =>
     value.origin === "migration")) as typeof appendRecordShape;
 
 const empty = obj({});
+
+const exportShape = obj({
+  name: str(MAX_FILE_NAME_LENGTH),
+  format: oneOf(["md", "tinydoc"] as const),
+  data: bytes(MAX_EXPORT_BYTES),
+  docId: opt(safeId),
+});
+const exportRequest = ((value: unknown) =>
+  exportShape(value) &&
+  (value.format === "md" || value.docId !== undefined)) as typeof exportShape;
+
+const revealShape = obj({
+  target: opt(oneOf(["library"] as const)),
+  token: opt(uuid),
+});
+const guardRevealTarget = ((value: unknown) =>
+  revealShape(value) &&
+  (value.target === undefined) !==
+    (value.token === undefined)) as typeof revealShape;
 const byId = obj({ id: safeId });
 const keys = obj({
   keys: unique(
@@ -251,12 +299,298 @@ export const LIBRARY_OPS = Object.fromEntries(
     .map(([op, channel]) => [channel, op]),
 ) as Record<LibraryChannel, Exclude<keyof typeof LIBRARY_CHANNELS, "flush">>;
 
+/**
+ * The window chrome's calls (P2.9a, UX §2.1, §2.4): the focused window's
+ * state the native menu mirrors, and the Windows ≡ button (Alt, F10)
+ * popping the application menu, which a hidden title bar has no bar for.
+ */
+const menuState: Guard<MenuState> = obj({
+  hasDoc: opt(bool),
+  hasSidebar: opt(bool),
+  sidebar: opt(bool),
+  outline: opt(bool),
+  simpleToolbar: opt(bool),
+  readingMode: opt(bool),
+  spellcheck: opt(bool),
+  canImport: opt(bool),
+  pageWidth: opt(oneOf(MENU_PAGE_WIDTHS)),
+  pageFont: opt(oneOf(MENU_PAGE_FONTS)),
+  textSize: opt(int(1, 200)),
+  minTextSize: opt(int(1, 200)),
+  maxTextSize: opt(int(1, 200)),
+});
+
+const windowCalls = {
+  "app.menuState": { req: menuState, res: null },
+  "app.popupMenu": {
+    req: obj({ x: int(0, 100_000), y: int(0, 100_000) }),
+    res: null,
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
+ * Settings (P2.9b, UX §7, preferences design §4.1): main's preferences,
+ * opening the Settings window, backups and the About pane. No call takes a
+ * path: main knows where the snapshots are, and the library folder is
+ * P2.8b's `shell.reveal` with `{ target: "library" }`.
+ */
+const prefsPatch = obj({
+  appearance: opt(oneOf(APPEARANCES)),
+  zoom: opt(numberIn(ZOOM_LEVELS)),
+  settingsPane: opt(oneOf(SETTINGS_PANES)),
+});
+
+export type BackupStatus = {
+  /** The library folder, for display only (`~` for the home folder). */
+  libraryPath: string;
+  /** The newest daily snapshot's day (`YYYY-MM-DD`), or null. */
+  lastCopy: string | null;
+  /** How many daily snapshots are kept now. */
+  copies: number;
+  /** A copy is being written. */
+  running: boolean;
+  /** The last copy failed (a retry runs on the next idle pass). */
+  failed: boolean;
+  /** The library opened read-only: no copy can be taken. */
+  readOnly: boolean;
+};
+
+export type AboutInfo = {
+  version: string;
+  electron: string;
+  chrome: string;
+  node: string;
+  formatVersion: number | null;
+};
+
+const settingsCalls = {
+  "prefs.get": { req: obj({}), res: {} as DesktopPrefs },
+  "prefs.set": { req: prefsPatch, res: {} as DesktopPrefs },
+  /** Opens Settings, or brings it forward, on a pane if one is named. */
+  "settings.open": {
+    req: obj({ pane: opt(oneOf(SETTINGS_PANES)) }),
+    res: null,
+  },
+  "backup.status": { req: obj({}), res: {} as BackupStatus },
+  /** Takes today's snapshot now (in the storage worker's copy thread). */
+  "backup.now": { req: obj({}), res: {} as { started: boolean } },
+  /** Shows the daily snapshots' folder in the file manager. */
+  "backup.showSnapshots": { req: obj({}), res: {} as { opened: boolean } },
+  "app.about": { req: obj({}), res: {} as AboutInfo },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
+ * What the Settings window may call: it holds no document, so no `doc.*`,
+ * `index.*` or window-chrome channel (main refuses the rest, `ipc.ts`).
+ */
+export const SETTINGS_WINDOW_CHANNELS: readonly string[] = [
+  "app.hello",
+  "shell.openLink",
+  // Only `{ target: "library" }` reveals anything here: the Settings
+  // window exports nothing, so it holds no export token.
+  "shell.reveal",
+  ...Object.keys(settingsCalls),
+];
+
+const SETTINGS_ONLY = new Set<string>(SETTINGS_WINDOW_CHANNELS);
+
+/** Which kind of app window sent a call. */
+export type SenderKind = "document" | "settings";
+
+/** Calls only the Settings window makes (#216 review). */
+const SETTINGS_WINDOW_ONLY = new Set<string>([
+  "backup.status",
+  "backup.now",
+  "backup.showSnapshots",
+  "app.about",
+]);
+
+/** May this kind of window use this channel? (main's sender check) */
+export function channelAllowed(kind: SenderKind, channel: string): boolean {
+  if (kind === "settings") return SETTINGS_ONLY.has(channel);
+  return !SETTINGS_WINDOW_ONLY.has(channel);
+}
+
+/**
+ * The sender check with the request in hand: a document window may hand
+ * main its theme (`appearance`, `components/desktop/appearance-sync.ts`)
+ * but no other preference. Runs before the guard, so `raw` is untrusted.
+ */
+export function senderMayCall(
+  kind: SenderKind,
+  channel: string,
+  raw: unknown,
+): boolean {
+  if (!channelAllowed(kind, channel)) return false;
+  if (kind === "document" && channel === "prefs.set") {
+    if (typeof raw !== "object" || raw === null) return false;
+    return Object.keys(raw).every((key) => key === "appearance");
+  }
+  return true;
+}
+
+/** Why main left a picked file out of an import job. */
+export type ImportRefusal = "unsupported" | "too_large" | "unreadable";
+
+/** One file of an import job, as the renderer sees it: never a path. */
+export type ImportJobFile = {
+  index: number;
+  /** The base name only (the title of last resort). */
+  name: string;
+  size: number;
+  refused: ImportRefusal | null;
+};
+
+export type ImportJob = { jobId: string; files: ImportJobFile[] };
+
+/**
+ * File operations (P2.8b; architecture §7 "No path from the renderer,
+ * ever"). Paths stay in main: a dialog or Open With makes a job, the
+ * renderer reads and commits its files by index, and an export answers
+ * with an opaque token that `shell.reveal` accepts.
+ */
+const fileCalls = {
+  /** The native open dialog (`.md`, `.markdown`, `.txt`, `.tinydoc`); null when cancelled. */
+  "dialog.import": { req: empty, res: null as ImportJob | null },
+  /** Import jobs main made for this window from files opened with the app; taken once. */
+  "import.offered": { req: empty, res: null as unknown as ImportJob[] },
+  /** A file of this window's job; re-checked (regular file, size) at read time. */
+  "import.read": {
+    req: obj({ jobId: uuid, index: int(0, MAX_IMPORT_FILES - 1) }),
+    res: null as unknown as Uint8Array,
+  },
+  /**
+   * Stores a converted file as a new document, once per file. A
+   * `.tinydoc` whose lineage a live document has asks first (plan §5.3):
+   * `existing` means "Open Current", `cancelled` that nothing was done.
+   */
+  "import.commit": {
+    req: obj({
+      jobId: uuid,
+      index: int(0, MAX_IMPORT_FILES - 1),
+      title: str(MAX_TITLE_LENGTH),
+      state: bytes(MAX_IMPORT_STATE_BYTES),
+      schema: int(0, MAX_DOC_SCHEMA),
+      lineage: nullable(uuid),
+      tags: arr(str(MAX_NAME_LENGTH), MAX_IMPORT_TAGS),
+      createdAt: nullable(int()),
+      modifiedAt: nullable(int()),
+      /** A `.tinydoc` header's own save time, for the backup question. */
+      savedAt: nullable(int()),
+      folderId: nullable(safeId),
+    }),
+    res: null as unknown as {
+      outcome: "imported" | "existing" | "cancelled";
+      id: string | null;
+    },
+  },
+  /** Days with a daily copy of the library (`YYYY-MM-DD`, newest first). */
+  "restore.listDays": { req: empty, res: null as unknown as string[] },
+  /** One document's state in a day's copy, opened read-only. */
+  "restore.readDay": {
+    req: obj({ date: isoDate, docId: safeId }),
+    res: null as unknown as Uint8Array,
+  },
+  /**
+   * The native save dialog with a suggested name, then writes `data`
+   * there (temp file, then rename). `token` is for `shell.reveal`. For a
+   * `.tinydoc`, `data` is the document's fresh state and main wraps it in
+   * the `TINYDOC2` header with the stored lineage and schema of `docId`.
+   */
+  "dialog.export": {
+    req: exportRequest,
+    res: null as unknown as
+      | { saved: false }
+      | { saved: true; name: string; token: string },
+  },
+  /**
+   * Show in Finder / File Explorer / Files: the library folder, or a file
+   * this window exported (by its token). Exactly one of the two.
+   */
+  "shell.reveal": {
+    req: guardRevealTarget,
+    res: null as unknown as { shown: boolean },
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+/** One `links` row from the derive queue (offline revision §4.3 step 2). */
+const derivedLink = obj({
+  ord: int(0, MAX_DERIVED_ROWS - 1),
+  src_toc_id: str(MAX_DERIVED_TEXT),
+  target_key: hex32,
+  target_toc_id: str(MAX_DERIVED_TEXT),
+  text: str(MAX_DERIVED_TEXT),
+  context: str(MAX_DERIVED_CONTEXT),
+});
+
+/** One `doc_headings` row from the derive queue (§4.3 step 2). */
+const derivedHeading = obj({
+  ord: int(0, MAX_DERIVED_ROWS - 1),
+  toc_id: str(MAX_DERIVED_TEXT),
+  level: int(1, 6),
+  text: str(MAX_DERIVED_TEXT),
+});
+
+/**
+ * `derive.put`'s rows. The guard caps the shape; the storage worker strips
+ * C0, C1 and bidi controls, checks `ord` order and hashes the rows itself
+ * (`engine/derive.ts` `checkDerivedRows`), so nothing the renderer sends
+ * is stored unchecked.
+ */
+const derivedRows = obj({
+  links: arr(derivedLink, MAX_DERIVED_ROWS),
+  headings: arr(derivedHeading, MAX_DERIVED_ROWS),
+  title: str(MAX_TITLE_LENGTH),
+  snippet: str(MAX_SNIPPET_LENGTH),
+});
+
+/** The derive queue's next document (storage `nextDerive`). */
+export type DeriveJobResult = {
+  docId: string;
+  atSeq: number;
+  snapshot: Uint8Array | null;
+  updates: Uint8Array[];
+} | null;
+
+/** How an image a renderer stores arrived (`blobs.origin`): import and fetch are main's. */
+export const ASSET_RENDERER_ORIGINS = ["insert", "migration"] as const;
+
+/**
+ * The image store (P2.6b; image store spec §3.2). Main checks the window
+ * holds `docId` (put, recount); the guard caps the size and allows only the
+ * four stored types; the worker sniffs the magic bytes and recomputes the
+ * SHA-256, refusing a mismatch with the renderer's `hex` (`invalid_image`).
+ * Bytes are read back through `app://tinydocy/_asset/<hex>`, never IPC.
+ */
+const assetCalls = {
+  /** Stores an image durably; insert the node only after it answers. */
+  "asset.put": {
+    req: obj({
+      docId: uuid,
+      bytes: bytes(MAX_ASSET_BYTES),
+      mime: oneOf(ASSET_MIME_TYPES),
+      hex: hex64,
+      origin: oneOf(ASSET_RENDERER_ORIGINS),
+    }),
+    res: {} as { hex: string },
+  },
+  /** Which of `hexes` are stored with their bytes, in the order given. */
+  "asset.has": {
+    req: obj({ hexes: arr(hex64, MAX_ASSET_HASHES) }),
+    res: [] as string[],
+  },
+  /** The document's full set of referenced images, at compaction and close. */
+  "asset.recount": {
+    req: obj({ docId: uuid, hexes: arr(hex64, MAX_ASSET_HASHES) }),
+    res: null,
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
 /** renderer → main (`ipcRenderer.invoke`). `res` documents the result type. */
 export const calls = {
   /** First call from every window: build check, and which document it is for. */
   "app.hello": {
     req: obj({ build: str(MAX_BUILD_ID_LENGTH) }),
-    res: {} as { docId: string | null },
+    res: {} as { docId: string | null; appFocused: boolean },
   },
   /** Reply to `app.flushRequested` once every batch is acked. */
   "app.flushed": {
@@ -303,6 +637,61 @@ export const calls = {
     res: {} as { opened: boolean },
   },
   ...libraryCalls,
+  ...windowCalls,
+  ...settingsCalls,
+  ...fileCalls,
+  /**
+   * The derive queue's next stale document (LK4a, offline revision §4.3):
+   * one no window holds and not in `skip` (the queue's failures). Main
+   * remembers the id for this window, so its `derive.put` is authorised.
+   */
+  "derive.next": {
+    req: obj({ skip: arr(safeId, MAX_DERIVE_SKIP) }),
+    res: null as DeriveJobResult,
+  },
+  /**
+   * Derived rows for a document main handed this window in `derive.next`,
+   * or one it holds open (SEC-003); anything else is `forbidden` and
+   * logged. `stale` when an append landed after `atSeq`.
+   */
+  "derive.put": {
+    req: obj({ docId: safeId, atSeq: int(), rows: derivedRows }),
+    res: "ok" as "ok" | "stale" | "gone",
+  },
+  /**
+   * This window's derive queue stopped (its worker failed to start, threw,
+   * halted or the library refuses writes): another window may take the
+   * queue at once instead of after `DERIVE_LEASE_IDLE_MS`.
+   */
+  "derive.release": { req: obj({}), res: null },
+  /**
+   * The document this window now shows (the shell switched to it), or
+   * `null` for a list. Main reopens it after a reload or a renderer crash
+   * instead of the one it opened the window for. Only a document the
+   * window holds.
+   */
+  "app.showDocument": { req: obj({ docId: nullable(uuid) }), res: null },
+  /**
+   * Renames a document through the window that holds it (G4): main sends
+   * that window `doc.renameRequested` and answers with its reply, without
+   * bringing it forward. `forwarded: false` when no other window holds it,
+   * so the caller renames through its own session; `late: true` when the
+   * holder hasn't answered in 5 s (it may still be applying it).
+   */
+  "doc.rename": {
+    req: obj({ docId: uuid, title: str(MAX_TITLE_LENGTH) }),
+    res: {} as { forwarded: boolean; late?: boolean },
+  },
+  /** The holder's answer to `doc.renameRequested`. */
+  "doc.renamed": {
+    req: obj({
+      requestId: int(1),
+      ok: bool,
+      code: opt(str(MAX_ERROR_CODE_LENGTH)),
+    }),
+    res: null,
+  },
+  ...assetCalls,
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;
@@ -334,13 +723,50 @@ export const events = {
     requestId: int(1),
     reason: oneOf(["quit", "close"] as const),
   }),
-  /** Library metadata changed; the sidebar refetches what it shows. */
+  /**
+   * Library metadata changed at revs `fromRev`…`rev` (main merges a burst,
+   * `index-fanout.ts`); the sidebar refetches unless it has them all.
+   */
   "index.changed": obj({
     rev: int(),
+    fromRev: int(),
     changes: arr(
       obj({ kind: oneOf(["doc", "folder", "tag"] as const), id: str(64) }),
       100_000,
     ),
+  }),
+  /** A native menu item for the focused window (P2.9a, UX §2.4). */
+  "app.menuIntent": obj({ intent: oneOf(MENU_INTENTS) }),
+  /** The window entered or left full screen (the traffic lights hide). */
+  "app.windowState": obj({ fullScreen: bool }),
+  /** Main's preferences changed (any window, or Settings): apply them. */
+  "prefs.changed": obj({
+    v: int(),
+    appearance: oneOf(APPEARANCES),
+    zoom: numberIn(ZOOM_LEVELS),
+    settingsPane: oneOf(SETTINGS_PANES),
+  }),
+  /** The open Settings window was asked for a pane ("Page settings…"). */
+  "settings.pane": obj({ pane: oneOf(SETTINGS_PANES) }),
+  /**
+   * Files were opened with the app (Open With, a Dock drop, `argv`): the
+   * window takes the jobs with `import.offered`. A nudge only, so a page
+   * that isn't listening yet loses nothing; it takes them when it starts.
+   */
+  "import.requested": obj({}),
+  /**
+   * Whether any of the app's windows has focus (`app-focus.ts`): the
+   * derive queue's duty cycle (offline revision §4.3).
+   */
+  "app.focusChanged": obj({ focused: bool }),
+  /**
+   * Another window asks this one, which holds `docId`, to rename it
+   * through its session (`doc.rename`); answer with `doc.renamed`.
+   */
+  "doc.renameRequested": obj({
+    requestId: int(1),
+    docId: uuid,
+    title: str(MAX_TITLE_LENGTH),
   }),
 } as const satisfies Record<string, Guard<unknown>>;
 
@@ -352,6 +778,8 @@ export const EVENT_CHANNELS = Object.keys(events) as EventChannel[];
 /** What the preload puts on `window.tinydocy`. */
 export interface TinydocyBridge {
   readonly build: string;
+  /** The OS, for the window chrome (UX §2.1): the title bar differs per OS. */
+  readonly platform: "darwin" | "win32" | "linux";
   invoke<C extends CallChannel>(
     channel: C,
     args: CallArgs<C>,

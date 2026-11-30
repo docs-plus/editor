@@ -278,6 +278,24 @@ describe("import boundaries", () => {
 // block move, the Markdown parser and word count stay out of the editor's
 // static graph: whatever wires them in must load them lazily.
 const EDITOR_ENTRY = "components/document-editor/document-editor.tsx";
+/** The registry, which the toolbar loads with the editor. */
+const REGISTRY_ENTRY = "lib/editor-actions/index.ts";
+
+/** P2.12 modules only the lazy surfaces may load. */
+function expectNoP212Engine(files: Set<string>) {
+  for (const file of files) {
+    expect(file.startsWith("extensions/block-move/")).toBe(false);
+    expect(file.startsWith("lib/markdown/")).toBe(false);
+    expect(file.startsWith("components/word-count/")).toBe(false);
+    expect(file).not.toBe("lib/word-count.ts");
+    expect(file).not.toBe("lib/editor-actions/document-actions-body.ts");
+    expect(file).not.toBe("extensions/markdown-paste/paste-hint.ts");
+    // P2.10's Download.
+    expect(file).not.toBe("lib/document-download.ts");
+    expect(file.startsWith("lib/download/")).toBe(false);
+    expect(file.startsWith("lib/tinydoc/")).toBe(false);
+  }
+}
 
 describe("editor chunk boundary (P2.12)", () => {
   it(`${EDITOR_ENTRY} statically loads no P2.12 engine`, () => {
@@ -287,11 +305,34 @@ describe("editor chunk boundary (P2.12)", () => {
       "components/document-editor/document-editor-config.ts",
     );
     expect(files).toContain("extensions/title-document/title-document.ts");
-    for (const file of files) {
-      expect(file.startsWith("extensions/block-move/")).toBe(false);
-      expect(file.startsWith("lib/markdown/")).toBe(false);
-      expect(file).not.toBe("lib/word-count.ts");
-    }
+    expectNoP212Engine(files);
+  });
+
+  it(`${REGISTRY_ENTRY} holds only the Block and Document stubs`, () => {
+    const { files } = staticImports(REGISTRY_ENTRY);
+    expect(files).toContain("lib/editor-actions/document-actions.ts");
+    expectNoP212Engine(files);
+  });
+
+  // A lazy chunk that shares a module with the editor's chunk group splits
+  // that group (+1,991 B gz measured with the headless export). Download
+  // writes Markdown with the open editor's own extensions instead, so it
+  // takes no package but yjs (the app shell's).
+  it("lib/document-download.ts imports no package the editor's chunk loads (P2.10)", () => {
+    const { files, packages } = staticImports("lib/document-download.ts");
+    expect([...packages]).toEqual(["yjs"]);
+    expect([...files].sort()).toEqual([
+      "lib/announce.ts",
+      "lib/clean-text.ts",
+      "lib/doc-migrations/index.ts",
+      "lib/document-download.ts",
+      "lib/download/live-markdown.ts",
+      "lib/filenames.ts",
+      "lib/headless/document-text.ts",
+      "lib/headless/front-matter.ts",
+      "lib/headless/markdown-render.ts",
+      "lib/tinydoc/format.ts",
+    ]);
   });
 
   it("lib/markdown/parse.ts loads no DOM, React or editor code (IM1's worker)", () => {

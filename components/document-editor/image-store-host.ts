@@ -1,0 +1,40 @@
+/**
+ * What a host with an image store gives the editor (image store spec §3,
+ * §6; P2.6b): the media kit that draws `asset:` images and the upload that
+ * stores picked, dropped and pasted files. Desktop passes one built on its
+ * `IpcBlobStore` (`components/desktop/desktop-images.ts`); the web library
+ * will pass one on `IdbBlobStore` (W11). The public sandbox passes none and
+ * keeps inline data URLs (I7).
+ *
+ * Types only, so the sandbox's editor chunk carries none of the image
+ * store: the host's own chunk imports the kit and the pipeline.
+ */
+import type { AnyExtension } from "@tiptap/core";
+import type * as Y from "yjs";
+
+export interface ImageStoreHost {
+  /**
+   * The media kit for `docId` (`AssetHyperMultimediaKit` with that
+   * document's scope). Called when the extensions are built, once per
+   * document, never per render.
+   */
+  mediaKit(docId: string): AnyExtension;
+  /**
+   * Prepares and stores one image file for `docId`; resolves with the
+   * node's `src` (`asset:sha256-…`) once the bytes are durable, or rejects
+   * with an `Error` whose message is safe to show.
+   */
+  upload(docId: string, file: File, signal?: AbortSignal): Promise<string>;
+  /** Largest file accepted before it is prepared. */
+  maxFileBytes: number;
+  /** Images per paste, drop or pick. */
+  limit: number;
+  /** Tells the writer why an image wasn't added (spec §7 copy). */
+  onError(error: Error): void;
+  /**
+   * Moves the document's inline (`data:`) images into the store (§5.5,
+   * P2.6c): on idle once the editor is bound, and after edits that add
+   * one; only while `canWrite()`. Returns the stop.
+   */
+  watch(docId: string, doc: Y.Doc, canWrite: () => boolean): () => void;
+}

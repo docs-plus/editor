@@ -7,10 +7,13 @@
  */
 import * as Y from "yjs";
 
+import { cleanTagName, MAX_TAGS_PER_DOC } from "@/lib/library/tag-rules";
+
 import { DOC_CAP_BYTES, load, stateOf } from "./content";
 import type { SqliteDriver } from "./driver";
 import { StorageError } from "./errors";
 import {
+  cleanName,
   type DocKind,
   indexWrite,
   insertDoc,
@@ -19,6 +22,7 @@ import {
   requireUuid,
 } from "./library-index";
 import { randomHex32, scalar } from "./sql";
+import { ensureTag } from "./tags";
 
 function writeState(
   db: SqliteDriver,
@@ -84,10 +88,13 @@ export function duplicateDoc(
       `INSERT INTO doc_view (doc_id, width, place, remote_images)
        SELECT ?, width, place, remote_images FROM doc_view WHERE doc_id = ?`,
     ).run(id, sourceId);
+    // Every live reference of the source, provisional ones included (an
+    // image inserted since its last recount): the copy's state holds it,
+    // so the copy must keep it alive even if the source then drops it.
     db.prepare(
       `INSERT INTO doc_blobs (doc_id, hash, kind, dropped_at)
-       SELECT ?, hash, 'current', NULL FROM doc_blobs
-       WHERE doc_id = ? AND kind = 'current' AND dropped_at IS NULL`,
+       SELECT DISTINCT ?, hash, 'current', NULL FROM doc_blobs
+       WHERE doc_id = ? AND kind <> 'version' AND dropped_at IS NULL`,
     ).run(id, sourceId);
   });
   return { id, linkKey, rev };
@@ -179,4 +186,143 @@ export function restoreDocFromBackup(
     ).run(id);
   });
   return { id, linkKey, duplicateOf, rev };
+}
+
+/** A single file's import (P2.8b), converted and migrated by the renderer. */
+export type ImportDocInput = {
+  title: string;
+  /** A live folder, else the Library root. */
+  folderId: string | null;
+  schema: number;
+  /**
+   * A `.tinydoc`'s lineage. Kept when no document here has it, so opening
+   * the same backup again is recognised; otherwise a new one is minted.
+   */
+  lineage: string | null;
+  /** Tag names; created when the library has none with the same key. */
+  tags: readonly string[];
+  /** From Markdown front matter; `now` when absent. */
+  createdAt: number | null;
+  modifiedAt: number | null;
+  /** The file's base name, for `import_sources.relative_path`. */
+  sourceName: string | null;
+};
+
+/** Front-matter dates outside this range are ignored. */
+const MAX_FUTURE_MS = 24 * 60 * 60 * 1000;
+
+function saneDate(value: number | null, now: number): number | null {
+  return value !== null &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    value <= now + MAX_FUTURE_MS
+    ? value
+    : null;
+}
+
+/**
+ * `importDoc` (P2.8b; onboarding §4.6 "Commit and the import guard"): a
+ * new document (new id and `link_key`; the file never carries them) with
+ * `state` as one `restore` update, its tags, and an `import_sources` row,
+ * in one transaction. The caller has run the import guard
+ * (`checkImport`, in `protocol.ts`: the engine imports no `lib/` module
+ * but the key functions), so the state is Yjs of known names, under the
+ * cap. `doc_view` gets no row: remote images stay off (`remote_images = 0`).
+ */
+export function importDoc(
+  db: SqliteDriver,
+  input: ImportDocInput,
+  state: Uint8Array,
+  now: number,
+): { id: string; linkKey: string; lineage: string; rev: number } {
+  if (state.byteLength === 0)
+    throw new StorageError("invalid_argument", "empty state");
+  if (!Number.isSafeInteger(input.schema) || input.schema < 0)
+    throw new StorageError("invalid_argument", "bad schema");
+  if (input.folderId !== null) requireId(input.folderId, "folder id");
+  if (input.lineage !== null) requireUuid(input.lineage, "lineage");
+  const id = crypto.randomUUID();
+  const linkKey = randomHex32();
+  let lineage = input.lineage ?? crypto.randomUUID();
+  const rev = indexWrite(db, () => {
+    if (
+      input.lineage !== null &&
+      scalar(db, "SELECT 1 FROM docs WHERE lineage = ?", input.lineage) !==
+        undefined
+    )
+      lineage = crypto.randomUUID();
+    const folderLive =
+      input.folderId !== null &&
+      scalar(
+        db,
+        "SELECT 1 FROM folders WHERE id = ? AND trashed_at IS NULL",
+        input.folderId,
+      ) !== undefined;
+    insertDoc(
+      db,
+      {
+        id,
+        title: cleanName(input.title),
+        folderId: folderLive ? input.folderId : null,
+        sortKey: "",
+        kind: "doc",
+        schema: input.schema,
+        lineage,
+        linkKey,
+        openedAt: now,
+      },
+      now,
+    );
+    writeState(db, id, state, now);
+    const created = saneDate(input.createdAt, now);
+    const modified = saneDate(input.modifiedAt, now);
+    if (created !== null || modified !== null)
+      db.prepare(
+        "UPDATE docs SET created_at = COALESCE(?, created_at), modified_at = COALESCE(?, modified_at) WHERE id = ?",
+      ).run(created, modified ?? created, id);
+    const tagIds = new Set<string>();
+    for (const name of input.tags) {
+      const clean = cleanTagName(name);
+      if (!clean || tagIds.size >= MAX_TAGS_PER_DOC) continue;
+      tagIds.add(ensureTag(db, clean, now).id);
+    }
+    const tag = db.prepare(
+      "INSERT INTO doc_tags (doc_id, tag_id) VALUES (?, ?)",
+    );
+    for (const tagId of tagIds) tag.run(id, tagId);
+    db.prepare(
+      "INSERT INTO import_sources (doc_id, relative_path, source_app, imported_at) VALUES (?, ?, 'file', ?)",
+    ).run(id, input.sourceName?.slice(0, 255) ?? null, now);
+  });
+  return { id, linkKey, lineage, rev };
+}
+
+/**
+ * The document that has `lineage` and isn't in the Trash ("This is a
+ * backup of …", plan §5.3), the most recently changed one if copies share
+ * it, else null.
+ */
+export function findLineage(
+  db: SqliteDriver,
+  lineage: string,
+): { id: string; title: string } | null {
+  requireUuid(lineage, "lineage");
+  const row = db
+    .prepare(
+      "SELECT id, title FROM docs WHERE lineage = ? AND trashed_at IS NULL ORDER BY modified_at DESC LIMIT 1",
+    )
+    .get(lineage);
+  return row ? { id: String(row.id), title: String(row.title) } : null;
+}
+
+/** What a `.tinydoc` export's header carries for a document (S8). */
+export function docIdentity(
+  db: SqliteDriver,
+  id: string,
+): { lineage: string; schema: number } {
+  const row = db
+    .prepare("SELECT lineage, schema FROM docs WHERE id = ?")
+    .get(id);
+  if (!row) throw new StorageError("not_found", "no such document");
+  return { lineage: String(row.lineage), schema: Number(row.schema) };
 }

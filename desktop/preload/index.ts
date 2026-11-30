@@ -60,8 +60,15 @@ document.addEventListener("securitypolicyviolation", (event) => {
   ipcRenderer.send("diag.csp", event.effectiveDirective, scheme.slice(0, 20));
 });
 
+// The sandboxed preload's `process` has `platform` (no other Node API).
+const platform: TinydocyBridge["platform"] =
+  process.platform === "darwin" || process.platform === "win32"
+    ? process.platform
+    : "linux";
+
 const bridge: TinydocyBridge = {
   build: IPC_BUILD,
+  platform,
   invoke: ((channel: unknown, args: unknown) => {
     if (!isCallChannel(channel))
       return Promise.resolve({

@@ -22,7 +22,11 @@ import type {
 } from "@/lib/platform/document-index";
 import { isMac } from "@/lib/shortcuts";
 
-import { type LibraryActions, useLibrary } from "./library-context";
+import {
+  type LibraryActions,
+  type LibraryFileActions,
+  useLibrary,
+} from "./library-context";
 
 /** A pointer position or the row element. */
 export type MenuAnchor = HTMLElement | { x: number; y: number };
@@ -41,9 +45,14 @@ export function itemMenuEntries(
   item: LibraryItemRef,
   snapshot: LibraryIndexSnapshot,
   actions: LibraryActions,
-  options: { pinnedRow: boolean; mac: boolean },
+  options: {
+    pinnedRow: boolean;
+    mac: boolean;
+    fileActions?: LibraryFileActions | null;
+  },
 ): (ItemMenuEntry | null)[] {
   const { mac } = options;
+  const files = options.fileActions ?? null;
   const trash: ItemMenuEntry = {
     id: "trash",
     label: "Move to Trash",
@@ -75,6 +84,15 @@ export function itemMenuEntries(
         shortcut: mac ? "⇧⌘N" : "Ctrl+Shift+N",
         run: () => actions.createFolder(item.id),
       },
+      ...(files?.importFiles
+        ? [
+            {
+              id: "import",
+              label: "Import…",
+              run: () => files.importFiles?.(item.id),
+            },
+          ]
+        : []),
       null,
       rename,
       moveTo,
@@ -116,6 +134,31 @@ export function itemMenuEntries(
       });
     }
   }
+  const fileEntries: ItemMenuEntry[] = [];
+  if (files?.exportDocument) {
+    const exportAs = files.exportDocument;
+    fileEntries.push(
+      {
+        id: "export-md",
+        label: "Export as Markdown…",
+        run: () => exportAs(item.id, "md"),
+      },
+      {
+        id: "export-tinydoc",
+        label: "Export as TinyDocy Document…",
+        run: () => exportAs(item.id, "tinydoc"),
+      },
+    );
+  }
+  if (files?.openSnapshots) {
+    const open = files.openSnapshots;
+    fileEntries.push({
+      id: "snapshots",
+      label: "Daily Snapshots…",
+      run: () => open(item.id),
+    });
+  }
+  if (fileEntries.length > 0) entries.push(null, ...fileEntries);
   entries.push(null, trash);
   return entries;
 }
@@ -132,6 +175,7 @@ function anchorFor(anchor: MenuAnchor) {
 /** Entries that move focus themselves (a field, a dialog, the editor). */
 const MOVES_FOCUS = new Set([
   "open",
+  "snapshots",
   "rename",
   "move-to",
   "new-doc",
@@ -153,10 +197,11 @@ export function ItemMenu({
   /** `keepFocus`: the chosen entry moves focus itself. */
   onClose: (keepFocus: boolean) => void;
 }) {
-  const { snapshot, actions } = useLibrary();
+  const { snapshot, actions, fileActions } = useLibrary();
   const entries = itemMenuEntries(item, snapshot, actions, {
     pinnedRow: pinned,
     mac: isMac(),
+    fileActions,
   });
   if (extra && extra.length > 0) {
     // Before the separator that precedes Move to Trash.

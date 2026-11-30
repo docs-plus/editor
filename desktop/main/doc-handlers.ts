@@ -13,6 +13,8 @@
 import type { IpcResult } from "../shared/errors";
 import { type ErrorCode, fail, isErrorCode, ok } from "../shared/errors";
 import {
+  type AboutInfo,
+  type BackupStatus,
   type CallArgs,
   type CallChannel,
   type CallResult,
@@ -28,8 +30,21 @@ import {
   LIBRARY_CALL_TIMEOUT_MS,
   LIBRARY_MAX_PENDING,
 } from "../shared/limits";
+import type {
+  DesktopPrefs,
+  PrefsPatch,
+  SettingsPane,
+} from "../shared/prefs-contract";
 import type { CallMeter, StorageOp, StorageOps } from "../storage/protocol";
+import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
+import type { SafeFields } from "./diagnostics";
+import type { FileOps } from "./file-ops";
 import type { OpenDocRegistry } from "./registry";
+import {
+  createRenameForwarding,
+  type RenameAnswer,
+  type RenameRequest,
+} from "./rename-forwarding";
 import { REFUSED, TIMED_OUT, WindowWork, type WorkMeter } from "./window-work";
 
 /**
@@ -65,10 +80,38 @@ export type DocHandlerDeps = {
    * document is gone, or the window asked too often).
    */
   openWindow?: (windowId: number, docId: string) => Promise<boolean>;
+  /** The window's state the native menu mirrors (`app.menuState`, P2.9a). */
+  onMenuState?: (windowId: number, state: CallArgs<"app.menuState">) => void;
+  /** Pops the application menu at a point in the window (`app.popupMenu`). */
+  popupMenu?: (windowId: number, x: number, y: number) => void;
+  /**
+   * Import, export, daily copies and Show in Finder (P2.8b). Absent in
+   * the dev storage host, which refuses those channels (`forbidden`).
+   */
+  files?: FileOps;
+  /** The window now shows `docId` (main reopens it after a reload). */
+  showDocument?: (windowId: number, docId: string | null) => void;
+  /** Sends `doc.renameRequested` to the holder; false if it is gone. */
+  sendRenameRequest?: (windowId: number, request: RenameRequest) => boolean;
+  /** Main's diagnostics ring (refusals, a window out of its library budget). */
+  log?: (event: string, fields?: SafeFields) => void;
+  /** Whether any app window has focus (`app.hello`, then `app.focusChanged`). */
+  appFocused?: () => boolean;
   /** The clock of the library budget (tests pass their own). */
   now?: () => number;
-  /** Diagnostics: a window ran out of its library budget (once a window). */
-  log?: (event: string, fields?: Record<string, number>) => void;
+  /** Settings, backups and About (P2.9b). Absent: those calls fail. */
+  settings?: SettingsDeps;
+};
+
+/** What the Settings calls reach in main (P2.9b). */
+export type SettingsDeps = {
+  getPrefs: () => DesktopPrefs;
+  setPrefs: (patch: PrefsPatch) => Promise<DesktopPrefs>;
+  openSettings: (pane: SettingsPane | undefined) => void;
+  backupStatus: () => Promise<BackupStatus>;
+  backupNow: () => Promise<{ started: boolean }>;
+  showSnapshots: () => Promise<boolean>;
+  about: () => Promise<AboutInfo>;
 };
 
 export type DocHandler = (
@@ -112,18 +155,36 @@ export type DocHandlers = {
     windowId: number,
     raw: unknown,
   ): Promise<IpcResult<unknown>>;
-  /** The window closed or loaded a new document: it must say hello again. */
+  /** The window loaded a new page (reload, crash): it must say hello again. */
   forgetWindow(windowId: number): void;
+  /**
+   * The window closed. Its page generation is kept (window ids are never
+   * reused): a library call the old page queued must still see a newer
+   * generation when its turn comes, and never run.
+   */
+  closeWindow(windowId: number): void;
 };
 
 export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
   const greeted = new Set<number>();
+  const derive = createDeriveHandlers(deps);
+  const renames = createRenameForwarding({
+    registry: deps.registry,
+    send: (windowId, request) =>
+      deps.sendRenameRequest?.(windowId, request) ?? false,
+  });
   /**
    * Each window's page generation: a reset (reload, crash) moves it on, so
    * a reply the old page was waiting for can't touch the new page's claims.
    */
   const generations = new Map<number, number>();
-  const handlers = createRawHandlers(deps, greeted, generations);
+  const handlers = createRawHandlers(
+    deps,
+    greeted,
+    derive,
+    renames,
+    generations,
+  );
   return {
     handlers,
     dispatch(channel, windowId, raw) {
@@ -133,10 +194,18 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
     },
     forgetWindow(windowId) {
       greeted.delete(windowId);
+      derive.forgetWindow(windowId);
+      renames.forgetWindow(windowId);
       // The old page's queued library calls see the new generation when
       // their turn comes and never run (`budgeted`). Its spent budget
       // stays: a page can reload itself, so a reset here would let it
       // reload its way past the budget.
+      generations.set(windowId, (generations.get(windowId) ?? 0) + 1);
+    },
+    closeWindow(windowId) {
+      greeted.delete(windowId);
+      derive.closeWindow(windowId);
+      renames.forgetWindow(windowId);
       generations.set(windowId, (generations.get(windowId) ?? 0) + 1);
     },
   };
@@ -145,9 +214,11 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
 function createRawHandlers(
   deps: DocHandlerDeps,
   greeted: Set<number>,
+  derive: DeriveHandlers,
+  renames: ReturnType<typeof createRenameForwarding>,
   generations: Map<number, number> = new Map(),
 ): Record<CallChannel, DocHandler> {
-  const { registry, call, focusWindow } = deps;
+  const { registry, call, focusWindow, files, settings } = deps;
   const build = deps.build ?? IPC_BUILD;
 
   const forward = async <T>(run: () => Promise<T>): Promise<IpcResult<T>> => {
@@ -241,7 +312,10 @@ function createRawHandlers(
         return fail("build_mismatch");
       }
       greeted.add(windowId);
-      return ok({ docId: deps.windowDoc(windowId) });
+      return ok({
+        docId: deps.windowDoc(windowId),
+        appFocused: deps.appFocused?.() ?? true,
+      });
     }),
 
     "app.flushed": typed("app.flushed", async (windowId, { requestId }) => {
@@ -323,8 +397,152 @@ function createRawHandlers(
       })),
     ),
 
+    // File operations (P2.8b): paths never cross; see `file-ops.ts`.
+    "dialog.import": typed("dialog.import", async (windowId) =>
+      files ? files.pick(windowId) : fail("forbidden"),
+    ),
+    "import.offered": typed("import.offered", async (windowId) =>
+      files ? ok(files.takeOffered(windowId)) : fail("forbidden"),
+    ),
+    "import.read": typed("import.read", async (windowId, args) =>
+      files ? files.read(windowId, args) : fail("forbidden"),
+    ),
+    "import.commit": typed("import.commit", async (windowId, args) =>
+      files ? files.commit(windowId, args) : fail("forbidden"),
+    ),
+    "restore.listDays": typed("restore.listDays", async () =>
+      files ? files.listDays() : fail("forbidden"),
+    ),
+    "restore.readDay": typed("restore.readDay", async (_windowId, args) =>
+      files ? files.readDay(args) : fail("forbidden"),
+    ),
+    "dialog.export": typed("dialog.export", async (windowId, args) =>
+      files ? files.exportFile(windowId, args) : fail("forbidden"),
+    ),
+    "shell.reveal": typed("shell.reveal", async (windowId, args) =>
+      files ? files.reveal(windowId, args) : fail("forbidden"),
+    ),
+
+    // Images (P2.6b): the guard capped size and type; the worker sniffs and
+    // rehashes before anything is written. A put and a recount are content
+    // writes behind the holder check, like `doc.append`; `has` is a read any
+    // window may make, so it spends the window's budget by hash count.
+    "asset.put": typed(
+      "asset.put",
+      async (windowId, { docId, bytes, mime, hex, origin }) => {
+        const refused = requireHolder(docId, windowId);
+        if (refused) return refused;
+        return forward(() =>
+          call("putAsset", {
+            owner: ownerOf(windowId),
+            input: { docId, bytes, mime, hex, origin },
+          }),
+        );
+      },
+    ),
+
+    "asset.has": typed("asset.has", async (windowId, { hexes }) =>
+      budgeted(windowId, Math.max(1, hexes.length), (meter) =>
+        forward(() => call("hasAssets", { hexes }, meter)),
+      ),
+    ),
+
+    "asset.recount": typed(
+      "asset.recount",
+      async (windowId, { docId, hexes }) => {
+        const refused = requireHolder(docId, windowId);
+        if (refused) return refused;
+        return forward(() =>
+          call("recountAssets", { docId, owner: ownerOf(windowId), hexes }),
+        );
+      },
+    ),
+
     "doc.flush": typed("doc.flush", async (windowId) =>
       budgeted(windowId, 1, (meter) => forward(() => call("flush", {}, meter))),
+    ),
+
+    "app.menuState": typed("app.menuState", async (windowId, state) => {
+      deps.onMenuState?.(windowId, state);
+      return ok(null);
+    }),
+
+    "app.popupMenu": typed("app.popupMenu", async (windowId, { x, y }) => {
+      deps.popupMenu?.(windowId, x, y);
+      return ok(null);
+    }),
+
+    "prefs.get": typed("prefs.get", async () =>
+      settings ? ok(settings.getPrefs()) : fail("library_unavailable"),
+    ),
+
+    "prefs.set": typed("prefs.set", async (_windowId, patch) =>
+      settings
+        ? forward(() => settings.setPrefs(patch))
+        : fail("library_unavailable"),
+    ),
+
+    "settings.open": typed("settings.open", async (_windowId, { pane }) => {
+      settings?.openSettings(pane);
+      return ok(null);
+    }),
+
+    "backup.status": typed("backup.status", async () =>
+      settings
+        ? forward(() => settings.backupStatus())
+        : fail("library_unavailable"),
+    ),
+
+    "backup.now": typed("backup.now", async () =>
+      settings
+        ? forward(() => settings.backupNow())
+        : fail("library_unavailable"),
+    ),
+
+    "backup.showSnapshots": typed("backup.showSnapshots", async () =>
+      settings
+        ? forward(async () => ({ opened: await settings.showSnapshots() }))
+        : fail("library_unavailable"),
+    ),
+
+    "app.about": typed("app.about", async () =>
+      settings ? forward(() => settings.about()) : fail("library_unavailable"),
+    ),
+    "derive.next": derive["derive.next"],
+    "derive.put": derive["derive.put"],
+    "derive.release": derive["derive.release"],
+
+    "app.showDocument": typed(
+      "app.showDocument",
+      async (windowId, { docId }) => {
+        const refused = docId === null ? null : requireHolder(docId, windowId);
+        if (refused) return refused;
+        deps.showDocument?.(windowId, docId);
+        return ok(null);
+      },
+    ),
+
+    "doc.rename": typed("doc.rename", async (windowId, { docId, title }) => {
+      // The window's library budget pays for the request (a flood of
+      // renames is refused like any library call); the wait for the
+      // holder's answer runs outside its queue, so it never holds up the
+      // window's other calls.
+      const asked: { answer?: Promise<IpcResult<RenameAnswer>> } = {};
+      const admitted = await budgeted(windowId, 1, async (meter) => {
+        meter.ms = 0;
+        asked.answer = renames.request(windowId, docId, title);
+        return ok(null);
+      });
+      if (!admitted.ok) return admitted;
+      return asked.answer ?? fail("forbidden");
+    }),
+
+    "doc.renamed": typed(
+      "doc.renamed",
+      async (windowId, { requestId, ok: done, code }) =>
+        renames.answer(windowId, requestId, done, code)
+          ? ok(null)
+          : fail("forbidden"),
     ),
   };
 }

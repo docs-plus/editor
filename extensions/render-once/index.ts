@@ -1,5 +1,6 @@
 export {
   CARET_BLOCK_CLASS,
+  CARET_RTL_CLASS,
   CaretBlockVisible,
   caretBlockPluginKey,
 } from "./caret-block-visible";

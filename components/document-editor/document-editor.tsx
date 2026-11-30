@@ -20,7 +20,10 @@ import type { Awareness } from "y-protocols/awareness";
 import type * as Y from "yjs";
 
 import { focusRovingItem, Toolbar } from "@/components/ui/toolbar";
-import { markdownTextParser } from "@/extensions/markdown-paste";
+import {
+  markdownPasteHandler,
+  markdownTextParser,
+} from "@/extensions/markdown-paste";
 import type { HeadingFilterCallbackState } from "@/extensions/heading-filter";
 import "@docs.plus/extension-hyperlink/styles.css";
 import "@docs.plus/extension-hypermultimedia/styles.css";
@@ -78,6 +81,7 @@ import { setTheme } from "@/lib/theme";
 import { EDITOR_FRAGMENT_NAME } from "@/lib/yjs-mark-migration";
 
 import { useDocumentEditorEffects } from "./use-document-editor-effects";
+import type { ImageStoreHost } from "./image-store-host";
 import { useMediaFileUpload } from "./use-media-file-upload";
 import { useToolbarFocusHandoff } from "./use-toolbar-focus-handoff";
 import {
@@ -106,6 +110,12 @@ interface DocumentEditorProps {
    * object for the editor's life: a new one rebuilds the extensions.
    */
   linkHost?: LinkHost;
+  /**
+   * The image store for library documents (P2.6b): `asset:` images and
+   * stored uploads. Keep one object for the editor's life; the web sandbox
+   * passes none and keeps inline images.
+   */
+  images?: ImageStoreHost;
   /**
    * The outline overlays the page instead of docking beside it. Decided
    * by the page frame (`PageFrame`, preferences design §5.9).
@@ -170,8 +180,9 @@ const EDITOR_PROPS = {
   // getters: the object's identity never changes, so no `setOptions`).
   scrollMargin: SCROLL_CLEARANCE,
   scrollThreshold: SCROLL_CLEARANCE,
-  // Markdown paste (E2): the rule itself is a lazy chunk.
+  // Markdown paste (E2): the rule and its worker are lazy chunks.
   clipboardTextParser: markdownTextParser,
+  handlePaste: markdownPasteHandler,
 };
 
 function DocumentEditorContent({
@@ -185,6 +196,7 @@ function DocumentEditorContent({
   onPlaygroundRegenerate,
   readOnly,
   linkHost,
+  images,
   outlineOverlay = false,
   statusChip,
   rejectedReason,
@@ -254,8 +266,9 @@ function DocumentEditorContent({
         onTocUpdate: tocStore.set,
         onInvalidContent: schemaGuard.onInvalidContent,
         linkHost,
+        images,
       }),
-    [documentId, ydoc, awareness, tocStore, schemaGuard, linkHost],
+    [documentId, ydoc, awareness, tocStore, schemaGuard, linkHost, images],
   );
 
   const editor = useEditor({
@@ -317,7 +330,20 @@ function DocumentEditorContent({
     defaultContent: DEFAULT_EDITOR_CONTENT,
   });
 
-  useMediaFileUpload(editor);
+  useMediaFileUpload(editor, documentId, images);
+  // Inline images move into the image store once the editor is bound
+  // (P2.6c), only while WriteGate and the schema guard allow writes.
+  useEffect(
+    () =>
+      editor
+        ? images?.watch(
+            documentId,
+            ydoc,
+            () => canWriteRef.current && schemaGuard.getState() === "ok",
+          )
+        : undefined,
+    [editor, images, documentId, ydoc, schemaGuard],
+  );
 
   // D1 (contract §5.2): shell intents from registry actions and Alt+F10.
   const toggleFilterBar = headingFilter.toggleBar;

@@ -33,6 +33,17 @@ export function dailyCopyName(date: string): string {
   return `library-${date}.sqlite`;
 }
 
+/**
+ * The day's first copy, kept when Back up now replaces the day's copy
+ * (#216 review): the day's first restore point (usually the morning's)
+ * and its latest survive, whatever happened in between. It is not a
+ * restore day of its own (Daily Snapshots… lists the latest); Settings ›
+ * Storage › Show snapshots reveals it, and it goes when its day does.
+ */
+export function previousCopyName(date: string): string {
+  return `library-${date}.prev.sqlite`;
+}
+
 export function listDailyCopies(host: StorageHost, dir: string): string[] {
   return host
     .list(host.join(dir, DAILY_DIR))
@@ -47,6 +58,8 @@ export function isDailyCopyDue(db: SqliteDriver, now: number): boolean {
 /** One daily copy in flight. */
 export type DailyCopyJob = {
   date: string;
+  /** Back up now: today's existing copy is kept as the day's `.prev`. */
+  forced?: boolean;
   /** The library file the copy reads. */
   source: string;
   /** Where `VACUUM INTO` writes; renamed to `target` once complete. */
@@ -67,21 +80,31 @@ export function sweepPartialCopies(host: StorageHost, dir: string) {
   }
 }
 
-/** Today's copy job, or null when today's copy exists. */
+/**
+ * Today's copy job, or null when today's copy exists. `force` (Settings ›
+ * Storage › Back up now) plans one anyway: it replaces today's copy.
+ */
 export function planDailyCopy(
   db: SqliteDriver,
   host: StorageHost,
   dir: string,
   source: string,
   now: number,
+  force = false,
 ): DailyCopyJob | null {
-  if (!isDailyCopyDue(db, now)) return null;
+  if (!force && !isDailyCopyDue(db, now)) return null;
   const date = localDate(now);
   const folder = host.join(dir, DAILY_DIR);
   host.mkdirp(folder);
   sweepPartialCopies(host, dir);
   const target = host.join(folder, dailyCopyName(date));
-  return { date, source, partial: `${target}.partial`, target };
+  return {
+    date,
+    source,
+    partial: `${target}.partial`,
+    target,
+    ...(force ? { forced: true } : {}),
+  };
 }
 
 /**
@@ -95,12 +118,24 @@ export function finishDailyCopy(
   dir: string,
   job: DailyCopyJob,
 ): string {
-  if (host.exists(job.target)) host.remove(job.target);
+  const folder = host.join(dir, DAILY_DIR);
+  if (host.exists(job.target)) {
+    const first = host.join(folder, previousCopyName(job.date));
+    // Back up now keeps the day's first copy as `.prev`; a copy in between
+    // goes.
+    if (job.forced && !host.exists(first)) host.rename(job.target, first);
+    else host.remove(job.target);
+  }
   host.rename(job.partial, job.target);
   writeMeta(db, "last_daily_copy", job.date);
-  const folder = host.join(dir, DAILY_DIR);
-  for (const old of listDailyCopies(host, dir).slice(0, -DAILY_KEEP))
+  for (const old of listDailyCopies(host, dir).slice(0, -DAILY_KEEP)) {
     host.remove(host.join(folder, old));
+    const previous = host.join(
+      folder,
+      previousCopyName(old.slice("library-".length, -".sqlite".length)),
+    );
+    if (host.exists(previous)) host.remove(previous);
+  }
   db.exec("PRAGMA wal_checkpoint(PASSIVE)");
   return dailyCopyName(job.date);
 }
