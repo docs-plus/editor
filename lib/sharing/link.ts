@@ -7,7 +7,8 @@
  * `key=value&…`:
  *
  * - **Known keys:** `e`, the 128-bit edit secret (16 bytes, 22 base64url
- *   characters), and `v`, the view secret `HKDF(e, "tinydocy/view/v1")`
+ *   characters), and `v`, the view secret `HKDF(e, HKDF_LABELS.view)`
+ *   (`lib/crypto/labels.ts`)
  *   (32 bytes, 43 characters). Unpadded, canonical base64url (no stray bits).
  * - **Reserved keys:** `k` (a future private-link key), `s` (a server, if
  *   ever needed) and `x`. They are "must understand": a link that holds one
