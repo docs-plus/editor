@@ -15,7 +15,7 @@ import { join } from "node:path";
 
 import { app, shell } from "electron";
 
-import type { BackupCloud } from "../shared/ipc-contract";
+import type { BackupCloud, RestoreReport } from "../shared/ipc-contract";
 import type { SettingsPane } from "../shared/prefs-contract";
 import { cloudFolderOf } from "../storage/engine/cloud-folder";
 import type { Backups } from "./backup/backups";
@@ -64,6 +64,10 @@ export function createSettingsServices(deps: {
   setBackupFolder: (path: string | null) => Promise<void>;
   /** Main's native folder picker, opening at `current`; null when cancelled. */
   pickFolder: (current: string) => Promise<string | null>;
+  /** Main's native `.tinydoc` picker, opening at `folder`; null when cancelled. */
+  pickBackupFiles: (folder: string) => Promise<string[] | null>;
+  /** Restores the picked files (`backup/restore.ts`). */
+  restore: (paths: readonly string[]) => Promise<RestoreReport>;
 }): SettingsDeps {
   const { call } = deps;
   return {
@@ -120,6 +124,12 @@ export function createSettingsServices(deps: {
       deps.log("backup_folder_changed");
       deps.backups.folderChanged();
       return { changed: true, problem: null };
+    },
+    restoreFromBackup: async () => {
+      const { path } = deps.backupFolder();
+      const paths = await deps.pickBackupFiles(path);
+      if (!paths || paths.length === 0) return { picked: false };
+      return { picked: true, ...(await deps.restore(paths)) };
     },
     showBackupFolder: async () => {
       const { path, isDefault } = deps.backupFolder();

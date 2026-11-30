@@ -1,0 +1,211 @@
+/**
+ * Restore from backup… (P2.9b follow-up; UX §5.1, §5.5 "Two meanings of
+ * restore", §7 Storage; image store §5.4). Brings documents back into the
+ * library from readable backup files (`.tinydoc`) the person picks in
+ * main's own dialog, which opens at the backup folder. It is never the
+ * per-document Restore This Version, which replays a daily snapshot into
+ * an open document.
+ *
+ * - **A document already here is left as it is.** A file whose lineage a
+ *   live document has is counted, not imported, so restoring a whole
+ *   folder only brings back what is missing.
+ * - **Main never parses the file.** It reads the bytes (no symlink, a
+ *   regular file, under the cap, the same file it checked), the backup
+ *   thread decodes them, and the storage worker runs the import guard
+ *   before anything is written.
+ * - **Images come from the `assets/` folder beside the file**, by the hash
+ *   the document references; the storage worker recomputes the SHA-256
+ *   and sniffs the type, so a swapped file is refused.
+ *
+ * Electron-free: the file system, the thread and storage are injected.
+ */
+import { basename, dirname, join } from "node:path";
+
+import type { InspectedBackup } from "../../backup-thread/protocol";
+import type { RestoreFailure, RestoreReport } from "../../shared/ipc-contract";
+import { MAX_IMPORT_FILES, MAX_IMPORT_STATE_BYTES } from "../../shared/limits";
+import type { StorageCall } from "../doc-handlers";
+import type { FileOpsFs, OpenedFile } from "../file-ops";
+import { BackupWorkerError } from "./backup-worker-client";
+import { BACKUP_ASSETS_DIR } from "./names";
+
+/** A `.tinydoc` is its state plus a small header. */
+export const MAX_BACKUP_FILE_BYTES = MAX_IMPORT_STATE_BYTES + 1024 * 1024;
+/** `MAX_ASSET_FILE_BYTES` of the image store. */
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+/** The storage owner a restore claims a new document under, for its images. */
+export const RESTORE_OWNER = "main:restore";
+
+const IMAGE_TYPES: ReadonlyArray<[string, string]> = [
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"],
+];
+
+export type { RestoreFailure, RestoreReport };
+
+export type RestoreDeps = {
+  fs: Pick<FileOpsFs, "open">;
+  inspect: (bytes: Uint8Array) => Promise<InspectedBackup>;
+  call: StorageCall;
+  now: () => number;
+  log: (event: string, fields?: Record<string, string | number>) => void;
+};
+
+/** Reads a whole regular file, at most `max` bytes; null if it isn't one. */
+async function readRegular(
+  fs: RestoreDeps["fs"],
+  path: string,
+  max: number,
+): Promise<Uint8Array | "too_large" | null> {
+  let file: OpenedFile;
+  try {
+    file = await fs.open(path);
+  } catch {
+    return null;
+  }
+  try {
+    if (file.stat.isSymbolicLink || !file.stat.isFile) return null;
+    if (file.stat.size > max) return "too_large";
+    const bytes = await file.read(max + 1);
+    return bytes.byteLength > max ? "too_large" : bytes;
+  } catch {
+    return null;
+  } finally {
+    await file.close().catch(() => undefined);
+  }
+}
+
+const failureOf = (error: unknown): RestoreFailure => {
+  if (error instanceof BackupWorkerError)
+    return error.code === "too_new" || error.code === "schema"
+      ? "too_new"
+      : error.code === "too_large"
+        ? "too_large"
+        : "damaged";
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === "import_too_large" || code === "document_too_large")
+    return "too_large";
+  if (code === "unknown_schema") return "too_new";
+  return "damaged";
+};
+
+/** A title for a file whose document has none: its name, less the short id. */
+export function titleFromName(name: string): string {
+  return name
+    .replace(/\.tinydoc$/i, "")
+    .replace(/-[0-9a-f]{8}$|-[0-9a-f]{32}$/, "")
+    .trim();
+}
+
+/** Stores the images `hexes` the library lacks, from `<dir>/assets/`. */
+async function restoreImages(
+  deps: RestoreDeps,
+  dir: string,
+  docId: string,
+  hexes: readonly string[],
+): Promise<number> {
+  if (hexes.length === 0) return 0;
+  const have = new Set(await deps.call("hasAssets", { hexes: [...hexes] }));
+  const missing = hexes.filter((hex) => !have.has(hex));
+  if (missing.length === 0) return 0;
+  let stored = 0;
+  await deps.call("claim", { docId, owner: RESTORE_OWNER });
+  try {
+    for (const hex of missing) {
+      if (!/^[0-9a-f]{64}$/.test(hex)) continue;
+      for (const [ext, mime] of IMAGE_TYPES) {
+        const bytes = await readRegular(
+          deps.fs,
+          join(dir, BACKUP_ASSETS_DIR, `${hex}.${ext}`),
+          MAX_IMAGE_BYTES,
+        );
+        if (!(bytes instanceof Uint8Array)) continue;
+        try {
+          await deps.call("putAsset", {
+            owner: RESTORE_OWNER,
+            input: { docId, bytes, mime, hex, origin: "import" },
+          });
+          stored += 1;
+        } catch {
+          // A file that isn't the image its name says: the ref stays broken.
+        }
+        break;
+      }
+    }
+  } finally {
+    await deps
+      .call("close", { docId, owner: RESTORE_OWNER })
+      .catch(() => undefined);
+  }
+  return stored;
+}
+
+/** Restores each picked file, one at a time, and says what happened. */
+export async function restoreFromBackup(
+  paths: readonly string[],
+  deps: RestoreDeps,
+): Promise<RestoreReport> {
+  const report: RestoreReport = { restored: 0, existing: 0, failed: [] };
+  let images = 0;
+  for (const path of paths.slice(0, MAX_IMPORT_FILES)) {
+    const name = basename(path).slice(0, 255);
+    if (!/\.tinydoc$/i.test(name)) {
+      report.failed.push({ name, reason: "unsupported" });
+      continue;
+    }
+    const bytes = await readRegular(deps.fs, path, MAX_BACKUP_FILE_BYTES);
+    if (bytes === null || bytes === "too_large") {
+      report.failed.push({
+        name,
+        reason: bytes === null ? "unreadable" : "too_large",
+      });
+      continue;
+    }
+    try {
+      const backup = await deps.inspect(bytes);
+      if (
+        backup.lineage !== null &&
+        (await deps.call("findLineage", { lineage: backup.lineage }))
+      ) {
+        report.existing += 1;
+        continue;
+      }
+      const now = deps.now();
+      const savedAt =
+        backup.savedAt !== null && backup.savedAt <= now
+          ? backup.savedAt
+          : null;
+      const created = await deps.call("importDoc", {
+        input: {
+          title: backup.title || titleFromName(name) || "Untitled",
+          folderId: null,
+          schema: backup.schema,
+          lineage: backup.lineage,
+          tags: [],
+          createdAt: null,
+          modifiedAt: savedAt,
+          sourceName: name,
+        },
+        state: backup.state,
+      });
+      report.restored += 1;
+      images += await restoreImages(
+        deps,
+        dirname(path),
+        created.id,
+        backup.hexes,
+      );
+    } catch (error) {
+      report.failed.push({ name, reason: failureOf(error) });
+    }
+  }
+  deps.log("restore_from_backup", {
+    restored: report.restored,
+    existing: report.existing,
+    failed: report.failed.length,
+    images,
+  });
+  return report;
+}

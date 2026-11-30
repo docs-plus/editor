@@ -8,8 +8,10 @@
 import { Worker } from "node:worker_threads";
 
 import type {
+  BackupWorkerFailure,
   BackupWorkerReply,
   BackupWorkerRequest,
+  InspectedBackup,
 } from "../../backup-thread/protocol";
 
 /** One document's Markdown; the import worker's deadline is 20 s too. */
@@ -18,7 +20,7 @@ const IDLE_MS = 30_000;
 
 export class BackupWorkerError extends Error {
   constructor(
-    readonly code: "timeout" | "stopped" | "crashed" | "schema" | "corrupt",
+    readonly code: "timeout" | "stopped" | "crashed" | BackupWorkerFailure,
   ) {
     super(code);
   }
@@ -56,7 +58,15 @@ export class BackupWorkerClient {
     modifiedAt: number;
   }): Promise<string> {
     const reply = await this.request({ op: "render", ...input });
+    if (!("markdown" in reply)) throw new BackupWorkerError("crashed");
     return reply.markdown;
+  }
+
+  /** A backup file's contents (Restore from backup…); main never parses it. */
+  async inspect(bytes: Uint8Array): Promise<InspectedBackup> {
+    const reply = await this.request({ op: "inspect", bytes });
+    if (!("inspected" in reply)) throw new BackupWorkerError("crashed");
+    return reply.inspected;
   }
 
   /** Terminates the thread; anything waiting rejects with `stopped`. */

@@ -15,8 +15,37 @@ export type RenderRequest = {
   modifiedAt: number;
 };
 
-export type BackupWorkerRequest = RenderRequest;
+/**
+ * Restore from backup… (P2.9b follow-up): a `.tinydoc` file's bytes, read
+ * by main, decoded here (`decodeTinydoc`, then the state into a throwaway
+ * Y.Doc) so main never parses a file it didn't write.
+ */
+export type InspectRequest = { id: number; op: "inspect"; bytes: Uint8Array };
+
+export type BackupWorkerRequest = RenderRequest | InspectRequest;
+
+/** What a backup file holds, as far as a restore needs it. */
+export type InspectedBackup = {
+  state: Uint8Array;
+  lineage: string | null;
+  schema: number;
+  savedAt: number | null;
+  /** The document's own title (its first block), "" when it has none. */
+  title: string;
+  /** Images it references (`asset:sha256-<hex>`), each once. */
+  hexes: string[];
+};
+
+export type BackupWorkerFailure =
+  /** Not a TinyDocy file, or a damaged one. */
+  | "corrupt"
+  /** Made with a newer TinyDocy (format or schema). */
+  | "too_new"
+  | "too_large"
+  /** Content the headless schema doesn't know. */
+  | "schema";
 
 export type BackupWorkerReply =
   | { id: number; ok: true; markdown: string }
-  | { id: number; ok: false; code: "schema" | "corrupt" };
+  | { id: number; ok: true; inspected: InspectedBackup }
+  | { id: number; ok: false; code: BackupWorkerFailure };

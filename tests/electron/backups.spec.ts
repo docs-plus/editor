@@ -18,6 +18,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -275,6 +276,111 @@ test("the page can't name a backup folder", async () => {
   const fromDocument = await doc.evaluate(async () => {
     const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
     const result = await t.invoke("backup.chooseFolder", {});
+    return result.ok ? "ok" : result.error?.code;
+  });
+  expect(fromDocument).toBe("forbidden");
+});
+
+/** The next file picker answers with `paths`, and keeps its options. */
+function stubFiles(app: ElectronApplication, paths: string[]) {
+  return app.evaluate(({ dialog }, picked) => {
+    const g = globalThis as { __pickerOptions?: unknown[] };
+    g.__pickerOptions = [];
+    dialog.showOpenDialog = (async (...args: unknown[]) => {
+      g.__pickerOptions?.push(args.at(-1));
+      return { canceled: false, filePaths: picked };
+    }) as typeof dialog.showOpenDialog;
+  }, paths);
+}
+
+const pickerOptions = (app: ElectronApplication) =>
+  app.evaluate(
+    () =>
+      (globalThis as { __pickerOptions?: Array<Record<string, unknown>> })
+        .__pickerOptions ?? [],
+  );
+
+async function storedTitles(page: Page): Promise<string[]> {
+  return page.evaluate(async () => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    const answer = await t.invoke("index.sidebar", {});
+    return answer.ok
+      ? (answer.value as { docs: { title: string }[] }).docs.map((d) => d.title)
+      : [];
+  });
+}
+
+test("Restore from backup… brings documents back from another library's backup files", async () => {
+  // A first library writes its backup folder.
+  current = await launch();
+  const first = current;
+  await write(await documentWindow(first), "Q4 plan", "Ship the desktop app.");
+  const firstSettings = await openStorage(first);
+  await firstSettings.getByRole("button", { name: "Back up now" }).click();
+  await expect(firstSettings.getByTestId("backup-status")).toHaveText(
+    /^Last backup: today, /,
+    { timeout: 30_000 },
+  );
+  const folder = join(first.userData, "TinyDocy Backups");
+  const backup = backupFiles(folder).find((name) => name.endsWith(".tinydoc"));
+  expect(backup).toBeTruthy();
+  await first.app.close();
+
+  // A new library (a reinstall) restores from it.
+  current = await launch();
+  const launched = current;
+  const doc = await documentWindow(launched);
+  const settings = await openStorage(launched);
+  const damaged = join(launched.userData, "damaged.tinydoc");
+  writeFileSync(damaged, "not a backup");
+  await stubFiles(launched.app, [join(folder, backup as string), damaged]);
+  await settings.getByRole("button", { name: "Restore from backup…" }).click();
+  const status = settings.getByTestId("restore-status");
+  await expect(status).toHaveText(
+    "1 of 2 documents were restored. 1 backup file couldn't be restored: damaged.tinydoc (damaged).",
+    { timeout: 30_000 },
+  );
+  // The picker is main's, opening at this library's backup folder.
+  const [options] = await pickerOptions(launched.app);
+  expect(options.defaultPath).toBe(join(launched.userData, "TinyDocy Backups"));
+  expect(options.properties).toContain("multiSelections");
+  await expect.poll(() => storedTitles(doc)).toContain("Q4 plan");
+  await shot(settings, "restore-storage-light");
+
+  // Again: the document is here now, so it is left as it is.
+  await stubFiles(launched.app, [join(folder, backup as string)]);
+  await settings.getByRole("button", { name: "Restore from backup…" }).click();
+  await expect(status).toHaveText(
+    "This document is already in your library, so nothing was restored.",
+  );
+  expect(
+    (await storedTitles(doc)).filter((title) => title === "Q4 plan"),
+  ).toHaveLength(1);
+  await settings.getByRole("tab", { name: "General" }).click();
+  await settings.getByRole("radio", { name: "Dark" }).click();
+  await settings.getByRole("tab", { name: "Storage" }).click();
+  await settings.getByRole("button", { name: "Restore from backup…" }).click();
+  await expect(status).toBeVisible();
+  await shot(settings, "restore-storage-dark");
+  await phoneWidth(launched, settings);
+  await status.scrollIntoViewIfNeeded();
+  await shot(settings, "restore-storage-dark-390");
+});
+
+test("the page can't hand Restore from backup a path", async () => {
+  current = await launch();
+  const launched = current;
+  const doc = await documentWindow(launched);
+  const settings = await openStorage(launched);
+  const fromSettings = await settings.evaluate(async () => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    const result = await t.invoke("backup.restore", { paths: ["/etc/hosts"] });
+    return result.ok ? "ok" : result.error?.code;
+  });
+  expect(fromSettings).toBe("invalid_argument");
+  const fromDocument = await doc.evaluate(async () => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    const result = await t.invoke("backup.restore", {});
     return result.ok ? "ok" : result.error?.code;
   });
   expect(fromDocument).toBe("forbidden");

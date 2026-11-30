@@ -203,6 +203,7 @@ describe("Settings channels", () => {
       "app.about",
       "backup.chooseFolder",
       "backup.showFolder",
+      "backup.restore",
     ];
     for (const channel of CALL_CHANNELS)
       expect(channelAllowed("document", channel)).toBe(
@@ -240,6 +241,7 @@ describe("Settings channels", () => {
           problem: "library",
         }),
         showBackupFolder: async () => false,
+        restoreFromBackup: async () => ({ picked: false }),
         about: async () => ({
           version: "1",
           electron: "e",
@@ -274,6 +276,14 @@ describe("Settings channels", () => {
     // The picker takes no path from the page.
     expect(
       (await handlers["backup.chooseFolder"](1, { path: "/tmp" })).ok,
+    ).toBe(false);
+    expect(await handlers["backup.restore"](1, {})).toEqual({
+      ok: true,
+      value: { picked: false },
+    });
+    // No path from the page: the picker is main's.
+    expect(
+      (await handlers["backup.restore"](1, { paths: ["/etc/passwd"] })).ok,
     ).toBe(false);
     expect(await handlers["backup.showFolder"](1, {})).toEqual({
       ok: true,
