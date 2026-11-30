@@ -606,6 +606,8 @@ const TEST_STEPS = [
   "Smoke",
   "Soak",
   "Property test",
+  // The firefox project on Gecko (test strategy Q7).
+  "Run the firefox project",
   // CI's parallel unit tests checked against a serial run (unit-runs).
   "Unit tests (serial)",
   "Unit tests (as CI runs them)",

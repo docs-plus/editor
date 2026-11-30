@@ -54,6 +54,7 @@ export const SETUP_STEPS: readonly string[] = [
   "Set up Bun",
   "Install",
   "Install Chromium",
+  "Install Firefox",
   "Block Node.js",
   "Block Node.js (node.exe on Windows)",
   "Allow the Chromium sandbox (electron/electron#42510)",
