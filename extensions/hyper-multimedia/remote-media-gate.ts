@@ -10,10 +10,15 @@
  *   kit's own player replaces the card. Offline, the button reads "Connect
  *   to load" and waits for the network.
  * - **Remote images, video and audio** (an `http(s)` src off the app's
- *   origin) draw a placeholder naming the host, with no Load: the desktop
- *   CSP (`img-src 'self'`, `media-src 'self'`) refuses them anyway. The
- *   per-document "Load images" consent and how it is served are P2.9b's.
- *   `asset:`, `data:`, `blob:` and same-origin srcs draw as before.
+ *   origin) draw a placeholder naming the host: the desktop CSP
+ *   (`img-src 'self'`, `media-src 'self'`) refuses them anyway. With a
+ *   host's {@link RemoteImageAccess} (desktop documents), an image's
+ *   placeholder has a Load button (that image, for the window's session)
+ *   and the document's "Load Images" consent loads every image. A loaded
+ *   image draws from the app origin (`access.urlOf`), where main fetches it
+ *   after checking the same consent; the document keeps the remote src.
+ *   Video and audio stay placeholders. `asset:`, `data:`, `blob:` and
+ *   same-origin srcs draw as before.
  * - **No action fetches a remote src:** Download is hidden for one
  *   (`withoutRemoteDownload`), since the kit's Download `fetch`es the src.
  *
@@ -42,7 +47,28 @@ import {
 } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 
+import { announce } from "@/lib/announce";
+
 import { applyMediaLayout, element, lucideIcon } from "./stand-in-dom";
+
+/**
+ * What a host with remote images gives the gate, per document (desktop:
+ * `components/desktop/desktop-remote-images.ts`). Without one, remote
+ * images stay placeholders with no Load.
+ */
+export interface RemoteImageAccess {
+  /** Whether `src` may load now: the document's consent, or its Load. */
+  allows(src: string): boolean;
+  /** The same-origin URL the app serves `src` from once allowed. */
+  urlOf(src: string): string;
+  /** Load on one image; resolves false when it was refused. */
+  allowOne(src: string): Promise<boolean>;
+  /** Calls `listener` whenever what `allows` answers may have changed. */
+  subscribe(listener: () => void): () => void;
+}
+
+/** Reads the open document's access; null where images never load. */
+export type RemoteImageAccessGetter = () => RemoteImageAccess | null;
 
 /** Embed nodes, by the name the card shows. */
 const EMBEDS: Readonly<Record<string, string>> = {
@@ -69,6 +95,7 @@ export const REMOTE_MEDIA_COPY = {
   /** On the Load button: what loading tells the host. */
   hint: (host: string) => `Loading it tells ${host} you opened this document.`,
   from: (kind: string, host: string) => `${kind} from ${host}`,
+  loadFailed: (host: string) => `Couldn't load the image from ${host}.`,
 } as const;
 
 /** Node names the gate draws (`hyper-multimedia-kit.ts` wraps these). */
@@ -131,6 +158,41 @@ type LoadState = {
   userSelected: boolean;
 };
 type LoadSpec = { remoteMediaLoaded: string };
+/** Marks remote images whose access changed, so their views redraw. */
+type ImagesSpec = { remoteImages: number };
+
+/** Meta: the host's access changed (a Load, the document's consent). */
+const IMAGES_CHANGED = "remoteImagesChanged";
+let imagesRev = 0;
+
+/**
+ * Redecorates every remote image, with an attribute that changes each time:
+ * ProseMirror calls a node view's `update` only when its node or its outer
+ * decorations' attributes change, and the placeholder then rebuilds as the
+ * loaded view (or back).
+ */
+function redecorateImages(deco: DecorationSet, doc: PMNode): DecorationSet {
+  imagesRev += 1;
+  const stale = deco.find(
+    undefined,
+    undefined,
+    (spec) => (spec as Partial<ImagesSpec>).remoteImages !== undefined,
+  );
+  const fresh: Decoration[] = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name === "image" && isRemoteSrc(node.attrs.src)) {
+      fresh.push(
+        Decoration.node(
+          pos,
+          pos + node.nodeSize,
+          { "data-remote-images": String(imagesRev) },
+          { remoteImages: imagesRev } satisfies ImagesSpec,
+        ),
+      );
+    }
+  });
+  return deco.remove(stale).add(doc, fresh);
+}
 
 // Pure: the web build imports this module but drops everything in it.
 const loadKey = /* @__PURE__ */ new PluginKey<LoadState>("remoteMediaLoad");
@@ -141,13 +203,24 @@ const loadKey = /* @__PURE__ */ new PluginKey<LoadState>("remoteMediaLoad");
  * rebuild as the kit's view. Its view keeps the gate's node views on the
  * editor (`keepGatedNodeViews`).
  */
-function remoteMediaPlugin(editor: Editor): Plugin<LoadState> {
+function remoteMediaPlugin(
+  editor: Editor,
+  images: RemoteImageAccessGetter | null,
+): Plugin<LoadState> {
   return new Plugin<LoadState>({
     key: loadKey,
     // Plugin views start with the EditorView, before React can unmount it.
     view: (view) => {
       keepGatedNodeViews(editor, view);
-      return {};
+      const stop = images?.()?.subscribe(() => {
+        if (!view.isDestroyed)
+          view.dispatch(
+            view.state.tr
+              .setMeta(IMAGES_CHANGED, true)
+              .setMeta("addToHistory", false),
+          );
+      });
+      return { destroy: stop };
     },
     state: {
       init: () => ({
@@ -156,7 +229,8 @@ function remoteMediaPlugin(editor: Editor): Plugin<LoadState> {
         userSelected: false,
       }),
       apply: (tr, value) => {
-        const deco = value.deco.map(tr.mapping, tr.doc);
+        let deco = value.deco.map(tr.mapping, tr.doc);
+        if (tr.getMeta(IMAGES_CHANGED)) deco = redecorateImages(deco, tr.doc);
         const userSelected = tr.docChanged
           ? false
           : tr.selectionSet || value.userSelected;
@@ -185,7 +259,7 @@ function remoteMediaPlugin(editor: Editor): Plugin<LoadState> {
     },
     props: {
       decorations: (state) => loadKey.getState(state)?.deco,
-      handleKeyDown: (view, event) => loadSelectedEmbed(view, event),
+      handleKeyDown: (view, event) => loadSelected(editor, view, event),
     },
   });
 }
@@ -195,22 +269,45 @@ function remoteMediaPlugin(editor: Editor): Plugin<LoadState> {
  * or Space on a selected embed placeholder loads it instead of splitting
  * or replacing it. The desktop kit adds it; pure, so the web build drops it.
  */
-export const RemoteMediaLoad = /* @__PURE__ */ Extension.create({
+export const RemoteMediaLoad = /* @__PURE__ */ Extension.create<{
+  /** The open document's remote images (desktop documents), if any. */
+  images: RemoteImageAccessGetter | null;
+}>({
   name: "remoteMediaLoad",
   priority: 1000,
+  addOptions: () => ({ images: null }),
   addProseMirrorPlugins() {
-    return [remoteMediaPlugin(this.editor)];
+    return [remoteMediaPlugin(this.editor, this.options.images)];
   },
 });
 
 /**
- * Enter or Space on a selected embed placeholder loads it, as its button
- * does (the button itself is not in the tab order of a contenteditable).
+ * The host's access for `editor`'s open document, if any. Read from the
+ * extension's options, not plugin state: Tiptap draws the first node views
+ * before it adds the plugins.
+ */
+function imageAccess(editor: Editor): RemoteImageAccess | null {
+  const extension = editor.extensionManager.extensions.find(
+    (candidate) => candidate.name === "remoteMediaLoad",
+  );
+  const getter = (extension?.options as { images?: RemoteImageAccessGetter })
+    ?.images;
+  return getter?.() ?? null;
+}
+
+/**
+ * Enter or Space on a selected embed placeholder, or a remote image's when
+ * the host gives access, loads it, as its button does (the button itself is
+ * not in the tab order of a contenteditable).
  * Only when the user selected it: an embed just pasted or inserted is left
  * selected too, and Enter there starts the next line. Offline, or with a
  * modifier, the key keeps its editing meaning.
  */
-function loadSelectedEmbed(view: EditorView, event: KeyboardEvent): boolean {
+function loadSelected(
+  editor: Editor,
+  view: EditorView,
+  event: KeyboardEvent,
+): boolean {
   if (event.key !== "Enter" && event.key !== " ") return false;
   if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
     return false;
@@ -220,9 +317,25 @@ function loadSelectedEmbed(view: EditorView, event: KeyboardEvent): boolean {
   if (!(selection instanceof NodeSelection)) return false;
   if (!loadKey.getState(view.state)?.userSelected) return false;
   const { node } = selection;
-  if (!(node.type.name in EMBEDS) || mayDraw(node, view.state)) return false;
-  loadRemoteMedia(view, node.attrs.src as string);
+  if (mayDraw(node, view.state, editor)) return false;
+  const src = node.attrs.src as string;
+  if (node.type.name in EMBEDS) {
+    loadRemoteMedia(view, src);
+    return true;
+  }
+  const access = node.type.name === "image" ? imageAccess(editor) : null;
+  if (!access) return false;
+  void loadImage(access, src);
   return true;
+}
+
+/** Load on one remote image; says so when main refused it. */
+async function loadImage(
+  access: RemoteImageAccess,
+  src: string,
+): Promise<void> {
+  if (!(await access.allowOne(src).catch(() => false)))
+    announce(REMOTE_MEDIA_COPY.loadFailed(hostOf(src)));
 }
 
 /** Whether the user loaded the embed `src` in this editor. */
@@ -240,10 +353,12 @@ function loadRemoteMedia(view: EditorView, src: string): void {
 }
 
 /** Whether `node` may draw its kit view now. */
-function mayDraw(node: PMNode, state: EditorState): boolean {
+function mayDraw(node: PMNode, state: EditorState, editor: Editor): boolean {
   const { src } = node.attrs;
+  if (!isRemoteSrc(src)) return true;
+  if (node.type.name in EMBEDS) return isLoaded(state, src);
   return (
-    !isRemoteSrc(src) || (node.type.name in EMBEDS && isLoaded(state, src))
+    node.type.name === "image" && (imageAccess(editor)?.allows(src) ?? false)
   );
 }
 
@@ -268,7 +383,7 @@ const isOnline = () => navigator.onLine !== false;
 function loadButton(
   kind: string,
   src: string,
-  view: EditorView,
+  load: () => void,
 ): { button: HTMLButtonElement; destroy: () => void } {
   const host = hostOf(src);
   const button = element("button", "remote-media__load");
@@ -287,7 +402,7 @@ function loadButton(
   };
   sync();
   button.addEventListener("click", () => {
-    if (!button.disabled) loadRemoteMedia(view, src);
+    if (!button.disabled) load();
   });
   window.addEventListener("online", sync);
   window.addEventListener("offline", sync);
@@ -301,7 +416,7 @@ function loadButton(
 }
 
 /** The placeholder for a remote src the kit's view would load. */
-function placeholderView({ node, view }: NodeViewRendererProps) {
+function placeholderView({ node, view, editor }: NodeViewRendererProps) {
   const src = node.attrs.src as string;
   const embed = EMBEDS[node.type.name];
   const host = hostOf(src);
@@ -321,16 +436,29 @@ function placeholderView({ node, view }: NodeViewRendererProps) {
       element("span", "remote-media__title", embed),
       element("span", "remote-media__url", labelOf(src)),
     );
-    const load = loadButton(embed, src, view);
+    const load = loadButton(embed, src, () => loadRemoteMedia(view, src));
     frame.append(load.button);
     destroy = load.destroy;
   } else {
-    const title = REMOTE_MEDIA_COPY.from(FILES[node.type.name] ?? "", host);
+    const kind = FILES[node.type.name] ?? "";
+    const title = REMOTE_MEDIA_COPY.from(kind, host);
     const alt = typeof node.attrs.alt === "string" ? node.attrs.alt : "";
     icon.append(lucideIcon(IMAGE_OFF_PATHS, 18));
     body.append(element("span", "remote-media__title", title));
     if (alt) body.append(element("span", "remote-media__url", alt));
-    dom.setAttribute("role", "img");
+    const access = node.type.name === "image" ? imageAccess(editor) : null;
+    if (access) {
+      // A group, not role=img: an image role hides the Load button from
+      // screen readers.
+      dom.setAttribute("role", "group");
+      const load = loadButton(kind.toLowerCase(), src, () => {
+        void loadImage(access, src);
+      });
+      frame.append(load.button);
+      destroy = load.destroy;
+    } else {
+      dom.setAttribute("role", "img");
+    }
     dom.setAttribute("aria-label", alt ? `${title}: ${alt}` : title);
   }
   let current = node;
@@ -343,7 +471,7 @@ function placeholderView({ node, view }: NodeViewRendererProps) {
       // The file placeholder shows the alt text: rebuild it to redraw.
       if (!embed && next.attrs.alt !== current.attrs.alt) return false;
       // Loaded: rebuild as the kit's view (the factory now allows it).
-      if (mayDraw(next, view.state)) return false;
+      if (mayDraw(next, view.state, editor)) return false;
       applyMediaLayout(dom, next.attrs, "width");
       current = next;
       return true;
@@ -366,12 +494,21 @@ function placeholderView({ node, view }: NodeViewRendererProps) {
  */
 export function withRemoteGate(stock: NodeViewRenderer): NodeViewRenderer {
   return (props) => {
-    if (!mayDraw(props.node, props.view.state)) return placeholderView(props);
+    const { editor } = props;
+    if (!mayDraw(props.node, props.view.state, editor))
+      return placeholderView(props);
+    // Allowed by now, so a remote image here is one the host lets load.
+    const { node } = props;
+    const access =
+      node.type.name === "image" && isRemoteSrc(node.attrs.src)
+        ? imageAccess(editor)
+        : null;
+    if (access) return loadedImageView(stock, props, access);
     const view = stock(props);
     const { update } = view;
     let src = props.node.attrs.src;
     view.update = (next, ...rest) => {
-      if (next.attrs.src !== src && !mayDraw(next, props.view.state)) {
+      if (next.attrs.src !== src && !mayDraw(next, props.view.state, editor)) {
         return false;
       }
       if (!update?.call(view, next, ...rest)) return false;
@@ -380,6 +517,36 @@ export function withRemoteGate(stock: NodeViewRenderer): NodeViewRenderer {
     };
     return view;
   };
+}
+
+/**
+ * A remote image the host allows, drawn by the kit's view from the app
+ * origin (`access.urlOf`): the view is fed the node with that URL as its
+ * src, on creation and on every update, so a resize or alt edit never
+ * rebuilds it. It rebuilds when the src changes or stops being allowed.
+ */
+function loadedImageView(
+  stock: NodeViewRenderer,
+  props: NodeViewRendererProps,
+  access: RemoteImageAccess,
+) {
+  const { node } = props;
+  const src = node.attrs.src as string;
+  const url = access.urlOf(src);
+  const withUrl = (next: PMNode) =>
+    next.type.create({ ...next.attrs, src: url }, next.content, next.marks);
+  const view = stock({
+    ...props,
+    node: withUrl(node),
+    HTMLAttributes: { ...props.HTMLAttributes, src: url },
+  });
+  const { update } = view;
+  view.update = (next, ...rest) =>
+    next.type === node.type &&
+    next.attrs.src === src &&
+    access.allows(src) &&
+    (update?.call(view, withUrl(next), ...rest) ?? false);
+  return view;
 }
 
 /**

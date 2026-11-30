@@ -30,13 +30,21 @@ import {
   isHostSrc,
   withAssetSrc,
 } from "./asset-image";
-import { HyperMultimediaKit } from "./hyper-multimedia-kit";
+import {
+  HyperMultimediaKit,
+  type RemoteImageAccessGetter,
+} from "./hyper-multimedia-kit";
 
 export type { AssetScope, AssetScopeGetter } from "./asset-image";
 export { loadAssetImages, refreshMediaSrc } from "./asset-image";
 
 export interface AssetKitOptions extends BaseKitOptions {
   assets: AssetScopeGetter | null;
+  /**
+   * Remote images the user may load (desktop, OF2 follow-up); the gate
+   * reads it on desktop builds only. Same identity rule as `assets`.
+   */
+  remoteImages: RemoteImageAccessGetter | null;
 }
 
 /** The `image` node, drawing and parsing `asset:` srcs (§6.2 fallback). */
@@ -60,6 +68,7 @@ export const AssetHyperMultimediaKit =
       return {
         ...(this.parent?.() as BaseKitOptions),
         assets: null,
+        remoteImages: null,
         mediaActions: assetMediaActions,
         // An asset has no original to open (View original stays hidden).
         isUploadedMedia: (ctx: MediaActionContext) => isHostSrc(ctx.attrs.src),
