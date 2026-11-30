@@ -17,6 +17,7 @@ import { parseRemoteImagePath } from "@/lib/assets/remote-image";
 
 const DOC = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const PHOTO = "https://images.example.com/a.png";
+const TOKEN = "0123456789abcdef0123456789abcdef";
 
 function docWith(...srcs: string[]): Y.Doc {
   const doc = new Y.Doc();
@@ -40,7 +41,7 @@ function fakeBridge(stored: boolean) {
   const invoke = (async (channel: string, args: unknown) => {
     sent.push([channel, args]);
     if (channel === "remoteImages.get")
-      return { ok: true, value: { on: consent } };
+      return { ok: true, value: { on: consent, token: TOKEN } };
     if (channel === "remoteImages.set") {
       consent = (args as { on: boolean }).on;
       return { ok: true, value: null };
@@ -104,13 +105,23 @@ describe("createDesktopRemoteImages", () => {
     expect(access.allows("http://10.0.0.1/x.png")).toBe(false);
   });
 
-  test("draws from the app origin's /_remote/ route for that document", () => {
-    const access = createDesktopRemoteImages(fakeBridge(false).invoke).access(
-      DOC,
-    );
-    expect(parseRemoteImagePath(access.urlOf(PHOTO))).toEqual({
-      docId: DOC,
+  test("draws from the /_remote/ route with main's token for the window", async () => {
+    const remote = createDesktopRemoteImages(fakeBridge(false).invoke);
+    await remote.blocked(DOC, docWith());
+    expect(parseRemoteImagePath(remote.access(DOC).urlOf(PHOTO))).toEqual({
+      token: TOKEN,
       src: PHOTO,
     });
+  });
+
+  test("Load before the consent was read asks main for the token first", async () => {
+    const { invoke, sent } = fakeBridge(false);
+    const access = createDesktopRemoteImages(invoke).access(DOC);
+    expect(await access.allowOne(PHOTO)).toBe(true);
+    expect(sent.map(([channel]) => channel)).toEqual([
+      "remoteImages.get",
+      "remoteImages.allowOne",
+    ]);
+    expect(parseRemoteImagePath(access.urlOf(PHOTO))?.token).toBe(TOKEN);
   });
 });

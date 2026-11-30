@@ -29,10 +29,12 @@ import {
   resolvedImageBlob,
 } from "@/extensions/hyper-multimedia/asset-media-actions";
 import {
+  isProxiedPath,
   isRemoteSrc,
   REMOTE_MEDIA_COPY,
   withoutRemoteDownload,
 } from "@/extensions/hyper-multimedia/remote-media-gate";
+import { isRemoteImagePath } from "@/lib/assets/remote-image";
 import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
 
 type KitModule =
@@ -800,6 +802,37 @@ describe("desktop build, remote images with the host's access", () => {
     expect(access.asked).toEqual([PHOTO]);
     expect(images()).toHaveLength(1);
     expect(ed.state.doc).toBe(doc);
+  });
+
+  it("isProxiedPath agrees with the shared route check", () => {
+    for (const path of [
+      "/_remote",
+      "/_remote/",
+      "/_remote/a/b",
+      "/_remoteX",
+      "/_asset/a",
+      "/",
+      "",
+    ])
+      expect(isProxiedPath(path)).toBe(isRemoteImagePath(path));
+  });
+
+  it("a stored copy of the route's URL is remote and never loads, even with consent", async () => {
+    const access = fakeAccess(true);
+    const stored = `${window.location.origin}/_remote/${"a".repeat(32)}/aGk`;
+    await imageEditor(
+      [
+        { type: "image", attrs: { src: stored } },
+        { type: "image", attrs: { src: "/_remote/x/y" } },
+      ],
+      access,
+    );
+    expect(isRemoteSrc(stored)).toBe(true);
+    expect(isOnDeviceUrl(stored)).toBe(false);
+    expect(placeholders()).toHaveLength(2);
+    expect(loadButton(0)).toBeNull();
+    expect(images()).toHaveLength(0);
+    expect(fetchCalls).toEqual([]);
   });
 
   it("video and audio stay placeholders with no Load", async () => {

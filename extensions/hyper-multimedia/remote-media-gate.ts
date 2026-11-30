@@ -118,11 +118,35 @@ export function isRemoteSrc(src: unknown): src is string {
   if (typeof src !== "string" || !src.trim()) return false;
   try {
     const url = new URL(src.trim(), window.location.href);
-    return (
-      !ON_DEVICE.has(url.protocol) && url.origin !== window.location.origin
-    );
+    if (ON_DEVICE.has(url.protocol)) return false;
+    return url.origin !== window.location.origin || isProxiedPath(url.pathname);
   } catch {
     return true;
+  }
+}
+
+/**
+ * Whether a path is main's remote image route (`/_remote/…`). The editor
+ * chunk imports nothing from `lib/assets/` (the sandbox carries no image
+ * store code), so this mirrors `isRemoteImagePath`; a unit test keeps the
+ * two in step.
+ */
+export function isProxiedPath(pathname: string): boolean {
+  return pathname === "/_remote" || pathname.startsWith("/_remote/");
+}
+
+/**
+ * Whether `src` is a stored copy of main's remote image route on the app's
+ * origin. A document src never names it legitimately (a loaded image keeps
+ * its remote src; the route's URL is only ever drawn), so a stored one is
+ * remote and never loads: it would borrow another document's consent.
+ */
+function isProxiedSrc(src: string): boolean {
+  try {
+    const url = new URL(src.trim(), window.location.href);
+    return url.origin === window.location.origin && isProxiedPath(url.pathname);
+  } catch {
+    return false;
   }
 }
 
@@ -323,7 +347,10 @@ function loadSelected(
     loadRemoteMedia(view, src);
     return true;
   }
-  const access = node.type.name === "image" ? imageAccess(editor) : null;
+  const access =
+    node.type.name === "image" && !isProxiedSrc(src)
+      ? imageAccess(editor)
+      : null;
   if (!access) return false;
   void loadImage(access, src);
   return true;
@@ -358,7 +385,9 @@ function mayDraw(node: PMNode, state: EditorState, editor: Editor): boolean {
   if (!isRemoteSrc(src)) return true;
   if (node.type.name in EMBEDS) return isLoaded(state, src);
   return (
-    node.type.name === "image" && (imageAccess(editor)?.allows(src) ?? false)
+    node.type.name === "image" &&
+    !isProxiedSrc(src) &&
+    (imageAccess(editor)?.allows(src) ?? false)
   );
 }
 
@@ -446,7 +475,10 @@ function placeholderView({ node, view, editor }: NodeViewRendererProps) {
     icon.append(lucideIcon(IMAGE_OFF_PATHS, 18));
     body.append(element("span", "remote-media__title", title));
     if (alt) body.append(element("span", "remote-media__url", alt));
-    const access = node.type.name === "image" ? imageAccess(editor) : null;
+    const access =
+      node.type.name === "image" && !isProxiedSrc(src)
+        ? imageAccess(editor)
+        : null;
     if (access) {
       // A group, not role=img: an image role hides the Load button from
       // screen readers.

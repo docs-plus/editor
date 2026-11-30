@@ -21,6 +21,8 @@ import { join } from "node:path";
 
 import { app, BrowserWindow, nativeTheme } from "electron";
 
+import { MAX_ASSET_BYTES } from "@/lib/assets/limits";
+
 import { DEEP_LINK_SCHEME } from "../shared/app-identity";
 import { StorageClient } from "../storage/client";
 import { ASSETS_DIR } from "../storage/engine/assets";
@@ -47,8 +49,8 @@ import { PrefsStore } from "./prefs-store";
 import { QuitCoordinator } from "./quit-coordinator";
 import { FixedWindowLimiter } from "./rate-limit";
 import { OpenDocRegistry } from "./registry";
-import { createRemoteImageFetch } from "./remote-image-fetch";
-import { RemoteImageGrants } from "./remote-image-route";
+import { fetchImageBytes, REMOTE_IMAGE_TIMEOUT_MS } from "./remote-image-net";
+import { limitFetches, RemoteImageGrants } from "./remote-image-route";
 import { hardenSession, openExternally } from "./session-hardening";
 import { createSettingsServices } from "./settings-services";
 import { SettingsWindow } from "./settings-window";
@@ -280,7 +282,7 @@ function start(): void {
   const handlers = createDocHandlers({
     registry,
     remoteImages: remoteImageGrants,
-    allowLoopback: testHooks?.remoteImagesLoopback ?? false,
+    exemptAuthority: testHooks?.remoteImagesAllowHost,
     files,
     call: storage.call,
     focusWindow: (windowId) => windows.focus(windowId),
@@ -491,13 +493,22 @@ function start(): void {
       syncUrl: SYNC_URL,
       runtimeStyleHashes: RUNTIME_STYLE_HASHES,
       remoteImages: {
-        holder: (docId) => registry.holder(docId),
+        holds: (docId, windowId) => registry.holds(docId, windowId),
         grants: remoteImageGrants,
         consent: (docId) => storage.call("remoteImages", { docId }),
-        fetch: createRemoteImageFetch({
-          allowLoopback: testHooks?.remoteImagesLoopback ?? false,
-        }),
-        allowLoopback: testHooks?.remoteImagesLoopback ?? false,
+        fetch: limitFetches((src) =>
+          fetchImageBytes(src, {
+            maxBytes: MAX_ASSET_BYTES,
+            timeoutMs: REMOTE_IMAGE_TIMEOUT_MS,
+            exemptAuthority: testHooks?.remoteImagesAllowHost,
+          }),
+        ),
+        exemptAuthority: testHooks?.remoteImagesAllowHost,
+        windowOf: (webContentsId) =>
+          windows
+            .ids()
+            .find((id) => windows.get(id)?.webContents.id === webContentsId) ??
+          null,
         log: (event, fields) => diagnostics.log(event, fields),
       },
     });

@@ -590,18 +590,25 @@ const assetCalls = {
  * checks the window holds `docId` for each. The consent lives in
  * `doc_view.remote_images` (per document, never a setting: UX §7); a Load
  * of one image lasts for the window's page. Bytes never cross IPC: the page
- * draws `app://tinydocy/_remote/<docId>/<src>`, which main serves only
- * after the same checks (`remote-image-route.ts`).
+ * draws `app://tinydocy/_remote/<token>/<src>`, which main serves only
+ * to that window, after the same checks (`remote-image-route.ts`).
  */
 const remoteImageCalls = {
-  /** The document's "Load Images" consent, read when it opens. */
-  "remoteImages.get": { req: docId, res: {} as { on: boolean } },
+  /**
+   * The document's "Load Images" consent, read when it opens, and this
+   * window's token for the document's `/_remote/` paths (random, never
+   * stored; a page reset forgets it).
+   */
+  "remoteImages.get": {
+    req: docId,
+    res: {} as { on: boolean; token: string },
+  },
   /** Load Images (on), remembered for this document. */
   "remoteImages.set": { req: obj({ docId: uuid, on: bool }), res: null },
   /**
    * Load on one image: main may fetch `src` for this window's page.
    * `invalid_argument` when main would never fetch it (not `http(s)`,
-   * credentials, a loopback or private address).
+   * credentials, a local name or a non-global address literal).
    */
   "remoteImages.allowOne": {
     req: obj({ docId: uuid, src: str(MAX_LINK_LENGTH) }),

@@ -2,12 +2,15 @@
  * Remote images on desktop (OF2 follow-up; UX §5.3 "Remote images
  * blocked"): the page never fetches a remote image itself. The desktop CSP
  * keeps `img-src 'self'`, and an image the user loaded is drawn from
- * `app://tinydocy/_remote/<docId>/<src as base64url>`, which main answers
- * only after checking that document's consent (or this window's Load of
- * that one image), then fetching the bytes itself (`remote-image-route.ts`).
+ * `app://tinydocy/_remote/<token>/<src as base64url>`. The token is main's,
+ * one per window and document (`remoteImages.get`), never stored; main
+ * answers only for the window it gave the token to, after checking that
+ * document's consent (or that window's Load of the image), then fetches the
+ * bytes itself (`desktop/main/remote-image-route.ts`).
  *
- * Shared by the renderer (the path it draws) and main (the path it parses,
- * the URLs it agrees to fetch). Pure: no DOM, no Node.
+ * Shared by the renderer (the path it draws) and main (the path it parses).
+ * Pure: no DOM, no Node. Where main may fetch from is main's rule
+ * (`desktop/main/remote-image-net.ts`).
  */
 
 export const REMOTE_IMAGE_ROUTE = "/_remote/";
@@ -15,10 +18,16 @@ export const REMOTE_IMAGE_ROUTE = "/_remote/";
 /** The longest src main fetches (the `shell.openLink` cap). */
 export const MAX_REMOTE_IMAGE_SRC = 4096;
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const TOKEN = /^[0-9a-f]{32}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
-/** The longest src in UTF-8 (3 bytes a UTF-16 unit at most), as base64. */
-const MAX_ENCODED = Math.ceil((MAX_REMOTE_IMAGE_SRC * 3) / 3) * 4;
+/**
+ * The longest encoded src: 4,096 UTF-16 units are at most 12,288 UTF-8
+ * bytes, which base64 writes in 16,384 characters.
+ */
+const MAX_ENCODED = 16_384;
+
+/** Whether `value` is a token main hands out (32 lowercase hex digits). */
+export const isRemoteImageToken = (value: string) => TOKEN.test(value);
 
 function encode(text: string): string {
   let binary = "";
@@ -40,91 +49,27 @@ function decode(value: string): string | null {
   }
 }
 
-/** The same-origin path the page draws `src` from, for `docId`. */
-export function remoteImagePath(docId: string, src: string): string {
-  return `${REMOTE_IMAGE_ROUTE}${docId}/${encode(src)}`;
+/** The same-origin path the page draws `src` from, with main's `token`. */
+export function remoteImagePath(token: string, src: string): string {
+  return `${REMOTE_IMAGE_ROUTE}${token}/${encode(src)}`;
 }
 
-/** Whether a request path is under the route at all. */
+/** Whether a request path (or a src's path) is under the route at all. */
 export function isRemoteImagePath(pathname: string): boolean {
   return pathname === "/_remote" || pathname.startsWith(REMOTE_IMAGE_ROUTE);
 }
 
-/** The document and src a request path names, or null when malformed. */
+/** The token and src a request path names, or null when malformed. */
 export function parseRemoteImagePath(
   pathname: string,
-): { docId: string; src: string } | null {
+): { token: string; src: string } | null {
   if (!pathname.startsWith(REMOTE_IMAGE_ROUTE)) return null;
-  const [docId, encoded, ...rest] = pathname
+  const [token, encoded, ...rest] = pathname
     .slice(REMOTE_IMAGE_ROUTE.length)
     .split("/");
-  if (rest.length > 0 || !UUID.test(docId ?? "")) return null;
-  if (!encoded || !BASE64URL.test(encoded)) return null;
-  if (encoded.length > MAX_ENCODED) return null;
+  if (rest.length > 0 || !TOKEN.test(token ?? "")) return null;
+  if (!encoded || encoded.length > MAX_ENCODED || !BASE64URL.test(encoded))
+    return null;
   const src = decode(encoded);
-  return src && src.length <= MAX_REMOTE_IMAGE_SRC ? { docId, src } : null;
-}
-
-const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
-
-/** Loopback, private, link-local, shared, multicast and reserved IPv4. */
-function isLocalIpv4(host: string): boolean {
-  const match = IPV4.exec(host);
-  if (!match) return false;
-  const [a, b] = [Number(match[1]), Number(match[2])];
-  return (
-    a === 0 ||
-    a === 10 ||
-    a === 127 ||
-    a >= 224 ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168)
-  );
-}
-
-/**
- * Any IPv6 literal that isn't plainly global: `::`-prefixed forms (loopback,
- * unspecified, IPv4-mapped), unique-local `fc00::/7` and link-local
- * `fe80::/10`.
- */
-function isLocalIpv6(host: string): boolean {
-  if (!host.startsWith("[")) return false;
-  const address = host.slice(1, -1).toLowerCase();
-  return (
-    address.startsWith(":") ||
-    /^f[cd]/.test(address) ||
-    /^fe[89ab]/.test(address)
-  );
-}
-
-/**
- * Whether main may fetch `src` for a document: an `http(s)` URL with no
- * user name or password, a host name, and no loopback, private or
- * link-local address written as a literal (WHATWG parsing has already
- * normalised `0x7f.1`, `2130706433` and friends to dotted IPv4).
- * `allowLoopback` is for the `electron` specs' local image server only.
- */
-export function isFetchableImageSrc(
-  src: string,
-  options: { allowLoopback?: boolean } = {},
-): boolean {
-  if (src.length > MAX_REMOTE_IMAGE_SRC) return false;
-  let url: URL;
-  try {
-    url = new URL(src);
-  } catch {
-    return false;
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") return false;
-  if (url.username || url.password || !url.hostname) return false;
-  const host = url.hostname.toLowerCase();
-  const loopback =
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host === "[::1]" ||
-    IPV4.exec(host)?.[1] === "127";
-  if (loopback) return options.allowLoopback === true;
-  return !isLocalIpv4(host) && !isLocalIpv6(host);
+  return src && src.length <= MAX_REMOTE_IMAGE_SRC ? { token, src } : null;
 }

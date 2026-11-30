@@ -8,18 +8,18 @@
  * served through a symlink (SEC-009, `safe-file.ts`). Stored images are
  * served at `/_asset/<hex>` from the library's `assets/` folder
  * (`asset-route.ts`, P2.6b). Remote images the user loaded are served at
- * `/_remote/<docId>/<src>` (`remote-image-route.ts`, OF2 follow-up), and
+ * `/_remote/<token>/<src>` (`remote-image-route.ts`, OF2 follow-up), and
  * refused (403) before any fetch while that document has no consent.
  */
 
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 
-import { protocol } from "electron";
+import { protocol, session } from "electron";
 
 import { isRemoteImagePath } from "@/lib/assets/remote-image";
 
-import { APP_HOST, APP_SCHEME } from "../shared/app-identity";
+import { APP_HOST, APP_ORIGIN, APP_SCHEME } from "../shared/app-identity";
 import { resolveExportFile } from "../shared/export-paths";
 import {
   assetFilesIn,
@@ -33,6 +33,7 @@ import {
   type RemoteImageRouteDeps,
   readRemoteImage,
   remoteImageHeaders,
+  tokenWindow,
 } from "./remote-image-route";
 import { safeFileCheck } from "./safe-file";
 
@@ -53,8 +54,39 @@ export type AppProtocolOptions = {
   syncUrl: string;
   runtimeStyleHashes: readonly string[];
   /** Remote images the user loaded (`/_remote/…`); absent: always 404. */
-  remoteImages?: RemoteImageRouteDeps;
+  remoteImages?: RemoteImageRouteDeps & {
+    /** The app window whose page a web contents is, if any. */
+    windowOf(webContentsId: number): number | null;
+  };
 };
+
+/**
+ * Remote images answer only the window their token was given to: the
+ * protocol handler can't see who asked, so the request is checked here,
+ * on its web contents, before it reaches the handler.
+ */
+function installRemoteImageSenderCheck(
+  remote: NonNullable<AppProtocolOptions["remoteImages"]>,
+): void {
+  session.defaultSession.webRequest.onBeforeRequest(
+    { urls: [`${APP_ORIGIN}/_remote/*`] },
+    (details, callback) => {
+      let owner: number | null = null;
+      try {
+        owner = tokenWindow(new URL(details.url).pathname, remote.grants);
+      } catch {
+        owner = null;
+      }
+      const sender =
+        details.webContentsId === undefined
+          ? null
+          : remote.windowOf(details.webContentsId);
+      const ok = owner !== null && owner === sender;
+      if (!ok) remote.log?.("remote_image_sender_refused");
+      callback({ cancel: !ok });
+    },
+  );
+}
 
 const COMMON_HEADERS = {
   "x-content-type-options": "nosniff",
@@ -78,6 +110,7 @@ export function installAppProtocol(options: AppProtocolOptions): void {
   const cspByFile = new Map<string, string>();
   const isFile = safeFileCheck(options.rendererDir);
   const assetFiles = assetFilesIn(options.assetsDir);
+  if (options.remoteImages) installRemoteImageSenderCheck(options.remoteImages);
 
   protocol.handle(APP_SCHEME, async (request) => {
     try {

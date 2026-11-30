@@ -10,8 +10,6 @@
  * storage host (P2.4b) runs this same core over a WebSocket.
  */
 
-import { isFetchableImageSrc } from "@/lib/assets/remote-image";
-
 import type { IpcResult } from "../shared/errors";
 import { type ErrorCode, fail, isErrorCode, ok } from "../shared/errors";
 import {
@@ -42,6 +40,7 @@ import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
 import type { SafeFields } from "./diagnostics";
 import type { FileOps } from "./file-ops";
 import type { OpenDocRegistry } from "./registry";
+import { isFetchableUrl } from "./remote-image-net";
 import type { RemoteImageGrants } from "./remote-image-route";
 import {
   createRenameForwarding,
@@ -110,8 +109,8 @@ export type DocHandlerDeps = {
   now?: () => number;
   /** Settings, backups and About (P2.9b). Absent: those calls fail. */
   settings?: SettingsDeps;
-  /** Test builds: a loopback image src may be loaded (the spec's server). */
-  allowLoopback?: boolean;
+  /** Test builds: the one `host:port` remote images may come from anyway. */
+  exemptAuthority?: string;
 };
 
 /** What the Settings calls reach in main (P2.9b). */
@@ -480,6 +479,7 @@ function createRawHandlers(
         if (refused) return refused;
         return forward(async () => ({
           on: await call("remoteImages", { docId }),
+          token: deps.remoteImages?.tokenFor(windowId, docId) ?? "",
         }));
       },
     ),
@@ -498,7 +498,7 @@ function createRawHandlers(
       async (windowId, { docId, src }) => {
         const refused = requireHolder(docId, windowId);
         if (refused) return refused;
-        if (!isFetchableImageSrc(src, { allowLoopback: deps.allowLoopback }))
+        if (!isFetchableUrl(src, { exemptAuthority: deps.exemptAuthority }))
           return fail("invalid_argument");
         deps.remoteImages?.allow(windowId, docId, src);
         return ok(null);

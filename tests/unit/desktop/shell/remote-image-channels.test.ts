@@ -1,9 +1,10 @@
 /**
  * Remote images on desktop (OF2 follow-up; UX §5.3 "Remote images
  * blocked"): the `remoteImages.*` channels' guards and holder checks, the
- * consent stored in `doc_view.remote_images`, and the `/_remote/` route,
- * which refuses before any fetch unless the document's consent is on or
- * the holding window loaded that one image.
+ * consent stored in `doc_view.remote_images`, main's per-window tokens, the
+ * `/_remote/` route, which refuses before any fetch unless the token's
+ * window holds the document and its consent is on or that window loaded
+ * the image, and the fetch limits.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
@@ -13,10 +14,12 @@ import {
 } from "@/desktop/main/doc-handlers";
 import { OpenDocRegistry } from "@/desktop/main/registry";
 import {
+  limitFetches,
   RemoteImageGrants,
   type RemoteImageRouteDeps,
   readRemoteImage,
   remoteImageHeaders,
+  tokenWindow,
 } from "@/desktop/main/remote-image-route";
 import { calls } from "@/desktop/shared/ipc-contract";
 import type { SqliteDriver } from "@/desktop/storage/engine/driver";
@@ -102,9 +105,10 @@ describe("remoteImages channels: main and storage", () => {
   test("the consent is off by default, saved per document, and survives a reopen", async () => {
     const { handlers: h } = create();
     await h["doc.open"](A, { docId: DOC });
-    expect(await h["remoteImages.get"](A, { docId: DOC })).toEqual({
+    const first = await h["remoteImages.get"](A, { docId: DOC });
+    expect(first).toEqual({
       ok: true,
-      value: { on: false },
+      value: { on: false, token: grants.tokenFor(A, DOC) },
     });
     expect(await h["remoteImages.set"](A, { docId: DOC, on: true })).toEqual({
       ok: true,
@@ -116,8 +120,30 @@ describe("remoteImages channels: main and storage", () => {
     await h["doc.open"](B, { docId: DOC });
     expect(await h["remoteImages.get"](B, { docId: DOC })).toEqual({
       ok: true,
-      value: { on: true },
+      value: { on: true, token: grants.tokenFor(B, DOC) },
     });
+  });
+
+  test("tokens are random per window and document, and a page reset forgets them", async () => {
+    const handlers = create();
+    const h = handlers.handlers;
+    await h["doc.open"](A, { docId: DOC });
+    await h["doc.open"](A, { docId: OTHER });
+    const token = (await h["remoteImages.get"](A, { docId: DOC })) as {
+      value: { token: string };
+    };
+    const other = (await h["remoteImages.get"](A, { docId: OTHER })) as {
+      value: { token: string };
+    };
+    expect(token.value.token).toMatch(/^[0-9a-f]{32}$/);
+    expect(other.value.token).not.toBe(token.value.token);
+    expect(grants.resolve(token.value.token)).toEqual({
+      windowId: A,
+      docId: DOC,
+    });
+    handlers.forgetWindow(A);
+    expect(grants.resolve(token.value.token)).toBeNull();
+    expect(grants.tokenFor(A, DOC)).not.toBe(token.value.token);
   });
 
   test("a window that doesn't hold the document can't read, save or load", async () => {
@@ -145,6 +171,10 @@ describe("remoteImages channels: main and storage", () => {
     for (const src of [
       "http://127.0.0.1/x.png",
       "http://localhost:3000/x.png",
+      "http://localhost./x.png",
+      "http://router/x.png",
+      "http://metadata.google.internal/",
+      "http://[64:ff9b::a9fe:a9fe]/x.png",
       "http://192.168.1.1/x.png",
       "https://user:pw@example.com/x.png",
       "file:///etc/passwd",
@@ -171,7 +201,6 @@ describe("remoteImages channels: main and storage", () => {
 
 describe("the /_remote/ route", () => {
   const png = contractImage(3);
-  const path = remoteImagePath(DOC, SRC);
 
   function deps(
     over: Partial<RemoteImageRouteDeps> = {},
@@ -179,7 +208,7 @@ describe("the /_remote/ route", () => {
     const fetched: string[] = [];
     const logged: string[] = [];
     return {
-      holder: () => A,
+      holds: (docId, windowId) => docId === DOC && windowId === A,
       grants: new RemoteImageGrants(),
       consent: async () => false,
       fetch: async (src) => {
@@ -192,61 +221,90 @@ describe("the /_remote/ route", () => {
       logged,
     };
   }
+  const pathFor = (d: RemoteImageRouteDeps, src = SRC, window = A) =>
+    remoteImagePath(d.grants.tokenFor(window, DOC), src);
 
-  test("refuses before any fetch without consent, a grant or an open document", async () => {
+  test("refuses before any fetch without consent, a grant, a live token or the document held", async () => {
     const none = deps();
-    expect(await readRemoteImage(path, none)).toEqual({
+    expect(await readRemoteImage(pathFor(none), none)).toEqual({
       ok: false,
       status: 403,
     });
-    const closed = deps({ holder: () => undefined, consent: async () => true });
-    expect(await readRemoteImage(path, closed)).toEqual({
-      ok: false,
-      status: 403,
-    });
+    const closed = deps({ holds: () => false, consent: async () => true });
+    expect((await readRemoteImage(pathFor(closed), closed)).ok).toBe(false);
     const broken = deps({
       consent: () => Promise.reject(new Error("worker gone")),
     });
-    expect((await readRemoteImage(path, broken)).ok).toBe(false);
-    // Another window's grant doesn't count: only the holder's.
-    const elsewhere = deps();
-    elsewhere.grants.allow(B, DOC, SRC);
-    expect((await readRemoteImage(path, elsewhere)).ok).toBe(false);
-    for (const d of [none, closed, broken, elsewhere])
+    expect((await readRemoteImage(pathFor(broken), broken)).ok).toBe(false);
+    // A token main never gave, or one forgotten with its page.
+    const unknown = deps({ consent: async () => true });
+    const stale = pathFor(unknown);
+    unknown.grants.forgetWindow(A);
+    expect((await readRemoteImage(stale, unknown)).ok).toBe(false);
+    expect(
+      (
+        await readRemoteImage(
+          remoteImagePath("0".repeat(32), SRC),
+          deps({ consent: async () => true }),
+        )
+      ).ok,
+    ).toBe(false);
+    // Another window's token: that window doesn't hold the document.
+    const elsewhere = deps({ consent: async () => true });
+    expect(
+      (await readRemoteImage(pathFor(elsewhere, SRC, B), elsewhere)).ok,
+    ).toBe(false);
+    for (const d of [none, closed, broken, unknown, elsewhere])
       expect(d.fetched).toEqual([]);
     expect(none.logged).toEqual(["remote_image_refused"]);
   });
 
-  test("serves the sniffed image with the document's consent or the holder's grant", async () => {
+  test("serves the sniffed image with the document's consent or the window's grant", async () => {
     const consented = deps({ consent: async () => true });
-    const served = await readRemoteImage(path, consented);
-    expect(served).toEqual({ ok: true, body: png, contentType: "image/png" });
+    expect(await readRemoteImage(pathFor(consented), consented)).toEqual({
+      ok: true,
+      body: png,
+      contentType: "image/png",
+    });
     expect(consented.fetched).toEqual([SRC]);
     const granted = deps();
     granted.grants.allow(A, DOC, SRC);
-    expect((await readRemoteImage(path, granted)).ok).toBe(true);
+    expect((await readRemoteImage(pathFor(granted), granted)).ok).toBe(true);
     // The grant names that image only.
-    const other = remoteImagePath(DOC, "https://images.example.com/b.png");
+    const other = pathFor(granted, "https://images.example.com/b.png");
     expect((await readRemoteImage(other, granted)).ok).toBe(false);
+  });
+
+  test("tokenWindow names the window a path's token was given to", () => {
+    const d = deps();
+    expect(tokenWindow(pathFor(d, SRC, B), d.grants)).toBe(B);
+    expect(tokenWindow(remoteImagePath("f".repeat(32), SRC), d.grants)).toBe(
+      null,
+    );
+    expect(tokenWindow("/_remote/x", d.grants)).toBe(null);
   });
 
   test("malformed paths and srcs main never fetches are 404 without a fetch", async () => {
     const d = deps({ consent: async () => true });
+    const token = d.grants.tokenFor(A, DOC);
     for (const bad of [
       "/_remote/",
       "/_remote",
-      `/_remote/${DOC}`,
-      `/_remote/${DOC}/`,
-      `/_remote/not-a-uuid/${path.split("/").pop()}`,
-      `${path}/extra`,
-      `/_remote/${DOC}/%2e%2e`,
-      `/_remote/${DOC}/a+b=`,
-      remoteImagePath(DOC, "http://127.0.0.1:8080/x.png"),
-      remoteImagePath(DOC, "http://[::1]/x.png"),
-      remoteImagePath(DOC, "http://10.0.0.8/x.png"),
-      remoteImagePath(DOC, "http://169.254.169.254/latest/meta-data"),
-      remoteImagePath(DOC, "ftp://example.com/x.png"),
-      remoteImagePath(DOC, "https://example.com/x.png".padEnd(5000, "x")),
+      `/_remote/${token}`,
+      `/_remote/${token}/`,
+      `/_remote/${DOC}/${pathFor(d).split("/").pop()}`,
+      `${pathFor(d)}/extra`,
+      `/_remote/${token}/%2e%2e`,
+      `/_remote/${token}/a+b=`,
+      pathFor(d, "http://127.0.0.1:8080/x.png"),
+      pathFor(d, "http://[::1]/x.png"),
+      pathFor(d, "http://10.0.0.8/x.png"),
+      pathFor(d, "http://169.254.169.254/latest/meta-data"),
+      pathFor(d, "http://localhost./x.png"),
+      pathFor(d, "http://printer.local/x.png"),
+      pathFor(d, `${"app://tinydocy"}/_remote/${token}/aGk`),
+      pathFor(d, "ftp://example.com/x.png"),
+      pathFor(d, "https://example.com/x.png".padEnd(5000, "x")),
     ])
       expect(await readRemoteImage(bad, d)).toEqual({ ok: false, status: 404 });
     expect(d.fetched).toEqual([]);
@@ -259,7 +317,7 @@ describe("the /_remote/ route", () => {
       null,
     ]) {
       const d = deps({ consent: async () => true, fetch: async () => body });
-      expect(await readRemoteImage(path, d)).toEqual({
+      expect(await readRemoteImage(pathFor(d), d)).toEqual({
         ok: false,
         status: 502,
       });
@@ -269,25 +327,82 @@ describe("the /_remote/ route", () => {
       consent: async () => true,
       fetch: () => Promise.reject(new Error("offline")),
     });
-    expect(await readRemoteImage(path, thrown)).toEqual({
+    expect(await readRemoteImage(pathFor(thrown), thrown)).toEqual({
       ok: false,
       status: 502,
     });
   });
 
-  test("a loopback image is fetched only when the test hook allows it", async () => {
-    const local = remoteImagePath(DOC, "http://127.0.0.1:4599/x.png");
-    const d = deps({ consent: async () => true, allowLoopback: true });
-    expect((await readRemoteImage(local, d)).ok).toBe(true);
+  test("the test hook's one host:port is fetched, another port is not", async () => {
+    const d = deps({
+      consent: async () => true,
+      exemptAuthority: "127.0.0.1:4599",
+    });
+    expect(
+      (await readRemoteImage(pathFor(d, "http://127.0.0.1:4599/x.png"), d)).ok,
+    ).toBe(true);
+    expect(
+      (await readRemoteImage(pathFor(d, "http://127.0.0.1:4600/x.png"), d)).ok,
+    ).toBe(false);
   });
 
-  test("headers: the sniffed type, nosniff, same-origin, no referrer", () => {
+  test("headers: the sniffed type, nosniff, no-store, same-origin, no referrer", () => {
     expect(remoteImageHeaders("image/png")).toEqual({
       "content-type": "image/png",
       "x-content-type-options": "nosniff",
-      "cache-control": "private, max-age=3600",
+      "cache-control": "no-store",
       "cross-origin-resource-policy": "same-origin",
       "referrer-policy": "no-referrer",
     });
+  });
+});
+
+describe("limitFetches", () => {
+  function gate() {
+    const started: string[] = [];
+    const release = new Map<string, (bytes: Uint8Array | null) => void>();
+    const fetch = (src: string) =>
+      new Promise<Uint8Array | null>((resolve) => {
+        started.push(src);
+        release.set(src, resolve);
+      });
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+    return { started, release, fetch, settle };
+  }
+  const limits = { global: 3, perDocument: 2, queuedPerDocument: 3 };
+
+  test("one fetch per src in flight, however many ask", async () => {
+    const g = gate();
+    const run = limitFetches(g.fetch, limits);
+    const a = run("s1", "d1");
+    const b = run("s1", "d2");
+    expect(a).toBe(b);
+    expect(g.started).toEqual(["s1"]);
+    g.release.get("s1")?.(new Uint8Array([1]));
+    expect(await b).toEqual(new Uint8Array([1]));
+  });
+
+  test("caps fetches per document and in all, and runs the queue in order", async () => {
+    const g = gate();
+    const run = limitFetches(g.fetch, limits);
+    const d1 = ["a", "b", "c"].map((src) => run(src, "d1"));
+    const d2 = ["x", "y"].map((src) => run(src, "d2"));
+    expect(g.started).toEqual(["a", "b", "x"]);
+    g.release.get("a")?.(null);
+    await g.settle();
+    expect(g.started).toEqual(["a", "b", "x", "c"]);
+    g.release.get("x")?.(null);
+    await g.settle();
+    expect(g.started).toEqual(["a", "b", "x", "c", "y"]);
+    for (const src of ["b", "c", "y"]) g.release.get(src)?.(null);
+    await Promise.all([...d1, ...d2]);
+  });
+
+  test("a document past its queue fails at once", async () => {
+    const g = gate();
+    const run = limitFetches(g.fetch, limits);
+    for (const src of ["a", "b", "c", "d", "e"]) void run(src, "d1");
+    expect(await run("f", "d1")).toBeNull();
+    expect(g.started).toEqual(["a", "b"]);
   });
 });

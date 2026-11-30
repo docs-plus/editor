@@ -31,6 +31,8 @@ type Invoke = TinydocyBridge["invoke"];
 /** One document's access: its consent and the images loaded one by one. */
 class DocRemoteImages implements RemoteImageAccess {
   consent = false;
+  /** Main's token for this window and document (`remoteImages.get`). */
+  private token = "";
   private readonly loaded = new Set<string>();
   private readonly listeners = new Set<() => void>();
 
@@ -44,10 +46,11 @@ class DocRemoteImages implements RemoteImageAccess {
   }
 
   urlOf(src: string): string {
-    return remoteImagePath(this.docId, src);
+    return remoteImagePath(this.token, src);
   }
 
   async allowOne(src: string): Promise<boolean> {
+    if (!this.token) await this.read();
     const result = await this.invoke("remoteImages.allowOne", {
       docId: this.docId,
       src,
@@ -59,6 +62,7 @@ class DocRemoteImages implements RemoteImageAccess {
   }
 
   async allowAll(): Promise<boolean> {
+    if (!this.token) await this.read();
     const result = await this.invoke("remoteImages.set", {
       docId: this.docId,
       on: true,
@@ -69,9 +73,10 @@ class DocRemoteImages implements RemoteImageAccess {
     return true;
   }
 
-  /** Reads the stored consent (the document is open in this window). */
+  /** Reads the stored consent and the token (the document is open here). */
   async read(): Promise<void> {
     const result = await this.invoke("remoteImages.get", { docId: this.docId });
+    if (result.ok) this.token = result.value.token;
     const consent = result.ok && result.value.on;
     if (consent === this.consent) return;
     this.consent = consent;

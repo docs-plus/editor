@@ -7,10 +7,13 @@
  * - not from main: `/_remote/` answers 403 before any fetch while the
  *   document has no consent.
  * The image host is a local server that counts every request it gets
- * (`TINYDOCY_REMOTE_IMAGES_LOOPBACK=1` lets main fetch from loopback; the
- * release build has no such hook). Load fetches that one image through
+ * (`TINYDOCY_REMOTE_IMAGES_ALLOW_HOST=<its host:port>` lets main fetch from
+ * that one authority; the release build has no such hook, and every other
+ * loopback address stays refused). Load fetches that one image through
  * main; Load Images saves the consent, loads the rest, and the document
- * reopens with its images and no banner.
+ * reopens with its images and no banner. A redirect to a refused target is
+ * never followed, and a `/_remote/` path answers only the window its token
+ * was given to.
  */
 import { randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync } from "node:fs";
@@ -39,24 +42,65 @@ const BANNER = '[data-testid="remote-images-banner"]';
 
 let current: Launched | null = null;
 let server: Server | null = null;
+let refusedServer: Server | null = null;
 /** Every request the image host received, by path. */
 const hits: string[] = [];
+/** Every request the second (never allowed) server received. */
+const refusedHits: string[] = [];
 let origin = "";
+let refusedOrigin = "";
 
 test.beforeAll(async () => {
   const png = contractImage(44);
   server = createServer((request, response) => {
     hits.push(request.url ?? "");
+    const to = new URL(request.url ?? "/", "http://x").searchParams.get("to");
+    if (to) {
+      response.writeHead(302, { location: to });
+      response.end();
+      return;
+    }
+    response.writeHead(200, { "content-type": "image/png" });
+    response.end(Buffer.from(png));
+  });
+  refusedServer = createServer((request, response) => {
+    refusedHits.push(request.url ?? "");
     response.writeHead(200, { "content-type": "image/png" });
     response.end(Buffer.from(png));
   });
   await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) =>
+    refusedServer?.listen(0, "127.0.0.1", resolve),
+  );
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  refusedOrigin = `http://127.0.0.1:${(refusedServer.address() as AddressInfo).port}`;
 });
 
 test.afterAll(async () => {
   await new Promise((resolve) => server?.close(resolve));
+  await new Promise((resolve) => refusedServer?.close(resolve));
 });
+
+/** Main may fetch from the image host only (an exact host:port). */
+const appEnv = () => ({
+  TINYDOCY_REMOTE_IMAGES_ALLOW_HOST: new URL(origin).host,
+});
+
+/** This window's `/_remote/` token for `docId` (`remoteImages.get`). */
+async function tokenOf(page: Page, docId: string): Promise<string> {
+  const result = await invoke(page, "remoteImages.get", { docId });
+  return (result.value as { token: string }).token;
+}
+
+const status = (page: Page, path: string) =>
+  page.evaluate(
+    (p) =>
+      fetch(`app://tinydocy${p}`).then(
+        (r) => r.status,
+        () => "blocked",
+      ),
+    path,
+  );
 
 test.afterEach(async () => {
   const launched = current;
@@ -150,7 +194,7 @@ async function shots(launched: Launched, page: Page, name: string) {
 
 test("remote images wait for consent: nothing reaches the host until Load", async () => {
   hits.length = 0;
-  current = await launch({ env: { TINYDOCY_REMOTE_IMAGES_LOOPBACK: "1" } });
+  current = await launch({ env: appEnv() });
   const launched = current;
   const page = await firstPage(launched.app);
   const fromPage: string[] = [];
@@ -182,11 +226,9 @@ test("remote images wait for consent: nothing reaches the host until Load", asyn
   await expect(page.locator(REMOTE_IMG)).toHaveCount(0);
 
   // Main refuses the route without consent, before fetching anything.
-  const probe = await page.evaluate(
-    (path) => fetch(`app://tinydocy${path}`).then((r) => r.status),
-    remoteImagePath(docId, first),
-  );
-  expect(probe).toBe(403);
+  expect(
+    await status(page, remoteImagePath(await tokenOf(page, docId), first)),
+  ).toBe(403);
 
   // The CSP refuses an <img> pointing at the host, whoever adds it.
   const violation = await page.evaluate(
@@ -222,7 +264,7 @@ test("remote images wait for consent: nothing reaches the host until Load", asyn
   await expect(page.locator(REMOTE_IMG)).toHaveCount(2);
   await expect.poll(() => naturalWidth(page, 1)).toBeGreaterThan(0);
   expect(hits.filter((hit) => hit === "/second.png").length).toBe(1);
-  expect(await invoke(page, "remoteImages.get", { docId })).toEqual({
+  expect(await invoke(page, "remoteImages.get", { docId })).toMatchObject({
     ok: true,
     value: { on: true },
   });
@@ -245,7 +287,7 @@ test("remote images wait for consent: nothing reaches the host until Load", asyn
 
 test("a document opened without consent stays offline, and Load is per window session", async () => {
   hits.length = 0;
-  current = await launch({ env: { TINYDOCY_REMOTE_IMAGES_LOOPBACK: "1" } });
+  current = await launch({ env: appEnv() });
   const page = await firstPage(current.app);
   await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
   const src = `${origin}/once.png`;
@@ -262,10 +304,63 @@ test("a document opened without consent stays offline, and Load is per window se
   await page.reload();
   await expect(page.locator(PLACEHOLDER)).toHaveCount(1, { timeout: 60_000 });
   await expect(page.locator(BANNER)).toBeVisible();
-  const status = await page.evaluate(
-    (path) => fetch(`app://tinydocy${path}`).then((r) => r.status),
-    remoteImagePath(docId, src),
-  );
-  expect(status).toBe(403);
+  expect(
+    await status(page, remoteImagePath(await tokenOf(page, docId), src)),
+  ).toBe(403);
   expect(hits).toEqual(["/once.png"]);
+});
+
+test("a redirect to a refused target is never followed, and a token answers its own window only", async () => {
+  hits.length = 0;
+  refusedHits.length = 0;
+  current = await launch({ env: appEnv() });
+  const launched = current;
+  const page = await firstPage(launched.app);
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+
+  // The allowed host redirects to hosts main must refuse: another loopback
+  // port, the same through a trailing-dot name.
+  const refusedPort = new URL(refusedOrigin).port;
+  const redirects = [
+    `${refusedOrigin}/x.png`,
+    `http://localhost.:${refusedPort}/y.png`,
+  ].map((to) => `${origin}/r.png?to=${encodeURIComponent(to)}`);
+  const docId = await seed(page, "Redirects", [
+    ...redirects,
+    `${origin}/ok.png`,
+  ]);
+  await openFromSidebar(page, "Redirects");
+  await page
+    .locator(BANNER)
+    .getByRole("button", { name: "Load Images" })
+    .click();
+  await expect(page.locator(REMOTE_IMG)).toHaveCount(3);
+  await expect.poll(() => naturalWidth(page, 2)).toBeGreaterThan(0);
+  await expect
+    .poll(() => hits.filter((hit) => hit.startsWith("/r.png")).length)
+    .toBe(2);
+  // Both redirected images failed; the refused server never heard of them.
+  await page.waitForTimeout(500);
+  expect(await naturalWidth(page, 0)).toBe(0);
+  expect(await naturalWidth(page, 1)).toBe(0);
+  expect(refusedHits).toEqual([]);
+  const events = (await diagnostics(launched.app)).map((e) => e.event);
+  expect(events).toContain("remote_image_failed");
+
+  // Another window can't use this window's token, even for a consented,
+  // open document; this window can.
+  const path = remoteImagePath(await tokenOf(page, docId), `${origin}/ok.png`);
+  expect(await status(page, path)).toBe(200);
+  const before = hits.length;
+  const otherId = await seed(page, "Elsewhere", []);
+  const opened = launched.app.waitForEvent("window");
+  await invoke(page, "app.openWindow", { docId: otherId });
+  const other = await opened;
+  await other.waitForLoadState("domcontentloaded");
+  await other.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  expect(await status(other, path)).toBe("blocked");
+  expect(hits.length).toBe(before);
+  expect((await diagnostics(launched.app)).map((e) => e.event)).toContain(
+    "remote_image_sender_refused",
+  );
 });
