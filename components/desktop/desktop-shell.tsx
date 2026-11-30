@@ -49,8 +49,13 @@ import { PageFrame } from "@/components/prefs/page-frame";
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import { announce } from "@/lib/announce";
 import { FileTextIcon } from "@/lib/icons";
-import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
+import {
+  isBackKey,
+  isQuickOpenKey,
+  type OpenTarget,
+} from "@/lib/library/library-keys";
 import { entryTitle } from "@/lib/library/tree-rows";
+import type { PickerHeading } from "@/lib/links/link-picker-model";
 import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
@@ -60,6 +65,7 @@ import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { subscribeChoices } from "@/lib/remembered-choice";
 import { isMac } from "@/lib/shortcuts";
 
+import type { DesktopLinks } from "./desktop-links";
 import { DesktopTitlebar } from "./desktop-titlebar";
 import type { ImportProblem } from "./file-actions";
 import type { OpenOutcome } from "./restore-version";
@@ -106,6 +112,11 @@ export interface DesktopShellProps {
   showDocument?(id: string | null): void;
   /** The library's image store (P2.6b): `asset:` images and stored uploads. */
   images?: ImageStoreHost;
+  /**
+   * One document's headings from storage (`index.docHeadings`), for the
+   * ⌘K picker's heading step on a closed document (LK2).
+   */
+  docHeadings?(docId: string): Promise<readonly PickerHeading[]>;
 }
 
 type FileModules = [
@@ -163,6 +174,44 @@ export function loadThrough(
   });
 }
 
+/**
+ * The link host for this window (LK2): one lazy chunk, created once per
+ * index. Undefined while it loads, null when it couldn't (documents then
+ * open without document links).
+ */
+function useDesktopLinks(
+  index: LibraryIndex,
+  docHeadings: DesktopShellProps["docHeadings"],
+  openDocument: (id: string) => Promise<OpenOutcome>,
+): DesktopLinks | null | undefined {
+  const [links, setLinks] = useState<DesktopLinks | null | undefined>();
+  const open = useRef(openDocument);
+  open.current = openDocument;
+  useEffect(() => {
+    let live = true;
+    let made: DesktopLinks | null = null;
+    import("./desktop-links").then(
+      ({ createDesktopLinks }) => {
+        if (!live) return;
+        made = createDesktopLinks({
+          index,
+          docHeadings,
+          open: async (id) => (await open.current(id)) === "opened",
+        });
+        setLinks(made);
+      },
+      () => {
+        if (live) setLinks(null);
+      },
+    );
+    return () => {
+      live = false;
+      made?.dispose();
+    };
+  }, [index, docHeadings]);
+  return links;
+}
+
 function useNarrow(): boolean {
   return useSyncExternalStore(
     (onChange) => {
@@ -199,6 +248,7 @@ export function DesktopShell(props: DesktopShellProps) {
     files,
     showDocument,
     images,
+    docHeadings,
   } = props;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -246,6 +296,8 @@ export function DesktopShell(props: DesktopShellProps) {
     },
     [session, written, showDocument],
   );
+
+  const links = useDesktopLinks(index, docHeadings, openDocument);
 
   // The first place: main's document, else the last one shown, else a
   // new document in an empty library, else Recent.
@@ -465,6 +517,7 @@ export function DesktopShell(props: DesktopShellProps) {
         <ShellLayout
           view={view}
           images={images}
+          links={links}
           narrow={narrow}
           sidebarOpen={sidebarOpen}
           setSidebarOpen={setSidebarOpen}
@@ -598,6 +651,7 @@ function useNativeMenu(
 function ShellLayout({
   view,
   images,
+  links,
   narrow,
   sidebarOpen,
   setSidebarOpen,
@@ -607,6 +661,8 @@ function ShellLayout({
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
+  /** Undefined while the links chunk loads; null if it failed. */
+  links: DesktopLinks | null | undefined;
   narrow: boolean;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
@@ -654,6 +710,9 @@ function ShellLayout({
       } else if (isQuickOpenKey(event, mac)) {
         event.preventDefault();
         actions.openQuickOpen();
+      } else if (links && isBackKey(event, mac)) {
+        event.preventDefault();
+        void links.back();
       } else if (isNewDocumentKey(event, mac)) {
         event.preventDefault();
         actions.createDocumentHere();
@@ -666,7 +725,7 @@ function ShellLayout({
       stop();
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [actions, narrow, sidebarOpen, setSidebarOpen]);
+  }, [actions, links, narrow, sidebarOpen, setSidebarOpen]);
 
   // Linux keeps its native frame: the row appears only when narrow, as in
   // the dev bridge.
@@ -701,7 +760,7 @@ function ShellLayout({
           aria-label="Document"
           data-view={view.kind}
         >
-          <MainArea view={view} images={images} />
+          <MainArea view={view} images={images} links={links} />
         </section>
       </div>
       {view.kind === "doc" ? null : (
@@ -716,9 +775,11 @@ function ShellLayout({
 function MainArea({
   view,
   images,
+  links,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
+  links: DesktopLinks | null | undefined;
 }): ReactNode {
   const { snapshot } = useLibrary();
   if (view.kind === "place") {
@@ -732,6 +793,9 @@ function MainArea({
       </div>
     );
   }
+  // The editor mounts once the link host is known: a host arriving later
+  // would rebuild its extensions. The chunk is local, so this is a frame.
+  if (view.kind === "doc" && links === undefined) return null;
   if (view.kind === "doc") {
     // Trashed while open: still readable here, not editable (UX §5.3).
     const trashed =
@@ -757,6 +821,7 @@ function MainArea({
                 readOnly={readOnly || trashed}
                 outlineOverlay={outlineOverlay}
                 images={images}
+                linkHost={links?.host}
               />
             )}
           </PageFrame>
