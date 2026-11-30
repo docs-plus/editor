@@ -41,6 +41,11 @@ describe("docs.plus refresh guards the patches", () => {
     expect(check.run).toContain("(patched, v?");
     expect(check.run).toContain("::error title=Patch holds back");
     expect(check.run).toContain("::error title=Tiptap split across versions");
+    // Nested copies count: the whole tree, package roots only.
+    expect(check.run).toContain(
+      "find node_modules -path '*/@tiptap/*/package.json'",
+    );
+    expect(check.run).toContain("node_modules/@tiptap/[^/]+/package\\.json$");
   });
 
   it("reinstalls from the new lockfile before staging, naming a broken patch", () => {

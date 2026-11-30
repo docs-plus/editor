@@ -101,11 +101,16 @@ jobs:
         run: |
           held=$(sed -nE 's/^kept (.+@[^ ]+) \(patched, v?([^ )]+) available\)$/\1 \2/p' \
             "$RUNNER_TEMP/update.log")
-          # Independent of that wording: every @tiptap/* package except
-          # y-tiptap (versioned on its own) ends on one version.
-          split=$(find node_modules/@tiptap -mindepth 2 -maxdepth 2 -name package.json \
-            ! -path '*/y-tiptap/*' -exec jq -r '"\(.version) \(.name)"' {} + \
-            | LC_ALL=C sort)
+          # Independent of that wording: every @tiptap/* install except
+          # y-tiptap (versioned on its own), nested copies included, ends on
+          # one version. Package roots only, never a package.json inside a
+          # package's own folders (subpath exports may ship one).
+          split=$(find node_modules -path '*/@tiptap/*/package.json' \
+            | grep -E '(^|/)node_modules/@tiptap/[^/]+/package\.json$' \
+            | grep -v '/@tiptap/y-tiptap/' \
+            | while read -r file; do
+                printf '%s %s\n' "$(jq -r .version "$file")" "${file%/package.json}"
+              done | LC_ALL=C sort)
           versions=$(cut -d' ' -f1 <<< "$split" | sort -u | wc -l)
           if [ -z "$held" ] && [ "$versions" -le 1 ]; then
             echo "No patched dependency is held back."
