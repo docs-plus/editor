@@ -17,12 +17,16 @@ since the previous tag.
   took 1.8 s, 12 KB of `` `a` `` about 10 s, and a 63 KB paste could crash
   the tab. ⌘⇧V and pastes the Markdown rule declines both hit it.
   `PasteRuleBudget` (`extensions/paste-rule-budget/`) now runs every paste
-  rule under one budget of 100 matches per paste
-  (`PASTE_RULE_MAX_MATCHES`): a rule whose matches no longer fit keeps its
-  syntax as typed, all or nothing. Ordinary pastes convert as before. 64 KB
-  pathological pastes land in about 30 ms in Chromium.
-- **Editor chunk:** +585 B gz, recorded as its own line in the D23 ledger
-  (`EDITOR_CHUNK_LEDGER_BYTES` 2,231 → 2,816 B).
+  rule with two caps: 100 matches per textblock
+  (`PASTE_RULE_MAX_MATCHES_PER_BLOCK`, where the cost is worst) and 500
+  per paste (`PASTE_RULE_MAX_MATCHES`), both across rules. Past them a
+  paste converts its first matches and leaves the rest as typed. Ordinary
+  pastes convert as before, multi-line ones included (500 lines with a
+  link each all link). 64 KB pathological pastes in one block land in
+  about 30–50 ms in Chromium; the 500 conversions of a 64 KB paste of
+  lines add about 165 ms to the paste itself.
+- **Editor chunk:** +490 B gz, recorded as its own line in the D23 ledger
+  (`EDITOR_CHUNK_LEDGER_BYTES` 2,231 → 2,721 B).
 - **Tests:** `tests/helpers/paste-fuzz.ts` generates seeded,
   delimiter-heavy paste text for timing fuzz tests (shared with the
   Markdown paste work).
