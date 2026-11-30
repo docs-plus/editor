@@ -528,8 +528,10 @@ test.describe("more menu groups", () => {
       "block.moveDown",
       "block.duplicate",
     ]);
+    // P2.10: Download ▸ (the web only) between them.
     expect(await idsIn(more.getByRole("group", { name: "Document" }))).toEqual([
       "document.wordCount",
+      "Download",
       "document.print",
     ]);
     const view = more.getByRole("group", { name: "View" });
@@ -606,6 +608,8 @@ test.describe("more menu groups", () => {
       "view.simpleToolbar",
       "Appearance",
       "document.wordCount",
+      // P2.10: Download ▸ (the web only).
+      "Download",
       "document.print",
       "palette.open",
       "memory.forget",

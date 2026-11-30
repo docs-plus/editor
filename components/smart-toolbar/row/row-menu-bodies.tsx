@@ -20,11 +20,11 @@ import { useActionView } from "@/hooks/use-editor-context";
 import { useToolbarDensity } from "@/hooks/use-toolbar-density";
 import { announceLater } from "@/lib/announce-later";
 import { editorActions } from "@/lib/editor-actions";
-import { runAction } from "@/lib/editor-actions/registry";
 // Installs Block and Document's checks and runs (P2.12) in the registry,
 // keeping the block-move engine out of the editor chunk.
-import "@/lib/editor-actions/document-actions-body";
-import { SquareCheckIcon, SquareIcon } from "@/lib/icons";
+import { prefetchDownload } from "@/lib/editor-actions/document-actions-body";
+import { runAction } from "@/lib/editor-actions/registry";
+import { FileDownIcon, SquareCheckIcon, SquareIcon } from "@/lib/icons";
 import {
   PAGE_LOAD_FAILED,
   WIDTH_LABELS,
@@ -129,7 +129,17 @@ const TOGGLES = ["mark.superscript", "mark.subscript", "mark.inlineCode"];
 const TEXT_COMMANDS = ["format.clear", "repeat.copy"];
 /** Block (details spec E4, menu only in v1) and Document (E3, E6). */
 const BLOCK_IDS = ["block.moveUp", "block.moveDown", "block.duplicate"];
-const DOCUMENT_IDS = ["document.wordCount", "document.print"];
+/**
+ * Download ▸ (P2.10): the web only. The desktop app's session refuses
+ * downloads until managed export (P2.8); folded at build time.
+ */
+const DOWNLOADS =
+  process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
+    ? []
+    : ([
+        ["document.downloadTinydoc", "TinyDocy document (.tinydoc)"],
+        ["document.downloadMarkdown", "Markdown (.md)"],
+      ] as const);
 
 const THEME_LABELS: Record<ThemePreference, string> = {
   system: "System",
@@ -322,6 +332,43 @@ function DensityMenuItem({ editor }: { editor: Editor }) {
   );
 }
 
+/**
+ * Document › Download ▸ (P2.10): the open document as a file, made in the
+ * page. Each item is its registry action, named by the format. Its chunk
+ * is fetched on idle once ⋯ opens, so a download works offline.
+ */
+function DownloadMenu({
+  editor,
+  onPicked,
+}: {
+  editor: Editor;
+  onPicked: () => void;
+}) {
+  useEffect(() => {
+    if (DOWNLOADS.length > 0) prefetchDownload();
+  }, []);
+  if (DOWNLOADS.length === 0) return null;
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger>
+        <FileDownIcon aria-hidden="true" />
+        <span>Download</span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="min-w-56">
+        {DOWNLOADS.map(([id, label]) => (
+          <ActionMenuItem
+            key={id}
+            id={id}
+            editor={editor}
+            label={label}
+            onPicked={onPicked}
+          />
+        ))}
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
+
 /** A labelled group (spec §9.2): `role="group"` with a visible heading. */
 function MenuGroup({
   label,
@@ -357,7 +404,7 @@ const redoInMore = () =>
  * ⋯ More formatting (spec §9.2): Text (superscript, subscript, inline code,
  * clear formatting, paint format), Block (move up, move down, duplicate),
  * View (Page width, Page…, Simplified toolbar, Appearance), Document (Word
- * count, Print…), Help (All actions…), then Forget my choices on its
+ * count, Download ▸ on the web, Print…), Help (All actions…), then Forget my choices on its
  * own. Every row keeps
  * the 16 px leading slot, so the labels line up. On a touch tablet whose
  * row hides Redo, Redo leads, on its own (`TOUCH_ROW_REDO_IN_MORE`).
@@ -408,7 +455,11 @@ export function OverflowMenuItems({
         <AppearanceMenu />
       </MenuGroup>
       <DropdownMenuSeparator />
-      <MenuGroup label="Document">{DOCUMENT_IDS.map(plain)}</MenuGroup>
+      <MenuGroup label="Document">
+        {plain("document.wordCount")}
+        <DownloadMenu editor={editor} onPicked={onPicked} />
+        {plain("document.print")}
+      </MenuGroup>
       {hasAction("palette.open") ? (
         <>
           <DropdownMenuSeparator />

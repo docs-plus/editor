@@ -20,6 +20,8 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   CopyPlusIcon,
+  FileDownIcon,
+  FileTextIcon,
   LetterTextIcon,
   PrinterIcon,
 } from "@/lib/icons";
@@ -94,6 +96,74 @@ const wordCount: DocumentActionBody = {
   },
 };
 
+const DOWNLOAD_FAILED =
+  "Couldn’t prepare the download. Check your connection and try again.";
+
+/**
+ * Download's lazy chunk, on the web only. The build target is compared
+ * inline, so the desktop build drops the `import()` and never emits the
+ * chunk (an imported constant would not fold before chunking).
+ */
+const loadDownload = () =>
+  process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
+    ? Promise.reject(new Error("Download is web only"))
+    : import("@/lib/document-download");
+
+/**
+ * Fetches Download's chunk while the browser is idle, once ⋯ or the phone
+ * sheet has opened, so a download works offline too. Once per page.
+ */
+let prefetched = false;
+export function prefetchDownload(): void {
+  if (prefetched || process.env.NEXT_PUBLIC_APP_TARGET === "desktop") return;
+  prefetched = true;
+  const fetch = () => {
+    loadDownload().catch(() => {
+      prefetched = false;
+    });
+  };
+  if (typeof requestIdleCallback === "function") {
+    requestIdleCallback(fetch, { timeout: 5000 });
+  } else setTimeout(fetch, 1);
+}
+
+/**
+ * Download as `.tinydoc` or `.md` (P2.10): the file is made in the page
+ * from its own lazy chunk (`lib/document-download.ts`), no server request.
+ * The download itself runs in the chunk's callback, which is synchronous
+ * once the chunk is in (prefetched when ⋯ opens).
+ */
+function download(kind: "tinydoc" | "md"): DocumentActionBody {
+  return {
+    icon: kind === "tinydoc" ? FileDownIcon : FileTextIcon,
+    keywords:
+      kind === "tinydoc"
+        ? [
+            "save",
+            "export",
+            "tinydocy document",
+            "file",
+            "library",
+            "desktop",
+            "copy",
+          ]
+        : ["save", "export", "markdown", "file", "text"],
+    enabled: () => true,
+    run(editor) {
+      const start = () =>
+        loadDownload().then(
+          ({ downloadDocument }) => downloadDocument(editor, kind),
+          () =>
+            announce(DOWNLOAD_FAILED, {
+              action: { label: "Retry", run: start },
+            }),
+        );
+      void start();
+      return true;
+    },
+  };
+}
+
 /**
  * The browser's own ⌘P (or Ctrl+P), so the web advertises it. The desktop
  * app binds it in its File menu (P2.9a); until then it shows none.
@@ -119,14 +189,25 @@ const print: DocumentActionBody = {
   },
 };
 
-export const DOCUMENT_ACTION_BODIES: Record<
-  DocumentActionId,
-  DocumentActionBody
+/**
+ * The desktop app's session refuses downloads until managed export (P2.8)
+ * owns them, so its build leaves Download out. Folded at build time.
+ */
+const WEB = process.env.NEXT_PUBLIC_APP_TARGET !== "desktop";
+
+export const DOCUMENT_ACTION_BODIES: Partial<
+  Record<DocumentActionId, DocumentActionBody>
 > = {
   "block.moveUp": blockMove("up"),
   "block.moveDown": blockMove("down"),
   "block.duplicate": duplicate,
   "document.wordCount": wordCount,
+  ...(WEB
+    ? {
+        "document.downloadTinydoc": download("tinydoc"),
+        "document.downloadMarkdown": download("md"),
+      }
+    : {}),
   "document.print": print,
 };
 
