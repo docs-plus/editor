@@ -56,7 +56,8 @@ since the previous tag.
     remainder, and `start` (called mid-line) cut one-character
     paragraphs; `start` now never fires (marked's GFM paragraph rule ends a
     paragraph at a table), and `tokenize` checks the header and delimiter
-    cell counts and reads only the table's own lines;
+    cell counts and reads only the table's own lines (a header needs no
+    pipe: `Name\n---|` is a one-column table, as in marked);
   - marked's GFM paragraph rule checked "a table starts here" by reading
     every following table row, at every line; its lookahead now stops
     after the delimiter row (same answer), and marked's table tokenizer
@@ -73,9 +74,10 @@ since the previous tag.
   block pass (now linear) runs with inline lexing stubbed out to find the
   exact inline runs, and text whose runs would take too long (delimiters
   times length, plus length squared for marked's per-stop copy of the run)
-  or that has more than 4,000 runs and blank lines, or containers nested
-  over 32 levels deep (`>`, list markers, indentation), pastes as plain
-  text. The size cap is 64 KiB.
+  or that has more than 4,000 runs and blank lines, containers nested
+  over 32 levels deep (`>`, list markers, indentation), or tables over
+  100,000 cells (header cells times table lines: marked pads every row to
+  the header's width), pastes as plain text. The size cap is 64 KiB.
 - **Web, desktop:** Markdown where bold and inline code overlap
   (``**`code`**``) pasted as plain text, because the two marks exclude each
   other; the code mark now wins, as in an HTML paste, so design docs paste
@@ -85,9 +87,11 @@ since the previous tag.
 - **Tests:** a seeded fuzz test (`markdown-paste-budget.test.ts`, serial)
   times the paste decision on 42 repeated and 4 built shapes at four sizes
   (8, 16, 32 and 64 KiB) and 150
-  random mixes up to 64 KiB and fails if any takes 100 ms; `tests/TESTING.md`
+  random mixes up to 64 KiB (wide tables included) and fails if any takes
+  100 ms; `tests/TESTING.md`
   and every spec's first 64 KiB must still convert. The linear tokenizers
-  are checked against the stock ones on a corpus. The e2e spec times the
+  are checked against the stock ones on a corpus and on 12,000 seeded
+  random inputs (one documented difference excluded). The e2e spec times the
   rule in Chromium.
 - **Upstream:** issues to file with Tiptap (`parseIndentedBlocks`, the
   table tokenizer, underline's `start`, `parseHTMLToken`'s schema) and

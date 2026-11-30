@@ -15,6 +15,7 @@ import { StarterKit } from "@tiptap/starter-kit";
 import { Marked, type marked } from "marked";
 
 import {
+  cellCount,
   createLinearMarked,
   LinearTable,
   LinearTaskList,
@@ -103,6 +104,104 @@ describe("the linear marked instance", () => {
   });
 });
 
+/** mulberry32, so a failure reproduces from its seed. */
+function random(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const PIECES = [
+  "a",
+  "b",
+  "Name",
+  " ",
+  "  ",
+  "\t",
+  "\n",
+  "\n\n",
+  "|",
+  "-",
+  "---",
+  ":-",
+  "-|-",
+  "- ",
+  "* ",
+  "1. ",
+  "- [ ] ",
+  " - [x] ",
+  "> ",
+  "#",
+  "# ",
+  "*",
+  "_",
+  "`",
+  "<u>",
+  "</u>",
+  "http://a.b",
+  "...",
+  "\\",
+];
+
+/**
+ * The one documented difference: a line with a pipe over a delimiter row
+ * with a pipe and a different cell count. The stock `start` (called
+ * mid-line) cut the paragraph after one character; GFM keeps it whole.
+ */
+function hasMismatchedTable(text: string): boolean {
+  const lines = text.split("\n");
+  return lines.some(
+    (line, i) =>
+      i + 1 < lines.length &&
+      line.includes("|") &&
+      /^[ \t|:]*-[ \t|:-]*$/.test(lines[i + 1]) &&
+      lines[i + 1].includes("|") &&
+      cellCount(line) !== cellCount(lines[i + 1]),
+  );
+}
+
+const outcome = (parse: () => unknown) => {
+  try {
+    return JSON.stringify(parse());
+  } catch {
+    return "throws";
+  }
+};
+
+describe("random inputs parse like the stock tokenizers", () => {
+  it("agrees on 12,000 seeded inputs, but for the documented case", () => {
+    const next = random(0x217);
+    const differences: string[] = [];
+    for (let i = 0; i < 12_000; i++) {
+      let text = "";
+      const pieces = 1 + Math.floor(next() * 14);
+      for (let k = 0; k < pieces; k++)
+        text += PIECES[Math.floor(next() * PIECES.length)];
+      if (hasMismatchedTable(text)) continue;
+      // marked itself throws on a few inputs (a list continuing a quote):
+      // both must then throw.
+      const a = outcome(() => stock.parse(text));
+      const b = outcome(() => linear.parse(text));
+      if (a !== b) differences.push(JSON.stringify(text));
+    }
+    expect(differences).toEqual([]);
+  }, 120_000);
+
+  it.each([
+    "Name\n---|\nAda",
+    "a\n:-\nb",
+    " - [ ] \n- [ ] \n\t;",
+    " - [ ] x\n- [ ] y\n \tz",
+  ])("agrees on %p", (text) => {
+    expect(linear.parse(text)).toEqual(stock.parse(text));
+  });
+});
+
 describe("where the stock table tokenizer was wrong", () => {
   it("keeps a header and a delimiter row with different cell counts as one paragraph", () => {
     // The stock `start` saw the paragraph from its second character and
@@ -132,10 +231,12 @@ describe("taskListExtent", () => {
 });
 
 describe("tableStartsAt", () => {
-  it("needs a pipe in line 1 and a delimiter row in line 2", () => {
+  it("needs a delimiter row with a pipe and as many cells in line 2", () => {
     expect(tableStartsAt("| a |\n|---|\n| b |")).toBe(true);
+    // One column, no pipe in the header: still a table (as in marked).
+    expect(tableStartsAt("a\n|---|")).toBe(true);
     expect(tableStartsAt("| a |\n| b |")).toBe(false);
-    expect(tableStartsAt("a\n|---|")).toBe(false);
+    expect(tableStartsAt("a | b\n|---|")).toBe(false);
     expect(tableStartsAt("| a |")).toBe(false);
   });
 });
