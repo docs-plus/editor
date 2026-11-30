@@ -12,14 +12,27 @@ import type { DerivedRows } from "@/lib/headless/derive";
 
 import {
   createDeriveQueue,
+  DeriveCallError,
   type DeriveEvent,
   type DeriveJob,
   type DerivePutResult,
   type DeriveQueue,
   type DeriveSource,
+  errorCode,
 } from "./derive-queue";
 
-/** The storage calls a host forwards. */
+/** A call with no reply after this long fails as `timeout`. */
+export const CALL_TIMEOUT_MS = 30_000;
+
+/**
+ * The storage calls a host forwards. A rejection should carry the storage
+ * error's `code` (`errorCode`): `invalid_argument` skips the document, a
+ * library refusal stops the queue, anything else waits for `wake()`.
+ *
+ * The buffers of a job `nextDerive` returns are transferred to the worker
+ * and detached on the host's side (`transferables`), so they must be the
+ * caller's own: fresh copies, never a view kept elsewhere.
+ */
 export interface DeriveStorage {
   nextDerive(skip: readonly string[]): Promise<DeriveJob | null>;
   putDerived(
@@ -43,7 +56,13 @@ export type ToDeriveWorker =
   | { type: "wake" }
   | { type: "stop" }
   | { type: "reply"; id: number; ok: true; value: unknown }
-  | { type: "reply"; id: number; ok: false; error: string };
+  | {
+      type: "reply";
+      id: number;
+      ok: false;
+      error: string;
+      code: string | null;
+    };
 
 /** worker → host */
 export type FromDeriveWorker =
@@ -80,18 +99,38 @@ function transferables(job: DeriveJob | null): ArrayBuffer[] {
 /** The worker side: runs the queue, with storage behind the host. */
 export function serveDeriveQueue(
   endpoint: Endpoint<ToDeriveWorker, FromDeriveWorker>,
-  options: { derive?: (job: DeriveJob) => DerivedRows } = {},
+  options: {
+    derive?: (job: DeriveJob) => DerivedRows;
+    callTimeoutMs?: number;
+  } = {},
 ): void {
+  const timeoutMs = options.callTimeoutMs ?? CALL_TIMEOUT_MS;
   let nextId = 1;
   const pending = new Map<
     number,
-    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+    {
+      resolve: (value: unknown) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
   >();
+  // A reply that never comes (a host gone, a storage call hung) fails the
+  // call, so the queue reports it and waits for `wake()`; a late reply is
+  // dropped.
   const call = (message: Call) =>
     new Promise<unknown>((resolve, reject) => {
       const id = nextId;
       nextId += 1;
-      pending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(
+          new DeriveCallError(
+            `${message.op} had no reply in ${timeoutMs} ms`,
+            "timeout",
+          ),
+        );
+      }, timeoutMs);
+      pending.set(id, { resolve, reject, timer });
       endpoint.postMessage({ type: "call", id, ...message });
     });
   const source: DeriveSource = {
@@ -128,9 +167,11 @@ export function serveDeriveQueue(
         return;
       case "reply": {
         const waiter = pending.get(data.id);
+        if (!waiter) return;
         pending.delete(data.id);
-        if (data.ok) waiter?.resolve(data.value);
-        else waiter?.reject(new Error(data.error));
+        clearTimeout(waiter.timer);
+        if (data.ok) waiter.resolve(data.value);
+        else waiter.reject(new DeriveCallError(data.error, data.code));
       }
     }
   });
@@ -165,6 +206,7 @@ export function attachDeriveWorker(
         id,
         ok: false,
         error: error instanceof Error ? error.message : String(error),
+        code: errorCode(error),
       });
     }
   };
@@ -173,16 +215,18 @@ export function attachDeriveWorker(
       options.onEvent?.(data.event);
       return;
     }
+    if (data.type !== "call") return;
     if (data.op === "nextDerive")
       void answer(
         data.id,
         () => storage.nextDerive(data.args.skip),
         transferables,
       );
-    else
+    else if (data.op === "putDerived")
       void answer(data.id, () =>
         storage.putDerived(data.args.docId, data.args.atSeq, data.args.rows),
       );
+    // Any other op is not ours: dropped.
   });
   endpoint.postMessage({ type: "start", focused: options.focused ?? true });
   return {

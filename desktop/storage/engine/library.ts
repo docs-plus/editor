@@ -817,10 +817,11 @@ export class Library {
   /**
    * The derive queue's next job (LK4a): a stale document no window holds
    * and not in `skip` (the queue's failures this session), with its
-   * `head_seq` and content. Read-only, so a read-only library answers too,
-   * and its `putDerived` is refused.
+   * `head_seq` and content. Null on a read-only library: its `putDerived`
+   * is refused, so a job would be derived for nothing.
    */
   nextDerive(skip: readonly string[] = []): derive.DeriveJob | null {
+    if (this.status.readOnly) return null;
     const skipped = new Set(skip);
     return derive.nextDeriveJob(
       this.conn,

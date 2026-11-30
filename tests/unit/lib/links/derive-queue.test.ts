@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test";
 import type { DerivedRows } from "@/lib/headless/derive";
 import {
   createDeriveQueue,
+  DeriveCallError,
   type DeriveEvent,
   type DeriveJob,
   type DeriveQueueOptions,
@@ -161,7 +162,8 @@ describe("createDeriveQueue", () => {
     const mem = memorySource(ids(2));
     const put = mem.source.put;
     mem.source.put = async (docId, atSeq, rows) => {
-      if (docId === "doc-000") throw new Error("too many links");
+      if (docId === "doc-000")
+        throw new DeriveCallError("too many links", "invalid_argument");
       return put(docId, atSeq, rows);
     };
     const { queue } = queueOn(mem.source);
@@ -234,13 +236,62 @@ describe("createDeriveQueue", () => {
     const { queue, events } = queueOn(mem.source);
     await queue.idle();
     expect(events).toEqual([
-      { type: "error", reason: "Error: storage restarting" },
+      { type: "error", code: null, reason: "Error: storage restarting" },
     ]);
     broken = false;
     queue.wake();
     await queue.idle();
     expect(mem.stale()).toBe(0);
   });
+
+  it("a passing put failure fails no document: it waits for wake()", async () => {
+    const mem = memorySource(ids(2));
+    const put = mem.source.put;
+    let restarting = true;
+    mem.source.put = async (docId, atSeq, rows) => {
+      if (restarting)
+        throw new DeriveCallError("worker restarting", "worker_restarting");
+      return put(docId, atSeq, rows);
+    };
+    const { queue, events } = queueOn(mem.source);
+    await queue.idle();
+    expect(queue.failed.size).toBe(0);
+    expect(events).toEqual([
+      {
+        type: "error",
+        code: "worker_restarting",
+        reason: "DeriveCallError: worker restarting",
+      },
+    ]);
+    restarting = false;
+    queue.wake();
+    await queue.idle();
+    expect(mem.stale()).toBe(0);
+  });
+
+  for (const call of ["next", "put"] as const)
+    it(`stops for good when the library refuses every write (${call})`, async () => {
+      const mem = memorySource(ids(3));
+      const refuse = async () => {
+        throw new DeriveCallError("library_read_only", "library_read_only");
+      };
+      if (call === "next") mem.source.next = refuse;
+      else mem.source.put = refuse;
+      const { queue, events } = queueOn(mem.source);
+      await queue.idle();
+      expect(events).toEqual([
+        {
+          type: "refused",
+          code: "library_read_only",
+          reason: "DeriveCallError: library_read_only",
+        },
+      ]);
+      expect(queue.failed.size).toBe(0);
+      const looks = mem.skips.length;
+      queue.wake();
+      await queue.idle();
+      expect(mem.skips.length).toBe(looks);
+    });
 
   it(`halts after ${MAX_FAILED} failures`, async () => {
     const mem = memorySource(ids(MAX_FAILED + 5));

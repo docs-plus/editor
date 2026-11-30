@@ -68,16 +68,21 @@ start come next. Editor chunk group unchanged.
   one document per 250 ms. When the app is not focused it derives one per
   task turn, yielding through a `MessageChannel` because nested timeouts
   are clamped to 4 ms. A document that fails to derive, or whose rows are
-  refused, is skipped for the session and reported. After 500 failures the
-  queue halts. A `stale` answer is derived again from the newer state.
-  When nothing is stale, the queue waits for `wake()`.
+  refused as `invalid_argument`, is skipped for the session and reported.
+  After 500 failures the queue halts. A library-wide refusal (read-only,
+  too new, corrupt) stops the queue. Any other failure, including a call
+  with no reply after 30 s, is reported and the queue waits for `wake()`.
+  A `stale` answer is derived again from the newer state. When nothing is
+  stale, the queue waits for `wake()`.
 - **Links:** the queue's Web Worker (`derive-worker.ts`), its messages
   (`derive-worker-protocol.ts`, any `postMessage` endpoint; job buffers
   move to the worker instead of being copied) and `startDeriveWorker` for
-  the library window.
+  the library window. Storage error codes cross the worker boundary, and
+  the host reports worker and message errors.
 - **Desktop:** the storage worker's `nextDerive` op hands out a stale
   document no window holds, with its `head_seq` and content read
-  together, and claims nothing. `nextStale` now pages past skipped ids in
+  together, and claims nothing. A read-only library hands out no jobs.
+  `nextStale` now pages past skipped ids in
   `docs_stale` order, so any number of open or failed documents can't hide
   the rest of the queue.
 - **Desktop:** `meta.derive_version`. At open, a library whose stored
@@ -89,7 +94,8 @@ start come next. Editor chunk group unchanged.
 
 - **Links:** LK1 caps link and heading text at 160 characters (was 200),
   `derive.put`'s stored shape, which refused a whole document for one
-  longer row. A `data-toc-id` over 160 characters counts as no id, and a
+  longer row. A `data-toc-id` over 160 characters, or holding a control or
+  bidi character (which `derive.put` strips), counts as no id, and a
   document keeps at most 5,000 heading rows. `DERIVE_VERSION` stays 1:
   nothing has been stored with it yet.
 - **Tests:** P2.6f's repair tests run on real editor content with the real

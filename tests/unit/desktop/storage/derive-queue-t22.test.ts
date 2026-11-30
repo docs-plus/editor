@@ -29,6 +29,7 @@ import { dispatch, type StorageOps } from "@/desktop/storage/protocol";
 import { getHeadlessSchema } from "@/lib/headless/headless-schema";
 import {
   createDeriveQueue,
+  DeriveCallError,
   type DeriveEvent,
   type DeriveQueueOptions,
   type DeriveSource,
@@ -71,7 +72,8 @@ async function call<K extends "nextDerive" | "putDerived">(
   args: StorageOps[K]["args"],
 ): Promise<StorageOps[K]["result"]> {
   const reply = dispatch(library, { id: 0, op, args } as never);
-  if (!reply.ok) throw new Error(reply.error.message);
+  if (!reply.ok)
+    throw new DeriveCallError(reply.error.message, reply.error.code);
   return reply.value as StorageOps[K]["result"];
 }
 
@@ -377,5 +379,39 @@ describe("nextDerive", () => {
     const skip = ids.slice(0, 140);
     expect(library.nextDerive(skip)?.docId).toBe(ids[140] as string);
     expect(library.nextDerive(ids)).toBeNull();
+  });
+
+  test("a read-only library hands out no jobs, and its refusal stops the queue", async () => {
+    seedStale(2, 1, 1);
+    const job = library.nextDerive();
+    if (!job) throw new Error("no job");
+    library.shutdown();
+    // A library from a newer build opens read-only (library_too_new).
+    library = openTestLibrary(LIB(), host, { formatVersion: 1 });
+    expect(library.status.readOnly).toBe("library_too_new");
+    expect(library.nextDerive()).toBeNull();
+
+    // Even handed a job, the write is refused for the whole library, and
+    // the queue stops instead of deriving every document for nothing.
+    let looks = 0;
+    const handed: DeriveSource = {
+      async next() {
+        looks += 1;
+        return looks === 1 ? job : null;
+      },
+      put: source.put,
+    };
+    const { queue, events } = runQueue({ source: handed });
+    await queue.idle();
+    expect(events).toEqual([
+      {
+        type: "refused",
+        code: "library_too_new",
+        reason: "DeriveCallError: library_too_new",
+      },
+    ]);
+    queue.wake();
+    await queue.idle();
+    expect(looks).toBe(1);
   });
 });

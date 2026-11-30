@@ -42,8 +42,9 @@ const CONTEXT_MAX = 160;
 export const TEXT_MAX = 160;
 /**
  * Longest `data-toc-id` kept: the editor's are 36-character UUIDs. A
- * longer one (a hostile or damaged document) counts as no id, so one bad
- * attribute can't make `derive.put` refuse the document (§4.3: 160).
+ * longer one, or one holding a control character (a hostile or damaged
+ * document), counts as no id, so one bad attribute can't make `derive.put`
+ * refuse or alter it (§4.3: 160, controls stripped).
  */
 export const TOC_ID_MAX = 160;
 /** Heading rows kept per document (`derive.put` accepts 5,000). */
@@ -205,9 +206,22 @@ function blockText(block: Y.XmlElement): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+/**
+ * C0 and C1 controls and the bidi marks, embeddings, overrides and
+ * isolates: the characters `derive.put` strips (`engine/derive.ts`
+ * `CONTROLS`). An id holding one would be stored changed (and jump nowhere)
+ * or, stripped to nothing, refused.
+ */
+const CONTROL_CHAR =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: finding them is the point
+  /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+
 function tocIdOf(heading: Y.XmlElement): string | null {
   const id: unknown = heading.getAttribute(TOC_ID_ATTR);
-  return typeof id === "string" && id !== "" && id.length <= TOC_ID_MAX
+  return typeof id === "string" &&
+    id !== "" &&
+    id.length <= TOC_ID_MAX &&
+    !CONTROL_CHAR.test(id)
     ? id
     : null;
 }
