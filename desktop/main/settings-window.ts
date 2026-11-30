@@ -19,7 +19,6 @@ import { APP_ORIGIN } from "../shared/app-identity";
 import type { SettingsPane } from "../shared/prefs-contract";
 import { installContextMenu } from "./context-menu";
 import { diagnostics } from "./diagnostics";
-import { spellcheckEnabled } from "./spellcheck";
 import { testHooks } from "./test-hooks";
 
 export const SETTINGS_SIZE = { width: 680, height: 520 } as const;
@@ -84,7 +83,8 @@ export class SettingsWindow {
         webviewTag: false,
         safeDialogs: true,
         navigateOnDragDrop: false,
-        spellcheck: spellcheckEnabled,
+        // Linux: bundled dictionaries only (spellcheck.ts, #100).
+        spellcheck: true,
         devTools: !app.isPackaged,
       },
     });

@@ -14,8 +14,18 @@ export const APP_HOST = "tinydocy";
  */
 export const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
 
-/** Deep links: `tinydocy://` and `tinydocy://local/<uuid>`. */
+/**
+ * Deep links: `tinydocy://`, `tinydocy://local/<uuid>` and
+ * `tinydocy://open?server=<host>&id=<share_id>#…` (`lib/sharing/deep-link.ts`).
+ */
 export const DEEP_LINK_SCHEME = "tinydocy";
+
+/**
+ * The share server a v1 build joins from a deep link (seam S5b). A link
+ * naming any other `server=` is refused with "TinyDocy can't open links from
+ * other servers yet" until self-hosted servers (T3).
+ */
+export const DEFAULT_SHARE_HOST = "tiny.docs.plus";
 
 /** File types the shell accepts from `argv` and `open-file` (import is P2.8). */
 export const OPENABLE_EXTENSIONS = {

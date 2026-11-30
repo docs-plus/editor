@@ -2,8 +2,7 @@ import type { JSONContent } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import type * as Y from "yjs";
 
-import { cleanText } from "@/lib/clean-text";
-
+import { documentTitle } from "./document-text";
 import { writeFrontMatter } from "./front-matter";
 import { yDocToProseMirror } from "./headless-schema";
 import { serializeMarkdownBody } from "./markdown";
@@ -36,13 +35,6 @@ function prepareForMarkdown(node: JSONContent): JSONContent {
       .filter((child) => !DROPPED_NODES.has(child.type ?? ""))
       .map(prepareForMarkdown),
   };
-}
-
-/** The document's title: its first heading, hard breaks as spaces, cleaned. */
-export function documentTitle(doc: PMNode): string {
-  const title = doc.firstChild;
-  if (!title) return "";
-  return cleanText(title.textBetween(0, title.content.size, " ", " "));
 }
 
 /**

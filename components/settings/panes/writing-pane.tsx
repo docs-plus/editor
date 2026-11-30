@@ -9,7 +9,6 @@
 import { useSyncExternalStore } from "react";
 
 import { Button } from "@/components/ui/button";
-import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { announce } from "@/lib/announce";
 import { startPrefsRuntime } from "@/lib/prefs/runtime";
 import type { BooleanPref } from "@/lib/prefs/schema";
@@ -126,27 +125,20 @@ function readSnapshot(): WritingState {
   return snapshot;
 }
 
-export function WritingPane({ bridge }: { bridge: TinydocyBridge }) {
+export function WritingPane() {
   const state = useSyncExternalStore(subscribe, readSnapshot, readSnapshot);
-  // Linux keeps spellcheck off until bundled dictionaries ship (#100).
-  const spelling = bridge.platform !== "linux";
   return (
     <>
       <SettingRow
         label="Check spelling while typing"
-        hint={
-          spelling
-            ? "The same setting as Edit › Spelling."
-            : "Not available on Linux yet: TinyDocy doesn't download dictionaries."
-        }
+        hint="The same setting as Edit › Spelling."
         inline
       >
         {({ labelId, hintId }) => (
           <SettingSwitch
             labelId={labelId}
             hintId={hintId}
-            checked={spelling && state.spellcheck}
-            disabled={!spelling}
+            checked={state.spellcheck}
             onChange={(on) => setPref("spellcheck", on)}
           />
         )}

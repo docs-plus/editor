@@ -18,6 +18,16 @@ asar: true
 npmRebuild: false
 publish: null
 
+# Third-party licence notices, outside app.asar where users can read them
+# (#100: the bundled Hunspell dictionary's). desktop/build/licenses.ts lists
+# them and check-licenses.ts reads them back from each installed app in CI.
+extraResources:
+  - from: ../resources/dictionaries
+    to: licenses/hunspell-dictionaries
+    filter:
+      - "**/*"
+      - "!*.bdic"
+
 # Electron fuses (plan §7), flipped in the packaged binary and read back by
 # check-fuses.ts in CI. EnableNodeCliInspectArguments is off in every
 # installer (SEC-001). Only the test flavor's unpacked build turns it on

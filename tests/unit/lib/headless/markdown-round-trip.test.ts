@@ -4,12 +4,13 @@ import type { JSONContent } from "@tiptap/core";
 import * as Y from "yjs";
 
 import { DEFAULT_HIGHLIGHT_TOKEN } from "@/extensions/token-highlight/token-highlight";
+import { documentTitle } from "@/lib/headless/document-text";
 import {
   getHeadlessSchema,
   jsonToYDoc,
   yDocToJSON,
 } from "@/lib/headless/headless-schema";
-import { documentTitle, exportMarkdown } from "@/lib/headless/markdown-export";
+import { exportMarkdown } from "@/lib/headless/markdown-export";
 import { importMarkdown } from "@/lib/headless/markdown-import";
 
 import { ALL_NODES_DOC } from "../../../fixtures/all-nodes-document";

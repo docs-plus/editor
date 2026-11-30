@@ -1,7 +1,6 @@
 import { Extension } from "@tiptap/core";
 
-import { computeSection } from "@/extensions/shared";
-
+import { computeSection } from "../shared";
 import {
   createHeadingFoldPlugin,
   findSectionDom,
@@ -12,6 +11,11 @@ import { loadFoldedIds } from "./helpers/fold-storage";
 
 export interface HeadingFoldOptions {
   documentId: string;
+  /**
+   * Folds persist in `localStorage` under this prefix plus `documentId`.
+   * Give each app its own prefix so two apps on one origin keep apart.
+   */
+  storageKeyPrefix: string;
   onFoldChange?: (foldedIds: Set<string>) => void;
 }
 
@@ -35,7 +39,7 @@ export const HeadingFold = Extension.create<HeadingFoldOptions>({
   addOptions() {
     return {
       documentId: "default",
-      onFoldChange: undefined,
+      storageKeyPrefix: "heading-folds-",
     };
   },
 
@@ -115,11 +119,11 @@ export const HeadingFold = Extension.create<HeadingFoldOptions>({
   },
 
   addProseMirrorPlugins() {
-    const initialFoldedIds = loadFoldedIds(this.options.documentId);
+    const storageKey = this.options.storageKeyPrefix + this.options.documentId;
     return [
       createHeadingFoldPlugin({
-        documentId: this.options.documentId,
-        initialFoldedIds,
+        storageKey,
+        initialFoldedIds: loadFoldedIds(storageKey),
         onFoldChange: this.options.onFoldChange,
       }),
     ];

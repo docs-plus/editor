@@ -10,7 +10,7 @@
  * Electron-free: `start` is `StorageClient.start` bound to the worker path.
  */
 import type { StorageClientEvents } from "../storage/client";
-import type { StorageOp, StorageOps } from "../storage/protocol";
+import type { CallMeter, StorageOp, StorageOps } from "../storage/protocol";
 import type { StorageCall } from "./doc-handlers";
 import { ownerOf } from "./doc-handlers";
 import type { OpenDocRegistry } from "./registry";
@@ -117,10 +117,11 @@ export class StorageSupervisor {
   readonly call: StorageCall = async <K extends StorageOp>(
     op: K,
     args: StorageOps[K]["args"],
+    meter?: CallMeter,
   ): Promise<StorageOps[K]["result"]> => {
     await this.ready;
     if (!this.client) throw new Unavailable("the library is unavailable");
-    return this.client.call(op, args);
+    return this.client.call(op, args, meter);
   };
 
   /** The quit flush's last step. Idempotent. */

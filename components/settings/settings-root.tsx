@@ -167,7 +167,7 @@ export function SettingsRoot() {
   let body: ReactNode;
   if (pane === "general") body = <GeneralPane bridge={bridge} prefs={prefs} />;
   else if (pane === "page") body = <PagePane />;
-  else if (pane === "writing") body = <WritingPane bridge={bridge} />;
+  else if (pane === "writing") body = <WritingPane />;
   else if (pane === "storage") body = <StoragePane bridge={bridge} />;
   else body = <AboutPane bridge={bridge} />;
 

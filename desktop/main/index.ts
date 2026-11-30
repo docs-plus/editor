@@ -92,7 +92,8 @@ if (!isPrimary) {
 function start(): void {
   diagnostics.log("main_start");
   registerAppScheme();
-  // Before any session exists: Linux spellcheck must never fetch (#100).
+  // Before any session exists: Linux spellcheck uses the bundled
+  // dictionaries and never fetches (#100).
   installSpellcheckGuard();
   if (hidden && process.platform === "darwin") {
     app.setActivationPolicy("accessory");

@@ -171,12 +171,8 @@ test("Page and Writing change every document window at once", async () => {
   const spelling = settings.getByRole("switch", {
     name: "Check spelling while typing",
   });
-  if (process.platform === "linux") {
-    await expect(spelling).toBeDisabled();
-  } else {
-    await spelling.click();
-    await expect(html).toHaveAttribute("spellcheck", "false");
-  }
+  await spelling.click();
+  await expect(html).toHaveAttribute("spellcheck", "false");
   await settings
     .getByRole("switch", { name: "Smart quotes and dashes" })
     .click();

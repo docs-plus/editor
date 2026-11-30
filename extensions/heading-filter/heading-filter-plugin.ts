@@ -8,8 +8,7 @@ import {
   filterSections,
   findAllSections,
   matchSections,
-} from "@/extensions/shared";
-
+} from "../shared";
 import type { HeadingFilterFoldAdapter } from "./heading-filter";
 
 export type HeadingFilterMeta =

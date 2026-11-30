@@ -49,6 +49,12 @@ export const LIBRARY_BUDGET_TIME_MS = 2_000;
  * time, so at most one is ever ahead of another window's save.
  */
 export const LIBRARY_MAX_PENDING = 32;
+/**
+ * How long one library call may run before its window's queue moves on
+ * (the caller gets the retryable `library_unavailable`): a reply that
+ * never comes can't stop a window's library for good.
+ */
+export const LIBRARY_CALL_TIMEOUT_MS = 30_000;
 /** Ids in one `index.snippets` request (the rows a Preview list shows). */
 export const MAX_SNIPPET_IDS = 2_000;
 /** A Quick Open query sent to storage (`index.searchTitles`). */

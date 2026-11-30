@@ -34,10 +34,21 @@ const LINK_MARK = "hyperlink";
 const TOC_ID_ATTR = "data-toc-id";
 const CONTEXT_MAX = 160;
 /**
- * Longest stored link text: a whole linked paragraph would otherwise land
- * in the row (and in the hash input) on every pass.
+ * Longest stored link and heading text: a whole linked paragraph would
+ * otherwise land in the row (and in the hash input) on every pass. 160 is
+ * the stored shape `derive.put` accepts (offline data-model revision §4.3),
+ * which refuses the whole document for one longer row.
  */
-export const TEXT_MAX = 200;
+export const TEXT_MAX = 160;
+/**
+ * Longest `data-toc-id` kept: the editor's are 36-character UUIDs. A
+ * longer one, or one holding a control character (a hostile or damaged
+ * document), counts as no id, so one bad attribute can't make `derive.put`
+ * refuse or alter it (§4.3: 160, controls stripped).
+ */
+export const TOC_ID_MAX = 160;
+/** Heading rows kept per document (`derive.put` accepts 5,000). */
+export const HEADING_ROWS_MAX = 5_000;
 /**
  * Rows kept per source document, after de-duplicating on (key, heading,
  * section): enough for any real document, and a pasted or generated wall
@@ -60,12 +71,8 @@ interface Run {
   readonly end: number;
 }
 
-/**
- * Versions everything derived here (offline data-model revision §4.5): a
- * library whose stored `derive_version` differs re-derives every document.
- * Bump it whenever `deriveDocument`'s output changes for the same content.
- */
-export const DERIVE_VERSION = 1;
+/** Versions the derived rows (`derive-version.ts`). */
+export { DERIVE_VERSION } from "@/lib/links/derive-version";
 
 /** A heading, for the `doc_headings` table (the worker adds `text_key`). */
 export interface HeadingRow {
@@ -96,7 +103,7 @@ export function deriveDocument(fragment: Y.XmlFragment): DerivedDocument {
     if (!(child instanceof Y.XmlElement)) continue;
     if (child.nodeName === "heading") {
       srcTocId = tocIdOf(child);
-      if (srcTocId !== null) {
+      if (srcTocId !== null && headings.length < HEADING_ROWS_MAX) {
         headings.push({
           ord: headings.length,
           tocId: srcTocId,
@@ -199,9 +206,24 @@ function blockText(block: Y.XmlElement): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+/**
+ * C0 and C1 controls and the bidi marks, embeddings, overrides and
+ * isolates: the characters `derive.put` strips (`engine/derive.ts`
+ * `CONTROLS`). An id holding one would be stored changed (and jump nowhere)
+ * or, stripped to nothing, refused.
+ */
+const CONTROL_CHAR =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: finding them is the point
+  /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+
 function tocIdOf(heading: Y.XmlElement): string | null {
   const id: unknown = heading.getAttribute(TOC_ID_ATTR);
-  return typeof id === "string" && id !== "" ? id : null;
+  return typeof id === "string" &&
+    id !== "" &&
+    id.length <= TOC_ID_MAX &&
+    !CONTROL_CHAR.test(id)
+    ? id
+    : null;
 }
 
 function collectBlock(

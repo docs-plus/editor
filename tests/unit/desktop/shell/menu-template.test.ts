@@ -250,9 +250,9 @@ describe("state (app.menuState)", () => {
     ).toBe(true);
   });
 
-  test("Linux has no Spelling item while spellcheck is off there (#100)", () => {
-    expect(byId(build("linux").template, "spellcheck.toggle")).toBeUndefined();
-    expect(byId(build("win32").template, "spellcheck.toggle")).toBeDefined();
+  test("every OS has Edit › Spelling (Linux ships its dictionary, #100)", () => {
+    for (const platform of ["darwin", "win32", "linux"] as const)
+      expect(byId(build(platform).template, "spellcheck.toggle")).toBeDefined();
   });
 });
 

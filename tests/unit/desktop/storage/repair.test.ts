@@ -39,7 +39,8 @@ import {
 import {
   createRng,
   derivedSnapshot,
-  drainWithStub,
+  drainDerive,
+  linkedDocumentUpdate,
   randomEdit,
   rawDb,
 } from "@/tests/helpers/storage-repair";
@@ -357,16 +358,16 @@ describe("rebuild index", () => {
   test("Library.resetDerived resets everything; a second run resets nothing", () => {
     docWithContent(2);
     docWithContent(3);
-    drainWithStub(library);
+    drainDerive(library);
     expect(library.nextStale()).toBeNull();
     expect(library.resetDerived()).toBe(2);
     expect(library.resetDerived()).toBe(0);
-    expect(drainWithStub(library)).toBe(2);
+    expect(drainDerive(library)).toBe(2);
   });
 
   test("check mode never resets derivation", () => {
     docWithContent(2);
-    drainWithStub(library);
+    drainDerive(library);
     const before = derivedSnapshot(rawDb(library));
     check();
     expect(derivedSnapshot(rawDb(library))).toEqual(before);
@@ -505,7 +506,7 @@ describe("rebuild into a new file", () => {
       library.addTag(id, tag.id);
       ids.push(id);
     }
-    drainWithStub(library);
+    drainDerive(library);
     const states = new Map(ids.map((id) => [id, library.stateOf(id)]));
     const libraryId = library.status.libraryId;
     library.shutdown();
@@ -545,7 +546,7 @@ describe("rebuild into a new file", () => {
       ).toBe(true);
       expect(rebuilt.repairCheck()).toEqual(CLEAN);
       // Derived rows come back through the queue.
-      expect(drainWithStub(rebuilt)).toBe(ids.length);
+      expect(drainDerive(rebuilt)).toBe(ids.length);
       // The schema is a fresh library's, triggers and indexes included.
       const fresh = openTestLibrary(join(temp.dir, "fresh"), host);
       try {
@@ -622,21 +623,18 @@ describe("rebuild into a new file", () => {
     const ids: string[] = [];
     for (let i = 0; i < 30; i += 1) {
       const { id } = library.createDoc({ title: `Linked ${i}` });
-      const doc = new Y.Doc();
-      doc.getArray("headings").insert(0, [{ tocId: "t", level: 1, text: "T" }]);
-      doc.getArray("links").insert(
-        0,
-        keys.map((targetKey, n) => ({ targetKey, text: `link number ${n}` })),
-      );
       library.load(id, "w");
       library.append(id, "w", {
         origin: "local",
-        update: Y.encodeStateAsUpdate(doc),
+        update: linkedDocumentUpdate(
+          "T",
+          keys.map((targetKey, n) => ({ targetKey, text: `link number ${n}` })),
+        ),
       });
       library.close(id, "w");
       ids.push(id);
     }
-    drainWithStub(library);
+    drainDerive(library);
     const healthy = derivedSnapshot(rawDb(library));
     library.shutdown();
     const damaged = join(temp.dir, "damaged.sqlite");
@@ -656,7 +654,7 @@ describe("rebuild into a new file", () => {
     const rebuilt = openRebuilt(target);
     try {
       expect(rebuilt.repairCheck()).toEqual(CLEAN);
-      expect(drainWithStub(rebuilt)).toBe(ids.length);
+      expect(drainDerive(rebuilt)).toBe(ids.length);
       expect(derivedSnapshot(rawDb(rebuilt))).toEqual(healthy);
     } finally {
       rebuilt.shutdown();

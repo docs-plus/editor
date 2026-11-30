@@ -12,8 +12,10 @@
  *    carries no test-hook name (SEC-006). `out/` may hold no symbolic link
  *    (SEC-009).
  * 3. Stages `dist/desktop-app/`: a `package.json` with only what
- *    electron-builder reads, the bundles, and `renderer/` copied from
- *    `out/`. A renderer exported on Windows (`__next.*` directories, #103)
+ *    electron-builder reads, the bundles, `renderer/` copied from `out/`,
+ *    and the `.bdic` files in `dictionaries/` (Linux spellcheck, #100; size
+ *    and SHA-256 checked first). Their licence notices ship outside the
+ *    asar instead (`licenses.ts`). A renderer exported on Windows (`__next.*` directories, #103)
  *    or one that fails the export checks is refused.
  *
  * Build-time values (inlined with `define`):
@@ -34,7 +36,16 @@ import { join, relative } from "node:path";
 
 import { checkDesktopExport } from "../../scripts/desktop-export";
 import { sha256Source } from "../main/csp";
-import { symlinksUnder, testHookMarkersIn } from "./bundle-checks";
+import {
+  BUNDLED_DICTIONARIES,
+  DICTIONARIES_SOURCE,
+  DICTIONARIES_STAGED,
+} from "../main/dictionaries";
+import {
+  dictionaryProblems,
+  symlinksUnder,
+  testHookMarkersIn,
+} from "./bundle-checks";
 import { type Flavor, validateSyncUrl } from "./sync-url";
 import { tiptapStyleText } from "./tiptap-style";
 
@@ -132,6 +143,14 @@ async function main(): Promise<number> {
   for (const link of links)
     console.error(`[desktop-build] out/ contains a symbolic link: ${link}`);
   if (links.length > 0) return 1;
+  const dictionaries = join(ROOT, DICTIONARIES_SOURCE);
+  const badDictionaries = dictionaryProblems(
+    dictionaries,
+    BUNDLED_DICTIONARIES,
+  );
+  for (const problem of badDictionaries)
+    console.error(`[desktop-build] ${problem}`);
+  if (badDictionaries.length > 0) return 1;
 
   rmSync(STAGE, { recursive: true, force: true });
   mkdirSync(STAGE, { recursive: true });
@@ -175,6 +194,12 @@ async function main(): Promise<number> {
     )}\n`,
   );
   cpSync(OUT, join(STAGE, "renderer"), { recursive: true });
+  // #100: Linux spellcheck reads these (main copies them into userData).
+  // Their licence notices ship outside the asar (electron-builder.yml
+  // `extraResources`, licenses.ts).
+  mkdirSync(join(STAGE, DICTIONARIES_STAGED));
+  for (const { file } of BUNDLED_DICTIONARIES)
+    cpSync(join(dictionaries, file), join(STAGE, DICTIONARIES_STAGED, file));
   console.log(`[desktop-build] staged ${relative(ROOT, STAGE)} (${FLAVOR})`);
   return 0;
 }
