@@ -9,6 +9,25 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Phones M22: touch organise (dark)
+
+#### Added
+
+- **`NEXT_PUBLIC_TOUCH_ORGANISE`** (build time, off by default; phones and
+  tablets design §5.2–§5.4, PR M22). With `1`:
+  - Phones get the outline: Aa sheet › Document › Toggle outline opens
+    it as a left sheet with a close button.
+  - Every outline row gets a ⋯ menu with Fold, Move up and Move down.
+    Moves are one undo step, announced, and focus stays on the ⋯.
+  - A finger reorders outline rows and tabs only after a 250 ms press,
+    so a swipe scrolls the tab strip.
+  - Outline targets grow to 44 px on touch; touch tablets show the
+    outline's drag handle; the editor's section handle no longer
+    appears after a tap.
+
+  Editor chunk group +49 B gz with the flag off, +902 B with it on
+  (ledger raised by 902 B, so turning it on never trips the fence).
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
