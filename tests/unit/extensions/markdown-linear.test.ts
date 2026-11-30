@@ -46,6 +46,10 @@ const linear = new MarkdownManager({
 });
 
 const SAMPLES = [
+  "Para\n| a | b |\n|---|---|\n| 1 | 2 |",
+  "| a |\n|---|\n# h\n| b |\n|---|\n- item",
+  "- [ ] a\n\n- [ ] b\n\n\n  nested\n\nPara",
+  "- [ ] a\n\n\n\n  b\n",
   "- [ ] one\n- [x] two\n  - [ ] nested\n\nAfter the list.",
   "Para\n\n- [ ] task\nlazy line\n\n- [ ] second list",
   "  - [ ] indented task\n\n- plain item",
@@ -80,11 +84,45 @@ describe("linear tokenizers parse like the stock ones", () => {
   });
 });
 
+describe("the linear marked instance", () => {
+  const stockMarked = new Marked();
+  const linearMarked = createLinearMarked() as unknown as Marked;
+  it.each(corpus.map((text, i) => [i, text]))(
+    "lexes sample %p to the same tokens",
+    (_i, text) => {
+      expect(linearMarked.lexer(text as string)).toEqual(
+        stockMarked.lexer(text as string),
+      );
+    },
+  );
+  it("keeps paragraphs of non-table pipe rows linear", () => {
+    const text = `**b**\n\n${"a|b\n-|-|-\n".repeat(3_600)}`;
+    const started = performance.now();
+    linearMarked.lexer(text);
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+});
+
+describe("where the stock table tokenizer was wrong", () => {
+  it("keeps a header and a delimiter row with different cell counts as one paragraph", () => {
+    // The stock `start` saw the paragraph from its second character and
+    // cut "a" off into a paragraph of its own (GFM: not a table, one
+    // paragraph).
+    const json = linear.parse("a|b\n-|-|-");
+    expect(json.content?.map((node) => node.type)).toEqual(["paragraph"]);
+    expect(JSON.stringify(json)).toContain("a|b");
+  });
+});
+
 describe("taskListExtent", () => {
   it("covers the list and stops at the first other line", () => {
     const src = "\n- [ ] a\n  nested\n\n- [x] b\nPara\n- [ ] c";
-    expect(src.slice(0, taskListExtent(src))).toBe(
-      "\n- [ ] a\n  nested\n\n- [x] b\n",
+    // A blank run followed by a line no deeper than the item ends the
+    // list, as in `parseIndentedBlocks` (the corpus test checks the result).
+    expect(src.slice(0, taskListExtent(src))).toBe("\n- [ ] a\n  nested\n");
+    const tight = "- [ ] a\n- [x] b\n  nested\nPara";
+    expect(tight.slice(0, taskListExtent(tight))).toBe(
+      "- [ ] a\n- [x] b\n  nested\n",
     );
   });
   it("is 0 unless the first non-blank line is a task", () => {

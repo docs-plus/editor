@@ -30,27 +30,39 @@ function lineAt(src: string, from: number): [string, number] {
 const BLANK = /^[ \t]*$/;
 const TASK_ITEM = /^\s*[-+*]\s+\[[ xX]\]\s/;
 
+/** Leading whitespace width (a tab counts as one, as the stock code does). */
+const indentOf = (line: string) => /^\s*/.exec(line)?.[0].length ?? 0;
+
 /**
- * How much of `src` a task list starting here can span: leading blank
- * lines, then task items with the blank and indented lines between and
- * under them, up to the first other line. 0 when the first non-blank line
- * isn't a task item. `parseIndentedBlocks` stops at that same line.
+ * How much of `src` a task list starting here can span, which is where
+ * `parseIndentedBlocks` stops: leading blank lines, then task items with
+ * the lines indented deeper than the first item, up to a line that is
+ * neither, or to a blank run followed by a line no deeper than the item
+ * (another item included: the stock parser ends the list there). 0 when
+ * the first non-blank line isn't a task item. Each line is read once.
  */
 export function taskListExtent(src: string): number {
   let at = 0;
-  let seen = false;
+  let indent = -1;
+  /** Where the current blank run began (-1: not in one). */
+  let blankFrom = -1;
   while (at >= 0 && at < src.length) {
     const [line, next] = lineAt(src, at);
-    if (BLANK.test(line) || (seen && /^\s/.test(line))) {
-      // Blank, or nested under an item.
+    if (BLANK.test(line)) {
+      if (blankFrom < 0) blankFrom = at;
+    } else if (indent >= 0 && indentOf(line) > indent) {
+      blankFrom = -1;
+    } else if (indent >= 0 && blankFrom >= 0) {
+      return blankFrom;
     } else if (TASK_ITEM.test(line)) {
-      seen = true;
+      if (indent < 0) indent = indentOf(line);
+      blankFrom = -1;
     } else {
-      return seen ? at : 0;
+      return indent < 0 ? 0 : at;
     }
     at = next;
   }
-  return seen ? src.length : 0;
+  return indent < 0 ? 0 : src.length;
 }
 
 const taskListTokenizer = TaskList.config.markdownTokenizer;
@@ -69,12 +81,42 @@ export const LinearTaskList = TaskList.extend({
 /** GFM's delimiter row, as `@tiptap/extension-table` reads it. */
 const DELIMITER_ROW = /^[ \t|:]*-[ \t|:-]*$/;
 
-/** A table can start here: a pipe in the first line, a delimiter row in the second. */
-export function tableStartsAt(src: string): boolean {
+/** A line that starts another block, which ends a table (GFM). */
+const BLOCK_LINE =
+  /^ {0,3}(?:$|#{1,6}(?:[ \t]|$)|>|```|~~~|[-*+][ \t]|\d{1,9}[.)][ \t]|(?:[-*_][ \t]*){3,}$|<)/;
+
+/** Cells in a table row: pipes not escaped, minus the outer ones. */
+export function cellCount(row: string): number {
+  let line = row.trim();
+  if (line.startsWith("|")) line = line.slice(1);
+  if (line.endsWith("|") && !line.endsWith("\\|")) line = line.slice(0, -1);
+  return line.split(/(?<!\\)\|/).length;
+}
+
+/**
+ * The table that starts here, as far as it goes: a header row with a pipe,
+ * a delimiter row with as many cells, then rows up to a blank line or a
+ * line that starts another block. Null when no table starts here. Reads
+ * the table's own lines only.
+ */
+export function tableAt(src: string): string | null {
   const [first, next] = lineAt(src, 0);
-  if (next < 0 || !first.includes("|")) return false;
-  const [second] = lineAt(src, next);
-  return DELIMITER_ROW.test(second) && second.includes("|");
+  if (next < 0 || !first.includes("|")) return null;
+  const [second, after] = lineAt(src, next);
+  if (!DELIMITER_ROW.test(second) || !second.includes("|")) return null;
+  if (cellCount(first) !== cellCount(second)) return null;
+  let at = after;
+  while (at >= 0 && at < src.length) {
+    const [line, following] = lineAt(src, at);
+    if (BLOCK_LINE.test(line)) return src.slice(0, at - 1);
+    at = following;
+  }
+  return src;
+}
+
+/** A table starts here (see {@link tableAt}). */
+export function tableStartsAt(src: string): boolean {
+  return tableAt(src) !== null;
 }
 
 const tableTokenizer = Table.config.markdownTokenizer;
@@ -82,16 +124,15 @@ const tableTokenizer = Table.config.markdownTokenizer;
 export const LinearTable = Table.extend({
   markdownTokenizer: tableTokenizer && {
     ...tableTokenizer,
-    start: (src) => (tableStartsAt(src) ? 0 : -1),
+    // marked calls `start` on the paragraph from its second character, so
+    // it can never see a line start; its GFM paragraph rule already ends a
+    // paragraph where a table begins, and `tokenize` runs there.
+    start: () => -1,
     tokenize(src, tokens, lexer) {
-      if (!tableStartsAt(src)) return undefined;
-      // A table ends at a blank line; the stock code never reads past it.
-      const blank = src.indexOf("\n\n");
-      return tableTokenizer.tokenize(
-        blank < 0 ? src : src.slice(0, blank),
-        tokens,
-        lexer,
-      );
+      const table = tableAt(src);
+      return table === null
+        ? undefined
+        : tableTokenizer.tokenize(table, tokens, lexer);
     },
   },
 });
@@ -116,6 +157,73 @@ const TRIMMED = /[?!.,:;*_'"~]/;
 const MAX_TRAILING_RUN = 32;
 
 type UrlTokenizer = NonNullable<TokenizerObject["url"]>;
+type TableTokenizer = NonNullable<TokenizerObject["table"]>;
+type ParagraphTokenizer = NonNullable<TokenizerObject["paragraph"]>;
+type BlockRules = { block: { table: RegExp; paragraph: RegExp } };
+
+/** Where a table's optional rows begin, in marked's table rule source. */
+const TABLE_ROWS = "(?:\\n((?:(?! *\\n|";
+
+const linearParagraphs = new Map<string, RegExp | null>();
+
+/**
+ * marked's GFM paragraph rule with its "a table starts here" lookahead cut
+ * after the delimiter row. The rule embeds the whole table pattern, rows
+ * included, so at every line of a paragraph it read every following row
+ * to the end of the block. The rows are optional, so the lookahead is
+ * true or false exactly as before. Null when the rule has no table in it
+ * (non-GFM) or its shape changed: then marked's own is used.
+ */
+function linearParagraph(rules: BlockRules["block"]): RegExp | null {
+  const source = rules.paragraph.source;
+  let cached = linearParagraphs.get(source);
+  if (cached !== undefined) return cached;
+  const table = rules.table.source.replace(/^\^/, "");
+  const rows = table.indexOf(TABLE_ROWS);
+  cached =
+    rows > 0 && source.includes(table)
+      ? new RegExp(
+          source.replace(table, `${table.slice(0, rows)}(?:\\n|$)`),
+          rules.paragraph.flags,
+        )
+      : null;
+  linearParagraphs.set(source, cached);
+  return cached;
+}
+
+/** marked's `paragraph` tokenizer with {@link linearParagraph}'s rule. */
+const paragraph = function (
+  this: { rules: BlockRules; lexer: { inline(text: string): unknown[] } },
+  src: string,
+) {
+  const rule = linearParagraph(this.rules.block);
+  if (!rule) return false;
+  const cap = rule.exec(src);
+  if (!cap) return undefined;
+  const text = cap[1].endsWith("\n") ? cap[1].slice(0, -1) : cap[1];
+  return {
+    type: "paragraph" as const,
+    raw: cap[0],
+    text,
+    tokens: this.lexer.inline(text),
+  };
+} as unknown as ParagraphTokenizer;
+
+/**
+ * marked's `table` tokenizer, declined at once when the first two lines
+ * can't be a table (no pipe, no delimiter row, or different cell counts).
+ * marked's own reads every following row before it checks the counts, at
+ * each line of a paragraph of such lines. `false` hands real candidates to
+ * marked's tokenizer unchanged.
+ */
+const table = ((src: string) => {
+  const [first, next] = lineAt(src, 0);
+  if (next < 0 || !first.includes("|")) return undefined;
+  const [second] = lineAt(src, next);
+  return DELIMITER_ROW.test(second) && cellCount(first) === cellCount(second)
+    ? false
+    : undefined;
+}) as unknown as TableTokenizer;
 type Rules = { inline: { url: RegExp; _backpedal: RegExp } };
 
 /**
@@ -153,5 +261,7 @@ const url = function (this: { rules: Rules }, src: string) {
  * `defaults`, `use` and `setOptions`, which a `Marked` instance has.
  */
 export function createLinearMarked(): typeof marked {
-  return new Marked({ tokenizer: { url } }) as unknown as typeof marked;
+  return new Marked({
+    tokenizer: { url, table, paragraph },
+  }) as unknown as typeof marked;
 }

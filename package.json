@@ -146,6 +146,7 @@
   "patchedDependencies": {
     "cmdk@1.1.1": "patches/cmdk@1.1.1.patch",
     "@tiptap/y-tiptap@3.3.0": "patches/@tiptap%2Fy-tiptap@3.3.0.patch",
-    "@tiptap/markdown@3.34.0": "patches/@tiptap%2Fmarkdown@3.34.0.patch"
+    "@tiptap/markdown@3.34.0": "patches/@tiptap%2Fmarkdown@3.34.0.patch",
+    "@tiptap/core@3.34.0": "patches/@tiptap%2Fcore@3.34.0.patch"
   }
 }

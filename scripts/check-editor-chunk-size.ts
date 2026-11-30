@@ -52,16 +52,16 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * A security exemption, coordinator-approved 2026-11-22, outside the
  * total above; the fence still passes, so it was not raised.
  *
- * #217 linear Markdown tokenizers: +559 B (task list, table and
- * underline tokenizers and the URL trim that stay linear, so the paste
- * rule can't freeze the tab; clean builds +16,652 → +17,211 B on main at
- * 44d48d8).
+ * #217 linear Markdown tokenizers: +1,028 B (task list, table and
+ * underline tokenizers, marked's URL trim, table check and GFM paragraph
+ * rule, all linear, so the paste rule can't freeze the tab; clean builds
+ * +16,652 → +17,680 B on main at 44d48d8).
  *
  * Spent so far, as measured in each PR (gzipped, against `main` then):
  * - LK1 `linkHost` pass-through: −3 B of its 60 B line (1e535b4 →
  *   +16,527 B; LK1 → +16,524 B; `DocumentEditor` spreads its props).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 2_790;
+export const EDITOR_CHUNK_LEDGER_BYTES = 3_259;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
