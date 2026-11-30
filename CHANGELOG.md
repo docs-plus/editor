@@ -9,6 +9,16 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Phones M20a: the slash menu on the keyboard store
+
+#### Changed
+
+- **"/" menu** (phones and tablets design §4.6, PR M20a): the menu no
+  longer adds a `visualViewport` listener of its own; it follows the
+  keyboard and rotations through the page's one measurement
+  (`lib/keyboard-inset.ts`), held once per open. Placement is
+  unchanged. No editor-chunk change (the menu is a lazy chunk).
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
