@@ -9,9 +9,16 @@
  * No `node:*` imports: the dev storage host and unit tests dispatch to a
  * `Library` in-process with {@link dispatch}.
  */
+import { checkImport } from "@/lib/doc-migrations/import-guard";
+
 import type { AppendInput, LoadedContent } from "./engine/content";
 import type { DerivedRows } from "./engine/derive";
-import { type StorageErrorEnvelope, toEnvelope } from "./engine/errors";
+import type { ImportDocInput } from "./engine/docs-copy";
+import {
+  StorageError,
+  type StorageErrorEnvelope,
+  toEnvelope,
+} from "./engine/errors";
 import type { FolderMoveItem } from "./engine/folders";
 import type { Library, LibraryStatus } from "./engine/library";
 import type {
@@ -127,6 +134,13 @@ export type StorageOps = {
   listDailyCopies: { args: Record<string, never>; result: string[] };
   readDailyCopy: { args: { date: string; docId: string }; result: Uint8Array };
   stats: { args: Record<string, never>; result: ReturnType<Library["stats"]> };
+  // Single-file import (P2.8b).
+  importDoc: {
+    args: { input: ImportDocInput; state: Uint8Array };
+    result: Out<"importDoc">;
+  };
+  findLineage: { args: { lineage: string }; result: Out<"findLineage"> };
+  docIdentity: { args: { docId: string }; result: Out<"docIdentity"> };
   /** The quit flush's last step: checkpoint, clear `unclean_exit`, close. */
   shutdown: { args: Record<string, never>; result: null };
 };
@@ -283,6 +297,17 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.readDailyCopy(request.args.date, request.args.docId);
     case "stats":
       return library.stats();
+    case "importDoc": {
+      // The import guard (P2.6) before anything is written: size, Yjs,
+      // and only node, mark and root names this build knows.
+      const verdict = checkImport(request.args.state);
+      if (!verdict.ok) throw new StorageError(verdict.code, verdict.code);
+      return library.importDoc(request.args.input, request.args.state);
+    }
+    case "findLineage":
+      return library.findLineage(request.args.lineage);
+    case "docIdentity":
+      return library.docIdentity(request.args.docId);
     case "shutdown":
       library.shutdown();
       return null;

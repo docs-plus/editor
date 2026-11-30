@@ -1,0 +1,152 @@
+/**
+ * P2.8b: the engine's single-file import. The import guard runs before
+ * anything is written; a new document gets its own id and `link_key`,
+ * keeps a file's lineage only when nothing here has it, and carries its
+ * tags and an `import_sources` row.
+ */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
+import * as Y from "yjs";
+
+import type { ImportDocInput } from "@/desktop/storage/engine/docs-copy";
+import type { Library } from "@/desktop/storage/engine/library";
+import { dispatch } from "@/desktop/storage/protocol";
+import { jsonToYDoc } from "@/lib/headless/headless-schema";
+import {
+  createClock,
+  createTempDir,
+  createTestHost,
+  openTestLibrary,
+} from "@/tests/helpers/storage-library";
+
+const LINEAGE = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+function state(title: string): Uint8Array {
+  const doc = jsonToYDoc({
+    type: "doc",
+    content: [
+      {
+        type: "heading",
+        attrs: { level: 1 },
+        content: [{ type: "text", text: title }],
+      },
+    ],
+  });
+  try {
+    return Y.encodeStateAsUpdate(doc);
+  } finally {
+    doc.destroy();
+  }
+}
+
+const input = (over: Partial<ImportDocInput> = {}): ImportDocInput => ({
+  title: "Notes",
+  folderId: null,
+  schema: 0,
+  lineage: null,
+  tags: [],
+  createdAt: null,
+  modifiedAt: null,
+  sourceName: "notes.md",
+  ...over,
+});
+
+let temp: ReturnType<typeof createTempDir>;
+let library: Library;
+
+beforeEach(() => {
+  temp = createTempDir();
+  library = openTestLibrary(temp.dir, createTestHost(createClock()));
+});
+
+afterEach(() => {
+  library.shutdown();
+  temp.cleanUp();
+});
+
+describe("importDoc", () => {
+  test("creates a document with the content, tags and source row", () => {
+    const folder = library.createFolder({ name: "Trips" });
+    const created = library.importDoc(
+      input({
+        folderId: folder?.id ?? null,
+        tags: ["travel", "Travel", "  "],
+        createdAt: Date.parse("2026-01-02"),
+      }),
+      state("Notes"),
+    );
+    const loaded = library.load(created.id, "w1");
+    const doc = new Y.Doc();
+    for (const update of [loaded.snapshot, ...loaded.updates])
+      if (update) Y.applyUpdate(doc, update);
+    expect(doc.getXmlFragment("default").toString()).toContain("Notes");
+    library.close(created.id, "w1");
+
+    const sidebar = library.sidebar();
+    const row = sidebar.docs.find((item) => item.id === created.id);
+    expect(row?.folderId).toBe(folder?.id ?? null);
+    expect(row?.tagIds?.length).toBe(1);
+    expect(sidebar.tags.map((tag) => tag.name)).toEqual(["travel"]);
+    expect(row?.createdAt).toBe(Date.parse("2026-01-02"));
+  });
+
+  test("keeps a file's lineage once, then mints a new one", () => {
+    const first = library.importDoc(input({ lineage: LINEAGE }), state("A"));
+    expect(first.lineage).toBe(LINEAGE);
+    expect(library.findLineage(LINEAGE)).toEqual({
+      id: first.id,
+      title: "Notes",
+    });
+    const second = library.importDoc(input({ lineage: LINEAGE }), state("A"));
+    expect(second.lineage).not.toBe(LINEAGE);
+    expect(second.id).not.toBe(first.id);
+    expect(second.linkKey).not.toBe(first.linkKey);
+  });
+
+  test("docIdentity gives the stored lineage and schema", () => {
+    const created = library.importDoc(input({ lineage: LINEAGE }), state("A"));
+    expect(library.docIdentity(created.id)).toEqual({
+      lineage: LINEAGE,
+      schema: 0,
+    });
+    expect(() => library.docIdentity("missing")).toThrow();
+  });
+
+  test("a document in the Trash doesn't count as the same document", () => {
+    const first = library.importDoc(input({ lineage: LINEAGE }), state("A"));
+    library.trashDoc(first.id);
+    expect(library.findLineage(LINEAGE)).toBeNull();
+  });
+
+  test("an unknown folder goes to the root", () => {
+    const created = library.importDoc(
+      input({ folderId: "no-such-folder" }),
+      state("A"),
+    );
+    const row = library.sidebar().docs.find((item) => item.id === created.id);
+    expect(row?.folderId ?? null).toBeNull();
+  });
+
+  test("the import guard (in dispatch) refuses before anything is written", () => {
+    const before = library.sidebar().docs.length;
+    const bad = new Y.Doc();
+    bad.getXmlFragment("default").insert(0, [new Y.XmlElement("evilNode")]);
+    const unknown = Y.encodeStateAsUpdate(bad);
+    bad.destroy();
+    expect(
+      dispatch(library, {
+        id: 1,
+        op: "importDoc",
+        args: { input: input(), state: unknown },
+      }),
+    ).toMatchObject({ ok: false, error: { code: "unknown_schema" } });
+    expect(
+      dispatch(library, {
+        id: 2,
+        op: "importDoc",
+        args: { input: input(), state: new Uint8Array([255, 255, 1]) },
+      }),
+    ).toMatchObject({ ok: false, error: { code: "corrupt" } });
+    expect(library.sidebar().docs.length).toBe(before);
+  });
+});
