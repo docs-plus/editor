@@ -33,8 +33,15 @@ import { importMarkdown } from "@/lib/headless/markdown-import";
 import { decodeTinydoc } from "@/lib/tinydoc/format";
 import { isWebLink } from "@/lib/web-link";
 
-/** Text files over this are refused (onboarding §4.5: 5 MiB per text file). */
+/** Plain-text files over this are refused (onboarding §4.5: 5 MiB per text file). */
 export const MAX_TEXT_FILE_BYTES = 5 * 1024 * 1024;
+/**
+ * Markdown over this is refused. Tiptap's Markdown tokenizers are
+ * quadratic on some inputs (`"*a "` repeated: 30 KB takes seconds), so the
+ * parse runs in the killable import worker; this cap keeps ordinary prose
+ * well under its timeout (about 1 s per 128 KiB in the packaged app).
+ */
+export const MAX_MARKDOWN_FILE_BYTES = 1024 * 1024;
 /** A `.tinydoc` over this is refused (the import guard's cap). */
 export const MAX_TINYDOC_FILE_BYTES = 64 * 1024 * 1024;
 
@@ -58,7 +65,8 @@ export function importKindOf(name: string): ImportKind | null {
 }
 
 export function maxBytesFor(kind: ImportKind): number {
-  return kind === "tinydoc" ? MAX_TINYDOC_FILE_BYTES : MAX_TEXT_FILE_BYTES;
+  if (kind === "tinydoc") return MAX_TINYDOC_FILE_BYTES;
+  return kind === "markdown" ? MAX_MARKDOWN_FILE_BYTES : MAX_TEXT_FILE_BYTES;
 }
 
 export type ImportFailure =
@@ -82,6 +90,8 @@ export type ConvertedFile = {
   schema: number;
   /** A `.tinydoc`'s lineage (same-document check), else null. */
   lineage: string | null;
+  /** A `.tinydoc` header's save time, else null. */
+  savedAt: number | null;
   /** Links whose address isn't `http`, `https` or `mailto`, kept as text. */
   removedLinks: number;
   /** Images and embeds with an address that isn't allowed, left out. */
@@ -241,6 +251,7 @@ function finish(
   json: JSONContent,
   meta: Pick<ConvertedFile, "tags" | "createdAt" | "modifiedAt" | "lineage"> & {
     title?: string;
+    savedAt?: number | null;
   },
 ): ConvertResult {
   const filtered = filterAddresses(json);
@@ -263,6 +274,7 @@ function finish(
         state: Y.encodeStateAsUpdate(ydoc),
         schema: DOC_SCHEMA,
         lineage: meta.lineage,
+        savedAt: meta.savedAt ?? null,
         removedLinks,
         removedMedia,
       },
@@ -304,6 +316,7 @@ function convertTinydoc(
       createdAt: null,
       modifiedAt: null,
       lineage: header.lineage,
+      savedAt: header.savedAt,
     });
   } catch (error) {
     return fail(error instanceof SchemaMismatchError ? "too_new" : "corrupt");

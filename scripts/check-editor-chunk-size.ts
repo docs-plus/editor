@@ -59,11 +59,16 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * A security exemption, coordinator-approved 2026-11-22, outside the
  * total above; the fence still passes, so it was not raised.
  *
+ * P2.8b outline id guard: 6 B (the outline skips a heading without a
+ * `data-toc-id` instead of crashing dnd-kit; clean builds +16,652 →
+ * +16,658 B on #198 at 7ea4f44, +16,662 → +16,667 B on
+ * integrate/wave-1-batch at bcaf3d6).
+ *
  * Spent so far, as measured in each PR (gzipped, against `main` then):
  * - LK1 `linkHost` pass-through: −3 B of its 60 B line (1e535b4 →
  *   +16,527 B; LK1 → +16,524 B; `DocumentEditor` spreads its props).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 2_256;
+export const EDITOR_CHUNK_LEDGER_BYTES = 2_262;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

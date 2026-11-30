@@ -39,6 +39,8 @@ export type TinydocHeader = {
   lineage: string | null;
   yjs_encoding: number;
   schema: number;
+  /** When the file was written (epoch ms), or null when the writer gave none. */
+  savedAt: number | null;
   /** An array in a self-contained file; `"external"` in a backup folder. */
   assets: TinydocAsset[] | "external";
 };
@@ -70,6 +72,7 @@ export function encodeTinydoc(input: {
   state: Uint8Array;
   lineage: string | null;
   schema: number;
+  savedAt?: number | null;
 }): Uint8Array {
   const header: TinydocHeader = {
     v: TINYDOC_VERSION,
@@ -78,6 +81,7 @@ export function encodeTinydoc(input: {
     lineage: input.lineage,
     yjs_encoding: YJS_ENCODING,
     schema: input.schema,
+    savedAt: input.savedAt ?? null,
     assets: [],
   };
   const magic = encoder.encode(TINYDOC_MAGIC);
@@ -145,6 +149,10 @@ function parseHeader(json: unknown): TinydocHeader | TinydocError {
       });
     }
   } else return "corrupt";
+  const savedAt =
+    Number.isSafeInteger(raw.savedAt) && (raw.savedAt as number) >= 0
+      ? (raw.savedAt as number)
+      : null;
   return {
     v: v as number,
     minReader: minReader as number,
@@ -152,6 +160,7 @@ function parseHeader(json: unknown): TinydocHeader | TinydocError {
     lineage,
     yjs_encoding: YJS_ENCODING,
     schema: schema as number,
+    savedAt,
     assets: parsedAssets,
   };
 }

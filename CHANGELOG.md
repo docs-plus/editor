@@ -44,6 +44,70 @@ without it, over `integrate/wave-1-batch` at bcaf3d6).
   `app.menuIntent` and `app.windowState` (events), each with its guard.
 
 
+### Desktop: import, daily snapshots and Show in Finder (P2.8b)
+
+The packaged app can bring files into the library, look at a document's
+daily snapshots, export a document and reveal the file it wrote. Paths
+never reach the page: main keeps them, and every operation goes through a
+new guarded channel.
+
+- **Desktop:** Import… (the Library header, a folder's menu and the empty
+  Library or folder) takes `.md`, `.markdown`, `.txt` and `.tinydoc` files.
+  Each file becomes a new document: Markdown keeps its front matter title,
+  tags and dates; links that aren't `http`, `https` or `mailto` keep their
+  text; images with another address are left out. One file opens in the
+  window with "Imported “notes.md”. The original file isn't changed." Files
+  that can't be imported are listed in a sheet with the reason (UX §5.4).
+- **Desktop:** a file opened with the app (Open With, `argv`) is imported
+  the same way. The `.md`, `.html` and `.tinydoc` paths the P2.5 filter
+  already accepted no longer stop at "nothing reads it yet"; `.html` is
+  reported as not supported until HTML import (Gate 5).
+- **Desktop:** opening a `.tinydoc` of a document the library already has
+  (same lineage) asks "This is a backup of “Q4 plan” from 12 Nov." with
+  Open Current or Open as Separate Copy. Restore This Version joins it
+  with P2.9b.
+- **Desktop:** a document's menu has Export as Markdown… and Export as
+  TinyDocy Document…. The file is written to a temp file and renamed; the
+  pill's Show in Finder (File Explorer, Files) reveals it. `.tinydoc`
+  files use `TINYDOC2` (`lib/tinydoc/format.ts`, seam S8): main adds the
+  header with the stored lineage and schema, and the content is encoded
+  from a fresh document, so deleted text never leaves (SEC-001).
+- **Desktop:** Daily Snapshots… shows the days the library was copied
+  (P2.6's daily copies, opened read-only) and a static, read-only preview
+  of the document on each; days with no change or before the document
+  existed are disabled. No remote image or embed loads in the preview.
+- **Desktop:** IPC: `dialog.import`, `import.offered`, `import.read`,
+  `import.commit`, `restore.listDays`, `restore.readDay`, `dialog.export`
+  and `shell.reveal`, plus the `import.requested` nudge. Import jobs belong
+  to one window, expire after 10 minutes and commit each file once; a file
+  is re-checked when read (regular file, same real path, under its cap).
+  The storage worker runs the import guard before `importDoc` writes the
+  document, its tags and its `import_sources` row in one transaction.
+- **Desktop:** files convert in a dedicated import worker
+  (`lib/import/convert-worker.ts`), never on the window's thread, and a
+  file still converting after 20 s is stopped and reported ("This file
+  took too long to convert."). Tiptap's Markdown tokenizers are quadratic
+  on some inputs (`"*a "` repeated: 30 KB took 4 s, 900 KB never ended),
+  so Markdown files are capped at 1 MiB; plain text stays at 5 MiB.
+- **Desktop:** main reads an import from one open (`O_NOFOLLOW`,
+  `O_NONBLOCK`): the handle must be the regular file picked (same device
+  and inode), and at most the cap plus one byte is read. A commit claims
+  its file before it waits, so two at once can't both import it.
+- **Desktop:** the backup question says "from 12 Nov" only for the
+  `.tinydoc` header's own save time (`savedAt`, now written on export);
+  otherwise "(file dated 12 Nov)".
+- **Editor:** imported headings get outline ids, as typed ones do, and the
+  outline skips a heading without one instead of crashing (+6 B gz, a new
+  editor-chunk ledger line).
+- **Tests:** unit tests for the `TINYDOC2` codec, the converter (hostile
+  links, history stripped from a `.tinydoc`, newer schemas refused), the
+  import worker (a pathological file killed at the timeout, 1 MiB of prose
+  under 5 s), the outline's id guard, the engine's `importDoc`, and main's
+  jobs, guards, swapped and growing files, concurrent commits, backup
+  question, export and reveal. A new `electron` spec covers import, a
+  pathological file with the window staying responsive, Open With, export
+  with Show in Finder, the backup question and daily snapshots.
+
 ### Heading extensions: portable folders, app names as options
 
 The heading stack (fold, filter, drag, scale) and its `extensions/shared`
@@ -315,55 +379,6 @@ from ⋯, or 10,856 B of JS from the phone's Aa sheet, which doesn't share
 - **Prefs:** `startPrefsRuntime()` starts once per page, so a control
   used before the idle load starts the runtime itself. The store gains
   `clearPage()`, which is the Undo for leaving the previous look.
-
-### Desktop: import, daily snapshots and Show in Finder (P2.8b)
-
-The packaged app can bring files into the library, look at a document's
-daily snapshots, export a document and reveal the file it wrote. Paths
-never reach the page: main keeps them, and every operation goes through a
-new guarded channel.
-
-- **Desktop:** Import… (the Library header, a folder's menu and the empty
-  Library or folder) takes `.md`, `.markdown`, `.txt` and `.tinydoc` files.
-  Each file becomes a new document: Markdown keeps its front matter title,
-  tags and dates; links that aren't `http`, `https` or `mailto` keep their
-  text; images with another address are left out. One file opens in the
-  window with "Imported “notes.md”. The original file isn't changed." Files
-  that can't be imported are listed in a sheet with the reason (UX §5.4).
-- **Desktop:** a file opened with the app (Open With, `argv`) is imported
-  the same way. The `.md`, `.html` and `.tinydoc` paths the P2.5 filter
-  already accepted no longer stop at "nothing reads it yet"; `.html` is
-  reported as not supported until HTML import (Gate 5).
-- **Desktop:** opening a `.tinydoc` of a document the library already has
-  (same lineage) asks "This is a backup of “Q4 plan” from 12 Nov." with
-  Open Current or Open as Separate Copy. Restore This Version joins it
-  with P2.9b.
-- **Desktop:** a document's menu has Export as Markdown… and Export as
-  TinyDocy Document…. The file is written to a temp file and renamed; the
-  pill's Show in Finder (File Explorer, Files) reveals it. `.tinydoc`
-  files use `TINYDOC2` (`lib/tinydoc/format.ts`, seam S8): main adds the
-  header with the stored lineage and schema, and the content is encoded
-  from a fresh document, so deleted text never leaves (SEC-001).
-- **Desktop:** Daily Snapshots… shows the days the library was copied
-  (P2.6's daily copies, opened read-only) and a static, read-only preview
-  of the document on each; days with no change or before the document
-  existed are disabled. No remote image or embed loads in the preview.
-- **Desktop:** IPC: `dialog.import`, `import.offered`, `import.read`,
-  `import.commit`, `restore.listDays`, `restore.readDay`, `dialog.export`
-  and `shell.reveal`, plus the `import.requested` nudge. Import jobs belong
-  to one window, expire after 10 minutes and commit each file once; a file
-  is re-checked when read (regular file, same real path, under its cap).
-  The storage worker runs the import guard before `importDoc` writes the
-  document, its tags and its `import_sources` row in one transaction.
-- **Desktop:** imported headings get outline ids, as typed ones do.
-  Without them the outline could crash when an imported document opened.
-- **Tests:** unit tests for the `TINYDOC2` codec, the converter (hostile
-  links, history stripped from a `.tinydoc`, newer schemas refused), the
-  engine's `importDoc`, and main's jobs, guards, backup question, export
-  and reveal. A new `electron` spec covers import, Open With, export with
-  Show in Finder, the backup question and daily snapshots.
-
-
 ### Desktop: embeds and remote images wait for a click (OF2)
 
 Opening a document on desktop no longer reaches the network by itself

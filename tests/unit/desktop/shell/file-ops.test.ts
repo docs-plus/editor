@@ -12,6 +12,8 @@ import {
 } from "@/desktop/main/doc-handlers";
 import {
   type BackupChoice,
+  type BackupInfo,
+  backupMessage,
   createFileOps,
   type FileOpsDeps,
   type FileStat,
@@ -24,6 +26,7 @@ import {
 import { OpenDocRegistry } from "@/desktop/main/registry";
 import { calls } from "@/desktop/shared/ipc-contract";
 import {
+  MAX_IMPORT_MARKDOWN_BYTES,
   MAX_IMPORT_STATE_BYTES,
   MAX_IMPORT_TEXT_BYTES,
 } from "@/desktop/shared/limits";
@@ -38,7 +41,11 @@ const DOC_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 type FakeFile = {
   bytes: Uint8Array;
   link?: boolean;
-  real?: string;
+  fifo?: boolean;
+  /** Another file put at the same name (a new inode). */
+  ino?: number;
+  /** Bytes a reader finds past the size the open reported (still growing). */
+  grows?: number;
   mtimeMs?: number;
 };
 
@@ -59,7 +66,8 @@ function setup(
   const calls_: Array<{ op: string; args: unknown }> = [];
   const revealed: string[] = [];
   const written: Record<string, Uint8Array> = {};
-  const asked: Array<{ title: string; fileDate: number }> = [];
+  const asked: BackupInfo[] = [];
+  const reads: Array<{ path: string; max: number }> = [];
   const call = (async (op: string, args: unknown) => {
     calls_.push({ op, args });
     if (op === "findLineage") return over.lineageOwner ?? null;
@@ -75,24 +83,34 @@ function setup(
     const file = files[path];
     if (!file) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
     return {
-      isFile: true,
+      isFile: !file.fifo,
       isSymbolicLink: Boolean(file.link),
       size: file.bytes.byteLength,
       mtimeMs: file.mtimeMs ?? 0,
+      dev: 1,
+      ino: file.ino ?? 1,
     };
   };
   const deps: FileOpsDeps = {
     call,
     fs: {
       lstat: async (path) => stat(path),
-      realpath: async (path) => {
-        stat(path);
-        return files[path]?.real ?? path;
-      },
-      readFile: async (path) => {
+      open: async (path) => {
         const file = files[path];
-        if (!file) throw new Error("ENOENT");
-        return file.bytes;
+        if (file?.link)
+          throw Object.assign(new Error("ELOOP"), { code: "ELOOP" });
+        return {
+          stat: { ...stat(path), isSymbolicLink: false },
+          read: async (max) => {
+            reads.push({ path, max });
+            const all = new Uint8Array(
+              file.bytes.byteLength + (file.grows ?? 0),
+            );
+            all.set(file.bytes);
+            return all.subarray(0, max);
+          },
+          close: async () => undefined,
+        };
       },
       writeFileAtomic: async (path, data) => {
         if (over.writeError)
@@ -131,6 +149,7 @@ function setup(
     revealed,
     written,
     asked,
+    reads,
     advance: (ms: number) => {
       now += ms;
     },
@@ -147,6 +166,7 @@ const commitArgs = (jobId: string, over: Record<string, unknown> = {}) => ({
   tags: [],
   createdAt: null,
   modifiedAt: null,
+  savedAt: null,
   folderId: null,
   ...over,
 });
@@ -166,7 +186,9 @@ describe("import jobs", () => {
       files: {
         "/docs/notes.md": { bytes: new Uint8Array(10) },
         "/docs/report.docx": { bytes: new Uint8Array(10) },
-        "/docs/big.md": { bytes: new Uint8Array(MAX_IMPORT_TEXT_BYTES + 1) },
+        "/docs/big.md": {
+          bytes: new Uint8Array(MAX_IMPORT_MARKDOWN_BYTES + 1),
+        },
         "/docs/link.md": { bytes: new Uint8Array(1), link: true },
       },
     });
@@ -209,35 +231,60 @@ describe("import jobs", () => {
     ).toMatchObject({ ok: false, error: { code: "forbidden" } });
   });
 
-  test("a file swapped for a link, or grown past the cap, is refused at read", async () => {
+  test("a file swapped after the pick is refused at read, from one open", async () => {
     const env = setup();
     const { jobId } = await pickJob(env);
+    const read = () => env.handlers["import.read"](A, { jobId, index: 0 });
+    // A symlink at the name: O_NOFOLLOW makes the open fail.
     env.files["/docs/notes.md"] = { bytes: new Uint8Array(1), link: true };
-    expect(
-      await env.handlers["import.read"](A, { jobId, index: 0 }),
-    ).toMatchObject({
+    expect(await read()).toMatchObject({ ok: false });
+    // Another file (new inode), or a FIFO: refused before any read.
+    env.files["/docs/notes.md"] = { bytes: new Uint8Array(1), ino: 2 };
+    expect(await read()).toMatchObject({
       ok: false,
       error: { code: "forbidden" },
     });
-    env.files["/docs/notes.md"] = {
-      bytes: new Uint8Array(1),
-      real: "/etc/x.md",
-    };
-    expect(
-      await env.handlers["import.read"](A, { jobId, index: 0 }),
-    ).toMatchObject({
+    env.files["/docs/notes.md"] = { bytes: new Uint8Array(1), fifo: true };
+    expect(await read()).toMatchObject({
       ok: false,
       error: { code: "forbidden" },
     });
+    expect(env.reads).toEqual([]);
+    // Grown past the cap since the pick.
     env.files["/docs/notes.md"] = {
-      bytes: new Uint8Array(MAX_IMPORT_TEXT_BYTES + 1),
+      bytes: new Uint8Array(MAX_IMPORT_MARKDOWN_BYTES + 1),
     };
-    expect(
-      await env.handlers["import.read"](A, { jobId, index: 0 }),
-    ).toMatchObject({
+    expect(await read()).toMatchObject({
       ok: false,
       error: { code: "import_too_large" },
     });
+    expect(env.reads).toEqual([]);
+  });
+
+  test("a file still growing is read at most cap + 1 bytes and refused", async () => {
+    const env = setup();
+    const { jobId } = await pickJob(env);
+    env.files["/docs/notes.md"] = {
+      bytes: new Uint8Array(10),
+      grows: MAX_IMPORT_MARKDOWN_BYTES * 3,
+    };
+    expect(
+      await env.handlers["import.read"](A, { jobId, index: 0 }),
+    ).toMatchObject({ ok: false, error: { code: "import_too_large" } });
+    expect(env.reads).toEqual([
+      { path: "/docs/notes.md", max: MAX_IMPORT_MARKDOWN_BYTES + 1 },
+    ]);
+  });
+
+  test("two commits of the same file at once: only one passes", async () => {
+    const env = setup({ lineageOwner: null });
+    const { jobId } = await pickJob(env);
+    const [first, second] = await Promise.all([
+      env.handlers["import.commit"](A, commitArgs(jobId, { lineage: LINEAGE })),
+      env.handlers["import.commit"](A, commitArgs(jobId, { lineage: LINEAGE })),
+    ]);
+    expect([first.ok, second.ok].sort()).toEqual([false, true]);
+    expect(env.seen.filter((c) => c.op === "importDoc")).toHaveLength(1);
   });
 
   test("a file commits once, as a new document from its file name", async () => {
@@ -306,6 +353,44 @@ describe("opening a backup of a document you have", () => {
       { title: "Q4 plan", fileDate: files["/b/Q4.tinydoc"].mtimeMs },
     ]);
     expect(env.seen.some((c) => c.op === "importDoc")).toBe(false);
+  });
+
+  test("the header's save time is the backup's date; a file date says only that", async () => {
+    const savedAt = new Date(2026, 10, 3, 9).getTime();
+    const env = setup({
+      files,
+      lineageOwner: { id: DOC_ID, title: "Q4 plan" },
+      backupChoice: "current",
+    });
+    const { jobId } = await pickJob(env);
+    await env.handlers["import.commit"](
+      A,
+      commitArgs(jobId, { lineage: LINEAGE, savedAt }),
+    );
+    expect(env.asked).toEqual([{ title: "Q4 plan", savedAt }]);
+    expect(backupMessage({ title: "Q4 plan", savedAt })).toBe(
+      "This is a backup of “Q4 plan” from 3 Nov.",
+    );
+    expect(
+      backupMessage({ title: "", fileDate: new Date(2026, 10, 12).getTime() }),
+    ).toBe("This is a backup of “Untitled” (file dated 12 Nov).");
+  });
+
+  test("Cancel releases the file for another try", async () => {
+    const env = setup({
+      files,
+      lineageOwner: { id: DOC_ID, title: "Q4 plan" },
+      backupChoice: "cancel",
+    });
+    const { jobId } = await pickJob(env);
+    const args = commitArgs(jobId, { lineage: LINEAGE });
+    expect(await env.handlers["import.commit"](A, args)).toEqual({
+      ok: true,
+      value: { outcome: "cancelled", id: null },
+    });
+    expect(await env.handlers["import.commit"](A, args)).toMatchObject({
+      ok: true,
+    });
   });
 
   test("Open as Separate Copy imports it; Cancel does nothing and can be retried", async () => {
@@ -411,6 +496,7 @@ describe("export and Show in Finder", () => {
       env.written["/out/Q4 plan.tinydoc"] as Uint8Array,
     );
     expect(file.ok && file.file.header.lineage).toBe(LINEAGE);
+    expect(file.ok && file.file.header.savedAt).toBe(1_000_000);
     expect(file.ok && [...file.file.state]).toEqual([9, 9]);
     expect(env.seen.find((c) => c.op === "docIdentity")?.args).toEqual({
       docId: DOC_ID,
@@ -511,7 +597,8 @@ describe("helpers", () => {
       [...LIB_IMPORT_EXTENSIONS].sort(),
     );
     expect(importCapFor("a.tinydoc")).toBe(MAX_IMPORT_STATE_BYTES);
-    expect(importCapFor("a.MD")).toBe(MAX_IMPORT_TEXT_BYTES);
+    expect(importCapFor("a.MD")).toBe(MAX_IMPORT_MARKDOWN_BYTES);
+    expect(importCapFor("a.txt")).toBe(MAX_IMPORT_TEXT_BYTES);
     expect(importCapFor("a.html")).toBeNull();
   });
 
