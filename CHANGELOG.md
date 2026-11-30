@@ -13,6 +13,25 @@ since the previous tag. An entry that changes the desktop app adds
 
 ## [Unreleased]
 
+### Screenshots for the download page
+
+#### Added
+
+- **`scripts/capture-marketing.ts`** (brand design §4.7, B8) regenerates the
+  `/download` screenshots from the desktop app's test build: it runs
+  `tests/electron/marketing.spec.ts` (skipped unless `CAPTURE_MARKETING=1`,
+  so the electron job doesn't run it), which types three fictional sample
+  documents, tags them and captures at 2× in light and dark, then checks
+  every shot and prints the masters' sizes.
+- **`app/download/_media/`**: the first set, 8 PNG masters (Library and a
+  document with its outline, a folded section, Quick Open, Settings › Page;
+  77–204 KB each), `shots.ts` with each shot's alt text and the shots still
+  to come (the per-OS hero with its native frame, the first-run sheet, the
+  share dialog), and the demo video's storyboard and transcript draft. A
+  private folder: nothing is served until OB4's `/download` uses them.
+
+**Deploy:** none (no route serves these files).
+
 ### Product copy, the download share image and desktop JSON-LD (dark)
 
 #### Added
