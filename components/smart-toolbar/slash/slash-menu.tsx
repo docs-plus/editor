@@ -20,6 +20,10 @@ import {
 import { editorActions } from "@/lib/editor-actions";
 import { computeContext } from "@/lib/editor-context/snapshot";
 import { SCROLL_CLEARANCE } from "@/lib/editor-scroll-clearance";
+import {
+  onViewportWidthChange,
+  subscribeKeyboardInset,
+} from "@/lib/keyboard-inset";
 import { readChoice, TABLE_SIZE_CHOICE } from "@/lib/remembered-choice";
 import { isPlusSlash, removePlusSlash } from "@/lib/slash-menu/plus-origin";
 import { runSlashPick } from "@/lib/slash-menu/run-slash-pick";
@@ -312,6 +316,8 @@ function placeGhost(
  * not set alone and ignores attribute changes on its root, so no
  * transaction, no `setOptions`.
  */
+const noop = () => {};
+
 export function SlashMenu({ editor, state, announce }: SlashMenuProps) {
   const listbox = `slash-menu-${useId().replace(/[^\w-]/g, "")}`;
   // Once per open: the menu unmounts when it closes.
@@ -435,6 +441,22 @@ export function SlashMenu({ editor, state, announce }: SlashMenuProps) {
   const side = useRef<boolean | null>(null);
   const [placement, setPlacement] = useState<Placement | null>(null);
 
+  // The page's one keyboard measurement (§4.6, M20a): the keyboard opening
+  // or closing, and a rotation, with no `visualViewport` listener of our
+  // own. Held for the whole open (the menu unmounts when it closes), not
+  // per query, so typing never re-attaches the store; the placement effect
+  // below points `keyboardChange` at its current handler.
+  const keyboardChange = useRef(noop);
+  useLayoutEffect(() => {
+    const changed = () => keyboardChange.current();
+    const stopInset = subscribeKeyboardInset(changed);
+    const stopWidth = onViewportWidthChange(changed);
+    return () => {
+      stopInset();
+      stopWidth();
+    };
+  }, []);
+
   // Placed before paint, and again on every query, scroll, resize and
   // move of the caret (content above it changing size: a diagram
   // rendering, an image loading, which need not resize the editor). A
@@ -485,7 +507,6 @@ export function SlashMenu({ editor, state, announce }: SlashMenuProps) {
       }
       setPlacement(next);
     };
-    update();
     const schedule = () => {
       frame ||= requestAnimationFrame(update);
     };
@@ -495,6 +516,8 @@ export function SlashMenu({ editor, state, announce }: SlashMenuProps) {
       follow = true;
       schedule();
     };
+    keyboardChange.current = viewportChange;
+    update();
     let watching = 0;
     const watch = () => {
       watching = requestAnimationFrame(watch);
@@ -507,7 +530,6 @@ export function SlashMenu({ editor, state, announce }: SlashMenuProps) {
     watching = requestAnimationFrame(watch);
     scroller?.addEventListener("scroll", schedule, { passive: true });
     window.addEventListener("resize", viewportChange);
-    window.visualViewport?.addEventListener("resize", viewportChange);
     const clearance = new MutationObserver(viewportChange);
     if (scroller) {
       clearance.observe(scroller, {
@@ -521,7 +543,7 @@ export function SlashMenu({ editor, state, announce }: SlashMenuProps) {
       clearance.disconnect();
       scroller?.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", viewportChange);
-      window.visualViewport?.removeEventListener("resize", viewportChange);
+      keyboardChange.current = noop;
     };
   }, [editor, state.from, state.query, matches.length, ghostShown]);
 

@@ -228,6 +228,16 @@ Editor chunk +0 B.
 
 **Deploy:** none.
 
+### Phones M20a: the slash menu on the keyboard store
+
+#### Changed
+
+- **"/" menu** (phones and tablets design §4.6, PR M20a): the menu no
+  longer adds a `visualViewport` listener of its own; it follows the
+  keyboard and rotations through the page's one measurement
+  (`lib/keyboard-inset.ts`), held once per open. Placement is
+  unchanged. No editor-chunk change (the menu is a lazy chunk).
+
 ### Phones M19: writing on phone keyboards (dark)
 
 #### Added
