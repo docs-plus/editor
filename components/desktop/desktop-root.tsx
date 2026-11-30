@@ -27,9 +27,11 @@ import "@/components/prefs/page-text-styles";
 
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { announce } from "@/lib/announce";
+import { createIpcDocWidthStore } from "@/lib/platform/desktop/ipc-doc-width";
 import type { DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
 import { type DocStore, isDocStoreError } from "@/lib/platform/doc-store";
+import { installDocWidthStore } from "@/lib/prefs/doc-width";
 
 import { installAppearanceSync } from "./appearance-sync";
 import {
@@ -448,11 +450,14 @@ export function DesktopRoot() {
       const unroute = installLinkRouter(bridge);
       // Appearance is main's (Settings › General); this page follows it.
       const unsync = installAppearanceSync(bridge);
+      // A document's own page width lives in `doc_view` (preferences §5.8).
+      const unwidths = installDocWidthStore(createIpcDocWidthStore(bridge));
       let stop = () => {};
       close = () => {
         stop();
         unroute();
         unsync();
+        unwidths();
       };
       startPackaged(bridge, (off) => {
         stop = off;

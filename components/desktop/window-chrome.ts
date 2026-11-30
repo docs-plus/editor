@@ -20,7 +20,12 @@ import type {
   MenuState,
 } from "@/desktop/shared/menu-intents";
 import { announce } from "@/lib/announce";
-import { choosePageKnob, stepPageTextSize } from "@/lib/prefs/page-choices";
+import {
+  choosePageKnob,
+  choosePageWidth,
+  shownPageWidth,
+  stepPageTextSize,
+} from "@/lib/prefs/page-choices";
 import { isReadingMode, setReadingMode } from "@/lib/prefs/reading-mode";
 import { startPrefsRuntime } from "@/lib/prefs/runtime";
 import {
@@ -182,10 +187,8 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
     case "page.width.standard":
     case "page.width.wide":
     case "page.width.full":
-      choosePageKnob(
-        "width",
-        intent.slice("page.width.".length) as MenuPageWidth,
-      );
+      // This document's width (preferences §4.5 "Desktop View menu").
+      choosePageWidth(intent.slice("page.width.".length) as MenuPageWidth);
       break;
     case "page.font.default":
     case "page.font.sans":
@@ -230,7 +233,9 @@ export function menuStateOf(shell: ShellMenuState): MenuState {
     simpleToolbar: readChoice(TOOLBAR_DENSITY_CHOICE).last === "simple",
     readingMode: isReadingMode(),
     spellcheck: prefs.spellcheck,
-    ...(page ? { pageWidth: page.width, pageFont: page.font } : {}),
+    ...(page
+      ? { pageWidth: shownPageWidth() ?? page.width, pageFont: page.font }
+      : {}),
     textSize: page?.size ?? CLASSIC_TEXT_SIZE,
     minTextSize: TEXT_SIZES[0],
     maxTextSize: TEXT_SIZES[TEXT_SIZES.length - 1],

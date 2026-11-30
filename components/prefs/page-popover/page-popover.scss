@@ -397,3 +397,28 @@
 :root[data-motion="reduce"] .page-switch::before {
   transition: none;
 }
+
+/* =====================
+     THIS DOCUMENT (library hosts, §4.3)
+     ===================== */
+.page-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.page-section-title {
+  margin: 0;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+.page-doc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

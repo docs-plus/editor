@@ -319,11 +319,29 @@ function build(prefs: PrefsApi): readonly AnyAction[] {
     },
   });
 
-  /** Page width (row 7): the app-wide width. */
+  /**
+   * Page width (rows 7, 8): this document's on a library host (§4.3
+   * "Width semantics"), else the app-wide width.
+   */
   const width = prefAction({
     id: "prefs.pageWidth",
     label: "Page width",
     keywords: ["measure", "line length", "narrow", "wide", "full width"],
+    options: () =>
+      choiceRows(WIDTH_ORDER, WIDTH_LABELS, prefs.shownPageWidth()),
+    run: (value) => {
+      if (!oneOf(WIDTH_ORDER)(value)) return false;
+      prefs.choosePageWidth(value);
+      return true;
+    },
+  });
+
+  /** Default page width (row 7): offered where Page width is the document's. */
+  const defaultWidth = prefAction({
+    id: "prefs.defaultPageWidth",
+    label: "Default page width",
+    keywords: ["all documents", "measure", "line length"],
+    offered: () => prefs.docWidthTarget() !== null,
     options: () =>
       choiceRows(WIDTH_ORDER, WIDTH_LABELS, prefs.currentPageWidth()),
     run: (value) => {
@@ -383,6 +401,7 @@ function build(prefs: PrefsApi): readonly AnyAction[] {
     resetSize,
     style,
     width,
+    defaultWidth,
     knobAction("font", "prefs.font", "Font", FONT_ORDER, FONT_LABELS, [
       "typeface",
       "serif",

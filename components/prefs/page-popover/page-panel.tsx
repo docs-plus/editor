@@ -12,10 +12,18 @@ import {
 
 import { Button } from "@/components/ui/button";
 import {
+  docWidthOf,
+  docWidthTarget,
+  subscribeDocWidths,
+} from "@/lib/prefs/doc-width";
+import {
   choosePage,
   choosePageKnob,
+  choosePageWidth,
   pageWidthOf,
+  resetDocWidth,
   stepPageTextSize,
+  useWidthForAll,
 } from "@/lib/prefs/page-choices";
 import {
   CLASSIC_LINE,
@@ -28,6 +36,7 @@ import {
   STYLE_COPY,
   WIDTH_HINTS,
   WIDTH_LABELS,
+  WIDTH_ORDER,
 } from "@/lib/prefs/page-copy";
 import { isReadingMode, setReadingMode } from "@/lib/prefs/reading-mode";
 import {
@@ -38,6 +47,7 @@ import {
   PAGE_WIDTHS,
   type PageFont,
   type PageStyleId,
+  type PageWidth,
   SPACINGS,
   TEXT_SIZES,
 } from "@/lib/prefs/schema";
@@ -221,10 +231,92 @@ function TextSizeStepper({ size }: { size: number }) {
   );
 }
 
+/** The desktop app's scope line (§4.6); the web's is `SCOPE_LINE`. */
+const COMPUTER_SCOPE_LINE = "For all documents on this computer.";
+const DESKTOP = process.env.NEXT_PUBLIC_APP_TARGET === "desktop";
+
+/** The shown document on a library host, and its own width (or null). */
+function useDocWidth(): { docId: string | null; own: PageWidth | null } {
+  const docId = useSyncExternalStore(
+    subscribeDocWidths,
+    docWidthTarget,
+    () => null,
+  );
+  const own = useSyncExternalStore(
+    subscribeDocWidths,
+    () => (docId ? (docWidthOf(docId) ?? null) : null),
+    () => null,
+  );
+  return { docId, own };
+}
+
+/** The per-document width line (§4.6). */
+function docWidthLine(own: PageWidth, fallback: PageWidth | null): string {
+  if (own === "full") return "Full width for this document.";
+  const order = WIDTH_ORDER.indexOf(own) - WIDTH_ORDER.indexOf(fallback ?? own);
+  return order > 0 ? "Wider than your default." : "Narrower than your default.";
+}
+
 /**
- * The Page panel (preferences design §4.3, sandbox host): Style, Text size,
- * Width and Spacing for all documents in this browser, then the outline
- * and reading mode. Every change applies at once through the prefs store
+ * THIS DOCUMENT (§4.3, library hosts): the popover's Width sets this
+ * document. When it differs from the default, the line says how, with
+ * "Use for all documents" (the default becomes it) and "Reset".
+ */
+function ThisDocument({
+  own,
+  fallback,
+}: {
+  own: PageWidth | null;
+  fallback: PageWidth | null;
+}) {
+  const ids = { heading: useId(), width: useId(), hint: useId() };
+  const width = own ?? fallback;
+  const differs = own !== null && own !== fallback;
+  return (
+    <section aria-labelledby={ids.heading} className="page-section">
+      <h3 id={ids.heading} className="page-section-title">
+        This document
+      </h3>
+      <Field
+        labelId={ids.width}
+        hintId={ids.hint}
+        label="Width"
+        hint={
+          differs
+            ? docWidthLine(own, fallback)
+            : width
+              ? WIDTH_HINTS[width]
+              : undefined
+        }
+        className="page-width-field"
+      >
+        <Segmented
+          labelledBy={ids.width}
+          describedBy={width ? ids.hint : undefined}
+          value={width}
+          options={WIDTH_OPTIONS}
+          onChange={choosePageWidth}
+        />
+      </Field>
+      {differs ? (
+        <div className="page-doc-actions">
+          <Button variant="outline" size="sm" onClick={useWidthForAll}>
+            Use for all documents
+          </Button>
+          <Button variant="ghost" size="sm" onClick={resetDocWidth}>
+            Reset
+          </Button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/**
+ * The Page panel (preferences design §4.3): Style, Text size, Width and
+ * Spacing for all documents, then the outline and reading mode. On a
+ * library host (`lib/prefs/doc-width.ts`) the popover starts with THIS
+ * DOCUMENT, whose Width replaces the app-wide one. Every change applies at once through the prefs store
  * (`page-choices.ts`), never through the editor.
  *
  * Settings › Page (P2.9b, `scope` set) shows the same choices for every
@@ -256,6 +348,9 @@ export function PagePanel({
   const [pageSettings] = useState(() => (scope ? null : pageSettingsOpener()));
   const custom = !classic && Object.keys(page).length > 1;
   const width = pageWidthOf(page);
+  const doc = useDocWidth();
+  // Settings sets the default only; the popover, this document's width.
+  const perDocument = !scope && doc.docId !== null;
   const ids = {
     scope: useId(),
     style: useId(),
@@ -275,8 +370,17 @@ export function PagePanel({
   const stylesRef = useRef<HTMLDivElement>(null);
   return (
     <div className="page-panel">
+      {perDocument ? (
+        <>
+          <ThisDocument own={doc.own} fallback={width} />
+          <hr className="page-separator" />
+          <h3 className="page-section-title">All documents</h3>
+        </>
+      ) : null}
       <p id={ids.scope} className="page-hint page-scope">
-        {REMEMBER ? (scope ?? SCOPE_LINE) : NOT_SAVED_LINE}
+        {REMEMBER
+          ? (scope ?? (DESKTOP ? COMPUTER_SCOPE_LINE : SCOPE_LINE))
+          : NOT_SAVED_LINE}
       </p>
       {classic ? <p className="page-classic">{CLASSIC_LINE}</p> : null}
 
@@ -323,22 +427,25 @@ export function PagePanel({
 
       <TextSizeStepper size={knobs?.size ?? CLASSIC_TEXT_SIZE} />
 
-      {/* Phones never show it: below 640 px the page fills the width. */}
-      <Field
-        labelId={ids.width}
-        hintId={ids.widthHint}
-        label="Width"
-        hint={width ? WIDTH_HINTS[width] : undefined}
-        className="page-width-field"
-      >
-        <Segmented
-          labelledBy={ids.width}
-          describedBy={width ? ids.widthHint : undefined}
-          value={width}
-          options={WIDTH_OPTIONS}
-          onChange={(next) => choosePageKnob("width", next)}
-        />
-      </Field>
+      {/* Phones never show it: below 640 px the page fills the width. On a
+          library host it is this document's, above. */}
+      {perDocument ? null : (
+        <Field
+          labelId={ids.width}
+          hintId={ids.widthHint}
+          label="Width"
+          hint={width ? WIDTH_HINTS[width] : undefined}
+          className="page-width-field"
+        >
+          <Segmented
+            labelledBy={ids.width}
+            describedBy={width ? ids.widthHint : undefined}
+            value={width}
+            options={WIDTH_OPTIONS}
+            onChange={(next) => choosePageKnob("width", next)}
+          />
+        </Field>
+      )}
 
       <button
         type="button"
@@ -428,7 +535,7 @@ export function PagePanel({
           labelId={ids.reading}
           hintId={ids.readingHint}
           label="Reading mode"
-          hint="Read without changing anything. For this tab only."
+          hint={`Read without changing anything. For this ${DESKTOP ? "window" : "tab"} only.`}
           inline
         >
           <PageSwitch

@@ -45,7 +45,6 @@ import {
 } from "@/components/library/library-context";
 import { LibraryList, placeTitle } from "@/components/library/library-list";
 import { LibrarySidebar } from "@/components/library/library-sidebar";
-import { PageFrame } from "@/components/prefs/page-frame";
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import { announce } from "@/lib/announce";
 import { FileTextIcon } from "@/lib/icons";
@@ -55,12 +54,14 @@ import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
 import type { LibraryIndex } from "@/lib/platform/document-index";
+import { subscribeDocWidths } from "@/lib/prefs/doc-width";
 import { subscribePrefs } from "@/lib/prefs/store-web";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { subscribeChoices } from "@/lib/remembered-choice";
 import { isMac } from "@/lib/shortcuts";
 
 import { DesktopTitlebar } from "./desktop-titlebar";
+import { DocPageFrame } from "./doc-page-frame";
 import type { ImportProblem } from "./file-actions";
 import type { OpenOutcome } from "./restore-version";
 import {
@@ -569,6 +570,8 @@ function useNativeMenu(
     report();
     const offPrefs = subscribePrefs(report);
     const offChoices = subscribeChoices(report);
+    // This document's own width (Page Width ▸ checks it).
+    const offWidths = subscribeDocWidths(report);
     // Reading mode is an attribute on <html> (`lib/prefs/reading-mode`).
     const observer = new MutationObserver(report);
     observer.observe(document.documentElement, {
@@ -578,6 +581,7 @@ function useNativeMenu(
     return () => {
       offPrefs();
       offChoices();
+      offWidths();
       observer.disconnect();
     };
   }, [chrome, hasDoc, sidebarShown, canImport]);
@@ -749,7 +753,7 @@ function MainArea({
         {/* Binds the editor to its document for Restore This Version
             (`restore-version.ts`); `display: contents` keeps the layout. */}
         <div className="dk-doc" data-document-id={view.id}>
-          <PageFrame>
+          <DocPageFrame docId={view.id}>
             {({ readOnly, outlineOverlay }) => (
               <DocumentEditor
                 key={view.id}
@@ -759,7 +763,7 @@ function MainArea({
                 images={images}
               />
             )}
-          </PageFrame>
+          </DocPageFrame>
         </div>
       </>
     );

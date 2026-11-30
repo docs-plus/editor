@@ -6,10 +6,13 @@
  * presses Alt+/ the store is usually there already and the palette chunk
  * carries none of it (contract A7's 20 KB gz).
  */
+export { docWidthTarget } from "@/lib/prefs/doc-width";
 export {
   choosePage,
   choosePageKnob,
+  choosePageWidth,
   currentPageWidth,
+  shownPageWidth,
   stepPageTextSize,
 } from "@/lib/prefs/page-choices";
 export { isReadingMode, setReadingMode } from "@/lib/prefs/reading-mode";

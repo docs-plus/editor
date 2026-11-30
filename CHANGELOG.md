@@ -9,6 +9,24 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: a page width per document
+
+#### Added
+
+- **Desktop (preferences §4.3, §5.8):** a document can keep a page width of
+  its own. The Page popover now starts with **This document**: its Width
+  sets this document only, with "Wider than your default." (or Narrower,
+  or Full), **Use for all documents** (the default becomes it) and
+  **Reset**. View › Page Width, ⋯ › View › Page width and the palette's
+  Page width set this document too; the palette adds Default page width.
+  The width lives in the library's `doc_view` table, written through a new
+  guarded IPC channel (`view.setWidth`, only by the window that holds the
+  document) and read before the editor mounts, so the page never jumps and
+  the width survives a relaunch. Choosing the default's width removes the
+  override. The web is unchanged: the sandbox keeps one app-wide width.
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
 ### Palette: every page and view preference
 
 #### Added

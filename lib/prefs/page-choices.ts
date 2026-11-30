@@ -1,4 +1,5 @@
 import { announce } from "@/lib/announce";
+import { docWidthOf, docWidthTarget, setDocWidth } from "@/lib/prefs/doc-width";
 import { startPrefsRuntime } from "@/lib/prefs/runtime";
 import {
   effectivePage,
@@ -58,3 +59,54 @@ export const pageWidthOf = (page: PageState): PageWidth | null =>
 /** The width in effect now (⋯ › Page width reads it when it opens). */
 export const currentPageWidth = (): PageWidth | null =>
   pageWidthOf(getPrefs().page);
+
+/** Said when the library refused a document's width (it was put back). */
+export const DOC_WIDTH_FAILED = "Couldn’t save this document’s width.";
+
+const saveDocWidth = (docId: string, width: PageWidth | null) =>
+  setDocWidth(docId, width).catch(() => announce(DOC_WIDTH_FAILED));
+
+/**
+ * The shown document's own width on a library host (§2.1 row 8), else
+ * null: it follows the default.
+ */
+export function ownPageWidth(): PageWidth | null {
+  const docId = docWidthTarget();
+  return docId ? (docWidthOf(docId) ?? null) : null;
+}
+
+/** The width the page shows: its own, else the default. */
+export const shownPageWidth = (): PageWidth | null =>
+  ownPageWidth() ?? currentPageWidth();
+
+/**
+ * Width (§4.3 "Width semantics"): on a library host it is this document's,
+ * and choosing the default's value removes the override (§5.8 "Never
+ * written by default"); elsewhere it is the default.
+ */
+export function choosePageWidth(width: PageWidth): void {
+  const docId = docWidthTarget();
+  if (!docId) {
+    choosePageKnob("width", width);
+    return;
+  }
+  void saveDocWidth(docId, width === currentPageWidth() ? null : width);
+}
+
+/**
+ * "Use for all documents" (§5.8): the default becomes this document's
+ * width, and its own width goes. Other documents with their own keep it.
+ */
+export function useWidthForAll(): void {
+  const docId = docWidthTarget();
+  const own = ownPageWidth();
+  if (!docId || !own) return;
+  choosePageKnob("width", own);
+  void saveDocWidth(docId, null);
+}
+
+/** "Reset": this document follows the default again. */
+export function resetDocWidth(): void {
+  const docId = docWidthTarget();
+  if (docId) void saveDocWidth(docId, null);
+}

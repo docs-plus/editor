@@ -85,6 +85,7 @@ describe("prefs actions", () => {
       "prefs.textSizeReset",
       "prefs.pageStyle",
       "prefs.pageWidth",
+      "prefs.defaultPageWidth",
       "prefs.font",
       "prefs.spacing",
       "prefs.letters",
@@ -121,6 +122,7 @@ describe("prefs actions", () => {
     for (const id of [
       "prefs.pageStyle",
       "prefs.pageWidth",
+      "prefs.defaultPageWidth",
       "prefs.font",
       "prefs.spacing",
       "prefs.letters",
