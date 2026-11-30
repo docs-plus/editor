@@ -114,8 +114,11 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   (with Q7's 34 B) + 837 = 3,127 on #220's own branch.
  * - The status pill's placement map and `shell` placement (#212, desktop
  *   library gaps): +1 B (+16,662 B → +16,663 B, clean A/B builds).
+ * - Paste rule refactor (`replaySlice`): +3 B with no editor code; the
+ *   editor's loader list names the lazy rule chunk, whose content hash
+ *   changed (+19,882 → +19,885 B on main at c57b825, clean A/B builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 5_117;
+export const EDITOR_CHUNK_LEDGER_BYTES = 5_120;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
