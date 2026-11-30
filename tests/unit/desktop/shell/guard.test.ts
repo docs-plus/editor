@@ -26,11 +26,7 @@ import {
   LIBRARY_OPS,
   type LibraryChannel,
 } from "@/desktop/shared/ipc-contract";
-import {
-  MAX_BATCH_BYTES,
-  MAX_LIBRARY_ITEMS,
-  MAX_SNIPPET_IDS,
-} from "@/desktop/shared/limits";
+import { MAX_BATCH_BYTES } from "@/desktop/shared/limits";
 import { STORAGE_ERROR_CODES } from "@/desktop/storage/engine/errors";
 import { UPDATE_ORIGINS } from "@/lib/platform/doc-store";
 
@@ -324,6 +320,13 @@ const TEMPLATES: Record<LibraryChannel, () => Record<string, unknown>> = {
   "index.searchHeadings": () => ({ query: "q4" }),
 };
 
+/**
+ * The oracle's own caps, written out (not imported from limits.ts), so a
+ * raised limit fails here instead of moving the check with it.
+ */
+const ROWS_MAX = 10_000;
+const SNIPPET_IDS_MAX = 2_000;
+
 const ID_KEYS = new Set(["id", "docId", "tagId", "fromId", "intoId"]);
 const NULLABLE_ID_KEYS = new Set(["folderId", "parentId"]);
 const CAPS: Record<string, number> = {
@@ -355,7 +358,7 @@ function outOfBounds(
 ): string | null {
   const walk = (node: unknown, shape: unknown, path: string): string | null => {
     if (Array.isArray(node)) {
-      const max = path === "ids" ? MAX_SNIPPET_IDS : MAX_LIBRARY_ITEMS;
+      const max = path === "ids" ? SNIPPET_IDS_MAX : ROWS_MAX;
       if (node.length > max) return `${path}: ${node.length} items`;
       const keys = node.map((item) =>
         typeof item === "string"
@@ -431,7 +434,7 @@ function mutateOnce(value: unknown, next: () => number): unknown {
     const pick = Math.floor(next() * 4);
     if (pick === 0 && value.length > 0) return [...value, value[0]];
     if (pick === 1 && value.length > 0)
-      return Array.from({ length: MAX_LIBRARY_ITEMS + 1 }, (_, at) =>
+      return Array.from({ length: ROWS_MAX + 1 }, (_, at) =>
         typeof value[0] === "string"
           ? `x-${at}`
           : { ...(value[0] as object), id: `x-${at}` },
