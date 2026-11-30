@@ -387,3 +387,49 @@ describe("web doc session: flush requests", () => {
     expect(await b.session.requestFlush("other", 20)).toBe(false);
   });
 });
+
+describe("web doc session: rename (G4)", () => {
+  const setTitle = (doc: Y.Doc, title: string) => {
+    const text = doc.getText("title");
+    text.delete(0, text.length);
+    text.insert(0, title);
+  };
+
+  function tabWithTitles(browser: Browser) {
+    const session = createWebDocSession({
+      store: browser.library.connect(),
+      locks: browser.locks,
+      channels: browser.hub.factory,
+      lifecycle: new FakeLifecycle(),
+      scheduleIdle: (fn) => setTimeout(fn, 0),
+      setTitle,
+    });
+    sessions.push(session);
+    return session;
+  }
+
+  it("renames a closed document by opening it here", async () => {
+    const browser = await browserWithCleanup();
+    const session = tabWithTitles(browser);
+    await session.rename("doc", "Renamed");
+    const reader = browser.library.connect() as IdbDocStore;
+    const loaded = await reader.load("doc");
+    const doc = new Y.Doc();
+    for (const update of loaded.updates) Y.applyUpdate(doc, update);
+    if (loaded.snapshot) Y.applyUpdate(doc, loaded.snapshot);
+    expect(doc.getText("title").toString()).toBe("Renamed");
+  });
+
+  it("asks the writer tab to rename a document it edits", async () => {
+    const browser = await browserWithCleanup();
+    const writer = tabWithTitles(browser);
+    const handle = writer.open("doc");
+    await until(() => handle.getState().ready);
+    const other = tabWithTitles(browser);
+    await other.rename("doc", "From the sidebar");
+    await until(
+      () => handle.doc.getText("title").toString() === "From the sidebar",
+      "writer renamed",
+    );
+  });
+});
