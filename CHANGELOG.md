@@ -9,6 +9,39 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web Download P2.10: save a document as .tinydoc or .md
+
+The web gets its offline way into the library and the desktop app
+(local-first design P2.10, web library §5.2). Download makes the file in the
+browser, with no server request, from a lazy chunk prefetched when ⋯ opens.
+Against this branch's base (#209 and #210 merged; clean builds, gzipped),
+the editor chunk group grows 69 B (394,791 → 394,860 B): two more
+registry stubs. That is a D23 ledger line (`EDITOR_CHUNK_LEDGER_BYTES` 2,500
+→ 2,569 B). The desktop build has no Download and its editor chunk
+group is unchanged.
+
+#### Added
+
+- **Editor:** ⋯ › Document › Download ▸ with TinyDocy document (.tinydoc)
+  and Markdown (.md), on the web. The `.tinydoc` is the shared `TINYDOC2`
+  file (`lib/tinydoc/format.ts`, seam S8: `v: 2`, `minReader: 2`,
+  `enc: null`) with the whole document state and a new lineage. The
+  desktop's import reads it back as the same document. The `.md` is the
+  Markdown export with front matter, written by the open editor and
+  byte-identical to the desktop export. Both are named from the title by
+  the shared filename rule ("Q4: plan/notes" → `Q4 plan notes.md`), and
+  the status pill says "Downloaded “Q4 plan notes.md”.".
+- **Editor:** the palette lists Download .tinydoc and Download .md under
+  View; the phone's Aa sheet lists them in its Document section. Both work
+  in a read-only document.
+
+#### Changed
+
+- **Export:** the Markdown export's renderers moved to
+  `lib/headless/markdown-render.ts`, so the headless schema and the open
+  editor share them. It no longer ends with blank lines when a document
+  ends in a list or table (the editor's trailing empty paragraph).
+
 ### P2.12 surfaces: block move and duplicate, word count, print, and the Markdown paste hint
 
 The P2.12 engines that were already merged now have their entry points on

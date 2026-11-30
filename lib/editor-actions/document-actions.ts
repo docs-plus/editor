@@ -10,10 +10,12 @@ import type {
 } from "@/lib/editor-actions/types";
 
 /**
- * P2.12's surfaces (details spec §5 E3, E4, E6), contract A23. Prefixes
+ * P2.12's surfaces (details spec §5 E3, E4, E6) and P2.10's web Download,
+ * contract A23. Prefixes
  * `block.` (Format in the palette) and `document.` (View; they change
  * nothing). Only the ids and labels are in the editor chunk: what each
- * action checks and does (the block-move engine, word count, print), its
+ * action checks and does (the block-move engine, word count, download,
+ * print), its
  * icon, keywords and shortcut come from `document-actions-body.ts`, which
  * the lazy surfaces that list them (⋯, the palette, the phone sheet)
  * import, as `style-lift.ts` does for the text styles. Until a surface
@@ -25,6 +27,8 @@ export type DocumentActionId =
   | "block.moveDown"
   | "block.duplicate"
   | "document.wordCount"
+  | "document.downloadTinydoc"
+  | "document.downloadMarkdown"
   | "document.print";
 
 export interface DocumentActionBody {
@@ -35,12 +39,15 @@ export interface DocumentActionBody {
   shortcut?: KeyCombo;
 }
 
-let bodies: Record<DocumentActionId, DocumentActionBody> | undefined;
+type Bodies = Partial<Record<DocumentActionId, DocumentActionBody>>;
 
-/** Installs the lazy half (`document-actions-body.ts`). */
-export function setDocumentActionBodies(
-  next: Record<DocumentActionId, DocumentActionBody>,
-): void {
+let bodies: Bodies | undefined;
+
+/**
+ * Installs the lazy half (`document-actions-body.ts`). An id it leaves out
+ * stays unoffered (Download in the desktop build).
+ */
+export function setDocumentActionBodies(next: Bodies): void {
   bodies = next;
 }
 
@@ -77,5 +84,12 @@ export const documentActions: readonly AnyAction[] = [
   documentAction("block.moveDown", "Move block down", "format"),
   documentAction("block.duplicate", "Duplicate block", "format"),
   documentAction("document.wordCount", "Word count", "view", false),
+  documentAction(
+    "document.downloadTinydoc",
+    "Download .tinydoc",
+    "view",
+    false,
+  ),
+  documentAction("document.downloadMarkdown", "Download .md", "view", false),
   documentAction("document.print", "Print…", "view", false),
 ];

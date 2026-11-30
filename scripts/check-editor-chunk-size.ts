@@ -69,7 +69,11 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * P2.12 surfaces 238 (the
  * five `block.` / `document.` registry stubs, ids and labels only, their
  * bodies lazy; measured against `integrate/wave-1-batch` bcaf3d6
- * 394,550 → 394,788 B, clean builds).
+ * 394,550 → 394,788 B, clean builds), P2.10 web Download 69 (two
+ * `document.` stubs; the `.md` is written by the open editor with the
+ * export's renderers, so the download chunk shares no module with this
+ * group; measured against b9458f6 394,791 → 394,860 B, clean builds; the
+ * desktop build has no Download).
  *
  * #168 security allowlist: +145 B (84a9458 → +16,130 B; #168 → +16,275 B).
  * A security exemption, coordinator-approved 2026-11-22, outside the
@@ -93,7 +97,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - The status pill's placement map and `shell` placement (#212, desktop
  *   library gaps): +1 B (+16,662 B → +16,663 B, clean A/B builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 3_516;
+export const EDITOR_CHUNK_LEDGER_BYTES = 3_585;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

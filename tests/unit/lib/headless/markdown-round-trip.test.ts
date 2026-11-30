@@ -557,6 +557,20 @@ describe("exportMarkdown", () => {
     expect(markdown).not.toContain("s3cr3t-token");
   });
 
+  // The body loses only the trailing node's newlines: a trailing no-break
+  // or ideographic space is content (`trimEnd()` would drop it).
+  for (const [name, space] of [
+    ["no-break", "\u00a0"],
+    ["ideographic", "\u3000"],
+  ]) {
+    it(`keeps the ${name} space that ends the document`, () => {
+      const doc = paragraphs(`x${space}`);
+      const { markdown, imported } = roundTrip(doc);
+      expect(markdown.endsWith(`x${space}\n`)).toBe(true);
+      expect(canonical(imported.doc)).toEqual(canonical(doc));
+    });
+  }
+
   it("exports a never-opened (empty) document", () => {
     expect(exportMarkdown(new Y.Doc(), { tags: [] })).toBe(
       '---\ntitle: ""\ntags: []\n---\n',

@@ -3,26 +3,10 @@ import { MarkdownManager } from "@tiptap/markdown";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { Marked, type marked } from "marked";
 
+import { escapeHighlightSyntax } from "./markdown-render";
 import { buildHeadlessSchemaExtensions } from "./schema-extensions";
 
 let manager: MarkdownManager | null = null;
-
-/** The manager's text escaper: a private method of @tiptap/markdown 3.x. */
-interface TextEscaper {
-  escapeMarkdownSyntax(text: string): string;
-}
-
-/**
- * Adds `=` runs to the characters the manager escapes in text: `==x==` is
- * the highlight syntax, so literal text would come back highlighted. The
- * round-trip tests fail if an upgrade renames the method.
- */
-function escapeHighlightSyntax(target: MarkdownManager): void {
-  const escaper = target as unknown as TextEscaper;
-  const escapeText = escaper.escapeMarkdownSyntax.bind(target);
-  escaper.escapeMarkdownSyntax = (text) =>
-    escapeText(text).replace(/={2,}/g, (run) => run.replace(/=/g, "\\="));
-}
 
 /**
  * One Markdown manager over the headless extensions, with its own `marked`

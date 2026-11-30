@@ -1,7 +1,7 @@
 "use client";
 
 import type { Editor } from "@tiptap/react";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 
 import { ThemeToggle } from "@/components/document-editor/theme-toggle";
 import { ActionButton } from "@/components/smart-toolbar/action-button";
@@ -13,13 +13,13 @@ import { useActionView } from "@/hooks/use-editor-context";
 import { announceLater } from "@/lib/announce-later";
 import { CODE_LANGUAGES } from "@/lib/code-language";
 import { editorActions } from "@/lib/editor-actions";
+// Installs Block and Document's checks and runs (P2.12) in the registry.
+import { prefetchDownload } from "@/lib/editor-actions/document-actions-body";
 import { runAction } from "@/lib/editor-actions/registry";
 import type { ContextKind } from "@/lib/editor-actions/types";
 import { ChevronRightIcon, FileTextIcon } from "@/lib/icons";
 import { PAGE_LOAD_FAILED } from "@/lib/prefs/page-copy";
 import type { RecentColor } from "@/lib/remembered-choice";
-// Installs Block and Document's checks and runs (P2.12) in the registry.
-import "@/lib/editor-actions/document-actions-body";
 // Installs the per-item lift behind the text styles (spec §7.2) in the
 // registry, keeping it out of the editor chunk (`core/blocks.ts`).
 import "@/lib/editor-actions/style-lift";
@@ -43,8 +43,20 @@ const MORE_HEADING_IDS = [
 const BLOCK_IDS = ["list.bullet", "list.ordered", "list.task", "insert.quote"];
 /** Block (details spec E4: menu only, so phones lose nothing). */
 const BLOCK_MOVE_IDS = ["block.moveUp", "block.moveDown", "block.duplicate"];
-/** Document (E3, E6): each opens over the page, so the sheet closes first. */
-const DOCUMENT_IDS = ["document.wordCount", "document.print"];
+/**
+ * Document (E3, P2.10, E6): each opens over the page or saves a file, so
+ * the sheet closes first. Download is the web's only (the desktop session
+ * refuses downloads until managed export, P2.8); folded at build time.
+ */
+const DOCUMENT_IDS =
+  process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
+    ? ["document.wordCount", "document.print"]
+    : [
+        "document.wordCount",
+        "document.downloadTinydoc",
+        "document.downloadMarkdown",
+        "document.print",
+      ];
 const ALIGN_IDS = [
   "align.left",
   "align.center",
@@ -324,7 +336,7 @@ function PageRow({ onClose }: { onClose: () => void }) {
  * tools (below 360px), Your formats, Size, Align, Block (move up, move
  * down, duplicate), More (Redo below 404px, Outdent, underline,
  * strikethrough, clear formatting, Link, Theme, Page) and Document (Word
- * count, Print). Every formatting control is a registry action (`ActionButton`,
+ * count, Download as .tinydoc and .md on the web, Print). Every formatting control is a registry action (`ActionButton`,
  * `FontSizeStepper` over `size.*`, `ColorPanel` over `color.*`), so the
  * reasons (title, headings, code, read-only) and `aria-pressed` states are
  * the row's. Part of the phone bar's lazy chunk (contract A9).
@@ -343,6 +355,8 @@ export function FormatSheetBody({
   /** M3, read by the bar (ready before the sheet opens); frozen while open. */
   recent: readonly RecentColor[];
 }) {
+  // Download's chunk on idle, so the Document section works offline.
+  useEffect(prefetchDownload, []);
   return (
     <div className="st-sheet-body">
       <StyleSection editor={editor} />

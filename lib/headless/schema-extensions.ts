@@ -1,8 +1,7 @@
 import { Hyperlink } from "@docs.plus/extension-hyperlink";
 import { HyperMultimediaKit } from "@docs.plus/extension-hypermultimedia";
 import { InlineCode } from "@docs.plus/extension-inline-code";
-import { type AnyExtension, type JSONContent, Node } from "@tiptap/core";
-import { Code } from "@tiptap/extension-code";
+import { type AnyExtension, Node } from "@tiptap/core";
 import { CodeBlock } from "@tiptap/extension-code-block";
 import { Heading } from "@tiptap/extension-heading";
 import { HorizontalRule } from "@tiptap/extension-horizontal-rule";
@@ -21,14 +20,13 @@ import { FontSize, TextColor } from "@/extensions/text-style-marks";
 import { TitleDocument } from "@/extensions/title-document";
 import { TokenHighlight } from "@/extensions/token-highlight";
 
-/** Same gate as `lib/code-language.ts`, which imports the editor's action modules. */
-const SAFE_CODE_LANGUAGE = /^[A-Za-z0-9_+#.-]{1,40}$/;
+import {
+  MARKDOWN_RENDER_OVERRIDES,
+  sanitizeCodeLanguage,
+} from "./markdown-render";
 
-function sanitizeCodeLanguage(value: unknown): string | null {
-  return typeof value === "string" && SAFE_CODE_LANGUAGE.test(value)
-    ? value
-    : null;
-}
+// Kept importable from here, where they were first defined.
+export { escapeParagraphLines, unmergeTable } from "./markdown-render";
 
 /** First word of a fence info string (```` ```ts title="a.ts" ````). */
 function languageFromInfoString(info: unknown): string | null {
@@ -71,141 +69,25 @@ const HeadlessCodeBlock = CodeBlock.extend({
     );
   },
 
-  // The stock renderer always fences with three backticks, so code holding
-  // a ``` line ends the block early. The fence here is longer than any
-  // backtick run in the code.
-  renderMarkdown(node, helpers) {
-    const language = sanitizeCodeLanguage(node.attrs?.language) ?? "";
-    const code = node.content ? helpers.renderChildren(node.content) : "";
-    const longest = Math.max(
-      0,
-      ...(code.match(/`+/g) ?? []).map((run) => run.length),
-    );
-    const fence = "`".repeat(Math.max(3, longest + 1));
-    return `${fence}${language}\n${code}\n${fence}`;
-  },
+  ...MARKDOWN_RENDER_OVERRIDES.codeBlock,
 });
 
-/** Block syntax a paragraph line must not start with (CommonMark §4–5). */
-const BLOCK_START =
-  /^(#{1,6}(?=[ \t]|$)|>|[-+*](?=[ \t]|$)|\d{1,9}[.)](?=[ \t]|$)|=+[ \t]*$|([-*_])(?:[ \t]*\2){2,}[ \t]*$)/;
+// The renderers the export makes safe to read back, shared with web
+// Download's live serializer (`markdown-render.ts`).
+const HeadlessParagraph = Paragraph.extend(MARKDOWN_RENDER_OVERRIDES.paragraph);
 
-/**
- * A paragraph's Markdown with each line made safe to parse back as text:
- * leading spaces and tabs become character references (CommonMark strips
- * them, and four make an indented code block), and a leading block marker
- * (`# `, `- `, `1. `, `>`, `---`, `===`) is backslash-escaped.
- */
-export function escapeParagraphLines(markdown: string): string {
-  return markdown
-    .split("\n")
-    .map((line) => {
-      const indent = /^[ \t]*/.exec(line)?.[0] ?? "";
-      const rest = line.slice(indent.length);
-      const safeIndent = indent.replace(/ /g, "&#32;").replace(/\t/g, "&#9;");
-      if (!BLOCK_START.test(rest)) return safeIndent + rest;
-      // An ordered-list marker is escaped at its `.` or `)`.
-      const ordered = /^(\d{1,9})([.)])/.exec(rest);
-      return ordered
-        ? `${safeIndent}${ordered[1]}\\${ordered[2]}${rest.slice(ordered[0].length)}`
-        : `${safeIndent}\\${rest}`;
-    })
-    .join("\n");
-}
+const HeadlessHeading = Heading.extend(MARKDOWN_RENDER_OVERRIDES.heading);
 
-const HeadlessParagraph = Paragraph.extend({
-  renderMarkdown(node, helpers, context) {
-    return escapeParagraphLines(this.parent?.(node, helpers, context) ?? "");
-  },
-});
-
-/**
- * A heading is one line in Markdown: a hard break would end it, so it
- * becomes a space (as in the document's title everywhere else). A heading
- * ending in ` #` would lose those characters: Markdown reads them as an
- * optional closing sequence.
- */
-const HeadlessHeading = Heading.extend({
-  renderMarkdown(node, helpers, context) {
-    const content = node.content?.map((child) =>
-      child.type === "hardBreak"
-        ? { type: "text", text: " ", marks: child.marks }
-        : child,
-    );
-    return (
-      this.parent?.({ ...node, content }, helpers, context) ?? ""
-    ).replace(/([ \t])(#+)([ \t]*)$/, "$1\\$2$3");
-  },
-});
-
-const emptyCell = (type: string | undefined): JSONContent => ({
-  type,
-  content: [{ type: "paragraph" }],
-});
-
-/**
- * The table on a full grid: every cell spans one row and one column, and
- * the places a merged cell covered hold empty cells. The stock renderer
- * pads short rows at their end, so a cell spanning rows would shift the
- * cells below it left.
- */
-export function unmergeTable(table: JSONContent): JSONContent {
-  const rows = table.content ?? [];
-  const covered = rows.map(() => new Map<number, string | undefined>());
-  const content = rows.map((row, r) => {
-    const cells: JSONContent[] = [];
-    let col = 0;
-    const fillCovered = () => {
-      while (covered[r].has(col)) {
-        cells.push(emptyCell(covered[r].get(col)));
-        col += 1;
-      }
-    };
-    for (const cell of row.content ?? []) {
-      fillCovered();
-      const colspan = Math.max(1, Number(cell.attrs?.colspan) || 1);
-      const rowspan = Math.max(1, Number(cell.attrs?.rowspan) || 1);
-      cells.push({ ...cell, attrs: { ...cell.attrs, colspan: 1, rowspan: 1 } });
-      for (let c = 1; c < colspan; c += 1) cells.push(emptyCell(cell.type));
-      for (
-        let below = 1;
-        below < rowspan && r + below < rows.length;
-        below += 1
-      ) {
-        for (let c = 0; c < colspan; c += 1) {
-          covered[r + below].set(col + c, cell.type);
-        }
-      }
-      col += colspan;
-    }
-    fillCovered();
-    return { ...row, content: cells };
-  });
-  return { ...table, content };
-}
-
-/**
- * Tables go out on a full grid (`unmergeTable`), and without the stock
- * renderer's leading and trailing newline, which at the end of a document
- * reads back as an extra empty paragraph.
- */
-const HeadlessTable = Table.extend({
-  renderMarkdown(node, helpers, context) {
-    return (this.parent?.(unmergeTable(node), helpers, context) ?? "").replace(
-      /^\n+|\n+$/g,
-      "",
-    );
-  },
-});
+const HeadlessTable = Table.extend(MARKDOWN_RENDER_OVERRIDES.table);
 
 /**
  * `@docs.plus` inline code wraps its text in single backticks, so a
  * backtick inside ends the span. Tiptap's own code mark picks a fence the
  * text does not contain.
  */
-const HeadlessInlineCode = InlineCode.extend({
-  renderMarkdown: Code.config.renderMarkdown,
-});
+const HeadlessInlineCode = InlineCode.extend(
+  MARKDOWN_RENDER_OVERRIDES.inlineCode,
+);
 
 /**
  * The editor's upload placeholder without its React node view. It exists
@@ -235,7 +117,7 @@ const HeadlessImageUpload = Node.create({
     return ["div", { "data-type": "image-upload", ...HTMLAttributes }];
   },
 
-  renderMarkdown: () => "",
+  ...MARKDOWN_RENDER_OVERRIDES.imageUpload,
 });
 
 /**
@@ -243,24 +125,19 @@ const HeadlessImageUpload = Node.create({
  * `Document`, whose Markdown renderer joins the blocks; without it the
  * blocks run together.
  */
-const HeadlessTitleDocument = TitleDocument.extend({
-  renderMarkdown: (node, helpers) =>
-    node.content ? helpers.renderChildren(node.content, "\n\n") : "",
-});
+const HeadlessTitleDocument = TitleDocument.extend(
+  MARKDOWN_RENDER_OVERRIDES.doc,
+);
 
 /**
  * Superscript and subscript have no Markdown form; HTML keeps them in GFM
  * renderers, and the import path's HTML step parses them back.
  */
-const HeadlessSuperscript = Superscript.extend({
-  renderMarkdown: (node, helpers) =>
-    `<sup>${helpers.renderChildren(node.content ?? [])}</sup>`,
-});
+const HeadlessSuperscript = Superscript.extend(
+  MARKDOWN_RENDER_OVERRIDES.superscript,
+);
 
-const HeadlessSubscript = Subscript.extend({
-  renderMarkdown: (node, helpers) =>
-    `<sub>${helpers.renderChildren(node.content ?? [])}</sub>`,
-});
+const HeadlessSubscript = Subscript.extend(MARKDOWN_RENDER_OVERRIDES.subscript);
 
 /**
  * The editor's schema, from the extensions in
