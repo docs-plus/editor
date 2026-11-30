@@ -132,7 +132,10 @@ async function phoneWidth(launched: Launched, settings: Page) {
     await settings.evaluate(
       () =>
         document.scrollingElement !== null &&
-        document.scrollingElement.scrollWidth <= window.innerWidth,
+        document.scrollingElement.scrollWidth <= window.innerWidth &&
+        [...document.querySelectorAll<HTMLElement>(".st-pane")].every(
+          (pane) => pane.scrollWidth <= pane.clientWidth,
+        ),
     ),
   ).toBe(true);
 }
@@ -381,6 +384,114 @@ test("the page can't hand Restore from backup a path", async () => {
   const fromDocument = await doc.evaluate(async () => {
     const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
     const result = await t.invoke("backup.restore", {});
+    return result.ok ? "ok" : result.error?.code;
+  });
+  expect(fromDocument).toBe("forbidden");
+});
+
+/** Empty documents, through the bridge (main → worker), retried when rate-limited. */
+function createDocs(page: Page, count: number): Promise<void> {
+  return page.evaluate(async (n) => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    for (let i = 0; i < n; i += 1) {
+      const id = crypto.randomUUID();
+      for (;;) {
+        const answer = await t.invoke("index.createDoc", {
+          id,
+          title: `Note ${i}`,
+        });
+        if (answer.ok) break;
+        if (answer.error?.code !== "rate_limited")
+          throw new Error(answer.error?.code);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+    }
+  }, count);
+}
+
+test("Export all… writes every document to a new folder, with progress and a summary", async () => {
+  current = await launch();
+  const launched = current;
+  const doc = await documentWindow(launched);
+  await write(doc, "Q4 plan", "Ship the desktop app.");
+  const settings = await openStorage(launched);
+  const parent = mkdtempSync(join(tmpdir(), "tinydocy-export-"));
+
+  // The library's folder is refused before anything is written.
+  await stubFolder(launched.app, join(launched.userData, "library"));
+  await settings.getByRole("button", { name: "Export all…" }).click();
+  await expect(settings.locator(".st-error")).toHaveText(
+    "Choose a folder outside TinyDocy's library.",
+  );
+
+  await stubFolder(launched.app, parent);
+  await settings.getByRole("button", { name: "Export all…" }).click();
+  const status = settings.getByTestId("export-status");
+  await expect(status).toHaveAttribute("data-outcome", "done", {
+    timeout: 30_000,
+  });
+  const [folderName] = readdirSync(parent);
+  expect(folderName).toMatch(/^TinyDocy Export \d{1,2} [A-Z][a-z]{2}$/);
+  await expect(status).toHaveText(
+    new RegExp(`^Exported \\d+ documents? to .*${folderName}\\.$`),
+  );
+  const files = readdirSync(join(parent, folderName));
+  expect(files).toContain("Q4 plan.md");
+  expect(files).toContain("Q4 plan.tinydoc");
+  expect(
+    readFileSync(join(parent, folderName, "Q4 plan.md"), "utf8"),
+  ).toContain("Ship the desktop app.");
+  await expect(
+    settings.getByRole("button", { name: /^Show in/ }).last(),
+  ).toBeVisible();
+  await status.scrollIntoViewIfNeeded();
+  await shot(settings, "export-storage-light");
+
+  // A long export shows determinate progress and stops on Cancel.
+  await createDocs(doc, 600);
+  await stubFolder(launched.app, parent);
+  await settings.getByRole("button", { name: "Export all…" }).click();
+  const progress = settings.getByRole("progressbar", { name: "Export all" });
+  await expect(progress).toBeVisible({ timeout: 10_000 });
+  await expect(status).toHaveText(/^Exporting \d+ of 601…$/);
+  await shot(settings, "export-storage-progress-light");
+  await settings.getByRole("button", { name: "Cancel" }).click();
+  await expect(status).toHaveAttribute("data-outcome", "cancelled", {
+    timeout: 30_000,
+  });
+  await expect(status).toHaveText(
+    /^Export stopped\. \d+ of 601 documents were exported to .*\(2\)\.$/,
+  );
+  await expect(progress).toBeHidden();
+  const second = readdirSync(parent).find((name) => name.endsWith("(2)"));
+  expect(second).toBeTruthy();
+  expect(readdirSync(join(parent, second as string)).length).toBeLessThan(
+    2 * 601,
+  );
+  await settings.getByRole("tab", { name: "General" }).click();
+  await settings.getByRole("radio", { name: "Dark" }).click();
+  await settings.getByRole("tab", { name: "Storage" }).click();
+  await status.scrollIntoViewIfNeeded();
+  await shot(settings, "export-storage-dark");
+  await phoneWidth(launched, settings);
+  await status.scrollIntoViewIfNeeded();
+  await shot(settings, "export-storage-dark-390");
+});
+
+test("Export all takes no path from the page", async () => {
+  current = await launch();
+  const launched = current;
+  const doc = await documentWindow(launched);
+  const settings = await openStorage(launched);
+  const fromSettings = await settings.evaluate(async () => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    const result = await t.invoke("backup.exportAll", { folder: "/tmp" });
+    return result.ok ? "ok" : result.error?.code;
+  });
+  expect(fromSettings).toBe("invalid_argument");
+  const fromDocument = await doc.evaluate(async () => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    const result = await t.invoke("backup.exportAll", {});
     return result.ok ? "ok" : result.error?.code;
   });
   expect(fromDocument).toBe("forbidden");

@@ -386,6 +386,23 @@ export type RestoreReport = {
   failed: { name: string; reason: RestoreFailure }[];
 };
 
+/** Export all… as the Settings window follows it (`backup.exportStatus`). */
+export type ExportStatus = {
+  running: boolean;
+  /** Documents written so far, of `total`. */
+  done: number;
+  total: number;
+  /** The export folder, for display only, once made. */
+  folder: string | null;
+  result: {
+    outcome: "done" | "cancelled" | "failed";
+    exported: number;
+    total: number;
+    markdownFailed: number;
+    problem: BackupProblem | null;
+  } | null;
+};
+
 /** The readable backup folder (the mirror), in `backup.status`. */
 export type BackupFolderStatus = {
   /** The backup folder, for display only (`~` for the home folder). */
@@ -452,6 +469,22 @@ const backupFolderCalls = {
     req: obj({}),
     res: {} as { picked: false } | ({ picked: true } & RestoreReport),
   },
+  /**
+   * Export all… (UX §5.4): main's native folder picker, then every
+   * document into a new "TinyDocy Export 15 Nov" folder inside the pick,
+   * in the background. `started` is false when the picker was cancelled,
+   * the pick was refused (`problem`) or an export is already running.
+   */
+  "backup.exportAll": {
+    req: obj({}),
+    res: {} as { started: boolean; problem: "library" | "root" | null },
+  },
+  /** The running or last export's progress and result. */
+  "backup.exportStatus": { req: obj({}), res: {} as ExportStatus },
+  /** Stops the running export between documents; written files stay. */
+  "backup.exportCancel": { req: obj({}), res: null },
+  /** Shows the last export's folder in the file manager. */
+  "backup.showExport": { req: obj({}), res: {} as { opened: boolean } },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**

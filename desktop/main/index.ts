@@ -28,6 +28,7 @@ import { createAppFocus } from "./app-focus";
 import { installAppProtocol, registerAppScheme } from "./app-protocol";
 import { BackupWorkerClient } from "./backup/backup-worker-client";
 import { createBackups } from "./backup/backups";
+import { createExportAll } from "./backup/export-all";
 import {
   DEFAULT_BACKUP_FOLDER_NAME,
   defaultBackupFolder,
@@ -291,6 +292,19 @@ function start(): void {
     log: (event, fields) => diagnostics.log(event, fields),
   });
 
+  // Export all…: its own Markdown thread, so a cancel never stops the mirror.
+  const exportWorker = new BackupWorkerClient(
+    join(appPath, "backup-worker.cjs"),
+  );
+  const exportAll = createExportAll({
+    call: storage.call,
+    fs: nodeBackupFs,
+    render: (input) => exportWorker.render(input),
+    stopRender: () => exportWorker.stop(),
+    now: () => Date.now(),
+    log: (event, fields) => diagnostics.log(event, fields),
+  });
+
   const popupGuard = new PopupGuard();
   const menu = new AppMenu({
     // Never a document behind a focused Settings window (#216 review).
@@ -367,6 +381,21 @@ function start(): void {
             ? await dialog.showOpenDialog(parent, options)
             : await dialog.showOpenDialog(options);
         return result.canceled ? null : result.filePaths;
+      },
+      exports: exportAll,
+      pickExportFolder: async () => {
+        const options: Electron.OpenDialogOptions = {
+          title: "Export All",
+          buttonLabel: "Export",
+          defaultPath: app.getPath("desktop"),
+          properties: ["openDirectory", "createDirectory"],
+        };
+        const parent = settingsWindow.get();
+        const result =
+          parent && !parent.isDestroyed()
+            ? await dialog.showOpenDialog(parent, options)
+            : await dialog.showOpenDialog(options);
+        return result.canceled ? null : (result.filePaths[0] ?? null);
       },
       restore: (paths) =>
         restoreFromBackup(paths, {
@@ -539,6 +568,7 @@ function start(): void {
     // the worker checkpointed (or 2 s). Re-entrant calls are ignored.
     event.preventDefault();
     backups.stop();
+    exportAll.cancel();
     void quit.quit();
   });
 

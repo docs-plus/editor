@@ -17,6 +17,7 @@ import type {
   BackupCloud,
   BackupProblem,
   BackupStatus,
+  ExportStatus,
   RestoreFailure,
   RestoreReport,
   TinydocyBridge,
@@ -150,6 +151,29 @@ export function restoreLine(report: RestoreReport): string {
   return parts.join(" ");
 }
 
+/** Export all's progress or result line (UX §5.4). */
+export function exportLine(status: ExportStatus): string | null {
+  if (status.running)
+    return status.total === 0
+      ? "Preparing the export…"
+      : `Exporting ${status.done} of ${status.total}…`;
+  const result = status.result;
+  if (!result) return null;
+  const where = status.folder ?? "the folder you chose";
+  if (result.outcome === "failed")
+    return `Couldn't export to ${where}. Reason: ${PROBLEM_REASONS[result.problem ?? "unavailable"]}`;
+  if (result.outcome === "cancelled")
+    return `Export stopped. ${result.exported} of ${documents(result.total)} were exported to ${where}.`;
+  const markdown =
+    result.markdownFailed > 0
+      ? ` ${documents(result.markdownFailed)} couldn't be written as Markdown; ${result.markdownFailed === 1 ? "its .tinydoc file is" : "their .tinydoc files are"} there.`
+      : "";
+  return `Exported ${documents(result.exported)} to ${where}.${markdown}`;
+}
+
+/** Polls a running export at this interval (determinate progress). */
+const EXPORT_POLL_MS = 250;
+
 const isBusy = (status: BackupStatus | null) =>
   Boolean(status && (status.running || status.backupRunning));
 
@@ -161,6 +185,51 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
     "idle",
   );
   const [restoreResult, setRestoreResult] = useState<string | null>(null);
+  const [exporting, setExporting] = useState<ExportStatus | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportSpinner, setExportSpinner] = useState(false);
+
+  const refreshExport = useCallback(async () => {
+    const result = await bridge.invoke("backup.exportStatus", {});
+    if (result.ok) setExporting(result.value);
+    return result.ok ? result.value : null;
+  }, [bridge]);
+
+  useEffect(() => {
+    // An export started earlier keeps running while Settings is closed.
+    void refreshExport();
+  }, [refreshExport]);
+
+  const exportRunning = exporting?.running ?? false;
+  useEffect(() => {
+    if (!exportRunning) return;
+    const spin = window.setTimeout(
+      () => setExportSpinner(true),
+      SPINNER_AFTER_MS,
+    );
+    const timer = window.setInterval(() => {
+      void refreshExport();
+    }, EXPORT_POLL_MS);
+    return () => {
+      window.clearTimeout(spin);
+      window.clearInterval(timer);
+      setExportSpinner(false);
+    };
+  }, [exportRunning, refreshExport]);
+
+  // The summary is announced once, when an export this pane saw running ends.
+  const followed = useRef(false);
+  useEffect(() => {
+    if (!exporting) return;
+    if (exporting.running) {
+      followed.current = true;
+      return;
+    }
+    if (!followed.current || !exporting.result) return;
+    followed.current = false;
+    const line = exportLine(exporting);
+    if (line) announce(line, { done: exporting.result.outcome === "done" });
+  }, [exporting]);
   const waiting = useRef(false);
   const lineId = useId();
   const backupLineId = useId();
@@ -274,6 +343,38 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
     const line = restoreLine(result.value);
     setRestoreResult(line);
     announce(line, { done: result.value.failed.length === 0 });
+  };
+
+  const exportAll = async () => {
+    setExportError(null);
+    const result = await bridge.invoke("backup.exportAll", {});
+    if (!result.ok) {
+      announce("The export couldn't be started.");
+      return;
+    }
+    if (result.value.problem) {
+      setExportError(
+        result.value.problem === "library"
+          ? "Choose a folder outside TinyDocy's library."
+          : "Choose a folder inside another folder, not the top of a disk.",
+      );
+      return;
+    }
+    if (!result.value.started) return;
+    // A small library can finish before the first poll: still say so.
+    followed.current = true;
+    await refreshExport();
+  };
+
+  const cancelExport = async () => {
+    await bridge.invoke("backup.exportCancel", {});
+    await refreshExport();
+  };
+
+  const showExport = async () => {
+    const result = await bridge.invoke("backup.showExport", {});
+    if (!result.ok || !result.value.opened)
+      announce("The export folder couldn't be opened.");
   };
 
   const showSnapshots = async () => {
@@ -396,32 +497,95 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
 
       <SettingRow
         label="Restore and export"
-        hint="Restore from backup brings documents back from backup files (.tinydoc). Documents already in your library are left as they are."
+        hint="Restore from backup brings documents back from backup files (.tinydoc); documents already in your library are left as they are. Export all writes every document as Markdown and a .tinydoc file to a folder you choose."
       >
-        {({ hintId }) => (
-          <>
-            <div className="st-buttons">
-              <Button
-                variant="outline"
-                size="sm"
-                aria-describedby={hintId}
-                disabled={restoring !== "idle"}
-                aria-busy={restoring === "spinner" || undefined}
-                onClick={() => void restore()}
-              >
-                {restoring === "spinner" ? (
-                  <span className="st-spinner" aria-hidden="true" />
-                ) : null}
-                Restore from backup…
-              </Button>
-            </div>
-            {restoreResult ? (
-              <p className="st-status" data-testid="restore-status">
-                {restoreResult}
-              </p>
-            ) : null}
-          </>
-        )}
+        {({ hintId }) => {
+          const line = exporting ? exportLine(exporting) : null;
+          return (
+            <>
+              <div className="st-buttons">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-describedby={hintId}
+                  disabled={restoring !== "idle"}
+                  aria-busy={restoring === "spinner" || undefined}
+                  onClick={() => void restore()}
+                >
+                  {restoring === "spinner" ? (
+                    <span className="st-spinner" aria-hidden="true" />
+                  ) : null}
+                  Restore from backup…
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-describedby={hintId}
+                  disabled={!exporting || exportRunning}
+                  onClick={() => void exportAll()}
+                >
+                  Export all…
+                </Button>
+              </div>
+              {restoreResult ? (
+                <p className="st-status" data-testid="restore-status">
+                  {restoreResult}
+                </p>
+              ) : null}
+              {exportError ? (
+                <p className="st-error" role="alert">
+                  {exportError}
+                </p>
+              ) : null}
+              {exportRunning && exporting ? (
+                <div className="st-progress-row">
+                  <progress
+                    className="st-progress"
+                    aria-label="Export all"
+                    max={Math.max(1, exporting.total)}
+                    value={exporting.done}
+                  />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void cancelExport()}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              ) : null}
+              {line ? (
+                <div className="st-path-row">
+                  <p
+                    className="st-status st-grow"
+                    data-testid="export-status"
+                    data-outcome={
+                      exporting?.running
+                        ? "running"
+                        : (exporting?.result?.outcome ?? undefined)
+                    }
+                  >
+                    {exportSpinner ? (
+                      <span className="st-spinner" aria-hidden="true" />
+                    ) : null}
+                    {line}
+                  </p>
+                  {!exportRunning &&
+                  exporting?.result &&
+                  exporting.result.exported > 0 ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void showExport()}
+                    >
+                      {show}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          );
+        }}
       </SettingRow>
     </>
   );

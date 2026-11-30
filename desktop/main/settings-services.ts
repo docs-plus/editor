@@ -19,6 +19,7 @@ import type { BackupCloud, RestoreReport } from "../shared/ipc-contract";
 import type { SettingsPane } from "../shared/prefs-contract";
 import { cloudFolderOf } from "../storage/engine/cloud-folder";
 import type { Backups } from "./backup/backups";
+import type { ExportAll } from "./backup/export-all";
 import { backupFolderProblem } from "./backup/names";
 import { displayPath } from "./display-path";
 import type { SettingsDeps, StorageCall } from "./doc-handlers";
@@ -68,6 +69,9 @@ export function createSettingsServices(deps: {
   pickBackupFiles: (folder: string) => Promise<string[] | null>;
   /** Restores the picked files (`backup/restore.ts`). */
   restore: (paths: readonly string[]) => Promise<RestoreReport>;
+  exports: ExportAll;
+  /** Main's native folder picker for Export all…; null when cancelled. */
+  pickExportFolder: () => Promise<string | null>;
 }): SettingsDeps {
   const { call } = deps;
   return {
@@ -130,6 +134,37 @@ export function createSettingsServices(deps: {
       const paths = await deps.pickBackupFiles(path);
       if (!paths || paths.length === 0) return { picked: false };
       return { picked: true, ...(await deps.restore(paths)) };
+    },
+    exportAll: async () => {
+      if (deps.exports.status().running)
+        return { started: false, problem: null };
+      const parent = await deps.pickExportFolder();
+      if (parent === null) return { started: false, problem: null };
+      const problem =
+        backupFolderProblem(realPath(parent), realPath(deps.libraryDir())) ??
+        backupFolderProblem(parent, deps.libraryDir());
+      if (problem) {
+        deps.log("export_folder_refused");
+        return {
+          started: false,
+          problem: problem === "library" ? "library" : "root",
+        };
+      }
+      return { started: deps.exports.start(parent), problem: null };
+    },
+    exportStatus: () => {
+      const state = deps.exports.status();
+      return {
+        ...state,
+        folder: state.folder === null ? null : displayPath(state.folder),
+      };
+    },
+    cancelExport: () => deps.exports.cancel(),
+    showExport: async () => {
+      const { folder } = deps.exports.status();
+      if (folder === null || !existsSync(folder)) return false;
+      deps.log("folder_revealed");
+      return (await shell.openPath(folder)) === "";
     },
     showBackupFolder: async () => {
       const { path, isDefault } = deps.backupFolder();
