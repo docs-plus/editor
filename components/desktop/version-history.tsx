@@ -34,6 +34,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { MAX_VERSION_LABEL } from "@/desktop/shared/limits";
 import { yDocToJSON } from "@/lib/headless/headless-schema";
 import type { DocVersion, DocVersions } from "@/lib/platform/doc-versions";
 
@@ -294,7 +295,7 @@ export function VersionHistoryDialog({
             <Input
               id={nameId}
               autoFocus
-              maxLength={100}
+              maxLength={MAX_VERSION_LABEL}
               value={name}
               onChange={(event) => setName(event.target.value)}
               onKeyDown={(event) => {

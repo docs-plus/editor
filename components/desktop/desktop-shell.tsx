@@ -434,14 +434,17 @@ export function DesktopShell(props: DesktopShellProps) {
     return {
       ...fileActions,
       openVersions: (id) => {
-        void import("./version-history").then((module) => {
-          setHistory(module);
-          const entry = index.snapshot().items.find((doc) => doc.id === id);
-          setHistoryDialog({
-            docId: id,
-            title: entry ? entryTitle(entry) : "",
-          });
-        });
+        void import("./version-history").then(
+          (module) => {
+            setHistory(module);
+            const entry = index.snapshot().items.find((doc) => doc.id === id);
+            setHistoryDialog({
+              docId: id,
+              title: entry ? entryTitle(entry) : "",
+            });
+          },
+          () => announce("Couldn't open the version history. Try again."),
+        );
       },
     };
   }, [fileActions, index, versions]);
