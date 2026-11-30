@@ -198,19 +198,31 @@ export function createDesktopLinks(options: DesktopLinksOptions): DesktopLinks {
   document.addEventListener("copy", onCopy);
   document.addEventListener("cut", onCopy);
 
+  let backing = false;
+  const goBack = async (): Promise<boolean> => {
+    const entry = history.pop();
+    if (!entry?.docId || !entry.position) return false;
+    if (currentSource()?.docId !== entry.docId) {
+      if (!(await options.open(entry.docId))) return false;
+    }
+    const editor = await editorFor(entry.docId);
+    if (!editor || disposed) return false;
+    // The editor binds Yjs as it mounts; give it a frame.
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    return returnTo(editor, entry.position);
+  };
+
   return {
     host: handle.host,
     async back() {
-      const entry = history.pop();
-      if (!entry?.docId || !entry.position) return false;
-      if (currentSource()?.docId !== entry.docId) {
-        if (!(await options.open(entry.docId))) return false;
+      // One Back at a time: a repeat while one opens waits for nothing.
+      if (backing) return false;
+      backing = true;
+      try {
+        return await goBack();
+      } finally {
+        backing = false;
       }
-      const editor = await editorFor(entry.docId);
-      if (!editor || disposed) return false;
-      // The editor binds Yjs as it mounts; give it a frame.
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-      return returnTo(editor, entry.position);
     },
     dispose() {
       disposed = true;
