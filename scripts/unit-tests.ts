@@ -20,6 +20,7 @@ export const SERIAL_FILES = [
   "tests/unit/desktop/storage/busy-timeout.test.ts",
   "tests/unit/desktop/storage/client-shutdown.test.ts",
   "tests/unit/desktop/storage/copy-stop.test.ts",
+  "tests/unit/desktop/storage/stuck-copy-quit.test.ts",
   "tests/unit/extensions/find/find-hits.test.ts",
   "tests/unit/extensions/markdown-linear.test.ts",
   "tests/unit/extensions/markdown-paste.test.ts",
