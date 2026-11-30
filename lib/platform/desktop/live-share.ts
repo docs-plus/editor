@@ -72,6 +72,35 @@ export async function startShare(
   const connection = started.value.connection;
   if (!started.value.started || !connection) return { kind: "declined" };
 
+  return uploadAndCommit(deps, target, connection, options.signal);
+}
+
+/**
+ * Reset link (P4.4a's `share.reset`): main makes a new pending share; it
+ * goes live through the same upload and commit as a first share, and is
+ * cancelled (stopped on the server) on any failure.
+ */
+export async function resetShare(
+  deps: LiveShareDeps,
+  target: LiveDoc,
+  signal?: AbortSignal,
+): Promise<ShareOutcome> {
+  const reset = await deps.invoke("share.reset", { docId: target.docId });
+  if (!reset.ok) return { kind: "failed", code: reset.error.code };
+  return uploadAndCommit(deps, target, reset.value, signal);
+}
+
+/** Step 2 and 3: the first sync reaches the server, then main commits. */
+async function uploadAndCommit(
+  deps: LiveShareDeps,
+  target: LiveDoc,
+  connection: {
+    server: string;
+    documentName: string;
+    token: string;
+  },
+  signal: AbortSignal | undefined,
+): Promise<ShareOutcome> {
   const cancel = async (code: string): Promise<ShareOutcome> => {
     await deps.invoke("share.cancel", { docId: target.docId });
     return { kind: "failed", code };
@@ -84,7 +113,7 @@ export async function startShare(
       if (settled) return;
       settled = true;
       stopTimer();
-      options.signal?.removeEventListener("abort", onAbort);
+      signal?.removeEventListener("abort", onAbort);
       detach();
       resolve(code);
     };
@@ -92,11 +121,11 @@ export async function startShare(
     const stopTimer = deps.clock.setTimer(UPLOAD_TIMEOUT_MS, () =>
       finish("offline"),
     );
-    if (options.signal?.aborted) {
+    if (signal?.aborted) {
       finish("cancelled");
       return;
     }
-    options.signal?.addEventListener("abort", onAbort);
+    signal?.addEventListener("abort", onAbort);
     const close = deps.attachment.attach({
       doc: target.doc,
       awareness: target.awareness,

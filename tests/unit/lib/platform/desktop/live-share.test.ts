@@ -12,6 +12,7 @@ import * as Y from "yjs";
 import { closeSignal } from "@/lib/platform/desktop/hocus-sync-attachment";
 import {
   openLive,
+  resetShare,
   startShare,
   UPLOAD_TIMEOUT_MS,
 } from "@/lib/platform/desktop/live-share";
@@ -152,6 +153,27 @@ describe("startShare", () => {
     attached[0]?.onSignal({ type: "SYNCED", role: "edit" });
     expect(await outcome).toEqual({ kind: "failed", code: "offline" });
     expect(channels()).toEqual(["share.start", "share.commit", "share.cancel"]);
+  });
+});
+
+describe("resetShare", () => {
+  test("the new pending share uploads, then commits; a drop cancels it", async () => {
+    const good = setup({
+      "share.reset": { ok: true, value: CONNECTION },
+      "share.commit": { ok: true, value: { shareId: "new" } },
+    });
+    const outcome = resetShare(good.deps, good.target);
+    await tick();
+    good.attached[0]?.onSignal({ type: "SYNCED", role: "edit" });
+    expect(await outcome).toEqual({ kind: "live", shareId: "new" });
+    expect(good.channels()).toEqual(["share.reset", "share.commit"]);
+
+    const bad = setup({ "share.reset": { ok: true, value: CONNECTION } });
+    const dropped = resetShare(bad.deps, bad.target);
+    await tick();
+    bad.attached[0]?.onSignal({ type: "SOCKET_DOWN" });
+    expect((await dropped).kind).toBe("failed");
+    expect(bad.channels()).toEqual(["share.reset", "share.cancel"]);
   });
 });
 
