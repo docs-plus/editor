@@ -7,6 +7,7 @@
    none of them adds utilities here. */
 @source not "../components/library";
 @source not "../components/prefs/page-popover";
+@source not "../components/word-count";
 @source not "../tests/harness";
 
 @custom-variant dark (&:is(.dark *));
