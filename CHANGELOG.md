@@ -9,6 +9,40 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Languages L2: the string sweep's tooling (hard-coded string guard, pseudo-locales in dev, English snapshot)
+
+The first step of L2 (languages design §8.2, §9), which moves the web
+editor's interface text into `t()` folder by folder. This step moves no
+string yet: it adds the checks every later step is held to. Nothing
+changes for people using the site: the production build is unchanged
+apart from one dev-only branch in the shell, and the editor chunk is
+unchanged.
+
+#### Added
+
+- **i18n:** `bun run i18n:hardcoded [paths…]` lists interface text written
+  outside `t()` (JSX text, interface attributes such as `aria-label`,
+  `title` and `placeholder`, fields such as `label:` and `reason:`, and
+  `announce()` / `toast()` messages), read from the TypeScript syntax
+  tree. `bun run i18n:check`, and so CI, fails when a folder already
+  swept (`MIGRATED_PATHS`) gains such text again; folders not yet swept
+  are not checked. A line marked `// i18n-ignore: <why>` is skipped.
+- **i18n:** `bun run i18n:extract` also writes `locales/loaders.ts`, one
+  lazy `import()` per locale and catalog (§3.2), and the check fails when
+  it is stale.
+- **i18n:** with `NEXT_PUBLIC_PSEUDO_LOCALES=1` (which `make dev` now
+  sets; never in a production build), `?lang=en-XA` or `?lang=ar-XB`
+  shows the web editor in a pseudo-locale built from the English
+  catalogs in the browser, sets `<html lang dir>` and remembers the
+  choice for the tab's session; `?lang=en` goes back.
+- **Tests:** `i18n-english.spec.ts` pins the text and accessible names of
+  every editor surface (the page, each row menu, popover and submenu at
+  two widths, the palette, the "/" menu, the selection bubble and the find
+  bar) to a snapshot taken before the sweep, so moving strings into
+  `t()` can't change a byte of English; `i18n-pseudo.spec.ts` checks the
+  pseudo-locales and is the en-XA hard-coded string detector for swept
+  surfaces.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed

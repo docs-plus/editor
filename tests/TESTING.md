@@ -281,6 +281,19 @@ What Firefox does differently, and how the specs handle it:
 | `toc-sidebar.spec.ts` | TOC lists all headings; clicking scrolls to heading; after a pick the active row (one the outline had scrolled past) is scrolled into the outline's box, below the toolbar, while the page stays where the jump left it; a drop leaves the outline where it was; the docked outline's box never sits under the sticky toolbar |
 | `toc-drag.spec.ts` | TOC drag handle visibility; title H1 not draggable; drag reorder moves editor sections; folded section drag handle |
 
+### Languages (i18n, `i18n-english.spec.ts`, `i18n-pseudo.spec.ts`)
+
+Languages design §8.2, for the L2 string sweep. Both open the same surfaces
+through `tests/e2e/helpers/ui-strings.ts`: the page, every row menu, popover
+and submenu at 1440 px and at 820 px (where the collapse ladder's menus
+show), the palette, the "/" menu, the selection bubble and the find bar,
+reading text nodes and accessible names outside `.tiptap`.
+
+| Test | Validates |
+|------|-----------|
+| `i18n-english.spec.ts` | English is byte-identical through the sweep: every surface matches `fixtures/i18n-english-strings.json`, taken on `main` before any string moved into `t()`. A deliberate copy change updates it in the same PR (`UPDATE_I18N_SNAPSHOT=1`, then `bun biome format --write tests/e2e/fixtures`). |
+| `i18n-pseudo.spec.ts` | `?lang=ar-XB` sets `<html lang="ar-XB" dir="rtl">` and `?lang=en-XA` `lang="en-XA"` before the shell renders, and `?lang=en` goes back; on every swept surface (`SWEPT`) each string is pseudo-localized (inside ⟦ ⟧) apart from that surface's listed exceptions. Needs `NEXT_PUBLIC_PSEUDO_LOCALES=1`, which `make dev` sets. |
+
 ### Performance Tests
 
 Measure keystroke-to-paint latency using the Event Timing API via `PerformanceObserver`. Reports p50/p95/mean/max. Config is via env vars; the Makefile serves as the CLI interface (e.g. `make test-perf PERF_HEADINGS=200`).
