@@ -72,7 +72,29 @@ function unknownPair(rng: Rng): string {
     "utm_source",
     "q.x",
   ]);
-  return `${key}=${randomFrom(rng, BASE64URL, randInt(rng, 0, 30))}`;
+  const value = Array.from({ length: randInt(rng, 0, 8) }, () =>
+    pickOne(rng, [
+      randomFrom(rng, BASE64URL, randInt(rng, 1, 6)),
+      // Encoded `&`, `=`, `e`, `k`, a broken escape, a raw `=` or `#`.
+      "%26",
+      "%3D",
+      "%65",
+      "%6B",
+      "%",
+      "%Z",
+      "=",
+      "#",
+    ]),
+  ).join("");
+  return `${key}=${value}`;
+}
+
+function safeDecode(text: string): string | null {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return null;
+  }
 }
 
 function shuffle<T>(rng: Rng, items: T[]): T[] {
@@ -154,8 +176,6 @@ describe("link fragment grammar (S1b)", () => {
       `#e=${e}&e=${secret("edit")}`,
       `#e=${e.slice(0, -1)}&v=${v}`,
       `#e=${e.replace(/^./, "+")}`,
-      `#e=${e}&junk`,
-      `#=value&e=${e}`,
       "#&",
       "#&&&",
       "#%E0%A4%A",
@@ -173,9 +193,40 @@ describe("link fragment grammar (S1b)", () => {
     expect(parseLinkFragment(`#v=${v}`)).toEqual({ kind: "incomplete" });
   });
 
-  it("tolerates a percent-encoded separator and stray ampersands", () => {
+  it("decodes each pair on its own: an unknown pair never affects the others", () => {
+    const e = secret("edit");
+    const edit: LinkFragment = { kind: "edit", secret: e };
+    // A broken `%` in an unknown value is ignored with the pair.
+    expect(parseLinkFragment(`#e=${e}&y=100%`)).toEqual(edit);
+    // Encoded separators inside an unknown value add no pair.
+    expect(parseLinkFragment(`#e=${e}&y=a%26k%3D1`)).toEqual(edit);
+    expect(parseLinkFragment(`#junk=x%26e%3D${e}`)).toEqual({ kind: "newer" });
+    // Malformed unknown parts are unknown pairs too.
+    expect(parseLinkFragment(`#e=${e}&junk`)).toEqual(edit);
+    expect(parseLinkFragment(`#=value&e=${e}`)).toEqual(edit);
+    expect(parseLinkFragment(`#%ZZ=1&e=${e}`)).toEqual(edit);
+    expect(parseLinkFragment("#junk")).toEqual({ kind: "newer" });
+    // An encoded key or secret is still read.
+    expect(parseLinkFragment(`#%65=${e}`)).toEqual(edit);
+    expect(
+      parseLinkFragment(`#e=%${e.charCodeAt(0).toString(16)}${e.slice(1)}`),
+    ).toEqual(edit);
+    expect(parseLinkFragment(`#%6B=1&e=${e}`)).toEqual({ kind: "newer" });
+  });
+
+  it("decodes the whole fragment first only when it has no raw =", () => {
     const e = secret("edit");
     expect(parseLinkFragment(`#e%3D${e}`)).toEqual({ kind: "edit", secret: e });
+    expect(parseLinkFragment(`#e%3D${e}%26lang%3Dfr`)).toEqual({
+      kind: "edit",
+      secret: e,
+    });
+    expect(parseLinkFragment(`#k%3D1%26e%3D${e}`)).toEqual({ kind: "newer" });
+    expect(parseLinkFragment("#%E0%A4%A")).toEqual({ kind: "incomplete" });
+  });
+
+  it("tolerates stray ampersands", () => {
+    const e = secret("edit");
     expect(parseLinkFragment(`#&e=${e}&&`)).toEqual({
       kind: "edit",
       secret: e,
@@ -289,7 +340,15 @@ describe("link fragment grammar (properties)", () => {
       );
       if (result.kind === "edit" || result.kind === "view") {
         expect(isLinkSecret(result.kind, result.secret)).toBe(true);
-        expect(decodeURIComponent(fragment).includes(result.secret)).toBe(true);
+        // It came from one `e=` or `v=` pair, decoded on its own (or from
+        // the whole fragment, when that had no raw `=`).
+        const body = fragment.trim().replace(/^#/, "");
+        const pairs = [
+          ...body.split("&"),
+          ...(body.includes("=") ? [] : (safeDecode(body) ?? "").split("&")),
+        ];
+        const pair = `${KEY[result.kind]}=${result.secret}`;
+        expect(pairs.some((part) => safeDecode(part) === pair)).toBe(true);
       }
     },
   );
