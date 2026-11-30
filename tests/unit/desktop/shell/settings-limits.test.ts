@@ -15,6 +15,7 @@ describe("who may call", () => {
       "backup.now",
       "backup.showSnapshots",
       "app.about",
+      "app.whatsNew",
     ]) {
       expect(senderMayCall("settings", channel, {})).toBe(true);
       expect(senderMayCall("document", channel, {})).toBe(false);

@@ -114,6 +114,8 @@ export type SettingsDeps = {
   backupNow: () => Promise<{ started: boolean }>;
   showSnapshots: () => Promise<boolean>;
   about: () => Promise<AboutInfo>;
+  /** Opens Help › What's New, or brings it forward (P3.4). */
+  openWhatsNew: () => void;
 };
 
 export type DocHandler = (
@@ -510,6 +512,11 @@ function createRawHandlers(
     "app.about": typed("app.about", async () =>
       settings ? forward(() => settings.about()) : fail("library_unavailable"),
     ),
+    "app.whatsNew": typed("app.whatsNew", async () => {
+      if (!settings) return fail("library_unavailable");
+      settings.openWhatsNew();
+      return ok(null);
+    }),
     "derive.next": derive["derive.next"],
     "derive.put": derive["derive.put"],
     "derive.release": derive["derive.release"],

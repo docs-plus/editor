@@ -5,7 +5,11 @@ All notable changes to TinyDocy. The format follows
 continuously from `main`, so entries are grouped by merged pull request rather
 than by version number. Each entry lists anything an operator has to do when
 deploying it. Tagged releases (`vX.Y.Z`, from v0.1.0) bundle the entries merged
-since the previous tag.
+since the previous tag. An entry that changes the desktop app adds
+`- **Desktop:** …` bullets in user voice; at each desktop release
+(`desktop-vX.Y.Z`) they become the app's What's New
+(`scripts/desktop-release-notes.ts`), and the release adds a
+`## Desktop X.Y.Z` heading pointing at its notes.
 
 ## [Unreleased]
 
@@ -68,6 +72,66 @@ Editor chunk group unchanged (everything here loads with the desktop
 shell or on demand). The web sandbox is unchanged.
 
 **Deploy:** none.
+### Desktop: Report a Problem and What's New
+
+#### Added
+
+- **Desktop:** Help › Report a Problem… emails us from your mail app, with
+  no account needed; GitHub is there too if you have an account. Nothing
+  from your documents is ever included.
+- **Desktop:** Help › What's New shows the release notes, built into the
+  app, so it works offline. Settings › About › Release notes opens it too.
+- **Report a Problem** (plan P3.4, test and release strategy §4.5, D31): a
+  native dialog in main with Email (the default) and GitHub. Email opens a
+  `mailto:` to the feedback alias with the subject `TinyDocy <version>
+  problem`, a short form and the app and OS versions; GitHub opens the
+  `desktop-bug` form with the version filled in. The alias is set at build
+  time (`TINYDOCY_FEEDBACK_EMAIL`, a plain address or the build fails);
+  until the owner creates it the dialog offers GitHub only. No IPC.
+- **What's New** (§5.4, Q14 with OB3's page): `desktop/whats-new/<version>.md`
+  in a small format (`lib/whats-new/notes.ts`, also for the web's future
+  `/releases`), `scripts/desktop-release-notes.ts` to draft a release's file
+  from these `Desktop:` bullets (and `--check`), and a desktop-only
+  `/whats-new` page built from the files. Help › What's New opens it in one
+  window with no preload, which loads no other app page; links in it open
+  in the browser. About › Release notes reaches it over one new guarded,
+  Settings-only, rate-limited channel, `app.whatsNew`. The after-update pill
+  waits for P3.3's release manifest.
+
+**Deploy:** none (desktop only; the web build is unchanged). Owner: set
+`TINYDOCY_FEEDBACK_EMAIL` for desktop release builds once the alias exists.
+
+### Desktop release and beta runbooks, SECURITY.md and issue templates
+
+#### Added
+
+- **Docs:** `docs/operations/desktop-release-runbook.md` (versions and
+  tags, the weekly beta train, the release steps, staged rollout, halt,
+  roll-forward rollback, hotfixes, `format_version` in two steps, security
+  releases within 7 days with the documented `minimumReleaseAge` override
+  for Electron, Windows Defender false-positive submission, key compromise,
+  renewals with named owners, crash triage) and
+  `docs/operations/desktop-beta-program.md` (testers, onboarding email,
+  weekly focus tasks and check-in, feedback without accounts, severity and
+  the 2-working-day reply for data loss, the D0 bar and the exit to Gate 5).
+  The schema rollout runbook gains a "Desktop builds" section: server floors
+  follow the oldest supported desktop build.
+- **`SECURITY.md`:** private reporting through GitHub or email (the email
+  contact is a marked placeholder until the owner fills it in), response
+  times, scope (the public sandbox is public by design) and testing rules.
+- **Issue templates:** the `desktop-bug` form (version, OS, steps, "is a
+  document missing or wrong?", optional diagnostics, and "Don't paste
+  document text") and the `desktop-release` checklist, plus links to the
+  security policy and account-free feedback.
+- **Tests:** `tests/unit/ci/release-hygiene.test.ts` keeps every
+  `bunfig.toml` at the 3-day `minimumReleaseAge` and refuses a per-package
+  exception without an advisory id and an expiry date, and pins the
+  templates' field ids and release gates.
+
+**Deploy:** none. Owner, before Gate 3: create the feedback alias and the
+labels `desktop`, `beta-feedback` and `desktop-release`, enable private
+vulnerability reporting, and fill in the `SECURITY.md` contact and the
+runbook's names and renewal dates.
 
 ### Tiptap 3.35.1, with the patches carried over
 

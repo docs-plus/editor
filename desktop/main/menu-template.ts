@@ -40,8 +40,12 @@ export type MenuDeps = {
   send: (intent: MenuIntent) => void;
   /** Opens a window on Recent (UX §2.6: never an "Untitled" document). */
   newWindow: () => void;
-  /** Opens TinyDocy's help or issue page in the system browser. */
-  openHelp: (page: "help" | "report") => void;
+  /** Opens TinyDocy's help page in the system browser. */
+  openHelp: () => void;
+  /** Help › What's New: the bundled release notes (P3.4). */
+  openWhatsNew: () => void;
+  /** Help › Report a Problem…: the email-or-GitHub dialog (P3.4). */
+  reportProblem: () => void;
   /** Windows and Linux "About TinyDocy" (macOS uses the role). */
   showAbout: () => void;
   /** Opens Settings (P2.9b), or brings it forward. */
@@ -324,8 +328,13 @@ export function buildMenuTemplate(
       {
         label: mac ? "TinyDocy Help" : "TinyDocy help",
         id: "help.open",
-        click: () => deps.openHelp("help"),
+        click: () => deps.openHelp(),
         ...(mac ? {} : { accelerator: "F1" }),
+      },
+      {
+        label: mac ? "What's New" : "What's new",
+        id: "help.whatsNew",
+        click: () => deps.openWhatsNew(),
       },
       // ⌘/ (OB2): the page binds it by the physical key, so the menu only
       // shows it.
@@ -337,10 +346,11 @@ export function buildMenuTemplate(
           registerAccelerator: false,
         },
       ),
+      separator,
       {
         label: mac ? "Report a Problem…" : "Report a problem…",
         id: "help.report",
-        click: () => deps.openHelp("report"),
+        click: () => deps.reportProblem(),
       },
       ...(mac
         ? []
