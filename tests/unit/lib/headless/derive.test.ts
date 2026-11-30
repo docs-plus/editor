@@ -177,6 +177,22 @@ describe("the stored shape (derive.put's caps)", () => {
     expectStorable(rows);
   });
 
+  it("treats a data-toc-id holding a control or bidi character as no id", () => {
+    // Stripped by derive.put, "\u0001\u202e" would become "" and refuse the
+    // document; "a\u0001b" would be stored as "ab" and jump nowhere.
+    for (const tocId of ["\u0001\u202e", "a\u0001b", "a\u2066b", "a\u0085b"]) {
+      const rows = deriveYDoc(
+        docOf(
+          heading(tocId, 1, text("Title")),
+          paragraph(text("to", `tinydocy:doc/${KEY}`)),
+        ),
+      );
+      expect(rows.headings).toEqual([]);
+      expect(rows.links[0]?.src_toc_id).toBe("");
+      expectStorable(rows);
+    }
+  });
+
   it(`keeps at most ${MAX_DERIVED_ROWS} heading rows`, () => {
     const ydoc = docOf(
       ...Array.from({ length: MAX_DERIVED_ROWS + 10 }, (_, i) =>
