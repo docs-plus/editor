@@ -309,6 +309,7 @@ version it blocks.
 | [Desktop release runbook](docs/operations/desktop-release-runbook.md) | Desktop versions, cadence, the release checklist, staged rollout, halt, hotfixes, security releases, key compromise, renewals. |
 | [Desktop beta program](docs/operations/desktop-beta-program.md) | The 10 testers: onboarding, weekly tasks and check-ins, feedback without accounts, severity and replies. |
 | [SECURITY.md](SECURITY.md) | How to report a vulnerability privately. |
+| [Press kit](brand/press/README.md) | The desktop app's blurb, name rules, facts, screenshots, and the [claims table](brand/press/claims.md) that maps each public claim to its test. |
 | [tests/TESTING.md](tests/TESTING.md) | Test layers and how to run them. |
 | [AGENTS.md](AGENTS.md) | Repository conventions and project facts. |
 | [docs/plans](docs/plans), [docs/brainstorms](docs/brainstorms) | Design history of the editor features. |

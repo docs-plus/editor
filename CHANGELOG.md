@@ -13,6 +13,26 @@ since the previous tag. An entry that changes the desktop app adds
 
 ## [Unreleased]
 
+### Press kit, claims table and the Gate 5 launch checklist
+
+#### Added
+
+- **`brand/press/`** (brand design §4.8, B9): the press kit (a 100-word
+  blurb and a one-liner, name and pronunciation rules, "by docs.plus",
+  facts, the privacy sentence as written, screenshot pointers, colour and
+  type; the mark and lockups wait for B1; a press contact placeholder) and
+  **`claims.md`**, every public claim about the desktop app with the test
+  that backs it: 11 rows backed, 4 not yet (update-check payload, readable
+  backups, sharing, the diagnostics privacy test), so they are cut or tested
+  before the product pages turn on.
+- **`tests/unit/brand/claims.test.ts`**: every product feature has a claims
+  row, every test file the table names exists, every row has a status, and
+  "No account" stays true (no sign-in, log-in or account route under `app/`).
+- **The `Gate 5 launch` issue template**: §4.8's website, claims, press and
+  community checklist, and the announcement draft in the tone rules.
+
+**Deploy:** none (documents and a test).
+
 ### Screenshots for the download page
 
 #### Added
