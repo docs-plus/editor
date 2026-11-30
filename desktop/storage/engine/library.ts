@@ -229,6 +229,13 @@ function withoutSync<T>(db: SqliteDriver, body: () => T): T {
   }
 }
 
+/**
+ * Whether a hold is a window's: main names window owners `w<windowId>`
+ * (`ownerOf` in `desktop/main/doc-handlers.ts`; a unit test keeps the two
+ * in step).
+ */
+export const isWindowOwner = (owner: string) => /^w\d+$/.test(owner);
+
 export class Library {
   readonly dir: string;
   readonly path: string;
@@ -502,7 +509,7 @@ export class Library {
   close(docId: string, owner: string): void {
     if (this.holders.get(docId) !== owner) return;
     this.holders.delete(docId);
-    this.leftDocument(docId);
+    if (isWindowOwner(owner)) this.leftDocument(docId);
   }
 
   /** A window closed or its renderer died: every hold it had is released. */
@@ -510,14 +517,16 @@ export class Library {
     for (const [docId, holder] of this.holders)
       if (holder === owner) {
         this.holders.delete(docId);
-        this.leftDocument(docId);
+        if (isWindowOwner(owner)) this.leftDocument(docId);
       }
   }
 
   /**
    * A window stopped showing `docId` (closed it, switched away, or went
    * away): what it watched there, someone else's changes included, is seen,
-   * so the Updated marker (P4.8) compares against now. Never fails a close.
+   * so the Updated marker (P4.8) compares against now. Only a window's
+   * hold counts (`isWindowOwner`): a background writer (Live's sync, a
+   * tool) shows nothing to anyone. Never fails a close.
    */
   private leftDocument(docId: string): void {
     if (this.status.readOnly) return;

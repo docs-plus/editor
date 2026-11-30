@@ -154,7 +154,10 @@ test("save a named version, preview it, restore it as one undoable step", async 
   await expect(editor).not.toContainText("Later edits.");
   await expect(editor).toContainText("The first draft.");
   const pill = page.locator("[data-status-pill]");
-  await expect(pill).toContainText("Restored “History” to “First draft”.");
+  // The names are in first-strong isolates (FSI … PDI).
+  await expect(pill).toContainText(
+    "Restored “\u2068History\u2069” to “\u2068First draft\u2069”.",
+  );
   // Undo brings the later edits back in one step.
   await pill.getByRole("button", { name: "Undo" }).click();
   await expect(editor).toContainText("Later edits.");

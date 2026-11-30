@@ -8,7 +8,9 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import * as Y from "yjs";
 
+import { ownerOf } from "@/desktop/main/doc-handlers";
 import type { Library } from "@/desktop/storage/engine/library";
+import { isWindowOwner } from "@/desktop/storage/engine/library";
 import { holdDoc, TEST_OWNER } from "@/tests/helpers/engine-blob-store";
 import {
   createClock,
@@ -115,5 +117,39 @@ describe("leaving a document stamps its open time (the Updated marker)", () => {
     clock.advance(1000);
     library.close(DOC, "someone-else");
     expect(entry()?.openedAt ?? null).toBe(before);
+  });
+});
+
+describe("which holds count as a window showing the document", () => {
+  it("main's window owners do; anything else doesn't", () => {
+    expect(isWindowOwner(ownerOf(1))).toBe(true);
+    expect(isWindowOwner(ownerOf(4021))).toBe(true);
+    expect(isWindowOwner(TEST_OWNER)).toBe(true);
+    for (const owner of ["seed", "sync", "w", "wx", "w1a", ""])
+      expect(isWindowOwner(owner)).toBe(false);
+  });
+
+  it("a background writer's close leaves the document Updated", () => {
+    const temp = createTempDir("tinydocy-bg-");
+    const clock = createClock();
+    const library = openTestLibrary(temp.dir, createTestHost(clock));
+    try {
+      library.createDoc({ id: DOC });
+      library.claim(DOC, "sync");
+      clock.advance(1000);
+      const doc = new Y.Doc();
+      doc.getMap("m").set("k", 1);
+      library.append(DOC, "sync", {
+        origin: "remote",
+        update: Y.encodeStateAsUpdate(doc),
+      });
+      clock.advance(1000);
+      library.close(DOC, "sync");
+      const entry = library.sidebar().docs.find((d) => d.id === DOC);
+      expect((entry?.remoteChangedAt ?? 0) > (entry?.openedAt ?? 0)).toBe(true);
+    } finally {
+      library.shutdown();
+      temp.cleanUp();
+    }
   });
 });
