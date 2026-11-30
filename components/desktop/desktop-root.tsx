@@ -1,20 +1,23 @@
 "use client";
 
 /**
- * The desktop renderer's composition root (architecture §2, §4): it puts a
- * `local-session` DocSession into context and opens one document. The only
+ * The desktop renderer's composition root (architecture §2, §4). The only
  * module allowed to import `lib/platform/desktop/**` (architecture §3.3).
  *
- * Storage is one of two, both `local-session` over `createRpcDocStore`:
- * - the packaged app: `IpcDocStore` over the preload's `window.tinydocy`
- *   (P2.5). The window's document comes from `app.hello`; a window main
- *   opened with none gets this install's default document. Quit and
- *   window close flush through `app.flushRequested`, never `beforeunload`.
- * - the dev bridge (NEXT_PUBLIC_DESKTOP_BRIDGE=dev, the `local` Playwright
- *   project): a loopback socket to `desktop/dev/storage-host.ts`.
- * The library UI (P2.7) replaces the single document.
+ * - The packaged app (P2.5, P2.7): a `local-session` over `IpcDocStore`
+ *   and the SQLite library (`RpcLibraryIndex` over `index.*`), both
+ *   through the preload's `window.tinydocy`, shown by `DesktopShell`: the
+ *   files sidebar, lists, Quick Open and the editor. The window's first
+ *   document comes from `app.hello`. Quit and window close flush through
+ *   `app.flushRequested`, never `beforeunload`; other windows' library
+ *   changes arrive as `index.changed`.
+ * - The dev bridge (NEXT_PUBLIC_DESKTOP_BRIDGE=dev, the `local` Playwright
+ *   project): a loopback socket to `desktop/dev/storage-host.ts`, whose
+ *   memory backend has documents but no library, so it opens one
+ *   document (`?doc=`) without the sidebar (architecture §11).
  */
 import { useEffect, useState } from "react";
+import type { Doc as YDoc } from "yjs";
 
 import { DocumentEditor } from "@/components/document-editor/document-editor";
 import { PageFrame } from "@/components/prefs/page-frame";
@@ -26,9 +29,14 @@ import type { DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
 import { type DocStore, isDocStoreError } from "@/lib/platform/doc-store";
 
+import {
+  DesktopShell,
+  type DesktopShellProps,
+  loadThrough,
+} from "./desktop-shell";
 import { installLinkRouter } from "./link-router";
 
-type Opened = { session: DocSession; docId: string; flush(): Promise<void> };
+type DevOpened = { session: DocSession; docId: string };
 
 type DevBridgeConfig = { url: string; token: string };
 
@@ -43,7 +51,7 @@ declare global {
   }
 }
 
-/** The document opened until the library UI exists; `?doc=` overrides it. */
+/** The dev bridge's document; `?doc=` overrides it. */
 const DEFAULT_DOC_ID = "desktop-dev";
 
 const RELEASE_RETRIES = 5;
@@ -80,43 +88,31 @@ export function retryWhileReleasing(
   };
 }
 
-/** localStorage: the document a window with none opens, until P2.7. */
-const DEFAULT_DOC_KEY = "tinydocy-desktop-default-doc";
-
-function readDefaultDoc(): string | null {
-  try {
-    return localStorage.getItem(DEFAULT_DOC_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function writeDefaultDoc(docId: string): void {
-  try {
-    localStorage.setItem(DEFAULT_DOC_KEY, docId);
-  } catch {
-    // Without storage the next window creates another; nothing is lost.
-  }
-}
-
 /**
- * The document this window shows: the one main opened it for, else this
- * install's default document, created on first use (or again if it is
- * gone). The library UI (P2.7) replaces the default.
+ * The library's rename (G4): the title heading is the only title, so a
+ * rename edits it through the session, on the window's open copy or on
+ * one opened just for this (released at once; the session saves and
+ * closes it a second later). A document another window holds can't be
+ * renamed from here (`already_open`; main brings that window forward).
  */
-async function shellDocId(bridge: TinydocyBridge): Promise<string> {
-  const hello = await bridge.invoke("app.hello", { build: bridge.build });
-  if (!hello.ok) throw new Error(hello.error.code);
-  if (hello.value.docId) return hello.value.docId;
-  const stored = readDefaultDoc();
-  if (stored) {
-    const opened = await bridge.invoke("doc.open", { docId: stored });
-    if (opened.ok || opened.error.code !== "not_found") return stored;
-  }
-  const created = await bridge.invoke("index.create", {});
-  if (!created.ok) throw new Error(created.error.code);
-  writeDefaultDoc(created.value.id);
-  return created.value.id;
+export function renameThroughSession(
+  session: DocSession,
+  setTitle: (doc: YDoc, title: string) => void,
+) {
+  return async (id: string, title: string): Promise<void> => {
+    const { handle, ok, code } = await loadThrough(session, id);
+    if (!ok) throw Object.assign(new Error(`rename: ${code}`), { code });
+    try {
+      if (handle.getState().readOnlyReason)
+        throw Object.assign(new Error("rename: read only"), {
+          code: "library_read_only",
+        });
+      setTitle(handle.doc, title);
+      await handle.flush();
+    } finally {
+      handle.release();
+    }
+  };
 }
 
 function devBridgeConfig(): DevBridgeConfig | null {
@@ -126,15 +122,70 @@ function devBridgeConfig(): DevBridgeConfig | null {
   return url && token ? { url, token } : null;
 }
 
+/** Everything the packaged window needs, once the bridge said hello. */
+type Packaged = DesktopShellProps & { flush(): Promise<void> };
+
+async function startPackaged(
+  bridge: TinydocyBridge,
+  onClose: (close: () => void) => void,
+): Promise<Packaged> {
+  const [ipc, local, rpc, ipcLibrary, title] = await Promise.all([
+    import("@/lib/platform/desktop/ipc-doc-store"),
+    import("@/lib/platform/local-session"),
+    import("@/lib/platform/desktop/library-index-rpc"),
+    import("@/lib/platform/desktop/ipc-library-index"),
+    import("@/lib/platform/desktop/doc-title"),
+  ]);
+  const hello = await bridge.invoke("app.hello", { build: bridge.build });
+  if (!hello.ok) throw new Error(hello.error.code);
+  const session = local.createLocalSession({
+    store: ipc.createIpcDocStore(bridge),
+    describe: title.describeDoc,
+  });
+  const index = new rpc.RpcLibraryIndex({
+    call: ipcLibrary.createIpcLibraryCall(bridge),
+    renameTitle: renameThroughSession(session, title.setTitleText),
+    onError: (error, op) => {
+      // A refused write reverts (the index reloads); the code is enough.
+      const code = (error as { code?: unknown } | null)?.code;
+      console.warn(`[library] ${op} refused: ${String(code ?? error)}`);
+    },
+  });
+  const offChanged = ipcLibrary.onIndexChanged(bridge, (rev, changes) =>
+    index.indexChanged(rev, changes),
+  );
+  // Main asks before a quit or a window close; the preload answers once
+  // this settles (3 s at most). Library writes queue on the same flush.
+  const offFlush = bridge.on("app.flushRequested", async () => {
+    await index.written().catch(() => undefined);
+    await session.flush();
+  });
+  onClose(() => {
+    offChanged();
+    offFlush();
+    index.destroy();
+  });
+  return {
+    session,
+    index,
+    initialDocId: hello.value.docId,
+    written: () => index.written(),
+    loaded: index.load(),
+    openInNewWindow: (id) => {
+      void bridge.invoke("app.openWindow", { docId: id });
+    },
+    flush: () => session.flush(),
+  };
+}
+
 export function DesktopRoot() {
-  const [opened, setOpened] = useState<Opened | null>(null);
+  const [packaged, setPackaged] = useState<Packaged | null>(null);
+  const [devOpened, setDevOpened] = useState<DevOpened | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     let close = () => {};
-    const docId =
-      new URLSearchParams(window.location.search).get("doc") ?? DEFAULT_DOC_ID;
 
     if (process.env.NEXT_PUBLIC_DESKTOP_BRIDGE === "dev") {
       const config = devBridgeConfig();
@@ -142,6 +193,9 @@ export function DesktopRoot() {
         setProblem("No storage host. Start bun desktop/dev/storage-host.ts.");
         return;
       }
+      const docId =
+        new URLSearchParams(window.location.search).get("doc") ??
+        DEFAULT_DOC_ID;
       // The import()s sit inside the literal branch, so a release build
       // (flag inlined as "") has no bridge chunk; the export checks it.
       Promise.all([
@@ -156,13 +210,13 @@ export function DesktopRoot() {
           const session = local.createLocalSession({
             store: retryWhileReleasing(rpc.createRpcDocStore(bridge.call)),
           });
-          return { session, docId, flush: () => session.flush() };
+          return { session, docId };
         })
         .then(
           (result) => {
             if (cancelled) return close();
-            window.__TINYDOCY_FLUSH = result.flush;
-            setOpened(result);
+            window.__TINYDOCY_FLUSH = () => result.session.flush();
+            setDevOpened(result);
           },
           (error: unknown) => {
             if (!cancelled) setProblem(`Library unavailable: ${String(error)}`);
@@ -172,34 +226,22 @@ export function DesktopRoot() {
       const bridge = window.tinydocy;
       // Links leave through the bridge, never window.open (N2).
       const unroute = installLinkRouter(bridge);
-      close = unroute;
-      Promise.all([
-        import("@/lib/platform/desktop/ipc-doc-store"),
-        import("@/lib/platform/local-session"),
-      ])
-        .then(async ([ipc, local]) => {
-          const docId = await shellDocId(bridge);
-          const session = local.createLocalSession({
-            store: ipc.createIpcDocStore(bridge),
-          });
-          // Main asks before a quit or a window close; the preload answers
-          // once this settles (3 s at most).
-          const off = bridge.on("app.flushRequested", () => session.flush());
-          close = () => {
-            off();
-            unroute();
-          };
-          return { session, docId, flush: () => session.flush() };
-        })
-        .then(
-          (result) => {
-            if (cancelled) return close();
-            setOpened(result);
-          },
-          (error: unknown) => {
-            if (!cancelled) setProblem(`Library unavailable: ${String(error)}`);
-          },
-        );
+      let stop = () => {};
+      close = () => {
+        stop();
+        unroute();
+      };
+      startPackaged(bridge, (off) => {
+        stop = off;
+      }).then(
+        (result) => {
+          if (cancelled) return close();
+          setPackaged(result);
+        },
+        (error: unknown) => {
+          if (!cancelled) setProblem(`Library unavailable: ${String(error)}`);
+        },
+      );
     } else {
       setProblem("Library unavailable.");
     }
@@ -211,10 +253,11 @@ export function DesktopRoot() {
     };
   }, []);
 
-  // Save on hide and blur, as the desktop shell will (architecture §5.2).
+  // Save on hide and blur, as the desktop shell does (architecture §5.2).
+  const flush = packaged?.flush ?? devOpened?.session.flush;
   useEffect(() => {
-    if (!opened) return;
-    const save = () => void opened.flush().catch(() => undefined);
+    if (!flush) return;
+    const save = () => void flush().catch(() => undefined);
     const onVisibility = () => {
       if (document.visibilityState === "hidden") save();
     };
@@ -226,7 +269,7 @@ export function DesktopRoot() {
       window.removeEventListener("blur", save);
       window.removeEventListener("pagehide", save);
     };
-  }, [opened]);
+  }, [flush]);
 
   if (problem) {
     return (
@@ -235,13 +278,17 @@ export function DesktopRoot() {
       </p>
     );
   }
-  if (!opened) return null;
+  if (packaged) {
+    const { flush: _flush, ...shell } = packaged;
+    return <DesktopShell {...shell} />;
+  }
+  if (!devOpened) return null;
   return (
-    <DocSessionProvider value={opened.session}>
+    <DocSessionProvider value={devOpened.session}>
       <PageFrame>
         {({ readOnly, outlineOverlay }) => (
           <DocumentEditor
-            documentId={opened.docId}
+            documentId={devOpened.docId}
             readOnly={readOnly}
             outlineOverlay={outlineOverlay}
           />

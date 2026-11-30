@@ -16,7 +16,12 @@ import {
 
 export const ROOT = resolve(__dirname, "../..");
 const STAGE = join(ROOT, "dist/desktop-app");
-export const HOCUS_PORT = "1234";
+/**
+ * The sync server's port, as the renderer was exported with
+ * (`NEXT_PUBLIC_HOCUS_URL`). `E2E_HOCUS_PORT` moves both off the default,
+ * for a machine where 1234 is taken.
+ */
+export const HOCUS_PORT = process.env.E2E_HOCUS_PORT ?? "1234";
 
 export type DiagnosticEvent = { t: number; event: string } & Record<
   string,

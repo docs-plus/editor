@@ -1,0 +1,260 @@
+/**
+ * The library in the packaged app (P2.7 on desktop): the shared files
+ * sidebar, lists and Quick Open on the SQLite library, renderer → preload
+ * → main → storage worker, and the editor on the document they open.
+ * Needs no sync server: every document here is Local.
+ *
+ * Screenshots for the design review land in `test-results-electron/`
+ * (`library-*.png`); `DESIGN_SHOTS=<dir>` also copies them there.
+ */
+import { copyFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+import { expect, type Page, test } from "@playwright/test";
+
+import { firstPage, type Launched, launch, ROOT } from "./helpers";
+
+type Bridge = {
+  invoke(
+    channel: string,
+    args: unknown,
+  ): Promise<{ ok: boolean; value?: unknown; error?: { code: string } }>;
+};
+
+type SidebarRow = {
+  id: string;
+  title: string;
+  folderId: string | null;
+  kind: string;
+};
+
+const EDITOR = '.tiptap[contenteditable="true"]';
+const RESULTS = join(ROOT, "test-results-electron");
+
+let current: Launched | null = null;
+test.afterEach(async () => {
+  const launched = current;
+  current = null;
+  if (!launched || launched.hasExited()) return;
+  await launched.app.close().catch(() => undefined);
+});
+
+async function shot(page: Page, name: string): Promise<void> {
+  const path = join(RESULTS, `${name}.png`);
+  mkdirSync(RESULTS, { recursive: true });
+  await page.screenshot({ path });
+  const design = process.env.DESIGN_SHOTS;
+  if (design) {
+    mkdirSync(design, { recursive: true });
+    copyFileSync(path, join(design, `${name}.png`));
+  }
+}
+
+/** What storage holds, read through the bridge (main → worker). */
+async function stored(page: Page) {
+  return page.evaluate(async () => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    const answer = await t.invoke("index.sidebar", {});
+    if (!answer.ok) throw new Error(answer.error?.code);
+    return answer.value as {
+      docs: SidebarRow[];
+      folders: { id: string; name: string; parentId: string | null }[];
+    };
+  });
+}
+
+const files = (page: Page) => page.getByRole("navigation", { name: "Files" });
+const tree = (page: Page) => page.getByRole("tree", { name: "Library" });
+const titleHeading = (page: Page) => page.locator(`${EDITOR} h1`).first();
+
+async function setSize(launched: Launched, width: number, height: number) {
+  await launched.app.evaluate(
+    ({ BrowserWindow }, size) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      window.setMinimumSize(320, 400);
+      window.setContentSize(size.width, size.height);
+    },
+    { width, height },
+  );
+}
+
+test("the files sidebar, lists and Quick Open run on the SQLite library", async () => {
+  current = await launch();
+  const launched = current;
+  const page = await firstPage(launched.app);
+  await setSize(launched, 1280, 820);
+
+  // First launch, empty library: a new document opens beside the sidebar.
+  await expect(files(page)).toBeVisible({ timeout: 60_000 });
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  await titleHeading(page).click();
+  await page.keyboard.type("Q4 plan");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Goals for the quarter: ship the desktop beta.");
+  // The title reaches the library from the content (G4), then the tree.
+  await expect(
+    tree(page).getByRole("treeitem", { name: /Q4 plan/ }),
+  ).toBeVisible({ timeout: 15_000 });
+  const plan = (await stored(page)).docs.find((d) => d.title === "Q4 plan");
+  expect(plan).toBeTruthy();
+
+  // New Folder from the sidebar, named in place.
+  await page.getByRole("button", { name: "New Folder" }).click();
+  const name = page.getByRole("textbox", { name: "Folder name" });
+  await name.fill("Work");
+  await page.keyboard.press("Enter");
+  await expect(
+    tree(page).getByRole("treeitem", { name: "Work" }),
+  ).toBeVisible();
+  await expect
+    .poll(async () => (await stored(page)).folders.map((f) => f.name))
+    .toEqual(["Work"]);
+  const work = (await stored(page)).folders[0];
+
+  // Move to… from the row's menu.
+  await tree(page)
+    .locator(`[role="treeitem"][data-key="doc:${plan?.id}"] .lib-row`)
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Move to…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Move “Q4 plan”" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("treeitem", { name: "Work" }).click();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect
+    .poll(
+      async () =>
+        (await stored(page)).docs.find((d) => d.id === plan?.id)?.folderId,
+    )
+    .toBe(work.id);
+
+  // ⌘N / Ctrl+N: a second document, opened in this window.
+  await page.locator(EDITOR).first().click();
+  await page.keyboard.press("ControlOrMeta+n");
+  await expect(titleHeading(page)).toHaveText("", { timeout: 15_000 });
+  await titleHeading(page).click();
+  await page.keyboard.type("Budget");
+  await expect(
+    tree(page).getByRole("treeitem", { name: /Budget/ }),
+  ).toBeVisible({ timeout: 15_000 });
+
+  // Rename from the sidebar edits the title heading (G4).
+  const budget = (await stored(page)).docs.find((d) => d.title === "Budget");
+  const budgetRow = tree(page).locator(
+    `[role="treeitem"][data-key="doc:${budget?.id}"]`,
+  );
+  await budgetRow.focus();
+  await page.keyboard.press("F2");
+  const field = page.getByRole("textbox", { name: "Title" });
+  await field.fill("Budget 2027");
+  await page.keyboard.press("Enter");
+  await expect(titleHeading(page)).toHaveText("Budget 2027");
+  await expect
+    .poll(
+      async () =>
+        (await stored(page)).docs.find((d) => d.id === budget?.id)?.title,
+    )
+    .toBe("Budget 2027");
+
+  // Quick Open finds the first document and opens it here.
+  await page.keyboard.press("ControlOrMeta+o");
+  await expect(page.getByRole("combobox")).toBeFocused();
+  await page.keyboard.type("q4");
+  await expect(page.getByRole("option", { name: /^Q4 plan/ })).toBeVisible();
+  await shot(page, "library-quick-open");
+  await page.keyboard.press("Enter");
+  await expect(titleHeading(page)).toHaveText("Q4 plan");
+  await expect(page.locator(`${EDITOR}`).first()).toContainText(
+    "Goals for the quarter",
+  );
+  await shot(page, "library-document");
+
+  // The Library list, with the folder and the root document.
+  await files(page)
+    .getByRole("button", { name: "Library", exact: true })
+    .click();
+  await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
+  await expect(
+    page.getByRole("grid").locator('[role="row"][data-key]'),
+  ).toHaveCount(2);
+  await shot(page, "library-list");
+
+  // Move to Trash from the tree, then the Trash list.
+  await budgetRow.focus();
+  await page.keyboard.press("Delete");
+  await expect(budgetRow).toHaveCount(0);
+  await expect
+    .poll(async () =>
+      (await stored(page)).docs.some((d) => d.id === budget?.id),
+    )
+    .toBe(false);
+  await files(page)
+    .getByRole("button", { name: /^Trash/ })
+    .click();
+  await expect(page.getByRole("heading", { name: "Trash" })).toBeVisible();
+  await expect(
+    page.getByRole("grid").getByRole("row", { name: /^Budget 2027 Library/ }),
+  ).toBeVisible();
+  await expect(page.getByRole("status").last()).toContainText(
+    "Moved “Budget 2027” to Trash.",
+  );
+  await shot(page, "library-trash");
+
+  // A narrow window: the sidebar becomes an overlay behind a toggle.
+  await setSize(launched, 390, 844);
+  await expect(files(page)).toBeHidden();
+  await page.getByRole("button", { name: "Show sidebar" }).click();
+  await expect(files(page)).toBeVisible();
+  await shot(page, "library-narrow");
+});
+
+test("the library and the last document come back after a relaunch", async () => {
+  current = await launch();
+  const first = await firstPage(current.app);
+  await first.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  await titleHeading(first).click();
+  await first.keyboard.type("Kept");
+  await expect(tree(first).getByRole("treeitem", { name: /Kept/ })).toBeVisible(
+    { timeout: 15_000 },
+  );
+  const { userData } = current;
+  await current.app.close();
+  current = null;
+
+  current = await launch({ userData });
+  const page = await firstPage(current.app);
+  await expect(titleHeading(page)).toHaveText("Kept", { timeout: 60_000 });
+  await expect(
+    tree(page).getByRole("treeitem", { name: /Kept/ }),
+  ).toHaveAttribute("aria-current", /.+/);
+});
+
+test("a document open in another window is focused there, not opened twice", async () => {
+  current = await launch();
+  const { app } = current;
+  const page = await firstPage(app);
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  await titleHeading(page).click();
+  await page.keyboard.type("Shared");
+  await expect(
+    tree(page).getByRole("treeitem", { name: /Shared/ }),
+  ).toBeVisible({ timeout: 15_000 });
+  const shared = (await stored(page)).docs.find((d) => d.title === "Shared");
+
+  // Open in New Window from the row's menu (⌥⌘-click equivalent).
+  const opened = await page.evaluate(
+    (docId) =>
+      (window as unknown as { tinydocy: Bridge }).tinydocy.invoke(
+        "app.openWindow",
+        { docId },
+      ),
+    shared?.id,
+  );
+  // This window holds it: main focuses this window, no second one.
+  expect(opened).toEqual({ ok: true, value: { opened: true } });
+  expect(
+    await app.evaluate(
+      ({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
+    ),
+  ).toBe(1);
+});

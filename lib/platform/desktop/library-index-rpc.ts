@@ -367,6 +367,14 @@ export class RpcLibraryIndex implements LibraryIndex {
     });
   }
 
+  /**
+   * Resolves once every write accepted so far reached storage (no flush):
+   * the shell waits on it before opening a document `create` just made.
+   */
+  async written(): Promise<void> {
+    await this.chain;
+  }
+
   /** Resolves once every accepted write is persisted and flushed. */
   async settle(): Promise<void> {
     await this.chain;
