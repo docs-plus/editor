@@ -622,6 +622,15 @@ Documents/<folder path>/<clean title>-<short id>.md        (front matter: tags, 
 
 ---
 
+**As built (W4, 2026-11-30),** dark behind `NEXT_PUBLIC_LIBRARY`:
+- **Q1, origin vs route.** Built for (a), the recommendation, and served as (b) until the owner's DNS and certificate exist (D11): the page is `app/(library)/library/page.tsx` at `/library`, and `proxy.ts` maps the `LIBRARY_HOST` host's `/` to it at runtime (`lib/security/library-route.ts`). On that host every other page redirects to the sandbox, so no sandbox page, X script or GA ever runs on the library's origin; the sandbox's `/library` then redirects there. Setting `LIBRARY_HOST` is the deploy step; the second manifest, CORS and `HOCUS_ALLOWED_ORIGINS` wait for W10.
+- **Strict CSP with hashes: done.** The prerendered page has 13 inline scripts (the theme boot script, the install-prompt capture and Next's flight data); they are static per build. `scripts/library-csp.ts` hashes them after `next build` into `.next/library-csp.json`, which moves with the build, and `proxy.ts` serves `script-src 'self' 'sha256-…'` with no `'unsafe-inline'`, `connect-src 'self'`, no X or GA host, `object-src 'none'`, `frame-ancestors 'none'` and `Referrer-Policy: no-referrer` on the library only. Without the file (a dev server) it keeps `'unsafe-inline'`, still with no third-party host. Verified on a production build: no CSP violation, and the page opens offline after one visit (the service worker stores the page with its header).
+- **Analytics.** The root layout still mounts GA, but `GoogleAnalytics` stays idle on the library surface (`isLibrarySurface()`, the page's root id), so neither the tag nor the consent prompt appears.
+- **`history.state`.** The App Router keeps its own keys in `history.state`; the library pushes `{ ...history.state, doc }` with no URL argument (a URL would make it a router navigation that drops `doc`). The heading filter's `replaceState` now keeps `history.state` instead of nulling it.
+- **Composition.** `components/library-web/library-root.tsx` opens `LibraryDb`, `IdbDocStore` and the W3 session, registers the session's drain as a close hook (§2.2), and runs `BrowserShell` (`lib/platform/web/library/browser-shell.ts`). `library_reload`, `library_upgrade_blocked`, `library_too_new` (read-only), `library_unavailable` and "Not in this browser" use the §9 copy. The basic list is `listLibraryDocs`; W5 replaces it with `components/library` on `IdbDocumentIndex`.
+- **Bundle.** The library group (`scripts/check-library-chunk-size.ts`, in CI) is 20,866 B gz. The editor group grew 702 B, recorded in the D23 ledger: the library is the editor's second importer, so the sandbox-only wrapper moves into a file of its own; the bytes move, the split costs compression. The editor's `DocumentNotice` leaves `open_elsewhere` to the lease banner.
+- **`doc-title`** moved from `lib/platform/desktop/` to `lib/platform/` (§7.1: a pure module both hosts use).
+
 ## 8. Sharing from the web (the Live milestone, in the combined v1, D6)
 
 ### 8.1 Flow

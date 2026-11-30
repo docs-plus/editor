@@ -9,6 +9,37 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web library: the My documents route (W4)
+
+#### Added
+
+- **Web library (dark):** `/library`, My documents, behind
+  `NEXT_PUBLIC_LIBRARY` (off in production, so the page only says the
+  library is turned off). With the flag on it opens the library stored
+  in this browser with a basic document list, the editor, and the
+  writer lease across tabs; the open document lives in `history.state`,
+  never in the URL. It opens no socket, loads no analytics, is never
+  indexed, opens offline after one visit, and has its own strict CSP:
+  inline scripts by hash (computed after `next build`), no third-party
+  script host, `connect-src 'self'` and no referrer. `LIBRARY_HOST`
+  gives the library its own origin once DNS exists.
+- **CI:** the library chunk group is fenced like the editor's
+  (`scripts/check-library-chunk-size.ts`), and the e2e dev server runs
+  with the library on.
+
+#### Changed
+
+- **Editor:** the heading filter keeps `history.state` when it updates
+  the URL, and the read-only notice leaves "open in another tab" to the
+  library's banner. Editor chunk group +702 B gz (the library is the
+  editor's second importer; ledger line recorded).
+
+**Deploy:** none. `bun run build` now also writes `.next/library-csp.json`;
+`scripts/deploy.sh` already moves it with `.next`. Later, for the
+library's own origin: DNS and a certificate for `my.tiny.docs.plus`, a
+Traefik route to Next, and `LIBRARY_HOST=my.tiny.docs.plus` in
+`ecosystem.config.cjs`.
+
 ### Web library: one writer tab per document (W3)
 
 #### Added
