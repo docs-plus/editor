@@ -32,6 +32,7 @@ import {
   type FolderProblem,
   folderProblemOf,
   readAssetIndex,
+  type WrittenDoc,
   writeDocFiles,
 } from "./doc-files";
 import {
@@ -121,6 +122,9 @@ export type MirrorOptions = {
   adopt?: readonly string[];
 };
 
+/** `assets/` is cleaned up at most this often (image store §5.4: weekly). */
+export const ASSETS_GC_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** Held documents move to `Deleted/` after this many stable passes. */
 export const HELD_RELEASE_PASSES = 3;
 
@@ -137,6 +141,8 @@ export type MirrorResult =
       moved: number;
       /** Documents gone from the library but held back by the brake. */
       heldBack: number;
+      /** Image files this library wrote that nothing links to, removed. */
+      assetsRemoved: number;
       /** Documents left for the next pass (being edited, or stopped). */
       pending: number;
       /** When the folder was last brought up to date, if ever. */
@@ -277,6 +283,7 @@ export async function runMirror(
     let heldBack = 0;
     let pending = 0;
     let failed = 0;
+    let assetsRemoved = 0;
     // Another library's entries (a reinstall) are kept, never moved.
     let unsaved = claimManifest(manifest, deps.libraryId) ? 1 : 0;
     // Files a restore brought back: their documents are written under new
@@ -369,8 +376,9 @@ export async function runMirror(
       }
       if (rendered.markdown === null) markdownFailed += 1;
       assets ??= await readAssetIndex(fs, folder);
+      let wroteFiles: WrittenDoc;
       try {
-        await writeDocFiles(
+        wroteFiles = await writeDocFiles(
           fs,
           folder,
           stem,
@@ -387,6 +395,10 @@ export async function runMirror(
         failed += 1;
         continue;
       }
+      for (const [hex, name] of wroteFiles.wrote)
+        if (!manifest.otherAssets.has(hex)) manifest.assets.set(hex, name);
+      manifest.refs.set(stem, wroteFiles.refs);
+      if (entry && entry.stem !== stem) manifest.refs.delete(entry.stem);
       if (entry && entry.stem !== stem)
         try {
           await removeOldStem(fs, folder, entry.stem, stem);
@@ -459,6 +471,33 @@ export async function runMirror(
           continue;
         }
         manifest.deleted.delete(stem);
+        manifest.refs.delete(stem);
+        unsaved += 1;
+      }
+      // Weekly: image files this library wrote that no current, held or
+      // `Deleted/` copy links to any more (image store §5.4).
+      if (
+        failed === 0 &&
+        (manifest.gcAt === null ||
+          deps.now() - manifest.gcAt >= ASSETS_GC_INTERVAL_MS)
+      ) {
+        const linked = new Set<string>();
+        for (const refs of manifest.refs.values())
+          for (const hex of refs) linked.add(hex);
+        const assetsDir = childPath(folder, BACKUP_ASSETS_DIR);
+        for (const [hex, name] of manifest.assets) {
+          if (linked.has(hex) || manifest.otherAssets.has(hex)) continue;
+          try {
+            await fs.remove(childPath(assetsDir, name));
+          } catch (error) {
+            if (folderProblemOf(error) === "unsafe") throw error;
+            failed += 1;
+            continue;
+          }
+          manifest.assets.delete(hex);
+          assetsRemoved += 1;
+        }
+        manifest.gcAt = deps.now();
         unsaved += 1;
       }
     }
@@ -485,6 +524,7 @@ export async function runMirror(
       failed,
       moved,
       heldBack,
+      assetsRemoved,
       pending,
       lastBackup: manifest.at,
     };

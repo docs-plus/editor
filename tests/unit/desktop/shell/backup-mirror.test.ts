@@ -35,6 +35,7 @@ import {
   serializeManifest,
 } from "@/desktop/main/backup/manifest";
 import {
+  ASSETS_GC_INTERVAL_MS,
   HELD_RELEASE_PASSES,
   MIRROR_SETTLE_MS,
   type MirrorDeps,
@@ -810,6 +811,85 @@ describe("runMirror", () => {
     expect(text).toContain(`asset:sha256-${"c".repeat(64)}`);
     // The second document found the image already there.
     expect(reads).toBe(3);
+  });
+
+  test("weekly cleanup removes only images this library wrote that nothing links to", async () => {
+    const [a, b, c] = ["a", "b", "c"].map((ch) => ch.repeat(64));
+    const png = new Uint8Array([137, 80, 78, 71]);
+    let images: Record<string, string[]> = {};
+    const deps = mirrorDeps({
+      render: async ({ state: bytes }) => {
+        const doc = new Y.Doc();
+        Y.applyUpdate(doc, bytes);
+        const title = doc.getXmlFragment("default").toString();
+        doc.destroy();
+        const hexes = images[title.includes("Keep") ? "keep" : "change"] ?? [];
+        return {
+          markdown: hexes.map((hex) => `![](asset:sha256-${hex})`).join("\n"),
+          hexes,
+        };
+      },
+      readAsset: async () => ({ bytes: png, mime: "image/png" }),
+    });
+    // An image file no manifest wrote (an older build, or by hand).
+    mkdirSync(join(backupDir, "assets"));
+    writeFileSync(join(backupDir, "assets", `${c}.png`), png);
+    images = { keep: [a], change: [b] };
+    importDoc("Keep");
+    const changing = importDoc("Change");
+    clock.advance(MIRROR_SETTLE_MS);
+    await runMirror(backupDir, docsOf(), deps);
+    const assetFiles = () => readdirSync(join(backupDir, "assets")).sort();
+    expect(assetFiles()).toEqual([`${a}.png`, `${b}.png`, `${c}.png`]);
+    // "Change" drops its image; the next cleanup (a week on) removes it.
+    images = { keep: [a], change: [] };
+    const touched = docsOf().map((doc) =>
+      doc.id === changing ? { ...doc, modifiedAt: doc.modifiedAt + 1 } : doc,
+    );
+    clock.advance(MIRROR_SETTLE_MS);
+    expect(await runMirror(backupDir, touched, deps)).toMatchObject({
+      assetsRemoved: 0,
+    });
+    expect(assetFiles()).toHaveLength(3);
+    clock.advance(ASSETS_GC_INTERVAL_MS);
+    expect(await runMirror(backupDir, touched, deps)).toMatchObject({
+      assetsRemoved: 1,
+    });
+    expect(assetFiles()).toEqual([`${a}.png`, `${c}.png`]);
+    // "Keep" is deleted: its copy in Deleted/ keeps its image until the
+    // copy itself goes.
+    const onlyChange = touched.filter((doc) => doc.id === changing);
+    expect(await runMirror(backupDir, onlyChange, deps)).toMatchObject({
+      moved: 1,
+    });
+    clock.advance(ASSETS_GC_INTERVAL_MS);
+    await runMirror(backupDir, onlyChange, deps);
+    expect(assetFiles()).toEqual([`${a}.png`, `${c}.png`]);
+    clock.advance(DELETED_RETENTION_MS);
+    expect(await runMirror(backupDir, onlyChange, deps)).toMatchObject({
+      assetsRemoved: 1,
+    });
+    // The file no manifest wrote stays.
+    expect(assetFiles()).toEqual([`${c}.png`]);
+  });
+
+  test("a new library never removes the images the old one wrote", async () => {
+    const a = "a".repeat(64);
+    const deps = mirrorDeps({
+      render: async () => ({ markdown: `![](asset:sha256-${a})`, hexes: [a] }),
+      readAsset: async () => ({
+        bytes: new Uint8Array([137, 80, 78, 71]),
+        mime: "image/png",
+      }),
+    });
+    importDoc("Old");
+    clock.advance(MIRROR_SETTLE_MS);
+    await runMirror(backupDir, docsOf(), deps);
+    clock.advance(ASSETS_GC_INTERVAL_MS);
+    await runMirror(backupDir, [], { ...deps, libraryId: "lib-b" });
+    clock.advance(ASSETS_GC_INTERVAL_MS + DELETED_RETENTION_MS);
+    await runMirror(backupDir, [], { ...deps, libraryId: "lib-b" });
+    expect(readdirSync(join(backupDir, "assets"))).toEqual([`${a}.png`]);
   });
 
   test("a missing or read-only folder is a problem, not a throw", async () => {

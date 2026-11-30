@@ -10,7 +10,11 @@
  * hand-edited or synced manifest can only cost a re-mirror, never a write
  * or a move outside the folder. Pure.
  */
-import { isSafeName } from "./names";
+import { assetHexOf, isSafeName } from "./names";
+
+const HEX64 = /^[0-9a-f]{64}$/;
+/** `MAX_ASSET_HASHES`: more refs than a document may hold are cut. */
+const MAX_REFS_PER_STEM = 10_000;
 
 export const MANIFEST_VERSION = 1;
 /** A manifest larger than this is ignored (about 40,000 documents). */
@@ -69,6 +73,17 @@ export type MirrorManifest = {
    * one (until a restore adopts them, `adoptStems`).
    */
   others: Set<string>;
+  /**
+   * Image files in `assets/` this library wrote (hex → file name): the
+   * only ones its cleanup may delete (image store §5.4 "Backup asset GC").
+   */
+  assets: Map<string, string>;
+  /** Images another library wrote here: never deleted by this one. */
+  otherAssets: Set<string>;
+  /** The images each stem's files link to (current, held and `Deleted/`). */
+  refs: Map<string, string[]>;
+  /** When `assets/` was last cleaned up (epoch ms). */
+  gcAt: number | null;
 };
 
 export function emptyManifest(): MirrorManifest {
@@ -79,6 +94,10 @@ export function emptyManifest(): MirrorManifest {
     docs: new Map(),
     deleted: new Map(),
     others: new Set(),
+    assets: new Map(),
+    otherAssets: new Set(),
+    refs: new Map(),
+    gcAt: null,
   };
 }
 
@@ -132,6 +151,24 @@ export function parseManifest(text: string | null): MirrorManifest {
   if (Array.isArray(root.others))
     for (const stem of root.others)
       if (isMirrorStem(stem)) manifest.others.add(stem);
+  for (const [hex, name] of Object.entries(recordOf(root.assets)))
+    if (HEX64.test(hex) && typeof name === "string" && assetHexOf(name) === hex)
+      manifest.assets.set(hex, name);
+  if (Array.isArray(root.otherAssets))
+    for (const hex of root.otherAssets)
+      if (typeof hex === "string" && HEX64.test(hex))
+        manifest.otherAssets.add(hex);
+  for (const [stem, list] of Object.entries(recordOf(root.refs)))
+    if (isMirrorStem(stem) && Array.isArray(list))
+      manifest.refs.set(
+        stem,
+        list
+          .filter(
+            (hex): hex is string => typeof hex === "string" && HEX64.test(hex),
+          )
+          .slice(0, MAX_REFS_PER_STEM),
+      );
+  if (isTime(root.gcAt)) manifest.gcAt = root.gcAt;
   return manifest;
 }
 
@@ -144,6 +181,10 @@ export function serializeManifest(manifest: MirrorManifest): string {
       docs: Object.fromEntries(manifest.docs),
       deleted: Object.fromEntries(manifest.deleted),
       others: [...manifest.others],
+      assets: Object.fromEntries(manifest.assets),
+      otherAssets: [...manifest.otherAssets],
+      refs: Object.fromEntries(manifest.refs),
+      gcAt: manifest.gcAt,
     },
     null,
     1,
@@ -188,6 +229,9 @@ export function claimManifest(
 ): boolean {
   if (manifest.library === libraryId) return false;
   for (const entry of manifest.docs.values()) manifest.others.add(entry.stem);
+  // Images the old library wrote are never this one's to delete.
+  for (const hex of manifest.assets.keys()) manifest.otherAssets.add(hex);
+  manifest.assets.clear();
   manifest.docs.clear();
   manifest.library = libraryId;
   return true;
