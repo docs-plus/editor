@@ -37,6 +37,7 @@ import {
   openTarget,
 } from "@/lib/library/library-keys";
 import { entryTitle, pinnedEntries } from "@/lib/library/tree-rows";
+import { isUpdated } from "@/lib/library/updated";
 import type { DocumentEntry } from "@/lib/platform/document-index";
 import { isMac } from "@/lib/shortcuts";
 
@@ -48,6 +49,7 @@ import {
 } from "./library-dnd";
 import { LibraryTree } from "./library-tree";
 import { TagsSection } from "./tags-section";
+import { UpdatedMark } from "./updated-mark";
 
 export const SIDEBAR_RECENT = 5;
 
@@ -182,6 +184,7 @@ function InlineDocRow({
         <span className="lib-label">
           <bdi dir="auto">{title}</bdi>
         </span>
+        {isUpdated(doc) ? <UpdatedMark /> : null}
       </button>
     </li>
   );

@@ -241,6 +241,9 @@ function toEntry(row: LibraryLoad["sidebar"]["docs"][number]): DocumentEntry {
     ...(row.folderId === null ? {} : { folderId: row.folderId }),
     ...(row.pinned && row.pinKey !== null ? { pinKey: row.pinKey } : {}),
     ...(row.openedAt === null ? {} : { openedAt: row.openedAt }),
+    ...(row.remoteChangedAt === null
+      ? {}
+      : { remoteChangedAt: row.remoteChangedAt }),
     ...(row.sortKey ? { sortKey: row.sortKey } : {}),
     ...(row.tagIds.length > 0 ? { tagIds: [...row.tagIds] } : {}),
   };

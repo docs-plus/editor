@@ -42,6 +42,11 @@ export interface DocumentEntry {
   /** `LibraryIndex` only: when it was last opened, if ever. */
   readonly openedAt?: number;
   /**
+   * `LibraryIndex` only: when someone else last changed it (a stored
+   * `remote` update, P4.8). Later than `openedAt`: it shows as Updated.
+   */
+  readonly remoteChangedAt?: number;
+  /**
    * `LibraryIndex` only: the document's link key (32 lowercase hex),
    * minted when it is created and never derived from its id; links to it
    * are `tinydocy:doc/<linkKey>` (search-linking §4.1).

@@ -52,6 +52,7 @@ import {
   useLibraryRowDnd,
 } from "./library-dnd";
 import { type RenameExit, RenameField } from "./rename-field";
+import { UpdatedMark } from "./updated-mark";
 
 const TYPEAHEAD_MS = 600;
 
@@ -155,6 +156,7 @@ const LibraryTreeRow = memo(function LibraryTreeRow({
             <bdi dir="auto">{row.label}</bdi>
           </span>
         )}
+        {row.updated && !renaming ? <UpdatedMark /> : null}
       </span>
     </div>
   );
