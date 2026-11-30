@@ -15,8 +15,9 @@
  *    electron-builder reads, the bundles, `renderer/` copied from `out/`,
  *    and the `.bdic` files in `dictionaries/` (Linux spellcheck, #100; size
  *    and SHA-256 checked first). Their licence notices ship outside the
- *    asar instead (`licenses.ts`). A renderer exported on Windows (`__next.*` directories, #103)
- *    or one that fails the export checks is refused.
+ *    asar instead (`licenses.ts`). A renderer still in the Windows segment
+ *    layout (`__next.*` directories, #103; `bun run build:desktop` flattens
+ *    it) or one that fails the export checks is refused.
  *
  * Build-time values (inlined with `define`):
  * - `__TINYDOCY_IPC_BUILD__`: the git SHA (`GITHUB_SHA`, else `git rev-parse`).
