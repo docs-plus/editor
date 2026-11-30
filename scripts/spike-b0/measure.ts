@@ -46,7 +46,10 @@ export type Trial = {
   longestTaskMs: number;
   heapMib: number;
   domNodes: number;
+  /** Key latencies at the end of the document (body text). */
   keys: number[];
+  /** Key latencies in the title (a heading: the outline changes). */
+  titleKeys: number[];
 };
 
 /** Waits until every top-level block is in the editor; ms since `t0`. */
@@ -102,11 +105,51 @@ export async function heap(
   return { heapMib: metric("JSHeapUsedSize") / MIB, domNodes: metric("Nodes") };
 }
 
-/** 40 keys, 80 ms apart, at the end of the document. */
-export async function typing(page: Page): Promise<number[]> {
+/** Where a typing run puts the caret: the title (the first block) or the end of the document. */
+export type TypingAt = "title" | "end";
+
+const MAC = process.platform === "darwin";
+/** Chromium's document start and end keys (on macOS, ⌘↑ and ⌘↓; ⌘End does nothing there). */
+const CARET_KEY: Record<TypingAt, string> = {
+  title: MAC ? "Meta+ArrowUp" : "Control+Home",
+  end: MAC ? "Meta+ArrowDown" : "Control+End",
+};
+
+/** The caret's top-level block, as an index among the editor's blocks (widgets left out), and the block count. */
+function caretBlock(selector: string): { index: number; count: number } {
+  const editor = document.querySelector(selector);
+  const blocks = editor
+    ? [...editor.children].filter(
+        (el) => !el.classList.contains("ProseMirror-widget"),
+      )
+    : [];
+  const anchor = getSelection()?.anchorNode ?? null;
+  let el: Element | null =
+    anchor instanceof Element ? anchor : (anchor?.parentElement ?? null);
+  while (el && el.parentElement !== editor) el = el.parentElement;
+  return { index: el ? blocks.indexOf(el) : -1, count: blocks.length };
+}
+
+/** Focuses the editor and puts the caret in the title or at the end; throws if it isn't there. */
+export async function placeCaret(page: Page, at: TypingAt): Promise<void> {
   await page.focus(EDITOR);
-  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.press(CARET_KEY[at]);
   await page.waitForTimeout(500);
+  const { index, count } = await page.evaluate(caretBlock, EDITOR);
+  const expected = at === "title" ? 0 : count - 1;
+  if (index !== expected)
+    throw new Error(
+      `caret in block ${index} of ${count}, expected ${expected} (${at})`,
+    );
+}
+
+/**
+ * 40 keys, 80 ms apart: at the end of the document (body text) or in the
+ * title. Throws unless the caret is in the expected top-level block, so a
+ * key mapping that doesn't move the caret can't measure the wrong place.
+ */
+export async function typing(page: Page, at: TypingAt): Promise<number[]> {
+  await placeCaret(page, at);
   await page.evaluate(() => {
     (window as unknown as B0Window).__b0.keys.length = 0;
   });
@@ -115,7 +158,7 @@ export async function typing(page: Page): Promise<number[]> {
     await page.waitForTimeout(KEY_GAP_MS);
   }
   await page.waitForTimeout(300);
-  return page.evaluate(() => (window as unknown as B0Window).__b0.keys);
+  return page.evaluate(() => [...(window as unknown as B0Window).__b0.keys]);
 }
 
 /** Marks now as the start of the open (`t0`). */

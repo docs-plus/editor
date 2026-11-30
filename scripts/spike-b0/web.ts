@@ -133,8 +133,9 @@ async function trial(browser: Browser, doc: WebDoc, n: number): Promise<Trial> {
     const settled = await waitSettled(page, openMs);
     const cdp = await context.newCDPSession(page);
     const memory = await heap(cdp);
-    const keys = await typing(page);
-    return { openMs, ...settled, ...memory, keys };
+    const keys = await typing(page, "end");
+    const titleKeys = await typing(page, "title");
+    return { openMs, ...settled, ...memory, keys, titleKeys };
   } finally {
     await context.close();
   }
@@ -189,11 +190,11 @@ if (import.meta.main) {
         const result = await trial(browser, doc, round);
         trials.get(doc.id)?.push(result);
         console.error(
-          `round ${round + 1} ${doc.id}: open ${result.openMs.toFixed(0)} ms, settle ${result.settleMs.toFixed(0)} ms, longest ${result.longestTaskMs.toFixed(0)} ms, heap ${result.heapMib.toFixed(0)} MiB, p95 key ${percentile(result.keys, 95).toFixed(1)} ms`,
+          `round ${round + 1} ${doc.id}: open ${result.openMs.toFixed(0)} ms, settle ${result.settleMs.toFixed(0)} ms, longest ${result.longestTaskMs.toFixed(0)} ms, heap ${result.heapMib.toFixed(0)} MiB, keys p95 end ${percentile(result.keys, 95).toFixed(1)} ms, title ${percentile(result.titleKeys, 95).toFixed(1)} ms`,
         );
         if (process.env.B0_DEBUG === "1")
           console.error(
-            `  keys: ${result.keys.map((k) => k.toFixed(0)).join(" ")}`,
+            `  end: ${result.keys.map((k) => k.toFixed(0)).join(" ")}\n  title: ${result.titleKeys.map((k) => k.toFixed(0)).join(" ")}`,
           );
       }
   } finally {

@@ -89,7 +89,8 @@ async function trial(template: string, doc: Seeded): Promise<ElectronTrial> {
         kib: m.memory.workingSetSize,
       })),
     );
-    const keys = await typing(page);
+    const keys = await typing(page, "end");
+    const titleKeys = await typing(page, "title");
     const kib = (type: string) =>
       metrics.filter((m) => m.type === type).reduce((sum, m) => sum + m.kib, 0);
     return {
@@ -97,6 +98,7 @@ async function trial(template: string, doc: Seeded): Promise<ElectronTrial> {
       ...settled,
       ...memory,
       keys,
+      titleKeys,
       mainMib: kib("Browser") / 1024,
       rendererMib: kib("Tab") / 1024,
     };
@@ -126,11 +128,11 @@ if (import.meta.main) {
         const result = await trial(template, doc);
         trials.get(doc.id)?.push(result);
         console.error(
-          `round ${round + 1} ${doc.title}: open ${result.openMs.toFixed(0)} ms, settle ${result.settleMs.toFixed(0)} ms, longest ${result.longestTaskMs.toFixed(0)} ms, heap ${result.heapMib.toFixed(0)} MiB, keys ${result.keys.length} p95 ${result.keys.length ? percentile(result.keys, 95).toFixed(1) : "-"} ms`,
+          `round ${round + 1} ${doc.title}: open ${result.openMs.toFixed(0)} ms, settle ${result.settleMs.toFixed(0)} ms, longest ${result.longestTaskMs.toFixed(0)} ms, heap ${result.heapMib.toFixed(0)} MiB, keys p95 end ${percentile(result.keys, 95).toFixed(1)} ms, title ${percentile(result.titleKeys, 95).toFixed(1)} ms`,
         );
         if (process.env.B0_DEBUG === "1")
           console.error(
-            `  keys: ${result.keys.map((k) => k.toFixed(0)).join(" ")}`,
+            `  end: ${result.keys.map((k) => k.toFixed(0)).join(" ")}\n  title: ${result.titleKeys.map((k) => k.toFixed(0)).join(" ")}`,
           );
       }
   } finally {

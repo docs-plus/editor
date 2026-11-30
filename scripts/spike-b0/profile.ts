@@ -19,9 +19,9 @@ import { Library } from "@/desktop/storage/engine/library";
 import { createNodeHost } from "@/desktop/storage/node-host";
 
 import {
-  EDITOR,
   instrument,
   markStart,
+  placeCaret,
   waitOpen,
   waitSettled,
 } from "./measure";
@@ -174,8 +174,8 @@ if (import.meta.main) {
     );
     const cdp = await page.context().newCDPSession(page);
 
-    await page.focus(EDITOR);
-    await page.keyboard.press("ControlOrMeta+End");
+    // The end of the document: body text, as a writer adds to it.
+    await placeCaret(page, "end");
     const events = await trace(cdp, async () => {
       await page.keyboard.type("w");
       await page.waitForTimeout(1500);

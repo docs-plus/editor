@@ -62,9 +62,22 @@ type TrialLike = {
   heapMib: number;
   domNodes: number;
   keys: number[];
+  titleKeys: number[];
 };
 
-/** Medians over rounds; key latencies pooled and per round. */
+function keyStats(prefix: string, pooled: number[], perRound: number[][]) {
+  return {
+    [`${prefix}P50Ms`]: pooled.length ? percentile(pooled, 50) : null,
+    [`${prefix}P95Ms`]: pooled.length ? percentile(pooled, 95) : null,
+    [`${prefix}MaxMs`]: pooled.length ? Math.max(...pooled) : null,
+    // Per-round p95, so one slow round can't hide in the pool.
+    [`${prefix}P95MedianMs`]: median(
+      perRound.map((keys) => percentile(keys, 95)),
+    ),
+  };
+}
+
+/** Medians over rounds; key latencies (end and title) pooled and per round. */
 export function summarize<T extends TrialLike>(
   doc: { mib: number; stateBytes: number; blocks: number; headings: number },
   runs: readonly T[],
@@ -88,10 +101,16 @@ export function summarize<T extends TrialLike>(
     longestTaskMs: of("longestTaskMs"),
     heapMib: of("heapMib"),
     domNodes: of("domNodes"),
-    keyP50Ms: keys.length ? percentile(keys, 50) : null,
-    keyP95Ms: keys.length ? percentile(keys, 95) : null,
-    keyMaxMs: keys.length ? Math.max(...keys) : null,
-    keyP95MedianMs: median(runs.map((t) => percentile(t.keys, 95))),
+    ...keyStats(
+      "key",
+      keys,
+      runs.map((t) => t.keys),
+    ),
+    ...keyStats(
+      "titleKey",
+      runs.flatMap((t) => t.titleKeys),
+      runs.map((t) => t.titleKeys),
+    ),
     ...extra(runs),
   };
 }
