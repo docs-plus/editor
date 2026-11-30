@@ -163,6 +163,7 @@ export interface Action<Arg = undefined> {
    * need not check. Set false only for actions that never change the doc:
    * `view.*`, `code.copy`, `mermaid.copySource`, `palette.open`.
    */
+  readonly mutates?: boolean;
   /**
    * The client schema that first knows what this action writes. Above a
    * live share's floor it is off for everyone (`ABOVE_FLOOR_REASON`), so
@@ -170,7 +171,6 @@ export interface Action<Arg = undefined> {
    * schema since 1.
    */
   readonly minSchema?: number;
-  readonly mutates?: boolean;
   /**
    * Default true. `false` leaves the action out of the palette in this
    * editor, for commands that belong to one document (Regenerate
