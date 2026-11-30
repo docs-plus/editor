@@ -72,9 +72,12 @@ export type SegmentLayoutFix = {
  * the other OSes write, and the protocol handler keeps serving files only
  * under the names they were exported with (`export-paths.ts`).
  *
- * Only plain files move, each within its own parent: a symlink, a name
- * that is already taken by different bytes, or a directory left non-empty
- * is a problem, which fails the build. On macOS and Linux nothing moves.
+ * Only plain files move, each within its own parent, and each emptied
+ * `__next.*` directory is removed. A symlink (in a segment directory or at
+ * the target name), a name already taken by different bytes, a directory
+ * left non-empty or a move the OS refuses (a transient Windows `EPERM` or
+ * `EBUSY`) is a problem line, which fails the build. On macOS and Linux
+ * nothing moves.
  */
 export function flattenSegmentLayout(outDir: string): SegmentLayoutFix {
   const fix: SegmentLayoutFix = { moved: [], problems: [] };
@@ -91,20 +94,27 @@ export function flattenSegmentLayout(outDir: string): SegmentLayoutFix {
         flatten(parent, from, name);
       } else if (entry.isFile()) {
         const to = join(parent, name.join("."));
-        const taken = lstatSync(to, { throwIfNoEntry: false });
-        if (!taken) {
-          renameSync(from, to);
-          fix.moved.push([rel(from), rel(to)]);
-        } else if (
-          taken.isFile() &&
-          readFileSync(to).equals(readFileSync(from))
-        ) {
-          rmSync(from);
-          fix.moved.push([rel(from), rel(to)]);
-        } else {
-          fix.problems.push(
-            `segment payload in both layouts, differing: ${rel(to)}`,
-          );
+        try {
+          const taken = lstatSync(to, { throwIfNoEntry: false });
+          if (!taken) {
+            renameSync(from, to);
+            fix.moved.push([rel(from), rel(to)]);
+          } else if (taken.isSymbolicLink()) {
+            fix.problems.push(`symlink at a segment payload name: ${rel(to)}`);
+          } else if (
+            taken.isFile() &&
+            readFileSync(to).equals(readFileSync(from))
+          ) {
+            rmSync(from);
+            fix.moved.push([rel(from), rel(to)]);
+          } else {
+            fix.problems.push(
+              `segment payload in both layouts, differing: ${rel(to)}`,
+            );
+          }
+        } catch (error) {
+          const code = (error as { code?: string }).code ?? String(error);
+          fix.problems.push(`could not move ${rel(from)} (${code})`);
         }
       }
     }

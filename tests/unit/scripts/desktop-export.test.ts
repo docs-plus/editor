@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -222,10 +223,28 @@ describe("flattenSegmentLayout (#103)", () => {
   });
 
   it("flattens deeper segment paths with a dot per level", () => {
-    write("out/docs/__next.docs/guide/__PAGE__.txt", "x");
+    // A nested route as Next writes it on Windows: the page's payload under
+    // out/docs/guide/, with `guide.txt` beside a `guide/` directory.
+    write("out/docs/guide.html", PAGE);
+    write("out/docs/guide.txt", "full");
+    write("out/docs/guide/__next._tree.txt", "tree");
+    write("out/docs/guide/__next.docs/guide.txt", "docs");
+    write("out/docs/guide/__next.docs/guide/__PAGE__.txt", "page");
     const fix = flattenSegmentLayout(join(root, "out"));
     expect(fix.problems).toEqual([]);
-    expect(files()).toEqual(["docs/__next.docs.guide.__PAGE__.txt"]);
+    expect(files()).toEqual([
+      "docs/guide.html",
+      "docs/guide.txt",
+      "docs/guide/__next._tree.txt",
+      "docs/guide/__next.docs.guide.__PAGE__.txt",
+      "docs/guide/__next.docs.guide.txt",
+    ]);
+    expect(
+      readFileSync(
+        join(root, "out/docs/guide/__next.docs.guide.__PAGE__.txt"),
+        "utf8",
+      ),
+    ).toBe("page");
   });
 
   it("moves nothing in an export that is already flat", () => {
@@ -259,6 +278,45 @@ describe("flattenSegmentLayout (#103)", () => {
         "utf8",
       ),
     ).toBe("flat");
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "reports a move the OS refuses as a problem line, not a throw",
+    () => {
+      write("out/about/__next.about/__PAGE__.txt", "payload");
+      const about = join(root, "out/about");
+      chmodSync(about, 0o555); // like a transient EPERM on Windows
+      try {
+        const fix = flattenSegmentLayout(join(root, "out"));
+        expect(fix.moved).toEqual([]);
+        expect(fix.problems[0]).toMatch(
+          /^could not move about\/__next\.about\/__PAGE__\.txt \((EACCES|EPERM)\)$/,
+        );
+      } finally {
+        chmodSync(about, 0o755);
+      }
+    },
+  );
+
+  it("never writes through a symlink at the target name", () => {
+    write("secret.txt", "outside the export");
+    write("out/about/__next.about/__PAGE__.txt", "payload");
+    symlinkSync(
+      join(root, "secret.txt"),
+      join(root, "out/about/__next.about.__PAGE__.txt"),
+    );
+    const fix = flattenSegmentLayout(join(root, "out"));
+    expect(fix.moved).toEqual([]);
+    expect(fix.problems).toEqual([
+      "symlink at a segment payload name: about/__next.about.__PAGE__.txt",
+      "segment directory not emptied: about/__next.about",
+    ]);
+    expect(readFileSync(join(root, "secret.txt"), "utf8")).toBe(
+      "outside the export",
+    );
+    expect(
+      readFileSync(join(root, "out/about/__next.about/__PAGE__.txt"), "utf8"),
+    ).toBe("payload");
   });
 
   it("never follows or moves a symlink", () => {
