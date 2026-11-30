@@ -149,6 +149,15 @@ const BUILT: [string, (size: number) => string][] = [
   // Review round 4: marked pads every body row to the header's width.
   ["a wide table, many rows", (size) => wideTable(size, "a\n")],
   ["a wide table, pipe rows", (size) => wideTable(size, "|\n")],
+  // Review round 4: marked normalises line endings; every check must too.
+  [
+    "a wide table, CRLF",
+    (size) => wideTable(size, "a\n").replaceAll("\n", "\r\n"),
+  ],
+  [
+    "a wide table, CR only",
+    (size) => wideTable(size, "a\n").replaceAll("\n", "\r"),
+  ],
 ];
 
 const SIZES = [8 * 1024, 16 * 1024, 32 * 1024, MAX];
