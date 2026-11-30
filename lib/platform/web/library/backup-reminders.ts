@@ -13,11 +13,18 @@
  * | Best-effort (`persisted()` false), not Safari    | 7 days   |
  * | Safari tab (any `persisted()` value)             | 3 days   |
  *
+ * A Safari tab is WebKit outside an installed app; the installed app is
+ * exempt from Safari's 7-day cap and follows the `persisted()` rows.
+ *
  * A reminder shows only when a document changed since the last full
  * export, and the interval has passed since that export (or since the
  * library was created). "Remind me in a week" snoozes it; "Don't remind me
  * again" is offered only when storage is persistent or a folder is
- * connected, and only then does it stick.
+ * connected (never in a Safari tab), and only then does it stick.
+ *
+ * The state is in `meta`, which no change feed covers: the UI re-reads it
+ * on focus and after its own writes, so another tab's snooze shows on the
+ * next focus.
  */
 import type { LibraryDb } from "./library-db";
 import { META_KEYS, type MetaRow, STORES } from "./library-schema";
@@ -67,6 +74,8 @@ export type ReminderInput = {
   /** The newest `modified_at` of any document, or null with none. */
   lastModifiedAt: number | null;
   engine: BrowserEngine;
+  /** Running as an installed app (`display-mode: standalone`). */
+  standalone: boolean;
   /** `navigator.storage.persisted()`; null when the browser can't say. */
   persisted: boolean | null;
   /** A backup folder (§6.3, W8) is connected and its last write worked. */
@@ -84,13 +93,27 @@ export type ReminderState = {
   offerDontRemind: boolean;
 };
 
+/**
+ * A Safari tab: WebKit (Safari, and every iOS browser) outside an installed
+ * app. Its script-written storage is deleted after 7 days of browsing
+ * without a visit, whatever `persisted()` says; a Home Screen or Dock app
+ * is exempt from that cap (web library §3.1).
+ */
+export function isSafariTab(
+  input: Pick<ReminderInput, "engine" | "standalone">,
+): boolean {
+  return input.engine === "webkit" && !input.standalone;
+}
+
 /** The interval in force, or null when a healthy folder makes reminders moot. */
 export function reminderInterval(
-  input: Pick<ReminderInput, "engine" | "persisted" | "folderHealthy">,
+  input: Pick<
+    ReminderInput,
+    "engine" | "standalone" | "persisted" | "folderHealthy"
+  >,
 ): number | null {
   if (input.folderHealthy) return null;
-  // Every iOS browser and Safari: the 7-day cap on script-written storage.
-  if (input.engine === "webkit") return REMINDER_INTERVALS.safari;
+  if (isSafariTab(input)) return REMINDER_INTERVALS.safari;
   return input.persisted === true
     ? REMINDER_INTERVALS.persisted
     : REMINDER_INTERVALS.bestEffort;
@@ -98,22 +121,36 @@ export function reminderInterval(
 
 export function reminderState(input: ReminderInput): ReminderState {
   const { now, meta } = input;
-  const offerDontRemind = input.persisted === true || input.folderHealthy;
+  // Never in a Safari tab: its 7-day cap applies even when persisted.
+  const offerDontRemind =
+    !isSafariTab(input) && (input.persisted === true || input.folderHealthy);
   const intervalMs = reminderInterval(input);
   // "Don't remind me again" sticks only while it could have been offered:
   // a library that lost persistence (or its folder) is reminded again.
   if (intervalMs === null || (meta.off && offerDontRemind)) {
     return { show: false, intervalMs, dueAt: null, offerDontRemind };
   }
-  const since = meta.lastFullExportAt ?? meta.libraryCreatedAt;
+  // Times from a clock that ran ahead must not silence reminders: an
+  // export "in the future" counts as none, and a snooze longer than a
+  // snooze can be is ignored.
+  const lastExport =
+    meta.lastFullExportAt !== null && meta.lastFullExportAt <= now
+      ? meta.lastFullExportAt
+      : null;
+  const snoozedUntil =
+    meta.snoozedUntil !== null && meta.snoozedUntil <= now + REMINDER_SNOOZE_MS
+      ? meta.snoozedUntil
+      : null;
+  // A creation time "in the future" gives no age: count from the start.
+  const since =
+    lastExport ?? (meta.libraryCreatedAt <= now ? meta.libraryCreatedAt : 0);
   const changed =
     input.lastModifiedAt !== null &&
-    (meta.lastFullExportAt === null ||
-      input.lastModifiedAt > meta.lastFullExportAt);
+    (lastExport === null || input.lastModifiedAt > lastExport);
   if (!changed) {
     return { show: false, intervalMs, dueAt: null, offerDontRemind };
   }
-  const dueAt = Math.max(since + intervalMs, meta.snoozedUntil ?? 0);
+  const dueAt = Math.max(since + intervalMs, snoozedUntil ?? 0);
   return { show: now >= dueAt, intervalMs, dueAt, offerDontRemind };
 }
 
@@ -206,21 +243,48 @@ export function turnRemindersOff(library: LibraryDb): Promise<void> {
   return putMeta(library, [{ key: REMINDER_META_KEYS.off, value: true }]);
 }
 
-/** The first-run nudge opened the card: never again. */
-export function markNudged(library: LibraryDb, now: number): Promise<void> {
-  return putMeta(library, [{ key: REMINDER_META_KEYS.nudgedAt, value: now }]);
+/**
+ * Claims the first-run nudge: in one transaction, records `now` unless a
+ * tab already opened it. Resolves true only for the claiming tab, so two
+ * tabs never both open the card.
+ */
+export async function claimNudge(
+  library: LibraryDb,
+  now: number,
+): Promise<boolean> {
+  library.assertWritable();
+  return library.run<boolean>(
+    [STORES.meta],
+    "readwrite",
+    "relaxed",
+    (tx, { done, guard }) => {
+      done(false);
+      const meta = tx.objectStore(STORES.meta);
+      const current = meta.get(REMINDER_META_KEYS.nudgedAt);
+      current.onsuccess = guard(() => {
+        if (num((current.result as MetaRow | undefined)?.value) !== null)
+          return;
+        meta.put({ key: REMINDER_META_KEYS.nudgedAt, value: now });
+        done(true);
+      });
+    },
+  );
 }
 
 /**
  * A successful Export all: the reminder clock restarts, and a snooze is
  * over (there is nothing to remind about until the next change).
+ *
+ * `startedAt` is when the export **started reading** the library, never
+ * when it finished: a document edited while the export ran has a later
+ * `modified_at`, so it still counts as changed since the backup.
  */
 export function recordFullExport(
   library: LibraryDb,
-  now: number,
+  startedAt: number,
 ): Promise<void> {
   return putMeta(library, [
-    { key: REMINDER_META_KEYS.lastFullExportAt, value: now },
+    { key: REMINDER_META_KEYS.lastFullExportAt, value: startedAt },
     { key: REMINDER_META_KEYS.snoozedUntil, value: null },
   ]);
 }
