@@ -18,7 +18,7 @@ import {
 import type { HocuspocusProvider } from "@hocuspocus/provider";
 import type { JSONContent } from "@tiptap/core";
 import { CollaborationCaret } from "@tiptap/extension-collaboration-caret";
-import { TaskItem, TaskList } from "@tiptap/extension-list";
+import { TaskItem } from "@tiptap/extension-list";
 import { Subscript } from "@tiptap/extension-subscript";
 import { Superscript } from "@tiptap/extension-superscript";
 import { TableKit } from "@tiptap/extension-table";
@@ -31,7 +31,6 @@ import type { TagParseRule } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { StarterKit } from "@tiptap/starter-kit";
 import DOMPurify from "dompurify";
-import { Marked, type marked } from "marked";
 import type { Awareness } from "y-protocols/awareness";
 import type * as Y from "yjs";
 
@@ -57,6 +56,12 @@ import {
 import { HeadingFold, headingFoldPluginKey } from "@/extensions/heading-fold";
 import { HeadingScale } from "@/extensions/heading-scale";
 import { HyperMultimediaKit } from "@/extensions/hyper-multimedia/hyper-multimedia-kit";
+import {
+  createLinearMarked,
+  LinearTable,
+  LinearTaskList,
+  LinearUnderline,
+} from "@/extensions/markdown-linear";
 import {
   CaretBlockVisible,
   CollaborationRenderOnce,
@@ -183,17 +188,6 @@ function sanitizeMermaidSvg(svg: string): Node {
   });
 }
 
-/**
- * A marked instance for one editor's `Markdown` extension. With the
- * module-wide default, every editor adds its tokenizers to `marked` and stays
- * reachable after destroy. The option is typed as that default; the extension
- * only uses `Lexer`, `lexer`, `defaults`, `use` and `setOptions`, which a
- * `Marked` instance has.
- */
-function createMarkedInstance(): typeof marked {
-  return new Marked() as unknown as typeof marked;
-}
-
 interface BuildDocumentEditorExtensionsOptions {
   documentId: string;
   ydoc: Y.Doc;
@@ -266,7 +260,11 @@ export function buildDocumentEditorExtensions({
       // TitleDocument's content is `heading block*`, so the schema's default
       // top-level type is `heading`; pin the trailing node to a paragraph.
       trailingNode: { node: "paragraph" },
+      // Replaced right below (same mark rank) by one whose Markdown start
+      // hook stays linear.
+      underline: false,
     }),
+    LinearUnderline,
     LinkPolicyHyperlink.configure({
       popovers: {
         previewHyperlink: previewHyperlinkPopover,
@@ -326,7 +324,7 @@ export function buildDocumentEditorExtensions({
     DecorationHost.configure({ layers: [{ name: "comments", map: true }] }),
     HorizontalRule,
     TextAlign.configure({ types: ["heading", "paragraph"] }),
-    TaskList,
+    LinearTaskList,
     TaskItem.configure({ nested: true }),
     TokenHighlight.configure({ multicolor: true }),
     HyperMultimediaKit,
@@ -353,8 +351,9 @@ export function buildDocumentEditorExtensions({
       upload: handleImageUpload,
       onError: (error) => console.error("Upload failed:", error),
     }),
-    TableKit.configure({ table: { resizable: true } }),
-    Markdown.configure({ marked: createMarkedInstance() }),
+    LinearTable.configure({ resizable: true }),
+    TableKit.configure({ table: false }),
+    Markdown.configure({ marked: createLinearMarked() }),
     // After every existing mark, so their ranks stay put (spec §3).
     TextColor,
     FontSize,

@@ -1,7 +1,8 @@
 import type { JSONContent } from "@tiptap/core";
 import { MarkdownManager } from "@tiptap/markdown";
 import type { Node as PMNode } from "@tiptap/pm/model";
-import { Marked, type marked } from "marked";
+
+import { createLinearMarked } from "@/extensions/markdown-linear";
 
 import { buildHeadlessSchemaExtensions } from "./schema-extensions";
 
@@ -32,7 +33,7 @@ function escapeHighlightSyntax(target: MarkdownManager): void {
 function getMarkdownManager(): MarkdownManager {
   if (!manager) {
     manager = new MarkdownManager({
-      marked: new Marked() as unknown as typeof marked,
+      marked: createLinearMarked(),
       extensions: buildHeadlessSchemaExtensions(),
     });
     escapeHighlightSyntax(manager);

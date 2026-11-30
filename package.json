@@ -87,6 +87,7 @@
     "@tiptap/extension-table-of-contents": "^3.34.0",
     "@tiptap/extension-text-align": "^3.34.0",
     "@tiptap/extension-typography": "^3.34.0",
+    "@tiptap/extension-underline": "^3.34.0",
     "@tiptap/extension-unique-id": "^3.34.0",
     "@tiptap/extensions": "^3.34.0",
     "@tiptap/markdown": "^3.34.0",
@@ -144,6 +145,7 @@
   ],
   "patchedDependencies": {
     "cmdk@1.1.1": "patches/cmdk@1.1.1.patch",
-    "@tiptap/y-tiptap@3.3.0": "patches/@tiptap%2Fy-tiptap@3.3.0.patch"
+    "@tiptap/y-tiptap@3.3.0": "patches/@tiptap%2Fy-tiptap@3.3.0.patch",
+    "@tiptap/markdown@3.34.0": "patches/@tiptap%2Fmarkdown@3.34.0.patch"
   }
 }
