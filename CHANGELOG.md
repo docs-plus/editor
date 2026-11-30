@@ -28,10 +28,14 @@ since the previous tag.
       methods are checked. Names must be safe relative paths (no `..`,
       absolute or drive paths, backslashes, C0/C1 controls or bidi
       overrides) and may not collide by case or Unicode normalisation.
-    - Each entry inflates in 16 KiB slices, giving the page its thread
-      back every few milliseconds. It must match its declared size and
+    - Each entry inflates 1 KiB at a time (at most about 1 MiB out per
+      step), with its CRC-32 computed as the bytes arrive. The directory
+      is read 1,000 entries at a time, and the page gets its thread back
+      every 8 ms throughout. Each entry must match its declared size and
       CRC-32 exactly: one byte more stops it, so memory is bounded by one
       entry.
+    - Names without the UTF-8 flag are read as UTF-8 when they are valid
+      UTF-8 (as macOS writes them), else as CP437.
     - Local headers must agree with the directory, so a smuggled header
       is never read. Directories and macOS litter are skipped without
       being inflated.
