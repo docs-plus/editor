@@ -47,10 +47,12 @@ export const EMBED_REFERER = "https://tiny.docs.plus/";
 /**
  * Help › TinyDocy Help and Report a Problem… (UX §2.4). Fixed `https` pages
  * main opens in the system browser; the bundled Help pages (P2.9b) replace
- * the first.
+ * the first. Report a Problem offers email first (`report-problem.ts`).
  */
 export const HELP_URL = "https://github.com/docs-plus/editor#readme";
-export const REPORT_URL = "https://github.com/docs-plus/editor/issues/new";
+/** The `desktop-bug` issue form (Report a Problem's GitHub choice, P3.4). */
+export const REPORT_URL =
+  "https://github.com/docs-plus/editor/issues/new?template=desktop-bug.yml";
 
 /**
  * The desktop update feed (P3.3, plan §8.3): a generic electron-updater

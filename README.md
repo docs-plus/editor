@@ -39,6 +39,7 @@ documents, so don't type anything private.
 - [Deploying](#deploying)
 - [Development](#development)
 - [Documentation](#documentation)
+- [Desktop app](#desktop-app)
 - [Community](#community)
 
 ## Features
@@ -171,6 +172,7 @@ building; setting them at runtime has no effect.
 | `NEXT_PUBLIC_FIND` | on | `0` turns off Find and replace: ⌘F / Ctrl+F opens the browser's own find bar again, and the key listener is left out of the build. |
 | `NEXT_PUBLIC_REMEMBER_CHOICES` | on | `0` stops the toolbar remembering choices (last colours, recent colours, list type, table size, Simplified toolbar) and the "Continue where you left off" place: it shows the defaults and writes nothing, and the Simplified toolbar item is disabled with the reason. Choices stay in this browser (`tinydocy-choices`, `tinydocy-ui`, `tinydocy-continue`) and never reach the document, the server, URLs or analytics. |
 | `NEXT_PUBLIC_COMMENTS` | off | `on` lets comments be written where a document takes them (a desktop Local document, a web library document or a live share; never the web sandbox or the Playground). Dark until the comments UI (P4.10): nothing on the web mounts comments yet, so `on` changes nothing visible today. The first comment write keeps a random secret in this browser (`tinydocy-author`) that never leaves it; each comment stores an author id derived from it per document (HMAC with the document's lineage), so anyone who can open the document sees that id but can't tie it to your comments in other documents. Neither goes into awareness, URLs or analytics. |
+| `NEXT_PUBLIC_PRODUCT_PAGES` | off | `1` publishes the desktop app's product pages: `/releases` (the release notes from `desktop/whats-new/`, newest first) and its Atom feed `/releases/feed.xml`, adds them to the sitemap, and shows "All releases" in the desktop app's Settings › About; it also adds the desktop app (`SoftwareApplication`) to the JSON-LD and a "for your computer" section to `llms.txt`, from the product copy in `lib/site-config.ts`. Off, the pages answer 404 and none of that appears. Dark until Gate 5 (brand design §4). |
 | `NEXT_PUBLIC_APP_TARGET` | `web` | `desktop` for the desktop app's build: Subscript moves to ⌘⇧, so ⌘, can open Settings; Privacy links to the website's page in a new window; X posts render as a link card with no X script, and the Embed dialog leaves X out; embeds (YouTube, Vimeo, Loom, SoundCloud, Spotify) wait for a Load click and remote images, video and audio show a placeholder, so opening a document makes no request (a remote image loads, through the app, after Load or the document's "Load Images" consent); the service worker never registers; Google Analytics is compiled out, even with `NEXT_PUBLIC_GA_MEASUREMENT_ID` set. `bun run build:desktop` sets it and writes the static export to `out/`; its routes are only the `*.desktop.tsx` files, so the API, `/privacy`, `/offline`, `llms.txt`, the sitemap, robots, manifest and social images stay out. See arch §3.1 in the desktop architecture spec. |
 | `NEXT_PUBLIC_DESKTOP_BRIDGE` | unset | `dev` only for a desktop-target `next dev` whose storage is `bun desktop/dev/storage-host.ts` over a loopback socket (the `local` Playwright project). Never in a release build: the export fails if the bridge is in it. |
 | `NEXT_PUBLIC_BUILD_ID` | short git commit, else package version | Build identifier the client sends as `build=` on the socket URL; shows up in the server's per-minute `client_schema` log line. |
@@ -312,10 +314,23 @@ version it blocks.
 | [Deploy runbook](docs/operations/deploy-runbook.md) | The Deploy workflow, its one-time SSH setup, and rollback. |
 | [Analytics runbook](docs/operations/analytics-runbook.md) | GA4 setup, privacy settings, event list. |
 | [Desktop update feed runbook](docs/operations/desktop-update-feed.md) | The desktop app's update feed host, channels, Linux manifest signing, staged rollout and halt. |
+| [Desktop release runbook](docs/operations/desktop-release-runbook.md) | Desktop versions, cadence, the release checklist, staged rollout, halt, hotfixes, security releases, key compromise, renewals. |
+| [Desktop beta program](docs/operations/desktop-beta-program.md) | The 10 testers: onboarding, weekly tasks and check-ins, feedback without accounts, severity and replies. |
+| [SECURITY.md](SECURITY.md) | How to report a vulnerability privately. |
+| [Press kit](brand/press/README.md) | The desktop app's blurb, name rules, facts, screenshots, and the [claims table](brand/press/claims.md) that maps each public claim to its test. |
 | [tests/TESTING.md](tests/TESTING.md) | Test layers and how to run them. |
 | [AGENTS.md](AGENTS.md) | Repository conventions and project facts. |
 | [docs/plans](docs/plans), [docs/brainstorms](docs/brainstorms) | Design history of the editor features. |
 | [Phase 2 status](docs/superpowers/plans/2026-11-22-phase-2-status.md), [docs/superpowers/specs](docs/superpowers/specs) | Where the desktop and local-first work stands, and its design specs. |
+
+## Desktop app
+
+A desktop app for private, local documents (macOS, Windows and Linux) is in
+a private beta with a small group of testers; there is no public download
+yet. A download page with checksums comes with the public beta. Testers
+report problems from Help › Report a Problem… in the app, by email or GitHub
+([beta program](docs/operations/desktop-beta-program.md)); security problems
+go to [SECURITY.md](SECURITY.md).
 
 ## Community
 

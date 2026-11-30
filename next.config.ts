@@ -51,6 +51,9 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_APP_TARGET: process.env.NEXT_PUBLIC_APP_TARGET ?? "web",
     // Same for Find (P2.11): a build with `0` drops the key listener.
     NEXT_PUBLIC_FIND: process.env.NEXT_PUBLIC_FIND ?? "",
+    // The desktop product pages (/releases; brand design B6): off until
+    // Gate 5, read by both targets (the About pane's "All releases").
+    NEXT_PUBLIC_PRODUCT_PAGES: process.env.NEXT_PUBLIC_PRODUCT_PAGES ?? "",
     // "dev" only for a desktop-target `next dev` over the dev storage host
     // (the `local` project); defined so release builds drop that branch.
     NEXT_PUBLIC_DESKTOP_BRIDGE: process.env.NEXT_PUBLIC_DESKTOP_BRIDGE ?? "",

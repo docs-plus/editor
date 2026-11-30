@@ -59,6 +59,7 @@ import { StorageSupervisor } from "./storage-supervisor";
 import { testHooks } from "./test-hooks";
 import type { UpdateController } from "./updater/update-controller";
 import { createUpdates } from "./updater/updater-electron";
+import { WhatsNewWindow } from "./whats-new-window";
 import { resetWindow, type WindowResetDeps } from "./window-reset";
 import { hidden, WindowManager } from "./windows";
 
@@ -245,6 +246,10 @@ function start(): void {
   /** The update feed (P3.3), created on `ready`. */
   let updates: UpdateController | null = null;
   const openUpdatesPane = () => settingsWindow.open("updates");
+  // Help › What's New (P3.4): the bundled release notes, no preload.
+  const whatsNewWindow = new WhatsNewWindow({
+    zoomFactor: () => windows.zoomFactor(),
+  });
   const prefs = new PrefsStore({
     read: () => storage.call("readPrefs", {}),
     write: async (json) => {
@@ -257,6 +262,8 @@ function start(): void {
       windows.setZoomFactor(factor);
       settingsWindow.setZoomFactor(factor);
       settingsWindow.setBackground(nativeTheme.shouldUseDarkColors);
+      whatsNewWindow.setZoomFactor(factor);
+      whatsNewWindow.setBackground(nativeTheme.shouldUseDarkColors);
     },
     broadcast: (next) => {
       for (const id of windows.ids())
@@ -285,6 +292,7 @@ function start(): void {
       updates?.restart();
     },
     updateReady: () => updates?.ready() ?? false,
+    openWhatsNew: () => whatsNewWindow.open(),
   });
 
   const files = createFileOps(
@@ -319,6 +327,7 @@ function start(): void {
       readOnly: () => libraryReadOnly || storage.state === "degraded",
       prefs,
       openSettings: (pane) => settingsWindow.open(pane),
+      openWhatsNew: () => whatsNewWindow.open(),
       log: (event) => diagnostics.log(event),
     }),
     updates: {

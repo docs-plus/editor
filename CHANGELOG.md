@@ -17,6 +17,69 @@ since the previous tag.
 
 **Deploy:** none.
 
+### Press kit, claims table and the Gate 5 launch checklist
+
+#### Added
+
+- **`brand/press/`** (brand design §4.8, B9): the press kit (a 100-word
+  blurb and a one-liner, name and pronunciation rules, "by docs.plus",
+  facts, the privacy sentence as written, screenshot pointers, colour and
+  type; the mark and lockups wait for B1; a press contact placeholder) and
+  **`claims.md`**, every public claim about the desktop app with the test
+  that backs it: 11 rows backed, 5 not yet (the update check as the only
+  automatic request and its payload, readable backups, sharing, the
+  diagnostics privacy test), so they are cut or tested
+  before the product pages turn on.
+- **`tests/unit/brand/claims.test.ts`**: every product feature has a claims
+  row, every test file the table names exists, every row has a status, and
+  "No account" stays true (no sign-in, log-in or account route under `app/`).
+- **The `Gate 5 launch` issue template**: §4.8's website, claims, press and
+  community checklist, and the announcement draft in the tone rules.
+
+**Deploy:** none (documents and a test).
+
+### Screenshots for the download page
+
+#### Added
+
+- **`scripts/capture-marketing.ts`** (brand design §4.7, B8) regenerates the
+  `/download` screenshots from the desktop app's test build: it runs
+  `tests/electron/marketing.spec.ts` (skipped unless `CAPTURE_MARKETING=1`,
+  so the electron job doesn't run it), which types three fictional sample
+  documents, tags them and captures at 2× in light and dark, then checks
+  every shot and prints the masters' sizes.
+- **`app/download/_media/`**: the first set, 8 PNG masters (Library and a
+  document with its outline, a folded section, Quick Open, Settings › Page;
+  77–204 KB each), `shots.ts` with each shot's alt text and the shots still
+  to come (the per-OS hero with its native frame, the first-run sheet, the
+  share dialog), and the demo video's storyboard and transcript draft. A
+  private folder: nothing is served until OB4's `/download` uses them.
+
+**Deploy:** none (no route serves these files).
+
+### Product copy, the download share image and desktop JSON-LD (dark)
+
+#### Added
+
+- **Product register** in `lib/site-config.ts` (brand design §3.6, B7):
+  `PRIVACY_PROMISE` (the first-run sentences, verbatim), `PRODUCT_ANSWER`,
+  `PRODUCT_FEATURES`, `PRODUCT_PLATFORMS`, `PRODUCT_OPERATING_SYSTEMS` and
+  the `/download` title, description, headline and subhead (§3.5). A unit
+  test keeps the privacy sentence verbatim and the copy free of the words
+  the tone rules forbid.
+- **`/download` share image** (`lib/og/download-og-image.tsx`, §4.6):
+  1200 × 630 on paper, the mark at 120 px, the lockup with "by docs.plus"
+  in Inter (subset WOFF files and their OFL licence in `lib/og/fonts/`,
+  because Satori can't use `next/font`), the headline and the platforms
+  line. Not served yet: OB4's `/download` wires it in one line.
+- **With `NEXT_PUBLIC_PRODUCT_PAGES=1` only:** the JSON-LD graph gains the
+  desktop app as a `SoftwareApplication` (`/download#desktop`; no ratings or
+  reviews, so no rich result is expected), and `llms.txt` gains a "for your
+  computer" section with the product answer, links and facts.
+
+**Deploy:** none. Off by default, the live site's JSON-LD and `llms.txt`
+are unchanged.
+
 ### Desktop signing steps (P3.2)
 
 #### Added
@@ -57,6 +120,25 @@ since the previous tag.
 **Deploy:** none for the web app. Desktop releases stay unsigned until the
 owner sets the variables and secrets in the signing runbook's owner
 checklist.
+
+### Releases page and feed (dark)
+
+#### Added
+
+- **`/releases`** (brand design §4.4, B6): the desktop release notes from
+  `desktop/whats-new/*.md`, newest first, each with its version anchor
+  (`#1-2-0`), date, channel and a **Security** label for a release with a
+  `**Security:**` bullet, plus the format and schema line. It renders with
+  the same `ReleaseSection` as the app's Help › What's New. An Atom feed of
+  the same notes is at **`/releases/feed.xml`** (linked from the page's head
+  and text). Both are built once at build time; nothing is fetched.
+- **`NEXT_PUBLIC_PRODUCT_PAGES`**, off by default: off, `/releases` and the
+  feed answer 404 and stay out of the sitemap; on, the sitemap lists
+  `/releases` and the desktop app's Settings › About gains "All releases".
+  The web's ⋯ › Help › What's new still links to this CHANGELOG.
+
+**Deploy:** none. The pages stay dark until the owner sets
+`NEXT_PUBLIC_PRODUCT_PAGES=1` in `.env.production` (Gate 5).
 
 ### P2.5b direct storage port: measured, not built
 
@@ -213,6 +295,35 @@ checklist.
 the owner provisions the feed host's DNS and TLS and generates the Linux
 signing key (runbook "Owner actions").
 
+### Desktop: Report a Problem and What's New
+
+#### Added
+
+- **Desktop:** Help › Report a Problem… emails us from your mail app, with
+  no account needed; GitHub is there too if you have an account. Nothing
+  from your documents is ever included.
+- **Desktop:** Help › What's New shows the release notes, built into the
+  app, so it works offline. Settings › About › Release notes opens it too.
+- **Report a Problem** (plan P3.4, test and release strategy §4.5, D31): a
+  native dialog in main with Email (the default) and GitHub. Email opens a
+  `mailto:` to the feedback alias with the subject `TinyDocy <version>
+  problem`, a short form and the app and OS versions; GitHub opens the
+  `desktop-bug` form with the version filled in. The alias is set at build
+  time (`TINYDOCY_FEEDBACK_EMAIL`, a plain address or the build fails);
+  until the owner creates it the dialog offers GitHub only. No IPC.
+- **What's New** (§5.4, Q14 with OB3's page): `desktop/whats-new/<version>.md`
+  in a small format (`lib/whats-new/notes.ts`, also for the web's future
+  `/releases`), `scripts/desktop-release-notes.ts` to draft a release's file
+  from these `Desktop:` bullets (and `--check`), and a desktop-only
+  `/whats-new` page built from the files. Help › What's New opens it in one
+  window with no preload, which loads no other app page; links in it open
+  in the browser. About › Release notes reaches it over one new guarded,
+  Settings-only, rate-limited channel, `app.whatsNew`. The after-update pill
+  waits for P3.3's release manifest.
+
+**Deploy:** none (desktop only; the web build is unchanged). Owner: set
+`TINYDOCY_FEEDBACK_EMAIL` for desktop release builds once the alias exists.
+
 ### Quit during a daily copy stays inside the 2 s budget on Windows (#223)
 
 #### Fixed
@@ -327,6 +438,38 @@ refs/tags/desktop-v<version>` and `--source-digest <the tag's commit>`, and
 pass `--deny-self-hosted-runners`, because a branch copy of the workflow can
 also mint attestations. Attestation runs in its own job, on tag runs only,
 so a dry run never holds an id-token.
+
+### Desktop release and beta runbooks, SECURITY.md and issue templates
+
+#### Added
+
+- **Docs:** `docs/operations/desktop-release-runbook.md` (versions and
+  tags, the weekly beta train, the release steps, staged rollout, halt,
+  roll-forward rollback, hotfixes, `format_version` in two steps, security
+  releases within 7 days with the documented `minimumReleaseAge` override
+  for Electron, Windows Defender false-positive submission, key compromise,
+  renewals with named owners, crash triage) and
+  `docs/operations/desktop-beta-program.md` (testers, onboarding email,
+  weekly focus tasks and check-in, feedback without accounts, severity and
+  the 2-working-day reply for data loss, the D0 bar and the exit to Gate 5).
+  The schema rollout runbook gains a "Desktop builds" section: server floors
+  follow the oldest supported desktop build.
+- **`SECURITY.md`:** private reporting through GitHub or email (the email
+  contact is a marked placeholder until the owner fills it in), response
+  times, scope (the public sandbox is public by design) and testing rules.
+- **Issue templates:** the `desktop-bug` form (version, OS, steps, "is a
+  document missing or wrong?", optional diagnostics, and "Don't paste
+  document text") and the `desktop-release` checklist, plus links to the
+  security policy and account-free feedback.
+- **Tests:** `tests/unit/ci/release-hygiene.test.ts` keeps every
+  `bunfig.toml` at the 3-day `minimumReleaseAge` and refuses a per-package
+  exception without an advisory id and an expiry date, and pins the
+  templates' field ids and release gates.
+
+**Deploy:** none. Owner, before Gate 3: create the feedback alias and the
+labels `desktop`, `beta-feedback` and `desktop-release`, enable private
+vulnerability reporting, and fill in the `SECURITY.md` contact and the
+runbook's names and renewal dates.
 
 ### Windows-built desktop renderer: segment prefetches answer (#103)
 

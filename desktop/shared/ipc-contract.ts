@@ -385,6 +385,8 @@ const settingsCalls = {
   /** Shows the daily snapshots' folder in the file manager. */
   "backup.showSnapshots": { req: obj({}), res: {} as { opened: boolean } },
   "app.about": { req: obj({}), res: {} as AboutInfo },
+  // P3.4: About › Release notes opens Help › What's New, the bundled notes.
+  "app.whatsNew": { req: obj({}), res: null },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**
@@ -451,6 +453,7 @@ const SETTINGS_WINDOW_ONLY = new Set<string>([
   "update.check",
   "update.download",
   "update.openDownloadPage",
+  "app.whatsNew",
 ]);
 
 /** May this kind of window use this channel? (main's sender check) */

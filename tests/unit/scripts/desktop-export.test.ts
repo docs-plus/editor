@@ -59,6 +59,8 @@ describe("desktop routes", () => {
       "page.desktop.tsx",
       // The Settings window's page (P2.9b).
       "settings/page.desktop.tsx",
+      // Help › What's New, the bundled release notes (P3.4).
+      "whats-new/page.desktop.tsx",
     ]);
   });
 });
