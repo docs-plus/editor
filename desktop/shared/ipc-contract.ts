@@ -24,6 +24,7 @@ import {
   hex32,
   type Infer,
   int,
+  isoDate,
   nullable,
   obj,
   oneOf,
@@ -38,6 +39,11 @@ import {
   MAX_BUILD_ID_LENGTH,
   MAX_DOC_BYTES,
   MAX_DOC_SCHEMA,
+  MAX_EXPORT_BYTES,
+  MAX_FILE_NAME_LENGTH,
+  MAX_IMPORT_FILES,
+  MAX_IMPORT_STATE_BYTES,
+  MAX_IMPORT_TAGS,
   MAX_LIBRARY_ITEMS,
   MAX_LINK_LENGTH,
   MAX_NAME_LENGTH,
@@ -82,6 +88,25 @@ const appendRecord = ((value: unknown) =>
     value.origin === "migration")) as typeof appendRecordShape;
 
 const empty = obj({});
+
+const exportShape = obj({
+  name: str(MAX_FILE_NAME_LENGTH),
+  format: oneOf(["md", "tinydoc"] as const),
+  data: bytes(MAX_EXPORT_BYTES),
+  docId: opt(safeId),
+});
+const exportRequest = ((value: unknown) =>
+  exportShape(value) &&
+  (value.format === "md" || value.docId !== undefined)) as typeof exportShape;
+
+const revealShape = obj({
+  target: opt(oneOf(["library"] as const)),
+  token: opt(uuid),
+});
+const guardRevealTarget = ((value: unknown) =>
+  revealShape(value) &&
+  (value.target === undefined) !==
+    (value.token === undefined)) as typeof revealShape;
 const byId = obj({ id: safeId });
 const keys = obj({
   keys: unique(
@@ -251,6 +276,90 @@ export const LIBRARY_OPS = Object.fromEntries(
     .map(([op, channel]) => [channel, op]),
 ) as Record<LibraryChannel, Exclude<keyof typeof LIBRARY_CHANNELS, "flush">>;
 
+/** Why main left a picked file out of an import job. */
+export type ImportRefusal = "unsupported" | "too_large" | "unreadable";
+
+/** One file of an import job, as the renderer sees it: never a path. */
+export type ImportJobFile = {
+  index: number;
+  /** The base name only (the title of last resort). */
+  name: string;
+  size: number;
+  refused: ImportRefusal | null;
+};
+
+export type ImportJob = { jobId: string; files: ImportJobFile[] };
+
+/**
+ * File operations (P2.8b; architecture §7 "No path from the renderer,
+ * ever"). Paths stay in main: a dialog or Open With makes a job, the
+ * renderer reads and commits its files by index, and an export answers
+ * with an opaque token that `shell.reveal` accepts.
+ */
+const fileCalls = {
+  /** The native open dialog (`.md`, `.markdown`, `.txt`, `.tinydoc`); null when cancelled. */
+  "dialog.import": { req: empty, res: null as ImportJob | null },
+  /** Import jobs main made for this window from files opened with the app; taken once. */
+  "import.offered": { req: empty, res: null as unknown as ImportJob[] },
+  /** A file of this window's job; re-checked (regular file, size) at read time. */
+  "import.read": {
+    req: obj({ jobId: uuid, index: int(0, MAX_IMPORT_FILES - 1) }),
+    res: null as unknown as Uint8Array,
+  },
+  /**
+   * Stores a converted file as a new document, once per file. A
+   * `.tinydoc` whose lineage a live document has asks first (plan §5.3):
+   * `existing` means "Open Current", `cancelled` that nothing was done.
+   */
+  "import.commit": {
+    req: obj({
+      jobId: uuid,
+      index: int(0, MAX_IMPORT_FILES - 1),
+      title: str(MAX_TITLE_LENGTH),
+      state: bytes(MAX_IMPORT_STATE_BYTES),
+      schema: int(0, MAX_DOC_SCHEMA),
+      lineage: nullable(uuid),
+      tags: arr(str(MAX_NAME_LENGTH), MAX_IMPORT_TAGS),
+      createdAt: nullable(int()),
+      modifiedAt: nullable(int()),
+      /** A `.tinydoc` header's own save time, for the backup question. */
+      savedAt: nullable(int()),
+      folderId: nullable(safeId),
+    }),
+    res: null as unknown as {
+      outcome: "imported" | "existing" | "cancelled";
+      id: string | null;
+    },
+  },
+  /** Days with a daily copy of the library (`YYYY-MM-DD`, newest first). */
+  "restore.listDays": { req: empty, res: null as unknown as string[] },
+  /** One document's state in a day's copy, opened read-only. */
+  "restore.readDay": {
+    req: obj({ date: isoDate, docId: safeId }),
+    res: null as unknown as Uint8Array,
+  },
+  /**
+   * The native save dialog with a suggested name, then writes `data`
+   * there (temp file, then rename). `token` is for `shell.reveal`. For a
+   * `.tinydoc`, `data` is the document's fresh state and main wraps it in
+   * the `TINYDOC2` header with the stored lineage and schema of `docId`.
+   */
+  "dialog.export": {
+    req: exportRequest,
+    res: null as unknown as
+      | { saved: false }
+      | { saved: true; name: string; token: string },
+  },
+  /**
+   * Show in Finder / File Explorer / Files: the library folder, or a file
+   * this window exported (by its token). Exactly one of the two.
+   */
+  "shell.reveal": {
+    req: guardRevealTarget,
+    res: null as unknown as { shown: boolean },
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
 /** renderer → main (`ipcRenderer.invoke`). `res` documents the result type. */
 export const calls = {
   /** First call from every window: build check, and which document it is for. */
@@ -303,6 +412,7 @@ export const calls = {
     res: {} as { opened: boolean },
   },
   ...libraryCalls,
+  ...fileCalls,
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;
@@ -342,6 +452,12 @@ export const events = {
       100_000,
     ),
   }),
+  /**
+   * Files were opened with the app (Open With, a Dock drop, `argv`): the
+   * window takes the jobs with `import.offered`. A nudge only, so a page
+   * that isn't listening yet loses nothing; it takes them when it starts.
+   */
+  "import.requested": obj({}),
 } as const satisfies Record<string, Guard<unknown>>;
 
 export type EventChannel = keyof typeof events;

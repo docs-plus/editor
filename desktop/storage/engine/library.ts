@@ -630,6 +630,33 @@ export class Library {
   }
 
   /**
+   * A single file's import (P2.8b): the import guard, then a new document
+   * with its content, tags and `import_sources` row in one transaction.
+   */
+  importDoc(input: docsCopy.ImportDocInput, state: Uint8Array) {
+    this.assertWritable();
+    const created = docsCopy.importDoc(
+      this.conn,
+      input,
+      state,
+      this.host.now(),
+    );
+    this.wrote();
+    this.changed("doc", created.id);
+    return created;
+  }
+
+  /** Lineage and schema, for a `.tinydoc` export's header. */
+  docIdentity(id: string): { lineage: string; schema: number } {
+    return docsCopy.docIdentity(this.conn, id);
+  }
+
+  /** The live document with this lineage ("This is a backup of …"). */
+  findLineage(lineage: string): { id: string; title: string } | null {
+    return docsCopy.findLineage(this.conn, lineage);
+  }
+
+  /**
    * T23: when more than 25% of the file is free pages after a compaction,
    * give them back (`auto_vacuum = INCREMENTAL`, set when a library is
    * created). A no-op on a library created without it.

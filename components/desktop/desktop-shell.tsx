@@ -21,6 +21,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -28,6 +29,7 @@ import {
 
 import { DocumentEditor } from "@/components/document-editor/document-editor";
 import {
+  type LibraryFileActions,
   type LibraryPlace,
   LibraryProvider,
   useLibrary,
@@ -40,11 +42,14 @@ import { announce } from "@/lib/announce";
 import { FileTextIcon, PanelLeftIcon } from "@/lib/icons";
 import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
 import { entryTitle } from "@/lib/library/tree-rows";
+import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
 import type { LibraryIndex } from "@/lib/platform/document-index";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { isMac } from "@/lib/shortcuts";
+
+import type { ImportProblem } from "./file-actions";
 
 /** Below this width the sidebar is an overlay (UX §4.5). */
 const NARROW = 720;
@@ -68,7 +73,20 @@ export interface DesktopShellProps {
   loaded: Promise<void>;
   /** Opens a document in its own window (`app.openWindow`). */
   openInNewWindow(id: string): void;
+  /** Import, export, daily snapshots and Show in Finder (P2.8b). */
+  files?: DesktopFiles;
 }
+
+type FileModules = [
+  typeof import("./file-actions"),
+  typeof import("./file-dialogs"),
+  typeof import("@/lib/import/convert-client"),
+];
+
+type FileDialog =
+  | { kind: "problems"; problems: ImportProblem[]; total: number }
+  | { kind: "snapshots"; docId: string; title: string }
+  | null;
 
 function readLastDoc(): string | null {
   try {
@@ -139,8 +157,15 @@ function isNewDocumentKey(event: KeyboardEvent, mac: boolean): boolean {
 }
 
 export function DesktopShell(props: DesktopShellProps) {
-  const { session, index, initialDocId, written, loaded, openInNewWindow } =
-    props;
+  const {
+    session,
+    index,
+    initialDocId,
+    written,
+    loaded,
+    openInNewWindow,
+    files,
+  } = props;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [view, setView] = useState<DesktopView>({ kind: "none" });
@@ -228,6 +253,138 @@ export function DesktopShell(props: DesktopShellProps) {
     [narrow, openDocument, openInNewWindow],
   );
 
+  // File operations (P2.8b): the flows and dialogs are one lazy chunk,
+  // fetched on first use.
+  const [fileDialog, setFileDialog] = useState<FileDialog>(null);
+  const [dialogs, setDialogs] = useState<FileModules[1] | null>(null);
+  const fileModules = useRef<Promise<FileModules> | null>(null);
+  const loadFileModules = useCallback(() => {
+    fileModules.current ??= Promise.all([
+      import("./file-actions"),
+      import("./file-dialogs"),
+      import("@/lib/import/convert-client"),
+    ]).then((modules) => {
+      setDialogs(modules[1]);
+      return modules;
+    });
+    return fileModules.current;
+  }, []);
+
+  const runImport = useCallback(
+    async (job: ImportJob, folderId: string | null) => {
+      if (!files) return;
+      acted.current = true;
+      const [actions, , convert] = await loadFileModules();
+      const converter = convert.createImportConverter();
+      const outcome = await actions
+        .runImportJob(files, job, folderId, converter)
+        .finally(() => converter.dispose());
+      if (outcome.problems.length > 0) {
+        setFileDialog({
+          kind: "problems",
+          problems: outcome.problems,
+          total: job.files.length,
+        });
+      } else {
+        const message = actions.importedMessage(outcome);
+        if (message) announce(message);
+      }
+      // One document (or the one you already had) opens in this window.
+      const single =
+        outcome.imported.length + outcome.existing.length === 1
+          ? (outcome.imported[0]?.id ?? outcome.existing[0])
+          : null;
+      if (single) await openDocument(single);
+    },
+    [files, loadFileModules, openDocument],
+  );
+
+  const fileActions = useMemo<LibraryFileActions | null>(() => {
+    if (!files) return null;
+    return {
+      importFiles: (folderId) => {
+        void files
+          .pickImport()
+          .then((job) => (job ? runImport(job, folderId) : undefined))
+          .catch(() => announce("Couldn't import those files."));
+      },
+      exportDocument: (id, format) => {
+        void (async () => {
+          const [actions] = await loadFileModules();
+          const library = index.snapshot();
+          const entry = library.items.find((doc) => doc.id === id);
+          const title = entry ? entryTitle(entry) : "Untitled";
+          const opened = await loadThrough(session, id);
+          if (!opened.ok) {
+            announce(
+              opened.code === "already_open"
+                ? `“${title}” is open in another window. Export it from there.`
+                : "Couldn't export that document.",
+            );
+            return;
+          }
+          try {
+            const tagNames = new Map(
+              library.tags.map((tag) => [tag.id, tag.name]),
+            );
+            const request = actions.exportRequest(
+              id,
+              opened.handle.doc,
+              format,
+              {
+                title,
+                tags: (entry?.tagIds ?? [])
+                  .map((tagId) => tagNames.get(tagId))
+                  .filter((name): name is string => Boolean(name)),
+                createdAt: entry?.createdAt ?? null,
+                modifiedAt: entry?.modifiedAt ?? null,
+              },
+            );
+            const saved = await files.exportFile(request);
+            if (saved.saved) {
+              announce(`Exported “${saved.name}”.`, {
+                action: {
+                  label: actions.revealLabel(),
+                  run: () => void files.reveal({ token: saved.token }),
+                },
+              });
+            }
+          } catch {
+            announce(`Couldn't export “${title}”.`);
+          } finally {
+            opened.handle.release();
+          }
+        })();
+      },
+      openSnapshots: (id) => {
+        void loadFileModules().then(() => {
+          const entry = index.snapshot().items.find((doc) => doc.id === id);
+          setFileDialog({
+            kind: "snapshots",
+            docId: id,
+            title: entry ? entryTitle(entry) : "",
+          });
+        });
+      },
+    };
+  }, [files, index, loadFileModules, runImport, session]);
+
+  // Files opened with the app (Open With, argv): main keeps them as jobs
+  // until this window takes them, at start and on each nudge.
+  useEffect(() => {
+    if (!files) return;
+    const take = () => {
+      void files.takeOffered().then(
+        async (jobs) => {
+          for (const job of jobs) await runImport(job, null);
+        },
+        () => undefined,
+      );
+    };
+    take();
+    return files.onImportRequested(take);
+  }, [files, runImport]);
+
   const onOpenPlace = useCallback(
     (place: LibraryPlace, _target: OpenTarget) => {
       acted.current = true;
@@ -247,6 +404,7 @@ export function DesktopShell(props: DesktopShellProps) {
         onOpenDocument={onOpenDocument}
         onOpenPlace={onOpenPlace}
         activeDocumentId={view.kind === "doc" ? view.id : null}
+        fileActions={fileActions}
       >
         <ShellLayout
           view={view}
@@ -254,6 +412,21 @@ export function DesktopShell(props: DesktopShellProps) {
           sidebarOpen={sidebarOpen}
           setSidebarOpen={setSidebarOpen}
         />
+        {dialogs && files && fileDialog?.kind === "problems" ? (
+          <dialogs.ImportProblemsDialog
+            problems={fileDialog.problems}
+            total={fileDialog.total}
+            onClose={() => setFileDialog(null)}
+          />
+        ) : null}
+        {dialogs && files && fileDialog?.kind === "snapshots" ? (
+          <dialogs.SnapshotsDialog
+            files={files}
+            docId={fileDialog.docId}
+            title={fileDialog.title}
+            onClose={() => setFileDialog(null)}
+          />
+        ) : null}
       </LibraryProvider>
     </DocSessionProvider>
   );

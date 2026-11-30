@@ -40,22 +40,33 @@ export function createTag(
   const clean = cleanTagName(name);
   if (!clean) return null;
   if (newId !== undefined) requireId(newId, "tag id");
-  const key = tagNameKey(clean);
-  let id = "";
-  let created = false;
+  let found = { id: "", created: false };
   const rev = indexWrite(db, () => {
-    const existing = tagByKey(db, key);
-    if (existing) {
-      id = existing;
-      return;
-    }
-    id = newId ?? crypto.randomUUID();
-    created = true;
-    db.prepare(
-      "INSERT INTO tags (id, name, name_key, color, created_at) VALUES (?, ?, ?, ?, ?)",
-    ).run(id, clean, key, color, now);
+    found = ensureTag(db, clean, now, color, newId);
   });
-  return { id, created, rev };
+  return { ...found, rev };
+}
+
+/**
+ * The tag with `clean`'s key, inserted when none has it: inside the
+ * caller's transaction (`createTag`, and import, which tags a new
+ * document in the same write).
+ */
+export function ensureTag(
+  db: SqliteDriver,
+  clean: string,
+  now: number,
+  color: string | null = null,
+  newId?: string,
+): { id: string; created: boolean } {
+  const key = tagNameKey(clean);
+  const existing = tagByKey(db, key);
+  if (existing) return { id: existing, created: false };
+  const id = newId ?? crypto.randomUUID();
+  db.prepare(
+    "INSERT INTO tags (id, name, name_key, color, created_at) VALUES (?, ?, ?, ?, ?)",
+  ).run(id, clean, key, color, now);
+  return { id, created: true };
 }
 
 /** Renames a tag everywhere; refuses a name another tag has. */

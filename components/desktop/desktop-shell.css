@@ -105,3 +105,97 @@
   width: 32px;
   height: 32px;
 }
+
+/* File operations (P2.8b): the import report and the daily snapshots. */
+.dk-import-problems {
+  margin: 0;
+  padding-inline-start: 1.25em;
+  max-height: 40vh;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.dk-import-name {
+  font-weight: 600;
+}
+
+.dk-snap-dialog {
+  max-width: min(760px, calc(100% - 2rem));
+}
+.dk-snap-body {
+  display: grid;
+  grid-template-columns: minmax(150px, 30%) 1fr;
+  gap: 12px;
+  min-height: 280px;
+}
+.dk-snap-days {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  max-height: 50vh;
+}
+.dk-snap-day {
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: default;
+}
+.dk-snap-day:hover {
+  background: var(--accent);
+}
+.dk-snap-day[aria-selected="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-weight: 600;
+}
+.dk-snap-day[aria-disabled="true"] {
+  color: var(--muted-foreground);
+  background: transparent;
+}
+.dk-snap-day:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.dk-snap-preview {
+  max-height: 50vh;
+  overflow-y: auto;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  font-size: 14px;
+  line-height: 1.5;
+  user-select: text;
+}
+.dk-snap-preview > :first-child {
+  margin-block-start: 0;
+}
+.dk-snap-preview h1 {
+  font-size: 1.5em;
+}
+.dk-snap-media {
+  color: var(--muted-foreground);
+  font-style: italic;
+}
+.dk-snap-note {
+  margin: 0;
+  font-size: 12px;
+}
+
+@media (max-width: 560px) {
+  .dk-snap-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+    min-height: 0;
+  }
+  .dk-snap-days {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    max-height: none;
+  }
+  .dk-snap-preview {
+    min-height: 200px;
+  }
+}
