@@ -188,7 +188,7 @@ describe("restoreFromBackup", () => {
     expect(readdirSync(join(folder, "assets"))).toEqual([`${hex}.png`]);
 
     const report = await restoreFromBackup(tinydocs(), deps(target));
-    expect(report).toEqual({
+    expect(report).toMatchObject({
       restored: 2,
       existing: 0,
       inTrash: 0,
@@ -210,7 +210,7 @@ describe("restoreFromBackup", () => {
     importInto(source, "Kept", docState("Kept", "Original."));
     await mirror();
     // Restoring into the same library: its lineage is here.
-    expect(await restoreFromBackup(tinydocs(), deps(source))).toEqual({
+    expect(await restoreFromBackup(tinydocs(), deps(source))).toMatchObject({
       restored: 0,
       existing: 1,
       inTrash: 0,
@@ -368,7 +368,13 @@ describe("restoreFromBackup", () => {
       });
     expect(target.sidebar().docs).toHaveLength(0);
     expect(
-      restoreLine({ restored: 0, existing: 0, inTrash: 1, failed: [] }),
+      restoreLine({
+        imagesMissing: [],
+        restored: 0,
+        existing: 0,
+        inTrash: 1,
+        failed: [],
+      }),
     ).toBe("1 is in the Trash. Restore it from there.");
   });
 
@@ -386,7 +392,7 @@ describe("restoreFromBackup", () => {
     mkdirSync(join(folder, "assets"));
     // Not the image its name says: the hash check refuses it.
     writeFileSync(join(folder, "assets", `${hex}.png`), contractImage(2));
-    expect(await restoreFromBackup([file], deps(target))).toEqual({
+    expect(await restoreFromBackup([file], deps(target))).toMatchObject({
       restored: 1,
       existing: 0,
       inTrash: 0,
@@ -427,6 +433,56 @@ describe("restoreFromBackup", () => {
     });
   }, 60_000);
 
+  test("a file in Deleted/ finds its images in the folder's assets/; missing ones are listed (round 3)", async () => {
+    const png = contractImage(3);
+    const hex = await sha256Hex(png);
+    const lost = "f".repeat(64);
+    mkdirSync(join(folder, "Deleted"));
+    mkdirSync(join(folder, "assets"));
+    writeFileSync(join(folder, "assets", `${hex}.png`), png);
+    const file = join(folder, "Deleted", "Gone-12345678.tinydoc");
+    const doc = jsonToYDoc({
+      type: "doc",
+      content: [
+        {
+          type: "heading",
+          attrs: { level: 1 },
+          content: [{ type: "text", text: "Gone" }],
+        },
+        { type: "image", attrs: { src: formatAssetRef(hex) } },
+        { type: "image", attrs: { src: formatAssetRef(lost) } },
+      ],
+    });
+    writeFileSync(
+      file,
+      encodeTinydoc({
+        state: Y.encodeStateAsUpdate(doc),
+        lineage: null,
+        schema: 0,
+      }),
+    );
+    doc.destroy();
+    const report = await restoreFromBackup([file], deps(target));
+    expect(report).toMatchObject({
+      restored: 1,
+      failed: [],
+      imagesMissing: [{ name: "Gone-12345678.tinydoc", count: 1 }],
+      restoredPaths: [file],
+    });
+    expect(target.hasAssets([hex])).toEqual([hex]);
+    expect(
+      restoreLine({
+        restored: 1,
+        existing: 0,
+        inTrash: 0,
+        failed: [],
+        imagesMissing: report.imagesMissing,
+      }),
+    ).toBe(
+      "Restored 1 document from your backup. Some images couldn't be restored: Gone-12345678.tinydoc (1).",
+    );
+  });
+
   test("a document with no title takes the file's, without the short id", async () => {
     expect(titleFromName("Q4 plan-0f8fad5b.tinydoc")).toBe("Q4 plan");
     expect(titleFromName("Q4-0f8fad5bd9cb469fa16570867728950e.tinydoc")).toBe(
@@ -452,20 +508,39 @@ describe("restoreFromBackup", () => {
 describe("restoreLine (UX §5.1 copy)", () => {
   test("says what happened, in the backup's words", () => {
     expect(
-      restoreLine({ restored: 3, existing: 0, inTrash: 0, failed: [] }),
+      restoreLine({
+        imagesMissing: [],
+        restored: 3,
+        existing: 0,
+        inTrash: 0,
+        failed: [],
+      }),
     ).toBe("Restored 3 documents from your backup.");
     expect(
-      restoreLine({ restored: 1, existing: 2, inTrash: 0, failed: [] }),
+      restoreLine({
+        imagesMissing: [],
+        restored: 1,
+        existing: 2,
+        inTrash: 0,
+        failed: [],
+      }),
     ).toBe(
       "Restored 1 document from your backup. 2 were already in your library and were left as they are.",
     );
     expect(
-      restoreLine({ restored: 0, existing: 1, inTrash: 0, failed: [] }),
+      restoreLine({
+        imagesMissing: [],
+        restored: 0,
+        existing: 1,
+        inTrash: 0,
+        failed: [],
+      }),
     ).toBe(
       "This document is already in your library, so nothing was restored.",
     );
     expect(
       restoreLine({
+        imagesMissing: [],
         restored: 2,
         existing: 0,
         inTrash: 0,
@@ -476,6 +551,7 @@ describe("restoreLine (UX §5.1 copy)", () => {
     );
     expect(
       restoreLine({
+        imagesMissing: [],
         restored: 0,
         existing: 0,
         inTrash: 0,
@@ -489,8 +565,20 @@ describe("restoreLine (UX §5.1 copy)", () => {
     );
     // Never the per-document restore's words (UX §5.5).
     for (const line of [
-      restoreLine({ restored: 1, existing: 0, inTrash: 0, failed: [] }),
-      restoreLine({ restored: 0, existing: 3, inTrash: 0, failed: [] }),
+      restoreLine({
+        imagesMissing: [],
+        restored: 1,
+        existing: 0,
+        inTrash: 0,
+        failed: [],
+      }),
+      restoreLine({
+        imagesMissing: [],
+        restored: 0,
+        existing: 3,
+        inTrash: 0,
+        failed: [],
+      }),
     ])
       expect(line).not.toMatch(/version|snapshot/i);
   });

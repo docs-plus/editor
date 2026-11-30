@@ -150,6 +150,12 @@ export function restoreLine(report: RestoreReport): string {
           ? "1 was already in your library and was left as it is."
           : `${existing} were already in your library and were left as they are.`,
     );
+  if (report.imagesMissing.length > 0)
+    parts.push(
+      `Some images couldn't be restored: ${report.imagesMissing
+        .map(({ name, count }) => `${name} (${count})`)
+        .join(", ")}.`,
+    );
   if (inTrash > 0)
     parts.push(
       inTrash === 1

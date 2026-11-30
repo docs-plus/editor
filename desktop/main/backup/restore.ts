@@ -27,7 +27,7 @@ import { MAX_ASSET_BYTES, MAX_IMPORT_STATE_BYTES } from "../../shared/limits";
 import type { StorageCall } from "../doc-handlers";
 import type { FileOpsFs, OpenedFile } from "../file-ops";
 import { BackupWorkerError } from "./backup-worker-client";
-import { BACKUP_ASSETS_DIR } from "./names";
+import { BACKUP_ASSETS_DIR, DELETED_DIR } from "./names";
 
 /** A `.tinydoc` is its state plus a small header. */
 export const MAX_BACKUP_FILE_BYTES = MAX_IMPORT_STATE_BYTES + 1024 * 1024;
@@ -98,10 +98,25 @@ export function titleFromName(name: string): string {
     .trim();
 }
 
-/** Stores the images `hexes` the library lacks, from `<dir>/assets/`. */
+/**
+ * The `assets/` folders a backup file's images may be in: beside it, and
+ * for a file in `Deleted/` the backup folder's own (the mirror writes each
+ * image once, at the top).
+ */
+function assetDirs(fileDir: string): string[] {
+  const dirs = [join(fileDir, BACKUP_ASSETS_DIR)];
+  if (basename(fileDir) === DELETED_DIR)
+    dirs.push(join(dirname(fileDir), BACKUP_ASSETS_DIR));
+  return dirs;
+}
+
+/**
+ * Stores the images `hexes` the library lacks, from the `assets/` folders
+ * for `fileDir`. Returns how many it couldn't find or store.
+ */
 async function restoreImages(
   deps: RestoreDeps,
-  dir: string,
+  fileDir: string,
   docId: string,
   hexes: readonly string[],
 ): Promise<number> {
@@ -109,50 +124,63 @@ async function restoreImages(
   const have = new Set(await deps.call("hasAssets", { hexes: [...hexes] }));
   const missing = hexes.filter((hex) => !have.has(hex));
   if (missing.length === 0) return 0;
-  let stored = 0;
+  let notStored = 0;
   await deps.call("claim", { docId, owner: RESTORE_OWNER });
   try {
     for (const hex of missing) {
-      if (!/^[0-9a-f]{64}$/.test(hex)) continue;
-      for (const [ext, mime] of IMAGE_TYPES) {
-        const bytes = await readRegular(
-          deps.fs,
-          join(dir, BACKUP_ASSETS_DIR, `${hex}.${ext}`),
-          MAX_ASSET_BYTES,
-        );
-        if (!(bytes instanceof Uint8Array)) continue;
-        try {
-          await deps.call("putAsset", {
-            owner: RESTORE_OWNER,
-            input: { docId, bytes, mime, hex, origin: "import" },
-          });
-          stored += 1;
-        } catch {
-          // A file that isn't the image its name says: the ref stays broken.
-        }
-        break;
-      }
+      if (!(await storeImage(deps, fileDir, docId, hex))) notStored += 1;
     }
   } finally {
     await deps
       .call("close", { docId, owner: RESTORE_OWNER })
       .catch(() => undefined);
   }
-  return stored;
+  return notStored;
+}
+
+/** One image from the first `assets/` folder that has it; false if none could be stored. */
+async function storeImage(
+  deps: RestoreDeps,
+  fileDir: string,
+  docId: string,
+  hex: string,
+): Promise<boolean> {
+  if (!/^[0-9a-f]{64}$/.test(hex)) return false;
+  for (const dir of assetDirs(fileDir))
+    for (const [ext, mime] of IMAGE_TYPES) {
+      const bytes = await readRegular(
+        deps.fs,
+        join(dir, `${hex}.${ext}`),
+        MAX_ASSET_BYTES,
+      );
+      if (!(bytes instanceof Uint8Array)) continue;
+      try {
+        await deps.call("putAsset", {
+          owner: RESTORE_OWNER,
+          input: { docId, bytes, mime, hex, origin: "import" },
+        });
+        return true;
+      } catch {
+        // Not the image its name says (the hash check): try elsewhere.
+      }
+    }
+  return false;
 }
 
 /** Restores each picked file, one at a time, and says what happened. */
 export async function restoreFromBackup(
   paths: readonly string[],
   deps: RestoreDeps,
-): Promise<RestoreReport> {
+): Promise<RestoreReport & { restoredPaths: string[] }> {
   const report: RestoreReport = {
     restored: 0,
     existing: 0,
     inTrash: 0,
     failed: [],
+    imagesMissing: [],
   };
-  let images = 0;
+  /** Files imported, for the mirror to adopt (main only, never sent). */
+  const restoredPaths: string[] = [];
   let imagesMissing = 0;
   // One file at a time, however many were picked (nothing is held at once).
   for (const path of paths) {
@@ -204,19 +232,23 @@ export async function restoreFromBackup(
         state: backup.state,
       });
       report.restored += 1;
+      restoredPaths.push(path);
       // An image that can't be restored is a broken image in a restored
-      // document, never a failed file.
+      // document, never a failed file; the report names the document.
+      let notStored: number;
       try {
-        const stored = await restoreImages(
+        notStored = await restoreImages(
           deps,
           dirname(path),
           created.id,
           backup.hexes,
         );
-        images += stored;
-        imagesMissing += backup.hexes.length - stored;
       } catch {
-        imagesMissing += backup.hexes.length;
+        notStored = backup.hexes.length;
+      }
+      if (notStored > 0) {
+        imagesMissing += notStored;
+        report.imagesMissing.push({ name, count: notStored });
       }
     } catch (error) {
       report.failed.push({ name, reason: failureOf(error) });
@@ -227,8 +259,7 @@ export async function restoreFromBackup(
     existing: report.existing,
     in_trash: report.inTrash,
     failed: report.failed.length,
-    images,
     images_missing: imagesMissing,
   });
-  return report;
+  return { ...report, restoredPaths };
 }

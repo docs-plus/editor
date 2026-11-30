@@ -24,8 +24,12 @@ since the previous tag.
   library already has (same lineage), or has in the Trash, is left as it
   is, so restoring twice never adds a copy; the rest come back with their
   title, lineage and images (from `assets/` beside the file, verified by
-  hash; a file referencing more than 10,000 images is refused). An image
-  that can't be restored is a broken image, never a failed file. Any
+  hash, and for a file in `Deleted/` from the backup folder's own
+  `assets/`; a file referencing more than 10,000 images is refused). An
+  image that can't be restored is a broken image, never a failed file,
+  and the result line names the documents that lost images. Files
+  restored from the backup folder itself are adopted by it: their old
+  copies move to `Deleted/`. Any
   number of files can be picked; one restore runs at a time. One result line, also announced:
   restored, already there, and each file that couldn't be restored with
   its reason. Spinner after 400 ms.

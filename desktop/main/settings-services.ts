@@ -67,7 +67,9 @@ export function createSettingsServices(deps: {
   /** Main's native `.tinydoc` picker, opening at `folder`; null when cancelled. */
   pickBackupFiles: (folder: string) => Promise<string[] | null>;
   /** Restores the picked files (`backup/restore.ts`). */
-  restore: (paths: readonly string[]) => Promise<RestoreReport>;
+  restore: (
+    paths: readonly string[],
+  ) => Promise<RestoreReport & { restoredPaths: string[] }>;
 }): SettingsDeps {
   const { call } = deps;
   let restoring = false;
@@ -138,7 +140,11 @@ export function createSettingsServices(deps: {
         const { path } = deps.backupFolder();
         const paths = await deps.pickBackupFiles(path);
         if (!paths || paths.length === 0) return { picked: false };
-        return { picked: true, ...(await deps.restore(paths)) };
+        const { restoredPaths, ...report } = await deps.restore(paths);
+        // Files restored from the backup folder itself are adopted: their
+        // old copies move to Deleted/ (no two current copies).
+        deps.backups.adopt(restoredPaths);
+        return { picked: true, ...report };
       } finally {
         restoring = false;
       }

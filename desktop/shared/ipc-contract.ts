@@ -388,6 +388,8 @@ export type RestoreReport = {
   /** Their document is in the Trash: left there (restore it from the Trash). */
   inTrash: number;
   failed: { name: string; reason: RestoreFailure }[];
+  /** Restored documents some of whose images couldn't be found or stored. */
+  imagesMissing: { name: string; count: number }[];
 };
 
 /** The readable backup folder (the mirror), in `backup.status`. */
