@@ -285,3 +285,40 @@ describe("RpcLibraryIndex", () => {
     expect(lib.errors).toEqual([]);
   });
 });
+
+describe("templates (TM1)", () => {
+  it("a template is its own row: listed in templates, never in items", async () => {
+    const t = setup();
+    const index = t.indexOn(t.transport());
+    const doc = index.create({ title: "Q4 plan" });
+    const template = index.createTemplate({ title: "Client call" });
+    if (!doc || !template) throw new Error("not created");
+    expect(index.snapshot().items.map((e) => e.id)).toEqual([doc.id]);
+    expect(index.snapshot().templates?.map((e) => e.title)).toEqual([
+      "Client call",
+    ]);
+    await index.settle();
+    // Stored as `kind = 'template'`, and still apart after a reopen.
+    const stored = t.library
+      .sidebar()
+      .docs.find((row) => row.id === template.id);
+    expect(stored?.kind).toBe("template");
+    const again = await t.reopen(index);
+    expect(again.snapshot().items.map((e) => e.id)).toEqual([doc.id]);
+    expect(again.snapshot().templates?.map((e) => e.id)).toEqual([template.id]);
+  });
+
+  it("trashTemplate moves it to the Trash, and Restore brings it back as a template", async () => {
+    const t = setup();
+    const index = t.indexOn(t.transport());
+    const template = index.createTemplate({ title: "Weekly" });
+    await index.settle();
+    expect(await index.trashTemplate(template?.id ?? "")).toBe(true);
+    expect(index.snapshot().templates).toEqual([]);
+    expect(await index.trashTemplate("not-a-template")).toBe(false);
+    t.library.restoreDoc(template?.id ?? "");
+    const again = await t.reopen(index);
+    expect(again.snapshot().templates?.map((e) => e.title)).toEqual(["Weekly"]);
+    expect(again.snapshot().items).toEqual([]);
+  });
+});

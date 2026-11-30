@@ -170,6 +170,8 @@ const libraryCalls = {
       title: opt(str(MAX_TITLE_LENGTH)),
       folderId: opt(nullable(safeId)),
       sortKey: opt(str(MAX_SORT_KEY_LENGTH)),
+      // TM1: a template is a library row with `kind = 'template'`.
+      kind: opt(oneOf(["doc", "template"] as const)),
     }),
     res: null as unknown,
   },
@@ -314,6 +316,7 @@ const menuState: Guard<MenuState> = obj({
   spellcheck: opt(bool),
   canImport: opt(bool),
   playground: opt(bool),
+  canSaveTemplate: opt(bool),
   pageWidth: opt(oneOf(MENU_PAGE_WIDTHS)),
   pageFont: opt(oneOf(MENU_PAGE_FONTS)),
   textSize: opt(int(1, 200)),
