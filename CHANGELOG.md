@@ -19,10 +19,13 @@ since the previous tag.
   queue's rows): each section's title, "› Heading" and two lines of
   context with the link text in bold. Activating a row opens that
   document at the section. The list updates about a second after a link
-  changes in any window, and it is hidden when nothing links here.
-- **Desktop IPC:** `index.backlinks` (`{ linkKey }`, 32 hex) reads the
-  engine's `backlinks` query, which now also returns each source's title
-  and section heading, newest opened first, capped at 2,000 rows.
+  changes in any window (reads at most once a second), and it is hidden
+  when nothing links here.
+- **Desktop IPC:** `index.linkedFrom` (`{ linkKey }`, 32 hex) answers
+  the rows (each with its source's title and section heading, newest
+  opened first, links from the document to itself left out), the exact
+  number of linking documents, and whether the rows stopped at the
+  2,000-row cap. The read's cost is bounded by the cap.
 - The section lives in the desktop shell and the library components, so
   the web build and the editor chunk are unchanged.
 
