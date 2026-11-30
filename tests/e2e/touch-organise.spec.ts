@@ -213,6 +213,18 @@ test.describe("phones", () => {
     ).toBeVisible();
   });
 
+  test("a read-only document offers no moves", async ({ page }) => {
+    await openDoc(page);
+    await openPhoneOutline(page);
+    await page.evaluate(() => window.__tiptap_editor?.setEditable(false));
+    await rowMenu(page, "Timeline").tap();
+    for (const name of ["Move up", "Move down"]) {
+      await expect(
+        menu(page).getByRole("menuitem", { name: new RegExp(name) }),
+      ).toHaveAttribute("aria-disabled", "true");
+    }
+  });
+
   test("a swipe on the tab strip scrolls it instead of dragging a tab", async ({
     page,
   }) => {
@@ -324,6 +336,60 @@ test.describe("touch tablets", () => {
 
     // A press of 300 ms, then the move: Risks lands above Budget.
     await touch(cdp, steps(start, 0, dy), 320);
+    await expect
+      .poll(() => sectionOrder(page))
+      .toEqual(["Risks", "Budget", "Travel", "Timeline"]);
+  });
+
+  test("one finger gesture starts exactly one drag", async ({ page }) => {
+    await openTabletOutline(page);
+    // Each drag start mounts one ghost in dnd-kit's overlay.
+    await page.evaluate(() => {
+      const w = window as unknown as { __starts: number };
+      w.__starts = 0;
+      new MutationObserver((records) => {
+        for (const record of records)
+          for (const node of record.addedNodes)
+            if (
+              node instanceof Element &&
+              (node.matches(".toc-sidebar-drag-ghost") ||
+                node.querySelector(".toc-sidebar-drag-ghost"))
+            )
+              w.__starts++;
+      }).observe(document.body, { subtree: true, childList: true });
+    });
+    const handle = row(page, "Risks").locator(".toc-sidebar-drag-handle");
+    const h = await box(handle);
+    const target = await box(row(page, "Budget"));
+    const start = { x: h.x + h.width / 2, y: h.y + h.height / 2 };
+    const cdp = await page.context().newCDPSession(page);
+    await touch(
+      cdp,
+      steps(start, 0, target.y + target.height / 2 - start.y),
+      320,
+    );
+    await expect
+      .poll(() => sectionOrder(page))
+      .toEqual(["Risks", "Budget", "Travel", "Timeline"]);
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { __starts: number }).__starts,
+      ),
+    ).toBe(1);
+  });
+
+  test("a mouse (or trackpad) still drags after 5 px, with no press", async ({
+    page,
+  }) => {
+    await openTabletOutline(page);
+    const h = await box(row(page, "Risks").locator(".toc-sidebar-drag-handle"));
+    const target = await box(row(page, "Budget"));
+    await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(h.x + h.width / 2, target.y + target.height / 2, {
+      steps: 12,
+    });
+    await page.mouse.up();
     await expect
       .poll(() => sectionOrder(page))
       .toEqual(["Risks", "Budget", "Travel", "Timeline"]);

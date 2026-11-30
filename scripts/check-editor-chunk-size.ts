@@ -30,7 +30,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * The D23 editor-chunk ledger (desktop details spec §1 rule 5): every line
  * the desktop, library and v1 feature work may add to this chunk, each
  * measured in its PR. While D41's conditional 80 B undo line is
- * unconfirmed the total is 6,624 B (1,580 B, plus P2.1c's 275 B sandbox
+ * unconfirmed the total is 6,644 B (1,580 B, plus P2.1c's 275 B sandbox
  * DocSession line, K14, #134's 198 B status-chip boundary line,
  * P2.12's 152 B Markdown paste hook and the bubble and quick insert
  * work's 26 B, owner-approved 2026-11-22, P2.9c-2's 11 B page
@@ -41,7 +41,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * #219's 490 B paste rule budget, #217's 1,028 B linear Markdown
  * tokenizers and #221's 14 B paste worker), the Tiptap 3.35.1 bump's
  * 602 B (#225), the paste rule refactor's 3 B (#226) and M22's touch
- * organise 902 B; if spike M18 confirms it, this becomes 6,704 B with no
+ * organise 922 B; if spike M18 confirms it, this becomes 6,724 B with no
  * further approval. P4.10's
  * 420 B line (in the details spec) is added by its own PR.
  *
@@ -125,16 +125,16 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - Paste rule refactor (`replaySlice`): +3 B with no editor code; the
  *   editor's loader list names the lazy rule chunk, whose content hash
  *   changed (+19,882 → +19,885 B on main at c57b825, clean A/B builds).
- * - M22 touch organise (phones and tablets §5.2–§5.4): 902 B with
+ * - M22 touch organise (phones and tablets §5.2–§5.4): 922 B with
  *   `NEXT_PUBLIC_TOUCH_ORGANISE=1` (the outline row ⋯ trigger and its
- *   move, the mouse and touch sensors, the phone outline's close button
- *   and its CSS, about 360 B of it), +49 B with the flag off as it ships
+ *   move, the per-gesture pointer sensor, the phone outline's close button
+ *   and its CSS, about 360 B of it), +51 B with the flag off as it ships
  *   (the rest is compiled out: inline flag reads and `$touch-organise` in
- *   Sass). Clean builds on main at f3f33b1: +20,483 → +20,532 B off,
- *   +21,385 B on. The 902 B are added here, so turning the flag on never
+ *   Sass). Clean builds on main at f3f33b1: +20,483 → +20,534 B off,
+ *   +21,405 B on. The 922 B are added here, so turning the flag on never
  *   trips the fence.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 6_624;
+export const EDITOR_CHUNK_LEDGER_BYTES = 6_644;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

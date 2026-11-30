@@ -5,11 +5,9 @@ import {
   DndContext,
   type DragEndEvent,
   KeyboardSensor,
-  MouseSensor,
   PointerSensor,
   type SensorDescriptor,
   type SensorOptions,
-  TouchSensor,
 } from "@dnd-kit/core";
 import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import {
@@ -44,6 +42,7 @@ import {
   PlusIcon,
   RefreshCwIcon,
 } from "@/lib/icons";
+import { pressToDragSensor } from "@/lib/press-drag-sensor";
 import type { Tab } from "@/lib/tab-entry";
 import "./tab-bar.scss";
 
@@ -224,29 +223,18 @@ export function TabBar({
   onPlaygroundRegenerate,
 }: TabBarProps) {
   // Touch organise (phones and tablets §4.2, §5.4, M22; dark by default):
-  // a finger reorders a tab only after a 250 ms press within 5 px, so a
-  // swipe scrolls the strip. dnd-kit's constraint is one per sensor, hence
-  // a mouse and a touch sensor; plain descriptors, chosen at build time,
-  // so a build without the flag references neither.
+  // a finger reorders a tab only after a 250 ms press within 5 px
+  // (`pressToDragSensor`), a mouse after 8 px. Chosen at build time, so a
+  // build without the flag keeps the plain `PointerSensor`.
   const sensors = useMemo<SensorDescriptor<SensorOptions>[]>(
     () => [
-      ...(process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1"
-        ? [
-            {
-              sensor: MouseSensor,
-              options: { activationConstraint: { distance: 8 } },
-            },
-            {
-              sensor: TouchSensor,
-              options: { activationConstraint: { delay: 250, tolerance: 5 } },
-            },
-          ]
-        : [
-            {
-              sensor: PointerSensor,
-              options: { activationConstraint: { distance: 8 } },
-            },
-          ]),
+      {
+        sensor:
+          process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1"
+            ? pressToDragSensor()
+            : PointerSensor,
+        options: { activationConstraint: { distance: 8 } },
+      },
       {
         sensor: KeyboardSensor,
         options: { coordinateGetter: sortableKeyboardCoordinates },

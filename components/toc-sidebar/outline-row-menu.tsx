@@ -16,10 +16,15 @@ import { MoreHorizontalIcon } from "@/lib/icons";
 
 /** The popup and items are in the menu chunk (`outline-row-menu-body.tsx`). */
 const OutlineRowMenuContent = /* @__PURE__ */ menuBody(
-  (bodies) => bodies.OutlineRowMenuContent,
+  (bodies) => bodies.OutlineRowMenuContent ?? NoMenu,
 );
 
 type Direction = "up" | "down";
+
+/** Never rendered: the trigger exists only in a build with the flag. */
+function NoMenu() {
+  return null;
+}
 
 export interface OutlineRowMenuProps {
   id: string;

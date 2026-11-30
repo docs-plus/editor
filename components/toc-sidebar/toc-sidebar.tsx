@@ -9,11 +9,9 @@ import {
   DragOverlay,
   type DragStartEvent,
   KeyboardSensor,
-  MouseSensor,
   PointerSensor,
   type SensorDescriptor,
   type SensorOptions,
-  TouchSensor,
 } from "@dnd-kit/core";
 import {
   SortableContext,
@@ -30,6 +28,7 @@ import { computeSection, findAllSections } from "@/extensions/shared";
 import { announceLater } from "@/lib/announce-later";
 import { moveSection } from "@/lib/editor-utils";
 import { goToHeading } from "@/lib/heading-navigation";
+import { pressToDragSensor } from "@/lib/press-drag-sensor";
 import { cn } from "@/lib/utils";
 
 import { sectionStep } from "./section-step";
@@ -165,30 +164,15 @@ export function TocSidebar({
 
   const sortableIds = useMemo(() => visible.map((item) => item.id), [visible]);
 
-  // dnd-kit's activation constraint is one per sensor, so touch organise
-  // splits the pointer into a mouse sensor (distance) and a touch sensor
-  // (press); a finger fires no mouse events until it lifts, so one gesture
-  // never starts two drags. Plain descriptors, chosen at build time, so a
-  // build without the flag references neither sensor.
+  // Touch organise picks the activation per gesture: a finger drags after
+  // a press (`pressToDragSensor`), a mouse after 5 px. Chosen at build
+  // time, so a build without the flag keeps the plain `PointerSensor`.
   const sensors = useMemo<SensorDescriptor<SensorOptions>[]>(
     () => [
-      ...(TOUCH_ORGANISE
-        ? [
-            {
-              sensor: MouseSensor,
-              options: { activationConstraint: { distance: 5 } },
-            },
-            {
-              sensor: TouchSensor,
-              options: { activationConstraint: { delay: 250, tolerance: 5 } },
-            },
-          ]
-        : [
-            {
-              sensor: PointerSensor,
-              options: { activationConstraint: { distance: 5 } },
-            },
-          ]),
+      {
+        sensor: TOUCH_ORGANISE ? pressToDragSensor() : PointerSensor,
+        options: { activationConstraint: { distance: 5 } },
+      },
       {
         sensor: KeyboardSensor,
         options: { coordinateGetter: sortableKeyboardCoordinates },
@@ -204,10 +188,12 @@ export function TocSidebar({
   useEffect(() => {
     if (!TOUCH_ORGANISE) return;
     const id = refocus.current;
-    if (!id || !visible.some((item) => item.id === id)) return;
+    // Once: the first rebuild after the move, never a later one (it would
+    // pull focus back from wherever the writer went since).
+    refocus.current = null;
+    if (!id) return;
     const active = document.activeElement;
     if (active && active !== document.body && active.isConnected) return;
-    refocus.current = null;
     listRef.current
       ?.querySelector<HTMLElement>(
         `[data-toc-id="${CSS.escape(id)}"] .toc-sidebar-row-menu`,
@@ -219,12 +205,14 @@ export function TocSidebar({
     () =>
       TOUCH_ORGANISE
         ? {
-            canMove: (id: string) => ({
-              up: Boolean(editor && sectionStep(editor.state.doc, id, "up")),
-              down: Boolean(
-                editor && sectionStep(editor.state.doc, id, "down"),
-              ),
-            }),
+            // Read-only (a deleted document, reading mode): no moves.
+            canMove: (id: string) => {
+              const doc = editor?.isEditable ? editor.state.doc : null;
+              return {
+                up: Boolean(doc && sectionStep(doc, id, "up")),
+                down: Boolean(doc && sectionStep(doc, id, "down")),
+              };
+            },
             onMove: (id: string, direction: "up" | "down", title: string) => {
               if (!editor?.isEditable) return;
               const step = sectionStep(editor.state.doc, id, direction);
