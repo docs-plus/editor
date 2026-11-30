@@ -258,6 +258,61 @@ test("an edit link on a share made view-only still reads, read-only", async ({
   await reader.context.close();
 });
 
+test("below the share's schema floor the newer web can't write the marks the floor doesn't know (P4.6)", async ({
+  browser,
+}) => {
+  const share = await createShare();
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.addInitScript((wsUrl) => {
+    (window as Window & { __HOCUS_URL?: string }).__HOCUS_URL = wsUrl;
+  }, hocus.url);
+  // A server whose oldest allowed client (schema 1) knows no text colour
+  // or font size.
+  await page.route(`${httpOrigin}/api/info`, async (route) => {
+    const response = await route.fetch();
+    const info = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...info, minDesktopSchema: 1 },
+    });
+  });
+  await page.goto(`/s/${share.id}#e=${share.e}`);
+  await page.getByRole("button", { name: "Continue in browser" }).click();
+  await expect(page.locator(".tiptap")).toBeVisible({ timeout: 20_000 });
+  await page.locator(".tiptap").click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("floor check");
+  await page.keyboard.press("Shift+Home");
+  const increase = page.getByRole("button", { name: "Increase font size" });
+  await expect(increase).toHaveAttribute("aria-disabled", "true");
+  // A command straight on the editor (as a shortcut would run it).
+  const wrote = await page.evaluate(() => {
+    const editor = (
+      window as Window & {
+        __tiptap_editor?: {
+          chain(): {
+            setTextColor(c: string): { run(): boolean };
+          };
+          getHTML(): string;
+        };
+      }
+    ).__tiptap_editor;
+    editor?.chain().setTextColor("red").run();
+    return editor?.getHTML() ?? "";
+  });
+  expect(wrote).toContain("floor check");
+  expect(wrote).not.toContain("data-text-color");
+  // Bold, which every client knows, still works.
+  await page.locator(".tiptap").getByText("floor check").click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Shift+Home");
+  await page.keyboard.press("ControlOrMeta+b");
+  await expect(page.locator(".tiptap strong")).toContainText("floor check");
+  await context.close();
+});
+
 const IPHONE_UA =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 
