@@ -176,7 +176,8 @@ const QUEUE_ENDED = new Set(["halted", "refused"]);
  * looks again on `index.changed` and on focus (the window that ran the
  * queue may have closed), and stops with the page. A queue that halts, is
  * refused or whose worker fails releases the queue (`derive.release`), so
- * another window takes it at once. Returns the stop.
+ * another window takes it at once, and so does a quit or a window close
+ * (`app.flushRequested`). Returns the stop.
  */
 export function startDeriveQueue(
   bridge: TinydocyBridge,
@@ -184,8 +185,11 @@ export function startDeriveQueue(
 ): () => void {
   let stopped = false;
   let teardown = () => {};
+  // Ends the storage calls' retries too (`derive-rpc.ts`).
+  const abort = new AbortController();
   const stop = () => {
     stopped = true;
+    abort.abort();
     teardown();
     teardown = () => {};
   };
@@ -199,7 +203,10 @@ export function startDeriveQueue(
   ])
     .then(([host, rpc]) => {
       if (stopped) return;
-      const queue = host.startDeriveWorker(rpc.createIpcDeriveStorage(bridge), {
+      const storage = rpc.createIpcDeriveStorage(bridge, {
+        signal: abort.signal,
+      });
+      const queue = host.startDeriveWorker(storage, {
         focused: appFocused,
         onEvent: (event) => {
           if (event.type === "failed" || QUEUE_ENDED.has(event.type))
@@ -218,10 +225,17 @@ export function startDeriveQueue(
       const offFocus = bridge.on("app.focusChanged", ({ focused }) =>
         queue.setFocused(focused),
       );
+      // A quit or a window close: the page is going, and no 8 MiB load
+      // may sit ahead of the flush's saves on the storage thread.
+      const offFlush = bridge.on("app.flushRequested", () => {
+        stop();
+        release();
+      });
       window.addEventListener("focus", wake);
       teardown = () => {
         offChanged();
         offFocus();
+        offFlush();
         window.removeEventListener("focus", wake);
         queue.stop();
       };

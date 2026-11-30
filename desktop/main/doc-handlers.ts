@@ -125,8 +125,14 @@ export type DocHandlers = {
     windowId: number,
     raw: unknown,
   ): Promise<IpcResult<unknown>>;
-  /** The window closed or loaded a new document: it must say hello again. */
+  /** The window loaded a new page (reload, crash): it must say hello again. */
   forgetWindow(windowId: number): void;
+  /**
+   * The window closed. Its page generation is kept (window ids are never
+   * reused): a library call the old page queued must still see a newer
+   * generation when its turn comes, and never run.
+   */
+  closeWindow(windowId: number): void;
 };
 
 export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
@@ -164,6 +170,11 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
       // their turn comes and never run (`budgeted`). Its spent budget
       // stays: a page can reload itself, so a reset here would let it
       // reload its way past the budget.
+      generations.set(windowId, (generations.get(windowId) ?? 0) + 1);
+    },
+    closeWindow(windowId) {
+      greeted.delete(windowId);
+      derive.closeWindow(windowId);
       generations.set(windowId, (generations.get(windowId) ?? 0) + 1);
     },
   };

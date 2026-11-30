@@ -92,7 +92,7 @@ function setup(stale: string[] = [DOC], clock = { now: 0 }) {
     if (op === "putDerived") return "ok";
     return null;
   }) as StorageCall;
-  const { handlers, forgetWindow } = createDocHandlers({
+  const { handlers, forgetWindow, closeWindow } = createDocHandlers({
     registry,
     call,
     focusWindow: () => undefined,
@@ -101,7 +101,17 @@ function setup(stale: string[] = [DOC], clock = { now: 0 }) {
     log: (event, fields) => logged.push({ event, fields }),
     now: () => clock.now,
   });
-  return { handlers, forgetWindow, registry, seen, logged, queue, gate, clock };
+  return {
+    handlers,
+    forgetWindow,
+    closeWindow,
+    registry,
+    seen,
+    logged,
+    queue,
+    gate,
+    clock,
+  };
 }
 
 describe("derive guards (§4.3 step 2)", () => {
@@ -291,6 +301,38 @@ describe("derive.put authorisation (SEC-003)", () => {
     expect(
       await handlers["derive.put"](A, { ...put(), docId: "../x" }),
     ).toMatchObject({ ok: false, error: { code: "invalid_argument" } });
+  });
+
+  test("a write refused by the time budget keeps its grant for the retry", async () => {
+    const { handlers, gate, clock, logged, seen } = setup();
+    // The load measures the whole time budget: the write that follows is
+    // refused for now, not forbidden.
+    gate.meterMs = DERIVE_BUDGET_TIME_MS;
+    await handlers["derive.next"](A, { skip: [] });
+    gate.meterMs = 0;
+    expect(await handlers["derive.put"](A, put())).toMatchObject({
+      ok: false,
+      error: { code: "rate_limited" },
+    });
+    expect(seen.filter((s) => s.op === "putDerived")).toEqual([]);
+    clock.now += DERIVE_BUDGET_WINDOW_MS;
+    expect(await handlers["derive.put"](A, put())).toEqual({
+      ok: true,
+      value: "ok",
+    });
+    expect(logged.filter((e) => e.event === "derive_refused")).toEqual([]);
+    // Spent once the write ran.
+    expect((await handlers["derive.put"](A, put())).ok).toBe(false);
+  });
+
+  test("a closed window leaves no derive state behind", async () => {
+    const { handlers, closeWindow } = setup([DOC, OTHER]);
+    await handlers["derive.next"](A, { skip: [] });
+    closeWindow(A);
+    expect((await handlers["derive.put"](A, put())).ok).toBe(false);
+    // The queue is free at once.
+    const job = await handlers["derive.next"](B, { skip: [] });
+    expect(job.ok && (job.value as { docId: string }).docId).toBe(OTHER);
   });
 
   test("main remembers a bounded number of hand-outs per window", async () => {
@@ -484,8 +526,10 @@ describe("the renderer's derive storage", () => {
       invoke: async () => answers[Math.min(calls++, answers.length - 1)],
       on: () => () => undefined,
     } as unknown as TinydocyBridge;
-    const storage = createIpcDeriveStorage(bridge, async (ms) => {
-      waits.push(ms);
+    const storage = createIpcDeriveStorage(bridge, {
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
     });
     expect(await storage.putDerived(DOC, 3, rows())).toBe("ok");
     expect(waits).toEqual(DERIVE_RETRY_MS.slice(0, 2));
@@ -495,10 +539,39 @@ describe("the renderer's derive storage", () => {
       invoke: async () => answers[0],
       on: () => () => undefined,
     } as unknown as TinydocyBridge;
-    const error = await createIpcDeriveStorage(always, async () => {})
+    const error = await createIpcDeriveStorage(always, {
+      sleep: async () => {},
+    })
       .nextDerive([])
       .catch((e) => e);
     expect((error as DeriveCallError).code).toBe("rate_limited");
+  });
+
+  test("a stopped queue stops retrying and sends nothing more", async () => {
+    let sent = 0;
+    const bridge = {
+      build: "test",
+      invoke: async () => {
+        sent += 1;
+        return { ok: false, error: { code: "rate_limited", retryable: true } };
+      },
+      on: () => () => undefined,
+    } as unknown as TinydocyBridge;
+    const stop = new AbortController();
+    const storage = createIpcDeriveStorage(bridge, {
+      signal: stop.signal,
+      sleep: async () => {
+        stop.abort();
+      },
+    });
+    const error = await storage.nextDerive([]).catch((e) => e);
+    expect(sent).toBe(1);
+    expect((error as DeriveCallError).code).toBe("stopped");
+    // After the stop, nothing reaches main (no lease taken back).
+    expect(await storage.putDerived(DOC, 3, rows()).catch((e) => e.code)).toBe(
+      "stopped",
+    );
+    expect(sent).toBe(1);
   });
 
   test("a refusal rejects as a DeriveCallError with its code", async () => {

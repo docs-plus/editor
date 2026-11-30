@@ -24,18 +24,33 @@ export const DERIVE_RETRY_MS = [250, 500, 1000, 2000, 4000, 4000, 4000];
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** A queue that stopped (`stopped`): its calls end here, before main. */
+const STOPPED = "stopped";
+
+export interface IpcDeriveStorageOptions {
+  /** Aborted when the queue stops: retries end and nothing more is sent. */
+  readonly signal?: AbortSignal;
+  /** Tests: the wait between retries. */
+  readonly sleep?: (ms: number) => Promise<unknown>;
+}
+
 /**
  * One call: a `rate_limited` answer (main's derive budget is spent for
  * now) is waited out and retried, so the drain slows instead of stopping;
  * past {@link DERIVE_RETRY_MS} (about 16 s, under the worker's 30 s call
- * timeout) it fails like any other refusal.
+ * timeout) it fails like any other refusal. Once `signal` aborts, it sends
+ * nothing more: a retry must not take the queue back for a window whose
+ * worker is gone.
  */
 async function invoke<T>(
   op: string,
   send: () => Promise<IpcResult<T>>,
-  sleep: (ms: number) => Promise<unknown>,
+  options: IpcDeriveStorageOptions,
 ): Promise<T> {
+  const sleep = options.sleep ?? wait;
   for (let attempt = 0; ; attempt += 1) {
+    if (options.signal?.aborted)
+      throw new DeriveCallError(`${op}: ${STOPPED}`, STOPPED);
     const result = await send();
     if (result.ok) return result.value;
     const { code } = result.error;
@@ -48,14 +63,14 @@ async function invoke<T>(
 
 export function createIpcDeriveStorage(
   bridge: TinydocyBridge,
-  sleep: (ms: number) => Promise<unknown> = wait,
+  options: IpcDeriveStorageOptions = {},
 ): DeriveStorage {
   return {
     nextDerive(skip) {
       return invoke(
         "derive.next",
         () => bridge.invoke("derive.next", { skip: [...skip] }),
-        sleep,
+        options,
       );
     },
     putDerived(docId, atSeq, rows) {
@@ -72,7 +87,7 @@ export function createIpcDeriveStorage(
               snippet: rows.snippet,
             },
           }),
-        sleep,
+        options,
       );
     },
   };
