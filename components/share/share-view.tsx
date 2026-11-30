@@ -7,6 +7,7 @@
  * its own `DocSession` (`share-doc-session.ts`): no `global-tabs`, no
  * device copy, nothing stored but verified image bytes (P4.3+).
  */
+import type { AnyExtension } from "@tiptap/core";
 import dynamic from "next/dynamic";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
@@ -18,6 +19,7 @@ import type { ImageStoreHost } from "@/components/document-editor/image-store-ho
 import { PageFrame } from "@/components/prefs/page-frame";
 import { createShareImages } from "@/components/share/share-images";
 import { ShareReportLink } from "@/components/share/share-report";
+import { SchemaFloor } from "@/extensions/schema-floor/schema-floor";
 import { getHocuspocusWsUrl } from "@/lib/hocuspocus";
 import { createShareBlobStore } from "@/lib/platform/web/share-blob-store";
 import {
@@ -92,7 +94,8 @@ type Phase =
       kind: "ready";
       share: ShareSession;
       images: ImageStoreHost;
-      floor: number;
+      /** The editor's host extensions: the share's `SchemaFloor`. */
+      extensions: readonly AnyExtension[];
     };
 
 function ShareBar({
@@ -129,12 +132,12 @@ function LiveShare({
   link,
   share,
   images,
-  floor,
+  extensions,
 }: {
   link: JoinLink;
   share: ShareSession;
   images: ImageStoreHost;
-  floor: number;
+  extensions: readonly AnyExtension[];
 }) {
   const connection = useSyncExternalStore(
     share.subscribe,
@@ -156,7 +159,7 @@ function LiveShare({
             readOnly={readOnly || stopped}
             outlineOverlay={outlineOverlay}
             images={images}
-            schemaFloor={floor}
+            extensions={extensions}
           />
         )}
       </PageFrame>
@@ -204,7 +207,12 @@ export function ShareView({ link }: { link: JoinLink }) {
         kind: "ready",
         share,
         images: createShareImages(store),
-        floor: info.kind === "ok" ? info.minDesktopSchema : SHARE_SCHEMA_FLOOR,
+        extensions: [
+          SchemaFloor.configure({
+            floor:
+              info.kind === "ok" ? info.minDesktopSchema : SHARE_SCHEMA_FLOOR,
+          }),
+        ],
       });
     })();
     return () => {
@@ -219,7 +227,7 @@ export function ShareView({ link }: { link: JoinLink }) {
         link={link}
         share={phase.share}
         images={phase.images}
-        floor={phase.floor}
+        extensions={phase.extensions}
       />
     );
   }

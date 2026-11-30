@@ -16,7 +16,7 @@ import {
   type PlaceholderRenderProps,
 } from "@docs.plus/extension-placeholder";
 import type { HocuspocusProvider } from "@hocuspocus/provider";
-import type { JSONContent } from "@tiptap/core";
+import type { AnyExtension, JSONContent } from "@tiptap/core";
 import { CollaborationCaret } from "@tiptap/extension-collaboration-caret";
 import { TaskItem } from "@tiptap/extension-list";
 import { Subscript } from "@tiptap/extension-subscript";
@@ -70,7 +70,6 @@ import {
   NodeViewsRenderOnce,
 } from "@/extensions/render-once";
 import { RepeatFormatting } from "@/extensions/repeat-formatting";
-import { SchemaFloor } from "@/extensions/schema-floor/schema-floor";
 import { SlashTrigger } from "@/extensions/slash-trigger/slash-trigger";
 import { SmartTypography } from "@/extensions/smart-typography/smart-typography";
 import { FastTableOfContents } from "@/extensions/table-of-contents";
@@ -224,10 +223,10 @@ interface BuildDocumentEditorExtensionsOptions {
    */
   images?: ImageStoreHost;
   /**
-   * A live share's schema floor (`minDesktopSchema`, P4.3): actions above
-   * it are off. Unset everywhere else.
+   * Host extensions, added after the editor's own (the `/s/` view's
+   * `SchemaFloor`, P4.3/P4.6). Keep one array for the editor's life.
    */
-  schemaFloor?: number;
+  hostExtensions?: readonly AnyExtension[];
 }
 
 function createHeadingFilterFoldAdapter() {
@@ -261,12 +260,10 @@ export function buildDocumentEditorExtensions({
   onInvalidContent,
   linkHost,
   images,
-  schemaFloor,
+  hostExtensions = [],
 }: BuildDocumentEditorExtensionsOptions) {
   return [
-    ...(schemaFloor === undefined
-      ? []
-      : [SchemaFloor.configure({ floor: schemaFloor })]),
+    ...hostExtensions,
     StarterKit.configure({
       document: false,
       horizontalRule: false,

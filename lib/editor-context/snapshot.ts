@@ -3,8 +3,8 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { type EditorState, NodeSelection } from "@tiptap/pm/state";
 import { CellSelection } from "@tiptap/pm/tables";
 
-import { schemaFloorOf } from "@/extensions/schema-floor/schema-floor";
 import type { ContextKind, Ctx } from "@/lib/editor-actions/types";
+import { schemaFloorOf } from "@/lib/schema-floor";
 
 /** The HyperMultimedia kit's node types (`MediaNodeType`). */
 export const MEDIA_NODE_TYPES: ReadonlySet<string> = new Set([
