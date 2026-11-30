@@ -11,9 +11,11 @@ since the previous tag.
 
 ### Desktop: the library wiring's four gaps
 
-Follow-ups to the library in the packaged app. Editor chunk group: the
-status pill gains a `shell` placement (a few bytes in a lazy chunk; the
-web build is unchanged).
+Follow-ups to the library in the packaged app. Editor chunk group: +1 B
+in clean A/B builds (`check-editor-chunk-size.ts`, +16,662 B → +16,663 B;
+the status pill's placements become one map and gain `shell`, whose
+layout is desktop CSS), recorded as a ledger line with
+`EDITOR_CHUNK_LEDGER_BYTES` raised to 2,257 B.
 
 #### Fixed
 
@@ -21,12 +23,16 @@ web build is unchanged).
   (and no longer brings that window forward). Main forwards the rename to
   the holder (`doc.rename` → `doc.renameRequested` → `doc.renamed`), which
   edits the title heading through its own session (G4). A holder that
-  closes, reloads or doesn't answer in 5 s fails the rename, and the
-  sidebar reverts it.
+  closes or reloads fails the rename, and the sidebar reverts it; one that
+  hasn't answered in 5 s may still be applying it, so the new title stays
+  and the pill says "Rename may take a moment." (`index.changed` corrects
+  the sidebar either way). `doc.rename` is charged to the window's library
+  budget; the wait for the holder runs outside its queue.
 - **Desktop:** after a reload or a renderer crash, a window reopens the
   document it showed, not the one it was first opened for. The shell
   reports each switch (`app.showDocument`, only for a document the window
-  holds), and main claims that document again for the new page.
+  holds, and `null` when it moves to a list), and main claims that
+  document again for the new page.
 - **Desktop:** at 390 px the status pill over a list wrapped to four lines
   and covered the sidebar's search field. It now sits at the bottom of the
   main area on one line, above the Trash row while the sidebar is an
