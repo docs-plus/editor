@@ -40,7 +40,12 @@ import {
   type LinkCardModel,
   type LinkDetails,
 } from "@/lib/links/link-card";
-import { removeLinkAt, replaceLinkText } from "@/lib/links/link-edits";
+import { LINK_COPY } from "@/lib/links/link-copy";
+import {
+  removeLinkAt,
+  replaceLinkText,
+  returningFocus,
+} from "@/lib/links/link-edits";
 import type { LinkState } from "@/lib/links/resolve";
 
 /** The card data `fetchMetadata` answers with. */
@@ -57,6 +62,8 @@ export interface DocLinkHovercardDeps {
   follow(href: string, newTab: boolean): void;
   /** Brings a document back from the Trash. */
   restore?(docId: string): void;
+  /** Says what happened when there is nothing to show (the link is gone). */
+  announce?(message: string): void;
   /** The window the key listeners go on (tests pass their own). */
   target?: Window;
 }
@@ -154,35 +161,33 @@ export function createDocLinkHovercard(
     };
     const { editor, link } = ctx;
     const editable = editor.isEditable;
+    // Every action closes the card; focus in it goes back to the editor.
+    const act = (run: () => unknown) => {
+      void returningFocus(card.element, editor, () => {
+        close();
+        return run();
+      });
+    };
+    const edited = (done: boolean) => {
+      if (!done) deps.announce?.(LINK_COPY.linkGone);
+    };
     const card = createLinkCard(
       model,
       {
         open: (newTab) => {
           if (!newTab) return ctx.open(false);
-          close();
-          deps.follow(ctx.href, true);
+          act(() => deps.follow(ctx.href, true));
         },
-        copy: () => {
-          void ctx.copy().then(close);
-        },
+        copy: () => act(() => ctx.copy()),
         restore:
           state.state === "in_trash" && deps.restore
-            ? () => {
-                close();
-                deps.restore?.(state.docId);
-              }
+            ? () => act(() => deps.restore?.(state.docId))
             : undefined,
         useCurrentTitle: editable
-          ? (title) => {
-              close();
-              replaceLinkText(editor, link, title);
-            }
+          ? (title) => act(() => edited(replaceLinkText(editor, link, title)))
           : undefined,
         removeLink: editable
-          ? () => {
-              close();
-              removeLinkAt(editor, link);
-            }
+          ? () => act(() => edited(removeLinkAt(editor, link)))
           : undefined,
         dismiss: () => {
           // Esc with focus in the card (⋯ after its menu closed): focus
