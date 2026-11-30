@@ -24,12 +24,14 @@ import { PageFrame } from "@/components/prefs/page-frame";
 // The page rules the first paint doesn't need; this root is a lazy chunk
 // itself, so they load with it, before the editor renders.
 import "@/components/prefs/page-text-styles";
+
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { announce } from "@/lib/announce";
 import type { DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
 import { type DocStore, isDocStoreError } from "@/lib/platform/doc-store";
 
+import { installAppearanceSync } from "./appearance-sync";
 import {
   DesktopShell,
   type DesktopShellProps,
@@ -48,6 +50,9 @@ export function bridgeChrome(bridge: TinydocyBridge): WindowChrome {
       bridge.on("app.windowState", ({ fullScreen }) => listener(fullScreen)),
     reportMenuState: (state) => {
       void bridge.invoke("app.menuState", state);
+    },
+    openSettings: () => {
+      void bridge.invoke("settings.open", {});
     },
     popupMenu: (x, y) => {
       void bridge.invoke("app.popupMenu", {
@@ -263,10 +268,13 @@ export function DesktopRoot() {
       const bridge = window.tinydocy;
       // Links leave through the bridge, never window.open (N2).
       const unroute = installLinkRouter(bridge);
+      // Appearance is main's (Settings › General); this page follows it.
+      const unsync = installAppearanceSync(bridge);
       let stop = () => {};
       close = () => {
         stop();
         unroute();
+        unsync();
       };
       startPackaged(bridge, (off) => {
         stop = off;

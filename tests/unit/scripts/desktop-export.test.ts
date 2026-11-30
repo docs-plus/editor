@@ -49,6 +49,8 @@ describe("desktop routes", () => {
       "error.desktop.tsx",
       "layout.desktop.tsx",
       "page.desktop.tsx",
+      // The Settings window's page (P2.9b).
+      "settings/page.desktop.tsx",
     ]);
   });
 });

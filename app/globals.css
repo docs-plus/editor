@@ -2,11 +2,12 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-/* The library UI (desktop and the web library) and the lazy Page popover
-   style themselves in plain CSS, and the library harness is test code:
-   none of them adds utilities here. */
+/* The library UI (desktop and the web library), the lazy Page popover and
+   the desktop Settings window style themselves in plain CSS, and the
+   library harness is test code: none of them adds utilities here. */
 @source not "../components/library";
 @source not "../components/prefs/page-popover";
+@source not "../components/settings";
 @source not "../tests/harness";
 
 @custom-variant dark (&:is(.dark *));

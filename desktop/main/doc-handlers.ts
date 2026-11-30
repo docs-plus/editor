@@ -13,6 +13,8 @@
 import type { IpcResult } from "../shared/errors";
 import { type ErrorCode, fail, isErrorCode, ok } from "../shared/errors";
 import {
+  type AboutInfo,
+  type BackupStatus,
   type CallArgs,
   type CallChannel,
   type CallResult,
@@ -27,6 +29,11 @@ import {
   LIBRARY_BUDGET_WINDOW_MS,
   LIBRARY_MAX_PENDING,
 } from "../shared/limits";
+import type {
+  DesktopPrefs,
+  PrefsPatch,
+  SettingsPane,
+} from "../shared/prefs-contract";
 import type { StorageOp, StorageOps } from "../storage/protocol";
 import type { FileOps } from "./file-ops";
 import type { OpenDocRegistry } from "./registry";
@@ -73,6 +80,19 @@ export type DocHandlerDeps = {
    * the dev storage host, which refuses those channels (`forbidden`).
    */
   files?: FileOps;
+  /** Settings, backups and About (P2.9b). Absent: those calls fail. */
+  settings?: SettingsDeps;
+};
+
+/** What the Settings calls reach in main (P2.9b). */
+export type SettingsDeps = {
+  getPrefs: () => DesktopPrefs;
+  setPrefs: (patch: PrefsPatch) => Promise<DesktopPrefs>;
+  openSettings: (pane: SettingsPane | undefined) => void;
+  backupStatus: () => Promise<BackupStatus>;
+  backupNow: () => Promise<{ started: boolean }>;
+  showSnapshots: () => Promise<boolean>;
+  about: () => Promise<AboutInfo>;
 };
 
 export type DocHandler = (
@@ -147,7 +167,7 @@ function createRawHandlers(
   greeted: Set<number>,
   generations: Map<number, number> = new Map(),
 ): Record<CallChannel, DocHandler> {
-  const { registry, call, focusWindow, files } = deps;
+  const { registry, call, focusWindow, files, settings } = deps;
   const build = deps.build ?? IPC_BUILD;
 
   const forward = async <T>(run: () => Promise<T>): Promise<IpcResult<T>> => {
@@ -349,5 +369,42 @@ function createRawHandlers(
       deps.popupMenu?.(windowId, x, y);
       return ok(null);
     }),
+
+    "prefs.get": typed("prefs.get", async () =>
+      settings ? ok(settings.getPrefs()) : fail("library_unavailable"),
+    ),
+
+    "prefs.set": typed("prefs.set", async (_windowId, patch) =>
+      settings
+        ? forward(() => settings.setPrefs(patch))
+        : fail("library_unavailable"),
+    ),
+
+    "settings.open": typed("settings.open", async (_windowId, { pane }) => {
+      settings?.openSettings(pane);
+      return ok(null);
+    }),
+
+    "backup.status": typed("backup.status", async () =>
+      settings
+        ? forward(() => settings.backupStatus())
+        : fail("library_unavailable"),
+    ),
+
+    "backup.now": typed("backup.now", async () =>
+      settings
+        ? forward(() => settings.backupNow())
+        : fail("library_unavailable"),
+    ),
+
+    "backup.showSnapshots": typed("backup.showSnapshots", async () =>
+      settings
+        ? forward(async () => ({ opened: await settings.showSnapshots() }))
+        : fail("library_unavailable"),
+    ),
+
+    "app.about": typed("app.about", async () =>
+      settings ? forward(() => settings.about()) : fail("library_unavailable"),
+    ),
   };
 }

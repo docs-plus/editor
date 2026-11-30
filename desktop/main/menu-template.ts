@@ -40,6 +40,8 @@ export type MenuDeps = {
   openHelp: (page: "help" | "report") => void;
   /** Windows and Linux "About TinyDocy" (macOS uses the role). */
   showAbout: () => void;
+  /** Opens Settings (P2.9b), or brings it forward. */
+  openSettings: () => void;
 };
 
 const WIDTH_LABELS: Record<MenuPageWidth, string> = {
@@ -79,10 +81,21 @@ export function buildMenuTemplate(
     state.minTextSize !== undefined &&
     size <= state.minTextSize;
 
+  // ⌘, (UX Q2). The desktop page takes the key before the editor's
+  // Subscript does (`desktop-shell.tsx`), so it opens Settings everywhere.
+  const settings: MenuItemConstructorOptions = {
+    label: "Settings…",
+    id: "settings.open",
+    accelerator: "CmdOrCtrl+,",
+    click: () => deps.openSettings(),
+  };
+
   const appMenu: MenuItemConstructorOptions = {
     role: "appMenu",
     submenu: [
       { role: "about" },
+      separator,
+      settings,
       separator,
       { role: "services" },
       separator,
@@ -126,7 +139,9 @@ export function buildMenuTemplate(
         role: "close",
         accelerator: "CmdOrCtrl+W",
       },
-      ...(mac ? [] : [separator, { role: "quit" as const }]),
+      ...(mac
+        ? []
+        : [separator, settings, separator, { role: "quit" as const }]),
     ],
   };
 

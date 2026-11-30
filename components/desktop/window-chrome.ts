@@ -44,6 +44,8 @@ export interface WindowChrome {
   onMenuIntent(listener: (intent: MenuIntent) => void): () => void;
   onFullScreen(listener: (fullScreen: boolean) => void): () => void;
   reportMenuState(state: MenuState): void;
+  /** Opens Settings (⌘,), or brings it forward. */
+  openSettings(): void;
   /** Windows: pops the application menu at a point in the window. */
   popupMenu(x: number, y: number): void;
 }
@@ -227,6 +229,34 @@ export function installWheelTextSize(
   };
   window.addEventListener("wheel", onWheel, { passive: false });
   return () => window.removeEventListener("wheel", onWheel);
+}
+
+/** ⌘, / Ctrl+, (UX Q2). */
+export function isSettingsKey(event: KeyboardEvent, mac: boolean): boolean {
+  const primary = mac
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
+  return (
+    primary &&
+    !event.shiftKey &&
+    !event.altKey &&
+    (event.key === "," || event.code === "Comma")
+  );
+}
+
+/**
+ * ⌘, opens Settings on desktop (UX §4.6, decision Q2), so the window takes
+ * it before the editor's Subscript (`Mod-,`) does. Returns the stop.
+ */
+export function installSettingsKey(open: () => void, mac: boolean): () => void {
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!isSettingsKey(event, mac)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    open();
+  };
+  window.addEventListener("keydown", onKeyDown, true);
+  return () => window.removeEventListener("keydown", onKeyDown, true);
 }
 
 /** Windows: Alt pressed and released alone, or F10, opens the menu (UX §2.1). */

@@ -58,6 +58,7 @@ import { isMac } from "@/lib/shortcuts";
 import { DesktopTitlebar } from "./desktop-titlebar";
 import type { ImportProblem } from "./file-actions";
 import {
+  installSettingsKey,
   installWheelTextSize,
   menuStateOf,
   runMenuIntent,
@@ -526,6 +527,16 @@ function useNativeMenu(
   }, [chrome, hasDoc, sidebarShown, canImport]);
 
   useEffect(() => (chrome ? installWheelTextSize() : undefined), [chrome]);
+  useEffect(
+    () =>
+      chrome
+        ? installSettingsKey(
+            () => chrome.openSettings(),
+            chrome.platform === "darwin",
+          )
+        : undefined,
+    [chrome],
+  );
 }
 
 function ShellLayout({

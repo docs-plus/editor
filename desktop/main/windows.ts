@@ -4,7 +4,8 @@
  * - starts hidden and is shown on `ready-to-show`, over a background that
  *   matches the OS theme, so there is no white flash;
  * - runs sandboxed with context isolation and only the preload's bridge;
- * - can't zoom the page (visual zoom limited to 1, any zoom reset);
+ * - can't zoom the page (visual zoom limited to 1; a zoom key or gesture
+ *   is reset to the interface zoom, Settings › General, P2.9b);
  * - has no reload or DevTools item in the menu (menu.ts);
  * - knows which document main opened it for (`app.hello` returns it).
  *
@@ -57,20 +58,33 @@ export class WindowManager {
     private readonly appPath: string,
     private readonly events: WindowEvents,
   ) {
-    // Windows draws the caption buttons: recolour them with the theme.
-    if (chromePlatform === "win32")
-      nativeTheme.on("updated", () => this.recolourCaptions());
+    // The OS theme, or Settings › Appearance (`themeSource`), changed.
+    nativeTheme.on("updated", () => this.followTheme());
   }
 
-  private recolourCaptions(): void {
-    const colors =
-      CAPTION_COLORS[nativeTheme.shouldUseDarkColors ? "dark" : "light"];
+  /** The interface zoom factor (Settings › General), 1 until prefs load. */
+  private zoom = 1;
+
+  zoomFactor(): number {
+    return this.zoom;
+  }
+
+  /** Applies the interface zoom to every document window (P2.9b). */
+  setZoomFactor(factor: number): void {
+    this.zoom = factor;
+    for (const id of this.ids())
+      this.get(id)?.webContents.setZoomFactor(factor);
+  }
+
+  private followTheme(): void {
+    const dark = nativeTheme.shouldUseDarkColors;
+    const colors = CAPTION_COLORS[dark ? "dark" : "light"];
     for (const id of this.ids()) {
       const window = this.get(id);
-      window?.setTitleBarOverlay({ ...colors, height: TITLEBAR_HEIGHT });
-      window?.setBackgroundColor(
-        nativeTheme.shouldUseDarkColors ? BACKGROUND.dark : BACKGROUND.light,
-      );
+      window?.setBackgroundColor(dark ? BACKGROUND.dark : BACKGROUND.light);
+      // Windows draws the caption buttons: recolour them with the theme.
+      if (chromePlatform === "win32")
+        window?.setTitleBarOverlay({ ...colors, height: TITLEBAR_HEIGHT });
     }
   }
 
@@ -143,9 +157,10 @@ export class WindowManager {
     const contents = window.webContents;
     contents.setVisualZoomLevelLimits(1, 1).catch(() => undefined);
     contents.on("zoom-changed", () => {
-      contents.setZoomLevel(0);
+      contents.setZoomFactor(this.zoom);
       diagnostics.log("zoom_refused");
     });
+    contents.on("did-finish-load", () => contents.setZoomFactor(this.zoom));
     // Committed main-frame loads only: a navigation main refuses never
     // commits, and the page's preload (and its hello) survive it.
     contents.on("did-navigate", () => this.events.onNewDocument(id));
