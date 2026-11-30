@@ -764,6 +764,12 @@ Each client gets a unique identity token (`load-client-{i}-{docId}`).
   for tag runs only; and runs the workflow's version and signing-credential
   scripts (a malformed tag fails; no credentials reads "unsigned"; set
   credentials fail closed until P3.2's steps exist).
+  It also runs the release job's `Write SHA256SUMS` step on a sample folder
+  (skipped where `sha256sum` is missing) and checks that both attestations
+  cover exactly the files it lists. `lib/desktop-release.ts` and
+  `scripts/desktop-web-release.ts` (B3: `SHA256SUMS` → `lib/desktop-release.json`,
+  refusing a checksum mismatch, a missing file, another version or an
+  internal build) have unit tests in `tests/unit/lib/` and `tests/unit/scripts/`.
   `scripts/desktop-sbom.ts` (CycloneDX from `bun.lock`) and
   `scripts/sha256-manifest.ts` (the renderer manifest) have unit tests in
   `tests/unit/scripts/`.

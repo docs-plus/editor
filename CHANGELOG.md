@@ -9,6 +9,25 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop release checksums and the web release record (B3)
+
+#### Added
+
+- **Release:** the desktop release job writes `SHA256SUMS` (SHA-256 hex,
+  `sha256sum` format) next to the installers and checks it, and the
+  provenance and SBOM attestations now cover exactly the files it lists.
+  People can compare the sums with `shasum -a 256`; electron-updater's
+  `latest*.yml` only carries base64 SHA-512.
+- **Release:** `scripts/desktop-web-release.ts` turns a downloaded release
+  folder into `lib/desktop-release.json`, the download page's record (brand
+  spec §4.2). It lists only the installers (DMG, NSIS, deb, AppImage) with
+  their sizes, sums and feed URLs; refuses a checksum mismatch, a missing
+  file, another version's installer or an internal build; and keeps the
+  hand-edited `notice` and `requirements`. The types live in
+  `lib/desktop-release.ts`, which nothing in the web build imports yet.
+
+**Deploy:** none.
+
 ### Desktop release workflow (P3.1)
 
 #### Added
