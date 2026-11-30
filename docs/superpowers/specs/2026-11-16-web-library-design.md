@@ -362,6 +362,15 @@ sequenceDiagram
 | A Safari app on the Dock or Home Screen and a Safari tab share **no** website data | Apple support 104996 [inference: so no locks or channels either] | They are two libraries. They can't conflict. |
 | A Chrome app window and a tab share storage, locks and channels | [inference] | They are one library. Handoff works between them. |
 
+**As built (W3, 2026-11-30),** dark (nothing in the web app imports it until W4's route):
+- **Modules.** `lib/platform/web/library/web-lease.ts` (the locks: `tryLock`, `queueLock`, `stealLock`, `withMaintenance`), `doc-channel.ts` (the message protocol, every message shape-checked before use) and `web-doc-session.ts` (`createWebDocSession`, the `DocSession` with roles). The writer role runs the shared `Batcher` over `IdbDocStore`; `local-session` is unchanged. `components/library/lease-banner.tsx` shows the §9 banners.
+- **Protocol** on `tinydocy-lib/doc/<id>`: `update`, `hello`/`diff`, `writer` (a new writer announces itself; mirrors say `hello` again), `handoff-request`/`handoff-ready`, `final`, `flush-request`/`flushed` (`WebDocSession.requestFlush`, for W7's export) and `rename` (for W5's sidebar).
+- **Rescue is one rule.** Whenever a tab becomes the writer with content already in its Y.Doc (a promoted mirror, a steal, a `pageshow` from bfcache), it appends `Y.encodeStateAsUpdate(doc, storedStateVector)`, but only if applying that diff to a scratch copy of the stored state changes it (the delete set always travels in a diff, so a byte check would append on every promotion).
+- **A writer that can't save before handing over** (quota) posts its whole state as `final` before `handoff-ready`, so the new writer appends it. A stolen writer posts `final` first, then flushes: its queued appends may never finish.
+- **bfcache.** Playwright runs Chromium with bfcache off, so the e2e dispatches the `pagehide`/`pageshow` (persisted) pair; a real navigation away and back is tested too.
+- **No Web Locks:** tabs don't exchange live updates (each is a writer and saves its own edits); the notice shows on the first document a tab opens.
+- **Tests:** `web-doc-session.test.ts` and `web-lease.test.ts` (unit, fake locks and channels) and `library-lease.spec.ts` (the `library` project's `/lease` harness page; it also passes on WebKit by hand). Not yet covered: a CDP `Page.crash` during append, and the 30-minute nightly soak (W12).
+
 ### 4.4 Sandbox tabs
 
 - Sandbox documents stay on `collab-session`, synced through the server. Several tabs on one sandbox document are fine **while online**.
