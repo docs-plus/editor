@@ -111,6 +111,7 @@ export type LibraryOp =
   | "searchTitles"
   | "searchHeadings"
   | "linkedFrom"
+  | "linkPeek"
   | "flush";
 
 export type LibraryCall = <K extends LibraryOp>(
@@ -513,6 +514,21 @@ export class RpcLibraryIndex implements LibraryIndex {
    * The documents linking to `linkKey` (Linked from, LK4): the derived
    * `links` rows with each source's title and section heading.
    */
+  /**
+   * The link card's snippet and heading for a closed document (LK4, Q10):
+   * the host's `peek` (`createLinkHost`), local storage only.
+   */
+  async linkPeek(
+    id: string,
+    tocId: string | null,
+  ): Promise<{ snippet?: string; heading: string | null }> {
+    const peek = await this.call("linkPeek", { id, tocId });
+    return {
+      ...(peek.snippet !== null ? { snippet: peek.snippet } : {}),
+      heading: peek.heading,
+    };
+  }
+
   async backlinks(linkKey: string): Promise<BacklinkPage> {
     const page = await this.call("linkedFrom", { linkKey });
     return {

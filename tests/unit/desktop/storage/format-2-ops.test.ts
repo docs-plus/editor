@@ -427,6 +427,24 @@ describe("derive.put (§4.3)", () => {
     expect(page).toMatchObject({ documents: 3, capped: false });
   });
 
+  test("linkPeek names a closed document's heading and snippet (Q10)", () => {
+    const { id } = library.createDoc();
+    expect(library.putDerived(id, write(id, "x"), rows("Travel"))).toBe("ok");
+    expect(library.linkPeek(id, "h1")).toEqual({
+      snippet: "snippet",
+      heading: "Travel",
+    });
+    expect(library.linkPeek(id, "gone")).toEqual({
+      snippet: "snippet",
+      heading: null,
+    });
+    expect(library.linkPeek(id, null).heading).toBeNull();
+    expect(library.linkPeek("no-such-doc", "h1")).toEqual({
+      snippet: null,
+      heading: null,
+    });
+  });
+
   test("Linked from under the cap says so", () => {
     const target = library.createDoc({ title: "Target" });
     const { id } = library.createDoc();

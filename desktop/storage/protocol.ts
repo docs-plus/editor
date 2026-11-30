@@ -125,6 +125,11 @@ export type StorageOps = {
    */
   nextDerive: { args: { skip: string[] }; result: Out<"nextDerive"> };
   backlinks: { args: { linkKey: string }; result: Out<"backlinks"> };
+  /** The link card's snippet and heading for a closed document (LK4). */
+  linkPeek: {
+    args: { id: string; tocId: string | null };
+    result: Out<"linkPeek">;
+  };
   /** Linked from (LK4): capped rows, the document count, `capped`. */
   linkedFrom: { args: { linkKey: string }; result: Out<"linkedFrom"> };
   trashDoc: { args: { id: string }; result: number };
@@ -318,6 +323,8 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.nextDerive(request.args.skip);
     case "backlinks":
       return library.backlinks(request.args.linkKey);
+    case "linkPeek":
+      return library.linkPeek(request.args.id, request.args.tocId);
     case "linkedFrom":
       return library.linkedFrom(request.args.linkKey);
     case "trashDoc":
