@@ -195,6 +195,22 @@ start come next. Editor chunk group unchanged.
   agreement with the server's base64url decoder, unknown keys with
   percent-laden values in any order, truncation and one-character
   mutations never opening a link).
+### Desktop quit: a regression test for #106 with a 500-heading document
+
+Spike S5 saw Electron never exit after typing into a 500-heading document
+(macOS, Linux) and on every Windows launch. The quit coordinator and the
+ignored unload veto already fix it; this pins it on all three OSes.
+
+- **Tests:** a new `electron` spec (`tests/electron/quit-large-doc.spec.ts`)
+  pastes a 500-heading document, arms a vetoing `beforeunload`, types under
+  a 4× CDP CPU throttle and calls Playwright's `close()`: the app must exit
+  0 within the 6 s quit budget with a clean storage close. Without the fix
+  it hangs. Its timings join the job summary.
+- **Tests:** the `electron` specs read the Hocus port from `E2E_HOCUS_PORT`
+  (default 1234), so a renderer exported for another port can be tested
+  beside other local servers.
+
+**Deploy:** none.
 
 ### Desktop storage: lock waits, and derived rows without the fsync
 
