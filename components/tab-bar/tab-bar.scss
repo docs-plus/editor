@@ -45,6 +45,14 @@
   }
 }
 
+// Touch organise (M22; compiled out without its flag): a long-press
+// reorders, so it shows no callout.
+@if $touch-organise {
+  .tab-bar-tab-wrapper {
+    -webkit-touch-callout: none;
+  }
+}
+
 .tab-bar-tab-drag-handle {
   display: flex;
   align-items: center;

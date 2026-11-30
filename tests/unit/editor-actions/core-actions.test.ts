@@ -5,6 +5,7 @@ import { Subscript } from "@tiptap/extension-subscript";
 import { Superscript } from "@tiptap/extension-superscript";
 import { TextSelection } from "@tiptap/pm/state";
 
+import { sectionStep } from "@/components/toc-sidebar/section-step";
 import { headingFoldPluginKey } from "@/extensions/heading-fold/heading-fold-plugin";
 import { editorActions } from "@/lib/editor-actions";
 import { coreActions } from "@/lib/editor-actions/core-actions";
@@ -452,6 +453,19 @@ describe("sections", () => {
     select(target, posInside(target, "Alpha"));
     expect(runAction(target, action("section.moveDown"))).toBe(true);
     expect(topLevelTexts(target).slice(1, 3)).toEqual(["Beta", "b body"]);
+  });
+
+  // The outline row ⋯ (phones and tablets M22) moves by heading id.
+  it("plans a step by heading id, with the sibling it passes", () => {
+    const target = doc();
+    const { doc: d } = target.state;
+    expect(sectionStep(d, "a", "up")).toBeNull();
+    expect(sectionStep(d, "a1", "up")).toBeNull();
+    expect(sectionStep(d, "b", "down")).toBeNull();
+    expect(sectionStep(d, "title", "down")).toBeNull();
+    expect(sectionStep(d, "missing", "up")).toBeNull();
+    expect(sectionStep(d, "b", "up")?.past).toBe("Alpha");
+    expect(sectionStep(d, "a", "down")?.past).toBe("Beta");
   });
 
   it("explains the edges", () => {

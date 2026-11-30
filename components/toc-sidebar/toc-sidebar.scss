@@ -347,3 +347,90 @@
     font-weight: 500;
   }
 }
+
+// Touch organise (phones and tablets §5.2–§5.4, M22): each row's ⋯ menu,
+// 48 px rows and 44 px targets on a coarse pointer, the drag handle shown
+// on touch tablets (a finger drags after a 250 ms press) and gone on
+// phones, where rows move through the menu only. Dark until
+// `NEXT_PUBLIC_TOUCH_ORGANISE=1`: compiled out of a build without it
+// (`$touch-organise`, from `next.config.ts`), and the ⋯ isn't rendered.
+@if $touch-organise {
+  .toc-sidebar-row-menu {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: var(--tt-radius-xs);
+    background: transparent;
+    // An icon-only control: ≥ 3:1 against the outline in both themes.
+    color: var(--muted-foreground);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+
+    svg {
+      width: 16px;
+      height: 16px;
+    }
+
+    &:hover {
+      background-color: var(--tt-gray-light-a-100);
+
+      .dark & {
+        background-color: var(--tt-gray-dark-a-100);
+      }
+    }
+  }
+
+  .toc-sidebar-item-row:hover > .toc-sidebar-row-menu,
+  .toc-sidebar-item-row:focus-within > .toc-sidebar-row-menu,
+  .toc-sidebar-row-menu[data-popup-open] {
+    opacity: 1;
+  }
+
+  @media (pointer: coarse) {
+    .toc-sidebar-item-row {
+      min-height: 48px;
+      // A long-press neither selects the title nor shows a callout (§5.2).
+      -webkit-touch-callout: none;
+      user-select: none;
+    }
+
+    .toc-sidebar-item {
+      min-height: 44px;
+    }
+
+    .toc-sidebar-row-menu {
+      width: 44px;
+      height: 44px;
+      opacity: 1;
+    }
+
+    .toc-sidebar-fold-toggle {
+      width: 32px;
+      height: 44px;
+      border-radius: var(--tt-radius-xs);
+    }
+
+    .toc-sidebar-fold-spacer {
+      width: 32px;
+    }
+
+    .toc-sidebar-drag-handle {
+      width: 28px;
+      height: 44px;
+      opacity: 1;
+    }
+  }
+
+  // Phones: no drag at all (PT-D5); the ⋯ moves sections.
+  @media (max-width: 767.98px) {
+    .toc-sidebar-drag-handle {
+      display: none;
+    }
+  }
+}

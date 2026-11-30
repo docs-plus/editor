@@ -66,7 +66,14 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html
+      lang="en"
+      suppressHydrationWarning
+      // Touch organise (phones and tablets M22): its CSS keys on this.
+      data-touch-organise={
+        process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1" ? "" : undefined
+      }
+    >
       <head>
         {/*
           In <head>, not <body>: Chromium may render as soon as <body> is

@@ -5,6 +5,7 @@
  * the menus apart would split the Base UI menu parts they share.
  */
 export { ListMenuContent } from "@/components/tiptap-ui/list-dropdown-menu/list-dropdown-menu-content";
+export { OutlineRowMenuContent } from "@/components/toc-sidebar/outline-row-menu-body";
 
 export {
   AaMenuItems,
