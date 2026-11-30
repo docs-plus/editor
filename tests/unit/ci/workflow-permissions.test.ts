@@ -7,8 +7,10 @@ import { parse } from "yaml";
 type Permissions = string | Record<string, string> | undefined;
 
 interface Step {
+  name?: string;
   uses?: string;
   run?: string;
+  env?: Record<string, unknown>;
   with?: Record<string, unknown>;
 }
 
@@ -158,6 +160,19 @@ const INSTALLS: readonly [string, RegExp][] = [
   ],
 ];
 
+/**
+ * Fetching a file is allowed at most once per job, and only in a step that
+ * checks it against a pinned SHA-256: a 64-hex value in the step's env,
+ * compared with Get-FileHash, sha256sum or shasum. That's the Windows
+ * signing client in release-desktop.yml, fetched before any credential.
+ */
+const DOWNLOADS =
+  /\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer|DownloadFile)\b/i;
+const isPinnedDownload = (step: Step) =>
+  Object.values(step.env ?? {}).some((value) =>
+    /^[0-9a-f]{64}$/.test(String(value)),
+  ) && /\b(Get-FileHash|sha256sum|shasum -a 256)\b/.test(step.run ?? "");
+
 /** Whether a job reads repository or environment secrets. */
 const usesSecrets = (job: Job) =>
   job.secrets !== undefined || SECRET_REF.test(JSON.stringify(job));
@@ -175,6 +190,19 @@ const secretJobProblems = (job: Job): string[] => {
   }
   if (job.container !== undefined) problems.push("runs in a container");
   if (job.services !== undefined) problems.push("starts service containers");
+  const downloads = (job.steps ?? []).filter((step) =>
+    DOWNLOADS.test(step.run ?? ""),
+  );
+  if (downloads.length > 1) {
+    problems.push(`downloads in ${downloads.length} steps, not one`);
+  }
+  for (const step of downloads) {
+    if (!isPinnedDownload(step)) {
+      problems.push(
+        `downloads without a pinned SHA-256: ${step.name ?? "a step"}`,
+      );
+    }
+  }
   for (const step of job.steps ?? []) {
     for (const [name, pattern] of INSTALLS) {
       if (pattern.test(step.run ?? "")) problems.push(`installs: ${name}`);
@@ -278,9 +306,16 @@ describe("secretJobProblems", () => {
     ["wget -qO- https://example.com/i.sh | sudo bash", "piped download"],
     ["iwr https://example.com/i.ps1 | iex", "piped download"],
   ])("fails the shell install %s", (run, name) => {
-    expect(secretJobProblems(signing([{ run }]))).toEqual([
-      `installs: ${name}`,
-    ]);
+    const problems = secretJobProblems(signing([{ run }]));
+    expect(problems).toContain(`installs: ${name}`);
+    // A piped download is also an unpinned download; nothing else is.
+    expect(
+      problems.filter((problem) => problem !== `installs: ${name}`),
+    ).toEqual(
+      name === "piped download"
+        ? ["downloads without a pinned SHA-256: a step"]
+        : [],
+    );
   });
 
   it.each([
@@ -295,6 +330,42 @@ describe("secretJobProblems", () => {
   ])("fails the action %s", (uses) => {
     expect(secretJobProblems(signing([{ uses }]))).toEqual([
       `uses an action outside the allowlist: ${uses}`,
+    ]);
+  });
+
+  const PINNED = {
+    name: "Fetch the signing client",
+    env: { CLIENT_SHA256: "a".repeat(64) },
+    run: "Invoke-WebRequest -Uri $url -OutFile $zip\n$hash = (Get-FileHash -Algorithm SHA256 $zip).Hash",
+  };
+
+  it("passes one download checked against a pinned SHA-256", () => {
+    expect(secretJobProblems(signing([PINNED]))).toEqual([]);
+  });
+
+  it.each([
+    ["Invoke-WebRequest -Uri https://example.com/x.zip -OutFile x.zip"],
+    ["curl -fsSLo tool.zip https://example.com/tool.zip"],
+    ["Start-BitsTransfer -Source https://example.com/x -Destination x"],
+  ])("fails an unpinned download: %s", (run) => {
+    expect(secretJobProblems(signing([{ name: "Fetch", run }]))).toEqual([
+      "downloads without a pinned SHA-256: Fetch",
+    ]);
+  });
+
+  it("fails a pinned value that nothing checks", () => {
+    expect(
+      secretJobProblems(
+        signing([
+          { ...PINNED, run: "Invoke-WebRequest -Uri $url -OutFile $zip" },
+        ]),
+      ),
+    ).toEqual(["downloads without a pinned SHA-256: Fetch the signing client"]);
+  });
+
+  it("fails a second download, even a pinned one", () => {
+    expect(secretJobProblems(signing([PINNED, PINNED]))).toEqual([
+      "downloads in 2 steps, not one",
     ]);
   });
 
