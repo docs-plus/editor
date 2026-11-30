@@ -33,7 +33,36 @@ import ts from "typescript";
  * Folders and files whose interface text is in `t()` (L2a–L2c). A path
  * listed here must stay clean; add a folder when its sweep is done.
  */
-export const MIGRATED_PATHS: readonly string[] = [];
+export const MIGRATED_PATHS: readonly string[] = [
+  "components/smart-toolbar/action-button.tsx",
+  "components/smart-toolbar/bubble",
+  "components/smart-toolbar/coarse-pointer.ts",
+  "components/smart-toolbar/collapse-menu-bodies.tsx",
+  "components/smart-toolbar/collapse-menus.tsx",
+  "components/smart-toolbar/color",
+  "components/smart-toolbar/color-controls.tsx",
+  "components/smart-toolbar/command-palette-host.tsx",
+  "components/smart-toolbar/context-slot",
+  "components/smart-toolbar/editor-surfaces.tsx",
+  "components/smart-toolbar/font-size-stepper.tsx",
+  "components/smart-toolbar/formats",
+  "components/smart-toolbar/index.ts",
+  "components/smart-toolbar/insert",
+  "components/smart-toolbar/insert-menu.tsx",
+  "components/smart-toolbar/lazy-menu.tsx",
+  "components/smart-toolbar/lazy-surface.tsx",
+  "components/smart-toolbar/list-control.tsx",
+  "components/smart-toolbar/menu-bodies.ts",
+  "components/smart-toolbar/palette",
+  "components/smart-toolbar/row",
+  "components/smart-toolbar/selection-bubble.tsx",
+  "components/smart-toolbar/slash",
+  "components/smart-toolbar/slash-menu-host.tsx",
+  "components/smart-toolbar/status-pill.tsx",
+  "components/smart-toolbar/type-icon.ts",
+  "components/smart-toolbar/types.ts",
+  "lib/slash-menu",
+];
 
 /** JSX attributes whose value people read or hear. */
 const UI_ATTRIBUTES = new Set([

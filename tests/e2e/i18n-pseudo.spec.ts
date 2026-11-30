@@ -18,7 +18,69 @@ import { captureSurfaces, openStringsDoc } from "./helpers/ui-strings";
  * `t()`, each with the strings that rightly stay as they are. The sweep
  * adds a surface when its folder joins `MIGRATED_PATHS`.
  */
-const SWEPT: Record<string, readonly RegExp[]> = {};
+const SWEPT: Record<string, readonly RegExp[]> = toolbarSurfaces();
+
+/**
+ * The surfaces `components/smart-toolbar` draws (L2a): the row's menus and
+ * popovers at both widths, the palette, the "/" menu and the bubble. Not
+ * the list menu (`tiptap-ui`: row-8, narrow-row-8) nor ⋯ › Page width (its
+ * names are `lib/prefs`'s: row-11-sub-0, narrow-row-11-sub-0).
+ */
+function toolbarSurfaces(): Record<string, readonly RegExp[]> {
+  /**
+   * Shortcut hints and key names, as keyboards print them (languages
+   * design §3.5): "⌘⇧E", "Ctrl+Shift+E", "⇧Tab", "Tab".
+   */
+  const shortcut =
+    /^(?:[⌘⌥⇧⌃]|(?:Ctrl|Alt|Shift)\+)*(?:\S|Tab|Enter|Space|Backspace)$/;
+  /** The "A" that samples a colour or a saved format in its chip. */
+  const glyph = /^A$/;
+  /** The Insert menu's "/" aliases ("/table"): typed syntax. */
+  const alias = /^\/[a-z]+$/;
+  const row: Record<string, readonly RegExp[]> = {
+    "row-1": [shortcut],
+    "row-1-sub-0": [shortcut],
+    "row-4": [glyph],
+    "row-4-sub-0": [glyph],
+    "row-4-sub-1": [glyph],
+    "row-5": [glyph],
+    "row-5-sub-0": [glyph],
+    "row-5-sub-1": [glyph],
+    "row-7": [shortcut],
+    "row-10": [alias],
+    "row-10-sub-0": [alias],
+    "row-11": [shortcut],
+    "row-11-sub-1": [shortcut],
+    "row-11-sub-2": [shortcut],
+  };
+  const narrow: Record<string, readonly RegExp[]> = {
+    "narrow-row-0": [],
+    "narrow-row-2": [],
+    "narrow-row-3": [shortcut],
+    "narrow-row-6": [glyph],
+    "narrow-row-6-sub-0": [glyph],
+    "narrow-row-6-sub-1": [glyph],
+    "narrow-row-9": [shortcut],
+  };
+  for (const name of [
+    "row-1",
+    "row-1-sub-0",
+    "row-10",
+    "row-10-sub-0",
+    "row-11",
+    "row-11-sub-1",
+    "row-11-sub-2",
+  ]) {
+    narrow[`narrow-${name}`] = row[name];
+  }
+  return {
+    ...row,
+    ...narrow,
+    palette: [shortcut, glyph],
+    slash: [/^esc$/],
+    bubble: [],
+  };
+}
 
 const htmlLangDir = (page: Page) =>
   page.evaluate(() => [
