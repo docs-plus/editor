@@ -13,6 +13,10 @@ export const SETTINGS_LIMITS: Readonly<Record<string, [number, number]>> = {
   "backup.now": [3, 60_000],
   "backup.showSnapshots": [3, 10_000],
   "app.about": [5, 1_000],
+  // Onboarding (OB1): each call reads or writes the library's meta; a page
+  // asks once at start and once when the welcome sheet is answered.
+  "onboarding.state": [5, 10_000],
+  "onboarding.done": [5, 10_000],
 };
 
 export class SettingsLimits {
