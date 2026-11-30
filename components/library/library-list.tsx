@@ -44,6 +44,7 @@ import {
   CloseIcon,
   FilePlusIcon,
   FolderIcon,
+  ImportIcon,
   LibraryIcon,
   PinIcon,
   SearchIcon,
@@ -200,7 +201,7 @@ function PlaceList(props: LibraryListProps) {
   const { autoFocus = false, weekStart } = props;
   // Keyed by place: the place never changes while this list lives.
   const [place] = useState(props.place);
-  const { index, snapshot, actions } = useLibrary();
+  const { index, snapshot, actions, fileActions } = useLibrary();
   const placeKey = listPlaceKey(place);
   const prefs = useMemo(
     () => resolveListView(place, snapshot.listViews),
@@ -1089,6 +1090,15 @@ function PlaceList(props: LibraryListProps) {
                   place.kind === "folder" ? place.id : null,
                 )
               }
+              onImport={
+                fileActions?.importFiles &&
+                (place.kind === "library" || place.kind === "folder")
+                  ? () =>
+                      fileActions.importFiles?.(
+                        place.kind === "folder" ? place.id : null,
+                      )
+                  : undefined
+              }
             />
           ) : null}
         </div>
@@ -1127,11 +1137,14 @@ function EmptyState({
   filtering,
   title,
   onCreate,
+  onImport,
 }: {
   place: LibraryPlace;
   filtering: boolean;
   title: string;
   onCreate: () => void;
+  /** Import… beside New Document (UX §5.2), where the host has files. */
+  onImport?: () => void;
 }) {
   if (filtering) {
     return (
@@ -1150,11 +1163,21 @@ function EmptyState({
       {copy.icon}
       <p className="lib-empty-title">{copy.title}</p>
       <p className="lib-empty-text">{copy.text}</p>
-      {copy.create ? (
-        <Button onClick={onCreate}>
-          <FilePlusIcon aria-hidden="true" />
-          New Document
-        </Button>
+      {copy.create || onImport ? (
+        <div className="lib-empty-actions">
+          {copy.create ? (
+            <Button onClick={onCreate}>
+              <FilePlusIcon aria-hidden="true" />
+              New Document
+            </Button>
+          ) : null}
+          {onImport ? (
+            <Button variant="outline" onClick={onImport}>
+              <ImportIcon aria-hidden="true" />
+              Import…
+            </Button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
