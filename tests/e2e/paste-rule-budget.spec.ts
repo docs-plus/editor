@@ -3,13 +3,16 @@
  * code, highlight, links) convert each match with steps on one
  * transaction, so a plain-text paste cost matches²: 12 KB of `*a ` took
  * 1.8 s and 63 KB could crash the tab. `PasteRuleBudget` converts at most
- * `PASTE_RULE_MAX_MATCHES` matches per paste; past that a rule keeps its
- * syntax as typed. Pastes here are plain (Shift held, as ⌘⇧V), so the
+ * `PASTE_RULE_MAX_MATCHES_PER_BLOCK` matches per textblock and
+ * `PASTE_RULE_MAX_MATCHES` per paste; past them the rest stays as typed. Pastes here are plain (Shift held, as ⌘⇧V), so the
  * Markdown rule stays out of it and only the paste rules run.
  */
 import { expect, type Page, test } from "@playwright/test";
 
-import { PASTE_RULE_MAX_MATCHES } from "@/extensions/paste-rule-budget";
+import {
+  PASTE_RULE_MAX_MATCHES,
+  PASTE_RULE_MAX_MATCHES_PER_BLOCK,
+} from "@/extensions/paste-rule-budget";
 
 import { EditorPage } from "./helpers/editor-page";
 
@@ -89,14 +92,29 @@ test.describe("paste rule budget", () => {
     expect(result.text).toContain("a bold b italic c code d");
   });
 
-  test("a paste past the budget keeps its syntax as typed", async ({
+  test("a block converts its first matches and keeps the rest as typed", async ({
     page,
   }) => {
     await openDoc(page);
-    const text = "`a` ".repeat(PASTE_RULE_MAX_MATCHES + 1);
-    const result = await plainPaste(page, text);
-    expect(result.marks.inlineCode ?? 0).toBe(0);
-    expect(result.text).toContain(text.trim());
+    const extra = "`z` `z`";
+    const result = await plainPaste(
+      page,
+      `${"`a` ".repeat(PASTE_RULE_MAX_MATCHES_PER_BLOCK)}${extra}`,
+    );
+    expect(result.marks.inlineCode).toBe(PASTE_RULE_MAX_MATCHES_PER_BLOCK);
+    expect(result.text).toContain(` ${extra}`);
+  });
+
+  test("a multi-line paste up to the paste's cap converts every line", async ({
+    page,
+  }) => {
+    await openDoc(page);
+    const result = await plainPaste(
+      page,
+      "see https://example.com/page\n".repeat(PASTE_RULE_MAX_MATCHES),
+    );
+    expect(result.marks.hyperlink).toBe(PASTE_RULE_MAX_MATCHES);
+    expect(result.ms).toBeLessThan(200);
   });
 
   const shapes: Record<string, string> = {
@@ -106,11 +124,47 @@ test.describe("paste rule budget", () => {
   };
 
   for (const [name, text] of Object.entries(shapes)) {
-    test(`64 KB of ${name} lands in under 200 ms`, async ({ page }) => {
+    test(`64 KB of ${name} in one block lands in under 200 ms`, async ({
+      page,
+    }) => {
       await openDoc(page);
       const result = await plainPaste(page, text);
-      expect(result.text.length).toBeGreaterThanOrEqual(text.length - 1000);
+      // Converted matches lose their delimiters.
+      expect(result.text.length).toBeGreaterThanOrEqual(
+        text.length - 4 * PASTE_RULE_MAX_MATCHES_PER_BLOCK,
+      );
       expect(result.ms).toBeLessThan(200);
+    });
+  }
+
+  // About 4,700 paragraphs: the paste alone (no rule converts anything)
+  // takes ~280 ms in Chromium, so these measure what the rules add. The
+  // paste's cap of conversions costs ~100 ms in a 500-line paste and grows
+  // with the document's block count (each step rebuilds the top level):
+  // ~165 ms here, linear where main was quadratic (seconds).
+  const lineShapes: Record<string, string> = {
+    "inline code lines": fill("run `cmd` now\n", 64 * KB),
+    "every rule lines": fill(
+      "**b** *i* `c` ~~s~~ ==h== https://x.y/\n",
+      64 * KB,
+    ),
+  };
+
+  for (const [name, text] of Object.entries(lineShapes)) {
+    test(`64 KB of ${name} adds under 250 ms to the paste`, async ({
+      page,
+    }) => {
+      await openDoc(page);
+      const plain = await plainPaste(
+        page,
+        text.replace(/[`*~=]|https:\/\//g, ""),
+      );
+      await openDoc(page);
+      const result = await plainPaste(page, text);
+      expect(
+        Object.values(result.marks).reduce((sum, count) => sum + count, 0),
+      ).toBe(PASTE_RULE_MAX_MATCHES);
+      expect(result.ms - plain.ms).toBeLessThan(250);
     });
   }
 });
