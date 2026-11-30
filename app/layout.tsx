@@ -91,8 +91,8 @@ export default function RootLayout({
         )}
         <ServiceWorkerRegistration />
         {/* Tablets (M27): tooltips for a trackpad, glyphs after a hardware
-            key press. Dark until NEXT_PUBLIC_TABLET_INPUT=1. */}
-        {process.env.NEXT_PUBLIC_TABLET_INPUT === "1" && <InputModality />}
+            key press. Dark until NEXT_PUBLIC_TABLET_INPUT=1 (read inside). */}
+        <InputModality />
         <ThemeRuntime />
       </body>
     </html>

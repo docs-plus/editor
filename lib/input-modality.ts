@@ -14,8 +14,8 @@
 export const POINTER_ATTRIBUTE = "data-pointer";
 export const HARDWARE_KEYBOARD_ATTRIBUTE = "data-hardware-keyboard";
 
-export function installInputModality(): () => void {
-  if (!window.matchMedia("(pointer: coarse)").matches) return () => {};
+/** The listeners for one stretch of touch-first use. */
+function attach(): () => void {
   const root = document.documentElement;
   // `pointerover` runs before the target's `pointerenter`, so the
   // attribute is set before a tooltip opens on hover.
@@ -38,5 +38,29 @@ export function installInputModality(): () => void {
     window.removeEventListener("pointerover", onPointer, options);
     window.removeEventListener("pointerdown", onPointer, options);
     window.removeEventListener("keydown", onKey, options);
+  };
+}
+
+/**
+ * Listens while the primary pointer is coarse, and follows the media
+ * query (a Windows tablet folding its keyboard away, an iPad window that
+ * changes its primary pointer): listeners attach and detach with it.
+ */
+export function installInputModality(): () => void {
+  const query = window.matchMedia("(pointer: coarse)");
+  let detach: (() => void) | null = null;
+  const sync = () => {
+    if (query.matches && !detach) detach = attach();
+    else if (!query.matches && detach) {
+      detach();
+      detach = null;
+    }
+  };
+  sync();
+  query.addEventListener("change", sync);
+  return () => {
+    query.removeEventListener("change", sync);
+    detach?.();
+    detach = null;
   };
 }

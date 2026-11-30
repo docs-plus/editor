@@ -10,13 +10,25 @@ import {
 const realMatchMedia = window.matchMedia;
 const root = document.documentElement;
 
+/** A `(pointer: coarse)` query whose answer `setCoarse` can change. */
+let coarseNow = false;
+const changeListeners = new Set<() => void>();
 function coarse(matches: boolean) {
+  coarseNow = matches;
   window.matchMedia = ((query: string) => ({
-    matches: query === "(pointer: coarse)" ? matches : false,
+    get matches() {
+      return query === "(pointer: coarse)" ? coarseNow : false;
+    },
     media: query,
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener: (_type: string, listener: () => void) =>
+      changeListeners.add(listener),
+    removeEventListener: (_type: string, listener: () => void) =>
+      changeListeners.delete(listener),
   })) as unknown as typeof window.matchMedia;
+}
+function setCoarse(matches: boolean) {
+  coarseNow = matches;
+  for (const listener of changeListeners) listener();
 }
 
 const pointer = (type: string, pointerType: string) => {
@@ -34,6 +46,7 @@ let stop = () => {};
 afterEach(() => {
   stop();
   window.matchMedia = realMatchMedia;
+  changeListeners.clear();
   root.removeAttribute(POINTER_ATTRIBUTE);
   root.removeAttribute(HARDWARE_KEYBOARD_ATTRIBUTE);
 });
@@ -71,6 +84,19 @@ describe("installInputModality", () => {
     key({ key: "b", metaKey: true });
     expect(root.hasAttribute(POINTER_ATTRIBUTE)).toBe(false);
     expect(root.hasAttribute(HARDWARE_KEYBOARD_ATTRIBUTE)).toBe(false);
+  });
+
+  it("follows the primary pointer when it changes", () => {
+    coarse(false);
+    stop = installInputModality();
+    pointer("pointerover", "mouse");
+    expect(root.hasAttribute(POINTER_ATTRIBUTE)).toBe(false);
+    setCoarse(true);
+    pointer("pointerdown", "touch");
+    expect(root.getAttribute(POINTER_ATTRIBUTE)).toBe("touch");
+    setCoarse(false);
+    pointer("pointerover", "mouse");
+    expect(root.getAttribute(POINTER_ATTRIBUTE)).toBe("touch");
   });
 
   it("removes its listeners", () => {
