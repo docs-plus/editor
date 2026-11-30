@@ -98,7 +98,7 @@
     "text:Part",
     "text:To pick up a draggable item, press the space bar. While dragging, use the arrow keys to move the item. Press space again to drop the item in its new position, or press escape to cancel."
   ],
-  "row-1": [
+  "wide:style-0": [
     "aria-label:Text style",
     "text:Bullet list",
     "text:Code block",
@@ -114,7 +114,7 @@
     "text:Text",
     "text:Your formats"
   ],
-  "row-1-sub-0": [
+  "wide:style-0>0": [
     "aria-label:Text style",
     "text:Bullet list",
     "text:Code block",
@@ -133,7 +133,7 @@
     "text:Text",
     "text:Your formats"
   ],
-  "row-4": [
+  "wide:color-0": [
     "aria-label:Blue highlight",
     "aria-label:Blue text",
     "aria-label:Colours",
@@ -174,7 +174,7 @@
     "title:Red text",
     "title:Yellow highlight"
   ],
-  "row-4-sub-0": [
+  "wide:color-0>0": [
     "aria-label:Blue highlight",
     "aria-label:Blue text",
     "aria-label:Brown text",
@@ -228,7 +228,7 @@
     "title:Yellow highlight",
     "title:Yellow text"
   ],
-  "row-4-sub-1": [
+  "wide:color-0>1": [
     "aria-label:Blue highlight",
     "aria-label:Blue text",
     "aria-label:Brown highlight",
@@ -284,7 +284,7 @@
     "title:Teal highlight",
     "title:Yellow highlight"
   ],
-  "row-5": [
+  "wide:color-1": [
     "aria-label:Blue highlight",
     "aria-label:Blue text",
     "aria-label:Colours",
@@ -325,7 +325,7 @@
     "title:Red text",
     "title:Yellow highlight"
   ],
-  "row-5-sub-0": [
+  "wide:color-1>0": [
     "aria-label:Blue highlight",
     "aria-label:Blue text",
     "aria-label:Brown text",
@@ -379,7 +379,7 @@
     "title:Yellow highlight",
     "title:Yellow text"
   ],
-  "row-5-sub-1": [
+  "wide:color-1>1": [
     "aria-label:Blue highlight",
     "aria-label:Blue text",
     "aria-label:Brown highlight",
@@ -435,7 +435,7 @@
     "title:Teal highlight",
     "title:Yellow highlight"
   ],
-  "row-7": [
+  "wide:paragraph-0": [
     "aria-label:Alignment",
     "text:Align center",
     "text:Align left",
@@ -450,13 +450,13 @@
     "text:⌘⇧L",
     "text:⌘⇧R"
   ],
-  "row-8": [
+  "wide:list-0": [
     "text:Bullet list",
     "text:No list",
     "text:Numbered list",
     "text:Task list"
   ],
-  "row-10": [
+  "wide:insert-0": [
     "text:/code",
     "text:/divider",
     "text:/embed",
@@ -471,7 +471,7 @@
     "text:Quote",
     "text:Table"
   ],
-  "row-10-sub-0": [
+  "wide:insert-0>0": [
     "text:/code",
     "text:/divider",
     "text:/embed",
@@ -491,7 +491,7 @@
     "text:State",
     "text:Table"
   ],
-  "row-11": [
+  "wide:more-0": [
     "aria-label:More formatting",
     "text:All actions…",
     "text:Already the last block.",
@@ -519,7 +519,7 @@
     "text:⌘E",
     "text:⌘P"
   ],
-  "row-11-sub-0": [
+  "wide:more-0>0": [
     "aria-label:More formatting",
     "text:All actions…",
     "text:Already the last block.",
@@ -551,7 +551,7 @@
     "text:⌘E",
     "text:⌘P"
   ],
-  "row-11-sub-1": [
+  "wide:more-0>1": [
     "aria-label:More formatting",
     "text:All actions…",
     "text:Already the last block.",
@@ -582,7 +582,7 @@
     "text:⌘E",
     "text:⌘P"
   ],
-  "row-11-sub-2": [
+  "wide:more-0>2": [
     "aria-label:More formatting",
     "text:All actions…",
     "text:Already the last block.",
@@ -682,8 +682,8 @@
     "title:Recently closed",
     "title:Regenerate content"
   ],
-  "narrow-row-0": ["aria-label:View", "text:Filter document", "text:Outline"],
-  "narrow-row-1": [
+  "narrow:view-0": ["aria-label:View", "text:Filter document", "text:Outline"],
+  "narrow:style-0": [
     "aria-label:Text style",
     "text:Bullet list",
     "text:Code block",
@@ -699,7 +699,7 @@
     "text:Text",
     "text:Your formats"
   ],
-  "narrow-row-1-sub-0": [
+  "narrow:style-0>0": [
     "aria-label:Text style",
     "text:Bullet list",
     "text:Code block",
@@ -718,7 +718,7 @@
     "text:Text",
     "text:Your formats"
   ],
-  "narrow-row-2": [
+  "narrow:size-0": [
     "aria-label:Font size",
     "text:Extra large",
     "text:Extra small",
@@ -726,14 +726,14 @@
     "text:Medium",
     "text:Small"
   ],
-  "narrow-row-3": [
+  "narrow:marks-0": [
     "aria-label:Format",
     "text:Strike",
     "text:Underline",
     "text:⌘U",
     "text:⌘⇧S"
   ],
-  "narrow-row-6": [
+  "narrow:color-2": [
     "aria-label:Blue highlight",
     "aria-label:Blue text",
     "aria-label:Colours",
@@ -774,7 +774,7 @@
     "title:Red text",
     "title:Yellow highlight"
   ],
-  "narrow-row-6-sub-0": [
+  "narrow:color-2>0": [
     "aria-label:Blue highlight",
     "aria-label:Blue text",
     "aria-label:Brown text",
@@ -828,7 +828,7 @@
     "title:Yellow highlight",
     "title:Yellow text"
   ],
-  "narrow-row-6-sub-1": [
+  "narrow:color-2>1": [
     "aria-label:Blue highlight",
     "aria-label:Blue text",
     "aria-label:Brown highlight",
@@ -884,13 +884,13 @@
     "title:Teal highlight",
     "title:Yellow highlight"
   ],
-  "narrow-row-8": [
+  "narrow:list-0": [
     "text:Bullet list",
     "text:No list",
     "text:Numbered list",
     "text:Task list"
   ],
-  "narrow-row-9": [
+  "narrow:paragraph-1": [
     "aria-label:Layout",
     "text:Align center",
     "text:Align left",
@@ -910,7 +910,7 @@
     "text:⌘⇧L",
     "text:⌘⇧R"
   ],
-  "narrow-row-10": [
+  "narrow:insert-0": [
     "text:/code",
     "text:/divider",
     "text:/embed",
@@ -925,7 +925,7 @@
     "text:Quote",
     "text:Table"
   ],
-  "narrow-row-10-sub-0": [
+  "narrow:insert-0>0": [
     "text:/code",
     "text:/divider",
     "text:/embed",
@@ -945,7 +945,7 @@
     "text:State",
     "text:Table"
   ],
-  "narrow-row-11": [
+  "narrow:more-0": [
     "aria-label:More formatting",
     "text:All actions…",
     "text:Already the last block.",
@@ -973,7 +973,7 @@
     "text:⌘E",
     "text:⌘P"
   ],
-  "narrow-row-11-sub-0": [
+  "narrow:more-0>0": [
     "aria-label:More formatting",
     "text:All actions…",
     "text:Already the last block.",
@@ -1005,7 +1005,7 @@
     "text:⌘E",
     "text:⌘P"
   ],
-  "narrow-row-11-sub-1": [
+  "narrow:more-0>1": [
     "aria-label:More formatting",
     "text:All actions…",
     "text:Already the last block.",
@@ -1036,7 +1036,7 @@
     "text:⌘E",
     "text:⌘P"
   ],
-  "narrow-row-11-sub-2": [
+  "narrow:more-0>2": [
     "aria-label:More formatting",
     "text:All actions…",
     "text:Already the last block.",
