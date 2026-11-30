@@ -28,9 +28,11 @@ import type { Editor } from "@tiptap/core";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 
 import {
+  documentHeadings,
   headingStepGroup,
   linkFor,
   looksLikeUrl,
+  markTitle,
   type PickerGroup,
   type PickerHeading,
   type PickerLibrary,
@@ -71,7 +73,11 @@ export const PICKER_COPY = {
 
 /** The count is spoken once typing settles (§4.2a "Inserting"). */
 const COUNT_SETTLE_MS = 400;
-/** A closed document's headings: after this, "Loading headings…" stays. */
+/**
+ * A closed document's headings: after this the step stops saying
+ * "Loading headings…" and offers Whole document alone; an answer that
+ * still comes later is shown if the step is unchanged.
+ */
 const HEADINGS_TIMEOUT_MS = 2_000;
 
 let pickerSerial = 0;
@@ -180,6 +186,7 @@ export function createLinkPicker(
   list.setAttribute("role", "listbox");
   list.setAttribute("aria-label", "Link targets");
   const note = el("p", "doc-link-picker-note");
+  note.setAttribute("role", "status");
   const status = el("div", "sr-only");
   status.setAttribute("role", "status");
   const footer = el("div", "doc-link-picker-footer", PICKER_COPY.footer);
@@ -201,18 +208,8 @@ export function createLinkPicker(
   let stepSerial = 0;
   let countTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const hereHeadings = (): PickerHeading[] => {
-    const out: PickerHeading[] = [];
-    editor.state.doc.forEach((node) => {
-      if (node.type.name !== "heading") return;
-      out.push({
-        tocId: String(node.attrs["data-toc-id"] ?? ""),
-        text: node.textContent,
-        level: Number(node.attrs.level ?? 1),
-      });
-    });
-    return out;
-  };
+  // Read once: the document doesn't change while the picker has focus.
+  const here = documentHeadings(editor.state.doc);
 
   const optionId = (at: number) => `${id}-opt-${at}`;
 
@@ -250,7 +247,7 @@ export function createLinkPicker(
             library: deps.getLibrary(),
             query,
             currentDocId,
-            hereHeadings: hereHeadings(),
+            hereHeadings: here,
           });
     }
     rows = groups.flatMap((group) => group.rows);
@@ -282,6 +279,7 @@ export function createLinkPicker(
       list.append(box);
     }
     list.hidden = rows.length === 0;
+    input.setAttribute("aria-expanded", String(rows.length > 0));
     note.textContent =
       step && step.headings === null
         ? PICKER_COPY.loadingHeadings
@@ -289,8 +287,6 @@ export function createLinkPicker(
           ? PICKER_COPY.noResults
           : "";
     note.hidden = note.textContent === "";
-    if (step) note.setAttribute("role", "status");
-    else note.removeAttribute("role");
     footer.textContent = step ? PICKER_COPY.footerStep : PICKER_COPY.footer;
     // A web address links on Enter; a search starts on its first row.
     setActive(rows.length > 0 && (step || !looksLikeUrl(query)) ? 0 : -1);
@@ -330,15 +326,27 @@ export function createLinkPicker(
     input.value = "";
     render();
     if (!deps.loadHeadings) return;
-    const timeout = new Promise<null>((resolve) =>
-      setTimeout(() => resolve(null), HEADINGS_TIMEOUT_MS),
-    );
-    void Promise.race([deps.loadHeadings(row.docId), timeout])
+    // Only for the step that asked: a later step has its own answer.
+    const current = () =>
+      step && step.serial === serial && root.isConnected ? step : null;
+    const show = (headings: readonly PickerHeading[]) => {
+      const now = current();
+      if (!now) return;
+      step = { ...now, headings };
+      render();
+    };
+    const timer = setTimeout(() => {
+      if (current()?.headings === null) show([]);
+    }, HEADINGS_TIMEOUT_MS);
+    void deps
+      .loadHeadings(row.docId)
       .catch(() => [] as PickerHeading[])
       .then((headings) => {
-        if (!step || step.serial !== serial || !root.isConnected) return;
-        step = { ...step, headings: headings ?? [] };
-        render();
+        clearTimeout(timer);
+        const stored =
+          deps.getLibrary().items.find((item) => item.id === row.docId)
+            ?.title ?? "";
+        show(markTitle(headings, stored));
       });
   };
 

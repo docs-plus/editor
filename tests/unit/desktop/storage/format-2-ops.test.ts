@@ -360,6 +360,24 @@ describe("derive.put (§4.3)", () => {
     expect(library.docHeadings(id)).toEqual([]);
   });
 
+  test("docHeadings of an Untitled document starts at its first section, and templates have none", () => {
+    // A blank title has no data-toc-id, so the derive pass stores no row.
+    const { id } = library.createDoc();
+    library.putDerived(id, write(id, "x"), {
+      ...rows(),
+      headings: [{ ord: 0, toc_id: "h-intro", level: 2, text: "Intro" }],
+    });
+    expect(library.docHeadings(id)).toEqual([
+      { tocId: "h-intro", level: 2, text: "Intro" },
+    ]);
+    const template = library.createDoc({ kind: "template", title: "Weekly" });
+    library.putDerived(template.id, write(template.id, "t"), {
+      ...rows(),
+      headings: [{ ord: 0, toc_id: "h-week", level: 1, text: "Weekly" }],
+    });
+    expect(library.docHeadings(template.id)).toEqual([]);
+  });
+
   test("a derive from an older state is stale and writes nothing; one from the future is refused", () => {
     const { id } = library.createDoc();
     const first = write(id, "a");
