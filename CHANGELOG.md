@@ -9,6 +9,32 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Heading extensions: portable folders, app names as options
+
+The heading stack (fold, filter, drag, scale) and its `extensions/shared`
+helpers now import only each other, by relative path, plus `@tiptap/*` and
+`@floating-ui/dom`, so the folders can be copied into another Tiptap app
+(audit brainstorm 11). Nothing changes for readers: stored folds, `?filter=`
+links and their caps (#70) work as before. The editor chunk group shrinks
+11 B (394,540 → 394,529 B gz against `main` at `44d48d8`).
+
+#### Changed
+
+- **Fold:** the `localStorage` key prefix is the `storageKeyPrefix` option
+  (default `heading-folds-`). TinyDocy sets `tinydocy-folds-`, so every
+  stored fold keeps loading; a unit test pins it.
+- **Filter:** the link parameter names are a `FilterUrlParams` argument of
+  the URL helpers (`decodeFilterParams`, `readFilterUrl`,
+  `updateFilterUrl`; default `FILTER_URL_PARAMS`, `filter` and `mode`). The
+  extension itself never reads the URL.
+- **Drag:** headings no longer carry the `has-drag-handle` class. No style
+  or script read it, and its decoration set was mapped on every edit; the
+  plugin now keeps no state. `headingDragPluginKey` is exported like the
+  other extensions' keys.
+- **Tests:** `heading-extensions-boundary.test.ts` fails on any import
+  that leaves the heading folders or `extensions/shared` (an `@/` alias, an
+  app module or an undeclared package).
+
 ### Desktop storage: lock waits, and derived rows without the fsync
 
 Two Windows soak failures on #170 and #171, fixed in the engine.
