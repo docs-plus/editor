@@ -196,6 +196,10 @@ happy-dom has no IndexedDB, so the web library's tests use `fake-indexeddb` thro
 - **Field coverage** (`library-json-fields.test.ts`): every column of a real format 2 library and every field of a real web library is in exactly one `fields.ts` list, and the format's limits equal both engines'.
 - **Identity** (`library-json-identity.test.ts`): desktop → web → desktop and web → desktop → web through `bun:sqlite` and `fake-indexeddb`, byte-equal, for a fixture that uses every carried field and for a library built through the desktop engine; a restore is stale until derived.
 
+### Web library Export all (`export-all.test.ts`, W7)
+
+On fake-indexeddb, with the LJ1 rich fixture (nested and trashed folders, tags, templates, Trash) plus a document with content and a stored image: `library.json` comes first and validates, every document has its `.tinydoc` and `.md` at the listed path, the content round-trips through `TINYDOC2` (`assets: "external"`), the Markdown carries the front matter, tags and body, the image is in `assets/` byte for byte, and fixture images without bytes are counted as missing. Also: the reminder clock and `exported_at` recorded on success; a fresh `md` cache used and a stale one re-rendered; a failed Markdown keeping its `.tinydoc`; a cancel aborting the sink and recording nothing; a failing sink; the "exported from their last save" count; the stored-state reader; the progress and done copy; and the download and save-picker sinks.
+
 ### Web library backup reminders (`backup-reminders.test.ts`, W7)
 
 The §6.2 interval table (folder, Safari, persisted, best effort, unknown engine), a reminder only after a change since the last full export and once the interval passed, the snooze, "Don't remind me again" offered and honoured only while persisted or a folder is connected, the first-run nudge (3 documents or 30 minutes, once), and the `meta` state: defaults, writes read by a second tab, editing time added up across tabs, the newest `modified_at`, and a read-only library refusing writes.
