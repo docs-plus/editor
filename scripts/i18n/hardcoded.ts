@@ -35,6 +35,7 @@ import ts from "typescript";
  * listed here must stay clean; add a folder when its sweep is done.
  */
 export const MIGRATED_PATHS: readonly string[] = [
+  "components/analytics",
   "components/document-editor/comments-test-hooks.ts",
   "components/document-editor/continue-chip-loader.tsx",
   "components/document-editor/continue-chip.tsx",

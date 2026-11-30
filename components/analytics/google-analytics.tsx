@@ -17,6 +17,7 @@ import {
   trackPageView,
 } from "@/lib/analytics";
 import { GA_MEASUREMENT_ID } from "@/lib/analytics-config";
+import { t } from "@/lib/i18n/t-core";
 
 type TagState = "idle" | "ask" | "loaded";
 
@@ -70,13 +71,15 @@ function GoogleAnalyticsTag() {
 
   return (
     <section
-      aria-label="Analytics consent"
+      aria-label={t("consent.prompt.label", "Analytics consent")}
       className="fixed bottom-4 left-4 z-50 max-w-sm rounded-md border bg-background p-3 text-xs shadow-md"
       data-nosnippet
     >
       <p className="text-muted-foreground">
-        Can we count visits and feature use with Google Analytics? It never sees
-        what you write. Google sets a cookie for up to 13 months.{" "}
+        {t(
+          "consent.prompt.text",
+          "Can we count visits and feature use with Google Analytics? It never sees what you write. Google sets a cookie for up to 13 months.",
+        )}{" "}
         <PrivacyLink className="underline underline-offset-2" />
       </p>
       <div className="mt-2 flex justify-end gap-2">
@@ -85,14 +88,14 @@ function GoogleAnalyticsTag() {
           variant="outline"
           onClick={() => saveConsent("denied")}
         >
-          Decline
+          {t("consent.prompt.decline", "Decline")}
         </Button>
         <Button
           size="sm"
           variant="outline"
           onClick={() => saveConsent("granted")}
         >
-          Allow
+          {t("consent.prompt.allow", "Allow")}
         </Button>
       </div>
     </section>
