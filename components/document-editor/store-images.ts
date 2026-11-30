@@ -3,17 +3,21 @@
  * W11): `asset:` images drawn by `AssetHyperMultimediaKit` from `store`, and
  * picked, dropped or pasted files prepared (stripped, capped, hashed) and
  * stored durably before their node is inserted. Desktop wraps it around
- * its `IpcBlobStore` (`components/desktop/desktop-images.ts`), the web
- * library around `IdbBlobStore`
- * (`lib/platform/web/library/web-library-images.ts`).
+ * its `IpcBlobStore` (`components/desktop/desktop-images.ts`), with remote
+ * images behind each document's consent, the web library around
+ * `IdbBlobStore` (`lib/platform/web/library/web-library-images.ts`).
  *
  * Host chunks only: the public sandbox never imports it (I7), so its
  * editor chunk carries none of the image store.
  */
 
-import type { ImageStoreHost } from "@/components/document-editor/image-store-host";
+import type {
+  ImageStoreHost,
+  RemoteImagesHost,
+} from "@/components/document-editor/image-store-host";
 import { loadAssetImages } from "@/extensions/hyper-multimedia/asset-image";
 import { AssetHyperMultimediaKit } from "@/extensions/hyper-multimedia/asset-kit";
+import type { RemoteImageAccess } from "@/extensions/hyper-multimedia/remote-media-gate";
 import { announce } from "@/lib/announce";
 import { ASSET_UPLOAD_LIMIT, MAX_ASSET_INPUT_BYTES } from "@/lib/assets/limits";
 import { type BlobStore, BlobStoreError } from "@/lib/platform/blob-store";
@@ -33,22 +37,35 @@ export function saveFailedMessage(error: unknown): string {
   return `Couldn't save this image (${SAVE_REASONS[code] ?? SAVE_REASONS.io_error}). It wasn't added.`;
 }
 
+/** Remote images and each document's gate (desktop, OF2 follow-up). */
+export interface GatedRemoteImages extends RemoteImagesHost {
+  /** The gate's access for `docId` (one object per document). */
+  access(docId: string): RemoteImageAccess;
+}
+
 /**
  * `store` should be the window's `withPendingRefs` store, so images stored
  * here (uploads and the migration) stay counted until a stored state
  * includes them. `failedMessage` turns a refused `put` into the toast.
+ * Without `remoteImages`, remote images stay behind their placeholder.
  */
 export function createStoreImages(
   store: BlobStore,
   failedMessage: (error: unknown) => string = saveFailedMessage,
+  remoteImages?: GatedRemoteImages,
 ): ImageStoreHost {
   // The view's chunk loads now, so the first image never shows its cold box.
   void loadAssetImages();
   return {
     mediaKit(docId) {
       const scope = { store, docId };
-      return AssetHyperMultimediaKit.configure({ assets: () => scope });
+      const access = remoteImages?.access(docId) ?? null;
+      return AssetHyperMultimediaKit.configure({
+        assets: () => scope,
+        remoteImages: () => access,
+      });
     },
+    remoteImages,
     async upload(docId, file, signal) {
       const { prepareImageAsset, putImageAsset } = await import(
         "@/lib/assets/prepare-image-asset"
