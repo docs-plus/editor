@@ -10,12 +10,13 @@ export {
   choosePage,
   choosePageKnob,
   currentPageWidth,
-  stepPageTextSize,
+  currentTextSize,
+  resetTextSizeWithPill,
+  stepTextSizeWithPill,
 } from "@/lib/prefs/page-choices";
 export { isReadingMode, setReadingMode } from "@/lib/prefs/reading-mode";
 export { startPrefsRuntime } from "@/lib/prefs/runtime";
 export {
-  CLASSIC_TEXT_SIZE,
   effectivePage,
   LETTER_SPACINGS,
   PAGE_STYLE_IDS,

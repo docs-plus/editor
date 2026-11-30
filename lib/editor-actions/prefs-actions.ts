@@ -79,6 +79,7 @@ function prefAction(spec: PrefActionSpec): AnyAction {
     group: "view",
     contexts: "any",
     mutates: false,
+    marksCurrent: true,
     ...(offered ? { offered: () => offered() } : {}),
     enabled: () => enabled?.() ?? true,
     ...(isActive ? { isActive: () => isActive() } : {}),
@@ -130,8 +131,7 @@ function build(prefs: PrefsApi): readonly AnyAction[] {
   /** The page's knobs in effect; `classic` has none (15 px, no width). */
   const knobs = (): PageKnobs | null =>
     prefs.effectivePage(prefs.getPrefs().page);
-  const textSize = (): number => knobs()?.size ?? prefs.CLASSIC_TEXT_SIZE;
-  const saySize = () => announce(`Text size ${textSize()} px`);
+  const textSize = prefs.currentTextSize;
 
   /** A knob of the page (§2.1 rows 9–11), as one row per value. */
   function knobAction<K extends Exclude<PageKnob, "size">>(
@@ -173,8 +173,8 @@ function build(prefs: PrefsApi): readonly AnyAction[] {
         return atLimit ? { reason: `${limit}.` } : true;
       },
       run: () => {
-        prefs.stepPageTextSize(direction);
-        saySize();
+        // Its pill, or leaving `classic`'s (with Undo), never both.
+        prefs.stepTextSizeWithPill(direction);
         return true;
       },
     });
@@ -289,10 +289,8 @@ function build(prefs: PrefsApi): readonly AnyAction[] {
         : { reason: "The text size is already the style's." };
     },
     run: () => {
-      const page = prefs.getPrefs().page;
-      if (page.style === "classic") return false;
-      prefs.choosePageKnob("size", prefs.PAGE_STYLES[page.style].size);
-      saySize();
+      if (prefs.getPrefs().page.style === "classic") return false;
+      prefs.resetTextSizeWithPill();
       return true;
     },
   });

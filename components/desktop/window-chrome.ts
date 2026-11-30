@@ -19,14 +19,16 @@ import type {
   MenuPageWidth,
   MenuState,
 } from "@/desktop/shared/menu-intents";
-import { announce } from "@/lib/announce";
-import { choosePageKnob, stepPageTextSize } from "@/lib/prefs/page-choices";
+import {
+  choosePageKnob,
+  resetTextSizeWithPill,
+  stepTextSizeWithPill,
+} from "@/lib/prefs/page-choices";
 import { isReadingMode, setReadingMode } from "@/lib/prefs/reading-mode";
 import { startPrefsRuntime } from "@/lib/prefs/runtime";
 import {
   CLASSIC_TEXT_SIZE,
   effectivePage,
-  PAGE_STYLES,
   TEXT_SIZES,
 } from "@/lib/prefs/schema";
 import { getPrefs, setBooleanPref } from "@/lib/prefs/store-web";
@@ -81,37 +83,13 @@ async function runEditorAction(id: string): Promise<boolean> {
   return action ? runAction(editor, action) : false;
 }
 
-/** The text size the stepper shows: the style's, or 15 px in `classic`. */
-export function currentTextSize(): number {
-  return effectivePage(getPrefs().page)?.size ?? CLASSIC_TEXT_SIZE;
-}
-
-/** ⌘+ feedback (preferences §4.6): "Text size 18 px", or the limit. */
-function announceTextSize(before: number): void {
-  const after = currentTextSize();
-  if (after === before)
-    announce(
-      after >= TEXT_SIZES[TEXT_SIZES.length - 1]
-        ? "Largest text size"
-        : "Smallest text size",
-    );
-  else announce(`Text size ${after} px`);
-}
-
-export function stepTextSize(direction: 1 | -1): void {
-  const before = currentTextSize();
-  stepPageTextSize(direction);
-  announceTextSize(before);
-}
-
-/** ⌘0: the style's own size (drops the override). Nothing in `classic`. */
-export function resetTextSize(): void {
-  const page = getPrefs().page;
-  if (page.style === "classic") return;
-  const before = currentTextSize();
-  choosePageKnob("size", PAGE_STYLES[page.style].size);
-  if (currentTextSize() !== before) announceTextSize(before);
-}
+// The text size steps and their pill live with the page write path, shared
+// with the palette (`lib/prefs/page-choices.ts`).
+export {
+  currentTextSize,
+  resetTextSizeWithPill as resetTextSize,
+  stepTextSizeWithPill as stepTextSize,
+} from "@/lib/prefs/page-choices";
 
 function toggleSimpleToolbar(): void {
   // Without a document there is no editor to run the action on; the
@@ -195,13 +173,13 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
       choosePageKnob("font", intent.slice("page.font.".length) as MenuPageFont);
       break;
     case "text.larger":
-      stepTextSize(1);
+      stepTextSizeWithPill(1);
       break;
     case "text.smaller":
-      stepTextSize(-1);
+      stepTextSizeWithPill(-1);
       break;
     case "text.reset":
-      resetTextSize();
+      resetTextSizeWithPill();
       break;
     case "reading.toggle":
       setReadingMode(!isReadingMode());
@@ -256,7 +234,7 @@ export function installWheelTextSize(
     if (time - last < WHEEL_STEP_MS) return;
     last = time;
     startPrefsRuntime();
-    stepTextSize(event.deltaY < 0 ? 1 : -1);
+    stepTextSizeWithPill(event.deltaY < 0 ? 1 : -1);
   };
   window.addEventListener("wheel", onWheel, { passive: false });
   return () => window.removeEventListener("wheel", onWheel);
