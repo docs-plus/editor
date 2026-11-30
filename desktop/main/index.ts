@@ -295,6 +295,11 @@ function start(): void {
       openSettings: (pane) => settingsWindow.open(pane),
       log: (event) => diagnostics.log(event),
     }),
+    // Settings › Page reset the documents' own widths (preferences §5.8).
+    docWidthsChanged: () => {
+      for (const id of windows.ids())
+        windows.get(id)?.webContents.send("view.widthsChanged", {});
+    },
     popupMenu: (windowId, x, y) => {
       const window = windows.get(windowId);
       // The page sends CSS px; the menu pops in window points (zoom).

@@ -31,7 +31,7 @@ import { createIpcDocWidthStore } from "@/lib/platform/desktop/ipc-doc-width";
 import type { DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
 import { type DocStore, isDocStoreError } from "@/lib/platform/doc-store";
-import { installDocWidthStore } from "@/lib/prefs/doc-width";
+import { installDocWidthStore, refreshDocWidths } from "@/lib/prefs/doc-width";
 
 import { installAppearanceSync } from "./appearance-sync";
 import {
@@ -451,7 +451,15 @@ export function DesktopRoot() {
       // Appearance is main's (Settings › General); this page follows it.
       const unsync = installAppearanceSync(bridge);
       // A document's own page width lives in `doc_view` (preferences §5.8).
-      const unwidths = installDocWidthStore(createIpcDocWidthStore(bridge));
+      const uninstallWidths = installDocWidthStore(
+        createIpcDocWidthStore(bridge),
+      );
+      // Settings › Page "Reset them" (or its Undo) changed them all.
+      const offWidths = bridge.on("view.widthsChanged", refreshDocWidths);
+      const unwidths = () => {
+        offWidths();
+        uninstallWidths();
+      };
       let stop = () => {};
       close = () => {
         stop();

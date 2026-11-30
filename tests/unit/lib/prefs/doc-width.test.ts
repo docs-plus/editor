@@ -232,3 +232,19 @@ describe("per-document width", () => {
     expect(docWidth.docWidthOf(DOC)).toBeUndefined();
   });
 });
+
+describe("Settings reset every width", () => {
+  it("refresh forgets every width and reads the shown one again", async () => {
+    const { docWidth } = await load();
+    const memory = memoryStore({ [DOC]: "wide", [OTHER]: "full" });
+    docWidth.installDocWidthStore(memory.store);
+    docWidth.showDocument(DOC);
+    await docWidth.loadDocWidth(DOC);
+    await docWidth.loadDocWidth(OTHER);
+    memory.rows.clear(); // Reset them, in main
+    docWidth.refreshDocWidths();
+    expect(docWidth.docWidthOf(OTHER)).toBeUndefined();
+    await settle();
+    expect(docWidth.docWidthOf(DOC)).toBeNull();
+  });
+});

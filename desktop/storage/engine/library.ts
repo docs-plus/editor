@@ -1148,6 +1148,23 @@ export class Library {
     return null;
   }
 
+  /** How many documents have their own width (Settings › Page). */
+  docWidthCount(): number {
+    return docView.countDocWidths(this.conn);
+  }
+
+  /** "Reset them": clears every document's width; returns them for Undo. */
+  clearDocWidths(): docView.DocWidthRow[] {
+    this.assertWritable();
+    return docView.clearDocWidths(this.conn);
+  }
+
+  /** Undo of "Reset them". */
+  restoreDocWidths(rows: readonly docView.DocWidthRow[]): number {
+    this.assertWritable();
+    return docView.restoreDocWidths(this.conn, rows);
+  }
+
   writePrefs(json: string): null {
     this.assertWritable();
     if (json.length > MAX_PREFS_CHARS)

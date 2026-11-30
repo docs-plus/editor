@@ -404,6 +404,20 @@ const docViewCalls = {
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**
+ * Settings › Page's "N documents have their own width. [Reset them]"
+ * (preferences design §4.6, §5.8). The Settings window only. Main keeps
+ * the widths a reset removed, so Undo sends no rows back; after either,
+ * main tells every document window (`view.widthsChanged`).
+ */
+const docWidthSettingsCalls = {
+  "view.widthCount": { req: obj({}), res: {} as { count: number } },
+  /** Every document follows the default again; `count` were reset. */
+  "view.resetWidths": { req: obj({}), res: {} as { count: number } },
+  /** Puts back what the last reset removed; `count` were restored. */
+  "view.undoResetWidths": { req: obj({}), res: {} as { count: number } },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
  * What the Settings window may call: it holds no document, so no `doc.*`,
  * `index.*` or window-chrome channel (main refuses the rest, `ipc.ts`).
  */
@@ -414,6 +428,7 @@ export const SETTINGS_WINDOW_CHANNELS: readonly string[] = [
   // window exports nothing, so it holds no export token.
   "shell.reveal",
   ...Object.keys(settingsCalls),
+  ...Object.keys(docWidthSettingsCalls),
 ];
 
 const SETTINGS_ONLY = new Set<string>(SETTINGS_WINDOW_CHANNELS);
@@ -427,6 +442,7 @@ const SETTINGS_WINDOW_ONLY = new Set<string>([
   "backup.now",
   "backup.showSnapshots",
   "app.about",
+  ...Object.keys(docWidthSettingsCalls),
 ]);
 
 /** May this kind of window use this channel? (main's sender check) */
@@ -664,6 +680,7 @@ export const calls = {
   ...windowCalls,
   ...settingsCalls,
   ...docViewCalls,
+  ...docWidthSettingsCalls,
   ...fileCalls,
   /**
    * The derive queue's next stale document (LK4a, offline revision §4.3):
@@ -793,6 +810,11 @@ export const events = {
     docId: uuid,
     title: str(MAX_TITLE_LENGTH),
   }),
+  /**
+   * Settings › Page reset (or put back) every document's own width: drop
+   * what the window remembers and read the shown document's again.
+   */
+  "view.widthsChanged": obj({}),
 } as const satisfies Record<string, Guard<unknown>>;
 
 export type EventChannel = keyof typeof events;

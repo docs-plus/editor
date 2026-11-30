@@ -144,3 +144,13 @@ export async function setDocWidth(
     throw error;
   }
 }
+
+/**
+ * Settings reset (or put back) every document's own width: forget them
+ * all and read the shown document's again.
+ */
+export function refreshDocWidths(): void {
+  widths.clear();
+  notify();
+  if (shown) void loadDocWidth(shown);
+}

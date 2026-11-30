@@ -149,6 +149,13 @@ export type StorageOps = {
     args: { docId: string; width: Parameters<Library["setDocWidth"]>[1] };
     result: null;
   };
+  // Settings › Page's "Reset them" and its Undo (main keeps the rows).
+  docWidthCount: { args: None; result: number };
+  clearDocWidths: { args: None; result: Out<"clearDocWidths"> };
+  restoreDocWidths: {
+    args: { rows: Parameters<Library["restoreDocWidths"]>[0] };
+    result: number;
+  };
   /** Starts today's copy now in the copy thread; `started` false if one runs. */
   backupNow: { args: None; result: { started: boolean } };
   // Single-file import (P2.8b).
@@ -350,6 +357,12 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.docWidth(request.args.docId);
     case "setDocWidth":
       return library.setDocWidth(request.args.docId, request.args.width);
+    case "docWidthCount":
+      return library.docWidthCount();
+    case "clearDocWidths":
+      return library.clearDocWidths();
+    case "restoreDocWidths":
+      return library.restoreDocWidths(request.args.rows);
     case "backupNow":
       // The worker runs it in its copy thread (`worker.ts`); a host with no
       // copy thread (the dev storage host) has no backups to take.

@@ -35,6 +35,7 @@ import type {
   PrefsPatch,
   SettingsPane,
 } from "../shared/prefs-contract";
+import type { DocWidthRow } from "../storage/engine/doc-view";
 import type { CallMeter, StorageOp, StorageOps } from "../storage/protocol";
 import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
 import type { SafeFields } from "./diagnostics";
@@ -101,6 +102,11 @@ export type DocHandlerDeps = {
   now?: () => number;
   /** Settings, backups and About (P2.9b). Absent: those calls fail. */
   settings?: SettingsDeps;
+  /**
+   * Tells every document window that Settings reset (or put back) the
+   * documents' own widths (`view.widthsChanged`). Absent: nobody is told.
+   */
+  docWidthsChanged?: () => void;
 };
 
 /** What the Settings calls reach in main (P2.9b). */
@@ -220,6 +226,8 @@ function createRawHandlers(
 ): Record<CallChannel, DocHandler> {
   const { registry, call, focusWindow, files, settings } = deps;
   const build = deps.build ?? IPC_BUILD;
+  /** The widths Settings' last "Reset them" removed, for its Undo. */
+  let lastWidthReset: DocWidthRow[] = [];
 
   const forward = async <T>(run: () => Promise<T>): Promise<IpcResult<T>> => {
     try {
@@ -499,6 +507,33 @@ function createRawHandlers(
         if (refused) return refused;
         return forward(() => call("setDocWidth", { docId, width }));
       },
+    ),
+
+    // Settings › Page "Reset them" (preferences §5.8); the channel check
+    // keeps these to the Settings window. Undo puts back the last reset's
+    // widths, kept here, never sent by the renderer.
+    "view.widthCount": typed("view.widthCount", async () =>
+      forward(async () => ({ count: await call("docWidthCount", {}) })),
+    ),
+
+    "view.resetWidths": typed("view.resetWidths", async () =>
+      forward(async () => {
+        lastWidthReset = await call("clearDocWidths", {});
+        deps.docWidthsChanged?.();
+        return { count: lastWidthReset.length };
+      }),
+    ),
+
+    "view.undoResetWidths": typed("view.undoResetWidths", async () =>
+      forward(async () => {
+        const rows = lastWidthReset;
+        lastWidthReset = [];
+        const count = rows.length
+          ? await call("restoreDocWidths", { rows })
+          : 0;
+        deps.docWidthsChanged?.();
+        return { count };
+      }),
     ),
 
     "settings.open": typed("settings.open", async (_windowId, { pane }) => {

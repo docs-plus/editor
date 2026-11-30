@@ -177,3 +177,111 @@ describe("doc view channels: main and the engine", () => {
     expect(rows()).toEqual([]);
   });
 });
+
+describe("Settings › Page: Reset them", () => {
+  let temp: ReturnType<typeof createTempDir>;
+  let library: Library;
+  let registry: OpenDocRegistry;
+  let told = 0;
+
+  const handlers = () => {
+    let id = 0;
+    const call = (async (op: string, args: unknown) => {
+      const result = dispatch(library, {
+        id: ++id,
+        op,
+        args,
+      } as StorageRequest);
+      if (!result.ok) throw result.error;
+      return result.value;
+    }) as StorageCall;
+    return createDocHandlers({
+      registry,
+      call,
+      focusWindow: () => undefined,
+      windowDoc: () => null,
+      build: "test-build",
+      docWidthsChanged: () => {
+        told++;
+      },
+    }).handlers;
+  };
+
+  beforeEach(() => {
+    temp = createTempDir("tinydocy-doc-widths-");
+    library = openTestLibrary(temp.dir, createNodeHost());
+    library.createDoc({ id: DOC });
+    library.createDoc({ id: OTHER });
+    registry = new OpenDocRegistry();
+    told = 0;
+  });
+  afterEach(() => {
+    library.shutdown();
+    temp.cleanUp();
+  });
+
+  test("the reset channels are the Settings window's only", () => {
+    for (const channel of [
+      "view.widthCount",
+      "view.resetWidths",
+      "view.undoResetWidths",
+    ]) {
+      expect(channelAllowed("settings", channel)).toBe(true);
+      expect(channelAllowed("document", channel)).toBe(false);
+      expect(calls[channel as "view.widthCount"].req({})).toBe(true);
+      expect(calls[channel as "view.widthCount"].req({ rows: [] })).toBe(false);
+    }
+  });
+
+  test("count, reset in one go, tell the windows, and Undo from main's memory", async () => {
+    const h = handlers();
+    library.setDocWidth(DOC, "wide");
+    library.setDocWidth(OTHER, "narrow");
+    expect(await h["view.widthCount"](A, {})).toEqual({
+      ok: true,
+      value: { count: 2 },
+    });
+    expect(await h["view.resetWidths"](A, {})).toEqual({
+      ok: true,
+      value: { count: 2 },
+    });
+    expect(told).toBe(1);
+    expect(library.docWidth(DOC)).toBeNull();
+    expect(library.docWidthCount()).toBe(0);
+    // A document purged before the Undo is skipped.
+    library.trashDoc(OTHER);
+    library.purgeDoc(OTHER);
+    expect(await h["view.undoResetWidths"](A, {})).toEqual({
+      ok: true,
+      value: { count: 1 },
+    });
+    expect(told).toBe(2);
+    expect(library.docWidth(DOC)).toBe("wide");
+    // Undo runs once: a second one restores nothing.
+    expect(await h["view.undoResetWidths"](A, {})).toEqual({
+      ok: true,
+      value: { count: 0 },
+    });
+  });
+
+  test("a reset keeps a row's other fields", () => {
+    library["conn"]
+      .prepare(
+        "INSERT INTO doc_view (doc_id, width, remote_images) VALUES (?, 'full', 1)",
+      )
+      .run(DOC);
+    library.setDocWidth(OTHER, "wide");
+    const expected: { docId: string; width: "full" | "wide" }[] = [
+      { docId: DOC, width: "full" },
+      { docId: OTHER, width: "wide" },
+    ];
+    expect(library.clearDocWidths()).toEqual(
+      expected.sort((a, b) => a.docId.localeCompare(b.docId)),
+    );
+    expect(
+      library["conn"]
+        .prepare("SELECT doc_id, width, remote_images FROM doc_view")
+        .all(),
+    ).toEqual([{ doc_id: DOC, width: null, remote_images: 1 }]);
+  });
+});
