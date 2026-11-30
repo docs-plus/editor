@@ -51,7 +51,7 @@
 }
 
 /* The collapsed chevron points along the reading direction. */
-.linked-from-toggle[aria-expanded="false"] .linked-from-chevron:dir(rtl) {
+[dir="rtl"] .linked-from-toggle[aria-expanded="false"] .linked-from-chevron {
   transform: scaleX(-1);
 }
 
