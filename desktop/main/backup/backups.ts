@@ -15,6 +15,8 @@
  *   itself is never affected (architecture §5.4 "Backup failures").
  */
 
+import { basename, dirname, resolve } from "node:path";
+
 import type { RenderedMarkdown } from "../../backup-thread/protocol";
 import type { StorageCall } from "../doc-handlers";
 import { type BackupFs, folderProblemOf } from "./doc-files";
@@ -101,6 +103,10 @@ export function createBackups(deps: BackupsDeps) {
   let lastBackupFolder: string | null = null;
   let problem: BackupProblem | null = null;
   let heldBack = 0;
+  /** Settings asked to move the held documents' files to `Deleted/`. */
+  let releaseRequested = false;
+  /** Stems in the folder a restore just brought back (adopted next pass). */
+  const adoptRequested = new Set<string>();
   /** Folders swept for temp files this session (the first pass only). */
   const swept = new Set<string>();
   /**
@@ -140,6 +146,11 @@ export function createBackups(deps: BackupsDeps) {
     const started = deps.now();
     const isDefault = deps.isDefaultFolder();
     dirty = false;
+    // Requests for this pass; given back if it fails.
+    const release = releaseRequested;
+    const adopt = [...adoptRequested];
+    releaseRequested = false;
+    adoptRequested.clear();
     let result: MirrorResult;
     try {
       const libraryId = deps.libraryId();
@@ -163,6 +174,8 @@ export function createBackups(deps: BackupsDeps) {
           force,
           sweep: !swept.has(folder),
           requireManifest: !isDefault && deps.readyFolder() === folder,
+          releaseHeld: release,
+          adopt,
         },
       );
       swept.add(folder);
@@ -177,6 +190,10 @@ export function createBackups(deps: BackupsDeps) {
       result.markdownFailed > 0
     )
       dirty = true;
+    if (!result.ok && mine === generation) {
+      releaseRequested ||= release;
+      for (const stem of adopt) adoptRequested.add(stem);
+    }
     // A pass for a folder that has since changed says nothing about the new one.
     if (mine !== generation) return result;
     if (result.ok) {
@@ -243,6 +260,28 @@ export function createBackups(deps: BackupsDeps) {
       cancelTimer?.();
       cancelTimer = null;
       deps.stopRender();
+    },
+
+    /** Settings' "Move to Deleted": the held documents' files go now. */
+    releaseHeld(): Promise<MirrorResult> {
+      releaseRequested = true;
+      return run(true);
+    },
+
+    /**
+     * A restore imported these files. Those directly in the backup folder
+     * are adopted: their files move to `Deleted/`, since the restored
+     * documents are written under new stems (no two current copies).
+     */
+    adopt(paths: readonly string[]): void {
+      const folder = deps.folder();
+      for (const path of paths) {
+        const name = basename(path);
+        if (resolve(dirname(path)) !== resolve(folder)) continue;
+        if (!name.endsWith(".tinydoc")) continue;
+        adoptRequested.add(name.slice(0, -".tinydoc".length));
+      }
+      if (adoptRequested.size > 0) void run(true);
     },
 
     /** Something in the library changed (metadata or content): the next pass looks. */

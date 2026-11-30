@@ -117,6 +117,8 @@ export type SettingsDeps = {
   /** The readable backup folder (the mirror): main's picker and Show. */
   chooseBackupFolder: () => Promise<CallResult<"backup.chooseFolder">>;
   showBackupFolder: () => Promise<boolean>;
+  /** Moves the brake's held files to `Deleted/` now. */
+  releaseHeldBackups: () => Promise<boolean>;
 };
 
 export type DocHandler = (
@@ -518,6 +520,14 @@ function createRawHandlers(
     "backup.chooseFolder": typed("backup.chooseFolder", async () =>
       settings
         ? forward(() => settings.chooseBackupFolder())
+        : fail("library_unavailable"),
+    ),
+
+    "backup.releaseHeld": typed("backup.releaseHeld", async () =>
+      settings
+        ? forward(async () => ({
+            started: await settings.releaseHeldBackups(),
+          }))
         : fail("library_unavailable"),
     ),
 

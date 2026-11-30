@@ -432,6 +432,11 @@ const backupFolderCalls = {
   },
   /** Shows the backup folder in the file manager. */
   "backup.showFolder": { req: obj({}), res: {} as { opened: boolean } },
+  /**
+   * "Move to Deleted": the files the brake held (documents gone from the
+   * library while many went at once) move to `Deleted/` now.
+   */
+  "backup.releaseHeld": { req: obj({}), res: {} as { started: boolean } },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**
