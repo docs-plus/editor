@@ -271,9 +271,9 @@ function sheetRequest(link: HTMLAnchorElement, deps: SheetDeps) {
   return {
     model,
     actionsFor: (next: LinkCardModel) => sheetGroups(next, handlers, editable),
-    // Editing: back to the editor, the selection unchanged. Reading: the
-    // link itself.
-    returnFocus: editable ? (editor.view.dom as HTMLElement) : link,
+    // Reading: back to the link. Editing: nowhere, since focusing the
+    // editor on a phone raises the keyboard over the page.
+    returnFocus: editable ? null : link,
     page,
     moreDetails:
       deps.moreDetails && state.state !== "here"

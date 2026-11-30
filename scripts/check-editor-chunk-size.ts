@@ -124,12 +124,14 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - Paste rule refactor (`replaySlice`): +3 B with no editor code; the
  *   editor's loader list names the lazy rule chunk, whose content hash
  *   changed (+19,882 → +19,885 B on main at c57b825, clean A/B builds).
- * - LK4 Links to This Document: +40 B, the `document.linksToThis` id and
- *   label in the eager action registry (its body, the Linked from section
- *   and the word count's row are lazy; 398,371 → 398,411 B on
- *   `feat/lk4-links-to-this`, +20,483 → +20,523 B).
+ * - LK4 Links to This Document: +14 B with no editor code. The action's
+ *   id and label are desktop-only (an inline `NEXT_PUBLIC_APP_TARGET`
+ *   check), so the web build drops them; the editor's loader list names
+ *   the lazy menu, word count and action-body chunks, whose content hashes
+ *   changed (398,371 → 398,385 B on `feat/lk4-links-to-this`, +20,483 →
+ *   +20,497 B).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 5_762;
+export const EDITOR_CHUNK_LEDGER_BYTES = 5_736;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

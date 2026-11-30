@@ -81,11 +81,17 @@ const getState = () => state;
  */
 const closed = (open: boolean) => {
   if (open) return;
-  const reveal = state.reveal;
+  const { reveal, returnTo } = state;
   update({ counts: null, anchor: null, returnTo: null, reveal: false });
   // The next frame, once the popover is gone: the section's row takes
-  // focus (the close hands nothing back while a reveal is pending).
-  if (reveal) requestAnimationFrame(() => revealLinkedFrom());
+  // focus (the close hands nothing back while a reveal is pending). If the
+  // section went away meanwhile (the document changed), focus goes back
+  // where the popover would have put it, never to nowhere.
+  if (reveal) {
+    requestAnimationFrame(() => {
+      if (!revealLinkedFrom() && returnTo?.isConnected) returnTo.focus();
+    });
+  }
 };
 
 /** The document's count, and the selection's when there is one. */
