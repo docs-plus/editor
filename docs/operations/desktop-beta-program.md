@@ -19,6 +19,10 @@ Design background: the [test and release strategy](../superpowers/specs/2026-11-
       `S1`, `S2`, `S3` (the issue templates apply some of them).
 - [ ] Recruit and name the testers (below), and pick one Windows and one
       Linux release-check volunteer.
+- [ ] Approve the [privacy draft](privacy-desktop-draft.md) (the `/privacy`
+      `#desktop` section goes live before Gate 3) and the
+      [install help draft](desktop-install-help-draft.md), whose page the
+      onboarding email links.
 
 ## Who
 

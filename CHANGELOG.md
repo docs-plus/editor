@@ -194,6 +194,23 @@ checklist.
 
 **Deploy:** none.
 
+### Drafts: desktop privacy section and install help
+
+#### Added
+
+- **Docs (drafts for the owner, not published):**
+  `docs/operations/privacy-desktop-draft.md` is the proposed `/privacy`
+  summary row and `#desktop` section (local library, no telemetry, update
+  checks, what goes online and when, crash information, Report a Problem).
+  Each claim is traced to the code or to the PR that will make it true, and
+  the open items (controller, contact, retention, update host) are listed.
+  `docs/operations/desktop-install-help-draft.md` is the install help copy
+  for Gate 3 testers: Gatekeeper, SmartScreen and Defender, the `.deb` (recommended
+  on Ubuntu 24.04+) and the AppImage with `libfuse2t64`, checksums, and the
+  library folder. The live `/privacy` page is unchanged (P3.5 is owner-only).
+
+**Deploy:** none. Owner: review both drafts before Gate 3.
+
 ### Desktop: Load for remote images, with the per-document consent (OF2 follow-up)
 
 #### Added
