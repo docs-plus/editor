@@ -92,6 +92,8 @@ describe("desktop/storage/engine", () => {
     "lib/links/derive-version.ts",
     "lib/assets/sniff.ts",
     "lib/assets/limits.ts",
+    // Version labels are cleaned like any display text (P4.0).
+    "lib/clean-text.ts",
   ];
 
   test("stays inside desktop/storage/engine, but for the pure key functions", () => {
@@ -116,6 +118,10 @@ const LIB_ALLOWED = [
   /^lib\/schema-names\.ts$/,
   // The normalizer core and tag keys (offline revision §3.2).
   /^lib\/search\/normalize\.ts$/,
+  // Display-text cleaning and the F2 identity rules, pure: version labels
+  // and `identity.set` (P4.0).
+  /^lib\/clean-text\.ts$/,
+  /^lib\/identity-rules\.ts$/,
   /^lib\/library\/tag-rules\.ts$/,
   // The derive version, a constant (LK4a).
   /^lib\/links\/derive-version\.ts$/,

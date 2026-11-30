@@ -185,7 +185,7 @@ These are enforced by one test, `tests/unit/ci/import-boundaries.test.ts`. It re
 |---|---|
 | `desktop/shared` | anything outside itself |
 | `desktop/storage/engine` | `electron`, `node:*`, `bun:*`, React, `@tiptap/*` |
-| `desktop/main`, `desktop/storage` | React, `lib/**` (except `lib/security/content-security-policy.ts`, `lib/doc-migrations`, `lib/prefs/schema.ts`, the pure `lib/comments/validate.ts` and `lib/assets` sniffers, `lib/schema-names.ts`, the name lists the import guard checks (P2.6), and `lib/search/normalize.ts` plus `lib/library/tag-rules.ts`, which the engine uses to write `title_key`, `text_key` and `name_key` (format 2, P2.6d), and the pure share-link grammar `lib/sharing/{deep-link,link,share-name}.ts`, which the `argv` filter reads (S5b), and the dependency-free `lib/tinydoc/format.ts`, the `TINYDOC2` codec main wraps exports with and backups will write (P2.8b) |
+| `desktop/main`, `desktop/storage` | React, `lib/**` (except `lib/security/content-security-policy.ts`, `lib/doc-migrations`, `lib/prefs/schema.ts`, the pure `lib/comments/validate.ts` and `lib/assets` sniffers, `lib/schema-names.ts`, the name lists the import guard checks (P2.6), and `lib/search/normalize.ts` plus `lib/library/tag-rules.ts`, which the engine uses to write `title_key`, `text_key` and `name_key` (format 2, P2.6d), and the pure share-link grammar `lib/sharing/{deep-link,link,share-name}.ts`, which the `argv` filter reads (S5b), and the dependency-free `lib/tinydoc/format.ts`, the `TINYDOC2` codec main wraps exports with and backups will write (P2.8b) P4.0 adds the pure `lib/clean-text.ts` (version labels) and `lib/identity-rules.ts` (`identity.set`). |
 | `desktop/preload` | anything except `desktop/shared` and `electron` |
 | `lib/platform/desktop` | `desktop/{main,preload,storage}` |
 | `app`, `components`, `hooks`, `lib` | `desktop/**` except `desktop/shared` types; `lib/platform/desktop/**` except from `components/desktop/desktop-root.tsx` |
@@ -288,7 +288,7 @@ blobs(hash TEXT PRIMARY KEY, mime, size, width, height, created_at, origin)  -- 
 doc_blobs(doc_id, hash, kind, dropped_at, PRIMARY KEY (doc_id, hash, kind))  -- kind: provisional | current | version
 INDEX updates(doc_id, seq); INDEX docs(folder_id, trashed_at, opened_at); INDEX doc_blobs(hash)
 INDEX import_sources(source_hash)
--- Live release adds: remotes, versions, pre-wipe snapshots, share_blobs(share_id, hash, confirmed_at)
+-- Format 3 (P4.0, format-3.ts): remotes (secrets sealed by main), versions (pre-wipe is a kind); P4.4 adds share_blobs(share_id, hash, confirmed_at)
 ```
 
 `tags`, `doc_tags` and `doc_view` are created by P2.6, so no later migration is needed. **v7 (one P2.6/W2 amendment):** `docs.link_key`, `docs.kind` and `import_sources` are created by P2.6 too. Every insert mints `link_key` (v8, S16: `NOT NULL`, never lazily, so two synced devices can't mint different keys later). Duplicate, New from Template and `.tinydoc` import always get a new `link_key`; only a backup zip or `library.json` restore keeps it (S8c). Search, backlinks and the ⌘K picker skip `kind='template'`. **To confirm:** the staff review listed `import_sources(doc_id, relative_path, source_app)`; the onboarding design keys duplicate skip (never cut, D30) on `source_hash`. Both are kept here, keyed by `doc_id` with an index on `source_hash`, until the owner confirms the shape. `blobs` and `doc_blobs` arrive with P2.6b (image store §3.2). Comments live in the Y.Doc's `comments` root, not in a table.
@@ -376,7 +376,7 @@ stateDiagram-v2
   Ended --> Sharing: "SHARE_AGAIN (never from Removed)"
 ```
 
-**Local release.** Only `Local` is reachable. The reducer and the chip ship anyway, so the Live release adds rows to the table without restructuring.
+**Local release.** Only `Local` is reachable. The reducer and the chip ship anyway, so the Live release adds rows to the table without restructuring. *As built (P4.0):* both, with every Live row; the driver and the chip's UI are P4.4.
 
 **Live rules** (sketch):
 - **Every refusal ends in a stop or a jittered backoff:** 2 s base, doubling, 5 min cap, ±50%.

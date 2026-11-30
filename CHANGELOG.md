@@ -9,6 +9,63 @@ since the previous tag.
 
 ## [Unreleased]
 
+### P4.0 desktop sync foundations
+
+#### Added
+
+- **Sync state:** `lib/sync/doc-sync-state.ts` is the pure reducer of
+  architecture §6.1. It covers Local, Sharing, Joining, Live (connecting,
+  online, offline), Paused (too large, update needed, busy, refused,
+  comments full), View only, Ended, Removed and sharing turned off on the
+  server.
+  - The backoff is jittered: 2 s base, doubling, 5 min cap, ±50%.
+  - `share_unavailable` waits like a busy server and is never terminal.
+  - Unknown reasons pause as refused and never retry on their own.
+  - Paused reasons persist (except busy), so a restart never redials a
+    refused document.
+  - Editability priority and app health are kept apart.
+  - `components/desktop/status-chip/present.ts` gives the chip's word,
+    popover and actions for every row of plan §5.5. A test checks each
+    row word for word. Nothing renders the chip until P4.4.
+- **Ports:** `SyncAttachment`, `ShareService` and `SecretStore`, types
+  only. Their comments carry the S1 secret rules: client-made secrets,
+  hashes only to the server, owner secrets in main, nothing logged.
+- **Desktop storage, format 3:** a plain step that adds two tables.
+  - `remotes`: a document's server, share id, role and persisted sync
+    state. Secrets arrive sealed by main and are returned only through
+    `remoteSecrets`. Every field is validated: the server must be an
+    origin, the share id a UUID, and the role/secret and status/reason
+    pairs must match. Templates and trashed documents are refused, and
+    one share belongs to one document. Keep as Local deletes the row and
+    truncates the WAL.
+  - `versions`: `INTEGER PRIMARY KEY`, with 14 automatic and 20 labelled
+    versions per document, pruned on save. A pre-wipe version is built
+    from the rows before a remote batch; it is refused once a compaction
+    has folded those rows in. A version's images stay through GC until
+    it is pruned.
+  - Both tables cascade with a purge. The daily copy and the repair
+    rebuild copy them too.
+- **Identity:** `identity.get` and `identity.set` keep your name and caret
+  colour in `meta('identity')`. Main checks every write with the F2
+  rules, which move to a DOM-free `lib/identity-rules.ts` that
+  `lib/user-identity.ts` re-exports. The editor chunk is unchanged
+  (−51 B gz, measured on clean builds).
+- **Settings › General:** a "Your name" field and colour swatches. A
+  refused name shows its error inline, the document windows' copy
+  follows, and Reset to defaults keeps both.
+- **Tests:**
+  - every §6.1 transition, the backoff and persistence;
+  - every §5.5 chip row;
+  - the format-3 tables (validation, secrets, pruning, pre-wipe, image
+    pins, purge cascade);
+  - the identity channels;
+  - an `electron` spec for the row, with restart persistence and main's
+    refusals;
+  - soak T8, which now saves versions and checks their limits.
+
+**Deploy:** none (desktop only). Libraries move to format 3 on the next
+desktop build's first open, after the usual pre-migration copy.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
