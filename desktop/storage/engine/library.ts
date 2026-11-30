@@ -1168,8 +1168,21 @@ export class Library {
   putRemote(input: remotes.PutRemoteInput): remotes.RemoteRow {
     this.assertWritable();
     const row = remotes.putRemote(this.conn, input, this.host.now());
-    this.wrote();
+    // A replaced row's sealed secrets mustn't linger in the WAL.
+    this.afterPurge();
     return row;
+  }
+
+  /** Replaces or clears one sealed secret (`SecretStore.put`). */
+  setRemoteSecret(
+    docId: string,
+    kind: remotes.SecretKind,
+    sealed: Uint8Array | null,
+  ): null {
+    this.assertWritable();
+    remotes.setRemoteSecret(this.conn, docId, kind, sealed, this.host.now());
+    this.afterPurge();
+    return null;
   }
 
   getRemote(docId: string): remotes.RemoteRow | null {

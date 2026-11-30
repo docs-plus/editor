@@ -18,6 +18,10 @@ since the previous tag.
   online, offline), Paused (too large, update needed, busy, refused,
   comments full), View only, Ended, Removed and sharing turned off on the
   server.
+  - Sharing turned off keeps, persists and restores the state it
+    interrupted.
+  - Joining backs off offline and can be cancelled, and a join refused
+    before its first sync stores nothing.
   - The backoff is jittered: 2 s base, doubling, 5 min cap, ±50%.
   - `share_unavailable` waits like a busy server and is never terminal.
   - Unknown reasons pause as refused and never retry on their own.
@@ -30,19 +34,28 @@ since the previous tag.
 - **Ports:** `SyncAttachment`, `ShareService` and `SecretStore`, types
   only. Their comments carry the S1 secret rules: client-made secrets,
   hashes only to the server, owner secrets in main, nothing logged.
-- **Desktop storage, format 3:** a plain step that adds two tables.
+- **Desktop storage, format 3:** a plain step that adds two tables and one column.
   - `remotes`: a document's server, share id, role and persisted sync
     state. Secrets arrive sealed by main and are returned only through
-    `remoteSecrets`. Every field is validated: the server must be an
-    origin, the share id a UUID, and the role/secret and status/reason
-    pairs must match. Templates and trashed documents are refused, and
-    one share belongs to one document. Keep as Local deletes the row and
-    truncates the WAL.
-  - `versions`: `INTEGER PRIMARY KEY`, with 14 automatic and 20 labelled
-    versions per document, pruned on save. A pre-wipe version is built
-    from the rows before a remote batch; it is refused once a compaction
-    has folded those rows in. A version's images stay through GC until
-    it is pruned.
+    `remoteSecrets`; `setRemoteSecret` replaces or clears one. A
+    `pending` row is written as soon as the server mints a share, so a
+    crash never loses its owner secret. Every field is validated: the
+    server must be an origin, the share id a UUID, and the role/secret
+    and status/reason pairs must match. Templates and trashed documents
+    are refused, and one share belongs to one document. Every write or
+    delete of secrets truncates the WAL.
+  - `versions`, the one versions store P4.8 also uses: `INTEGER PRIMARY
+    KEY`, with 14 automatic and 20 labelled versions per document,
+    newest by id.
+    - A version is at most 16 MiB, and a document's versions at most
+      64 MiB together (the oldest automatic versions go first).
+    - States are garbage-collected, an identical automatic save is
+      skipped, and a caller may pass its own state.
+    - A pre-wipe version is built from the rows before a remote batch;
+      it is refused once a compaction has folded those rows in.
+    - Each version's image hashes are kept in `assets`, so pruning and
+      GC never parse a state.
+  - `docs.remote_changed_at`, for P4.8's Updated marker.
   - Both tables cascade with a purge. The daily copy and the repair
     rebuild copy them too.
 - **Identity:** `identity.get` and `identity.set` keep your name and caret

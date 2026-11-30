@@ -14,6 +14,8 @@ import type { PutRemoteInput } from "@/desktop/storage/engine/remotes";
 import {
   MAX_AUTO_VERSIONS,
   MAX_LABELLED_VERSIONS,
+  MAX_VERSION_BYTES,
+  VERSION_BUDGET_BYTES,
 } from "@/desktop/storage/engine/versions";
 import { formatAssetRef } from "@/lib/assets/asset-ref";
 import { sha256Hex } from "@/lib/assets/hash";
@@ -392,6 +394,163 @@ describe("versions", () => {
     clock.advance(ASSET_GC_GRACE_MS + IDLE_MS);
     library.gcAssets();
     expect(library.hasAssets([hex])).toEqual([]);
+  });
+});
+
+describe("versions after the #276 review", () => {
+  test("an identical automatic save returns the newest instead of a copy", () => {
+    const { id } = library.createDoc();
+    library.load(id, "w");
+    const doc = new Y.Doc();
+    type(id, doc, "same");
+    const first = library.saveVersion(id, { kind: "auto" });
+    clock.advance(1000);
+    const again = library.saveVersion(id, { kind: "auto" });
+    expect(again).toEqual(first);
+    // A labelled save is the writer's choice: always kept.
+    const named = library.saveVersion(id, { kind: "labelled", label: "Mine" });
+    expect(named.id).not.toBe(first.id);
+    expect(library.listVersions(id)).toHaveLength(2);
+  });
+
+  test("states are garbage-collected: deleted text isn't kept", () => {
+    const { id } = library.createDoc();
+    library.load(id, "w");
+    const doc = new Y.Doc();
+    const secret = "deleted-paragraph-".repeat(200);
+    type(id, doc, secret);
+    let removal: Uint8Array = new Uint8Array();
+    doc.once("update", (u: Uint8Array) => {
+      removal = u;
+    });
+    doc.getText("t").delete(0, doc.getText("t").length);
+    library.append(id, "w", { origin: "local", update: removal });
+    type(id, doc, "kept");
+    const saved = library.saveVersion(id, { kind: "auto" });
+    const bytes = library.readVersion(id, saved.id);
+    expect(textOf(bytes)).toBe("kept");
+    expect(new TextDecoder().decode(bytes)).not.toContain("deleted-paragraph");
+    expect(saved.sizeBytes).toBeLessThan(secret.length);
+  });
+
+  test("a caller may pass the state; newest is by id, not by time", () => {
+    const { id } = library.createDoc();
+    const other = new Y.Doc();
+    other.getText("t").insert(0, "from the caller");
+    const saved = library.saveVersion(id, {
+      kind: "labelled",
+      label: "Before restore",
+      state: Y.encodeStateAsUpdate(other),
+    });
+    expect(saved.uptoSeq).toBe(0);
+    expect(textOf(library.readVersion(id, saved.id))).toBe("from the caller");
+    // The clock goes back (a clock change): order still follows ids.
+    clock.advance(-60_000);
+    const later = library.saveVersion(id, { kind: "labelled", label: "Later" });
+    expect(library.listVersions(id).map((v) => v.id)).toEqual([
+      later.id,
+      saved.id,
+    ]);
+    expect(
+      codeOf(() =>
+        library.saveVersion(id, {
+          kind: "auto",
+          state: new Uint8Array([1, 2, 3, 250]),
+        }),
+      ),
+    ).toBe("invalid_argument");
+  });
+
+  test("bytes are capped per version and per document", () => {
+    const { id } = library.createDoc();
+    const big = (bytes: number, seed: string) => {
+      const doc = new Y.Doc();
+      // Random text: Yjs stores it as is, so the state is about `bytes` long.
+      const random = new Uint8Array(bytes / 2);
+      crypto.getRandomValues(random);
+      doc.getText("t").insert(0, seed + Buffer.from(random).toString("hex"));
+      return Y.encodeStateAsUpdate(doc);
+    };
+    expect(
+      codeOf(() =>
+        library.saveVersion(id, {
+          kind: "auto",
+          state: big(MAX_VERSION_BYTES + 1024, "x"),
+        }),
+      ),
+    ).toBe("too_large");
+    const tenMiB = 10 * 1024 * 1024;
+    const saved: number[] = [];
+    for (let i = 0; i < 8; i++)
+      saved.push(
+        library.saveVersion(id, {
+          kind: i < 2 ? "labelled" : "auto",
+          ...(i < 2 ? { label: `L${i}` } : {}),
+          state: big(tenMiB, `v${i}`),
+        } as never).id,
+      );
+    const kept = library.listVersions(id);
+    const total = kept.reduce((sum, v) => sum + v.sizeBytes, 0);
+    expect(total).toBeLessThanOrEqual(VERSION_BUDGET_BYTES);
+    // The oldest automatic went first; the labelled ones stayed.
+    expect(kept.filter((v) => v.kind === "labelled")).toHaveLength(2);
+    expect(kept[0]?.id).toBe(saved.at(-1) as number);
+    expect(kept.some((v) => v.id === saved[2])).toBe(false);
+  });
+
+  test("the Updated marker's column is in format 3 (#274 stamps it)", () => {
+    const { id } = library.createDoc();
+    const raw = (
+      library as unknown as {
+        conn: { prepare(sql: string): { get(id: string): unknown } };
+      }
+    ).conn
+      .prepare("SELECT remote_changed_at FROM docs WHERE id = ?")
+      .get(id);
+    expect(raw).toEqual({ remote_changed_at: null });
+  });
+});
+
+describe("remote secrets after the #276 review", () => {
+  test("a pending share keeps its owner secret before anything uploads", () => {
+    const { id } = library.createDoc();
+    library.putRemote(sharedInput(id, { status: "pending" }));
+    expect(library.getRemote(id)?.status).toBe("pending");
+    expect(library.remoteSecrets(id)?.owner).toEqual(sealed(2));
+    expect(library.setRemoteStatus(id, "live", null).status).toBe("live");
+  });
+
+  test("one secret can be replaced or cleared, within the row's rules", () => {
+    const { id } = library.createDoc();
+    library.putRemote(sharedInput(id));
+    library.setRemoteSecret(id, "owner", sealed(9));
+    expect(library.remoteSecrets(id)?.owner).toEqual(sealed(9));
+    library.setRemoteSecret(id, "owner", null);
+    expect(library.getRemote(id)?.owner).toBe(false);
+    expect(codeOf(() => library.setRemoteSecret(id, "edit", null))).toBe(
+      "invalid_argument",
+    );
+    expect(
+      codeOf(() => library.setRemoteSecret(id, "sealed" as never, sealed(1))),
+    ).toBe("invalid_argument");
+    expect(
+      codeOf(() =>
+        library.setRemoteSecret(crypto.randomUUID(), "edit", sealed(1)),
+      ),
+    ).toBe("not_found");
+
+    const viewer = library.createDoc();
+    library.putRemote(
+      sharedInput(viewer.id, {
+        shareId: "4b0c5f0e-6a4b-4c1d-9e2f-3a4b5c6d7e8f",
+        role: "view",
+        status: "view_only",
+        secrets: { edit: null, view: sealed(3), owner: null },
+      }),
+    );
+    expect(
+      codeOf(() => library.setRemoteSecret(viewer.id, "owner", sealed(1))),
+    ).toBe("invalid_argument");
   });
 });
 

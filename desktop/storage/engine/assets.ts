@@ -373,8 +373,8 @@ function hasTable(db: SqliteDriver, name: string): boolean {
 }
 
 /**
- * Every asset hash the stored content names: one pass over each snapshot,
- * update row and version, read one at a time so a large library never sits in
+ * Every asset hash the stored content names: one pass over each snapshot
+ * and update row, plus each version's `assets` list, read one at a time so a large library never sits in
  * memory whole.
  */
 function storedRefs(db: SqliteDriver): Set<string> {
@@ -389,14 +389,12 @@ function storedRefs(db: SqliteDriver): Set<string> {
     const data = update.get(Number(row.seq))?.data;
     if (data instanceof Uint8Array) refsIn(data, found);
   }
-  // Format 3: an unpruned version keeps its images (image store §3.4).
-  if (hasTable(db, "versions")) {
-    const version = db.prepare("SELECT data FROM versions WHERE id = ?");
-    for (const row of db.prepare("SELECT id FROM versions").all()) {
-      const data = version.get(Number(row.id))?.data;
-      if (data instanceof Uint8Array) refsIn(data, found);
-    }
-  }
+  // Format 3: an unpruned version keeps its images (image store §3.4),
+  // read from its `assets` list, never its bytes.
+  if (hasTable(db, "versions"))
+    for (const row of db.prepare("SELECT assets FROM versions").all())
+      for (const hex of String(row.assets).split(","))
+        if (HEX.test(hex)) found.add(hex);
   return found;
 }
 

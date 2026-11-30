@@ -4,14 +4,20 @@
  * existing row is touched).
  *
  * - **`remotes`**: one row per document that is live, view-only, ended or
- *   removed (`lib/sync/doc-sync-state.ts` `persistedRemote`). Local
- *   documents, and a share that hasn't committed, have none. Secrets are
+ *   removed (`lib/sync/doc-sync-state.ts` `persistedRemote`), or `pending`:
+ *   a share the server minted but hasn't committed, written before any
+ *   upload so a crash can never lose its owner secret (main stops and
+ *   deletes it at the next start). Local documents have none. Secrets are
  *   stored **sealed by main** (`SecretStore`, `safeStorage`): the worker
  *   only ever sees opaque bytes. `(server, share_id)` is unique, so joining
  *   a document you already have finds it.
  * - **`versions`**: whole-document states, `INTEGER PRIMARY KEY` (plan
  *   Appendix A, P4.0). `auto` and `pre_wipe` share the automatic budget
- *   (14 per document), `labelled` has its own (20); see `versions.ts`.
+ *   (14 per document), `labelled` has its own (20), and bytes are capped
+ *   too; see `versions.ts`. `assets` lists each state's image hashes, so
+ *   pruning and GC never parse a state again.
+ * - **`docs.remote_changed_at`**: when a `remote` update was last appended,
+ *   for P4.8's Updated marker (#274 stamps it).
  *
  * Both cascade from `docs`: purging a document deletes its secrets and
  * versions with it (SEC-005's WAL truncate covers the pages).
@@ -31,7 +37,7 @@ CREATE TABLE remotes (
     CHECK (length(share_id) = 36 AND share_id NOT GLOB '*[^0-9a-f-]*'),
   role TEXT NOT NULL CHECK (role IN ('edit', 'view')),
   status TEXT NOT NULL
-    CHECK (status IN ('live', 'paused', 'view_only', 'ended', 'removed')),
+    CHECK (status IN ('pending', 'live', 'paused', 'view_only', 'ended', 'removed')),
   status_reason TEXT,
   edit_secret BLOB,
   view_secret BLOB,
@@ -52,10 +58,13 @@ CREATE TABLE versions (
   upto_seq INTEGER NOT NULL CHECK (upto_seq >= 0),
   size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
   data BLOB NOT NULL,
+  assets TEXT NOT NULL DEFAULT '',
   CHECK ((kind = 'labelled') = (label IS NOT NULL))
 ) STRICT;
 
-CREATE INDEX versions_doc ON versions(doc_id, kind, created_at);
+CREATE INDEX versions_doc ON versions(doc_id, id);
+
+ALTER TABLE docs ADD COLUMN remote_changed_at INTEGER;
 `;
 
 export const FORMAT_3_STEP: FormatStep = {

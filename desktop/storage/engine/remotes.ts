@@ -18,6 +18,7 @@ import { transaction } from "./sql";
 
 export type RemoteRole = "edit" | "view";
 export type RemoteStatus =
+  | "pending"
   | "live"
   | "paused"
   | "view_only"
@@ -26,6 +27,7 @@ export type RemoteStatus =
 
 /** The reasons `paused` and `ended` rows carry (busy is never stored). */
 const REASONS: Readonly<Record<RemoteStatus, readonly string[] | null>> = {
+  pending: null,
   live: null,
   view_only: null,
   removed: null,
@@ -240,6 +242,43 @@ export function remoteSecrets(
     view: blob(row.view_secret),
     owner: blob(row.owner_secret),
   };
+}
+
+export type SecretKind = "edit" | "view" | "owner";
+
+const SECRET_COLUMNS: Readonly<Record<SecretKind, string>> = {
+  edit: "edit_secret",
+  view: "view_secret",
+  owner: "owner_secret",
+};
+
+/**
+ * Replaces one sealed secret of an existing remote (`SecretStore.put`), or
+ * clears it with null. The row's CHECKs still hold: a view role can't gain
+ * an edit or owner secret. `not_found` without a row.
+ */
+export function setRemoteSecret(
+  db: SqliteDriver,
+  docId: string,
+  kind: SecretKind,
+  sealed: Uint8Array | null,
+  now: number,
+): void {
+  if (!Object.hasOwn(SECRET_COLUMNS, kind))
+    throw new StorageError("invalid_argument", "bad secret kind");
+  checkSecret(sealed);
+  const row = getRemote(db, docId);
+  if (!row) throw new StorageError("not_found", "no such remote");
+  if (row.role === "view" && kind !== "view" && sealed !== null)
+    throw new StorageError(
+      "invalid_argument",
+      "a view role holds no edit or owner secret",
+    );
+  if (sealed === null && kind === row.role)
+    throw new StorageError("invalid_argument", "a role needs its own secret");
+  db.prepare(
+    `UPDATE remotes SET ${SECRET_COLUMNS[kind]} = ?, modified_at = ? WHERE doc_id = ?`,
+  ).run(sealed, now, docId);
 }
 
 /** The document is Local again (Stop sharing, Keep as Local): its secrets go too. */

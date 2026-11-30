@@ -488,6 +488,10 @@ export function syncStateFromRemote(
 ): SyncState {
   if (row === null) return LOCAL;
   switch (row.status) {
+    case "pending":
+      // A share that never committed: main stops and deletes it at start.
+      // Nothing was published, so the document is Local.
+      return LOCAL;
     case "live":
       return CONNECTING;
     case "view_only":

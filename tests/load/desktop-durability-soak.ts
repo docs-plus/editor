@@ -52,6 +52,7 @@ import { updatesInvariant } from "@/desktop/storage/engine/migrations";
 import {
   MAX_AUTO_VERSIONS,
   MAX_LABELLED_VERSIONS,
+  VERSION_BUDGET_BYTES,
 } from "@/desktop/storage/engine/versions";
 import { createNodeHost } from "@/desktop/storage/node-host";
 import {
@@ -769,10 +770,14 @@ async function caseT8(): Promise<CaseResult> {
       failures.push(
         `document ${id} keeps ${automatic} automatic and ${labelled} labelled versions`,
       );
+    const bytes = versions.reduce((sum, v) => sum + v.sizeBytes, 0);
+    if (bytes > VERSION_BUDGET_BYTES)
+      failures.push(`document ${id} keeps ${bytes} B of versions`);
   }
   // Growth: the year's text is small next to the seed; the library must not
   // keep history it no longer needs. Versions are history it does need,
-  // bounded by their count limits above, so they are left out here.
+  // bounded by their count and byte limits above, so they are left out here
+  // and reported on their own.
   const versionBytes = [...watched.keys()]
     .filter((id) => ids.includes(id))
     .flatMap((id) => library.listVersions(id))
@@ -838,7 +843,7 @@ async function caseT8(): Promise<CaseResult> {
   return {
     name: "T8",
     pass: failures.length === 0,
-    summary: `${days} days, ${appends} appends, ${compactions} compactions, ${versionsSaved} version saves, ${trashed} trashed; ${(seededBytes / 1048576).toFixed(0)} → ${(stats.bytes / 1048576).toFixed(0)} MB; ${dailies.length} daily copies (bun inline median ${copyMedian.toFixed(0)} ms, max ${copyMax.toFixed(0)} ms)${comparison ? `; batched copy on node:sqlite ${comparison.batchedMs?.toFixed(0)} ms, ${(comparison.batchedBytes / 1048576).toFixed(1)} MB vs VACUUM INTO ${comparison.vacuumMs.toFixed(0)} ms, ${(comparison.vacuumBytes / 1048576).toFixed(1)} MB` : ""}; ${liveDocs} documents: worker ready ${toWorkerReady.toFixed(0)} ms and sidebar rows ${toSidebar.toFixed(0)} ms after process start (median of 5; §10 ${budget.workerReadyMs} / ${budget.sidebarMs} ms; excludes renderer IPC and paint); unclean-exit open with quick_check ${unclean ? unclean.openMs.toFixed(0) : "n/a"} ms`,
+    summary: `${days} days, ${appends} appends, ${compactions} compactions, ${versionsSaved} version saves (${(versionBytes / 1048576).toFixed(1)} MB kept), ${trashed} trashed; ${(seededBytes / 1048576).toFixed(0)} → ${(stats.bytes / 1048576).toFixed(0)} MB; ${dailies.length} daily copies (bun inline median ${copyMedian.toFixed(0)} ms, max ${copyMax.toFixed(0)} ms)${comparison ? `; batched copy on node:sqlite ${comparison.batchedMs?.toFixed(0)} ms, ${(comparison.batchedBytes / 1048576).toFixed(1)} MB vs VACUUM INTO ${comparison.vacuumMs.toFixed(0)} ms, ${(comparison.vacuumBytes / 1048576).toFixed(1)} MB` : ""}; ${liveDocs} documents: worker ready ${toWorkerReady.toFixed(0)} ms and sidebar rows ${toSidebar.toFixed(0)} ms after process start (median of 5; §10 ${budget.workerReadyMs} / ${budget.sidebarMs} ms; excludes renderer IPC and paint); unclean-exit open with quick_check ${unclean ? unclean.openMs.toFixed(0) : "n/a"} ms`,
     details: {
       days,
       docs: liveDocs,

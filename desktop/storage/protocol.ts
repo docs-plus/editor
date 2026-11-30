@@ -28,7 +28,11 @@ import type {
   IndexChange,
   SidebarSnapshot,
 } from "./engine/library-index";
-import type { PutRemoteInput, RemoteStatus } from "./engine/remotes";
+import type {
+  PutRemoteInput,
+  RemoteStatus,
+  SecretKind,
+} from "./engine/remotes";
 import type { SaveVersionInput } from "./engine/versions";
 
 /** The result of a `Library` method, as a reply carries it. */
@@ -191,6 +195,10 @@ export type StorageOps = {
     result: Out<"setRemoteStatus">;
   };
   remoteSecrets: { args: { docId: string }; result: Out<"remoteSecrets"> };
+  setRemoteSecret: {
+    args: { docId: string; kind: SecretKind; sealed: Uint8Array | null };
+    result: null;
+  };
   deleteRemote: { args: { docId: string }; result: boolean };
   saveVersion: {
     args: { docId: string; input: SaveVersionInput };
@@ -418,6 +426,12 @@ function run(library: Library, request: StorageRequest): unknown {
       );
     case "remoteSecrets":
       return library.remoteSecrets(request.args.docId);
+    case "setRemoteSecret":
+      return library.setRemoteSecret(
+        request.args.docId,
+        request.args.kind,
+        request.args.sealed,
+      );
     case "deleteRemote":
       return library.deleteRemote(request.args.docId);
     case "saveVersion":
