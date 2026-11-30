@@ -30,12 +30,13 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * The D23 editor-chunk ledger (desktop details spec §1 rule 5): every line
  * the desktop, library and v1 feature work may add to this chunk, each
  * measured in its PR. While D41's conditional 80 B undo line is
- * unconfirmed the total is 2,360 B (1,580 B, plus P2.1c's 275 B sandbox
+ * unconfirmed the total is 2,396 B (1,580 B, plus P2.1c's 275 B sandbox
  * DocSession line, K14, #134's 198 B status-chip boundary line,
  * P2.12's 152 B Markdown paste hook and the bubble and quick insert
  * work's 26 B, owner-approved 2026-11-22, P2.9c-2's 11 B page
- * controls, OF2's 14 B and P2.6b's 104 B image-store host seam); if
- * spike M18 confirms it, this becomes 2,440 B with no further approval.
+ * controls, OF2's 14 B, P2.6b's 104 B image-store host seam and
+ * P2.6c's 36 B inline-image watch); if spike M18 confirms it, this
+ * becomes 2,476 B with no further approval.
  * P4.10's
  * 420 B line (in the details spec) is added by its own PR.
  *
@@ -57,7 +58,9 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * (measured 80316bf 394,540 → 394,554 B), P2.6b image-store host 104
  * (the `images` option: the host's media kit and upload in place of the
  * sandbox's, and the paste listener taking them; measured on bcaf3d6,
- * integrate/wave-1-batch, 394,550 → 394,654 B).
+ * integrate/wave-1-batch, 394,550 → 394,654 B), P2.6c inline-image
+ * watch 36 (the editor starts the host's `watch` once bound, gated by
+ * WriteGate and the schema guard; 394,654 → 394,690 B).
  *
  * #168 security allowlist: +145 B (84a9458 → +16,130 B; #168 → +16,275 B).
  * A security exemption, coordinator-approved 2026-11-22, outside the
@@ -67,7 +70,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - LK1 `linkHost` pass-through: −3 B of its 60 B line (1e535b4 →
  *   +16,527 B; LK1 → +16,524 B; `DocumentEditor` spreads its props).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 2_360;
+export const EDITOR_CHUNK_LEDGER_BYTES = 2_396;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
