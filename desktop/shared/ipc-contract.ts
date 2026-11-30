@@ -30,6 +30,7 @@ import {
   opt,
   safeId,
   str,
+  unique,
   uuid,
 } from "./guard";
 import {
@@ -83,9 +84,9 @@ const appendRecord = ((value: unknown) =>
 const empty = obj({});
 const byId = obj({ id: safeId });
 const keys = obj({
-  keys: arr(
-    obj({ id: safeId, key: str(MAX_SORT_KEY_LENGTH) }),
-    MAX_LIBRARY_ITEMS,
+  keys: unique(
+    arr(obj({ id: safeId, key: str(MAX_SORT_KEY_LENGTH) }), MAX_LIBRARY_ITEMS),
+    (entry) => entry.id,
   ),
 });
 const viewColumn = nullable(str(MAX_VIEW_COLUMN_LENGTH));
@@ -137,9 +138,12 @@ const libraryCalls = {
   },
   "index.moveItems": {
     req: obj({
-      items: arr(
-        obj({ kind: oneOf(["doc", "folder"] as const), id: safeId }),
-        MAX_LIBRARY_ITEMS,
+      items: unique(
+        arr(
+          obj({ kind: oneOf(["doc", "folder"] as const), id: safeId }),
+          MAX_LIBRARY_ITEMS,
+        ),
+        (item) => `${item.kind}:${item.id}`,
       ),
       folderId: nullable(safeId),
     }),
@@ -185,7 +189,7 @@ const libraryCalls = {
     res: null as unknown,
   },
   "index.snippets": {
-    req: obj({ ids: arr(safeId, MAX_SNIPPET_IDS) }),
+    req: obj({ ids: unique(arr(safeId, MAX_SNIPPET_IDS), (id) => id) }),
     res: null as unknown,
   },
   "index.searchTitles": { req: query, res: null as unknown },

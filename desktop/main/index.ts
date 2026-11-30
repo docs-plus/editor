@@ -198,6 +198,7 @@ function start(): void {
     },
     onFlushed: (windowId, requestId) =>
       quit.confirmFlushed(windowId, requestId),
+    log: (event, fields) => diagnostics.log(event, fields),
     openWindow: async (_windowId, docId) => {
       const outcome = await openDocFromLink(docId, {
         ...linkDeps,

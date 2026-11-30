@@ -19,7 +19,11 @@ import {
   LIBRARY_OPS,
   type TinydocyBridge,
 } from "@/desktop/shared/ipc-contract";
-import { MAX_LIBRARY_ITEMS } from "@/desktop/shared/limits";
+import {
+  LIBRARY_BUDGET_UNITS,
+  LIBRARY_BUDGET_WINDOW_MS,
+  MAX_LIBRARY_ITEMS,
+} from "@/desktop/shared/limits";
 import {
   createIpcLibraryCall,
   IPC_LIBRARY_CHANNELS,
@@ -32,7 +36,10 @@ const REFUSED = {
   error: { code: "invalid_argument", retryable: false },
 } as const;
 
-function setup(openWindow?: (w: number, docId: string) => Promise<boolean>) {
+function setup(
+  openWindow?: (w: number, docId: string) => Promise<boolean>,
+  now?: () => number,
+) {
   const seen: Array<{ op: string; args: unknown }> = [];
   const call = (async (op: string, args: unknown) => {
     seen.push({ op, args });
@@ -45,6 +52,7 @@ function setup(openWindow?: (w: number, docId: string) => Promise<boolean>) {
     windowDoc: () => null,
     build: "test-build",
     openWindow,
+    now,
   });
   return { handlers, seen };
 }
@@ -126,6 +134,71 @@ describe("library channels", () => {
       expect(answer).toEqual(REFUSED);
     }
     expect(seen).toEqual([]);
+  });
+
+  test("a request names at most 10,000 rows, each once", () => {
+    expect(MAX_LIBRARY_ITEMS).toBe(10_000);
+    const ids = Array.from({ length: 3 }, () => crypto.randomUUID());
+    const move = calls["index.moveItems"].req;
+    const items = ids.map((itemId) => ({ kind: "doc", id: itemId }));
+    expect(move({ items, folderId: null })).toBe(true);
+    // One folder named twice: the 19 s flood the review measured.
+    expect(
+      move({
+        items: [...items, { kind: "doc", id: ids[0] }],
+        folderId: null,
+      }),
+    ).toBe(false);
+    // The same id as a document and as a folder are two rows.
+    expect(
+      move({
+        items: [...items, { kind: "folder", id: ids[0] }],
+        folderId: null,
+      }),
+    ).toBe(true);
+    for (const channel of ["index.setPinKeys", "index.setSortKeys"] as const) {
+      const g = calls[channel].req;
+      expect(g({ keys: [{ id, key: "a" }] })).toBe(true);
+      expect(
+        g({
+          keys: [
+            { id, key: "a" },
+            { id, key: "b" },
+          ],
+        }),
+      ).toBe(false);
+    }
+    expect(calls["index.snippets"].req({ ids: [id, id] })).toBe(false);
+  });
+
+  test("each window has a budget of library calls, by rows", async () => {
+    let clock = 1_000;
+    const { handlers, seen } = setup(undefined, () => clock);
+    const keys = (count: number) =>
+      Array.from({ length: count }, (_, at) => ({
+        id: `d-${at}`,
+        key: `m${at}`,
+      }));
+    // Two full renumbers fit the budget; the third is refused, as is
+    // every call after it until the window ends.
+    for (let round = 0; round < 2; round++)
+      expect(
+        (await handlers["index.setSortKeys"](A, { keys: keys(10_000) })).ok,
+      ).toBe(true);
+    expect(LIBRARY_BUDGET_UNITS).toBe(20_000);
+    const refused = {
+      ok: false,
+      error: { code: "rate_limited", retryable: true },
+    } as const;
+    expect(await handlers["index.setSortKeys"](A, { keys: keys(1) })).toEqual(
+      refused,
+    );
+    expect(await handlers["index.sidebar"](A, {})).toEqual(refused);
+    // Another window has its own budget.
+    expect((await handlers["index.sidebar"](2, {})).ok).toBe(true);
+    clock += LIBRARY_BUDGET_WINDOW_MS;
+    expect((await handlers["index.sidebar"](A, {})).ok).toBe(true);
+    expect(seen.filter((entry) => entry.op === "setSortKeys")).toHaveLength(2);
   });
 
   test("the guards accept what RpcLibraryIndex sends", () => {

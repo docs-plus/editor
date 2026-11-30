@@ -11,6 +11,8 @@ export const ERROR_CODES = {
   invalid_argument: { retryable: false },
   forbidden: { retryable: false },
   build_mismatch: { retryable: false },
+  /** A window spent its budget of library calls (`index.*`) for now. */
+  rate_limited: { retryable: true },
   // Storage
   not_found: { retryable: false },
   already_open: { retryable: false },

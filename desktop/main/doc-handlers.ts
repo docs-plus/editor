@@ -21,7 +21,12 @@ import {
   LIBRARY_OPS,
   type LibraryChannel,
 } from "../shared/ipc-contract";
+import {
+  LIBRARY_BUDGET_UNITS,
+  LIBRARY_BUDGET_WINDOW_MS,
+} from "../shared/limits";
 import type { StorageOp, StorageOps } from "../storage/protocol";
+import { FixedWindowLimiter } from "./rate-limit";
 import type { OpenDocRegistry } from "./registry";
 
 export type StorageCall = <K extends StorageOp>(
@@ -52,12 +57,30 @@ export type DocHandlerDeps = {
    * document is gone, or the window asked too often).
    */
   openWindow?: (windowId: number, docId: string) => Promise<boolean>;
+  /** The clock of the library budget (tests pass their own). */
+  now?: () => number;
+  /** Diagnostics: a window ran out of its library budget (once a window). */
+  log?: (event: string, fields?: Record<string, number>) => void;
 };
 
 export type DocHandler = (
   windowId: number,
   raw: unknown,
 ) => Promise<IpcResult<unknown>>;
+
+/**
+ * What a library call costs against its window's budget: the rows it
+ * names (a move's items, a renumber's keys, a snippet request's ids),
+ * at least 1. Its guard already capped them.
+ */
+export function libraryCost(args: unknown): number {
+  const record = args as Record<string, unknown>;
+  for (const field of ["items", "keys", "ids"]) {
+    const list = record[field];
+    if (Array.isArray(list)) return Math.max(1, list.length);
+  }
+  return 1;
+}
 
 /** The storage worker's owner id for a window. */
 export const ownerOf = (windowId: number) => `w${windowId}`;
@@ -134,17 +157,34 @@ function createRawHandlers(
     registry.holds(docId, windowId) ? null : fail("forbidden");
 
   /**
-   * The library port (`index.<op>`): the guard ran, so the arguments go to
-   * storage op `<op>` as they are. Metadata only: content writes stay
-   * behind the registry (`doc.*`), and the engine refuses a purge of an
-   * open document itself (`document_open`).
+   * Each window's library budget: the worker is one thread, and every
+   * window's saves wait behind a long library call, so no window may keep
+   * it busy (a quit flush has 3 s). Idle windows' buckets are pruned.
+   */
+  const budget = new FixedWindowLimiter(
+    LIBRARY_BUDGET_UNITS,
+    LIBRARY_BUDGET_WINDOW_MS,
+    deps.now,
+  );
+
+  /**
+   * The library port (`index.<op>`): the guard ran and the window has
+   * budget left, so the arguments go to storage op `<op>` as they are.
+   * Metadata only: content writes stay behind the registry (`doc.*`), and
+   * the engine refuses to purge an open document or one not in Trash.
    */
   const library = Object.fromEntries(
     (Object.keys(LIBRARY_OPS) as LibraryChannel[]).map((channel) => [
       channel,
-      typed(channel, async (_windowId, args) =>
-        forward(() => call(LIBRARY_OPS[channel], args as never)),
-      ),
+      typed(channel, async (windowId, args) => {
+        const verdict = budget.take(windowId, libraryCost(args));
+        if (verdict !== "ok") {
+          if (verdict === "first_drop")
+            deps.log?.("library_rate_limited", { window: windowId });
+          return fail("rate_limited");
+        }
+        return forward(() => call(LIBRARY_OPS[channel], args as never));
+      }),
     ]),
   ) as Record<LibraryChannel, DocHandler>;
 
