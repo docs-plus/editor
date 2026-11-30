@@ -17,6 +17,8 @@
  * - `TINYDOCY_UPDATE_TEST_FEED`: the update feed a spec serves (P3.3);
  *   without it a test build never checks for updates.
  * - `TINYDOCY_UPDATE_TEST_KEY`: the Linux manifest key that feed signs with.
+ * - `TINYDOCY_UPDATE_MANUAL_ONLY=1`: no automatic update checks; only the
+ *   ones a spec asks for, so it can count requests without racing a timer.
  */
 declare const __TINYDOCY_TEST_HOOKS__: boolean | undefined;
 
@@ -29,6 +31,7 @@ export type TestHooks = {
   rateWindowMs: number | undefined;
   updateTestFeed: string | undefined;
   updateTestKey: string | undefined;
+  updateManualOnly: boolean;
 };
 
 export const testHooks: TestHooks | null =
@@ -45,6 +48,7 @@ export const testHooks: TestHooks | null =
             : undefined,
         updateTestFeed: process.env.TINYDOCY_UPDATE_TEST_FEED || undefined,
         updateTestKey: process.env.TINYDOCY_UPDATE_TEST_KEY || undefined,
+        updateManualOnly: process.env.TINYDOCY_UPDATE_MANUAL_ONLY === "1",
       }
     : null;
 

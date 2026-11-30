@@ -549,7 +549,9 @@ function start(): void {
     void storageReady
       .then(() => prefs.load())
       .catch(() => undefined)
-      .then(() => updates?.start());
+      .then(() => {
+        if (!testHooks?.updateManualOnly) updates?.start();
+      });
     if (app.isPackaged && process.platform === "win32")
       // `"…\TinyDocy.exe" -- "%1"`: the link is always last and after
       // `--`, so it can never be read as a switch (SEC-001).
