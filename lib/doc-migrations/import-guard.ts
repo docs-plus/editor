@@ -22,6 +22,7 @@ import * as Y from "yjs";
 import {
   isAllowedMarkKey,
   isAllowedNodeName,
+  LIBRARY_NODE_NAMES,
   markNameFromKey,
 } from "@/lib/schema-names";
 
@@ -74,7 +75,8 @@ export function checkImport(
       if (
         content instanceof Y.ContentType &&
         content.type instanceof Y.XmlElement &&
-        !isAllowedNodeName(content.type.nodeName)
+        !isAllowedNodeName(content.type.nodeName) &&
+        !LIBRARY_NODE_NAMES.has(content.type.nodeName)
       )
         note(content.type.nodeName);
       else if (

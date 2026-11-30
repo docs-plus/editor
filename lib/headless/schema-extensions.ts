@@ -24,6 +24,7 @@ import { FastTableOfContents } from "@/extensions/table-of-contents/fast-table-o
 import { FontSize, TextColor } from "@/extensions/text-style-marks";
 import { TitleDocument } from "@/extensions/title-document";
 import { TokenHighlight } from "@/extensions/token-highlight";
+import { DocChipNode } from "@/lib/links/doc-chip-node";
 
 import {
   MARKDOWN_RENDER_OVERRIDES,
@@ -198,5 +199,8 @@ export function buildHeadlessSchemaExtensions(): AnyExtension[] {
     TableKit.configure({ table: false }),
     TextColor,
     FontSize,
+    // Library documents' smart chips (search-linking §4.2a): the host
+    // editor's schema, so export, derive and IM1 read documents with chips.
+    DocChipNode,
   ];
 }
