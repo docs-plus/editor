@@ -9,6 +9,21 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Smart quotes by script: « » in Arabic-script text
+
+#### Added
+
+- **Editor:** with smart quotes on, a `"` typed in Arabic-script text
+  (Persian, Arabic, Urdu) becomes « or », following the block's first
+  letter (languages design §6.5). An empty line takes the script of the
+  text before it, so a Persian line can open with «, and a closing mark
+  matches the open one before it, so «Next.js» pairs up. Hebrew and Latin
+  text keep “ ”, single quotes are unchanged in every script, and English
+  typing is unchanged except after a typed « (`<<`), which now closes
+  with ». Editor chunk group +218 B gz (ledger line recorded).
+
+**Deploy:** none.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed

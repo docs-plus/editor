@@ -119,6 +119,28 @@ test.describe("right-to-left blocks", () => {
     );
   });
 
+  test("smart quotes follow the script: « » in Persian, “ ” in English and Hebrew (§6.5)", async ({
+    page,
+  }) => {
+    await openDoc(page, paragraph("English first"), paragraph("שלום"));
+    await caretAtEndOf(page, "English first");
+    await page.keyboard.type(' "a"');
+    await caretAtEndOf(page, "שלום");
+    await page.keyboard.type(' "b"');
+    // An empty line after Persian takes its script before its first letter.
+    await page.keyboard.press("Enter");
+    await page.keyboard.type(`${PERSIAN} "c"`);
+    await page.keyboard.press("Enter");
+    await page.keyboard.type('"Next.js" است');
+
+    await expect(page.locator(".tiptap > p")).toHaveText([
+      "English first “a”",
+      "שלום “b”",
+      `${PERSIAN} «c»`,
+      "«Next.js» است",
+    ]);
+  });
+
   test("Right to left from the Align menu stores an override; Automatic clears it", async ({
     page,
   }) => {

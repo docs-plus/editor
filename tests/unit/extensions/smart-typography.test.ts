@@ -91,3 +91,75 @@ describe("smart quotes gate (Q2)", () => {
     expect(block(editor)).toBe('x "y" --');
   });
 });
+
+describe("quotes by script (languages design §6.5)", () => {
+  const PERSIAN = "سلام";
+  const ARABIC = "مرحبا";
+  const HEBREW = "שלום";
+
+  it("types « » after Arabic-script text, Persian and Arabic", () => {
+    for (const text of [PERSIAN, ARABIC]) {
+      editor?.destroy();
+      editor = editorWith(doc(paragraph(text)));
+      type(editor, ' "b"');
+      expect(block(editor)).toBe(`${text} «b»`);
+    }
+  });
+
+  it("keeps “ ” in Hebrew and Latin text", () => {
+    for (const text of [HEBREW, "a"]) {
+      editor?.destroy();
+      editor = editorWith(doc(paragraph(text)));
+      type(editor, ' "b"');
+      expect(block(editor)).toBe(`${text} “b”`);
+    }
+  });
+
+  it("goes by the block's first letter, not the one before the caret", () => {
+    editor = editorWith(doc(paragraph(`a ${PERSIAN}`)));
+    type(editor, ' "b"');
+    expect(block(editor)).toBe(`a ${PERSIAN} “b”`);
+    editor.destroy();
+    editor = editorWith(doc(paragraph(`۱۲ ${PERSIAN} a`)));
+    type(editor, ' "b"');
+    expect(block(editor)).toBe(`۱۲ ${PERSIAN} a «b»`);
+  });
+
+  it("leaves single quotes and the other rules as they are", () => {
+    editor = editorWith(doc(paragraph(PERSIAN)));
+    type(editor, " 'b' --");
+    expect(block(editor)).toBe(`${PERSIAN} ‘b’ —`);
+  });
+
+  it("takes the earlier block's script in an empty block", () => {
+    editor = createTestEditor({
+      extensions: [...DEFAULT_EXTENSIONS, SmartTypography],
+      content: doc(paragraph(PERSIAN)) as never,
+    });
+    const end =
+      editor.state.doc.child(0).nodeSize +
+      editor.state.doc.child(1).nodeSize -
+      1;
+    editor.commands.setTextSelection(end);
+    editor.commands.splitBlock();
+    type(editor, '"b"');
+    expect(editor.state.doc.child(2).textContent).toBe("«b»");
+  });
+
+  it("closes with the mark that opened, in any script", () => {
+    editor = editorWith(doc(paragraph(PERSIAN)));
+    type(editor, ' "Next.js" "b"');
+    expect(block(editor)).toBe(`${PERSIAN} «Next.js» «b»`);
+    editor.destroy();
+    editor = editorWith(doc(paragraph("a")));
+    type(editor, ` "${PERSIAN}" "b"`);
+    expect(block(editor)).toBe(`a “${PERSIAN}” “b”`);
+  });
+
+  it("keeps straight quotes when the setting is off", () => {
+    editor = editorWith(doc(paragraph(PERSIAN)));
+    document.documentElement.dataset.smartQuotes = "off";
+    type(editor, ' "b"');
+    expect(block(editor)).toBe(`${PERSIAN} "b"`);
+  });
+});
