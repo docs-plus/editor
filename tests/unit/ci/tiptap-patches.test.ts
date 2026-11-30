@@ -1,0 +1,114 @@
+import { describe, expect, it } from "bun:test";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+/**
+ * The Tiptap packages carry three patches (`patchedDependencies`):
+ *
+ * - `@tiptap/core`: `parseIndentedBlocks` finds the next non-blank line
+ *   once instead of copying the rest of the lines for every blank one
+ *   (linear Markdown paste, `lib/markdown`).
+ * - `@tiptap/markdown`: `parseHTMLToken` builds one schema per manager
+ *   instead of one per inline HTML token.
+ * - `@tiptap/y-tiptap`: a transaction appended to one with
+ *   `addToHistory: false` stays out of the Yjs undo history.
+ *
+ * `bun update` never moves a patched package ("kept … (patched)") and
+ * exits 0, so a Tiptap bump would silently leave it behind. Each bump
+ * re-makes the patches with `bun patch` on the new version (or drops one
+ * upstream fixed).
+ */
+const root = join(import.meta.dir, "..", "..", "..");
+const readJson = (path: string) =>
+  JSON.parse(readFileSync(join(root, path), "utf8")) as Record<string, unknown>;
+
+const pkg = readJson("package.json") as {
+  dependencies: Record<string, string>;
+  patchedDependencies: Record<string, string>;
+};
+
+/** Present only in the patched dist (both builds). */
+const MARKERS: Record<string, { files: string[]; marker: string }> = {
+  "@tiptap/core": {
+    files: ["dist/index.js", "dist/index.cjs"],
+    marker: "const nextNonEmpty = nextNonBlank[i];",
+  },
+  "@tiptap/markdown": {
+    files: ["dist/index.js", "dist/index.cjs"],
+    marker:
+      "if (!this.htmlSchema) this.htmlSchema = getSchema(this.baseExtensions);",
+  },
+  "@tiptap/y-tiptap": {
+    files: ["dist/index.js", "dist/index.cjs"],
+    marker:
+      'tr.getMeta("appendedTransaction")?.getMeta("addToHistory") !== false',
+  },
+};
+
+const nameOf = (key: string) => key.slice(0, key.lastIndexOf("@"));
+const versionOf = (key: string) => key.slice(key.lastIndexOf("@") + 1);
+
+const tiptapPatches = Object.keys(pkg.patchedDependencies).filter((key) =>
+  key.startsWith("@tiptap/"),
+);
+
+describe("Tiptap patches", () => {
+  it("covers every patched Tiptap package", () => {
+    expect(tiptapPatches.map(nameOf).sort()).toEqual(
+      Object.keys(MARKERS).sort(),
+    );
+  });
+
+  for (const key of tiptapPatches) {
+    const name = nameOf(key);
+    const version = versionOf(key);
+
+    it(`${key}: the range, the install and the patch file agree`, () => {
+      // The range starts at the patched version, so a bump has to move
+      // the patch with it.
+      expect(pkg.dependencies[name]).toBe(`^${version}`);
+      expect(pkg.patchedDependencies[key]).toBe(
+        `patches/${name.replace("/", "%2F")}@${version}.patch`,
+      );
+      expect(existsSync(join(root, pkg.patchedDependencies[key]))).toBe(true);
+      expect(readJson(`node_modules/${name}/package.json`).version).toBe(
+        version,
+      );
+    });
+
+    it(`${key}: is applied to both builds`, () => {
+      const { files, marker } = MARKERS[name];
+      for (const file of files) {
+        const source = readFileSync(
+          join(root, "node_modules", name, file),
+          "utf8",
+        );
+        // The CJS build calls core through `(0, _tiptap_core.getSchema)`.
+        expect(
+          source.includes(marker) ||
+            source.includes(
+              marker.replace("getSchema(", "(0, _tiptap_core.getSchema)("),
+            ),
+        ).toBe(true);
+      }
+    });
+  }
+
+  it("leaves no Tiptap package behind: all but y-tiptap share one version", () => {
+    const scope = join(root, "node_modules", "@tiptap");
+    const versions = new Set(
+      readdirSync(scope)
+        .filter((dir) => dir !== "y-tiptap")
+        .map(
+          (dir) =>
+            readJson(`node_modules/@tiptap/${dir}/package.json`)
+              .version as string,
+        ),
+    );
+    expect([...versions]).toEqual([
+      versionOf(
+        tiptapPatches.find((key) => key.startsWith("@tiptap/core@")) ?? "",
+      ),
+    ]);
+  });
+});
