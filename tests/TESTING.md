@@ -179,7 +179,7 @@ Binary search for the heading count ceiling where ProseMirror transaction time e
 
 ## Layer 2: E2E Tests (Playwright)
 
-Browser-based feature verification using Chromium (and, by hand, WebKit). Tests interact with the real editor via the `EditorPage` page object model.
+Browser-based feature verification using Chromium, Firefox (nightly) and, by hand, WebKit. Tests interact with the real editor via the `EditorPage` page object model.
 
 ```bash
 make test-e2e
@@ -203,6 +203,24 @@ What WebKit does differently, and how the specs handle it:
 - **Collapsed ranges measure 0×0**: measure the caret with `view.coordsAtPos`, not a DOM range.
 - **PageDown from a focused button scrolls nothing.**
 - **A loaded stylesheet stays inactive while another is still loading.** WebKit leaves it out of `document.styleSheets` (and off the page) until every pending `<link>` has loaded or failed, so a lazy chunk's CSS can apply a moment after its import resolved. Lazy surfaces (the phone bar, every `lazySurface`, the palette) therefore wait for `stylesApplied()` (`lib/styles-applied.ts`: every loaded sheet applies, or 1.5 s) before their first render; `mobile-bar-lazy-css.spec.ts` covers it. A Playwright screenshot in WebKit activates pending sheets, so it cannot show such a frame: sample `getComputedStyle` per animation frame instead.
+
+### Firefox (Gecko)
+
+The `firefox` project (test strategy Q7, the only one) runs the chromium suite in Firefox, except the phone bar's `mobile-bar*` specs: Playwright's Firefox cannot emulate a phone (`isMobile`, a meta viewport), and phones run on Chromium and WebKit. Other specs with an `isMobile` describe still run there, but Firefox ignores `isMobile`, so they check touch at a narrow viewport, not phone behaviour. The nightly workflow runs it in 4 shards on the 03:41 run only (`firefox` in `nightly.yml`). It is **informational until it has a green week**: the job has `continue-on-error`, so a red shard leaves the night green, and `scripts/nightly-streak.ts` lists it in `INFORMATIONAL_JOBS` so it never decides a streak day; remove both together. Run it by hand before a change that touches selection, focus, paste or right-to-left text:
+
+```bash
+bun playwright install firefox   # once
+CI= bun playwright test --project=firefox --workers=3
+```
+
+What Firefox does differently, and how the specs handle it:
+
+- **No DevTools protocol or clipboard permissions, and forced colours checked in Chromium only.** The same skips as WebKit ("CDP only", `NO_FORCED_COLOURS`: Gecko maps forced colours its own way, which axe's contrast check misreads), plus the clipboard-permission copy test and the IME specs that drive composition through CDP.
+- **Playwright's Gecko build segfaults on some role queries.** Reading named groups in an open menu or the palette through the role engine (`getByRole("group", { name }).getByRole("option").evaluateAll(...)`) crashes the content process ("Page crashed"); plain DOM reads don't. The affected cases (the palette's two axe tests and its rows test, the ⋯ menu's groups test, and the phone Page sheet in `page-popover.spec.ts`) skip with `GECKO_ROLE_CRASH` (`helpers/a11y.ts`) until Playwright fixes it.
+- **Rounded corners hit-test strictly.** A click just outside a rounded panel lands on its parent. That found a real bug: the selection bubble's root let such a click take focus out of the editor. `selection-bubble.spec.ts` gates the fix on Chromium by dispatching the mousedown on the root.
+- **A clicked button doesn't take focus on macOS** (Gecko and WebKit). A toolbar click with the outline overlay open used to leave it open when the action rebuilt the outline and removed the focused item; the overlay now also closes when focus lands outside it from nowhere. `outline-overlay.spec.ts` gates it on Chromium (blur, then focus a toolbar button).
+- **Autoscroll.** A middle-click over text starts Gecko's autoscroll (Playwright's build turns it on), and the next click only ends it, so a spec that middle-clicks a link would lose its following click. The project sets `general.autoScroll: false`.
+- **Computed styles serialize differently** (`font-family` without quotes, fractional heights), so `page-classic-styles.spec.ts`, whose snapshot is Chromium's, runs on chromium only.
 
 ### Feature Tests
 

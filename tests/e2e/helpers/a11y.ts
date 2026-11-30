@@ -7,9 +7,20 @@ export type Rgb = [number, number, number];
 
 /**
  * Skip reason for forced-colours checks off Chromium: WebKit has no forced
- * colours mode (no `forced-color-adjust`, no system colour override).
+ * colours mode (no `forced-color-adjust`, no system colour override), and
+ * Gecko's maps colours its own way, which axe's contrast check misreads.
  */
-export const NO_FORCED_COLOURS = "WebKit has no forced colours mode";
+export const NO_FORCED_COLOURS = "forced colours are checked in Chromium";
+
+/**
+ * Playwright's Gecko build (firefox-1572) segfaults its content process
+ * when the role engine reads named groups in an open menu or the palette,
+ * e.g. `getByRole("group", { name }).getByRole("option").evaluateAll(...)`;
+ * plain DOM reads of the same nodes do not. Not checked in a release
+ * Firefox; report it upstream with this repro.
+ */
+export const GECKO_ROLE_CRASH =
+  "Playwright's Gecko crashes reading these roles";
 
 /**
  * Resolves any CSS colour to sRGB by painting it on a 1×1 canvas. Chromium

@@ -201,11 +201,18 @@ test.describe("outline overlay below 950px", () => {
       document.activeElement?.getBoundingClientRect().toJSON(),
     );
     expect(focused.top).toBeGreaterThanOrEqual(toolbarBottom);
-    // The outline header is not under the toolbar either.
-    const header = await dialog(page)
-      .locator(".toc-sidebar-header")
-      .boundingBox();
-    expect(header?.y ?? 0).toBeGreaterThanOrEqual(toolbarBottom);
+    // The outline's box is not under the toolbar either, nor its header
+    // unless revealing the item scrolled the list (then the list clips it:
+    // Gecko lays the page out taller, so a later heading is active there).
+    const list = dialog(page).locator(".toc-sidebar");
+    const box = await list.boundingBox();
+    expect(box?.y ?? 0).toBeGreaterThanOrEqual(toolbarBottom);
+    if ((await list.evaluate((el) => el.scrollTop)) === 0) {
+      const header = await dialog(page)
+        .locator(".toc-sidebar-header")
+        .boundingBox();
+      expect(header?.y ?? 0).toBeGreaterThanOrEqual(toolbarBottom);
+    }
   });
 
   test("keyboard: View menu opens it, focus is inside, axe passes", async ({
@@ -305,6 +312,29 @@ test.describe("outline overlay below 950px", () => {
     await openOverlayFromMenu(page);
     await expect.poll(inPanel).toBe(true);
     await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(dialog(page)).toHaveCount(0);
+  });
+
+  test("focus that lands outside from nowhere closes it (a removed item)", async ({
+    page,
+  }) => {
+    // On macOS, Gecko and WebKit don't focus a clicked button, so a toolbar
+    // action that rebuilds the outline removes the focused item without a
+    // blur; focus then lands outside with no relatedTarget.
+    await open(page, 900);
+    await openOverlayFromMenu(page);
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          Boolean(document.activeElement?.closest(".outline-panel")),
+        ),
+      )
+      .toBe(true);
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await expect(dialog(page)).toBeVisible();
+    await page
+      .getByRole("button", { name: "Undo", exact: true })
+      .evaluate((el) => (el as HTMLElement).focus());
     await expect(dialog(page)).toHaveCount(0);
   });
 

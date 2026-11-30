@@ -341,7 +341,9 @@ test.describe("slash menu", () => {
 
   test("Home, End, Page Up and Page Down move the active option; Home and End are caret keys once it closes", async ({
     page,
+    browserName,
   }) => {
+    test.skip(browserName !== "chromium", "CDP only (caret keys)");
     await openDoc(page);
     await typeAtEnd(page, "ab /");
     await expect(menu(page)).toBeVisible();
@@ -1266,7 +1268,9 @@ test.describe("the + on an empty line", () => {
 
   test("hides as IME composition starts, before any text lands", async ({
     page,
+    browserName,
   }) => {
+    test.skip(browserName !== "chromium", "CDP IME input");
     await openDoc(page);
     await emptyLine(page);
     await expect(plus(page)).toBeVisible();

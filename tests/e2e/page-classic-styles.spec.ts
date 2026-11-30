@@ -124,6 +124,11 @@ function withoutHeights(metrics: Metrics): Metrics {
 }
 
 test.describe("classic page state keeps main's document metrics", () => {
+  // The snapshot is Chromium's computed styles and heights (`isMobile` too).
+  test.skip(
+    ({ browserName }) => browserName !== "chromium",
+    "the snapshot is Chromium's",
+  );
   // One process writes the snapshot, so the viewports run in order.
   test.describe.configure({ mode: "serial" });
   const generated: Snapshot = {

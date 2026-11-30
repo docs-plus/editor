@@ -9,6 +9,39 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tests: the `firefox` Playwright project, nightly
+
+Test strategy Q7 defines the one `firefox` project: the chromium suite on
+Gecko, run nightly in 4 shards (the `firefox` job in `nightly.yml`).
+
+- **Editor:** in Firefox, a click in the selection bubble just outside its
+  rounded corners took focus out of the editor, so the bubble closed and
+  typing went nowhere. The bubble's root now keeps the editor's focus, as
+  its panel already did.
+- **Editor:** on macOS in Firefox and Safari, a click on a toolbar button
+  while the outline overlay was open could leave it open: those browsers
+  don't focus a clicked button, and an action that rebuilds the outline
+  removed the focused item without a blur. The overlay now also closes
+  when focus lands outside it from nowhere. Editor chunk +34 B gz, on a
+  ledger line of its own (`EDITOR_CHUNK_LEDGER_BYTES` 2,256 → 2,290 B).
+- **Tests:** `firefox` runs every chromium spec except the phone bar's
+  `mobile-bar*` (Playwright's Firefox can't emulate a phone; phones run on
+  Chromium and WebKit). Specs that need Chromium's DevTools protocol, forced
+  colours, clipboard permissions or Chromium's computed-style snapshot skip
+  there, each with its reason, and so do four whose role queries crash
+  Playwright's Gecko build (`GECKO_ROLE_CRASH`). Gecko's autoscroll is off
+  in the project: a middle-click over text started it, and it swallowed the
+  next click.
+- **Tests:** synthetic paste and copy events go through one helper
+  (`tests/e2e/helpers/clipboard-event.ts`). Gecko's `ClipboardEvent`
+  constructor drops `clipboardData`, so those pastes were empty there.
+- **CI:** the nightly `firefox` job is new, on the 03:41 run only, and
+  informational until it has a green week: `continue-on-error`, and the
+  nightly streak ignores it (`INFORMATIONAL_JOBS`). Pull requests are
+  unchanged.
+  The web library's `browsers` job (WebKit and Firefox on every pull
+  request) waits for W2's library specs.
+
 ### Heading extensions: portable folders, app names as options
 
 The heading stack (fold, filter, drag, scale) and its `extensions/shared`

@@ -1,5 +1,24 @@
 import { defineConfig } from "@playwright/test";
 
+// Everything the chromium and firefox projects run: all specs but the soak,
+// perf, production-build, desktop, local and library-harness ones, which have
+// projects of their own.
+const BROWSER_SUITE_IGNORE = [
+  "**/soak*.spec.ts",
+  "**/yjs-soak/**",
+  "**/pwa-offline.spec.ts",
+  "**/desktop-seams.spec.ts",
+  "**/local/**",
+  "**/library-sidebar.spec.ts",
+  "**/library-links*.spec.ts",
+  "**/library-lists*.spec.ts",
+  "**/performance.spec.ts",
+  "**/toolbar-perf.spec.ts",
+  "**/find-perf.spec.ts",
+  "**/page-engine-perf.spec.ts",
+  "**/image-asset-encoder-perf.spec.ts",
+];
+
 export default defineConfig({
   testDir: "tests/e2e",
   workers: 3,
@@ -16,22 +35,7 @@ export default defineConfig({
     {
       name: "chromium",
       testMatch: ["**/*.spec.ts"],
-      testIgnore: [
-        "**/soak*.spec.ts",
-        "**/yjs-soak/**",
-        "**/pwa-offline.spec.ts",
-        "**/desktop-seams.spec.ts",
-        "**/local/**",
-        "**/library-sidebar.spec.ts",
-        "**/library-links*.spec.ts",
-        "**/library-lists*.spec.ts",
-        "**/performance.spec.ts",
-        "**/toolbar-perf.spec.ts",
-        "**/find-perf.spec.ts",
-        "**/page-engine-perf.spec.ts",
-
-        "**/image-asset-encoder-perf.spec.ts",
-      ],
+      testIgnore: BROWSER_SUITE_IGNORE,
       use: {
         browserName: "chromium",
         viewport: { width: 1280, height: 720 },
@@ -61,6 +65,25 @@ export default defineConfig({
       use: {
         browserName: "webkit",
         viewport: { width: 1280, height: 720 },
+      },
+    },
+    {
+      // Gecko (test strategy Q7, the one `firefox` project): the chromium
+      // suite under Firefox, nightly in CI. Specs that drive Chromium's
+      // DevTools protocol or need forced colours or clipboard permissions
+      // skip here, each with its reason.
+      name: "firefox",
+      testMatch: ["**/*.spec.ts"],
+      // The phone bar's specs emulate a phone (`isMobile`, a meta viewport),
+      // which Playwright's Firefox cannot: phones run on Chromium and WebKit.
+      testIgnore: [...BROWSER_SUITE_IGNORE, "**/mobile-bar*.spec.ts"],
+      use: {
+        browserName: "firefox",
+        viewport: { width: 1280, height: 720 },
+        // Gecko starts autoscroll on a middle-click over text (Playwright's
+        // build turns it on), and the next click only ends it. Specs that
+        // middle-click links test our handler, not autoscroll.
+        launchOptions: { firefoxUserPrefs: { "general.autoScroll": false } },
       },
     },
     {

@@ -9,7 +9,7 @@ import {
   test,
 } from "@playwright/test";
 
-import { setTheme } from "./helpers/a11y";
+import { GECKO_ROLE_CRASH, setTheme } from "./helpers/a11y";
 import { EditorPage } from "./helpers/editor-page";
 
 const toolbar = (page: Page) => page.getByRole("toolbar");
@@ -504,7 +504,9 @@ test.describe("more menu groups", () => {
 
   test("Text, View and Help groups, then Forget my choices alone", async ({
     page,
+    browserName,
   }) => {
+    test.skip(browserName === "firefox", GECKO_ROLE_CRASH);
     await openDoc(page);
     await caretIn(page, "Plain paragraph");
     const more = await openMore(page);
