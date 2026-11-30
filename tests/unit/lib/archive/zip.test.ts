@@ -5,6 +5,7 @@ import { strToU8, Zip, ZipPassThrough, zipSync } from "fflate";
 import {
   checkArchivePath,
   createZipWriter,
+  decodeName,
   memorySink,
   readZipEntries,
   ZIP_IMPORT_LIMITS,
@@ -446,5 +447,35 @@ describe("zip writer limits (review round 1)", () => {
     expect(await code(writer.add("A.MD", new Uint8Array(1)))).toBe(
       "duplicate_path",
     );
+  });
+});
+
+describe("zip reader (review round 2)", () => {
+  it("reads names as UTF-8 when valid, whatever bit 11 says, else CP437", () => {
+    const utf8 = new TextEncoder().encode("中文笔记.md");
+    // macOS Archive Utility: UTF-8 bytes, bit 11 clear.
+    expect(decodeName(utf8, 0)).toBe("中文笔记.md");
+    expect(decodeName(utf8, 0x800)).toBe("中文笔记.md");
+    // Old DOS tools: CP437, which isn't valid UTF-8 here.
+    expect(
+      decodeName(new Uint8Array([0x82, 0x74, 0x65, 0x2e, 0x6d, 0x64]), 0),
+    ).toBe("éte.md");
+    expect(decodeName(new Uint8Array([0x81, 0xe1]), 0)).toBe("üß");
+    // With bit 11 set, invalid UTF-8 is refused.
+    expect(decodeName(new Uint8Array([0x82]), 0x800)).toBeNull();
+  });
+
+  it("imports a UTF-8 name written without the UTF-8 flag", async () => {
+    const zip = buildZip([
+      { name: "Notes/中文笔记.md", content: strToU8("x"), flags: 0 },
+    ]);
+    expect(Object.keys(await readAll(zip))).toEqual(["Notes/中文笔记.md"]);
+  });
+
+  it("reports 65,535 entries (ZIP64's marker) as too many", async () => {
+    const zip = buildZip([{ name: "a.md", content: strToU8("a") }], {
+      end: { count: 0xffff },
+    });
+    expect(await code(readAll(zip))).toBe("too_many_entries");
   });
 });
