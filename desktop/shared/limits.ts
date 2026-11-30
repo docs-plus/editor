@@ -38,6 +38,17 @@ export const MAX_LIBRARY_ITEMS = 10_000;
  */
 export const LIBRARY_BUDGET_UNITS = 20_000;
 export const LIBRARY_BUDGET_WINDOW_MS = 10_000;
+/**
+ * Each window's library work, measured: milliseconds per
+ * {@link LIBRARY_BUDGET_WINDOW_MS} (`index.*`, `doc.open`, `doc.flush`).
+ * A call that would start after the window spent it is refused.
+ */
+export const LIBRARY_BUDGET_TIME_MS = 2_000;
+/**
+ * Library calls a window may have queued or running; they run one at a
+ * time, so at most one is ever ahead of another window's save.
+ */
+export const LIBRARY_MAX_PENDING = 32;
 /** Ids in one `index.snippets` request (the rows a Preview list shows). */
 export const MAX_SNIPPET_IDS = 2_000;
 /** A Quick Open query sent to storage (`index.searchTitles`). */

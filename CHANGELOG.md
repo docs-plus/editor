@@ -80,10 +80,14 @@ preload, main and worker.
   the arguments unchanged. A renderer creates only UUID rows, and it can
   never choose a template kind or a schema. New guards: `safeId`, `hex32`,
   `nullable` and `unique`. The id-less `index.create` channel is gone.
-- **Desktop (security):** a request names at most 10,000 rows, each once,
-  and each window has a budget of library calls weighted by rows (20,000
-  per 10 s, then `rate_limited`). Before this, one call could hold the
-  storage worker, and every window's saves behind it, for 19 s.
+- **Desktop (security):** a request names at most 10,000 rows, each once.
+  Each window's library work (`index.*`, `doc.open`, `doc.flush`) runs one
+  call at a time behind a queue of 32. It spends 20,000 rows and 2 s of
+  measured time per 10 s; past that, calls are refused with
+  `rate_limited`. Before this, one call could hold the storage worker, and
+  every window's saves behind it, for 19 s.
+- **Desktop:** the library retries a `rate_limited` write with backoff
+  instead of dropping it, and says so if the write still fails.
 - **Desktop (security):** `purgeDoc` deletes only a document in Trash. A
   live document is refused with `not_found`.
 - **Desktop:** a same-origin reload releases the documents the old page

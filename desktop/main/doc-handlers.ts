@@ -22,14 +22,16 @@ import {
   type LibraryChannel,
 } from "../shared/ipc-contract";
 import {
+  LIBRARY_BUDGET_TIME_MS,
   LIBRARY_BUDGET_UNITS,
   LIBRARY_BUDGET_WINDOW_MS,
+  LIBRARY_MAX_PENDING,
 } from "../shared/limits";
 import type { StorageOp, StorageOps } from "../storage/protocol";
 import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
 import type { SafeFields } from "./diagnostics";
-import { FixedWindowLimiter } from "./rate-limit";
 import type { OpenDocRegistry } from "./registry";
+import { REFUSED, WindowWork } from "./window-work";
 
 export type StorageCall = <K extends StorageOp>(
   op: K,
@@ -115,7 +117,12 @@ export type DocHandlers = {
 export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
   const greeted = new Set<number>();
   const derive = createDeriveHandlers(deps);
-  const handlers = createRawHandlers(deps, greeted, derive);
+  /**
+   * Each window's page generation: a reset (reload, crash) moves it on, so
+   * a reply the old page was waiting for can't touch the new page's claims.
+   */
+  const generations = new Map<number, number>();
+  const handlers = createRawHandlers(deps, greeted, derive, generations);
   return {
     handlers,
     dispatch(channel, windowId, raw) {
@@ -126,6 +133,7 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
     forgetWindow(windowId) {
       greeted.delete(windowId);
       derive.forgetWindow(windowId);
+      generations.set(windowId, (generations.get(windowId) ?? 0) + 1);
     },
   };
 }
@@ -134,6 +142,7 @@ function createRawHandlers(
   deps: DocHandlerDeps,
   greeted: Set<number>,
   derive: DeriveHandlers,
+  generations: Map<number, number> = new Map(),
 ): Record<CallChannel, DocHandler> {
   const { registry, call, focusWindow } = deps;
   const build = deps.build ?? IPC_BUILD;
@@ -163,16 +172,32 @@ function createRawHandlers(
   const requireHolder = (docId: string, windowId: number) =>
     registry.holds(docId, windowId) ? null : fail("forbidden");
 
+  const generationOf = (windowId: number) => generations.get(windowId) ?? 0;
+
   /**
-   * Each window's library budget: the worker is one thread, and every
-   * window's saves wait behind a long library call, so no window may keep
-   * it busy (a quit flush has 3 s). Idle windows' buckets are pruned.
+   * Each window's share of the worker (`window-work.ts`): the worker is one
+   * thread, and every window's saves wait behind a long library call, so
+   * no window may keep it busy (a quit flush has 3 s).
    */
-  const budget = new FixedWindowLimiter(
-    LIBRARY_BUDGET_UNITS,
-    LIBRARY_BUDGET_WINDOW_MS,
-    deps.now,
-  );
+  const work = new WindowWork({
+    maxPending: LIBRARY_MAX_PENDING,
+    rows: LIBRARY_BUDGET_UNITS,
+    timeMs: LIBRARY_BUDGET_TIME_MS,
+    windowMs: LIBRARY_BUDGET_WINDOW_MS,
+    now: deps.now,
+    onRefused: (windowId, reason) =>
+      deps.log?.(`library_rate_limited_${reason}`, { window: windowId }),
+  });
+
+  /** Runs a window's library work in its turn, or refuses it. */
+  const budgeted = async <T>(
+    windowId: number,
+    rows: number,
+    task: () => Promise<IpcResult<T>>,
+  ): Promise<IpcResult<T>> => {
+    const result = await work.run(windowId, rows, task);
+    return result === REFUSED ? fail("rate_limited") : result;
+  };
 
   /**
    * The library port (`index.<op>`): the guard ran and the window has
@@ -183,15 +208,11 @@ function createRawHandlers(
   const library = Object.fromEntries(
     (Object.keys(LIBRARY_OPS) as LibraryChannel[]).map((channel) => [
       channel,
-      typed(channel, async (windowId, args) => {
-        const verdict = budget.take(windowId, libraryCost(args));
-        if (verdict !== "ok") {
-          if (verdict === "first_drop")
-            deps.log?.("library_rate_limited", { window: windowId });
-          return fail("rate_limited");
-        }
-        return forward(() => call(LIBRARY_OPS[channel], args as never));
-      }),
+      typed(channel, async (windowId, args) =>
+        budgeted(windowId, libraryCost(args), () =>
+          forward(() => call(LIBRARY_OPS[channel], args as never)),
+        ),
+      ),
     ]),
   ) as Record<LibraryChannel, DocHandler>;
 
@@ -215,21 +236,31 @@ function createRawHandlers(
       return ok(null);
     }),
 
-    "doc.open": typed("doc.open", async (windowId, { docId }) => {
-      const claimed = registry.claim(docId, windowId);
-      if (!claimed.ok) {
-        focusWindow(claimed.holder);
-        return fail("already_open");
-      }
-      const result = await forward(() =>
-        call("load", { docId, owner: ownerOf(windowId) }),
-      );
-      // A load that fails leaves the document closed, unless main opened
-      // this window for it (the window keeps its document either way).
-      if (!result.ok && deps.windowDoc(windowId) !== docId)
-        registry.release(docId, windowId);
-      return result;
-    }),
+    // A load reads the whole document, so it spends the window's budget
+    // like library work (a page re-opening what it holds, in a loop).
+    "doc.open": typed("doc.open", async (windowId, { docId }) =>
+      budgeted(windowId, 1, async () => {
+        const claimed = registry.claim(docId, windowId);
+        if (!claimed.ok) {
+          focusWindow(claimed.holder);
+          return fail("already_open");
+        }
+        const generation = generationOf(windowId);
+        const result = await forward(() =>
+          call("load", { docId, owner: ownerOf(windowId) }),
+        );
+        // A load that fails leaves the document closed, unless main opened
+        // this window for it (the window keeps its document either way),
+        // or the page that asked is gone (the new one's claims stay).
+        if (
+          !result.ok &&
+          deps.windowDoc(windowId) !== docId &&
+          generationOf(windowId) === generation
+        )
+          registry.release(docId, windowId);
+        return result;
+      }),
+    ),
 
     "doc.append": typed("doc.append", async (windowId, { docId, record }) => {
       const refused = requireHolder(docId, windowId);
@@ -258,10 +289,14 @@ function createRawHandlers(
     "doc.close": typed("doc.close", async (windowId, { docId }) => {
       const refused = requireHolder(docId, windowId);
       if (refused) return refused;
+      const generation = generationOf(windowId);
       const result = await forward(() =>
         call("close", { docId, owner: ownerOf(windowId) }),
       );
-      registry.release(docId, windowId);
+      // A reply to a page that reloaded meanwhile: the reset released this
+      // claim already, and the new page may hold the document again.
+      if (generationOf(windowId) === generation)
+        registry.release(docId, windowId);
       return result;
     }),
 
@@ -275,8 +310,8 @@ function createRawHandlers(
       })),
     ),
 
-    "doc.flush": typed("doc.flush", async () =>
-      forward(() => call("flush", {})),
+    "doc.flush": typed("doc.flush", async (windowId) =>
+      budgeted(windowId, 1, () => forward(() => call("flush", {}))),
     ),
 
     "derive.next": derive["derive.next"],

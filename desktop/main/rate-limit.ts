@@ -35,6 +35,13 @@ export class FixedWindowLimiter {
     return before <= this.limit ? "first_drop" : "dropped";
   }
 
+  /** What `key` has spent in the current window (0 once it ended). */
+  used(key: string | number): number {
+    const bucket = this.buckets.get(key);
+    if (!bucket || this.now() - bucket.start >= this.windowMs) return 0;
+    return bucket.count;
+  }
+
   /** The key is gone (a window closed). */
   forget(key: string | number): void {
     this.buckets.delete(key);
