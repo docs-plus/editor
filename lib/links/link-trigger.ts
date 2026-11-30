@@ -29,8 +29,10 @@ import {
   selectOption,
 } from "@/lib/links/link-picker";
 import {
+  documentHeadings,
   headingStepGroup,
   linkFor,
+  markTitle,
   type PickerGroup,
   type PickerHeading,
   type PickerRow,
@@ -66,19 +68,8 @@ export function parseTriggerQuery(query: string): TriggerQuery {
 
 let serial = 0;
 
-function hereHeadings(editor: Editor): PickerHeading[] {
-  const out: PickerHeading[] = [];
-  editor.state.doc.forEach((node) => {
-    if (node.type.name === "heading") {
-      out.push({
-        tocId: String(node.attrs["data-toc-id"] ?? ""),
-        text: node.textContent,
-        level: Number(node.attrs.level ?? 1),
-      });
-    }
-  });
-  return out;
-}
+/** The open document's headings, its title marked (the first block). */
+const hereHeadings = (editor: Editor) => documentHeadings(editor.state.doc);
 
 /**
  * Replaces `[[query` (`from` to the caret) with the link for `row`, as
@@ -166,7 +157,10 @@ export function installLinkTrigger(
       .loadHeadings(docId)
       .catch(() => [])
       .then((loaded) => {
-        headings.set(docId, loaded);
+        const stored =
+          deps.getLibrary().items.find((item) => item.id === docId)?.title ??
+          "";
+        headings.set(docId, markTitle(loaded, stored));
         shownFor = "";
         update();
       });
