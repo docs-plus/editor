@@ -52,9 +52,11 @@ export function documentToMarkdown(
     createdAt: meta.createdAt,
     modifiedAt: meta.modifiedAt,
   });
+  // The editor keeps an empty paragraph after a final list or table
+  // (the trailing node); it would only add blank lines at the end.
   const body = serializeMarkdownBody(
     prepareForMarkdown(doc.toJSON() as JSONContent),
-  );
+  ).trimEnd();
   return body ? `${frontMatter}\n${body}\n` : frontMatter;
 }
 
