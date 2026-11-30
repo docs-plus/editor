@@ -9,6 +9,32 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: no analytics, asserted (OF1)
+
+The desktop app makes no request at boot (Gate 2), and Google Analytics was
+the one web feature that could break that: a desktop build that inherited a
+measurement ID would ask for consent and then load gtag.js
+(offline data-model revision G8, §7.1 OF1).
+
+- **Desktop:** the build has no GA measurement ID, no consent banner and no
+  gtag.js, whatever `NEXT_PUBLIC_GA_MEASUREMENT_ID` or a stored consent says.
+  `GA_MEASUREMENT_ID`, `<GoogleAnalytics />` and its mount in the root layout
+  each check `NEXT_PUBLIC_APP_TARGET` as a literal, so the tag and prompt
+  are compiled out, not just hidden.
+- **Desktop:** `bun run build:desktop` fails if a GA host or the configured
+  ID reaches `out/`. CI and the desktop shell workflow build the export
+  with a decoy ID, and the `desktop` project boots `/` and `/about` with
+  consent already granted and asserts that no request or socket leaves the
+  app origin.
+- **Web:** unchanged. Every chunk is byte-identical apart from one module
+  reference in the root layout's client chunk (+11 B raw); the editor chunk
+  group is unchanged (394,540 B gz).
+- **Tests:** `tests/unit/lib/analytics.test.ts` sets the GA ID through env
+  and a fresh import instead of `mock.module`, whose mock outlived the file
+  and leaked the ID into later files.
+
+**Deploy:** none.
+
 ### Desktop storage: lock waits, and derived rows without the fsync
 
 Two Windows soak failures on #170 and #171, fixed in the engine.

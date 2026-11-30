@@ -10,6 +10,10 @@ enforce on its own.
   valid `NEXT_PUBLIC_GA_MEASUREMENT_ID` (`G-` followed by 4–20 uppercase
   letters or digits). `next dev`, unit tests, unset or malformed IDs ship no tag,
   and the CSP has no Google hosts.
+- **Never in the desktop app.** A desktop build (`NEXT_PUBLIC_APP_TARGET=desktop`)
+  has no measurement ID, no consent banner and no gtag.js, whatever the env or
+  a stored consent says: `bun run build:desktop` fails if a GA host or the
+  configured ID reaches `out/` (`scripts/desktop-export.ts`).
 - **Opt-in.** Nothing is requested from Google before the visitor clicks
   Allow in the consent banner (bottom left). Decline and Allow look the same.
   The choice is stored in `localStorage` (`tinydocy-analytics-consent`) and can
