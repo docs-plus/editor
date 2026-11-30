@@ -43,6 +43,10 @@ Design background: the [test and release strategy](../superpowers/specs/2026-11-
   default is computed, never stored, so a tester on a beta build keeps
   getting betas; a choice the tester makes in Settings › Updates always wins.
   The stable feed stays empty until 1.0.0.
+- **Checksums.** The release job writes `SHA256SUMS` beside the files
+  (#234) and attests their provenance (#230). The onboarding email carries
+  the link and the sums (strategy §5.8); see the release runbook's
+  "Verifying a release file".
 - **Live features before Gate 4 point at staging.** Beta builds read the
   staging URL at build time; a tester never shares through production before
   Gate 4.
@@ -70,8 +74,10 @@ Download (pick yours):
   Linux (.deb):          <link>
   Linux (AppImage):      <link>
 
-Check the download (optional): SHA-256 sums are at <SHA256SUMS link>.
+Check the download (optional): SHA-256 sums are in SHA256SUMS: <link>.
   macOS/Linux: shasum -a 256 <file>    Windows: Get-FileHash <file>
+  With a GitHub account you can also check who built it:
+  gh attestation verify <file> --repo docs-plus/editor --signer-workflow docs-plus/editor/.github/workflows/release-desktop.yml --source-ref refs/tags/desktop-v<version>
 
 Installing: <install help link>. On Windows, if SmartScreen says "Windows
 protected your PC", choose More info, then Run anyway.
@@ -121,7 +127,7 @@ A plain-text email each Monday. Testers can answer in one line each.
 ```text
 TinyDocy beta, week N. About 5 minutes, reply inline.
 
-1. Version (Help › About › Copy Version Info):
+1. Version (Settings › About › Copy Version Info):
 2. On how many days this week did you write or edit in TinyDocy? (0–7)
 3. Roughly how many documents do you have in it now?
 4. Did anything go missing, look wrong, or fail to save? (yes/no; if yes, a line,
