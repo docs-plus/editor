@@ -58,14 +58,18 @@ export const VERSION_COPY = {
     "Couldn't keep the current version, so nothing was restored. Try again.",
 } as const;
 
+/** `text` in Unicode first-strong isolates (FSI … PDI). */
+const isolate = (text: string) => `\u2068${text}\u2069`;
+
 /** The pill after a restore. */
 export function restoredVersionMessage(
   title: string,
   version: DocVersion,
 ): string {
-  const name = title || "Untitled";
+  // First-strong isolates: a right-to-left name can't reorder the sentence.
+  const name = isolate(title || "Untitled");
   return version.kind === "labelled" && version.label
-    ? `Restored “${name}” to “${version.label}”.`
+    ? `Restored “${name}” to “${isolate(version.label)}”.`
     : `Restored “${name}” to the version from ${versionWhen(version.createdAt)}.`;
 }
 

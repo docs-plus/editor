@@ -157,7 +157,11 @@ export async function restoreVersion(
     return false;
   }
   if (request.beforeApply && !(await request.beforeApply())) return false;
-  if (editor.isDestroyed) return false;
+  // `beforeApply` waited on storage: the person may have moved on.
+  if (editor.isDestroyed || (request.isCurrent && !request.isCurrent())) {
+    announce(`You left “${name}”, so nothing was restored.`);
+    return false;
+  }
   const manager = undoManagerOf(editor);
   const before = manager?.undoStack.length;
   if (!applyVersion(editor, request.json)) {

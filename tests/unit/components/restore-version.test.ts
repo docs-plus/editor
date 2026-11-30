@@ -143,6 +143,29 @@ describe("Restore This Version", () => {
     expect(getNotice()?.text).toBe("Restored “Q4 plan” to “Draft”.");
   });
 
+  it("version history: restores nothing when the person left during beforeApply", async () => {
+    const editor = mountEditor("doc-a");
+    let here = true;
+    const ok = await restoreVersion({
+      docId: "doc-a",
+      title: "Q4 plan",
+      date: "",
+      json,
+      open: async () => "opened",
+      waitMs: 50,
+      isCurrent: () => here,
+      beforeApply: async () => {
+        here = false;
+        return true;
+      },
+    });
+    expect(ok).toBe(false);
+    expect(editor.calls).toEqual([]);
+    expect(getNotice()?.text).toBe(
+      "You left “Q4 plan”, so nothing was restored.",
+    );
+  });
+
   it("gives up waiting when no editor of that document appears", async () => {
     expect(await waitForEditor("doc-a", 30)).toBeNull();
   });

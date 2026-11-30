@@ -51,10 +51,14 @@ describe("version words", () => {
         "Q4",
         version({ kind: "labelled", label: "Draft" }),
       ),
-    ).toBe("Restored “Q4” to “Draft”.");
+    ).toBe("Restored “\u2068Q4\u2069” to “\u2068Draft\u2069”.");
     expect(restoredVersionMessage("", version())).toMatch(
-      /^Restored “Untitled” to the version from .+\.$/,
+      /^Restored “\u2068Untitled\u2069” to the version from .+\.$/,
     );
+    // A right-to-left name stays inside its isolate.
+    expect(
+      restoredVersionMessage("خطة", version({ kind: "labelled", label: "v2" })),
+    ).toBe("Restored “\u2068خطة\u2069” to “\u2068v2\u2069”.");
   });
 
   test("a stored state decodes to the editor's JSON", () => {
@@ -82,6 +86,9 @@ describe("the Updated marker", () => {
     expect(isUpdated(entry({ remoteChangedAt: 5 }))).toBe(true);
     expect(isUpdated(entry({ remoteChangedAt: 5, openedAt: 4 }))).toBe(true);
     expect(isUpdated(entry({ remoteChangedAt: 5, openedAt: 6 }))).toBe(false);
+    // Never on the document this window shows.
+    expect(isUpdated(entry({ remoteChangedAt: 5 }), "d")).toBe(false);
+    expect(isUpdated(entry({ remoteChangedAt: 5 }), "other")).toBe(true);
   });
 
   test("tree rows carry it for documents", () => {

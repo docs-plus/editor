@@ -156,7 +156,8 @@ const LibraryTreeRow = memo(function LibraryTreeRow({
             <bdi dir="auto">{row.label}</bdi>
           </span>
         )}
-        {row.updated && !renaming ? <UpdatedMark /> : null}
+        {/* Never on the document this window shows (you're watching it). */}
+        {row.updated && !renaming && !current ? <UpdatedMark /> : null}
       </span>
     </div>
   );

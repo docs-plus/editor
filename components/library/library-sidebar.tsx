@@ -184,7 +184,7 @@ function InlineDocRow({
         <span className="lib-label">
           <bdi dir="auto">{title}</bdi>
         </span>
-        {isUpdated(doc) ? <UpdatedMark /> : null}
+        {isUpdated(doc, activeDocumentId) ? <UpdatedMark /> : null}
       </button>
     </li>
   );
