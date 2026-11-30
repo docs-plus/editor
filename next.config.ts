@@ -51,6 +51,9 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_APP_TARGET: process.env.NEXT_PUBLIC_APP_TARGET ?? "web",
     // Same for Find (P2.11): a build with `0` drops the key listener.
     NEXT_PUBLIC_FIND: process.env.NEXT_PUBLIC_FIND ?? "",
+    // And the pseudo-locales (languages design §3.12): dev and CI only, so
+    // a production build drops their loader, catalogs and formatter.
+    NEXT_PUBLIC_PSEUDO_LOCALES: process.env.NEXT_PUBLIC_PSEUDO_LOCALES ?? "",
     // "dev" only for a desktop-target `next dev` over the dev storage host
     // (the `local` project); defined so release builds drop that branch.
     NEXT_PUBLIC_DESKTOP_BRIDGE: process.env.NEXT_PUBLIC_DESKTOP_BRIDGE ?? "",
