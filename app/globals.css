@@ -2,12 +2,15 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-/* The library UI (desktop and the web library), the lazy Page popover and
-   the desktop Settings window style themselves in plain CSS, and the
-   library harness is test code: none of them adds utilities here. */
+/* The library UI (desktop and the web library), the lazy Page popover, the
+   desktop Settings and What's New windows style themselves in plain CSS,
+   and the library harness and release notes aren't app code: none of them
+   adds utilities here. */
 @source not "../components/library";
 @source not "../components/prefs/page-popover";
 @source not "../components/settings";
+@source not "../components/whats-new";
+@source not "../desktop/whats-new";
 @source not "../components/word-count";
 @source not "../tests/harness";
 

@@ -1,7 +1,8 @@
 /*
  * Help › What's New (P3.4): a reading column in the app's chrome font on
- * the shadcn tokens, light and dark. Plain CSS outside Tailwind's sources,
- * like the Settings window, so the web stylesheet doesn't grow.
+ * the shadcn tokens, light and dark. Plain CSS, and excluded from
+ * Tailwind's sources (`app/globals.css`), like the Settings window, so the
+ * web stylesheet doesn't grow.
  */
 .wn-page {
   box-sizing: border-box;
