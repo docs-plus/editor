@@ -9,6 +9,18 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Markdown paste: stop the block pass at the caps
+
+#### Changed
+
+- **Markdown paste:** the runs and cost caps are checked as the block pass
+  finds each inline run, so text past either cap stops being read at the
+  run that crosses it instead of at its end. The decisions are the same;
+  64 KiB of headings is declined in 2.9 ms instead of 8.5 ms. A list, a
+  table or one long paragraph is still read whole first (15–30 ms at
+  64 KiB on a loaded machine): their tokenizers read every line before
+  the first run.
+
 ### Markdown paste: closing parentheses after a URL
 
 #### Fixed
