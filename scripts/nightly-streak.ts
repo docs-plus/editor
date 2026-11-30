@@ -91,8 +91,10 @@ export function isSetupStep(name: string): boolean {
  */
 export const INFORMATIONAL_JOBS: readonly string[] = [
   "Firefox (",
-  // Phones and tablets M28: WebKit's iPhone emulation, until a green week.
+  // Phones and tablets M28, each until a green week: WebKit's iPhone
+  // emulation, and the phone budgets (first measured on a Mac).
   "Mobile WebKit (",
+  "Mobile perf (",
 ];
 
 export function isInformationalJob(name: string): boolean {

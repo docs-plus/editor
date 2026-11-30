@@ -39,7 +39,10 @@ export interface SmallTarget {
  * tabs) whose box is under `min` CSS px in either direction. A control
  * whose hit area is padded by a `::before`/`::after` larger than its box
  * is measured by that pseudo-element's box as well. Controls inside
- * `exclude` (the document's content by default) are left out.
+ * `exclude` are left out. By default that is everything under `.tiptap`:
+ * the document's own content and with it any chrome a node view draws
+ * there (Mermaid, media and code block toolbars), which this audit does
+ * not cover (M18 checks those packages at 375 px).
  */
 export function smallTargets(
   page: Page,

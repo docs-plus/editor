@@ -135,6 +135,23 @@ describe("classifyJobs", () => {
       expect(classifyJobs([job("pwa", "failure", step)]).verdict).toBe("red");
   });
 
+  // Phones and tablets M28: both phone jobs report but never decide a night
+  // until they have a green week.
+  it("treats the phone ring's nightly jobs as informational", () => {
+    for (const name of [
+      "Mobile WebKit (iPhone 15)",
+      "Mobile perf (production build)",
+    ]) {
+      expect(isInformationalJob(name)).toBe(true);
+      expect(
+        classifyJobs([
+          job(name, "failure", "Run tests"),
+          job("pwa", "success", "Run tests"),
+        ]).verdict,
+      ).not.toBe("red");
+    }
+  });
+
   it("never lets an informational job (firefox, #215) decide", () => {
     const firefox = job("Firefox (shard 2/4)", "failure", "Run tests");
     expect(isInformationalJob(firefox.name)).toBe(true);
@@ -629,7 +646,7 @@ const TEST_STEPS = [
   "Run the pwa project",
   "Palette budget",
   "Slash menu budget",
-  "Mobile perf budgets",
+  "Run the mobile-perf project",
   "Yjs reconnection and rapid tab switch",
   "Multi-user soak (30 s, 3 users)",
   "Single-user soak (5 min, 50 headings)",
