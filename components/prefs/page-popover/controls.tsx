@@ -51,7 +51,11 @@ export function Segmented<T extends string>({
   );
 }
 
-/** A switch (`role="switch"` on a native checkbox), named by its row. */
+/**
+ * A switch (`role="switch"` on a native checkbox), named by its row. Its
+ * state is the native `checked`, so it carries no `aria-checked` (Biome's
+ * `useAriaPropsForRole` is off for this file in `biome.json`).
+ */
 export function PageSwitch({
   labelledBy,
   describedBy,
@@ -70,8 +74,6 @@ export function PageSwitch({
       className="page-switch"
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
-      // Mirrors `checked`, which is the state browsers read.
-      aria-checked={checked}
       checked={checked}
       onChange={(event) => onChange(event.target.checked)}
     />

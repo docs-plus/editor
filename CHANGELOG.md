@@ -51,10 +51,11 @@ builds, gzipped), the editor chunk group grows 11 B (394,540 →
 394,551 B). That is a D23 ledger line (`EDITOR_CHUNK_LEDGER_BYTES` 2,231
 → 2,242 B): ⋯'s chunk now has two lazy loads, so its loaders move to a
 file of their own, and the editor's loader list names one more chunk. No
-editor code changes. The ⋯ menu group grows from 15,794 to 16,699 B, and
-the phone bar's chunk from 22,230 to 22,355 B. The Page popover is a new lazy
-chunk: 5,776 B of JS and 1,418 B of CSS from ⋯, or 10,750 B of JS from the
-phone's Aa sheet, which doesn't share ⋯'s modules. First-load CSS grows
+editor code changes. The ⋯ menu group grows from 15,794 to 16,698 B, and
+the phone bar's chunk from 22,230 to 22,648 B (it carries the page copy).
+The Page popover is a new lazy chunk: 5,615 B of JS and 1,420 B of CSS
+from ⋯, or 10,856 B of JS from the phone's Aa sheet, which doesn't share
+⋯'s modules. First-load CSS grows
 219 B (the skeleton's outline column for every size and width).
 
 #### Added

@@ -18,7 +18,7 @@ import * as store from "@/lib/prefs/store-web";
 
 declare global {
   interface Window {
-    /** Development builds only: e2e drives preferences with no UI yet. */
+    /** Development builds only: e2e drives preferences without the UI. */
     __tinydocyPrefs?: typeof store & { setReadingMode: typeof setReadingMode };
   }
 }

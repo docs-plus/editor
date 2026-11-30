@@ -22,7 +22,11 @@ import { announceLater } from "@/lib/announce-later";
 import { editorActions } from "@/lib/editor-actions";
 import { runAction } from "@/lib/editor-actions/registry";
 import { SquareCheckIcon, SquareIcon } from "@/lib/icons";
-import { WIDTH_LABELS, WIDTH_ORDER } from "@/lib/prefs/page-copy";
+import {
+  PAGE_LOAD_FAILED,
+  WIDTH_LABELS,
+  WIDTH_ORDER,
+} from "@/lib/prefs/page-copy";
 import type { PageWidth } from "@/lib/prefs/schema";
 import {
   readThemePreference,
@@ -168,9 +172,6 @@ function AppearanceMenu() {
     </DropdownMenuSub>
   );
 }
-
-const PAGE_LOAD_FAILED =
-  "Couldn’t open page settings. Check your connection and try again.";
 
 /**
  * The page controls' lazy chunk (`components/prefs/page-popover`): the

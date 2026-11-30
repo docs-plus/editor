@@ -35,3 +35,7 @@ export const NOT_SAVED_LINE =
   "This site doesn't save settings. They reset when you reload.";
 export const CLASSIC_LINE =
   "You're using the previous look. Choose a style or change a setting to switch.";
+
+/** Said on the status pill, with Retry, when the page controls' chunk fails. */
+export const PAGE_LOAD_FAILED =
+  "Couldn’t open page settings. Check your connection and try again.";
