@@ -23,7 +23,7 @@ import { app, BrowserWindow, nativeTheme } from "electron";
 
 import { MAX_ASSET_BYTES } from "@/lib/assets/limits";
 
-import { DEEP_LINK_SCHEME } from "../shared/app-identity";
+import { DEEP_LINK_SCHEME, DOWNLOAD_PAGE_URL } from "../shared/app-identity";
 import { StorageClient } from "../storage/client";
 import { ASSETS_DIR } from "../storage/engine/assets";
 import { createAppFocus } from "./app-focus";
@@ -57,6 +57,8 @@ import { SettingsWindow } from "./settings-window";
 import { installSpellcheckGuard } from "./spellcheck";
 import { StorageSupervisor } from "./storage-supervisor";
 import { testHooks } from "./test-hooks";
+import type { UpdateController } from "./updater/update-controller";
+import { createUpdates } from "./updater/updater-electron";
 import { resetWindow, type WindowResetDeps } from "./window-reset";
 import { hidden, WindowManager } from "./windows";
 
@@ -153,7 +155,11 @@ function start(): void {
       window.webContents.send("app.flushRequested", { requestId, reason });
     },
     shutdownStorage: (ms) => storage.shutdown(ms),
-    exit: (code) => app.exit(code),
+    exit: (code) => {
+      // `app.exit` skips electron-updater's own install-on-quit (P3.3).
+      updates?.beforeExit();
+      app.exit(code);
+    },
     now: () => performance.now(),
     setTimer: (ms, run) => {
       const timer = setTimeout(run, ms);
@@ -236,12 +242,16 @@ function start(): void {
     onNewDocument: (windowId) => handlers.forgetWindow(windowId),
     onClosed: (windowId) => handlers.forgetWindow(windowId),
   });
+  /** The update feed (P3.3), created on `ready`. */
+  let updates: UpdateController | null = null;
+  const openUpdatesPane = () => settingsWindow.open("updates");
   const prefs = new PrefsStore({
     read: () => storage.call("readPrefs", {}),
     write: async (json) => {
       await storage.call("writePrefs", { json });
     },
-    apply: (next) => {
+    apply: (next, previous) => {
+      if (previous) updates?.prefsChanged(previous.updates, next.updates);
       nativeTheme.themeSource = next.appearance;
       const factor = next.zoom / 100;
       windows.setZoomFactor(factor);
@@ -267,6 +277,14 @@ function start(): void {
       ),
     newWindow: () => windows.create(null),
     openSettings: () => settingsWindow.open(),
+    checkForUpdates: () => {
+      openUpdatesPane();
+      void updates?.check();
+    },
+    restartToUpdate: () => {
+      updates?.restart();
+    },
+    updateReady: () => updates?.ready() ?? false,
   });
 
   const files = createFileOps(
@@ -303,6 +321,22 @@ function start(): void {
       openSettings: (pane) => settingsWindow.open(pane),
       log: (event) => diagnostics.log(event),
     }),
+    updates: {
+      status: () => requireUpdates().status(),
+      check: () => void requireUpdates().check(),
+      download: () => void requireUpdates().download(),
+      restart: () => requireUpdates().restart(),
+      openDownloadPage: (windowId) => {
+        const contents =
+          settingsWindow.get()?.id === windowId
+            ? settingsWindow.get()?.webContents
+            : windows.get(windowId)?.webContents;
+        // The IPC sender check already proved the top app frame sent it.
+        return contents
+          ? openExternally(contents.id, DOWNLOAD_PAGE_URL, true)
+          : false;
+      },
+    },
     popupMenu: (windowId, x, y) => {
       const window = windows.get(windowId);
       // The page sends CSS px; the menu pops in window points (zoom).
@@ -330,6 +364,12 @@ function start(): void {
       return true;
     },
   });
+
+  /** Update calls arrive only after `ready`, which created the controller. */
+  const requireUpdates = (): UpdateController => {
+    if (!updates) throw new Error("updates not started");
+    return updates;
+  };
 
   const focusOrCreate = () => {
     const window = windows.latest();
@@ -518,8 +558,27 @@ function start(): void {
       windows,
       isSettings: (windowId) => settingsWindow.isOurs(windowId),
     });
+    updates = createUpdates({
+      prefs: () => prefs.get().updates,
+      broadcast: (status) => {
+        settingsWindow.get()?.webContents.send("update.changed", status);
+        menu.refresh();
+      },
+      onReady: (version) => {
+        // One pill per launch, in the window in front (UX §5.7).
+        const window = windows.latest();
+        window?.webContents.send("update.ready", { version });
+      },
+      quit: () => app.quit(),
+    });
     const storageReady = storage.start();
-    void storageReady.then(() => prefs.load());
+    // Checks start once the channel preference is known.
+    void storageReady
+      .then(() => prefs.load())
+      .catch(() => undefined)
+      .then(() => {
+        if (!testHooks?.updateManualOnly) updates?.start();
+      });
     if (app.isPackaged && process.platform === "win32")
       // `"…\TinyDocy.exe" -- "%1"`: the link is always last and after
       // `--`, so it can never be read as a switch (SEC-001).

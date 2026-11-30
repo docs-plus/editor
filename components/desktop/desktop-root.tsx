@@ -191,6 +191,24 @@ export function answerRenameRequests(
   });
 }
 
+/**
+ * An update finished downloading (P3.3, UX §5.7): main tells the window in
+ * front once per launch, and it shows the pill with [Restart Now]. Never
+ * an automatic restart. Returns the unsubscribe.
+ */
+export function showUpdateReady(bridge: TinydocyBridge): () => void {
+  return bridge.on("update.ready", ({ version }) => {
+    announce(`TinyDocy ${version} is ready. It installs when you restart.`, {
+      action: {
+        label: "Restart Now",
+        run: () => {
+          void bridge.invoke("update.restart", {}).catch(() => undefined);
+        },
+      },
+    });
+  });
+}
+
 /** Queue events after which this window's queue won't run again. */
 const QUEUE_ENDED = new Set(["halted", "refused"]);
 
@@ -355,6 +373,7 @@ async function startPackaged(
   });
   const renameHere = renameThroughSession(session, title.setTitleText);
   const offRename = answerRenameRequests(bridge, renameHere);
+  const offUpdateReady = showUpdateReady(bridge);
   const index = new rpc.RpcLibraryIndex({
     call: ipcLibrary.createIpcLibraryCall(bridge),
     renameTitle: renameAcrossWindows(bridge, renameHere),
@@ -374,6 +393,7 @@ async function startPackaged(
     offChanged();
     offFlush();
     offRename();
+    offUpdateReady();
     stopDerive();
     index.destroy();
   });

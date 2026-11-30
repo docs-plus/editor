@@ -311,6 +311,7 @@ version it blocks.
 | [Service worker runbook](docs/operations/service-worker-runbook.md) | Caching rules, kill switch, deployment checks. |
 | [Deploy runbook](docs/operations/deploy-runbook.md) | The Deploy workflow, its one-time SSH setup, and rollback. |
 | [Analytics runbook](docs/operations/analytics-runbook.md) | GA4 setup, privacy settings, event list. |
+| [Desktop update feed runbook](docs/operations/desktop-update-feed.md) | The desktop app's update feed host, channels, Linux manifest signing, staged rollout and halt. |
 | [tests/TESTING.md](tests/TESTING.md) | Test layers and how to run them. |
 | [AGENTS.md](AGENTS.md) | Repository conventions and project facts. |
 | [docs/plans](docs/plans), [docs/brainstorms](docs/brainstorms) | Design history of the editor features. |

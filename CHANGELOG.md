@@ -86,6 +86,32 @@ checklist.
 
 **Deploy:** none.
 
+### Local update feed and the N-1 → N update test (Q11)
+
+#### Added
+
+- **Tests:** Q11's local generic update feed,
+  `scripts/fixtures/local-update-feed.ts` (a Bun static server on
+  127.0.0.1 with release writers). electron-updater 6.8.11 with the app's
+  feed provider runs against it over HTTP on every PR: a build reads its
+  platform's channel file, a beta build is offered a stable release, Beta
+  → Stable never downgrades (with the spike's negative control), a halt
+  (`stagingPercentage: 0`) reaches nobody and the controller drops the
+  download it had (the download itself is stubbed there), and signed
+  Linux manifests are checked, including a replayed older one. The
+  `electron` spec runs the app against the same feed (automatic checks
+  off with the new test hook `TINYDOCY_UPDATE_MANUAL_ONLY`): N-1 finds N,
+  a halt and a lower version offer nothing, and choosing Beta reads the
+  beta file and still isn't offered the lower version. It also checks
+  that an unsigned Windows or macOS build only offers Download, and that
+  a redirect off the feed, a manifest naming another origin and (on
+  Linux) a badly signed manifest are refused before anything reaches
+  another host. Nothing in the
+  unit job loads the `electron` package, whose entry downloads the
+  Electron binary.
+
+**Deploy:** none.
+
 ### Desktop: Load for remote images, with the per-document consent (OF2 follow-up)
 
 #### Added
@@ -134,6 +160,58 @@ checklist.
   chunk).
 
 **Deploy:** none (desktop only; ships in the next desktop build).
+
+### Desktop update feed (P3.3)
+
+#### Added
+
+- **Desktop: updates.** TinyDocy checks for updates a minute after it
+  starts and every 4 hours, downloads them in the background and installs
+  them when you quit; it never restarts by itself. Settings › Updates has
+  "Download and install updates automatically", the channel (Stable or
+  Beta: a beta build starts on Beta, and nothing is stored until you
+  choose) and the status with Check Now, Download and Install, Restart
+  Now or, where this copy can't update itself, Download. TinyDocy ›
+  Check for Updates… (Help on Windows and Linux) and Restart to Update…
+  sit in the menu, and the window in front shows a "ready" pill once per
+  launch. It also says when the Intel build runs on an Apple silicon Mac
+  or the x64 build on Windows on Arm.
+- **Feed:** electron-updater 6.8.11 with a generic feed on the owner's
+  host (`TINYDOCY_UPDATE_FEED_URL`, default
+  `https://updates.tiny.docs.plus/desktop/`), never GitHub: GitHub hosts
+  are refused at build and run time, and the updater's network session is
+  confined to the feed's origin, redirects included. A dev run, and a test
+  build without a test feed, never checks. `allowDowngrade = false` is set
+  after the channel setter before every check. electron-updater's
+  `x-user-staging-id` header is dropped.
+- **Signed builds only:** Windows installs updates in-app only from a
+  build made with `TINYDOCY_UPDATE_PUBLISHER_NAME` (the signing
+  certificate's full subject DN), and requires every downloaded
+  installer's Authenticode signature to match it; macOS only from a build
+  made with `TINYDOCY_UPDATE_MAC_TEAM_ID`. The signing release job sets
+  both. Unsigned builds, every Gate 2 build included, offer Download
+  update. When a check keeps failing (an expired Linux signature, a wrong
+  clock), Settings › Updates also offers the website's download, with a
+  hint to check the computer's clock when that is the likely cause.
+- **Linux:** an AppImage built with `TINYDOCY_UPDATE_PUBLIC_KEY` installs
+  only manifests whose Ed25519 envelope (channel file, feed URL, version,
+  issue time, expiry, SHA-512) checks out and is not expired. It refuses
+  one older than the newest it accepted (or a different one with the
+  same time), and one issued before the build itself. Signatures last 30
+  days by default (90 at most), so the owner re-signs at least monthly.
+  A `.deb`, or a build without the key, offers Download update. Channel
+  files are read with a size cap enforced while streaming, and verified
+  on the exact bytes received.
+- **Operator tool and runbook:** `bun scripts/update-feed.ts`
+  (`keygen`, `sign`, `stage <percent>`, `verify`) and
+  [the update feed runbook](docs/operations/desktop-update-feed.md):
+  feed host, cache headers, signing key, staged rollout and the halt
+  (`stagingPercentage: 0`; electron-updater 6.8.11 has no manual-check
+  bypass). macOS builds now also make the `zip` the updater installs.
+
+**Deploy:** none for the web app. Before the first release that uses it,
+the owner provisions the feed host's DNS and TLS and generates the Linux
+signing key (runbook "Owner actions").
 
 ### Quit during a daily copy stays inside the 2 s budget on Windows (#223)
 

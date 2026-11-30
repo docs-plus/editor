@@ -35,6 +35,7 @@ import type {
   PrefsPatch,
   SettingsPane,
 } from "../shared/prefs-contract";
+import type { UpdateStatus } from "../shared/update-contract";
 import type { CallMeter, StorageOp, StorageOps } from "../storage/protocol";
 import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
 import type { SafeFields } from "./diagnostics";
@@ -111,6 +112,19 @@ export type DocHandlerDeps = {
   settings?: SettingsDeps;
   /** Test builds: the one `host:port` remote images may come from anyway. */
   exemptAuthority?: string;
+  /** The update feed (P3.3). Absent (the dev storage host): `forbidden`. */
+  updates?: UpdateDeps;
+};
+
+/** What the update calls reach in main (P3.3, `updater/`). */
+export type UpdateDeps = {
+  status: () => UpdateStatus;
+  /** Starts a check (or a download) and answers at once. */
+  check: () => void;
+  download: () => void;
+  restart: () => boolean;
+  /** Opens the download page from this window; false if it didn't. */
+  openDownloadPage: (windowId: number) => boolean;
 };
 
 /** What the Settings calls reach in main (P2.9b). */
@@ -230,7 +244,7 @@ function createRawHandlers(
   renames: ReturnType<typeof createRenameForwarding>,
   generations: Map<number, number> = new Map(),
 ): Record<CallChannel, DocHandler> {
-  const { registry, call, focusWindow, files, settings } = deps;
+  const { registry, call, focusWindow, files, settings, updates } = deps;
   const build = deps.build ?? IPC_BUILD;
 
   const forward = async <T>(run: () => Promise<T>): Promise<IpcResult<T>> => {
@@ -554,6 +568,31 @@ function createRawHandlers(
 
     "app.about": typed("app.about", async () =>
       settings ? forward(() => settings.about()) : fail("library_unavailable"),
+    ),
+
+    // The update feed (P3.3).
+    "update.status": typed("update.status", async () =>
+      updates ? ok(updates.status()) : fail("forbidden"),
+    ),
+    "update.check": typed("update.check", async () => {
+      if (!updates) return fail("forbidden");
+      updates.check();
+      return ok(updates.status());
+    }),
+    "update.download": typed("update.download", async () => {
+      if (!updates) return fail("forbidden");
+      updates.download();
+      return ok(updates.status());
+    }),
+    "update.restart": typed("update.restart", async () =>
+      updates ? ok({ restarting: updates.restart() }) : fail("forbidden"),
+    ),
+    "update.openDownloadPage": typed(
+      "update.openDownloadPage",
+      async (windowId) =>
+        updates
+          ? ok({ opened: updates.openDownloadPage(windowId) })
+          : fail("forbidden"),
     ),
     "derive.next": derive["derive.next"],
     "derive.put": derive["derive.put"],

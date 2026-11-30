@@ -79,6 +79,13 @@ import {
   SETTINGS_PANES,
   ZOOM_LEVELS,
 } from "./prefs-contract";
+import {
+  UPDATE_CHANNELS,
+  UPDATE_MODES,
+  UPDATE_PHASES,
+  UPDATE_REFUSALS,
+  type UpdateStatus,
+} from "./update-contract";
 
 /** Replaced with the git SHA by `desktop/build/build.ts` (`define`). */
 declare const __TINYDOCY_IPC_BUILD__: string | undefined;
@@ -338,6 +345,7 @@ const prefsPatch = obj({
   appearance: opt(oneOf(APPEARANCES)),
   zoom: opt(numberIn(ZOOM_LEVELS)),
   settingsPane: opt(oneOf(SETTINGS_PANES)),
+  updates: opt(obj({ auto: opt(bool), channel: opt(oneOf(UPDATE_CHANNELS)) })),
 });
 
 export type BackupStatus = {
@@ -380,6 +388,40 @@ const settingsCalls = {
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**
+ * The update feed (P3.3; UX §5.7, preferences rows 22–23). Main owns the
+ * updater and the feed URL; no call takes a URL, a version or a path.
+ * `update.check` and `update.download` answer at once and report progress
+ * through `update.changed`. `update.restart` flushes every window, then
+ * installs the downloaded update and relaunches; a document window may
+ * send it too (the "ready" pill's [Restart Now]).
+ */
+const UPDATE_VERSION_LENGTH = 64;
+
+const updateStatus: Guard<UpdateStatus> = obj({
+  mode: oneOf(UPDATE_MODES),
+  phase: oneOf(UPDATE_PHASES),
+  version: str(UPDATE_VERSION_LENGTH),
+  available: nullable(str(UPDATE_VERSION_LENGTH)),
+  percent: nullable(int(0, 100)),
+  checkedAt: nullable(int()),
+  channel: oneOf(UPDATE_CHANNELS),
+  channelChosen: bool,
+  failed: nullable(oneOf(["check", "download"] as const)),
+  refusal: nullable(oneOf(UPDATE_REFUSALS)),
+  archNote: nullable(oneOf(["rosetta", "windows-arm"] as const)),
+});
+
+const updateCalls = {
+  "update.status": { req: obj({}), res: {} as UpdateStatus },
+  "update.check": { req: obj({}), res: {} as UpdateStatus },
+  /** Downloads the offered update (when `updates.auto` is off). */
+  "update.download": { req: obj({}), res: {} as UpdateStatus },
+  "update.restart": { req: obj({}), res: {} as { restarting: boolean } },
+  /** Opens the download page in the browser (`manual` mode, the arch note). */
+  "update.openDownloadPage": { req: obj({}), res: {} as { opened: boolean } },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
  * What the Settings window may call: it holds no document, so no `doc.*`,
  * `index.*` or window-chrome channel (main refuses the rest, `ipc.ts`).
  */
@@ -390,6 +432,7 @@ export const SETTINGS_WINDOW_CHANNELS: readonly string[] = [
   // window exports nothing, so it holds no export token.
   "shell.reveal",
   ...Object.keys(settingsCalls),
+  ...Object.keys(updateCalls),
 ];
 
 const SETTINGS_ONLY = new Set<string>(SETTINGS_WINDOW_CHANNELS);
@@ -403,6 +446,11 @@ const SETTINGS_WINDOW_ONLY = new Set<string>([
   "backup.now",
   "backup.showSnapshots",
   "app.about",
+  // The update feed: a document window only restarts (its pill).
+  "update.status",
+  "update.check",
+  "update.download",
+  "update.openDownloadPage",
 ]);
 
 /** May this kind of window use this channel? (main's sender check) */
@@ -671,6 +719,7 @@ export const calls = {
   ...windowCalls,
   ...settingsCalls,
   ...fileCalls,
+  ...updateCalls,
   /**
    * The derive queue's next stale document (LK4a, offline revision §4.3):
    * one no window holds and not in `skip` (the queue's failures). Main
@@ -777,6 +826,7 @@ export const events = {
     appearance: oneOf(APPEARANCES),
     zoom: numberIn(ZOOM_LEVELS),
     settingsPane: oneOf(SETTINGS_PANES),
+    updates: obj({ auto: bool, channel: nullable(oneOf(UPDATE_CHANNELS)) }),
   }),
   /** The open Settings window was asked for a pane ("Page settings…"). */
   "settings.pane": obj({ pane: oneOf(SETTINGS_PANES) }),
@@ -800,6 +850,13 @@ export const events = {
     docId: uuid,
     title: str(MAX_TITLE_LENGTH),
   }),
+  /** The update status changed (P3.3): the Settings window redraws. */
+  "update.changed": updateStatus,
+  /**
+   * An update finished downloading (P3.3, UX §5.7): the focused document
+   * window shows the "ready" pill once per launch.
+   */
+  "update.ready": obj({ version: str(UPDATE_VERSION_LENGTH) }),
 } as const satisfies Record<string, Guard<unknown>>;
 
 export type EventChannel = keyof typeof events;

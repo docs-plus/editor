@@ -569,7 +569,7 @@ electron-builder documents `stagingPercentage` (0–100), set by editing `latest
 2. Post a note on the download page.
 3. Open an S0 or S1 incident issue.
 
-**Verify in P3.3:** a community report says a manual "Check for Updates" can bypass staging unless the value is exactly 0. Until that is confirmed, the halt always uses 0, never a small percentage.
+**Verify in P3.3:** a community report says a manual "Check for Updates" can bypass staging unless the value is exactly 0. Until that is confirmed, the halt always uses 0, never a small percentage. **Checked in P3.3 (electron-updater 6.8.11):** a manual check goes through the same `isUpdateAvailable` → `isStagingMatch` as the automatic one (an install is offered the update only when its own number is below the percentage), so there is no bypass in this version. The halt still uses 0, which offers it to nobody. The app also drops a download the feed has withdrawn at its next check (Windows and Linux), and **Download and Install** checks again first. Procedure: [update feed runbook](../../operations/desktop-update-feed.md).
 
 ### 5.6 Rollback, hotfix and the `format_version` guard
 
@@ -709,7 +709,7 @@ Effort is in agent-days. Rows marked "in P…" ride inside an existing plan PR. 
 | Q8 | `test(a11y): keyboard checklist and region focus specs` | UX §8.3 items 1–12, F6, the helper extended to Electron windows | 1.5 | P2.7a, P2.9b |
 | Q9 | `test(visual): Linux baselines and update-snapshots workflow` | the `classic` and page-matrix baselines, ≤ 40 images | 1.0 | P2.9c-1 |
 | Q10 | `test(security): ZAP baseline against staging` | `security-scan.yml` (`workflow_dispatch`, read-only, staging URL from an environment variable, refuses non-staging hosts) | 1.0 | P4.2 |
-| Q11 | `test: golden libraries and the local update feed` | `make-golden-library.ts`, the every-PR golden open, N-1 → N with a Bun static feed | 2.0 | P2.6, P3.3 |
+| Q11 | `test: golden libraries and the local update feed` | `make-golden-library.ts`, the every-PR golden open, N-1 → N with a Bun static feed. **Local feed built (P3.3, 2026-11-30):** `scripts/fixtures/local-update-feed.ts`; electron-updater with `FeedProvider` against it over HTTP (channels, downgrade, halt, signed Linux manifests) on every PR; the `electron` spec checks N-1 → N on the local feed (find, halt, downgrade, channel) on each OS. Left: installing N from signed builds (pre-release and nightly once signing lands, D35), and the golden libraries. | 2.0 | P2.6, P3.3 |
 | Q12 | `test(ci): tag-pattern and release-workflow rules` | `v*` vs `desktop-v*` in both directions; the secrets-job rule. **Built** (2026-11-30, with P3.1): `release-desktop-workflow.test.ts` and the secrets rule in `workflow-permissions.test.ts`. | 0.5 | P3.1 |
 | Q13 | `docs(ops): desktop release and beta runbook` | in P3.4: §4 and §5 as `docs/operations/desktop-release-runbook.md` and `desktop-beta-program.md`; the `desktop-release` issue template; the check-in template | 1.0 | P3.4 |
 | Q14 | `feat(desktop): Report a Problem and What's New` | in P3.4: the dialog, `mailto` template (to the D31 alias), `desktop-bug` issue form, `desktop-release-notes.ts`, the bundled What's New page and pill. **Merged with OB3** (onboarding design): one PR, one What's New. **Design review.** | 1.5 | P3.4 |

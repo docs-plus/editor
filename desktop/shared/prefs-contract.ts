@@ -10,8 +10,13 @@
  * Reads are forgiving (§5.2 "Reads"): a missing or invalid field reads its
  * default, an unknown field is ignored. Writes are a validated patch.
  *
+ * `updates` (P3.3, rows 22–23): `auto` defaults to on; `channel` is stored
+ * only once the person chooses one (null reads "not chosen": main computes
+ * the default from the running version, `update-contract.ts`).
+ *
  * No runtime imports (desktop/shared rule, architecture §3.3).
  */
+import { UPDATE_CHANNELS, type UpdateChannel } from "./update-contract";
 
 export const PREFS_SCHEMA_VERSION = 1;
 
@@ -22,21 +27,29 @@ export type Appearance = (typeof APPEARANCES)[number];
 export const ZOOM_LEVELS = [75, 80, 90, 100, 110, 125, 150, 175, 200] as const;
 export type ZoomLevel = (typeof ZOOM_LEVELS)[number];
 
-/** Settings panes (UX §7). Updates arrives with P3.3. */
+/** Settings panes (UX §7). */
 export const SETTINGS_PANES = [
   "general",
   "page",
   "writing",
   "storage",
+  "updates",
   "about",
 ] as const;
 export type SettingsPane = (typeof SETTINGS_PANES)[number];
+
+export type UpdatePrefs = {
+  auto: boolean;
+  /** The person's own choice, or null: the computed default applies. */
+  channel: UpdateChannel | null;
+};
 
 export interface DesktopPrefs {
   v: number;
   appearance: Appearance;
   zoom: ZoomLevel;
   settingsPane: SettingsPane;
+  updates: UpdatePrefs;
 }
 
 export const DEFAULT_PREFS: Readonly<DesktopPrefs> = Object.freeze({
@@ -44,16 +57,41 @@ export const DEFAULT_PREFS: Readonly<DesktopPrefs> = Object.freeze({
   appearance: "system",
   zoom: 100,
   settingsPane: "general",
+  updates: Object.freeze({ auto: true, channel: null }),
 });
 
-/** A write: any subset of the fields a person can change. */
-export type PrefsPatch = Partial<Omit<DesktopPrefs, "v">>;
+/**
+ * A write: any subset of the fields a person can change. `updates` is
+ * merged one level deep, so switching `auto` keeps a chosen channel. A
+ * channel, once chosen, is never unset: there is no "Default" choice.
+ */
+export type PrefsPatch = Partial<
+  Omit<DesktopPrefs, "v" | "updates"> & {
+    updates: { auto?: boolean; channel?: UpdateChannel };
+  }
+>;
 
 /** The fields General's [Reset to defaults] resets (never the pane). */
 export const GENERAL_FIELDS = ["appearance", "zoom"] as const;
 
 const has = <T>(list: readonly T[], value: unknown): value is T =>
   list.includes(value as T);
+
+const asRecord = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+
+function parseUpdates(value: unknown): UpdatePrefs {
+  const record = asRecord(value);
+  return {
+    auto:
+      typeof record.auto === "boolean"
+        ? record.auto
+        : DEFAULT_PREFS.updates.auto,
+    channel: has(UPDATE_CHANNELS, record.channel) ? record.channel : null,
+  };
+}
 
 /** Parses the stored JSON; anything unreadable reads its default. */
 export function parsePrefs(json: string | null): DesktopPrefs {
@@ -63,10 +101,7 @@ export function parsePrefs(json: string | null): DesktopPrefs {
   } catch {
     raw = null;
   }
-  const record =
-    typeof raw === "object" && raw !== null && !Array.isArray(raw)
-      ? (raw as Record<string, unknown>)
-      : {};
+  const record = asRecord(raw);
   return {
     v: PREFS_SCHEMA_VERSION,
     appearance: has(APPEARANCES, record.appearance)
@@ -76,6 +111,7 @@ export function parsePrefs(json: string | null): DesktopPrefs {
     settingsPane: has(SETTINGS_PANES, record.settingsPane)
       ? record.settingsPane
       : DEFAULT_PREFS.settingsPane,
+    updates: parseUpdates(record.updates),
   };
 }
 
@@ -96,5 +132,10 @@ export function mergePrefs(stored: string | null, patch: PrefsPatch): string {
     typeof raw.v === "number" && raw.v > PREFS_SCHEMA_VERSION
       ? raw.v
       : PREFS_SCHEMA_VERSION;
-  return JSON.stringify({ ...raw, ...patch, v: version });
+  const merged: Record<string, unknown> = { ...raw, ...patch, v: version };
+  // One level deep: a patch of `auto` keeps the stored `channel` (and a
+  // newer build's unknown keys inside `updates`).
+  if (patch.updates)
+    merged.updates = { ...asRecord(raw.updates), ...patch.updates };
+  return JSON.stringify(merged);
 }

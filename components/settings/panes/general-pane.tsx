@@ -11,6 +11,7 @@ import {
   type Appearance,
   DEFAULT_PREFS,
   type DesktopPrefs,
+  type PrefsPatch,
   ZOOM_LEVELS,
   type ZoomLevel,
 } from "@/desktop/shared/prefs-contract";
@@ -40,8 +41,7 @@ export function GeneralPane({
   bridge: TinydocyBridge;
   prefs: DesktopPrefs;
 }) {
-  const set = (patch: Partial<Omit<DesktopPrefs, "v">>) =>
-    void bridge.invoke("prefs.set", patch);
+  const set = (patch: PrefsPatch) => void bridge.invoke("prefs.set", patch);
   const mod = bridge.platform === "darwin" ? "⌘" : "Ctrl";
 
   const reset = () => {
