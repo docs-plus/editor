@@ -5,6 +5,7 @@ import { CSS } from "@dnd-kit/utilities";
 import type { TableOfContentData } from "@tiptap/extension-table-of-contents";
 import { memo, type RefObject } from "react";
 
+import { t } from "@/lib/i18n/t-core";
 import { ChevronRightIcon, GripVerticalIcon } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 
@@ -50,7 +51,11 @@ export const SortableTocItem = memo(function SortableTocItem({
     isOver,
     activeIndex,
     index,
-  } = useSortable({ id: item.id, disabled: isTitle });
+  } = useSortable({
+    id: item.id,
+    disabled: isTitle,
+    attributes: { roleDescription: t("core.toc.sortable", "sortable") },
+  });
 
   const style = {
     transform: CSS.Translate.toString(transform),
@@ -86,7 +91,7 @@ export const SortableTocItem = memo(function SortableTocItem({
           {...listeners}
           role="button"
           tabIndex={0}
-          aria-label="Drag to reorder"
+          aria-label={t("core.toc.drag", "Drag to reorder")}
         >
           <GripVerticalIcon size={12} />
         </span>
@@ -102,7 +107,11 @@ export const SortableTocItem = memo(function SortableTocItem({
             e.stopPropagation();
             onToggleFold(item.id);
           }}
-          aria-label={isFolded ? "Expand section" : "Collapse section"}
+          aria-label={
+            isFolded
+              ? t("core.toc.expand", "Expand section")
+              : t("core.toc.collapse", "Collapse section")
+          }
         >
           <ChevronRightIcon className="toc-sidebar-fold-icon" />
         </button>

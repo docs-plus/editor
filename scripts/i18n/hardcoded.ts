@@ -88,6 +88,8 @@ export const MIGRATED_PATHS: readonly string[] = [
   "components/tab-bar",
   "components/tiptap-node",
   "components/tiptap-ui",
+  "components/toc-sidebar",
+  "components/ui",
   "components/word-count",
   "extensions",
   "hooks/use-synced-tabs.ts",

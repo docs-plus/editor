@@ -9,6 +9,8 @@ import {
   useRef,
 } from "react";
 
+import { t } from "@/lib/i18n/t-core";
+
 import type { OutlineMode } from "./use-outline-open";
 import "./outline-panel.scss";
 
@@ -163,7 +165,7 @@ export function OutlinePanel({ mode, onClose, children }: OutlinePanelProps) {
         <button
           type="button"
           className="outline-scrim"
-          aria-label="Close outline"
+          aria-label={t("core.toc.close", "Close outline")}
           tabIndex={-1}
           onClick={close}
         />
