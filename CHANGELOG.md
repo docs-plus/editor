@@ -19,10 +19,15 @@ since the previous tag.
   feed provider runs against it over HTTP on every PR: a build reads its
   platform's channel file, a beta build is offered a stable release, Beta
   → Stable never downgrades (with the spike's negative control), a halt
-  (`stagingPercentage: 0`) reaches nobody and withdraws a download, and
-  signed Linux manifests are checked, including a replayed older one. The
-  `electron` spec runs the app against the same feed: N-1 finds N, then
-  a halt and a lower version offer nothing, and Beta reads the beta file.
+  (`stagingPercentage: 0`) reaches nobody and the controller drops the
+  download it had (the download itself is stubbed there), and signed
+  Linux manifests are checked, including a replayed older one. The
+  `electron` spec runs the app against the same feed (automatic checks
+  off with the new test hook `TINYDOCY_UPDATE_MANUAL_ONLY`): N-1 finds N,
+  a halt and a lower version offer nothing, and choosing Beta reads the
+  beta file and still isn't offered the lower version. Nothing in the
+  unit job loads the `electron` package, whose entry downloads the
+  Electron binary.
 
 **Deploy:** none.
 
