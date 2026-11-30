@@ -222,7 +222,7 @@ it("finds the jobs that hold secrets", () => {
   expect(holders).toEqual(
     expect.arrayContaining([
       "deploy.yml → deploy",
-      "release-desktop.yml → sign",
+      "release-desktop.yml → sign-mac",
     ]),
   );
 });
