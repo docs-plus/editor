@@ -20,7 +20,10 @@ import { app, type Session, session } from "electron";
 import { diagnostics } from "./diagnostics";
 import { DICTIONARIES_STAGED, seedDictionaries } from "./dictionaries";
 
-/** Nothing listens on the discard port: a request there fails at once. */
+/**
+ * Port 9 (discard) is on Chromium's restricted-ports list: a request there
+ * fails with ERR_UNSAFE_PORT before any connection is tried.
+ */
 export const CLOSED_DOWNLOAD_URL = "http://127.0.0.1:9/";
 
 /** What main applies to each session; `null` leaves the OS spellchecker. */

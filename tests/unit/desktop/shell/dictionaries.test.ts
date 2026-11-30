@@ -50,6 +50,7 @@ test("the repo's dictionaries match their pins, and the licences ship beside the
   const files = readdirSync(SOURCE);
   expect(files).toContain("README_en_US.txt");
   expect(files).toContain("LICENSE.chromium-hunspell-dictionaries");
+  expect(files).toContain("README.chromium");
   expect(files).toContain("SOURCE.md");
   const source = readFileSync(join(SOURCE, "SOURCE.md"), "utf8");
   for (const d of BUNDLED_DICTIONARIES) {
@@ -91,19 +92,57 @@ test("seedDictionaries copies each dictionary once and leaves no temp file", () 
   expect(statSync(copied).mtimeMs).toBe(before);
 });
 
-test("seedDictionaries replaces a truncated copy", () => {
+test("seedDictionaries replaces a truncated or altered copy", () => {
   const source = tempDir();
   const target = tempDir();
   writeFileSync(join(source, fake.file), "abcd");
-  writeFileSync(join(target, fake.file), "ab");
-  expect(seedDictionaries(source, target, [fake])).toEqual({
-    ready: ["xx-XX"],
-    failed: [],
-  });
-  expect(readFileSync(join(target, fake.file), "utf8")).toBe("abcd");
+  for (const stale of ["ab", "abce"]) {
+    // "abce" has the right size: only the SHA-256 tells it apart.
+    writeFileSync(join(target, fake.file), stale);
+    expect(seedDictionaries(source, target, [fake])).toEqual({
+      ready: ["xx-XX"],
+      failed: [],
+    });
+    expect(readFileSync(join(target, fake.file), "utf8")).toBe("abcd");
+  }
 });
 
-test("seedDictionaries reports a missing or wrong-size source as failed", () => {
+test("seedDictionaries deletes the language's other versions, and nothing else", () => {
+  const source = tempDir();
+  const target = tempDir();
+  writeFileSync(join(source, fake.file), "abcd");
+  for (const name of [
+    "xx-XX-10-1.bdic",
+    "xx-XX-9-3.bdic",
+    "xx-XX-notes.bdic",
+    "yy-YY-10-1.bdic",
+    "custom-words.txt",
+  ])
+    writeFileSync(join(target, name), "old");
+  seedDictionaries(source, target, [fake]);
+  expect(readdirSync(target).sort()).toEqual([
+    "custom-words.txt",
+    "xx-XX-10-2.bdic",
+    "xx-XX-notes.bdic",
+    "yy-YY-10-1.bdic",
+  ]);
+});
+
+test("a failed write leaves no temp file behind", () => {
+  const source = tempDir();
+  const target = tempDir();
+  writeFileSync(join(source, fake.file), "abcd");
+  // A non-empty directory where the dictionary goes: the rename fails.
+  mkdirSync(join(target, fake.file));
+  writeFileSync(join(target, fake.file, "keep"), "");
+  expect(seedDictionaries(source, target, [fake])).toEqual({
+    ready: [],
+    failed: ["xx-XX"],
+  });
+  expect(readdirSync(target)).toEqual([fake.file]);
+});
+
+test("seedDictionaries reports a missing or altered source as failed", () => {
   const source = tempDir();
   const target = join(tempDir(), "Dictionaries");
   expect(seedDictionaries(source, target, [fake])).toEqual({
@@ -111,6 +150,8 @@ test("seedDictionaries reports a missing or wrong-size source as failed", () => 
     failed: ["xx-XX"],
   });
   writeFileSync(join(source, fake.file), "abcdef");
+  expect(seedDictionaries(source, target, [fake]).failed).toEqual(["xx-XX"]);
+  writeFileSync(join(source, fake.file), "abce");
   expect(seedDictionaries(source, target, [fake]).failed).toEqual(["xx-XX"]);
   mkdirSync(target, { recursive: true });
   expect(readdirSync(target)).toEqual([]);
