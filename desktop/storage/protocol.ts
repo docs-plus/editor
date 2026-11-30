@@ -114,6 +114,7 @@ export type StorageOps = {
   snippets: { args: { ids: string[] }; result: Out<"snippets"> };
   searchTitles: { args: { query: string }; result: Out<"searchTitles"> };
   searchHeadings: { args: { query: string }; result: Out<"searchHeadings"> };
+  docHeadings: { args: { id: string }; result: Out<"docHeadings"> };
   // Derived rows (LK4a's `derive.put`; T21 times them).
   putDerived: {
     args: { docId: string; atSeq: number; rows: DerivedRows };
@@ -306,6 +307,8 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.searchTitles(request.args.query);
     case "searchHeadings":
       return library.searchHeadings(request.args.query);
+    case "docHeadings":
+      return library.docHeadings(request.args.id);
     case "putDerived":
       return library.putDerived(
         request.args.docId,

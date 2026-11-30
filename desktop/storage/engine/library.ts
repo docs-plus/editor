@@ -831,6 +831,11 @@ export class Library {
     return queries.searchHeadings(this.conn, query);
   }
 
+  /** One document's headings, for the ⌘K picker's heading step (LK2). */
+  docHeadings(docId: string) {
+    return queries.docHeadings(this.conn, docId);
+  }
+
   // Derived rows (derive.ts; LK4a's derive.put)
 
   putDerived(

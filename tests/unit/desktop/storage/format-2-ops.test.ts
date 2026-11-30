@@ -342,6 +342,24 @@ describe("derive.put (§4.3)", () => {
     expect(library.backlinks("cd".repeat(16))).toHaveLength(1);
   });
 
+  test("docHeadings lists one live document's headings in order (LK2)", () => {
+    const { id } = library.createDoc();
+    const headings: DerivedRows["headings"] = [
+      { ord: 0, toc_id: "h-title", level: 1, text: "Title" },
+      { ord: 1, toc_id: "h-b", level: 2, text: "Budget" },
+      { ord: 2, toc_id: "h-a", level: 3, text: "Approvals" },
+    ];
+    library.putDerived(id, write(id, "x"), { ...rows(), headings });
+    expect(library.docHeadings(id)).toEqual([
+      { tocId: "h-title", level: 1, text: "Title" },
+      { tocId: "h-b", level: 2, text: "Budget" },
+      { tocId: "h-a", level: 3, text: "Approvals" },
+    ]);
+    expect(library.docHeadings("missing")).toEqual([]);
+    library.trashDoc(id);
+    expect(library.docHeadings(id)).toEqual([]);
+  });
+
   test("a derive from an older state is stale and writes nothing; one from the future is refused", () => {
     const { id } = library.createDoc();
     const first = write(id, "a");

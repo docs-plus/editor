@@ -251,6 +251,8 @@ const libraryCalls = {
   },
   "index.searchTitles": { req: query, res: null as unknown },
   "index.searchHeadings": { req: query, res: null as unknown },
+  // LK2: one document's headings for the ⌘K picker's heading step.
+  "index.docHeadings": { req: byId, res: null as unknown },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**
@@ -287,6 +289,7 @@ export const LIBRARY_CHANNELS = {
   snippets: "index.snippets",
   searchTitles: "index.searchTitles",
   searchHeadings: "index.searchHeadings",
+  docHeadings: "index.docHeadings",
   flush: "doc.flush",
 } as const satisfies Record<string, CallChannel>;
 

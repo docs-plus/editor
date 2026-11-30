@@ -109,6 +109,7 @@ export type LibraryOp =
   | "snippets"
   | "searchTitles"
   | "searchHeadings"
+  | "docHeadings"
   | "flush";
 
 export type LibraryCall = <K extends LibraryOp>(
@@ -485,6 +486,14 @@ export class RpcLibraryIndex implements LibraryIndex {
   /** Cross-document heading matches, Quick Open's second group (§5.2). */
   searchHeadings(query: string) {
     return this.call("searchHeadings", { query });
+  }
+
+  /**
+   * One document's headings in order, from the derived table (the ⌘K
+   * picker's heading step for a closed document, LK2).
+   */
+  docHeadings(id: string) {
+    return this.call("docHeadings", { id });
   }
 
   // ── DocumentIndex ───────────────────────────────────────────────────
