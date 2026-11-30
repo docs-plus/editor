@@ -53,20 +53,32 @@ export function channelOf(version: string): DesktopChannel {
 export const notesUrlOf = (version: string) =>
   `/releases#${version.replace(/\./g, "-")}`;
 
+type InstallerKind = Pick<DesktopReleaseFile, "os" | "arch" | "format">;
+
 /**
- * What a downloadable installer is, from its electron-builder name
- * (`desktop/build/electron-builder.yml`); null for everything else in a
- * release (update payloads, block maps, `latest*.yml`, the SBOM).
+ * Every installer a release carries (release-desktop.yml's package legs):
+ * the download page needs all five unless a partial record is asked for.
  */
-export function classifyFile(
-  name: string,
-): Pick<DesktopReleaseFile, "os" | "arch" | "format"> | null {
-  if (name.endsWith(".dmg")) {
-    const arch = name.match(/-(arm64|x64)\.dmg$/)?.[1];
-    return arch
-      ? { os: "mac", arch: arch as "arm64" | "x64", format: "dmg" }
-      : null;
-  }
+export const REQUIRED_INSTALLERS: readonly InstallerKind[] = [
+  { os: "mac", arch: "arm64", format: "dmg" },
+  { os: "mac", arch: "x64", format: "dmg" },
+  { os: "windows", arch: "x64", format: "exe" },
+  { os: "linux", arch: "x64", format: "deb" },
+  { os: "linux", arch: "x64", format: "AppImage" },
+];
+
+export const kindKey = (kind: InstallerKind) =>
+  `${kind.os}/${kind.arch}/${kind.format}`;
+
+/**
+ * What a downloadable installer is, from the suffix of its electron-builder
+ * name (`desktop/build/electron-builder.yml`), whatever its version; null
+ * for everything else in a release (update payloads, block maps,
+ * `latest*.yml`, the SBOM).
+ */
+export function classifyFile(name: string): InstallerKind | null {
+  const dmg = name.match(/-(arm64|x64)\.dmg$/)?.[1];
+  if (dmg) return { os: "mac", arch: dmg as "arm64" | "x64", format: "dmg" };
   // The NSIS installer is x64 only (brand spec §4.3: no Windows on Arm).
   if (name.endsWith("-setup.exe"))
     return { os: "windows", arch: "x64", format: "exe" };
@@ -77,9 +89,31 @@ export function classifyFile(
   return null;
 }
 
+const escapeRegExp = (text: string) =>
+  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Whether `name` is exactly an installer of `version`, as electron-builder
+ * names it: `<app>-<version>-<arch>.dmg`, `<app>-<version>-setup.exe`,
+ * `<app>_<version>_<arch>.deb`, `<app>-<version>-<arch>.AppImage`. So
+ * `1.0.0` is neither `1.0.0-beta.1` nor `11.0.0`, and `beta.1` is not
+ * `beta.10`.
+ */
+export function isInstallerOf(name: string, version: string): boolean {
+  const app = "[A-Za-z][A-Za-z0-9]*";
+  const v = escapeRegExp(version);
+  return [
+    new RegExp(`^${app}-${v}-(arm64|x64)\\.dmg$`),
+    new RegExp(`^${app}-${v}-setup\\.exe$`),
+    new RegExp(`^${app}_${v}_(amd64|x64)\\.deb$`),
+    new RegExp(`^${app}-${v}-(x86_64|x64)\\.AppImage$`),
+  ].some((pattern) => pattern.test(name));
+}
+
 /** `sha256sum` output → file name → hex. Rejects any other line. */
 export function parseSha256Sums(text: string): Map<string, string> {
   const sums = new Map<string, string>();
+  if (text.includes("\r")) throw new Error("SHA256SUMS has CRLF line endings");
   for (const line of text.split("\n")) {
     if (line.trim() === "") continue;
     const match = line.match(/^([0-9a-f]{64}) [ *]([^/\\]+)$/);

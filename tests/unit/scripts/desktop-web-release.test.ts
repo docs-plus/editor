@@ -1,16 +1,23 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import type { DesktopRelease } from "@/lib/desktop-release";
 import {
   buildRelease,
-  carriesVersion,
   checkBaseUrl,
   DEFAULT_REQUIREMENTS,
+  isCalendarDate,
   type Options,
+  parsePrevious,
 } from "@/scripts/desktop-web-release";
 
 const root = mkdtempSync(path.join(tmpdir(), "desktop-web-release-"));
@@ -147,15 +154,83 @@ describe("desktop-web-release", () => {
     expect(() => buildRelease(options(onlyYml))).toThrow(/no installer/);
   });
 
-  it("matches the version between separators only", () => {
-    expect(
-      carriesVersion("tinydocy-1.0.0-beta.1-x64.dmg", "1.0.0-beta.1"),
-    ).toBe(true);
-    expect(carriesVersion("tinydocy_1.0.0_amd64.deb", "1.0.0")).toBe(true);
-    expect(
-      carriesVersion("tinydocy-1.0.0-beta.10-x64.dmg", "1.0.0-beta.1"),
-    ).toBe(false);
-    expect(carriesVersion("tinydocy-11.0.0-setup.exe", "1.0.0")).toBe(false);
+  it("never takes beta installers for a stable version", () => {
+    const beta = makeRelease("stable-over-beta");
+    expect(() => buildRelease(options(beta, { version: "1.0.0" }))).toThrow(
+      /is not version 1\.0\.0/,
+    );
+  });
+
+  it("refuses a partial folder unless asked", () => {
+    const only = Object.fromEntries(
+      Object.entries(FILES).filter(([name]) => !name.endsWith(".deb")),
+    );
+    const dir = makeRelease("partial", only);
+    expect(() => buildRelease(options(dir))).toThrow(
+      /missing installers: linux\/x64\/deb/,
+    );
+    const partial = buildRelease(options(dir, { allowPartial: true }));
+    expect(partial.files.map((f) => f.format)).not.toContain("deb");
+  });
+
+  it("refuses a dry run's version", () => {
+    expect(() =>
+      buildRelease(
+        options(makeRelease("dryrun"), { version: "0.0.0-dryrun.42" }),
+      ),
+    ).toThrow(/dry run/);
+  });
+
+  it("refuses a symbolic link in place of an installer", () => {
+    const dir = makeRelease("link");
+    const name = `tinydocy-${VERSION}-setup.exe`;
+    const target = path.join(root, "outside.exe");
+    writeFileSync(target, "windows!");
+    rmSync(path.join(dir, name));
+    symlinkSync(target, path.join(dir, name));
+    expect(() => buildRelease(options(dir))).toThrow(/not a plain file/);
+  });
+
+  it("refuses CRLF sums", () => {
+    const dir = makeRelease(
+      "crlf",
+      FILES,
+      (n, body) => `${hex(body)}  ${n}\r\n`,
+    );
+    expect(() => buildRelease(options(dir))).toThrow(/CRLF/);
+  });
+
+  it("checks real calendar dates", () => {
+    expect(isCalendarDate("2027-01-15")).toBe(true);
+    expect(isCalendarDate("2028-02-29")).toBe(true);
+    expect(isCalendarDate("2027-02-29")).toBe(false);
+    expect(isCalendarDate("2027-13-45")).toBe(false);
+    expect(() =>
+      buildRelease(options(makeRelease("date"), { date: "2027-13-45" })),
+    ).toThrow(/real/);
+  });
+
+  it("shape-checks the current record before reusing it", () => {
+    const good = {
+      notice: null,
+      requirements: { macos: "13", windows: "11", linuxTested: ["Fedora 41"] },
+      files: [],
+    };
+    expect(parsePrevious(JSON.stringify(good))).toEqual({
+      notice: null,
+      requirements: good.requirements,
+    });
+    for (const bad of [
+      { ...good, notice: 3 },
+      { ...good, requirements: { macos: "13", windows: "11" } },
+      { ...good, requirements: { ...good.requirements, linuxTested: [1] } },
+      { notice: null },
+    ]) {
+      expect(() => parsePrevious(JSON.stringify(bad))).toThrow(
+        /current record/,
+      );
+    }
+    expect(() => parsePrevious("{")).toThrow();
   });
 
   it("normalizes the feed URL", () => {

@@ -5,6 +5,7 @@ import {
   classifyFile,
   compareFiles,
   type DesktopReleaseFile,
+  isInstallerOf,
   notesUrlOf,
   parseSha256Sums,
 } from "@/lib/desktop-release";
@@ -45,6 +46,29 @@ describe("desktop release record", () => {
     "SHA256SUMS",
   ])("leaves %s out of the downloads", (name) => {
     expect(classifyFile(name)).toBeNull();
+  });
+
+  it.each([
+    ["TinyDocy-1.0.0-arm64.dmg", "1.0.0", true],
+    ["tinydocy-1.0.0-beta.1-x64.dmg", "1.0.0-beta.1", true],
+    ["tinydocy-1.0.0-setup.exe", "1.0.0", true],
+    ["tinydocy_1.0.0_amd64.deb", "1.0.0", true],
+    ["tinydocy-1.0.0-x86_64.AppImage", "1.0.0", true],
+    ["TinyDocy-1.0.0-beta.1-arm64.dmg", "1.0.0", false],
+    ["tinydocy-1.0.0-beta.1-setup.exe", "1.0.0", false],
+    ["tinydocy_1.0.0-beta.1_amd64.deb", "1.0.0", false],
+    ["tinydocy-1.0.0-beta.10-x64.dmg", "1.0.0-beta.1", false],
+    ["tinydocy-11.0.0-setup.exe", "1.0.0", false],
+    ["tinydocy-1x0x0-setup.exe", "1.0.0", false],
+    ["../tinydocy-1.0.0-setup.exe", "1.0.0", false],
+  ])("%s is an installer of %s: %s", (name, version, expected) => {
+    expect(isInstallerOf(name, version)).toBe(expected);
+  });
+
+  it("refuses CRLF sums instead of dropping their lines", () => {
+    expect(() => parseSha256Sums(`${"a".repeat(64)}  x.dmg\r\n`)).toThrow(
+      /CRLF/,
+    );
   });
 
   it("reads sha256sum output, text or binary mode", () => {

@@ -2,15 +2,25 @@
  * Writes `lib/desktop-release.json`, the download page's record of the
  * current desktop release (brand spec §4.2, B3), from a release folder.
  *
+ * Download the release artifact of the **tag run**, never a dry run
+ * (`event` must be `push` and `headBranch` the `desktop-v<version>` tag):
+ *
+ *   gh run view <run> --json event,headBranch,conclusion
  *   gh run download <run> -n tinydocy-desktop-1.0.0-beta.1 -D "$TMPDIR/rel"
  *   bun scripts/desktop-web-release.ts --dir "$TMPDIR/rel/release" \
  *     --version 1.0.0-beta.1 --base-url https://<feed host>/desktop/beta/
+ *
+ * A dry run's files are named `0.0.0-dryrun.<run>`, a version this script
+ * refuses, and their names never match a real `--version`.
  *
  * - Reads the folder's `SHA256SUMS` (release-desktop.yml writes it) and
  *   checks every installer it lists against the bytes in the folder, so the
  *   page can never publish a checksum for a file that isn't the one shipped.
  * - Lists only the installers people download (DMG, NSIS, deb, AppImage),
  *   with their sizes; update payloads, block maps and `latest*.yml` stay out.
+ *   Each name must be exactly `--version`'s electron-builder name, and all
+ *   five installers must be there unless `--allow-partial` is passed.
+ * - Reads plain files only (no symbolic links) and refuses CRLF sums.
  * - Keeps `notice` and `requirements` from the current JSON (they are edited
  *   by hand: halt step 2, the testers' systems). `--notice` sets or clears
  *   (`--notice ""`) the halt note.
@@ -23,7 +33,7 @@
  * then, not at tag time.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
@@ -35,8 +45,11 @@ import {
   type DesktopChannel,
   type DesktopRelease,
   type DesktopReleaseFile,
+  isInstallerOf,
+  kindKey,
   notesUrlOf,
   parseSha256Sums,
+  REQUIRED_INSTALLERS,
 } from "@/lib/desktop-release";
 
 export const DEFAULT_OUT = "lib/desktop-release.json";
@@ -52,6 +65,48 @@ export const DEFAULT_REQUIREMENTS: DesktopRelease["requirements"] = {
   linuxTested: [],
 };
 
+/** What a new record keeps from the current one: the hand-edited fields. */
+export type Previous = Pick<DesktopRelease, "notice" | "requirements">;
+
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+
+/** The current `lib/desktop-release.json`'s hand-edited fields, checked. */
+export function parsePrevious(text: string): Previous {
+  const record = JSON.parse(text) as Partial<Record<keyof Previous, unknown>>;
+  const { notice, requirements } = record ?? {};
+  if (notice !== null && typeof notice !== "string")
+    throw new Error("the current record's notice is not text or null");
+  const r = requirements as Partial<Previous["requirements"]> | undefined;
+  if (
+    typeof r?.macos !== "string" ||
+    typeof r.windows !== "string" ||
+    !isStringArray(r.linuxTested)
+  )
+    throw new Error("the current record's requirements are malformed");
+  return {
+    notice,
+    requirements: {
+      macos: r.macos,
+      windows: r.windows,
+      linuxTested: r.linuxTested,
+    },
+  };
+}
+
+/** A real calendar day as `YYYY-MM-DD` (no 2027-13-45). */
+export function isCalendarDate(text: string): boolean {
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return false;
+  const [year, month, day] = match.slice(1).map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
 export interface Options {
   dir: string;
   version: string;
@@ -61,7 +116,9 @@ export interface Options {
   notesUrl?: string;
   /** undefined keeps the current note; null clears it. */
   notice?: string | null;
-  previous?: DesktopRelease;
+  previous?: Previous;
+  /** Accept a record without all five installers (default false). */
+  allowPartial?: boolean;
 }
 
 export function checkBaseUrl(raw: string): string {
@@ -72,25 +129,16 @@ export function checkBaseUrl(raw: string): string {
   return url.href.endsWith("/") ? url.href : `${url.href}/`;
 }
 
-/**
- * Whether an installer name carries exactly `version`, between the `-` or
- * `_` separators electron-builder puts around it (so `beta.10` is not
- * `beta.1`).
- */
-export const carriesVersion = (name: string, version: string) =>
-  name.includes(`-${version}-`) ||
-  name.includes(`_${version}_`) ||
-  name.includes(`-${version}.`) ||
-  name.includes(`_${version}.`);
-
 export function buildRelease(options: Options): DesktopRelease {
+  if (options.version.includes("-dryrun."))
+    throw new Error(`${options.version} is a dry run, not a release`);
   if (!DESKTOP_VERSION.test(options.version))
     throw new Error(`not a desktop version: ${options.version}`);
   const channel = options.channel ?? channelOf(options.version);
   if (options.version.includes("-internal."))
     throw new Error(`${options.version} is an internal build, not on the feed`);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(options.date))
-    throw new Error(`--date must be YYYY-MM-DD: ${options.date}`);
+  if (!isCalendarDate(options.date))
+    throw new Error(`--date must be a real YYYY-MM-DD day: ${options.date}`);
   const baseUrl = checkBaseUrl(options.baseUrl);
 
   const sumsPath = path.join(options.dir, "SHA256SUMS");
@@ -101,18 +149,19 @@ export function buildRelease(options: Options): DesktopRelease {
   for (const [name, sha256] of sums) {
     const kind = classifyFile(name);
     if (!kind) continue;
-    if (!carriesVersion(name, options.version))
+    if (!isInstallerOf(name, options.version))
       throw new Error(`${name} is not version ${options.version}`);
     const file = path.join(options.dir, name);
-    if (!existsSync(file)) throw new Error(`listed but missing: ${name}`);
-    const actual = createHash("sha256")
-      .update(readFileSync(file))
-      .digest("hex");
+    const stat = existsSync(file) ? lstatSync(file) : undefined;
+    if (!stat) throw new Error(`listed but missing: ${name}`);
+    if (!stat.isFile()) throw new Error(`not a plain file: ${name}`);
+    const bytes = readFileSync(file);
+    const actual = createHash("sha256").update(bytes).digest("hex");
     if (actual !== sha256) throw new Error(`checksum mismatch: ${name}`);
     files.push({
       ...kind,
       name,
-      bytes: statSync(file).size,
+      bytes: bytes.length,
       sha256,
       url: new URL(encodeURIComponent(name), baseUrl).href,
     });
@@ -120,10 +169,17 @@ export function buildRelease(options: Options): DesktopRelease {
   if (files.length === 0) throw new Error("SHA256SUMS lists no installer");
   const seen = new Set<string>();
   for (const file of files) {
-    const key = `${file.os}/${file.arch}/${file.format}`;
+    const key = kindKey(file);
     if (seen.has(key)) throw new Error(`two installers for ${key}`);
     seen.add(key);
   }
+  const missing = REQUIRED_INSTALLERS.map(kindKey).filter(
+    (key) => !seen.has(key),
+  );
+  if (missing.length > 0 && !options.allowPartial)
+    throw new Error(
+      `missing installers: ${missing.join(", ")} (--allow-partial to publish without them)`,
+    );
 
   return {
     version: options.version,
@@ -149,12 +205,13 @@ function main(): number {
       date: { type: "string" },
       "notes-url": { type: "string" },
       notice: { type: "string" },
+      "allow-partial": { type: "boolean", default: false },
       out: { type: "string", default: DEFAULT_OUT },
     },
   });
   if (!values.dir || !values.version || !values["base-url"]) {
     console.error(
-      "usage: bun scripts/desktop-web-release.ts --dir <release folder> --version <x.y.z[-beta.n]> --base-url https://<feed>/desktop/<channel>/ [--channel stable|beta] [--date YYYY-MM-DD] [--notes-url /releases#…] [--notice <text>] [--out lib/desktop-release.json]",
+      "usage: bun scripts/desktop-web-release.ts --dir <release folder> --version <x.y.z[-beta.n]> --base-url https://<feed>/desktop/<channel>/ [--channel stable|beta] [--date YYYY-MM-DD] [--notes-url /releases#…] [--notice <text>] [--allow-partial] [--out lib/desktop-release.json]",
     );
     return 2;
   }
@@ -167,10 +224,10 @@ function main(): number {
     return 2;
   }
   const out = values.out as string;
-  const previous = existsSync(out)
-    ? (JSON.parse(readFileSync(out, "utf8")) as DesktopRelease)
-    : undefined;
   try {
+    const previous = existsSync(out)
+      ? parsePrevious(readFileSync(out, "utf8"))
+      : undefined;
     const release = buildRelease({
       dir: values.dir,
       version: values.version,
@@ -181,6 +238,7 @@ function main(): number {
       notice:
         values.notice === undefined ? undefined : values.notice.trim() || null,
       previous,
+      allowPartial: values["allow-partial"],
     });
     writeFileSync(out, `${JSON.stringify(release, null, 2)}\n`);
     console.log(
