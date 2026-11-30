@@ -3,11 +3,14 @@
  * sorted, `/` separators), so `sha256sum -c` reads it too.
  *
  *   bun scripts/sha256-manifest.ts write <dir> <manifest>
- *   bun scripts/sha256-manifest.ts check <dir> <manifest>
+ *   bun scripts/sha256-manifest.ts check <dir> <manifest> [--expect <hex>]
  *
  * release-desktop.yml exports the renderer once on Linux and every package
  * leg checks it before staging, so each installer carries the same bytes
  * (test strategy §2.4). `check` fails on a changed, missing or extra file.
+ * `--expect` is the manifest's own SHA-256, passed from the job that wrote
+ * it (a job output, outside the artifact), so a swapped artifact can't
+ * bring a matching manifest along; an empty or malformed value fails.
  */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -63,11 +66,30 @@ export function manifestProblems(dir: string, manifest: string): string[] {
   return problems;
 }
 
+/** Why the manifest's own bytes aren't the expected ones, or null. */
+export function manifestHashProblem(
+  manifest: string | Buffer,
+  expected: string,
+): string | null {
+  if (!/^[0-9a-f]{64}$/.test(expected))
+    return `--expect is not a SHA-256: "${expected}"`;
+  const actual = createHash("sha256").update(manifest).digest("hex");
+  return actual === expected
+    ? null
+    : `manifest is ${actual}, expected ${expected}`;
+}
+
 function main(): number {
-  const [mode, dir, manifest] = process.argv.slice(2);
-  if ((mode !== "write" && mode !== "check") || !dir || !manifest) {
+  const [mode, dir, manifest, flag, expected] = process.argv.slice(2);
+  const expecting = flag === "--expect";
+  if (
+    (mode !== "write" && mode !== "check") ||
+    !dir ||
+    !manifest ||
+    (flag !== undefined && !(mode === "check" && expecting))
+  ) {
     console.error(
-      "usage: bun scripts/sha256-manifest.ts write|check <dir> <manifest>",
+      "usage: bun scripts/sha256-manifest.ts write <dir> <manifest> | check <dir> <manifest> [--expect <hex>]",
     );
     return 2;
   }
@@ -79,7 +101,15 @@ function main(): number {
     );
     return 0;
   }
-  const problems = manifestProblems(dir, readFileSync(manifest, "utf8"));
+  const bytes = readFileSync(manifest);
+  const text = bytes.toString("utf8");
+  const hashProblem = expecting
+    ? manifestHashProblem(bytes, expected ?? "")
+    : null;
+  const problems = [
+    ...(hashProblem ? [hashProblem] : []),
+    ...manifestProblems(dir, text),
+  ];
   for (const problem of problems) console.error(`[sha256-manifest] ${problem}`);
   if (problems.length > 0) return 1;
   console.log(`[sha256-manifest] ${dir} matches ${manifest}`);
