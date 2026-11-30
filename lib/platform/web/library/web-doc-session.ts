@@ -366,7 +366,16 @@ export function createWebDocSession(
         }
         return;
       case "writer":
-        if (role === "mirror") sayHello(entry);
+        if (role !== "mirror") return;
+        // Another tab took over: this tab's Edit here is moot.
+        if (
+          entry.lease.notice === "asking" ||
+          entry.lease.notice === "unanswered"
+        ) {
+          clearHandoffTimer(entry);
+          setLease(entry, { notice: "open_elsewhere" });
+        }
+        sayHello(entry);
         return;
       case "handoff-request":
         if (role === "writer" && !hooks.ignoreHandoff)
@@ -451,6 +460,11 @@ export function createWebDocSession(
       applyLoaded(entry.doc, loaded);
     } catch (error) {
       fail(entry, new DocStoreError("corrupt", String(error)));
+      // Nothing to edit here: let another tab try.
+      entry.storeHeld = false;
+      await store.close(entry.docId).catch(() => {});
+      held?.release();
+      if (entry.held === held) entry.held = null;
       return;
     }
     entry.loaded = true;
@@ -583,7 +597,7 @@ export function createWebDocSession(
       },
       (error: unknown) => {
         if (entry.queued === controller) entry.queued = null;
-        if (!isAbort(error)) throw error;
+        if (!isAbort(error)) fail(entry, error);
       },
     );
   }
@@ -594,6 +608,10 @@ export function createWebDocSession(
   }
 
   async function start(entry: Entry): Promise<void> {
+    // A re-open while the last session still closes: its lock and store
+    // hold go first, or this tab would mirror itself ("open elsewhere").
+    await closing.get(entry.docId);
+    if (entry.closed) return;
     if (!locks) {
       const notice = noLocksShown ? null : "no_locks";
       noLocksShown = true;
@@ -679,7 +697,12 @@ export function createWebDocSession(
       entry.generation++;
       setLease(entry, { role: "mirror", notice: "open_elsewhere" });
       setState(entry, { readOnlyReason: "open_elsewhere" });
-      void detach(entry);
+      // A `pageshow` writer waits for this save before it loads.
+      const done = detach(entry).then(() => {});
+      closing.set(entry.docId, done);
+      void done.finally(() => {
+        if (closing.get(entry.docId) === done) closing.delete(entry.docId);
+      });
       held.release();
     }
   }
@@ -797,13 +820,20 @@ export function createWebDocSession(
       editHereAnyway() {
         if (!locks || entry.lease.role !== "mirror" || entry.closed) return;
         abortQueue(entry);
-        void stealLock(locks, docLockName(entry.docId)).then((held) => {
-          if (entry.closed || entry.lease.role !== "mirror") {
-            held.release();
-            return;
-          }
-          return becomeWriter(entry, held, "editing_here");
-        });
+        void stealLock(locks, docLockName(entry.docId)).then(
+          (held) => {
+            if (entry.closed || entry.lease.role !== "mirror") {
+              held.release();
+              return;
+            }
+            return becomeWriter(entry, held, "editing_here");
+          },
+          (error: unknown) => {
+            // Not granted: offer it again rather than fail silently.
+            if (!entry.closed) setLease(entry, { notice: "unanswered" });
+            if (!isAbort(error)) fail(entry, error);
+          },
+        );
       },
       cancel() {
         if (entry.lease.role !== "mirror") return;

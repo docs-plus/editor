@@ -387,3 +387,37 @@ describe("web doc session: flush requests", () => {
     expect(await b.session.requestFlush("other", 20)).toBe(false);
   });
 });
+
+describe("web doc session: reopening", () => {
+  it("writes again when reopened while the last session still closes", async () => {
+    const browser = await browserWithCleanup();
+    // Real time, a hundred times faster: release closes after 10 ms.
+    const fast = {
+      now: () => Date.now(),
+      setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms / 100),
+      clearTimeout: (handle: unknown) =>
+        clearTimeout(handle as ReturnType<typeof setTimeout>),
+    };
+    const session = createWebDocSession({
+      store: browser.library.connect(),
+      locks: browser.locks,
+      channels: browser.hub.factory,
+      lifecycle: new FakeLifecycle(),
+      clock: fast,
+      scheduleIdle: (fn) => setTimeout(fn, 0),
+    });
+    sessions.push(session);
+    const first = session.open("doc");
+    await until(() => first.getState().ready);
+    first.doc.getText("t").insert(0, "x");
+    first.release();
+    // The close has started (lock still held, flush in flight)…
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    const again = session.open("doc");
+    await until(() => again.getState().ready, "reopened");
+    // …and the reopen waited for it instead of mirroring itself.
+    expect(session.lease("doc")?.getState().role).toBe("writer");
+    expect(again.getState().readOnlyReason).toBeNull();
+    expect(again.doc.getText("t").toString()).toBe("x");
+  });
+});
