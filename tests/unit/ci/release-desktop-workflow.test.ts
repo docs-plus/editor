@@ -187,6 +187,51 @@ describe("release-desktop.yml", () => {
     expect(names.indexOf("Check the renderer manifest")).toBeLessThan(
       names.indexOf("Bundle and stage (release)"),
     );
+    // The manifest's hash comes from the renderer job, not the artifact.
+    const check = jobs.package.steps?.find(
+      (step) => step.name === "Check the renderer manifest",
+    );
+    expect(check?.run).toContain('--expect "$MANIFEST_SHA256"');
+    expect(JSON.stringify(check)).toContain(
+      "needs.renderer.outputs.manifest-sha256",
+    );
+    expect(
+      (jobs.renderer as Job & { outputs?: Record<string, string> }).outputs?.[
+        "manifest-sha256"
+      ],
+    ).toBe(`$\{{ steps.manifest.outputs.sha256 }}`);
+  });
+
+  // oven-sh/setup-bun restores Bun from the Actions cache, which other
+  // workflows on main write to: a release never trusts that cache.
+  it("installs Bun without the Actions cache", () => {
+    const setups = Object.values(jobs).flatMap((job) =>
+      (job.steps ?? []).filter((step) =>
+        step.uses?.startsWith("oven-sh/setup-bun@"),
+      ),
+    );
+    expect(setups.length).toBeGreaterThan(0);
+    for (const step of setups) expect(step.with?.["no-cache"]).toBe(true);
+    for (const job of Object.values(jobs)) {
+      for (const step of job.steps ?? []) {
+        expect(step.uses?.startsWith("actions/cache") ?? false).toBe(false);
+      }
+    }
+  });
+
+  it("downloads each artifact into the release by name", () => {
+    for (const step of jobs.release.steps ?? []) {
+      if (!step.uses?.startsWith("actions/download-artifact@")) continue;
+      expect(step.with?.name, step.name).toBeDefined();
+      expect(step.with?.pattern, step.name).toBeUndefined();
+      expect(step.with?.["merge-multiple"], step.name).toBeUndefined();
+    }
+  });
+
+  it("compares the tag with the SHA of refs/heads/main", () => {
+    const script = runOf(jobs.prepare, "Require the tagged commit on main");
+    expect(script).toContain("git/ref/heads/main");
+    expect(script).toContain('compare/$SHA...$main"');
   });
 });
 
