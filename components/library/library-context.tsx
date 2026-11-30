@@ -83,6 +83,12 @@ export interface LibraryFileActions {
   exportDocument?(id: string, format: "md" | "tinydoc"): void;
   /** Daily Snapshots…: a read-only look at the document's daily copies. */
   openSnapshots?(id: string): void;
+  /**
+   * Show in Finder for a document (UX §5.6): its readable backup file.
+   * `label` is the OS's own name for it (Show in Finder / File Explorer /
+   * Files).
+   */
+  revealBackup?: { label: string; run(id: string): void };
 }
 
 export const RECENT_DESTINATIONS = 3;

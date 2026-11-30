@@ -952,6 +952,39 @@ describe("createBackups", () => {
     expect(changes).toEqual(["missing", null]);
   });
 
+  test("Show in Finder: one document is mirrored on demand, then found (UX §5.6)", async () => {
+    const id = importDoc("Fresh");
+    importDoc("Other");
+    const backups = backupsFor(backupDir);
+    // No mirror yet: only this document is written, nothing else moves.
+    const first = await backups.mirrorDoc(id);
+    const stem = mirrorStem("Fresh", id);
+    expect(first).toEqual({
+      path: join(backupDir, `${stem}.md`),
+      title: "Fresh",
+      gone: false,
+    });
+    expect(files()).toEqual([`${stem}.md`, `${stem}.tinydoc`]);
+    // "Last backup" didn't move for a one-document pass.
+    expect((await backups.status()).lastBackup).toBeNull();
+    // Already there: found without a pass.
+    expect((await backups.mirrorDoc(id)).path).toBe(first.path);
+    expect(
+      await backups.mirrorDoc("0f8fad5b-d9cb-469f-a165-000000000000"),
+    ).toMatchObject({ gone: true, path: null });
+  });
+
+  test("Show in Finder with a failing folder: no file, and the problem is reported", async () => {
+    const id = importDoc("Doc");
+    const backups = backupsFor(join(temp.dir, "Unplugged"));
+    expect(await backups.mirrorDoc(id)).toEqual({
+      path: null,
+      title: "Doc",
+      gone: false,
+    });
+    expect((await backups.status()).problem).toBe("missing");
+  });
+
   test("passes asked for while one runs coalesce into one more", async () => {
     importDoc("Doc");
     let lists = 0;

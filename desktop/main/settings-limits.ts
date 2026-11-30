@@ -23,6 +23,8 @@ export const SETTINGS_LIMITS: Readonly<Record<string, [number, number]>> = {
   "backup.exportCancel": [5, 1_000],
   "backup.showExport": [3, 10_000],
   "backup.releaseHeld": [3, 10_000],
+  // Show in Finder for a document: a pass for one document and a reveal.
+  "backup.revealDoc": [5, 10_000],
 };
 
 export class SettingsLimits {

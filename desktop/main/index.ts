@@ -19,7 +19,7 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 
-import { app, BrowserWindow, dialog, nativeTheme } from "electron";
+import { app, BrowserWindow, dialog, nativeTheme, shell } from "electron";
 
 import { DEEP_LINK_SCHEME } from "../shared/app-identity";
 import { StorageClient } from "../storage/client";
@@ -472,6 +472,31 @@ function start(): void {
     log: (event, fields) => diagnostics.log(event, fields),
     onContentWrite: () => backups.noteChange(),
     backupHealth,
+    revealBackup: async (windowId, docId) => {
+      const found = await backups.mirrorDoc(docId);
+      if (found.gone) return "gone";
+      if (found.path) {
+        diagnostics.log("reveal", { target: "backup" });
+        if (!testHooks?.externalOpenLogOnly) shell.showItemInFolder(found.path);
+        return "shown";
+      }
+      // UX §5.6 "Backups failing": a sheet over the window.
+      const window = windows.get(windowId);
+      const options: Electron.MessageBoxOptions = {
+        type: "info",
+        message: `“${found.title || "Untitled"}” has no backup file yet.`,
+        detail: "Backups aren't being written right now.",
+        buttons: ["Open Settings", "OK"],
+        defaultId: 1,
+        cancelId: 1,
+      };
+      const { response } =
+        window && !window.isDestroyed()
+          ? await dialog.showMessageBox(window, options)
+          : await dialog.showMessageBox(options);
+      if (response === 0) settingsWindow.open("storage");
+      return "no_file";
+    },
     appFocused: isAppFocused,
     showDocument: (windowId, docId) => windows.setDoc(windowId, docId),
     sendRenameRequest: (windowId, request) => {

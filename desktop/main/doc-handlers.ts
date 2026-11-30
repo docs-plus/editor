@@ -100,6 +100,11 @@ export type DocHandlerDeps = {
   appFocused?: () => boolean;
   /** The clock of the library budget (tests pass their own). */
   now?: () => number;
+  /** Show in Finder for a document's readable backup (UX §5.6). */
+  revealBackup?: (
+    windowId: number,
+    docId: string,
+  ) => Promise<"shown" | "no_file" | "gone">;
   /** The backups' app health (`app.backupHealth`); absent: always fine. */
   backupHealth?: () => Promise<BackupHealth | null>;
   /** A document's content is being written (the backup folder's next pass looks). */
@@ -529,6 +534,16 @@ function createRawHandlers(
 
     "app.backupHealth": typed("app.backupHealth", async () =>
       forward(async () => (deps.backupHealth ? deps.backupHealth() : null)),
+    ),
+
+    "backup.revealDoc": typed(
+      "backup.revealDoc",
+      async (windowId, { docId }) =>
+        deps.revealBackup
+          ? forward(async () => ({
+              outcome: (await deps.revealBackup?.(windowId, docId)) ?? "gone",
+            }))
+          : fail("library_unavailable"),
     ),
 
     "backup.chooseFolder": typed("backup.chooseFolder", async () =>

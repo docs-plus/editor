@@ -26,6 +26,7 @@ import {
   readManifest,
   runMirror,
 } from "./mirror";
+import { childPath } from "./names";
 
 /** The first pass, after launch settles. */
 export const MIRROR_FIRST_PASS_MS = 60_000;
@@ -86,6 +87,16 @@ export type BackupsDeps = {
 };
 
 export type Backups = ReturnType<typeof createBackups>;
+
+/** One document's readable file (Show in Finder, UX §5.6). */
+export type DocBackup = {
+  /** The `.md` (else the `.tinydoc`) in the backup folder, or null. */
+  path: string | null;
+  /** The document's title, for the "no backup file yet" sheet. */
+  title: string | null;
+  /** The document isn't in the library. */
+  gone: boolean;
+};
 
 const defaultTimer = (ms: number, run: () => void) => {
   const timer = setTimeout(run, ms);
@@ -148,6 +159,29 @@ export function createBackups(deps: BackupsDeps) {
     ].filter((doc) => UUID.test(doc.id));
   };
 
+  const mirrorDeps = (libraryId: string, isStopped: () => boolean) => ({
+    fs: deps.fs,
+    state: (docId: string) => deps.call("stateOf", { docId }),
+    identity: (docId: string) => deps.call("docIdentity", { docId }),
+    readAsset: (hex: string) => deps.call("readAsset", { hex }),
+    render: deps.render,
+    now: deps.now,
+    stopped: isStopped,
+    libraryId,
+  });
+
+  /** A document's readable file in `folder`, by the manifest: `.md`, else `.tinydoc`. */
+  const fileOf = async (folder: string, id: string): Promise<string | null> => {
+    const entry = (await readManifest(deps.fs, folder)).docs.get(id);
+    if (!entry || entry.held !== undefined) return null;
+    for (const name of [`${entry.stem}.md`, `${entry.stem}.tinydoc`]) {
+      const path = childPath(folder, name);
+      if ((await deps.fs.kind(path).catch(() => "missing")) === "other")
+        return path;
+    }
+    return null;
+  };
+
   const pass = async (force: boolean): Promise<MirrorResult> => {
     const mine = generation;
     const folder = deps.folder();
@@ -168,16 +202,7 @@ export function createBackups(deps: BackupsDeps) {
       result = await runMirror(
         folder,
         list,
-        {
-          fs: deps.fs,
-          state: (docId) => deps.call("stateOf", { docId }),
-          identity: (docId) => deps.call("docIdentity", { docId }),
-          readAsset: (hex) => deps.call("readAsset", { hex }),
-          render: deps.render,
-          now: deps.now,
-          stopped: () => stopped || mine !== generation,
-          libraryId,
-        },
+        mirrorDeps(libraryId, () => stopped || mine !== generation),
         {
           force,
           sweep: !swept.has(folder),
@@ -268,6 +293,56 @@ export function createBackups(deps: BackupsDeps) {
       cancelTimer?.();
       cancelTimer = null;
       deps.stopRender();
+    },
+
+    /**
+     * Show in Finder for one document (UX §5.6): its readable file, after
+     * mirroring that one document now if it has none yet ("no mirror
+     * yet"). Runs between passes, never beside one. `path` is the `.md`
+     * (else the `.tinydoc`); null with the reason when there is none.
+     */
+    async mirrorDoc(docId: string): Promise<DocBackup> {
+      while (running) await running.catch(() => undefined);
+      let answer: DocBackup = { path: null, title: null, gone: false };
+      const op = (async (): Promise<MirrorResult> => {
+        const folder = deps.folder();
+        const libraryId = deps.libraryId();
+        if (libraryId === null)
+          return { ok: false, problem: "unavailable" } as const;
+        const id = docId.toLowerCase();
+        const doc = (await docs()).find((entry) => entry.id === id);
+        if (!doc) {
+          answer = { path: null, title: null, gone: true };
+          return { ok: false, problem: "unavailable" } as const;
+        }
+        answer = {
+          path: await fileOf(folder, id),
+          title: doc.title,
+          gone: false,
+        };
+        if (answer.path) return { ok: false, problem: "unavailable" } as const;
+        if (deps.isDefaultFolder()) await deps.fs.mkdir(folder);
+        const result = await runMirror(
+          folder,
+          [doc],
+          mirrorDeps(libraryId, () => stopped),
+          {
+            force: true,
+            partial: true,
+            sweep: false,
+            requireManifest:
+              !deps.isDefaultFolder() && deps.readyFolder() === folder,
+          },
+        );
+        if (!result.ok) setProblem(result.problem);
+        answer = { ...answer, path: await fileOf(folder, id) };
+        return result;
+      })();
+      running = op.finally(() => {
+        running = null;
+      });
+      await running.catch(() => undefined);
+      return answer;
     },
 
     /** Settings' "Move to Deleted": the held documents' files go now. */

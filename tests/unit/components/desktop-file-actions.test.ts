@@ -267,10 +267,18 @@ describe("row menu file entries", () => {
           exportDocument: (id, format) => calls.push(`${id}:${format}`),
           openSnapshots: (id) => calls.push(`snap:${id}`),
           importFiles: (folder) => calls.push(`import:${folder}`),
+          revealBackup: {
+            label: "Show in Finder",
+            run: (id) => calls.push(`reveal:${id}`),
+          },
         },
       },
     );
     const ids = docEntries.map((entry) => entry?.id ?? "-");
+    const reveal = docEntries.find((entry) => entry?.id === "reveal-backup");
+    expect(reveal?.label).toBe("Show in Finder");
+    reveal?.run();
+    expect(calls.pop()).toBe("reveal:d1");
     expect(ids).toContain("export-md");
     expect(ids).toContain("export-tinydoc");
     expect(ids).toContain("snapshots");

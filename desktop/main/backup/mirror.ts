@@ -110,6 +110,11 @@ export type MirrorOptions = {
   /** Move every held document's files to `Deleted/` now (Settings' action). */
   releaseHeld?: boolean;
   /**
+   * `docs` is only part of the library (Show in Finder for one document):
+   * nothing is treated as deleted, and "Last backup" doesn't move.
+   */
+  partial?: boolean;
+  /**
    * Stems a restore just brought back into this library: their files move
    * to `Deleted/` (the restored documents are written under new stems).
    */
@@ -251,6 +256,7 @@ export async function runMirror(
     requireManifest = false,
     releaseHeld = false,
     adopt = [],
+    partial = false,
   }: MirrorOptions = {},
 ): Promise<MirrorResult> {
   const { fs } = deps;
@@ -400,7 +406,7 @@ export async function runMirror(
       if (clock() - savedAt >= MIRROR_SAVE_MS) await save();
     }
 
-    if (!deps.stopped()) {
+    if (!deps.stopped() && !partial) {
       // Deleted forever: the files move to `Deleted/` for 30 days. The
       // brake looks only at documents that went missing since the last
       // pass: when too many went at once (or the library is empty) they
@@ -463,6 +469,7 @@ export async function runMirror(
     // (Back up now) or is the folder's first, so an unchanged library
     // doesn't rewrite a synced folder every few minutes.
     if (
+      !partial &&
       pending === 0 &&
       failed === 0 &&
       (unsaved > 0 || force || manifest.at === null)
