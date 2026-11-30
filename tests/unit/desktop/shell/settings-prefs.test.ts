@@ -207,6 +207,10 @@ describe("Settings channels", () => {
       "update.download",
       "update.openDownloadPage",
       "app.whatsNew",
+      // Settings › Page "Reset them" (preferences §5.8).
+      "view.widthCount",
+      "view.resetWidths",
+      "view.undoResetWidths",
     ];
     for (const channel of CALL_CHANNELS)
       expect(channelAllowed("document", channel)).toBe(

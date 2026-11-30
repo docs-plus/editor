@@ -52,6 +52,7 @@ import {
   sweepPartialCopies,
 } from "./daily-copy";
 import * as derive from "./derive";
+import * as docView from "./doc-view";
 import * as docsCopy from "./docs-copy";
 import type { OpenSqlite, SqliteDriver, SqlRow } from "./driver";
 import { checkpointTruncate, storageErrorFrom } from "./driver";
@@ -1184,6 +1185,37 @@ export class Library {
   /** `meta('prefs')`: main's preferences JSON, validated by main. */
   readPrefs(): string | null {
     return readMeta(this.conn, "prefs");
+  }
+
+  // Per-document view (P2.9c-2, preferences §5.8)
+
+  /** The document's own page width, or null (it follows the default). */
+  docWidth(docId: string): docView.DocViewWidth | null {
+    return docView.readDocWidth(this.conn, docId);
+  }
+
+  /** Sets, or with `null` clears, the document's own page width. */
+  setDocWidth(docId: string, width: docView.DocViewWidth | null): null {
+    this.assertWritable();
+    docView.writeDocWidth(this.conn, docId, width);
+    return null;
+  }
+
+  /** How many documents have their own width (Settings › Page). */
+  docWidthCount(): number {
+    return docView.countDocWidths(this.conn);
+  }
+
+  /** "Reset them": clears every document's width; returns them for Undo. */
+  clearDocWidths(): docView.DocWidthRow[] {
+    this.assertWritable();
+    return docView.clearDocWidths(this.conn);
+  }
+
+  /** Undo of "Reset them". */
+  restoreDocWidths(rows: readonly docView.DocWidthRow[]): number {
+    this.assertWritable();
+    return docView.restoreDocWidths(this.conn, rows);
   }
 
   writePrefs(json: string): null {

@@ -9,6 +9,72 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: reset every document's own width
+
+#### Added
+
+- **Settings › Page (preferences §4.6, §5.8):** under Width, "3 documents
+  have their own width." with **Reset them**, which makes every document
+  follow the default width in one step; the pill says "3 documents now use
+  your default width." with Undo, and open documents change at once. The
+  reset and its Undo are Settings-window-only channels; main keeps the
+  removed widths for Undo. Reset to defaults now says that documents with
+  their own width keep it.
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
+### Desktop: a page width per document
+
+#### Added
+
+- **Desktop (preferences §4.3, §5.8):** a document can keep a page width of
+  its own. The Page popover now starts with **This document**: its Width
+  sets this document only, with "Wider than your default." (or Narrower,
+  or Full), **Use for all documents** (the default becomes it) and
+  **Reset**. View › Page Width, ⋯ › View › Page width and the palette's
+  Page width set this document too; the palette adds Default page width.
+  The width lives in the library's `doc_view` table, written through a new
+  guarded IPC channel (`view.setWidth`, only by the window that holds the
+  document) and read before the editor mounts, so the page never jumps and
+  the width survives a relaunch. Choosing the default's width removes the
+  override. The web is unchanged: the sandbox keeps one app-wide width.
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
+### Palette: every page and view preference
+
+#### Added
+
+- **Palette (preferences §4.5):** Alt+/ now reaches every page and view
+  preference: Page settings, Appearance, Larger text, Smaller text and
+  Reset text size, Page style, Page width, Font, Spacing, Letter spacing,
+  Reading mode, Check spelling while typing, Smart quotes and dashes,
+  Remember my place, Increase contrast and Reduce motion (web) and the
+  Settings panes (desktop). Each applies at once, changes nothing in the
+  document, and shows a check on the choice in effect. They live in a lazy
+  `lib/editor-actions/prefs-actions.ts` that reaches the prefs store
+  through `lib/prefs/prefs-api.ts`, which the page now loads on idle in
+  place of the prefs runtime, so the palette's first open stays at
+  19,762 B gz (budget 20 KB) and the editor chunk group is unchanged.
+
+**Deploy:** none.
+
+### Page fonts: Arabic-script and Hebrew fallback faces
+
+#### Added
+
+- **Page fonts (preferences §5.13, languages §5.2):** Arabic-script and
+  Hebrew text in the page now has bundled faces of its own, so it looks
+  the same on every system instead of falling to whatever the OS has.
+  Default, Sans, Mono and Legible use Vazirmatn and Noto Sans Hebrew;
+  Serif uses Noto Naskh Arabic and Noto Serif Hebrew. Only the Arabic or
+  Hebrew subset of each is bundled (46, 94, 12 and 18 KB woff2), fetched
+  only when such text renders, cached offline and shipped in the desktop
+  app; their OFL notices are on `/licenses`. Each face takes the page
+  font's baseline, so a mixed line keeps its height. Browsers still on
+  the previous look (`classic`) keep today's fonts. First load and the
+  editor chunk group are unchanged; the page-text stylesheet, which loads
+  with the editor, grows 254 B gz.
 ### Library lists test: pinned clock for "groups by date"
 
 - **Tests:** `library-lists.spec.ts` "groups by date" pins the page's

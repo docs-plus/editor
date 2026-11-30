@@ -336,3 +336,12 @@
 .st-arch-text {
   flex: 1 1 240px;
 }
+
+/* Settings › Page: documents with their own width (preferences §4.6). */
+.st-doc-widths {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-block-start: -4px;
+}

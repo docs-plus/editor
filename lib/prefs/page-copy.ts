@@ -1,15 +1,34 @@
 import type {
   LetterSpacing,
   PageFont,
+  PageStyleId,
   PageWidth,
   Spacing,
 } from "@/lib/prefs/schema";
 
 /**
  * The page controls' copy (preferences design §4.6), shared by the Page
- * popover and ⋯ › Page width. Strings only, so either lazy chunk takes it
+ * popover, ⋯ › Page width and the palette's prefs actions. Strings only, so either lazy chunk takes it
  * without the other's code.
  */
+
+/** The page styles' names and hints (§4.4), named by outcome. */
+export const STYLE_COPY: Record<PageStyleId, { label: string; hint: string }> =
+  {
+    default: { label: "Default", hint: "Balanced for reading and writing." },
+    comfortable: {
+      label: "Comfortable reading",
+      hint: "Larger text, shorter lines, more space.",
+    },
+    compact: {
+      label: "Compact",
+      hint: "More on screen. Good for tables and long lists.",
+    },
+    legible: {
+      label: "High legibility",
+      hint: "Clear letter shapes, large text and extra spacing.",
+    },
+  };
 
 export const WIDTH_LABELS: Record<PageWidth, string> = {
   narrow: "Narrow",

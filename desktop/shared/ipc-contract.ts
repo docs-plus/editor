@@ -428,6 +428,44 @@ const updateCalls = {
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**
+ * The page width a document may keep for itself (preferences design §5.8;
+ * `doc_view.width`'s CHECK), the same four as `lib/prefs` (a test pins
+ * them equal). `null` means it follows the app default.
+ */
+export const DOC_VIEW_WIDTHS = ["narrow", "standard", "wide", "full"] as const;
+export type DocViewWidth = (typeof DOC_VIEW_WIDTHS)[number];
+
+/**
+ * Per-document view (P2.9c-2, preferences design §5.2, §5.8): the
+ * `doc_view` row's width. A read is any window's (the shell reads it
+ * before the editor mounts and claims the document), metered by the
+ * window's budget; a write is the holder's, like `doc.append`.
+ */
+const docViewCalls = {
+  /** The document's own width, or null. */
+  "view.get": { req: docId, res: {} as { width: DocViewWidth | null } },
+  /** Sets the document's own width; `null` removes it (§5.8 "Reset"). */
+  "view.setWidth": {
+    req: obj({ docId: uuid, width: nullable(oneOf(DOC_VIEW_WIDTHS)) }),
+    res: null,
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
+ * Settings › Page's "N documents have their own width. [Reset them]"
+ * (preferences design §4.6, §5.8). The Settings window only. Main keeps
+ * the widths a reset removed, so Undo sends no rows back; after either,
+ * main tells every document window (`view.widthsChanged`).
+ */
+const docWidthSettingsCalls = {
+  "view.widthCount": { req: obj({}), res: {} as { count: number } },
+  /** Every document follows the default again; `count` were reset. */
+  "view.resetWidths": { req: obj({}), res: {} as { count: number } },
+  /** Puts back what the last reset removed; `count` were restored. */
+  "view.undoResetWidths": { req: obj({}), res: {} as { count: number } },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
  * What the Settings window may call: it holds no document, so no `doc.*`,
  * `index.*` or window-chrome channel (main refuses the rest, `ipc.ts`).
  */
@@ -439,6 +477,7 @@ export const SETTINGS_WINDOW_CHANNELS: readonly string[] = [
   "shell.reveal",
   ...Object.keys(settingsCalls),
   ...Object.keys(updateCalls),
+  ...Object.keys(docWidthSettingsCalls),
 ];
 
 const SETTINGS_ONLY = new Set<string>(SETTINGS_WINDOW_CHANNELS);
@@ -458,6 +497,7 @@ const SETTINGS_WINDOW_ONLY = new Set<string>([
   "update.download",
   "update.openDownloadPage",
   "app.whatsNew",
+  ...Object.keys(docWidthSettingsCalls),
 ]);
 
 /** May this kind of window use this channel? (main's sender check) */
@@ -725,6 +765,8 @@ export const calls = {
   ...libraryCalls,
   ...windowCalls,
   ...settingsCalls,
+  ...docViewCalls,
+  ...docWidthSettingsCalls,
   ...fileCalls,
   ...updateCalls,
   /**
@@ -864,6 +906,11 @@ export const events = {
    * window shows the "ready" pill once per launch.
    */
   "update.ready": obj({ version: str(UPDATE_VERSION_LENGTH) }),
+  /**
+   * Settings › Page reset (or put back) every document's own width: drop
+   * what the window remembers and read the shown document's again.
+   */
+  "view.widthsChanged": obj({}),
 } as const satisfies Record<string, Guard<unknown>>;
 
 export type EventChannel = keyof typeof events;

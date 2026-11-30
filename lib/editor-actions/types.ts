@@ -123,6 +123,8 @@ export interface ActionOption<Arg> {
   note?: string;
   /** A saved format's formatting, for its palette chip (design pass §8). */
   bundle?: FormatBundle;
+  /** The value in effect now: the palette marks its row current. */
+  current?: true;
 }
 
 /**
@@ -163,6 +165,12 @@ export interface Action<Arg = undefined> {
   offered?(ctx: Ctx): boolean;
   enabled(ctx: Ctx): Enabled;
   isActive?(ctx: Ctx): boolean;
+  /**
+   * The palette marks this action's row current when `isActive`, and an
+   * option current when it says so (`ActionOption.current`), as it does
+   * for the style, align and direction groups. Set by the prefs actions.
+   */
+  readonly marksCurrent?: boolean;
   isMixed?(ctx: Ctx): boolean;
   /** Visible value for menu buttons (e.g. "Heading 2", "Red", "L"). */
   value?(ctx: Ctx): string | null;

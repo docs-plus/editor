@@ -14,14 +14,19 @@ import { announce } from "@/lib/announce";
 import { startPrefsRuntime } from "@/lib/prefs/runtime";
 import { clearPage, getPrefs, setPage } from "@/lib/prefs/store-web";
 
+import { DocWidthsRow } from "./doc-widths-row";
+
 export const PAGE_SCOPE = "For all documents on this computer.";
+export const PAGE_RESET_PILL =
+  "Page settings reset for all documents on this computer.";
 
 /** Reset Page: the Default style, with Undo back to what it was (§4.6). */
 export function resetPage(): void {
   startPrefsRuntime();
   const before = getPrefs().page;
   setPage({ style: "default" });
-  announce("Page settings reset for all documents on this computer.", {
+  // Documents with their own width keep it (§4.6).
+  announce(`${PAGE_RESET_PILL} Documents with their own width keep it.`, {
     done: true,
     action: {
       label: "Undo",
@@ -33,7 +38,11 @@ export function resetPage(): void {
 export function PagePane() {
   return (
     <>
-      <PagePanel editor={null} scope={PAGE_SCOPE} />
+      <PagePanel
+        editor={null}
+        scope={PAGE_SCOPE}
+        afterWidth={<DocWidthsRow />}
+      />
       <div className="st-reset">
         <Button variant="outline" size="sm" onClick={resetPage}>
           Reset to defaults

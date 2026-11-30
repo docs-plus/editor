@@ -145,6 +145,19 @@ export type StorageOps = {
   // Settings (P2.9b): main's preferences and Back up now.
   readPrefs: { args: None; result: string | null };
   writePrefs: { args: { json: string }; result: null };
+  // Per-document view (P2.9c-2): main has validated the width.
+  docWidth: { args: { docId: string }; result: Out<"docWidth"> };
+  setDocWidth: {
+    args: { docId: string; width: Parameters<Library["setDocWidth"]>[1] };
+    result: null;
+  };
+  // Settings › Page's "Reset them" and its Undo (main keeps the rows).
+  docWidthCount: { args: None; result: number };
+  clearDocWidths: { args: None; result: Out<"clearDocWidths"> };
+  restoreDocWidths: {
+    args: { rows: Parameters<Library["restoreDocWidths"]>[0] };
+    result: number;
+  };
   /** Starts today's copy now in the copy thread; `started` false if one runs. */
   backupNow: { args: None; result: { started: boolean } };
   // Single-file import (P2.8b).
@@ -351,6 +364,16 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.readPrefs();
     case "writePrefs":
       return library.writePrefs(request.args.json);
+    case "docWidth":
+      return library.docWidth(request.args.docId);
+    case "setDocWidth":
+      return library.setDocWidth(request.args.docId, request.args.width);
+    case "docWidthCount":
+      return library.docWidthCount();
+    case "clearDocWidths":
+      return library.clearDocWidths();
+    case "restoreDocWidths":
+      return library.restoreDocWidths(request.args.rows);
     case "backupNow":
       // The worker runs it in its copy thread (`worker.ts`); a host with no
       // copy thread (the dev storage host) has no backups to take.

@@ -220,7 +220,8 @@ const loadPageControls = () =>
 
 /**
  * View › Page width ▸ (bubble design §9.1, preferences design §4.5): the
- * app-wide width in the sandbox, at once (§2.1 row 7). In `classic` no
+ * app-wide width in the sandbox, this document's on a library host, at
+ * once (§2.1 rows 7, 8). In `classic` no
  * width is checked; a pick leaves it for Default, with Undo on the pill.
  * Read when the submenu opens, like Appearance.
  */
@@ -235,7 +236,7 @@ function PageWidthMenu() {
       onOpenChange={(open) => {
         if (!open) return;
         loadPageControls().then(
-          ({ currentPageWidth }) => setValue(currentPageWidth()),
+          ({ shownPageWidth }) => setValue(shownPageWidth()),
           () => undefined,
         );
       }}
@@ -250,7 +251,7 @@ function PageWidthMenu() {
             const width = next as PageWidth;
             setValue(width);
             loadPageControls().then(
-              ({ choosePageKnob }) => choosePageKnob("width", width),
+              ({ choosePageWidth }) => choosePageWidth(width),
               () => announceLater(PAGE_LOAD_FAILED),
             );
           }}
