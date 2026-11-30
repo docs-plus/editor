@@ -9,6 +9,41 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Languages L2a: the toolbar's strings in `t()`
+
+The second L2 step (languages design §9, L2a): every interface string in
+`components/smart-toolbar` (the row, its menus and popovers, the colour
+panel, Insert, the palette, the "/" menu and the selection bubble, apart
+from the phone bar's files, which the phones work owns) and `lib/slash-menu`
+now goes through `t()`, and the registry's labels and disabled reasons are
+translated where they render. English is unchanged: the English snapshot
+of every editor surface matches the one taken before the sweep. Nothing
+visible changes on the site.
+
+#### Added
+
+- **i18n:** the registry render boundary is wired: the row, menus,
+  palette, tooltips, bubble and "/" menu show `actionLabel()` and
+  `reasonText()`, the palette also matches translated keywords
+  (`actionKeywords()`) besides the English ones, and `optionLabel()`
+  translates fixed action options (sizes, colours, diagram templates) as
+  `action.<id>.option.<value>`.
+- **i18n:** `i18n:extract` collects the registry's `Enabled` reasons
+  (`reason:` fields and `*_REASON` constants in `lib/editor-actions`) into
+  `locales/en/reasons.json`, and each action's fixed options into
+  `actions.json`. New catalogs: `core` 69, `menus` 54, `palette` 30,
+  `colour` 20, `slash` 16, `insert` 8, `reasons` 51 messages.
+- **Tests:** the swept toolbar surfaces join the en-XA detector
+  (`i18n-pseudo.spec.ts`), and `components/smart-toolbar` (without the
+  phone files) and `lib/slash-menu` join `MIGRATED_PATHS`.
+
+#### Changed
+
+- **Editor chunk:** +2,133 B gz (clean builds +20,483 → +22,616 B): L1a's
+  400 B line pays for `t-core`, the registry lookups and their render
+  sites; the other 1,733 B (69 `core` messages, each call carrying its key
+  and English) are added to the ledger, now 7,455 B.
+
 ### Languages L2: the string sweep's tooling (hard-coded string guard, pseudo-locales in dev, English snapshot)
 
 The first step of L2 (languages design §8.2, §9), which moves the web

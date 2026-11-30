@@ -13,7 +13,8 @@
  *   "Flowchart"); options built at run time (saved formats) stay as given
  * - `reason:<English text>`
  *
- * Not imported by the app yet: L1a adds the about 6 render sites.
+ * Render sites (L2a): the row button, menu items, the palette, tooltips,
+ * the bubble and the "/" menu.
  */
 import { lookup } from "@/lib/i18n/t-core";
 
