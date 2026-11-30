@@ -99,6 +99,25 @@ const HeadlessInlineCode = InlineCode.extend(
  * only while an image uploads, but a document saved meanwhile holds it, so
  * the schema must know it. Markdown drops it.
  */
+/** A scheme (`https:`, `mailto:`) or a protocol-relative `//host`. */
+const ABSOLUTE_HREF = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
+
+/**
+ * Markdown import keeps a relative link as it was written (search-linking
+ * §4.9): `[t](Other.md)` stays the text `[t](Other.md)` for Link Imported
+ * Notes to resolve, instead of the package's bare-domain promotion to
+ * `https://Other.md`. Links with a scheme parse as before.
+ */
+const HeadlessHyperlink = Hyperlink.extend({
+  parseMarkdown(token, helpers) {
+    const href = String(token.href ?? "").trim();
+    if (href && !ABSOLUTE_HREF.test(href) && token.raw) {
+      return { type: "text", text: token.raw };
+    }
+    return this.parent?.(token, helpers) ?? [];
+  },
+});
+
 const HeadlessImageUpload = Node.create({
   name: "imageUpload",
   group: "block",
@@ -172,7 +191,7 @@ export function buildHeadlessSchemaExtensions(): AnyExtension[] {
     LinearUnderline,
     HeadlessParagraph,
     HeadlessHeading,
-    Hyperlink.configure({
+    HeadlessHyperlink.configure({
       HTMLAttributes: {
         target: null,
         rel: "noopener noreferrer nofollow ugc",

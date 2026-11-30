@@ -9,6 +9,20 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Markdown import keeps relative links as written
+
+#### Fixed
+
+- **Import:** a relative Markdown link (`[t](Other.md)`, `[t](../Home.md)`,
+  `[t](#section)`) no longer becomes a web link to `https://Other.md`: the
+  Hyperlink package's bare-domain promotion runs only for pasted and typed
+  links now, and the importer keeps such a link as the text it was
+  (`[t](Other.md)`), as search-linking §4.9 asks, so Link Imported Notes
+  (LK5) can resolve it. Links with a scheme (`https:`, `mailto:`) import
+  as before, and unsafe schemes are still blanked.
+
+**Deploy:** none (desktop import only).
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
