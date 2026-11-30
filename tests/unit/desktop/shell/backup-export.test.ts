@@ -256,6 +256,24 @@ describe("createExportAll", () => {
     expect(renders).toBe(0);
   });
 
+  test("a cancel while the folder is being made removes it again", async () => {
+    add("A");
+    let job: ReturnType<typeof exporter> | null = null;
+    job = exporter({
+      fs: {
+        ...nodeBackupFs,
+        makeDir: async (path) => {
+          await nodeBackupFs.makeDir(path);
+          job?.cancel();
+        },
+      },
+    });
+    job.start(picked);
+    await until(() => !job?.status().running);
+    expect(job.status().result?.outcome).toBe("cancelled");
+    expect(readdirSync(picked)).toEqual([]);
+  });
+
   test("a document deleted meanwhile is skipped; any other storage failure ends the export", async () => {
     const gone = add("Gone");
     add("Kept");

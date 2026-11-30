@@ -143,6 +143,11 @@ export function createExportAll(deps: ExportAllDeps) {
       // Cancelled before anything was written: no empty folder is left.
       if (cancelled) return finish("cancelled");
       const folder = await newFolder(parent);
+      // Cancelled while the folder was being made: it is still empty.
+      if (cancelled) {
+        await deps.fs.removeEmptyDir(folder).catch(() => undefined);
+        return finish("cancelled");
+      }
       state = { ...state, total: docs.length, folder };
       const taken = new Set<string>();
       const assets = new Map<string, string>();
