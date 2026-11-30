@@ -31,6 +31,7 @@
  */
 import { assetHexOfPath } from "@/lib/archive/backup-layout";
 import { checkArchivePath, readZipEntries, ZipError } from "@/lib/archive/zip";
+import { sha256Hex } from "@/lib/assets/hash";
 import type { AssetMime } from "@/lib/assets/limits";
 import { nameKey, uniqueName } from "@/lib/filenames";
 import type { Converter } from "@/lib/import/convert-client";
@@ -40,6 +41,7 @@ import { readLibraryJson } from "@/lib/library-format/read";
 import {
   LIBRARY_JSON_NAME,
   type LibraryJson,
+  LibraryJsonError,
 } from "@/lib/library-format/schema";
 import type { BlobStore } from "@/lib/platform/blob-store";
 import { normalizeSearchText } from "@/lib/search/normalize";
@@ -53,8 +55,11 @@ import {
 } from "./library-json";
 import {
   type DocRow,
+  type DocViewRow,
   type FolderRow,
+  type ImportSourceRow,
   listKey,
+  NO_KEY,
   STORES,
   staleFlag,
   type TagRow,
@@ -245,15 +250,32 @@ async function readExisting(library: LibraryDb): Promise<Existing> {
   };
 }
 
-/** Writes one document's row and its content (and tag links) together. */
+/** What a restored document carries besides its row and content. */
+type DocExtras = {
+  tagIds?: readonly string[];
+  view?: DocViewRow;
+  importSource?: ImportSourceRow;
+};
+
+/**
+ * Writes one document's row, its content, tag links, view and import
+ * source together: a failure or a cancel never leaves part of it.
+ */
 function insertDoc(
   library: LibraryDb,
   row: DocRow,
   state: Uint8Array,
-  tagIds: readonly string[],
+  extras: DocExtras = {},
 ): Promise<void> {
   return library.run(
-    [STORES.docs, STORES.snapshots, STORES.docTags, STORES.meta],
+    [
+      STORES.docs,
+      STORES.snapshots,
+      STORES.docTags,
+      STORES.docView,
+      STORES.importSources,
+      STORES.meta,
+    ],
     "readwrite",
     "strict",
     (tx, { done }) => {
@@ -266,8 +288,15 @@ function insertDoc(
         upto_seq: 0,
       });
       const docTags = tx.objectStore(STORES.docTags);
-      for (const tagId of new Set(tagIds))
+      for (const tagId of new Set(extras.tagIds ?? []))
         docTags.put({ doc_id: row.id, tag_id: tagId });
+      if (extras.view)
+        tx.objectStore(STORES.docView).put({ ...extras.view, doc_id: row.id });
+      if (extras.importSource)
+        tx.objectStore(STORES.importSources).put({
+          ...extras.importSource,
+          doc_id: row.id,
+        });
       bumpRev(tx);
     },
   );
@@ -397,10 +426,12 @@ async function storeImages(
   source: Source,
   wanted: Map<string, string[]>,
   report: ImportReport,
+  { finishing = false }: { finishing?: boolean } = {},
 ): Promise<void> {
   if (wanted.size === 0) return;
   for await (const entry of source.entries()) {
-    if (options.signal?.aborted) throw abortError();
+    // After a cancel, the documents already imported still get their images.
+    if (!finishing && options.signal?.aborted) throw abortError();
     const tail = entry.path.split("/").slice(-2).join("/");
     const hex = assetHexOfPath(tail);
     const docs = hex ? wanted.get(hex) : undefined;
@@ -409,14 +440,11 @@ async function storeImages(
     const mime = IMAGE_MIME[tail.slice(tail.lastIndexOf(".") + 1)];
     try {
       const bytes = await entry.read();
-      let stored = false;
-      for (const docId of docs) {
-        // The store recomputes the hash: a swapped file isn't this image.
-        const put = await options.blobs.put(docId, bytes, mime, "import");
-        if (put.hex !== hex) break;
-        stored = true;
-      }
-      if (stored) report.images += 1;
+      // A file named for one image but holding another is never stored.
+      if ((await sha256Hex(bytes)) !== hex) continue;
+      for (const docId of docs)
+        await options.blobs.put(docId, bytes, mime, "import");
+      report.images += 1;
     } catch {
       // Refused (type, size, storage): the image shows as missing.
     }
@@ -468,7 +496,7 @@ async function restoreBackup(
       ...folder,
       id: folderIdMap.get(folder.id) as string,
       parent_id: parent,
-      parent_key: parent ?? "",
+      parent_key: parent ?? NO_KEY,
       name,
       trashed_from: trashedFrom,
     };
@@ -509,89 +537,84 @@ async function restoreBackup(
     list.push(tagIdMap.get(link.tag_id) ?? link.tag_id);
     tagsByDoc.set(link.doc_id, list);
   }
+  // A view from another library's backup never turns remote images on
+  // here (offline data-model §7.2): that choice belongs to this library.
+  const foreign = json.library_id !== existing.stores.libraryId;
+  const viewByDoc = new Map(
+    rows.docViews.map((view) => [
+      view.doc_id,
+      foreign ? { ...view, remote_images: false } : view,
+    ]),
+  );
+  const sourceByDoc = new Map(
+    rows.importSources.map((row) => [row.doc_id, row]),
+  );
   const docIdMap = new Map<string, string>();
   const done = new Set<string>();
-  for await (const entry of source.entries()) {
-    if (options.signal?.aborted) throw abortError();
-    const doc = byFile.get(entry.path);
-    if (!doc || done.has(doc.id)) continue;
-    done.add(doc.id);
-    const converted = await convertEntry(options, entry);
-    if (!converted.ok) {
-      report.failed.push(converted.problem);
-      continue;
-    }
-    const row = rowById.get(doc.id) as DocRow;
-    const id = empty ? doc.id : fresh(doc.id, existing.docIds, newId);
-    if (empty) existing.docIds.add(id);
-    const folderId = row.folder_id
-      ? (folderIdMap.get(row.folder_id) ?? null)
-      : null;
-    const trashedFrom = row.trashed_from
-      ? (folderIdMap.get(row.trashed_from) ?? null)
-      : null;
-    const restored: DocRow = {
-      ...row,
-      id,
-      link_key: fresh(row.link_key, existing.linkKeys, mintLinkKey),
-      folder_id: folderId,
-      trashed_from: trashedFrom,
-      list_key: listKey(folderId, row.trashed_at),
-      schema: converted.file.schema,
-      size_bytes: converted.file.state.byteLength,
-    };
-    try {
-      await insertDoc(
-        library,
-        restored,
-        converted.file.state,
-        tagsByDoc.get(doc.id) ?? [],
-      );
-    } catch {
-      report.failed.push({ path: entry.path, reason: "unreadable" });
-      continue;
-    }
-    docIdMap.set(doc.id, id);
-    report.imported += 1;
-    report.docIds.push(id);
-    options.onProgress?.(report.imported);
-  }
-  for (const doc of json.docs)
-    if (!done.has(doc.id))
-      report.failed.push({
-        path: join(root, doc.file),
-        reason: "missing_file",
-      });
-
-  // Views and import sources of the restored documents.
-  await library.run(
-    [STORES.docView, STORES.importSources],
-    "readwrite",
-    "relaxed",
-    (tx, { done: finish }) => {
-      finish(undefined);
-      for (const view of rows.docViews) {
-        const id = docIdMap.get(view.doc_id);
-        if (id) tx.objectStore(STORES.docView).put({ ...view, doc_id: id });
+  try {
+    for await (const entry of source.entries()) {
+      if (options.signal?.aborted) throw abortError();
+      const doc = byFile.get(entry.path);
+      if (!doc || done.has(doc.id)) continue;
+      done.add(doc.id);
+      const converted = await convertEntry(options, entry);
+      if (!converted.ok) {
+        report.failed.push(converted.problem);
+        continue;
       }
-      for (const source of rows.importSources) {
-        const id = docIdMap.get(source.doc_id);
-        if (id)
-          tx.objectStore(STORES.importSources).put({ ...source, doc_id: id });
+      const row = rowById.get(doc.id) as DocRow;
+      const id = empty ? doc.id : fresh(doc.id, existing.docIds, newId);
+      if (empty) existing.docIds.add(id);
+      const folderId = row.folder_id
+        ? (folderIdMap.get(row.folder_id) ?? null)
+        : null;
+      const trashedFrom = row.trashed_from
+        ? (folderIdMap.get(row.trashed_from) ?? null)
+        : null;
+      const restored: DocRow = {
+        ...row,
+        id,
+        link_key: fresh(row.link_key, existing.linkKeys, mintLinkKey),
+        folder_id: folderId,
+        trashed_from: trashedFrom,
+        list_key: listKey(folderId, row.trashed_at),
+        schema: converted.file.schema,
+        size_bytes: converted.file.state.byteLength,
+      };
+      try {
+        await insertDoc(library, restored, converted.file.state, {
+          tagIds: tagsByDoc.get(doc.id) ?? [],
+          view: viewByDoc.get(doc.id),
+          importSource: sourceByDoc.get(doc.id),
+        });
+      } catch {
+        report.failed.push({ path: entry.path, reason: "unreadable" });
+        continue;
       }
-    },
-  );
-
-  // Images: each restored document's live references, from `assets/`.
-  const wanted = new Map<string, string[]>();
-  for (const link of json.doc_blobs) {
-    const id = docIdMap.get(link.doc_id);
-    if (!id || link.dropped_at !== null) continue;
-    const list = wanted.get(link.hash) ?? [];
-    if (!list.includes(id)) list.push(id);
-    wanted.set(link.hash, list);
+      docIdMap.set(doc.id, id);
+      report.imported += 1;
+      report.docIds.push(id);
+      options.onProgress?.(report.imported);
+    }
+    for (const doc of json.docs)
+      if (!done.has(doc.id))
+        report.failed.push({
+          path: join(root, doc.file),
+          reason: "missing_file",
+        });
+  } finally {
+    // Images: each restored document's live references, from `assets/`,
+    // also after a cancel, for the documents already restored.
+    const wanted = new Map<string, string[]>();
+    for (const link of json.doc_blobs) {
+      const id = docIdMap.get(link.doc_id);
+      if (!id || link.dropped_at !== null) continue;
+      const list = wanted.get(link.hash) ?? [];
+      if (!list.includes(id)) list.push(id);
+      wanted.set(link.hash, list);
+    }
+    await storeImages(options, source, wanted, report, { finishing: true });
   }
-  await storeImages(options, source, wanted, report);
   report.restored += 1;
 }
 
@@ -611,64 +634,74 @@ async function importLoose(
       .map((path) => path.slice(0, -".tinydoc".length)),
   );
   const wanted = new Map<string, string[]>();
-  for await (const entry of source.entries()) {
-    if (options.signal?.aborted) throw abortError();
-    if (assetHexOfPath(entry.path.split("/").slice(-2).join("/"))) continue;
-    if (manifestRoot(entry.path) !== null) continue;
-    if (entry.path.split("/").at(-1)?.startsWith(".")) continue;
-    if (importKindOf(baseName(entry.path)) === null) {
-      report.failed.push({ path: entry.path, reason: "unsupported" });
-      continue;
-    }
-    const stem = entry.path.replace(/\.(md|markdown)$/i, "");
-    if (stem !== entry.path && tinydocStems.has(stem)) continue; // export pair
-    const converted = await convertEntry(options, entry);
-    if (!converted.ok) {
-      report.failed.push(converted.problem);
-      continue;
-    }
-    const file = converted.file;
-    const known = file.lineage
-      ? existing.lineages.get(file.lineage)
-      : undefined;
-    if (known) {
-      report.matches.push({
-        path: entry.path,
-        file,
-        existing: {
-          id: known.id,
-          title: known.title,
-          modifiedAt: known.modified_at,
-        },
-      });
-      continue;
-    }
-    const id = await addDocument(
-      options.library,
-      existing,
-      file,
-      file.lineage,
-      now,
-      newId,
-    );
-    // A second copy of the same document in this import is a match too.
-    if (file.lineage)
-      existing.lineages.set(file.lineage, {
-        id,
-        title: file.title,
-        modified_at: now,
-        trashed_at: null,
-      });
-    report.imported += 1;
-    report.docIds.push(id);
-    options.onProgress?.(report.imported);
-    for (const hex of await refsOf(file.state)) {
+  const want = async (state: Uint8Array, docId: string) => {
+    for (const hex of await refsOf(state)) {
       const list = wanted.get(hex) ?? [];
-      list.push(id);
+      list.push(docId);
       wanted.set(hex, list);
     }
+  };
+  try {
+    for await (const entry of source.entries()) {
+      if (options.signal?.aborted) throw abortError();
+      if (assetHexOfPath(entry.path.split("/").slice(-2).join("/"))) continue;
+      if (manifestRoot(entry.path) !== null) continue;
+      if (entry.path.split("/").at(-1)?.startsWith(".")) continue;
+      if (importKindOf(baseName(entry.path)) === null) {
+        report.failed.push({ path: entry.path, reason: "unsupported" });
+        continue;
+      }
+      const stem = entry.path.replace(/\.(md|markdown)$/i, "");
+      if (stem !== entry.path && tinydocStems.has(stem)) continue; // export pair
+      const converted = await convertEntry(options, entry);
+      if (!converted.ok) {
+        report.failed.push(converted.problem);
+        continue;
+      }
+      const file = converted.file;
+      const known = file.lineage
+        ? existing.lineages.get(file.lineage)
+        : undefined;
+      if (known) {
+        // Its images go under the document already here (provisional rows a
+        // recount drops), so Keep as separate copy and Restore this version
+        // find them.
+        await want(file.state, known.id);
+        report.matches.push({
+          path: entry.path,
+          file,
+          existing: {
+            id: known.id,
+            title: known.title,
+            modifiedAt: known.modified_at,
+          },
+        });
+        continue;
+      }
+      const id = await addDocument(
+        options.library,
+        existing,
+        file,
+        file.lineage,
+        now,
+        newId,
+      );
+      // A second copy of the same document in this import is a match too.
+      if (file.lineage)
+        existing.lineages.set(file.lineage, {
+          id,
+          title: file.title,
+          modified_at: now,
+          trashed_at: null,
+        });
+      report.imported += 1;
+      report.docIds.push(id);
+      options.onProgress?.(report.imported);
+      await want(file.state, id);
+    }
+  } finally {
+    await storeImages(options, source, wanted, report, { finishing: true });
   }
-  await storeImages(options, source, wanted, report);
 }
 
 async function addDocument(
@@ -688,7 +721,7 @@ async function addDocument(
     now,
     size: file.state.byteLength,
   });
-  await insertDoc(library, row, file.state, tagIds);
+  await insertDoc(library, row, file.state, { tagIds });
   return row.id;
 }
 
@@ -774,13 +807,17 @@ export async function importIntoLibrary(
   for (const source of sources) {
     if (options.signal?.aborted) throw abortError();
     try {
-      // First pass: find `library.json` (an export writes it first). A
-      // damaged one is reported, and its documents import as loose files.
+      // First pass: the whole source, before anything is written, so a
+      // damaged entry anywhere refuses the zip instead of leaving a
+      // half-restored library; and `library.json`. A damaged one is
+      // reported, and the documents import as loose files; one from a
+      // newer TinyDocy is reported and the source is skipped.
       const paths: string[] = [];
       let manifest: { root: string; json: LibraryJson } | null = null;
+      let tooNew = false;
       for await (const entry of source.entries()) {
         const root = manifestRoot(entry.path);
-        if (root === null) {
+        if (root === null || manifest || tooNew) {
           paths.push(entry.path);
           continue;
         }
@@ -789,11 +826,16 @@ export async function importIntoLibrary(
             root,
             json: readLibraryJson(await entry.read()).library,
           };
-          break;
-        } catch {
-          report.failed.push({ path: entry.path, reason: "corrupt" });
+        } catch (error) {
+          tooNew =
+            error instanceof LibraryJsonError && error.code === "too_new";
+          report.failed.push({
+            path: entry.path,
+            reason: tooNew ? "too_new" : "corrupt",
+          });
         }
       }
+      if (tooNew) continue;
       if (manifest) {
         await restoreBackup(
           options,

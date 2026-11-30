@@ -23,6 +23,7 @@ import {
   readWebLibraryStores,
   webStoresFromLibraryJson,
 } from "@/lib/platform/web/library/library-json";
+import { META_KEYS, STORES } from "@/lib/platform/web/library/library-schema";
 import { encodeTinydoc } from "@/lib/tinydoc/format";
 import { contractImage } from "@/tests/helpers/blob-store-contract";
 import { createFakeBrowser } from "@/tests/helpers/fake-idb";
@@ -429,3 +430,146 @@ async function sha256(bytes: Uint8Array): Promise<string> {
   );
   return Buffer.from(digest).toString("hex");
 }
+
+describe("import review round 1", () => {
+  /** The zip with one byte of its last entry's data flipped (a CRC mismatch). */
+  function damageLastEntry(zip: Uint8Array): Uint8Array {
+    const out = zip.slice();
+    const end = new DataView(out.buffer, out.length - 22);
+    const dirOffset = end.getUint32(16, true);
+    // Before the 16-byte data descriptor fflate writes after each entry.
+    out[dirOffset - 24] ^= 0xff;
+    return out;
+  }
+
+  it("a damaged entry anywhere refuses the zip before anything is written", async () => {
+    const { zip } = await backupZip();
+    const bytes = new Uint8Array(await zip.arrayBuffer());
+    const { db, blobs } = await library();
+    const report = await importIntoLibrary({
+      library: db,
+      blobs,
+      files: [file("backup.zip", damageLastEntry(bytes))],
+      converter,
+    });
+    expect(report.imported).toBe(0);
+    expect(report.failed).toEqual([{ path: "backup.zip", reason: "corrupt" }]);
+    const stores = await readWebLibraryStores(db);
+    expect([
+      stores.docs.length,
+      stores.folders.length,
+      stores.tags.length,
+    ]).toEqual([0, 0, 0]);
+  });
+
+  it("a cancel mid-restore keeps each restored document whole, with its view and images", async () => {
+    const { zip, hex } = await backupZip();
+    const { db, blobs } = await library();
+    const controller = new AbortController();
+    const error = await importIntoLibrary({
+      library: db,
+      blobs,
+      files: [{ path: "backup.zip", blob: zip }],
+      converter,
+      signal: controller.signal,
+      onProgress: (done) => {
+        if (done === 1) controller.abort();
+      },
+    }).catch((e: unknown) => e);
+    expect((error as DOMException).name).toBe("AbortError");
+    const stores = await readWebLibraryStores(db);
+    expect(stores.docs).toHaveLength(1);
+    const [doc] = stores.docs;
+    expect(doc.id).toBe("doc-1");
+    // Its view came with it, and its image was stored after the cancel.
+    expect(stores.docViews.map((view) => view.doc_id)).toEqual(["doc-1"]);
+    expect(await blobs.has([hex])).toEqual([hex]);
+  });
+
+  it("a backup from another library never turns remote images on here", async () => {
+    const { zip } = await backupZip();
+    const { db, blobs } = await library();
+    await importIntoLibrary({
+      library: db,
+      blobs,
+      files: [{ path: "b.zip", blob: zip }],
+      converter,
+    });
+    const views = (await readWebLibraryStores(db)).docViews;
+    expect(views.find((view) => view.doc_id === "doc-1")?.remote_images).toBe(
+      false,
+    );
+
+    // Restoring this library's own backup keeps the choice.
+    const own = await library();
+    await own.db.run([STORES.meta], "readwrite", null, (tx, { done }) => {
+      tx.objectStore(STORES.meta).put({
+        key: META_KEYS.libraryId,
+        value: currentSchema().library_id,
+      });
+      done(undefined);
+    });
+    await importIntoLibrary({
+      library: own.db,
+      blobs: own.blobs,
+      files: [{ path: "b.zip", blob: zip }],
+      converter,
+    });
+    const ownViews = (await readWebLibraryStores(own.db)).docViews;
+    expect(
+      ownViews.find((view) => view.doc_id === "doc-1")?.remote_images,
+    ).toBe(true);
+  });
+
+  it("a backup from a newer TinyDocy is reported as such and skipped", async () => {
+    const newer = zipSync({
+      "library.json": strToU8(JSON.stringify({ format: 99 })),
+      "Documents/a.md": strToU8("# A\n"),
+    });
+    const { db, blobs } = await library();
+    const report = await importIntoLibrary({
+      library: db,
+      blobs,
+      files: [file("new.zip", newer)],
+      converter,
+    });
+    expect(report.imported).toBe(0);
+    expect(report.failed).toEqual([
+      { path: "library.json", reason: "too_new" },
+    ]);
+  });
+
+  it("a backup of a document already here keeps its images for the dialog", async () => {
+    const image = contractImage(4);
+    const hex = await sha256(image);
+    const lineage = crypto.randomUUID();
+    const tinydoc = (body: string) =>
+      encodeTinydoc({
+        state: textState("Pic", body, formatAssetRef(hex)),
+        lineage,
+        schema: 0,
+        assets: "external",
+      });
+    const { db, blobs } = await library();
+    const first = await importIntoLibrary({
+      library: db,
+      blobs,
+      files: [file("a.tinydoc", tinydoc("v1"))],
+      converter,
+    });
+    const second = await importIntoLibrary({
+      library: db,
+      blobs,
+      files: [
+        file("b/a.tinydoc", tinydoc("v0")),
+        file(`b/assets/${hex}.png`, image),
+      ],
+      converter,
+    });
+    expect(second.matches).toHaveLength(1);
+    expect(await blobs.has([hex])).toEqual([hex]);
+    expect(
+      (await blobs.rows(first.docIds[0])).map((row) => row.hash),
+    ).toContain(hex);
+  });
+});
