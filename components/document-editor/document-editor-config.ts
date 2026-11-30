@@ -80,6 +80,7 @@ import { WriteGate } from "@/extensions/write-gate/write-gate";
 import { SUBSCRIPT_SHORTCUT } from "@/lib/app-shortcuts";
 import type { LinkHost } from "@/lib/links/link-host-types";
 import { lowlight } from "@/lib/lowlight";
+import { CODE_TYPING_ATTRIBUTES } from "@/lib/prose-typing";
 import { isWebLink } from "@/lib/web-link";
 
 import type { ImageStoreHost } from "./image-store-host";
@@ -291,8 +292,14 @@ export function buildDocumentEditorExtensions({
       },
       ...linkHost,
     }),
-    InlineCode,
-    SafeCodeBlock.configure({ lowlight }),
+    CODE_TYPING_ATTRIBUTES
+      ? InlineCode.configure({ HTMLAttributes: CODE_TYPING_ATTRIBUTES })
+      : InlineCode,
+    SafeCodeBlock.configure(
+      CODE_TYPING_ATTRIBUTES
+        ? { lowlight, HTMLAttributes: CODE_TYPING_ATTRIBUTES }
+        : { lowlight },
+    ),
     Mermaid.configure({ sanitize: sanitizeMermaidSvg }),
     Indent,
     TitleDocument,

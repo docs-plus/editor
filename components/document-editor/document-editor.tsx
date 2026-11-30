@@ -75,6 +75,7 @@ import { useToolbarDensity } from "@/hooks/use-toolbar-density";
 import { useYjsDocument } from "@/hooks/use-yjs-document";
 import { SCROLL_CLEARANCE } from "@/lib/editor-scroll-clearance";
 import type { LinkHost } from "@/lib/links/link-host-types";
+import { PROSE_TYPING_ATTRIBUTES } from "@/lib/prose-typing";
 import { createSchemaGuard, type SchemaGuardState } from "@/lib/schema-guard";
 import { stylesApplied } from "@/lib/styles-applied";
 import { setTheme } from "@/lib/theme";
@@ -170,8 +171,8 @@ function DocumentOutline({
 const EDITOR_PROPS = {
   attributes: {
     autocomplete: "off",
-    autocorrect: "off",
-    autocapitalize: "off",
+    // Phone keyboards (M19): autocorrect and capitalisation, per build.
+    ...PROSE_TYPING_ATTRIBUTES,
     "aria-label": "Main content area, start typing to enter text.",
     class: "document-editor",
   },

@@ -54,6 +54,9 @@ const nextConfig: NextConfig = {
     // The desktop product pages (/releases; brand design B6): off until
     // Gate 5, read by both targets (the About pane's "All releases").
     NEXT_PUBLIC_PRODUCT_PAGES: process.env.NEXT_PUBLIC_PRODUCT_PAGES ?? "",
+    // Phone keyboards (M19, `lib/prose-typing.ts`): `off`, `caps` or `on`.
+    NEXT_PUBLIC_PROSE_AUTOCORRECT:
+      process.env.NEXT_PUBLIC_PROSE_AUTOCORRECT ?? "off",
     // "dev" only for a desktop-target `next dev` over the dev storage host
     // (the `local` project); defined so release builds drop that branch.
     NEXT_PUBLIC_DESKTOP_BRIDGE: process.env.NEXT_PUBLIC_DESKTOP_BRIDGE ?? "",

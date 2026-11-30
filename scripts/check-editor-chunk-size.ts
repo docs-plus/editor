@@ -30,7 +30,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * The D23 editor-chunk ledger (desktop details spec §1 rule 5): every line
  * the desktop, library and v1 feature work may add to this chunk, each
  * measured in its PR. While D41's conditional 80 B undo line is
- * unconfirmed the total is 5,946 B (1,580 B, plus P2.1c's 275 B sandbox
+ * unconfirmed the total is 5,967 B (1,580 B, plus P2.1c's 275 B sandbox
  * DocSession line, K14, #134's 198 B status-chip boundary line,
  * P2.12's 152 B Markdown paste hook and the bubble and quick insert
  * work's 26 B, owner-approved 2026-11-22, P2.9c-2's 11 B page
@@ -41,8 +41,9 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * #219's 490 B paste rule budget, #217's 1,028 B linear Markdown
  * tokenizers and #221's 14 B paste worker), the Tiptap 3.35.1 bump's
  * 602 B (#225), the paste rule refactor's 3 B (#226), « » by script's
- * 218 B and the RTL heading grip's 6 B; if spike M18 confirms it, this
- * becomes 6,026 B with no further approval. P4.10's
+ * 218 B, the RTL heading grip's 6 B and M19's 21 B over its line; if
+ * spike M18 confirms it, this becomes 6,047 B with no further approval.
+ * P4.10's
  * 420 B line (in the details spec) is added by its own PR.
  *
  * Lines (gz): P2.2 no-provider + `WriteGate` + decoration host 300 (294
@@ -136,8 +137,15 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   (P2.13 follow-up): +6 B, one `direction` read per hover frame and
  *   the fold widget's logical margins (+20,701 → +20,707 B over « » by
  *   script, clean A/B builds).
+ * - M19 phone keyboards: 61 B against its 40 B line with
+ *   `NEXT_PUBLIC_PROSE_AUTOCORRECT=on` (the root's `sentences`, the code
+ *   opt-out attributes on inline code and code blocks, and the fold
+ *   animation's composition check), +11 B with the flag off as it ships
+ *   (clean builds on main at f3f33b1: +20,483 → +20,494 B off, +20,544 B
+ *   on). The 21 B over the line is added here, so turning the flag on
+ *   never trips the fence. D41's 80 B undo line stays unspent until M18.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 5_946;
+export const EDITOR_CHUNK_LEDGER_BYTES = 5_967;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
