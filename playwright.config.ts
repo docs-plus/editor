@@ -94,6 +94,7 @@ export default defineConfig({
       testMatch: [
         "**/performance.spec.ts",
         "**/toolbar-perf.spec.ts",
+        "**/comments-perf.spec.ts",
         "**/find-perf.spec.ts",
         "**/page-engine-perf.spec.ts",
 
