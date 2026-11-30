@@ -141,6 +141,37 @@ test.describe("right-to-left blocks", () => {
     ]);
   });
 
+  test("the heading drag handle sits on the start side of each heading", async ({
+    page,
+  }) => {
+    await openDoc(
+      page,
+      { type: "heading", attrs: { level: 2 }, content: [text("English")] },
+      paragraph("a"),
+      { type: "heading", attrs: { level: 2 }, content: [text("سرفصل")] },
+      paragraph("b"),
+    );
+    const handle = page.locator(".heading-drag-handle");
+    for (const [name, side] of [
+      ["English", "left"],
+      ["سرفصل", "right"],
+    ] as const) {
+      const heading = page.locator(".tiptap > h2", { hasText: name });
+      await heading.hover();
+      await expect(handle).toBeVisible();
+      // The handle sits outside the heading's box, on its start side.
+      await expect
+        .poll(async () => {
+          const box = await heading.boundingBox();
+          const grip = await handle.boundingBox();
+          if (!box || !grip) return null;
+          if (grip.x + grip.width <= box.x) return "left";
+          return grip.x >= box.x + box.width ? "right" : "inside";
+        })
+        .toBe(side);
+    }
+  });
+
   test("Right to left from the Align menu stores an override; Automatic clears it", async ({
     page,
   }) => {
