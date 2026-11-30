@@ -20,6 +20,7 @@ import {
 import { editorActions } from "@/lib/editor-actions";
 import { computeContext } from "@/lib/editor-context/snapshot";
 import { SCROLL_CLEARANCE } from "@/lib/editor-scroll-clearance";
+import { t } from "@/lib/i18n/format";
 import { readChoice, TABLE_SIZE_CHOICE } from "@/lib/remembered-choice";
 import { isPlusSlash, removePlusSlash } from "@/lib/slash-menu/plus-origin";
 import { runSlashPick } from "@/lib/slash-menu/run-slash-pick";
@@ -257,6 +258,22 @@ function moveTarget(
   return pageIndex(rowSpans(box), index, box.clientHeight, key === "PageDown");
 }
 
+/** A section's heading, in the interface language (the id stays English). */
+function slashSection(section: SlashSection): string {
+  switch (section) {
+    case "Suggested":
+      return t("slash.section.suggested", "Suggested");
+    case "Text":
+      return t("slash.section.text", "Text");
+    case "Lists":
+      return t("slash.section.lists", "Lists");
+    case "Insert":
+      return t("slash.section.insert", "Insert");
+    default:
+      return t("slash.section.diagrams", "Diagrams");
+  }
+}
+
 function sections(items: readonly SlashItem[]) {
   const groups: { section: SlashSection; items: SlashItem[] }[] = [];
   for (const item of items) {
@@ -274,9 +291,22 @@ function optionMessage(
   count: number,
   isNew: boolean,
 ) {
-  const note = item.note ? `, ${item.note.replace(" × ", " by ")}` : "";
-  const badge = HAS_NEW_BADGES && isNew ? ", new" : "";
-  return `${item.label}${badge}${note}, ${index + 1} of ${count}`;
+  const details = [item.label];
+  if (HAS_NEW_BADGES && isNew) details.push(t("slash.option.new", "new"));
+  const size = item.note ? /^(\d+) × (\d+)$/.exec(item.note) : null;
+  if (size) {
+    details.push(
+      t("slash.option.size", "{rows} by {cols}", {
+        rows: size[1],
+        cols: size[2],
+      }),
+    );
+  } else if (item.note) details.push(item.note);
+  return t("slash.option.position", "{details}, {position} of {count}", {
+    details: details.join(", "),
+    position: String(index + 1),
+    count: String(count),
+  });
 }
 
 /**
@@ -421,8 +451,12 @@ export function SlashMenu({ editor, state, announce }: SlashMenuProps) {
         )
       : empty;
     if (!opened.current) {
-      const count = `${matches.length} option${matches.length === 1 ? "" : "s"}`;
-      message = `Block menu, ${count}.${message ? ` ${message}` : ""}`;
+      const intro = t(
+        "slash.opened",
+        "Block menu, {count, plural, one {# option} other {# options}}.",
+        { count: matches.length },
+      );
+      message = message ? `${intro} ${message}` : intro;
     }
     const timer = setTimeout(() => {
       opened.current = true;
@@ -550,16 +584,18 @@ export function SlashMenu({ editor, state, announce }: SlashMenuProps) {
 
   const tip = active?.hint ? (
     <>
+      {/* i18n-ignore: rich text (a <code> run inside the sentence), L1b */}
       Type{" "}
       <code dir="ltr" className="font-mono text-foreground">
         {active.hint}
       </code>
+      {/* i18n-ignore: rich text, L1b */}
       {hintNeedsSpace(active.hint) ? " then space" : ""} for {active.label}
     </>
   ) : !state.query && !ghostShown ? (
-    "Type to filter"
+    t("slash.tip.filter", "Type to filter")
   ) : (
-    "↑ ↓ to move · ↵ to insert"
+    t("slash.tip.keys", "↑ ↓ to move · ↵ to insert")
   );
 
   return createPortal(
@@ -572,7 +608,7 @@ export function SlashMenu({ editor, state, announce }: SlashMenuProps) {
           className="pointer-events-none fixed z-50 whitespace-pre text-muted-foreground"
           style={{ visibility: "hidden" }}
         >
-          Type to search
+          {t("slash.ghost", "Type to search")}
         </span>
       ) : null}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: only keeps focus in the editor; nothing here is operable by itself */}
@@ -597,7 +633,7 @@ export function SlashMenu({ editor, state, announce }: SlashMenuProps) {
           ref={list}
           id={listbox}
           role="listbox"
-          aria-label="Blocks"
+          aria-label={t("slash.list", "Blocks")}
           className="min-h-0 overflow-y-auto overscroll-contain p-1 empty:hidden"
         >
           {sections(matches).map(({ section, items: rows }) => (
@@ -611,7 +647,7 @@ export function SlashMenu({ editor, state, announce }: SlashMenuProps) {
                 id={`${listbox}-${section}`}
                 className="px-2 py-1.5 text-xs font-medium text-muted-foreground"
               >
-                {section}
+                {slashSection(section)}
               </div>
               {rows.map((item) => {
                 const id = optionId(listbox, item);
@@ -627,7 +663,9 @@ export function SlashMenu({ editor, state, announce }: SlashMenuProps) {
                     aria-selected={selected}
                     aria-label={
                       HAS_NEW_BADGES && fresh.has(item.key)
-                        ? `${item.label}, new`
+                        ? t("slash.row.new", "{label}, new", {
+                            label: item.label,
+                          })
                         : undefined
                     }
                     data-key={item.key}
@@ -658,7 +696,7 @@ export function SlashMenu({ editor, state, announce }: SlashMenuProps) {
                         data-slash-new=""
                         className="shrink-0 rounded-sm border bg-muted px-1 text-xs leading-4 font-medium text-foreground"
                       >
-                        New
+                        {t("slash.row.badge", "New")}
                       </span>
                     ) : null}
                     {item.note ? (
@@ -710,9 +748,10 @@ export function SlashMenu({ editor, state, announce }: SlashMenuProps) {
             )}
             onClick={() => dismiss(editor)}
           >
-            Close
+            {t("slash.close", "Close")}
             {coarse ? null : (
               <kbd className="rounded-sm border px-1 font-mono leading-4">
+                {/* i18n-ignore: a key name, as the keyboard prints it */}
                 esc
               </kbd>
             )}
