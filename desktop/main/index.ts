@@ -198,6 +198,14 @@ function start(): void {
     },
     onFlushed: (windowId, requestId) =>
       quit.confirmFlushed(windowId, requestId),
+    openWindow: async (_windowId, docId) => {
+      const outcome = await openDocFromLink(docId, {
+        ...linkDeps,
+        probeLimiter: openWindowProbeLimiter,
+        limiter: openWindowLimiter,
+      });
+      return outcome === "opened" || outcome === "focused";
+    },
   });
 
   const focusOrCreate = () => {
@@ -227,18 +235,34 @@ function start(): void {
     DEEP_LINK_PROBES,
     DEEP_LINK_WINDOW_MS,
   );
+  // "Open in New Window" from the library (`app.openWindow`): the same
+  // checks as a link, with budgets of its own, so neither path can use up
+  // the other's.
+  const openWindowLimiter = new FixedWindowLimiter(
+    DEEP_LINK_WINDOWS,
+    DEEP_LINK_WINDOW_MS,
+  );
+  const openWindowProbeLimiter = new FixedWindowLimiter(
+    DEEP_LINK_PROBES,
+    DEEP_LINK_WINDOW_MS,
+  );
+
+  const linkDeps = {
+    registry,
+    isOurs: (windowId: number) => windows.isOurs(windowId),
+    focus: (windowId: number) => windows.focus(windowId),
+    create: (id: string) => windows.create(id),
+    discard: (windowId: number) => windows.get(windowId)?.destroy(),
+    docExists,
+    log: (event: string, fields?: Record<string, number>) =>
+      diagnostics.log(event, fields),
+  };
 
   const openDoc = async (docId: string): Promise<void> => {
     const outcome = await openDocFromLink(docId, {
-      registry,
-      isOurs: (windowId) => windows.isOurs(windowId),
-      focus: (windowId) => windows.focus(windowId),
-      create: (id) => windows.create(id),
-      discard: (windowId) => windows.get(windowId)?.destroy(),
-      docExists,
+      ...linkDeps,
       probeLimiter: deepLinkProbeLimiter,
       limiter: deepLinkLimiter,
-      log: (event, fields) => diagnostics.log(event, fields),
     });
     // A link that opened nothing still brings the app forward.
     if (outcome !== "opened" && outcome !== "focused") focusOrCreate();

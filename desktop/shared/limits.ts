@@ -18,3 +18,19 @@ export const MAX_DOC_SCHEMA = 1_000;
 export const MAX_LINK_LENGTH = 4096;
 /** The IPC build id the preload sends (a git SHA or "dev"). */
 export const MAX_BUILD_ID_LENGTH = 64;
+/** A folder or tag name the renderer sends (the engine trims and cuts it). */
+export const MAX_NAME_LENGTH = 200;
+/** A pin or Manual-order key (`p000001`, `m000001`, or longer after inserts). */
+export const MAX_SORT_KEY_LENGTH = 256;
+/** Rows in one library request (a move, a renumbered folder). */
+export const MAX_LIBRARY_ITEMS = 100_000;
+/** Ids in one `index.snippets` request (the rows a Preview list shows). */
+export const MAX_SNIPPET_IDS = 2_000;
+/** A Quick Open query sent to storage (`index.searchTitles`). */
+export const MAX_QUERY_LENGTH = 200;
+/** A list place key (`library`, `tag:<id>`…); the engine checks the form. */
+export const MAX_PLACE_LENGTH = 80;
+/** A list place's view as JSON (the engine refuses more than 1,000). */
+export const MAX_VIEW_JSON_LENGTH = 1_000;
+/** A folder's sort, view or group column. */
+export const MAX_VIEW_COLUMN_LENGTH = 32;
