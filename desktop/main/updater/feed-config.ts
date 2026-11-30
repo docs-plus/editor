@@ -11,14 +11,17 @@
  *   build, stays `off` unless a test names its own feed
  *   (`TINYDOCY_UPDATE_TEST_FEED`, test flavor only), which may be
  *   `http://127.0.0.1`.
- * - **Windows and macOS** install in-app only from a **signed** build:
- *   one built with `TINYDOCY_UPDATE_PUBLISHER_NAME`, the signing
- *   certificate's subject. Windows then checks each downloaded installer's
- *   Authenticode signature against that name (electron-updater's
- *   `publisherName`; without it nothing is checked), and Squirrel.Mac
- *   refuses an update to an unsigned app anyway (spike S3 row 2d). An
- *   unsigned build (every Gate 2 build) checks only and offers **Download
+ * - **Windows and macOS** install in-app only from a **signed** build. An
+ *   unsigned one (every Gate 2 build) checks only and offers **Download
  *   update** (#240 review).
+ *   - Windows: built with `TINYDOCY_UPDATE_PUBLISHER_NAME`, the signing
+ *     certificate's full subject DN. Each downloaded installer's
+ *     Authenticode signature must match it (electron-updater's
+ *     `publisherName`; without it nothing is checked).
+ *   - macOS: built with `TINYDOCY_UPDATE_MAC_TEAM_ID`, the Apple Team ID
+ *     the release job signs with (P3.2). Squirrel.Mac then checks the
+ *     update against the running app's own signature; an unsigned app
+ *     can't update at all (spike S3 row 2d).
  * - **Linux** installs in-app only from an AppImage whose manifest is
  *   signed (the build carries the public key). A `.deb` (pending the
  *   owner's polkit check), any other Linux build, or a build without the
@@ -87,10 +90,12 @@ export type FeedInputs = {
   /** The Ed25519 key Linux manifests are checked with, if the build has one. */
   hasManifestKey: boolean;
   /**
-   * The signing certificate's subject (`TINYDOCY_UPDATE_PUBLISHER_NAME`):
-   * a signed Windows or macOS build. Null for an unsigned one.
+   * The Windows signing certificate's subject DN
+   * (`TINYDOCY_UPDATE_PUBLISHER_NAME`), or null for an unsigned build.
    */
   publisherName: string | null;
+  /** The Apple Team ID (`TINYDOCY_UPDATE_MAC_TEAM_ID`), or null: unsigned. */
+  macTeamId: string | null;
   linuxFormat: LinuxFormat;
 };
 
@@ -123,22 +128,32 @@ export function resolveFeed(inputs: FeedInputs): FeedConfig {
     url = parseFeedUrl(inputs.buildFeed, { allowLoopbackHttp: false });
   }
   if (!url) return { mode: "off", url: null, reason: "bad_feed" };
-  if (inputs.platform !== "linux")
-    return inputs.publisherName
+  if (inputs.platform !== "linux") {
+    const signed =
+      inputs.platform === "darwin" ? inputs.macTeamId : inputs.publisherName;
+    return signed
       ? { mode: "in-app", url, reason: "enabled" }
       : { mode: "manual", url, reason: "unsigned" };
+  }
   if (inputs.linuxFormat === "appimage" && inputs.hasManifestKey)
     return { mode: "in-app", url, reason: "enabled" };
   return { mode: "manual", url, reason: "linux_unverified" };
 }
 
 /**
- * A publisher name the build may carry: the certificate subject's common
- * name or organisation, printable, at most 200 characters.
+ * A Windows publisher the build may carry: the certificate's full subject
+ * DN ("CN=…, O=…, L=…, C=…"; a bare CN would match any certificate with
+ * that CN), printable ASCII, at most 400 characters.
  */
 export function parsePublisherName(raw: string | undefined): string | null {
   const value = raw?.trim() ?? "";
-  return /^[\x20-\x7e]{1,200}$/.test(value) ? value : null;
+  return /^[\x20-\x7e]{1,400}$/.test(value) ? value : null;
+}
+
+/** An Apple Team ID: ten upper-case letters and digits. */
+export function parseMacTeamId(raw: string | undefined): string | null {
+  const value = raw?.trim() ?? "";
+  return /^[A-Z0-9]{10}$/.test(value) ? value : null;
 }
 
 /**

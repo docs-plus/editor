@@ -7,7 +7,8 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { updateFeedDefines } from "@/desktop/build/update-feed";
@@ -17,6 +18,7 @@ import {
   isForbiddenFeedHost,
   linuxFormat,
   parseFeedUrl,
+  parseMacTeamId,
   parsePublisherName,
   resolveFeed,
   updateConfigYaml,
@@ -50,6 +52,7 @@ import {
 import {
   defaultChannel,
   isPrereleaseVersion,
+  refusalKind,
   type UpdateStatus,
 } from "@/desktop/shared/update-contract";
 import { isLinuxManifest, setStagingPercentage } from "@/scripts/update-feed";
@@ -138,7 +141,8 @@ describe("feed URL (K8, plan §8.3)", () => {
     buildFeed: FEED,
     testFeed: undefined,
     hasManifestKey: false,
-    publisherName: "docs.plus",
+    publisherName: "CN=docs.plus, O=docs.plus, C=US",
+    macTeamId: "ABCDE12345",
     linuxFormat: "other",
     ...patch,
   });
@@ -183,6 +187,12 @@ describe("feed URL (K8, plan §8.3)", () => {
   });
 
   test("Windows and macOS install in-app only from a signed build (#240 review)", () => {
+    // Each OS by its own signing value: Windows the publisher DN, macOS
+    // the Apple Team ID (#240 re-review: never the Windows name on macOS).
+    const unsigned = {
+      win32: { publisherName: null },
+      darwin: { macTeamId: null },
+    };
     for (const platform of ["win32", "darwin"] as const) {
       expect(resolveFeed(inputs({ platform }))).toMatchObject({
         mode: "in-app",
@@ -191,7 +201,7 @@ describe("feed URL (K8, plan §8.3)", () => {
       // Unsigned (every Gate 2 build): no Authenticode check on Windows,
       // and Squirrel.Mac refuses the bundle, so Download update.
       expect(
-        resolveFeed(inputs({ platform, publisherName: null })),
+        resolveFeed(inputs({ platform, ...unsigned[platform] })),
       ).toMatchObject({
         mode: "manual",
         reason: "unsigned",
@@ -200,13 +210,22 @@ describe("feed URL (K8, plan §8.3)", () => {
         resolveFeed(
           inputs({
             platform,
-            publisherName: null,
+            ...unsigned[platform],
             testBuild: true,
             testFeed: "http://127.0.0.1:9/feed/",
           }),
         ).mode,
       ).toBe("manual");
     }
+    expect(
+      resolveFeed(inputs({ platform: "darwin", publisherName: null })).mode,
+    ).toBe("in-app");
+    expect(
+      resolveFeed(inputs({ platform: "win32", macTeamId: null })).mode,
+    ).toBe("in-app");
+    expect(parseMacTeamId("ABCDE12345")).toBe("ABCDE12345");
+    expect(parseMacTeamId("abcde12345")).toBeNull();
+    expect(parseMacTeamId("ABCDE1234")).toBeNull();
     // Linux doesn't depend on it: the manifest key decides.
     expect(
       resolveFeed(
@@ -238,7 +257,7 @@ describe("feed URL (K8, plan §8.3)", () => {
     expect(parsePublisherName("docs.plus, Inc.")).toBe("docs.plus, Inc.");
     expect(parsePublisherName("")).toBeNull();
     expect(parsePublisherName("a\nb")).toBeNull();
-    expect(parsePublisherName("x".repeat(201))).toBeNull();
+    expect(parsePublisherName("x".repeat(401))).toBeNull();
   });
 
   test("build defines: release validates, test builds carry nothing", () => {
@@ -251,6 +270,7 @@ describe("feed URL (K8, plan §8.3)", () => {
       ),
       "process.env.TINYDOCY_UPDATE_PUBLIC_KEY": '""',
       "process.env.TINYDOCY_UPDATE_PUBLISHER_NAME": '""',
+      "process.env.TINYDOCY_UPDATE_MAC_TEAM_ID": '""',
       "process.env.TINYDOCY_BUILD_TIME": JSON.stringify(now.toISOString()),
     });
     expect(
@@ -262,6 +282,14 @@ describe("feed URL (K8, plan §8.3)", () => {
       updateFeedDefines("release", {
         TINYDOCY_UPDATE_PUBLISHER_NAME: "bad\u0007name",
       }),
+    ).toThrow();
+    expect(
+      updateFeedDefines("release", {
+        TINYDOCY_UPDATE_MAC_TEAM_ID: "ABCDE12345",
+      })["process.env.TINYDOCY_UPDATE_MAC_TEAM_ID"],
+    ).toBe('"ABCDE12345"');
+    expect(() =>
+      updateFeedDefines("release", { TINYDOCY_UPDATE_MAC_TEAM_ID: "nope" }),
     ).toThrow();
     expect(
       updateFeedDefines("release", {
@@ -290,6 +318,7 @@ describe("feed URL (K8, plan §8.3)", () => {
       "process.env.TINYDOCY_UPDATE_FEED_URL": '""',
       "process.env.TINYDOCY_UPDATE_PUBLIC_KEY": '""',
       "process.env.TINYDOCY_UPDATE_PUBLISHER_NAME": '""',
+      "process.env.TINYDOCY_UPDATE_MAC_TEAM_ID": '""',
       "process.env.TINYDOCY_BUILD_TIME": JSON.stringify(now.toISOString()),
     });
   });
@@ -1011,5 +1040,123 @@ describe("feed provider (one origin, signed manifests, no staging id)", () => {
     await expect(wrongChannel.instance.getLatestVersion()).rejects.toThrow(
       "wrong_file",
     );
+  });
+});
+
+describe("Windows installers are checked against the publisher (#240 re-review)", () => {
+  test("a real NsisUpdater refuses an installer signed by someone else", async () => {
+    // electron-updater's own module: its package entry would load electron.
+    const { NsisUpdater } = await import("electron-updater/out/NsisUpdater");
+    const dir = mkdtempSync(join(tmpdir(), "tinydocy-nsis-"));
+    const app = {
+      version: "1.3.2",
+      name: "TinyDocy",
+      isPackaged: true,
+      appUpdateConfigPath: join(dir, "app-update.yml"),
+      userDataPath: dir,
+      baseCachePath: dir,
+      whenReady: async () => undefined,
+      relaunch: () => undefined,
+      quit: () => undefined,
+      onQuit: () => undefined,
+    };
+    const updater = new NsisUpdater(undefined, app as never);
+    updater.logger = null;
+    const asked: string[][] = [];
+    updater.verifyUpdateCodeSignature = async (names) => {
+      asked.push(names);
+      return "signed by CN=Someone Else";
+    };
+    const internals = updater as unknown as {
+      httpExecutor: unknown;
+      executeDownload: (options: {
+        task: (...args: unknown[]) => Promise<unknown>;
+      }) => Promise<unknown>;
+      doDownloadUpdate: (options: unknown) => Promise<unknown>;
+    };
+    internals.httpExecutor = { download: async () => undefined };
+    internals.executeDownload = (options) =>
+      options.task(join(dir, "setup.exe"), {}, null, async () => undefined);
+    const download = () =>
+      internals.doDownloadUpdate({
+        updateInfoAndProvider: {
+          info: { version: "1.4.0", files: [] },
+          provider: {
+            resolveFiles: () => [
+              {
+                url: new URL(`${FEED}tinydocy-1.4.0-setup.exe`),
+                info: { url: "tinydocy-1.4.0-setup.exe", sha512: "x" },
+              },
+            ],
+          },
+        },
+        disableDifferentialDownload: true,
+        disableWebInstaller: true,
+      });
+    const dn = "CN=docs.plus, O=docs.plus, L=Berlin, C=DE";
+    writeFileSync(
+      app.appUpdateConfigPath,
+      updateConfigYaml({
+        url: new URL(FEED),
+        testBuild: false,
+        publisherName: dn,
+      }),
+    );
+    updater.updateConfigPath = app.appUpdateConfigPath;
+    await expect(download()).rejects.toMatchObject({
+      code: "ERR_UPDATER_INVALID_SIGNATURE",
+    });
+    expect(asked).toEqual([[dn]]);
+    // Without a publisher (an unsigned build) nothing is checked, which is
+    // why such a build never installs in-app.
+    writeFileSync(
+      app.appUpdateConfigPath,
+      updateConfigYaml({
+        url: new URL(FEED),
+        testBuild: false,
+        publisherName: null,
+      }),
+    );
+    updater.updateConfigPath = app.appUpdateConfigPath;
+    await download();
+    expect(asked).toHaveLength(1);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("refusals reach the status (#240 re-review)", () => {
+  test("a clock refusal and any other kind; a new check clears it", async () => {
+    expect(refusalKind("expired")).toBe("clock");
+    expect(refusalKind("from_the_future")).toBe("clock");
+    expect(refusalKind("before_build")).toBe("clock");
+    expect(refusalKind("bad_signature")).toBe("manifest");
+    expect(refusalKind("foreign_file")).toBe("manifest");
+    let refuse = true;
+    const fake = fakeUpdater({ version: null });
+    const { updates } = controller({
+      updater: {
+        ...fake.port,
+        checkForUpdates: async () => {
+          if (refuse) {
+            updates.noteRefusal("expired");
+            throw new Error("refused");
+          }
+          return { isUpdateAvailable: false, updateInfo: { version: "0.0.0" } };
+        },
+      },
+    });
+    await updates.check();
+    expect(updates.status()).toMatchObject({
+      phase: "error",
+      failed: "check",
+      refusal: "clock",
+    });
+    refuse = false;
+    await updates.check();
+    expect(updates.status()).toMatchObject({
+      phase: "up-to-date",
+      failed: null,
+      refusal: null,
+    });
   });
 });
