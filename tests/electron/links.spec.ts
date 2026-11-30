@@ -178,9 +178,10 @@ test("Copy Link to Document copies a link that pastes as a link", async () => {
   await page.keyboard.type("Plan");
   await page.keyboard.press("Enter");
 
-  await tree(page)
-    .locator(`[role="treeitem"][data-key="doc:${budget}"] .lib-row`)
-    .click({ button: "right" });
+  // The window's index has the title too (the row shows it).
+  const row = tree(page).locator(`[role="treeitem"][data-key="doc:${budget}"]`);
+  await expect(row).toContainText("Budget", { timeout: 15_000 });
+  await row.locator(".lib-row").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy Link to Document" }).click();
   // The plain-text flavour is the href; the HTML one makes the paste a link.
   const text = await current.app.evaluate(({ clipboard }) =>
