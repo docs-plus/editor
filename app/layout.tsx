@@ -84,7 +84,10 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{ __html: INSTALL_PROMPT_CAPTURE_SCRIPT }}
         />
         <TooltipProvider>{children}</TooltipProvider>
-        <GoogleAnalytics />
+        {/* Never on desktop (OF1): Gate 2 allows no request at boot. */}
+        {process.env.NEXT_PUBLIC_APP_TARGET !== "desktop" && (
+          <GoogleAnalytics />
+        )}
         <ServiceWorkerRegistration />
         <ThemeRuntime />
       </body>

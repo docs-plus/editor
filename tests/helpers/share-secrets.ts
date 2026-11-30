@@ -1,17 +1,17 @@
 import { createHash, hkdfSync, randomBytes } from "node:crypto";
 
+import { HKDF_LABELS, HKDF_OUTPUT_BYTES, HKDF_SALT } from "@/lib/crypto/labels";
+
 /**
  * What a sharing client does before it talks to the server (plan §6 "Link
- * secrets", seam S1), for tests only: the real label registry lands with
- * P4.4 (`lib/crypto/labels.ts`, S1c). HKDF-SHA-256, empty salt, the label
- * as `info`, 32-byte output; hashes are SHA-256 of the decoded bytes.
+ * secrets", seam S1), for tests only. Labels and parameters come from the
+ * registry (`lib/crypto/labels.ts`, S1c); hashes are SHA-256 of the decoded
+ * bytes.
  */
-const LABEL_VIEW = "tinydocy/view/v1";
-const LABEL_AUTH_EDIT = "tinydocy/auth/edit/v1";
-const LABEL_AUTH_VIEW = "tinydocy/auth/view/v1";
-
 function hkdf(input: Buffer, label: string): Buffer {
-  return Buffer.from(hkdfSync("sha256", input, Buffer.alloc(0), label, 32));
+  return Buffer.from(
+    hkdfSync("sha256", input, HKDF_SALT, label, HKDF_OUTPUT_BYTES),
+  );
 }
 
 function hash(bytes: Buffer): string {
@@ -34,9 +34,9 @@ export type ShareSecrets = {
 export function makeShareSecrets(): ShareSecrets {
   const e = randomBytes(16);
   const owner = randomBytes(16);
-  const view = hkdf(e, LABEL_VIEW);
-  const authEdit = hkdf(e, LABEL_AUTH_EDIT);
-  const authView = hkdf(view, LABEL_AUTH_VIEW);
+  const view = hkdf(e, HKDF_LABELS.view);
+  const authEdit = hkdf(e, HKDF_LABELS.authEdit);
+  const authView = hkdf(view, HKDF_LABELS.authView);
   return {
     e,
     view,

@@ -1,7 +1,7 @@
 /**
  * Test helpers for repair and rebuild (offline revision §4.5, P2.6f): raw
- * access to a `Library`'s connection, a seeded PRNG, a deterministic stub
- * deriver (LK4a's real one is not built yet), and an independent checker
+ * access to a `Library`'s connection, a seeded PRNG, random edits of real
+ * editor content with LK4a's headless deriver, and an independent checker
  * for invariants I1–I9 (§4.1) that doesn't share code with `repair.ts`.
  */
 import * as Y from "yjs";
@@ -10,6 +10,8 @@ import type { DerivedRows } from "@/desktop/storage/engine/derive";
 import type { SqliteDriver } from "@/desktop/storage/engine/driver";
 import { MAX_FOLDER_DEPTH } from "@/desktop/storage/engine/format-2";
 import type { Library } from "@/desktop/storage/engine/library";
+import { deriveContent } from "@/lib/headless/derive";
+import { DOCUMENT_FRAGMENT } from "@/lib/headless/headless-schema";
 
 /** The library's own connection (the same one its operations use). */
 export function rawDb(library: Library): SqliteDriver {
@@ -46,14 +48,12 @@ export function createRng(seed: number) {
 }
 export type Rng = ReturnType<typeof createRng>;
 
-// ── The stub document model and deriver ─────────────────────────────────
+// ── The document model and the deriver ──────────────────────────────────
 //
-// A document's Y.Doc holds two arrays: `headings` of { tocId, level, text }
-// and `links` of { targetKey, text }. The stub derives the rows from them,
-// so the derived rows are a pure function of the stored state.
-
-type StubHeading = { tocId: string; level: number; text: string };
-type StubLink = { targetKey: string; text: string };
+// Documents are real editor content in the editor's fragment: a title
+// heading, then headings and paragraphs that hold document links. LK4a's
+// headless deriver turns the stored state into rows, so the derived rows
+// are a pure function of the stored state.
 
 function docFromState(state: Uint8Array): Y.Doc {
   const doc = new Y.Doc();
@@ -61,34 +61,75 @@ function docFromState(state: Uint8Array): Y.Doc {
   return doc;
 }
 
-/** The stub deriver: rows from the state, as LK4a's will be. */
-export function stubDerive(state: Uint8Array): DerivedRows {
-  const doc = docFromState(state);
-  const headings = doc.getArray<StubHeading>("headings").toArray();
-  const links = doc.getArray<StubLink>("links").toArray();
-  return {
-    headings: headings.map((heading, ord) => ({
-      ord,
-      toc_id: heading.tocId,
-      level: heading.level,
-      text: heading.text,
-    })),
-    links: links.map((link, ord) => ({
-      ord,
-      src_toc_id: headings[0]?.tocId ?? "",
-      target_key: link.targetKey,
-      target_toc_id: "",
-      text: link.text,
-      context: `link ${ord}`,
-    })),
-    title: headings[0]?.text ?? "",
-    snippet: `${headings.length} headings, ${links.length} links`,
-  };
+/** LK4a's deriver on one document's whole state. */
+export function deriveRows(state: Uint8Array): DerivedRows {
+  return deriveContent({ snapshot: state, updates: [] });
+}
+
+/** A `data-toc-id` as the editor writes one (a v4-shaped UUID). */
+export function tocIdOf(rng: Rng): string {
+  const hex = (n: number) =>
+    Array.from({ length: n }, () => rng.int(16).toString(16)).join("");
+  return `${hex(8)}-${hex(4)}-4${hex(3)}-8${hex(3)}-${hex(12)}`;
+}
+
+function headingElement(
+  level: number,
+  tocId: string,
+  text: string,
+): Y.XmlElement {
+  const heading = new Y.XmlElement("heading");
+  heading.setAttribute("level", level as unknown as string);
+  heading.setAttribute("data-toc-id", tocId);
+  heading.insert(0, [new Y.XmlText(text)]);
+  return heading;
+}
+
+/** A paragraph "See <label>." whose label links to `href`. */
+function insertLinkParagraph(
+  fragment: Y.XmlFragment,
+  index: number,
+  href: string,
+  label: string,
+) {
+  const paragraph = new Y.XmlElement("paragraph");
+  fragment.insert(index, [paragraph]);
+  const text = new Y.XmlText();
+  paragraph.insert(0, [text]);
+  text.insert(0, "See ");
+  text.insert(4, label, { hyperlink: { href } });
+  text.insert(4 + label.length, ".");
 }
 
 /**
- * One random edit on top of `state`, as an update: adds or removes a
- * heading or a link. Never empty.
+ * A whole document as one update: a title, then one paragraph per link,
+ * each linking to `targetKey` with `text` as its label.
+ */
+export function linkedDocumentUpdate(
+  title: string,
+  links: readonly { targetKey: string; text: string }[],
+): Uint8Array {
+  const doc = new Y.Doc();
+  const fragment = doc.getXmlFragment(DOCUMENT_FRAGMENT);
+  doc.transact(() => {
+    fragment.insert(0, [
+      headingElement(1, "00000000-0000-4000-8000-000000000000", title),
+    ]);
+    for (const link of links)
+      insertLinkParagraph(
+        fragment,
+        fragment.length,
+        `tinydocy:doc/${link.targetKey}`,
+        link.text,
+      );
+  });
+  return Y.encodeStateAsUpdate(doc);
+}
+
+/**
+ * One random edit on top of `state`, as an update: gives an empty document
+ * its title, then adds or removes a heading or a linked paragraph, or
+ * retitles it. Never empty.
  */
 export function randomEdit(
   state: Uint8Array,
@@ -97,45 +138,49 @@ export function randomEdit(
 ): Uint8Array {
   const doc = docFromState(state);
   const before = Y.encodeStateVector(doc);
-  const headings = doc.getArray<StubHeading>("headings");
-  const links = doc.getArray<StubLink>("links");
-  const roll = rng.int(4);
-  if (roll === 0 && headings.length > 0)
-    headings.delete(rng.int(headings.length), 1);
-  else if (roll === 1 && links.length > 0)
-    links.delete(rng.int(links.length), 1);
-  else if (roll === 2)
-    links.insert(rng.int(links.length + 1), [
-      {
-        targetKey: rng.pick(linkKeys) ?? rng.hex32(),
-        text: `to ${rng.int(1000)}`,
-      },
-    ]);
-  else
-    headings.insert(rng.int(headings.length + 1), [
-      {
-        tocId: `h${rng.int(1_000_000)}`,
-        level: 1 + rng.int(6),
-        text: `Heading ${rng.int(1000)}`,
-      },
-    ]);
+  const fragment = doc.getXmlFragment(DOCUMENT_FRAGMENT);
+  doc.transact(() => {
+    if (fragment.length === 0)
+      fragment.insert(0, [
+        headingElement(1, tocIdOf(rng), `Title ${rng.int(1000)}`),
+      ]);
+    const roll = rng.int(5);
+    const after = 1 + rng.int(fragment.length);
+    if (roll === 0 && fragment.length > 1)
+      fragment.delete(1 + rng.int(fragment.length - 1), 1);
+    else if (roll === 1) {
+      const title = (fragment.get(0) as Y.XmlElement).get(0) as Y.XmlText;
+      title.delete(0, title.length);
+      title.insert(0, `Title ${rng.int(1000)}`);
+    } else if (roll === 2)
+      fragment.insert(after, [
+        headingElement(
+          2 + rng.int(5),
+          tocIdOf(rng),
+          `Heading ${rng.int(1000)}`,
+        ),
+      ]);
+    else {
+      const key = rng.pick(linkKeys) ?? rng.hex32();
+      const href =
+        rng.next() < 0.3
+          ? `tinydocy:doc/${key}#${tocIdOf(rng)}`
+          : `tinydocy:doc/${key}`;
+      insertLinkParagraph(fragment, after, href, `to ${rng.int(1000)}`);
+    }
+  });
   return Y.encodeStateAsUpdate(doc, before);
 }
 
-/** Derives every stale document with the stub until none is left. */
-export function drainWithStub(library: Library): number {
-  const db = rawDb(library);
+/** Derives every stale document with LK4a's deriver until none is left. */
+export function drainDerive(library: Library): number {
   let derived = 0;
   for (;;) {
-    const id = library.nextStale();
-    if (id === null) return derived;
-    const row = db.prepare("SELECT head_seq FROM docs WHERE id = ?").get(id);
-    const result = library.putDerived(
-      id,
-      Number(row?.head_seq),
-      stubDerive(library.stateOf(id)),
-    );
-    if (result !== "ok") throw new Error(`derive of ${id} was ${result}`);
+    const job = library.nextDerive();
+    if (job === null) return derived;
+    const result = library.putDerived(job.docId, job.atSeq, deriveContent(job));
+    if (result !== "ok")
+      throw new Error(`derive of ${job.docId} was ${result}`);
     derived += 1;
   }
 }
@@ -253,7 +298,7 @@ export function invariantViolations(
       if (derivedSeq > head)
         out.push(`I7 doc ${id} derived_seq ${derivedSeq} > head_seq ${head}`);
       if (derivedSeq === head) {
-        const fresh = stubDerive(stateOf(id));
+        const fresh = deriveRows(stateOf(id));
         const links = db
           .prepare(
             `SELECT ord, src_toc_id, target_key, target_toc_id, text, context

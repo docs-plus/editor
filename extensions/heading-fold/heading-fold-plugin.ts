@@ -2,8 +2,7 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 
-import { canMapDecorations, computeSection } from "@/extensions/shared";
-
+import { canMapDecorations, computeSection } from "../shared";
 import { saveFoldedIds } from "./helpers/fold-storage";
 
 type HeadingFoldMeta =
@@ -20,7 +19,8 @@ interface HeadingFoldState {
 }
 
 export interface HeadingFoldPluginOptions {
-  documentId: string;
+  /** The `localStorage` key that holds this document's folds. */
+  storageKey: string;
   initialFoldedIds: Set<string>;
   onFoldChange?: (foldedIds: Set<string>) => void;
 }
@@ -524,7 +524,7 @@ export function createHeadingFoldPlugin(
           if (foldChanged) {
             options.onFoldChange?.(foldedIds);
             if (!currentState.skipPersist) {
-              saveFoldedIds(options.documentId, foldedIds);
+              saveFoldedIds(options.storageKey, foldedIds);
             }
             prevFoldedIds = new Set(foldedIds);
           }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 
 import {
   decodeFilterParams,
+  FILTER_URL_PARAMS,
   MAX_FILTER_WORD_LENGTH,
   MAX_FILTER_WORDS,
   readFilterUrl,
@@ -113,6 +114,31 @@ describe("decodeFilterParams", () => {
       slugs: ["50%", "a|b"],
       mode: "and",
     });
+    window.history.replaceState(null, "", "/");
+  });
+});
+
+describe("filter URL parameter names", () => {
+  const names = { filter: "q", mode: "match" };
+
+  it("today's link names are the defaults", () => {
+    expect(FILTER_URL_PARAMS).toEqual({ filter: "filter", mode: "mode" });
+  });
+
+  it("reads and writes the names it is given, with the same caps", () => {
+    const many = Array.from({ length: 12 }, (_, i) => `w${i}`).join("|");
+    expect(decodeFilterParams(`?q=${many}&match=and`, names)).toEqual({
+      slugs: Array.from({ length: MAX_FILTER_WORDS }, (_, i) => `w${i}`),
+      mode: "and",
+    });
+    expect(decodeFilterParams("?filter=a&mode=and", names)).toBeNull();
+
+    window.history.replaceState(null, "", "/?keep=1");
+    updateFilterUrl(["a b"], "and", names);
+    expect(window.location.search).toBe("?keep=1&q=a%2520b&match=and");
+    expect(readFilterUrl(names)).toEqual({ slugs: ["a b"], mode: "and" });
+    updateFilterUrl([], "or", names);
+    expect(window.location.search).toBe("?keep=1");
     window.history.replaceState(null, "", "/");
   });
 });

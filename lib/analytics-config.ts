@@ -27,8 +27,16 @@ export function resolveMeasurementId(
   return nodeEnv === "production" ? parseMeasurementId(raw) : null;
 }
 
-/** Inlined at `bun run build`; setting it only at runtime has no effect. */
-export const GA_MEASUREMENT_ID = resolveMeasurementId(
-  process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID,
-  process.env.NODE_ENV,
-);
+/**
+ * Inlined at `bun run build`; setting it only at runtime has no effect.
+ * Always null in the desktop build (OF1), whatever `.env.production` says:
+ * the literal target check folds there, so the bundle never holds the ID
+ * and every caller (the consent prompt, gtag.js, `trackEvent`) no-ops.
+ */
+export const GA_MEASUREMENT_ID =
+  process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
+    ? null
+    : resolveMeasurementId(
+        process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID,
+        process.env.NODE_ENV,
+      );

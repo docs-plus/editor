@@ -12,7 +12,7 @@ import {
   type StorageCall,
 } from "@/desktop/main/doc-handlers";
 import { OpenDocRegistry } from "@/desktop/main/registry";
-import { REFUSED, WindowWork } from "@/desktop/main/window-work";
+import { REFUSED, TIMED_OUT, WindowWork } from "@/desktop/main/window-work";
 import {
   LIBRARY_BUDGET_TIME_MS,
   LIBRARY_BUDGET_WINDOW_MS,
@@ -35,12 +35,64 @@ function deferred(): Deferred {
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 describe("WindowWork", () => {
+  test("charges the worker's own time, not the time spent waiting for it", async () => {
+    let clock = 0;
+    const work = new WindowWork({
+      maxPending: 8,
+      rows: 1_000,
+      timeMs: 100,
+      windowMs: 1_000,
+      timeoutMs: 60_000,
+      now: () => clock,
+    });
+    // 5 s of wall time behind other windows' work, 5 ms on the worker.
+    for (let i = 0; i < 10; i++) {
+      expect(
+        await work.run(A, 1, async (meter) => {
+          clock += 5_000;
+          meter.ms = 5;
+          return "ok";
+        }),
+      ).toBe("ok");
+      clock -= 5_000;
+    }
+    // A call the worker itself spent 150 ms on uses the window's time up.
+    await work.run(A, 1, async (meter) => {
+      meter.ms = 150;
+    });
+    expect(await work.run(A, 1, async () => "x")).toBe(REFUSED);
+  });
+
+  test("a call whose reply never comes times out and the queue moves on", async () => {
+    const timers: (() => void)[] = [];
+    const work = new WindowWork({
+      maxPending: 8,
+      rows: 1_000,
+      timeMs: 1_000_000,
+      windowMs: 1_000,
+      timeoutMs: 30_000,
+      now: () => 0,
+      setTimer: (_ms, run) => {
+        timers.push(run);
+        return () => {};
+      },
+    });
+    const lost = work.run(A, 1, () => new Promise<never>(() => {}));
+    const next = work.run(A, 1, async () => "next");
+    await tick();
+    expect(timers).toHaveLength(1);
+    timers[0]();
+    expect(await lost).toBe(TIMED_OUT);
+    expect(await next).toBe("next");
+  });
+
   test("runs a window's calls one at a time, other windows alongside", async () => {
     const work = new WindowWork({
       maxPending: 8,
       rows: 1_000,
       timeMs: 1_000,
       windowMs: 10_000,
+      timeoutMs: 60_000,
       now: () => 0,
     });
     const gates = [deferred(), deferred()];
@@ -76,6 +128,7 @@ describe("WindowWork", () => {
       rows: 10,
       timeMs: 100,
       windowMs: 1_000,
+      timeoutMs: 60_000,
       now: () => clock,
       onRefused: (_w, reason) => refusals.push(reason),
     });
@@ -110,6 +163,7 @@ describe("WindowWork", () => {
       rows: 1_000,
       timeMs: 100,
       windowMs: 1_000,
+      timeoutMs: 60_000,
       now: () => clock,
     });
     const slow = work.run(A, 1, async () => {
@@ -122,14 +176,22 @@ describe("WindowWork", () => {
   });
 });
 
-function handlersWith(costMs: Partial<Record<string, number>>) {
+function handlersWith(
+  costMs: Partial<Record<string, number>>,
+  workerMs: Partial<Record<string, number>> = {},
+) {
   let clock = 0;
   const running = new Map<number, number>();
   let peak = 0;
   const calls: string[] = [];
   const gates: Deferred[] = [];
-  const call = (async (op: string, args: { owner?: string }) => {
+  const call = (async (
+    op: string,
+    args: { owner?: string },
+    meter?: { ms?: number },
+  ) => {
     calls.push(op);
+    if (meter && workerMs[op] !== undefined) meter.ms = workerMs[op];
     const owner = args?.owner ?? "";
     const n = (running.get(owner.length) ?? 0) + 1;
     running.set(owner.length, n);
@@ -137,7 +199,8 @@ function handlersWith(costMs: Partial<Record<string, number>>) {
     await tick();
     clock += costMs[op] ?? 0;
     running.set(owner.length, n - 1);
-    if (op === "close" && gates.length > 0) await gates.shift()?.promise;
+    if ((op === "close" || op === "trashList") && gates.length > 0)
+      await gates.shift()?.promise;
     switch (op) {
       case "load":
         return { snapshot: null, updates: [], maxSeq: 0, schema: 0 };
@@ -225,5 +288,36 @@ describe("main's library work per window", () => {
     gate.resolve();
     await closing;
     expect(h.registry.holder(docId)).toBe(A);
+  });
+});
+
+describe("main's library work and a page that starts over", () => {
+  test("a doc.open the old page queued never claims after the reset", async () => {
+    const h = handlersWith({});
+    // A long library call holds the window's queue.
+    const gate = deferred();
+    h.gates.push(gate);
+    const busy = h.handlers["index.trashList"](A, {});
+    const queued = h.handlers["doc.open"](A, { docId });
+    await tick();
+    // The page reloads: window-reset releases and forgets the hello.
+    h.forgetWindow(A);
+    h.registry.releaseWindow(A);
+    gate.resolve();
+    await busy;
+    const answer = await queued;
+    expect(answer.ok).toBe(false);
+    expect(h.registry.holder(docId)).toBeUndefined();
+    expect(h.calls.filter((op) => op === "load")).toEqual([]);
+    // The new page can open it.
+    expect((await h.handlers["doc.open"](A, { docId })).ok).toBe(true);
+  });
+
+  test("a window is charged the worker's time on its calls", async () => {
+    // Each sidebar read waits 3 s behind other windows but takes the
+    // worker 10 ms: the window keeps its budget.
+    const h = handlersWith({ sidebar: 3_000 }, { sidebar: 10 });
+    for (let i = 0; i < 10; i++)
+      expect((await h.handlers["index.sidebar"](A, {})).ok).toBe(true);
   });
 });

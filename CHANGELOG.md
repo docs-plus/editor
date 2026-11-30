@@ -43,6 +43,234 @@ without it, over #197, #198 and #210).
 - **Desktop:** IPC `app.menuState` and `app.popupMenu` (calls), and
   `app.menuIntent` and `app.windowState` (events), each with its guard.
 
+
+### Heading extensions: portable folders, app names as options
+
+The heading stack (fold, filter, drag, scale) and its `extensions/shared`
+helpers now import only each other, by relative path, plus `@tiptap/*` and
+`@floating-ui/dom`, so the folders can be copied into another Tiptap app
+(audit brainstorm 11). Nothing changes for readers: stored folds, `?filter=`
+links and their caps (#70) work as before. The editor chunk group shrinks
+11 B (394,540 → 394,529 B gz against `main` at `44d48d8`).
+
+#### Changed
+
+- **Fold:** the `localStorage` key prefix is the `storageKeyPrefix` option
+  (default `heading-folds-`). TinyDocy sets `tinydocy-folds-`, so every
+  stored fold keeps loading; a unit test pins it.
+- **Filter:** the link parameter names are a `FilterUrlParams` argument of
+  the URL helpers (`decodeFilterParams`, `readFilterUrl`,
+  `updateFilterUrl`; default `FILTER_URL_PARAMS`, `filter` and `mode`). The
+  extension itself never reads the URL.
+- **Drag:** headings no longer carry the `has-drag-handle` class. No style
+  or script read it, and its decoration set was mapped on every edit; the
+  plugin now keeps no state. `headingDragPluginKey` is exported like the
+  other extensions' keys.
+- **Tests:** `heading-extensions-boundary.test.ts` fails on any import
+  that leaves the heading folders or `extensions/shared` (an `@/` alias, an
+  app module or an undeclared package).
+### CI: nightly starts again, the docs.plus update gets its desktop check
+
+- **Fixed:** Nightly failed with `startup_failure` on every run since
+  2026-11-22. `desktop-shell.yml`'s `changes` job asks for
+  `pull-requests: read`, and a called workflow cannot get more than its
+  caller grants; nightly's `desktop-shell` job now grants it (read-only).
+- **Fixed:** the docs.plus extensions update (#191) waited forever on the
+  required "Desktop shell (gate)" check: pull requests made with
+  `GITHUB_TOKEN` start no workflows. Its `pr` job now dispatches
+  `desktop-shell.yml` on the update branch next to `ci.yml`, and only when
+  it pushed the branch (not when it leaves someone else's open PR alone).
+- **Changed:** nightly also runs the "/" menu chunk budget (`SLASH_BUDGET=1`,
+  7 KB gz) on the same production build as the palette budget.
+- **Tests:** `workflow-permissions.test.ts` fails when a caller job grants
+  fewer permissions than any job of the workflow it calls (actionlint does
+  not catch this). `desktop-shell-workflow.test.ts` checks the docs.plus
+  update dispatches the shell. `toc-drag.spec.ts` fails with a message
+  instead of skipping when it cannot measure the outline rows.
+- **Repo:** `.gitignore` ignores `.claude/worktrees/` and
+  `.claude/agent-memory/`.
+
+**Deploy:** none.
+### Docs: plans and specs brought in line with `main` after batches #139–#190
+
+Documentation only; no app or server change.
+
+#### Changed
+
+- **Docs:** the Phase 2 status page gives every row's state on `main` at
+  `44d48d8` and the last deploy. It adds a dated "Still open" list. It
+  notes that bubble P5 now waits on P4.10, and that the desktop library is
+  not wired into the packaged app yet. The P2.6e entry below says it is.
+- **Specs:** the offline data model revision is marked approved and
+  partly built. Its §8 records that Linux keeps spellcheck off (#100)
+  instead of bundling dictionaries. The desktop plan and architecture name
+  the batched daily copy in place of `VACUUM INTO`. The P2.12 rows
+  agree: the word count engine is built, and its surfaces are not.
+- **Specs:** in the bubble and quick insert spec and plan, Page width is
+  superseded (P2.9c-2 owns it). The "/" chunk's latest measured size is
+  7,099 B gz. The "/" menu plan's "no memory" and "no placeholder"
+  decisions are superseded by #183.
+- **Docs:** `tests/TESTING.md` gains a `selection-bubble.spec.ts` row and
+  an up-to-date `slash-menu.spec.ts` row. Its notes describe
+  `BubbleController`, which registers no plugin. The README describes the
+  selection bubble, the "/" menu's Suggested section and `+`, the phone
+  Insert sheet, Markdown paste and printing.
+- **Docs:** the demo abuse guardrails plan is marked completed, with each
+  acceptance box tied to its code. The dynamic heading scale brainstorm is
+  marked implemented.
+- **Docs:** `AGENTS.md` records that the merge queue is on, the three
+  required checks (`Desktop shell (gate)` included), `blob-store.ts` among
+  the port files, and shard timings smoothed with the previous timings.
+### Links between documents LK4a: the headless derive and the derive queue
+
+Linked from, headings, title and snippet for documents no editor has open
+(offline data-model revision §4.3, D-O2). Nothing in the web app or the
+desktop shell starts the queue yet: main's `nextDerive` and `putDerived`
+forwarding (with SEC-003's batch check) and the library window's worker
+start come next. Editor chunk group unchanged.
+
+#### Added
+
+- **Headless:** `lib/headless/derive.ts` derives a stored document (a
+  snapshot plus newer rows) into `derive.put`'s rows: links and headings
+  from LK1's walk, title and snippet from P2.8a's headless schema. A
+  document that doesn't fit the schema throws instead of storing rows from
+  content this build can't read. `document-text.ts` holds the title and
+  snippet rules, shared with Markdown export. The snippet stops reading
+  once it has 300 characters. A 2.2 MB document derives in about 5 ms on
+  an Apple silicon Mac.
+- **Links:** the derive queue (`lib/links/derive-queue.ts`) takes one
+  stale document per call. While the app is focused it derives at most
+  one document per 250 ms. When the app is not focused it derives one per
+  task turn, yielding through a `MessageChannel` because nested timeouts
+  are clamped to 4 ms. A document that fails to derive, or whose rows are
+  refused as `invalid_argument`, is skipped for the session and reported.
+  After 500 failures the queue halts. A library-wide refusal (read-only,
+  too new, corrupt) stops the queue. Any other failure, including a call
+  with no reply after 30 s, is reported and the queue waits for `wake()`.
+  A `stale` answer is derived again from the newer state. When nothing is
+  stale, the queue waits for `wake()`.
+- **Links:** the queue's Web Worker (`derive-worker.ts`), its messages
+  (`derive-worker-protocol.ts`, any `postMessage` endpoint; job buffers
+  move to the worker instead of being copied) and `startDeriveWorker` for
+  the library window. Storage error codes cross the worker boundary, and
+  the host reports worker and message errors.
+- **Desktop:** the storage worker's `nextDerive` op hands out a stale
+  document no window holds, with its `head_seq` and content read
+  together, and claims nothing. A read-only library hands out no jobs.
+  `nextStale` now pages past skipped ids in
+  `docs_stale` order, so any number of open or failed documents can't hide
+  the rest of the queue.
+- **Desktop:** `meta.derive_version`. At open, a library whose stored
+  version differs from `DERIVE_VERSION` resets derivation (Rebuild
+  index's chunks) and only then records the new version, so a crash part
+  way through resets again.
+
+#### Changed
+
+- **Links:** LK1 caps link and heading text at 160 characters (was 200),
+  `derive.put`'s stored shape, which refused a whole document for one
+  longer row. A `data-toc-id` over 160 characters, or holding a control or
+  bidi character (which `derive.put` strips), counts as no id, and a
+  document keeps at most 5,000 heading rows. `DERIVE_VERSION` stays 1:
+  nothing has been stored with it yet.
+- **Tests:** P2.6f's repair tests run on real editor content with the real
+  deriver instead of the stub.
+- **Tests:** T22 drains 1,000 never-opened documents shaped like
+  `library-10k-linked` through the protocol and the queue: 0.66 ms each
+  unthrottled on an Apple silicon Mac, with a median of 0.43 ms to derive
+  and write one document. It checks every row against a fresh derive (I7),
+  check mode, and backlinks. Further tests cover a `derive_version` change
+  (the same rows after the reset), open documents (skipped until closed),
+  a racing append (`stale`, then the newer title) and a document that
+  doesn't fit the schema (skipped, never looped). The typing ratio needs
+  the queue running in Electron.
+
+**Deploy:** none.
+### Sharing: the HKDF label registry (seam S1c)
+
+- **Sharing:** `lib/crypto/labels.ts` lists every key-derivation label
+  (`tinydocy/view/v1`, `tinydocy/auth/edit/v1`, `tinydocy/auth/view/v1`)
+  and the shared parameters (HKDF-SHA-256, empty salt, 32 bytes), the
+  retired `tinydocy-view` and the prefixes reserved for device sync and
+  private links (post-v1 roadmap S1c). Pure data; nothing in the app
+  derives keys yet.
+- **Tests:** frozen test vectors that Node `hkdfSync` and WebCrypto
+  `deriveBits` both match (plus RFC 5869 A.3); labels are unique,
+  versioned and never reused; a seam audit fails if a label appears
+  anywhere outside the registry. The share test helper now reads its
+  labels from the registry.
+### Desktop: share deep links keep their server (seam S5b)
+
+- **Sharing:** `lib/sharing/deep-link.ts` reads and writes
+  `tinydocy://open?server=<host>&id=<share_id>#e=…`, the link the `/s/`
+  page will hand to the app (post-v1 roadmap S5b). The server is part of
+  the result: a link naming any host but the build's default
+  (`tiny.docs.plus`) becomes `other_server` ("TinyDocy can't open links
+  from other servers yet") and is never joined against the default
+  server. The fragment goes through the S1b parser.
+- **Desktop:** the `argv` and `open-url` filter accepts these links as an
+  `openShare` intent instead of refusing them. Joining is P4.5, so for now
+  the app only comes forward, as for any other link it can't open yet.
+- **Tests:** unit cases and seeded property runs (format and parse round
+  trip; only the default host ever joins), and launch-args cases.
+
+### Sharing: one tolerant link-fragment parser (seam S1b)
+
+- **Sharing:** `lib/sharing/link.ts` reads and writes the share link
+  fragment (`#e=…` edit, `#v=…` view) for the `/s/` page, desktop joins and
+  the web library (post-v1 roadmap S1b). It splits `key=value&…` before
+  decoding each pair on its own, so an unknown pair never affects another;
+  checks each secret is canonical base64url of the right size; and sorts every
+  other link into "newer" ("Update TinyDocy to open this link", never "not
+  found": only unknown keys, or a reserved `k`, `s` or `x`), "incomplete"
+  (truncated or mangled) or "missing". Pure and browser-safe; nothing uses
+  it yet.
+- **Tests:** unit cases plus seeded property and fuzz runs (round trip,
+  agreement with the server's base64url decoder, unknown keys with
+  percent-laden values in any order, truncation and one-character
+  mutations never opening a link).
+### Desktop quit: a regression test for #106 with a 500-heading document
+
+Spike S5 saw Electron never exit after typing into a 500-heading document
+(macOS, Linux) and on every Windows launch. The quit coordinator and the
+ignored unload veto already fix it; this pins it on all three OSes.
+
+- **Tests:** a new `electron` spec (`tests/electron/quit-large-doc.spec.ts`)
+  pastes a 500-heading document, arms a vetoing `beforeunload`, types under
+  a 4× CDP CPU throttle and calls Playwright's `close()`: the app must exit
+  0 within the 6 s quit budget with a clean storage close. Without the fix
+  it hangs. Its timings join the job summary.
+- **Tests:** the `electron` specs read the Hocus port from `E2E_HOCUS_PORT`
+  (default 1234), so a renderer exported for another port can be tested
+  beside other local servers.
+### Desktop: Linux spellcheck, offline with a bundled dictionary
+
+Linux spellcheck was off because Chromium downloads its Hunspell dictionary
+from Google at startup (#100). It is now on, with no network.
+
+- **Desktop:** the Linux app ships Chromium's en-US Hunspell dictionary
+  (`en-US-10-2.bdic`, byte-identical to the one Electron 45.3.2 downloads).
+  Before `ready`, main copies it into `<userData>/Dictionaries/`, where
+  Chromium looks first, and turns spellcheck on for en-US. The download URL
+  stays on a closed loopback port, so a missing or renamed dictionary fails
+  on the machine; if nothing could be copied, spellcheck stays off. A
+  `file://` download URL isn't possible: Electron's downloader refuses
+  `file:` (`ERR_UNKNOWN_URL_SCHEME`). macOS and Windows keep the OS
+  spellchecker.
+- **Desktop:** source, commit, SHA-256 and licences (SCOWL's notice,
+  Chromium's licence file and `README.chromium`; upstream has no `NOTICE`)
+  live in `desktop/resources/dictionaries/`. The build refuses a dictionary
+  that doesn't match its pinned size and SHA-256. The notices ship outside
+  `app.asar`, in `resources/licenses/hunspell-dictionaries/`, and CI checks
+  every installed app for them (`check-licenses.ts`). Main re-copies a
+  dictionary whose SHA-256 differs and deletes that language's older
+  versions. Installers grow by about 580 KB (uncompressed) on every OS.
+- **Tests:** on Linux the `electron` specs require the bundled dictionary
+  to load (`spellcheck_dictionary_ready`) and no download attempt on any
+  OS. The offline net-log spec proves it while spellcheck is on. Unit tests
+  cover the copy (once, atomic, a truncated copy replaced) and the build
+  check.
 ### Page controls P2.9c-2: the Page popover and ⋯ › Page width
 
 The page engine (P2.9c-1) gets its on-screen controls on the web
@@ -135,6 +363,71 @@ new guarded channel.
   and reveal. A new `electron` spec covers import, Open With, export with
   Show in Finder, the backup question and daily snapshots.
 
+
+### Desktop: embeds and remote images wait for a click (OF2)
+
+Opening a document on desktop no longer reaches the network by itself
+(offline data-model revision §7.1 OF2). Before, a YouTube, Vimeo, Loom,
+SoundCloud or Spotify embed loaded its player as soon as the document
+opened (the desktop CSP allows those frames), and remote images were held
+back only by the CSP.
+
+- **Desktop:** embeds draw a placeholder card naming the service and URL,
+  with a **Load** button; Load swaps in the player for every copy of that
+  URL for the rest of the session. Offline, the button reads **Connect to
+  load** (its accessible name too) and waits for the network. Enter or
+  Space on a placeholder the user selected (a click or the arrow keys)
+  loads it as well; an embed a paste or insert leaves selected keeps
+  Enter's meaning, so the next line starts as before. Loading is a meta-only transaction: no
+  document change, no undo step, no Yjs update.
+- **Desktop:** remote images, video and audio draw "Image from
+  example.com" (with the alt text) and load nothing. The per-document
+  **Load images** consent and how such images are served stay with P2.9b;
+  the CSP still refuses them.
+- **Desktop:** Download is hidden for a remote src (the kit's Download
+  `fetch`es it), and the asset Copy/Download path never fetches a URL off
+  the device.
+- **Desktop:** Tiptap's `EditorContent` clears every node view on unmount
+  with the editor's DOM still in the page, which redrew each media node from
+  `renderHTML` and briefly loaded every embed and image. The gate keeps its
+  node views through that clear, and `NodeViewsRenderOnce` now rebuilds when
+  any node view is missing (it checked for none). +14 B gz editor chunk,
+  recorded as a D23 ledger line.
+- **Web:** unchanged. The gate sits in a branch the web build folds away;
+  the X link card and the placeholder share the new `stand-in-dom.ts`.
+- **CI:** a new build step, `bun scripts/check-web-build.ts`, fails if
+  desktop-only code (the gate, the X link card) reaches the web build.
+- **Tests:** unit tests for the gate (including the library kit, a
+  full-document replace after Load and the keyboard), the `local` project
+  opens a saved document with an embed and a remote image and asserts no
+  request leaves the app until Load, and loads one with Enter, and the
+  Electron net-log session now pastes both.
+
+**Deploy:** none.
+
+### Desktop: no analytics, asserted (OF1)
+
+The desktop app makes no request at boot (Gate 2), and Google Analytics was
+the one web feature that could break that: a desktop build that inherited a
+measurement ID would ask for consent and then load gtag.js
+(offline data-model revision G8, §7.1 OF1).
+
+- **Desktop:** the build has no GA measurement ID, no consent banner and no
+  gtag.js, whatever `NEXT_PUBLIC_GA_MEASUREMENT_ID` or a stored consent says.
+  `GA_MEASUREMENT_ID`, `<GoogleAnalytics />` and its mount in the root layout
+  each check `NEXT_PUBLIC_APP_TARGET` as a literal, so the tag and prompt
+  are compiled out, not just hidden.
+- **Desktop:** `bun run build:desktop` fails if a GA host or the configured
+  ID reaches `out/`. CI and the desktop shell workflow build the export
+  with a decoy ID, and the `desktop` project boots `/` and `/about` with
+  consent already granted and asserts that no request or socket leaves the
+  app origin.
+- **Web:** unchanged. Every chunk is byte-identical apart from one module
+  reference in the root layout's client chunk (+11 B raw); the editor chunk
+  group is unchanged (394,540 B gz).
+- **Tests:** `tests/unit/lib/analytics.test.ts` sets the GA ID through env
+  and a fresh import instead of `mock.module`, whose mock outlived the file
+  and leaked the ID into later files.
 ### Desktop: the library in the packaged app
 
 The packaged app opens on the SQLite library instead of one default
@@ -170,7 +463,13 @@ preload, main and worker.
   `rate_limited`. Before this, one call could hold the storage worker, and
   every window's saves behind it, for 19 s.
 - **Desktop:** the library retries a `rate_limited` write with backoff
-  instead of dropping it, and says so if the write still fails.
+  instead of dropping it, and says so if the write still fails. A quit or
+  close flush starts the document saves at once and ends any retry
+  backoff.
+- **Desktop:** a window is charged the worker's own time on each call (the
+  worker reports it), not the time it waited behind others. A library call
+  with no reply after 30 s frees its window's queue. A call the old page
+  queued before a reload never runs for the new page.
 - **Desktop (security):** `purgeDoc` deletes only a document in Trash. A
   live document is refused with `not_found`.
 - **Desktop:** a same-origin reload releases the documents the old page
