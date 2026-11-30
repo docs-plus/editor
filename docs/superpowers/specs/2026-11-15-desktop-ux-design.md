@@ -445,7 +445,7 @@ The palette's budget rule (A7, 20 KB gz) applies to the web chunk. On desktop th
   - The docked sidebar becomes an overlay that opens from the toggle and closes on Esc, on an outside click, or after an open.
   - The person's choice ("open" or "collapsed") is kept and comes back when the window is widened again.
   - That keeps "nothing changes on its own" honest: only the presentation follows the width, as the outline already does when the main area is narrower than the page card plus 302 px (plan §5.1, preferences design §5.9).
-- **Sections.** Plan §5.1 order: Search, Playground, Recent, Pinned (after the first pin), Library tree, Tags (collapsed by default, D7), then Trash in the footer row. The desktop Playground row arrives with OB1: it opens the fixed teaching document (onboarding design §1.3), never the sandbox generator, whose picsum images would break "no network with the Playground open". Until OB1, the packaged app's sidebar starts at Recent.
+- **Sections.** Plan §5.1 order: Search, Playground, Recent, Pinned (after the first pin), Library tree, Tags (collapsed by default, D7), then Trash in the footer row. The desktop Playground row (OB1, built) opens the fixed teaching document (onboarding design §1.3), never the sandbox generator, whose picsum images would break "no network with the Playground open".
   - In the Local release there is **no Live section**. The Live release adds it after Pinned.
 - **Recent in the sidebar** shows the 5 most recent titles inline. Its header row opens the full Recent list.
 - **Live updates.**
@@ -540,7 +540,7 @@ The tone matches `document-notice.tsx`: short, plain, and it says what happens t
 
 | State | Where | Copy | Actions |
 |---|---|---|---|
-| **First launch** (library new, no backups) | Sheet over the window, with the Playground open behind it | **Welcome to TinyDocy**<br>Your documents are kept in TinyDocy's library on this computer. A readable backup goes to the TinyDocy Backups folder in your home folder every day. Uninstalling TinyDocy doesn't delete either.<br>*Backups: ~/TinyDocy Backups* [Change…] | **[Start writing]** (creates "Untitled", caret in the title) · [Explore the Playground] (closes the sheet) |
+| **First launch** (library new, no backups) | Sheet over the window, with the Playground open behind it | **Welcome to TinyDocy**<br>Your documents are kept in TinyDocy's library on this computer. A readable copy of each document you change goes to the TinyDocy Backups folder in your home folder. Uninstalling TinyDocy doesn't delete either.<br>*Backups: ~/TinyDocy Backups* [Change…]<br>Nothing you write leaves this computer unless you share it or keep backups in a cloud folder. Update checks send only the app version and your system. (Onboarding design §1.1; built in OB1.) | [Explore the Playground] (closes the sheet; Esc) · **[Start Writing]** (default; creates "Untitled", caret in the title) |
 | Backup folder picked inside iCloud, OneDrive or Dropbox | Inline under the folder line | Backups in this folder will also be copied to iCloud Drive. | (informational) |
 | **Reinstall** (library missing, backups found) | Sheet before any window content | **Restore your documents from the 12 Nov backup?**<br>TinyDocy found 214 documents in ~/TinyDocy Backups. | **[Restore]** · [Start Empty] |
 | After reinstall restore | Recent list view, plus pill | Restored 214 documents from the 12 Nov backup. | — |
@@ -582,7 +582,7 @@ Each empty state is the list view's body: centred, a lucide icon at 32 px in mut
 | Remote image pasted during editing | The placeholder only. No banner appears mid-session. | Placeholder: *Image from example.com* [Load] | [Load] (this image) |
 | **Embed not loaded** (YouTube, Vimeo, Loom, SoundCloud, Spotify; built in OF2) | A placeholder card in the document, at open and for a newly inserted embed | `CirclePlay` **YouTube video** · youtube.com/watch?v=… · [Load]. Its tooltip: Loading it tells youtube.com you opened this document. Offline: [Connect to load], disabled until the network is back; the button's accessible name follows its text. | **Load** (that URL, for this session; every copy of it in the document). Enter or Space on the card when the user selected it (click, arrow keys) does the same; an embed just pasted or inserted keeps Enter's editing meaning. |
 | **X post** (plan §7) | A link card in the document (built in #99) | **Post by @user** (or **Post on X** when the URL has no handle) · x.com/user/status/… · [Open on X `ExternalLink`] | **Open on X** opens the system browser. It is a button: the Hyperlink extension takes clicks on any `<a>` in the editor. Clicking elsewhere on the card selects the node. |
-| **Playground** | Chip `FlaskConical` **Playground**. Popover: A sample document on this computer. It can't be shared or deleted. | — | [Reset Playground…] (sheet: **Reset the Playground?** Your changes to it will be replaced with the original sample. [Cancel] [Reset]) |
+| **Playground** | Chip `FlaskConical` **Playground**. Popover: A sample document on this computer. It can't be shared or deleted. | — | [Reset Playground…] (sheet: **Reset the Playground?** Your changes to it will be replaced with the original. [Cancel] [Reset]; built in OB1 as Document › Reset Playground…) |
 
 ### 5.4 File operations: feedback and copy
 

@@ -9,6 +9,42 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Onboarding OB1: the teaching Playground and the welcome sheet (desktop)
+
+#### Added
+
+- **Desktop:** the Playground is a fixed teaching document
+  (`components/document-editor/playground-teaching.ts`, onboarding
+  design §1.3): a title and nine short sections (Write, the outline,
+  sections, lists and tables, a diagram, an image, the page, your
+  documents, shortcuts), each with one "Try it" line, key glyphs for the
+  OS (⌘ on macOS, Ctrl elsewhere), the same every time. Its one image is
+  bundled (`public/playground/welcome.png`) and enters the library's
+  image store when the Playground is first filled, so it makes no
+  network request. The sandbox keeps its random Playground and
+  Regenerate.
+- **Desktop:** the Playground has its own sidebar row and is never in the
+  library's lists (`meta('playground_id')`, left out of the sidebar
+  snapshot). An empty library opens it instead of making an "Untitled".
+- **Desktop:** the first run opens the Playground behind the welcome
+  sheet (§1.1): where documents live, the backups folder with Change…
+  (Settings › Storage), and "Nothing you write leaves this computer…".
+  Start Writing (the default) makes "Untitled" with the caret in its
+  title; Explore the Playground (or Esc) puts the caret at its first
+  section. Either sets `meta('first_run_done')`; a library that already
+  has documents never shows the sheet.
+- **Desktop:** Document › Reset Playground… (a new Document menu, before
+  Window) asks "Reset the Playground?" and puts the original back as one
+  edit, so ⌘Z undoes it.
+- **Desktop IPC:** `onboarding.state` and `onboarding.done`, document
+  windows only; the `TINYDOCY_ONBOARDING=off` test hook (test builds
+  only) keeps the other Electron specs in an empty library.
+
+Editor chunk group unchanged (everything here loads with the desktop
+shell or on demand). The web sandbox is unchanged.
+
+**Deploy:** none.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
