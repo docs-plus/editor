@@ -9,6 +9,27 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Link card for document links (LK4, part 1)
+
+#### Added
+
+- **Link card:** document links get the approved link card
+  (search-linking §4.5a) as both their hover card and their preview
+  dialog: the state icon, the current title (with "› Heading" for a
+  heading link), "In Trash · folder path · Edited 12 Nov", a two-line
+  snippet, and Open, Copy Link and ⋯ (Open in New Tab, Restore, Use
+  Current Title, Remove Link). Hover opens it in reading mode and
+  read-only documents, and with ⌘ (Ctrl) held while editing; Mod-K is the
+  keyboard path. Details come from the local index (no network request);
+  the raw link and its key never show. Web links keep the package's
+  popovers and get no hover card.
+- The card and its CSS (`lib/links/link-card.css`, with the extension's
+  `hovercard.css`) live in the link host's chunk. No production host
+  passes a link host yet (LK2 wires it), so nothing changes on the live
+  site; the editor chunk group is unchanged.
+
+**Deploy:** none.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed

@@ -943,6 +943,13 @@ The footer is the same on the hover card and the dialog. ⋯ holds three groups 
 - **Icons** come from `lib/icons.tsx`. `FileText`, `Copy`, `Ellipsis` (`MoreHorizontalIcon`), `SquareArrowOutUpRight` (`OpenInNewTabIcon`), `Undo2`, `ArrowRightLeft` and `RefreshCw` are already there; add `ArrowUpRight`, `Unlink`, `Hash`, `FileMinus` and `FileQuestionMark` (`FileQuestion`) if §4.2a's work has not.
 - The card's JavaScript and CSS, and the extension's `hovercard.css`, live in the lazy links or library chunk. **0 B change to the editor chunk group** (size check), and opening the card makes **no network request**.
 
+> **Built (LK4 part 1, `feat/lk4-link-hovercard`):** `lib/links/link-card.ts` (the one body and footer), `link-hovercard.ts` (the `hovercard` option: `shouldShow`, `fetchMetadata`, `render`, the Mod tracker), `link-preview.ts` (the dialog), `link-details.ts` (path, date and snippet from the snapshot, plus the host's optional `peek` for a closed document's snippet or heading), `link-edits.ts` (Remove Link and Use Current Title on the hovered link's range, one transaction each) and `link-card.css`. What 2.3.0 settled, and how:
+> - **Frames.** The preview frame already is `role="dialog"`, `aria-label="Link preview"`, `tabindex=-1`, with no `aria-modal` (so non-modal); the card inside both frames is a `group` labelled by its title, with `aria-busy` while loading. `aria-labelledby` on the frame itself is left to an upstream option.
+> - **⋯ is not a portalled `DropdownMenu`.** 2.3.0 closes the hover card on any pointer press or hover outside its frame and offers no hook, so the menu is a `role="menu"` child of the card (the frame's `overflow` is made visible for doc-link cards) with `DropdownMenu`'s geometry and keys. This keeps 1.4.13 "persistent" with no app timer and no upstream change.
+> - **Mod pressed after the hover started:** `keepsHovercardOpen` keeps an open card on modifier keys but never starts one, so the next `pointermove` over an editable document link re-enters it (a synthetic `pointerout`/`pointerover` pair; the extension's own timers run).
+> - **`--hl-shadow`** stays unmapped globally: the shadow-md, border and radius are scoped to `.hyperlink-hovercard:has(> .doc-link-card)` in the lazy CSS, so the editor chunk's CSS is unchanged.
+> - **Not built here:** the phone long-press sheet (phones M19), Turn into Chip or Link (smart chips), the Live and shared views (no Live documents yet), and wiring a production host (LK2: the desktop shell passes no `linkHost` yet). The heading of a closed document's heading link shows when the host's `peek` names it (Q10); without it the card shows the title and `docs.snippet`.
+
 #### Acceptance criteria
 
 **Anti-slop (design review fails the PR on any one):**
