@@ -162,6 +162,11 @@ export class LibraryDb {
     return this.keyRange.bound([docId, 0], [docId, Number.POSITIVE_INFINITY]);
   }
 
+  /** Every `doc_tags` key of one document. */
+  docTagRange(docId: string): IDBKeyRange {
+    return this.keyRange.bound([docId, ""], [docId, "\uffff"]);
+  }
+
   /** Rejects a write when this bundle may not write the library. */
   assertWritable(): void {
     if (this.readOnly) {
