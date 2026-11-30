@@ -22,6 +22,7 @@ import {
   type LibraryChannel,
 } from "../shared/ipc-contract";
 import type { StorageOp, StorageOps } from "../storage/protocol";
+import type { FileOps } from "./file-ops";
 import type { OpenDocRegistry } from "./registry";
 
 export type StorageCall = <K extends StorageOp>(
@@ -52,6 +53,11 @@ export type DocHandlerDeps = {
    * document is gone, or the window asked too often).
    */
   openWindow?: (windowId: number, docId: string) => Promise<boolean>;
+  /**
+   * Import, export, daily copies and Show in Finder (P2.8b). Absent in
+   * the dev storage host, which refuses those channels (`forbidden`).
+   */
+  files?: FileOps;
 };
 
 export type DocHandler = (
@@ -105,7 +111,7 @@ function createRawHandlers(
   deps: DocHandlerDeps,
   greeted: Set<number>,
 ): Record<CallChannel, DocHandler> {
-  const { registry, call, focusWindow } = deps;
+  const { registry, call, focusWindow, files } = deps;
   const build = deps.build ?? IPC_BUILD;
 
   const forward = async <T>(run: () => Promise<T>): Promise<IpcResult<T>> => {
@@ -223,6 +229,32 @@ function createRawHandlers(
       forward(async () => ({
         opened: (await deps.openWindow?.(windowId, docId)) ?? false,
       })),
+    ),
+
+    // File operations (P2.8b): paths never cross; see `file-ops.ts`.
+    "dialog.import": typed("dialog.import", async (windowId) =>
+      files ? files.pick(windowId) : fail("forbidden"),
+    ),
+    "import.offered": typed("import.offered", async (windowId) =>
+      files ? ok(files.takeOffered(windowId)) : fail("forbidden"),
+    ),
+    "import.read": typed("import.read", async (windowId, args) =>
+      files ? files.read(windowId, args) : fail("forbidden"),
+    ),
+    "import.commit": typed("import.commit", async (windowId, args) =>
+      files ? files.commit(windowId, args) : fail("forbidden"),
+    ),
+    "restore.listDays": typed("restore.listDays", async () =>
+      files ? files.listDays() : fail("forbidden"),
+    ),
+    "restore.readDay": typed("restore.readDay", async (_windowId, args) =>
+      files ? files.readDay(args) : fail("forbidden"),
+    ),
+    "dialog.export": typed("dialog.export", async (windowId, args) =>
+      files ? files.exportFile(windowId, args) : fail("forbidden"),
+    ),
+    "shell.reveal": typed("shell.reveal", async (windowId, args) =>
+      files ? files.reveal(windowId, args) : fail("forbidden"),
     ),
 
     "doc.flush": typed("doc.flush", async () =>

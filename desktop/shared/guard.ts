@@ -52,6 +52,11 @@ export const safeId: Guard<string> = guard(
   (value) => typeof value === "string" && SAFE_ID_PATTERN.test(value),
 );
 
+/** A local calendar date, `YYYY-MM-DD` (a daily copy's day). */
+export const isoDate: Guard<string> = guard(
+  (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value),
+);
+
 /** 32 lowercase hex characters (a `docs.link_key`). */
 export const hex32: Guard<string> = guard(
   (value) => typeof value === "string" && /^[0-9a-f]{32}$/.test(value),

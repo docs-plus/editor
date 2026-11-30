@@ -33,6 +33,8 @@ import {
 } from "./deep-link-open";
 import { diagnostics } from "./diagnostics";
 import { createDocHandlers, ownerOf } from "./doc-handlers";
+import { createFileOps } from "./file-ops";
+import { electronFileOpsDeps } from "./file-ops-electron";
 import { installIpc } from "./ipc";
 import { type LaunchIntent, parseLaunchArgs, userArgs } from "./launch-args";
 import { installMenu } from "./menu";
@@ -140,6 +142,7 @@ function start(): void {
     onClosed: (windowId) => {
       registry.releaseWindow(windowId);
       handlers.forgetWindow(windowId);
+      files.forgetWindow(windowId);
       quit.forgetWindow(windowId);
       if (quit.phase === "running")
         void storage
@@ -186,8 +189,19 @@ function start(): void {
   });
   const rendererReloads = new Map<number, number>();
 
+  const files = createFileOps(
+    electronFileOpsDeps(
+      {
+        call: storage.call,
+        libraryDir: libraryDir(),
+        log: (event, fields) => diagnostics.log(event, fields),
+      },
+      (windowId) => windows.get(windowId) ?? undefined,
+    ),
+  );
   const handlers = createDocHandlers({
     registry,
+    files,
     call: storage.call,
     focusWindow: (windowId) => windows.focus(windowId),
     windowDoc: (windowId) => windows.docOf(windowId),
@@ -272,9 +286,13 @@ function start(): void {
     for (const intent of intents) {
       if (intent.kind === "openDoc") await openDoc(intent.docId);
       else if (intent.kind === "openFile") {
-        // Import is P2.8: the file is accepted, nothing reads it yet.
+        // Open With, a Dock drop or argv: an import job for the frontmost
+        // window, which takes it when it starts or on the nudge (P2.8b).
         diagnostics.log("open_file_accepted", { type: intent.type });
-        focusOrCreate();
+        const window = windows.latest() ?? windows.create(null);
+        windows.focus(window.id);
+        await files.offer(window.id, [intent.path]);
+        window.webContents.send("import.requested", {});
       } else focusOrCreate();
     }
   };
