@@ -173,6 +173,12 @@ happy-dom has no IndexedDB, so the web library's tests use `fake-indexeddb` thro
 - **Reload-only recovery** (`idb-local-session.test.ts`): with `local-session` over `IdbDocStore`, a session drain registered as a close hook writes a queued batch before another tab's upgrade closes the connection; without it the batch stays queued and fails with `library_unavailable`.
 - **Not covered by `fake-indexeddb`:** `durability: "strict"`, the `[docId, Infinity]` key range, `onblocked` and `onversionchange` timing and real quota aborts are only modelled. No test runs the library in a real browser.
 
+### `library.json` v1 (`tests/unit/lib/library-format/`, LJ1)
+
+- **Reader and writer** (`library-json-read-write.test.ts`): `read(write(x))` is `x` in canonical order and the bytes don't depend on row order; the writer refuses what the reader refuses. The reader treats the file as untrusted: size before parsing, UTF-8, `format` (`too_new` before any other check), every value, every reference (folders, tags, images), the folder forest (cycles, 4 levels), Trash consistency, unique ids, link keys and files, archive paths (`..`, absolute, backslash, control characters), list counts, at most 50 problems listed, and `__proto__`. Unknown keys and derived, platform-only and sentinel columns are dropped; bad cosmetic values read as unset with a warning.
+- **Field coverage** (`library-json-fields.test.ts`): every column of a real format 2 library and every field of a real web library is in exactly one `fields.ts` list, and the format's limits equal both engines'.
+- **Identity** (`library-json-identity.test.ts`): desktop → web → desktop and web → desktop → web through `bun:sqlite` and `fake-indexeddb`, byte-equal, for a fixture that uses every carried field and for a library built through the desktop engine; a restore is stale until derived.
+
 ### Desktop image store (`tests/unit/desktop/storage/`, P2.6b)
 
 The engine's `assets/` files and `blobs`/`doc_blobs` rows on `bun:sqlite` with real files (image store spec §3.2, §3.4):
