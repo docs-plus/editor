@@ -458,25 +458,6 @@ function createRawHandlers(
       },
     ),
 
-    // Per-document view (P2.9c-2): the guard allowed only the four widths
-    // or null. A read spends the window's budget; a write is the holder's.
-    "view.get": typed("view.get", async (windowId, { docId }) =>
-      budgeted(windowId, 1, (meter) =>
-        forward(async () => ({
-          width: await call("docWidth", { docId }, meter),
-        })),
-      ),
-    ),
-
-    "view.setWidth": typed(
-      "view.setWidth",
-      async (windowId, { docId, width }) => {
-        const refused = requireHolder(docId, windowId);
-        if (refused) return refused;
-        return forward(() => call("setDocWidth", { docId, width }));
-      },
-    ),
-
     "doc.flush": typed("doc.flush", async (windowId) =>
       budgeted(windowId, 1, (meter) => forward(() => call("flush", {}, meter))),
     ),
@@ -499,6 +480,25 @@ function createRawHandlers(
       settings
         ? forward(() => settings.setPrefs(patch))
         : fail("library_unavailable"),
+    ),
+
+    // Per-document view (P2.9c-2): the guard allowed only the four widths
+    // or null. A read spends the window's budget; a write is the holder's.
+    "view.get": typed("view.get", async (windowId, { docId }) =>
+      budgeted(windowId, 1, (meter) =>
+        forward(async () => ({
+          width: await call("docWidth", { docId }, meter),
+        })),
+      ),
+    ),
+
+    "view.setWidth": typed(
+      "view.setWidth",
+      async (windowId, { docId, width }) => {
+        const refused = requireHolder(docId, windowId);
+        if (refused) return refused;
+        return forward(() => call("setDocWidth", { docId, width }));
+      },
     ),
 
     "settings.open": typed("settings.open", async (_windowId, { pane }) => {

@@ -10,6 +10,7 @@
  */
 import type { SqliteDriver } from "./driver";
 import { StorageError } from "./errors";
+import { transaction } from "./sql";
 
 /** The widths `doc_view.width` may hold (the table's CHECK). */
 export const DOC_VIEW_WIDTHS = ["narrow", "standard", "wide", "full"] as const;
@@ -41,18 +42,22 @@ export function writeDocWidth(
 ): void {
   if (width !== null && !isWidth(width))
     throw new StorageError("invalid_argument", "unknown width");
-  const exists = db.prepare("SELECT 1 FROM docs WHERE id = ?").get(docId);
-  if (!exists) throw new StorageError("not_found", "no such document");
-  if (width === null) {
-    db.prepare("UPDATE doc_view SET width = NULL WHERE doc_id = ?").run(docId);
+  transaction(db, () => {
+    const exists = db.prepare("SELECT 1 FROM docs WHERE id = ?").get(docId);
+    if (!exists) throw new StorageError("not_found", "no such document");
+    if (width === null) {
+      db.prepare("UPDATE doc_view SET width = NULL WHERE doc_id = ?").run(
+        docId,
+      );
+      db.prepare(
+        `DELETE FROM doc_view WHERE doc_id = ? AND width IS NULL
+           AND place IS NULL AND remote_images = 0`,
+      ).run(docId);
+      return;
+    }
     db.prepare(
-      `DELETE FROM doc_view WHERE doc_id = ? AND width IS NULL
-         AND place IS NULL AND remote_images = 0`,
-    ).run(docId);
-    return;
-  }
-  db.prepare(
-    `INSERT INTO doc_view (doc_id, width) VALUES (?, ?)
-       ON CONFLICT (doc_id) DO UPDATE SET width = excluded.width`,
-  ).run(docId, width);
+      `INSERT INTO doc_view (doc_id, width) VALUES (?, ?)
+         ON CONFLICT (doc_id) DO UPDATE SET width = excluded.width`,
+    ).run(docId, width);
+  });
 }
