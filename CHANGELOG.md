@@ -9,6 +9,14 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Library lists test: pinned clock for "groups by date"
+
+- **Tests:** `library-lists.spec.ts` "groups by date" pins the page's
+  clock to midday. The harness seeds a document an hour before "now", so
+  before 01:00 it fell on yesterday and the Today group never showed.
+
+**Deploy:** none.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
