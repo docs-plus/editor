@@ -30,3 +30,18 @@ export function dirOf(locale: string): TextDirection {
     return "ltr";
   }
 }
+
+/** Letters of the scripts in `RTL_SCRIPT`. */
+const RTL_LETTER =
+  /[\p{sc=Arab}\p{sc=Hebr}\p{sc=Thaa}\p{sc=Syrc}\p{sc=Nkoo}\p{sc=Adlm}\p{sc=Rohg}]/u;
+
+/**
+ * The direction `dir="auto"` gives a text (its first letter decides,
+ * close to the first strong character of HTML's rule), or null when it
+ * has no letter. Document blocks use it (P2.13): an empty block after a
+ * Persian one, pasted `dir` values, and the alignment a block shows.
+ */
+export function textDir(text: string): TextDirection | null {
+  const letter = /\p{L}/u.exec(text)?.[0];
+  return letter ? (RTL_LETTER.test(letter) ? "rtl" : "ltr") : null;
+}
