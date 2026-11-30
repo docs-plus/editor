@@ -11,5 +11,6 @@ export const CATALOG_LOADERS: Record<
 > = {
   en: {
     actions: () => import("./en/actions.json"),
+    reasons: () => import("./en/reasons.json"),
   },
 };

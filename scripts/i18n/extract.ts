@@ -8,6 +8,13 @@
  *   call becomes a translator note.
  * - **The action registry** (`lib/editor-actions`): each action's label and
  *   search keywords, under `action.<id>.label` and `action.<id>.keywords`.
+ * - **`Enabled` reasons** in {@link REASON_SOURCES}, under
+ *   `reason:<English>` (read at render by `reasonText`): literals in
+ *   `reason:` fields (both sides of a ternary, constants they name), in
+ *   constants named `…REASON` or objects named `…REASONS`, and in the
+ *   `reason` argument of a local helper (`enabledIf(ok, "…")`). A reason
+ *   built from a template with `${}` can't be keyed; it is reported as a
+ *   warning.
  *
  * Output: `locales/en/<ns>.json` and `locales/en/<ns>.notes.json`, sorted,
  * and `locales/loaders.ts`, one static `import()` per locale and namespace
@@ -20,9 +27,12 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { join, relative } from "node:path";
+
+import ts from "typescript";
 
 import { parseMessage } from "@/lib/i18n/format";
 import {
@@ -104,6 +114,139 @@ export interface Extraction {
   catalogs: Map<Namespace, Record<string, string>>;
   notes: Map<Namespace, Record<string, string>>;
   errors: string[];
+  /** Reasons that can't be keyed (templates with `${}`): stay English. */
+  warnings?: string[];
+}
+
+/**
+ * Where `Enabled` reasons are written: the registry, and the modules whose
+ * reason constants it returns as they are (block moves, Repeat
+ * formatting, saved formats).
+ */
+export const REASON_SOURCES = [
+  "extensions/block-move/block-move.ts",
+  "extensions/repeat-formatting/apply-bundle.ts",
+  "lib/editor-actions",
+  "lib/saved-formats.ts",
+];
+const REASON_CONSTANT = /REASON$/;
+const REASON_TABLE = /REASONS$/;
+
+/** Strips parentheses and `as` / `satisfies` / `!` wrappers. */
+function unwrap(expr: ts.Expression): ts.Expression {
+  let at = expr;
+  while (
+    ts.isParenthesizedExpression(at) ||
+    ts.isAsExpression(at) ||
+    ts.isSatisfiesExpression(at) ||
+    ts.isNonNullExpression(at)
+  ) {
+    at = at.expression;
+  }
+  return at;
+}
+
+/** The `Enabled` reasons one source file writes, and the unkeyable ones. */
+export function scanReasons(
+  file: string,
+  source: string,
+): { reasons: { text: string; line: number }[]; unkeyable: string[] } {
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const lineOf = (node: ts.Node) =>
+    sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+  const constants = new Map<string, ts.Expression>();
+  /** Local helpers with a `reason` parameter: name → its index. */
+  const helpers = new Map<string, number>();
+  const reasonIndex = (params: ts.NodeArray<ts.ParameterDeclaration>) =>
+    params.findIndex(
+      (param) => ts.isIdentifier(param.name) && param.name.text === "reason",
+    );
+  const index = (node: ts.Node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      const init = node.initializer && unwrap(node.initializer);
+      if (init) constants.set(node.name.text, init);
+      if (init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init))) {
+        const at = reasonIndex(init.parameters);
+        if (at >= 0) helpers.set(node.name.text, at);
+      }
+    } else if (ts.isFunctionDeclaration(node) && node.name) {
+      const at = reasonIndex(node.parameters);
+      if (at >= 0) helpers.set(node.name.text, at);
+    }
+    ts.forEachChild(node, index);
+  };
+  index(sf);
+
+  const reasons: { text: string; line: number }[] = [];
+  const unkeyable: string[] = [];
+  const seen = new Set<ts.Node>();
+  const collect = (expr: ts.Expression, depth = 0): void => {
+    const at = unwrap(expr);
+    if (seen.has(at) || depth > 8) return;
+    seen.add(at);
+    if (ts.isStringLiteral(at) || ts.isNoSubstitutionTemplateLiteral(at)) {
+      reasons.push({ text: at.text, line: lineOf(at) });
+    } else if (ts.isTemplateExpression(at)) {
+      unkeyable.push(`${file}:${lineOf(at)}: ${at.getText(sf)}`);
+    } else if (ts.isConditionalExpression(at)) {
+      collect(at.whenTrue, depth + 1);
+      collect(at.whenFalse, depth + 1);
+    } else if (
+      ts.isBinaryExpression(at) &&
+      (at.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+        at.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+    ) {
+      collect(at.left, depth + 1);
+      collect(at.right, depth + 1);
+    } else if (ts.isIdentifier(at)) {
+      const value = constants.get(at.text);
+      if (value) collect(value, depth + 1);
+    } else if (
+      ts.isPropertyAccessExpression(at) &&
+      ts.isIdentifier(at.expression)
+    ) {
+      const table = constants.get(at.expression.text);
+      if (table && ts.isObjectLiteralExpression(table)) {
+        for (const prop of table.properties) {
+          if (
+            ts.isPropertyAssignment(prop) &&
+            ts.isIdentifier(prop.name) &&
+            prop.name.text === at.name.text
+          ) {
+            collect(prop.initializer, depth + 1);
+          }
+        }
+      }
+    }
+  };
+  const visit = (node: ts.Node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      const init = node.initializer && unwrap(node.initializer);
+      if (init && REASON_CONSTANT.test(node.name.text)) collect(init);
+      if (
+        init &&
+        REASON_TABLE.test(node.name.text) &&
+        ts.isObjectLiteralExpression(init)
+      ) {
+        for (const prop of init.properties) {
+          if (ts.isPropertyAssignment(prop)) collect(prop.initializer);
+        }
+      }
+    } else if (
+      ts.isPropertyAssignment(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === "reason"
+    ) {
+      collect(node.initializer);
+    } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const at = helpers.get(node.expression.text);
+      const arg = at === undefined ? undefined : node.arguments[at];
+      if (arg) collect(arg);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return { reasons, unkeyable };
 }
 
 /** Reads a string literal at `i` ("…", '…' or `…` without `${`). */
@@ -164,12 +307,15 @@ function readCall(
   return { key: key.value, english: english.value };
 }
 
-function sourceFiles(root: string): string[] {
-  return SOURCE_DIRS.filter((dir) => existsSync(join(root, dir)))
+function sourceFiles(root: string, dirs = SOURCE_DIRS): string[] {
+  return dirs
+    .filter((dir) => existsSync(join(root, dir)))
     .flatMap((dir) =>
-      readdirSync(join(root, dir), { recursive: true, withFileTypes: true })
-        .filter((entry) => entry.isFile() && SOURCE.test(entry.name))
-        .map((entry) => relative(root, join(entry.parentPath, entry.name))),
+      statSync(join(root, dir)).isFile()
+        ? [dir]
+        : readdirSync(join(root, dir), { recursive: true, withFileTypes: true })
+            .filter((entry) => entry.isFile() && SOURCE.test(entry.name))
+            .map((entry) => relative(root, join(entry.parentPath, entry.name))),
     )
     .filter((file) => !SKIP.some((re) => re.test(file)))
     .sort();
@@ -182,6 +328,7 @@ export function extractMessages(
   const catalogs = new Map<Namespace, Record<string, string>>();
   const notes = new Map<Namespace, Record<string, string>>();
   const errors: string[] = [];
+  const warnings: string[] = [];
   const where = new Map<string, string>();
 
   const add = (key: string, english: string, at: string, note?: string) => {
@@ -227,6 +374,16 @@ export function extractMessages(
     }
   }
 
+  for (const file of sourceFiles(root, REASON_SOURCES)) {
+    if (/\.test\.tsx?$/.test(file)) continue;
+    const src = readFileSync(join(root, file), "utf8");
+    const { reasons, unkeyable } = scanReasons(file, src);
+    for (const { text, line } of reasons) {
+      if (text.trim()) add(`reason:${text}`, text, `${file}:${line}`);
+    }
+    warnings.push(...unkeyable);
+  }
+
   for (const action of actions) {
     const at = `lib/editor-actions (${action.id})`;
     add(`action.${action.id}.label`, action.label, at);
@@ -237,7 +394,7 @@ export function extractMessages(
     }
   }
 
-  return { catalogs, notes, errors };
+  return { catalogs, notes, errors, warnings };
 }
 
 /**
@@ -331,6 +488,9 @@ if (import.meta.main) {
   if (extraction.errors.length) {
     console.error(extraction.errors.join("\n"));
     process.exit(1);
+  }
+  for (const warning of extraction.warnings ?? []) {
+    console.warn(`reason left in English (a template): ${warning}`);
   }
   writeExtraction(root, extraction);
   const counts = [...extraction.catalogs]
