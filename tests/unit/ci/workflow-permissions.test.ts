@@ -17,6 +17,8 @@ interface Job {
   environment?: string | { name: string; url?: string };
   permissions?: Permissions;
   secrets?: unknown;
+  container?: unknown;
+  services?: unknown;
   steps?: Step[];
   uses?: string;
 }
@@ -106,13 +108,45 @@ describe.each(WORKFLOW_FILES)("workflow %s", (file) => {
 
 // A job that holds secrets (plan §7 "Supply chain", P3.1): it names an
 // environment, so the secrets live behind that environment's protection
-// rules, and it installs nothing, so no package or toolchain download runs
-// next to them. The job token (secrets.GITHUB_TOKEN) is governed by
-// `permissions`, not this rule.
-const SECRET_REF = /\$\{\{[^}]*\bsecrets\.(?!GITHUB_TOKEN\b)[A-Za-z_]/;
-const INSTALLS =
-  /\b(bun (install|add|update|x)|bunx|npm|npx|pnpm|yarn|pip3? install|gem install|cargo install|go install|apt(-get)? install|brew install|choco install|winget install)\b/;
-const INSTALLING_ACTIONS = /^(actions\/setup-[\w-]+|oven-sh\/setup-bun)@/;
+// rules, and it installs nothing, so no package, toolchain or image runs next
+// to them. The job token (secrets.GITHUB_TOKEN) is governed by `permissions`,
+// not this rule. Any other mention of the secrets context counts:
+// `secrets.X`, `secrets['X']` and `toJSON(secrets)`.
+const SECRET_REF = /\$\{\{[^}]*\bsecrets\b(?!\.GITHUB_TOKEN\b)/;
+
+/**
+ * The only actions a job with secrets or an environment may use. An
+ * allowlist: every other action (a signing action, a local
+ * `./.github/actions/*`, `docker://`, a cache restore) brings code or state
+ * from outside the job and needs a decision here. P3.2 adds its signing
+ * actions to this list, each pinned to a SHA and named in its PR (e.g.
+ * `azure/login@` for Trusted Signing over OIDC); it never adds a `setup-*`,
+ * cache or package action.
+ */
+const SECRET_JOB_ACTIONS = [
+  "actions/download-artifact@",
+  "actions/upload-artifact@",
+] as const;
+
+/** Shell commands that download or install code, by name. */
+const INSTALLS: readonly [string, RegExp][] = [
+  ["bun install", /\bbun\s+(install|i|add|a|update|x)\b/],
+  ["bunx", /\bbunx\b/],
+  ["node package manager", /\b(npm|npx|pnpm|pnpx|yarn|corepack)\b/],
+  ["pip", /\b(pip3?|pipx)\s+install\b/],
+  ["gem, cargo or go install", /\b(gem|cargo|go)\s+install\b/],
+  [
+    "system package manager",
+    /\b(apt|apt-get|yum|dnf|apk|brew|choco|winget|scoop)\b[^\n|;&]*\binstall\b/,
+  ],
+  ["dotnet tool install", /\bdotnet\s+tool\s+install\b/],
+  ["nuget install", /\bnuget\s+install\b/],
+  ["PowerShell install", /\bInstall-(Module|Package|Script|PSResource)\b/i],
+  [
+    "piped download",
+    /\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]*\|\s*(sudo\s+)?(sh|bash|zsh|iex|Invoke-Expression)\b/i,
+  ],
+];
 
 /** Whether a job reads repository or environment secrets. */
 const usesSecrets = (job: Job) =>
@@ -129,11 +163,17 @@ const secretJobProblems = (job: Job): string[] => {
   if (job.uses !== undefined) {
     problems.push("hands its secrets to a reusable workflow");
   }
+  if (job.container !== undefined) problems.push("runs in a container");
+  if (job.services !== undefined) problems.push("starts service containers");
   for (const step of job.steps ?? []) {
-    const install = step.run?.match(INSTALLS)?.[0];
-    if (install) problems.push(`installs: ${install}`);
-    if (step.uses && INSTALLING_ACTIONS.test(step.uses)) {
-      problems.push(`installs: ${step.uses.split("@")[0]}`);
+    for (const [name, pattern] of INSTALLS) {
+      if (pattern.test(step.run ?? "")) problems.push(`installs: ${name}`);
+    }
+    if (
+      step.uses !== undefined &&
+      !SECRET_JOB_ACTIONS.some((prefix) => step.uses?.startsWith(prefix))
+    ) {
+      problems.push(`uses an action outside the allowlist: ${step.uses}`);
     }
   }
   return problems;
@@ -165,16 +205,15 @@ it("finds the jobs that hold secrets", () => {
 
 describe("secretJobProblems", () => {
   const SECRET = "$" + "{{ secrets.APPLE_CERTIFICATE_P12 }}";
+  const SHA = "0c5077e51419868618aeaa5fe8019c62421857d6";
+  const signing = (steps: Step[]): Job => ({
+    environment: "desktop-release",
+    steps: [{ run: "sign", with: { key: SECRET } }, ...steps],
+  });
 
   it("fails a job that uses secrets and installs dependencies", () => {
     expect(
-      secretJobProblems({
-        environment: "desktop-release",
-        steps: [
-          { run: "bun install --frozen-lockfile" },
-          { run: "sign", with: { key: SECRET } },
-        ],
-      }),
+      secretJobProblems(signing([{ run: "bun install --frozen-lockfile" }])),
     ).toEqual(["installs: bun install"]);
   });
 
@@ -184,29 +223,63 @@ describe("secretJobProblems", () => {
     ]);
   });
 
-  it("fails toolchain installs and package runners in an environment job", () => {
+  it.each([
+    ["$" + "{{ secrets['APPLE_CERTIFICATE_P12'] }}"],
+    ["$" + "{{ toJSON(secrets) }}"],
+    ["$" + "{{ secrets.GITHUB_TOKEN && secrets.OTHER }}"],
+  ])("counts %s as using secrets", (expression) => {
     expect(
-      secretJobProblems({
-        environment: { name: "desktop-release" },
-        steps: [
-          {
-            uses: "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6",
-          },
-          {
-            uses: "actions/setup-node@0c5077e51419868618aeaa5fe8019c62421857d6",
-          },
-          { run: "bunx electron-builder" },
-          { run: "npx notarize" },
-          { run: "brew install jsign" },
-        ],
-      }),
-    ).toEqual([
-      "installs: oven-sh/setup-bun",
-      "installs: actions/setup-node",
-      "installs: bunx",
-      "installs: npx",
-      "installs: brew install",
+      secretJobProblems({ steps: [{ run: "x", with: { v: expression } }] }),
+    ).toEqual(["uses secrets without naming an environment"]);
+  });
+
+  it.each([
+    ["bun install", "bun install"],
+    ["bun i", "bun install"],
+    ["bun add jsign", "bun install"],
+    ["bunx electron-builder", "bunx"],
+    ["npx notarize", "node package manager"],
+    ["corepack enable", "node package manager"],
+    ["pip install x", "pip"],
+    ["pipx install x", "pip"],
+    ["cargo install x", "gem, cargo or go install"],
+    ["brew install jsign", "system package manager"],
+    ["sudo apt-get -y install osslsigncode", "system package manager"],
+    ["winget install x", "system package manager"],
+    ["dotnet tool install --global AzureSignTool", "dotnet tool install"],
+    ["nuget install Microsoft.Windows.SDK.BuildTools", "nuget install"],
+    ["Install-Module -Name TrustedSigning", "PowerShell install"],
+    ["curl -fsSL https://example.com/i.sh | sh", "piped download"],
+    ["wget -qO- https://example.com/i.sh | sudo bash", "piped download"],
+    ["iwr https://example.com/i.ps1 | iex", "piped download"],
+  ])("fails the shell install %s", (run, name) => {
+    expect(secretJobProblems(signing([{ run }]))).toEqual([
+      `installs: ${name}`,
     ]);
+  });
+
+  it.each([
+    `azure/trusted-signing-action@${SHA}`,
+    `apple-actions/import-codesign-certs@${SHA}`,
+    `oven-sh/setup-bun@${SHA}`,
+    `actions/setup-node@${SHA}`,
+    `actions/cache@${SHA}`,
+    `actions/checkout@${SHA}`,
+    "./.github/actions/sign",
+    "docker://alpine:3.20",
+  ])("fails the action %s", (uses) => {
+    expect(secretJobProblems(signing([{ uses }]))).toEqual([
+      `uses an action outside the allowlist: ${uses}`,
+    ]);
+  });
+
+  it("fails containers and service containers", () => {
+    expect(secretJobProblems({ ...signing([]), container: "node:24" })).toEqual(
+      ["runs in a container"],
+    );
+    expect(
+      secretJobProblems({ ...signing([]), services: { redis: {} } }),
+    ).toEqual(["starts service containers"]);
   });
 
   it("fails secrets handed to a reusable workflow", () => {
@@ -219,20 +292,16 @@ describe("secretJobProblems", () => {
     ).toEqual(["hands its secrets to a reusable workflow"]);
   });
 
-  it("passes a signing job that only downloads and signs", () => {
+  it("passes a signing job that only downloads, signs and uploads", () => {
     expect(
-      secretJobProblems({
-        environment: "desktop-release",
-        steps: [
-          {
-            uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-          },
-          {
-            run: 'codesign --sign "$IDENTITY" files/*.dmg',
-            with: { p12: SECRET },
-          },
-        ],
-      }),
+      secretJobProblems(
+        signing([
+          { uses: `actions/download-artifact@${SHA}` },
+          { run: 'codesign --sign "$IDENTITY" files/*.dmg' },
+          { run: "xcrun notarytool submit files/x.dmg --wait" },
+          { uses: `actions/upload-artifact@${SHA}` },
+        ]),
+      ),
     ).toEqual([]);
   });
 
