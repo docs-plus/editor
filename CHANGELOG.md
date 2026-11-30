@@ -9,6 +9,29 @@ since the previous tag.
 
 ## [Unreleased]
 
+### CI: nightly starts again, the docs.plus update gets its desktop check
+
+- **Fixed:** Nightly failed with `startup_failure` on every run since
+  2026-11-22. `desktop-shell.yml`'s `changes` job asks for
+  `pull-requests: read`, and a called workflow cannot get more than its
+  caller grants; nightly's `desktop-shell` job now grants it (read-only).
+- **Fixed:** the docs.plus extensions update (#191) waited forever on the
+  required "Desktop shell (gate)" check: pull requests made with
+  `GITHUB_TOKEN` start no workflows. Its `pr` job now dispatches
+  `desktop-shell.yml` on the update branch next to `ci.yml`, and only when
+  it pushed the branch (not when it leaves someone else's open PR alone).
+- **Changed:** nightly also runs the "/" menu chunk budget (`SLASH_BUDGET=1`,
+  7 KB gz) on the same production build as the palette budget.
+- **Tests:** `workflow-permissions.test.ts` fails when a caller job grants
+  fewer permissions than any job of the workflow it calls (actionlint does
+  not catch this). `desktop-shell-workflow.test.ts` checks the docs.plus
+  update dispatches the shell. `toc-drag.spec.ts` fails with a message
+  instead of skipping when it cannot measure the outline rows.
+- **Repo:** `.gitignore` ignores `.claude/worktrees/` and
+  `.claude/agent-memory/`.
+
+**Deploy:** none.
+
 ### Desktop storage: lock waits, and derived rows without the fsync
 
 Two Windows soak failures on #170 and #171, fixed in the engine.
