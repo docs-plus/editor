@@ -13,8 +13,8 @@ since the previous tag.
 
 The packaged app gets each OS's window chrome and a full native menu (UX
 design §2.1, §2.3–§2.5; preferences design §4.5). Desktop only: the web
-build is unchanged (editor chunk group +0 B: 394,547 B gz with and
-without it, over #197, #198 and #210).
+build is unchanged (editor chunk group +0 B: 394,550 B gz with and
+without it, over `integrate/wave-1-batch` at bcaf3d6).
 
 #### Added
 
