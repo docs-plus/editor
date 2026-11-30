@@ -15,7 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { namespaceOf } from "@/scripts/i18n/catalog";
+import { type Namespace, namespaceOf } from "@/scripts/i18n/catalog";
 import { extractMessages, writeExtraction } from "@/scripts/i18n/extract";
 
 const roots: string[] = [];
@@ -183,5 +183,27 @@ describe("writeExtraction", () => {
       ),
     ).toEqual({ "core.a": "Note" });
     expect(existsSync(join(root, "locales/en/print.json"))).toBe(false);
+  });
+
+  it("writes locales/loaders.ts: English from code, translations from disk", () => {
+    const root = fixture({
+      "locales/fa/core.json": `{}\n`,
+      "locales/fa/core.notes.json": `{}\n`,
+      "locales/pseudo/en-XA/core.json": `{}\n`,
+    });
+    writeExtraction(root, {
+      catalogs: new Map<Namespace, Record<string, string>>([
+        ["core", { "core.a": "A" }],
+        ["actions", { "action.x.label": "X" }],
+      ]),
+      notes: new Map(),
+      errors: [],
+    });
+    const loaders = readFileSync(join(root, "locales/loaders.ts"), "utf8");
+    expect(loaders).toContain(
+      `  en: {\n    actions: () => import("./en/actions.json"),\n    core: () => import("./en/core.json"),\n  },\n  fa: {\n    core: () => import("./fa/core.json"),\n  },`,
+    );
+    expect(loaders).not.toContain("pseudo");
+    expect(loaders).not.toContain("notes");
   });
 });
