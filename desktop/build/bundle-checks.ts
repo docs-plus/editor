@@ -2,8 +2,11 @@
  * Pure checks `build.ts` runs before staging (kept apart so unit tests can
  * import them without running a build).
  */
-import { lstatSync, readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+
+import type { BundledDictionary } from "../main/dictionaries";
 
 /**
  * Test-hook names that must never reach a release bundle (SEC-006): the
@@ -43,4 +46,28 @@ export function symlinksUnder(dir: string): string[] {
   };
   walk(dir);
   return found.sort();
+}
+
+/**
+ * #100: every bundled Hunspell dictionary is present in `dir` with the
+ * pinned size and SHA-256 (`desktop/resources/dictionaries/SOURCE.md`).
+ */
+export function dictionaryProblems(
+  dir: string,
+  dictionaries: readonly BundledDictionary[],
+): string[] {
+  const problems: string[] = [];
+  for (const { file, bytes, sha256 } of dictionaries) {
+    const path = join(dir, file);
+    if (!existsSync(path)) {
+      problems.push(`dictionary ${file} is missing`);
+      continue;
+    }
+    const data = readFileSync(path);
+    if (data.length !== bytes)
+      problems.push(`dictionary ${file} is ${data.length} bytes, not ${bytes}`);
+    else if (createHash("sha256").update(data).digest("hex") !== sha256)
+      problems.push(`dictionary ${file} does not match its pinned SHA-256`);
+  }
+  return problems;
 }

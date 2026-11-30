@@ -12,8 +12,9 @@
  *    carries no test-hook name (SEC-006). `out/` may hold no symbolic link
  *    (SEC-009).
  * 3. Stages `dist/desktop-app/`: a `package.json` with only what
- *    electron-builder reads, the bundles, and `renderer/` copied from
- *    `out/`. A renderer exported on Windows (`__next.*` directories, #103)
+ *    electron-builder reads, the bundles, `renderer/` copied from `out/`,
+ *    and `dictionaries/` (Linux spellcheck, #100; size and SHA-256 checked
+ *    first). A renderer exported on Windows (`__next.*` directories, #103)
  *    or one that fails the export checks is refused.
  *
  * Build-time values (inlined with `define`):
@@ -34,7 +35,16 @@ import { join, relative } from "node:path";
 
 import { checkDesktopExport } from "../../scripts/desktop-export";
 import { sha256Source } from "../main/csp";
-import { symlinksUnder, testHookMarkersIn } from "./bundle-checks";
+import {
+  BUNDLED_DICTIONARIES,
+  DICTIONARIES_SOURCE,
+  DICTIONARIES_STAGED,
+} from "../main/dictionaries";
+import {
+  dictionaryProblems,
+  symlinksUnder,
+  testHookMarkersIn,
+} from "./bundle-checks";
 import { type Flavor, validateSyncUrl } from "./sync-url";
 import { tiptapStyleText } from "./tiptap-style";
 
@@ -132,6 +142,14 @@ async function main(): Promise<number> {
   for (const link of links)
     console.error(`[desktop-build] out/ contains a symbolic link: ${link}`);
   if (links.length > 0) return 1;
+  const dictionaries = join(ROOT, DICTIONARIES_SOURCE);
+  const badDictionaries = dictionaryProblems(
+    dictionaries,
+    BUNDLED_DICTIONARIES,
+  );
+  for (const problem of badDictionaries)
+    console.error(`[desktop-build] ${problem}`);
+  if (badDictionaries.length > 0) return 1;
 
   rmSync(STAGE, { recursive: true, force: true });
   mkdirSync(STAGE, { recursive: true });
@@ -175,6 +193,9 @@ async function main(): Promise<number> {
     )}\n`,
   );
   cpSync(OUT, join(STAGE, "renderer"), { recursive: true });
+  // #100: Linux spellcheck reads these (main copies them into userData);
+  // their licences and SOURCE.md travel with them.
+  cpSync(dictionaries, join(STAGE, DICTIONARIES_STAGED), { recursive: true });
   console.log(`[desktop-build] staged ${relative(ROOT, STAGE)} (${FLAVOR})`);
   return 0;
 }
