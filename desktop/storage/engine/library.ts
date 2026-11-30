@@ -67,6 +67,7 @@ import {
   runFormatSteps,
 } from "./migrations";
 import * as queries from "./queries";
+import * as remote from "./remote-images";
 import * as repair from "./repair";
 import { FORMAT_VERSION, SCHEMA_V1, YJS_ENCODING } from "./schema";
 import { readMeta, readRev, scalar, transaction, writeMeta } from "./sql";
@@ -912,6 +913,16 @@ export class Library {
     this.assertWritable();
     this.assertWriter(docId, owner);
     assets.recountAssets(this.conn, docId, hexes, this.host.now());
+  }
+
+  /** The document's "Load images" consent (`doc_view.remote_images`). */
+  remoteImages(docId: string): boolean {
+    return remote.remoteImages(this.conn, docId);
+  }
+
+  setRemoteImages(docId: string, on: boolean): void {
+    this.assertWritable();
+    remote.setRemoteImages(this.conn, docId, on);
   }
 
   /** Runs GC passes until done (tests; the worker spreads them over idle passes). */
