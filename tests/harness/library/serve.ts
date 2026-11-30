@@ -64,15 +64,19 @@ const [main, lease, globals, template] = await Promise.all([
   buildStyles(),
   Bun.file(path.join(HERE, "index.html")).text(),
 ]);
-const page = (name: string) =>
+/** The page with its own stylesheet and script. */
+const page = (css: string, script: string) =>
   template
     .replace(
       "<!-- styles -->",
-      `<link rel="stylesheet" href="/globals.css" /><link rel="stylesheet" href="/${name}.css" />`,
+      `<link rel="stylesheet" href="/globals.css" /><link rel="stylesheet" href="/${css}.css" />`,
     )
-    .replace('src="/main.js"', `src="/${name}.js"`);
-const html = page("library");
-const leaseHtml = page("lease").replace("Library harness", "Lease harness");
+    .replace('src="/main.js"', `src="/${script}.js"`);
+const html = page("library", "main");
+const leaseHtml = page("lease", "lease").replace(
+  "Library harness",
+  "Lease harness",
+);
 const assets: Record<string, [string, string]> = {
   "/main.js": [main.js, "text/javascript"],
   "/library.css": [main.css, "text/css"],
