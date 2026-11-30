@@ -6,10 +6,13 @@
  * scheme never reaches the external opener. A toolbar button toggles
  * read-only. `&matrix=1` seeds the design-review matrix instead: every
  * state in a paragraph, a heading, a list, a table and styled text, plus
- * a Persian title in a left-to-right line.
+ * a Persian title in a left-to-right line. The link card (LK4) opens on
+ * hover (read-only, or Mod held while editing) and on click.
  */
 import "@docs.plus/extension-hyperlink/styles.css";
+import "@docs.plus/extension-hyperlink/hovercard.css";
 import "@/lib/links/doc-links.css";
+import "@/lib/links/link-card.css";
 
 import { Hyperlink } from "@docs.plus/extension-hyperlink";
 import { Editor, type JSONContent, Mark } from "@tiptap/core";
@@ -55,6 +58,9 @@ const TOC = {
 const FOLDERS: FolderEntry[] = [
   { id: "f-work", name: "Work", parentId: null, createdAt: 1 },
 ];
+/** 12 Nov this year: the card says "Edited 12 Nov". */
+const EDITED = new Date(new Date().getFullYear(), 10, 12, 9).getTime();
+
 const DOCS: DocumentEntry[] = [
   { id: "d-demo", title: "Links demo", createdAt: 1, linkKey: KEY.demo },
   {
@@ -63,8 +69,19 @@ const DOCS: DocumentEntry[] = [
     createdAt: 2,
     folderId: "f-work",
     linkKey: KEY.budget,
+    modifiedAt: EDITED,
+    snippet:
+      "Travel, hiring and tooling for the last quarter, with the approval limits each team agreed in October.",
   },
-  { id: "d-old", title: "Old plan", createdAt: 3, linkKey: KEY.old },
+  {
+    id: "d-old",
+    title: "Old plan",
+    createdAt: 3,
+    linkKey: KEY.old,
+    // 2 Oct 2025: a year that isn't this one shows.
+    modifiedAt: new Date(2025, 9, 2, 9).getTime(),
+    snippet: "The plan before the reorganisation.",
+  },
 ];
 
 const heading = (id: string, text: string): JSONContent => ({
@@ -115,6 +132,15 @@ const CONTENT: Record<string, JSONContent> = {
     ],
   },
 };
+
+/** The text of heading `tocId` in a seeded document. */
+function headingIn(doc: JSONContent | undefined, tocId: string): string | null {
+  const node = doc?.content?.find(
+    (block) =>
+      block.type === "heading" && block.attrs?.["data-toc-id"] === tocId,
+  );
+  return node?.content?.map((child) => child.text ?? "").join("") ?? null;
+}
 
 /** One link per state, for the matrix rows. */
 const STATES: [string, string, string][] = [
@@ -263,6 +289,14 @@ export function LinksHarness() {
     createLinkHost({
       getSnapshot: () => index.snapshot(),
       purgedKeys: () => purged,
+      // The harness's local "storage": a closed document's heading text.
+      peek: async (id, tocId) => ({
+        heading: tocId ? headingIn(CONTENT[id], tocId) : null,
+      }),
+      restore: (id) => {
+        const entry = index.snapshot().trashed?.find((doc) => doc.id === id);
+        if (entry) void index.restore([{ id, title: entry.title }]);
+      },
       openDocument: (id, { newTab, tocId, title }) => {
         setLastOpen(`${id} ${newTab ? "tab" : "current"}`);
         if (!newTab) openDoc.current(id, tocId, title);
