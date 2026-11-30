@@ -8,8 +8,9 @@
  * emits a loader that fetches the editor's chunk group with
  * `Promise.all([...chunk paths])`; this script finds the chunk holding the
  * editor (by a string only `document-editor.tsx` contains), then the
- * sandbox's loader array that lists it (the `/s/` view's own loader is
- * skipped), and sums every file in that group, gzipped. Lazy
+ * sandbox's loader array that lists it (searched in the home page's entry
+ * chunks only, so another route's loader is never picked; it throws rather
+ * than guess), and sums every file in that group, gzipped. Lazy
  * chunks the editor loads later (colour popover, Mermaid, lowlight) are
  * not in the group and do not count.
  *
@@ -135,8 +136,13 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   lazy root (the same `sandbox-document-editor` module, which saved
  *   616 B over a module of its own), so the shared code splits into more,
  *   smaller chunks. No sandbox code runs differently.
+ * - P4.6 schema skew: +421 B (400,476 → 400,897 B over the P4.3 branch,
+ *   clean builds): `minSchema` on the colour and size actions with the
+ *   name registry they read, and the `extensions` prop that lets the `/s/`
+ *   view pass its `SchemaFloor` (whose guard plugin lives in the share
+ *   chunk, not the editor's).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 7_827;
+export const EDITOR_CHUNK_LEDGER_BYTES = 8_248;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
@@ -146,15 +152,10 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
 
 /** Only `document-editor.tsx` renders this string. */
 const EDITOR_MARKER = "Main content area, start typing to enter text.";
-/**
- * The `/s/` share view (P4.3) loads the editor through a loader of its
- * own, in its own chunk; its group is not the sandbox's first load, so a
- * loader in a chunk holding this (share-view-only) string is skipped.
- */
-export const SHARE_VIEW_MARKER =
-  "Sharing is turned off on this server right now.";
 const LOADER_ARRAY = /Promise\.all\(\[([^\]]*)\]/g;
 const CHUNK_PATH = /"(static\/chunks\/[^"]+)"/g;
+/** The home route's key in a client reference manifest. */
+const HOME_ENTRY = /"\[project\]\/app\/page":\[([^\]]*)\]/;
 
 export interface EditorChunkReport {
   files: string[];
@@ -164,7 +165,43 @@ export interface EditorChunkReport {
 const gzipSize = (path: string) =>
   Bun.gzipSync(new Uint8Array(readFileSync(path))).byteLength;
 
-/** Measures the editor chunk group of a `next build` output directory. */
+/**
+ * The home page's entry chunks, from its client reference manifest
+ * (`entryJSFiles`): the sandbox's editor loader is among them. Other routes
+ * that load the editor (the `/s/` share view, P4.3) have loaders of their
+ * own, whose groups aren't the sandbox's first load. Throws when the
+ * manifest or the home entry is missing: the check fails closed.
+ */
+export function homeEntryChunks(nextDir: string): Set<string> {
+  const path = join(
+    nextDir,
+    "server",
+    "app",
+    "page_client-reference-manifest.js",
+  );
+  let manifest: string;
+  try {
+    manifest = readFileSync(path, "utf8");
+  } catch {
+    throw new Error(`No client reference manifest at ${path}.`);
+  }
+  const start = manifest.indexOf('"entryJSFiles"');
+  const list =
+    start === -1 ? undefined : HOME_ENTRY.exec(manifest.slice(start))?.[1];
+  if (!list) throw new Error(`No home page entry chunks in ${path}.`);
+  return new Set(
+    [...list.matchAll(CHUNK_PATH)].map((match) =>
+      match[1].slice("static/chunks/".length),
+    ),
+  );
+}
+
+/**
+ * Measures the sandbox's editor chunk group of a `next build` output
+ * directory: the loader in the home page's entry chunks that lists the
+ * editor's chunk. Throws when no such loader exists, or when two disagree,
+ * so a changed build layout can never measure the wrong group and pass.
+ */
 export function measureEditorChunk(nextDir: string): EditorChunkReport {
   const chunksDir = join(nextDir, "static", "chunks");
   const scripts = readdirSync(chunksDir).filter((name) => name.endsWith(".js"));
@@ -177,14 +214,22 @@ export function measureEditorChunk(nextDir: string): EditorChunkReport {
   if (!editor) throw new Error(`No chunk contains "${EDITOR_MARKER}".`);
 
   const editorPath = `static/chunks/${editor}`;
-  let group = [editorPath];
-  for (const source of sources.values()) {
-    if (source.includes(SHARE_VIEW_MARKER)) continue;
-    for (const [, list] of source.matchAll(LOADER_ARRAY)) {
+  const groups = new Set<string>();
+  for (const name of homeEntryChunks(nextDir)) {
+    for (const [, list] of (sources.get(name) ?? "").matchAll(LOADER_ARRAY)) {
       const paths = [...list.matchAll(CHUNK_PATH)].map((match) => match[1]);
-      if (paths.includes(editorPath)) group = paths;
+      if (paths.includes(editorPath)) groups.add(JSON.stringify(paths));
     }
   }
+  if (groups.size === 0)
+    throw new Error(
+      `No loader in the home page's entry chunks lists ${editorPath}.`,
+    );
+  if (groups.size > 1)
+    throw new Error(
+      `${groups.size} different loaders in the home page list ${editorPath}.`,
+    );
+  const group = JSON.parse([...groups][0]) as string[];
   const gzipBytes = group.reduce(
     (total, path) => total + gzipSize(join(nextDir, path)),
     0,
