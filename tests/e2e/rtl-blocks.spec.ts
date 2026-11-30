@@ -150,11 +150,18 @@ test.describe("right-to-left blocks", () => {
       paragraph("a"),
       { type: "heading", attrs: { level: 2 }, content: [text("سرفصل")] },
       paragraph("b"),
+      {
+        type: "heading",
+        attrs: { level: 2, dir: "rtl" },
+        content: [text("Override")],
+      },
+      paragraph("c"),
     );
     const handle = page.locator(".heading-drag-handle");
     for (const [name, side] of [
       ["English", "left"],
       ["سرفصل", "right"],
+      ["Override", "right"],
     ] as const) {
       const heading = page.locator(".tiptap > h2", { hasText: name });
       await heading.hover();
