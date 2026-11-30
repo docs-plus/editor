@@ -35,6 +35,27 @@ describe("with the product pages off (the default)", () => {
   });
 });
 
+type Page = { generateMetadata: () => Record<string, unknown> };
+
+describe("the page's metadata", () => {
+  test("is empty while off, so the 404 says nothing about the product", async () => {
+    delete process.env.NEXT_PUBLIC_PRODUCT_PAGES;
+    const page = await importFresh<Page>("@/app/releases/page.web");
+    expect(page.generateMetadata()).toEqual({});
+  });
+
+  test("on, has the title, canonical and feed link", async () => {
+    process.env.NEXT_PUBLIC_PRODUCT_PAGES = "1";
+    const page = await importFresh<Page>("@/app/releases/page.web");
+    expect(page.generateMetadata()).toMatchObject({
+      alternates: {
+        canonical: "/releases",
+        types: { "application/atom+xml": [{ url: "/releases/feed.xml" }] },
+      },
+    });
+  });
+});
+
 describe("with NEXT_PUBLIC_PRODUCT_PAGES=1", () => {
   test("the feed serves Atom and the sitemap lists /releases", async () => {
     process.env.NEXT_PUBLIC_PRODUCT_PAGES = "1";
