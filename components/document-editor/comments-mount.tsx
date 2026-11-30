@@ -45,7 +45,11 @@ const loadLayer = () =>
   import("@/components/comments/comments-layer").then(
     (module) => module.CommentsLayer,
   );
-const LazyCommentsLayer = /* @__PURE__ */ lazySurface(loadLayer);
+const LazyCommentsLayer = /* @__PURE__ */ lazySurface(
+  loadLayer,
+  undefined,
+  "comments",
+);
 
 const IDENTITY: CommentsLayerProps["identity"] = {
   current: getUserIdentity,
@@ -102,6 +106,15 @@ export function CommentsMount({
     });
     const onKey = (event: KeyboardEvent) => {
       if (!event.metaKey || !event.altKey || event.code !== "KeyM") return;
+      // Not from a dialog (a confirm, the identity field) or another editor.
+      const target = event.target as Element | null;
+      if (target?.closest?.('[role="dialog"], [role="alertdialog"]')) return;
+      if (
+        target?.closest?.(".ProseMirror") &&
+        !editor.view.dom.contains(target)
+      ) {
+        return;
+      }
       event.preventDefault();
       setRequest((last) => ({
         intent: { type: event.shiftKey ? "comments.panel" : "comment.add" },

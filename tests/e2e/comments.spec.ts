@@ -225,6 +225,46 @@ test.describe("comments UI: the rail (wide window)", () => {
     await expect(card(page, "First thought")).toContainText("1 reply");
   });
 
+  test("a collaborator typing in the draft's paragraph keeps the draft", async ({
+    page,
+    browser,
+  }) => {
+    const docId = `comments-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    await openWithComments(page, DOC, docId);
+    const other = await browser.newContext({
+      viewport: { width: 1680, height: 900 },
+    });
+    const peer = await other.newPage();
+    await openWithComments(peer, null, docId);
+    await selectText(page, "desktop app");
+    await commentCommand(page);
+    const field = page.getByRole("textbox", { name: "Add a comment…" });
+    await expect(field).toBeFocused();
+    await field.fill("Typed while they edit");
+    // The collaborator types before and after the range, in its paragraph.
+    await peer.evaluate(() => {
+      const editor = window.__tiptap_editor;
+      editor
+        ?.chain()
+        .insertContentAt(2 + "Comments test".length + 1, "Now ")
+        .run();
+      const end = (editor?.state.doc.child(1).nodeSize ?? 0) + 15;
+      editor
+        ?.chain()
+        .insertContentAt(end - 2, " Really.")
+        .run();
+    });
+    await expect(page.locator(".tiptap p").first()).toContainText("Now The");
+    await expect(field).toHaveValue("Typed while they edit");
+    await expect(page.locator(".comment-range--draft")).toHaveText(
+      "desktop app",
+    );
+    await field.press("ControlOrMeta+Enter");
+    await expect(page.locator(".comment-range")).toHaveText("desktop app");
+    await expect(card(page, "Typed while they edit")).toBeVisible();
+    await other.close();
+  });
+
   test("clicking a highlight activates its thread", async ({ page }) => {
     await openWithComments(page);
     await addComment(page, "desktop app", "One");
@@ -278,6 +318,10 @@ test.describe("comments UI: markers and the panel", () => {
     await page.keyboard.type("In the panel");
     await page.keyboard.press("ControlOrMeta+Enter");
     await expect(card(page, "In the panel")).toBeVisible();
+    // Posting returns focus to the editor, even from the panel.
+    await expect
+      .poll(() => page.evaluate(() => window.__tiptap_editor?.view.hasFocus()))
+      .toBe(true);
     // Esc closes the panel and returns to the editor.
     await card(page, "In the panel").focus();
     await page.keyboard.press("Escape");

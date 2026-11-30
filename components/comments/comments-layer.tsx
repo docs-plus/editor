@@ -320,6 +320,10 @@ export function CommentsLayer({
   // Line tops for the threads near the viewport, and the page geometry:
   // one batch of reads per frame, on scroll, resize and range changes.
   const frame = useRef(0);
+  const draftOpenRef = useRef(draftOpen);
+  draftOpenRef.current = draftOpen;
+  const lastDraftTop = useRef<number | null>(null);
+  if (!draftOpen) lastDraftTop.current = null;
   const measure = useCallback(() => {
     frame.current = 0;
     if (!wrapper || !page || editor.isDestroyed) return;
@@ -357,10 +361,15 @@ export function CommentsLayer({
         }
       }
     }
+    // An open draft keeps its card (and the text typed in it) even when
+    // its text is gone: it stays at the last line it had.
     const draft = controller.draftRange();
-    if (draft) {
-      const top = lineTop(view, draft.from, pane.top, scrollTop);
-      if (top !== null) near.set(DRAFT_ID, Math.round(top));
+    const draftTop = draft && lineTop(view, draft.from, pane.top, scrollTop);
+    if (draftTop !== null && draftTop !== undefined) {
+      lastDraftTop.current = Math.round(draftTop);
+    }
+    if (draftOpenRef.current && lastDraftTop.current !== null) {
+      near.set(DRAFT_ID, lastDraftTop.current);
     }
     setLines((last) => (sameLines(last, near) ? last : near));
   }, [wrapper, page, editor, controller, view, order]);
@@ -666,19 +675,32 @@ function CommentsRail({
   );
   useEffect(() => () => resize?.disconnect(), [resize]);
 
-  const refFor = (id: string) => (node: HTMLElement | null) => {
-    const last = nodes.current.get(id);
-    if (last && last !== node) resize?.unobserve(last);
-    if (node) {
-      nodes.current.set(id, node);
-      resize?.observe(node);
-    } else nodes.current.delete(id);
+  // One stable ref callback per card, so React never detaches and
+  // re-attaches them on each render.
+  const refs = useRef(new Map<string, (node: HTMLElement | null) => void>());
+  const refFor = (id: string) => {
+    let ref = refs.current.get(id);
+    if (!ref) {
+      ref = (node: HTMLElement | null) => {
+        const last = nodes.current.get(id);
+        if (last && last !== node) resize?.unobserve(last);
+        if (node) {
+          nodes.current.set(id, node);
+          resize?.observe(node);
+        } else {
+          nodes.current.delete(id);
+          refs.current.delete(id);
+        }
+      };
+      refs.current.set(id, ref);
+    }
+    return ref;
   };
 
   return createPortal(
     <section
       className="cm-rail"
-      aria-label={COMMENT_COPY.panel}
+      aria-label={COMMENT_COPY.railLabel}
       style={{ left }}
       data-comments-rail
     >

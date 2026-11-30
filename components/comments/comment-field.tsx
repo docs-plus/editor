@@ -1,6 +1,12 @@
 "use client";
 
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -62,7 +68,9 @@ export function CommentField({
   const tooLong = text.length > CLIENT_LIMITS.body;
   const empty = text.trim().length === 0;
 
-  useEffect(() => {
+  // Before paint, in the same task as the command: no keystroke can reach
+  // the selection in between.
+  useLayoutEffect(() => {
     if (!autoFocus) return;
     const field = fieldRef.current;
     field?.focus({ preventScroll: true });
