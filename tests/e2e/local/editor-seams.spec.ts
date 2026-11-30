@@ -154,4 +154,34 @@ test.describe("desktop seams in the editor", () => {
       .toEqual(["www.youtube.com"]);
     await expect(image).toBeVisible();
   });
+
+  test("Enter on a selected embed placeholder loads it, as Load does", async ({
+    page,
+  }) => {
+    await page.route(/^https?:\/\/(?!(localhost|127\.0\.0\.1)[:/])/, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+    );
+    await page.goto(`/?doc=${crypto.randomUUID()}`);
+    await new EditorPage(page).waitForSync();
+    await page.evaluate((video) => {
+      const tiptap = window.__tiptap_editor;
+      tiptap?.commands.insertContentAt(tiptap.state.doc.content.size, [
+        { type: "youtube", attrs: { src: video } },
+        { type: "paragraph" },
+      ]);
+    }, VIDEO);
+    const embed = page.locator('[data-remote-media="youtube"]');
+    const blocks = () =>
+      page.evaluate(() => window.__tiptap_editor?.state.doc.childCount);
+    const before = await blocks();
+
+    // A click on the card (not its button) selects the node, as on an image.
+    await embed.locator(".remote-media__title").click();
+    await expect(embed).toHaveClass(/ProseMirror-selectednode/);
+    await page.keyboard.press("Enter");
+
+    await expect(page.locator(".tiptap iframe")).toHaveCount(1);
+    await expect(embed).toHaveCount(0);
+    expect(await blocks()).toBe(before);
+  });
 });

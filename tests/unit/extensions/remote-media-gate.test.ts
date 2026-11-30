@@ -19,10 +19,15 @@ import type {
   MediaActionContext,
   MediaActionsResolver,
 } from "@docs.plus/extension-hypermultimedia";
-import { Editor, type JSONContent } from "@tiptap/core";
+import { Indent } from "@docs.plus/extension-indent";
+import { type AnyExtension, Editor, type JSONContent } from "@tiptap/core";
+import { NodeSelection } from "@tiptap/pm/state";
 import { StarterKit } from "@tiptap/starter-kit";
 
-import { resolvedImageBlob } from "@/extensions/hyper-multimedia/asset-media-actions";
+import {
+  isOnDeviceUrl,
+  resolvedImageBlob,
+} from "@/extensions/hyper-multimedia/asset-media-actions";
 import {
   isRemoteSrc,
   REMOTE_MEDIA_COPY,
@@ -32,6 +37,7 @@ import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
 
 type KitModule =
   typeof import("@/extensions/hyper-multimedia/hyper-multimedia-kit");
+type AssetKitModule = typeof import("@/extensions/hyper-multimedia/asset-kit");
 
 const VIDEO = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
 const OTHER_VIDEO = "https://vimeo.com/76979871";
@@ -88,16 +94,22 @@ const paragraph = (text: string): JSONContent => ({
 async function createEditor(
   content: JSONContent[],
   target?: "desktop",
+  extra: AnyExtension[] = [],
+  kit?: AnyExtension,
 ): Promise<Editor> {
   if (target) process.env.NEXT_PUBLIC_APP_TARGET = target;
-  const { HyperMultimediaKit } = await importFresh<KitModule>(
-    "@/extensions/hyper-multimedia/hyper-multimedia-kit",
-  );
+  const media =
+    kit ??
+    (
+      await importFresh<KitModule>(
+        "@/extensions/hyper-multimedia/hyper-multimedia-kit",
+      )
+    ).HyperMultimediaKit;
   const element = document.createElement("div");
   document.body.append(element);
   editor = new Editor({
     element,
-    extensions: [StarterKit, HyperMultimediaKit],
+    extensions: [StarterKit, media, ...extra],
     content: { type: "doc", content: [...content, paragraph("after")] },
   });
   return editor;
@@ -120,6 +132,7 @@ describe("isRemoteSrc", () => {
     "http://example.com/a.png",
     "//example.com/a.png",
     "javascript:alert(1)",
+    "http://[broken",
   ])("treats %p as remote", (src) => {
     expect(isRemoteSrc(src)).toBe(true);
   });
@@ -135,6 +148,33 @@ describe("isRemoteSrc", () => {
     42,
   ])("treats %p as on the device", (src) => {
     expect(isRemoteSrc(src)).toBe(false);
+  });
+});
+
+describe("isOnDeviceUrl", () => {
+  // The asset chunk's own copy of the rule: the two must never disagree on
+  // a src, or Copy could fetch what the gate would not draw.
+  it.each([
+    VIDEO,
+    PHOTO,
+    "//example.com/a.png",
+    "javascript:alert(1)",
+    "http://[broken",
+    DATA_PNG,
+    "blob:http://localhost/1234",
+    "asset:sha256-abc",
+    "/_asset/abc",
+    "http://localhost/_asset/abc",
+    " /_asset/padded ",
+  ])("is the complement of isRemoteSrc for %p", (src) => {
+    expect(isOnDeviceUrl(src)).toBe(!isRemoteSrc(src));
+  });
+
+  it("treats an empty src as neither", () => {
+    for (const src of ["", "   "]) {
+      expect(isOnDeviceUrl(src)).toBe(false);
+      expect(isRemoteSrc(src)).toBe(false);
+    }
   });
 });
 
@@ -200,6 +240,99 @@ describe("desktop build", () => {
     );
   });
 
+  it("names the button as it reads, online and offline", async () => {
+    setOnline(false);
+    await createEditor([{ type: "youtube", attrs: { src: VIDEO } }], "desktop");
+    expect(loadButton()?.getAttribute("aria-label")).toBe(
+      "Connect to load YouTube video from youtube.com",
+    );
+
+    setOnline(true);
+    window.dispatchEvent(new Event("online"));
+    expect(loadButton()?.getAttribute("aria-label")).toBe(
+      "Load YouTube video from youtube.com",
+    );
+  });
+
+  describe("keyboard", () => {
+    const press = (key: string, init: KeyboardEventInit = {}) =>
+      dom().dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key,
+          bubbles: true,
+          cancelable: true,
+          ...init,
+        }),
+      );
+
+    /** An embed with Indent's keymap in the editor, selected as a node. */
+    async function selectedEmbed(): Promise<Editor> {
+      const ed = await createEditor(
+        [{ type: "youtube", attrs: { src: VIDEO } }],
+        "desktop",
+        [Indent],
+      );
+      ed.commands.setNodeSelection(0);
+      return ed;
+    }
+
+    it.each([
+      ["Enter", "Enter"],
+      ["Space", " "],
+    ])(
+      "%s on a selected placeholder loads it, leaving the document alone",
+      async (_name, key) => {
+        const ed = await selectedEmbed();
+        const doc = ed.state.doc;
+
+        press(key);
+
+        expect(iframes()).toHaveLength(1);
+        expect(placeholders()).toHaveLength(0);
+        expect(ed.state.doc).toBe(doc);
+        expect(ed.can().undo()).toBe(false);
+      },
+    );
+
+    it("keeps the key's editing meaning offline or with a modifier", async () => {
+      setOnline(false);
+      await selectedEmbed();
+      press("Enter");
+      expect(iframes()).toHaveLength(0);
+
+      setOnline(true);
+      editor?.commands.setNodeSelection(0);
+      press("Enter", { shiftKey: true });
+      expect(iframes()).toHaveLength(0);
+    });
+
+    it("leaves Enter its meaning on an embed an insert left selected", async () => {
+      const ed = await createEditor([paragraph("before")], "desktop", [Indent]);
+      // One transaction inserts the embed and selects it, as a paste does.
+      const { state } = ed;
+      const at = state.doc.content.size;
+      const tr = state.tr.insert(
+        at,
+        state.schema.nodes.youtube.create({ src: VIDEO }),
+      );
+      ed.view.dispatch(tr.setSelection(NodeSelection.create(tr.doc, at)));
+      expect(ed.state.selection).toBeInstanceOf(NodeSelection);
+
+      press("Enter");
+
+      expect(iframes()).toHaveLength(0);
+      expect(placeholders()).toHaveLength(1);
+    });
+
+    it("leaves Enter alone when no embed is selected", async () => {
+      const ed = await selectedEmbed();
+      ed.commands.setTextSelection(ed.state.doc.content.size - 1);
+      press("Enter");
+
+      expect(iframes()).toHaveLength(0);
+    });
+  });
+
   it("loads every copy of an embed on a click, outside the document and history", async () => {
     const ed = await createEditor(
       [
@@ -239,6 +372,26 @@ describe("desktop build", () => {
 
     expect(placeholders()).toHaveLength(0);
     expect(iframes()).toHaveLength(2);
+  });
+
+  it("keeps a loaded embed through a full-document replace, as y-sync makes", async () => {
+    const ed = await createEditor(
+      [{ type: "youtube", attrs: { src: VIDEO } }],
+      "desktop",
+    );
+    loadButton()?.click();
+    // A remote change or a Yjs undo replaces the whole document with an
+    // equal one, which drops the plugin's decorations.
+    ed.view.dispatch(
+      ed.state.tr.replaceWith(
+        0,
+        ed.state.doc.content.size,
+        ed.state.doc.content,
+      ),
+    );
+
+    expect(iframes()).toHaveLength(1);
+    expect(placeholders()).toHaveLength(0);
   });
 
   it("draws the placeholder again when a loaded embed's URL changes", async () => {
@@ -290,6 +443,25 @@ describe("desktop build", () => {
     );
     expect(loadButton()).toBeNull();
     expect(dom().querySelector("img")).toBeNull();
+  });
+
+  it("redraws a remote image's placeholder when its alt text changes", async () => {
+    const ed = await createEditor(
+      [{ type: "image", attrs: { src: PHOTO, alt: "A lake" } }],
+      "desktop",
+    );
+    ed.commands.command(({ tr }) => {
+      tr.setNodeAttribute(0, "alt", "The lake at dawn");
+      return true;
+    });
+
+    const [card] = placeholders();
+    expect(card?.getAttribute("aria-label")).toBe(
+      "Image from picsum.photos: The lake at dawn",
+    );
+    expect(card?.querySelector(".remote-media__url")?.textContent).toBe(
+      "The lake at dawn",
+    );
   });
 
   it("draws remote video and audio files as placeholders", async () => {
@@ -378,6 +550,64 @@ describe("desktop build", () => {
 
     expect(action?.isVisible?.(ctx(PHOTO))).toBe(false);
     expect(action?.isVisible?.(ctx(DATA_PNG))).toBe(true);
+  });
+});
+
+describe("desktop build, library kit (AssetHyperMultimediaKit)", () => {
+  async function assetEditor(content: JSONContent[]) {
+    process.env.NEXT_PUBLIC_APP_TARGET = "desktop";
+    const assetKit = await importFresh<AssetKitModule>(
+      "@/extensions/hyper-multimedia/asset-kit",
+    );
+    // The lazy chunk's toolbar actions wrap Download too.
+    await assetKit.loadAssetImages();
+    const kit = assetKit.AssetHyperMultimediaKit.configure({
+      assets: () => null,
+    });
+    return createEditor(content, "desktop", [], kit);
+  }
+
+  it("draws a remote image as the placeholder", async () => {
+    await assetEditor([
+      { type: "image", attrs: { src: PHOTO, alt: "A lake" } },
+    ]);
+
+    expect(placeholders().map((card) => card.dataset.remoteMedia)).toEqual([
+      "image",
+    ]);
+    expect(dom().querySelector("img")).toBeNull();
+  });
+
+  it("hides Download for a remote src through the asset actions", async () => {
+    const ed = await assetEditor([]);
+    const storage = ed.storage as unknown as Record<
+      string,
+      { mediaActions: MediaActionsResolver }
+    >;
+    const download: MediaAction = {
+      id: "download",
+      label: () => "Download",
+      placement: "inline",
+      isVisible: () => true,
+    };
+    const replace: MediaAction = {
+      id: "replace",
+      label: () => "Replace URL",
+      placement: "overflow",
+    };
+    const actions = storage.HyperMultimediaKit.mediaActions(
+      [download, replace],
+      {
+        nodeType: "image",
+      },
+    );
+    const wrapped = actions.find((action) => action.id === "download");
+    const ctx = (src: string) =>
+      ({ attrs: { src } }) as unknown as MediaActionContext;
+
+    expect(actions.map((action) => action.id)).toContain("alt-text");
+    expect(wrapped?.isVisible?.(ctx(PHOTO))).toBe(false);
+    expect(wrapped?.isVisible?.(ctx("asset:sha256-abc"))).toBe(true);
   });
 });
 

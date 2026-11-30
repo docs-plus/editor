@@ -27,13 +27,19 @@ import type {
   MediaAction,
   MediaActionsResolver,
 } from "@docs.plus/extension-hypermultimedia";
-import type {
-  Editor,
-  NodeViewRenderer,
-  NodeViewRendererProps,
+import {
+  type Editor,
+  Extension,
+  type NodeViewRenderer,
+  type NodeViewRendererProps,
 } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
-import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
+import {
+  type EditorState,
+  NodeSelection,
+  Plugin,
+  PluginKey,
+} from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 
 import { applyMediaLayout, element, lucideIcon } from "./stand-in-dom";
@@ -57,6 +63,9 @@ const FILES: Readonly<Record<string, string>> = {
 export const REMOTE_MEDIA_COPY = {
   load: "Load",
   offline: "Connect to load",
+  /** The button's accessible name, matching its visible text. */
+  loadLabel: (kind: string, host: string, online: boolean) =>
+    `${online ? "Load" : "Connect to load"} ${kind} from ${host}`,
   /** On the Load button: what loading tells the host. */
   hint: (host: string) => `Loading it tells ${host} you opened this document.`,
   from: (kind: string, host: string) => `${kind} from ${host}`,
@@ -74,17 +83,20 @@ const ON_DEVICE = new Set(["data:", "blob:", "asset:"]);
 /**
  * Whether drawing `src` would reach another host. Fails closed: anything
  * that is not a `data:`, `blob:` or `asset:` src, or a URL on the app's own
- * origin, counts as remote.
+ * origin, counts as remote, an unparsable one included. An empty src is
+ * neither (nothing to draw). `isOnDeviceUrl` in `asset-media-actions.ts`
+ * is its complement; a unit test keeps the two in step.
  */
 export function isRemoteSrc(src: unknown): src is string {
   if (typeof src !== "string" || !src.trim()) return false;
-  let url: URL;
   try {
-    url = new URL(src.trim(), window.location.href);
+    const url = new URL(src.trim(), window.location.href);
+    return (
+      !ON_DEVICE.has(url.protocol) && url.origin !== window.location.origin
+    );
   } catch {
-    return false;
+    return true;
   }
-  return !ON_DEVICE.has(url.protocol) && url.origin !== window.location.origin;
 }
 
 /** The host a src names, for display. */
@@ -107,7 +119,17 @@ function labelOf(src: string): string {
   }
 }
 
-type LoadState = { srcs: ReadonlySet<string>; deco: DecorationSet };
+type LoadState = {
+  srcs: ReadonlySet<string>;
+  deco: DecorationSet;
+  /**
+   * Whether the user moved the selection to where it is (a click or an
+   * arrow key: a selection-only transaction). False once the document
+   * changes, so an embed an insert or paste left selected keeps Enter's
+   * editing meaning.
+   */
+  userSelected: boolean;
+};
 type LoadSpec = { remoteMediaLoaded: string };
 
 // Pure: the web build imports this module but drops everything in it.
@@ -119,7 +141,7 @@ const loadKey = /* @__PURE__ */ new PluginKey<LoadState>("remoteMediaLoad");
  * rebuild as the kit's view. Its view keeps the gate's node views on the
  * editor (`keepGatedNodeViews`).
  */
-export function remoteMediaPlugin(editor: Editor): Plugin<LoadState> {
+function remoteMediaPlugin(editor: Editor): Plugin<LoadState> {
   return new Plugin<LoadState>({
     key: loadKey,
     // Plugin views start with the EditorView, before React can unmount it.
@@ -128,12 +150,21 @@ export function remoteMediaPlugin(editor: Editor): Plugin<LoadState> {
       return {};
     },
     state: {
-      init: () => ({ srcs: new Set(), deco: DecorationSet.empty }),
+      init: () => ({
+        srcs: new Set(),
+        deco: DecorationSet.empty,
+        userSelected: false,
+      }),
       apply: (tr, value) => {
         const deco = value.deco.map(tr.mapping, tr.doc);
+        const userSelected = tr.docChanged
+          ? false
+          : tr.selectionSet || value.userSelected;
         const src = tr.getMeta(loadKey) as string | undefined;
         if (src === undefined || value.srcs.has(src)) {
-          return deco === value.deco ? value : { ...value, deco };
+          return deco === value.deco && userSelected === value.userSelected
+            ? value
+            : { ...value, deco, userSelected };
         }
         const loaded: Decoration[] = [];
         tr.doc.descendants((node, pos) => {
@@ -148,11 +179,50 @@ export function remoteMediaPlugin(editor: Editor): Plugin<LoadState> {
         return {
           srcs: new Set([...value.srcs, src]),
           deco: deco.add(tr.doc, loaded),
+          userSelected,
         };
       },
     },
-    props: { decorations: (state) => loadKey.getState(state)?.deco },
+    props: {
+      decorations: (state) => loadKey.getState(state)?.deco,
+      handleKeyDown: (view, event) => loadSelectedEmbed(view, event),
+    },
   });
+}
+
+/**
+ * The load plugin, ahead of the editing keymaps (priority 1000), so Enter
+ * or Space on a selected embed placeholder loads it instead of splitting
+ * or replacing it. The desktop kit adds it; pure, so the web build drops it.
+ */
+export const RemoteMediaLoad = /* @__PURE__ */ Extension.create({
+  name: "remoteMediaLoad",
+  priority: 1000,
+  addProseMirrorPlugins() {
+    return [remoteMediaPlugin(this.editor)];
+  },
+});
+
+/**
+ * Enter or Space on a selected embed placeholder loads it, as its button
+ * does (the button itself is not in the tab order of a contenteditable).
+ * Only when the user selected it: an embed just pasted or inserted is left
+ * selected too, and Enter there starts the next line. Offline, or with a
+ * modifier, the key keeps its editing meaning.
+ */
+function loadSelectedEmbed(view: EditorView, event: KeyboardEvent): boolean {
+  if (event.key !== "Enter" && event.key !== " ") return false;
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+    return false;
+  }
+  if (event.isComposing || !isOnline()) return false;
+  const { selection } = view.state;
+  if (!(selection instanceof NodeSelection)) return false;
+  if (!loadKey.getState(view.state)?.userSelected) return false;
+  const { node } = selection;
+  if (!(node.type.name in EMBEDS) || mayDraw(node, view.state)) return false;
+  loadRemoteMedia(view, node.attrs.src as string);
+  return true;
 }
 
 /** Whether the user loaded the embed `src` in this editor. */
@@ -192,6 +262,8 @@ const IMAGE_OFF_PATHS = [
   "M21 15V5a2 2 0 0 0-2-2H9",
 ];
 
+const isOnline = () => navigator.onLine !== false;
+
 /** The Load button: disabled with "Connect to load" while offline. */
 function loadButton(
   kind: string,
@@ -202,13 +274,16 @@ function loadButton(
   const button = element("button", "remote-media__load");
   button.type = "button";
   button.title = REMOTE_MEDIA_COPY.hint(host);
-  button.setAttribute("aria-label", `Load ${kind} from ${host}`);
   const sync = () => {
-    const online = navigator.onLine !== false;
+    const online = isOnline();
     button.disabled = !online;
     button.textContent = online
       ? REMOTE_MEDIA_COPY.load
       : REMOTE_MEDIA_COPY.offline;
+    button.setAttribute(
+      "aria-label",
+      REMOTE_MEDIA_COPY.loadLabel(kind, host, online),
+    );
   };
   sync();
   button.addEventListener("click", () => {
@@ -265,6 +340,8 @@ function placeholderView({ node, view }: NodeViewRendererProps) {
     dom,
     update: (next: PMNode) => {
       if (next.type !== current.type || next.attrs.src !== src) return false;
+      // The file placeholder shows the alt text: rebuild it to redraw.
+      if (!embed && next.attrs.alt !== current.attrs.alt) return false;
       // Loaded: rebuild as the kit's view (the factory now allows it).
       if (mayDraw(next, view.state)) return false;
       applyMediaLayout(dom, next.attrs, "width");

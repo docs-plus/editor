@@ -4,7 +4,7 @@ import type { Plugin } from "@tiptap/pm/state";
 
 import {
   REMOTE_MEDIA_NODES,
-  remoteMediaPlugin,
+  RemoteMediaLoad,
   withoutRemoteDownload,
   withRemoteGate,
 } from "./remote-media-gate";
@@ -105,8 +105,8 @@ export const HyperMultimediaKit =
           storage.mediaActions = withoutRemoteDownload(storage.mediaActions);
           return storage;
         },
-        addProseMirrorPlugins() {
-          return [...(this.parent?.() ?? []), remoteMediaPlugin(this.editor)];
+        addExtensions() {
+          return [...(this.parent?.() ?? []), RemoteMediaLoad];
         },
       })
     : MediaKit;

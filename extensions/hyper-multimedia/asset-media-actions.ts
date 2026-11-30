@@ -38,23 +38,24 @@ const EXTENSIONS: Record<string, string> = {
 };
 
 /**
- * Whether `url` is bytes already on this device: an object or data URL, or
- * the app's own origin (desktop serves assets from `/_asset/`). Inlined
- * rather than shared with `remote-media-gate.ts`: a module this lazy chunk
- * shared with the editor chunk would split the editor group.
+ * Whether `url` is bytes already on this device: an object, data or
+ * `asset:` URL, or the app's own origin (desktop serves assets from
+ * `/_asset/`). The complement of `isRemoteSrc` in `remote-media-gate.ts`
+ * (a unit test keeps them in step); inlined rather than shared, because a
+ * module this lazy chunk shared with the editor chunk would split the
+ * editor group.
  */
 export function isOnDeviceUrl(url: string): boolean {
+  if (!url.trim()) return false;
   try {
-    const { protocol, origin } = new URL(url, window.location.href);
-    return (
-      protocol === "blob:" ||
-      protocol === "data:" ||
-      origin === window.location.origin
-    );
+    const { protocol, origin } = new URL(url.trim(), window.location.href);
+    return ON_DEVICE.has(protocol) || origin === window.location.origin;
   } catch {
     return false;
   }
 }
+
+const ON_DEVICE = new Set(["blob:", "data:", "asset:"]);
 
 /**
  * The bytes the toolbar's image shows, or `null` before it has resolved.
