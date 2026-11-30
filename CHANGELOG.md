@@ -33,7 +33,16 @@ editor.
   are self-hosted from `@fontsource-variable/*` (OFL 1.1), roman and italic.
   A browser downloads a face only when document text uses it; the files
   are hashed into `/_next/static/media`, cached offline by the service
-  worker and shipped in the desktop export.
+  worker and shipped in the desktop export. Each has a metric-matched
+  fallback face (`size-adjust`, ascent, descent and line-gap overrides, by
+  `next/font`'s formula), so the swap barely moves the text: a layout
+  shift of under 0.0001 where it was about 0.025 for Serif and Legible.
+- **Licences:** the fonts' OFL notices ship in the desktop app's
+  `licenses/fonts/` (checked in every installed app by `check-licenses.ts`)
+  and on a new `/licenses` page, linked from `/about` and Settings ›
+  About.
+- **Page:** right-to-left and Arabic-script text keeps its normal letter
+  spacing (spacing breaks Arabic joining).
 - **Desktop:** View › Font ▸ (radio items, checked as the window's font),
   and Page settings… in the Page popover, which opens Settings › Page.
 
