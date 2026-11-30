@@ -36,7 +36,8 @@ system's own words, then the one action to take.
    it?* Choose **Open**.
 
 That's all: TinyDocy is signed and notarized by Apple, so macOS doesn't block
-it. Updates install by themselves when you quit the app.
+it. Updates install by themselves when you quit the app. *(Install on quit
+and the macOS `zip` update target are P3.3, #240.)*
 
 **If macOS says it can't check the app for malicious software**, or that it
 "cannot be opened": you have an early test build that isn't signed (Gate 2
@@ -123,12 +124,23 @@ above.
 
 ## Check your download (optional)
 
-Each release lists SHA-256 checksums (`SHA256SUMS`). Compare yours:
+Each release publishes SHA-256 checksums in `SHA256SUMS` beside the files
+(the release job writes it, #234), and beta testers get the sums by email
+with their download links (strategy §5.8). Compare yours:
 
 - macOS and Linux: `shasum -a 256 <file>` (or `sha256sum <file>`)
 - Windows (PowerShell): `Get-FileHash <file>`
 
 The value must match the one listed for that file exactly.
+
+With a GitHub account you can also check that our release workflow built the
+file from that version's tag:
+
+```sh
+gh attestation verify <file> --repo docs-plus/editor \
+  --signer-workflow docs-plus/editor/.github/workflows/release-desktop.yml \
+  --source-ref refs/tags/desktop-v<version>
+```
 
 ## Where are my documents?
 
@@ -161,5 +173,11 @@ saw on screen; a screenshot helps.
   `desktop/build/electron-builder.yml` (`${name}` is `tinydocy`) and match
   S3's artifacts (`tinydocy_0.0.2_amd64.deb`, `tinydocy-0.0.4-x86_64.AppImage`);
   update this page if P3.1 renames them.
+- **Updates on quit** (macOS, Windows, the AppImage) depend on P3.3 (#240)
+  shipping in the same build; until then testers install each build from
+  its link.
+- **"Uninstalling never deletes it"** is to verify on the Gate 3 real
+  machines (the release checklist's uninstall-and-reinstall row), on each
+  OS, before publishing.
 - **Help › Where Are My Documents?** is planned with the bundled Help
   (P2.9b); until then point testers at Settings › Storage.

@@ -30,7 +30,7 @@ fills are in **[brackets]**.
 | Where you use TinyDocy | Where your documents live | What reaches a server |
 |---|---|---|
 | **The public sandbox** (tiny.docs.plus) | On our server, visible to everyone | Everything you type, so others can see it |
-| **The desktop app** | On your computer, in your TinyDocy library | Nothing from your documents. The app checks for updates, and sends a problem report only when you send one. |
+| **The desktop app** | On your computer, in your TinyDocy library | Nothing from your documents. The app checks for updates. A problem report goes only if you send it yourself, from your own mail app or browser. |
 | **This website** | (no documents) | Google Analytics, only if you agree to it |
 
 *(Rows for My documents and shared documents are added at Gate 5 and Gate 4.)*
@@ -66,18 +66,19 @@ Settings › Updates.
 another site only when you ask it to:
 
 - opening a link from a document opens it in your web browser;
-- a document can contain an embedded video (YouTube, Vimeo and similar) or an
-  image from another website. Showing it contacts that site, which sees your
-  IP address. Images from other websites show a placeholder until you choose
-  to load them;
+- a document can contain an embedded video or audio player (YouTube, Vimeo
+  and similar). It shows as a card naming the service, and loads only when
+  you choose **Load**; that player's site then sees your IP address;
+- a document can contain images from other websites. They show as a
+  placeholder and load only when you choose **Load** on one, or **Load
+  Images** for that document; those sites then see your IP address;
 - Report a Problem (below).
 
 Spelling is checked on your computer. Fonts and help pages are built into
 the app.
 
-**Crash information stays on your computer.** If the app crashes, any crash
-information is kept on your computer. We only see it if you attach it to an
-email to us.
+**Crash reports.** The app itself sends no crash reports; your operating
+system's crash reporting follows your system settings.
 
 **Reporting a problem.** Help › Report a Problem… opens an email to
 **[feedback address]** in your own mail app, with a short form and the app
@@ -102,14 +103,14 @@ sharing ships, Gate 4.)*
 | Help › Where Are My Documents? | UX spec Help menu, P2.9b Help pages | **planned**; today Settings › Storage shows the path |
 | Uninstall keeps the library | the library is outside the app bundle; NSIS uninstall doesn't touch `%LOCALAPPDATA%\TinyDocy\library` (check on Gate 3 real machines, release checklist row "uninstall and reinstall") | verify |
 | No analytics or telemetry | GA4 is web-only; the desktop export check fails if an analytics ID reaches `out/` (CI's `G-DESKTOPOF1` decoy); main's diagnostics ring never leaves the machine (`desktop/main/diagnostics.ts`) | built |
-| Update checks: when, what is sent, the off switch, the channel | P3.3 (electron-updater generic provider; the request carries the IP and a user agent with the app and OS versions; the channel is the feed file name). Off switch: Settings › Updates | **planned** (T11) — confirm the timing ("at start and about once a day") and the off switch |
+| Update checks: when, what is sent, the off switch, the channel | P3.3, #240 (electron-updater generic provider; the request carries the IP and a user agent with the app and OS versions; the channel is the feed file name). Off switch: Settings › Updates | in this batch (#240): confirm the timing ("at start and about once a day") and the off switch against it |
 | Links open in the browser | `desktop/main/session-hardening.ts` (`openExternally`, https only) | built |
-| Embeds contact their site | media embeds load in frames (`EMBED_REFERER` for YouTube, `desktop/shared/app-identity.ts`) | built |
-| Remote images show a placeholder | OF2 "Load" for remote images | **planned** (T6) |
+| Embeds show a card and load only on Load | OF2: `extensions/hyper-multimedia/remote-media-gate.ts` (CHANGELOG "embeds and remote images wait for a click") | built |
+| Remote images load only after Load or Load Images | OF2 draws the placeholder and loads nothing (built); per-image **Load** and the per-document **Load Images** consent are #242. Until #242 merges, images from other sites aren't loaded at all, which the text above still covers | placeholder built; Load is **planned** (#242) |
 | Spelling on the computer | macOS and Windows use the OS spellchecker; Linux uses bundled dictionaries with downloads off (#100, `desktop/main/spellcheck.ts`) | built |
 | Fonts built in | P2.9c-2: bundled fonts, no network request on desktop | built |
 | Help pages built in | P2.9b bundled Help | **planned**; today Help opens the README on GitHub, which *does* go online when chosen |
-| Crash information stays local | no `crashReporter` is started today, so nothing is collected; the plan starts it with `uploadToServer: false` (strategy §4.6) | built (nothing collected) |
+| The app sends no crash reports | nothing calls `crashReporter`, so the app collects and sends nothing; if it's added, it starts with `uploadToServer: false` (strategy §4.6). The OS's own crash reporting (Apple, Windows Error Reporting, distribution tools) is outside the app | built |
 | Report a Problem | `desktop/main/report-problem.ts`: a `mailto:` with versions only, or the GitHub form (#239) | built |
 | No sharing yet | desktop documents are local; sharing is Phase 4 | built |
 
