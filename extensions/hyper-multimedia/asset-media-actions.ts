@@ -37,13 +37,37 @@ const EXTENSIONS: Record<string, string> = {
   "image/gif": "gif",
 };
 
-/** The bytes the toolbar's image shows, or `null` before it has resolved. */
+/**
+ * Whether `url` is bytes already on this device: an object or data URL, or
+ * the app's own origin (desktop serves assets from `/_asset/`). Inlined
+ * rather than shared with `remote-media-gate.ts`: a module this lazy chunk
+ * shared with the editor chunk would split the editor group.
+ */
+export function isOnDeviceUrl(url: string): boolean {
+  try {
+    const { protocol, origin } = new URL(url, window.location.href);
+    return (
+      protocol === "blob:" ||
+      protocol === "data:" ||
+      origin === window.location.origin
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The bytes the toolbar's image shows, or `null` before it has resolved.
+ * Never fetches off the device: an asset's `<img>` shows a local URL, so a
+ * remote one means something else drew it, and the request would tell that
+ * host the document is open.
+ */
 export async function resolvedImageBlob(
   ctx: MediaActionContext,
 ): Promise<Blob | null> {
   const img = ctx.wrapper.querySelector("img");
   const url = img?.currentSrc || img?.getAttribute("src");
-  if (!url) return null;
+  if (!url || !isOnDeviceUrl(url)) return null;
   try {
     const response = await fetch(url);
     return response.ok ? await response.blob() : null;
