@@ -9,6 +9,22 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Markdown paste cost: room for long specs
+
+#### Changed
+
+- **Markdown paste:** the cost estimate charges each delimiter the rest
+  of its run, which is what marked's emphasis and link tokenizers scan,
+  instead of the whole run. Long paragraphs and table cells full of
+  `code` and **bold** no longer count as an attack: the architecture
+  spec's first 64 KiB drops from 98% of `MARKDOWN_PASTE_MAX_COST` to
+  61%, and every spec from 35–40%. The cap is unchanged; its worst shape
+  (unmatched `_` or `*` spread through a paragraph) now parses in 23 ms
+  in Chromium, inside its 25 ms target (12 ms before).
+- **Tests:** the spec paste test names the file, its cost and its share
+  of the cap when a spec outgrows it, and two more adversarial shapes
+  (unmatched delimiters ahead of a long tail) guard the new charge.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
