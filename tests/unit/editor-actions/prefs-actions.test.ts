@@ -151,6 +151,19 @@ describe("prefs actions", () => {
     expect(byId("prefs.textLarger").enabled(ctx())).toBe(true);
   });
 
+  it("in classic, Larger text keeps the leaving-classic pill and its Undo", async () => {
+    localStorage.setItem("tinydocy-look", "classic");
+    const { store, announce, run } = await load();
+    expect(store.getPrefs().page).toEqual({ style: "classic" });
+    run("prefs.textLarger");
+    expect(store.getPrefs().page).toEqual({ style: "default" });
+    const notice = announce.getNotice();
+    expect(notice?.text).toBe("Pages now use the new look.");
+    expect(notice?.action?.label).toBe("Undo");
+    notice?.action?.run();
+    expect(store.getPrefs().page).toEqual({ style: "classic" });
+  });
+
   it("toggle the switches and say so", async () => {
     const { store, announce, run, byId } = await load();
     const ctx = computeContext(editor as Editor);
