@@ -14,7 +14,8 @@ export type ProblemKind =
   | "library_reload"
   | "library_upgrade_blocked"
   | "library_too_new"
-  | "not_in_browser";
+  | "not_in_browser"
+  | "doc_unreadable";
 
 /** §9's copy for each state. */
 export const PROBLEM_COPY: Record<ProblemKind, string> = {
@@ -28,6 +29,8 @@ export const PROBLEM_COPY: Record<ProblemKind, string> = {
     "These documents were saved by a newer version of TinyDocy. Reload to update.",
   not_in_browser:
     "This document isn’t in this browser. Documents in My documents are stored only in the browser that created them.",
+  doc_unreadable:
+    "This document can’t be opened from this browser’s storage right now. Reload to try again; your other documents are unaffected.",
 };
 
 const reload = () => location.reload();
@@ -40,7 +43,10 @@ export function LibraryProblem({
   /** "Go to My documents" for `not_in_browser`. */
   onAction?: () => void;
 }) {
-  const banner = kind !== "library_unavailable" && kind !== "not_in_browser";
+  const banner =
+    kind !== "library_unavailable" &&
+    kind !== "not_in_browser" &&
+    kind !== "doc_unreadable";
   const alert = kind === "library_reload";
   return (
     <div
@@ -49,7 +55,9 @@ export function LibraryProblem({
       data-problem={kind}
     >
       <p>{PROBLEM_COPY[kind]}</p>
-      {kind === "library_reload" || kind === "library_too_new" ? (
+      {kind === "library_reload" ||
+      kind === "library_too_new" ||
+      kind === "doc_unreadable" ? (
         <Button size="sm" variant="outline" onClick={reload}>
           Reload
         </Button>

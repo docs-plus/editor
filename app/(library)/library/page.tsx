@@ -3,10 +3,7 @@ import type { Metadata } from "next";
 import { LibraryEntry } from "@/components/library-web/library-entry";
 import { LibrarySkeleton } from "@/components/library-web/library-skeleton";
 import { LIBRARY_PATH, LIBRARY_SURFACE_ID } from "@/lib/library/surface";
-import {
-  LIBRARY_ENABLED,
-  LIBRARY_OFF_MESSAGE,
-} from "@/lib/platform/web/library/library-flag";
+import { LIBRARY_OFF_MESSAGE } from "@/lib/platform/web/library/library-flag";
 
 /**
  * My documents (web library §5, W4): the personal library stored in this
@@ -27,7 +24,9 @@ export const metadata: Metadata = {
 export default function LibraryPage() {
   return (
     <div id={LIBRARY_SURFACE_ID} className="lw-surface">
-      {LIBRARY_ENABLED ? (
+      {/* Inline, not `LIBRARY_ENABLED`: an imported constant doesn't fold,
+          and a build with the library off must ship none of it. */}
+      {process.env.NEXT_PUBLIC_LIBRARY === "1" ? (
         <LibraryEntry />
       ) : (
         <LibrarySkeleton>

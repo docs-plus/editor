@@ -22,9 +22,12 @@ import "@/components/prefs/page-text-styles";
 
 import dynamic from "next/dynamic";
 import {
+  memo,
   type ReactNode,
   useCallback,
   useEffect,
+  useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -84,7 +87,9 @@ type Library = {
 };
 
 /** Opens storage and the session; closes everything on unmount. */
-function useLibraryConnection(onChanged: () => void) {
+function useLibraryConnection(
+  onSaved: (id: string, title: string | undefined) => void,
+) {
   const [library, setLibrary] = useState<Library | null>(null);
   const [problem, setProblem] = useState<ProblemKind | null>(null);
   const [blocked, setBlocked] = useState(false);
@@ -108,10 +113,11 @@ function useLibraryConnection(onChanged: () => void) {
         const idb = new IdbDocStore({ library: db });
         const store: DocStore = {
           load: (id) => idb.load(id),
-          // A saved title or snippet may change the list.
+          // The list cares only about titles; the root compares them, so
+          // ordinary typing never re-renders it.
           append: (id, record) =>
             idb.append(id, record).then((seq) => {
-              if (record.title !== undefined) onChanged();
+              onSaved(id, record.title);
               return seq;
             }),
           compact: (id, state, upTo) => idb.compact(id, state, upTo),
@@ -148,7 +154,7 @@ function useLibraryConnection(onChanged: () => void) {
       cancelled = true;
       close();
     };
-  }, [onChanged]);
+  }, [onSaved]);
 
   return { library, problem, blocked };
 }
@@ -156,8 +162,18 @@ function useLibraryConnection(onChanged: () => void) {
 export function LibraryRoot() {
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
-  const { library, problem, blocked } = useLibraryConnection(refresh);
   const [docs, setDocs] = useState<LibraryDocSummary[] | null>(null);
+  const docsRef = useRef(docs);
+  docsRef.current = docs;
+  const onSaved = useCallback(
+    (id: string, title: string | undefined) => {
+      if (title === undefined) return;
+      const listed = docsRef.current?.find((doc) => doc.id === id);
+      if (!listed || listed.title !== title) refresh();
+    },
+    [refresh],
+  );
+  const { library, problem, blocked } = useLibraryConnection(onSaved);
   const [current, setCurrent] = useState<string | null | "invalid">(null);
 
   // The editor chunk starts loading at once, as the sandbox does.
@@ -210,6 +226,11 @@ export function LibraryRoot() {
   const create = useCallback(async () => {
     if (!library) return;
     const { id } = await createLibraryDoc(library.db);
+    // Listed at once, so the open never flashes "not in this browser".
+    setDocs((current) => [
+      { id, title: "", modifiedAt: Date.now() },
+      ...(current ?? []),
+    ]);
     refresh();
     open(id);
   }, [library, open, refresh]);
@@ -358,7 +379,7 @@ const noop = () => () => {};
  * One open document: the lease banner above the editor. Holds its own
  * handle, so the lease is known before the editor chunk arrives.
  */
-function OpenDocument({
+const OpenDocument = memo(function OpenDocument({
   session,
   docId,
   readOnly,
@@ -373,7 +394,11 @@ function OpenDocument({
     setHandle(opened);
     return opened.release;
   }, [session, docId]);
-  const lease = handle ? session.lease(docId) : null;
+  // One control per handle: a new object each render would re-subscribe.
+  const lease = useMemo(
+    () => (handle ? session.lease(docId) : null),
+    [handle, session, docId],
+  );
   const state = useSyncExternalStore(
     handle?.subscribe ?? noop,
     () => handle?.getState() ?? null,
@@ -384,7 +409,13 @@ function OpenDocument({
   }, []);
 
   if (state?.error) {
-    return <LibraryProblem kind="not_in_browser" />;
+    return (
+      <LibraryProblem
+        kind={
+          state.error.code === "not_found" ? "not_in_browser" : "doc_unreadable"
+        }
+      />
+    );
   }
   return (
     <DocSessionProvider value={session}>
@@ -404,4 +435,4 @@ function OpenDocument({
       </div>
     </DocSessionProvider>
   );
-}
+});

@@ -24,21 +24,24 @@ since the previous tag.
   script host, `connect-src 'self'` and no referrer. `LIBRARY_HOST`
   gives the library its own origin once DNS exists.
 - **CI:** the library chunk group is fenced like the editor's
-  (`scripts/check-library-chunk-size.ts`), and the e2e dev server runs
-  with the library on.
+  (`scripts/check-library-chunk-size.ts`, measured on a build with the
+  library on), and the e2e dev server runs with the library on. A
+  production build with the library on and no `LIBRARY_HOST` fails: the
+  library never ships on the sandbox's origin.
 
 #### Changed
 
 - **Editor:** the heading filter keeps `history.state` when it updates
   the URL, and the read-only notice leaves "open in another tab" to the
-  library's banner. Editor chunk group +702 B gz (the library is the
-  editor's second importer; ledger line recorded).
+  library's banner. Editor chunk group +24 B gz (ledger line recorded);
+  a build with the library off ships none of it.
 
 **Deploy:** none. `bun run build` now also writes `.next/library-csp.json`;
 `scripts/deploy.sh` already moves it with `.next`. Later, for the
 library's own origin: DNS and a certificate for `my.tiny.docs.plus`, a
-Traefik route to Next, and `LIBRARY_HOST=my.tiny.docs.plus` in
-`ecosystem.config.cjs`.
+Traefik route to Next, and `LIBRARY_HOST=my.tiny.docs.plus` both in
+`.env.production` (the build refuses the flag without it) and in
+`ecosystem.config.cjs` (the server routes by it).
 
 ### Web library: one writer tab per document (W3)
 

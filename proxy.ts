@@ -18,8 +18,14 @@ import { routeLibrary } from "./lib/security/library-route";
 import { SITE_URL } from "./lib/site-config";
 
 let policy: string | null = null;
+let warned = false;
 
-/** The library's CSP, with the hashes the build computed (read once). */
+/**
+ * The library's CSP, with the hashes the build computed. Cached once the
+ * hashes are read; without them (a dev server, or a build that skipped
+ * `scripts/library-csp.ts`) it is rebuilt per request, and production
+ * allows no inline script at all and says so in the log.
+ */
 function libraryPolicy(): string {
   if (policy) return policy;
   let scriptHashes: string[] | null = null;
@@ -28,13 +34,20 @@ function libraryPolicy(): string {
       readFileSync(join(process.cwd(), ".next", LIBRARY_CSP_FILE), "utf8"),
     );
   } catch {
-    // A dev server, or a build without the step: no hashes.
+    scriptHashes = null;
   }
-  policy = buildLibraryContentSecurityPolicy({
+  const built = buildLibraryContentSecurityPolicy({
     nodeEnv: process.env.NODE_ENV,
     scriptHashes,
   });
-  return policy;
+  if (scriptHashes) policy = built;
+  else if (process.env.NODE_ENV === "production" && !warned) {
+    warned = true;
+    console.error(
+      `[library-csp] .next/${LIBRARY_CSP_FILE} is missing or malformed: My documents allows no inline script and won't start. Run bun scripts/library-csp.ts after next build.`,
+    );
+  }
+  return built;
 }
 
 export function proxy(request: NextRequest) {
