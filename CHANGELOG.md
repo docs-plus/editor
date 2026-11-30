@@ -9,6 +9,35 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop signing: Windows in two passes (P3.2)
+
+#### Changed
+
+- **Release:** Windows releases now sign everything they install, not
+  only the installer. electron-builder still never runs in a job with
+  signing credentials.
+  1. `package` builds the unpacked app, and a throwaway NSIS build
+     harvests the two binaries NSIS adds (`elevate.exe` and the
+     uninstaller) through electron-builder's sign hook
+     (`desktop/build/windows-sign-hook.mjs`).
+  2. `sign-windows-app` signs every unsigned `.exe` and `.dll` of the app,
+     plus those two.
+  3. `installer-windows`, with no secrets, builds the installer from the
+     signed folder. The hook swaps in the signed copies and refuses any
+     file that differs from the harvest. The job then installs the
+     installer and checks that every installed binary, the uninstaller
+     included, is validly signed.
+  4. `sign-installer` signs the installer.
+- **Release:** the signing jobs are now `sign-mac` (read-only token),
+  `sign-windows-app` and `sign-installer`. Only the two Windows jobs hold
+  an OIDC token.
+- **Release:** the update manifests are refreshed in `release`, and only
+  for files whose bytes changed. Unchanged files and their block maps
+  (Linux, every dry run) stay exactly as built.
+
+**Deploy:** none for the web app. A signed Windows release asks for one
+more approval (`sign-installer`), after the installer builds.
+
 ### Desktop signing steps (P3.2)
 
 #### Added

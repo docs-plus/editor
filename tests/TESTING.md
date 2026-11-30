@@ -775,12 +775,21 @@ Each client gets a unique identity token (`load-client-{i}-{docId}`).
   `refs/heads/main`. For signing (P3.2) it covers:
   - the all-or-none credential rule, with each credential missing on its own;
   - every signing step running only for its OS and only with credentials;
+  - Windows in two passes: the unpacked app and the harvested NSIS
+    binaries signed before the no-secrets installer build, which swaps
+    them in through `desktop/build/windows-sign-hook.mjs`, installs the
+    result and checks every installed binary
+    (`tests/unit/desktop/shell/windows-sign-hook.test.ts` covers the hook:
+    harvest, swap, and refusing a changed or unknown file);
+  - only the Windows signing jobs holding an OIDC token, `sign-mac`
+    read-only;
   - the Windows signing client fetched (pinned version and SHA-256,
     Microsoft Authenticode) before `azure/login`, the only Azure action;
   - the signer variables set only on tag runs;
   - the one entitlement;
-  - the update-manifest rewrite (sums, sizes, dropped block maps, an unknown
-    file failing);
+  - the update-manifest rewrite in `release`, only for files whose bytes
+    changed (sums, sizes, dropped block maps; unchanged files and their
+    block maps untouched; an unknown file failing);
   - on macOS only, the real signing script signing a tiny app inside a DMG
     ad hoc (about 15 s; skipped on Linux CI).
 
