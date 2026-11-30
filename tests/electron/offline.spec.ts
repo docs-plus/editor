@@ -1,9 +1,11 @@
 /**
  * The offline proof (plan §7; offline data-model audit; SEC-002): a whole
- * session (start, open the editor, type, quit) makes no request that leaves
- * the machine. Chromium's own net-log records every URL request, socket and
- * DNS lookup, so this catches what the page's CSP report can't: Hunspell
- * dictionary downloads (#100), proxy auto-detect, prefetches.
+ * session (start, open the editor, type, paste an embed and a remote image,
+ * quit) makes no request that leaves the machine. The embed and the image
+ * wait for a click that never comes (OF2). Chromium's own net-log records
+ * every URL request, socket and DNS lookup, so this catches what the page's
+ * CSP report can't: Hunspell dictionary downloads (#100), proxy
+ * auto-detect, prefetches, a frame the CSP allows (the embed hosts).
  *
  * There is no update check yet (P3.3), so the expected number of
  * non-loopback hosts is zero, apart from the allowlist below. The sync
@@ -13,12 +15,35 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 import { firstPage, HOCUS_PORT, launch, ROOT, startHocus } from "./helpers";
 import { nonLoopback, parseNetLog, scanNetLog } from "./netlog";
 
 const EDITOR = '.tiptap[contenteditable="true"]';
+const VIDEO = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+const PHOTO = "https://picsum.photos/id/10/400/300";
+
+/** Pastes as the clipboard would, at the caret. */
+async function paste(page: Page, data: Record<string, string>): Promise<void> {
+  await page
+    .locator(EDITOR)
+    .first()
+    .evaluate((editor, entries) => {
+      const clipboardData = new DataTransfer();
+      for (const [type, value] of Object.entries(entries)) {
+        clipboardData.setData(type, value);
+      }
+      editor.dispatchEvent(
+        new ClipboardEvent("paste", {
+          clipboardData,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }, data);
+}
+
 const RESULTS = join(ROOT, "test-results-electron");
 
 /**
@@ -64,6 +89,22 @@ test("a session from start to quit sends nothing off the machine", async () => {
   await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
   await page.locator(EDITOR).first().click();
   await page.keyboard.type("Offline check: a mispeled wrod and some text. ");
+  // An embed and a remote image, as a document carrying them would open:
+  // each draws a placeholder and loads nothing until the user asks.
+  await page.keyboard.press("Enter");
+  await paste(page, { "text/plain": VIDEO });
+  await page.keyboard.press("Enter");
+  await paste(page, {
+    "text/plain": PHOTO,
+    "text/html": `<img src="${PHOTO}" alt="A lake">`,
+  });
+  await expect(
+    page.getByRole("button", { name: "Load YouTube video from youtube.com" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("img", { name: "Image from picsum.photos: A lake" }),
+  ).toBeVisible();
+  await expect(page.locator(".tiptap iframe, .tiptap img")).toHaveCount(0);
   // Long enough for a spellcheck dictionary fetch or a prefetch to start.
   await page.waitForTimeout(5000);
   // A canary the log must show: one loopback request from main's network
@@ -107,4 +148,8 @@ test("a session from start to quit sends nothing off the machine", async () => {
   expect(unparsed).toEqual([]);
   // #100: no Hunspell dictionary host, ever (it isn't on any allowlist).
   expect(hosts.filter((host) => /(^|\.)gvt1\.com$/.test(host))).toEqual([]);
+  // OF2: neither the embed's nor the image's host.
+  expect(
+    hosts.filter((host) => /(^|\.)(youtube\.com|picsum\.photos)$/.test(host)),
+  ).toEqual([]);
 });

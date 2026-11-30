@@ -4,13 +4,19 @@ import { EditorPage } from "../helpers/editor-page";
 import { expect, test } from "./fixtures";
 
 /**
- * The editor's desktop seams (#99) in the desktop renderer over the dev
- * bridge: X posts as a static link card, with no request to X. (The Privacy
- * link is checked on the export, in desktop-seams.spec.ts.)
+ * The editor's desktop seams in the desktop renderer over the dev bridge:
+ * X posts as a static link card, with no request to X (#99), and embeds and
+ * remote images that wait for the user (OF2). (The Privacy link is checked
+ * on the export, in desktop-seams.spec.ts.)
  */
 
 const POST = "https://x.com/docsplus/status/1234567890123456789";
 const X_HOSTS = /^https?:\/\/([^/]*\.)?(x\.com|twitter\.com|twimg\.com)\//;
+const VIDEO = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+const PHOTO = "https://picsum.photos/id/10/400/300";
+
+/** Saves every open document now, as blur, hide and quit will. */
+const flush = (page: Page) => page.evaluate(() => window.__TINYDOCY_FLUSH?.());
 
 /** Every request the page makes, from before the first navigation. */
 function recordRequests(page: Page): string[] {
@@ -84,5 +90,68 @@ test.describe("desktop seams in the editor", () => {
     expect(
       await page.locator('script[src*="platform.twitter.com"]').count(),
     ).toBe(0);
+  });
+
+  test("a document with an embed and a remote image opens with no request off the app until Load", async ({
+    page,
+  }) => {
+    // Nothing may reach the internet: a request off the app is answered
+    // here, and recorded either way.
+    await page.route(/^https?:\/\/(?!(localhost|127\.0\.0\.1)[:/])/, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+    );
+    const editor = new EditorPage(page);
+    await page.goto(`/?doc=${crypto.randomUUID()}`);
+    await editor.waitForSync();
+    await page.evaluate(
+      ({ video, photo }) => {
+        const tiptap = window.__tiptap_editor;
+        tiptap?.commands.insertContentAt(tiptap.state.doc.content.size, [
+          { type: "youtube", attrs: { src: video } },
+          { type: "image", attrs: { src: photo, alt: "A lake" } },
+          { type: "paragraph" },
+        ]);
+      },
+      { video: VIDEO, photo: PHOTO },
+    );
+    await flush(page);
+
+    const origin = new URL(page.url()).origin;
+    const urls = recordRequests(page);
+    const offApp = () =>
+      urls.filter((url) => {
+        const { protocol } = new URL(url);
+        if (protocol === "data:" || protocol === "blob:") return false;
+        return new URL(url).origin !== origin;
+      });
+    await page.reload();
+    await editor.waitForSync();
+
+    const embed = page.locator('[data-remote-media="youtube"]');
+    const image = page.locator('[data-remote-media="image"]');
+    await expect(embed).toBeVisible();
+    await expect(embed.locator(".remote-media__title")).toHaveText(
+      "YouTube video",
+    );
+    await expect(image).toHaveAttribute(
+      "aria-label",
+      "Image from picsum.photos: A lake",
+    );
+    await expect(image.getByRole("button")).toHaveCount(0);
+    await expect(page.locator(".tiptap iframe, .tiptap img")).toHaveCount(0);
+    await page.waitForLoadState("networkidle");
+    // Long enough for a lazy frame or an idle prefetch to start.
+    await page.waitForTimeout(1500);
+    expect(offApp()).toEqual([]);
+
+    // Load is the user's choice: the kit's player replaces the card, and
+    // only then does a request leave for the embed's host.
+    await embed.getByRole("button", { name: "Load YouTube video" }).click();
+    await expect(page.locator(".tiptap iframe")).toHaveCount(1);
+    await expect(embed).toHaveCount(0);
+    await expect
+      .poll(() => [...new Set(offApp().map((url) => new URL(url).host))])
+      .toEqual(["www.youtube.com"]);
+    await expect(image).toBeVisible();
   });
 });
