@@ -72,7 +72,7 @@ since the previous tag.
   layer, which maps through edits). Hosts pass `comments` to
   `DocumentEditor`; nothing does yet (the desktop and web library need
   the document's lineage in the renderer), and a build without
-  `NEXT_PUBLIC_COMMENTS=on` drops the mount: editor chunk group +16 B gz
+  `NEXT_PUBLIC_COMMENTS=on` drops the mount: editor chunk group +18 B gz
   (ledger line recorded). With the flag on the mount measures +1,159 B
   gz (the D23 line was 420 B for `mountComments` alone).
 - **Safety:** the draft keeps a Yjs anchor pair, so a collaborator
