@@ -9,6 +9,20 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Live shares keep to their schema floor (P4.6)
+
+#### Added
+
+- **Sharing:** a live share stays readable by its oldest allowed client.
+  `lib/schema-names.ts` records the client schema that first knows each
+  node and mark (`textColor` and `fontSize` since 2). Hocus refuses names
+  above the share floor in share documents, and the `/s/` view keeps its
+  editor inside the floor: actions above it are off, a paste drops marks
+  the floor doesn't know, and any other local change that would add one
+  is filtered (changes from Yjs always pass). Today's floor knows every
+  name, so nothing changes yet; this is what keeps an older desktop from
+  freezing when a newer web build ships a new mark.
+
 ### Web share view `/s/[id]`, dark (P4.3, P4.3+)
 
 #### Added
