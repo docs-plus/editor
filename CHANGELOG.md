@@ -13,6 +13,29 @@ since the previous tag. An entry that changes the desktop app adds
 
 ## [Unreleased]
 
+### Product copy, the download share image and desktop JSON-LD (dark)
+
+#### Added
+
+- **Product register** in `lib/site-config.ts` (brand design §3.6, B7):
+  `PRIVACY_PROMISE` (the first-run sentences, verbatim), `PRODUCT_ANSWER`,
+  `PRODUCT_FEATURES`, `PRODUCT_PLATFORMS`, `PRODUCT_OPERATING_SYSTEMS` and
+  the `/download` title, description, headline and subhead (§3.5). A unit
+  test keeps the privacy sentence verbatim and the copy free of the words
+  the tone rules forbid.
+- **`/download` share image** (`lib/og/download-og-image.tsx`, §4.6):
+  1200 × 630 on paper, the mark at 120 px, the lockup with "by docs.plus"
+  in Inter (subset WOFF files and their OFL licence in `lib/og/fonts/`,
+  because Satori can't use `next/font`), the headline and the platforms
+  line. Not served yet: OB4's `/download` wires it in one line.
+- **With `NEXT_PUBLIC_PRODUCT_PAGES=1` only:** the JSON-LD graph gains the
+  desktop app as a `SoftwareApplication` (`/download#desktop`; no ratings or
+  reviews, so no rich result is expected), and `llms.txt` gains a "for your
+  computer" section with the product answer, links and facts.
+
+**Deploy:** none. Off by default, the live site's JSON-LD and `llms.txt`
+are unchanged.
+
 ### Releases page and feed (dark)
 
 #### Added
