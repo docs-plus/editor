@@ -14,6 +14,10 @@
  * forward) or one that is gone never replaces what this window shows.
  * Window tabs, Back and Forward come with the window chrome (P2.9a); until
  * then "open in a new tab" opens in this window.
+ *
+ * No Playground row yet: the desktop Playground is OB1's fixed teaching
+ * document (onboarding design §1.3, UX §4.5), not the sandbox's generator,
+ * whose remote images would break the offline rule.
  */
 import "./desktop-shell.css";
 

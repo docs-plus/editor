@@ -464,6 +464,9 @@ export const calls = {                           // renderer → main (ipcRender
   "index.moveItems":  { req: obj({ items: unique(arr(obj({ kind: oneOf(["doc", "folder"]), id: safeId }), 10_000)), folderId: nullable(safeId) }), res: MoveResult },
   …,
   "app.openWindow": { req: obj({ docId: uuid }), res: obj({ opened: bool }) },  // focus the holder, else a new window (deep-link checks, per-window budget)
+  "app.showDocument": { req: obj({ docId: uuid }), res: none },  // the window shows a document it holds; a reload or crash reopens it
+  "doc.rename":  { req: obj({ docId: uuid, title: str(200) }), res: obj({ forwarded: bool }) },  // G4: main forwards to the holder window (doc.renameRequested), 5 s
+  "doc.renamed": { req: obj({ requestId: int(1), ok: bool, code: opt(str(40)) }), res: none },  // only the window asked may answer
   "derive.next": { req: obj({ skip: arr(safeId, 500) }), res: DeriveJob | null },  // LK4a; main skips registry claims, remembers the id per window, one window runs the queue
   "derive.put":  { req: obj({ docId: safeId, atSeq: int(), rows: DerivedRows }), res: "ok" | "stale" | "gone" },  // SEC-003: only a handed-out or held id; offline revision §4.3 caps
   "dialog.import": …, "dialog.export": …, "restore.listDays": …, "restore.readDay": …,
@@ -474,6 +477,7 @@ export const calls = {                           // renderer → main (ipcRender
 export const events = {                          // main → renderer (webContents.send)
   "index.changed": obj({ rev: int(), changes: arr(IndexChange) }), "app.health": Health,  // at most one per second during a burst (index-fanout.ts, T22)
   "app.focusChanged": obj({ focused: bool }),     // any app window focused: the derive queue's duty cycle
+  "doc.renameRequested": obj({ requestId: int(1), docId: uuid, title: str(200) }),  // rename a document this window holds, answer with doc.renamed
   "app.flushRequested": obj({ reason: oneOf(["quit", "update"]) }), "app.menuIntent": …, "app.updateStatus": …,
   "prefs.changed": …,                             // broadcast to every window, so open documents update live
 } as const;

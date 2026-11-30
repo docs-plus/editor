@@ -9,6 +9,38 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: the library wiring's four gaps
+
+Follow-ups to the library in the packaged app. Editor chunk group: the
+status pill gains a `shell` placement (a few bytes in a lazy chunk; the
+web build is unchanged).
+
+#### Fixed
+
+- **Desktop:** renaming a document another window holds no longer fails
+  (and no longer brings that window forward). Main forwards the rename to
+  the holder (`doc.rename` → `doc.renameRequested` → `doc.renamed`), which
+  edits the title heading through its own session (G4). A holder that
+  closes, reloads or doesn't answer in 5 s fails the rename, and the
+  sidebar reverts it.
+- **Desktop:** after a reload or a renderer crash, a window reopens the
+  document it showed, not the one it was first opened for. The shell
+  reports each switch (`app.showDocument`, only for a document the window
+  holds), and main claims that document again for the new page.
+- **Desktop:** at 390 px the status pill over a list wrapped to four lines
+  and covered the sidebar's search field. It now sits at the bottom of the
+  main area on one line, above the Trash row while the sidebar is an
+  overlay.
+
+#### Not changed
+
+- **Desktop:** no Playground row yet. The desktop Playground is OB1's
+  fixed teaching document (onboarding design §1.3), not the sandbox's
+  generator, whose remote images would break the offline rule; the UX
+  spec now says so.
+
+**Deploy:** none.
+
 ### Links between documents LK4a: the derive queue runs in the packaged app
 
 The desktop app now derives Linked from, headings, title and snippet for
