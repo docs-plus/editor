@@ -52,6 +52,11 @@ export function IdentityRow({ bridge }: { bridge: TinydocyBridge }) {
   const errorId = useId();
   const colorLabelId = useId();
   const saving = useRef(false);
+  /** The latest change asked for while a save ran: saved right after it. */
+  const queued = useRef<IdentityValue | null>(null);
+  /** The stored identity, read by saves that finish after a re-render. */
+  const current = useRef<IdentityValue | null>(null);
+  current.current = identity;
 
   useEffect(() => {
     let live = true;
@@ -69,15 +74,20 @@ export function IdentityRow({ bridge }: { bridge: TinydocyBridge }) {
 
   if (!identity) return null;
 
-  const save = async (next: IdentityValue) => {
-    if (saving.current) return;
+  const save = async (next: IdentityValue): Promise<void> => {
+    if (saving.current) {
+      // A colour picked while the name's blur-save runs is kept, not lost.
+      queued.current = next;
+      return;
+    }
+    const stored = current.current ?? identity;
     const checked = normalizeName(next.name);
     if (!checked.ok) {
       setError(checked.error);
       return;
     }
-    if (checked.name === identity.name && next.color === identity.color) {
-      setDraft(identity.name);
+    if (checked.name === stored.name && next.color === stored.color) {
+      setDraft(stored.name);
       return;
     }
     saving.current = true;
@@ -91,13 +101,24 @@ export function IdentityRow({ bridge }: { bridge: TinydocyBridge }) {
         return;
       }
       saveUserIdentity(result.value);
+      current.current = result.value;
       setIdentity(result.value);
       setDraft(result.value.name);
       setError(null);
     } finally {
       saving.current = false;
+      const next = queued.current;
+      queued.current = null;
+      if (next) void save(next);
     }
   };
+
+  /** A swatch saves the colour with the name as typed, if that name is valid. */
+  const pickColor = (color: string) =>
+    void save({
+      name: normalizeName(draft).ok ? draft : identity.name,
+      color,
+    });
 
   return (
     <div className="st-row">
@@ -146,7 +167,7 @@ export function IdentityRow({ bridge }: { bridge: TinydocyBridge }) {
                 value={color}
                 checked={identity.color === color}
                 aria-label={COLOR_NAMES[index] ?? color}
-                onChange={() => void save({ name: identity.name, color })}
+                onChange={() => pickColor(color)}
               />
             </label>
           ))}

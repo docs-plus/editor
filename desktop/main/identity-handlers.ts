@@ -25,7 +25,7 @@ export function validIdentity(raw: unknown): IdentityValue | null {
 }
 
 /** `meta('identity')` as stored, or null when absent or invalid. */
-export function parseStoredIdentity(json: string | null): IdentityValue | null {
+export function parseIdentityJson(json: string | null): IdentityValue | null {
   if (json === null) return null;
   try {
     return validIdentity(JSON.parse(json));
@@ -42,7 +42,7 @@ type IdentityStorage = {
 export function createIdentityHandlers(storage: IdentityStorage) {
   return {
     async get(): Promise<IpcResult<IdentityValue | null>> {
-      return ok(parseStoredIdentity(await storage.read()));
+      return ok(parseIdentityJson(await storage.read()));
     },
     async set(raw: unknown): Promise<IpcResult<IdentityValue>> {
       const identity = validIdentity(raw);

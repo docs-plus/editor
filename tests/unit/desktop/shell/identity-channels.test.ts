@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 
 import { createDocHandlers } from "@/desktop/main/doc-handlers";
 import {
-  parseStoredIdentity,
+  parseIdentityJson,
   validIdentity,
 } from "@/desktop/main/identity-handlers";
 import { OpenDocRegistry } from "@/desktop/main/registry";
@@ -57,10 +57,10 @@ describe("the F2 rules in main", () => {
   });
 
   test("a stored value that no longer passes reads as null", () => {
-    expect(parseStoredIdentity(null)).toBeNull();
-    expect(parseStoredIdentity("{")).toBeNull();
-    expect(parseStoredIdentity('{"name":"","color":"#E57373"}')).toBeNull();
-    expect(parseStoredIdentity('{"name":"Ana","color":"#E57373"}')).toEqual({
+    expect(parseIdentityJson(null)).toBeNull();
+    expect(parseIdentityJson("{")).toBeNull();
+    expect(parseIdentityJson('{"name":"","color":"#E57373"}')).toBeNull();
+    expect(parseIdentityJson('{"name":"Ana","color":"#E57373"}')).toEqual({
       name: "Ana",
       color: "#E57373",
     });
