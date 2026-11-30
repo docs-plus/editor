@@ -53,6 +53,7 @@ import {
   applyTransaction,
   type SuggestionView,
   suggestableText,
+  suggestionOf,
   undoManagerOf,
   viewSuggestion,
 } from "@/lib/comments/suggestion";
@@ -126,8 +127,11 @@ export interface CommentsController {
    * change is off (it spans blocks, or is longer than a quote).
    */
   suggestable(range: CommentRange): ReturnType<typeof suggestableText>;
-  /** Whether `tid`'s suggestion can be applied now, and over formatting. */
-  suggestion(tid: Id): SuggestionView;
+  /**
+   * Whether `tid`'s suggestion can be applied now, over formatting, and
+   * whether the editor takes edits at all (Apply shows only then).
+   */
+  suggestion(tid: Id): SuggestionView & { editable: boolean };
   /**
    * Apply (§9.2): the range becomes the suggestion in one transaction
    * inside the editor's undo, then the thread is resolved as applied. The
@@ -468,20 +472,30 @@ export function attachComments({
 
     suggestion(tid) {
       const head = store.map.get(threadKey(tid)) as ThreadHead | undefined;
-      if (!head || detached.has(tid)) return { fresh: false, formatted: false };
-      return viewSuggestion(editor.state.doc, tracker.ranges.get(tid), head);
+      if (!head || detached.has(tid)) {
+        return { fresh: false, formatted: false, editable: false };
+      }
+      return {
+        ...viewSuggestion(editor.state.doc, tracker.ranges.get(tid), head),
+        editable: editor.isEditable,
+      };
     },
 
     applySuggestion(tid) {
       const head = store.map.get(threadKey(tid)) as ThreadHead | undefined;
       const range = tracker.ranges.get(tid);
-      if (!head?.sg || !range || detached.has(tid)) {
+      // Read from the shared map: only a suggestion that passes the same
+      // rule as the server's entry check is ever written into the text.
+      const sg = suggestionOf(head);
+      if (!sg || !range || detached.has(tid)) {
         return { ok: false, reason: "missing" };
       }
       if (!canComment() || !editor.isEditable) {
         return { ok: false, reason: "not-allowed" };
       }
-      if (!viewSuggestion(editor.state.doc, range, head).fresh) {
+      // Resolved already (applied here or elsewhere, or by hand).
+      if (!isOpen(tid)) return { ok: false, reason: "resolved" };
+      if (!viewSuggestion(editor.state.doc, range, head as ThreadHead).fresh) {
         return { ok: false, reason: "stale" };
       }
       const blocked = store.writable(tid);
@@ -489,7 +503,7 @@ export function attachComments({
       const before = editor.state.doc;
       const manager = undoManagerOf(editor.state);
       manager?.stopCapturing();
-      editor.view.dispatch(applyTransaction(editor.state, tid, range, head.sg));
+      editor.view.dispatch(applyTransaction(editor.state, tid, range, sg));
       manager?.stopCapturing();
       // `WriteGate` drops a local change it refuses: nothing was applied.
       if (editor.state.doc === before) {

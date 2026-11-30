@@ -18,7 +18,7 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
 
 import type { CommentRange } from "@/lib/comments/anchors";
-import { cleanQuote } from "@/lib/comments/clean";
+import { cleanLine, cleanQuote } from "@/lib/comments/clean";
 import { CLIENT_LIMITS } from "@/lib/comments/limits";
 import type { Id, ThreadHead } from "@/lib/comments/model";
 
@@ -50,15 +50,34 @@ export function suggestableText(
   if (!$from.parent.isTextblock || !$from.sameParent($to)) {
     return { ok: false, reason: "spans" };
   }
-  const text = doc.textBetween(from, to);
+  // As `quoteOf` reads it: a leaf (a hard break) is a space.
+  const text = doc.textBetween(from, to, " ", " ");
   if (text.length > CLIENT_LIMITS.quote) return { ok: false, reason: "long" };
   return { ok: true, text };
+}
+
+/**
+ * The head's suggestion when it is one this version would write: a
+ * non-empty single clean line within the limit (entry-check's rule for
+ * `sg`). Anything else in the shared map is no suggestion at all.
+ */
+export function suggestionOf(head: ThreadHead | undefined): string | null {
+  const sg: unknown = head?.sg;
+  return typeof sg === "string" &&
+    sg !== "" &&
+    sg.length <= CLIENT_LIMITS.suggestion &&
+    cleanLine(sg) === sg
+    ? sg
+    : null;
 }
 
 export interface SuggestionView {
   /** Apply would replace exactly the text the suggestion was made on. */
   fresh: boolean;
-  /** The range has marks the plain-text replacement drops. */
+  /**
+   * The plain-text replacement drops something: marks, or a non-text
+   * inline node (a hard break, an inline image).
+   */
   formatted: boolean;
 }
 
@@ -68,14 +87,16 @@ export function viewSuggestion(
   range: CommentRange | undefined,
   head: ThreadHead,
 ): SuggestionView {
-  if (!head.sg || !range || range.to > doc.content.size) {
+  if (!suggestionOf(head) || !range || range.to > doc.content.size) {
     return { fresh: false, formatted: false };
   }
   const text = suggestableText(doc, range);
   const fresh = text.ok && cleanQuote(text.text) === head.q;
   let formatted = false;
   doc.nodesBetween(range.from, range.to, (node) => {
-    if (node.isText && node.marks.length > 0) formatted = true;
+    if (node.isInline && (!node.isText || node.marks.length > 0)) {
+      formatted = true;
+    }
     return !formatted;
   });
   return { fresh, formatted };

@@ -51,7 +51,9 @@ export type CommentRefusal =
   /** A thread from a newer TinyDocy: read-only here. */
   | "newer"
   /** A suggestion whose text changed since it was made (§9.2). */
-  | "stale";
+  | "stale"
+  /** Apply on a thread already resolved (applied, or by hand). */
+  | "resolved";
 
 export type CommentResult<T = object> =
   | ({ ok: true } & T)

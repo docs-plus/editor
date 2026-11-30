@@ -13,8 +13,8 @@ import {
 } from "@/extensions/comments/comments-controller";
 import { COMMENTS_DEPS } from "@/extensions/comments/comments-deps";
 import { DecorationHost } from "@/extensions/decoration-host/decoration-host";
-import type { Status } from "@/lib/comments/model";
-import { suggestableText } from "@/lib/comments/suggestion";
+import type { Status, ThreadHead } from "@/lib/comments/model";
+import { suggestableText, suggestionOf } from "@/lib/comments/suggestion";
 
 import {
   type CollabEditorFixture,
@@ -106,7 +106,11 @@ describe("suggested replacement", () => {
   it("Apply replaces the text in one undo step, re-anchors and resolves as applied", async () => {
     const { f, ctl } = setup();
     const tid = suggest(ctl);
-    expect(ctl.suggestion(tid)).toEqual({ fresh: true, formatted: false });
+    expect(ctl.suggestion(tid)).toEqual({
+      fresh: true,
+      formatted: false,
+      editable: true,
+    });
     const applied = ctl.applySuggestion(tid);
     expect(applied.ok).toBe(true);
     expect(text(f)).toContain("hello there");
@@ -162,7 +166,11 @@ describe("suggested replacement", () => {
     const { f, ctl } = setup();
     f.editor.chain().setTextSelection(WORLD).toggleBold().run();
     const tid = suggest(ctl);
-    expect(ctl.suggestion(tid)).toEqual({ fresh: true, formatted: true });
+    expect(ctl.suggestion(tid)).toEqual({
+      fresh: true,
+      formatted: true,
+      editable: true,
+    });
     expect(ctl.applySuggestion(tid).ok).toBe(true);
     let bold = false;
     f.editor.state.doc.descendants((node) => {
@@ -175,10 +183,54 @@ describe("suggested replacement", () => {
     const { f, ctl } = setup();
     const tid = suggest(ctl);
     f.editor.setEditable(false);
+    expect(ctl.suggestion(tid).editable).toBe(false);
     expect(ctl.applySuggestion(tid)).toEqual({
       ok: false,
       reason: "not-allowed",
     });
+    expect(text(f)).toContain("hello world");
+  });
+
+  it("a hard break in the range reads as a space and counts as formatting", () => {
+    const { f, ctl } = setup();
+    // "hello wo<br>rld": the break sits inside the commented range.
+    f.editor.chain().setTextSelection(16).setHardBreak().run();
+    const range = { from: 14, to: 20 };
+    expect(ctl.suggestable(range)).toEqual({ ok: true, text: "wo rld" });
+    const result = ctl.createFromSelection("Join it", range, "world");
+    if (!result.ok) throw new Error(result.reason);
+    const thread = ctl.getSnapshot().threads.find((t) => t.tid === result.tid);
+    expect(thread?.head.q).toBe("wo rld");
+    // Apply would drop the break: the card warns first.
+    expect(ctl.suggestion(result.tid)).toMatchObject({
+      fresh: true,
+      formatted: true,
+    });
+  });
+
+  it("a head whose sg the entry check would refuse is no suggestion", () => {
+    const { f, ctl } = setup();
+    const tid = suggest(ctl);
+    const map = f.client.getMap("comments");
+    for (const sg of ["two\nlines", "", "x".repeat(2_001), 42, "  padded  "]) {
+      map.set(`t:${tid}`, { ...(map.get(`t:${tid}`) as object), sg });
+      expect(ctl.suggestion(tid).fresh).toBe(false);
+      expect(ctl.applySuggestion(tid)).toEqual({
+        ok: false,
+        reason: "missing",
+      });
+    }
+    expect(text(f)).toContain("hello world");
+    expect(
+      suggestionOf({ ...(map.get(`t:${tid}`) as ThreadHead), sg: "ok" }),
+    ).toBe("ok");
+  });
+
+  it("refuses Apply on a thread already resolved", () => {
+    const { f, ctl } = setup();
+    const tid = suggest(ctl);
+    ctl.store.setResolved(tid, true);
+    expect(ctl.applySuggestion(tid)).toEqual({ ok: false, reason: "resolved" });
     expect(text(f)).toContain("hello world");
   });
 });

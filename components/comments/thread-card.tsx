@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import type { CommentsController } from "@/extensions/comments/comments-controller";
 import { type Id, isDeletedMessage } from "@/lib/comments/model";
+import { suggestionOf } from "@/lib/comments/suggestion";
 import type { Thread, ThreadMessage } from "@/lib/comments/threads";
 
 import { CommentField } from "./comment-field";
@@ -178,6 +179,8 @@ function Suggestion({
 }) {
   const view = canApply ? ctx.controller.suggestion(tid) : null;
   const stale = view !== null && !view.fresh;
+  // Apply is a text edit: only where the editor takes edits.
+  const showApply = canApply && view?.editable === true;
   const apply = () => {
     const result = ctx.controller.applySuggestion(tid);
     if (result.ok) ctx.pill(COMMENT_COPY.appliedPill, result.undo);
@@ -197,7 +200,7 @@ function Suggestion({
       {view?.formatted && !stale && (
         <p className="cm-muted">{COMMENT_COPY.replacesFormatting}</p>
       )}
-      {canApply && (
+      {showApply && (
         <Button
           size="xs"
           variant="outline"
@@ -240,6 +243,8 @@ export function ThreadCard({
   const expanded = active || variant === "panel";
   const messages = expanded ? thread.messages : thread.messages.slice(0, 1);
   const label = threadLabel(head.au.n, head.q, replies);
+  // Only a suggestion that passes the entry check's rule is shown.
+  const suggestion = suggestionOf(head);
 
   const resolve = (next: boolean) => {
     const result = ctx.controller.store.setResolved(tid, next);
@@ -310,11 +315,11 @@ export function ThreadCard({
                   )}
             </p>
           )}
-          {head.sg !== undefined && (
+          {suggestion !== null && (
             <Suggestion
               tid={tid}
               quote={head.q}
-              suggestion={head.sg}
+              suggestion={suggestion}
               canApply={expanded && ctx.canWrite && !resolved && !detached}
               ctx={ctx}
             />

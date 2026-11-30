@@ -77,6 +77,7 @@ export const COMMENT_COPY = {
   stale: "The text has changed since this suggestion. Edit it by hand.",
   replacesFormatting: "Replaces formatting in this range.",
   appliedPill: "Suggestion applied.",
+  alreadyResolved: "This comment is already resolved.",
 } as const;
 
 /** "Applied by Ana" (§11.10): a thread resolved by Apply. */
@@ -145,6 +146,8 @@ export function refusalCopy(reason: CommentRefusal): string {
       return COMMENT_COPY.viewLink;
     case "stale":
       return COMMENT_COPY.stale;
+    case "resolved":
+      return COMMENT_COPY.alreadyResolved;
   }
 }
 
