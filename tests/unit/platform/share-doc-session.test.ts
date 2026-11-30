@@ -1,0 +1,201 @@
+/**
+ * The `/s/` view's session keeps the share server's client contract
+ * (plan §6, as built): `share_unavailable` and `busy` retry with backoff,
+ * `view_only` rejoins read-only with `auth_view`, end reasons and an
+ * outdated client stop for good.
+ */
+import { describe, expect, it } from "bun:test";
+import { EventEmitter } from "node:events";
+
+import {
+  CLIENT_OUTDATED_REASON,
+  createShareSession,
+  RETRY_MAX_MS,
+  retryDelay,
+  type ShareProvider,
+} from "@/lib/platform/web/share-doc-session";
+import { CLIENT_OUTDATED_REASON as GATE_REASON } from "@/lib/security/client-schema-gate";
+import type { ShareEndReason } from "@/lib/sharing/share-reasons";
+
+const ID = "7f3a2c1e-9b4d-4e8f-a1b2-c3d4e5f6a7b8";
+const TOKENS = { role: "edit", token: "EDIT", viewToken: "VIEW" } as const;
+
+function setup(
+  tokens:
+    | typeof TOKENS
+    | { role: "view"; token: string; viewToken: string } = TOKENS,
+) {
+  const events = new EventEmitter();
+  const calls: string[] = [];
+  const timers: { run: () => void; ms: number }[] = [];
+  let getToken: () => string = () => "";
+  const provider = {
+    on: (event: string, listener: (...args: unknown[]) => void) => {
+      events.on(event, listener);
+      return provider;
+    },
+    connect: async () => {
+      calls.push(`connect:${getToken()}`);
+    },
+    disconnect: () => {
+      calls.push("disconnect");
+    },
+    destroy: () => calls.push("destroy"),
+    isSynced: false,
+    hasUnsyncedChanges: false,
+  } as unknown as ShareProvider;
+  const share = createShareSession({
+    wsUrl: "ws://127.0.0.1:4511",
+    shareId: ID,
+    tokens,
+    random: () => 1,
+    setTimer: (run, ms) => {
+      timers.push({ run, ms });
+      return () => {};
+    },
+    createProvider: (options) => {
+      getToken = options.token;
+      expect(options.name).toBe(`share:${ID}`);
+      expect(options.url).toContain("schema=");
+      return provider;
+    },
+  });
+  const handle = share.session.open(share.docId);
+  return { share, handle, events, calls, timers, token: () => getToken() };
+}
+
+describe("createShareSession", () => {
+  it("connects with the link's token and turns ready on the first sync", () => {
+    const { share, handle, events, token } = setup();
+    expect(token()).toBe("EDIT");
+    expect(handle.getState().ready).toBe(false);
+    events.emit("authenticated", { scope: "read-write" });
+    events.emit("synced", {});
+    expect(handle.getState()).toMatchObject({
+      ready: true,
+      authoritative: true,
+      readOnlyReason: null,
+    });
+    expect(share.getConnection()).toEqual({ kind: "live", readOnly: false });
+  });
+
+  it("a view link is read-only from the start", () => {
+    const { handle, events } = setup({
+      role: "view",
+      token: "VIEW",
+      viewToken: "VIEW",
+    });
+    events.emit("authenticated", { scope: "readonly" });
+    events.emit("synced", {});
+    expect(handle.getState().readOnlyReason).toBe("view_only");
+  });
+
+  it("retries share_unavailable and busy with growing backoff, never giving up", () => {
+    const { share, events, timers, calls } = setup();
+    for (let i = 0; i < 6; i++)
+      events.emit("authenticationFailed", {
+        reason: i % 2 ? "busy" : "share_unavailable",
+      });
+    expect(timers.map((t) => t.ms)).toEqual([
+      2000, 4000, 8000, 16000, 30000, 30000,
+    ]);
+    expect(share.getConnection()).toMatchObject({ kind: "retrying" });
+    timers[0].run();
+    expect(calls.at(-1)).toBe("connect:EDIT");
+    // A success resets the backoff.
+    events.emit("authenticated", { scope: "read-write" });
+    events.emit("authenticationFailed", { reason: "share_unavailable" });
+    expect(timers.at(-1)?.ms).toBe(2000);
+  });
+
+  it("view_only rejoins once with auth_view, read-only", () => {
+    const { share, handle, events, timers, calls, token } = setup();
+    events.emit("authenticationFailed", { reason: "view_only" });
+    expect(token()).toBe("VIEW");
+    expect(timers.at(-1)?.ms).toBe(0);
+    timers.at(-1)?.run();
+    expect(calls.at(-1)).toBe("connect:VIEW");
+    expect(handle.getState().readOnlyReason).toBe("view_only");
+    expect(share.getConnection()).toEqual({ kind: "connecting" });
+  });
+
+  for (const reason of [
+    "sharing_stopped",
+    "link_reset",
+    "expired",
+    "removed",
+  ]) {
+    it(`${reason} is terminal: read-only, disconnected, no retry`, () => {
+      const { share, handle, events, timers, calls } = setup();
+      events.emit("authenticated", { scope: "read-write" });
+      events.emit("authenticationFailed", { reason });
+      expect(share.getConnection()).toEqual({
+        kind: "ended",
+        reason: reason as ShareEndReason,
+      });
+      expect(handle.getState().readOnlyReason).toBe("view_only");
+      expect(calls.at(-1)).toBe("disconnect");
+      events.emit("authenticationFailed", { reason: "share_unavailable" });
+      expect(timers).toEqual([]);
+    });
+  }
+
+  it("an outdated client stops; an unknown refusal stops too", () => {
+    const outdated = setup();
+    outdated.events.emit("authenticationFailed", {
+      reason: CLIENT_OUTDATED_REASON,
+    });
+    expect(outdated.share.getConnection()).toEqual({ kind: "outdated" });
+    const other = setup();
+    other.events.emit("authenticationFailed", { reason: "something_new" });
+    expect(other.share.getConnection()).toEqual({
+      kind: "refused",
+      reason: "something_new",
+    });
+  });
+
+  it("opens only its own document", () => {
+    const { share } = setup();
+    expect(() => share.session.open("playground")).toThrow();
+  });
+
+  it("matches the server gate's outdated reason", () => {
+    expect(CLIENT_OUTDATED_REASON).toBe(GATE_REASON);
+  });
+});
+
+describe("retryDelay", () => {
+  it("doubles from 2 s to the 30 s cap, jittered down to half", () => {
+    expect(retryDelay(0, () => 1)).toBe(2000);
+    expect(retryDelay(0, () => 0)).toBe(1000);
+    expect(retryDelay(10, () => 1)).toBe(RETRY_MAX_MS);
+  });
+});
+
+describe("a close from the server", () => {
+  it("rejoins after a backoff, ignoring the closes its own reconnect causes", () => {
+    const { share, events, timers, calls } = setup();
+    events.emit("authenticated", { scope: "read-write" });
+    events.emit("close", { event: { code: 1000, reason: "" } });
+    expect(share.getConnection()).toEqual({ kind: "connecting" });
+    expect(timers.map((t) => t.ms)).toEqual([2000]);
+    // The disconnect it ran may echo a close: no second timer.
+    events.emit("close", { event: { code: 1000, reason: "" } });
+    expect(timers).toHaveLength(1);
+    timers[0].run();
+    expect(calls.at(-1)).toBe("connect:EDIT");
+    // The server now says why.
+    events.emit("authenticationFailed", { reason: "sharing_stopped" });
+    expect(share.getConnection()).toEqual({
+      kind: "ended",
+      reason: "sharing_stopped",
+    });
+  });
+
+  it("does nothing once stopped", () => {
+    const { events, timers } = setup();
+    events.emit("authenticationFailed", { reason: "removed" });
+    events.emit("close", { event: { code: 1000, reason: "" } });
+    expect(timers).toEqual([]);
+  });
+});
