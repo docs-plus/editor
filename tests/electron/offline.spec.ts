@@ -3,7 +3,9 @@
  * session (start, open the editor, type, quit) makes no request that leaves
  * the machine. Chromium's own net-log records every URL request, socket and
  * DNS lookup, so this catches what the page's CSP report can't: Hunspell
- * dictionary downloads (#100), proxy auto-detect, prefetches.
+ * dictionary downloads (#100: on Linux spellcheck is on, with the bundled
+ * dictionary, and the spec requires it loaded), proxy auto-detect,
+ * prefetches.
  *
  * There is no update check yet (P3.3), so the expected number of
  * non-loopback hosts is zero, apart from the allowlist below. The sync
@@ -15,7 +17,15 @@ import { join } from "node:path";
 
 import { expect, test } from "@playwright/test";
 
-import { firstPage, HOCUS_PORT, launch, ROOT, startHocus } from "./helpers";
+import {
+  diagnostics,
+  firstPage,
+  HOCUS_PORT,
+  launch,
+  ROOT,
+  startHocus,
+  waitForEvent,
+} from "./helpers";
 import { nonLoopback, parseNetLog, scanNetLog } from "./netlog";
 
 const EDITOR = '.tiptap[contenteditable="true"]';
@@ -72,6 +82,19 @@ test("a session from start to quit sends nothing off the machine", async () => {
     await net.fetch(`http://127.0.0.1:${port}/`).catch(() => undefined);
   }, HOCUS_PORT);
 
+  // #100: spellcheck is on. On Linux the bundled dictionary loaded (it
+  // logs before the first window, so read main's ring, not stdout).
+  if (process.platform === "linux")
+    await waitForEvent(
+      app,
+      "spellcheck_dictionary_ready",
+      (e) => e.language === "en-US",
+      10_000,
+    );
+  const spellcheck = (await diagnostics(app)).filter((e) =>
+    e.event.startsWith("spellcheck_"),
+  );
+
   // Quit through the app so Chromium closes the net-log cleanly.
   await app.evaluate(({ app: electronApp }) => {
     setTimeout(() => electronApp.quit(), 0);
@@ -107,4 +130,10 @@ test("a session from start to quit sends nothing off the machine", async () => {
   expect(unparsed).toEqual([]);
   // #100: no Hunspell dictionary host, ever (it isn't on any allowlist).
   expect(hosts.filter((host) => /(^|\.)gvt1\.com$/.test(host))).toEqual([]);
+  // ...while spellcheck is on, and no OS tried a download (not even to the
+  // closed loopback URL), copied nothing short or failed a setup step.
+  console.log(`[spellcheck] ${process.platform}`, JSON.stringify(spellcheck));
+  expect(
+    spellcheck.filter((e) => e.event !== "spellcheck_dictionary_ready"),
+  ).toEqual([]);
 });
