@@ -1100,6 +1100,8 @@ The `linkIcon` resolver (sync) decides the link's icon from the renderer's index
 > - **Layout (LK4, prototype):** the section after the last block, inside the page card; the toggle is `button[aria-expanded]` inside the `h2`, in the normal Tab order; expanded rows are links: the source title in bold, "› Heading", then up to two lines of `context` with the link text bold. Expanding is instant (no animation).
 > - **Freshness across windows:** `BroadcastChannel('tinydocy-links')`. Duplicate copies the source's `links` rows.
 
+> **Built (LK4 part 2, `feat/lk4-linked-from`):** `components/library/linked-from.tsx` (shared; rows grouped by source section, link text bold in the context, a link under the title shows no "› Heading", links from the document to itself don't count), placed by the desktop shell inside the page card through a portal into `.document-editor-content` (`components/desktop/desktop-linked-from.tsx`; the scroll-past-end space moves below the section), so the editor chunk is unchanged. Reads go through the `BacklinkSource` port (`lib/platform/backlinks.ts`): `index.backlinks` on desktop, whose engine query now returns `src_title` and `src_heading` (from `doc_headings`), newest opened first, at most 2,000 rows. Freshness is the index's change feed (a `derive.put` changes its source document), trailing 1 s, rather than a `BroadcastChannel`. **Not built here:** Links to This Document (⋯ and the palette), the ⋯ status popover row, and the web library's `links` store reader (W-series).
+
 **Query:**
 ```sql
 SELECT src_doc_id, src_toc_id, text, context FROM links WHERE target_key = ?

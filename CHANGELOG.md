@@ -9,6 +9,25 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Linked from (LK4, part 2)
+
+#### Added
+
+- **Linked from (desktop):** after a document's last block, inside its
+  page card, a collapsed "Linked from 3 documents" row lists the
+  documents that link to it, including ones never opened (the derive
+  queue's rows): each section's title, "› Heading" and two lines of
+  context with the link text in bold. Activating a row opens that
+  document at the section. The list updates about a second after a link
+  changes in any window, and it is hidden when nothing links here.
+- **Desktop IPC:** `index.backlinks` (`{ linkKey }`, 32 hex) reads the
+  engine's `backlinks` query, which now also returns each source's title
+  and section heading, newest opened first, capped at 2,000 rows.
+- The section lives in the desktop shell and the library components, so
+  the web build and the editor chunk are unchanged.
+
+**Deploy:** none.
+
 ### Link card for document links (LK4, part 1)
 
 #### Added
