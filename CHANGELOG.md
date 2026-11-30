@@ -115,6 +115,83 @@ are unchanged.
 labels `desktop`, `beta-feedback` and `desktop-release`, enable private
 vulnerability reporting, and fill in the `SECURITY.md` contact and the
 runbook's names and renewal dates.
+### Desktop release checksums and the web release record (B3)
+
+#### Added
+
+- **Release:** the desktop release job writes `SHA256SUMS` (SHA-256 hex,
+  `sha256sum` format) next to the installers and checks it, failing on an
+  empty folder, a subdirectory or a symbolic link, and the
+  provenance and SBOM attestations now cover exactly the files it lists.
+  People can compare the sums with `shasum -a 256`; electron-updater's
+  `latest*.yml` only carries base64 SHA-512.
+- **Release:** `scripts/desktop-web-release.ts` turns a downloaded release
+  folder into `lib/desktop-release.json`, the download page's record (brand
+  spec §4.2). It lists only the installers (DMG, NSIS, deb, AppImage) with
+  their sizes, sums and feed URLs. Each name must be exactly the version's
+  electron-builder name (a stable `1.0.0` never takes `1.0.0-beta.1`
+  files), all five installers must be present unless `--allow-partial` is
+  passed, and it refuses a checksum mismatch, a missing file, a symbolic
+  link, CRLF sums, an impossible date, a dry run or an internal build. It
+  keeps the hand-edited `notice` and `requirements` after checking their
+  shape. The types live in
+  `lib/desktop-release.ts`, which nothing in the web build imports yet.
+
+**Deploy:** none.
+
+### Desktop release workflow (P3.1)
+
+#### Added
+
+- **CI:** `.github/workflows/release-desktop.yml` builds the desktop
+  installers for a `desktop-vX.Y.Z[-beta.N|-internal.N]` tag on `main`.
+  The renderer is exported once on Linux with a SHA-256 manifest that each
+  package leg (macOS arm64 and x64 DMGs, Windows NSIS, Linux deb and
+  AppImage) checks before staging; the tag names the app version. Builds
+  run with no secrets. A signing job in the `desktop-release` environment
+  (owner approval) installs and checks out nothing; until signing lands
+  (P3.2) it passes the files on and the run says "unsigned", and it fails
+  closed if credentials are set before the signing steps exist. Tag runs
+  attest build provenance and the SBOM (`actions/attest-build-provenance`,
+  `actions/attest-sbom`). A manual run is a dry run: version
+  `0.0.0-dryrun.<run>`, unsigned, no environment, no attestations.
+- **Supply chain:** `scripts/desktop-sbom.ts` writes a CycloneDX 1.6 SBOM
+  from `bun.lock` (the production dependency closure plus the Electron
+  runtime, with `bun patch` files noted); `scripts/sha256-manifest.ts`
+  writes and checks `sha256sum`-format folder manifests.
+- **Tests:** a job that uses secrets must name an environment and install
+  nothing (`workflow-permissions.test.ts`), and
+  `release-desktop-workflow.test.ts` pins that `desktop-v*` tags never
+  start the web release and `v*` tags never start the desktop release.
+
+- **Supply chain:** the release workflow installs Bun without the Actions
+  cache, compares the renderer manifest with a hash passed between jobs
+  (not one inside the same artifact), downloads each artifact by name, and
+  checks the tag against the SHA of `refs/heads/main`. No workflow may put a
+  secret in its top-level `env` or `defaults`, which every job (including
+  the ones that install) inherits. The secrets rule is
+  an allowlist: a job with secrets or an environment may use only
+  `actions/download-artifact` and `actions/upload-artifact`, no container
+  or service containers, and none of a list of shell installs (Bun,
+  Node, pip, system package managers, `dotnet tool`, `nuget`,
+  `Install-Module`, piped `curl | sh`). `secrets['X']` and
+  `toJSON(secrets)` count as using secrets.
+
+**Deploy:** none for the web app. Tag releases are unsigned until P3.2.
+Before the first desktop tag, the owner creates:
+- the `desktop-release` environment, with the owner as required reviewer
+  and deployment branches and tags set to "Selected" with only the tag rule
+  `desktop-v*`;
+- a tag ruleset that lets only the owner create, update or delete
+  `desktop-v*` tags.
+
+Anything that verifies a release's attestations (the feed publish in P3.3,
+the release runbook) must pin `--signer-workflow
+docs-plus/editor/.github/workflows/release-desktop.yml`, `--source-ref
+refs/tags/desktop-v<version>` and `--source-digest <the tag's commit>`, and
+pass `--deny-self-hosted-runners`, because a branch copy of the workflow can
+also mint attestations. Attestation runs in its own job, on tag runs only,
+so a dry run never holds an id-token.
 
 ### Tiptap 3.35.1, with the patches carried over
 
