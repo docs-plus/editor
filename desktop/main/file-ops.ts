@@ -84,11 +84,14 @@ export type BackupInfo =
   | { title: string; fileDate: number };
 
 /** The backup sheet's message: the header's date is "from", a file date is only "dated". */
-export function backupMessage(info: BackupInfo): string {
+export function backupMessage(
+  info: BackupInfo,
+  now: number = Date.now(),
+): string {
   const title = info.title || "Untitled";
   return "savedAt" in info
-    ? `This is a backup of “${title}” from ${shortDate(info.savedAt)}.`
-    : `This is a backup of “${title}” (file dated ${shortDate(info.fileDate)}).`;
+    ? `This is a backup of “${title}” from ${shortDate(info.savedAt, now)}.`
+    : `This is a backup of “${title}” (file dated ${shortDate(info.fileDate, now)}).`;
 }
 
 export type FileOpsDeps = {
@@ -185,10 +188,30 @@ const MONTHS = [
   "Dec",
 ];
 
-/** "12 Nov" (UX §5.4 copy), in local time. */
-export function shortDate(ms: number): string {
+/** "12 Nov" (UX §5.4 copy), in local time; "12 Nov 2025" outside `now`'s year. */
+export function shortDate(ms: number, now: number = Date.now()): string {
   const date = new Date(ms);
-  return `${date.getDate()} ${MONTHS[date.getMonth()]}`;
+  const day = `${date.getDate()} ${MONTHS[date.getMonth()]}`;
+  return date.getFullYear() === new Date(now).getFullYear()
+    ? day
+    : `${day} ${date.getFullYear()}`;
+}
+
+/** No TinyDocy file predates this; a header date before it is not believed. */
+const EARLIEST_SAVE = Date.UTC(2025, 0, 1);
+/** A clock a little ahead is fine; a header date further ahead is not. */
+const FUTURE_SLACK_MS = 24 * 60 * 60 * 1000;
+
+/** A header's `savedAt` worth showing as the backup's date, else null. */
+export function plausibleSavedAt(
+  savedAt: number | null,
+  now: number,
+): number | null {
+  return savedAt !== null &&
+    savedAt >= EARLIEST_SAVE &&
+    savedAt <= now + FUTURE_SLACK_MS
+    ? savedAt
+    : null;
 }
 
 export type FileOps = ReturnType<typeof createFileOps>;
@@ -295,6 +318,49 @@ export function createFileOps(deps: FileOpsDeps) {
     }
   };
 
+  /** The commit itself, with the file already claimed by the caller. */
+  const commitClaimed = async (
+    windowId: number,
+    args: CallArgs<"import.commit">,
+    entry: JobEntry,
+  ): Promise<IpcResult<CallResult<"import.commit">>> => {
+    if (args.lineage !== null) {
+      const found = await forward(() =>
+        deps.call("findLineage", { lineage: args.lineage as string }),
+      );
+      if (!found.ok) return found;
+      if (found.value) {
+        const savedAt = plausibleSavedAt(args.savedAt, deps.now());
+        const choice = await deps.askAboutBackup(windowId, {
+          title: found.value.title,
+          ...(savedAt !== null ? { savedAt } : { fileDate: entry.mtimeMs }),
+        });
+        if (choice === "cancel") return ok({ outcome: "cancelled", id: null });
+        if (choice === "current")
+          return ok({ outcome: "existing", id: found.value.id });
+        // "Open as Separate Copy": the engine mints a new lineage.
+      }
+    }
+    const created = await forward(() =>
+      deps.call("importDoc", {
+        input: {
+          title: args.title,
+          folderId: args.folderId,
+          schema: args.schema,
+          lineage: args.lineage,
+          tags: args.tags,
+          createdAt: args.createdAt,
+          modifiedAt: args.modifiedAt,
+          sourceName: entry.name,
+        },
+        state: args.state,
+      }),
+    );
+    if (!created.ok) return created;
+    deps.log("import_committed");
+    return ok({ outcome: "imported", id: created.value.id });
+  };
+
   return {
     createJob,
 
@@ -360,49 +426,19 @@ export function createFileOps(deps: FileOpsDeps) {
       const entry = entryOf(windowId, args.jobId, args.index);
       if (!entry) return fail("forbidden");
       // Claimed before the first await, so a second commit of the same
-      // file, sent while this one waits, is refused.
+      // file, sent while this one waits, is refused. Given back unless it
+      // imported or opened something, whatever went wrong on the way.
       entry.committed = true;
-      const release = <T>(result: T): T => {
-        entry.committed = false;
+      let kept = false;
+      try {
+        const result = await commitClaimed(windowId, args, entry);
+        kept = result.ok && result.value.outcome !== "cancelled";
         return result;
-      };
-      if (args.lineage !== null) {
-        const found = await forward(() =>
-          deps.call("findLineage", { lineage: args.lineage as string }),
-        );
-        if (!found.ok) return release(found);
-        if (found.value) {
-          const choice = await deps.askAboutBackup(windowId, {
-            title: found.value.title,
-            ...(args.savedAt !== null
-              ? { savedAt: args.savedAt }
-              : { fileDate: entry.mtimeMs }),
-          });
-          if (choice === "cancel")
-            return release(ok({ outcome: "cancelled", id: null }));
-          if (choice === "current")
-            return ok({ outcome: "existing", id: found.value.id });
-          // "Open as Separate Copy": the engine mints a new lineage.
-        }
+      } catch (error) {
+        return fail(errorCodeOf(error));
+      } finally {
+        if (!kept) entry.committed = false;
       }
-      const created = await forward(() =>
-        deps.call("importDoc", {
-          input: {
-            title: args.title,
-            folderId: args.folderId,
-            schema: args.schema,
-            lineage: args.lineage,
-            tags: args.tags,
-            createdAt: args.createdAt,
-            modifiedAt: args.modifiedAt,
-            sourceName: entry.name,
-          },
-          state: args.state,
-        }),
-      );
-      if (!created.ok) return release(created);
-      deps.log("import_committed");
-      return ok({ outcome: "imported", id: created.value.id });
     },
 
     listDays(): Promise<IpcResult<string[]>> {

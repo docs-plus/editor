@@ -34,6 +34,8 @@ import { IMPORT_EXTENSIONS as LIB_IMPORT_EXTENSIONS } from "@/lib/import/single-
 import { decodeTinydoc } from "@/lib/tinydoc/format";
 
 const A = 1;
+/** The fake clock: 30 Nov 2026, local time. */
+const NOW = new Date(2026, 10, 30, 12).getTime();
 const B = 2;
 const LINEAGE = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const DOC_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
@@ -54,7 +56,7 @@ function setup(
     files?: Record<string, FakeFile>;
     picks?: string[] | null;
     savePath?: string | null;
-    backupChoice?: BackupChoice;
+    backupChoice?: BackupChoice | "throw";
     lineageOwner?: { id: string; title: string } | null;
     writeError?: string;
   } = {},
@@ -62,7 +64,7 @@ function setup(
   const files: Record<string, FakeFile> = over.files ?? {
     "/docs/notes.md": { bytes: new TextEncoder().encode("# Notes") },
   };
-  let now = 1_000_000;
+  let now = NOW;
   const calls_: Array<{ op: string; args: unknown }> = [];
   const revealed: string[] = [];
   const written: Record<string, Uint8Array> = {};
@@ -124,6 +126,7 @@ function setup(
       over.savePath === undefined ? `/out/${name}` : over.savePath,
     askAboutBackup: async (_w, info) => {
       asked.push(info);
+      if (over.backupChoice === "throw") throw new Error("window gone");
       return over.backupChoice ?? "copy";
     },
     reveal: (path) => revealed.push(path),
@@ -368,12 +371,58 @@ describe("opening a backup of a document you have", () => {
       commitArgs(jobId, { lineage: LINEAGE, savedAt }),
     );
     expect(env.asked).toEqual([{ title: "Q4 plan", savedAt }]);
-    expect(backupMessage({ title: "Q4 plan", savedAt })).toBe(
+    expect(backupMessage({ title: "Q4 plan", savedAt }, NOW)).toBe(
       "This is a backup of “Q4 plan” from 3 Nov.",
     );
     expect(
-      backupMessage({ title: "", fileDate: new Date(2026, 10, 12).getTime() }),
+      backupMessage(
+        { title: "", fileDate: new Date(2026, 10, 12).getTime() },
+        NOW,
+      ),
     ).toBe("This is a backup of “Untitled” (file dated 12 Nov).");
+    expect(
+      backupMessage(
+        { title: "Q4 plan", savedAt: new Date(2025, 2, 4).getTime() },
+        NOW,
+      ),
+    ).toBe("This is a backup of “Q4 plan” from 4 Mar 2025.");
+  });
+
+  test("a header date that can't be true falls back to the file's date", async () => {
+    for (const savedAt of [NOW + 7 * 86_400_000, Date.UTC(2001, 0, 1)]) {
+      const env = setup({
+        files,
+        lineageOwner: { id: DOC_ID, title: "Q4 plan" },
+        backupChoice: "current",
+      });
+      const { jobId } = await pickJob(env);
+      await env.handlers["import.commit"](
+        A,
+        commitArgs(jobId, { lineage: LINEAGE, savedAt }),
+      );
+      expect(env.asked).toEqual([
+        { title: "Q4 plan", fileDate: files["/b/Q4.tinydoc"].mtimeMs },
+      ]);
+    }
+  });
+
+  test("a backup question that fails gives the file back", async () => {
+    const env = setup({
+      files,
+      lineageOwner: { id: DOC_ID, title: "Q4 plan" },
+      backupChoice: "throw",
+    });
+    const { jobId } = await pickJob(env);
+    const args = commitArgs(jobId, { lineage: LINEAGE });
+    expect(await env.handlers["import.commit"](A, args)).toMatchObject({
+      ok: false,
+    });
+    // The claim was released: a retry reaches the question again instead
+    // of a "forbidden" for a file already taken.
+    expect(await env.handlers["import.commit"](A, args)).toMatchObject({
+      ok: false,
+    });
+    expect(env.asked).toHaveLength(2);
   });
 
   test("Cancel releases the file for another try", async () => {
@@ -496,7 +545,7 @@ describe("export and Show in Finder", () => {
       env.written["/out/Q4 plan.tinydoc"] as Uint8Array,
     );
     expect(file.ok && file.file.header.lineage).toBe(LINEAGE);
-    expect(file.ok && file.file.header.savedAt).toBe(1_000_000);
+    expect(file.ok && file.file.header.savedAt).toBe(NOW);
     expect(file.ok && [...file.file.state]).toEqual([9, 9]);
     expect(env.seen.find((c) => c.op === "docIdentity")?.args).toEqual({
       docId: DOC_ID,
@@ -612,6 +661,9 @@ describe("helpers", () => {
   });
 
   test("shortDate is the UX copy's day and month", () => {
-    expect(shortDate(new Date(2026, 10, 12, 9).getTime())).toBe("12 Nov");
+    expect(shortDate(new Date(2026, 10, 12, 9).getTime(), NOW)).toBe("12 Nov");
+    expect(shortDate(new Date(2025, 11, 31).getTime(), NOW)).toBe(
+      "31 Dec 2025",
+    );
   });
 });

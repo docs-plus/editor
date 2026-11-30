@@ -59,8 +59,10 @@ new guarded channel.
   and inode), and at most the cap plus one byte is read. A commit claims
   its file before it waits, so two at once can't both import it.
 - **Desktop:** the backup question says "from 12 Nov" only for the
-  `.tinydoc` header's own save time (`savedAt`, now written on export);
-  otherwise "(file dated 12 Nov)".
+  `.tinydoc` header's own save time (`savedAt`, now written on export) when
+  it is plausible (2025 on, at most a day ahead); otherwise "(file dated
+  12 Nov)". Dates outside this year show the year. A commit whose question
+  fails gives its file back for another try.
 - **Editor:** imported headings get outline ids, as typed ones do, and the
   outline skips a heading without one instead of crashing (+6 B gz, a new
   editor-chunk ledger line).
