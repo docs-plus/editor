@@ -126,10 +126,13 @@ Editor chunk +0 B.
   only once a document has changed since the last full export.
   "Remind me in a week" snoozes it, and "Don't remind me again" is
   offered (and honoured) only while storage is persistent or a folder
-  is connected. The first-run nudge opens the storage card once, at 3
-  documents or 30 minutes of editing. The state lives in the library's
-  `meta` store, so every tab agrees, and editing time from several tabs
-  adds up.
+  is connected, and never in a Safari tab. The installed Safari app is
+  exempt from the 7-day cap and follows persistence. Times from a clock
+  that ran ahead (an export or snooze in the future) never silence
+  reminders. The first-run nudge opens the storage card once, at 3
+  documents or 30 minutes of editing, claimed by one tab only. The state
+  lives in the library's `meta` store, so every tab agrees, and editing
+  time from several tabs adds up.
 
 Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
 the pill and card are W5/W6's. Editor chunk +0 B.
