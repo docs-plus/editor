@@ -208,6 +208,7 @@ describe("Settings channels", () => {
       "backup.exportStatus",
       "backup.exportCancel",
       "backup.showExport",
+      "backup.releaseHeld",
     ];
     for (const channel of CALL_CHANNELS)
       expect(channelAllowed("document", channel)).toBe(
@@ -259,6 +260,7 @@ describe("Settings channels", () => {
           cancels += 1;
         },
         showExport: async () => false,
+        releaseHeldBackups: async () => true,
         about: async () => ({
           version: "1",
           electron: "e",

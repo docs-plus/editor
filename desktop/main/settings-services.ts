@@ -68,7 +68,9 @@ export function createSettingsServices(deps: {
   /** Main's native `.tinydoc` picker, opening at `folder`; null when cancelled. */
   pickBackupFiles: (folder: string) => Promise<string[] | null>;
   /** Restores the picked files (`backup/restore.ts`). */
-  restore: (paths: readonly string[]) => Promise<RestoreReport>;
+  restore: (
+    paths: readonly string[],
+  ) => Promise<RestoreReport & { restoredPaths: string[] }>;
   exports: ExportAll;
   /** Main's native folder picker for Export all…; null when cancelled. */
   pickExportFolder: () => Promise<string | null>;
@@ -142,7 +144,11 @@ export function createSettingsServices(deps: {
         const { path } = deps.backupFolder();
         const paths = await deps.pickBackupFiles(path);
         if (!paths || paths.length === 0) return { picked: false };
-        return { picked: true, ...(await deps.restore(paths)) };
+        const { restoredPaths, ...report } = await deps.restore(paths);
+        // Files restored from the backup folder itself are adopted: their
+        // old copies move to Deleted/ (no two current copies).
+        deps.backups.adopt(restoredPaths);
+        return { picked: true, ...report };
       } finally {
         restoring = false;
       }
@@ -177,6 +183,12 @@ export function createSettingsServices(deps: {
       if (folder === null || !existsSync(folder)) return false;
       deps.log("folder_revealed");
       return (await shell.openPath(folder)) === "";
+    },
+    releaseHeldBackups: async () => {
+      if (!deps.backups.canRun()) return false;
+      deps.log("backup_held_released");
+      void deps.backups.releaseHeld();
+      return true;
     },
     showBackupFolder: async () => {
       const { path, isDefault } = deps.backupFolder();

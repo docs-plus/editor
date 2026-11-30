@@ -64,7 +64,7 @@ const PROBLEM_REASONS: Record<BackupProblem, string> = {
   permission: "TinyDocy isn't allowed to write to this folder.",
   disk_full: "The disk is full.",
   missing:
-    "The folder can't be found, or it isn't the one TinyDocy was backing up to.",
+    "The folder can't be found, or it isn't the one TinyDocy was backing up to. If it's back, choose it again with Change Folder….",
   unsafe:
     "Its Deleted or assets folder links to somewhere else, so TinyDocy won't write there.",
   unavailable: "TinyDocy couldn't read the library.",
@@ -151,6 +151,12 @@ export function restoreLine(report: RestoreReport): string {
           ? "1 was already in your library and was left as it is."
           : `${existing} were already in your library and were left as they are.`,
     );
+  if (report.imagesMissing.length > 0)
+    parts.push(
+      `Some images couldn't be restored: ${report.imagesMissing
+        .map(({ name, count }) => `${name} (${count})`)
+        .join(", ")}.`,
+    );
   if (inTrash > 0)
     parts.push(
       inTrash === 1
@@ -163,9 +169,11 @@ export function restoreLine(report: RestoreReport): string {
 /** The brake's note: files kept in place when many documents went at once. */
 export function heldNote(held: number): string | null {
   if (held === 0) return null;
-  return held === 1
-    ? "1 document is gone from the library, but its backup files were kept in place. TinyDocy moves them to Deleted only when a few documents go at a time."
-    : `${held} documents are gone from the library, but their backup files were kept in place. TinyDocy moves them to Deleted only when a few documents go at a time.`;
+  const files =
+    held === 1
+      ? "1 document is gone from the library, but its backup files were kept in place"
+      : `${held} documents are gone from the library, but their backup files were kept in place`;
+  return `${files} because many went at once. TinyDocy moves them to Deleted after a few more backups if nothing else goes missing.`;
 }
 
 /** Export all's progress or result line (UX §5.4). */
@@ -357,6 +365,16 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
     settle(await refresh());
   };
 
+  const releaseHeld = async () => {
+    const result = await bridge.invoke("backup.releaseHeld", {});
+    if (!result.ok || !result.value.started) {
+      announce("The backup files couldn't be moved.");
+      return;
+    }
+    waiting.current = true;
+    settle(await refresh());
+  };
+
   const showFolder = async () => {
     const result = await bridge.invoke("backup.showFolder", {});
     if (!result.ok || !result.value.opened)
@@ -486,9 +504,18 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
               ) : null}
               {note ? <p className="st-hint">{note}</p> : null}
               {status && heldNote(status.backupHeld) ? (
-                <p className="st-hint" data-testid="backup-held">
-                  {heldNote(status.backupHeld)}
-                </p>
+                <div className="st-path-row">
+                  <p className="st-hint st-grow" data-testid="backup-held">
+                    {heldNote(status.backupHeld)}
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void releaseHeld()}
+                  >
+                    Move to Deleted
+                  </Button>
+                </div>
               ) : null}
               <p
                 className="st-status"

@@ -35,8 +35,10 @@ import {
   writeDocFiles,
 } from "./doc-files";
 import {
+  adoptStems,
   claimManifest,
   emptyManifest,
+  type MirrorEntry,
   type MirrorManifest,
   parseManifest,
   serializeManifest,
@@ -105,7 +107,17 @@ export type MirrorOptions = {
    * it was (an unplugged drive's empty mount point), so nothing is written.
    */
   requireManifest?: boolean;
+  /** Move every held document's files to `Deleted/` now (Settings' action). */
+  releaseHeld?: boolean;
+  /**
+   * Stems a restore just brought back into this library: their files move
+   * to `Deleted/` (the restored documents are written under new stems).
+   */
+  adopt?: readonly string[];
 };
+
+/** Held documents move to `Deleted/` after this many stable passes. */
+export const HELD_RELEASE_PASSES = 3;
 
 export type MirrorResult =
   | {
@@ -156,18 +168,37 @@ async function saveManifest(
   );
 }
 
-/** Moves a stem's files into `Deleted/` (whichever exist). */
+/** Our image links in a `.md`: `assets/<hex>.<ext>` after `(`, `"` or `'`. */
+const ASSET_LINK =
+  /(?<=[("'])assets\/(?=[0-9a-f]{64}\.(?:png|jpg|gif|webp)\b)/g;
+
+/**
+ * Moves a stem's files into `Deleted/` (whichever exist). The `.md` is
+ * rewritten there so its images still resolve (`../assets/…`).
+ */
 async function moveToDeleted(fs: BackupFs, folder: string, stem: string) {
   const deleted = childPath(folder, DELETED_DIR);
   await ensureDir(fs, deleted);
-  for (const name of Object.values(docFileNames(stem))) {
-    try {
-      await fs.rename(childPath(folder, name), childPath(deleted, name));
-    } catch (error) {
-      if (folderProblemOf(error) !== "missing") throw error;
-    }
+  const names = docFileNames(stem);
+  try {
+    await fs.rename(
+      childPath(folder, names.tinydoc),
+      childPath(deleted, names.tinydoc),
+    );
+  } catch (error) {
+    if (folderProblemOf(error) !== "missing") throw error;
   }
+  const md = await fs.readText(childPath(folder, names.md), MAX_MD_READ);
+  if (md === null) return;
+  await fs.writeAtomic(
+    childPath(deleted, names.md),
+    md.replace(ASSET_LINK, "../assets/"),
+  );
+  await fs.remove(childPath(folder, names.md));
 }
+
+/** A `.md` larger than this is moved as it is (never read whole). */
+const MAX_MD_READ = 64 * 1024 * 1024;
 
 /** Temp files a quit or a crash left mid-write (one pass runs at a time). */
 async function sweepTemp(fs: BackupFs, folder: string) {
@@ -214,7 +245,13 @@ export async function runMirror(
   folder: string,
   docs: readonly MirrorDoc[],
   deps: MirrorDeps,
-  { force = false, sweep = true, requireManifest = false }: MirrorOptions = {},
+  {
+    force = false,
+    sweep = true,
+    requireManifest = false,
+    releaseHeld = false,
+    adopt = [],
+  }: MirrorOptions = {},
 ): Promise<MirrorResult> {
   const { fs } = deps;
   const clock = deps.clock ?? Date.now;
@@ -236,6 +273,20 @@ export async function runMirror(
     let failed = 0;
     // Another library's entries (a reinstall) are kept, never moved.
     let unsaved = claimManifest(manifest, deps.libraryId) ? 1 : 0;
+    // Files a restore brought back: their documents are written under new
+    // stems, so the old files go to `Deleted/` (a restore never leaves two
+    // current copies of one document in the folder).
+    for (const stem of adoptStems(manifest, adopt)) {
+      try {
+        await moveToDeleted(fs, folder, stem);
+        manifest.deleted.set(stem, deps.now());
+      } catch (error) {
+        if (folderProblemOf(error) === "unsafe") throw error;
+        manifest.others.add(stem);
+        failed += 1;
+      }
+      unsaved += 1;
+    }
     let savedAt = clock();
     const save = async () => {
       if (unsaved === 0) return;
@@ -267,6 +318,11 @@ export async function runMirror(
       }
       const stem = stemFor(doc.title, id);
       const entry = manifest.docs.get(id);
+      // Held while it was gone, and back now (a repair, a restore).
+      if (entry?.held !== undefined) {
+        delete entry.held;
+        unsaved += 1;
+      }
       if (
         entry &&
         entry.modifiedAt === doc.modifiedAt &&
@@ -318,13 +374,20 @@ export async function runMirror(
           deps.readAsset,
         );
       } catch (error) {
-        // The folder itself failing ends the pass; one file failing doesn't.
-        if (folderProblemOf(error) !== null) throw error;
+        // One file failing (a locked or read-only file, a name the disk
+        // refuses) doesn't end the pass; the manifest write at the end is
+        // the folder's own probe. A link where a subfolder should be does.
+        if (folderProblemOf(error) === "unsafe") throw error;
         failed += 1;
         continue;
       }
       if (entry && entry.stem !== stem)
-        await removeOldStem(fs, folder, entry.stem, stem);
+        try {
+          await removeOldStem(fs, folder, entry.stem, stem);
+        } catch (error) {
+          if (folderProblemOf(error) === "unsafe") throw error;
+          failed += 1;
+        }
       manifest.docs.set(id, {
         stem,
         modifiedAt: doc.modifiedAt,
@@ -338,33 +401,64 @@ export async function runMirror(
     }
 
     if (!deps.stopped()) {
-      // Deleted forever: the files move to `Deleted/` for 30 days, unless
-      // so many went at once that the library itself looks wrong.
-      const gone = [...manifest.docs.keys()].filter((id) => !live.has(id));
+      // Deleted forever: the files move to `Deleted/` for 30 days. The
+      // brake looks only at documents that went missing since the last
+      // pass: when too many went at once (or the library is empty) they
+      // are held, then released after a few stable passes or by Settings.
+      const gone = [...manifest.docs].filter(([id]) => !live.has(id));
+      const newlyGone = gone.filter(([, entry]) => entry.held === undefined);
       const braked =
-        gone.length > 0 &&
+        newlyGone.length > 0 &&
         (live.size === 0 ||
-          (gone.length > BRAKE_MIN &&
-            gone.length > BRAKE_SHARE * manifest.docs.size));
-      if (braked) heldBack = gone.length;
-      else
-        for (const id of gone) {
-          const entry = manifest.docs.get(id);
-          if (!entry) continue;
-          await moveToDeleted(fs, folder, entry.stem);
-          manifest.docs.delete(id);
-          manifest.deleted.set(entry.stem, deps.now());
-          moved += 1;
+          (newlyGone.length > BRAKE_MIN &&
+            newlyGone.length > BRAKE_SHARE * manifest.docs.size));
+      const toMove: Array<[string, MirrorEntry]> = [];
+      for (const [id, entry] of gone) {
+        if (releaseHeld) toMove.push([id, entry]);
+        else if (entry.held === undefined) {
+          if (braked) {
+            entry.held = 1;
+            unsaved += 1;
+          } else toMove.push([id, entry]);
+        } else if (live.size > 0 && !braked) {
+          // Stable: nothing more went missing this pass.
+          entry.held += 1;
           unsaved += 1;
+          if (entry.held > HELD_RELEASE_PASSES) toMove.push([id, entry]);
         }
+      }
+      for (const [id, entry] of toMove) {
+        try {
+          await moveToDeleted(fs, folder, entry.stem);
+        } catch (error) {
+          if (folderProblemOf(error) === "unsafe") throw error;
+          failed += 1;
+          continue;
+        }
+        manifest.docs.delete(id);
+        manifest.deleted.set(entry.stem, deps.now());
+        moved += 1;
+        unsaved += 1;
+      }
+      for (const entry of manifest.docs.values())
+        if (entry.held !== undefined) heldBack += 1;
       const deletedDir = childPath(folder, DELETED_DIR);
       for (const [stem, at] of manifest.deleted) {
         if (deps.now() - at < DELETED_RETENTION_MS) continue;
-        await removeStem(fs, deletedDir, stem);
+        try {
+          await removeStem(fs, deletedDir, stem);
+        } catch (error) {
+          if (folderProblemOf(error) === "unsafe") throw error;
+          failed += 1;
+          continue;
+        }
         manifest.deleted.delete(stem);
         unsaved += 1;
       }
     }
+    // Files failed: the manifest write is the probe that tells a folder
+    // problem (it fails too) from a per-file one (it doesn't).
+    if (failed > 0) unsaved += 1;
     // "Last backup" moves when a pass changed something, was asked for
     // (Back up now) or is the folder's first, so an unchanged library
     // doesn't rewrite a synced folder every few minutes.

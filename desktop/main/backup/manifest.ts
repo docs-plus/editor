@@ -23,6 +23,12 @@ export type MirrorEntry = {
   modifiedAt: number;
   /** False when the `.md` couldn't be made: the next pass tries again. */
   md?: false;
+  /**
+   * The document is gone from the library but the brake kept its files in
+   * place: how many passes it has been held (released after a few stable
+   * passes, or by Settings' "Move to Deleted").
+   */
+  held?: number;
 };
 
 /** A stem of ours ends in its document's short or full id (`mirrorStem`). */
@@ -60,7 +66,7 @@ export type MirrorManifest = {
   deleted: Map<string, number>;
   /**
    * Stems written for another library, never moved or deleted by this
-   * one (until a restore adopts them, `adoptStem`).
+   * one (until a restore adopts them, `adoptStems`).
    */
   others: Set<string>;
 };
@@ -114,6 +120,11 @@ export function parseManifest(text: string | null): MirrorManifest {
         stem: entry.stem,
         modifiedAt: entry.modifiedAt,
         ...(entry.md === false ? { md: false as const } : {}),
+        ...(typeof entry.held === "number" &&
+        Number.isSafeInteger(entry.held) &&
+        entry.held > 0
+          ? { held: Math.min(entry.held, 1_000) }
+          : {}),
       });
   }
   for (const [stem, at] of Object.entries(recordOf(root.deleted)))
@@ -137,6 +148,32 @@ export function serializeManifest(manifest: MirrorManifest): string {
     null,
     1,
   )}\n`;
+}
+
+/**
+ * Adopts stems a restore brought back into this library (their documents
+ * now have new ids and new stems): they leave `others`, and the caller
+ * moves their files to `Deleted/`. The same for this library's own held
+ * or deleted entries with that stem. Returns the stems adopted.
+ */
+export function adoptStems(
+  manifest: MirrorManifest,
+  stems: Iterable<string>,
+): string[] {
+  const adopted: string[] = [];
+  for (const stem of stems) {
+    if (!isMirrorStem(stem)) continue;
+    if (manifest.others.delete(stem)) {
+      adopted.push(stem);
+      continue;
+    }
+    for (const [id, entry] of manifest.docs)
+      if (entry.stem === stem && entry.held !== undefined) {
+        manifest.docs.delete(id);
+        adopted.push(stem);
+      }
+  }
+  return adopted;
 }
 
 /**

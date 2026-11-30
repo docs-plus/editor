@@ -388,6 +388,8 @@ export type RestoreReport = {
   /** Their document is in the Trash: left there (restore it from the Trash). */
   inTrash: number;
   failed: { name: string; reason: RestoreFailure }[];
+  /** Restored documents some of whose images couldn't be found or stored. */
+  imagesMissing: { name: string; count: number }[];
 };
 
 /** Export all… as the Settings window follows it (`backup.exportStatus`). */
@@ -498,6 +500,11 @@ const backupFolderCalls = {
   "backup.exportCancel": { req: obj({}), res: null },
   /** Shows the last export's folder in the file manager. */
   "backup.showExport": { req: obj({}), res: {} as { opened: boolean } },
+  /**
+   * "Move to Deleted": the files the brake held (documents gone from the
+   * library while many went at once) move to `Deleted/` now.
+   */
+  "backup.releaseHeld": { req: obj({}), res: {} as { started: boolean } },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**

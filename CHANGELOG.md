@@ -52,8 +52,12 @@ since the previous tag.
   library already has (same lineage), or has in the Trash, is left as it
   is, so restoring twice never adds a copy; the rest come back with their
   title, lineage and images (from `assets/` beside the file, verified by
-  hash; a file referencing more than 10,000 images is refused). An image
-  that can't be restored is a broken image, never a failed file. Any
+  hash, and for a file in `Deleted/` from the backup folder's own
+  `assets/`; a file referencing more than 10,000 images is refused). An
+  image that can't be restored is a broken image, never a failed file,
+  and the result line names the documents that lost images. Files
+  restored from the backup folder itself are adopted by it: their old
+  copies move to `Deleted/`. Any
   number of files can be picked; one restore runs at a time. One result line, also announced:
   restored, already there, and each file that couldn't be restored with
   its reason. Spinner after 400 ms.
@@ -83,8 +87,10 @@ since the previous tag.
   when nothing changed), renames files with the title, and moves the
   copies of a document deleted forever to `Deleted/` for 30 days. Every
   file is written to a short temp file (`.tdy-<uuid>.tmp`), synced and
-  renamed; one that can't be written is retried next pass without
-  stopping the others, and a `.md` that couldn't be made is retried too.
+  renamed; one that can't be written (a locked or read-only file) is
+  retried next pass without stopping the others, and only a folder that
+  refuses the manifest itself reads as failing. A `.md` that couldn't be
+  made is retried too.
   Images are copied even when the Markdown fails. The Markdown is made in its own thread
   (`backup-worker.cjs`, the headless serializer, 20 s per document), so
   main never decodes Yjs.
@@ -108,9 +114,15 @@ since the previous tag.
   can't reach a person's own files or anything outside the folder.
 - **Safe with a new or damaged library:** the manifest records which
   library wrote it. A reinstalled (empty) library never moves the old
-  library's backups; and a pass that finds many documents gone at once
-  (more than 10 and over 20%, or an empty library) moves nothing to
-  `Deleted/` and says so in Settings. A chosen folder whose manifest has
+  library's backups. A pass that finds many documents newly gone at once
+  (more than 10 and over 20%, or an empty library) holds their files in
+  place and says so in Settings; they move to `Deleted/` after three
+  passes with nothing more missing (never while the library is empty),
+  or at once with **Move to Deleted**. A document that comes back is
+  current again. Files a restore brings back from the folder are adopted:
+  their old copies move to `Deleted/`, so the folder never holds two
+  current copies of one document (also when two computers share it).
+  A `.md` moved to `Deleted/` links its images as `../assets/`. A chosen folder whose manifest has
   disappeared (an unplugged drive's empty mount point) reads as missing
   instead of being filled again.
 
