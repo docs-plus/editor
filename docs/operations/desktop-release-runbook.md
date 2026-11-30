@@ -9,14 +9,16 @@ Design background: the [test and release strategy](../superpowers/specs/2026-11-
 §4–§5 (this runbook is its Q13) and the [desktop plan](../superpowers/specs/2026-11-15-desktop-local-first-design.md)
 Phase 3 (P3.1–P3.5).
 
-**Status (2026-11-30).** The process is written before the machinery exists.
-Steps that need a part that hasn't merged yet name it:
+**Status (2026-11-30).** Written to the state after the current integration
+batch. Steps that need a part that isn't built name it:
 
-| Part | PR | Until it lands |
+| Part | PR | State |
 |---|---|---|
-| Release workflow (`release-desktop.yml`, the `desktop-release` environment, provenance, SBOM, `desktop-v*` tag ruleset) | P3.1 | Builds come from the `desktop-shell.yml` installer jobs and are unsigned (Gate 2 only). |
-| Signing and notarization | P3.2 | Unsigned. Gate 2 testers accept the Gatekeeper and SmartScreen steps. |
-| Update feed (`stable` and `beta`, `stagingPercentage`, halt) | P3.3 | No in-app updates. Testers install each build from a direct link. |
+| Release workflow (`release-desktop.yml`: the tag sets the version, the `desktop-release` environment, provenance and SBOM attestations) | P3.1, #230 | in this batch; the `desktop-v*` tag ruleset is the owner's repository setting |
+| `SHA256SUMS` beside the release files | B3, #234 | in this batch |
+| Signing and notarization | P3.2 | not built: builds are unsigned (Gate 2 only), and testers accept the Gatekeeper and SmartScreen steps |
+| Update feed (`stable` and `beta`, `stagingPercentage`, halt, the macOS `zip` target, install on quit) | P3.3, #240 | in this batch; until it ships, testers install each build from a direct link |
+| Crash reporter (`crashReporter.start({ uploadToServer: false })`) | strategy §4.6 | **planned, not scheduled:** nothing starts it, so the app writes no minidumps |
 | Release notes script and the bundled What's New | P3.4 (Q14) | Write `desktop/whats-new/<version>.md` by hand. |
 | `nightly-desktop.yml` (the durability set on 3 OSes) | Q4 | Use `desktop-shell.yml` and `desktop-storage-soak.yml` by `workflow_dispatch` for the hotfix evidence set. |
 
@@ -93,14 +95,16 @@ change.
      before 100%.
    - Add `## Desktop <version>` under `## [Unreleased]` in `CHANGELOG.md`,
      pointing at the notes file.
-   - Bump `version` in `package.json` (the app version electron-builder
-     reads).
+   - Don't bump `version` in `package.json`. **The tag is the source of
+     truth:** the release job builds with
+     `-c.extraMetadata.version=<version>` from `desktop-v<version>` (#230).
    - Merge it through the queue like any PR.
 3. **Tag** the merged commit on `main`:
    `git tag -a desktop-v<version> -m "TinyDocy <version>" <sha> && git push origin desktop-v<version>`.
 4. **Approve the release job** in the `desktop-release` environment (P3.1).
    Check that it is green: provenance, SBOM, signature and notarization
    verified, and the bundle check found no dev-bridge or test-hook marker.
+   Spot-check one file as in [Verifying a release file](#verifying-a-release-file).
 5. **Install it yourself** (owner's Mac) from the feed's direct link, and run
    Check for Updates from the previous build (N-1 → N).
 6. **Release-check volunteers** do the same on Windows and Linux, and tick
@@ -114,11 +118,28 @@ change.
 The checklist in the template is the strategy's §4.4 plus §5.3; keep the two
 in step when either changes.
 
+### Verifying a release file
+
+The release job writes `SHA256SUMS` (hex SHA-256, one line per file) beside
+the installers (#234) and attests each file's build provenance (#230).
+Testers get the sums by email with the download links (strategy §5.8).
+
+```sh
+# The file matches the published sum (macOS: shasum -a 256 -c):
+sha256sum -c SHA256SUMS --ignore-missing
+# The file was built by our release workflow from that tag:
+gh attestation verify <file> --repo docs-plus/editor \
+  --signer-workflow docs-plus/editor/.github/workflows/release-desktop.yml \
+  --source-ref refs/tags/desktop-v<version>
+```
+
 ## Staged rollout
 
-electron-builder reads `stagingPercentage` (0–100) from each OS's manifest
-on the feed (`latest.yml`, `latest-mac.yml`, `latest-linux.yml`, and the
-`beta*.yml` files). It is edited on the feed host, not rebuilt.
+electron-updater (in the installed app, #240) reads `stagingPercentage`
+(0–100) from each OS's manifest on the feed (`latest.yml`,
+`latest-mac.yml`, `latest-linux.yml`, and the `beta*.yml` files);
+electron-builder only writes the manifests. It is edited on the feed host,
+not rebuilt.
 
 | Channel | Schedule |
 |---|---|
@@ -136,6 +157,9 @@ fails for more than one person.
    feed. Never a small percentage: a manual Check for Updates may bypass
    staging unless the value is exactly 0 (unverified report, to be confirmed
    in P3.3). New downloads stop within 5 minutes (P3.3 exit criterion).
+   **A halt stops new downloads only:** an app that already downloaded the
+   update still installs it when it quits (install on quit, #240). Ship the
+   fix as a higher version; that reaches those installs too.
 2. **Post a note** on the download page (from Gate 5) or email the testers
    (before it): "Hold off on updating; your documents are safe."
 3. **Open an incident issue** (S0 or S1) linking the release issue.
@@ -225,7 +249,7 @@ per-package exception, never a lower age:
    ```toml
    [install]
    minimumReleaseAge = 259200
-   # Security override: GHSA-xxxx-xxxx-xxxx (Electron 45.3.3). Expires 2026-12-05;
+   # Security override: GHSA-<id> (Electron 45.3.3). Expires 2026-12-05;
    # remove it in a follow-up PR on or after that date.
    minimumReleaseAgeExcludes = ["electron"]
    ```
@@ -239,8 +263,11 @@ per-package exception, never a lower age:
 4. **A follow-up PR removes every exception** on or after the expiry date.
    Put it on the release issue's checklist so it isn't forgotten.
 
-`tests/unit/ci/release-hygiene.test.ts` refuses an exception without an
-advisory id and an `Expires YYYY-MM-DD` comment directly above it.
+`tests/unit/ci/release-hygiene.test.ts` refuses an exception without a real
+advisory id (the `GHSA-<id>` placeholder above fails it, as does
+`GHSA-xxxx-xxxx-xxxx`) and an `Expires YYYY-MM-DD` comment directly above
+it. It doesn't fail on a date in the past: that would turn `main` red for
+every unrelated PR, so the removal is a row in the release issue instead.
 
 ## Windows Defender and SmartScreen false positives
 
@@ -255,8 +282,10 @@ persists for a week.
 
 **Defender detection** (the installer is quarantined or deleted):
 
-1. Confirm the file is ours: compare its SHA-256 with `SHA256SUMS` from the
-   release job and check the signature (`Get-AuthenticodeSignature
+1. Confirm the file is ours: compare its SHA-256 with the release's
+   `SHA256SUMS` (#234), check its provenance with `gh attestation verify`
+   ([Verifying a release file](#verifying-a-release-file)), and check the
+   signature (`Get-AuthenticodeSignature
    .\tinydocy-<version>-setup.exe` shows our publisher name and `Valid`).
 2. Halt the Windows manifest if more than one person is blocked.
 3. Submit it at the Microsoft Security Intelligence portal,
@@ -292,8 +321,9 @@ Treat any suspicion as real. The order matters: stop distribution first.
    - Feed-host credentials and the GitHub `desktop-release` environment
      secrets: rotate, and review the environment's deployment history.
 3. **Audit:** compare every manifest and artifact on the feed with the
-   release job's `SHA256SUMS` and provenance; delete anything that doesn't
-   match.
+   release job's `SHA256SUMS` (#234) and its provenance attestations
+   (`gh attestation verify`, [above](#verifying-a-release-file)); delete
+   anything that doesn't match.
 4. **Re-sign and ship** a new patch version with the new identity. On
    Windows a new certificate restarts SmartScreen reputation; say so in
    the notes.
@@ -317,9 +347,12 @@ it was valid keep running. Put each date in a calendar with the lead time.
 
 ## Crash triage
 
-- **Dumps stay local:** `crashReporter.start({ uploadToServer: false })`
-  writes minidumps to `app.getPath('crashDumps')`. A tester attaches one to
-  an email only after a second consent.
+- **Planned, not built:** nothing calls `crashReporter` yet, so the app
+  writes no minidumps; the operating system's own crash reporting follows
+  the person's system settings. When it ships (strategy §4.6),
+  `crashReporter.start({ uploadToServer: false })` writes minidumps to
+  `app.getPath('crashDumps')`, and a tester attaches one to an email only
+  after a second consent.
 - **Symbolicate** with `bunx --bun electron-minidump <dump>`, which fetches
   Electron's symbols from `symbols.electronjs.org`. The app ships no native
   modules of its own (`node:sqlite` is part of Electron). If one is ever
