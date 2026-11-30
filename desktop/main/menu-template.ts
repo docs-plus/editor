@@ -162,8 +162,8 @@ export function buildMenuTemplate(
       { role: "delete" },
       separator,
       { role: "selectAll" },
-      // Linux keeps spellcheck off until bundled dictionaries ship (#100).
-      ...(platform === "linux" ? [] : [separator, spelling]),
+      separator,
+      spelling,
     ],
   };
 
