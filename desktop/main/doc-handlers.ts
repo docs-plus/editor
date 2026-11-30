@@ -10,6 +10,8 @@
  * storage host (P2.4b) runs this same core over a WebSocket.
  */
 
+import { isFetchableImageSrc } from "@/lib/assets/remote-image";
+
 import type { IpcResult } from "../shared/errors";
 import { type ErrorCode, fail, isErrorCode, ok } from "../shared/errors";
 import {
@@ -40,6 +42,7 @@ import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
 import type { SafeFields } from "./diagnostics";
 import type { FileOps } from "./file-ops";
 import type { OpenDocRegistry } from "./registry";
+import type { RemoteImageGrants } from "./remote-image-route";
 import {
   createRenameForwarding,
   type RenameAnswer,
@@ -59,6 +62,12 @@ export type StorageCall = <K extends StorageOp>(
 
 export type DocHandlerDeps = {
   registry: OpenDocRegistry;
+  /**
+   * Single remote images each window loaded (`remoteImages.allowOne`),
+   * which the `/_remote/` route reads. Absent (the dev storage host): the
+   * call is accepted and nothing serves the image.
+   */
+  remoteImages?: RemoteImageGrants;
   call: StorageCall;
   /** Brings a window forward (a document it holds was opened elsewhere). */
   focusWindow: (windowId: number) => void;
@@ -101,6 +110,8 @@ export type DocHandlerDeps = {
   now?: () => number;
   /** Settings, backups and About (P2.9b). Absent: those calls fail. */
   settings?: SettingsDeps;
+  /** Test builds: a loopback image src may be loaded (the spec's server). */
+  allowLoopback?: boolean;
 };
 
 /** What the Settings calls reach in main (P2.9b). */
@@ -194,6 +205,7 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
     },
     forgetWindow(windowId) {
       greeted.delete(windowId);
+      deps.remoteImages?.forgetWindow(windowId);
       derive.forgetWindow(windowId);
       renames.forgetWindow(windowId);
       // The old page's queued library calls see the new generation when
@@ -204,6 +216,7 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
     },
     closeWindow(windowId) {
       greeted.delete(windowId);
+      deps.remoteImages?.forgetWindow(windowId);
       derive.closeWindow(windowId);
       renames.forgetWindow(windowId);
       generations.set(windowId, (generations.get(windowId) ?? 0) + 1);
@@ -455,6 +468,40 @@ function createRawHandlers(
         return forward(() =>
           call("recountAssets", { docId, owner: ownerOf(windowId), hexes }),
         );
+      },
+    ),
+
+    // Remote images (OF2 follow-up): the consent is a `doc_view` write
+    // behind the holder check, like the document's content.
+    "remoteImages.get": typed(
+      "remoteImages.get",
+      async (windowId, { docId }) => {
+        const refused = requireHolder(docId, windowId);
+        if (refused) return refused;
+        return forward(async () => ({
+          on: await call("remoteImages", { docId }),
+        }));
+      },
+    ),
+
+    "remoteImages.set": typed(
+      "remoteImages.set",
+      async (windowId, { docId, on }) => {
+        const refused = requireHolder(docId, windowId);
+        if (refused) return refused;
+        return forward(() => call("setRemoteImages", { docId, on }));
+      },
+    ),
+
+    "remoteImages.allowOne": typed(
+      "remoteImages.allowOne",
+      async (windowId, { docId, src }) => {
+        const refused = requireHolder(docId, windowId);
+        if (refused) return refused;
+        if (!isFetchableImageSrc(src, { allowLoopback: deps.allowLoopback }))
+          return fail("invalid_argument");
+        deps.remoteImages?.allow(windowId, docId, src);
+        return ok(null);
       },
     ),
 

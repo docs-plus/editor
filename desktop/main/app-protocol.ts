@@ -7,13 +7,17 @@
  * response, a 404 included, carries a minimal one (SEC-008). Nothing is
  * served through a symlink (SEC-009, `safe-file.ts`). Stored images are
  * served at `/_asset/<hex>` from the library's `assets/` folder
- * (`asset-route.ts`, P2.6b).
+ * (`asset-route.ts`, P2.6b). Remote images the user loaded are served at
+ * `/_remote/<docId>/<src>` (`remote-image-route.ts`, OF2 follow-up), and
+ * refused (403) before any fetch while that document has no consent.
  */
 
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { protocol } from "electron";
+
+import { isRemoteImagePath } from "@/lib/assets/remote-image";
 
 import { APP_HOST, APP_SCHEME } from "../shared/app-identity";
 import { resolveExportFile } from "../shared/export-paths";
@@ -25,6 +29,11 @@ import {
 } from "./asset-route";
 import { buildDesktopCsp, buildResourceCsp, hashInline } from "./csp";
 import { diagnostics } from "./diagnostics";
+import {
+  type RemoteImageRouteDeps,
+  readRemoteImage,
+  remoteImageHeaders,
+} from "./remote-image-route";
 import { safeFileCheck } from "./safe-file";
 
 /** Must run before `app` is ready. */
@@ -43,6 +52,8 @@ export type AppProtocolOptions = {
   assetsDir: string;
   syncUrl: string;
   runtimeStyleHashes: readonly string[];
+  /** Remote images the user loaded (`/_remote/…`); absent: always 404. */
+  remoteImages?: RemoteImageRouteDeps;
 };
 
 const COMMON_HEADERS = {
@@ -52,9 +63,9 @@ const COMMON_HEADERS = {
 
 const PLAIN_TEXT = "text/plain; charset=utf-8";
 
-function notFound(): Response {
+function notFound(status = 404): Response {
   return new Response("Not found", {
-    status: 404,
+    status,
     headers: {
       "content-type": PLAIN_TEXT,
       "content-security-policy": buildResourceCsp(PLAIN_TEXT),
@@ -82,6 +93,17 @@ export function installAppProtocol(options: AppProtocolOptions): void {
           headers: {
             ...assetHeaders(asset.contentType),
             "content-security-policy": buildResourceCsp(asset.contentType),
+          },
+        });
+      }
+      if (isRemoteImagePath(url.pathname)) {
+        if (!options.remoteImages) return notFound();
+        const image = await readRemoteImage(url.pathname, options.remoteImages);
+        if (!image.ok) return notFound(image.status);
+        return new Response(image.body as Uint8Array<ArrayBuffer>, {
+          headers: {
+            ...remoteImageHeaders(image.contentType),
+            "content-security-policy": buildResourceCsp(image.contentType),
           },
         });
       }

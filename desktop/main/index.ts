@@ -47,6 +47,8 @@ import { PrefsStore } from "./prefs-store";
 import { QuitCoordinator } from "./quit-coordinator";
 import { FixedWindowLimiter } from "./rate-limit";
 import { OpenDocRegistry } from "./registry";
+import { createRemoteImageFetch } from "./remote-image-fetch";
+import { RemoteImageGrants } from "./remote-image-route";
 import { hardenSession, openExternally } from "./session-hardening";
 import { createSettingsServices } from "./settings-services";
 import { SettingsWindow } from "./settings-window";
@@ -107,6 +109,8 @@ function start(): void {
 
   const appPath = app.getAppPath();
   const registry = new OpenDocRegistry();
+  /** Remote images each window loaded one at a time (OF2 follow-up). */
+  const remoteImageGrants = new RemoteImageGrants();
   /** The library opened read-only (too new, or a lock it can't write). */
   let libraryReadOnly = false;
   let ready = false;
@@ -275,6 +279,8 @@ function start(): void {
   );
   const handlers = createDocHandlers({
     registry,
+    remoteImages: remoteImageGrants,
+    allowLoopback: testHooks?.remoteImagesLoopback ?? false,
     files,
     call: storage.call,
     focusWindow: (windowId) => windows.focus(windowId),
@@ -484,6 +490,16 @@ function start(): void {
       assetsDir: join(libraryDir(), ASSETS_DIR),
       syncUrl: SYNC_URL,
       runtimeStyleHashes: RUNTIME_STYLE_HASHES,
+      remoteImages: {
+        holder: (docId) => registry.holder(docId),
+        grants: remoteImageGrants,
+        consent: (docId) => storage.call("remoteImages", { docId }),
+        fetch: createRemoteImageFetch({
+          allowLoopback: testHooks?.remoteImagesLoopback ?? false,
+        }),
+        allowLoopback: testHooks?.remoteImagesLoopback ?? false,
+        log: (event, fields) => diagnostics.log(event, fields),
+      },
     });
     hardenSession();
     menu.install();
