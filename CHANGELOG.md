@@ -16,11 +16,13 @@ since the previous tag.
   unmatched delimiters: 24 KB of `"*a "` after one `**b**` kept the tab
   busy for 4.6 s in Chromium, and the rule allowed 256 KiB (minutes).
   Text whose parse would be slow (`markdownParseCost` over
-  `MARKDOWN_PASTE_MAX_COST`, about 30 ms of work on a desktop) now pastes
+  `MARKDOWN_PASTE_MAX_COST`, about 25 ms of work on a desktop) now pastes
   as plain text at once, and the rule's size cap drops from 256 KiB to
-  64 KiB. Ordinary Markdown, a formatted README of tens of KB included,
+  64 KiB. The estimate charges each run the parser joins into one
+  paragraph (quoted, nested and indented quote lines, and pipe lines
+  outside a table, included), counts autolinks, and weights headings ×6. Ordinary Markdown, a formatted README of tens of KB included,
   still pastes formatted. Editor chunk +0 B (the rule is a lazy chunk).
-- **Tests:** unit tests time nine pathological shapes at the cap and check
+- **Tests:** unit tests time sixteen pathological shapes at the cap and check
   the cost estimate is linear and charged per run; a new e2e spec
   (`markdown-paste-size.spec.ts`) times the rule through
   `clipboardTextParser` in Chromium. It fails on `main`.

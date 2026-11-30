@@ -284,6 +284,28 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     ["![a", (n) => `**b** ${"![a".repeat(n)}`],
     ["<a", (n) => `**b** ${"<a ".repeat(n)}`],
     ["lines of *", (n) => `**b**\n${"*a *a *a\n".repeat(n)}`],
+    // The parser joins quoted, nested-quoted and indented-quote lines into
+    // one paragraph, and pipe lines too when no delimiter row makes them a
+    // table: each was charged per line before, and took 25–35 s here.
+    [
+      "quoted lines",
+      (n) => `**b**\n\n${"> *a *a *a *a *a *a *a *a *a *a\n".repeat(n)}`,
+    ],
+    [
+      "nested quotes",
+      (n) => `**b**\n\n${"> > *a *a *a *a *a *a *a *a *a *a\n".repeat(n)}`,
+    ],
+    [
+      "indented quotes",
+      (n) => `**b**\n\n${"  > *a *a *a *a *a *a *a *a *a *a\n".repeat(n)}`,
+    ],
+    [
+      "pipe lines, no table",
+      (n) => `**b**\n\n${"| *a *a *a *a *a *a *a *a *a *a\n".repeat(n)}`,
+    ],
+    ["www.", (n) => `**b** ${"www.a ".repeat(n)}`],
+    ["http://", (n) => `**b** ${"http://a ".repeat(n)}`],
+    ["heading", (n) => `**b**\n\n# ${"*a ".repeat(n)}`],
   ];
 
   it.each(SHAPES)(
@@ -315,6 +337,14 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     expect(markdownParseCost(readme)).toBeLessThan(MARKDOWN_PASTE_MAX_COST);
     expect(
       markdownPasteSlice(parser(), editor.schema, readme, MODEL),
+    ).not.toBeNull();
+  });
+
+  it("keeps a real table, one run per row, as Markdown", () => {
+    const table = `| a | **b** | \`c\` |\n|---|:---:|---|\n${"| x | *y* | `z` |\n".repeat(1_500)}`;
+    expect(markdownParseCost(table)).toBeLessThan(MARKDOWN_PASTE_MAX_COST);
+    expect(
+      markdownPasteSlice(parser(), editor.schema, table, MODEL),
     ).not.toBeNull();
   });
 

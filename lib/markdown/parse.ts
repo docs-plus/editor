@@ -51,44 +51,73 @@ export const MARKDOWN_PASTE_MAX_CHARS = 64 * 1024;
 
 /**
  * Most parse work the paste rule allows on the main thread, in
- * {@link markdownParseCost} units: at most about 30 ns each (unmatched
- * `*` runs, the slowest shape measured), so about 30 ms on a desktop and
- * under ~100 ms on a slower phone.
+ * {@link markdownParseCost} units: at most about 25 ns each in the
+ * shapes measured (unmatched `*` in a paragraph, quoted or piped lines; a
+ * heading costs about 6× a paragraph per character, so its runs are
+ * weighted ×6), so about 25 ms on a desktop and under ~100 ms on a
+ * slower phone.
  */
 export const MARKDOWN_PASTE_MAX_COST = 1_000_000;
 
-/** A line that starts its own inline run: a blank line or a block marker. */
-const SEGMENT_START =
-  /^ {0,3}(?:$|#{1,6}[ \t]|[-*+][ \t]|\d{1,9}[.)][ \t]|>|```|~~~|\|)/;
+/** Leading indentation and blockquote markers (`> > `): the line's container. */
+const CONTAINER = /^(?:[ \t]*>)*[ \t]*/;
+/** After the container: a line that starts a new block (and so a new run). */
+const BLOCK_START =
+  /^(?:$|#{1,6}(?:[ \t]|$)|[-*+][ \t]|\d{1,9}[.)][ \t]|```|~~~)/;
+const HEADING = /^#{1,6}(?:[ \t]|$)/;
+/** A table's delimiter row (`|---|:---:|`): only after one are pipe rows runs of their own. */
+const TABLE_DELIMITER_ROW =
+  /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 /**
- * Characters an inline tokenizer may scan ahead from: emphasis, strike and
- * highlight delimiters, code spans, links and images, autolinks and HTML,
- * escapes and table pipes.
+ * What an inline tokenizer may scan ahead from: emphasis, strike and
+ * highlight delimiters, code spans, links and images, HTML, escapes, table
+ * pipes, and the start of an autolink (`://`, `www.`).
  */
-const DELIMITER = /[*_~=`<>[\]!|\\]/g;
+const DELIMITER = /[*_~=`<>[\]!|\\]|:\/\/|www\./g;
+/** A heading's inline work per unit, against a paragraph's (measured ~6×). */
+const HEADING_WEIGHT = 6;
 
 /**
  * An upper bound on the Markdown parser's inline work. The tokenizers try
- * each emphasis delimiter against the rest of its inline run, so a run
- * with many unmatched delimiters (`"*a "` repeated) is quadratic: 20 KB
- * after one `**b**` takes about 3 s, and unmatched backticks, `<`, `[` or
- * `~~` behave the same, more slowly. The cost is, per run (a paragraph, a
- * list item, a heading), its special characters times its length. A
- * formatted README of 20–40 KB stays far below the limit. Linear.
+ * each delimiter against the rest of its inline run, so a run with many
+ * unmatched delimiters (`"*a "` repeated) is quadratic: 20 KB after one
+ * `**b**` takes about 3 s, and unmatched backticks, `<`, `[`, `~~` and
+ * autolinks behave the same, more slowly. The cost is, per run, its
+ * delimiters times its length (six times that for a heading).
+ *
+ * A run is what the parser joins into one paragraph: consecutive lines,
+ * whatever blockquote markers or indentation they carry, until a blank
+ * line or a line that starts a heading, a list item or a fence. Pipe rows
+ * are runs of their own only inside a table (after its delimiter row);
+ * without one they are paragraph text. Linear.
  */
 export function markdownParseCost(text: string): number {
   let cost = 0;
   let length = 0;
   let delimiters = 0;
+  let weight = 1;
+  let inTable = false;
+  let previousWasPipe = false;
   const flush = () => {
-    cost += delimiters * length;
+    cost += delimiters * length * weight;
     length = 0;
     delimiters = 0;
+    weight = 1;
   };
   for (const line of text.split("\n")) {
-    if (SEGMENT_START.test(line)) flush();
+    const body = line.slice(CONTAINER.exec(line)?.[0].length ?? 0);
+    const pipe = body.includes("|");
+    if (!pipe) inTable = false;
+    else if (!inTable && previousWasPipe && TABLE_DELIMITER_ROW.test(body))
+      inTable = true;
+    previousWasPipe = pipe;
+    const heading = HEADING.test(body);
+    if (BLOCK_START.test(body) || (inTable && pipe)) flush();
+    if (heading) weight = HEADING_WEIGHT;
     length += line.length + 1;
     delimiters += line.match(DELIMITER)?.length ?? 0;
+    // A heading is one line: what follows starts a new run.
+    if (heading) flush();
   }
   flush();
   return cost;

@@ -104,6 +104,25 @@ const PATHOLOGICAL: [string, (n: number) => string][] = [
   ["unmatched ~~", (n) => `**b** ${"~~a ".repeat(n)}`],
   ["unmatched `", (n) => `**b** ${"`a ".repeat(n)}`],
   ["unclosed links", (n) => `**b** ${"[a](".repeat(n)}`],
+  [
+    "quoted lines",
+    (n) => `**b**\n\n${"> *a *a *a *a *a *a *a *a *a *a\n".repeat(n)}`,
+  ],
+  [
+    "nested quotes",
+    (n) => `**b**\n\n${"> > *a *a *a *a *a *a *a *a *a *a\n".repeat(n)}`,
+  ],
+  [
+    "indented quotes",
+    (n) => `**b**\n\n${"  > *a *a *a *a *a *a *a *a *a *a\n".repeat(n)}`,
+  ],
+  [
+    "pipe lines, no table",
+    (n) => `**b**\n\n${"| *a *a *a *a *a *a *a *a *a *a\n".repeat(n)}`,
+  ],
+  ["www.", (n) => `**b** ${"www.a ".repeat(n)}`],
+  ["http://", (n) => `**b** ${"http://a ".repeat(n)}`],
+  ["heading", (n) => `**b**\n\n# ${"*a ".repeat(n)}`],
 ];
 
 test.describe("Markdown paste size guard", () => {
