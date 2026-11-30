@@ -64,9 +64,13 @@ export const MARKDOWN_PASTE_MAX_CHARS = 64 * 1024;
 
 /**
  * Most inline work the paste rule allows on the main thread, in
- * {@link markdownParseCost} units: at most about 25 ns each in the shapes
- * measured (unmatched `*` or `~~` in one paragraph), so about 25 ms on a
- * desktop and under ~100 ms on a slower phone.
+ * {@link markdownParseCost} units: at most about 25 ns each in Chromium in
+ * the shapes measured, so about 25 ms on a desktop and under ~100 ms on a
+ * slower phone. Worst measured at the cap (2026-11-30, Apple M5 Max, best
+ * of 5): nested emphasis pairs (`*a ` … ` a*`), 18 ms in Chromium and 61 ms
+ * in Bun; unmatched `_` or `*` spread through one paragraph, 12 ms and
+ * 24 ms; hard breaks, 10 ms and 27 ms. The specs' first 64 KiB cost at
+ * most 68% of it and parse in under 5 ms.
  */
 export const MARKDOWN_PASTE_MAX_COST = 1_000_000;
 
@@ -201,13 +205,29 @@ export function lexBlocks(
   return { tokens: lexer.lex(text) as MarkdownToken[], runs };
 }
 
+/**
+ * Emphasis, strike and highlight delimiters: a matched pair re-lexes the
+ * text between them, so nested pairs read the run again at each level.
+ */
+const PAIRED = new Set(["*", "_", "~", "="]);
+
+/**
+ * What the delimiters in `run` can scan: the whole run for a paired one,
+ * the run from it to its end for any other.
+ */
+function delimiterReach(run: string): number {
+  let reach = 0;
+  for (const match of run.matchAll(DELIMITER))
+    reach += PAIRED.has(match[0]) ? run.length : run.length - match.index;
+  return reach;
+}
+
 /** {@link markdownParseCost} of a set of inline runs. */
 function runsCost(runs: readonly string[]): number {
   let cost = 0;
   for (const run of runs)
     cost +=
-      (run.match(DELIMITER)?.length ?? 0) * run.length +
-      (run.length * run.length) / LENGTH_SQUARED_DIVISOR;
+      delimiterReach(run) + (run.length * run.length) / LENGTH_SQUARED_DIVISOR;
   return cost;
 }
 
@@ -216,8 +236,13 @@ function runsCost(runs: readonly string[]): number {
  * finds (never from a model of Markdown's block rules):
  * - its emphasis, strike and link tokenizers try each delimiter against
  *   the rest of its run, so many unmatched delimiters (`"*a "` repeated)
- *   are quadratic: 20 KB after one `**b**` takes about 3 s. Charged as
- *   delimiters times the run's length;
+ *   are quadratic: 20 KB after one `**b**` takes about 3 s. A delimiter is
+ *   charged the rest of its run, what the tokenizer scans from it, except
+ *   `*`, `_`, `~` and `=`: a matched pair of those re-lexes the text it
+ *   holds, so nested pairs (`*a _` … `_ a*`) read the run again at every
+ *   level, and each is charged the whole run. (Charging every delimiter
+ *   the whole run made a long table cell full of `code` and links cost as
+ *   much as an attack.)
  * - at every inline stop marked copies the rest of the run for the start
  *   hooks (`src.slice(1)`), so a long run is quadratic even without
  *   delimiters (hard breaks, `Http ` repeated). Charged as the run's

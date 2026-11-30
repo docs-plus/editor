@@ -17,6 +17,25 @@ since the previous tag.
 
 **Deploy:** none.
 
+### Markdown paste cost: room for long specs
+
+#### Changed
+
+- **Markdown paste:** the cost estimate charges a delimiter that doesn't
+  pair (`` ` ``, `<`, `[`, `|`, `@` …) the rest of its run, which is what
+  marked scans from it, instead of the whole run. Emphasis, strike and
+  highlight delimiters (`*`, `_`, `~`, `=`) keep the whole-run charge,
+  because a matched pair re-lexes what it holds. Long paragraphs and table
+  cells full of `code`, links and HTML no longer count as an attack: the
+  architecture spec's first 64 KiB drops from 98% of
+  `MARKDOWN_PASTE_MAX_COST` to 68%, and no spec is above that. The cap is
+  unchanged, and its worst shape (nested emphasis pairs) is admitted at
+  the same size as before: 18 ms in Chromium.
+- **Tests:** the spec paste test names the file, its cost and its share
+  of the cap when a spec outgrows it, and five adversarial shapes, each
+  one run under 8,000 characters searched up to just under the cap, are
+  admitted and timed (nested pairs in the wrong order among them).
+
 ### Windows-built desktop renderer: segment prefetches answer (#103)
 
 #### Fixed
