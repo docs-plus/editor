@@ -9,6 +9,40 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: embeds and remote images wait for a click (OF2)
+
+Opening a document on desktop no longer reaches the network by itself
+(offline data-model revision §7.1 OF2). Before, a YouTube, Vimeo, Loom,
+SoundCloud or Spotify embed loaded its player as soon as the document
+opened (the desktop CSP allows those frames), and remote images were held
+back only by the CSP.
+
+- **Desktop:** embeds draw a placeholder card naming the service and URL,
+  with a **Load** button; Load swaps in the player for every copy of that
+  URL for the rest of the session. Offline, the button reads **Connect to
+  load** and waits for the network. Loading is a meta-only transaction: no
+  document change, no undo step, no Yjs update.
+- **Desktop:** remote images, video and audio draw "Image from
+  example.com" (with the alt text) and load nothing. The per-document
+  **Load images** consent and how such images are served stay with P2.9b;
+  the CSP still refuses them.
+- **Desktop:** Download is hidden for a remote src (the kit's Download
+  `fetch`es it), and the asset Copy/Download path never fetches a URL off
+  the device.
+- **Desktop:** Tiptap's `EditorContent` clears every node view on unmount
+  with the editor's DOM still in the page, which redrew each media node from
+  `renderHTML` and briefly loaded every embed and image. The gate keeps its
+  node views through that clear, and `NodeViewsRenderOnce` now rebuilds when
+  any node view is missing (it checked for none). +14 B gz editor chunk,
+  recorded as a D23 ledger line.
+- **Web:** unchanged. The gate sits in a branch the web build folds away;
+  the X link card and the placeholder share the new `stand-in-dom.ts`.
+- **Tests:** unit tests for the gate, the `local` project opens a saved
+  document with an embed and a remote image and asserts no request leaves
+  the app until Load, and the Electron net-log session now pastes both.
+
+**Deploy:** none.
+
 ### Desktop: no analytics, asserted (OF1)
 
 The desktop app makes no request at boot (Gate 2), and Google Analytics was
