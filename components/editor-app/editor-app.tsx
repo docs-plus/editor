@@ -182,6 +182,7 @@ export function EditorApp({ intro }: EditorAppProps) {
             playgroundRegenerateTrigger={playgroundRegenerateTrigger}
             onPlaygroundRegenerate={handlePlaygroundRegenerate}
             readOnly={readOnly}
+            readOnlyReason={readOnly ? "reading" : null}
             outlineOverlay={outlineOverlay}
           />
         )}

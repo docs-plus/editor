@@ -70,6 +70,12 @@ since the previous tag.
   `NEXT_PUBLIC_COMMENTS=on` drops the mount: editor chunk group +16 B gz
   (ledger line recorded). With the flag on the mount measures +1,159 B
   gz (the D23 line was 420 B for `mountComments` alone).
+- **Safety:** the draft keeps a Yjs anchor pair, so a collaborator
+  typing in its paragraph never collapses it; the UI renders only
+  entries that pass a shape check (a malformed peer or import value is
+  left out, never thrown on); `DocumentEditor` takes `readOnlyReason`,
+  and only `"reading"` lets a read-only document take comments (a
+  trashed one doesn't).
 - **Tests:** `tests/e2e/comments.spec.ts` (rail, markers, panel, phone
   sheet, Esc and discard, reply, resolve and delete with Undo, a
   collaborator in a second context) on the sandbox's editor through the

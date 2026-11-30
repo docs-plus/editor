@@ -57,6 +57,7 @@ export const COMMENT_COPY = {
   newerThread: "This comment was made in a newer TinyDocy. Update to see it.",
   names: "Names aren't verified.",
   panel: "Comments",
+  railLabel: "Comments beside the text",
   closePanel: "Close comments",
   openTab: "Open",
   resolvedTab: "Resolved",

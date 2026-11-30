@@ -120,9 +120,13 @@ export function CommentsPanel({
     [threads, order, detached, tab, sort],
   );
 
-  // Focus the requested thread (or the first); the draft takes focus itself.
+  // Focus the requested thread (or the first), once per request; the draft
+  // takes focus itself. Keyed on the request only: a draft closing after a
+  // post must leave focus in the editor.
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   useEffect(() => {
-    if (!focus.n || draft) return;
+    if (!focus.n || draftRef.current) return;
     const list = listRef.current;
     const card =
       (focus.id &&
@@ -133,7 +137,7 @@ export function CommentsPanel({
       panelRef.current;
     card?.scrollIntoView({ block: "nearest" });
     card?.focus({ preventScroll: true });
-  }, [focus, draft]);
+  }, [focus]);
 
   const tabButton = (value: PanelTab, name: string, count: number) => (
     <button
