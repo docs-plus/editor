@@ -279,3 +279,26 @@ body:has(.dk-sidebar:not([data-overlay])) [data-status-pill="shell"] {
 body:has(.dk-sidebar[data-overlay]) [data-status-pill="shell"] {
   inset-block-end: 64px;
 }
+
+/* The welcome sheet (OB1, onboarding §1.1): one screen, two buttons. */
+.dk-welcome {
+  max-width: min(520px, calc(100% - 2rem));
+}
+.dk-welcome-folder {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 8px);
+}
+.dk-welcome-folder bdi {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.dk-welcome-privacy {
+  margin: 0;
+  color: var(--lib-muted);
+  line-height: 1.45;
+}
