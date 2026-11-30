@@ -39,6 +39,7 @@ documents, so don't type anything private.
 - [Deploying](#deploying)
 - [Development](#development)
 - [Documentation](#documentation)
+- [Desktop app](#desktop-app)
 - [Community](#community)
 
 ## Features
@@ -304,10 +305,22 @@ version it blocks.
 | [Service worker runbook](docs/operations/service-worker-runbook.md) | Caching rules, kill switch, deployment checks. |
 | [Deploy runbook](docs/operations/deploy-runbook.md) | The Deploy workflow, its one-time SSH setup, and rollback. |
 | [Analytics runbook](docs/operations/analytics-runbook.md) | GA4 setup, privacy settings, event list. |
+| [Desktop release runbook](docs/operations/desktop-release-runbook.md) | Desktop versions, cadence, the release checklist, staged rollout, halt, hotfixes, security releases, key compromise, renewals. |
+| [Desktop beta program](docs/operations/desktop-beta-program.md) | The 10 testers: onboarding, weekly tasks and check-ins, feedback without accounts, severity and replies. |
+| [SECURITY.md](SECURITY.md) | How to report a vulnerability privately. |
 | [tests/TESTING.md](tests/TESTING.md) | Test layers and how to run them. |
 | [AGENTS.md](AGENTS.md) | Repository conventions and project facts. |
 | [docs/plans](docs/plans), [docs/brainstorms](docs/brainstorms) | Design history of the editor features. |
 | [Phase 2 status](docs/superpowers/plans/2026-11-22-phase-2-status.md), [docs/superpowers/specs](docs/superpowers/specs) | Where the desktop and local-first work stands, and its design specs. |
+
+## Desktop app
+
+A desktop app for private, local documents (macOS, Windows and Linux) is in
+a private beta with a small group of testers; there is no public download
+yet. A download page with checksums comes with the public beta. Testers
+report problems from Help › Report a Problem… in the app, by email or GitHub
+([beta program](docs/operations/desktop-beta-program.md)); security problems
+go to [SECURITY.md](SECURITY.md).
 
 ## Community
 

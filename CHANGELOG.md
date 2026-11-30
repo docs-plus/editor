@@ -9,6 +9,38 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop release and beta runbooks, SECURITY.md and issue templates
+
+#### Added
+
+- **Docs:** `docs/operations/desktop-release-runbook.md` (versions and
+  tags, the weekly beta train, the release steps, staged rollout, halt,
+  roll-forward rollback, hotfixes, `format_version` in two steps, security
+  releases within 7 days with the documented `minimumReleaseAge` override
+  for Electron, Windows Defender false-positive submission, key compromise,
+  renewals with named owners, crash triage) and
+  `docs/operations/desktop-beta-program.md` (testers, onboarding email,
+  weekly focus tasks and check-in, feedback without accounts, severity and
+  the 2-working-day reply for data loss, the D0 bar and the exit to Gate 5).
+  The schema rollout runbook gains a "Desktop builds" section: server floors
+  follow the oldest supported desktop build.
+- **`SECURITY.md`:** private reporting through GitHub or email (the email
+  contact is a marked placeholder until the owner fills it in), response
+  times, scope (the public sandbox is public by design) and testing rules.
+- **Issue templates:** the `desktop-bug` form (version, OS, steps, "is a
+  document missing or wrong?", optional diagnostics, and "Don't paste
+  document text") and the `desktop-release` checklist, plus links to the
+  security policy and account-free feedback.
+- **Tests:** `tests/unit/ci/release-hygiene.test.ts` keeps every
+  `bunfig.toml` at the 3-day `minimumReleaseAge` and refuses a per-package
+  exception without an advisory id and an expiry date, and pins the
+  templates' field ids and release gates.
+
+**Deploy:** none. Owner, before Gate 3: create the feedback alias and the
+labels `desktop`, `beta-feedback` and `desktop-release`, enable private
+vulnerability reporting, and fill in the `SECURITY.md` contact and the
+runbook's names and renewal dates.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
