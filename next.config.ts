@@ -7,6 +7,7 @@ import { PHASE_PRODUCTION_BUILD } from "next/constants";
 
 import { GA_MEASUREMENT_ID } from "./lib/analytics-config";
 import { buildContentSecurityPolicy } from "./lib/security/content-security-policy";
+import { hocusHttpOrigin } from "./lib/sharing/hocus-http-origin";
 
 function resolveBuildId(): string {
   const fromEnv = process.env.NEXT_PUBLIC_BUILD_ID?.trim();
@@ -85,6 +86,39 @@ const nextConfig: NextConfig = {
   ...(isDesktop ? {} : { headers: webHeaders }),
 };
 
+const hocusUrl =
+  process.env.NEXT_PUBLIC_HOCUS_URL?.trim() || "ws://127.0.0.1:1234";
+
+/**
+ * `/s/[id]` (P4.3), only while `NEXT_PUBLIC_SHARES=1`: no referrer (the
+ * path holds the share id), never indexed or cached, no analytics hosts,
+ * and `connect-src` adds the Hocus HTTP origin for `/api/info` and images.
+ * Listed after `/:path*`, so these keys win.
+ */
+function shareHeaders() {
+  if (process.env.NEXT_PUBLIC_SHARES?.trim() !== "1") return [];
+  const httpOrigin = hocusHttpOrigin(hocusUrl);
+  return [
+    {
+      source: "/s/:path*",
+      headers: [
+        { key: "Referrer-Policy", value: "no-referrer" },
+        { key: "X-Robots-Tag", value: "noindex, nofollow" },
+        { key: "Cache-Control", value: "no-store" },
+        {
+          key: "Content-Security-Policy",
+          value: buildContentSecurityPolicy({
+            nodeEnv: process.env.NODE_ENV,
+            hocusUrl,
+            gaMeasurementId: null,
+            connectOrigins: httpOrigin ? [httpOrigin] : [],
+          }),
+        },
+      ],
+    },
+  ];
+}
+
 async function webHeaders() {
   return [
     {
@@ -104,14 +138,13 @@ async function webHeaders() {
           key: "Content-Security-Policy",
           value: buildContentSecurityPolicy({
             nodeEnv: process.env.NODE_ENV,
-            hocusUrl:
-              process.env.NEXT_PUBLIC_HOCUS_URL?.trim() ||
-              "ws://127.0.0.1:1234",
+            hocusUrl,
             gaMeasurementId: GA_MEASUREMENT_ID,
           }),
         },
       ],
     },
+    ...shareHeaders(),
   ];
 }
 
