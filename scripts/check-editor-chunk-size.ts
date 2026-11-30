@@ -135,6 +135,10 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   again with L2b (−931 B there), so the whole sweep is +797 B. Clean
  *   builds +20,483 B (feat/l2-foundation) → +22,521 B (feat/l2-toolbar).
  *   5,722 + 1,638 = 7,360.
+ * - L2b editor strings (languages L2): −931 B, so no line: the shell's,
+ *   continue chip's, status strip's and image states' `core` messages add
+ *   bytes, and the shared chunk that joined the group with L2a leaves it
+ *   again. Clean builds +22,521 → +21,590 B (feat/l2-editor).
  */
 export const EDITOR_CHUNK_LEDGER_BYTES = 7_360;
 /**
