@@ -143,7 +143,7 @@ type GetLinkState = (href: string) => LinkState | null;
 const svgs = new Map<LinkPresentation, SVGSVGElement>();
 
 /** A fresh copy of the presentation's drawing (one template each). */
-function svgFor(presentation: LinkPresentation): SVGSVGElement {
+export function svgFor(presentation: LinkPresentation): SVGSVGElement {
   let template = svgs.get(presentation);
   if (!template) {
     template = buildSvg(presentation);

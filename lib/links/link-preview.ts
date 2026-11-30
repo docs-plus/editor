@@ -25,6 +25,11 @@ import type { LinkState } from "@/lib/links/resolve";
 export interface LinkPopoverDeps {
   resolve(href: string): LinkState | null;
   /**
+   * Remove Link for a chip: its label stays as plain text (§4.2a). Without
+   * it, the link mark around the caret is removed.
+   */
+  remove?(): void;
+  /**
    * The ⌘K popover (`createLinkPicker`, LK2) when the host has a library;
    * the package's own create popover otherwise.
    */
@@ -145,7 +150,8 @@ export function docLinkPreview(
     actions.append(
       button("Remove Link", () => {
         close();
-        editor.chain().focus().unsetHyperlink().run();
+        if (deps.remove) deps.remove();
+        else editor.chain().focus().unsetHyperlink().run();
       }),
     );
   }

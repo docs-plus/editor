@@ -256,6 +256,7 @@ export function buildDocumentEditorExtensions({
   linkHost,
   images,
 }: BuildDocumentEditorExtensionsOptions) {
+  const { extensions: hostExtensions, ...hyperlinkHost } = linkHost ?? {};
   return [
     StarterKit.configure({
       document: false,
@@ -289,7 +290,7 @@ export function buildDocumentEditorExtensions({
         rel: "noopener noreferrer nofollow ugc",
         class: null,
       },
-      ...linkHost,
+      ...hyperlinkHost,
     }),
     InlineCode,
     SafeCodeBlock.configure({ lowlight }),
@@ -376,5 +377,7 @@ export function buildDocumentEditorExtensions({
     TextColor,
     FontSize,
     EditorActionShortcuts,
+    // Library documents only: `docChip` (search-linking §4.2a, C3).
+    ...(hostExtensions ?? []),
   ];
 }
