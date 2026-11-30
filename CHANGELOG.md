@@ -24,10 +24,15 @@ since the previous tag.
   pair) is skipped. Images come from the backup's `assets/` through the
   image store, which re-checks each one, so a swapped file is dropped.
   Everything is untrusted: zips go through the capped reader, every
-  path must be a safe relative path, and every document goes through
-  the import converter. Each document is written with its content in
-  one transaction, so a cancel or a failure never leaves an empty
-  shell. Summary copy: "Imported 118 documents. 2 files couldn't be
+  path must be a safe relative path, every document goes through the
+  import converter, and an image file is stored only when its bytes
+  hash to its name. A zip is read whole before anything is written, so
+  a damaged entry anywhere refuses it instead of leaving a half-restored
+  library. A backup from a newer TinyDocy is reported and skipped. A
+  view from another library's backup never turns remote images on.
+  Each document is written with its content, tags, view and import
+  source in one transaction, and after a cancel the documents already
+  imported still get their images. Summary copy: "Imported 118 documents. 2 files couldn't be
   read."
 - **Lineage dialog logic:** a `.tinydoc` of a document already here is
   not imported but returned for the dialog ("This is a backup of "Q4
