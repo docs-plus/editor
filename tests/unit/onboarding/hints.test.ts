@@ -7,6 +7,7 @@ import {
   HINTS_CHOICE,
   holdHints,
   resetHintsForTests,
+  seenHints,
   showHintOnce,
 } from "@/lib/hints";
 import { readChoice } from "@/lib/remembered-choice";
@@ -22,7 +23,7 @@ describe("showHintOnce", () => {
   test("shows a hint once, ever, and remembers it in tinydocy-ui", () => {
     expect(showHintOnce("save-key", HINT_COPY["save-key"].desktop)).toBe(true);
     expect(getNotice()?.text).toBe("TinyDocy saves as you type.");
-    expect(readChoice(HINTS_CHOICE).last).toEqual(["save-key"]);
+    expect(seenHints()).toEqual(["save-key"]);
     expect(localStorage.getItem("tinydocy-ui")).toContain("save-key");
     resetHintsForTests();
     // A new page (the limits reset) still never shows it again.
@@ -48,13 +49,23 @@ describe("showHintOnce", () => {
     expect(showHintOnce("save-key", "a")).toBe(true);
   });
 
-  test("stored ids are validated against the catalogue", () => {
+  test("unknown stored ids are dropped, the known ones kept", () => {
     localStorage.setItem(
       "tinydocy-ui",
       JSON.stringify({ v: 1, slots: { hints: { last: ["save-key", "x"] } } }),
     );
-    expect(readChoice(HINTS_CHOICE).last).toEqual([]);
-    expect(showHintOnce("save-key", "a")).toBe(true);
+    expect(seenHints()).toEqual(["save-key"]);
+    expect(showHintOnce("save-key", "a")).toBe(false);
+    expect(showHintOnce("close-tab", "b")).toBe(true);
+    expect(seenHints()).toEqual(["save-key", "close-tab"]);
+  });
+
+  test("a slot that isn't a list of short strings reads as empty", () => {
+    localStorage.setItem(
+      "tinydocy-ui",
+      JSON.stringify({ v: 1, slots: { hints: { last: "save-key" } } }),
+    );
+    expect(seenHints()).toEqual([]);
   });
 
   test("the copy of §2.1", () => {

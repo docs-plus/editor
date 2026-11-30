@@ -319,15 +319,22 @@ export function DesktopShell(props: DesktopShellProps) {
   const [welcome, setWelcome] = useState(onboarding?.firstRun === true);
   const [resetAsked, setResetAsked] = useState(false);
 
-  /** Fills an empty Playground, then opens it (false if it can't). */
-  const openPlayground = useCallback(async (): Promise<boolean> => {
-    if (!playgroundId) return false;
-    const [, playground] = await loadOnboarding();
-    await playground
-      .seedPlayground(session, playgroundId, playgroundHost)
-      .catch(() => false);
-    return (await openDocument(playgroundId)) === "opened";
-  }, [loadOnboarding, openDocument, playgroundHost, playgroundId, session]);
+  /**
+   * Fills an empty Playground, then opens it (false if it can't, or if
+   * `stale` says the person moved on while it was being filled).
+   */
+  const openPlayground = useCallback(
+    async (stale: () => boolean = () => false): Promise<boolean> => {
+      if (!playgroundId) return false;
+      const [, playground] = await loadOnboarding();
+      await playground
+        .seedPlayground(session, playgroundId, playgroundHost)
+        .catch(() => false);
+      if (stale()) return false;
+      return (await openDocument(playgroundId)) === "opened";
+    },
+    [loadOnboarding, openDocument, playgroundHost, playgroundId, session],
+  );
 
   // The first place: the Playground on the first run; else main's
   // document, else the last one shown, else the Playground when the
@@ -336,7 +343,7 @@ export function DesktopShell(props: DesktopShellProps) {
     let cancelled = false;
     void (async () => {
       const settled = () => cancelled || acted.current;
-      if (onboarding?.firstRun && (await openPlayground())) return;
+      if (onboarding?.firstRun && (await openPlayground(settled))) return;
       for (const id of new Set([initialDocId, readLastDoc()])) {
         if (settled()) return;
         if (id && (await openDocument(id)) === "opened") return;
@@ -345,7 +352,7 @@ export function DesktopShell(props: DesktopShellProps) {
       if (settled()) return;
       const library = index.snapshot();
       if (library.ready && library.items.length === 0) {
-        if (await openPlayground()) return;
+        if (await openPlayground(settled)) return;
         if (settled()) return;
         const entry = index.create({ title: "" });
         if (entry) {

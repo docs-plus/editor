@@ -15,6 +15,13 @@ export const SETTINGS_LIMITS: Readonly<Record<string, [number, number]>> = {
   "app.about": [5, 1_000],
   // Opens (or brings forward) one window.
   "app.whatsNew": [3, 10_000],
+  // Onboarding (OB1): each call reads or writes the library's meta; a page
+  // asks once at start and once when the welcome sheet is answered.
+  "onboarding.state": [5, 10_000],
+  "onboarding.done": [5, 10_000],
+  // The What's New pill (OB3): it records a version, or opens one window.
+  "onboarding.whatsNewShown": [3, 10_000],
+  "onboarding.openWhatsNew": [3, 10_000],
 };
 
 export class SettingsLimits {

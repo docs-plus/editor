@@ -70,3 +70,18 @@ describe("SettingsLimits", () => {
       expect(limits.allow(1, "doc.append")).toBe(true);
   });
 });
+
+describe("onboarding channels (OB1 review)", () => {
+  test("are rate-limited per window", () => {
+    let now = 0;
+    const limits = new SettingsLimits(() => now);
+    for (const channel of ["onboarding.state", "onboarding.done"]) {
+      for (let i = 0; i < 5; i++) expect(limits.allow(1, channel)).toBe(true);
+      expect(limits.allow(1, channel)).toBe(false);
+      // Another window has its own budget.
+      expect(limits.allow(2, channel)).toBe(true);
+    }
+    now += 10_001;
+    expect(limits.allow(1, "onboarding.state")).toBe(true);
+  });
+});

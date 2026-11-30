@@ -128,17 +128,14 @@ describe("buildTeachingPlayground", () => {
     expect(desktop).toContain(
       "Try it: Click the title and rename this document. Nothing here can break; Reset Playground in the Document menu puts it back.",
     );
-    expect(desktop).toContain(
-      "Try it: Open the File menu and look at New from Template.",
-    );
+    // New from Template joins this line with templates (TM1).
+    expect(desktop).toContain("Try it: Open the File menu and look at Import.");
     const lines = paragraphs(web);
     expect(lines).toContain(
       "Try it: Click the title and rename this document. This is a practice copy: close this tab to start fresh.",
     );
     expect(lines).toContain("Try it: Open ⋯ › Page… and pick Wide.");
-    expect(lines).toContain(
-      "Try it: Open ⋯ and look at New from Template and Import.",
-    );
+    expect(lines).toContain("Try it: Open ⋯ and look at Import.");
   });
 
   test("says document, never note (UX §9; the template's name aside)", () => {
