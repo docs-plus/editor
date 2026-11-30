@@ -337,7 +337,7 @@ async function startPackaged(
     import("@/lib/platform/local-session"),
     import("@/lib/platform/desktop/library-index-rpc"),
     import("@/lib/platform/desktop/ipc-library-index"),
-    import("@/lib/platform/desktop/doc-title"),
+    import("@/lib/platform/doc-title"),
     import("@/lib/platform/desktop/ipc-files"),
     import("@/lib/platform/desktop/ipc-blob-store"),
     import("@/lib/assets/asset-recount"),
