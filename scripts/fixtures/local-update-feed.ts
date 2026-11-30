@@ -25,6 +25,8 @@ export type LocalFeed = {
   requests: string[];
   /** Each request's headers, in the same order. */
   headers: Headers[];
+  /** Feed file → URL it answers with a 302 to (a hostile feed's redirect). */
+  redirects: Map<string, string>;
   stop(): void;
 };
 
@@ -35,6 +37,7 @@ export function startLocalFeed(options: {
   const root = realpathSync(options.dir);
   const requests: string[] = [];
   const headers: Headers[] = [];
+  const redirects = new Map<string, string>();
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: options.port ?? 0,
@@ -51,6 +54,8 @@ export function startLocalFeed(options: {
       try {
         // A malformed escape (`%E0%A4%A`) is a 404 too.
         name = decodeURIComponent(pathname.slice(FEED_PREFIX.length));
+        const target = redirects.get(name);
+        if (target) return Response.redirect(target, 302);
         path = resolve(root, name);
         if (!path.startsWith(root + sep))
           return new Response("not found", { status: 404 });
@@ -73,6 +78,7 @@ export function startLocalFeed(options: {
     dir: root,
     requests,
     headers,
+    redirects,
     stop: () => {
       server.stop(true);
     },

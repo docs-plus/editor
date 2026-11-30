@@ -7,7 +7,7 @@
  * channel setter, and the signed Linux envelope, replays included.
  *
  * The updater runs without Electron: a test app adapter (electron-updater's
- * own seam) and a `fetch` executor stand in for `app` and `net`, and the
+ * own seam) stands in for `app` and the provider reads with `fetch`, and the
  * `electron` package is never loaded. Downloads are stubbed (an AppImage
  * download needs `APPIMAGE`), so the halt's withdrawal is the controller's
  * over a real check; downloading and installing are the pre-release rows'.
@@ -29,6 +29,7 @@ import { join } from "node:path";
 import type { AppUpdater } from "electron-updater";
 
 import {
+  type Accepted,
   publicKeyFromBase64,
   rawPublicKeyBase64,
 } from "@/desktop/main/updater/manifest-signature";
@@ -68,25 +69,6 @@ afterEach(() => {
   rmSync(userData, { recursive: true, force: true });
 });
 
-/** `net` for electron-updater: a GET with `fetch`. */
-const fetchExecutor = {
-  request: async (options: {
-    protocol?: string;
-    hostname?: string;
-    port?: number | string;
-    path?: string;
-    headers?: Record<string, string>;
-  }) => {
-    const url = `${options.protocol}//${options.hostname}${options.port ? `:${options.port}` : ""}${options.path}`;
-    const response = await fetch(url, { headers: options.headers });
-    if (!response.ok)
-      throw Object.assign(new Error(`HTTP ${response.status}`), {
-        statusCode: response.status,
-      });
-    return response.text();
-  },
-};
-
 type Made = { updater: AppUpdater; refused: string[] };
 
 /** A real electron-updater on "Linux", pointed at the local feed. */
@@ -95,8 +77,10 @@ async function makeUpdater(
   options: {
     computedChannel?: string | null;
     publicKey?: KeyObject | null;
-    /** The newest accepted issue time, shared across "launches". */
-    issued?: Map<string, number>;
+    /** The newest accepted manifest, shared across "launches". */
+    issued?: Map<string, Accepted>;
+    /** The build's time (no older manifest is accepted). */
+    notBefore?: number;
     staging?: string;
   } = {},
 ): Promise<Made> {
@@ -123,28 +107,29 @@ async function makeUpdater(
     // electron-updater's per-install staging id (a UUID in userData).
     writeFileSync(join(userData, ".updaterId"), options.staging);
   const updater = new AppImageUpdater(undefined, app as never);
-  const internals = updater as unknown as {
-    httpExecutor: unknown;
-    _testOnlyOptions: unknown;
+  // Channel files come through the provider's `fetch`; only downloads
+  // (stubbed here) would use electron-updater's executor.
+  (updater as unknown as { _testOnlyOptions: unknown })._testOnlyOptions = {
+    platform: "linux",
   };
-  internals.httpExecutor = fetchExecutor;
-  internals._testOnlyOptions = { platform: "linux" };
   // No APPIMAGE here: a check still runs (downloads are the Electron rows').
   updater.forceDevUpdateConfig = true;
   updater.autoDownload = false;
   updater.logger = null;
-  const issued = options.issued ?? new Map<string, number>();
+  const issued = options.issued ?? new Map<string, Accepted>();
   updater.setFeedURL({
     provider: "custom",
     updateProvider: FeedProvider,
     url: feed.url,
     channel: options.computedChannel ?? null,
     publicKey: options.publicKey ?? null,
-    issuedAt: {
+    accepted: {
       get: (file: string) => issued.get(file) ?? null,
-      set: (file: string, at: number) => issued.set(file, at),
+      set: (file: string, value: Accepted) => issued.set(file, value),
     },
+    notBefore: options.notBefore ?? null,
     now: () => Date.now(),
+    fetch: (url: URL) => fetch(url),
     onRefused: (reason: string) => refused.push(reason),
   } as never);
   return { updater, refused };
@@ -322,7 +307,7 @@ describe("signed Linux manifests against the local feed (plan §7)", () => {
     signFile(manifest, pem, feed.url, new Date(Date.now() - 60_000));
     const oldManifest = readFileSync(manifest);
     const oldSig = readFileSync(`${manifest}.sig`);
-    const issued = new Map<string, number>();
+    const issued = new Map<string, Accepted>();
 
     const valid = await makeUpdater("1.3.2", { publicKey: key, issued });
     expect((await valid.updater.checkForUpdates())?.updateInfo.version).toBe(
@@ -360,6 +345,43 @@ describe("signed Linux manifests against the local feed (plan §7)", () => {
     );
     // Only feed paths were requested, ever.
     expect(feed.requests.every((path) => path.startsWith("/feed/"))).toBe(true);
+  });
+
+  test("an expired signature, or one older than the build, is refused (#240 review)", async () => {
+    writeRelease(dir, {
+      version: "1.4.0",
+      platform: "linux",
+      arch: "x64",
+      channels: ["latest"],
+    });
+    const manifest = join(dir, "latest-linux.yml");
+    // Signed 40 days ago for 30 days: expired.
+    signFile(
+      manifest,
+      pem,
+      feed.url,
+      new Date(Date.now() - 40 * 24 * 60 * 60 * 1000),
+      30,
+    );
+    const expired = await makeUpdater("1.3.2", { publicKey: key });
+    await expect(expired.updater.checkForUpdates()).rejects.toThrow("expired");
+    // Valid now, but signed before this build was made: a fresh install
+    // can't be fed an old manifest.
+    signFile(manifest, pem, feed.url, new Date(Date.now() - 60_000));
+    const fresh = await makeUpdater("1.3.2", {
+      publicKey: key,
+      notBefore: Date.now(),
+    });
+    await expect(fresh.updater.checkForUpdates()).rejects.toThrow(
+      "before_build",
+    );
+    const built = await makeUpdater("1.3.2", {
+      publicKey: key,
+      notBefore: Date.now() - 120_000,
+    });
+    expect((await built.updater.checkForUpdates())?.updateInfo.version).toBe(
+      "1.4.0",
+    );
   });
 
   test("a manifest signed for another feed or channel is refused", async () => {

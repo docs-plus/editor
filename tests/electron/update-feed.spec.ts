@@ -9,6 +9,10 @@
  * - N-1 finds N on its platform's channel file (an unpackaged Linux run
  *   is `manual`: it offers Download update);
  * - a halt (`stagingPercentage: 0`) and a lower version offer nothing;
+ * - an unsigned Windows or macOS build offers Download update;
+ * - what leaves the feed is refused: a redirect to another origin (the
+ *   updater session cancels it), a manifest naming another origin, and on
+ *   Linux a manifest whose signature fails;
  * - choosing Beta, which goes through electron-updater's channel setter
  *   (it turns `allowDowngrade` on), reads the beta channel file at once
  *   and still isn't offered the lower version: the reset held.
@@ -23,12 +27,14 @@
  * in `tests/unit/desktop/shell/local-update-feed.test.ts` against the same
  * server.
  */
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { expect, type Page, test } from "@playwright/test";
 
+import { rawPublicKeyBase64 } from "../../desktop/main/updater/manifest-signature";
 import type { UpdateStatus } from "../../desktop/shared/update-contract";
 import {
   channelFileName,
@@ -37,12 +43,17 @@ import {
   startLocalFeed,
   writeRelease,
 } from "../../scripts/fixtures/local-update-feed";
-import { setStagingPercentage } from "../../scripts/update-feed";
+import { setStagingPercentage, signFile } from "../../scripts/update-feed";
 import { diagnostics, firstPage, type Launched, launch } from "./helpers";
 
 const PLATFORM = process.platform as FeedPlatform;
-/** An unpackaged Linux run is neither an AppImage nor a .deb. */
+/**
+ * Windows and macOS run as a signed build (`TINYDOCY_UPDATE_TEST_PUBLISHER`,
+ * the test stand-in for `TINYDOCY_UPDATE_PUBLISHER_NAME`); an unpackaged
+ * Linux run is neither an AppImage nor a .deb.
+ */
 const MODE = PLATFORM === "linux" ? "manual" : "in-app";
+const SIGNED = { TINYDOCY_UPDATE_TEST_PUBLISHER: "TinyDocy Test" };
 /** What `resolveFeed` reports for that mode. */
 const REASON = PLATFORM === "linux" ? "linux_unverified" : "enabled";
 
@@ -121,6 +132,7 @@ test("N-1 finds N on the local feed; a halt and a lower version offer nothing", 
     env: {
       TINYDOCY_UPDATE_TEST_FEED: served.url,
       TINYDOCY_UPDATE_MANUAL_ONLY: "1",
+      ...SIGNED,
     },
   });
   const launched = current;
@@ -208,4 +220,141 @@ test("N-1 finds N on the local feed; a halt and a lower version offer nothing", 
   expect(events.some((event) => event.event === "update_request_refused")).toBe(
     false,
   );
+});
+
+/** One check through main, settled; returns its status. */
+async function checkOnce(settings: Page, served: LocalFeed) {
+  return checked(settings, served, () =>
+    settings.evaluate(() =>
+      (window as unknown as { tinydocy: Bridge }).tinydocy.invoke(
+        "update.check",
+        {},
+      ),
+    ),
+  );
+}
+
+test("an unsigned Windows or macOS build checks only (#240 review)", async () => {
+  test.skip(PLATFORM === "linux", "Linux depends on the manifest key");
+  dir = mkdtempSync(join(tmpdir(), "tinydocy-update-feed-"));
+  writeRelease(dir, { version: "99.0.0", platform: PLATFORM });
+  const served = startLocalFeed({ dir });
+  feed = served;
+  current = await launch({
+    env: {
+      TINYDOCY_UPDATE_TEST_FEED: served.url,
+      TINYDOCY_UPDATE_MANUAL_ONLY: "1",
+    },
+  });
+  const launched = current;
+  const doc = await firstPage(launched.app);
+  expect(
+    (await diagnostics(launched.app)).find(
+      (event) => event.event === "update_feed_resolved",
+    ),
+  ).toMatchObject({ mode: "manual", reason: "unsigned" });
+  const settings = await openUpdates(launched, doc);
+  expect(await checkOnce(settings, served)).toMatchObject({
+    mode: "manual",
+    phase: "available",
+    available: "99.0.0",
+  });
+  await expect(settings.locator(".st-status")).toHaveText(
+    "TinyDocy 99.0.0 is available. Download it from the website to update.",
+  );
+});
+
+test("what leaves the feed is refused: a redirect, a foreign file, a bad signature", async () => {
+  dir = mkdtempSync(join(tmpdir(), "tinydocy-update-feed-"));
+  const elsewhereDir = mkdtempSync(join(tmpdir(), "tinydocy-elsewhere-"));
+  const names = writeRelease(dir, { version: "99.0.0", platform: PLATFORM });
+  writeRelease(elsewhereDir, { version: "99.0.0", platform: PLATFORM });
+  const served = startLocalFeed({ dir });
+  // Another origin (another port): nothing may ever reach it.
+  const elsewhere = startLocalFeed({ dir: elsewhereDir });
+  feed = served;
+  const latest = channelFileName("latest", PLATFORM);
+  // Linux checks every manifest's signature against the test key.
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+  current = await launch({
+    env: {
+      TINYDOCY_UPDATE_TEST_FEED: served.url,
+      TINYDOCY_UPDATE_MANUAL_ONLY: "1",
+      TINYDOCY_UPDATE_TEST_KEY: rawPublicKeyBase64(publicKey),
+      ...SIGNED,
+    },
+  });
+  const launched = current;
+  try {
+    const doc = await firstPage(launched.app);
+    const settings = await openUpdates(launched, doc);
+    const refusals = async () =>
+      (await diagnostics(launched.app))
+        .filter((event) => event.event === "update_manifest_refused")
+        .map((event) => event.reason);
+
+    // An unsigned build can't install: keep downloads off.
+    await settings.evaluate(() =>
+      (window as unknown as { tinydocy: Bridge }).tinydocy.invoke("prefs.set", {
+        updates: { auto: false },
+      }),
+    );
+
+    // The real path first: a signed manifest on the feed is found.
+    if (PLATFORM === "linux")
+      for (const name of names) signFile(join(dir, name), pem, served.url);
+    expect(await checkOnce(settings, served)).toMatchObject({
+      phase: "available",
+      available: "99.0.0",
+    });
+
+    // A redirect off the feed's origin: the updater session cancels it.
+    served.redirects.set(latest, `${elsewhere.url}${latest}`);
+    expect(await checkOnce(settings, served)).toMatchObject({
+      phase: "error",
+      failed: "check",
+    });
+    expect(
+      (await diagnostics(launched.app)).some(
+        (event) => event.event === "update_request_refused",
+      ),
+    ).toBe(true);
+    served.redirects.clear();
+
+    // A manifest naming a file on another origin.
+    const path = join(dir, latest);
+    const original = readFileSync(path, "utf8");
+    writeFileSync(
+      path,
+      original.replaceAll(/(url|path): (\S+)/g, `$1: ${elsewhere.url}$2`),
+    );
+    if (PLATFORM === "linux") signFile(path, pem, served.url);
+    expect(await checkOnce(settings, served)).toMatchObject({
+      phase: "error",
+      failed: "check",
+    });
+    expect(await refusals()).toContain("foreign_file");
+
+    // Linux: a manifest whose signature isn't the build's key.
+    if (PLATFORM === "linux") {
+      writeFileSync(path, original);
+      const other = generateKeyPairSync("ed25519").privateKey;
+      signFile(
+        path,
+        other.export({ format: "pem", type: "pkcs8" }).toString(),
+        served.url,
+      );
+      expect(await checkOnce(settings, served)).toMatchObject({
+        phase: "error",
+        failed: "check",
+      });
+      expect(await refusals()).toContain("bad_signature");
+    }
+
+    expect(elsewhere.requests).toEqual([]);
+  } finally {
+    elsewhere.stop();
+    rmSync(elsewhereDir, { recursive: true, force: true });
+  }
 });
