@@ -43,6 +43,7 @@ import { hardenSession, openExternally } from "./session-hardening";
 import { installSpellcheckGuard } from "./spellcheck";
 import { StorageSupervisor } from "./storage-supervisor";
 import { testHooks } from "./test-hooks";
+import { resetWindow, type WindowResetDeps } from "./window-reset";
 import { hidden, WindowManager } from "./windows";
 
 /**
@@ -157,17 +158,20 @@ function start(): void {
         if (!window.isDestroyed()) window.destroy();
       });
     },
-    onNewDocument: (windowId) => handlers.forgetWindow(windowId),
+    // A committed navigation (a same-origin reload, a router fallback) is
+    // a new page: the old page's documents go to Closing, like a crash.
+    onNewDocument: (windowId) => {
+      const released = resetWindow(windowId, windowReset);
+      if (released.length > 0)
+        diagnostics.log("navigation_released", { count: released.length });
+    },
     onRendererGone: (window: BrowserWindow) => {
-      // Architecture §6.2: the document goes to Closing. In-flight appends
-      // died with the renderer; the worker forgets this owner.
+      // Architecture §6.2: the documents go to Closing. In-flight appends
+      // died with the renderer; the worker forgets this owner. The window
+      // keeps its own document (claimed again unless another window took
+      // it meanwhile) for the reload.
       const id = window.id;
-      registry.releaseWindow(id);
-      handlers.forgetWindow(id);
-      quit.forgetWindow(id);
-      void storage
-        .call("releaseOwner", { owner: ownerOf(id) })
-        .catch(() => undefined);
+      resetWindow(id, windowReset);
       if (quit.phase !== "running" || window.isDestroyed()) return;
       const now = Date.now();
       const last = rendererReloads.get(id) ?? 0;
@@ -177,14 +181,22 @@ function start(): void {
         return;
       }
       rendererReloads.set(id, now);
-      // The window keeps its document: claim it again unless another
-      // window took it meanwhile, then reload (the page says hello again).
-      const docId = windows.docOf(id);
-      if (docId) registry.claim(docId, id);
+      // The page says hello again.
       window.webContents.reload();
     },
   });
   const rendererReloads = new Map<number, number>();
+  const windowReset: WindowResetDeps = {
+    registry,
+    forgetHello: (windowId) => handlers.forgetWindow(windowId),
+    forgetFlush: (windowId) => quit.forgetWindow(windowId),
+    releaseOwner: (windowId) => {
+      void storage
+        .call("releaseOwner", { owner: ownerOf(windowId) })
+        .catch(() => undefined);
+    },
+    docOf: (windowId) => windows.docOf(windowId),
+  };
 
   const handlers = createDocHandlers({
     registry,
