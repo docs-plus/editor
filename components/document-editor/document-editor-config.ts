@@ -293,6 +293,8 @@ export function buildDocumentEditorExtensions({
     HeadingDrag,
     HeadingFold.configure({
       documentId,
+      // Every stored fold lives under this key: never change it.
+      storageKeyPrefix: "tinydocy-folds-",
       onFoldChange,
     }),
     HeadingFilter.configure({

@@ -67,10 +67,10 @@ Derived, never stored: M5 heading level for new sections (from the current secti
 
 | Name | Controls | Storage | Scope | Default | Survives Forget? | REMEMBER=0 | file:line |
 |---|---|---|---|---|---|---|---|
-| Folded sections | Which headings are folded | `tinydocy-folds-<docId>` = JSON array of heading ids; **no version, cap, expiry or cleanup on document delete** | per document, per browser | none folded | Yes | **Still read and written** | `extensions/heading-fold/helpers/fold-storage.ts:1-31`; `extensions/heading-fold/heading-fold.ts:118`; `heading-fold-plugin.ts:527` |
+| Folded sections | Which headings are folded | `tinydocy-folds-<docId>` = JSON array of heading ids; **no version, cap, expiry or cleanup on document delete** | per document, per browser | none folded | Yes | **Still read and written** | `extensions/heading-fold/helpers/fold-storage.ts:1-27`; `extensions/heading-fold/heading-fold.ts:122-126` (key `storageKeyPrefix` + `documentId`); `heading-fold-plugin.ts:527`; prefix set in `components/document-editor/document-editor-config.ts:297` |
 | Continue where you left off (M15) | Section heading `data-toc-id` for the chip | `tinydocy-continue` `{ v: 1, docs }`, 30 docs, 14 days | per document, per browser | none | Yes | Cleared once and never written | `lib/continue-position.ts:20-32,56-113` |
 | Active tab | Which tab opens next time | `tinydocy-tabs.activeTabId` (the key also held the pre-Yjs tab list; migration `clearMigrationStorage` removes the whole key, `hooks/use-synced-tabs.ts:82`, then the id is re-persisted) | per browser | Playground | Yes | Unaffected | `lib/tab-api.ts:10-14,100-121`; `hooks/use-synced-tabs.ts:72,97,153` |
-| Heading filter | Filter words and AND/OR mode | URL `?filter=a|b&mode=and` (≤ 8 words, ≤ 64 chars) | per URL | none | n/a | n/a | `extensions/heading-filter/helpers/filter-url.ts:1-2,20-21` |
+| Heading filter | Filter words and AND/OR mode | URL `?filter=a|b&mode=and` (≤ 8 words, ≤ 64 chars) | per URL | none | n/a | n/a | `extensions/heading-filter/helpers/filter-url.ts:10-13,32-33` |
 | Outline overlay open (< 950 px) | Overlay outline | React state only, reset on every mode change | per page session | Closed | n/a | n/a | `components/toc-sidebar/use-outline-open.ts:36-60` |
 | Offline banner dismissed | Hides the offline banner | React state only | per page session | Shown | n/a | n/a | `components/editor-app/editor-app.tsx:100,163-164` |
 | Per-selection text size | `size.*` mark (xs–xl ladder), not a preference, but named "text size" in UI | Y.Doc mark | per selection, shared | `md` | n/a | n/a | `lib/text-style-tokens.ts:31`; `components/smart-toolbar/font-size-stepper.tsx` |
@@ -181,7 +181,7 @@ Details says it wins over UX and the research docs (Details header and §11). Th
 | H5 | Heading scale: sizes by rank in each H1 section, 20 pt → 12 pt | Fixed bounds | `extensions/heading-scale/heading-scale.ts:41-42` | No (text size scales it via CSS) |
 | H6 | Document font Arial, 15 px, line-height 1.15, 12 px paragraph gap | Fixed | `components/document-editor/document-editor.scss:45`; `components/tiptap-node/paragraph-node/paragraph-node.scss:41-44` | P2.9c |
 | H7 | Page width 648 px (also hard-coded in the skeleton) | Fixed | `document-editor.scss:103`; `components/app-skeleton/app-skeleton.scss:70` | P2.9c |
-| H8 | Fold persistence | Always on; unversioned, uncapped, no expiry, not cleared on delete or Forget, ignores the kill switch | `extensions/heading-fold/helpers/fold-storage.ts:1-31` | No |
+| H8 | Fold persistence | Always on; unversioned, uncapped, no expiry, not cleared on delete or Forget, ignores the kill switch | `extensions/heading-fold/helpers/fold-storage.ts:1-27` | No |
 | H9 | Continue chip | Only an operator flag turns it off | `lib/continue-position.ts:32`; `components/document-editor/continue-chip-loader.tsx` | Desktop P4 (C10) |
 | H10 | Outline below 950 px always starts closed and is never remembered | Fixed | `components/toc-sidebar/use-outline-open.ts:17,36-60` | Partly (C9) |
 | H11 | Selection bubble on desktop widths (≥ 768 px) | Always | `components/smart-toolbar/lazy-surface.tsx:41`; `components/smart-toolbar/selection-bubble.tsx:32-33` | No |
