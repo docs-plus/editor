@@ -147,9 +147,13 @@ describe("quotes by script (languages design §6.5)", () => {
   });
 
   it("closes with the mark that opened, in any script", () => {
+    // The new line opens with « from the Persian line before it; once
+    // "Next.js" is typed its first letter is Latin, so only the pairing
+    // makes the closing mark ».
     editor = editorWith(doc(paragraph(PERSIAN)));
-    type(editor, ' "Next.js" "b"');
-    expect(block(editor)).toBe(`${PERSIAN} «Next.js» «b»`);
+    editor.commands.splitBlock();
+    type(editor, '"Next.js"');
+    expect(editor.state.doc.child(2).textContent).toBe("«Next.js»");
     editor.destroy();
     editor = editorWith(doc(paragraph("a")));
     type(editor, ` "${PERSIAN}" "b"`);
