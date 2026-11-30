@@ -32,6 +32,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -46,6 +47,7 @@ import {
   DICTIONARIES_STAGED,
 } from "../main/dictionaries";
 import { feedbackAddress } from "../main/report-problem";
+import { notesVersionsIn } from "../main/whats-new-pill";
 import {
   dictionaryProblems,
   symlinksUnder,
@@ -101,6 +103,13 @@ const define = {
     : {}),
   "process.env.TINYDOCY_RUNTIME_STYLE_HASHES": JSON.stringify(
     JSON.stringify([sha256Source(tiptapStyleText(ROOT))]),
+  ),
+  // OB3: the versions with bundled notes (`desktop/whats-new/<v>.md`); the
+  // What's New pill shows only for one of them.
+  "process.env.TINYDOCY_NOTES_VERSIONS": JSON.stringify(
+    JSON.stringify(
+      notesVersionsIn(readdirSync(join(ROOT, "desktop", "whats-new"))),
+    ),
   ),
 };
 

@@ -63,3 +63,29 @@ export function scheduleWhatsNewPill(request: {
     stop();
   };
 }
+
+/**
+ * The pill, at most once in this window (#285 review): `arm()` starts the
+ * 10 s wait the first time the window shows a document and does nothing
+ * after, so a document → list → document trip never shows it again or
+ * restarts the wait. `dispose()` cancels it with the window.
+ */
+export function whatsNewOnce(request: {
+  release: string;
+  open: () => void;
+  onShown: () => void;
+  delayMs?: number;
+}): { arm(): void; dispose(): void } {
+  let armed = false;
+  let cancel = () => {};
+  return {
+    arm() {
+      if (armed) return;
+      armed = true;
+      cancel = scheduleWhatsNewPill(request);
+    },
+    dispose() {
+      cancel();
+    },
+  };
+}

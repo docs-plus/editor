@@ -45,7 +45,11 @@ import {
   type RenameAnswer,
   type RenameRequest,
 } from "./rename-forwarding";
-import { parseVersion, whatsNewDecision } from "./whats-new-pill";
+import {
+  bundledNotesVersions,
+  parseVersion,
+  whatsNewDecision,
+} from "./whats-new-pill";
 import { REFUSED, TIMED_OUT, WindowWork, type WorkMeter } from "./window-work";
 
 /**
@@ -106,6 +110,8 @@ export type DocHandlerDeps = {
   onboardingOff?: boolean;
   /** `app.getVersion()`, for the What's New pill (OB3). */
   appVersion?: () => string;
+  /** Versions with bundled notes (OB3); default: what the build lists. */
+  notesVersions?: () => readonly string[];
 };
 
 /** What the Settings calls reach in main (P2.9b). */
@@ -227,6 +233,9 @@ function createRawHandlers(
 ): Record<CallChannel, DocHandler> {
   const { registry, call, focusWindow, files, settings } = deps;
   const build = deps.build ?? IPC_BUILD;
+
+  /** The What's New pill went to a window this launch (OB3). */
+  let whatsNewHandedOut = false;
 
   const forward = async <T>(run: () => Promise<T>): Promise<IpcResult<T>> => {
     try {
@@ -561,16 +570,16 @@ function createRawHandlers(
           current,
           lastSeen: state.lastSeenVersion,
           firstRun,
+          notes: (deps.notesVersions ?? bundledNotesVersions)(),
         });
         if (decision.markSeen && current !== state.lastSeenVersion)
           await call("setLastSeenVersion", { version: current }).catch(
             () => null,
           );
-        return {
-          firstRun,
-          playgroundId: state.playgroundId,
-          whatsNew: decision.release,
-        };
+        // One pill per launch: only the first window to ask gets it.
+        const whatsNew = whatsNewHandedOut ? null : decision.release;
+        if (whatsNew) whatsNewHandedOut = true;
+        return { firstRun, playgroundId: state.playgroundId, whatsNew };
       });
     }),
 

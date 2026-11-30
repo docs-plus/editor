@@ -16,6 +16,8 @@
  *   budget, so a spec can count opens without racing the clock.
  * - `TINYDOCY_ONBOARDING=off`: no Playground and no welcome sheet (OB1),
  *   so specs about other things start in an empty library as before.
+ * - `TINYDOCY_NOTES_VERSIONS_TEST`: a JSON list of versions to treat as
+ *   having bundled notes, for the What's New pill (OB3).
  */
 declare const __TINYDOCY_TEST_HOOKS__: boolean | undefined;
 
@@ -27,6 +29,7 @@ export type TestHooks = {
   hidden: boolean;
   rateWindowMs: number | undefined;
   onboardingOff: boolean;
+  notesVersions: string[] | undefined;
 };
 
 export const testHooks: TestHooks | null =
@@ -42,6 +45,9 @@ export const testHooks: TestHooks | null =
             ? Number(process.env.TINYDOCY_RATE_WINDOW_MS)
             : undefined,
         onboardingOff: process.env.TINYDOCY_ONBOARDING === "off",
+        notesVersions: process.env.TINYDOCY_NOTES_VERSIONS_TEST
+          ? (JSON.parse(process.env.TINYDOCY_NOTES_VERSIONS_TEST) as string[])
+          : undefined,
       }
     : null;
 

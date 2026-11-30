@@ -6,8 +6,10 @@
  * run, when there is nothing to compare with. Pure.
  *
  * Plan v7 ties the pill to the release manifest's `notes` flag; the update
- * feed (P3.3) carries none, so the minor-or-major rule here is that flag:
- * the release runbook writes notes for every such release.
+ * feed (P3.3) carries none, so the pill needs both a minor-or-major step
+ * and notes bundled for this exact version (`desktop/whats-new/<v>.md`,
+ * listed by the build): a prerelease of a minor without notes shows
+ * nothing, and is recorded as seen.
  */
 
 type Parsed = { major: number; minor: number; patch: number; pre: string };
@@ -61,10 +63,37 @@ export type WhatsNewDecision = {
   markSeen: boolean;
 };
 
+/** `1.4.0.md` → `1.4.0`, for the files of `desktop/whats-new/`. */
+export function notesVersionsIn(files: readonly string[]): string[] {
+  return files
+    .filter((file) => file.endsWith(".md") && file !== "README.md")
+    .map((file) => file.slice(0, -".md".length))
+    .filter((version) => parseVersion(version) !== null);
+}
+
+/**
+ * The versions this build bundles notes for (the build defines
+ * `TINYDOCY_NOTES_VERSIONS`). Unbundled (unit tests, dev), none.
+ */
+export function bundledNotesVersions(): readonly string[] {
+  try {
+    const parsed: unknown = JSON.parse(
+      process.env.TINYDOCY_NOTES_VERSIONS ?? "[]",
+    );
+    return Array.isArray(parsed)
+      ? parsed.filter((v): v is string => typeof v === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 export function whatsNewDecision(input: {
   current: string;
   lastSeen: string | null;
   firstRun: boolean;
+  /** Versions with bundled notes: no notes, no pill (nothing to open). */
+  notes: readonly string[];
 }): WhatsNewDecision {
   const current = parseVersion(input.current);
   if (!current) return { release: null, markSeen: false };
@@ -76,7 +105,7 @@ export function whatsNewDecision(input: {
   // shows nothing either.
   if (order <= 0) return { release: null, markSeen: false };
   const newer = current.major !== last.major || current.minor !== last.minor;
-  return newer
-    ? { release: `${current.major}.${current.minor}`, markSeen: false }
-    : { release: null, markSeen: true };
+  if (!newer || !input.notes.includes(input.current))
+    return { release: null, markSeen: true };
+  return { release: `${current.major}.${current.minor}`, markSeen: false };
 }

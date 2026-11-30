@@ -2,10 +2,19 @@
 import { describe, expect, test } from "bun:test";
 
 import { whatsNewMessage } from "@/components/desktop/whats-new-pill";
-import { parseVersion, whatsNewDecision } from "@/desktop/main/whats-new-pill";
+import {
+  notesVersionsIn,
+  parseVersion,
+  whatsNewDecision,
+} from "@/desktop/main/whats-new-pill";
 
-const decide = (current: string, lastSeen: string | null, firstRun = false) =>
-  whatsNewDecision({ current, lastSeen, firstRun });
+/** Notes are bundled for `current` unless a test says otherwise. */
+const decide = (
+  current: string,
+  lastSeen: string | null,
+  firstRun = false,
+  notes: readonly string[] = [current],
+) => whatsNewDecision({ current, lastSeen, firstRun, notes });
 
 describe("whatsNewDecision", () => {
   test("a minor or major release shows once, named major.minor", () => {
@@ -63,6 +72,19 @@ describe("whatsNewDecision", () => {
     expect(decide("1.4.0", "junk")).toEqual({ release: null, markSeen: true });
     expect(parseVersion("1.2.3.4")).toBeNull();
     expect(parseVersion(`1.2.3-${"a".repeat(70)}`)).toBeNull();
+  });
+
+  test("no bundled notes for this version: no pill, recorded as seen", () => {
+    expect(decide("1.4.0-beta.1", "1.3.2", false, ["1.3.2"])).toEqual({
+      release: null,
+      markSeen: true,
+    });
+  });
+
+  test("notesVersionsIn reads desktop/whats-new's file names", () => {
+    expect(
+      notesVersionsIn(["README.md", "1.4.0.md", "0.2.0-beta.1.md", "x.txt"]),
+    ).toEqual(["1.4.0", "0.2.0-beta.1"]);
   });
 
   test("the copy (§5.2)", () => {
@@ -136,5 +158,56 @@ describe("scheduleWhatsNewPill", () => {
     cancel();
     await wait(30);
     expect(shown).toBe(1);
+  });
+});
+
+describe("whatsNewOnce (#285 review)", () => {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  test("a document → list → document trip shows the pill once", async () => {
+    const { dismissNotice } = await import("@/lib/announce");
+    const { whatsNewOnce } = await import(
+      "@/components/desktop/whats-new-pill"
+    );
+    dismissNotice();
+    let shown = 0;
+    const pill = whatsNewOnce({
+      release: "1.4",
+      open: () => undefined,
+      onShown: () => {
+        shown += 1;
+      },
+      delayMs: 10,
+    });
+    pill.arm(); // the first document
+    pill.arm(); // back from a list, before it showed
+    await wait(30);
+    expect(shown).toBe(1);
+    dismissNotice();
+    pill.arm(); // another document after it showed
+    await wait(30);
+    expect(shown).toBe(1);
+    pill.dispose();
+  });
+
+  test("dispose before it shows cancels it", async () => {
+    const { dismissNotice } = await import("@/lib/announce");
+    const { whatsNewOnce } = await import(
+      "@/components/desktop/whats-new-pill"
+    );
+    dismissNotice();
+    let shown = 0;
+    const pill = whatsNewOnce({
+      release: "1.4",
+      open: () => undefined,
+      onShown: () => {
+        shown += 1;
+      },
+      delayMs: 10,
+    });
+    pill.arm();
+    pill.dispose();
+    await wait(30);
+    expect(shown).toBe(0);
   });
 });

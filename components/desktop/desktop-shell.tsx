@@ -540,27 +540,36 @@ export function DesktopShell(props: DesktopShellProps) {
     if (showingList) showDocument?.(null);
   }, [showingList, showDocument]);
 
-  // What's New (OB3): once the first document is on screen, and never
-  // while the welcome sheet is up (the first run never has a release).
+  // What's New (OB3): once per window, 10 s after its first document is on
+  // screen and never while the welcome sheet is up; a later trip through a
+  // list never shows it again (`whatsNewOnce`).
   const whatsNew = onboarding?.whatsNew ?? null;
   const showingDoc = view.kind === "doc";
+  const [pillReady, setPillReady] = useState(false);
+  const whatsNewPill = useRef<ReturnType<
+    typeof import("./whats-new-pill")["whatsNewOnce"]
+  > | null>(null);
   useEffect(() => {
-    if (!whatsNew || !showingDoc || welcome || !onboarding) return;
-    let cancel = () => {};
-    let cancelled = false;
-    void import("./whats-new-pill").then(({ scheduleWhatsNewPill }) => {
-      if (cancelled) return;
-      cancel = scheduleWhatsNewPill({
+    if (!whatsNew || !onboarding) return;
+    let disposed = false;
+    void import("./whats-new-pill").then(({ whatsNewOnce }) => {
+      if (disposed) return;
+      whatsNewPill.current = whatsNewOnce({
         release: whatsNew,
         open: () => onboarding.openWhatsNew?.(),
         onShown: () => onboarding.whatsNewShown?.(),
       });
+      setPillReady(true);
     });
     return () => {
-      cancelled = true;
-      cancel();
+      disposed = true;
+      whatsNewPill.current?.dispose();
+      whatsNewPill.current = null;
     };
-  }, [whatsNew, showingDoc, welcome, onboarding]);
+  }, [whatsNew, onboarding]);
+  useEffect(() => {
+    if (pillReady && showingDoc && !welcome) whatsNewPill.current?.arm();
+  }, [pillReady, showingDoc, welcome]);
 
   const finishWelcome = useCallback(() => {
     setWelcome(false);

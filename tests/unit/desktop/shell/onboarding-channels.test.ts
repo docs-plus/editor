@@ -37,6 +37,7 @@ function setup(opts: {
     build: "test-build",
     onboardingOff: opts.onboardingOff,
     appVersion: () => opts.version ?? "1.4.0",
+    notesVersions: () => ["1.4.0", "1.4.1"],
     settings: opts.openWhatsNew
       ? ({ openWhatsNew: opts.openWhatsNew } as never)
       : undefined,
@@ -115,6 +116,22 @@ describe("onboarding channels", () => {
     expect(calls.at(-1)).toEqual({
       op: "setLastSeenVersion",
       args: { version: "1.4.0" },
+    });
+  });
+
+  test("one pill per launch: the second window to ask gets none (OB3)", async () => {
+    const { handlers } = setup({
+      state: {
+        playgroundId: PLAYGROUND,
+        firstRunDone: true,
+        lastSeenVersion: "1.3.2",
+      },
+    });
+    expect(await handlers["onboarding.state"](1, {})).toMatchObject({
+      value: { whatsNew: "1.4" },
+    });
+    expect(await handlers["onboarding.state"](2, {})).toMatchObject({
+      value: { whatsNew: null },
     });
   });
 

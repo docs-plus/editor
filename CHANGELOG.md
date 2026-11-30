@@ -20,7 +20,8 @@ since the previous tag. An entry that changes the desktop app adds
 - **Desktop:** after an update to a new minor or major release, the
   first document's window shows one pill, 10 s after the document is on
   screen: "TinyDocy is updated to 1.4." with [What's New], which opens
-  Help › What's New (onboarding design §1.5). Never at the first run,
+  Help › What's New (onboarding design §1.5), when the release bundles
+  notes. One pill per launch, in one window. Never at the first run,
   never for a patch or a prerelease step, never after a downgrade, never
   over a dialog or another pill (it waits for a quiet moment, then gives
   up until the next launch), and it never takes focus. The library keeps

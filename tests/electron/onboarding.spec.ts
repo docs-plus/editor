@@ -268,7 +268,11 @@ test("What's New: one pill after a minor upgrade, never after a first run (OB3)"
   ]);
   library.close();
 
-  current = await launch({ userData, env: ON });
+  // This version has notes bundled (the build lists `desktop/whats-new/`).
+  current = await launch({
+    userData,
+    env: { ...ON, TINYDOCY_NOTES_VERSIONS_TEST: JSON.stringify([version]) },
+  });
   page = await firstPage(current.app);
   await setSize(current, 1280, 820);
   await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
@@ -287,6 +291,18 @@ test("What's New: one pill after a minor upgrade, never after a first run (OB3)"
   });
   await page.getByRole("button", { name: "What's New" }).click();
   expect((await opened).url()).toContain("/whats-new");
+  // A trip through a list and back never shows it again (#285 review).
+  await page
+    .getByRole("navigation", { name: "Files" })
+    .getByRole("button", { name: "Recent", exact: true })
+    .click();
+  await page
+    .getByRole("navigation", { name: "Files" })
+    .getByRole("button", { name: "Playground", exact: true })
+    .click();
+  await page.locator(EDITOR).first().waitFor();
+  await page.waitForTimeout(12_000);
+  await expect(pill).toHaveCount(0);
   await current.app.close();
 
   const after = new Database(join(userData, "library", "library.sqlite"));
