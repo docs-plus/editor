@@ -124,8 +124,11 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - Paste rule refactor (`replaySlice`): +3 B with no editor code; the
  *   editor's loader list names the lazy rule chunk, whose content hash
  *   changed (+19,882 → +19,885 B on main at c57b825, clean A/B builds).
+ * - TM1 templates: +9 B, the `recentTemplates` slot's name in the eager
+ *   `CHOICE_SLOTS` (+20,489 → +20,498 B over OB2, clean builds); the
+ *   templates themselves load with the desktop shell. 5,722 + 9 = 5,731.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 5_722;
+export const EDITOR_CHUNK_LEDGER_BYTES = 5_731;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
