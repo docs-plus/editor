@@ -63,7 +63,7 @@ const PROBLEM_REASONS: Record<BackupProblem, string> = {
   permission: "TinyDocy isn't allowed to write to this folder.",
   disk_full: "The disk is full.",
   missing:
-    "The folder can't be found, or it isn't the one TinyDocy was backing up to.",
+    "The folder can't be found, or it isn't the one TinyDocy was backing up to. If it's back, choose it again with Change Folder….",
   unsafe:
     "Its Deleted or assets folder links to somewhere else, so TinyDocy won't write there.",
   unavailable: "TinyDocy couldn't read the library.",
@@ -162,9 +162,11 @@ export function restoreLine(report: RestoreReport): string {
 /** The brake's note: files kept in place when many documents went at once. */
 export function heldNote(held: number): string | null {
   if (held === 0) return null;
-  return held === 1
-    ? "1 document is gone from the library, but its backup files were kept in place. TinyDocy moves them to Deleted only when a few documents go at a time."
-    : `${held} documents are gone from the library, but their backup files were kept in place. TinyDocy moves them to Deleted only when a few documents go at a time.`;
+  const files =
+    held === 1
+      ? "1 document is gone from the library, but its backup files were kept in place"
+      : `${held} documents are gone from the library, but their backup files were kept in place`;
+  return `${files} because many went at once. TinyDocy moves them to Deleted after a few more backups if nothing else goes missing.`;
 }
 
 const isBusy = (status: BackupStatus | null) =>
@@ -254,6 +256,16 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
       return;
     }
     // A new folder, or the same one taken again: follow its first pass.
+    waiting.current = true;
+    settle(await refresh());
+  };
+
+  const releaseHeld = async () => {
+    const result = await bridge.invoke("backup.releaseHeld", {});
+    if (!result.ok || !result.value.started) {
+      announce("The backup files couldn't be moved.");
+      return;
+    }
     waiting.current = true;
     settle(await refresh());
   };
@@ -355,9 +367,18 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
               ) : null}
               {note ? <p className="st-hint">{note}</p> : null}
               {status && heldNote(status.backupHeld) ? (
-                <p className="st-hint" data-testid="backup-held">
-                  {heldNote(status.backupHeld)}
-                </p>
+                <div className="st-path-row">
+                  <p className="st-hint st-grow" data-testid="backup-held">
+                    {heldNote(status.backupHeld)}
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void releaseHeld()}
+                  >
+                    Move to Deleted
+                  </Button>
+                </div>
               ) : null}
               <p
                 className="st-status"

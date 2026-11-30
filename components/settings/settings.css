@@ -102,6 +102,10 @@
   color: var(--foreground);
   font-size: 13px;
 }
+.st-grow {
+  flex: 1 1 14em;
+  min-width: min(14em, 100%);
+}
 .st-error {
   margin: 0;
   color: var(--destructive);

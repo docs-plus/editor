@@ -143,6 +143,12 @@ export function createSettingsServices(deps: {
         restoring = false;
       }
     },
+    releaseHeldBackups: async () => {
+      if (!deps.backups.canRun()) return false;
+      deps.log("backup_held_released");
+      void deps.backups.releaseHeld();
+      return true;
+    },
     showBackupFolder: async () => {
       const { path, isDefault } = deps.backupFolder();
       if (isDefault) await deps.backups.ensureDefaultFolder();
