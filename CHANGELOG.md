@@ -9,6 +9,23 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Local update feed and the N-1 → N update test (Q11)
+
+#### Added
+
+- **Tests:** Q11's local generic update feed,
+  `scripts/fixtures/local-update-feed.ts` (a Bun static server on
+  127.0.0.1 with release writers). electron-updater 6.8.11 with the app's
+  feed provider runs against it over HTTP on every PR: a build reads its
+  platform's channel file, a beta build is offered a stable release, Beta
+  → Stable never downgrades (with the spike's negative control), a halt
+  (`stagingPercentage: 0`) reaches nobody and withdraws a download, and
+  signed Linux manifests are checked, including a replayed older one. The
+  `electron` spec runs the app against the same feed: N-1 finds N, then
+  a halt and a lower version offer nothing, and Beta reads the beta file.
+
+**Deploy:** none.
+
 ### Desktop update feed (P3.3)
 
 #### Added

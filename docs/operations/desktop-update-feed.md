@@ -102,4 +102,6 @@ To resume, `stage` the percentage you want. To replace the release, publish a hi
 ## Checking it
 
 - `bun test tests/unit/desktop/shell/update-feed.test.ts`: the feed URL rules, the channel rule with `allowDowngrade` reset last, the signature envelope, halting, install at quit.
+- `bun test tests/unit/desktop/shell/local-update-feed.test.ts`: electron-updater itself against a local feed over HTTP (channels, downgrade, halt, signed manifests and replays).
+- A local feed to try a build against: `bun scripts/fixtures/local-update-feed.ts <dir> --port 8787` serves `<dir>` at `http://127.0.0.1:8787/feed/`; a test build checks it with `TINYDOCY_UPDATE_TEST_FEED=http://127.0.0.1:8787/feed/`.
 - The app's diagnostics log `update_feed_resolved` (mode and reason), `update_check_failed`, `update_manifest_refused` (with the reason), `update_downloaded`, `update_withdrawn` and `update_request_refused`, never a URL.
