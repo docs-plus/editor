@@ -466,14 +466,15 @@ export const calls = {                           // renderer → main (ipcRender
   …,
   "app.openWindow": { req: obj({ docId: uuid }), res: obj({ opened: bool }) },  // focus the holder, else a new window (deep-link checks, per-window budget)
   "derive.next": { req: obj({ skip: arr(safeId, 500) }), res: DeriveJob | null },  // LK4a; main skips registry claims, remembers the id per window, one window runs the queue
-  "derive.put":  { req: obj({ docId: safeId, atSeq: int(), rows: DerivedRows }), res: "ok" | "stale" | "gone" },  // SEC-003: only a handed-out or held id; offline revision §4.3 caps
+  "derive.put":  { req: obj({ docId: safeId, atSeq: int(), rows: DerivedRows }), res: "ok" | "stale" | "gone" },  // SEC-003: only a handed-out or held id (checked before the shape); offline revision §4.3 caps
+  "derive.release": { req: obj({}), res: none },  // this window's queue stopped: another window may take it now; derive.* runs on its own WindowWork budget
   "dialog.import": …, "dialog.export": …, "restore.listDays": …, "restore.readDay": …,
   "app.installUpdate": …, "app.reveal": …, "diagnostics.copy": …,
   "prefs.get": …, "prefs.set": …,                 // P2.9b; main validates against lib/prefs/schema.ts and stores meta('prefs')
   "asset.put": …, "asset.has": …, "asset.ensure": …, "asset.recount": …,  // P2.6b; main re-hashes and sniffs every put
 } as const;
 export const events = {                          // main → renderer (webContents.send)
-  "index.changed": obj({ rev: int(), changes: arr(IndexChange) }), "app.health": Health,  // at most one per second during a burst (index-fanout.ts, T22)
+  "index.changed": obj({ rev: int(), fromRev: int(), changes: arr(IndexChange) }), "app.health": Health,  // at most one per second during a burst, spanning fromRev…rev (index-fanout.ts, T22)
   "app.focusChanged": obj({ focused: bool }),     // any app window focused: the derive queue's duty cycle
   "app.flushRequested": obj({ reason: oneOf(["quit", "update"]) }), "app.menuIntent": …, "app.updateStatus": …,
   "prefs.changed": …,                             // broadcast to every window, so open documents update live

@@ -26,9 +26,16 @@ export.
   the rows itself.
 - **Desktop (SEC-003):** main forwards `derive.put` only for a document it
   handed that window in `derive.next` (once per hand-out) or one the
-  window holds open; anything else is `forbidden` and logged
-  (`derive_refused`). `derive.next` skips every document main's registry
-  has claimed, and one window runs the queue at a time.
+  window holds open, checked on the id before the rows' shape; anything
+  else is `forbidden` and logged (`derive_refused`). `derive.next` skips
+  every document main's registry has claimed, and grants nothing to a
+  page that reset while its load ran.
+- **Desktop:** one window runs the queue at a time. It hands it on with
+  `derive.release` when its worker fails or halts or the library refuses
+  writes, and loses it after 15 s without a call when another window
+  asks. `derive.*` runs one call at a time per window on its own share of
+  the storage worker (2,000 calls and 3 s per 10 s); the renderer waits
+  out `rate_limited` and retries.
 - **Desktop:** `app.focusChanged` tells every window whether any app
   window has focus, and `app.hello` answers it too, so the queue takes one
   document per 250 ms while the app is focused, whichever window runs it.
@@ -48,7 +55,10 @@ export.
   and at most once per second during a burst, merged. Each derived
   document used to reload every window's sidebar: T22 measured typing p95
   at 5.9× idle while the queue drained, against about 1.1× without the
-  reloads.
+  reloads. A merged event carries `fromRev`, and the sidebar skips it
+  only when it already reflects every rev from `fromRev` to `rev` (its
+  last load or its own writes, `rev-ledger.ts`): a single highest-rev
+  watermark skipped another window's change merged with its own.
 
 **Deploy:** none.
 
