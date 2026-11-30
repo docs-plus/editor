@@ -835,7 +835,9 @@ dense with delimiters (`` ` ``, `*`, `_`, `|`, `<`, `[`, `@` …), plus the
 run's length squared over 250 (`markdownParseCost`). `*`, `_`, `~` and
 `=` are each charged the whole run (a matched pair re-lexes what it
 holds, so nesting reads the run again at every level); any other
-delimiter is charged the rest of its run. Many short paragraphs cost far
+delimiter is charged the rest of its run. An email local part ending in
+`@` (`first.last@`) is charged its length times the rest of the run over
+10: marked stops at each of its characters and reads on from each. Many short paragraphs cost far
 less than one long one. On 2026-11-30 the highest were
 `2026-11-15-desktop-architecture.md` (68%), this file (66%) and
 `2026-11-13-smart-toolbar-v1-contract.md` and the details spec (58%);
@@ -848,7 +850,9 @@ Chromium (see the constant's comment).
 The "admitted just under the cost cap" cases keep each shape to one run
 under 8,000 characters, so its length squared alone can't decline it,
 and search the delimiter count up to just under the cap: the paste is
-admitted, and its parse is timed.
+admitted, and its parse is timed. They include a long email local part,
+alone, after inline HTML (the worker answers `main` and the main thread
+parses it) and several through one run.
 
 ## Clipboard fixtures (text style paste)
 

@@ -69,8 +69,9 @@ export const MARKDOWN_PASTE_MAX_CHARS = 64 * 1024;
  * slower phone. Worst measured at the cap (2026-11-30, Apple M5 Max, best
  * of 5): nested emphasis pairs (`*a ` … ` a*`), 18 ms in Chromium and 61 ms
  * in Bun; unmatched `_` or `*` spread through one paragraph, 12 ms and
- * 24 ms; hard breaks, 10 ms and 27 ms. The specs' first 64 KiB cost at
- * most 68% of it and parse in under 5 ms.
+ * 24 ms; hard breaks, 10 ms and 27 ms; an email local part ending in
+ * `@`, 10 ms in Chromium (195 ms before it had a charge of its own). The
+ * specs' first 64 KiB cost at most 68% of it and parse in under 5 ms.
  */
 export const MARKDOWN_PASTE_MAX_COST = 1_000_000;
 
@@ -222,12 +223,38 @@ function delimiterReach(run: string): number {
   return reach;
 }
 
+/**
+ * Characters marked's GFM text rule reads as an email's local part, in
+ * maximal runs (greedy and global, so finding them is linear).
+ */
+const LOCAL_PART_RUN = /[\w.!#$%&'*+/=?`{|}~-]+/g;
+
+/** A local part's charge, in delimiter units (calibrated, see below). */
+const LOCAL_PART_DIVISOR = 10;
+
+/**
+ * What the local parts ending in `@` in `run` cost: marked's text rule
+ * stops after every character of one, and at each stop its lookahead (and
+ * the URL rule's email branch) reads on to the `@` and the start hooks
+ * read the rest of the run. So each costs its length times the rest of
+ * the run from it. A run without an `@` after it is read once.
+ */
+function localPartRescan(run: string): number {
+  let work = 0;
+  for (const match of run.matchAll(LOCAL_PART_RUN))
+    if (run[match.index + match[0].length] === "@")
+      work += match[0].length * (run.length - match.index);
+  return work;
+}
+
 /** {@link markdownParseCost} of a set of inline runs. */
 function runsCost(runs: readonly string[]): number {
   let cost = 0;
   for (const run of runs)
     cost +=
-      delimiterReach(run) + (run.length * run.length) / LENGTH_SQUARED_DIVISOR;
+      delimiterReach(run) +
+      (run.length * run.length) / LENGTH_SQUARED_DIVISOR +
+      localPartRescan(run) / LOCAL_PART_DIVISOR;
   return cost;
 }
 
@@ -246,7 +273,11 @@ function runsCost(runs: readonly string[]): number {
  * - at every inline stop marked copies the rest of the run for the start
  *   hooks (`src.slice(1)`), so a long run is quadratic even without
  *   delimiters (hard breaks, `Http ` repeated). Charged as the run's
- *   length squared over {@link LENGTH_SQUARED_DIVISOR}.
+ *   length squared over {@link LENGTH_SQUARED_DIVISOR};
+ * - a run of email local-part characters ending in `@` (`"a."` repeated,
+ *   then `@`) is read again from every character in it: 15 KB took 195 ms
+ *   in Chromium. Charged as its length times the rest of the run from
+ *   it, over {@link LOCAL_PART_DIVISOR}.
  */
 export function markdownParseCost(
   parser: MarkdownPasteParser,

@@ -319,6 +319,11 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
       "<, then a plain tail",
       (n) => `**b** ${"<a ".repeat(n / 20)}${"word ".repeat(n / 20)}`,
     ],
+    // Over the cap only through its local part's charge.
+    [
+      "an 8,000-character email local part",
+      (n) => `**b** ${"a.".repeat(n / 5)}@`,
+    ],
   ];
 
   it.each(SHAPES)(
@@ -397,6 +402,21 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     const stars = "*a ".repeat(100);
     expect(charge(plain + stars)).toBe(charge(stars + plain));
     expect(charge(plain + stars)).toBe(100 * (plain.length + stars.length));
+  });
+
+  it("charges an email local part ending in @ at every character", () => {
+    const local = "a.".repeat(1_000);
+    const plain = markdownParseCost(parser(), `${local} x`);
+    // Read again from each of its 2,000 characters, to the run's end.
+    expect(markdownParseCost(parser(), `${local}@x`) - plain).toBeGreaterThan(
+      (2_000 * 2_000) / 10,
+    );
+    // Without an `@` after it, it is read once: no charge of its own.
+    expect(plain).toBeLessThan((2_002 * 2_002) / 250 + 1);
+    // Ended by any other character, the run before an `@` is a new one.
+    expect(markdownParseCost(parser(), `${local} x@x`) - plain).toBeLessThan(
+      100,
+    );
   });
 
   it("keeps long paragraphs with code spans (the specs' shape)", () => {
