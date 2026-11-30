@@ -1,11 +1,8 @@
 import type { Editor } from "@tiptap/core";
 
-import type {
-  AnyAction,
-  Enabled,
-  IconComponent,
-} from "@/lib/editor-actions/types";
+import type { AnyAction, Enabled } from "@/lib/editor-actions/types";
 import { emitUiIntent } from "@/lib/editor-actions/ui-intents";
+import { MessageSquarePlusIcon } from "@/lib/icons";
 
 /**
  * Comments (P4.9, contract A19). Prefix `comment.`. The comments design
@@ -16,15 +13,14 @@ import { emitUiIntent } from "@/lib/editor-actions/ui-intents";
  * The bubble's 💬 (bubble design P5, §7.6): the lucide `MessageSquarePlus`
  * icon, only in a build that has comments (`NEXT_PUBLIC_COMMENTS=on`, or
  * dev, as `document-editor.tsx` mounts them). The condition is constant at
- * build time and the `require` sits inside it, so the web sandbox, which
- * never offers the action, carries no icon bytes.
+ * build time, so the web sandbox, which never offers the action, drops the
+ * icon (its import stays: 13 B). A static named import, never `require`:
+ * a `require` of the barrel keeps every icon in it (+6,136 B with comments
+ * on).
  */
-const COMMENT_ICON: IconComponent | undefined =
+const COMMENTS_BUILT =
   process.env.NEXT_PUBLIC_COMMENTS === "on" ||
-  process.env.NODE_ENV !== "production"
-    ? // eslint-disable-next-line @typescript-eslint/no-require-imports -- a static import stays in the chunk even when unused (+13 B)
-      require("@/lib/icons").MessageSquarePlusIcon
-    : undefined;
+  process.env.NODE_ENV !== "production";
 
 const gates = new WeakMap<Editor, () => boolean>();
 
@@ -53,7 +49,7 @@ const addCommentAction: AnyAction = {
   label: "Comment",
   group: "insert",
   contexts: "any",
-  ...(COMMENT_ICON ? { icon: COMMENT_ICON } : {}),
+  ...(COMMENTS_BUILT ? { icon: MessageSquarePlusIcon } : {}),
   // Not a text edit: reading mode allows comments and `canComment()`, not
   // the central read-only gate, refuses view links (§6.2).
   mutates: false,

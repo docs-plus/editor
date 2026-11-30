@@ -135,13 +135,15 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - Paste rule refactor (`replaySlice`): +3 B with no editor code; the
  *   editor's loader list names the lazy rule chunk, whose content hash
  *   changed (+19,882 → +19,885 B on main at c57b825, clean A/B builds).
- * - Bubble P5, the comment icon: +9 B in the dark web build (+20,499 →
- *   +20,508 B against `feat/comments-rail-and-panel`, clean A/B builds).
- *   The icon is `require`d under the `NEXT_PUBLIC_COMMENTS` constant, so
- *   the sandbox carries no icon; the `require` keeps the `process` shim's
- *   import (a static import kept the icon's two imports: +13 B).
+ * - Bubble P5, the comment icon: +13 B in the dark web build (+20,499 →
+ *   +20,512 B against `feat/comments-rail-and-panel`, clean A/B builds):
+ *   a static named import under the `NEXT_PUBLIC_COMMENTS` constant drops
+ *   the icon but keeps its two module imports. With comments on, the icon
+ *   is +141 B (399,537 → 399,678 B), spent with P4.10's line when comments
+ *   turn on; a `require` of the icon barrel there kept every icon
+ *   (+6,136 B), so never `require` it.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 5_747;
+export const EDITOR_CHUNK_LEDGER_BYTES = 5_751;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
