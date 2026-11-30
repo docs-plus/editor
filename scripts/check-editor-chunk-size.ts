@@ -124,8 +124,13 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - Paste rule refactor (`replaySlice`): +3 B with no editor code; the
  *   editor's loader list names the lazy rule chunk, whose content hash
  *   changed (+19,882 → +19,885 B on main at c57b825, clean A/B builds).
+ * - P4.7 presence: +6 B, the collaboration caret configured with the
+ *   identity (`user: getUserIdentity()`), which fixes unnamed carets;
+ *   presence itself mounts outside the editor chunk and a build without
+ *   `NEXT_PUBLIC_PRESENCE=1` drops it (398,371 → 398,377 B gz on main at
+ *   f3f33b1, clean builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 5_722;
+export const EDITOR_CHUNK_LEDGER_BYTES = 5_728;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
