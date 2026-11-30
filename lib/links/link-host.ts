@@ -158,6 +158,7 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
     details: moreDetails,
     follow,
     restore,
+    announce: (message) => deps.announce(message),
   });
   const openSheet = deps.openSheet;
   const stopLongPress = openSheet
@@ -170,6 +171,7 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
             resolve,
             follow,
             restore,
+            announce: (message) => deps.announce(message),
             snapshotDetails: (state) =>
               snapshotDetails(deps.getSnapshot(), state),
             moreDetails: deps.peek ? moreDetails : undefined,
@@ -190,6 +192,7 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
       details: (state) => snapshotDetails(deps.getSnapshot(), state),
       moreDetails: deps.peek ? moreDetails : undefined,
       restore,
+      announce: (message) => deps.announce(message),
     }),
     // The same card on hover; `shouldShow` keeps web links out.
     hovercard: hovercard.options,
@@ -217,6 +220,7 @@ function editorOf(link: Element): Editor | null {
 }
 
 interface SheetDeps {
+  announce(message: string): void;
   resolve(href: string): LinkState | null;
   follow(href: string, newTab: boolean): void;
   restore?(docId: string): void;
@@ -251,12 +255,13 @@ function sheetRequest(link: HTMLAnchorElement, deps: SheetDeps) {
         : undefined,
     useCurrentTitle: editable
       ? (title: string) => {
-          replaceLinkText(editor, link, title);
+          if (!replaceLinkText(editor, link, title))
+            deps.announce(LINK_COPY.linkGone);
         }
       : undefined,
     removeLink: editable
       ? () => {
-          removeLinkAt(editor, link);
+          if (!removeLinkAt(editor, link)) deps.announce(LINK_COPY.linkGone);
         }
       : undefined,
   };
