@@ -14,16 +14,21 @@ since the previous tag.
 #### Added
 
 - **Release:** the desktop release job writes `SHA256SUMS` (SHA-256 hex,
-  `sha256sum` format) next to the installers and checks it, and the
+  `sha256sum` format) next to the installers and checks it, failing on an
+  empty folder, a subdirectory or a symbolic link, and the
   provenance and SBOM attestations now cover exactly the files it lists.
   People can compare the sums with `shasum -a 256`; electron-updater's
   `latest*.yml` only carries base64 SHA-512.
 - **Release:** `scripts/desktop-web-release.ts` turns a downloaded release
   folder into `lib/desktop-release.json`, the download page's record (brand
   spec §4.2). It lists only the installers (DMG, NSIS, deb, AppImage) with
-  their sizes, sums and feed URLs; refuses a checksum mismatch, a missing
-  file, another version's installer or an internal build; and keeps the
-  hand-edited `notice` and `requirements`. The types live in
+  their sizes, sums and feed URLs. Each name must be exactly the version's
+  electron-builder name (a stable `1.0.0` never takes `1.0.0-beta.1`
+  files), all five installers must be present unless `--allow-partial` is
+  passed, and it refuses a checksum mismatch, a missing file, a symbolic
+  link, CRLF sums, an impossible date, a dry run or an internal build. It
+  keeps the hand-edited `notice` and `requirements` after checking their
+  shape. The types live in
   `lib/desktop-release.ts`, which nothing in the web build imports yet.
 
 **Deploy:** none.
