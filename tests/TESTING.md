@@ -196,6 +196,10 @@ happy-dom has no IndexedDB, so the web library's tests use `fake-indexeddb` thro
 - **Field coverage** (`library-json-fields.test.ts`): every column of a real format 2 library and every field of a real web library is in exactly one `fields.ts` list, and the format's limits equal both engines'.
 - **Identity** (`library-json-identity.test.ts`): desktop → web → desktop and web → desktop → web through `bun:sqlite` and `fake-indexeddb`, byte-equal, for a fixture that uses every carried field and for a library built through the desktop engine; a restore is stale until derived.
 
+### Web library backup reminders (`backup-reminders.test.ts`, W7)
+
+The §6.2 interval table (folder, Safari, persisted, best effort, unknown engine), a reminder only after a change since the last full export and once the interval passed, the snooze, "Don't remind me again" offered and honoured only while persisted or a folder is connected, the first-run nudge (3 documents or 30 minutes, once), and the `meta` state: defaults, writes read by a second tab, editing time added up across tabs, the newest `modified_at`, and a read-only library refusing writes.
+
 ### Desktop image store (`tests/unit/desktop/storage/`, P2.6b)
 
 The engine's `assets/` files and `blobs`/`doc_blobs` rows on `bun:sqlite` with real files (image store spec §3.2, §3.4):

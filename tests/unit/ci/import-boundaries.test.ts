@@ -102,7 +102,6 @@ describe("desktop/storage/engine", () => {
     "lib/library-format/validate.ts",
     "lib/library-format/write.ts",
     "lib/library/folder-rules.ts",
-
     "lib/assets/asset-ref.ts",
   ];
 
