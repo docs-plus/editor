@@ -59,3 +59,23 @@ export function replaceLinkText(
   );
   return true;
 }
+
+/**
+ * Runs a card action that closes the card. When focus was in the card (the
+ * ⋯ menu, a button the pointer pressed), it goes back to the editor with
+ * the selection unchanged, unless the action moved it somewhere else (a
+ * document it opened). Focus never falls to `body`, where keys go nowhere.
+ */
+export async function returningFocus(
+  card: Element,
+  editor: Editor,
+  run: () => unknown,
+): Promise<void> {
+  const held = card.contains(document.activeElement);
+  await run();
+  if (!held || editor.isDestroyed) return;
+  const active = document.activeElement;
+  if (!active || active === document.body || card.contains(active)) {
+    editor.view.focus();
+  }
+}

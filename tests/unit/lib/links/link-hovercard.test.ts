@@ -335,3 +335,64 @@ describe("link details", () => {
     expect(details?.path).toEqual(["Work"]);
   });
 });
+
+describe("hover card actions and focus (#237 review)", () => {
+  async function hoverCardFor(announce = mock((_m: string) => {})) {
+    const deps = {
+      resolve: () => resolves,
+      details: async () => ({ path: ["Work"] }),
+      follow: mock((_href: string, _newTab: boolean) => {}),
+      announce,
+    };
+    const hovercard = createDocLinkHovercard(deps);
+    cleanups.push(hovercard.dispose);
+    const editor = editorWith(`<p>See <a href='${HREF}'>budget</a></p>`, true);
+    const link = editor.view.dom.querySelector("a");
+    if (!link) throw new Error("no link");
+    const data = (await hovercard.options.fetchMetadata({
+      href: HREF,
+      editor,
+    })) as DocLinkCardData;
+    const view = hovercard.options.render?.({
+      href: HREF,
+      link,
+      editor,
+      open() {},
+      copy: async () => true,
+      state: "data",
+      data,
+    });
+    const element = view && "element" in view ? view.element : view;
+    if (!(element instanceof HTMLElement)) throw new Error("no card");
+    document.body.append(element);
+    cleanups.push(() => element.remove());
+    const item = (name: string) =>
+      [...element.querySelectorAll<HTMLElement>("[role=menuitem]")].find(
+        (el) => el.textContent === name,
+      );
+    return { editor, element, item, announce };
+  }
+
+  it("Use Current Title from ⋯ gives focus back to the editor", async () => {
+    const { editor, element, item } = await hoverCardFor();
+    const more = element.querySelector<HTMLElement>(".is-more");
+    more?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+    expect(element.contains(document.activeElement)).toBe(true);
+    item("Use Current Title")?.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(editor.getText()).toBe("See Q4 budget");
+    expect(document.activeElement).toBe(editor.view.dom);
+  });
+
+  it("says so when the link went away while the card was open", async () => {
+    const { editor, item, announce } = await hoverCardFor();
+    editor.commands.setContent("<p>Rewritten</p>");
+    item("Remove Link")?.click();
+    await Promise.resolve();
+    expect(announce).toHaveBeenCalledWith(
+      "That link is no longer in the document.",
+    );
+    expect(editor.getText()).toBe("Rewritten");
+  });
+});

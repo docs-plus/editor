@@ -363,3 +363,77 @@ describe("the phone sheet's rows (§4.5a Phone)", () => {
     expect(labels({ state: "not_in_library" }, false)).toEqual([]);
   });
 });
+
+describe("review fixes (#237)", () => {
+  it("names each footer control by data-action", () => {
+    const { card } = make();
+    const actions = [
+      ...card.element.querySelectorAll<HTMLElement>(".doc-link-card-btn"),
+    ].map((button) => button.dataset.action);
+    expect(actions).toEqual(["open", "copy", "more"]);
+  });
+
+  it("Esc hides a showing tooltip first, without closing the card", () => {
+    const { card, handlers, more } = make();
+    const tip = document.createElement("div");
+    tip.className = "floating-tooltip visible";
+    document.body.append(tip);
+    const outside = mock(() => {});
+    card.element.parentElement?.addEventListener("keydown", outside);
+    try {
+      more?.focus();
+      if (more) key(more, "Escape");
+      expect(handlers.dismiss).not.toHaveBeenCalled();
+      expect(outside).not.toHaveBeenCalled();
+    } finally {
+      tip.remove();
+      card.element.parentElement?.removeEventListener("keydown", outside);
+    }
+    if (more) key(more, "Escape");
+    expect(handlers.dismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes the menu's card listener on a rebuild and on destroy", () => {
+    const added = new Map<string, number>();
+    const original = HTMLElement.prototype.addEventListener;
+    const originalRemove = HTMLElement.prototype.removeEventListener;
+    const count = (type: string, delta: number) =>
+      added.set(type, (added.get(type) ?? 0) + delta);
+    HTMLElement.prototype.addEventListener = function (
+      this: HTMLElement,
+      type: string,
+      ...rest: unknown[]
+    ) {
+      if (this.classList.contains("doc-link-card")) count(type, 1);
+      return (original as (...a: unknown[]) => void).call(this, type, ...rest);
+    } as typeof original;
+    HTMLElement.prototype.removeEventListener = function (
+      this: HTMLElement,
+      type: string,
+      ...rest: unknown[]
+    ) {
+      if (this.classList.contains("doc-link-card")) count(type, -1);
+      return (originalRemove as (...a: unknown[]) => void).call(
+        this,
+        type,
+        ...rest,
+      );
+    } as typeof originalRemove;
+    try {
+      const { card } = make({ details: null });
+      // Details arrive with Use Current Title: ⋯ is rebuilt.
+      card.update({
+        state: resolves,
+        linkText: "budget",
+        details: { path: [] },
+      });
+      expect(added.get("pointerdown")).toBe(1);
+      card.destroy();
+      expect(added.get("pointerdown")).toBe(0);
+      expect(added.get("keydown")).toBe(0);
+    } finally {
+      HTMLElement.prototype.addEventListener = original;
+      HTMLElement.prototype.removeEventListener = originalRemove;
+    }
+  });
+});
