@@ -9,6 +9,41 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: the readable backup folder
+
+#### Added
+
+- **Backups (desktop):** TinyDocy now keeps a readable copy of every
+  document in `~/TinyDocy Backups` (plan §3.2, architecture D-A7): a
+  `<title>-<short id>.md` with front matter and a `.tinydoc`
+  (`TINYDOC2`, images `"external"`) per document, and each image once
+  in `assets/`, which the Markdown links to. A pass runs a minute after
+  launch and then every 5 minutes, writes only documents changed since
+  their last copy (a document being edited waits 30 s), renames files
+  with the title, and moves the copies of a document deleted forever to
+  `Deleted/` for 30 days. Every file is written to a temp file, synced
+  and renamed. The Markdown is made in its own thread
+  (`backup-worker.cjs`, the headless serializer, 20 s per document), so
+  main never decodes Yjs.
+- **Settings › Storage › Backups:** the folder with Show and Change…
+  (main's own folder picker; the library's folder, a folder around it
+  and a disk's root are refused), "Last backup: today, 09:12", the
+  "Backups aren't being written" copy with the reason, Try Again and
+  Change Folder…, and the iCloud/OneDrive/Dropbox note. Back up now
+  brings the folder up to date and takes today's snapshot.
+
+#### Security
+
+- No path crosses IPC: `backup.chooseFolder` and `backup.showFolder`
+  take `{}` and only the Settings window may call them (rate-limited).
+  The folder is a main-only preference in `meta('prefs')`, never sent to
+  a window and never settable through `prefs.set`. Every backup file
+  name is one checked path component; the folder's manifest
+  (`.tinydocy-backup.json`) is re-validated on every read, so a
+  hand-edited one can't move or write anything outside the folder.
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed

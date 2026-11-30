@@ -331,6 +331,13 @@ INDEX import_sources(source_hash)
 
 **Backup failures.** EPERM, EACCES and Defender blocks on the backup folder raise app health `backups_failing` (§6.1; plan §5.5 "Backups failing"). The library itself is never affected.
 
+**The readable backup folder, as built (P2.9b follow-up).** The mirror runs in main, not in the storage worker, and makes its Markdown in its own thread instead of the renderer (D-A7 predates the headless serializer):
+- `desktop/main/backup/`: `backups.ts` schedules a pass a minute after launch, then every 5 minutes, at once for Back up now and after the folder changes (one at a time; requests during a pass coalesce into one more). `mirror.ts` reads the library through ordinary storage calls (`sidebar`, `trashList`, `stateOf`, `docIdentity`, `readAsset`) and writes only documents whose `modified_at` differs from the folder's record; a document changed in the last 30 s waits for the next pass unless forced.
+- **No library column.** The record of what was written is `.tinydocy-backup.json` in the folder itself (document id → stem and `modified_at`; stems in `Deleted/` → when they moved). A new folder starts empty and mirrors everything. It is re-validated on every read: an entry whose id isn't a UUID or whose stem isn't one safe path component is dropped.
+- **Names.** `<clean title>-<first 8 hex of the id>` (`lib/filenames.ts`), the whole id when two documents' short stems clash; every name passes `isSafeName` and `childPath` (one component, directly inside the folder) before any file call.
+- **Markdown thread.** `desktop/backup-thread/worker.ts` (`backup-worker.cjs`, a `worker_thread`) runs `exportMarkdown`; main only sends bytes and gets text back, 20 s per document, then `terminate()`. A document the headless schema can't read still gets its `.tinydoc`.
+- **Folder.** The default `~/TinyDocy Backups` is created when missing; a folder the person chose never is (it reads as `missing`). The choice is the main-only `backupFolder` field of `meta('prefs')` (preferences design §2.1 row 21), set only from main's native picker. A failing pass reports `permission`, `disk_full`, `missing` or `unavailable` in `backup.status`; the app-health ⚠ is a follow-up.
+
 ---
 
 ## 6. State machines
