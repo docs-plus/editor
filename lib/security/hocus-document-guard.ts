@@ -324,6 +324,32 @@ function logHeldSweeps(documentName: string, window: SweepLogWindow): void {
 }
 
 /**
+ * Does another connection own `clientId` on `document`? An id is owned by
+ * the connection that announced it (Hocuspocus's per-connection client
+ * sets), but only while the document still holds a state for it: once the
+ * server's awareness times a silent client out, or its connection leaves,
+ * the id is free, so a reconnect whose old connection is still half-open
+ * isn't frozen until that connection is closed. A silent user's id can
+ * then be claimed by someone else, who would only show under it until the
+ * owner speaks again; ids are random 32-bit numbers, so a real client
+ * never collides with one by chance.
+ */
+function ownedElsewhere(
+  document: beforeHandleAwarenessPayload["document"],
+  own: unknown,
+  clientId: number,
+): boolean {
+  if (!document.awareness.getStates().has(clientId)) return false;
+  for (const connection of document.getConnections())
+    if (connection !== own && document.getClients(connection).has(clientId))
+      return true;
+  return false;
+}
+
+/** Dropped foreign states for one document, logged once per window. */
+type ForeignLogWindow = { since: number; dropped: number };
+
+/**
  * Enforces document size while updates arrive, not only at save time.
  *
  * The estimate is the last known encoded size plus every update applied
@@ -331,23 +357,6 @@ function logHeldSweeps(documentName: string, window: SweepLogWindow): void {
  * bytes until a store compacts them, so this overestimates and never lets a
  * document grow past `maxDocumentBytes` in memory between saves.
  */
-/** Client ids announced by connections to `document` other than `own`. */
-export function foreignClients(
-  document: {
-    getConnections(): unknown[];
-    getClients(c: unknown): Set<number>;
-  },
-  own: unknown,
-): Set<number> {
-  const foreign = new Set<number>();
-  for (const connection of document.getConnections()) {
-    if (connection === own) continue;
-    for (const clientId of document.getClients(connection))
-      foreign.add(clientId);
-  }
-  return foreign;
-}
-
 export class DocumentGuard implements Extension {
   extensionName = "DocumentGuard";
   /** Runs before Logger and persistence so rejected input is never logged or stored. */
@@ -359,6 +368,7 @@ export class DocumentGuard implements Extension {
     ReturnType<typeof setTimeout>
   >();
   private readonly sweepLogs = new Map<string, SweepLogWindow>();
+  private readonly foreignLogs = new Map<string, ForeignLogWindow>();
 
   constructor(private readonly options: DocumentGuardOptions) {}
 
@@ -462,12 +472,13 @@ export class DocumentGuard implements Extension {
    * Awareness is relayed for any client id a connection names, so without
    * this a client could overwrite another person's presence (their name,
    * their caret) or mark itself a viewer (P4.7 review).
-   * - A client id another connection already announced is that
-   *   connection's: a state or removal naming it from here is dropped.
-   *   The first connection to announce an id owns it until it leaves
-   *   (Hocuspocus removes its states then); a reconnecting client is
-   *   accepted again once its old connection is gone, and its states
-   *   renew every 15 s.
+   * - A state naming a client id another connection owns
+   *   ({@link ownedElsewhere}) is dropped and logged, at most once per
+   *   document per window (`ws_awareness_foreign_client`).
+   * - A removal of such an id is dropped silently: ordinary clients send
+   *   them, removing peers they timed out (y-protocols' check interval),
+   *   whenever someone's computer sleeps. Only the owner's own removal, or
+   *   its connection leaving, removes a state.
    * - `viewer` is the server's: share documents set it per connection
    *   (`share-server.ts`); everywhere else nobody is a viewer, so it is
    *   deleted.
@@ -481,15 +492,13 @@ export class DocumentGuard implements Extension {
     connection,
   }: beforeHandleAwarenessPayload): Promise<void> {
     if (connection) {
-      const foreign = foreignClients(document, connection);
-      for (const clientId of [...states.keys(), ...removedClients]) {
-        if (!foreign.has(clientId)) continue;
+      for (const clientId of removedClients)
+        if (ownedElsewhere(document, connection, clientId))
+          removedClients.delete(clientId);
+      for (const clientId of states.keys()) {
+        if (!ownedElsewhere(document, connection, clientId)) continue;
         states.delete(clientId);
-        removedClients.delete(clientId);
-        logAbuseEvent("ws_awareness_foreign_client", {
-          ip: getPinnedClientIp(requestHeaders),
-          documentName,
-        });
+        this.logForeignState(documentName, requestHeaders);
       }
     }
     if (!isShareNamespace(documentName))
@@ -513,6 +522,7 @@ export class DocumentGuard implements Extension {
     const sweepLog = this.sweepLogs.get(documentName);
     if (sweepLog) logHeldSweeps(documentName, sweepLog);
     this.sweepLogs.delete(documentName);
+    this.flushForeignLog(documentName);
     this.sizes.delete(documentName);
     clearTimeout(this.repairTimers.get(documentName));
     this.repairTimers.delete(documentName);
@@ -525,6 +535,40 @@ export class DocumentGuard implements Extension {
       logHeldSweeps(documentName, sweepLog);
     }
     this.sweepLogs.clear();
+    for (const documentName of [...this.foreignLogs.keys()])
+      this.flushForeignLog(documentName);
+  }
+
+  /**
+   * Logs the first dropped foreign state of a document per window and
+   * counts the rest (logged as `held` when the next window opens or the
+   * document unloads), so a looping client can't flood the log. Keyed by
+   * document only, as the sweep log is.
+   */
+  private logForeignState(documentName: string, requestHeaders: Headers): void {
+    const now = (this.options.now ?? Date.now)();
+    const windowMs = this.options.sweepLogWindowMs ?? SWEEP_LOG_WINDOW_MS;
+    const current = this.foreignLogs.get(documentName);
+    if (current && now - current.since < windowMs) {
+      current.dropped += 1;
+      return;
+    }
+    logAbuseEvent("ws_awareness_foreign_client", {
+      ip: getPinnedClientIp(requestHeaders),
+      documentName,
+      held: current?.dropped ?? 0,
+    });
+    this.foreignLogs.set(documentName, { since: now, dropped: 0 });
+  }
+
+  private flushForeignLog(documentName: string): void {
+    const current = this.foreignLogs.get(documentName);
+    this.foreignLogs.delete(documentName);
+    if (current && current.dropped > 0)
+      logAbuseEvent("ws_awareness_foreign_client", {
+        documentName,
+        held: current.dropped,
+      });
   }
 
   /**

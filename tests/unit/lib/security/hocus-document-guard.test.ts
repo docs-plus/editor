@@ -4,7 +4,11 @@ import { Document } from "@hocuspocus/server";
 import type { JSONContent } from "@tiptap/core";
 import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 import * as encoding from "lib0/encoding";
-import { Awareness, encodeAwarenessUpdate } from "y-protocols/awareness";
+import {
+  Awareness,
+  encodeAwarenessUpdate,
+  removeAwarenessStates,
+} from "y-protocols/awareness";
 import * as Y from "yjs";
 
 import { generatePlaygroundContent } from "@/components/document-editor/playground-scenarios";
@@ -632,6 +636,90 @@ describe("awareness ownership (P4.7 review)", () => {
       new Map([[101, { user: { name: "Server" } }]]),
     );
     expect([...internal.states.keys()]).toEqual([101]);
+    document.destroy();
+  });
+
+  it("drops a foreign removal silently (peers time sleeping users out)", async () => {
+    const document = new Document("doc");
+    const alice = fakeConnection("alice");
+    const bob = fakeConnection("bob");
+    document.addConnection(alice as never);
+    document.addConnection(bob as never);
+    document.applyAwarenessUpdate(
+      alice as never,
+      awarenessUpdate(101, { user: { name: "Alice" } }),
+    );
+    // Bob's client timed Alice out (y-protocols' check interval) and says so.
+    const result = await handle(guard(), document, bob, new Map(), [101]);
+    expect([...result.removedClients]).toEqual([]);
+    expect(result.logged).toEqual([]);
+    expect(document.awareness.getStates().has(101)).toBe(true);
+    document.destroy();
+  });
+
+  it("logs dropped states once per document per window", async () => {
+    const document = new Document("doc");
+    const alice = fakeConnection("alice");
+    const mallory = fakeConnection("mallory");
+    document.addConnection(alice as never);
+    document.addConnection(mallory as never);
+    document.applyAwarenessUpdate(
+      alice as never,
+      awarenessUpdate(101, { user: { name: "Alice" } }),
+    );
+    let now = 0;
+    const windowed = new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+      sweepLogWindowMs: 60_000,
+      now: () => now,
+    });
+    const fake = () => new Map([[101, { user: { name: "Alice (fake)" } }]]);
+    const logged: string[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      const result = await handle(windowed, document, mallory, fake());
+      expect(result.states.size).toBe(0);
+      logged.push(...result.logged);
+    }
+    expect(logged).toHaveLength(1);
+    now = 60_001;
+    const next = await handle(windowed, document, mallory, fake());
+    expect(next.logged).toHaveLength(1);
+    expect(next.logged[0]).toContain('"held":4');
+    document.destroy();
+  });
+
+  it("a reconnect overlapping its half-open old connection is freed by the awareness timeout", async () => {
+    const document = new Document("doc");
+    const old = fakeConnection("old");
+    const fresh = fakeConnection("fresh");
+    document.addConnection(old as never);
+    document.addConnection(fresh as never);
+    document.applyAwarenessUpdate(
+      old as never,
+      awarenessUpdate(7, { user: { name: "Bea" } }),
+    );
+    // The old connection is still registered and holds the state: Bea's
+    // new connection can't speak for id 7 yet.
+    const early = await handle(
+      guard(),
+      document,
+      fresh,
+      new Map([[7, { user: { name: "Bea" } }]]),
+    );
+    expect(early.states.size).toBe(0);
+    // The server's awareness times the silent state out (the old
+    // connection is still open): the id is free.
+    removeAwarenessStates(document.awareness, [7], "timeout");
+    expect([...document.getClients(old as never)]).toEqual([7]);
+    const later = await handle(
+      guard(),
+      document,
+      fresh,
+      new Map([[7, { user: { name: "Bea" } }]]),
+    );
+    expect([...later.states.keys()]).toEqual([7]);
+    expect(later.logged).toEqual([]);
     document.destroy();
   });
 
