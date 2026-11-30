@@ -417,6 +417,7 @@ async function startPackaged(
       blobs,
       desktopImages.createDesktopRemoteImages(bridge.invoke.bind(bridge)),
     ),
+    backlinks: index,
     flush: () => session.flush(),
   };
 }

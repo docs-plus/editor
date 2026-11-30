@@ -421,6 +421,26 @@ dashed underline, ⌘-click following to a document and a heading,
 heading notice, icons redrawn when a target is trashed, and only web links
 reaching the external opener.
 
+`library-links-card.spec.ts` (same project) runs the link card (LK4,
+search-linking §4.5a) there: the hover card opens only after the
+extension's delay, survives crossing the gap and the pointer on its open ⋯
+menu, closes after leaving both and on Esc, never opens on focus, never for
+web links, and makes no network request; while editing it needs Mod
+(pressed before or after the pointer arrives). The preview dialog (Mod-K)
+focuses Open, tabs to Copy Link and ⋯, and the ⋯ menu opens with Enter or
+↑, moves with ↑ ↓ Home End and wraps, closes alone on Esc and on Tab; a
+Not available card focuses itself, never Remove Link. Use Current Title
+and Restore act on the hovered link.
+
+`library-links-backlinks.spec.ts` (same project) runs Linked from (LK4,
+§5) there: hidden when nothing links here, a region named "Linked from 2
+documents", collapsed, its toggle in the Tab order, rows from a document
+never opened (`MemoryDocumentIndex.setLinks`, the harness's derived rows),
+a row opening its source at that section, and a link added in another
+document appearing within the 1 s refresh. The Electron `derive.spec.ts`
+checks the same section in the packaged app on documents only the derive
+queue has read.
+
 The harness (`tests/harness/library/`) serves the shared library components on
 a `MemoryDocumentIndex`, built with `Bun.build` and `app/globals.css` through
 Tailwind's PostCSS plugin, so nothing reaches the web build. `?dir=rtl`,

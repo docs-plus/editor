@@ -226,6 +226,22 @@ function withoutSync<T>(db: SqliteDriver, body: () => T): T {
   }
 }
 
+/** The index of the row last in `backlinks`' pick order (source, ord). */
+function lastPicked(rows: readonly Record<string, unknown>[]): number {
+  let last = 0;
+  rows.forEach((row, i) => {
+    const best = rows[last] as Record<string, unknown>;
+    const src = String(row.src_doc_id);
+    const bestSrc = String(best.src_doc_id);
+    if (
+      src > bestSrc ||
+      (src === bestSrc && Number(row.ord) > Number(best.ord))
+    )
+      last = i;
+  });
+  return last;
+}
+
 export class Library {
   readonly dir: string;
   readonly path: string;
@@ -875,6 +891,32 @@ export class Library {
 
   backlinks(linkKey: string) {
     return derive.backlinks(this.conn, linkKey);
+  }
+
+  /**
+   * Linked from's one read (LK4): the capped rows, how many documents
+   * link here in all, and whether the rows were cut at the cap.
+   */
+  linkedFrom(linkKey: string) {
+    // One past the cap tells "exactly 2,000" from "more".
+    const rows = derive.backlinks(
+      this.conn,
+      linkKey,
+      derive.MAX_BACKLINK_ROWS + 1,
+    );
+    const capped = rows.length > derive.MAX_BACKLINK_ROWS;
+    if (!capped) {
+      // Every link is here: count their sources, no second walk.
+      const documents = new Set(rows.map((row) => row.src_doc_id)).size;
+      return { rows, documents, capped };
+    }
+    // The extra row is the pick's last, by (source, link order): drop it.
+    const extra = lastPicked(rows);
+    return {
+      rows: rows.filter((_, i) => i !== extra),
+      documents: derive.backlinkCount(this.conn, linkKey),
+      capped,
+    };
   }
 
   // ── Images (P2.6b; image store spec §3.2, §3.4) ────────────────────────

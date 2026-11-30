@@ -154,6 +154,48 @@ test("never-opened documents get titles, headings and Linked from", async () => 
   ).toHaveLength(1);
   await expect(tree.getByRole("treeitem", { name: "Forged" })).toHaveCount(0);
 
+  // Linked from in the guide's page card (LK4), from the queue's rows: the
+  // guide was never opened, and neither was any trip log. A row opens its
+  // source at the section the link sits in.
+  await page.keyboard.press("ControlOrMeta+o");
+  await expect(page.getByRole("combobox")).toBeFocused();
+  await page.keyboard.type("field guide");
+  await expect(
+    page.getByRole("option", { name: /^Field guide/ }),
+  ).toBeVisible();
+  await page.keyboard.press("Enter");
+  const linkedFrom = page.getByRole("region", { name: /^Linked from/ });
+  await expect(linkedFrom).toHaveAccessibleName(
+    `Linked from ${TRIPS} documents`,
+    { timeout: 30_000 },
+  );
+  // Inside the page card, after the document's last block.
+  expect(
+    await page.evaluate(() => {
+      const card = document.querySelector(".document-editor-content");
+      const kids = [...(card?.children ?? [])];
+      const editor = kids.findIndex((kid) => kid.matches(".ProseMirror"));
+      const section = kids.findIndex((kid) => kid.matches(".linked-from"));
+      return editor >= 0 && section === kids.length - 1 && editor < section;
+    }),
+  ).toBe(true);
+  await linkedFrom.getByRole("button", { name: /^Linked from/ }).click();
+  const row = linkedFrom.getByRole("link", { name: /Trip log 2/ });
+  await expect(row).toContainText("Camp 2 checklist");
+  await row.click();
+  await expect(
+    page.locator(`.dk-doc[data-document-id="${ids[2]}"]`),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const node = window.getSelection()?.anchorNode ?? null;
+        const el = node instanceof Element ? node : node?.parentElement;
+        return el?.closest("h2")?.textContent ?? null;
+      }),
+    )
+    .toBe("Camp 2 checklist");
+
   await current.app.close();
   await current.exited;
 

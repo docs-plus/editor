@@ -51,6 +51,7 @@ import { announce } from "@/lib/announce";
 import { FileTextIcon } from "@/lib/icons";
 import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
 import { entryTitle } from "@/lib/library/tree-rows";
+import type { BacklinkSource } from "@/lib/platform/backlinks";
 import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
@@ -60,6 +61,7 @@ import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { subscribeChoices } from "@/lib/remembered-choice";
 import { isMac } from "@/lib/shortcuts";
 
+import { DesktopLinkedFrom } from "./desktop-linked-from";
 import { DesktopTitlebar } from "./desktop-titlebar";
 import type { ImportProblem } from "./file-actions";
 import {
@@ -118,6 +120,8 @@ export interface DesktopShellProps {
   showDocument?(id: string | null): void;
   /** The library's image store (P2.6b): `asset:` images and stored uploads. */
   images?: ImageStoreHost;
+  /** Linked from's rows (LK4): the library's derived `links`. */
+  backlinks?: BacklinkSource;
 }
 
 type FileModules = [
@@ -211,6 +215,7 @@ export function DesktopShell(props: DesktopShellProps) {
     files,
     showDocument,
     images,
+    backlinks,
   } = props;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -507,6 +512,15 @@ export function DesktopShell(props: DesktopShellProps) {
           setSidebarHidden={setSidebarHidden}
           chrome={chrome}
         />
+        {/* Portals into the document's page card, after the last block. */}
+        {view.kind === "doc" && backlinks ? (
+          <DesktopLinkedFrom
+            key={view.id}
+            docId={view.id}
+            index={index}
+            source={backlinks}
+          />
+        ) : null}
         {dialogs && files && fileDialog?.kind === "problems" ? (
           <dialogs.ImportProblemsDialog
             problems={fileDialog.problems}

@@ -496,7 +496,9 @@ describe("the Hyperlink mark with the link host", () => {
       const card = document.querySelector<HTMLElement>(".doc-link-preview");
       expect(card).not.toBeNull();
       expect(card?.dataset.linkState).toBe("not_available");
-      expect(card?.textContent).toContain(LINK_COPY.notAvailable);
+      expect(card?.querySelector(".doc-link-card-msg")?.textContent).toBe(
+        "This document isn't on this device.",
+      );
       expect(fixture.editor.view.dom.contains(card)).toBe(false);
       expect(deps.announce).not.toHaveBeenCalled();
       expect(deps.openDocument).not.toHaveBeenCalled();

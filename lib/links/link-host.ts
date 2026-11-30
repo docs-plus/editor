@@ -1,6 +1,7 @@
 /**
  * Assembles the `LinkHost` a host hands the editor (search-linking §4.1):
- * the write gate, `navigate` (§4.3) and the state icon (§4.6). Lives in the
+ * the write gate, `navigate` (§4.3), the state icon (§4.6), and the link
+ * card as the preview dialog and the hover card (§4.5a, LK4). Lives in the
  * host's lazy chunk; the editor only passes the object through. `host`
  * keeps its identity for the life of the host (the editor memoizes on it),
  * and reads the index lazily on every call.
@@ -21,14 +22,24 @@ import type { ScrollBlock } from "@/lib/heading-navigation";
 import { isOurScheme, isWebLink, parseDocLink } from "@/lib/links/doc-link";
 import { trackLinkGestures } from "@/lib/links/gestures";
 import { LINK_COPY } from "@/lib/links/link-copy";
+import {
+  linkDetails,
+  type PeekLink,
+  snapshotDetails,
+} from "@/lib/links/link-details";
 import type { LinkHost } from "@/lib/links/link-host-types";
+import { createDocLinkHovercard } from "@/lib/links/link-hovercard";
 import { createLinkIcon, refreshLinkIcons } from "@/lib/links/link-icon";
 import { createLinkPopovers } from "@/lib/links/link-preview";
 import {
   createLinkNavigator,
   type LinkNavigatorDeps,
 } from "@/lib/links/navigate";
-import { type LinkIndexSnapshot, resolveDocLink } from "@/lib/links/resolve";
+import {
+  type LinkIndexSnapshot,
+  type LinkState,
+  resolveDocLink,
+} from "@/lib/links/resolve";
 
 export interface LinkHostDeps
   extends Pick<
@@ -44,6 +55,13 @@ export interface LinkHostDeps
   getSnapshot(): LinkIndexSnapshot;
   /** Keys of purged documents, when the host knows any (`resolve.ts`). */
   purgedKeys?(): ReadonlySet<string>;
+  /**
+   * The link card's snippet and heading when the snapshot lacks them
+   * (`link-details.ts`): local storage only, never the network.
+   */
+  peek?: PeekLink;
+  /** The card's Restore (In Trash, editable). */
+  restore?(docId: string): void;
 }
 
 /**
@@ -114,23 +132,45 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
     // Only when the host listens: the source position costs a DOM read.
     onFollow: deps.onFollow && ((event) => deps.onFollow?.(event)),
   });
+  // The card's Open and Open in New Tab mean exactly that.
+  const follow = (href: string, newTab: boolean) =>
+    navigate(href, { newTab, exact: true });
+  const moreDetails = (state: LinkState) =>
+    linkDetails(deps.getSnapshot(), state, deps.peek);
+  const restore = deps.restore && ((docId: string) => deps.restore?.(docId));
+  const hovercard = createDocLinkHovercard({
+    resolve,
+    details: moreDetails,
+    follow,
+    restore,
+    announce: (message) => deps.announce(message),
+  });
   const host: LinkHost = Object.freeze({
     isAllowedUri: isAllowedLinkUri,
     navigate,
     linkIcon: createLinkIcon(resolve),
-    // Document links get their own preview (never the href or key); web
-    // links keep the package's popovers.
+    // Document links get the link card as their preview dialog (never the
+    // href or key); web links keep the package's popovers.
     popovers: createLinkPopovers({
       resolve,
-      follow: (href, newTab) => navigate(href, { newTab }),
+      follow,
+      details: (state) => snapshotDetails(deps.getSnapshot(), state),
+      moreDetails: deps.peek ? moreDetails : undefined,
+      restore,
+      announce: (message) => deps.announce(message),
     }),
+    // The same card on hover; `shouldShow` keeps web links out.
+    hovercard: hovercard.options,
   });
   return {
     host,
     refreshIcons: (root) => {
       refreshLinkIcons(root, resolve);
     },
-    dispose: gestures.dispose,
+    dispose: () => {
+      gestures.dispose();
+      hovercard.dispose();
+    },
   };
 }
 

@@ -168,6 +168,28 @@ checklist.
 
 **Deploy:** none.
 
+### Linked from (LK4, part 2)
+
+#### Added
+
+- **Linked from (desktop):** after a document's last block, inside its
+  page card, a collapsed "Linked from 3 documents" row lists the
+  documents that link to it, including ones never opened (the derive
+  queue's rows): each section's title, "› Heading" and two lines of
+  context with the link text in bold. Activating a row opens that
+  document at the section. The list updates about a second after a link
+  changes in any window (reads at most once a second), and it is hidden
+  when nothing links here.
+- **Desktop IPC:** `index.linkedFrom` (`{ linkKey }`, 32 hex) answers
+  the rows (each with its source's title and section heading, newest
+  opened first, links from the document to itself left out), the exact
+  number of linking documents, and whether the rows stopped at the
+  2,000-row cap. The read's cost is bounded by the cap.
+- The section lives in the desktop shell and the library components, so
+  the web build and the editor chunk are unchanged.
+
+**Deploy:** none.
+
 ### Local update feed and the N-1 → N update test (Q11)
 
 #### Added
@@ -340,6 +362,27 @@ signing key (runbook "Owner actions").
 
 **Deploy:** none (desktop only; the web build is unchanged). Owner: set
 `TINYDOCY_FEEDBACK_EMAIL` for desktop release builds once the alias exists.
+
+### Link card for document links (LK4, part 1)
+
+#### Added
+
+- **Link card:** document links get the approved link card
+  (search-linking §4.5a) as both their hover card and their preview
+  dialog: the state icon, the current title (with "› Heading" for a
+  heading link), "In Trash · folder path · Edited 12 Nov", a two-line
+  snippet, and Open, Copy Link and ⋯ (Open in New Tab, Restore, Use
+  Current Title, Remove Link). Hover opens it in reading mode and
+  read-only documents, and with ⌘ (Ctrl) held while editing; Mod-K is the
+  keyboard path. Details come from the local index (no network request);
+  the raw link and its key never show. Web links keep the package's
+  popovers and get no hover card.
+- The card and its CSS (`lib/links/link-card.css`, with the extension's
+  `hovercard.css`) live in the link host's chunk. No production host
+  passes a link host yet (LK2 wires it), so nothing changes on the live
+  site; the editor chunk group is unchanged.
+
+**Deploy:** none.
 
 ### Quit during a daily copy stays inside the 2 s budget on Windows (#223)
 
