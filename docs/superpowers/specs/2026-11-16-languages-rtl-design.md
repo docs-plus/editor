@@ -427,7 +427,7 @@ So RTL text falls back to whatever the OS has, which differs across Windows, mac
 
 ### 5.2 Bundled fallbacks (L4)
 
-| Face | Licence | Covers | Used in | Size (measured in #TBD) |
+| Face | Licence | Covers | Used in | Size (measured in #233) |
 |---|---|---|---|---|
 | **Vazirmatn** variable, Arabic subset only | OFL 1.1 ([rastikerdar/vazirmatn](https://github.com/rastikerdar/vazirmatn); `@fontsource-variable/vazirmatn`, which splits Arabic and Latin) | Persian, Arabic, Urdu letters. ZWNJ/ZWJ are not in its `unicode-range` (an emoji ZWJ would fetch it); a joiner shapes with the letters around it | Default, Sans, Legible and Mono stacks; the chrome stack for `fa`/`ar`/`ur` interfaces | 46,308 B woff2 |
 | **Noto Naskh Arabic** variable | OFL 1.1 | Arabic script, Naskh style | Serif stack | 94,032 B |

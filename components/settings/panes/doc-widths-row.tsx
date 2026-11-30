@@ -31,6 +31,8 @@ export const resetPill = (count: number) =>
 
 export function DocWidthsRow() {
   const [count, setCount] = useState(0);
+  /** A reset or its Undo is in flight: Reset them waits (a double click). */
+  const [busy, setBusy] = useState(false);
   const refresh = useCallback(() => {
     const desktop = bridge();
     if (!desktop) return;
@@ -49,8 +51,11 @@ export function DocWidthsRow() {
 
   const reset = async () => {
     const desktop = bridge();
-    if (!desktop) return;
-    const result = await desktop.invoke("view.resetWidths", {});
+    if (!desktop || busy) return;
+    setBusy(true);
+    const result = await desktop
+      .invoke("view.resetWidths", {})
+      .finally(() => setBusy(false));
     refresh();
     if (!result.ok) {
       announce("Couldn’t reset the documents’ widths.");
@@ -60,8 +65,13 @@ export function DocWidthsRow() {
       done: true,
       action: {
         label: "Undo",
-        run: () =>
-          void desktop.invoke("view.undoResetWidths", {}).then(refresh),
+        run: () => {
+          setBusy(true);
+          void desktop
+            .invoke("view.undoResetWidths", {})
+            .finally(() => setBusy(false))
+            .then(refresh);
+        },
       },
     });
   };
@@ -69,7 +79,7 @@ export function DocWidthsRow() {
   return (
     <div className="st-doc-widths">
       <p className="st-hint">{ownWidthLine(count)}</p>
-      <Button variant="outline" size="sm" onClick={reset}>
+      <Button variant="outline" size="sm" disabled={busy} onClick={reset}>
         Reset them
       </Button>
     </div>

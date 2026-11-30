@@ -102,7 +102,8 @@ export function clearDocWidths(db: SqliteDriver): DocWidthRow[] {
 
 /**
  * Undo of "Reset them": puts the widths back on the documents that still
- * exist (one purged meanwhile is skipped). Returns how many it restored.
+ * exist (one purged meanwhile is skipped) and have no width of their own
+ * again (one set since the reset keeps it). Returns how many it restored.
  */
 export function restoreDocWidths(
   db: SqliteDriver,
@@ -110,15 +111,17 @@ export function restoreDocWidths(
 ): number {
   return transaction(db, () => {
     const exists = db.prepare("SELECT 1 FROM docs WHERE id = ?");
+    // A width set after the reset (its document chose one meanwhile) wins
+    // over the one Undo would put back.
     const put = db.prepare(
       `INSERT INTO doc_view (doc_id, width) VALUES (?, ?)
-         ON CONFLICT (doc_id) DO UPDATE SET width = excluded.width`,
+         ON CONFLICT (doc_id) DO UPDATE SET width = excluded.width
+         WHERE doc_view.width IS NULL`,
     );
     let restored = 0;
     for (const { docId, width } of rows) {
       if (!isWidth(width) || !exists.get(docId)) continue;
-      put.run(docId, width);
-      restored++;
+      restored += put.run(docId, width).changes;
     }
     return restored;
   });

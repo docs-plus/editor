@@ -36,6 +36,15 @@ import type {
   SettingsPane,
 } from "../shared/prefs-contract";
 import type { DocWidthRow } from "../storage/engine/doc-view";
+
+/**
+ * The widths Settings' last "Reset them" removed, for its Undo, and the
+ * window that reset them: only that window's Undo restores them, and they
+ * are dropped when that window reloads or closes (a library switch
+ * reloads every window), so an Undo never reaches a different library.
+ */
+type WidthReset = { current: { windowId: number; rows: DocWidthRow[] } | null };
+
 import type { CallMeter, StorageOp, StorageOps } from "../storage/protocol";
 import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
 import type { SafeFields } from "./diagnostics";
@@ -184,13 +193,18 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
    * a reply the old page was waiting for can't touch the new page's claims.
    */
   const generations = new Map<number, number>();
+  const widthReset: WidthReset = { current: null };
   const handlers = createRawHandlers(
     deps,
     greeted,
     derive,
     renames,
     generations,
+    widthReset,
   );
+  const forgetWidthReset = (windowId: number) => {
+    if (widthReset.current?.windowId === windowId) widthReset.current = null;
+  };
   return {
     handlers,
     dispatch(channel, windowId, raw) {
@@ -200,6 +214,7 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
     },
     forgetWindow(windowId) {
       greeted.delete(windowId);
+      forgetWidthReset(windowId);
       derive.forgetWindow(windowId);
       renames.forgetWindow(windowId);
       // The old page's queued library calls see the new generation when
@@ -210,6 +225,7 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
     },
     closeWindow(windowId) {
       greeted.delete(windowId);
+      forgetWidthReset(windowId);
       derive.closeWindow(windowId);
       renames.forgetWindow(windowId);
       generations.set(windowId, (generations.get(windowId) ?? 0) + 1);
@@ -223,11 +239,10 @@ function createRawHandlers(
   derive: DeriveHandlers,
   renames: ReturnType<typeof createRenameForwarding>,
   generations: Map<number, number> = new Map(),
+  widthReset: WidthReset = { current: null },
 ): Record<CallChannel, DocHandler> {
   const { registry, call, focusWindow, files, settings } = deps;
   const build = deps.build ?? IPC_BUILD;
-  /** The widths Settings' last "Reset them" removed, for its Undo. */
-  let lastWidthReset: DocWidthRow[] = [];
 
   const forward = async <T>(run: () => Promise<T>): Promise<IpcResult<T>> => {
     try {
@@ -516,21 +531,24 @@ function createRawHandlers(
       forward(async () => ({ count: await call("docWidthCount", {}) })),
     ),
 
-    "view.resetWidths": typed("view.resetWidths", async () =>
+    "view.resetWidths": typed("view.resetWidths", async (windowId) =>
       forward(async () => {
-        lastWidthReset = await call("clearDocWidths", {});
+        const rows = await call("clearDocWidths", {});
+        // A second reset (a double click) clears nothing: it must not
+        // replace the first one's Undo with an empty one.
+        if (rows.length > 0) widthReset.current = { windowId, rows };
         deps.docWidthsChanged?.();
-        return { count: lastWidthReset.length };
+        return { count: rows.length };
       }),
     ),
 
-    "view.undoResetWidths": typed("view.undoResetWidths", async () =>
+    "view.undoResetWidths": typed("view.undoResetWidths", async (windowId) =>
       forward(async () => {
-        const rows = lastWidthReset;
-        lastWidthReset = [];
-        const count = rows.length
-          ? await call("restoreDocWidths", { rows })
-          : 0;
+        const last = widthReset.current;
+        if (!last || last.windowId !== windowId) return { count: 0 };
+        const count = await call("restoreDocWidths", { rows: last.rows });
+        // Only after the restore landed: a failed one can be retried.
+        if (widthReset.current === last) widthReset.current = null;
         deps.docWidthsChanged?.();
         return { count };
       }),

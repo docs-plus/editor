@@ -264,6 +264,100 @@ describe("Settings › Page: Reset them", () => {
     });
   });
 
+  test("a second reset (a double click) keeps the first one's Undo", async () => {
+    const h = handlers();
+    library.setDocWidth(DOC, "wide");
+    expect(await h["view.resetWidths"](A, {})).toEqual({
+      ok: true,
+      value: { count: 1 },
+    });
+    expect(await h["view.resetWidths"](A, {})).toEqual({
+      ok: true,
+      value: { count: 0 },
+    });
+    expect(await h["view.undoResetWidths"](A, {})).toEqual({
+      ok: true,
+      value: { count: 1 },
+    });
+    expect(library.docWidth(DOC)).toBe("wide");
+  });
+
+  test("Undo keeps a width chosen after the reset", async () => {
+    const h = handlers();
+    library.setDocWidth(DOC, "wide");
+    library.setDocWidth(OTHER, "narrow");
+    await h["view.resetWidths"](A, {});
+    library.setDocWidth(DOC, "full"); // the document chose again
+    expect(await h["view.undoResetWidths"](A, {})).toEqual({
+      ok: true,
+      value: { count: 1 },
+    });
+    expect(library.docWidth(DOC)).toBe("full");
+    expect(library.docWidth(OTHER)).toBe("narrow");
+  });
+
+  test("only the resetting window's Undo restores, until it reloads or closes", async () => {
+    const created = createDocHandlers({
+      registry,
+      call: (async (op: string, args: unknown) => {
+        const result = dispatch(library, {
+          id: 1,
+          op,
+          args,
+        } as StorageRequest);
+        if (!result.ok) throw result.error;
+        return result.value;
+      }) as StorageCall,
+      focusWindow: () => undefined,
+      windowDoc: () => null,
+      build: "test-build",
+    });
+    const h = created.handlers;
+    library.setDocWidth(DOC, "wide");
+    await h["view.resetWidths"](A, {});
+    expect(await h["view.undoResetWidths"](B, {})).toEqual({
+      ok: true,
+      value: { count: 0 },
+    });
+    created.forgetWindow(A); // the Settings window reloaded
+    expect(await h["view.undoResetWidths"](A, {})).toEqual({
+      ok: true,
+      value: { count: 0 },
+    });
+    expect(library.docWidth(DOC)).toBeNull();
+  });
+
+  test("a failed restore keeps the buffer, so Undo can be retried", async () => {
+    let failNext = false;
+    const h = createDocHandlers({
+      registry,
+      call: (async (op: string, args: unknown) => {
+        if (op === "restoreDocWidths" && failNext) {
+          failNext = false;
+          throw { code: "library_unavailable" };
+        }
+        const result = dispatch(library, {
+          id: 1,
+          op,
+          args,
+        } as StorageRequest);
+        if (!result.ok) throw result.error;
+        return result.value;
+      }) as StorageCall,
+      focusWindow: () => undefined,
+      windowDoc: () => null,
+      build: "test-build",
+    }).handlers;
+    library.setDocWidth(DOC, "wide");
+    await h["view.resetWidths"](A, {});
+    failNext = true;
+    expect((await h["view.undoResetWidths"](A, {})).ok).toBe(false);
+    expect(await h["view.undoResetWidths"](A, {})).toEqual({
+      ok: true,
+      value: { count: 1 },
+    });
+  });
+
   test("a reset keeps a row's other fields", () => {
     library["conn"]
       .prepare(
