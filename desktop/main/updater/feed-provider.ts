@@ -21,13 +21,16 @@
  */
 import type { KeyObject } from "node:crypto";
 
-import {
-  type AppUpdater,
-  Provider,
-  type ResolvedUpdateFileInfo,
-  type UpdateInfo,
+import type {
+  AppUpdater,
+  ResolvedUpdateFileInfo,
+  UpdateInfo,
 } from "electron-updater";
+// The provider module itself, not the package entry: its imports never
+// reach `electron`, whose npm entry downloads the binary when it's
+// missing, so the unit tests load this without Electron (#240 review).
 import {
+  Provider,
   type ProviderRuntimeOptions,
   parseUpdateInfo,
   resolveFiles,

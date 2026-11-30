@@ -751,6 +751,18 @@ describe("feed provider (one origin, signed manifests, no staging id)", () => {
     ).toBe("beta-linux.yml");
   });
 
+  test("loads without the electron package, which downloads its binary", async () => {
+    await import("@/desktop/main/updater/feed-provider");
+    // The real entry exports the binary's path; another file's mock of
+    // `electron` (an object) may share the cache slot.
+    const ran = Object.entries(require.cache).some(
+      ([path, entry]) =>
+        /node_modules[\\/]electron[\\/]index\.js$/.test(path) &&
+        typeof entry?.exports === "string",
+    );
+    expect(ran).toBe(false);
+  });
+
   test("drops the staging id header", async () => {
     const { instance } = await provider({});
     instance.setRequestHeaders({ "x-user-staging-id": "abc", Accept: "*/*" });
