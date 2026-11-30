@@ -66,12 +66,13 @@ export function filterItemsByFoldState(
 ): { visible: TableOfContentData; foldableIds: Set<string> } {
   const visible: TableOfContentData = [];
   const foldableIds = new Set<string>();
-  // A heading without an id (stored without one) is never listed: dnd-kit
-  // throws on a null sortable id.
+  // The title never folds. A heading without an id (stored without one)
+  // is never listed: dnd-kit throws on a null sortable id.
+  const title = items[0];
   items = items.filter((item) => item.id);
 
   for (let i = 0; i < items.length; i++) {
-    if (i === 0) continue;
+    if (items[i] === title) continue;
     const next = items[i + 1];
     if (next && next.level > items[i].level) {
       foldableIds.add(items[i].id);

@@ -25,3 +25,10 @@ test("headings without an id are left out of the outline", () => {
     true,
   );
 });
+
+test("a title without an id doesn't cost the first section its fold control", () => {
+  const items = [item(null, 1), item("a", 2), item("b", 3)];
+  const { visible, foldableIds } = filterItemsByFoldState(items, new Set());
+  expect(visible.map((entry) => entry.id)).toEqual(["a", "b"]);
+  expect([...foldableIds]).toEqual(["a"]);
+});

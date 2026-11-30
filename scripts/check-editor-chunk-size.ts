@@ -62,7 +62,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * P2.8b outline id guard: 6 B (the outline skips a heading without a
  * `data-toc-id` instead of crashing dnd-kit; clean builds +16,652 →
  * +16,658 B on #198 at 7ea4f44, +16,662 → +16,667 B on
- * integrate/wave-1-batch at bcaf3d6).
+ * integrate/wave-1-batch at bcaf3d6, +16,665 B after review round 2).
  *
  * Spent so far, as measured in each PR (gzipped, against `main` then):
  * - LK1 `linkHost` pass-through: −3 B of its 60 B line (1e535b4 →
