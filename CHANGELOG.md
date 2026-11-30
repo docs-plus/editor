@@ -18,6 +18,12 @@ Gecko, run nightly in 4 shards (the `firefox` job in `nightly.yml`).
   rounded corners took focus out of the editor, so the bubble closed and
   typing went nowhere. The bubble's root now keeps the editor's focus, as
   its panel already did.
+- **Editor:** on macOS in Firefox and Safari, a click on a toolbar button
+  while the outline overlay was open could leave it open: those browsers
+  don't focus a clicked button, and an action that rebuilds the outline
+  removed the focused item without a blur. The overlay now also closes
+  when focus lands outside it from nowhere. Editor chunk +34 B gz, on a
+  ledger line of its own (`EDITOR_CHUNK_LEDGER_BYTES` 2,256 → 2,290 B).
 - **Tests:** `firefox` runs every chromium spec except the phone bar's
   `mobile-bar*` (Playwright's Firefox can't emulate a phone; phones run on
   Chromium and WebKit). Specs that need Chromium's DevTools protocol, forced
