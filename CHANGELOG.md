@@ -9,6 +9,37 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web share view `/s/[id]`, dark (P4.3, P4.3+)
+
+#### Added
+
+- **Sharing (dark):** the `/s/[id]` page for live shares, behind
+  `NEXT_PUBLIC_SHARES=1` (off in production, where `/s/` stays a 404).
+  The page loads nothing until the reader clicks: it shows a generic card
+  ("A live document on TinyDocy"), reads the link's secret once into
+  memory and strips it from the address bar and history. **Continue in
+  browser** derives the join token in the page (WebCrypto HKDF, S1) and
+  opens the one document over its own socket, never touching
+  `global-tabs` or storing the document; **Open in TinyDocy** hands the
+  link to the desktop app (hidden on iOS, iPadOS and Android; Copy link on
+  iOS in Safari). The view follows the share server's contract
+  (`share_unavailable` and `busy` retry with backoff, `view_only` reads
+  read-only, an ended share says why and turns read-only), disables
+  toolbar actions above the share's schema floor, and draws `asset:`
+  images fetched with the token, verified by hash and cached in IndexedDB
+  (P4.3+). `/s/` sends `Referrer-Policy: no-referrer`, `noindex` and
+  `no-store`, loads no analytics and keeps no continue position. Report
+  opens an email to the privacy contact until the report endpoint
+  (P4.2e) ships.
+
+#### Deploy
+
+- None while dark. To turn it on: build with `NEXT_PUBLIC_SHARES=1`, run
+  Hocus with `HOCUS_SHARES=on`, add the site's origin
+  (`https://tiny.docs.plus`) to `HOCUS_SHARE_ORIGINS` (the page reads
+  `/api/info` and images across origins), and route
+  `ws.tiny.docs.plus/api/*` to Hocus.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed

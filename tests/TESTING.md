@@ -830,3 +830,9 @@ macOS run
 Strip author names, e-mail addresses and `<xml>` metadata before committing.
 Biome skips this folder.
 
+## Sharing: the web `/s/` view (P4.3)
+
+Unit (`bun test`): `tests/unit/lib/sharing/share-web-tokens.test.ts` (WebCrypto HKDF against the frozen S1c vectors), `handoff.test.ts` (Open in app and Copy link per platform, the fragment strip, the deep link desktop main accepts), `server-info-client.test.ts`, `tests/unit/platform/share-doc-session.test.ts` (the server's client contract: `share_unavailable` and `busy` retry with backoff, `view_only` rejoins read-only, end reasons and `client_outdated` stop, a server close rejoins), `tests/unit/lib/platform/web/share-blob-store.test.ts` (P4.3+ images: token in a header, SHA-256 verified, IndexedDB cache, 404/410/offline, two requests at once), `tests/unit/editor-actions/schema-floor.test.ts` (the toolbar floor) and `tests/unit/components/share/share-copy.test.ts`.
+
+E2E: `tests/e2e/share-view.spec.ts` spawns its own Hocus with `HOCUS_SHARES=on` and `HOCUS_SHARE_ORIGINS` set to the app's origin, creates shares the way a client does (secrets in the test, hashes to the server), and needs a `next dev` started with `NEXT_PUBLIC_SHARES=1` (CI's e2e env sets it). It checks: a link preview gets the generic card with `no-referrer`, `noindex` and `no-store`, and no secret; before the click nothing connects and the fragment leaves the address bar (a reload says to use the link again); open, click, edit, and a second browser sees the edit, with tokens never in a URL and no `global-tabs` frame; a view link is read-only; stopping the share tells the reader and the document turns read-only; an edit link on a view-only share still reads.
+
