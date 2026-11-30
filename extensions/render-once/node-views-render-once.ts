@@ -10,9 +10,10 @@ import { Extension } from "@tiptap/core";
  * functions, so it throws away and rebuilds the DOM of every block, then
  * lays the page out synchronously. The only node views that need that
  * second pass are React ones created before `EditorContent` existed: their
- * portal had nowhere to render. So the rebuild runs only when the view has
- * no node views yet (`EditorContent` clears them when it unmounts) or holds
- * a React-rendered node view (`.react-renderer`, added by Tiptap's
+ * portal had nowhere to render. So the rebuild runs only when the view lacks
+ * a node view the editor defines (`EditorContent` clears them when it
+ * unmounts; on desktop the media gate keeps its own through that clear) or
+ * holds a React-rendered node view (`.react-renderer`, added by Tiptap's
  * `ReactRenderer`).
  */
 export const NodeViewsRenderOnce = Extension.create({
@@ -23,8 +24,11 @@ export const NodeViewsRenderOnce = Extension.create({
     const rebuildNodeViews = editor.createNodeViews.bind(editor);
     editor.createNodeViews = () => {
       const { view } = editor;
-      const hasNodeViews = Object.keys(view.props.nodeViews ?? {}).length > 0;
-      if (hasNodeViews && !view.dom.querySelector(".react-renderer")) return;
+      const current = view.props.nodeViews ?? {};
+      const complete = Object.keys(editor.extensionManager.nodeViews).every(
+        (name) => name in current,
+      );
+      if (complete && !view.dom.querySelector(".react-renderer")) return;
       rebuildNodeViews();
     };
   },
