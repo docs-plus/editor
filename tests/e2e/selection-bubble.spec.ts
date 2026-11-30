@@ -659,6 +659,25 @@ test.describe("selection bubble", () => {
     );
   });
 
+  test("a mousedown on the bubble's root, outside the panel, keeps the editor focused", async ({
+    page,
+  }) => {
+    // Gecko hands a click just outside the panel's rounded corners to the
+    // root; Chromium never does, so the event is dispatched there directly.
+    await openDoc(page);
+    await selectText(page, "some words");
+    await expectBubbleOpen(page);
+    const cancelled = await page.evaluate(() => {
+      const root = document.querySelector("[data-smart-bubble]");
+      if (!root) throw new Error("no bubble root");
+      return !root.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
+      );
+    });
+    expect(cancelled).toBe(true);
+    await expect(page.locator(".tiptap")).toBeFocused();
+  });
+
   test("Alt+F10 goes to the row when the selection is scrolled out", async ({
     page,
   }) => {
