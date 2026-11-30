@@ -443,6 +443,20 @@ export function DesktopShell(props: DesktopShellProps) {
             docId={fileDialog.docId}
             title={fileDialog.title}
             onClose={() => setFileDialog(null)}
+            onRestore={({ date, json }) => {
+              const { docId, title } = fileDialog;
+              acted.current = true;
+              void import("./restore-version").then(({ restoreVersion }) =>
+                restoreVersion({
+                  docId,
+                  title,
+                  date,
+                  json,
+                  shownDocId: view.kind === "doc" ? view.id : null,
+                  open: openDocument,
+                }),
+              );
+            }}
           />
         ) : null}
       </LibraryProvider>
