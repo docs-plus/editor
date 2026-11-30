@@ -38,7 +38,7 @@ Documentation only; no app or server change.
   marked implemented.
 - **Docs:** `AGENTS.md` records that the merge queue is on, the three
   required checks (`Desktop shell (gate)` included), `blob-store.ts` among
-  the port files, and shard timings averaged with the previous run's.
+  the port files, and shard timings smoothed with the previous timings.
 
 ### Desktop storage: lock waits, and derived rows without the fsync
 
