@@ -6,12 +6,23 @@ export type SwRoute = "navigation" | "static" | "bypass";
 type RequestLike = Pick<Request, "method" | "mode" | "url" | "headers">;
 
 const STATIC_PATH = /^\/_next\/static\/(?!service-worker\/)/;
+/** Hex digits of the content hash in a built worker's name (`scripts/build-workers.ts`). */
+export const WORKER_HASH_LENGTH = 16;
+
+/**
+ * Web Workers built outside Next.js (`scripts/build-workers.ts`): their
+ * names carry a content hash, so they are cached like /_next/static and a
+ * Markdown paste works offline once the worker has loaded.
+ */
+const HASHED_WORKER_PATH = new RegExp(
+  `^/workers/[\\w-]+\\.[0-9a-f]{${WORKER_HASH_LENGTH}}\\.js$`,
+);
 const STATIC_URL_IN_HTML =
   /\/_next\/static\/(?!service-worker\/)[^"'\s)\\<>]+/g;
 
 /**
- * Allowlist: only same-origin GET navigations and /_next/static files are
- * handled. /api/*, RSC (`?_rsc=`), HEAD, Range, metadata routes and every
+ * Allowlist: only same-origin GET navigations, /_next/static files and
+ * content-hashed workers are handled. /api/*, RSC (`?_rsc=`), HEAD, Range, metadata routes and every
  * cross-origin request (GA, X, embeds, user images) go straight to the
  * network. WebSockets never reach a service worker.
  */
@@ -20,7 +31,8 @@ export function classifyRequest(request: RequestLike, origin: string): SwRoute {
   const url = new URL(request.url);
   if (url.origin !== origin) return "bypass";
   if (request.mode === "navigate") return "navigation";
-  if (STATIC_PATH.test(url.pathname)) return "static";
+  if (STATIC_PATH.test(url.pathname) || HASHED_WORKER_PATH.test(url.pathname))
+    return "static";
   return "bypass";
 }
 

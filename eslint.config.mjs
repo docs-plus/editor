@@ -15,6 +15,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     "desktop/smoke/dist/**",
     "desktop/storage-harness/dist/**",
+    // Built by scripts/build-workers.ts.
+    "public/workers/**",
   ]),
   {
     settings: {

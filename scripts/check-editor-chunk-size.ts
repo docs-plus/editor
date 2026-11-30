@@ -93,6 +93,10 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * rule, all linear, so the paste rule can't freeze the tab; clean builds
  * +16,652 → +17,680 B on main at 44d48d8).
  *
+ * Markdown paste worker: +14 B (the eager `handlePaste` delegator that
+ * holds a paste back while the worker converts it; the worker itself is
+ * built outside Next.js; clean builds +17,680 → +17,694 B on #217).
+ *
  * Spent so far, as measured in each PR (gzipped, against `main` then):
  * - LK1 `linkHost` pass-through: −3 B of its 60 B line (1e535b4 →
  *   +16,527 B; LK1 → +16,524 B; `DocumentEditor` spreads its props).
@@ -106,7 +110,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - The status pill's placement map and `shell` placement (#212, desktop
  *   library gaps): +1 B (+16,662 B → +16,663 B, clean A/B builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 5_103;
+export const EDITOR_CHUNK_LEDGER_BYTES = 5_117;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

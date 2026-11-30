@@ -8,9 +8,10 @@
     "bun": ">=1.4.5"
   },
   "scripts": {
-    "dev": "next dev",
+    "postinstall": "bun scripts/build-workers.ts",
+    "dev": "bun scripts/build-workers.ts && next dev",
     "hocus": "bun scripts/hocus-server.ts",
-    "build": "next build",
+    "build": "bun scripts/build-workers.ts && next build",
     "build:desktop": "bun scripts/build-desktop.ts",
     "start": "next start",
     "lint": "eslint .",
