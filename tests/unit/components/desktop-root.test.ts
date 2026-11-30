@@ -7,8 +7,10 @@ import { describe, expect, it } from "bun:test";
 
 import {
   renameThroughSession,
+  reportLibraryError,
   retryWhileReleasing,
 } from "@/components/desktop/desktop-root";
+import { getNotice } from "@/lib/announce";
 import {
   describeDoc,
   setTitleText,
@@ -119,5 +121,23 @@ describe("renameThroughSession (G4)", () => {
       "X",
     ).catch((e: unknown) => e);
     expect((error as { code?: string }).code).toBe("already_open");
+  });
+});
+
+describe("reportLibraryError", () => {
+  it("tells the person a change wasn't saved, without the code", () => {
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      reportLibraryError({ code: "rate_limited" }, "createDoc");
+      expect(getNotice()?.text).toBe(
+        "Couldn't save that change to your library. Try again in a moment.",
+      );
+      reportLibraryError({ code: "library_unavailable" }, "reload");
+      expect(getNotice()?.text).toContain("Couldn't update the library");
+      expect(getNotice()?.text).not.toContain("library_unavailable");
+    } finally {
+      console.warn = warn;
+    }
   });
 });

@@ -61,14 +61,19 @@ export type Launched = {
 };
 
 export async function launch(
-  options: { args?: string[]; userData?: string } = {},
+  options: {
+    args?: string[];
+    userData?: string;
+    /** More environment for main (test hooks such as `TINYDOCY_RATE_WINDOW_MS`). */
+    env?: Record<string, string>;
+  } = {},
 ): Promise<Launched> {
   const userData = options.userData ?? newUserData();
   const { executable, args } = command(options.args ?? []);
   const app = await _electron.launch({
     executablePath: executable,
     args,
-    env: appEnv(userData),
+    env: { ...appEnv(userData), ...options.env },
     timeout: 60_000,
   });
   const stdout: string[] = [];

@@ -25,6 +25,7 @@ import { PageFrame } from "@/components/prefs/page-frame";
 // itself, so they load with it, before the editor renders.
 import "@/components/prefs/page-text-styles";
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
+import { announce } from "@/lib/announce";
 import type { DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
 import { type DocStore, isDocStoreError } from "@/lib/platform/doc-store";
@@ -115,6 +116,22 @@ export function renameThroughSession(
   };
 }
 
+/**
+ * A library change storage refused after every retry (`RpcLibraryIndex`
+ * retries retryable refusals such as `rate_limited` first). The change is
+ * undone in the sidebar (the index reloads), so the person is told; the
+ * code goes to the console only, never into the pill.
+ */
+export function reportLibraryError(error: unknown, op: string): void {
+  const code = (error as { code?: unknown } | null)?.code;
+  console.warn(`[library] ${op} refused: ${String(code ?? error)}`);
+  announce(
+    op === "reload"
+      ? "Couldn't update the library. It may be out of date for a moment."
+      : "Couldn't save that change to your library. Try again in a moment.",
+  );
+}
+
 function devBridgeConfig(): DevBridgeConfig | null {
   if (window.__TINYDOCY_DEV_BRIDGE) return window.__TINYDOCY_DEV_BRIDGE;
   const url = process.env.NEXT_PUBLIC_DESKTOP_BRIDGE_URL;
@@ -146,11 +163,7 @@ async function startPackaged(
   const index = new rpc.RpcLibraryIndex({
     call: ipcLibrary.createIpcLibraryCall(bridge),
     renameTitle: renameThroughSession(session, title.setTitleText),
-    onError: (error, op) => {
-      // A refused write reverts (the index reloads); the code is enough.
-      const code = (error as { code?: unknown } | null)?.code;
-      console.warn(`[library] ${op} refused: ${String(code ?? error)}`);
-    },
+    onError: reportLibraryError,
   });
   const offChanged = ipcLibrary.onIndexChanged(bridge, (rev, changes) =>
     index.indexChanged(rev, changes),

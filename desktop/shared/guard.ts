@@ -117,6 +117,25 @@ export const arr = <T>(item: Guard<T>, max: number): Guard<T[]> =>
       value.every((entry) => item(entry)),
   );
 
+/**
+ * An array `inner` accepts whose items' keys are all different (a move
+ * that names one row twice is refused, not merged).
+ */
+export const unique = <T>(
+  inner: Guard<T[]>,
+  keyOf: (item: T) => string,
+): Guard<T[]> =>
+  guard((value) => {
+    if (!inner(value)) return false;
+    const seen = new Set<string>();
+    for (const item of value as T[]) {
+      const key = keyOf(item);
+      if (seen.has(key)) return false;
+      seen.add(key);
+    }
+    return true;
+  });
+
 type Shape = Record<string, Guard<unknown>>;
 
 type OptionalKeys<S extends Shape> = {

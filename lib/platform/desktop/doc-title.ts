@@ -19,6 +19,20 @@ const TITLE_MAX = 200;
 const SNIPPET_MAX = 300;
 
 type DeltaItem = { insert?: unknown };
+type Node = Y.XmlElement | Y.XmlText;
+
+/**
+ * The children of `parent`, one at a time (`firstChild`, `nextSibling`):
+ * a walk that stops early never visits the rest, where `toArray()` would
+ * copy every block of the document on each save.
+ */
+function* childrenOf(parent: Y.XmlFragment | Y.XmlElement): Generator<Node> {
+  let child = parent.firstChild as Node | null;
+  while (child) {
+    yield child;
+    child = child.nextSibling as Node | null;
+  }
+}
 
 /** Appends `node`'s text to `out` until `out.text` reaches `max`. */
 function collect(
@@ -32,12 +46,10 @@ function collect(
       out.text += typeof item.insert === "string" ? item.insert : " ";
     return;
   }
-  for (const child of node.toArray()) {
-    if (child instanceof Y.XmlElement || child instanceof Y.XmlText) {
-      collect(child, out, max);
-      // Block boundaries read as spaces ("Item one Item two").
-      out.text += " ";
-    }
+  for (const child of childrenOf(node)) {
+    collect(child, out, max);
+    // Block boundaries read as spaces ("Item one Item two").
+    out.text += " ";
     if (out.text.length >= max) return;
   }
 }
@@ -53,7 +65,7 @@ function cut(text: string, max: number): string {
 }
 
 function titleHeading(fragment: Y.XmlFragment): Y.XmlElement | null {
-  const first = fragment.length > 0 ? fragment.get(0) : null;
+  const first = fragment.firstChild;
   return first instanceof Y.XmlElement && first.nodeName === "heading"
     ? first
     : null;
@@ -66,9 +78,9 @@ export function describeDoc(doc: Y.Doc): { title: string; snippet: string } {
   const title = { text: "" };
   if (heading) collect(heading, title, TITLE_MAX * 2);
   const body = { text: "" };
-  for (const block of fragment.toArray().slice(heading ? 1 : 0)) {
-    if (block instanceof Y.XmlElement || block instanceof Y.XmlText)
-      collect(block, body, SNIPPET_MAX * 2);
+  for (const block of childrenOf(fragment)) {
+    if (block === heading) continue;
+    collect(block, body, SNIPPET_MAX * 2);
     body.text += " ";
     if (body.text.length >= SNIPPET_MAX * 2) break;
   }

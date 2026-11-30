@@ -139,8 +139,30 @@ export interface RpcLibraryIndexOptions {
   renameTitle(id: string, title: string): Promise<void>;
   /** A load already read: the index is ready at once. */
   initial?: LibraryLoad;
-  /** A write that storage refused, or a reload that failed. */
+  /**
+   * A write that storage refused, or a reload that failed, once every
+   * retry is spent: the host tells the person.
+   */
   onError?(error: unknown, op: string): void;
+  /**
+   * Retries of a call refused with a retryable code (`rate_limited`, a
+   * restarting worker): the waits between attempts, in ms. Default
+   * {@link RETRY_DELAYS_MS}; `[]` turns retries off.
+   */
+  retryDelaysMs?: readonly number[];
+  /** Waits `ms` (tests pass their own). */
+  sleep?(ms: number): Promise<void>;
+}
+
+/**
+ * Waits before retrying a retryable refusal: about 4 s in all, so a
+ * window that spent its library budget gets its write through once the
+ * budget's 10 s window turns, at worst after a reload.
+ */
+export const RETRY_DELAYS_MS: readonly number[] = [250, 500, 1_000, 2_000];
+
+function isRetryable(error: unknown): boolean {
+  return (error as { retryable?: unknown } | null)?.retryable === true;
 }
 
 interface State {
@@ -334,8 +356,30 @@ export class RpcLibraryIndex implements LibraryIndex {
   private ownRev = 0;
   private reloadQueued = false;
 
+  /**
+   * `options.call`, retrying a retryable refusal with backoff. Every write
+   * runs on the serial chain, so `written()` and `settle()` wait for the
+   * retries, and a later write never overtakes an earlier one.
+   */
+  private readonly call: LibraryCall;
+
   constructor(options: RpcLibraryIndexOptions) {
     this.options = options;
+    const delays = options.retryDelaysMs ?? RETRY_DELAYS_MS;
+    const sleep =
+      options.sleep ??
+      ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+    this.call = (async (op: LibraryOp, args: unknown) => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await options.call(op, args as never);
+        } catch (error) {
+          if (!isRetryable(error) || attempt >= delays.length || this.destroyed)
+            throw error;
+          await sleep(delays[attempt]);
+        }
+      }
+    }) as LibraryCall;
     this.current = this.build(0);
     if (options.initial) this.hydrate(options.initial);
   }
@@ -378,24 +422,24 @@ export class RpcLibraryIndex implements LibraryIndex {
   /** Resolves once every accepted write is persisted and flushed. */
   async settle(): Promise<void> {
     await this.chain;
-    await this.options.call("flush", {});
+    await this.call("flush", {});
   }
 
   // ── Reads that go to storage ────────────────────────────────────────
 
   /** Snippets for the rows a Preview list shows (fetched lazily, §3.5). */
   snippets(ids: readonly string[]): Promise<Record<string, string>> {
-    return this.options.call("snippets", { ids: [...ids] });
+    return this.call("snippets", { ids: [...ids] });
   }
 
   /** Quick Open's fallback above 5,000 documents (§5.2). */
   searchTitles(query: string) {
-    return this.options.call("searchTitles", { query });
+    return this.call("searchTitles", { query });
   }
 
   /** Cross-document heading matches, Quick Open's second group (§5.2). */
   searchHeadings(query: string) {
-    return this.options.call("searchHeadings", { query });
+    return this.call("searchHeadings", { query });
   }
 
   // ── DocumentIndex ───────────────────────────────────────────────────
@@ -436,7 +480,7 @@ export class RpcLibraryIndex implements LibraryIndex {
       (state) => ({ ...state, docs: [...state.docs, entry] }),
       "createDoc",
       () =>
-        this.options.call("createDoc", {
+        this.call("createDoc", {
           id: entry.id,
           linkKey: entry.linkKey,
           title: entry.title,
@@ -553,7 +597,7 @@ export class RpcLibraryIndex implements LibraryIndex {
       (state) => ({ ...state, folders: [...state.folders, folder] }),
       "createFolder",
       async () => {
-        const created = await this.options.call("createFolder", {
+        const created = await this.call("createFolder", {
           id: folder.id,
           name,
           parentId,
@@ -577,7 +621,7 @@ export class RpcLibraryIndex implements LibraryIndex {
         return { ...state, folders };
       },
       "renameFolder",
-      () => this.options.call("renameFolder", { id, name: clean }),
+      () => this.call("renameFolder", { id, name: clean }),
     );
   }
 
@@ -637,14 +681,14 @@ export class RpcLibraryIndex implements LibraryIndex {
       },
       "moveItems",
       async () => {
-        const result = await this.options.call("moveItems", {
+        const result = await this.call("moveItems", {
           items: moved,
           folderId,
         });
         if (!result.ok) throw new RefusedError(`moveItems: ${result.reason}`);
         this.ownRev = Math.max(this.ownRev, result.rev);
         if (keys.size > 0)
-          return this.options.call("setSortKeys", {
+          return this.call("setSortKeys", {
             keys: [...keys].map(([id, key]) => ({ id, key: key ?? "" })),
           });
         return result;
@@ -726,7 +770,7 @@ export class RpcLibraryIndex implements LibraryIndex {
     this.mutate(
       (state) => setKeys(state, "pinKey", new Map([[id, pinKey]])),
       "pinDoc",
-      () => this.options.call("pinDoc", { id, pinKey }),
+      () => this.call("pinDoc", { id, pinKey }),
     );
   }
 
@@ -734,7 +778,7 @@ export class RpcLibraryIndex implements LibraryIndex {
     this.mutate(
       (state) => setKeys(state, "pinKey", new Map([[id, undefined]])),
       "unpinDoc",
-      () => this.options.call("unpinDoc", { id }),
+      () => this.call("unpinDoc", { id }),
     );
   }
 
@@ -752,7 +796,7 @@ export class RpcLibraryIndex implements LibraryIndex {
       (state) => setKeys(state, "pinKey", keys),
       "setPinKeys",
       () =>
-        this.options.call("setPinKeys", {
+        this.call("setPinKeys", {
           keys: [...keys].map(([docId, key]) => ({ id: docId, key })),
         }),
     );
@@ -763,7 +807,7 @@ export class RpcLibraryIndex implements LibraryIndex {
     this.mutate(
       (state) => updateDoc(state, id, (doc) => ({ ...doc, openedAt })),
       "markOpened",
-      () => this.options.call("markOpened", { id }),
+      () => this.call("markOpened", { id }),
     );
   }
 
@@ -782,7 +826,7 @@ export class RpcLibraryIndex implements LibraryIndex {
       this.mutate(
         (state) => withListView(state, place, stored),
         "setFolderView",
-        () => this.options.call("setFolderView", { id: folderId, columns }),
+        () => this.call("setFolderView", { id: folderId, columns }),
       );
       return;
     }
@@ -790,7 +834,7 @@ export class RpcLibraryIndex implements LibraryIndex {
       (state) => withListView(state, place, merged),
       "setPlaceView",
       () =>
-        this.options.call("setPlaceView", {
+        this.call("setPlaceView", {
           place,
           json: JSON.stringify(merged),
         }),
@@ -812,7 +856,7 @@ export class RpcLibraryIndex implements LibraryIndex {
       (state) => setKeys(state, "sortKey", keys),
       "setSortKeys",
       () =>
-        this.options.call("setSortKeys", {
+        this.call("setSortKeys", {
           keys: [...keys].map(([docId, key]) => ({ id: docId, key })),
         }),
     );
@@ -831,7 +875,7 @@ export class RpcLibraryIndex implements LibraryIndex {
       (state) => ({ ...state, tags: [...state.tags, tag] }),
       "createTag",
       async () => {
-        const created = await this.options.call("createTag", {
+        const created = await this.call("createTag", {
           name: clean,
           id: tag.id,
         });
@@ -860,7 +904,7 @@ export class RpcLibraryIndex implements LibraryIndex {
         ),
       "addTag",
       async () => {
-        const rev = await this.options.call("addTag", { docId, tagId });
+        const rev = await this.call("addTag", { docId, tagId });
         if (rev === false) throw new RefusedError("addTag");
         return rev;
       },
@@ -878,7 +922,7 @@ export class RpcLibraryIndex implements LibraryIndex {
           return rest.length > 0 ? { ...base, tagIds: rest } : base;
         }),
       "removeTag",
-      () => this.options.call("removeTag", { docId, tagId }),
+      () => this.call("removeTag", { docId, tagId }),
     );
   }
 
@@ -901,7 +945,7 @@ export class RpcLibraryIndex implements LibraryIndex {
       },
       "renameTag",
       async () => {
-        const result = await this.options.call("renameTag", {
+        const result = await this.call("renameTag", {
           id,
           name: clean,
         });
@@ -935,7 +979,7 @@ export class RpcLibraryIndex implements LibraryIndex {
       },
       "mergeTags",
       async () => {
-        const rev = await this.options.call("mergeTags", { fromId, intoId });
+        const rev = await this.call("mergeTags", { fromId, intoId });
         if (rev === false) throw new RefusedError("mergeTags");
         return rev;
       },
@@ -964,7 +1008,7 @@ export class RpcLibraryIndex implements LibraryIndex {
     op: K,
     args: StorageOps[K]["args"],
   ): Promise<StorageOps[K]["result"]> {
-    const result = await this.options.call(op, args);
+    const result = await this.call(op, args);
     this.ownRev = Math.max(this.ownRev, revOf(result));
     return result;
   }

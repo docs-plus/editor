@@ -12,7 +12,7 @@ import { join } from "node:path";
 
 import { expect, type Page, test } from "@playwright/test";
 
-import { firstPage, type Launched, launch, ROOT } from "./helpers";
+import { bridgeReady, firstPage, type Launched, launch, ROOT } from "./helpers";
 
 type Bridge = {
   invoke(
@@ -241,7 +241,7 @@ test("a document open in another window is focused there, not opened twice", asy
   ).toBeVisible({ timeout: 15_000 });
   const shared = (await stored(page)).docs.find((d) => d.title === "Shared");
 
-  // Open in New Window from the row's menu (⌥⌘-click equivalent).
+  // app.openWindow, what ⌥⌘-click and Quick Open's ⌥⌘↵ send.
   const opened = await page.evaluate(
     (docId) =>
       (window as unknown as { tinydocy: Bridge }).tinydocy.invoke(
@@ -257,4 +257,125 @@ test("a document open in another window is focused there, not opened twice", asy
       ({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
     ),
   ).toBe(1);
+});
+
+const windowCount = (launched: Launched) =>
+  launched.app.evaluate(
+    ({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
+  );
+
+/** New documents, through the bridge (main → worker). */
+function createDocs(page: Page, titles: string[]): Promise<string[]> {
+  return page.evaluate(async (names) => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    const ids: string[] = [];
+    for (const title of names) {
+      const id = crypto.randomUUID();
+      const answer = await t.invoke("index.createDoc", { id, title });
+      if (!answer.ok) throw new Error(answer.error?.code);
+      ids.push(id);
+    }
+    return ids;
+  }, titles);
+}
+
+/** The document main opened a window for (`app.hello`). */
+const windowDoc = (page: Page) =>
+  page.evaluate(async () => {
+    const t = (window as unknown as { tinydocy: Bridge & { build: string } })
+      .tinydocy;
+    // A valid hello (the preload answers it from its first one anyway).
+    const hello = await t.invoke("app.hello", { build: t.build });
+    if (!hello.ok) throw new Error(hello.error?.code);
+    return (hello.value as { docId: string | null }).docId;
+  });
+
+const openWindow = (page: Page, docId: string) =>
+  page.evaluate(
+    (id) =>
+      (window as unknown as { tinydocy: Bridge }).tinydocy.invoke(
+        "app.openWindow",
+        { docId: id },
+      ),
+    docId,
+  );
+
+test("Open in New Window opens the document in its own window, a few per window at most", async () => {
+  // An hour-long budget window: the count below can't race the clock.
+  current = await launch({ env: { TINYDOCY_RATE_WINDOW_MS: "3600000" } });
+  const launched = current;
+  const page = await firstPage(launched.app);
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  const [elsewhere] = await createDocs(page, ["Elsewhere"]);
+  await expect(
+    tree(page).getByRole("treeitem", { name: /Elsewhere/ }),
+  ).toBeVisible({ timeout: 15_000 });
+
+  // From Quick Open: ⌥⌘↵ on macOS, Shift+Enter elsewhere (UX §4.1).
+  await page.keyboard.press("ControlOrMeta+o");
+  await page.keyboard.type("elsewhere");
+  await expect(page.getByRole("option", { name: /^Elsewhere/ })).toBeVisible();
+  const second = launched.app.waitForEvent("window");
+  await page.keyboard.press(
+    process.platform === "darwin" ? "Alt+Meta+Enter" : "Shift+Enter",
+  );
+  const other = await bridgeReady(await second);
+  expect(await windowDoc(other)).toBe(elsewhere);
+  await other.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  expect(await windowCount(launched)).toBe(2);
+  // This window keeps its own document.
+  await expect(titleHeading(page)).toHaveText("");
+
+  // Budget: 5 new windows per window of time for each asking window
+  // (one used above).
+  const more = await createDocs(page, ["a", "b", "c", "d", "e"]);
+  const answers = [];
+  for (const id of more) answers.push(await openWindow(page, id));
+  expect(answers.map((a) => (a.value as { opened: boolean }).opened)).toEqual([
+    true,
+    true,
+    true,
+    true,
+    false,
+  ]);
+  await expect.poll(() => windowCount(launched)).toBe(6);
+  // Another window still has its own budget.
+  expect(await openWindow(other, more[4])).toEqual({
+    ok: true,
+    value: { opened: true },
+  });
+  await expect.poll(() => windowCount(launched)).toBe(7);
+});
+
+test("a reload gives back the documents the old page opened", async () => {
+  current = await launch();
+  const launched = current;
+  const page = await firstPage(launched.app);
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  // The page opens a document the shell never shows (as a headless rename
+  // does), then reloads: a same-origin navigation main allows.
+  const [held] = await createDocs(page, ["Held"]);
+  const claimed = await page.evaluate(
+    (docId) =>
+      (window as unknown as { tinydocy: Bridge }).tinydocy.invoke("doc.open", {
+        docId,
+      }),
+    held,
+  );
+  expect(claimed.ok).toBe(true);
+  await page.evaluate(() => window.location.reload());
+  await bridgeReady(page);
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+
+  // Nothing holds it now: it opens in a window of its own, where a leaked
+  // hold would only bring this window forward.
+  const second = launched.app.waitForEvent("window");
+  expect(await openWindow(page, held)).toEqual({
+    ok: true,
+    value: { opened: true },
+  });
+  const other = await bridgeReady(await second);
+  expect(await windowDoc(other)).toBe(held);
+  await other.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  expect(await windowCount(launched)).toBe(2);
 });
