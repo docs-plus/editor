@@ -171,7 +171,19 @@ happy-dom has no IndexedDB, so the web library's tests use `fake-indexeddb` thro
 - **Schema** (`library-schema.test.ts`): the exact stores and indexes of version 1, null-free index keys (`''` for null, `stale` as `1`/`0`), `head_seq`, `stale` and `title_key` through create, append and compact, an upgrade of a populated library to version 2 with every row unchanged, the eviction sentinel and its `localStorage` marker, and the `library.json` field lists. It also shows that `fake-indexeddb` leaves records with a null or boolean index key out of the index and throws `DataError` for such a primary key, as browsers do.
 - **Opening and versions** (`library-db.test.ts`): an upgrade in another tab, a blocked upgrade and its clearing (also when the open then fails), close hooks that throw or never settle (`CLOSE_HOOK_TIMEOUT_MS`), a newer database or `format_version` (read-only), and no IndexedDB.
 - **Reload-only recovery** (`idb-local-session.test.ts`): with `local-session` over `IdbDocStore`, a session drain registered as a close hook writes a queued batch before another tab's upgrade closes the connection; without it the batch stays queued and fails with `library_unavailable`.
-- **Not covered by `fake-indexeddb`:** `durability: "strict"`, the `[docId, Infinity]` key range, `onblocked` and `onversionchange` timing and real quota aborts are only modelled. No test runs the library in a real browser.
+- **Not covered by `fake-indexeddb`:** `durability: "strict"`, the `[docId, Infinity]` key range, `onblocked` and `onversionchange` timing and real quota aborts are only modelled. Only the image store (below) runs on a real browser's IndexedDB so far.
+
+### Web image store (`idb-blob-store.test.ts`, W11)
+
+`IdbBlobStore`, the web library's `BlobStore` on the `blobs` and `doc_blobs` stores (image store spec §3.3, §3.4):
+
+- **Contract:** the shared `BlobStore` suite (`tests/helpers/blob-store-contract.ts`) on `fake-indexeddb`, version rows and the six seeded GC property sequences included.
+- **Rows:** a put writes the blob with its sniffed type, size and dimensions plus a provisional row in one transaction; a dedupe keeps the first `created_at` and origin; recount keys rows by `(doc_id, hash, kind)` and stays within its document's key range (`doc` vs `doc-2`); invalid hashes are refused without a read.
+- **Quota and failures:** `injectQuotaFault` aborts the put's transaction: it rejects as `quota_exceeded` with the spec §7 copy, stores neither blob nor row, and the same put succeeds once disarmed. A `library_too_new` library refuses writes and still reads; a library that never opened rejects as `io_error`.
+- **GC:** a dropped blob that a stored update still names is kept (rows can lag content, as on desktop); 105 blobs go in two batches; a put in another tab racing a GC keeps the bytes; `gcIfDue` runs once a day across two tabs (`meta.blob_gc_at`).
+- **Serving:** through the app's resolver and object-URL cache, five rounds of views over present and missing images create one URL per image and, once the editor goes, revoke exactly as many.
+- **Host** (`tests/unit/lib/platform/web/library/web-library-images.test.ts`): an upload is stored durably and returns its `asset:` ref; a full browser rejects it with "Your browser is out of space for TinyDocy…" and stores nothing.
+- **Real engine** (`tests/e2e/image-store-idb.spec.ts`, `chromium`, also `webkit` by hand): the store bundled with `Bun.build` and served from a route, on the browser's IndexedDB. Images survive a reload, render through object URLs at their real width, and every URL is revoked after teardown. A Chromium quota override (`Storage.overrideQuotaForOrigin`, applied before the origin's first write, since Chromium ignores it afterwards) makes the put abort with a real `QuotaExceededError`, which shows the spec copy and stores nothing.
 
 ### Desktop image store (`tests/unit/desktop/storage/`, P2.6b)
 
