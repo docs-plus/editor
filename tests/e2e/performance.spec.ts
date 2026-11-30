@@ -87,7 +87,7 @@ async function runTrial(browser: Browser, opts: TrialOptions): Promise<number> {
     }
     if (opts.threads !== undefined) {
       await page.addInitScript(() => {
-        window.__COMMENTS_PERF = true;
+        window.__COMMENTS_TEST = true;
       });
     }
     await injectKeystrokeTimer(page);

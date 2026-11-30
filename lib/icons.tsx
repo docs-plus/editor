@@ -69,6 +69,8 @@ export {
   ListTodo as ListTodoIcon,
   Lock as LockIcon,
   Menu as MenuIcon,
+  MessageSquare as MessageSquareIcon,
+  MessageSquarePlus as MessageSquarePlusIcon,
   Minus as MinusIcon,
   Monitor as MonitorIcon,
   MonitorDown as InstallAppIcon,
