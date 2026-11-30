@@ -25,6 +25,7 @@ import {
   createTestEditor,
   DEFAULT_EXTENSIONS,
 } from "@/tests/helpers/create-test-editor";
+import { budget } from "@/tests/helpers/time-budget";
 
 /** The sample the exit criterion pastes: every block and mark Markdown has. */
 const SAMPLE = [
@@ -405,7 +406,7 @@ describe("hasMarkdownSyntax on long single lines", () => {
   ])("stays linear on a line of %p", (_name, text) => {
     const started = performance.now();
     expect(hasMarkdownSyntax(text)).toBe(false);
-    expect(performance.now() - started).toBeLessThan(500);
+    expect(performance.now() - started).toBeLessThan(budget(500));
   });
 });
 

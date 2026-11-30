@@ -22,6 +22,7 @@ import {
   tableStartsAt,
   taskListExtent,
 } from "@/extensions/markdown-linear";
+import { budget } from "@/tests/helpers/time-budget";
 
 const stock = new MarkdownManager({
   marked: new Marked() as unknown as typeof marked,
@@ -99,7 +100,7 @@ describe("the linear marked instance", () => {
     const text = `**b**\n\n${"a|b\n-|-|-\n".repeat(3_600)}`;
     const started = performance.now();
     linearMarked.lexer(text);
-    expect(performance.now() - started).toBeLessThan(200);
+    expect(performance.now() - started).toBeLessThan(budget(200));
   });
 });
 
@@ -249,7 +250,7 @@ describe("the URL trim", () => {
     const text = `Go https://a.b/c${".".repeat(50_000)} now`;
     const started = performance.now();
     const json = linear.parse(text);
-    expect(performance.now() - started).toBeLessThan(500);
+    expect(performance.now() - started).toBeLessThan(budget(500));
     expect(JSON.stringify(json)).toContain('"href":"https://a.b/c"');
   });
 });

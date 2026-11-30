@@ -7,11 +7,8 @@
  * {@link BUDGET_MS}. Ordinary documents must still convert.
  *
  * Timed, so it runs serially (`SERIAL_FILES` in `scripts/unit-tests.ts`).
- * The budget catches the quadratic shapes (seconds at these sizes), not
- * small differences in speed: shared CI runners are about 3× slower than a
- * developer machine, so CI gets {@link CI_BUDGET_MS}, and a slow run is
- * timed again (best of three) so one JIT warm-up or scheduler pause can't
- * fail it.
+ * The budget is scaled for CI runners and a slow run is timed again
+ * (`tests/helpers/time-budget.ts`).
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
@@ -26,11 +23,10 @@ import {
   MARKDOWN_PASTE_MAX_CHARS,
   markdownPasteSlice,
 } from "@/lib/markdown/parse";
+import { budget, fastestOf } from "@/tests/helpers/time-budget";
 
 const MODEL = { Fragment, Slice };
-const LOCAL_BUDGET_MS = 100;
-const CI_BUDGET_MS = 300;
-const BUDGET_MS = process.env.CI ? CI_BUDGET_MS : LOCAL_BUDGET_MS;
+const BUDGET_MS = budget(100);
 const MAX = MARKDOWN_PASTE_MAX_CHARS - 1;
 
 let editor: Editor;
@@ -85,12 +81,8 @@ function timeOnce(text: string): { ms: number; markdown: boolean } {
 
 /** The decision, timed: the best of up to three runs when one is slow. */
 function paste(text: string): { ms: number; markdown: boolean } {
-  let best = timeOnce(text);
-  for (let run = 1; run < 3 && best.ms >= BUDGET_MS; run++) {
-    const next = timeOnce(text);
-    if (next.ms < best.ms) best = next;
-  }
-  return best;
+  const { markdown } = timeOnce(text);
+  return { ms: fastestOf(() => timeOnce(text).ms, BUDGET_MS), markdown };
 }
 
 /** Repeated units the reviews timed in seconds before the fix. */

@@ -15,6 +15,7 @@ import {
   PASTE_FUZZ_TOKENS,
   seededPasteText,
 } from "@/tests/helpers/paste-fuzz";
+import { budget, fastestOf } from "@/tests/helpers/time-budget";
 
 /**
  * Tiptap's paste rules convert each match with steps on one transaction,
@@ -155,7 +156,9 @@ describe("PasteRuleBudget: pathological pastes stay linear", () => {
   for (const [name, text] of Object.entries(shapes)) {
     it(`pastes 64 KB of ${name} in one block within budget`, () => {
       pasteText("warm `up`");
-      expect(pasteText(text)).toBeLessThan(150);
+      expect(fastestOf(() => pasteText(text), budget(150))).toBeLessThan(
+        budget(150),
+      );
     });
   }
 
@@ -164,8 +167,9 @@ describe("PasteRuleBudget: pathological pastes stay linear", () => {
   for (const seed of PASTE_FUZZ_SEEDS) {
     it(`pastes 32 KB of seeded delimiter text (seed ${seed}) within budget`, () => {
       pasteText("warm `up`");
-      expect(pasteText(seededPasteText(seed, 32 * KB, inline))).toBeLessThan(
-        150,
+      const text = seededPasteText(seed, 32 * KB, inline);
+      expect(fastestOf(() => pasteText(text), budget(150))).toBeLessThan(
+        budget(150),
       );
     });
   }
@@ -173,13 +177,19 @@ describe("PasteRuleBudget: pathological pastes stay linear", () => {
   it("pastes 8 KB of one-match lines within budget", () => {
     // 2,048 paragraphs, the paste's cap of them converted.
     pasteText("warm `up`");
-    expect(pasteText("`a`\n".repeat(2 * KB))).toBeLessThan(250);
+    const text = "`a`\n".repeat(2 * KB);
+    expect(fastestOf(() => pasteText(text), budget(250))).toBeLessThan(
+      budget(250),
+    );
   });
 
   it("pastes 64 KB of every rule on every line within budget", () => {
     pasteText("warm `up`");
     const line = "**b** *i* `c` ~~s~~ ==h== https://x.y/\n";
-    expect(pasteText(fill(line, 64 * KB))).toBeLessThan(250);
+    const text = fill(line, 64 * KB);
+    expect(fastestOf(() => pasteText(text), budget(250))).toBeLessThan(
+      budget(250),
+    );
   });
 });
 
