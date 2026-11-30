@@ -11,11 +11,15 @@
  */
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
-import { dayLabel, revealLabel } from "@/components/desktop/file-words";
+import {
+  BACKUP_PROBLEM_REASONS,
+  backupTime,
+  dayLabel,
+  revealLabel,
+} from "@/components/desktop/file-words";
 import { Button } from "@/components/ui/button";
 import type {
   BackupCloud,
-  BackupProblem,
   BackupStatus,
   ExportStatus,
   RestoreFailure,
@@ -45,31 +49,6 @@ export function snapshotLine(status: BackupStatus, now = new Date()): string {
     : kept;
 }
 
-/** "today, 09:12", "yesterday, 18:40" or "Wed 12 Nov, 09:12". */
-export function backupTime(at: number, now = new Date()): string {
-  const date = new Date(at);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const day = dayLabel(
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
-    now,
-  );
-  const time = date.toLocaleTimeString(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  return `${/^(Today|Yesterday)$/.test(day) ? day.toLowerCase() : day}, ${time}`;
-}
-
-const PROBLEM_REASONS: Record<BackupProblem, string> = {
-  permission: "TinyDocy isn't allowed to write to this folder.",
-  disk_full: "The disk is full.",
-  missing:
-    "The folder can't be found, or it isn't the one TinyDocy was backing up to. If it's back, choose it again with Change Folder….",
-  unsafe:
-    "Its Deleted or assets folder links to somewhere else, so TinyDocy won't write there.",
-  unavailable: "TinyDocy couldn't read the library.",
-};
-
 /** The backup folder's status line (UX §5.1 "Backups failing"). */
 export function backupLine(status: BackupStatus, now = new Date()): string {
   const last =
@@ -77,7 +56,7 @@ export function backupLine(status: BackupStatus, now = new Date()): string {
       ? null
       : `Last backup: ${backupTime(status.lastBackup, now)}.`;
   if (status.backupProblem) {
-    const reason = PROBLEM_REASONS[status.backupProblem];
+    const reason = BACKUP_PROBLEM_REASONS[status.backupProblem];
     return [
       `Backups aren't being written to ${status.backupFolder}. Your documents are safe in the library.`,
       last,
@@ -186,7 +165,7 @@ export function exportLine(status: ExportStatus): string | null {
   if (!result) return null;
   const where = status.folder ?? "the folder you chose";
   if (result.outcome === "failed")
-    return `Couldn't export to ${where}. Reason: ${PROBLEM_REASONS[result.problem ?? "unavailable"]}`;
+    return `Couldn't export to ${where}. Reason: ${BACKUP_PROBLEM_REASONS[result.problem ?? "unavailable"]}`;
   if (result.outcome === "cancelled")
     return `Export stopped. ${result.exported} of ${documents(result.total)} were exported to ${where}.`;
   const markdown =

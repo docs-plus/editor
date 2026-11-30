@@ -508,6 +508,32 @@ const backupFolderCalls = {
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**
+ * App health for the readable backup folder (plan §5.5 "Backups failing",
+ * UX §5.1): what a document window's sidebar footer and popover show.
+ * Null while backups are fine.
+ */
+export type BackupHealth = {
+  /** The backup folder, for display only (`~` for the home folder). */
+  folder: string;
+  /** When the folder was last brought up to date (epoch ms), or null. */
+  lastBackup: number | null;
+  problem: BackupProblem;
+};
+
+const BACKUP_PROBLEMS = [
+  "permission",
+  "disk_full",
+  "missing",
+  "unsafe",
+  "unavailable",
+] as const satisfies readonly BackupProblem[];
+
+const healthCalls = {
+  /** The backups' health now (a window asks once, then follows the event). */
+  "app.backupHealth": { req: obj({}), res: null as BackupHealth | null },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
  * What the Settings window may call: it holds no document, so no `doc.*`,
  * `index.*` or window-chrome channel (main refuses the rest, `ipc.ts`).
  */
@@ -823,6 +849,7 @@ export const calls = {
   },
   ...assetCalls,
   ...backupFolderCalls,
+  ...healthCalls,
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;
@@ -899,6 +926,21 @@ export const events = {
     docId: uuid,
     title: str(MAX_TITLE_LENGTH),
   }),
+  /** The backups' health changed (null: fine again). */
+  "app.backupHealthChanged": obj({
+    health: nullable(
+      obj({
+        folder: str(4096),
+        lastBackup: nullable(int()),
+        problem: oneOf(BACKUP_PROBLEMS),
+      }),
+    ),
+  }),
+  /**
+   * Backups are failing: this window shows the once-a-day pill (main
+   * picks one window and remembers the day).
+   */
+  "app.backupsPill": obj({}),
 } as const satisfies Record<string, Guard<unknown>>;
 
 export type EventChannel = keyof typeof events;

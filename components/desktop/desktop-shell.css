@@ -104,7 +104,9 @@
   position: absolute;
   inset-block: 0;
   inset-inline-start: 0;
-  z-index: 30;
+  /* Above the phone format bar (its layer is z-40), so the footer (Trash, the
+     backups ⚠) isn't hidden behind it while the overlay is open. */
+  z-index: 50;
   width: min(280px, 85vw);
   box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
 }
@@ -278,4 +280,46 @@ body:has(.dk-sidebar:not([data-overlay])) [data-status-pill="shell"] {
 }
 body:has(.dk-sidebar[data-overlay]) [data-status-pill="shell"] {
   inset-block-end: 64px;
+}
+
+/* App health in the sidebar footer (plan §5.5 "Backups failing"). */
+.dk-health {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-md, 6px);
+  background: transparent;
+  color: var(--destructive);
+}
+.dk-health:hover {
+  background: var(--sidebar-accent);
+}
+.dk-health:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.dk-health svg {
+  width: 16px;
+  height: 16px;
+}
+.dk-health-popover {
+  max-width: min(320px, calc(100vw - 32px));
+}
+.dk-health-title,
+.dk-health-detail {
+  margin: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.dk-health-detail {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.dk-health-actions {
+  display: flex;
+  justify-content: flex-end;
 }

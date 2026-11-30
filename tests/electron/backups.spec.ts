@@ -30,7 +30,7 @@ import {
   test,
 } from "@playwright/test";
 
-import { firstPage, type Launched, launch, ROOT } from "./helpers";
+import { diagnostics, firstPage, type Launched, launch, ROOT } from "./helpers";
 
 const EDITOR = '.tiptap[contenteditable="true"]';
 const RESULTS = join(ROOT, "test-results-electron");
@@ -497,4 +497,86 @@ test("Export all takes no path from the page", async () => {
     return result.ok ? "ok" : result.error?.code;
   });
   expect(fromDocument).toBe("forbidden");
+});
+
+test("failing backups show a footer ⚠ with a popover, and the pill once a day", async () => {
+  current = await launch();
+  const launched = current;
+  const doc = await documentWindow(launched);
+  await write(doc, "Health", "Watch the footer.");
+  const settings = await openStorage(launched);
+  const chosen = mkdtempSync(join(tmpdir(), "tinydocy-health-"));
+  await stubFolder(launched.app, chosen);
+  await settings.getByRole("button", { name: "Change…" }).click();
+  await expect(settings.getByTestId("backup-status")).toHaveText(
+    /^Last backup: today, /,
+    { timeout: 30_000 },
+  );
+  const footer = doc.getByTestId("backups-health");
+  await expect(footer).toBeHidden();
+
+  // The folder goes away: every document window shows the ⚠, and one
+  // shows the pill.
+  rmSync(chosen, { recursive: true, force: true });
+  await settings.getByRole("button", { name: "Back up now" }).click();
+  await expect(footer).toBeVisible({ timeout: 30_000 });
+  await expect(
+    doc.getByText("Backups aren't being written. Your documents are safe."),
+  ).toBeVisible();
+  await settings.getByRole("tab", { name: "General" }).click();
+  await expect(settings).toHaveTitle("General");
+  await footer.click();
+  const popover = doc.getByTestId("backups-health-popover");
+  await expect(popover).toContainText(
+    "Your documents are safe in the library.",
+  );
+  await expect(popover).toContainText("Reason: The folder can't be found");
+  await shot(doc, "health-footer-light");
+  // Dark, and a phone-width window (the sidebar is an overlay there).
+  await doc.keyboard.press("Escape");
+  await settings.getByRole("tab", { name: "General" }).click();
+  await settings.getByRole("radio", { name: "Dark" }).click();
+  await footer.click();
+  await expect(popover).toBeVisible();
+  await shot(doc, "health-footer-dark");
+  await doc.keyboard.press("Escape");
+  await launched.app.evaluate(({ BrowserWindow }) => {
+    for (const window of BrowserWindow.getAllWindows())
+      if (!window.webContents.getURL().includes("/settings")) {
+        window.setMinimumSize(300, 400);
+        window.setSize(390, 844);
+      }
+  });
+  await expect
+    .poll(() => doc.evaluate(() => window.innerWidth))
+    .toBeLessThanOrEqual(390);
+  await doc.getByRole("button", { name: "Show sidebar" }).click();
+  await expect(footer).toBeVisible();
+  await shot(doc, "health-footer-dark-390");
+  await doc.getByRole("button", { name: "Hide sidebar" }).click();
+  await launched.app.evaluate(({ BrowserWindow }) => {
+    for (const window of BrowserWindow.getAllWindows())
+      if (!window.webContents.getURL().includes("/settings"))
+        window.setSize(1280, 820);
+  });
+  await settings.getByRole("radio", { name: "Light" }).click();
+  await footer.click();
+  await expect(popover).toBeVisible();
+  await popover.getByRole("button", { name: "Open Settings" }).click();
+  // Settings comes forward on Storage (it was on General).
+  await expect(settings).toHaveTitle("Storage");
+
+  // Fine again, then failing again the same day: the ⚠ comes back, the
+  // pill doesn't.
+  mkdirSync(chosen);
+  await stubFolder(launched.app, chosen);
+  await settings.getByRole("button", { name: "Change Folder…" }).click();
+  await expect(footer).toBeHidden({ timeout: 30_000 });
+  rmSync(chosen, { recursive: true, force: true });
+  await settings.getByRole("button", { name: "Back up now" }).click();
+  await expect(footer).toBeVisible({ timeout: 30_000 });
+  const pills = (await diagnostics(launched.app)).filter(
+    (event) => event.event === "backups_pill",
+  );
+  expect(pills).toHaveLength(1);
 });

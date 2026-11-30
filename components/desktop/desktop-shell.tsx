@@ -60,6 +60,7 @@ import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { subscribeChoices } from "@/lib/remembered-choice";
 import { isMac } from "@/lib/shortcuts";
 
+import { BackupsHealth, useBackupsPill } from "./backups-health";
 import { DesktopTitlebar } from "./desktop-titlebar";
 import type { ImportProblem } from "./file-actions";
 import type { OpenOutcome } from "./restore-version";
@@ -627,6 +628,8 @@ function ShellLayout({
     if (platform) document.title = windowTitle(title, platform);
   }, [platform, title]);
 
+  useBackupsPill(chrome);
+
   useNativeMenu(chrome, {
     hasDoc: view.kind === "doc",
     sidebarShown: showSidebar,
@@ -691,6 +694,7 @@ function ShellLayout({
           <div className="dk-sidebar" data-overlay={narrow ? "" : undefined}>
             <LibrarySidebar
               currentPlace={view.kind === "place" ? view.place : null}
+              footer={<BackupsHealth chrome={chrome} />}
             />
           </div>
         ) : null}

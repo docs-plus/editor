@@ -14,6 +14,7 @@ import type { IpcResult } from "../shared/errors";
 import { type ErrorCode, fail, isErrorCode, ok } from "../shared/errors";
 import {
   type AboutInfo,
+  type BackupHealth,
   type BackupStatus,
   type CallArgs,
   type CallChannel,
@@ -99,6 +100,8 @@ export type DocHandlerDeps = {
   appFocused?: () => boolean;
   /** The clock of the library budget (tests pass their own). */
   now?: () => number;
+  /** The backups' app health (`app.backupHealth`); absent: always fine. */
+  backupHealth?: () => Promise<BackupHealth | null>;
   /** A document's content is being written (the backup folder's next pass looks). */
   onContentWrite?: () => void;
   /** Settings, backups and About (P2.9b). Absent: those calls fail. */
@@ -522,6 +525,10 @@ function createRawHandlers(
 
     "app.about": typed("app.about", async () =>
       settings ? forward(() => settings.about()) : fail("library_unavailable"),
+    ),
+
+    "app.backupHealth": typed("app.backupHealth", async () =>
+      forward(async () => (deps.backupHealth ? deps.backupHealth() : null)),
     ),
 
     "backup.chooseFolder": typed("backup.chooseFolder", async () =>

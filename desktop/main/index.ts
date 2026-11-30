@@ -43,6 +43,7 @@ import {
   openDocFromLink,
 } from "./deep-link-open";
 import { diagnostics } from "./diagnostics";
+import { displayPath } from "./display-path";
 import { createDocHandlers, ownerOf } from "./doc-handlers";
 import { createFileOps } from "./file-ops";
 import { electronFileOpsDeps } from "./file-ops-electron";
@@ -91,6 +92,12 @@ function defaultBackupDir(): string {
   return testHooks?.userData
     ? join(testHooks.userData, DEFAULT_BACKUP_FOLDER_NAME)
     : defaultBackupFolder(app.getPath("home"));
+}
+
+/** A local day as `YYYY-MM-DD` (the pill's once-a-day key). */
+function localDay(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 /** Set by the build (`desktop/build/build.ts`) from the renderer's build env. */
@@ -296,10 +303,40 @@ function start(): void {
     isDefaultFolder: () => backupFolder().isDefault,
     libraryId: () => libraryId,
     readyFolder: () => prefs.backupFolderReady(),
+    onProblemChange: () => void announceBackupHealth(),
     markReady: (folder) => void prefs.setBackupFolderReady(folder),
     now: () => Date.now(),
     log: (event, fields) => diagnostics.log(event, fields),
   });
+
+  /** App health `backups_failing` (plan §5.5): what document windows show. */
+  const backupHealth = async () => {
+    const status = await backups.status();
+    return status.problem
+      ? {
+          folder: displayPath(status.folder),
+          lastBackup: status.lastBackup,
+          problem: status.problem,
+        }
+      : null;
+  };
+  /**
+   * Tells every document window, and shows the pill in one of them, once
+   * a day (the day is kept in main's prefs, so a restart doesn't repeat it).
+   */
+  const announceBackupHealth = async () => {
+    const health = await backupHealth().catch(() => null);
+    for (const id of windows.ids())
+      windows.get(id)?.webContents.send("app.backupHealthChanged", { health });
+    if (!health) return;
+    const today = localDay(new Date());
+    if (prefs.backupsPillDay() === today) return;
+    const window = windows.latest();
+    if (!window) return;
+    window.webContents.send("app.backupsPill", {});
+    void prefs.setBackupsPillDay(today);
+    diagnostics.log("backups_pill", { problem: health.problem });
+  };
 
   // Export all…: its own Markdown thread, so a cancel never stops the mirror.
   const exportWorker = new BackupWorkerClient(
@@ -434,6 +471,7 @@ function start(): void {
     },
     log: (event, fields) => diagnostics.log(event, fields),
     onContentWrite: () => backups.noteChange(),
+    backupHealth,
     appFocused: isAppFocused,
     showDocument: (windowId, docId) => windows.setDoc(windowId, docId),
     sendRenameRequest: (windowId, request) => {

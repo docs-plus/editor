@@ -105,6 +105,15 @@ export class PrefsStore {
     await this.setMain({ backupFolderReady: path });
   }
 
+  /** The day the backups-failing pill last showed (once a day, plan §5.5). */
+  backupsPillDay(): string | null {
+    return parseBackupFolder(this.stored, "backupsPillDay");
+  }
+
+  async setBackupsPillDay(day: string): Promise<void> {
+    await this.setMain({ backupsPillDay: day });
+  }
+
   private async setMain(patch: MainPrefs): Promise<void> {
     this.stored = mergePrefs(this.stored, patch);
     if (!this.loaded) {

@@ -64,6 +64,8 @@ export type MainPrefs = {
    * drive's empty mount point) instead of being filled again.
    */
   backupFolderReady?: string | null;
+  /** The local day (`YYYY-MM-DD`) the "Backups aren't being written" pill last showed. */
+  backupsPillDay?: string | null;
 };
 
 /** Longest stored backup folder path; longer reads as the default. */

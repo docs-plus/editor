@@ -926,6 +926,32 @@ describe("createBackups", () => {
     ]);
   });
 
+  test("main hears when backups start and stop failing (app health)", async () => {
+    importDoc("Doc");
+    const chosen = join(temp.dir, "Later");
+    const changes: Array<string | null> = [];
+    const backups = createBackups({
+      call,
+      fs: nodeBackupFs,
+      render: async () => ({ markdown: "# md\n", hexes: [] }),
+      stopRender: () => undefined,
+      folder: () => chosen,
+      isDefaultFolder: () => false,
+      libraryId: () => "lib-a",
+      readyFolder: () => null,
+      markReady: () => undefined,
+      onProblemChange: (problem) => changes.push(problem),
+      now: () => clock.now,
+      log: () => undefined,
+      setTimer: () => () => undefined,
+    });
+    await backups.runNow();
+    await backups.runNow();
+    mkdirSync(chosen);
+    await backups.runNow();
+    expect(changes).toEqual(["missing", null]);
+  });
+
   test("passes asked for while one runs coalesce into one more", async () => {
     importDoc("Doc");
     let lists = 0;

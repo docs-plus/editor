@@ -51,9 +51,23 @@ export function bridgeChrome(bridge: TinydocyBridge): WindowChrome {
     reportMenuState: (state) => {
       void bridge.invoke("app.menuState", state);
     },
-    openSettings: () => {
-      void bridge.invoke("settings.open", {});
+    openSettings: (pane) => {
+      void bridge.invoke("settings.open", pane ? { pane } : {});
     },
+    onBackupHealth: (listener) => {
+      let live = true;
+      const off = bridge.on("app.backupHealthChanged", ({ health }) => {
+        if (live) listener(health);
+      });
+      void bridge.invoke("app.backupHealth", {}).then((result) => {
+        if (live && result.ok) listener(result.value);
+      });
+      return () => {
+        live = false;
+        off();
+      };
+    },
+    onBackupsPill: (listener) => bridge.on("app.backupsPill", () => listener()),
     popupMenu: (x, y) => {
       void bridge.invoke("app.popupMenu", {
         x: Math.max(0, x),
