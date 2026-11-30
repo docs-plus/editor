@@ -138,34 +138,44 @@ test.describe("paste rule budget", () => {
     });
   }
 
-  // About 4,700 paragraphs: the paste alone (no rule converts anything)
-  // takes ~280 ms in Chromium, so these measure what the rules add. The
-  // paste's cap of conversions costs ~100 ms in a 500-line paste and grows
-  // with the document's block count (each step rebuilds the top level):
-  // ~165 ms here, linear where main was quadratic (seconds).
+  // About 4,700 paragraphs at 64 KB: the paste alone (no rule converts
+  // anything) takes ~280 ms in Chromium, so these measure what the rules
+  // add. The paste's cap of conversions costs ~165 ms here on a developer
+  // machine and grows linearly with the document's block count (each step
+  // rebuilds the top level), where main was quadratic (seconds, or a crashed
+  // tab). Shared runners vary several-fold in speed, so the check is the
+  // growth from 32 KB to 64 KB (linear doubles it; a lost cap would make it
+  // quadratic), plus a generous absolute bound.
   const lineShapes: Record<string, string> = {
-    "inline code lines": fill("run `cmd` now\n", 64 * KB),
-    "every rule lines": fill(
-      "**b** *i* `c` ~~s~~ ==h== https://x.y/\n",
-      64 * KB,
-    ),
+    "inline code lines": "run `cmd` now\n",
+    "every rule lines": "**b** *i* `c` ~~s~~ ==h== https://x.y/\n",
   };
 
-  for (const [name, text] of Object.entries(lineShapes)) {
-    test(`64 KB of ${name} adds under 250 ms to the paste`, async ({
+  /** What the paste rules add to a plain paste of `line` filled to `size`. */
+  async function ruleCost(page: Page, line: string, size: number) {
+    const text = fill(line, size);
+    await openDoc(page);
+    const plain = await plainPaste(
+      page,
+      text.replace(/[`*~=]|https:\/\//g, ""),
+    );
+    await openDoc(page);
+    const result = await plainPaste(page, text);
+    return { ms: Math.max(1, result.ms - plain.ms), marks: result.marks };
+  }
+
+  for (const [name, line] of Object.entries(lineShapes)) {
+    test(`64 KB of ${name}: the rules' cost grows linearly`, async ({
       page,
     }) => {
-      await openDoc(page);
-      const plain = await plainPaste(
-        page,
-        text.replace(/[`*~=]|https:\/\//g, ""),
-      );
-      await openDoc(page);
-      const result = await plainPaste(page, text);
+      const half = await ruleCost(page, line, 32 * KB);
+      const full = await ruleCost(page, line, 64 * KB);
       expect(
-        Object.values(result.marks).reduce((sum, count) => sum + count, 0),
+        Object.values(full.marks).reduce((sum, count) => sum + count, 0),
       ).toBe(PASTE_RULE_MAX_MATCHES);
-      expect(result.ms - plain.ms).toBeLessThan(budget(250));
+      // Linear in blocks: about 2×. Quadratic would be about 4× or more.
+      expect(full.ms / half.ms).toBeLessThan(3);
+      expect(full.ms).toBeLessThan(budget(600));
     });
   }
 });
