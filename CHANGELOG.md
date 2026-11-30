@@ -5,9 +5,42 @@ All notable changes to TinyDocy. The format follows
 continuously from `main`, so entries are grouped by merged pull request rather
 than by version number. Each entry lists anything an operator has to do when
 deploying it. Tagged releases (`vX.Y.Z`, from v0.1.0) bundle the entries merged
-since the previous tag.
+since the previous tag. An entry that changes the desktop app adds
+`- **Desktop:** …` bullets in user voice; at each desktop release
+(`desktop-vX.Y.Z`) they become the app's What's New
+(`scripts/desktop-release-notes.ts`), and the release adds a
+`## Desktop X.Y.Z` heading pointing at its notes.
 
 ## [Unreleased]
+
+### Desktop: Report a Problem and What's New
+
+#### Added
+
+- **Desktop:** Help › Report a Problem… emails us from your mail app, with
+  no account needed; GitHub is there too if you have an account. Nothing
+  from your documents is ever included.
+- **Desktop:** Help › What's New shows the release notes, built into the
+  app, so it works offline. Settings › About › Release notes opens it too.
+- **Report a Problem** (plan P3.4, test and release strategy §4.5, D31): a
+  native dialog in main with Email (the default) and GitHub. Email opens a
+  `mailto:` to the feedback alias with the subject `TinyDocy <version>
+  problem`, a short form and the app and OS versions; GitHub opens the
+  `desktop-bug` form with the version filled in. The alias is set at build
+  time (`TINYDOCY_FEEDBACK_EMAIL`, a plain address or the build fails);
+  until the owner creates it the dialog offers GitHub only. No IPC.
+- **What's New** (§5.4, Q14 with OB3's page): `desktop/whats-new/<version>.md`
+  in a small format (`lib/whats-new/notes.ts`, also for the web's future
+  `/releases`), `scripts/desktop-release-notes.ts` to draft a release's file
+  from these `Desktop:` bullets (and `--check`), and a desktop-only
+  `/whats-new` page built from the files. Help › What's New opens it in one
+  window with no preload, which loads no other app page; links in it open
+  in the browser. About › Release notes reaches it over one new guarded,
+  Settings-only, rate-limited channel, `app.whatsNew`. The after-update pill
+  waits for P3.3's release manifest.
+
+**Deploy:** none (desktop only; the web build is unchanged). Owner: set
+`TINYDOCY_FEEDBACK_EMAIL` for desktop release builds once the alias exists.
 
 ### Desktop release and beta runbooks, SECURITY.md and issue templates
 

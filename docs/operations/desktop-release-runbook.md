@@ -17,7 +17,6 @@ Steps that need a part that hasn't merged yet name it:
 | Release workflow (`release-desktop.yml`, the `desktop-release` environment, provenance, SBOM, `desktop-v*` tag ruleset) | P3.1 | Builds come from the `desktop-shell.yml` installer jobs and are unsigned (Gate 2 only). |
 | Signing and notarization | P3.2 | Unsigned. Gate 2 testers accept the Gatekeeper and SmartScreen steps. |
 | Update feed (`stable` and `beta`, `stagingPercentage`, halt) | P3.3 | No in-app updates. Testers install each build from a direct link. |
-| Release notes script and the bundled What's New | P3.4 (Q14) | Write `desktop/whats-new/<version>.md` by hand. |
 | `nightly-desktop.yml` (the durability set on 3 OSes) | Q4 | Use `desktop-shell.yml` and `desktop-storage-soak.yml` by `workflow_dispatch` for the hotfix evidence set. |
 
 **Exit criterion (plan P3.4):** this runbook has been followed once on a beta.
