@@ -2,7 +2,9 @@
 
 /**
  * Settings › About (UX §7; preferences design §4.1): versions, Copy Version
- * Info, and links that open in the system browser (`shell.openLink`).
+ * Info, Release notes (the bundled What's New window, `app.whatsNew`, so it
+ * works offline: test and release strategy §5.4), and links that open in
+ * the system browser (`shell.openLink`).
  */
 import { useEffect, useState } from "react";
 
@@ -15,7 +17,6 @@ const REPO = "https://github.com/docs-plus/editor";
 export const ABOUT_LINKS = [
   ["Licence (MIT)", `${REPO}/blob/main/LICENSE`],
   ["Source code", REPO],
-  ["Release notes", `${REPO}/blob/main/CHANGELOG.md`],
   // The bundled fonts' OFL texts; the app also ships them in its
   // `licenses` folder (`desktop/build/licenses.ts`).
   ["Third-party notices", "https://tiny.docs.plus/licenses"],
@@ -78,6 +79,13 @@ export function AboutPane({ bridge }: { bridge: TinydocyBridge }) {
         </div>
       </div>
       <nav className="st-row st-links" aria-label="About TinyDocy">
+        <Button
+          variant="link"
+          size="sm"
+          onClick={() => void bridge.invoke("app.whatsNew", {})}
+        >
+          Release notes
+        </Button>
         {ABOUT_LINKS.map(([label, url]) => (
           <Button
             key={url}

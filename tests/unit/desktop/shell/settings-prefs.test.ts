@@ -201,6 +201,7 @@ describe("Settings channels", () => {
       "backup.now",
       "backup.showSnapshots",
       "app.about",
+      "app.whatsNew",
     ];
     for (const channel of CALL_CHANNELS)
       expect(channelAllowed("document", channel)).toBe(
@@ -240,6 +241,7 @@ describe("Settings channels", () => {
           node: "n",
           formatVersion: 2,
         }),
+        openWhatsNew: () => opened.push("whatsNew"),
       },
     }).handlers;
     expect(await handlers["prefs.set"](1, { zoom: 110 })).toEqual({
@@ -252,6 +254,14 @@ describe("Settings channels", () => {
       value: null,
     });
     expect(opened).toEqual(["page"]);
+    expect(await handlers["app.whatsNew"](1, {})).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(await handlers["app.whatsNew"](1, { extra: 1 })).toMatchObject({
+      ok: false,
+    });
+    expect(opened).toEqual(["page", "whatsNew"]);
     expect(await handlers["backup.status"](1, {})).toMatchObject({
       ok: false,
       error: { code: "library_read_only" },

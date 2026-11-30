@@ -30,7 +30,9 @@ function build(platform: MenuPlatform, state: MenuState = {}) {
     newWindow: () => {
       windows += 1;
     },
-    openHelp: (page) => opened.push(page),
+    openHelp: () => opened.push("help"),
+    openWhatsNew: () => opened.push("whatsNew"),
+    reportProblem: () => opened.push("report"),
     showAbout: () => opened.push("about"),
     openSettings: () => opened.push("settings"),
   });
@@ -260,14 +262,35 @@ describe("state (app.menuState)", () => {
 });
 
 describe("items main runs itself", () => {
-  test("New Window, Help and Report open without an intent", () => {
+  test("New Window, Help, What's New and Report open without an intent", () => {
     const menu = build("darwin");
     click(byId(menu.template, "window.new"));
     click(byId(menu.template, "help.open"));
+    click(byId(menu.template, "help.whatsNew"));
     click(byId(menu.template, "help.report"));
     expect(menu.windows()).toBe(1);
-    expect(menu.opened).toEqual(["help", "report"]);
+    expect(menu.opened).toEqual(["help", "whatsNew", "report"]);
     expect(menu.sent).toEqual([]);
+  });
+
+  test("Help lists Help, What's New, then Report a Problem (P3.4)", () => {
+    for (const platform of ["darwin", "win32", "linux"] as const) {
+      const help = build(platform).template.find(
+        (item) => item.role === "help",
+      );
+      const ids = ((help?.submenu ?? []) as Item[]).map(
+        (item) => item.id ?? "-",
+      );
+      expect(ids.slice(0, 4)).toEqual([
+        "help.open",
+        "help.whatsNew",
+        "-",
+        "help.report",
+      ]);
+    }
+    const mac = byId(build("darwin").template, "help.whatsNew");
+    const win = byId(build("win32").template, "help.whatsNew");
+    expect([mac?.label, win?.label]).toEqual(["What's New", "What's new"]);
   });
 
   test("every intent the menu sends is in the contract", () => {

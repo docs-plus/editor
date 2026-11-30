@@ -23,6 +23,10 @@
  * - `TINYDOCY_SYNC_URL`: the default sync server for `connect-src`; the
  *   same `NEXT_PUBLIC_HOCUS_URL` the renderer was exported with.
  * - `TINYDOCY_RUNTIME_STYLE_HASHES`: Tiptap's injected stylesheet.
+ * - `TINYDOCY_FEEDBACK_EMAIL`: the feedback alias Report a Problem mails
+ *   (D31), release builds only; test builds read it at launch. Empty (the
+ *   default until the owner creates it) offers GitHub only; anything that
+ *   isn't a plain address fails the build.
  */
 import {
   cpSync,
@@ -41,6 +45,7 @@ import {
   DICTIONARIES_SOURCE,
   DICTIONARIES_STAGED,
 } from "../main/dictionaries";
+import { feedbackAddress } from "../main/report-problem";
 import {
   dictionaryProblems,
   symlinksUnder,
@@ -71,6 +76,14 @@ const flavorArg = process.argv.indexOf("--flavor");
 const FLAVOR: Flavor =
   flavorArg > 0 && process.argv[flavorArg + 1] === "test" ? "test" : "release";
 
+const FEEDBACK_EMAIL_RAW = process.env.TINYDOCY_FEEDBACK_EMAIL?.trim() ?? "";
+if (FEEDBACK_EMAIL_RAW && !feedbackAddress(FEEDBACK_EMAIL_RAW))
+  throw new Error("TINYDOCY_FEEDBACK_EMAIL must be a plain address");
+if (FLAVOR === "release" && !FEEDBACK_EMAIL_RAW)
+  console.warn(
+    "No TINYDOCY_FEEDBACK_EMAIL: Report a Problem offers GitHub only.",
+  );
+
 const define = {
   __TINYDOCY_IPC_BUILD__: JSON.stringify(gitSha()),
   __TINYDOCY_TEST_HOOKS__: FLAVOR === "test" ? "true" : "false",
@@ -80,6 +93,12 @@ const define = {
       FLAVOR,
     ),
   ),
+  ...(FLAVOR === "release"
+    ? {
+        "process.env.TINYDOCY_FEEDBACK_EMAIL":
+          JSON.stringify(FEEDBACK_EMAIL_RAW),
+      }
+    : {}),
   "process.env.TINYDOCY_RUNTIME_STYLE_HASHES": JSON.stringify(
     JSON.stringify([sha256Source(tiptapStyleText(ROOT))]),
   ),

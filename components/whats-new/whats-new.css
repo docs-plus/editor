@@ -1,0 +1,96 @@
+/*
+ * Help › What's New (P3.4): a reading column in the app's chrome font on
+ * the shadcn tokens, light and dark. Plain CSS outside Tailwind's sources,
+ * like the Settings window, so the web stylesheet doesn't grow.
+ */
+.wn-page {
+  box-sizing: border-box;
+  min-height: 100dvh;
+  max-width: 560px;
+  margin-inline: auto;
+  padding: 28px 24px 32px;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.wn-title {
+  margin: 0 0 20px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.wn-release {
+  padding-block: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.wn-version {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.wn-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 10px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+
+.wn-channel {
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.wn-list {
+  margin: 0;
+  padding-inline-start: 20px;
+  /* The app's reset removes list markers. */
+  list-style: disc;
+}
+
+.wn-list li + li {
+  margin-top: 6px;
+}
+
+.wn-formats {
+  margin: 12px 0 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.wn-empty {
+  margin: 0 0 16px;
+  color: var(--muted-foreground);
+}
+
+.wn-footer {
+  margin: 8px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+
+/* Underlined body-colour links: the brand orange is under 4.5:1 on the
+   dark background. */
+.wn-page a {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.wn-page a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
