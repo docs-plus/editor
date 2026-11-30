@@ -1,7 +1,7 @@
 # Dynamic Heading Scale
 
 **Date:** 2026-03-09
-**Status:** Brainstorm
+**Status:** Implemented (2026-03-10, `8dbd965`). The extension is `extensions/heading-scale/` (`HeadingScale`), registered in `components/document-editor/document-editor-config.ts:292`. Where this brainstorm and the code differ, the code wins.
 
 ## What We're Building
 

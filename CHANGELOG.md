@@ -56,6 +56,36 @@ links and their caps (#70) work as before. The editor chunk group shrinks
   `.claude/agent-memory/`.
 
 **Deploy:** none.
+### Docs: plans and specs brought in line with `main` after batches #139–#190
+
+Documentation only; no app or server change.
+
+#### Changed
+
+- **Docs:** the Phase 2 status page gives every row's state on `main` at
+  `44d48d8` and the last deploy. It adds a dated "Still open" list. It
+  notes that bubble P5 now waits on P4.10, and that the desktop library is
+  not wired into the packaged app yet. The P2.6e entry below says it is.
+- **Specs:** the offline data model revision is marked approved and
+  partly built. Its §8 records that Linux keeps spellcheck off (#100)
+  instead of bundling dictionaries. The desktop plan and architecture name
+  the batched daily copy in place of `VACUUM INTO`. The P2.12 rows
+  agree: the word count engine is built, and its surfaces are not.
+- **Specs:** in the bubble and quick insert spec and plan, Page width is
+  superseded (P2.9c-2 owns it). The "/" chunk's latest measured size is
+  7,099 B gz. The "/" menu plan's "no memory" and "no placeholder"
+  decisions are superseded by #183.
+- **Docs:** `tests/TESTING.md` gains a `selection-bubble.spec.ts` row and
+  an up-to-date `slash-menu.spec.ts` row. Its notes describe
+  `BubbleController`, which registers no plugin. The README describes the
+  selection bubble, the "/" menu's Suggested section and `+`, the phone
+  Insert sheet, Markdown paste and printing.
+- **Docs:** the demo abuse guardrails plan is marked completed, with each
+  acceptance box tied to its code. The dynamic heading scale brainstorm is
+  marked implemented.
+- **Docs:** `AGENTS.md` records that the merge queue is on, the three
+  required checks (`Desktop shell (gate)` included), `blob-store.ts` among
+  the port files, and shard timings smoothed with the previous timings.
 
 ### Desktop storage: lock waits, and derived rows without the fsync
 

@@ -555,6 +555,8 @@ Commit: `feat(toolbar): group the row's more menu`.
 
 ### Task 3.2: Page width ▸ (gated)
 
+> **Superseded (2026-11-22):** dropped from the bubble work. P2.9c-2 owns all page-width UI ([Phase 2 status page](2026-11-22-phase-2-status.md), spec §9.1). #183 shipped Task 3.1 without it. The steps below are kept as the record of the plan.
+
 **Gate:** start only when the preferences work (P2.9c) has merged `page.width` / `doc.width` (check the preferences spec rows 7–8 in the code). Until then, record "blocked on P2.9c" in the PR and skip this task.
 
 Then: View › Page width ▸ (Narrow, Standard, Wide, Full, with a ✓). In the web library, add "Use default (Standard)". In the sandbox, write the app-wide `ui.page.width`. Test each value's `data-page-width` and `data-doc-width`.
@@ -629,4 +631,4 @@ Commit and PR.
   - §13.4 RTL → P1 Task 1.4 and P2 Task 2.2;
   - §14 → the tests per task;
   - §16 → the per-phase tests.
-- **Gated items,** each named in its task: Page width (P2.9c), the placeholder (#123), phone files (ownership), 💬 (P4.10).
+- **Gated items,** each named in its task: Page width (P2.9c; superseded, now P2.9c-2's), the placeholder (#123), phone files (ownership), 💬 (P4.10).
