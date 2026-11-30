@@ -124,8 +124,12 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - Paste rule refactor (`replaySlice`): +3 B with no editor code; the
  *   editor's loader list names the lazy rule chunk, whose content hash
  *   changed (+19,882 → +19,885 B on main at c57b825, clean A/B builds).
+ * - URL parenthesis trim (`fix/markdown-paste-url-parens`): +50 B, the
+ *   linear URL trim in `extensions/markdown-linear` counting `)` and
+ *   keeping a `(…)` group whole (+20,484 → +20,534 B on
+ *   `fix/markdown-paste-blank-lines` at 216e16d, clean A/B builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 5_722;
+export const EDITOR_CHUNK_LEDGER_BYTES = 5_772;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
