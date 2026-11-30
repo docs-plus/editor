@@ -9,6 +9,35 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Comments UI, part 2: filters, count, Hide Comments, reading mode (P4.10)
+
+#### Added
+
+- **Comments panel filters (dark):** Open (n) and Resolved (n) tabs
+  (arrow keys move between them) and a sort, Document order or Newest
+  (latest activity first), comments design §11.6. Resolved cards read
+  "Resolved by Ana · 14:10" and offer Reopen; the empty tabs say "No
+  comments yet. Select text and choose Comment." (⌥⌘M on macOS) and "No
+  resolved comments.".
+- **Comment count:** with open threads, the toolbar row shows
+  `MessageSquare` and their number ("Comments (5)"), which opens and
+  closes the panel; hidden with none unless the panel is open (§11.7).
+  The lazy layer adds it before the Theme group, so the editor chunk
+  carries none of it.
+- **Hide Comments:** the panel's Hide Comments hides the rail, markers
+  and highlights for this window (the `comments.hide` intent toggles it),
+  remembered across reloads in the tab's `sessionStorage` slot
+  `tinydocy-window` (`{ v: 1, hideComments }`, preferences design C14);
+  another window still shows them, and the panel and count stay.
+- **Reading mode allows comments:** reading mode blocks text edits but
+  comments still post, reply and resolve (§6.2); an e2e case checks the
+  text stays untouched.
+- **Fix:** clicking a button on an inactive card no longer misses when
+  activating it would collapse the previous card's reply field under
+  the pointer.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
 ### Comments UI, part 1: draft card, rail, markers and panel (P4.10)
 
 #### Added
