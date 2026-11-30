@@ -56,7 +56,7 @@ export function IdentityRow({ bridge }: { bridge: TinydocyBridge }) {
   const queued = useRef<IdentityValue | null>(null);
   /** The stored identity, read by saves that finish after a re-render. */
   const current = useRef<IdentityValue | null>(null);
-  current.current = identity;
+  if (current.current === null) current.current = identity;
 
   useEffect(() => {
     let live = true;
@@ -64,6 +64,7 @@ export function IdentityRow({ bridge }: { bridge: TinydocyBridge }) {
       if (!live) return;
       const stored = result.ok ? result.value : null;
       const next = stored ?? getUserIdentity();
+      current.current = next;
       setIdentity(next);
       setDraft(next.name);
     });
@@ -113,12 +114,23 @@ export function IdentityRow({ bridge }: { bridge: TinydocyBridge }) {
     }
   };
 
-  /** A swatch saves the colour with the name as typed, if that name is valid. */
-  const pickColor = (color: string) =>
+  /**
+   * A swatch saves the colour with the name as typed, if that name is
+   * valid. The swatch shows the choice at once (a controlled radio that
+   * waited for main would snap back), and goes back if main refuses it.
+   */
+  const pickColor = (color: string) => {
+    const before = identity;
+    setIdentity({ ...identity, color });
     void save({
       name: normalizeName(draft).ok ? draft : identity.name,
       color,
+    }).then(() => {
+      // Still queued behind a running save: that save settles it.
+      if (!queued.current && current.current?.color !== color)
+        setIdentity(before);
     });
+  };
 
   return (
     <div className="st-row">
