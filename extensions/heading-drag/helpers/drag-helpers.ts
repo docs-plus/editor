@@ -1,5 +1,4 @@
-import type { Node as PMNode } from "@tiptap/pm/model";
-import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
+import type { EditorView } from "@tiptap/pm/view";
 
 export const DRAG_THRESHOLD = 4;
 export const AUTO_SCROLL_ZONE = 50;
@@ -24,22 +23,6 @@ export type ViewWithObserver = {
 };
 
 export const dragStates = new WeakMap<EditorView, DragInfo>();
-
-export function buildHandleDecos(doc: PMNode): DecorationSet {
-  const decos: Decoration[] = [];
-  doc.forEach((node, pos) => {
-    if (node.type.name === "heading" && pos > 0) {
-      decos.push(
-        Decoration.node(pos, pos + node.nodeSize, {
-          class: "has-drag-handle",
-        }),
-      );
-    }
-  });
-  return decos.length > 0
-    ? DecorationSet.create(doc, decos)
-    : DecorationSet.empty;
-}
 
 export function getScrollParent(el: HTMLElement): HTMLElement {
   let current = el.parentElement;

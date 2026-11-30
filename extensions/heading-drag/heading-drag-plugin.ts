@@ -1,12 +1,10 @@
 import { Plugin, PluginKey } from "@tiptap/pm/state";
-import { DecorationSet } from "@tiptap/pm/view";
 
-import { canMapDecorations, computeSection } from "../shared";
+import { computeSection } from "../shared";
 import {
   AUTO_SCROLL_SPEED,
   AUTO_SCROLL_ZONE,
   applySectionFeedback,
-  buildHandleDecos,
   cleanupDrag,
   DRAG_THRESHOLD,
   type DragInfo,
@@ -17,31 +15,11 @@ import {
 import { findHeadingFromCursor } from "./helpers/find-heading-from-cursor";
 import { repositionHandle } from "./helpers/reposition-handle";
 
-const headingDragPluginKey = new PluginKey<DecorationSet>("headingDrag");
+export const headingDragPluginKey = new PluginKey("headingDrag");
 
-export function createHeadingDragPlugin(): Plugin<DecorationSet> {
-  return new Plugin<DecorationSet>({
+export function createHeadingDragPlugin(): Plugin {
+  return new Plugin({
     key: headingDragPluginKey,
-
-    state: {
-      init(_, state) {
-        return buildHandleDecos(state.doc);
-      },
-
-      apply(tr, prev, oldState, newState) {
-        if (!tr.docChanged) return prev;
-        if (canMapDecorations(tr, oldState.doc)) {
-          return prev.map(tr.mapping, newState.doc);
-        }
-        return buildHandleDecos(newState.doc);
-      },
-    },
-
-    props: {
-      decorations(state) {
-        return headingDragPluginKey.getState(state) ?? DecorationSet.empty;
-      },
-    },
 
     view(editorView) {
       const wrapperEl = document.createElement("div");
