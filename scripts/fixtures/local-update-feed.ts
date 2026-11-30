@@ -46,11 +46,14 @@ export function startLocalFeed(options: {
         return new Response("method", { status: 405 });
       if (!pathname.startsWith(FEED_PREFIX))
         return new Response("not found", { status: 404 });
-      const name = decodeURIComponent(pathname.slice(FEED_PREFIX.length));
-      const path = resolve(root, name);
-      if (!path.startsWith(root + sep))
-        return new Response("not found", { status: 404 });
+      let name: string;
+      let path: string;
       try {
+        // A malformed escape (`%E0%A4%A`) is a 404 too.
+        name = decodeURIComponent(pathname.slice(FEED_PREFIX.length));
+        path = resolve(root, name);
+        if (!path.startsWith(root + sep))
+          return new Response("not found", { status: 404 });
         // No symbolic link out of the folder, and only regular files.
         if (realpathSync(path) !== path || !statSync(path).isFile())
           return new Response("not found", { status: 404 });

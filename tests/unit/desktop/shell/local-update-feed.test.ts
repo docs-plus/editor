@@ -7,8 +7,10 @@
  * channel setter, and the signed Linux envelope, replays included.
  *
  * The updater runs without Electron: a test app adapter (electron-updater's
- * own seam) and a `fetch` executor stand in for `app` and `net`. Installing
- * needs a packaged build, so it is the Electron and pre-release rows'.
+ * own seam) and a `fetch` executor stand in for `app` and `net`, and the
+ * `electron` package is never loaded. Downloads are stubbed (an AppImage
+ * download needs `APPIMAGE`), so the halt's withdrawal is the controller's
+ * over a real check; downloading and installing are the pre-release rows'.
  */
 import {
   afterAll,
@@ -98,7 +100,11 @@ async function makeUpdater(
     staging?: string;
   } = {},
 ): Promise<Made> {
-  const { AppImageUpdater } = await import("electron-updater");
+  // The class's own module: the package entry pulls in the electron npm
+  // package, whose entry downloads the binary when it's missing.
+  const { AppImageUpdater } = await import(
+    "electron-updater/out/AppImageUpdater"
+  );
   const { FeedProvider } = await import("@/desktop/main/updater/feed-provider");
   const refused: string[] = [];
   const app = {
@@ -206,7 +212,7 @@ describe("local feed (Q11)", () => {
     expect(ok.status).toBe(200);
     expect(ok.headers.get("cache-control")).toBe("no-cache");
     expect(await ok.text()).toContain("version: 1.4.0");
-    for (const path of ["../etc/passwd", "%2e%2e/x", "missing.yml"])
+    for (const path of ["../etc/passwd", "%2e%2e/x", "%E0%A4%A", "missing.yml"])
       expect((await fetch(`${feed.url}${path}`)).status).toBe(404);
     expect((await fetch(feed.url.replace("/feed/", "/x"))).status).toBe(404);
   });
@@ -383,4 +389,13 @@ describe("signed Linux manifests against the local feed (plan §7)", () => {
       "wrong_feed",
     );
   });
+});
+
+test("never loads the electron package (it downloads its binary)", () => {
+  const ran = Object.entries(require.cache).some(
+    ([path, entry]) =>
+      /node_modules[\\/]electron[\\/]index\.js$/.test(path) &&
+      typeof entry?.exports === "string",
+  );
+  expect(ran).toBe(false);
 });

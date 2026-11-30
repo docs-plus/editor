@@ -4,18 +4,24 @@
  * named by `TINYDOCY_UPDATE_TEST_FEED`. It checks the real main process,
  * electron-updater and Settings › Updates together:
  *
- * - nothing is requested until a check (the first automatic one waits a
- *   minute), and only the feed's own paths ever are;
+ * - nothing is requested until a check (`TINYDOCY_UPDATE_MANUAL_ONLY=1`
+ *   turns the automatic ones off), and only the feed's own paths ever are;
  * - N-1 finds N on its platform's channel file (an unpackaged Linux run
  *   is `manual`: it offers Download update);
  * - a halt (`stagingPercentage: 0`) and a lower version offer nothing;
- * - choosing Beta reads the beta channel file at once.
+ * - choosing Beta, which goes through electron-updater's channel setter
+ *   (it turns `allowDowngrade` on), reads the beta channel file at once
+ *   and still isn't offered the lower version: the reset held.
+ *
+ * Each check is waited out on main's status (a new request, then a new
+ * `checkedAt`), never on text a previous check left on screen.
  *
  * Automatic downloads stay off: an unsigned build can't install (macOS
- * refuses it, S3 row 2d), so installing N is the pre-release row on signed
- * builds. The download itself, the halt's withdrawal and the signed Linux
- * manifests run in `tests/unit/desktop/shell/local-update-feed.test.ts`
- * against the same server.
+ * refuses it, S3 row 2d), so downloading and installing N are the
+ * pre-release rows on signed builds. The signed Linux manifests, and the
+ * halt's withdrawal of a download (with the download itself stubbed), run
+ * in `tests/unit/desktop/shell/local-update-feed.test.ts` against the same
+ * server.
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,6 +29,7 @@ import { join } from "node:path";
 
 import { expect, type Page, test } from "@playwright/test";
 
+import type { UpdateStatus } from "../../desktop/shared/update-contract";
 import {
   channelFileName,
   type FeedPlatform,
@@ -36,6 +43,8 @@ import { diagnostics, firstPage, type Launched, launch } from "./helpers";
 const PLATFORM = process.platform as FeedPlatform;
 /** An unpackaged Linux run is neither an AppImage nor a .deb. */
 const MODE = PLATFORM === "linux" ? "manual" : "in-app";
+/** What `resolveFeed` reports for that mode. */
+const REASON = PLATFORM === "linux" ? "linux_unverified" : "enabled";
 
 let current: Launched | null = null;
 let feed: LocalFeed | null = null;
@@ -69,23 +78,61 @@ async function openUpdates(launched: Launched, doc: Page): Promise<Page> {
   return page;
 }
 
+/** Main's update status, as the Settings window reads it. */
+const statusOf = (settings: Page) =>
+  settings.evaluate(async () => {
+    const result = await (
+      window as unknown as { tinydocy: Bridge }
+    ).tinydocy.invoke("update.status", {});
+    return result.value as UpdateStatus;
+  });
+
+/**
+ * Runs `start` (which begins a check) and waits until that check reached
+ * the feed and finished: a new request, then a `checkedAt` that moved.
+ */
+async function checked(
+  settings: Page,
+  feed: LocalFeed,
+  start: () => Promise<unknown>,
+): Promise<UpdateStatus> {
+  const requests = feed.requests.length;
+  const before = (await statusOf(settings)).checkedAt;
+  await start();
+  await expect.poll(() => feed.requests.length).toBeGreaterThan(requests);
+  let last: UpdateStatus | null = null;
+  await expect
+    .poll(async () => {
+      last = await statusOf(settings);
+      return last.phase !== "checking" && last.checkedAt !== before;
+    })
+    .toBe(true);
+  return last as unknown as UpdateStatus;
+}
+
 test("N-1 finds N on the local feed; a halt and a lower version offer nothing", async () => {
   dir = mkdtempSync(join(tmpdir(), "tinydocy-update-feed-"));
   const names = writeRelease(dir, { version: "99.0.0", platform: PLATFORM });
-  feed = startLocalFeed({ dir });
+  const served = startLocalFeed({ dir });
+  feed = served;
   const latest = channelFileName("latest", PLATFORM);
   const beta = channelFileName("beta", PLATFORM);
-  current = await launch({ env: { TINYDOCY_UPDATE_TEST_FEED: feed.url } });
+  current = await launch({
+    env: {
+      TINYDOCY_UPDATE_TEST_FEED: served.url,
+      TINYDOCY_UPDATE_MANUAL_ONLY: "1",
+    },
+  });
   const launched = current;
   const doc = await firstPage(launched.app);
   const resolved = (await diagnostics(launched.app)).find(
     (event) => event.event === "update_feed_resolved",
   );
-  expect(resolved).toMatchObject({ mode: MODE, reason: "enabled" });
+  expect(resolved).toMatchObject({ mode: MODE, reason: REASON });
 
   const settings = await openUpdates(launched, doc);
-  // No request before a check: the first automatic one waits a minute.
-  expect(feed.requests).toEqual([]);
+  // No request before a check.
+  expect(served.requests).toEqual([]);
   const auto = settings.getByRole("switch", {
     name: "Download and install updates automatically",
   });
@@ -96,7 +143,10 @@ test("N-1 finds N on the local feed; a halt and a lower version offer nothing", 
   } else await expect(auto).toBeDisabled();
   const status = settings.locator(".st-status");
 
-  await settings.getByRole("button", { name: "Check Now" }).click();
+  const found = await checked(settings, served, () =>
+    settings.getByRole("button", { name: "Check Now" }).click(),
+  );
+  expect(found).toMatchObject({ phase: "available", available: "99.0.0" });
   await expect(status).toHaveText(
     MODE === "in-app"
       ? "TinyDocy 99.0.0 is available."
@@ -108,15 +158,8 @@ test("N-1 finds N on the local feed; a halt and a lower version offer nothing", 
       exact: true,
     }),
   ).toBeVisible();
-  expect(feed.requests).toEqual([`/feed/${latest}`]);
+  expect(served.requests).toEqual([`/feed/${latest}`]);
 
-  // Halt: the owner sets stagingPercentage 0 on the feed.
-  for (const name of names) {
-    const path = join(dir, name);
-    writeFileSync(path, setStagingPercentage(readFileSync(path, "utf8"), 0));
-  }
-  // The pane's one button follows the status: Check Now is back only once
-  // the check above settled, so ask main directly.
   const check = () =>
     settings.evaluate(() =>
       (window as unknown as { tinydocy: Bridge }).tinydocy.invoke(
@@ -124,24 +167,43 @@ test("N-1 finds N on the local feed; a halt and a lower version offer nothing", 
         {},
       ),
     );
-  await check();
+
+  // Halt: the owner sets stagingPercentage 0 on the feed.
+  for (const name of names) {
+    const path = join(dir, name);
+    writeFileSync(path, setStagingPercentage(readFileSync(path, "utf8"), 0));
+  }
+  expect(await checked(settings, served, check)).toMatchObject({
+    phase: "up-to-date",
+    available: null,
+  });
   await expect(status).toHaveText(/is up to date\. Checked today at /);
 
-  // A lower version is never offered (allowDowngrade stays off).
+  // A lower version is never offered.
   writeRelease(dir, { version: "0.0.0", platform: PLATFORM });
-  await check();
-  await expect(status).toHaveText(/is up to date\./);
+  expect(await checked(settings, served, check)).toMatchObject({
+    phase: "up-to-date",
+    available: null,
+  });
+  expect(served.requests.at(-1)).toBe(`/feed/${latest}`);
 
-  // Choosing Beta stores it and checks the beta channel file at once.
-  const before = feed.requests.length;
-  await settings.getByRole("radio", { name: "Beta" }).click();
-  await expect
-    .poll(() => feed?.requests.slice(before))
-    .toContain(`/feed/${beta}`);
-  await expect(status).toHaveText(/is up to date\./);
+  // Choosing Beta goes through the channel setter, which turns
+  // allowDowngrade on; it checks beta*.yml (0.0.0 too) at once, and the
+  // reset before the check keeps 0.0.0 from being offered.
+  const beforeBeta = served.requests.length;
+  const afterBeta = await checked(settings, served, () =>
+    settings.getByRole("radio", { name: "Beta" }).click(),
+  );
+  expect(afterBeta).toMatchObject({
+    phase: "up-to-date",
+    available: null,
+    channel: "beta",
+    channelChosen: true,
+  });
+  expect(served.requests.slice(beforeBeta)).toEqual([`/feed/${beta}`]);
 
   // Only the feed's own paths, ever.
-  expect(feed.requests.every((path) => path.startsWith("/feed/"))).toBe(true);
+  expect(served.requests.every((path) => path.startsWith("/feed/"))).toBe(true);
   const events = await diagnostics(launched.app);
   expect(events.some((event) => event.event === "update_request_refused")).toBe(
     false,
