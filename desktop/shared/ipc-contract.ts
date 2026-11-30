@@ -251,6 +251,8 @@ const libraryCalls = {
   },
   "index.searchTitles": { req: query, res: null as unknown },
   "index.searchHeadings": { req: query, res: null as unknown },
+  // LK4: Linked from, the documents linking to one link key.
+  "index.backlinks": { req: obj({ linkKey: hex32 }), res: null as unknown },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**
@@ -287,6 +289,8 @@ export const LIBRARY_CHANNELS = {
   snippets: "index.snippets",
   searchTitles: "index.searchTitles",
   searchHeadings: "index.searchHeadings",
+  // LK4: Linked from.
+  backlinks: "index.backlinks",
   flush: "doc.flush",
 } as const satisfies Record<string, CallChannel>;
 

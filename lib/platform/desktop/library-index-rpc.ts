@@ -57,6 +57,7 @@ import {
   findTagByName,
   MAX_TAGS_PER_DOC,
 } from "@/lib/library/tag-rules";
+import type { Backlink } from "@/lib/platform/backlinks";
 import type {
   DocumentEntry,
   DocumentIndexEventType,
@@ -109,6 +110,7 @@ export type LibraryOp =
   | "snippets"
   | "searchTitles"
   | "searchHeadings"
+  | "backlinks"
   | "flush";
 
 export type LibraryCall = <K extends LibraryOp>(
@@ -130,6 +132,26 @@ export async function fetchLibraryLoad(
   const trash = await call("trashList", {});
   const placeViews = await call("placeViews", {});
   return { sidebar, trash, placeViews };
+}
+
+type BacklinkRow = StorageOps["backlinks"]["result"][number];
+
+const textOf = (value: unknown): string =>
+  typeof value === "string" ? value : "";
+
+/** An engine `backlinks` row as the port's `Backlink`. */
+export function toBacklink(row: BacklinkRow): Backlink {
+  const record = row as Record<string, unknown>;
+  const tocId = textOf(record.src_toc_id);
+  const heading = record.src_heading;
+  return {
+    srcDocId: textOf(record.src_doc_id),
+    srcTitle: textOf(record.src_title),
+    srcTocId: tocId || null,
+    srcHeading: typeof heading === "string" ? heading : null,
+    text: textOf(record.text),
+    context: textOf(record.context),
+  };
 }
 
 export interface RpcLibraryIndexOptions {
@@ -485,6 +507,15 @@ export class RpcLibraryIndex implements LibraryIndex {
   /** Cross-document heading matches, Quick Open's second group (§5.2). */
   searchHeadings(query: string) {
     return this.call("searchHeadings", { query });
+  }
+
+  /**
+   * The documents linking to `linkKey` (Linked from, LK4): the derived
+   * `links` rows with each source's title and section heading.
+   */
+  async backlinks(linkKey: string): Promise<Backlink[]> {
+    const rows = await this.call("backlinks", { linkKey });
+    return rows.map(toBacklink);
   }
 
   // ── DocumentIndex ───────────────────────────────────────────────────

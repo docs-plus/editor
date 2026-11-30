@@ -14,6 +14,7 @@ import {
   findTagByName,
   MAX_TAGS_PER_DOC,
 } from "@/lib/library/tag-rules";
+import type { Backlink, BacklinkSource } from "@/lib/platform/backlinks";
 import type {
   DocumentEntry,
   FolderEntry,
@@ -96,8 +97,19 @@ function pinKeyAt(position: number): string {
  * restore puts an entry back at the position it was trashed from. Ids come
  * from `crypto.randomUUID()`.
  */
-export class MemoryDocumentIndex implements LibraryIndex {
+/** One derived link, as `setLinks` takes it (the engine's `links` row). */
+export interface MemoryLink {
+  readonly targetKey: string;
+  readonly srcTocId?: string | null;
+  readonly srcHeading?: string | null;
+  readonly text: string;
+  readonly context: string;
+}
+
+export class MemoryDocumentIndex implements LibraryIndex, BacklinkSource {
   private readonly listeners = new Set<LibraryIndexListener>();
+  /** Derived links by source document (LK4a's `links` table). */
+  private readonly links = new Map<string, readonly MemoryLink[]>();
   private readonly trashBin = new Map<string, TrashedDoc>();
   private readonly folderUnits = new Map<string, FolderUnit>();
   private readonly failTrash: ReadonlySet<string>;
@@ -375,6 +387,34 @@ export class MemoryDocumentIndex implements LibraryIndex {
       return key === undefined ? item : { ...item, pinKey: key };
     });
     this.publish("change");
+  }
+
+  /**
+   * Replaces a document's derived links, as a `derive.put` does, and
+   * changes that document (the change feed Linked from listens to).
+   */
+  setLinks(srcDocId: string, links: readonly MemoryLink[]): void {
+    this.links.set(srcDocId, links);
+    if (this.current.ready) this.publish("change");
+  }
+
+  async backlinks(linkKey: string): Promise<readonly Backlink[]> {
+    await Promise.resolve();
+    const live = [...this.items].sort(
+      (a, b) => (b.openedAt ?? -1) - (a.openedAt ?? -1),
+    );
+    return live.flatMap((doc) =>
+      (this.links.get(doc.id) ?? [])
+        .filter((link) => link.targetKey === linkKey)
+        .map((link) => ({
+          srcDocId: doc.id,
+          srcTitle: doc.title,
+          srcTocId: link.srcTocId ?? null,
+          srcHeading: link.srcHeading ?? null,
+          text: link.text,
+          context: link.context,
+        })),
+    );
   }
 
   markOpened(id: string): void {

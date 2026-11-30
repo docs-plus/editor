@@ -286,14 +286,28 @@ export function syncDeriveVersion(db: SqliteDriver, version: number): number {
   return reset;
 }
 
-/** Documents linking to `linkKey`: live, non-template sources (§4.4). */
+/** At most this many rows answer one `backlinks` read (the Linked from list). */
+export const MAX_BACKLINK_ROWS = 2_000;
+
+/**
+ * Documents linking to `linkKey`: live, non-template sources (§4.4), most
+ * recently opened first, then by source and link order (search-linking §5).
+ * Each row carries its source's title and the heading of the section the
+ * link sits in (`doc_headings`, `doc_headings_toc`), so Linked from needs
+ * no second read.
+ */
 export function backlinks(db: SqliteDriver, linkKey: string) {
   return db
     .prepare(
-      `SELECT l.src_doc_id, l.ord, l.src_toc_id, l.target_toc_id, l.text, l.context
+      `SELECT l.src_doc_id, l.ord, l.src_toc_id, l.target_toc_id, l.text, l.context,
+         d.title AS src_title,
+         (SELECT h.text FROM doc_headings h
+           WHERE h.doc_id = l.src_doc_id AND h.toc_id = l.src_toc_id
+           ORDER BY h.ord LIMIT 1) AS src_heading
        FROM links l JOIN docs d ON d.id = l.src_doc_id
        WHERE l.target_key = ? AND d.trashed_at IS NULL AND d.kind = 'doc'
-       ORDER BY l.src_doc_id, l.ord`,
+       ORDER BY d.opened_at IS NULL, d.opened_at DESC, l.src_doc_id, l.ord
+       LIMIT ${MAX_BACKLINK_ROWS}`,
     )
     .all(linkKey);
 }

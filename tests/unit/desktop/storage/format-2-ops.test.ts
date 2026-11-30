@@ -342,6 +342,41 @@ describe("derive.put (§4.3)", () => {
     expect(library.backlinks("cd".repeat(16))).toHaveLength(1);
   });
 
+  test("backlinks carry the source title and section heading, newest opened first", () => {
+    const target = "cd".repeat(16);
+    const older = library.createDoc().id;
+    const newer = library.createDoc().id;
+    const withHeading = (text: string): DerivedRows => ({
+      ...rows(text),
+      links: [
+        {
+          ord: 0,
+          src_toc_id: "h1",
+          target_key: target,
+          target_toc_id: "",
+          text: "see",
+          context: "see the other",
+        },
+      ],
+    });
+    expect(
+      library.putDerived(older, write(older, "a"), withHeading("Older")),
+    ).toBe("ok");
+    expect(library.putDerived(newer, write(newer, "b"), rows("Newer"))).toBe(
+      "ok",
+    );
+    row("UPDATE docs SET opened_at = ? WHERE id = ?", 1, older).all();
+    row("UPDATE docs SET opened_at = ? WHERE id = ?", 2, newer).all();
+    const found = library.backlinks(target);
+    expect(found.map((r) => r.src_doc_id)).toEqual([newer, older]);
+    expect(found[1]).toMatchObject({
+      src_title: "Title",
+      src_heading: "Older",
+    });
+    // A link outside any heading's section has none.
+    expect(found[0]?.src_heading).toBeNull();
+  });
+
   test("a derive from an older state is stale and writes nothing; one from the future is refused", () => {
     const { id } = library.createDoc();
     const first = write(id, "a");
