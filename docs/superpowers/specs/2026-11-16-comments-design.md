@@ -454,6 +454,7 @@ Nothing comment-related goes into awareness: no drafts and no typing state. P4.2
   - The pill's **[Undo]** does both: an editor undo, but only if the Apply is still the top undo step, then a reopen.
 - **Stale guard:** if the anchored text no longer equals `q`, Apply is disabled, with the tooltip "The text has changed since this suggestion. Edit it by hand."
 - **Formatting:** if the range has marks, the card warns "Replaces formatting in this range."
+- *As built (P4.12, #TBD):* the toggle is a pressed/unpressed button above the comment field; the suggestion is a single-line input (`maxlength` 2,000; Enter never posts from it), cleaned with `cleanLine`. It is also off for a range longer than a quote (280), with "Select less text to suggest a change.", since a cut quote could never pass the stale guard. The stale guard compares the range's text, cleaned as a quote is, with `q`, and only within one textblock. The pill after Apply reads "Suggestion applied." The card shows the old text struck through beside the new one (screen readers: "Replace “old” with “new”."), then Apply; a resolved thread reads "Applied by Ana". The pill's Undo finds y-tiptap's undo manager by its plugin key name, so the lazy comments chunk imports nothing new from the editor chunk. After that Undo the thread resolves on its old text again through its earlier anchor pair.
 
 ---
 
