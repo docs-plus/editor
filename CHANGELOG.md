@@ -9,6 +9,42 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Document links: ⌘K picker and the desktop link host (LK2, part 1)
+
+#### Added
+
+- **⌘K Link lists documents** (search-linking §4.2): with a library host,
+  ⌘K's popover searches document titles and folder names through the
+  Quick Open matcher (Documents) and this document's headings (In this
+  document). ⇥ (→, ← in a right-to-left field) on a document lists its
+  headings, Whole document first; ⇧⇥ goes back with the query. Enter links
+  the pick as one undo step: the selection becomes the link text, or the
+  title, "Title › Heading" or the heading is inserted. Typing a web address
+  links to it as before. The field is a combobox over a grouped listbox,
+  the result count is said once typing settles, and the first document
+  link a device inserts announces the one-time hint ("Link text is part of
+  the document…"). Templates and the open document are never listed.
+- **Closed documents' headings** come from format 2's derived
+  `doc_headings` table through a new `index.docHeadings` call (storage,
+  guarded IPC channel, `RpcLibraryIndex.docHeadings`), with no document
+  load (Q10 as superseded by format 2).
+- **The desktop window wires the production link host** (Q8): one lazy
+  chunk (`components/desktop/desktop-links.ts`) gives every library
+  document `isAllowedUri`, `navigate`, state icons (redrawn on key and
+  Trash changes), the document preview and the picker. ⌘-click follows a
+  link (a heading link lands on its heading and announces it once), and
+  **Back** (⌘[ on macOS, Alt+← elsewhere) returns to the link a follow
+  left from, caret in the link (focus on it when read-only).
+- **Copy Link to Document** in the files sidebar's row menu copies the
+  link as HTML (and the href as text), so pasting it into another document
+  makes a link. A `here#` heading link copied out of its document becomes
+  `doc/<key>#…`, so it still finds its heading elsewhere.
+
+Editor chunk group: +0 B (everything is in the desktop shell's lazy
+chunk; the web sandbox has no link host).
+
+**Deploy:** none (desktop only; the web sandbox is unchanged).
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
