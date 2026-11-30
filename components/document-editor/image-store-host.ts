@@ -10,6 +10,7 @@
  * store: the host's own chunk imports the kit and the pipeline.
  */
 import type { AnyExtension } from "@tiptap/core";
+import type * as Y from "yjs";
 
 export interface ImageStoreHost {
   /**
@@ -30,4 +31,10 @@ export interface ImageStoreHost {
   limit: number;
   /** Tells the writer why an image wasn't added (spec §7 copy). */
   onError(error: Error): void;
+  /**
+   * Moves the document's inline (`data:`) images into the store (§5.5,
+   * P2.6c): on idle once the editor is bound, and after edits that add
+   * one; only while `canWrite()`. Returns the stop.
+   */
+  watch(docId: string, doc: Y.Doc, canWrite: () => boolean): () => void;
 }

@@ -327,6 +327,19 @@ function DocumentEditorContent({
   });
 
   useMediaFileUpload(editor, documentId, images);
+  // Inline images move into the image store once the editor is bound
+  // (P2.6c), only while WriteGate and the schema guard allow writes.
+  useEffect(
+    () =>
+      editor
+        ? images?.watch(
+            documentId,
+            ydoc,
+            () => canWriteRef.current && schemaGuard.getState() === "ok",
+          )
+        : undefined,
+    [editor, images, documentId, ydoc, schemaGuard],
+  );
 
   // D1 (contract §5.2): shell intents from registry actions and Alt+F10.
   const toggleFilterBar = headingFilter.toggleBar;

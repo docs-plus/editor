@@ -7,10 +7,13 @@
  * window that doesn't hold the document; and a library document with
  * images makes no request off the app origin.
  */
+
+import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type Page, test } from "@playwright/test";
+import * as Y from "yjs";
 
 import { contractImage } from "../helpers/blob-store-contract";
 import { firstPage, type Launched, launch, ROOT } from "./helpers";
@@ -203,4 +206,62 @@ test("a pasted image is stored as an asset, drawn from app://, and survives a re
 
   // Nothing left the app origin (no data:, blob: or network image).
   expect(offOrigin).toEqual([]);
+});
+
+test("a stored inline (data:) image moves into the asset store when its document opens", async () => {
+  current = await launch();
+  const page = await firstPage(current.app);
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+
+  // A document whose stored content has a data-URL image (older content,
+  // an import), written through the bridge before any editor opens it.
+  const png = contractImage(43);
+  const url = `data:image/png;base64,${Buffer.from(png).toString("base64")}`;
+  const seed = new Y.Doc();
+  const heading = new Y.XmlElement("heading");
+  heading.setAttribute("level", "1");
+  heading.insert(0, [new Y.XmlText("Inline")]);
+  const image = new Y.XmlElement("image");
+  image.setAttribute("src", url);
+  image.setAttribute("alt", "");
+  seed.getXmlFragment("default").insert(0, [heading, image]);
+  const id = randomUUID();
+  const seeded = await page.evaluate(
+    async ({ id, update }) => {
+      const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+      const steps = [
+        await t.invoke("index.createDoc", { id, title: "Inline" }),
+        await t.invoke("doc.flush", {}),
+        await t.invoke("doc.open", { docId: id }),
+        await t.invoke("doc.append", {
+          docId: id,
+          record: {
+            origin: "local",
+            update: new Uint8Array(update),
+            title: "Inline",
+          },
+        }),
+        await t.invoke("doc.close", { docId: id }),
+      ];
+      return steps.map((step) => step.ok);
+    },
+    { id, update: Array.from(Y.encodeStateAsUpdate(seed)) },
+  );
+  expect(seeded).toEqual([true, true, true, true, true]);
+
+  await page
+    .getByRole("tree", { name: "Library" })
+    .getByRole("treeitem", { name: /Inline/ })
+    .click();
+  await expect(page.locator(`${EDITOR} h1`).first()).toHaveText("Inline");
+
+  // The data URL can't render here (img-src 'self'); on idle the migration
+  // swaps it for an asset ref, in one forward edit outside undo.
+  await expect(page.locator(ASSET_IMG)).toHaveCount(1, { timeout: 30_000 });
+  await expect.poll(() => naturalWidth(page)).toBeGreaterThan(0);
+  await expect(page.locator(`${EDITOR} img[src^="data:"]`)).toHaveCount(0);
+  await page.locator(`${EDITOR} h1`).first().click();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.locator(`${EDITOR} img[src^="data:"]`)).toHaveCount(0);
+  await expect(page.locator(ASSET_IMG)).toHaveCount(1);
 });

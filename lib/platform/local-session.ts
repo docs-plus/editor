@@ -21,6 +21,7 @@ import {
   systemClock,
 } from "@/lib/platform/batcher";
 import {
+  ASSET_MIGRATION_ORIGIN,
   type DocHandle,
   type DocHandleState,
   type DocSession,
@@ -145,7 +146,8 @@ export function createLocalSession(options: LocalSessionOptions): DocSession {
   /** The stored origin of a Yjs transaction origin, or null if it came from storage. */
   function storedOrigin(origin: unknown): UpdateOrigin | null {
     if (origin === HYDRATE_ORIGIN || origin === STORAGE_ORIGIN) return null;
-    if (origin === MIGRATION_ORIGIN) return "migration";
+    if (origin === MIGRATION_ORIGIN || origin === ASSET_MIGRATION_ORIGIN)
+      return "migration";
     // (Live) the provider maps to "remote" once `SyncAttachment` lands.
     return "local";
   }

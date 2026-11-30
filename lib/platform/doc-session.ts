@@ -38,6 +38,15 @@ export const STORAGE_ORIGIN: unique symbol = Symbol("tinydocy-storage");
 export const MIGRATION_ORIGIN: unique symbol = Symbol("tinydocy-migration");
 
 /**
+ * The inline-image migration's one transaction (image store spec §5.5,
+ * P2.6c): each `data:` image src becomes its `asset:` ref. Stored as
+ * `"migration"` (no `schemaTo`), and outside undo like the open hook's.
+ */
+export const ASSET_MIGRATION_ORIGIN: unique symbol = Symbol(
+  "tinydocy-asset-migration",
+);
+
+/**
  * Why a document can't be edited. Highest priority first in the desktop
  * reducer (architecture §6.1); the sandbox reasons are `collab-session`'s
  * refusals, so its adapter passes them through unchanged.

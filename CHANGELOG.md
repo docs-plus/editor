@@ -9,6 +9,41 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop P2.6c: inline images move into the asset store
+
+Inline (`data:`) images in desktop library documents are converted to
+stored images when the document opens (image store spec §5.5). Desktop
+only: the web sandbox keeps inline images.
+
+#### Added
+
+- **Migration:** once the editor is bound, on idle, the window that holds
+  the document decodes each raster data-URL image, strips and re-encodes
+  it, stores it durably, then swaps every matching `src` for its
+  `asset:` ref in one forward edit outside undo (stored as `migration`).
+  The stored images stay counted until the next stored-state recount
+  (compaction or open) names them; the live document is never recounted.
+  A `src` changed
+  meanwhile is left alone; SVG and unreadable images stay inline. It runs
+  again 2 s after an edit that brings in a data-URL image, never while
+  the document is read-only. A second run changes nothing; a crash leaves
+  each image either inline or converted, and the next open finishes.
+- **Tests:** the migration unit tests (10 images in one update, about
+  2.6 MB down to under 10 KB, idempotent, gated), T17 (SIGKILL at each
+  step, every stored ref keeps a live row, then resume) and an `electron`
+  case.
+
+#### Changed
+
+- **Storage:** a `migration` append no longer moves the document's
+  Modified date, and may pass the 32 MiB cap by up to 256 KiB, since
+  swapping data URLs for refs shrinks the document at its next compaction.
+  This covers every `migration` append: the schema migrations the open
+  hook runs (`DocMigration`) now also keep the Modified date and get the
+  same headroom; they are the app's edits, not the writer's.
+- **Editor chunk:** +36 B gz for starting the host's watch, recorded as a
+  D23 ledger line (`EDITOR_CHUNK_LEDGER_BYTES` 2,360 → 2,396 B).
+
 ### Desktop P2.6b: images in the library's asset store
 
 Images in desktop documents are stored once, as files beside the library,
