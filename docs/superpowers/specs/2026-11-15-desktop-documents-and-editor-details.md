@@ -70,7 +70,7 @@ These came out of the staff feasibility review. Each one was checked against the
    | Image-store host seam: the `images` option, the host's media kit and upload in place of the sandbox's, and the paste listener taking them | P2.6b (#208) | 104 B (measured 394,550 → 394,654 B on `integrate/wave-1-batch` at `bcaf3d6`) |
    | Inline-image watch: the editor starts the host's `watch` once bound, gated by `WriteGate` and the schema guard | P2.6c (#211) | 36 B (measured 394,654 → 394,690 B over #208) |
    | `[[` trigger | LK3 | 120 B |
-   | "Type / for blocks" placeholder | OB2 | 10 B |
+   | "Type / for blocks" placeholder (shipped with the bubble work) and the `hints` choice slot | OB2 | 10 B (the slot measured +6 B: +20,483 → +20,489 B over OB1 at `fa331e8`, clean builds; the sheet, its key listener and `lib/hints.ts` are outside the group) |
    | Phone keyboards: prose and code `autocorrect` / `autocapitalize` / `spellcheck` attributes (D41, v8) | M19 | 40 B |
    | Undo-gesture handler, **only if spike M18 shows native undo mutates the DOM** (D41, v8) | M19 | 80 B, conditional |
    | Markdown paste hook: the `clipboardTextParser` prop and the idle load of the lazy rule (E2) | P2.12 | 152 B (measured 152 B on `main` at `1548d5e`, 129 B at `84a9458`; **owner-approved 2026-11-22**, #179) |
