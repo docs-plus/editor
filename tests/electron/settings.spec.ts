@@ -267,41 +267,49 @@ test("interface zoom keeps the native chrome in step (#216 review)", async () =>
       .getByRole("option", { name: `${zoom} %`, exact: true })
       .click();
     const factor = zoom / 100;
+    // The Settings window is 680 px of panes at the zoom, kept inside its
+    // display's work area (a 200 % zoom on a 1024 px CI display is clamped:
+    // #216 review). Main and the test read the same work area.
     await expect
-      .poll(() =>
-        launched.app.evaluate(({ BrowserWindow }) =>
-          BrowserWindow.getAllWindows().map((window) => ({
-            url: window.webContents.getURL(),
-            zoom: window.webContents.getZoomFactor(),
-            width: window.getSize()[0],
-            buttons:
-              process.platform === "darwin"
-                ? window.getWindowButtonPosition()
-                : null,
-          })),
-        ),
-      )
-      .toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            url: expect.stringContaining("/settings"),
-            zoom: factor,
-            width: Math.round(680 * factor),
-          }),
-          expect.objectContaining({
-            url: expect.not.stringContaining("/settings"),
-            zoom: factor,
-            ...(process.platform === "darwin"
-              ? {
-                  buttons: {
-                    x: 14,
-                    y: Math.round((Math.round(40 * factor) - 14) / 2),
-                  },
-                }
-              : {}),
-          }),
-        ]),
-      );
+      .poll(async () => {
+        const windows = await launched.app.evaluate(
+          ({ BrowserWindow, screen }) =>
+            BrowserWindow.getAllWindows().map((window) => ({
+              settings: window.webContents.getURL().includes("/settings"),
+              zoom: window.webContents.getZoomFactor(),
+              width: window.getSize()[0],
+              areaWidth: screen.getDisplayMatching(window.getBounds()).workArea
+                .width,
+              buttons:
+                process.platform === "darwin"
+                  ? window.getWindowButtonPosition()
+                  : null,
+            })),
+        );
+        const settingsWindow = windows.find((window) => window.settings);
+        const docWindow = windows.find((window) => !window.settings);
+        return {
+          settingsZoom: settingsWindow?.zoom,
+          // 0 when it is exactly 680 × zoom, or the work area's width.
+          settingsWidthOff:
+            settingsWindow &&
+            settingsWindow.width -
+              Math.min(Math.round(680 * factor), settingsWindow.areaWidth),
+          docZoom: docWindow?.zoom,
+          // macOS: traffic lights centred in the zoomed row; other OSes
+          // have none (Windows draws its caption, Linux a native frame).
+          buttons: docWindow?.buttons ?? null,
+        };
+      })
+      .toEqual({
+        settingsZoom: factor,
+        settingsWidthOff: 0,
+        docZoom: factor,
+        buttons:
+          process.platform === "darwin"
+            ? { x: 14, y: Math.round((Math.round(40 * factor) - 14) / 2) }
+            : null,
+      });
     if (process.platform === "darwin") {
       const inset = await doc
         .getByTestId("desktop-titlebar")
