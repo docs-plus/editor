@@ -17,11 +17,17 @@ import {
   MAX_PENDING_RENAMES,
   type RenameRequest,
 } from "@/desktop/main/rename-forwarding";
+import { LIBRARY_MAX_PENDING } from "@/desktop/shared/limits";
 
 const A = 1;
 const B = 2;
 const C = 3;
 const DOC = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+async function until(check: () => boolean) {
+  for (let i = 0; i < 100 && !check(); i++)
+    await new Promise((resolve) => setTimeout(resolve, 1));
+}
 
 function setup(options: { gone?: boolean } = {}) {
   const registry = new OpenDocRegistry();
@@ -91,7 +97,7 @@ describe("rename forwarding", () => {
     });
   });
 
-  test("a holder that closes, is gone or stays silent fails the rename", async () => {
+  test("a holder that closes or is gone fails the rename; a silent one is late, not failed", async () => {
     const closing = setup();
     closing.registry.claim(DOC, B);
     const closed = closing.renames.request(A, DOC, "New");
@@ -105,7 +111,13 @@ describe("rename forwarding", () => {
     silent.registry.claim(DOC, B);
     const waiting = silent.renames.request(A, DOC, "New");
     silent.timers[0]?.();
-    expect(await waiting).toMatchObject({ ok: false });
+    // It may still be applying it: the caller keeps the new title.
+    expect(await waiting).toEqual({
+      ok: true,
+      value: { forwarded: true, late: true },
+    });
+    // Its answer after the timeout is dropped.
+    expect(silent.renames.answer(B, 1, false, "corrupt")).toBe(false);
 
     const gone = setup({ gone: true });
     gone.registry.claim(DOC, B);
@@ -132,7 +144,7 @@ describe("rename forwarding", () => {
 });
 
 describe("doc.rename, doc.renamed and app.showDocument through main", () => {
-  function handlers() {
+  function handlers(clock = { now: 0 }) {
     const registry = new OpenDocRegistry();
     const shown: Array<[number, string | null]> = [];
     const requests: Array<[number, RenameRequest]> = [];
@@ -144,6 +156,7 @@ describe("doc.rename, doc.renamed and app.showDocument through main", () => {
       },
       windowDoc: () => null,
       build: "test-build",
+      now: () => clock.now,
       showDocument: (windowId, docId) => shown.push([windowId, docId]),
       sendRenameRequest: (windowId, request) => {
         requests.push([windowId, request]);
@@ -179,10 +192,26 @@ describe("doc.rename, doc.renamed and app.showDocument through main", () => {
     );
   });
 
+  test("doc.rename is charged to the window's library budget", async () => {
+    const { raw, registry } = handlers();
+    registry.claim(DOC, B);
+    // It waits in the window's library queue like any library call: past
+    // the queue's length it is refused before anything reaches the holder.
+    const flood = Array.from({ length: LIBRARY_MAX_PENDING + 1 }, (_, i) =>
+      raw["doc.rename"](A, { docId: DOC, title: `t${i}` }),
+    );
+    expect(await flood.at(-1)).toMatchObject({
+      ok: false,
+      error: { code: "rate_limited" },
+    });
+  });
+
   test("a rename round-trips through the holder", async () => {
     const { raw, registry, requests, forgetWindow } = handlers();
     registry.claim(DOC, B);
     const renamed = raw["doc.rename"](A, { docId: DOC, title: "New" });
+    // It takes its turn in A's library queue, then reaches B.
+    await until(() => requests.length > 0);
     expect(requests).toEqual([[B, { requestId: 1, docId: DOC, title: "New" }]]);
     expect(await raw["doc.renamed"](B, { requestId: 1, ok: true })).toEqual({
       ok: true,
@@ -199,6 +228,7 @@ describe("doc.rename, doc.renamed and app.showDocument through main", () => {
     ).toBe(false);
     // A holder that reloads fails what it was asked.
     const pending = raw["doc.rename"](A, { docId: DOC, title: "Later" });
+    await until(() => requests.length > 1);
     forgetWindow(B);
     expect(await pending).toMatchObject({ ok: false });
   });

@@ -383,11 +383,12 @@ export const calls = {
    * Renames a document through the window that holds it (G4): main sends
    * that window `doc.renameRequested` and answers with its reply, without
    * bringing it forward. `forwarded: false` when no other window holds it,
-   * so the caller renames through its own session.
+   * so the caller renames through its own session; `late: true` when the
+   * holder hasn't answered in 5 s (it may still be applying it).
    */
   "doc.rename": {
     req: obj({ docId: uuid, title: str(MAX_TITLE_LENGTH) }),
-    res: {} as { forwarded: boolean },
+    res: {} as { forwarded: boolean; late?: boolean },
   },
   /** The holder's answer to `doc.renameRequested`. */
   "doc.renamed": {

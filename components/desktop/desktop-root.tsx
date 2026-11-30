@@ -125,7 +125,8 @@ const renameError = (code: string) =>
  * The library's rename in a window that may not hold the document: main
  * forwards it to the window that does (`doc.rename`), which applies it
  * through its own session and stays where it is; otherwise this window
- * renames it through its session.
+ * renames it through its session. A holder slow to answer doesn't revert
+ * the new title: the pill says it may take a moment.
  */
 export function renameAcrossWindows(
   bridge: TinydocyBridge,
@@ -134,6 +135,7 @@ export function renameAcrossWindows(
   return async (id, title) => {
     const asked = await bridge.invoke("doc.rename", { docId: id, title });
     if (!asked.ok) throw renameError(asked.error.code);
+    if (asked.value.late) announce("Rename may take a moment.");
     if (!asked.value.forwarded) await renameHere(id, title);
   };
 }
@@ -156,10 +158,10 @@ export function answerRenameRequests(
       const code = (error as { code?: unknown } | null)?.code;
       answer = { ok: false, code: typeof code === "string" ? code : undefined };
     }
-    await bridge.invoke("doc.renamed", {
-      requestId: request.requestId,
-      ...answer,
-    });
+    // Main may be gone (quitting): the rename itself is already applied.
+    await bridge
+      .invoke("doc.renamed", { requestId: request.requestId, ...answer })
+      .catch(() => undefined);
   });
 }
 

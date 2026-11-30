@@ -198,6 +198,34 @@ describe("renames across windows", () => {
     expect((error as { code: string }).code).toBe("library_unavailable");
   });
 
+  it("a late rename keeps the new title and says it may take a moment", async () => {
+    const { fake } = bridge({
+      "doc.rename": { ok: true, value: { forwarded: true, late: true } },
+    });
+    const here: string[] = [];
+    await renameAcrossWindows(fake, async (id) => {
+      here.push(id);
+    })("doc", "New");
+    expect(here).toEqual([]);
+    expect(getNotice()?.text).toBe("Rename may take a moment.");
+  });
+
+  it("the holder's answer failing (main gone) doesn't throw", async () => {
+    const { fake, listeners } = bridge({});
+    (fake as unknown as { invoke: () => Promise<never> }).invoke = () =>
+      Promise.reject(new Error("main gone"));
+    answerRenameRequests(fake, async () => {});
+    await expect(
+      Promise.resolve(
+        listeners.get("doc.renameRequested")?.({
+          requestId: 1,
+          docId: "doc",
+          title: "New",
+        }),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
   it("the holder renames through its session and answers main", async () => {
     const { fake, sent, listeners } = bridge({});
     const off = answerRenameRequests(fake, async (id, title) => {

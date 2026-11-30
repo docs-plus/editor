@@ -34,6 +34,7 @@ import type { SafeFields } from "./diagnostics";
 import type { OpenDocRegistry } from "./registry";
 import {
   createRenameForwarding,
+  type RenameAnswer,
   type RenameRequest,
 } from "./rename-forwarding";
 import { REFUSED, TIMED_OUT, WindowWork, type WorkMeter } from "./window-work";
@@ -372,9 +373,20 @@ function createRawHandlers(
       },
     ),
 
-    "doc.rename": typed("doc.rename", (windowId, { docId, title }) =>
-      renames.request(windowId, docId, title),
-    ),
+    "doc.rename": typed("doc.rename", async (windowId, { docId, title }) => {
+      // The window's library budget pays for the request (a flood of
+      // renames is refused like any library call); the wait for the
+      // holder's answer runs outside its queue, so it never holds up the
+      // window's other calls.
+      const asked: { answer?: Promise<IpcResult<RenameAnswer>> } = {};
+      const admitted = await budgeted(windowId, 1, async (meter) => {
+        meter.ms = 0;
+        asked.answer = renames.request(windowId, docId, title);
+        return ok(null);
+      });
+      if (!admitted.ok) return admitted;
+      return asked.answer ?? fail("forbidden");
+    }),
 
     "doc.renamed": typed(
       "doc.renamed",

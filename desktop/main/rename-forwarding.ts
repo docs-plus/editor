@@ -8,9 +8,14 @@
  * window, which keeps focus.
  *
  * - Only the window main asked may answer a request, once.
- * - A holder that closes, reloads or doesn't answer in
- *   {@link RENAME_TIMEOUT_MS} fails the rename (`library_unavailable`,
- *   retryable), and the asking window's index reverts it.
+ * - A holder that closes or reloads fails the rename
+ *   (`library_unavailable`, retryable), and the asking window's index
+ *   reverts it.
+ * - A holder that doesn't answer in {@link RENAME_TIMEOUT_MS} may still be
+ *   applying it (a large document saving): the rename answers
+ *   `late: true` instead of failing, the asking window says it may take a
+ *   moment and keeps the new title, and the holder's append corrects the
+ *   sidebar through `index.changed` either way.
  * - A window may have at most {@link MAX_PENDING_RENAMES} renames waiting.
  *
  * Electron-free: `index.ts` passes `webContents.send`.
@@ -37,10 +42,12 @@ export type RenameForwardingDeps = {
   timeoutMs?: number;
 };
 
+export type RenameAnswer = { forwarded: boolean; late?: boolean };
+
 type Pending = {
   from: number;
   holder: number;
-  settle: (result: IpcResult<{ forwarded: boolean }>) => void;
+  settle: (result: IpcResult<RenameAnswer>) => void;
   cancel: () => void;
 };
 
@@ -55,10 +62,7 @@ export function createRenameForwarding(deps: RenameForwardingDeps) {
   const pending = new Map<number, Pending>();
   let nextId = 1;
 
-  const finish = (
-    requestId: number,
-    result: IpcResult<{ forwarded: boolean }>,
-  ) => {
+  const finish = (requestId: number, result: IpcResult<RenameAnswer>) => {
     const entry = pending.get(requestId);
     if (!entry) return;
     pending.delete(requestId);
@@ -72,7 +76,7 @@ export function createRenameForwarding(deps: RenameForwardingDeps) {
       from: number,
       docId: string,
       title: string,
-    ): Promise<IpcResult<{ forwarded: boolean }>> {
+    ): Promise<IpcResult<RenameAnswer>> {
       const holder = deps.registry.holder(docId);
       if (holder === undefined || holder === from)
         return Promise.resolve(ok({ forwarded: false }));
@@ -83,7 +87,7 @@ export function createRenameForwarding(deps: RenameForwardingDeps) {
       const requestId = nextId++;
       return new Promise((settle) => {
         const cancel = setTimer(timeoutMs, () =>
-          finish(requestId, fail("library_unavailable")),
+          finish(requestId, ok({ forwarded: true, late: true })),
         );
         pending.set(requestId, { from, holder, settle, cancel });
         if (!deps.send(holder, { requestId, docId, title }))
