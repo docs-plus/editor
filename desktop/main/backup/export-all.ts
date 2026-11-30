@@ -15,11 +15,14 @@
  *
  * One export at a time. Electron-free.
  */
+
+import type { RenderedMarkdown } from "../../backup-thread/protocol";
 import type { StorageCall } from "../doc-handlers";
 import {
   type BackupFs,
   type FolderProblem,
   folderProblemOf,
+  fsCode,
   writeDocFiles,
 } from "./doc-files";
 import { childPath, exportFolderName, exportStem } from "./names";
@@ -38,9 +41,16 @@ export type ExportState = {
     total: number;
     /** Documents whose Markdown couldn't be made (their `.tinydoc` was). */
     markdownFailed: number;
+    /** Documents whose files couldn't be written (the export went on). */
+    failed: number;
+    /** Documents deleted while the export ran (nothing to export). */
+    skipped: number;
     problem: FolderProblem | "unavailable" | null;
   } | null;
 };
+
+/** How many names to try for a new export folder before giving up. */
+const MAX_FOLDER_TRIES = 50;
 
 export type ExportAllDeps = {
   call: StorageCall;
@@ -50,7 +60,7 @@ export type ExportAllDeps = {
     tags: readonly string[];
     createdAt: number;
     modifiedAt: number;
-  }) => Promise<string>;
+  }) => Promise<RenderedMarkdown>;
   /** Terminates the export's Markdown thread (cancel, quit). */
   stopRender: () => void;
   now: () => number;
@@ -69,9 +79,33 @@ export function createExportAll(deps: ExportAllDeps) {
   };
   let cancelled = false;
 
+  /**
+   * A new folder inside `parent`, made without `recursive`, so an existing
+   * one (even one made between the listing and now) is never written into:
+   * EEXIST tries the next name.
+   */
+  const newFolder = async (parent: string): Promise<string> => {
+    const taken = await deps.fs.list(parent);
+    for (let i = 0; i < MAX_FOLDER_TRIES; i += 1) {
+      const folder = childPath(parent, exportFolderName(deps.now(), taken));
+      try {
+        await deps.fs.makeDir(folder);
+        return folder;
+      } catch (error) {
+        if (fsCode(error) !== "EEXIST") throw error;
+        taken.push(folder.slice(parent.length + 1));
+      }
+    }
+    throw Object.assign(new Error("no free export folder name"), {
+      code: "EEXIST",
+    });
+  };
+
   const run = async (parent: string): Promise<void> => {
     let exported = 0;
     let markdownFailed = 0;
+    let failed = 0;
+    let skipped = 0;
     const finish = (
       outcome: ExportOutcome,
       problem: FolderProblem | "unavailable" | null = null,
@@ -86,20 +120,29 @@ export function createExportAll(deps: ExportAllDeps) {
           exported,
           total: state.total,
           markdownFailed,
+          failed,
+          skipped,
           problem,
         },
       };
-      deps.log("export_all", { outcome, exported, total: state.total });
+      deps.log("export_all", {
+        outcome,
+        exported,
+        failed,
+        skipped,
+        total: state.total,
+      });
+    };
+    const step = () => {
+      state = { ...state, done: state.done + 1 };
     };
     try {
       const sidebar = await deps.call("sidebar", {});
       const tagNames = new Map(sidebar.tags.map((tag) => [tag.id, tag.name]));
       const docs = sidebar.docs;
-      const folder = childPath(
-        parent,
-        exportFolderName(deps.now(), await deps.fs.list(parent)),
-      );
-      await deps.fs.mkdir(folder);
+      // Cancelled before anything was written: no empty folder is left.
+      if (cancelled) return finish("cancelled");
+      const folder = await newFolder(parent);
       state = { ...state, total: docs.length, folder };
       const taken = new Set<string>();
       const assets = new Map<string, string>();
@@ -112,34 +155,46 @@ export function createExportAll(deps: ExportAllDeps) {
             deps.call("stateOf", { docId: doc.id }),
             deps.call("docIdentity", { docId: doc.id }),
           ]);
-        } catch {
-          // Deleted while the export ran: nothing to export.
-          state = { ...state, done: state.done + 1 };
+        } catch (error) {
+          // Deleted while the export ran: nothing to export. Any other
+          // storage failure ends the export (it would fail for every one).
+          if (fsCode(error) !== "not_found") throw error;
+          skipped += 1;
+          step();
           continue;
         }
-        let markdown: string | null = null;
+        if (cancelled) return finish("cancelled");
+        let rendered: RenderedMarkdown = { markdown: null, hexes: [] };
         try {
-          markdown = await deps.render({
+          rendered = await deps.render({
             state: stateBytes,
             tags: doc.tagIds.flatMap((id) => tagNames.get(id) ?? []),
             createdAt: doc.createdAt,
             modifiedAt: doc.modifiedAt,
           });
         } catch {
+          // A cancel stopped the thread mid-document.
           if (cancelled) return finish("cancelled");
-          markdownFailed += 1;
         }
-        await writeDocFiles(
-          deps.fs,
-          folder,
-          exportStem(doc.title, taken),
-          { state: stateBytes, ...identity, markdown },
-          deps.now(),
-          assets,
-          (hex) => deps.call("readAsset", { hex }),
-        );
-        exported += 1;
-        state = { ...state, done: state.done + 1 };
+        if (rendered.markdown === null) markdownFailed += 1;
+        if (cancelled) return finish("cancelled");
+        try {
+          await writeDocFiles(
+            deps.fs,
+            folder,
+            exportStem(doc.title, taken),
+            { state: stateBytes, ...identity, ...rendered },
+            deps.now(),
+            assets,
+            (hex) => deps.call("readAsset", { hex }),
+          );
+          exported += 1;
+        } catch (error) {
+          // The folder itself failing ends the export; one file doesn't.
+          if (folderProblemOf(error) !== null) throw error;
+          failed += 1;
+        }
+        step();
       }
       finish("done");
     } catch (error) {

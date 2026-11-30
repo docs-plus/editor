@@ -107,7 +107,10 @@ function exporter(over: Partial<ExportAllDeps> = {}) {
   return createExportAll({
     call,
     fs: nodeBackupFs,
-    render: async ({ tags }) => `# doc\n\ntags: ${tags.join(",")}\n`,
+    render: async ({ tags }) => ({
+      markdown: `# doc\n\ntags: ${tags.join(",")}\n`,
+      hexes: [],
+    }),
     stopRender: () => undefined,
     now: () => NOW,
     log: () => undefined,
@@ -169,6 +172,112 @@ describe("createExportAll", () => {
     expect(decoded.ok).toBe(true);
   });
 
+  test("long and CJK titles export; a file that can't be written is counted, not fatal (#250 review)", async () => {
+    add("x".repeat(250));
+    add("文".repeat(200));
+    add("Fine");
+    let writes = 0;
+    const job = exporter({
+      fs: {
+        ...nodeBackupFs,
+        // The third document's .tinydoc fails (not a folder problem).
+        writeAtomic: async (path, data) => {
+          writes += 1;
+          if (writes === 5)
+            throw Object.assign(new Error("name"), { code: "ENAMETOOLONG" });
+          return nodeBackupFs.writeAtomic(path, data);
+        },
+      },
+    });
+    job.start(picked);
+    await until(() => !job.status().running);
+    expect(job.status().result).toMatchObject({
+      outcome: "done",
+      exported: 2,
+      failed: 1,
+      total: 3,
+    });
+    for (const name of readdirSync(job.status().folder as string))
+      expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(255);
+  });
+
+  test("real long and CJK titles write without ENAMETOOLONG", async () => {
+    add("y".repeat(250));
+    add("字".repeat(200));
+    const job = exporter();
+    job.start(picked);
+    await until(() => !job.status().running);
+    expect(job.status().result).toMatchObject({
+      outcome: "done",
+      exported: 2,
+      failed: 0,
+    });
+  });
+
+  test("an export folder that appears meanwhile is never written into (EEXIST)", async () => {
+    add("Doc");
+    let first = true;
+    const job = exporter({
+      fs: {
+        ...nodeBackupFs,
+        // Another export made the same name between the listing and now.
+        makeDir: async (path) => {
+          if (first) {
+            first = false;
+            mkdirSync(path);
+          }
+          return nodeBackupFs.makeDir(path);
+        },
+      },
+    });
+    job.start(picked);
+    await until(() => !job.status().running);
+    expect(job.status().folder).toBe(
+      join(picked, "TinyDocy Export 15 Nov (2)"),
+    );
+    expect(readdirSync(join(picked, "TinyDocy Export 15 Nov"))).toEqual([]);
+  });
+
+  test("a cancel before anything is written leaves no folder; none renders after a cancel", async () => {
+    add("A");
+    add("B");
+    let renders = 0;
+    const job = exporter({
+      render: async () => {
+        renders += 1;
+        return { markdown: "# a\n", hexes: [] };
+      },
+    });
+    job.start(picked);
+    job.cancel();
+    await until(() => !job.status().running);
+    expect(job.status().result?.outcome).toBe("cancelled");
+    expect(readdirSync(picked)).toEqual([]);
+    expect(renders).toBe(0);
+  });
+
+  test("a document deleted meanwhile is skipped; any other storage failure ends the export", async () => {
+    const gone = add("Gone");
+    add("Kept");
+    const failing = (code: string) =>
+      ((op: string, args: { docId?: string }) =>
+        op === "stateOf" && args.docId === gone
+          ? Promise.reject(Object.assign(new Error(code), { code }))
+          : call(op as never, args as never)) as StorageCall;
+    const skip = exporter({ call: failing("not_found") });
+    skip.start(picked);
+    await until(() => !skip.status().running);
+    expect(skip.status().result).toMatchObject({
+      outcome: "done",
+      exported: 1,
+      skipped: 1,
+    });
+    const broken = exporter({ call: failing("worker_restarting") });
+    broken.start(picked);
+    await until(() => !broken.status().running);
+    expect(broken.status().result?.outcome).toBe("failed");
+  });
+
   test("cancel stops between documents and keeps what was written", async () => {
     for (let i = 0; i < 5; i += 1) add(`Doc ${i}`);
     let stops = 0;
@@ -181,7 +290,7 @@ describe("createExportAll", () => {
           await new Promise<void>((resolve) => {
             release = resolve;
           });
-        return "# doc\n";
+        return { markdown: "# doc\n", hexes: [] };
       },
       stopRender: () => {
         stops += 1;
@@ -195,12 +304,13 @@ describe("createExportAll", () => {
     await until(() => !job.status().running);
     expect(job.status().result).toMatchObject({
       outcome: "cancelled",
-      exported: 2,
+      // The document rendering when Cancel came is not written.
+      exported: 1,
       total: 5,
     });
     expect(stops).toBeGreaterThanOrEqual(1);
     const folder = job.status().folder as string;
-    expect(readdirSync(folder)).toHaveLength(4);
+    expect(readdirSync(folder)).toHaveLength(2);
   });
 
   test("cancel stops a document the real thread is still rendering", async () => {
@@ -257,8 +367,15 @@ describe("exportLine (UX §5.4 copy)", () => {
       exported: 214,
       total: 214,
       markdownFailed: 0,
+      failed: 0,
+      skipped: 0,
       problem: null,
     };
+    expect(
+      exportLine({ ...base, result: { ...result, failed: 2, skipped: 1 } }),
+    ).toBe(
+      "Exported 214 documents to ~/Desktop/TinyDocy Export 15 Nov. 2 documents couldn't be written at all. 1 document was deleted while exporting.",
+    );
     expect(exportLine({ ...base, result })).toBe(
       "Exported 214 documents to ~/Desktop/TinyDocy Export 15 Nov.",
     );

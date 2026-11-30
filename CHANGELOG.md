@@ -21,8 +21,14 @@ since the previous tag.
   window's thread; the row shows a determinate progress bar,
   "Exporting 37 of 214…" and Cancel (stops between documents, keeps what
   was written), then "Exported 214 documents to …" with Show in Finder.
-  A new folder name every time, so nothing is overwritten; the library's
-  folder is refused. Quitting cancels a running export.
+  A new folder every time (created on its own, so an existing one is
+  never written into), so nothing is overwritten; the library's folder
+  is refused. Long and CJK titles fit the name limit; a document whose
+  files can't be written, or that was deleted meanwhile, is counted in
+  the summary and the export goes on. Cancel stops before the next
+  document is rendered or written, and before the first leaves no
+  folder. Quitting cancels a running export; it can leave a hidden
+  `.tdy-<uuid>.tmp` file in the export folder, safe to delete.
 
 #### Fixed
 

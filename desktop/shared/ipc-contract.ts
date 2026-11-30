@@ -403,6 +403,10 @@ export type ExportStatus = {
     exported: number;
     total: number;
     markdownFailed: number;
+    /** Documents whose files couldn't be written (the export went on). */
+    failed: number;
+    /** Documents deleted while the export ran. */
+    skipped: number;
     problem: BackupProblem | null;
   } | null;
 };

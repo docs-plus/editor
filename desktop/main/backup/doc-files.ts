@@ -20,6 +20,8 @@ import {
 export type BackupFs = {
   /** Creates the folder and its parents; fine if it exists. */
   mkdir(path: string): Promise<void>;
+  /** Creates one new folder; EEXIST when anything is already there. */
+  makeDir(path: string): Promise<void>;
   /** A directory (following a link only for the folder itself). */
   isDirectory(path: string): Promise<boolean>;
   /** Names in a folder; empty when it doesn't exist. */

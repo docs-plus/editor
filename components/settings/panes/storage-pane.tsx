@@ -185,11 +185,27 @@ export function exportLine(status: ExportStatus): string | null {
     result.markdownFailed > 0
       ? ` ${documents(result.markdownFailed)} couldn't be written as Markdown; ${result.markdownFailed === 1 ? "its .tinydoc file is" : "their .tinydoc files are"} there.`
       : "";
-  return `Exported ${documents(result.exported)} to ${where}.${markdown}`;
+  const failed =
+    result.failed > 0
+      ? ` ${documents(result.failed)} couldn't be written at all.`
+      : "";
+  const skipped =
+    result.skipped > 0
+      ? ` ${documents(result.skipped)} ${result.skipped === 1 ? "was" : "were"} deleted while exporting.`
+      : "";
+  return `Exported ${documents(result.exported)} to ${where}.${markdown}${failed}${skipped}`;
 }
 
 /** Polls a running export at this interval (determinate progress). */
 const EXPORT_POLL_MS = 250;
+
+const IDLE_EXPORT: ExportStatus = {
+  running: false,
+  done: 0,
+  total: 0,
+  folder: null,
+  result: null,
+};
 
 const isBusy = (status: BackupStatus | null) =>
   Boolean(status && (status.running || status.backupRunning));
@@ -206,9 +222,15 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportSpinner, setExportSpinner] = useState(false);
 
+  // Replies can arrive out of order: only the newest request's answer counts.
+  const exportSeq = useRef(0);
   const refreshExport = useCallback(async () => {
+    const seq = ++exportSeq.current;
     const result = await bridge.invoke("backup.exportStatus", {});
+    if (seq !== exportSeq.current) return null;
+    // A failed first answer still enables Export all… (as idle).
     if (result.ok) setExporting(result.value);
+    else setExporting((now) => now ?? IDLE_EXPORT);
     return result.ok ? result.value : null;
   }, [bridge]);
 
@@ -220,16 +242,24 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
   const exportRunning = exporting?.running ?? false;
   useEffect(() => {
     if (!exportRunning) return;
+    let live = true;
+    let timer = 0;
     const spin = window.setTimeout(
       () => setExportSpinner(true),
       SPINNER_AFTER_MS,
     );
-    const timer = window.setInterval(() => {
-      void refreshExport();
-    }, EXPORT_POLL_MS);
+    // One request at a time: the next poll waits for the last answer.
+    const poll = () => {
+      timer = window.setTimeout(async () => {
+        const next = await refreshExport();
+        if (live && (next === null || next.running)) poll();
+      }, EXPORT_POLL_MS);
+    };
+    poll();
     return () => {
+      live = false;
       window.clearTimeout(spin);
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       setExportSpinner(false);
     };
   }, [exportRunning, refreshExport]);

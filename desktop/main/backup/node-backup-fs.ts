@@ -33,6 +33,9 @@ export const nodeBackupFs: BackupFs = {
   async mkdir(path) {
     await mkdir(path, { recursive: true });
   },
+  async makeDir(path) {
+    await mkdir(path);
+  },
   async isDirectory(path) {
     try {
       return (await stat(path)).isDirectory();
