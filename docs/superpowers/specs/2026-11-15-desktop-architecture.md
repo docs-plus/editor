@@ -463,6 +463,8 @@ export const events = {                          // main → renderer (webConten
 } as const;
 ```
 
+As built for the window chrome (P2.9a): calls `app.menuState` (the focused window's check marks, radios and enablement, `desktop/shared/menu-intents.ts`) and `app.popupMenu` (the Windows ≡ button, Alt and F10), events `app.menuIntent` (`oneOf(MENU_INTENTS)`) and `app.windowState` (`{ fullScreen }`); the bridge carries `platform` for the title bar row.
+
 - **Validation.**
   - `desktop/shared/guard.ts` holds about 100 lines of combinators: `str(max)`, `uuid`, `int`, `bytes(max)`, `oneOf`, `opt`, `arr(max)`, `obj` (which rejects unknown keys), and `Infer<>`.
   - They run **in main only**, the one trust boundary. The worker trusts main, and the renderer trusts replies, so the renderer bundle doesn't grow.
