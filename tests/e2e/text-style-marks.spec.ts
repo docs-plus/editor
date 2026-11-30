@@ -11,6 +11,7 @@ import {
 } from "@/lib/text-style-tokens";
 
 import { resolveRgb, setTheme } from "./helpers/a11y";
+import { dispatchClipboardEvent } from "./helpers/clipboard-event";
 import { EditorPage } from "./helpers/editor-page";
 
 const SCREENS = ".superpowers/screens-C";
@@ -67,37 +68,21 @@ async function openDoc(page: Page) {
 
 /** Dispatches a real `paste` event carrying `html` on the editor. */
 async function pasteHtml(page: Page, html: string) {
-  await page.evaluate((value) => {
-    const data = new DataTransfer();
-    data.setData("text/html", value);
-    data.setData(
-      "text/plain",
+  const plain = await page.evaluate(
+    (value) =>
       new DOMParser().parseFromString(value, "text/html").body.textContent ??
-        "",
-    );
-    document.querySelector(".tiptap")?.dispatchEvent(
-      new ClipboardEvent("paste", {
-        clipboardData: data,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-  }, html);
+      "",
+    html,
+  );
+  await dispatchClipboardEvent(page, "paste", {
+    "text/html": html,
+    "text/plain": plain,
+  });
 }
 
 /** ProseMirror's own clipboard HTML for the current selection. */
 async function copySelectionHtml(page: Page): Promise<string> {
-  return page.evaluate(() => {
-    const data = new DataTransfer();
-    document.querySelector(".tiptap")?.dispatchEvent(
-      new ClipboardEvent("copy", {
-        clipboardData: data,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-    return data.getData("text/html");
-  });
+  return (await dispatchClipboardEvent(page, "copy"))["text/html"] ?? "";
 }
 
 /** Caret at the end of the last paragraph of a two-block doc. */
@@ -156,9 +141,13 @@ test.describe("text style marks", () => {
         .locator(".tiptap p")
         .nth(2)
         .evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
-      expect(sizes.map((s) => +(s / base).toFixed(3))).toEqual([
-        0.75, 0.875, 1.25, 1.5,
-      ]);
+      // Within 0.005: Gecko's computed sizes round to a different
+      // sub-pixel step than Chromium's (0.876 of the base, not 0.875).
+      const ratios = sizes.map((size) => size / base);
+      expect(ratios).toHaveLength(4);
+      for (const [i, ratio] of [0.75, 0.875, 1.25, 1.5].entries()) {
+        expect(ratios[i]).toBeCloseTo(ratio, 2);
+      }
 
       mkdirSync(SCREENS, { recursive: true });
       await page

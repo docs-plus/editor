@@ -35,7 +35,11 @@ async function openEditorAsNewVisitor(page: Page): Promise<void> {
 }
 
 test.describe("System theme", () => {
-  test("new visitor, OS dark: dark from the first frame", async ({ page }) => {
+  test("new visitor, OS dark: dark from the first frame", async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== "chromium", "CDP only (CPU throttle)");
     const messages: string[] = [];
     page.on("console", (message) => messages.push(message.text()));
     await page.addInitScript(() => {

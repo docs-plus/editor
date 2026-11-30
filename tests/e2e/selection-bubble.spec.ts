@@ -19,6 +19,7 @@ import {
   resolveRgb,
   setTheme,
 } from "./helpers/a11y";
+import { dispatchClipboardEvent } from "./helpers/clipboard-event";
 import { EditorPage } from "./helpers/editor-page";
 import { CHUNK_MARKERS, holdChunk, interceptChunk } from "./helpers/lazy-chunk";
 import { listenerCounts } from "./helpers/listener-counts";
@@ -1566,17 +1567,7 @@ const marksOn = (page: Page, needle: string) =>
 
 /** Pastes `text` as plain text through a real paste event on the editor. */
 const pasteText = (page: Page, value: string) =>
-  page.evaluate((text) => {
-    const data = new DataTransfer();
-    data.setData("text/plain", text);
-    window.__tiptap_editor?.view.dom.dispatchEvent(
-      new ClipboardEvent("paste", {
-        clipboardData: data,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-  }, value);
+  dispatchClipboardEvent(page, "paste", { "text/plain": value });
 
 test.describe("bubble link handoff and pills (spec §7.2, §7.5)", () => {
   test("click link and paste at once keeps the selected text", async ({

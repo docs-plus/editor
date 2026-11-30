@@ -5,6 +5,7 @@ import { expect, type Page, test } from "@playwright/test";
 import {
   contrastRatio,
   expectNoSeriousA11yViolations,
+  GECKO_ROLE_CRASH,
   resolveRgb,
   setTheme,
 } from "./helpers/a11y";
@@ -688,7 +689,9 @@ test.describe("palette design pass (§7, §8)", () => {
 
   test("rows: leading icons and chips, bare colour names, reasons on a second line, Suggested once", async ({
     page,
+    browserName,
   }) => {
+    test.skip(browserName === "firefox", GECKO_ROLE_CRASH);
     await openDoc(page);
     // A remembered bundle and a selection: Repeat is suggested here.
     await select(page, "alpha");
@@ -819,6 +822,7 @@ test.describe("palette design pass (§7, §8)", () => {
 
 test.describe("palette accessibility", () => {
   test.skip(process.env.PALETTE_BUDGET === "1", "budget run only");
+  test.skip(({ browserName }) => browserName === "firefox", GECKO_ROLE_CRASH);
 
   for (const theme of ["light", "dark"] as const) {
     test(`open palette and save view have no serious axe violations (${theme})`, async ({

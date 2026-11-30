@@ -201,11 +201,18 @@ test.describe("outline overlay below 950px", () => {
       document.activeElement?.getBoundingClientRect().toJSON(),
     );
     expect(focused.top).toBeGreaterThanOrEqual(toolbarBottom);
-    // The outline header is not under the toolbar either.
-    const header = await dialog(page)
-      .locator(".toc-sidebar-header")
-      .boundingBox();
-    expect(header?.y ?? 0).toBeGreaterThanOrEqual(toolbarBottom);
+    // The outline's box is not under the toolbar either, nor its header
+    // unless revealing the item scrolled the list (then the list clips it:
+    // Gecko lays the page out taller, so a later heading is active there).
+    const list = dialog(page).locator(".toc-sidebar");
+    const box = await list.boundingBox();
+    expect(box?.y ?? 0).toBeGreaterThanOrEqual(toolbarBottom);
+    if ((await list.evaluate((el) => el.scrollTop)) === 0) {
+      const header = await dialog(page)
+        .locator(".toc-sidebar-header")
+        .boundingBox();
+      expect(header?.y ?? 0).toBeGreaterThanOrEqual(toolbarBottom);
+    }
   });
 
   test("keyboard: View menu opens it, focus is inside, axe passes", async ({
