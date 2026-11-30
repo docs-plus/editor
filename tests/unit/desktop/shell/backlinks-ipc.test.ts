@@ -1,7 +1,7 @@
 /**
  * Linked from's read (LK4) over the packaged app's library path, minus
  * Electron: `RpcLibraryIndex.backlinks` → `createIpcLibraryCall` → main's
- * `index.backlinks` guard and forwarding → the engine on `bun:sqlite`.
+ * `index.linkedFrom` guard and forwarding → the engine on `bun:sqlite`.
  * Rows come back as the port's `Backlink`, with the source's title and
  * section heading; a key that isn't 32 hex characters never reaches
  * storage.
@@ -100,23 +100,27 @@ function linkFrom(library: Library, heading: string | null) {
 test("reads backlinks through main's guard as the port's rows", async () => {
   const { library, index, seen } = await setup();
   const id = linkFrom(library, "Decisions");
-  expect(await index.backlinks(TARGET)).toEqual([
-    {
-      srcDocId: id,
-      srcTitle: "Board notes",
-      srcTocId: "h1",
-      srcHeading: "Decisions",
-      text: "the budget",
-      context: "Travel follows the budget for Q4.",
-    },
-  ]);
-  expect(seen).toContain("index.backlinks");
+  expect(await index.backlinks(TARGET)).toEqual({
+    links: [
+      {
+        srcDocId: id,
+        srcTitle: "Board notes",
+        srcTocId: "h1",
+        srcHeading: "Decisions",
+        text: "the budget",
+        context: "Travel follows the budget for Q4.",
+      },
+    ],
+    documents: 1,
+    capped: false,
+  });
+  expect(seen).toContain("index.linkedFrom");
 });
 
 test("a link before the first heading has no section", async () => {
   const { library, index } = await setup();
   linkFrom(library, null);
-  const [row] = await index.backlinks(TARGET);
+  const [row] = (await index.backlinks(TARGET)).links;
   expect(row?.srcTocId).toBeNull();
   expect(row?.srcHeading).toBeNull();
 });

@@ -14,7 +14,11 @@ import {
   findTagByName,
   MAX_TAGS_PER_DOC,
 } from "@/lib/library/tag-rules";
-import type { Backlink, BacklinkSource } from "@/lib/platform/backlinks";
+import {
+  type BacklinkPage,
+  type BacklinkSource,
+  MAX_BACKLINKS,
+} from "@/lib/platform/backlinks";
 import type {
   DocumentEntry,
   FolderEntry,
@@ -398,12 +402,13 @@ export class MemoryDocumentIndex implements LibraryIndex, BacklinkSource {
     if (this.current.ready) this.publish("change");
   }
 
-  async backlinks(linkKey: string): Promise<readonly Backlink[]> {
+  async backlinks(linkKey: string): Promise<BacklinkPage> {
     await Promise.resolve();
-    const live = [...this.items].sort(
-      (a, b) => (b.openedAt ?? -1) - (a.openedAt ?? -1),
-    );
-    return live.flatMap((doc) =>
+    // Never-opened sources last, as the engine orders them.
+    const live = [...this.items]
+      .filter((doc) => doc.linkKey !== linkKey)
+      .sort((a, b) => (b.openedAt ?? -1) - (a.openedAt ?? -1));
+    const all = live.flatMap((doc) =>
       (this.links.get(doc.id) ?? [])
         .filter((link) => link.targetKey === linkKey)
         .map((link) => ({
@@ -415,6 +420,11 @@ export class MemoryDocumentIndex implements LibraryIndex, BacklinkSource {
           context: link.context,
         })),
     );
+    return {
+      links: all.slice(0, MAX_BACKLINKS),
+      documents: new Set(all.map((link) => link.srcDocId)).size,
+      capped: all.length > MAX_BACKLINKS,
+    };
   }
 
   markOpened(id: string): void {

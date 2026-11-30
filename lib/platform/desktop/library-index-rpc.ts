@@ -57,7 +57,7 @@ import {
   findTagByName,
   MAX_TAGS_PER_DOC,
 } from "@/lib/library/tag-rules";
-import type { Backlink } from "@/lib/platform/backlinks";
+import type { Backlink, BacklinkPage } from "@/lib/platform/backlinks";
 import type {
   DocumentEntry,
   DocumentIndexEventType,
@@ -110,7 +110,7 @@ export type LibraryOp =
   | "snippets"
   | "searchTitles"
   | "searchHeadings"
-  | "backlinks"
+  | "linkedFrom"
   | "flush";
 
 export type LibraryCall = <K extends LibraryOp>(
@@ -134,7 +134,7 @@ export async function fetchLibraryLoad(
   return { sidebar, trash, placeViews };
 }
 
-type BacklinkRow = StorageOps["backlinks"]["result"][number];
+type BacklinkRow = StorageOps["linkedFrom"]["result"]["rows"][number];
 
 const textOf = (value: unknown): string =>
   typeof value === "string" ? value : "";
@@ -513,9 +513,13 @@ export class RpcLibraryIndex implements LibraryIndex {
    * The documents linking to `linkKey` (Linked from, LK4): the derived
    * `links` rows with each source's title and section heading.
    */
-  async backlinks(linkKey: string): Promise<Backlink[]> {
-    const rows = await this.call("backlinks", { linkKey });
-    return rows.map(toBacklink);
+  async backlinks(linkKey: string): Promise<BacklinkPage> {
+    const page = await this.call("linkedFrom", { linkKey });
+    return {
+      links: page.rows.map(toBacklink),
+      documents: page.documents,
+      capped: page.capped,
+    };
   }
 
   // ── DocumentIndex ───────────────────────────────────────────────────

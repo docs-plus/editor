@@ -49,7 +49,7 @@ export const IPC_LIBRARY_CHANNELS = {
   searchTitles: "index.searchTitles",
   searchHeadings: "index.searchHeadings",
   // LK4: Linked from.
-  backlinks: "index.backlinks",
+  linkedFrom: "index.linkedFrom",
   flush: "doc.flush",
 } as const satisfies Record<LibraryOp, CallChannel>;
 

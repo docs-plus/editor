@@ -61,7 +61,7 @@ const LIBRARY_OPS: ReadonlySet<string> = new Set<LibraryOp>([
   "snippets",
   "searchTitles",
   "searchHeadings",
-  "backlinks",
+  "linkedFrom",
   "flush",
 ]);
 
