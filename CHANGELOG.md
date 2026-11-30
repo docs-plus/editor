@@ -9,6 +9,21 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: share deep links keep their server (seam S5b)
+
+- **Sharing:** `lib/sharing/deep-link.ts` reads and writes
+  `tinydocy://open?server=<host>&id=<share_id>#e=…`, the link the `/s/`
+  page will hand to the app (post-v1 roadmap S5b). The server is part of
+  the result: a link naming any host but the build's default
+  (`tiny.docs.plus`) becomes `other_server` ("TinyDocy can't open links
+  from other servers yet") and is never joined against the default
+  server. The fragment goes through the S1b parser.
+- **Desktop:** the `argv` and `open-url` filter accepts these links as an
+  `openShare` intent instead of refusing them. Joining is P4.5, so for now
+  the app only comes forward, as for any other link it can't open yet.
+- **Tests:** unit cases and seeded property runs (format and parse round
+  trip; only the default host ever joins), and launch-args cases.
+
 ### Sharing: one tolerant link-fragment parser (seam S1b)
 
 - **Sharing:** `lib/sharing/link.ts` reads and writes the share link
