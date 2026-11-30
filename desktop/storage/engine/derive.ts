@@ -19,7 +19,7 @@
  * Authorisation (SEC-003) is main's: it forwards a call only for a document
  * it gave that renderer to derive, or one that renderer holds.
  */
-import { type LoadedContent, load } from "./content";
+import { load } from "./content";
 import type { SqliteDriver } from "./driver";
 import { StorageError } from "./errors";
 import { titleKey } from "./format-2";
@@ -240,11 +240,22 @@ export function nextStale(
 
 /**
  * One document for the derive queue (offline revision §4.3): its id, its
- * `head_seq` and its stored content, read together, so rows derived from
- * that content may claim `atSeq`. Nothing is claimed: the queue only reads.
+ * `head_seq` and its stored content. Nothing is claimed: the queue only
+ * reads.
  */
-export type DeriveJob = LoadedContent & { docId: string; atSeq: number };
+export type DeriveJob = {
+  docId: string;
+  atSeq: number;
+  snapshot: Uint8Array | null;
+  updates: Uint8Array[];
+};
 
+/**
+ * The next job, or null. `head_seq` and the content are one consistent
+ * read: the storage worker runs one request at a time, synchronously, on
+ * its one connection, so no append can land between the two reads, and
+ * rows derived from that content may claim `atSeq`.
+ */
 export function nextDeriveJob(
   db: SqliteDriver,
   skip: (docId: string) => boolean,
@@ -254,7 +265,8 @@ export function nextDeriveJob(
   const atSeq = Number(
     scalar(db, "SELECT head_seq FROM docs WHERE id = ?", docId),
   );
-  return { docId, atSeq, ...load(db, docId) };
+  const { snapshot, updates } = load(db, docId);
+  return { docId, atSeq, snapshot, updates };
 }
 
 /**
