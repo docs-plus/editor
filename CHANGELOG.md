@@ -13,17 +13,20 @@ since the previous tag.
 
 #### Changed
 
-- **Markdown paste:** the cost estimate charges each delimiter the rest
-  of its run, which is what marked's emphasis and link tokenizers scan,
-  instead of the whole run. Long paragraphs and table cells full of
-  `code` and **bold** no longer count as an attack: the architecture
-  spec's first 64 KiB drops from 98% of `MARKDOWN_PASTE_MAX_COST` to
-  61%, and every spec from 35–40%. The cap is unchanged; its worst shape
-  (unmatched `_` or `*` spread through a paragraph) now parses in 23 ms
-  in Chromium, inside its 25 ms target (12 ms before).
+- **Markdown paste:** the cost estimate charges a delimiter that doesn't
+  pair (`` ` ``, `<`, `[`, `|`, `@` …) the rest of its run, which is what
+  marked scans from it, instead of the whole run. Emphasis, strike and
+  highlight delimiters (`*`, `_`, `~`, `=`) keep the whole-run charge,
+  because a matched pair re-lexes what it holds. Long paragraphs and table
+  cells full of `code`, links and HTML no longer count as an attack: the
+  architecture spec's first 64 KiB drops from 98% of
+  `MARKDOWN_PASTE_MAX_COST` to 68%, and no spec is above that. The cap is
+  unchanged, and its worst shape (nested emphasis pairs) is admitted at
+  the same size as before: 18 ms in Chromium.
 - **Tests:** the spec paste test names the file, its cost and its share
-  of the cap when a spec outgrows it, and two more adversarial shapes
-  (unmatched delimiters ahead of a long tail) guard the new charge.
+  of the cap when a spec outgrows it, and five adversarial shapes, each
+  one run under 8,000 characters searched up to just under the cap, are
+  admitted and timed (nested pairs in the wrong order among them).
 
 ### Tiptap 3.35.1, with the patches carried over
 
