@@ -17,6 +17,15 @@ export const PAGE_WIDTH_INTENTS = [
   "page.width.full",
 ] as const;
 
+/** View › Font ▸ (preferences §4.5), as `PAGE_FONTS` in `lib/prefs/schema.ts`. */
+export const PAGE_FONT_INTENTS = [
+  "page.font.default",
+  "page.font.sans",
+  "page.font.serif",
+  "page.font.mono",
+  "page.font.legible",
+] as const;
+
 export const MENU_INTENTS = [
   // File
   "doc.new",
@@ -31,6 +40,7 @@ export const MENU_INTENTS = [
   "outline.toggle",
   "toolbar.simple.toggle",
   ...PAGE_WIDTH_INTENTS,
+  ...PAGE_FONT_INTENTS,
   "text.larger",
   "text.smaller",
   "text.reset",
@@ -41,6 +51,15 @@ export type MenuIntent = (typeof MENU_INTENTS)[number];
 
 export const MENU_PAGE_WIDTHS = ["narrow", "standard", "wide", "full"] as const;
 export type MenuPageWidth = (typeof MENU_PAGE_WIDTHS)[number];
+
+export const MENU_PAGE_FONTS = [
+  "default",
+  "sans",
+  "serif",
+  "mono",
+  "legible",
+] as const;
+export type MenuPageFont = (typeof MENU_PAGE_FONTS)[number];
 
 /** The focused window's state the menu mirrors. Every field is optional. */
 export type MenuState = {
@@ -57,6 +76,8 @@ export type MenuState = {
   canImport?: boolean;
   /** The width the Page Width radios show; absent in `classic` (none checked). */
   pageWidth?: MenuPageWidth;
+  /** The font the Font radios show; absent in `classic` (none checked). */
+  pageFont?: MenuPageFont;
   /** Text size in px, for the limits of Larger and Smaller. */
   textSize?: number;
   /** The text-size ladder's ends (`TEXT_SIZES` in `lib/prefs/schema.ts`). */

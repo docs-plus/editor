@@ -76,6 +76,25 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
 }
 
+// Design review (P2.9c-2's rest): the styles and the Adjust disclosure,
+// light and dark, only with PAGE_UI_SHOTS_DIR (the phone sheet's own
+// shots below show the four styles at 390 px).
+test.describe("design shots: styles and Adjust", () => {
+  for (const dark of [false, true]) {
+    const theme = dark ? "dark" : "light";
+    test(`popover with Adjust open (${theme})`, async ({ page }) => {
+      test.skip(!SHOTS, "set PAGE_UI_SHOTS_DIR=<dir>");
+      await open(page, "new", { dark });
+      const dialog = await openPopover(page);
+      await dialog.getByRole("radio", { name: "Comfortable reading" }).click();
+      await dialog
+        .getByRole("button", { name: "Adjust font and spacing" })
+        .click();
+      await shot(page, `popover-adjust-${theme}`);
+    });
+  }
+});
+
 test.describe("⋯ › Page width", () => {
   test("is the first item of View; a pick applies at once and is kept", async ({
     page,
@@ -199,6 +218,10 @@ test.describe("Page popover", () => {
       "For tables and wide images.",
     );
 
+    // Spacing sits under "Adjust font and spacing" (P2.9c-2).
+    await dialog
+      .getByRole("button", { name: "Adjust font and spacing" })
+      .click();
     const spacing = dialog.getByRole("radiogroup", { name: "Spacing" });
     await spacing.getByRole("radio", { name: "Relaxed" }).click();
     await expect(html(page)).toHaveAttribute("data-spacing", "relaxed");
@@ -217,6 +240,56 @@ test.describe("Page popover", () => {
     await expect(html(page)).not.toHaveAttribute("data-page-width", /.*/);
     await expect(html(page)).not.toHaveAttribute("data-spacing", /.*/);
     await expect(dialog.getByRole("radio", { name: "Default" })).toBeChecked();
+  });
+
+  test("a style sets every knob, and a bundled font loads only once chosen", async ({
+    page,
+  }) => {
+    const fonts: string[] = [];
+    page.on("request", (request) => {
+      if (/\.woff2(\?|$)/.test(request.url())) fonts.push(request.url());
+    });
+    await open(page, "new");
+    const dialog = await openPopover(page);
+    // Default (Arial) needs no bundled face.
+    expect(
+      fonts.filter((url) => /source-serif|atkinson|jetbrains/.test(url)),
+    ).toEqual([]);
+
+    await dialog.getByRole("radio", { name: "Comfortable reading" }).click();
+    await expect(html(page)).toHaveAttribute("data-page-style", "comfortable");
+    await expect(html(page)).toHaveAttribute("data-page-font", "serif");
+    await expect(html(page)).toHaveAttribute("data-text-size", "18");
+    await expect(html(page)).toHaveAttribute("data-page-width", "narrow");
+    await expect(html(page)).toHaveAttribute("data-spacing", "relaxed");
+    const paragraph = page.locator(".tiptap p").first();
+    await expect
+      .poll(() => paragraph.evaluate((p) => getComputedStyle(p).fontFamily))
+      .toMatch(/^"Source Serif 4 Variable"/);
+    await expect
+      .poll(() => fonts.some((url) => /source-serif/.test(url)))
+      .toBe(true);
+
+    await dialog.getByRole("radio", { name: "High legibility" }).click();
+    await expect(html(page)).toHaveAttribute("data-letters", "wider");
+    // WCAG 1.4.12: 0.12 em letters and 0.16 em words at 20 px.
+    const spacing = await paragraph.evaluate((p) => {
+      const style = getComputedStyle(p);
+      return [style.letterSpacing, style.wordSpacing];
+    });
+    expect(spacing).toEqual(["2.4px", "3.2px"]);
+    await shot(page, "popover-legible-light");
+
+    await dialog
+      .getByRole("button", { name: "Adjust font and spacing" })
+      .click();
+    await dialog.getByLabel("Font").selectOption("mono");
+    await expect(html(page)).toHaveAttribute("data-page-font", "mono");
+    await expect(
+      dialog.getByRole("radio", { name: "High legibility · Custom" }),
+    ).toBeChecked();
+    // The web has no Settings dialog yet (W13): no "Page settings…".
+    await expect(dialog.getByText("Page settings…")).toHaveCount(0);
   });
 
   test("the stepper names its limit and keeps focus there", async ({

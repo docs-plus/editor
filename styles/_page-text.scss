@@ -83,6 +83,35 @@ $spacings: (
   }
 }
 
+// Font (§2.1 row 9, §5.13): the bundled faces (`page-text-styles.ts`
+// declares them) with the stacks they fall back to.
+:root[data-page-font="serif"] {
+  --page-font: "Source Serif 4 Variable", Georgia, "Times New Roman", serif;
+}
+:root[data-page-font="mono"] {
+  --page-font:
+    "JetBrains Mono Variable", ui-monospace, Menlo, Consolas, monospace;
+}
+:root[data-page-font="legible"] {
+  --page-font: "Atkinson Hyperlegible Next Variable", Verdana, sans-serif;
+}
+// Sans is Inter, which `next/font` names in `--font-sans` on <body>: the
+// variable is set there, where that name resolves.
+:root[data-page-font="sans"] body {
+  --page-font: var(--font-sans), Inter, system-ui, sans-serif;
+}
+
+// Letter spacing (row 11, Q3): Wider is WCAG 1.4.12's letter and word
+// spacing.
+:root[data-letters="wide"] {
+  --page-letter: 0.05em;
+  --page-word: 0.08em;
+}
+:root[data-letters="wider"] {
+  --page-letter: 0.12em;
+  --page-word: 0.16em;
+}
+
 // Today's line heights for list items and headings, and headings in pt
 // (twelfths of 16 px) at any browser text size (a real selector, so it
 // outranks the Default variables on `:root`).
@@ -110,6 +139,8 @@ $spacings: (
 #{$paged} .tiptap.ProseMirror {
   font-family: var(--page-font);
   font-size: var(--page-size);
+  letter-spacing: var(--page-letter, normal);
+  word-spacing: var(--page-word, normal);
 
   p {
     line-height: var(--page-leading);

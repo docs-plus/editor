@@ -6,6 +6,7 @@ import {
   useCallback,
   useId,
   useRef,
+  useState,
   useSyncExternalStore,
 } from "react";
 
@@ -18,6 +19,9 @@ import {
 } from "@/lib/prefs/page-choices";
 import {
   CLASSIC_LINE,
+  FONT_LABELS,
+  FONT_ORDER,
+  LETTER_LABELS,
   NOT_SAVED_LINE,
   SCOPE_LINE,
   SPACING_LABELS,
@@ -28,8 +32,10 @@ import { isReadingMode, setReadingMode } from "@/lib/prefs/reading-mode";
 import {
   CLASSIC_TEXT_SIZE,
   effectivePage,
+  LETTER_SPACINGS,
   PAGE_STYLE_IDS,
   PAGE_WIDTHS,
+  type PageFont,
   type PageStyleId,
   SPACINGS,
   TEXT_SIZES,
@@ -44,6 +50,18 @@ const REMEMBER = process.env.NEXT_PUBLIC_REMEMBER_CHOICES !== "0";
 
 const STYLE_COPY: Record<PageStyleId, { label: string; hint: string }> = {
   default: { label: "Default", hint: "Balanced for reading and writing." },
+  comfortable: {
+    label: "Comfortable reading",
+    hint: "Larger text, shorter lines, more space.",
+  },
+  compact: {
+    label: "Compact",
+    hint: "More on screen. Good for tables and long lists.",
+  },
+  legible: {
+    label: "High legibility",
+    hint: "Clear letter shapes, large text and extra spacing.",
+  },
 };
 
 const WIDTH_OPTIONS = PAGE_WIDTHS.map(
@@ -52,6 +70,24 @@ const WIDTH_OPTIONS = PAGE_WIDTHS.map(
 const SPACING_OPTIONS = SPACINGS.map(
   (spacing) => [spacing, SPACING_LABELS[spacing]] as const,
 );
+const LETTER_OPTIONS = LETTER_SPACINGS.map(
+  (letters) => [letters, LETTER_LABELS[letters]] as const,
+);
+
+type SettingsOpener = {
+  invoke(channel: "settings.open", args: { pane: "page" }): unknown;
+};
+
+/**
+ * "Page settings…" (§4.3): the desktop app opens Settings › Page. The web
+ * has no Settings dialog until W13, so the link is desktop-only.
+ */
+function pageSettingsOpener(): (() => void) | null {
+  const bridge = (window as { tinydocy?: SettingsOpener }).tinydocy;
+  return bridge
+    ? () => void bridge.invoke("settings.open", { pane: "page" })
+    : null;
+}
 const SMALLEST = TEXT_SIZES[0];
 const LARGEST = TEXT_SIZES[TEXT_SIZES.length - 1];
 
@@ -230,6 +266,9 @@ export function PagePanel({
   const outline = useOutline(editor);
   const knobs = effectivePage(page);
   const classic = page.style === "classic";
+  // Settings shows every row; the popover keeps the rarer ones folded.
+  const [adjustOpen, setAdjustOpen] = useState(scope !== undefined);
+  const [pageSettings] = useState(() => (scope ? null : pageSettingsOpener()));
   const custom = !classic && Object.keys(page).length > 1;
   const width = pageWidthOf(page);
   const ids = {
@@ -239,6 +278,10 @@ export function PagePanel({
     widthHint: useId(),
     spacing: useId(),
     spacingHint: useId(),
+    adjust: useId(),
+    font: useId(),
+    letters: useId(),
+    lettersHint: useId(),
     outline: useId(),
     outlineHint: useId(),
     reading: useId(),
@@ -312,20 +355,70 @@ export function PagePanel({
         />
       </Field>
 
-      <Field
-        labelId={ids.spacing}
-        hintId={ids.spacingHint}
-        label="Spacing"
-        hint="Space between lines and paragraphs."
+      <button
+        type="button"
+        className="page-adjust"
+        aria-expanded={adjustOpen}
+        aria-controls={adjustOpen ? ids.adjust : undefined}
+        onClick={() => setAdjustOpen(!adjustOpen)}
       >
-        <Segmented
-          labelledBy={ids.spacing}
-          describedBy={ids.spacingHint}
-          value={knobs?.spacing ?? null}
-          options={SPACING_OPTIONS}
-          onChange={(next) => choosePageKnob("spacing", next)}
-        />
-      </Field>
+        <span aria-hidden="true" className="page-adjust-mark">
+          {adjustOpen ? "▾" : "▸"}
+        </span>
+        Adjust font and spacing
+      </button>
+      {adjustOpen ? (
+        <div id={ids.adjust} className="page-adjust-body">
+          <Field labelId={ids.font} label="Font">
+            <select
+              className="page-select"
+              aria-labelledby={ids.font}
+              value={knobs?.font ?? ""}
+              onChange={(event) =>
+                choosePageKnob("font", event.target.value as PageFont)
+              }
+            >
+              {/* The previous look has no font of its own to show. */}
+              {knobs ? null : <option value="">Previous look</option>}
+              {FONT_ORDER.map((font) => (
+                <option key={font} value={font}>
+                  {FONT_LABELS[font]}
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          <Field
+            labelId={ids.spacing}
+            hintId={ids.spacingHint}
+            label="Spacing"
+            hint="Space between lines and paragraphs."
+          >
+            <Segmented
+              labelledBy={ids.spacing}
+              describedBy={ids.spacingHint}
+              value={knobs?.spacing ?? null}
+              options={SPACING_OPTIONS}
+              onChange={(next) => choosePageKnob("spacing", next)}
+            />
+          </Field>
+
+          <Field
+            labelId={ids.letters}
+            hintId={ids.lettersHint}
+            label="Letter spacing"
+            hint="Space between letters and words. Wider can help some readers with dyslexia."
+          >
+            <Segmented
+              labelledBy={ids.letters}
+              describedBy={ids.lettersHint}
+              value={knobs?.letters ?? null}
+              options={LETTER_OPTIONS}
+              onChange={(next) => choosePageKnob("letters", next)}
+            />
+          </Field>
+        </div>
+      ) : null}
 
       {scope ? null : <hr className="page-separator" />}
 
@@ -364,6 +457,16 @@ export function PagePanel({
           />
         </Field>
       )}
+      {pageSettings ? (
+        <Button
+          variant="link"
+          size="sm"
+          className="page-settings-link"
+          onClick={pageSettings}
+        >
+          Page settings…
+        </Button>
+      ) : null}
     </div>
   );
 }

@@ -109,6 +109,12 @@ test("View › Text Size, Page Width and Reading Mode reach the page", async () 
     .poll(async () => (await menuItem(launched, "page.width.wide"))?.checked)
     .toBe(true);
 
+  await clickMenu(launched, "page.font.serif");
+  await expect(html).toHaveAttribute("data-page-font", "serif");
+  await expect
+    .poll(async () => (await menuItem(launched, "page.font.serif"))?.checked)
+    .toBe(true);
+
   await clickMenu(launched, "reading.toggle");
   await expect(html).toHaveAttribute("data-reading", "");
   await expect

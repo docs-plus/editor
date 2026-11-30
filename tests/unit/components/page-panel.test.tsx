@@ -99,6 +99,16 @@ afterEach(async () => {
   resetModules();
 });
 
+const adjustButton = (panel: HTMLElement) =>
+  [...panel.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes("Adjust font and spacing"),
+  ) as HTMLButtonElement;
+
+async function openAdjust(panel: HTMLElement) {
+  const toggle = adjustButton(panel);
+  if (toggle.getAttribute("aria-expanded") !== "true") await click(toggle);
+}
+
 describe("Page panel", () => {
   it("in classic: the previous-look line, 15 px and nothing selected", async () => {
     localStorage.setItem("tinydocy-look", "classic");
@@ -108,7 +118,10 @@ describe("Page panel", () => {
     expect(panel.querySelector("output")?.textContent).toBe("15 px");
     expect(checked(named(panel, "radiogroup", "Style"))).toEqual([]);
     expect(checked(named(panel, "radiogroup", "Width"))).toEqual([]);
+    await openAdjust(panel);
     expect(checked(named(panel, "radiogroup", "Spacing"))).toEqual([]);
+    expect(checked(named(panel, "radiogroup", "Letter spacing"))).toEqual([]);
+    expect(panel.querySelector("select")?.value).toBe("");
   });
 
   it("A+ leaves classic for Default at 16 px", async () => {
@@ -168,10 +181,61 @@ describe("Page panel", () => {
   it("spacing is a radiogroup that applies at once", async () => {
     localStorage.setItem("tinydocy-look", "new");
     const panel = await render();
+    expect(panel.textContent).not.toContain("Letter spacing");
+    await openAdjust(panel);
     const spacing = named(panel, "radiogroup", "Spacing");
     expect(checked(spacing)).toEqual(["Normal"]);
     await click(radio(spacing, "Relaxed"));
     expect(html.getAttribute("data-spacing")).toBe("relaxed");
+  });
+
+  it("Adjust font and spacing: Font and Letter spacing apply at once", async () => {
+    localStorage.setItem("tinydocy-look", "new");
+    const panel = await render();
+    const toggle = adjustButton(panel);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const select = panel.querySelector("select") as HTMLSelectElement;
+    expect(select.value).toBe("default");
+    await act(async () => {
+      select.value = "serif";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(html.getAttribute("data-page-font")).toBe("serif");
+    const letters = named(panel, "radiogroup", "Letter spacing");
+    await click(radio(letters, "Wider"));
+    expect(html.getAttribute("data-letters")).toBe("wider");
+    expect(checked(named(panel, "radiogroup", "Style"))).toEqual([
+      "Default · Custom",
+    ]);
+  });
+
+  it("a style sets every knob: High legibility", async () => {
+    localStorage.setItem("tinydocy-look", "new");
+    const panel = await render();
+    await click(radio(named(panel, "radiogroup", "Style"), "High legibility"));
+    expect(html.getAttribute("data-page-style")).toBe("legible");
+    expect(html.getAttribute("data-text-size")).toBe("20");
+    expect(html.getAttribute("data-page-width")).toBe("narrow");
+    expect(html.getAttribute("data-spacing")).toBe("relaxed");
+    expect(html.getAttribute("data-page-font")).toBe("legible");
+    expect(html.getAttribute("data-letters")).toBe("wider");
+    expect(panel.querySelector("output")?.textContent).toBe("20 px");
+    await click(radio(named(panel, "radiogroup", "Style"), "Default"));
+    for (const name of [
+      "data-text-size",
+      "data-page-width",
+      "data-spacing",
+      "data-page-font",
+      "data-letters",
+    ])
+      expect(html.hasAttribute(name)).toBe(false);
+  });
+
+  it("Page settings… is the desktop app's only", async () => {
+    const panel = await render();
+    expect(panel.textContent).not.toContain("Page settings…");
   });
 
   it("reading mode is a switch; turning it on closes the surface", async () => {

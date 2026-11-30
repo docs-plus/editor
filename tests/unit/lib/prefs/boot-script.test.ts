@@ -42,6 +42,19 @@ const UI_PAYLOADS: Record<string, string | null> = {
     page: last({ style: "default", size: "20", width: "huge", spacing: 3 }),
   }),
   "unknown style reads as missing": ui({ page: last({ style: "comic" }) }),
+  // P2.9c-2: a style writes the knobs that differ from Default's.
+  "comfortable reading": ui({ page: last({ style: "comfortable" }) }),
+  compact: ui({ page: last({ style: "compact" }) }),
+  "high legibility": ui({ page: last({ style: "legible" }) }),
+  "a style's knob set back to Default's": ui({
+    page: last({ style: "legible", size: 16, letters: "normal" }),
+  }),
+  "font and letters on Default": ui({
+    page: last({ style: "default", font: "mono", letters: "wide" }),
+  }),
+  "bad font and letters drop": ui({
+    page: last({ style: "compact", font: "comic", letters: "huge" }),
+  }),
   "classic is never stored": ui({ page: last({ style: "classic" }) }),
   "a11y and switches": ui({
     a11y: last({ contrast: "more", motion: "reduce" }),
@@ -280,6 +293,8 @@ describe("boot script hash", () => {
   });
 
   it("stays small enough to inline in every response", () => {
-    expect(BOOT_SCRIPT.length).toBeLessThan(2_600);
+    // P2.9c-2's font and letter-spacing knobs and three styles took it
+    // from about 2,550 to 2,851 characters.
+    expect(BOOT_SCRIPT.length).toBeLessThan(3_000);
   });
 });
