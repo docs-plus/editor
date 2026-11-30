@@ -13,6 +13,35 @@ since the previous tag. An entry that changes the desktop app adds
 
 ## [Unreleased]
 
+### Onboarding OB4: the /download page and the private options (dark)
+
+#### Added
+
+- **Web, behind `NEXT_PUBLIC_PRODUCT_PAGES` (off):** `/download`, the
+  desktop app's page (brand design §4.2, = Q16): the hero with the
+  detected OS's download (Apple Silicon by default on a Mac, Intel
+  offered; phones are sent to My documents), the three proof points,
+  what stays on your computer, every build with its size and SHA-256
+  (each with a Copy button), how to verify a download and the official
+  sources, first-launch notes per OS, system requirements and the FAQ.
+  Server-rendered from `lib/desktop-release.json` (B3) at build time; the
+  hero works without JavaScript and swaps to one button after mount.
+  Before the first release it says the app isn't out yet. Its share
+  image is B7's. Off, `/download` is a 404 and nothing below appears.
+- **Web, same flag:** `PRIVATE_OPTIONS` in `site-config.ts` ("For private
+  documents, use My documents in your browser, or the TinyDocy desktop
+  app, which keeps everything on your computer."), shown after the
+  sandbox notice in the SEO intro (with both as links), in the /about
+  FAQ, `llms.txt` and the JSON-LD description.
+
+No change on tiny.docs.plus while the flag is off; editor chunk group
+unchanged.
+
+**Deploy:** none. Turning it on is the Gate 5 switch:
+`NEXT_PUBLIC_PRODUCT_PAGES=1` in `.env.production` (a build-time value),
+with `lib/desktop-release.json` from the first release and
+`NEXT_PUBLIC_SIGNING_PUBLISHER` once the signing name is decided.
+
 ### Product copy, the download share image and desktop JSON-LD (dark)
 
 #### Added
