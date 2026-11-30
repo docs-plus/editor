@@ -9,6 +9,52 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Page controls P2.9c-2: the Page popover and ⋯ › Page width
+
+The page engine (P2.9c-1) gets its on-screen controls on the web
+(preferences design §4.3–§4.7). Each change applies at once and is kept in
+this browser. Browsers that used TinyDocy before keep today's look until
+they change something; the first change says "Pages now use the new
+look." on the status pill, with Undo. Against `main` at `44d48d8` (clean
+builds, gzipped), the editor chunk group grows 11 B (394,540 →
+394,551 B). That is a D23 ledger line (`EDITOR_CHUNK_LEDGER_BYTES` 2,231
+→ 2,242 B): ⋯'s chunk now has two lazy loads, so its loaders move to a
+file of their own, and the editor's loader list names one more chunk. No
+editor code changes. The ⋯ menu group grows from 15,794 to 16,699 B, and
+the phone bar's chunk from 22,230 to 22,355 B. The Page popover is a new lazy
+chunk: 5,776 B of JS and 1,418 B of CSS from ⋯, or 10,750 B of JS from the
+phone's Aa sheet, which doesn't share ⋯'s modules. First-load CSS grows
+219 B (the skeleton's outline column for every size and width).
+
+#### Added
+
+- **Page:** ⋯ › View › Page width ▸ (Narrow, Standard, Wide, Full), the
+  app-wide width in the sandbox. Nothing is checked in the previous look.
+- **Page:** ⋯ › View › Page… opens the Page popover beside ⋯. It holds
+  Style, Text size (A− / A+, 14–32 px), Width, Spacing, Show the outline
+  (where it docks) and Reading mode. When a setting differs from the
+  style, the style reads "Default · Custom" and offers Reset to Default.
+  The popover is keyboard-only operable: the arrow keys move and choose in
+  each group, and Esc returns focus to ⋯. It loads with its own lazy chunk
+  and its own small React root, so the editor shell gets no host.
+- **Phone:** the Aa sheet has a Page row, which opens the same controls as
+  a sheet. There is no Width control below 640 px, where the page fills
+  the width.
+- **Page:** reading mode hides the toolbar, so an "Exit reading mode"
+  button shows at the top of the window (at the bottom on phones). It
+  takes focus when reading mode starts and gives focus back on exit.
+
+#### Changed
+
+- **Skeleton:** the loading page's outline column follows every text size
+  and width the controls can set, so it matches the live outline's
+  docking. Before, only the Default page's own size and width had a rule.
+- **Prefs:** `startPrefsRuntime()` starts once per page, so a control
+  used before the idle load starts the runtime itself. The store gains
+  `clearPage()`, which is the Undo for leaving the previous look.
+
+**Deploy:** none.
+
 ### Desktop storage: lock waits, and derived rows without the fsync
 
 Two Windows soak failures on #170 and #171, fixed in the engine.
