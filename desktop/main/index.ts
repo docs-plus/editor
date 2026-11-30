@@ -252,13 +252,14 @@ function start(): void {
   // "Open in New Window" from the library (`app.openWindow`): the same
   // checks as a link, with budgets of its own, per asking window, so
   // neither path (nor one window) can use up another's.
+  const openWindowMs = testHooks?.rateWindowMs ?? DEEP_LINK_WINDOW_MS;
   const openWindowLimiter = new FixedWindowLimiter(
     DEEP_LINK_WINDOWS,
-    DEEP_LINK_WINDOW_MS,
+    openWindowMs,
   );
   const openWindowProbeLimiter = new FixedWindowLimiter(
     DEEP_LINK_PROBES,
-    DEEP_LINK_WINDOW_MS,
+    openWindowMs,
   );
 
   const linkDeps = {

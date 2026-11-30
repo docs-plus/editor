@@ -282,9 +282,11 @@ function createDocs(page: Page, titles: string[]): Promise<string[]> {
 /** The document main opened a window for (`app.hello`). */
 const windowDoc = (page: Page) =>
   page.evaluate(async () => {
-    const hello = await (
-      window as unknown as { tinydocy: Bridge }
-    ).tinydocy.invoke("app.hello", {});
+    const t = (window as unknown as { tinydocy: Bridge & { build: string } })
+      .tinydocy;
+    // A valid hello (the preload answers it from its first one anyway).
+    const hello = await t.invoke("app.hello", { build: t.build });
+    if (!hello.ok) throw new Error(hello.error?.code);
     return (hello.value as { docId: string | null }).docId;
   });
 
@@ -299,7 +301,8 @@ const openWindow = (page: Page, docId: string) =>
   );
 
 test("Open in New Window opens the document in its own window, a few per window at most", async () => {
-  current = await launch();
+  // An hour-long budget window: the count below can't race the clock.
+  current = await launch({ env: { TINYDOCY_RATE_WINDOW_MS: "3600000" } });
   const launched = current;
   const page = await firstPage(launched.app);
   await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
@@ -323,7 +326,8 @@ test("Open in New Window opens the document in its own window, a few per window 
   // This window keeps its own document.
   await expect(titleHeading(page)).toHaveText("");
 
-  // Budget: 5 new windows per 10 s for each asking window (one used).
+  // Budget: 5 new windows per window of time for each asking window
+  // (one used above).
   const more = await createDocs(page, ["a", "b", "c", "d", "e"]);
   const answers = [];
   for (const id of more) answers.push(await openWindow(page, id));
