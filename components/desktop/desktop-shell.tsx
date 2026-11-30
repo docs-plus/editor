@@ -62,6 +62,7 @@ import { isMac } from "@/lib/shortcuts";
 
 import { BackupsHealth, useBackupsPill } from "./backups-health";
 import { DesktopTitlebar } from "./desktop-titlebar";
+import { ExportPill } from "./export-pill";
 import type { ImportProblem } from "./file-actions";
 import { revealLabel } from "./file-words";
 import type { OpenOutcome } from "./restore-version";
@@ -739,6 +740,7 @@ function ShellLayout({
         // same pill here (Undo after a move or a trash).
         <StatusPill placement="shell" />
       )}
+      <ExportPill chrome={chrome} />
     </div>
   );
 }

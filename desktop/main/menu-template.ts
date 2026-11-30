@@ -44,6 +44,8 @@ export type MenuDeps = {
   showAbout: () => void;
   /** Opens Settings (P2.9b), or brings it forward. */
   openSettings: () => void;
+  /** File › Export All… (UX §5.4): main's picker over the focused window. */
+  exportAll?: () => void;
 };
 
 const WIDTH_LABELS: Record<MenuPageWidth, string> = {
@@ -141,6 +143,15 @@ export function buildMenuTemplate(
         ...macOnly("Alt+Cmd+O"),
         enabled: state.canImport === true,
       }),
+      ...(deps.exportAll
+        ? [
+            {
+              label: mac ? "Export All…" : "Export all…",
+              id: "export.all",
+              click: () => deps.exportAll?.(),
+            },
+          ]
+        : []),
       separator,
       // One document per window until tabs arrive, so ⌘W closes the
       // window (UX §2.6: ⌘W on the last tab closes the window).

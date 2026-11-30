@@ -544,6 +544,16 @@ const healthCalls = {
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**
+ * File › Export All… in a document window (UX §5.4): main started it from
+ * the menu and sends `app.exportProgress` to that window, whose pill
+ * offers Cancel, then Show in Finder. No path crosses either way.
+ */
+const exportWindowCalls = {
+  "app.exportCancel": { req: obj({}), res: null },
+  "app.showExport": { req: obj({}), res: {} as { opened: boolean } },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
  * What the Settings window may call: it holds no document, so no `doc.*`,
  * `index.*` or window-chrome channel (main refuses the rest, `ipc.ts`).
  */
@@ -860,6 +870,7 @@ export const calls = {
   ...assetCalls,
   ...backupFolderCalls,
   ...healthCalls,
+  ...exportWindowCalls,
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;
@@ -951,6 +962,27 @@ export const events = {
    * picks one window and remembers the day).
    */
   "app.backupsPill": obj({}),
+  /**
+   * File › Export All… from this window: its progress, then its result
+   * (UX §5.4 "determinate progress in the pill, then a summary").
+   */
+  "app.exportProgress": obj({
+    running: bool,
+    done: int(),
+    total: int(),
+    folder: nullable(str(4096)),
+    result: nullable(
+      obj({
+        outcome: oneOf(["done", "cancelled", "failed"] as const),
+        exported: int(),
+        total: int(),
+        markdownFailed: int(),
+        failed: int(),
+        skipped: int(),
+        problem: nullable(oneOf(BACKUP_PROBLEMS)),
+      }),
+    ),
+  }),
 } as const satisfies Record<string, Guard<unknown>>;
 
 export type EventChannel = keyof typeof events;

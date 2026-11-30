@@ -59,7 +59,7 @@ import { QuitCoordinator } from "./quit-coordinator";
 import { FixedWindowLimiter } from "./rate-limit";
 import { OpenDocRegistry } from "./registry";
 import { hardenSession, openExternally } from "./session-hardening";
-import { createSettingsServices } from "./settings-services";
+import { createSettingsServices, startExportAll } from "./settings-services";
 import { SettingsWindow } from "./settings-window";
 import { installSpellcheckGuard } from "./spellcheck";
 import { StorageSupervisor } from "./storage-supervisor";
@@ -362,7 +362,67 @@ function start(): void {
       ),
     newWindow: () => windows.create(null),
     openSettings: () => settingsWindow.open(),
+    exportAll: (window) => void exportFromMenu(window),
   });
+
+  /** Export all's folder picker (UX §5.4), over `parent` when there is one. */
+  const pickExportFolder = async (parent: BrowserWindow | null) => {
+    const options: Electron.OpenDialogOptions = {
+      title: "Export All",
+      buttonLabel: "Export",
+      defaultPath: app.getPath("desktop"),
+      properties: ["openDirectory", "createDirectory"],
+    };
+    const result =
+      parent && !parent.isDestroyed()
+        ? await dialog.showOpenDialog(parent, options)
+        : await dialog.showOpenDialog(options);
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  };
+
+  /**
+   * File › Export All… (UX §5.4): the picker over the window the menu acts
+   * on, then progress to that window's pill until the export ends.
+   */
+  const exportFromMenu = async (window: BrowserWindow | null) => {
+    const target = window && windows.isOurs(window.id) ? window : null;
+    const started = await startExportAll({
+      exports: exportAll,
+      libraryDir: libraryDir(),
+      pick: () => pickExportFolder(target),
+      log: (event) => diagnostics.log(event),
+    });
+    if (started.problem) {
+      const options: Electron.MessageBoxOptions = {
+        type: "info",
+        message:
+          started.problem === "library"
+            ? "Choose a folder outside TinyDocy's library."
+            : "Choose a folder inside another folder, not the top of a disk.",
+        buttons: ["OK"],
+      };
+      if (target) await dialog.showMessageBox(target, options);
+      else await dialog.showMessageBox(options);
+      return;
+    }
+    if (started.started && target) followExport(target.id);
+  };
+
+  /** Sends the export's progress to one window, 4 times a second, then its result. */
+  const followExport = (windowId: number) => {
+    const send = () => {
+      const state = exportAll.status();
+      windows.get(windowId)?.webContents.send("app.exportProgress", {
+        ...state,
+        folder: state.folder === null ? null : displayPath(state.folder),
+      });
+      return state.running;
+    };
+    send();
+    const timer = setInterval(() => {
+      if (!send() || !windows.get(windowId)) clearInterval(timer);
+    }, 250);
+  };
 
   const files = createFileOps(
     electronFileOpsDeps(
@@ -429,20 +489,7 @@ function start(): void {
         return result.canceled ? null : result.filePaths;
       },
       exports: exportAll,
-      pickExportFolder: async () => {
-        const options: Electron.OpenDialogOptions = {
-          title: "Export All",
-          buttonLabel: "Export",
-          defaultPath: app.getPath("desktop"),
-          properties: ["openDirectory", "createDirectory"],
-        };
-        const parent = settingsWindow.get();
-        const result =
-          parent && !parent.isDestroyed()
-            ? await dialog.showOpenDialog(parent, options)
-            : await dialog.showOpenDialog(options);
-        return result.canceled ? null : (result.filePaths[0] ?? null);
-      },
+      pickExportFolder: () => pickExportFolder(settingsWindow.get()),
       restore: (paths) =>
         restoreFromBackup(paths, {
           fs: nodeFileOpsFs,
@@ -471,6 +518,16 @@ function start(): void {
     },
     log: (event, fields) => diagnostics.log(event, fields),
     onContentWrite: () => backups.noteChange(),
+    windowExport: {
+      cancel: () => exportAll.cancel(),
+      show: async () => {
+        const { folder } = exportAll.status();
+        if (!folder) return false;
+        diagnostics.log("reveal", { target: "export_all" });
+        if (!testHooks?.externalOpenLogOnly) shell.showItemInFolder(folder);
+        return true;
+      },
+    },
     backupHealth,
     revealBackup: async (windowId, docId) => {
       const found = await backups.mirrorDoc(docId);

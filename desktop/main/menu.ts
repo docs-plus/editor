@@ -35,6 +35,8 @@ export type AppMenuDeps = {
   newWindow: () => void;
   /** Opens Settings, or brings it forward (⌘,). */
   openSettings: () => void;
+  /** File › Export All…, over the window the menu acts on. */
+  exportAll?: (window: BrowserWindow | null) => void;
 };
 
 /** At most one menu rebuild per this many ms from `app.menuState`. */
@@ -111,6 +113,9 @@ export class AppMenu {
       send: (intent) => this.send(intent),
       newWindow: () => this.deps.newWindow(),
       openSettings: () => this.deps.openSettings(),
+      ...(this.deps.exportAll
+        ? { exportAll: () => this.deps.exportAll?.(this.deps.focusedWindow()) }
+        : {}),
       openHelp: (page) => {
         diagnostics.log("help_opened");
         if (testHooks?.externalOpenLogOnly) return;

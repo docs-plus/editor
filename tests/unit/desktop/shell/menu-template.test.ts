@@ -304,3 +304,26 @@ describe("contract guards", () => {
     expect(events["app.windowState"]({ fullScreen: true })).toBe(true);
   });
 });
+
+describe("File › Export All… (UX §5.4)", () => {
+  test("is there when main offers it, and asks main", () => {
+    let exports = 0;
+    const template = buildMenuTemplate({
+      platform: "darwin",
+      state: {},
+      send: () => undefined,
+      newWindow: () => undefined,
+      openHelp: () => undefined,
+      showAbout: () => undefined,
+      openSettings: () => undefined,
+      exportAll: () => {
+        exports += 1;
+      },
+    });
+    const item = byId(template, "export.all");
+    expect(item?.label).toBe("Export All…");
+    click(item);
+    expect(exports).toBe(1);
+    expect(byId(build("darwin").template, "export.all")).toBeUndefined();
+  });
+});

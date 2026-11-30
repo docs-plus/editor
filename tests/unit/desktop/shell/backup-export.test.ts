@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 import * as Y from "yjs";
 
-import { exportLine } from "@/components/settings/panes/storage-pane";
+import { exportLine } from "@/components/desktop/file-words";
 import { BackupWorkerClient } from "@/desktop/main/backup/backup-worker-client";
 import {
   createExportAll,
