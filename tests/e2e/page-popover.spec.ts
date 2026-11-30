@@ -292,6 +292,67 @@ test.describe("Page popover", () => {
     await expect(dialog.getByText("Page settings…")).toHaveCount(0);
   });
 
+  for (const font of ["serif", "mono", "legible"] as const) {
+    test(`a ${font} page loads with little layout shift (#218 review)`, async ({
+      page,
+    }) => {
+      await page.addInitScript((chosen) => {
+        localStorage.setItem(
+          "tinydocy-ui",
+          JSON.stringify({
+            v: 1,
+            slots: {
+              page: { last: { style: "default", font: chosen }, recent: [] },
+            },
+          }),
+        );
+        // Every layout shift from the first paint on.
+        (window as unknown as { __cls: number }).__cls = 0;
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries() as unknown as {
+            value: number;
+            hadRecentInput: boolean;
+          }[])
+            if (!entry.hadRecentInput)
+              (window as unknown as { __cls: number }).__cls += entry.value;
+        }).observe({ type: "layout-shift", buffered: true });
+      }, font);
+      const editor = await open(page, "new");
+      // Enough text that a reflow in one paragraph moves the rest.
+      await page.locator(".tiptap h1").first().click();
+      await page.keyboard.type("Layout shift");
+      for (let i = 0; i < 8; i++) {
+        await page.keyboard.press("Enter");
+        await page.keyboard.type(
+          "The quick brown fox jumps over the lazy dog while the swap happens. ".repeat(
+            3,
+          ),
+        );
+      }
+      await editor.waitForSync();
+      // A fresh download of the face, as a first visit has.
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+      // A slow network: the fallback paints first, then the face swaps in.
+      await page.route(/\.woff2(\?|$)/, async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        await route.continue();
+      });
+      await page.reload();
+      await new EditorPage(page).waitForSync();
+      await expect(html(page)).toHaveAttribute("data-page-font", font);
+      await page.waitForTimeout(1_500);
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(300);
+      const cls = await page.evaluate(
+        () => (window as unknown as { __cls: number }).__cls,
+      );
+      // Measured with the fallback faces: under 0.0001; without them the
+      // serif and legible swaps shift about 0.025.
+      expect(cls).toBeLessThan(0.005);
+    });
+  }
+
   test("the stepper names its limit and keeps focus there", async ({
     page,
   }) => {
