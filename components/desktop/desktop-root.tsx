@@ -394,6 +394,7 @@ async function startPackaged(
         .catch(() => undefined);
     },
     images: desktopImages.createDesktopImages(blobs),
+    backlinks: index,
     flush: () => session.flush(),
   };
 }
