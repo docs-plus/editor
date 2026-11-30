@@ -160,6 +160,19 @@ test("⌘K links another document; following it and Back return to the link", as
   await expect(titleHeading(page)).toHaveText("Notes", { timeout: 15_000 });
   await expect.poll(() => caretLink(page)).toBe("Travel plan › Trains");
 
+  // `[[` (LK3) links from the text, with the menu under the caret.
+  await page.keyboard.press("End");
+  await page.keyboard.type(" [[trav");
+  await expect(
+    page.locator(".doc-link-trigger [role=option]").first(),
+  ).toHaveText(/^Travel plan/);
+  await page.keyboard.press("Enter");
+  await expect(
+    page.locator(`${EDITOR} a[href^="tinydocy:doc/"]`, {
+      hasText: /^Travel plan$/,
+    }),
+  ).toHaveCount(2);
+
   // Nothing went to the system browser.
   const events = await diagnostics(current.app);
   expect(events.filter((e) => e.event === "external_open")).toEqual([]);
