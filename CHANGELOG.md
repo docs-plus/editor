@@ -9,6 +9,28 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Paste: plain-text pastes no longer stall on Markdown-style syntax
+
+- **Editor:** Tiptap's paste rules (bold, italic, strike, inline code,
+  highlight, links, media embeds) converted every match with steps on one
+  transaction, so a paste cost the square of its matches: 12 KB of `*a `
+  took 1.8 s, 12 KB of `` `a` `` about 10 s, and a 63 KB paste could crash
+  the tab. ⌘⇧V and pastes the Markdown rule declines both hit it.
+  `PasteRuleBudget` (`extensions/paste-rule-budget/`) now runs every paste
+  rule with two caps: 100 matches per textblock
+  (`PASTE_RULE_MAX_MATCHES_PER_BLOCK`, where the cost is worst) and 500
+  per paste (`PASTE_RULE_MAX_MATCHES`), both across rules. Past them a
+  paste converts its first matches and leaves the rest as typed. Ordinary
+  pastes convert as before, multi-line ones included (500 lines with a
+  link each all link). 64 KB pathological pastes in one block land in
+  about 30–50 ms in Chromium; the 500 conversions of a 64 KB paste of
+  lines add about 165 ms to the paste itself.
+- **Editor chunk:** +490 B gz, recorded as its own line in the D23 ledger
+  (`EDITOR_CHUNK_LEDGER_BYTES` 2,231 → 2,721 B).
+- **Tests:** `tests/helpers/paste-fuzz.ts` generates seeded,
+  delimiter-heavy paste text for timing fuzz tests (shared with the
+  Markdown paste work).
+
 ### Desktop release smoke: close the app only once it has a window
 
 The Windows release smoke failed once in batch #214: the app did not exit
@@ -871,7 +893,9 @@ measurement ID would ask for consent and then load gtag.js
   each check `NEXT_PUBLIC_APP_TARGET` as a literal, so the tag and prompt
   are compiled out, not just hidden.
 - **Desktop:** `bun run build:desktop` fails if a GA host or the configured
-  ID reaches `out/`. CI and the desktop shell workflow build the export
+  ID (from the shell or a `.env` file, through `@next/env`, a new dev
+  dependency pinned to Next's version) reaches any page, chunk, RSC payload
+  or stylesheet in `out/`. CI and the desktop shell workflow build the export
   with a decoy ID, and the `desktop` project boots `/` and `/about` with
   consent already granted and asserts that no request or socket leaves the
   app origin.

@@ -73,7 +73,11 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * `document.` stubs; the `.md` is written by the open editor with the
  * export's renderers, so the download chunk shares no module with this
  * group; measured against b9458f6 394,791 → 394,860 B, clean builds; the
- * desktop build has no Download).
+ * desktop build has no Download),
+ * paste rule budget 490
+ * (#219, `PasteRuleBudget`: every paste rule under a per-block and a
+ * per-paste match cap, the quadratic plain-text paste fix; measured 607cd92
+ * 394,540 → 395,030 B).
  *
  * #168 security allowlist: +145 B (84a9458 → +16,130 B; #168 → +16,275 B).
  * A security exemption, coordinator-approved 2026-11-22, outside the
@@ -97,7 +101,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - The status pill's placement map and `shell` placement (#212, desktop
  *   library gaps): +1 B (+16,662 B → +16,663 B, clean A/B builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 3_585;
+export const EDITOR_CHUNK_LEDGER_BYTES = 4_075;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

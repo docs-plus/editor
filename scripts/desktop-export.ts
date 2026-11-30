@@ -51,7 +51,8 @@ function walk(dir: string, visit: (path: string) => void): void {
  * With `bootScript`, every page must also inline that exact string: the
  * desktop CSP allows inline scripts by their SHA-256, so a page whose boot
  * script differs from the hashed one would run without preferences.
- * No page or chunk may name a GA host, or `gaMeasurementId` (the build's
+ * No page, chunk, RSC payload (`.txt`) or stylesheet may hold the dev
+ * bridge, name a GA host, or hold `gaMeasurementId` (the build's
  * `NEXT_PUBLIC_GA_MEASUREMENT_ID`) when it is a valid ID (OF1).
  */
 export function checkDesktopExport(
@@ -72,7 +73,7 @@ export function checkDesktopExport(
     if (name.startsWith("__next.") && !name.endsWith(".txt")) {
       problems.push(`nested segment directory (Windows layout): ${rel}`);
     }
-    if (!/\.(html|js)$/.test(rel)) return;
+    if (!/\.(html|js|txt|css)$/.test(rel)) return;
     const text = readFileSync(path, "utf8");
     if (text.includes(DEV_BRIDGE_MARKER)) {
       problems.push(`${rel} has the dev bridge`);

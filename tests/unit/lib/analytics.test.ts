@@ -4,15 +4,13 @@ import {
   parseMeasurementId,
   resolveMeasurementId,
 } from "@/lib/analytics-config";
+import { snapshotEnv } from "@/tests/helpers/env-snapshot";
 import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
 
 // A production web build with GA configured, read at import time. Env and
 // a fresh copy, not `mock.module`: a module mock outlives this file and
 // would hand later files (tests/unit/analytics) this ID.
-const savedEnv = {
-  NODE_ENV: process.env.NODE_ENV,
-  NEXT_PUBLIC_GA_MEASUREMENT_ID: process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID,
-};
+const restoreEnv = snapshotEnv(["NODE_ENV", "NEXT_PUBLIC_GA_MEASUREMENT_ID"]);
 Object.assign(process.env, {
   NODE_ENV: "production",
   NEXT_PUBLIC_GA_MEASUREMENT_ID: "G-TEST1234",
@@ -28,10 +26,7 @@ const {
   trackEvent,
   trackPageView,
 } = await importFresh<typeof import("@/lib/analytics")>("@/lib/analytics");
-for (const [key, value] of Object.entries(savedEnv)) {
-  if (value === undefined) delete process.env[key];
-  else process.env[key] = value;
-}
+restoreEnv();
 
 afterAll(resetModules);
 
