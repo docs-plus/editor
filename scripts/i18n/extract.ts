@@ -254,11 +254,15 @@ export function writeExtraction(root: string, extraction: Extraction): void {
   }
 }
 
-/** The registry, loaded in Bun (it imports no DOM). */
+/**
+ * The registry, loaded in Bun (it imports no DOM), with the lazy bodies
+ * the surfaces install (P2.12's Block and Document keywords and shortcut).
+ */
 export async function registryActions(): Promise<
   readonly (ExtractableAction & { readonly shortcut?: string })[]
 > {
   const { editorActions } = await import("@/lib/editor-actions");
+  await import("@/lib/editor-actions/document-actions-body");
   return editorActions.list();
 }
 

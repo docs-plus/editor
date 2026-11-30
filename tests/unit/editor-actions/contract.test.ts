@@ -19,6 +19,7 @@ import {
 import { editorActions } from "@/lib/editor-actions";
 import { commentActions } from "@/lib/editor-actions/comment-actions";
 import { coreActions } from "@/lib/editor-actions/core-actions";
+import { documentActions } from "@/lib/editor-actions/document-actions";
 import {
   availability,
   canRun,
@@ -83,6 +84,8 @@ const TRACK_PREFIXES = {
   e: ["palette.", "repeat.", "formats.", "template."],
   /** Comments P4.9 (amendment A19). */
   comments: ["comment."],
+  /** P2.12's surfaces (amendment A23). */
+  details: ["block.", "document."],
 } as const;
 
 const ownsId = (prefixes: readonly string[], id: string) =>
@@ -248,6 +251,7 @@ describe("registry (PR D1)", () => {
       [surfaceActions, TRACK_PREFIXES.d2],
       [v11Actions, TRACK_PREFIXES.e],
       [commentActions, TRACK_PREFIXES.comments],
+      [documentActions, TRACK_PREFIXES.details],
     ] as const;
     for (const [actions, prefixes] of tracks) {
       for (const action of actions) {
