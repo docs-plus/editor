@@ -36,6 +36,7 @@ import {
   loadV11Engine,
 } from "@/lib/editor-actions/v11-actions";
 import { computeContext } from "@/lib/editor-context/snapshot";
+import { requestTemplateAction } from "@/lib/templates/events";
 import "./command-palette.scss";
 import { isMac } from "@/lib/shortcuts";
 
@@ -287,6 +288,11 @@ export function CommandPalette({
       // A trailing no-break space toggles, so the same reason is read again.
       const text = `${item.label}: ${item.disabledReason}`;
       setNotice((last) => (last === text ? `${text}\u00a0` : text));
+      return;
+    }
+    if (item.actionId === "template.new" || item.actionId === "template.save") {
+      close();
+      requestTemplateAction(item.actionId === "template.new" ? "new" : "save");
       return;
     }
     if (item.actionId === SHORTCUT_SHEET_ITEM.actionId) {

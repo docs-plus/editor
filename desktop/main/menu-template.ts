@@ -139,6 +139,11 @@ export function buildMenuTemplate(
         ...key("quickOpen"),
         registerAccelerator: false,
       }),
+      // Templates (TM1; onboarding design §3.4): no shortcut (⌘⇧N is New
+      // Folder). The picker lists the starters and recent ones.
+      item(mac ? "New from Template…" : "New from template…", "template.new"),
+      item(mac ? "Manage Templates…" : "Manage templates…", "template.manage"),
+      separator,
       item("Import…", "import", {
         ...key("import"),
         enabled: state.canImport === true,
@@ -297,6 +302,10 @@ export function buildMenuTemplate(
   const documentMenu: MenuItemConstructorOptions = {
     label: "Document",
     submenu: [
+      item(mac ? "Save as Template…" : "Save as template…", "template.save", {
+        enabled: state.canSaveTemplate === true,
+      }),
+      separator,
       item("Reset Playground…", "playground.reset", {
         enabled: state.playground === true,
       }),

@@ -219,6 +219,31 @@ export const SHORTCUT_SHEET_ITEM: PaletteItem = {
   shortcut: "Mod-/",
 };
 
+/** The template rows (onboarding design §3.4, §3.6), desktop only. */
+export const TEMPLATE_ITEMS: readonly PaletteItem[] = [
+  {
+    key: "template.new",
+    actionId: "template.new",
+    label: "New from template…",
+    keywords: ["template", "meeting", "journal", "weekly", "plan"],
+  },
+  {
+    key: "template.save",
+    actionId: "template.save",
+    label: "Save as template…",
+    keywords: ["template"],
+  },
+];
+
+/**
+ * Rows the shell runs, not `runAction`. The build target folds at build
+ * time, so the web palette has no template rows.
+ */
+const SHELL_ITEMS: readonly PaletteItem[] =
+  process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
+    ? [SHORTCUT_SHEET_ITEM, ...TEMPLATE_ITEMS]
+    : [SHORTCUT_SHEET_ITEM];
+
 export function buildPaletteSections(input: {
   ctx: Ctx;
   actions: readonly AnyAction[];
@@ -256,11 +281,14 @@ export function buildPaletteSections(input: {
     if (offeredHere || always) offered.push(...items);
   }
   // Keyboard shortcuts (OB2): the sheet is the shell's, not an action, so
-  // the registry (and the editor chunk) never carries it.
+  // the registry (and the editor chunk) never carries it. Templates (TM1)
+  // are the desktop shell's too.
   const view = byHeading.get("View") ?? [];
-  view.push(SHORTCUT_SHEET_ITEM);
+  for (const item of SHELL_ITEMS) {
+    view.push(item);
+    all.set(item.key, item);
+  }
   byHeading.set("View", view);
-  all.set(SHORTCUT_SHEET_ITEM.key, SHORTCUT_SHEET_ITEM);
   // Only the runnable ones are worth suggesting; each shows once.
   const suggested = runnableFirst(offered).slice(0, MAX_SUGGESTED);
   const shown = new Set(suggested);
