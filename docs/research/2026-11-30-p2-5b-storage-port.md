@@ -5,30 +5,32 @@ Probe: [`spike-evidence/p2-5b/`](spike-evidence/p2-5b/) (`main.cjs`, `preload.cj
 
 ## Recommendation
 
-**Don't build P2.5b as written. Keep the `client.ts` path, and decide whether the storage worker should move into a utility process (option B below) only if a Windows measurement shows that main's hop matters.**
+**Don't build P2.5b as written. Keep the `client.ts` path. Whether the storage worker should move into a utility process (option B below) is an owner decision that turns on one number: a 32 MiB compaction, the desktop document cap, stalls main for 15 ms median today, over S5's 8 ms event-loop rule.**
 
 Three facts decide it:
 
 1. **A `MessagePortMain` can't reach the storage worker.** Electron 45 refuses one in a `worker_thread`'s transfer list (`Found invalid value in transferList`), and a `worker_thread` in main gets no Electron modules (`require("electron").MessageChannelMain` is `undefined` there). A renderer's port can end only on main's own thread or in a utility process. D-A1 put the storage worker in a `worker_thread` and ruled out both a storage `utilityProcess` and a MessagePort hand-off, so the row's premise doesn't hold.
 2. **A port that ends on main is worse than today's IPC.** Main has to take each message off the port and hand it to the worker, which is the same work `ipcMain.handle` does, plus one more structured clone. Measured, it stalls main as long or longer than `invoke` (an 8 MiB load: 1.8 ms median against 1.1 ms; 64 MiB: 17.5 ms against 9.3 ms), and every round trip is slower. A port also can't move bytes: a message that transfers an `ArrayBuffer` arrives with `data: null`, on main and in a utility process alike, so every byte is copied.
-3. **Today's hop is small at the sizes the app moves.** The derive queue loads at most 8 MiB, and a desktop document keeps its images in the asset store, so 8 MiB is already a very large text document. At 8 MiB today's path stalls main for 1.1 ms (a load) and 2.4 ms (a compaction), median. The 86–664 ms stalls that S5 reported, and that the Transport paragraph cites, came from fsync commits running on main's own thread. The storage worker already removed those. They were never the IPC hop.
+3. **Today's hop is small for ordinary documents and over budget only near the cap.** A desktop document may grow to 32 MiB (`DOC_CAP_BYTES`, D-O3), and the derive queue loads a whole document, so 32 MiB is the largest payload either path carries. Images live in the asset store, so 8 MiB is already a large text document. At 8 MiB today's path stalls main for 1.1 ms (a load) and 2.4 ms (a compaction), median. At 32 MiB it stalls main 4.5 ms for a load and **15.1 ms median, 45 ms worst, for a compaction**, above S5's rule (event-loop p99 ≤ 8 ms). The 86–664 ms stalls that S5 reported, and that the Transport paragraph cites, came from fsync commits running on main's own thread. The storage worker already removed those. They were never the IPC hop.
 
 Only a utility process takes main out of the path (main stalls ≤ 2 ms median at every size up to 64 MiB). The cost is moving the whole storage worker into its own process, which reverses D-A1. Its round trips are also slower than today's (a 64 MiB load: 35 ms against 20 ms, from two cross-process copies and no transfer), and any write left on IPC crosses one more process.
 
 ## Options for the owner
 
-| | What | Main's stall (8 MiB load / compact, median) | Cost | Verdict |
-|---|---|---|---|---|
-| **A** | Keep the `client.ts` path (today) | 1.1 / 2.4 ms | none | **Recommended.** Close P2.5b as measured. Reopen it if a Windows run of this probe or T22 shows the hop in the typing p95. |
-| **B** | Move the storage worker into a `utilityProcess`, and give each window a port to it | 0.5 / 0.9 ms | Reverses D-A1. One more process (≈ 30–50 MB). The worker host, supervisor, quit flush, crash restart, lock `pid` and soak tracing all change. Slower round trips. About a week, plus Windows and Linux runs. | Only if A's numbers fail on owner hardware. |
-| **C** | A `MessageChannelMain` port that main relays to the `worker_thread` | 1.8 / 3.2 ms | All of the security work below, for no gain | **Rejected:** measured worse than A. |
+| | What | Main's stall, median: 8 MiB load / compact | 32 MiB load / compact (the cap) | Cost | Verdict |
+|---|---|---|---|---|---|
+| **A** | Keep the `client.ts` path (today) | 1.1 / 2.4 ms | 4.5 / 15.1 ms (compact max 45 ms) | none | **Recommended,** if the owner accepts a 15–45 ms stall on main when a document near the 32 MiB cap compacts (on idle, never mid-keystroke). Close P2.5b as measured. Reopen it if a Windows run of this probe or T22 shows the hop in the typing p95. |
+| **B** | Move the storage worker into a `utilityProcess`, and give each window a port to it | 0.5 / 0.9 ms | 1.0 / 1.1 ms | Reverses D-A1. One more process (≈ 30–50 MB). The worker host, supervisor, quit flush, crash restart, lock `pid` and soak tracing all change. Slower round trips. About a week, plus Windows and Linux runs. | If the owner wants main within S5's 8 ms rule at the cap, or A's numbers fail on owner hardware. |
+| **C** | A `MessageChannelMain` port that main relays to the `worker_thread` | 1.8 / 3.2 ms | 8.0 / 12.7 ms | All of the security work below, for no gain | **Rejected:** loads measured worse than A, and its compaction stall at the cap still breaks the 8 ms rule. |
+
+A cheaper middle path, not measured here: cap the compaction payload instead of moving the worker (compact in slices, or skip renderer compaction above some size and let the worker merge rows on idle). That would keep main under 8 ms without a new process. It changes D-A3, so it is also the owner's call.
 
 ### What B would have to keep (the security model)
 
 These are the requirements this task set. A port must keep every guarantee main enforces today. B can keep them only by moving each check into the utility process, or by keeping it in main as a broker for control calls only:
 
 - **Who is calling.** Main mints one port per window page (`MessageChannelMain`) and sends the utility process the other end, together with `{ owner: "w<id>", generation }`. The renderer never names its owner. A port is bound to one page, and a reload or crash closes it and mints a new generation (`forgetWindow`). Every claim, lock and grant of the old page is released in the utility process when its port closes, as #205 did for IPC.
-- **Authorisation.** The engine already checks the owner on `append`, `compact`, `close` and `recountAssets`. Today `doc.open`'s claim lives in main's registry, which also focuses the window that holds the document. Under B the claim would move into the engine's owner table, and main would ask the engine instead of keeping its own registry. `derive.put` accepts only a document handed to that same port by `nextDerive`, or one it holds open (SEC-003). The grant set and the one-queue lease move with the port.
+- **Authorisation.** The engine already claims a document at `load`, refuses a second window's load with `already_open`, and checks the owner on `append`, `compact`, `close` and `recountAssets`. What lives only in main is the window side: its registry routes `doc.rename` and focuses the window that holds a document. Under B, main would learn of claims and releases from the utility process instead of making them, and keep that routing. `derive.put` accepts only a document handed to that same port by `nextDerive`, or one it holds open (SEC-003). The grant set and the one-queue lease move with the port.
 - **Budget.** `WindowWork` (`LIBRARY_BUDGET_*`, `DERIVE_BUDGET_*`) runs per owner in the utility process, priced from the worker's own `ms` as today.
 - **Validation.** The utility process runs the same guards from `desktop/shared/ipc-contract.ts`. They are dependency-free, so nothing is duplicated. The preload only forwards the port to the page (`window.postMessage(…, [port])`) and exposes no Node API.
 - **Fallback.** Every channel stays on IPC as it is. The port carries only `doc.open`, `doc.compact` and `derive.next`/`derive.put`, so a page that has no port yet (or one closed by a reset) keeps working.
@@ -75,8 +77,8 @@ Each call is timed in the renderer, from the request to its reply. Main's stall 
 
 Reading them:
 
-- Up to 8 MiB, today's path costs main about 1–2.5 ms per call, median. A key that lands during it waits that long. A compaction runs on idle, never while typing, and the derive queue takes one document per 250 ms while the app is focused.
-- Above 32 MiB, `invoke` compactions stall main for 15–39 ms, median. Only B removes that. A document that large is rare, because images live in the asset store.
+- Up to 8 MiB, today's path costs main about 1–2.5 ms per call, median. A key that lands during it waits that long. A compaction runs on idle, and the derive queue takes one document per 250 ms while the app is focused.
+- At the 32 MiB cap, an `invoke` compaction stalls main for 15 ms median and 45 ms at worst, over S5's 8 ms rule. A load at the cap stalls it for 4.5 ms. Only B, or a smaller compaction payload, removes that. A document that large is rare, because images live in the asset store. The 64 MiB rows are past the cap; they show the trend only.
 - C's compaction stalls are lower than `invoke`'s at 32–64 MiB, but its loads are about twice as bad and its round trips are slower everywhere. C is not a cheaper B.
 
 ## T22 over today's path
@@ -95,7 +97,7 @@ The queue derived 14–72 documents during each run. Draining is within the nois
 ## How to run
 
 ```sh
-node_modules/.bin/electron docs/research/spike-evidence/p2-5b/main.cjs out.json
+node_modules/.bin/electron docs/research/spike-evidence/p2-5b/main.cjs "$TMPDIR/p2-5b.json"
 ```
 
-It needs no build. A Windows run on owner hardware, with Defender on, is the one that could change the recommendation (S5's verdict machines).
+It needs no build. It runs with an in-memory session and a throwaway Chromium profile in the temp folder (removed at exit; Chromium may leave a few small files there, which the OS clears), and writes the JSON only where you point it. A Windows run on owner hardware, with Defender on, is the one that could change the recommendation (S5's verdict machines).

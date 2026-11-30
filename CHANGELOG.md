@@ -19,7 +19,9 @@ since the previous tag.
   port can't reach the storage worker (D-A1). A port that main relays
   stalls main longer than today's IPC: an 8 MiB load costs main 1.8 ms
   that way, against 1.1 ms over IPC (median). Only a utility process takes
-  main out of the path. T22 over today's path: typing p95 while the queue
+  main out of the path. At the 32 MiB document cap, today's path stalls
+  main 15.1 ms median (45 ms worst) for a compaction, over S5's 8 ms
+  rule: an owner decision. T22 over today's path: typing p95 while the queue
   drains is 0.94× idle. The probe that produced these numbers is in
   `docs/research/spike-evidence/p2-5b/` and runs with
   `node_modules/.bin/electron` alone. The write-up recommends closing

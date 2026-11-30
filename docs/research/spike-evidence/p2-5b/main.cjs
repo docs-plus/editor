@@ -1,5 +1,6 @@
 // P2.5b transport probe (docs/research/2026-11-30-p2-5b-storage-port.md).
-//   node_modules/.bin/electron docs/research/spike-evidence/p2-5b/main.cjs [out.json]
+//   node_modules/.bin/electron docs/research/spike-evidence/p2-5b/main.cjs "$TMPDIR/p2-5b.json"
+// The JSON goes only where the argument points (print-only without one).
 // Times a load (worker → renderer) and a compact (renderer → worker) of
 // 1–64 MiB over three paths, and how long main's event loop stalls:
 //   invoke  – today: ipcRenderer.invoke → ipcMain.handle → worker_thread
@@ -9,13 +10,22 @@
 //   utility – the renderer's port goes straight to a utility process
 // Main's stall: the largest gap of a 1 ms timer on main during the call.
 const { app, BrowserWindow, ipcMain, MessageChannelMain, utilityProcess } = require("electron");
-const { writeFileSync } = require("node:fs");
+const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
+const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { Worker } = require("node:worker_threads");
 
 const SIZES_MIB = [1, 8, 32, 64];
 const TRIALS = 20;
 const WARMUP = 3;
+
+// A throwaway Chromium profile, so nothing lands in the user's
+// Application Support / AppData folder; removed on quit.
+const profile = mkdtempSync(join(tmpdir(), "p2-5b-"));
+app.setPath("userData", profile);
+// Removed when the process exits. Chromium may still write a few small
+// files there after that (Session Storage); the OS clears its temp folder.
+process.on("exit", () => rmSync(profile, { recursive: true, force: true }));
 
 app.whenReady().then(async () => {
   // Can a MessagePortMain go to a worker_thread? (expected: no)
@@ -49,7 +59,13 @@ app.whenReady().then(async () => {
 
   const win = new BrowserWindow({
     show: false,
-    webPreferences: { preload: join(__dirname, "preload.cjs"), sandbox: true, contextIsolation: true },
+    webPreferences: {
+      preload: join(__dirname, "preload.cjs"),
+      sandbox: true,
+      contextIsolation: true,
+      // An in-memory session: nothing of the page is written to disk.
+      partition: "p2-5b-probe",
+    },
   });
   await win.loadURL("data:text/html,<p>probe</p>");
 

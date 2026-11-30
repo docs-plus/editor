@@ -103,7 +103,7 @@ export const MAX_ERROR_CODE_LENGTH = 40;
 export const DERIVE_BUDGET_UNITS = 2_000;
 export const DERIVE_BUDGET_TIME_MS = 3_000;
 export const DERIVE_BUDGET_WINDOW_MS = 10_000;
-/** A derive call (a load of up to 8 MiB, or a write) that runs longer fails. */
+/** A derive call (a load of a whole document, up to the 32 MiB cap, or a write) that runs longer fails. */
 export const DERIVE_CALL_TIMEOUT_MS = 30_000;
 /** The window running the queue loses it after this long without a call, if another window asks. */
 export const DERIVE_LEASE_IDLE_MS = 15_000;
