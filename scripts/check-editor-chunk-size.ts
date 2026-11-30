@@ -7,8 +7,9 @@
  * The editor is a `next/dynamic` import (`components/editor-app`). Turbopack
  * emits a loader that fetches the editor's chunk group with
  * `Promise.all([...chunk paths])`; this script finds the chunk holding the
- * editor (by a string only `document-editor.tsx` contains), then the loader
- * array that lists it, and sums every file in that group, gzipped. Lazy
+ * editor (by a string only `document-editor.tsx` contains), then the
+ * sandbox's loader array that lists it (the `/s/` view's own loader is
+ * skipped), and sums every file in that group, gzipped. Lazy
  * chunks the editor loads later (colour popover, Mermaid, lowlight) are
  * not in the group and do not count.
  *
@@ -124,8 +125,16 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - Paste rule refactor (`replaySlice`): +3 B with no editor code; the
  *   editor's loader list names the lazy rule chunk, whose content hash
  *   changed (+19,882 → +19,885 B on main at c57b825, clean A/B builds).
+ * - P4.3 web share view: +1,976 B (main f3f33b1 398,371 → 400,347 B,
+ *   clean builds). 174 B is the toolbar floor (`Action.minSchema`, the
+ *   `Ctx.schemaFloor` gate in `availability()`, the `SchemaFloor`
+ *   extension; main plus those files alone measured 398,545 B); the other
+ *   1,802 B is Turbopack's chunking: `/s/` loads the editor from a second
+ *   lazy root (the same `sandbox-document-editor` module, which saved
+ *   616 B over a module of its own), so the shared code splits into more,
+ *   smaller chunks. No sandbox code runs differently.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 5_722;
+export const EDITOR_CHUNK_LEDGER_BYTES = 7_698;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
@@ -135,6 +144,13 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
 
 /** Only `document-editor.tsx` renders this string. */
 const EDITOR_MARKER = "Main content area, start typing to enter text.";
+/**
+ * The `/s/` share view (P4.3) loads the editor through a loader of its
+ * own, in its own chunk; its group is not the sandbox's first load, so a
+ * loader in a chunk holding this (share-view-only) string is skipped.
+ */
+export const SHARE_VIEW_MARKER =
+  "Sharing is turned off on this server right now.";
 const LOADER_ARRAY = /Promise\.all\(\[([^\]]*)\]/g;
 const CHUNK_PATH = /"(static\/chunks\/[^"]+)"/g;
 
@@ -161,6 +177,7 @@ export function measureEditorChunk(nextDir: string): EditorChunkReport {
   const editorPath = `static/chunks/${editor}`;
   let group = [editorPath];
   for (const source of sources.values()) {
+    if (source.includes(SHARE_VIEW_MARKER)) continue;
     for (const [, list] of source.matchAll(LOADER_ARRAY)) {
       const paths = [...list.matchAll(CHUNK_PATH)].map((match) => match[1]);
       if (paths.includes(editorPath)) group = paths;
