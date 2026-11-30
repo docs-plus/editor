@@ -140,7 +140,7 @@ describe("page script fallbacks", () => {
     "utf8",
   );
   const ARABIC =
-    "U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF";
+    "U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFC";
   const HEBREW = "U+0590-05FF, U+FB1D-FB4F";
 
   function scriptFace(family: string) {

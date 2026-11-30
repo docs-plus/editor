@@ -111,4 +111,25 @@ describe("page choices", () => {
       "full",
     );
   });
+
+  it("a size step says its size, or the limit; out of classic it keeps that pill", async () => {
+    localStorage.setItem("tinydocy-look", "new");
+    const { choices, announce, store } = await load();
+    choices.stepTextSizeWithPill(1);
+    expect(announce.getNotice()?.text).toBe("Text size 18 px");
+    choices.resetTextSizeWithPill();
+    expect(store.getPrefs().page).toEqual({ style: "default" });
+    expect(announce.getNotice()?.text).toBe("Text size 16 px");
+    for (let i = 0; i < 8; i++) choices.stepTextSizeWithPill(-1);
+    expect(announce.getNotice()?.text).toBe("Smallest text size");
+  });
+
+  it("stepping out of classic leaves the leaving-classic pill with Undo", async () => {
+    localStorage.setItem("tinydocy-look", "classic");
+    const { choices, announce } = await load();
+    choices.stepTextSizeWithPill(-1);
+    const notice = announce.getNotice();
+    expect(notice?.text).toBe(choices.LEAVING_CLASSIC);
+    expect(notice?.action?.label).toBe("Undo");
+  });
 });
