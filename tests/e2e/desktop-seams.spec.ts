@@ -65,6 +65,41 @@ test.describe("desktop build", () => {
     ).toEqual([]);
   });
 
+  // Gate 2 / OF1: no request leaves the app at boot (there is no update
+  // check yet). Analytics is given every chance to load: consent already
+  // granted and no automation flag, so only the build's target gate keeps
+  // gtag.js out; CI builds this export with a GA measurement ID set.
+  test("boot sends nothing off the app origin, analytics included", async ({
+    page,
+  }) => {
+    const origin = new URL(test.info().project.use.baseURL ?? "").origin;
+    await page.addInitScript(() => {
+      localStorage.setItem("tinydocy-analytics-consent", "granted");
+      Object.defineProperty(Navigator.prototype, "webdriver", {
+        get: () => false,
+      });
+    });
+    const urls = recordRequests(page);
+    const sockets: string[] = [];
+    page.on("websocket", (socket) => sockets.push(socket.url()));
+
+    for (const path of ["/", "/about"]) {
+      await page.goto(path);
+      await page.waitForLoadState("networkidle");
+      // Long enough for a lazyOnload script or an idle prefetch to start.
+      await page.waitForTimeout(1500);
+    }
+    const leaving = urls.filter((url) => {
+      const { protocol } = new URL(url);
+      if (protocol === "data:" || protocol === "blob:") return false;
+      return new URL(url).origin !== origin;
+    });
+    expect(leaving).toEqual([]);
+    expect(sockets).toEqual([]);
+    await expect(page.getByLabel("Analytics consent")).toHaveCount(0);
+    expect(await page.evaluate(() => "gtag" in window)).toBe(false);
+  });
+
   test("/about links to the website's privacy page and never fetches /privacy", async ({
     page,
   }) => {

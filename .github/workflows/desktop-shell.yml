@@ -134,7 +134,11 @@ jobs:
           chmod +x "$RUNNER_TEMP/no-node/node"
           echo "$RUNNER_TEMP/no-node" >> "$GITHUB_PATH"
 
+      # A decoy GA ID: the export check fails if analytics reaches out/
+      # (OF1), as in CI's desktop job.
       - name: Export the desktop renderer
+        env:
+          NEXT_PUBLIC_GA_MEASUREMENT_ID: G-DESKTOPOF1
         run: bun run build:desktop
 
       - name: Upload out/
