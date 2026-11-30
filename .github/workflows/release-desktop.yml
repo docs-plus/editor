@@ -18,10 +18,12 @@ name: Release desktop
 # 3. `package` (macOS, Windows, Linux) checks the manifest, bundles the
 #    release flavor and builds the installers. No secrets.
 # 4. `sign` (macOS, Windows; tag runs only) runs in the `desktop-release`
-#    environment, which needs the owner's approval. It installs nothing and
-#    checks out nothing: it signs the files `package` built. Without signing
-#    credentials it passes them on and the run says "unsigned"; P3.2 adds
-#    the signing and notarizing steps.
+#    environment, which needs the owner's approval. It checks out nothing
+#    and installs nothing beyond the two allowlisted Azure actions: it signs
+#    and notarizes the files `package` built (P3.2,
+#    docs/operations/desktop-signing-runbook.md). Credentials are all or
+#    none per OS: none passes the files on and the run says "unsigned",
+#    some fails.
 # 5. `release` gathers the files, writes SHA256SUMS (hex, B3) and uploads
 #    them as one artifact, with a read-only token. The update feed (P3.3)
 #    publishes from it; scripts/desktop-web-release.ts turns it into

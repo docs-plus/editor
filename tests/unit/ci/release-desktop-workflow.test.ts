@@ -235,7 +235,8 @@ describe("release-desktop.yml", () => {
 
   it("attests provenance and the SBOM only on tag runs, without checking out", () => {
     const { attest, release } = jobs;
-    // A dry run never holds an id-token: only `attest` may, on tag runs.
+    // A dry run never holds an id-token: only `attest` (attestations) and
+    // `sign` (Azure OIDC, P3.2) may, and both run on tag runs only.
     expect(release.permissions).toEqual({ contents: "read" });
     expect(attest.if).toBe("needs.prepare.outputs.release == 'true'");
     expect([attest.needs].flat()).toEqual(
@@ -247,7 +248,7 @@ describe("release-desktop.yml", () => {
       attestations: "write",
     });
     for (const [name, job] of Object.entries(jobs)) {
-      if (name === "attest") continue;
+      if (name === "attest" || name === "sign") continue;
       expect(job.permissions?.["id-token"], name).not.toBe("write");
     }
     const steps = (attest.steps ?? []).filter((step) =>
