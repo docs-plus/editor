@@ -127,6 +127,58 @@ export function maxNestingDepth(
   return deepest;
 }
 
+/**
+ * Most table cells (header cells times table lines) the rule converts:
+ * marked pads every body row to the header's width, so a wide header over
+ * many rows is quadratic (8,000 columns over 16,000 lines took 23 s).
+ * 100,000 is a 50-column table of 2,000 rows.
+ */
+export const MARKDOWN_PASTE_MAX_TABLE_CELLS = 100_000;
+
+/** A table's delimiter row (marked: dashes, with a pipe or a colon). */
+const DELIMITER_ROW = /^[ \t|:]*-[ \t|:-]*$/;
+/** Blockquote markers and indentation before a line's text. */
+const QUOTE_PREFIX = /^(?:[ \t]*>)*[ \t]*/;
+
+/**
+ * Cells in a table row: unescaped pipes, minus the outer ones. The same
+ * rule as `cellCount` in `extensions/markdown-linear`, kept here because
+ * this lazy chunk must not share a module with the editor's chunk group.
+ */
+function rowCells(row: string): number {
+  let line = row.trim();
+  if (line.startsWith("|")) line = line.slice(1);
+  if (line.endsWith("|") && !line.endsWith("\\|")) line = line.slice(0, -1);
+  return line.split(/(?<!\\)\|/).length;
+}
+
+/**
+ * The cells marked would build for the tables in `text`: for each header
+ * line followed by a delimiter row, the header's cells times the table's
+ * lines (to the next blank line). Linear: each line is read once.
+ */
+export function tableCellWork(
+  text: string,
+  limit = MARKDOWN_PASTE_MAX_TABLE_CELLS,
+): number {
+  const lines = text.split("\n");
+  const body = (line: string) =>
+    line.slice(QUOTE_PREFIX.exec(line)?.[0].length ?? 0);
+  let work = 0;
+  for (let i = 0; i + 1 < lines.length; i++) {
+    const delimiter = body(lines[i + 1]);
+    if (!DELIMITER_ROW.test(delimiter) || !/[|:]/.test(delimiter)) continue;
+    const header = body(lines[i]);
+    if (header.trim() === "") continue;
+    let end = i + 2;
+    while (end < lines.length && body(lines[end]).trim() !== "") end++;
+    work += rowCells(header) * (end - i);
+    if (work > limit) return work;
+    i = end - 1;
+  }
+  return work;
+}
+
 /** A run's length squared, in delimiter units (calibrated, see below). */
 const LENGTH_SQUARED_DIVISOR = 250;
 
@@ -336,6 +388,7 @@ export function markdownPasteSlice(
   let fragment: Fragment;
   try {
     if (maxNestingDepth(text) > MARKDOWN_PASTE_MAX_DEPTH) return null;
+    if (tableCellWork(text) > MARKDOWN_PASTE_MAX_TABLE_CELLS) return null;
     const { tokens, runs } = lexBlocks(parser, text);
     // Text that would keep the parser busy pastes as plain text instead.
     if (

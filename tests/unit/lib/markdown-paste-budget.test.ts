@@ -124,6 +124,16 @@ const UNITS: [string, string][] = [
   ["deep quotes", `${">".repeat(400)} a\n`],
 ];
 
+/** A table with a header as wide as a quarter of `size`, then rows. */
+function wideTable(size: number, row: string): string {
+  const cells = Math.floor(size / 8);
+  const head = `${"|a".repeat(cells)}|\n${"|-".repeat(cells)}|\n`;
+  return (
+    head +
+    row.repeat(Math.max(0, Math.floor((size - head.length) / row.length)))
+  );
+}
+
 /** Whole inputs of a given size that aren't one repeated unit. */
 const BUILT: [string, (size: number) => string][] = [
   [
@@ -136,6 +146,9 @@ const BUILT: [string, (size: number) => string][] = [
   ],
   ["one deep quote", (size) => `${">".repeat(size - 2)} a`],
   ["one deep list", (size) => `${"- ".repeat(Math.floor((size - 1) / 2))}a`],
+  // Review round 4: marked pads every body row to the header's width.
+  ["a wide table, many rows", (size) => wideTable(size, "a\n")],
+  ["a wide table, pipe rows", (size) => wideTable(size, "|\n")],
 ];
 
 const SIZES = [8 * 1024, 16 * 1024, 32 * 1024, MAX];
