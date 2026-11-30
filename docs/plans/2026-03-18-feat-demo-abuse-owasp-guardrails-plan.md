@@ -315,8 +315,8 @@ erDiagram
 - [x] Security headers are present on app responses and CSP allows required WS connectivity.
 - [x] Creating tabs is blocked at 50 with explicit UI feedback.
 - [x] Hocuspocus server (custom bootstrap) enforces (`onConnect` and `onLoadDocument` in `scripts/hocus-server.ts:187-214` and `:234-260`, limits in `lib/security/ws-guardrails.ts:52-56`, unit tests in `tests/unit/lib/security/ws-guardrails.test.ts`):
-  - [x] 10 concurrent WS connections/IP (`WS_CONNECTION_LIMIT`, `lib/security/guardrail-config.ts:25-29`)
-  - [x] 10 new-doc creations/hour/IP (`DOC_CREATION_RATE_LIMIT`, `guardrail-config.ts:31-35`)
+  - [x] 10 concurrent WS connections/IP (`WS_CONNECTION_LIMIT_PER_IP`, env `WS_CONNECTION_LIMIT`, `lib/security/guardrail-config.ts:25-29`)
+  - [x] 10 new-doc creations/hour/IP (`DOC_CREATION_RATE_LIMIT_PER_HOUR`, env `DOC_CREATION_RATE_LIMIT`, `guardrail-config.ts:31-35`)
   - [x] total non-system docs cap at 2,000 (`MAX_TOTAL_DOCUMENTS`, `guardrail-config.ts:37-41`)
   - [x] max doc size: 1 MiB by default, 2 MiB in production (`MAX_DOC_SIZE_BYTES`, `guardrail-config.ts:43-47`; enforced on incoming updates by `lib/security/hocus-document-guard.ts`)
 - [x] Invalid document names are rejected at websocket boundary with explicit close reason (`invalid_document_name`, `scripts/hocus-server.ts:241-246`).
@@ -328,13 +328,13 @@ erDiagram
 
 - [x] Existing collaboration flow remains functional under normal usage (`tests/e2e/collaboration.spec.ts`).
 - [ ] No hydration mismatch or invalid DOM introduced in tab UI updates. (Open: no test checks it.)
-- [x] SQLite lock contention stays bounded (no widespread `SQLITE_BUSY` failures in tests) (`busy_timeout` on every connection, `lib/sqlite-open.ts:14-21`; the purge waits 10 s, `scripts/purge-retention.ts:257`).
+- [x] SQLite lock contention stays bounded (no widespread `SQLITE_BUSY` failures in tests) (`busy_timeout` on every connection, `lib/sqlite-open.ts:13-22`; the purge waits 10 s, `scripts/purge-retention.ts:257`).
 - [x] All new limits are configurable through env (`parseEnvInt` for every limit in `lib/security/guardrail-config.ts`).
 
 ### Quality Gates
 
 - [x] Unit tests added for rate limiting, ws guardrails, and retention logic (`tests/unit/lib/security/rate-limit.test.ts`, `ws-guardrails.test.ts`, `tests/unit/scripts/purge-retention.test.ts`).
-- [x] E2E tests cover tab-cap UX and at least one abuse rejection path (`tests/e2e/tabs.spec.ts:171`; a tombstoned document refused with `document_deleted` in `tests/e2e/offline-copies.spec.ts:160`). The connection, creation and size refusals are covered by unit tests only.
+- [x] E2E tests cover tab-cap UX and at least one abuse rejection path (`tests/e2e/tabs.spec.ts:171`: creating a tab past the cap is refused). `tests/e2e/offline-copies.spec.ts:161` also checks that a document deleted while away leaves the tab list and its device copy is removed. The connection, creation and size refusals are covered by unit tests only.
 - [x] Soak/reconnection tests pass with custom Hocuspocus server path (`tests/e2e/yjs-soak/reconnection.spec.ts`, nightly in `.github/workflows/nightly.yml:161`; `bun run hocus` is the only server).
 - [x] Documentation updated for runtime and operations (`docs/operations/abuse-guardrails-runbook.md`, README configuration tables).
 
