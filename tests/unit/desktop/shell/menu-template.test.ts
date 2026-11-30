@@ -112,6 +112,8 @@ describe("updates (P3.3, UX §2.4, §5.7)", () => {
       );
       expect(help).toEqual([
         "help.open",
+        "help.whatsNew",
+        "separator",
         "help.report",
         "separator",
         "update.check",
