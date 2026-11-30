@@ -20,8 +20,10 @@ since the previous tag.
   document; never offered in the web sandbox, which has no backlinks.
 - **Word count:** in the desktop app the popover gains "Linked from N
   documents", a link to the same section.
-- Editor chunk group +40 B gz: the action's id and label in the eager
-  registry (ledger line recorded, `EDITOR_CHUNK_LEDGER_BYTES` 5,762).
+- Editor chunk group +14 B gz with no editor code: the action is
+  desktop-only, so the web build drops it; the loader list names lazy
+  chunks whose hashes changed (ledger line recorded,
+  `EDITOR_CHUNK_LEDGER_BYTES` 5,736).
 
 #### Changed
 
