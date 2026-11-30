@@ -1,8 +1,9 @@
 /**
  * Renaming a document another window holds (`rename-forwarding.ts`,
- * `doc.rename` / `doc.renamed`): main forwards the rename to the holder
- * and answers with its reply, only the window asked may answer, and a
- * holder that goes away or stays silent fails the rename.
+ * `doc.rename` / `doc.renamed`) and `app.showDocument`: main forwards the
+ * rename to the holder and answers with its reply, only the window asked
+ * may answer, a holder that goes away or stays silent fails the rename,
+ * and a window can only say it shows a document it holds.
  */
 import { describe, expect, test } from "bun:test";
 
@@ -130,9 +131,10 @@ describe("rename forwarding", () => {
   });
 });
 
-describe("doc.rename and doc.renamed through main", () => {
+describe("doc.rename, doc.renamed and app.showDocument through main", () => {
   function handlers() {
     const registry = new OpenDocRegistry();
+    const shown: Array<[number, string]> = [];
     const requests: Array<[number, RenameRequest]> = [];
     const { handlers: raw, forgetWindow } = createDocHandlers({
       registry,
@@ -142,13 +144,31 @@ describe("doc.rename and doc.renamed through main", () => {
       },
       windowDoc: () => null,
       build: "test-build",
+      showDocument: (windowId, docId) => shown.push([windowId, docId]),
       sendRenameRequest: (windowId, request) => {
         requests.push([windowId, request]);
         return true;
       },
     });
-    return { raw, forgetWindow, registry, requests };
+    return { raw, forgetWindow, registry, shown, requests };
   }
+
+  test("a window says it shows a document only if it holds it", async () => {
+    const { raw, registry, shown } = handlers();
+    expect(await raw["app.showDocument"](A, { docId: DOC })).toMatchObject({
+      ok: false,
+      error: { code: "forbidden" },
+    });
+    registry.claim(DOC, A);
+    expect(await raw["app.showDocument"](A, { docId: DOC })).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(shown).toEqual([[A, DOC]]);
+    expect((await raw["app.showDocument"](A, { docId: "not-a-uuid" })).ok).toBe(
+      false,
+    );
+  });
 
   test("a rename round-trips through the holder", async () => {
     const { raw, registry, requests, forgetWindow } = handlers();

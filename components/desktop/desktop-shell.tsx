@@ -68,6 +68,11 @@ export interface DesktopShellProps {
   loaded: Promise<void>;
   /** Opens a document in its own window (`app.openWindow`). */
   openInNewWindow(id: string): void;
+  /**
+   * The window now shows `id` (`app.showDocument`), so a reload or a
+   * renderer crash reopens it rather than the window's first document.
+   */
+  showDocument?(id: string): void;
 }
 
 function readLastDoc(): string | null {
@@ -139,8 +144,15 @@ function isNewDocumentKey(event: KeyboardEvent, mac: boolean): boolean {
 }
 
 export function DesktopShell(props: DesktopShellProps) {
-  const { session, index, initialDocId, written, loaded, openInNewWindow } =
-    props;
+  const {
+    session,
+    index,
+    initialDocId,
+    written,
+    loaded,
+    openInNewWindow,
+    showDocument,
+  } = props;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [view, setView] = useState<DesktopView>({ kind: "none" });
@@ -168,10 +180,11 @@ export function DesktopShell(props: DesktopShellProps) {
       requestAnimationFrame(() => result.handle.release());
       if (mine !== serial.current) return true;
       writeLastDoc(id);
+      showDocument?.(id);
       setView({ kind: "doc", id });
       return true;
     },
-    [session, written],
+    [session, written, showDocument],
   );
 
   // The first place: main's document, else the last one shown, else a

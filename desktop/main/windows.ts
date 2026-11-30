@@ -47,9 +47,17 @@ export class WindowManager {
     return this.docs.has(windowId);
   }
 
-  /** The document main opened this window for. */
+  /** The document this window shows: the one main opened it for, until it switched. */
   docOf(windowId: number): string | null {
     return this.docs.get(windowId) ?? null;
+  }
+
+  /**
+   * The window now shows `docId` (`app.showDocument`): a reload or a
+   * renderer crash reopens it, not the one main opened the window for.
+   */
+  setDoc(windowId: number, docId: string): void {
+    if (this.docs.has(windowId)) this.docs.set(windowId, docId);
   }
 
   ids(): number[] {

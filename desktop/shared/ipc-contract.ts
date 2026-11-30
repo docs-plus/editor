@@ -367,6 +367,12 @@ export const calls = {
     res: "ok" as "ok" | "stale" | "gone",
   },
   /**
+   * The document this window now shows (the shell switched to it). Main
+   * reopens it after a reload or a renderer crash instead of the one it
+   * opened the window for. Only a document the window holds.
+   */
+  "app.showDocument": { req: docId, res: null },
+  /**
    * Renames a document through the window that holds it (G4): main sends
    * that window `doc.renameRequested` and answers with its reply, without
    * bringing it forward. `forwarded: false` when no other window holds it,

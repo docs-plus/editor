@@ -291,6 +291,9 @@ async function startPackaged(
     openInNewWindow: (id) => {
       void bridge.invoke("app.openWindow", { docId: id });
     },
+    showDocument: (id) => {
+      void bridge.invoke("app.showDocument", { docId: id });
+    },
     flush: () => session.flush(),
   };
 }
