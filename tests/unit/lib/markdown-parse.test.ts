@@ -386,6 +386,48 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     },
   );
 
+  // Past either cap the block pass stops at the run that crosses it,
+  // instead of reading 64 KiB of headings or costly paragraphs to the end.
+  it.each([
+    ["the runs cap", "# a\n"],
+    ["the cost cap", `${"*a ".repeat(300)}\n\n`],
+  ])("stops the block pass at %s", (_cap, unit) => {
+    const { instance } = parser();
+    /** The top-level block tokens, as the pass builds them. */
+    const seen: { blocks: unknown[] | null } = { blocks: null };
+    class WatchingLexer extends instance.Lexer {
+      constructor(options: never) {
+        super(options);
+        const original = this.blockTokens.bind(this) as unknown as (
+          src: string,
+          tokens?: unknown[],
+          clipped?: boolean,
+        ) => unknown[];
+        const watch = (
+          src: string,
+          tokens: unknown[] = [],
+          clipped = false,
+        ) => {
+          seen.blocks ??= tokens;
+          return original(src, tokens, clipped);
+        };
+        this.blockTokens = watch as unknown as typeof this.blockTokens;
+      }
+    }
+    const watching = {
+      parse: (text: string) => parser().parse(text),
+      instance: { ...instance, Lexer: WatchingLexer },
+    };
+    const text = `**b**\n\n${unit.repeat(MARKDOWN_PASTE_MAX_CHARS)}`.slice(
+      0,
+      MARKDOWN_PASTE_MAX_CHARS - 1,
+    );
+    const total = text.split(unit).length - 1;
+    expect(markdownPasteSlice(watching, editor.schema, text, MODEL)).toBeNull();
+    expect(seen.blocks?.length).toBeGreaterThan(0);
+    expect(seen.blocks?.length).toBeLessThan(total / 2);
+  });
+
   it("keeps a formatted README of tens of KB as Markdown", () => {
     const readme = (
       "## Section\n\nSome *emphasis* and **strong** text with `code` and " +

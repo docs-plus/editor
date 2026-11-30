@@ -360,6 +360,14 @@ const AT_RUNS_CAP: [string, (n: number) => string][] = [
   ["loose task items", (n) => `**b**\n\n${"- [ ] a\n\n".repeat(n)}`],
   ["email paragraphs", (n) => `**b**\n\n${"a@b.c\n\n".repeat(n)}`],
   ["blank lines", (n) => `**b**\n${"\n".repeat(n)}a`],
+  // One run a line, no blank lines: past the cap the block pass stops at
+  // the run that crosses it.
+  ["headings", (n) => `**b**\n\n${"# a\n".repeat(n)}`],
+  ["list items", (n) => `**b**\n\n${"- a\n".repeat(n)}`],
+  [
+    "table rows",
+    (n) => `**b**\n\n| a | b |\n|---|---|\n${"| a | b |\n".repeat(n)}`,
+  ],
 ];
 
 /** The largest `n` whose text the rule converts. */

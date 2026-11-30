@@ -52,6 +52,8 @@ export interface MarkdownPasteParser extends MarkdownParser {
 /** The part of marked's `Lexer` the cost estimate drives. */
 interface InlineRunLexer {
   lex(markdown: string): unknown;
+  /** Queues a run for inline lexing after the block pass. */
+  inline(src: string, tokens?: unknown[]): unknown[];
   inlineTokens(src: string, tokens?: unknown[]): unknown[];
 }
 
@@ -192,21 +194,35 @@ const LENGTH_SQUARED_DIVISOR = 250;
 
 /**
  * The block pass with inline lexing stubbed out: marked's block tokens
- * (enough for the raw HTML check) and, exactly, the inline runs it would
- * tokenize. The block tokenizers are linear (`extensions/markdown-linear`),
- * so this is one cheap pass.
+ * (enough for the raw HTML check), handing `record` each inline run as
+ * the pass finds it. marked queues most runs (`inline`) and some
+ * tokenizers lex theirs at once (`inlineTokens`); both only record here,
+ * so each run is recorded once, in order, and a `record` that throws
+ * stops the pass there. The block tokenizers are linear
+ * (`extensions/markdown-linear`), so this is one cheap pass.
  */
+function lexRuns(
+  parser: MarkdownPasteParser,
+  text: string,
+  record: (run: string) => void,
+): MarkdownToken[] {
+  const lexer = new parser.instance.Lexer(parser.instance.defaults as never);
+  const stub = (src: string, tokens: unknown[] = []) => {
+    record(src);
+    return tokens;
+  };
+  lexer.inline = stub;
+  lexer.inlineTokens = stub;
+  return lexer.lex(text) as MarkdownToken[];
+}
+
+/** The block pass's tokens and, exactly, the inline runs it finds. */
 export function lexBlocks(
   parser: MarkdownPasteParser,
   text: string,
 ): { tokens: MarkdownToken[]; runs: string[] } {
   const runs: string[] = [];
-  const lexer = new parser.instance.Lexer(parser.instance.defaults as never);
-  lexer.inlineTokens = (src, tokens = []) => {
-    runs.push(src);
-    return tokens;
-  };
-  return { tokens: lexer.lex(text) as MarkdownToken[], runs };
+  return { tokens: lexRuns(parser, text, (run) => runs.push(run)), runs };
 }
 
 /**
@@ -267,15 +283,20 @@ function inlineTags(run: string): number {
   return run.match(INLINE_TAG)?.length ?? 0;
 }
 
+/** {@link markdownParseCost} of one inline run. */
+function runCost(run: string): number {
+  return (
+    delimiterReach(run) +
+    (run.length * run.length) / LENGTH_SQUARED_DIVISOR +
+    localPartRescan(run) / LOCAL_PART_DIVISOR +
+    inlineTags(run) * MARKDOWN_PASTE_TAG_COST
+  );
+}
+
 /** {@link markdownParseCost} of a set of inline runs. */
 function runsCost(runs: readonly string[]): number {
   let cost = 0;
-  for (const run of runs)
-    cost +=
-      delimiterReach(run) +
-      (run.length * run.length) / LENGTH_SQUARED_DIVISOR +
-      localPartRescan(run) / LOCAL_PART_DIVISOR +
-      inlineTags(run) * MARKDOWN_PASTE_TAG_COST;
+  for (const run of runs) cost += runCost(run);
   return cost;
 }
 
@@ -477,13 +498,18 @@ export function markdownPasteSlice(
     if (blanks > MARKDOWN_PASTE_MAX_RUNS) return null;
     if (maxNestingDepth(text) > MARKDOWN_PASTE_MAX_DEPTH) return null;
     if (tableCellWork(text) > MARKDOWN_PASTE_MAX_TABLE_CELLS) return null;
-    const { tokens, runs } = lexBlocks(parser, text);
-    // Text that would keep the parser busy pastes as plain text instead.
-    if (
-      runs.length + blanks > MARKDOWN_PASTE_MAX_RUNS ||
-      runsCost(runs) > MARKDOWN_PASTE_MAX_COST
-    )
-      return null;
+    // Text that would keep the parser busy pastes as plain text instead,
+    // decided as the block pass finds each run: past either cap it stops
+    // there (the throw lands in the catch below), so 64 KiB of headings or
+    // list items is never read to its end.
+    let runs = blanks;
+    let cost = 0;
+    const tokens = lexRuns(parser, text, (run) => {
+      runs++;
+      cost += runCost(run);
+      if (runs > MARKDOWN_PASTE_MAX_RUNS || cost > MARKDOWN_PASTE_MAX_COST)
+        throw new Error("over the paste caps");
+    });
     if (hasHtmlBlock(tokens)) return null;
     const json = withAllowedMarks(schema, parser.parse(text));
     if (!hasMarkdownFormatting(json)) return null;
