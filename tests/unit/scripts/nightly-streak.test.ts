@@ -16,6 +16,7 @@ import {
   type GhJob,
   type GhRun,
   gateDays,
+  isInformationalJob,
   isSetupStep,
   main,
   type RunRecord,
@@ -134,6 +135,19 @@ describe("classifyJobs", () => {
       expect(classifyJobs([job("pwa", "failure", step)]).verdict).toBe("red");
   });
 
+  it("never lets an informational job (firefox, #215) decide", () => {
+    const firefox = job("Firefox (shard 2/4)", "failure", "Run tests");
+    expect(isInformationalJob(firefox.name)).toBe(true);
+    // Another job's setup failure voids the night; firefox adds nothing.
+    expect(classifyJobs([firefox, job("pwa", "failure", "Install")])).toEqual({
+      verdict: "void",
+      reason: "setup: pwa › Install",
+    });
+    expect(classifyJobs([firefox, job("pwa", "failure", "Run tests")])).toEqual(
+      { verdict: "red", reason: "pwa › Run tests" },
+    );
+  });
+
   it("lets one red job outweigh setup failures elsewhere", () => {
     expect(
       classifyJobs([
@@ -157,6 +171,25 @@ describe("classifyRun", () => {
         record("2026-11-20T04:00:00Z", null, [], { status: "in_progress" }),
       ).verdict,
     ).toBe("pending");
+  });
+
+  it("stays green when only an informational job failed", () => {
+    const firefox = job("Firefox (shard 1/4)", "failure", "Run tests");
+    // `continue-on-error` leaves the run's own conclusion green.
+    expect(
+      classifyRun(
+        record("2026-11-20T04:00:00Z", "success", [[firefox, ...green()]]),
+      ).verdict,
+    ).toBe("green");
+    // A re-run whose first attempt failed only there is green too.
+    expect(
+      classifyRun(
+        record("2026-11-20T04:00:00Z", "success", [
+          [firefox, ...green()],
+          [firefox, ...green()],
+        ]),
+      ).verdict,
+    ).toBe("green");
   });
 
   it("lets a re-run decide only after a void first attempt", () => {

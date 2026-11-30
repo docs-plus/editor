@@ -19,7 +19,8 @@ name: Nightly
 #                  test (web library §2.5, W-D3) at 50,000 runs, seeded
 #                  from the run id; a failure prints the seed to replay
 #   firefox  the chromium suite on Gecko (the firefox project, test strategy
-#                  Q7) in 4 shards against next dev
+#                  Q7) in 4 shards against next dev, on the 03:41 run only;
+#                  informational until it has a green week
 #   desktop-smoke  the D-A12 Electron smoke (desktop-smoke.yml) on macOS,
 #                  Windows and Linux
 #   desktop-storage-soak  plan T1–T8 against the storage worker in Electron
@@ -198,8 +199,14 @@ jobs:
 
   # Test strategy Q7: the chromium suite on Gecko. Specs that need Chromium's
   # DevTools protocol, forced colours or clipboard permissions skip there.
+  # Once a night (the 03:41 run, or by hand), to spare runner capacity.
+  # Informational until it has a green week (owner, #215): a red shard
+  # leaves the run green, and scripts/nightly-streak.ts does not count it
+  # (INFORMATIONAL_JOBS). Remove both together.
   firefox:
     name: Firefox (shard ${{ matrix.shard }}/4)
+    if: github.event_name != 'schedule' || github.event.schedule == '41 3 * * *'
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
