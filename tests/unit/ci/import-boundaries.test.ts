@@ -83,7 +83,13 @@ describe("desktop/storage/engine", () => {
 
   // The pure normalizer core and the tag-name key (offline revision §3.2):
   // the engine writes title_key and name_key with them (amended in §3.3).
-  const ENGINE_LIB = ["lib/search/normalize.ts", "lib/library/tag-rules.ts"];
+  // `DERIVE_VERSION`, a constant: a mismatch at open resets derivation
+  // (offline revision §3.2, §4.5; LK4a).
+  const ENGINE_LIB = [
+    "lib/search/normalize.ts",
+    "lib/library/tag-rules.ts",
+    "lib/links/derive-version.ts",
+  ];
 
   test("stays inside desktop/storage/engine, but for the pure key functions", () => {
     const outside = [...files]
@@ -108,6 +114,10 @@ const LIB_ALLOWED = [
   // The normalizer core and tag keys (offline revision §3.2).
   /^lib\/search\/normalize\.ts$/,
   /^lib\/library\/tag-rules\.ts$/,
+  // The derive version, a constant (LK4a).
+  /^lib\/links\/derive-version\.ts$/,
+  // The share deep link and fragment grammar the argv filter reads (S5b).
+  /^lib\/sharing\/(deep-link|link|share-name)\.ts$/,
   // The `.tinydoc` codec (P2.8b): main wraps exports, backups write it.
   /^lib\/tinydoc\/format\.ts$/,
 ];

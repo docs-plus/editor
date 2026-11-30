@@ -138,7 +138,7 @@ Extensions require these `--tt-*` tokens from the consuming app:
 - [x] Extension names match `@tiptap/extension-*` patterns
 - [x] Plugin keys follow ProseMirror conventions (PluginKey instances)
 - [x] Helper function names are clear and follow camelCase
-- [ ] CSS class names follow `heading-{feature}-{element}` consistently — `has-drag-handle` outlier
+- [x] CSS class names follow `heading-{feature}-{element}` consistently — `has-drag-handle` removed (nothing styled it)
 - [x] No typos in exports, plugin keys, CSS classes, or comments
 - [x] File names follow kebab-case consistently
 
@@ -158,14 +158,22 @@ Extensions require these `--tt-*` tokens from the consuming app:
 
 ### 4. Portability Blockers
 
-- [ ] HeadingFilter works without HeadingFold — works but dispatches ignored meta
-- [ ] No hard-coded `tinydocy-*` localStorage keys — `tinydocy-folds-` hardcoded
-- [ ] No hard-coded URL param names — `filter`, `mode` hardcoded
-- [ ] CSS custom properties documented — documented above
-- [ ] No imports from app-specific modules — `@/` used throughout
+- [x] HeadingFilter works without HeadingFold — fold coordination runs only with a `foldAdapter`
+- [x] No hard-coded `tinydocy-*` localStorage keys — HeadingFold `storageKeyPrefix` (TinyDocy sets `tinydocy-folds-`)
+- [x] No hard-coded URL param names — `FilterUrlParams` argument of the URL helpers (default `filter`, `mode`)
+- [x] CSS custom properties documented — documented above
+- [x] No imports from app-specific modules — relative imports only, pinned by `tests/unit/extensions/heading-extensions-boundary.test.ts`
 - [x] Each extension's required peer dependencies documented
 
 ## Next Steps
 
 → Portability fixes (relative imports, configurable prefixes) are deferred to
 a separate portability pass. Not part of the main quality audit scope.
+
+**Done (2026-11-30):** the portability pass resolved every open item above.
+`fold`, `filter`, `drag` and `scale` plus `extensions/shared` copy as one
+set: they import only each other (relative paths), `@tiptap/*` and
+`@floating-ui/dom`. App names are configuration: HeadingFold's
+`storageKeyPrefix` and the filter URL helpers' `FilterUrlParams`. The
+`has-drag-handle` decoration was removed rather than renamed: no CSS used
+it, and mapping it cost every edit.

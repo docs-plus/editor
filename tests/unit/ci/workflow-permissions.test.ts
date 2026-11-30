@@ -16,6 +16,7 @@ interface Job {
   if?: string;
   permissions?: Permissions;
   steps?: Step[];
+  uses?: string;
 }
 
 interface Workflow {
@@ -189,6 +190,150 @@ it("finds the actions the workflows use", () => {
     actionRefs(readWorkflow(file).source),
   );
   expect(all.length).toBeGreaterThan(0);
+});
+
+// A called workflow's jobs get at most the caller job's token: when one asks
+// for a scope the caller did not grant, GitHub refuses the whole run before
+// any job starts (startup_failure, as nightly.yml did after desktop-shell.yml
+// added pull-requests: read to its changes job).
+const LEVELS = { none: 0, read: 1, write: 2 } as const;
+type Level = keyof typeof LEVELS;
+
+const levelOf = (permissions: Permissions, scope: string): Level => {
+  if (permissions === "read-all") return "read";
+  if (permissions === "write-all") return "write";
+  if (typeof permissions !== "object") return "none";
+  return (permissions[scope] as Level | undefined) ?? "none";
+};
+
+// The scopes a token names. read-all and write-all name every scope, which
+// the caller side reads through levelOf; "*" stands for them here.
+const scopesOf = (permissions: Permissions): string[] =>
+  typeof permissions === "object" ? Object.keys(permissions) : ["*"];
+
+// Only read-all and write-all expand to this list; update it when GitHub
+// adds a token scope.
+const ALL_SCOPES = [
+  "actions",
+  "attestations",
+  "checks",
+  "contents",
+  "deployments",
+  "discussions",
+  "id-token",
+  "issues",
+  "models",
+  "packages",
+  "pages",
+  "pull-requests",
+  "repository-projects",
+  "security-events",
+  "statuses",
+];
+
+/**
+ * The scopes jobs of `called` ask for beyond what `granted` (the caller
+ * job's effective token) allows, as "job: scope wants X, caller grants Y".
+ * A called job without permissions of its own (and no top-level ones)
+ * inherits the caller's token and asks for nothing.
+ */
+const exceedingScopes = (granted: Permissions, called: Workflow): string[] =>
+  Object.entries(called.jobs).flatMap(([name, job]) => {
+    const asked = job.permissions ?? called.permissions;
+    if (asked === undefined) return [];
+    const scopes = scopesOf(asked).flatMap((scope) =>
+      scope === "*" ? ALL_SCOPES : [scope],
+    );
+    return scopes
+      .filter(
+        (scope) =>
+          LEVELS[levelOf(asked, scope)] > LEVELS[levelOf(granted, scope)],
+      )
+      .map(
+        (scope) =>
+          `${name}: ${scope} wants ${levelOf(asked, scope)}, caller grants ${levelOf(granted, scope)}`,
+      );
+  });
+
+const REUSABLE_CALLS = WORKFLOW_FILES.flatMap((file) => {
+  const { workflow } = readWorkflow(file);
+  return Object.entries(workflow.jobs)
+    .filter(([, job]) => job.uses !== undefined)
+    .map(([name, job]) => ({
+      caller: `${file} → ${name}`,
+      uses: job.uses as string,
+      granted: job.permissions ?? workflow.permissions,
+    }));
+});
+
+describe.each(REUSABLE_CALLS)("reusable workflow call $caller", (call) => {
+  // Deliberately local-only: isPinned would accept a SHA-pinned remote
+  // workflow, but its jobs' permissions could not be read here.
+  it("is a local workflow in this repository", () => {
+    expect(LOCAL_WORKFLOW.test(call.uses), call.uses).toBe(true);
+  });
+
+  it("grants every permission the called workflow's jobs ask for", () => {
+    const called = readWorkflow(path.basename(call.uses)).workflow;
+    expect(exceedingScopes(call.granted, called)).toEqual([]);
+  });
+});
+
+it("finds the reusable workflow calls", () => {
+  expect(REUSABLE_CALLS.map((call) => call.caller)).toEqual(
+    expect.arrayContaining([
+      "nightly.yml → desktop-smoke",
+      "nightly.yml → desktop-storage-soak",
+      "nightly.yml → desktop-shell",
+    ]),
+  );
+});
+
+describe("exceedingScopes", () => {
+  const called = (permissions: Permissions, top?: Permissions): Workflow => ({
+    permissions: top,
+    jobs: { changes: { permissions } },
+  });
+
+  it("flags a scope the caller did not grant (nightly before the fix)", () => {
+    expect(
+      exceedingScopes(
+        { contents: "read" },
+        called({ contents: "read", "pull-requests": "read" }),
+      ),
+    ).toEqual(["changes: pull-requests wants read, caller grants none"]);
+  });
+
+  it("flags a write the caller grants only as read", () => {
+    expect(
+      exceedingScopes({ contents: "read" }, called({ contents: "write" })),
+    ).toEqual(["changes: contents wants write, caller grants read"]);
+  });
+
+  it("passes when the caller grants the same or more", () => {
+    const asked = { contents: "read", "pull-requests": "read" };
+    expect(exceedingScopes(asked, called(asked))).toEqual([]);
+    expect(exceedingScopes("read-all", called(asked))).toEqual([]);
+    expect(exceedingScopes({ contents: "write" }, called({}))).toEqual([]);
+  });
+
+  it("reads the called workflow's top level when a job sets none", () => {
+    expect(
+      exceedingScopes(
+        { contents: "read" },
+        called(undefined, { contents: "read", actions: "read" }),
+      ),
+    ).toEqual(["changes: actions wants read, caller grants none"]);
+    expect(exceedingScopes({ contents: "read" }, called(undefined))).toEqual(
+      [],
+    );
+  });
+
+  it("expands read-all on the called side", () => {
+    expect(exceedingScopes({ contents: "read" }, called("read-all"))).toContain(
+      "changes: pull-requests wants read, caller grants none",
+    );
+  });
 });
 
 it("accepts local reusable workflows and nothing unpinned", () => {

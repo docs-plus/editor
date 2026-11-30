@@ -21,7 +21,7 @@ const STAGE = join(ROOT, "dist/desktop-app");
  * (`NEXT_PUBLIC_HOCUS_URL`). `E2E_HOCUS_PORT` moves both off the default,
  * for a machine where 1234 is taken.
  */
-export const HOCUS_PORT = process.env.E2E_HOCUS_PORT ?? "1234";
+export const HOCUS_PORT = process.env.E2E_HOCUS_PORT || "1234";
 
 export type DiagnosticEvent = { t: number; event: string } & Record<
   string,

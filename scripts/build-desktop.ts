@@ -29,6 +29,7 @@ async function main(): Promise<number> {
 
   const problems = checkDesktopExport(join(process.cwd(), "out"), {
     bootScript: buildBootScript(env.NEXT_PUBLIC_REMEMBER_CHOICES !== "0"),
+    gaMeasurementId: env.NEXT_PUBLIC_GA_MEASUREMENT_ID,
   });
   for (const problem of problems) console.error(`[desktop-export] ${problem}`);
   if (problems.length > 0) return 1;
