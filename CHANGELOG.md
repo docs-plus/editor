@@ -9,6 +9,22 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Windows-built desktop renderer: segment prefetches answer (#103)
+
+#### Fixed
+
+- **Desktop build:** Next 16.4's static export on Windows writes
+  segment-prefetch payloads as `out/about/__next.about/__PAGE__.txt`
+  where macOS and Linux write `out/about/__next.about.__PAGE__.txt`, the
+  name the client requests (upstream vercel/next.js#85374).
+  `bun run build:desktop` now moves every file under a `__next.<x>/`
+  directory to the dotted name in its parent before checking the export,
+  so a renderer exported on Windows prefetches instead of 404ing. Only
+  plain files move, each within its own folder; a symlink or a name
+  already taken by different bytes fails the build. The protocol handler
+  still serves files only under their exported names, releases still
+  export once on Linux, and nothing changes on macOS or Linux.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
