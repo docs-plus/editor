@@ -20,7 +20,10 @@ back only by the CSP.
 - **Desktop:** embeds draw a placeholder card naming the service and URL,
   with a **Load** button; Load swaps in the player for every copy of that
   URL for the rest of the session. Offline, the button reads **Connect to
-  load** and waits for the network. Loading is a meta-only transaction: no
+  load** (its accessible name too) and waits for the network. Enter or
+  Space on a placeholder the user selected (a click or the arrow keys)
+  loads it as well; an embed a paste or insert leaves selected keeps
+  Enter's meaning, so the next line starts as before. Loading is a meta-only transaction: no
   document change, no undo step, no Yjs update.
 - **Desktop:** remote images, video and audio draw "Image from
   example.com" (with the alt text) and load nothing. The per-document
@@ -37,9 +40,13 @@ back only by the CSP.
   recorded as a D23 ledger line.
 - **Web:** unchanged. The gate sits in a branch the web build folds away;
   the X link card and the placeholder share the new `stand-in-dom.ts`.
-- **Tests:** unit tests for the gate, the `local` project opens a saved
-  document with an embed and a remote image and asserts no request leaves
-  the app until Load, and the Electron net-log session now pastes both.
+- **CI:** a new build step, `bun scripts/check-web-build.ts`, fails if
+  desktop-only code (the gate, the X link card) reaches the web build.
+- **Tests:** unit tests for the gate (including the library kit, a
+  full-document replace after Load and the keyboard), the `local` project
+  opens a saved document with an embed and a remote image and asserts no
+  request leaves the app until Load, and loads one with Enter, and the
+  Electron net-log session now pastes both.
 
 **Deploy:** none.
 
