@@ -78,11 +78,54 @@ export const MARKDOWN_PASTE_MAX_COST = 1_000_000;
 const DELIMITER = /[*_~=`<>[\]!|\\@]|:\/\/|www\./g;
 
 /**
- * Most inline runs (paragraphs, list items, cells…) the rule converts.
- * Each costs a few µs to parse and turn into nodes; the longest design
- * docs here have about 1,100 in their first 64 KiB.
+ * Most blocks the rule converts: inline runs (paragraphs, list items,
+ * cells…) plus blank lines, which inside a list item each become an empty
+ * paragraph. Each costs a few µs to tens of µs to parse and turn into
+ * nodes; the longest design docs here have about 2,500 in their first
+ * 64 KiB.
  */
 export const MARKDOWN_PASTE_MAX_RUNS = 4_000;
+
+/** Blank lines in `text` (linear). */
+function blankLines(text: string): number {
+  return text.match(/\n[ \t]*(?=\n)/g)?.length ?? 0;
+}
+
+/**
+ * Deepest container nesting the rule parses: `>` markers, list markers and
+ * indentation (two columns a level) before a line's text. marked recurses
+ * once per level (`">".repeat(65000)` overflows the stack) and re-reads
+ * the nested text at each, so deeper text pastes as plain text.
+ */
+export const MARKDOWN_PASTE_MAX_DEPTH = 32;
+
+/** One container level: a quote marker, a list marker, or two columns. */
+const CONTAINER_LEVEL =
+  /(?: {0,3}>| {0,3}(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$)| {2}|\t)/y;
+
+/** The deepest container prefix of any line (linear, stops past the limit). */
+export function maxNestingDepth(
+  text: string,
+  limit = MARKDOWN_PASTE_MAX_DEPTH,
+): number {
+  let deepest = 0;
+  let at = 0;
+  while (at <= text.length) {
+    let depth = 0;
+    CONTAINER_LEVEL.lastIndex = at;
+    while (CONTAINER_LEVEL.exec(text)) {
+      depth++;
+      if (depth > limit) return depth;
+      // A marker may be followed by its space; it belongs to the level.
+      if (text[CONTAINER_LEVEL.lastIndex] === " ") CONTAINER_LEVEL.lastIndex++;
+    }
+    deepest = Math.max(deepest, depth);
+    const end = text.indexOf("\n", at);
+    if (end < 0) break;
+    at = end + 1;
+  }
+  return deepest;
+}
 
 /** A run's length squared, in delimiter units (calibrated, see below). */
 const LENGTH_SQUARED_DIVISOR = 250;
@@ -292,10 +335,11 @@ export function markdownPasteSlice(
   if (!hasMarkdownSyntax(text)) return null;
   let fragment: Fragment;
   try {
+    if (maxNestingDepth(text) > MARKDOWN_PASTE_MAX_DEPTH) return null;
     const { tokens, runs } = lexBlocks(parser, text);
     // Text that would keep the parser busy pastes as plain text instead.
     if (
-      runs.length > MARKDOWN_PASTE_MAX_RUNS ||
+      runs.length + blankLines(text) > MARKDOWN_PASTE_MAX_RUNS ||
       runsCost(runs) > MARKDOWN_PASTE_MAX_COST
     )
       return null;

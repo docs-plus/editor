@@ -116,9 +116,29 @@ const UNITS: [string, string][] = [
   ["www", "www.a "],
   ["http", "http://a "],
   ["escapes", "\\*a "],
+  // Review round 3.
+  ["header and delimiter cell counts differ", "a|b\n-|-|-\n"],
+  ["two-line tables between headings", "|a|\n|-|\n# h\n"],
+  ["loose task items", "- [ ] a\n\n"],
+  ["deep list markers", `${"- ".repeat(400)}a\n`],
+  ["deep quotes", `${">".repeat(400)} a\n`],
 ];
 
-const SIZES = [8 * 1024, 32 * 1024, MAX];
+/** Whole inputs of a given size that aren't one repeated unit. */
+const BUILT: [string, (size: number) => string][] = [
+  [
+    "a pipe row, then a table",
+    (size) => `${"|a".repeat(Math.floor((size - 8) / 2))}|\n|-|\n`,
+  ],
+  [
+    "a task, blank lines, a nested line",
+    (size) => `- [ ] a\n${"\n".repeat(size - 14)}  b\n`,
+  ],
+  ["one deep quote", (size) => `${">".repeat(size - 2)} a`],
+  ["one deep list", (size) => `${"- ".repeat(Math.floor((size - 1) / 2))}a`],
+];
+
+const SIZES = [8 * 1024, 16 * 1024, 32 * 1024, MAX];
 
 /** mulberry32: a small seeded generator, so a failure reproduces. */
 function random(seed: number): () => number {
@@ -196,6 +216,16 @@ describe("Markdown paste stays within its time budget", () => {
         const text = (
           prefix + unit.repeat(Math.ceil(size / unit.length))
         ).slice(0, size);
+        const { ms } = paste(text);
+        expect(ms, `${size} chars`).toBeLessThan(BUDGET_MS);
+      }
+    }
+  });
+
+  it.each(BUILT)("%s", (_name, build) => {
+    for (const size of SIZES) {
+      for (const prefix of ["**b**\n\n", ""]) {
+        const text = (prefix + build(size)).slice(0, MAX);
         const { ms } = paste(text);
         expect(ms, `${size} chars`).toBeLessThan(BUDGET_MS);
       }
