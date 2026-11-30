@@ -69,7 +69,10 @@ export function updateFilterUrl(
     url.searchParams.set(filter, slugs.map(encodeURIComponent).join(DELIMITER));
     url.searchParams.set(modeParam, mode);
   }
-  history.replaceState(null, "", url.toString());
+  const next = url.toString();
+  if (next === window.location.href) return;
+  // Keeps `history.state`: the library keeps its open document there.
+  history.replaceState(history.state, "", next);
 }
 
 export function readFilterUrl(names?: FilterUrlParams): {
