@@ -25,14 +25,19 @@ import { join } from "node:path";
 export const LIBRARY_CHUNK_BASELINE_BYTES = 20_866;
 /**
  * Growth allowed since W4, one measured line per PR (gz):
- * (none yet)
+ * - W5 library UI: +75,021 B. The shared `components/library` UI on the
+ *   web adapters (files sidebar and tree, lists with sort, group and
+ *   filter, drag and drop, Quick Open, Move to…, the tag dialogs and item
+ *   menus, as desktop loads them), `IdbDocumentIndex`, the This browser
+ *   chip; clean builds 20,866 → 95,887 B. Follow-up: lazy-load Move to…
+ *   and the tag dialogs (shared with desktop).
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 0;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 75_021;
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
 
-/** Only `library-root.tsx` renders this string. */
-const LIBRARY_MARKER = "Open a document from the list, or start a new one.";
+/** Only `library-root.tsx` renders this string (the sandbox link). */
+const LIBRARY_MARKER = "Everyone can see and edit these";
 const LOADER_ARRAY = /Promise\.all\(\[([^\]]*)\]/g;
 const CHUNK_PATH = /"(static\/chunks\/[^"]+)"/g;
 

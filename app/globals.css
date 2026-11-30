@@ -6,6 +6,7 @@
    the desktop Settings window style themselves in plain CSS, and the
    library harness is test code: none of them adds utilities here. */
 @source not "../components/library";
+@source not "../components/library-web";
 @source not "../components/prefs/page-popover";
 @source not "../components/settings";
 @source not "../components/word-count";
