@@ -9,6 +9,30 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Presence for shared documents (P4.7), landing dark
+
+#### Added
+
+- **Presence** for shared documents: an avatar row (up to 4, then "+N")
+  and a People list that says "Names aren't verified.", lists you first,
+  numbers repeated names ("Sam (2)") so someone using your name is the one
+  numbered, marks the viewers the server marks, and has **Go to** to
+  scroll to a collaborator's caret. A view link shows **View only**.
+  Names are cleaned with the F2 rules (controls and bidi overrides
+  stripped, at most 32 graphemes) and shown only as text. A coarse store
+  updates the row when people, names, colours or roles change, never
+  when a caret moves; the toolbar never subscribes to it. It lands dark:
+  the desktop share window (P4.4) mounts it, and the sandbox shows it
+  only with `NEXT_PUBLIC_PRESENCE=1`.
+
+#### Fixed
+
+- **Collaborator names:** carets in the sandbox showed no name, because
+  the caret plugin broadcast an empty identity after the editor had sent
+  the real one. The caret is now configured with your identity.
+
+**Deploy:** none (`NEXT_PUBLIC_PRESENCE` stays unset).
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed

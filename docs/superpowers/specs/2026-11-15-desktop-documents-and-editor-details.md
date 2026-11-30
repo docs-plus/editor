@@ -473,6 +473,12 @@ What ships when:
 - **Viewers are marked by the server:** P4.2b strips their cursor and sets `viewer: true` in `beforeHandleAwareness`. Today awareness has no read-only check, so viewers can broadcast cursors.
 - Joins and leaves are not announced, unless the user turns that on.
 - Follow mode and editing or idle statuses are later work.
+- **As built (P4.7, dark until P4.4 mounts it):**
+  - `lib/presence/people.ts` reads awareness. Names go through F2's receiving side (`clampRemoteName`; empty reads "Someone"), colours through `toRemoteCaretColor`, and only the server's `viewer: true` marks a viewer, who never has a cursor. At most 200 states are read; the rest count toward "+N".
+  - `lib/presence/presence-store.ts` is the coarse store: it emits only when the signature (people, names, colours, roles, "has a cursor") changes, never on a caret move. It listens to awareness only while subscribed.
+  - `components/presence/presence-bar.tsx` is the lazy avatar row and People list, with "Names aren't verified.", "(you)" first, **Go to** (scrolls to the caret through the sync plugin's position mapping; your own selection doesn't move) and **View only** when you hold a view link.
+  - A share passes a `PresenceSource` (`{ awareness, readOnly }`). The sandbox shows presence at the end of the tab bar only with `NEXT_PUBLIC_PRESENCE=1`, or in `next dev` when a test sets `window.__TINYDOCY_PRESENCE`. It mounts from `editor-app.tsx`, outside the editor chunk, finding the editor through the DOM as Find does; the `import()` sits inside the inline `process.env` checks, so a production build without the flag drops it.
+  - It fixed a bug on the way: the caret plugin's view broadcast `{ name: null }` after the editor effect's `updateUser`, so collaborators had unnamed carets. The caret is now configured with the identity (+6 B gz, the editor-chunk ledger's P4.7 line).
 
 ---
 
