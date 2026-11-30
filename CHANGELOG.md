@@ -9,6 +9,27 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: failing backups in every window
+
+#### Added
+
+- **Backups failing (desktop, plan §5.5, UX §5.1):** while the readable
+  backup folder can't be written, every document window's sidebar
+  footer shows a ⚠ beside Trash. Its popover says where, since when and
+  why, with Open Settings (on Storage). Once a day main shows the pill
+  "Backups aren't being written. Your documents are safe." [Open
+  Settings] in one window; the day is kept in main's prefs, so a restart
+  doesn't repeat it. New IPC: `app.backupHealth` and the
+  `app.backupHealthChanged` / `app.backupsPill` events. The chip's ⚠ dot
+  waits for the desktop Local chip.
+
+#### Fixed
+
+- At phone widths the desktop sidebar overlay sits above the format bar,
+  so its footer (Trash, the ⚠) is no longer hidden behind it.
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
 ### Desktop: Export all…
 
 #### Added
