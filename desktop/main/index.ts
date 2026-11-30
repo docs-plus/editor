@@ -34,6 +34,7 @@ import {
 } from "./deep-link-open";
 import { diagnostics } from "./diagnostics";
 import { createDocHandlers, ownerOf } from "./doc-handlers";
+import { createIndexFanout } from "./index-fanout";
 import { installIpc } from "./ipc";
 import { type LaunchIntent, parseLaunchArgs, userArgs } from "./launch-args";
 import { installMenu } from "./menu";
@@ -99,6 +100,12 @@ function start(): void {
   let ready = false;
   const pending: Array<{ args: string[]; cwd: string }> = [];
 
+  const indexFanout = createIndexFanout({
+    send: (rev, changes) => {
+      for (const id of windows.ids())
+        windows.get(id)?.webContents.send("index.changed", { rev, changes });
+    },
+  });
   const storage = new StorageSupervisor({
     registry,
     start: (events) =>
@@ -114,10 +121,7 @@ function start(): void {
         return client;
       }),
     log: (event, fields) => diagnostics.log(event, fields),
-    onIndexChanged: (rev, changes) => {
-      for (const id of windows.ids())
-        windows.get(id)?.webContents.send("index.changed", { rev, changes });
-    },
+    onIndexChanged: (rev, changes) => indexFanout.changed(rev, changes),
   });
 
   const quit = new QuitCoordinator({
