@@ -218,7 +218,11 @@ describe("Back up now (Settings › Storage, P2.9b)", () => {
     expect(library.listDailyCopies()).toEqual([localDate(clock.now)]);
     const restored = new Y.Doc();
     Y.applyUpdate(restored, library.readDailyCopy(localDate(clock.now), docId));
-    expect(restored.getText("t").toString()).toBe("firstsecond");
+    // Both writes are in today's replaced copy (their order is Yjs's).
+    const text = restored.getText("t").toString();
+    expect(text).toHaveLength("firstsecond".length);
+    expect(text).toContain("first");
+    expect(text).toContain("second");
     expect(library.stats().lastDailyCopy).toBe(localDate(clock.now));
   });
 });
