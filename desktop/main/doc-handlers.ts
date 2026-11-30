@@ -268,15 +268,5 @@ function createRawHandlers(
     "doc.flush": typed("doc.flush", async () =>
       forward(() => call("flush", {})),
     ),
-
-    "index.create": typed("index.create", async (_windowId, { title }) =>
-      forward(async () => {
-        const created = await call(
-          "createDoc",
-          title === undefined ? {} : { title },
-        );
-        return { id: created.id };
-      }),
-    ),
   };
 }

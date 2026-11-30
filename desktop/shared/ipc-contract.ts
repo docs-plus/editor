@@ -284,11 +284,6 @@ export const calls = {
     req: obj({ url: str(MAX_LINK_LENGTH) }),
     res: {} as { opened: boolean },
   },
-  /** Creates an empty document with a minted id (a window's first document). */
-  "index.create": {
-    req: obj({ title: opt(str(MAX_TITLE_LENGTH)) }),
-    res: {} as { id: string },
-  },
   /**
    * Opens a document in its own window (the library's "Open in New
    * Window"): focuses the window that holds it, else opens one for it.
