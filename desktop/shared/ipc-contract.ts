@@ -45,6 +45,7 @@ import {
   MAX_DERIVED_TEXT,
   MAX_DOC_BYTES,
   MAX_DOC_SCHEMA,
+  MAX_ERROR_CODE_LENGTH,
   MAX_EXPORT_BYTES,
   MAX_FILE_NAME_LENGTH,
   MAX_IMPORT_FILES,
@@ -625,6 +626,33 @@ export const calls = {
    * queue at once instead of after `DERIVE_LEASE_IDLE_MS`.
    */
   "derive.release": { req: obj({}), res: null },
+  /**
+   * The document this window now shows (the shell switched to it), or
+   * `null` for a list. Main reopens it after a reload or a renderer crash
+   * instead of the one it opened the window for. Only a document the
+   * window holds.
+   */
+  "app.showDocument": { req: obj({ docId: nullable(uuid) }), res: null },
+  /**
+   * Renames a document through the window that holds it (G4): main sends
+   * that window `doc.renameRequested` and answers with its reply, without
+   * bringing it forward. `forwarded: false` when no other window holds it,
+   * so the caller renames through its own session; `late: true` when the
+   * holder hasn't answered in 5 s (it may still be applying it).
+   */
+  "doc.rename": {
+    req: obj({ docId: uuid, title: str(MAX_TITLE_LENGTH) }),
+    res: {} as { forwarded: boolean; late?: boolean },
+  },
+  /** The holder's answer to `doc.renameRequested`. */
+  "doc.renamed": {
+    req: obj({
+      requestId: int(1),
+      ok: bool,
+      code: opt(str(MAX_ERROR_CODE_LENGTH)),
+    }),
+    res: null,
+  },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;
@@ -692,6 +720,15 @@ export const events = {
    * derive queue's duty cycle (offline revision §4.3).
    */
   "app.focusChanged": obj({ focused: bool }),
+  /**
+   * Another window asks this one, which holds `docId`, to rename it
+   * through its session (`doc.rename`); answer with `doc.renamed`.
+   */
+  "doc.renameRequested": obj({
+    requestId: int(1),
+    docId: uuid,
+    title: str(MAX_TITLE_LENGTH),
+  }),
 } as const satisfies Record<string, Guard<unknown>>;
 
 export type EventChannel = keyof typeof events;

@@ -119,8 +119,8 @@ export function retryWhileReleasing(
  * The library's rename (G4): the title heading is the only title, so a
  * rename edits it through the session, on the window's open copy or on
  * one opened just for this (released at once; the session saves and
- * closes it a second later). A document another window holds can't be
- * renamed from here (`already_open`; main brings that window forward).
+ * closes it a second later). A document another window holds is renamed
+ * by that window ({@link renameAcrossWindows}).
  */
 export function renameThroughSession(
   session: DocSession,
@@ -140,6 +140,55 @@ export function renameThroughSession(
       handle.release();
     }
   };
+}
+
+type Rename = (id: string, title: string) => Promise<void>;
+
+const renameError = (code: string) =>
+  Object.assign(new Error(`rename: ${code}`), { code });
+
+/**
+ * The library's rename in a window that may not hold the document: main
+ * forwards it to the window that does (`doc.rename`), which applies it
+ * through its own session and stays where it is; otherwise this window
+ * renames it through its session. A holder slow to answer doesn't revert
+ * the new title: the pill says it may take a moment.
+ */
+export function renameAcrossWindows(
+  bridge: TinydocyBridge,
+  renameHere: Rename,
+): Rename {
+  return async (id, title) => {
+    const asked = await bridge.invoke("doc.rename", { docId: id, title });
+    if (!asked.ok) throw renameError(asked.error.code);
+    if (asked.value.late) announce("Rename may take a moment.");
+    if (!asked.value.forwarded) await renameHere(id, title);
+  };
+}
+
+/**
+ * The holder's side of {@link renameAcrossWindows}: renames a document
+ * this window holds when another window asks, and answers main with the
+ * outcome (`doc.renamed`). Returns the unsubscribe.
+ */
+export function answerRenameRequests(
+  bridge: TinydocyBridge,
+  renameHere: Rename,
+): () => void {
+  return bridge.on("doc.renameRequested", async (request) => {
+    let answer: { ok: boolean; code?: string };
+    try {
+      await renameHere(request.docId, request.title);
+      answer = { ok: true };
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      answer = { ok: false, code: typeof code === "string" ? code : undefined };
+    }
+    // Main may be gone (quitting): the rename itself is already applied.
+    await bridge
+      .invoke("doc.renamed", { requestId: request.requestId, ...answer })
+      .catch(() => undefined);
+  });
 }
 
 /** Queue events after which this window's queue won't run again. */
@@ -287,9 +336,11 @@ async function startPackaged(
     store: ipc.createIpcDocStore(bridge),
     describe: title.describeDoc,
   });
+  const renameHere = renameThroughSession(session, title.setTitleText);
+  const offRename = answerRenameRequests(bridge, renameHere);
   const index = new rpc.RpcLibraryIndex({
     call: ipcLibrary.createIpcLibraryCall(bridge),
-    renameTitle: renameThroughSession(session, title.setTitleText),
+    renameTitle: renameAcrossWindows(bridge, renameHere),
     onError: reportLibraryError,
   });
   const offChanged = ipcLibrary.onIndexChanged(
@@ -305,6 +356,7 @@ async function startPackaged(
   onClose(() => {
     offChanged();
     offFlush();
+    offRename();
     stopDerive();
     index.destroy();
   });
@@ -319,6 +371,11 @@ async function startPackaged(
     },
     chrome: bridgeChrome(bridge),
     files: ipcFiles.createIpcFiles(bridge),
+    showDocument: (id) => {
+      void bridge
+        .invoke("app.showDocument", { docId: id })
+        .catch(() => undefined);
+    },
     flush: () => session.flush(),
   };
 }

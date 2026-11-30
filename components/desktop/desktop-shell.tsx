@@ -18,6 +18,10 @@
  * The packaged app passes {@link WindowChrome} (P2.9a): the title bar row,
  * the native menu's intents and state, the window title, and ⌘ / Ctrl +
  * wheel for Text size (`window-chrome.ts`).
+ *
+ * No Playground row yet: the desktop Playground is OB1's fixed teaching
+ * document (onboarding design §1.3, UX §4.5), not the sandbox's generator,
+ * whose remote images would break the offline rule.
  */
 import "./desktop-shell.css";
 
@@ -93,6 +97,12 @@ export interface DesktopShellProps {
   chrome?: WindowChrome;
   /** Import, export, daily snapshots and Show in Finder (P2.8b). */
   files?: DesktopFiles;
+  /**
+   * The window now shows `id`, or a list when null (`app.showDocument`),
+   * so a reload or a renderer crash reopens what it shows rather than the
+   * window's first document.
+   */
+  showDocument?(id: string | null): void;
 }
 
 type FileModules = [
@@ -184,6 +194,7 @@ export function DesktopShell(props: DesktopShellProps) {
     openInNewWindow,
     chrome = null,
     files,
+    showDocument,
   } = props;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -225,10 +236,11 @@ export function DesktopShell(props: DesktopShellProps) {
       if (mine !== serial.current) return "superseded";
       writeLastDoc(id);
       shownDoc.current = id;
+      showDocument?.(id);
       setView({ kind: "doc", id });
       return "opened";
     },
-    [session, written],
+    [session, written, showDocument],
   );
 
   // The first place: main's document, else the last one shown, else a
@@ -416,6 +428,13 @@ export function DesktopShell(props: DesktopShellProps) {
     take();
     return files.onImportRequested(take);
   }, [files, runImport]);
+
+  // A list (Recent, Trash…): main forgets the document, so a reload or a
+  // crash doesn't bring back one the person has left.
+  const showingList = view.kind === "place";
+  useEffect(() => {
+    if (showingList) showDocument?.(null);
+  }, [showingList, showDocument]);
 
   const onOpenPlace = useCallback(
     (place: LibraryPlace, _target: OpenTarget) => {
@@ -681,7 +700,7 @@ function ShellLayout({
       {view.kind === "doc" ? null : (
         // The editor shows notices itself; lists and empty states get the
         // same pill here (Undo after a move or a trash).
-        <StatusPill placement="desktop" />
+        <StatusPill placement="shell" />
       )}
     </div>
   );

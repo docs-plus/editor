@@ -35,7 +35,21 @@ const GAP = 8;
 
 const getNoNotice = () => null;
 
-export type PillPlacement = "desktop" | "phone";
+/**
+ * Each placement's own classes. `shell` has none: `desktop-shell.css`
+ * places it, so the web stylesheet doesn't grow.
+ */
+const PLACEMENT_CLASSES = {
+  desktop: "z-50 max-w-[min(32rem,calc(100vw-2rem))]",
+  phone: "absolute inset-x-2 bottom-[calc(100%+8px)] z-50",
+  shell: undefined,
+} as const satisfies Record<PillPlacement, string | undefined>;
+
+/**
+ * `desktop`: under the editor's sticky row; `phone`: above the phone bar;
+ * `shell`: the desktop app's lists, placed by `desktop-shell.css`.
+ */
+export type PillPlacement = "desktop" | "phone" | "shell";
 
 type Box = Pick<DOMRect, "top" | "right" | "bottom" | "left">;
 
@@ -205,9 +219,7 @@ function Pill({
         "pointer-events-auto flex items-center gap-2 rounded-lg border border-border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-md",
         "animate-in fade-in-0 slide-in-from-bottom-1 duration-150 motion-reduce:animate-none",
         "forced-colors:border-[CanvasText] forced-colors:bg-[Canvas] forced-colors:text-[CanvasText]",
-        placement === "phone"
-          ? "absolute inset-x-2 bottom-[calc(100%+8px)] z-50"
-          : "z-50 max-w-[min(32rem,calc(100vw-2rem))]",
+        PLACEMENT_CLASSES[placement],
         placement === "desktop" && !position && "invisible",
       )}
     >

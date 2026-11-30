@@ -36,10 +36,15 @@ import type {
   SettingsPane,
 } from "../shared/prefs-contract";
 import type { CallMeter, StorageOp, StorageOps } from "../storage/protocol";
-import type { FileOps } from "./file-ops";
 import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
 import type { SafeFields } from "./diagnostics";
+import type { FileOps } from "./file-ops";
 import type { OpenDocRegistry } from "./registry";
+import {
+  createRenameForwarding,
+  type RenameAnswer,
+  type RenameRequest,
+} from "./rename-forwarding";
 import { REFUSED, TIMED_OUT, WindowWork, type WorkMeter } from "./window-work";
 
 /**
@@ -84,6 +89,10 @@ export type DocHandlerDeps = {
    * the dev storage host, which refuses those channels (`forbidden`).
    */
   files?: FileOps;
+  /** The window now shows `docId` (main reopens it after a reload). */
+  showDocument?: (windowId: number, docId: string | null) => void;
+  /** Sends `doc.renameRequested` to the holder; false if it is gone. */
+  sendRenameRequest?: (windowId: number, request: RenameRequest) => boolean;
   /** Main's diagnostics ring (refusals, a window out of its library budget). */
   log?: (event: string, fields?: SafeFields) => void;
   /** Whether any app window has focus (`app.hello`, then `app.focusChanged`). */
@@ -159,12 +168,23 @@ export type DocHandlers = {
 export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
   const greeted = new Set<number>();
   const derive = createDeriveHandlers(deps);
+  const renames = createRenameForwarding({
+    registry: deps.registry,
+    send: (windowId, request) =>
+      deps.sendRenameRequest?.(windowId, request) ?? false,
+  });
   /**
    * Each window's page generation: a reset (reload, crash) moves it on, so
    * a reply the old page was waiting for can't touch the new page's claims.
    */
   const generations = new Map<number, number>();
-  const handlers = createRawHandlers(deps, greeted, derive, generations);
+  const handlers = createRawHandlers(
+    deps,
+    greeted,
+    derive,
+    renames,
+    generations,
+  );
   return {
     handlers,
     dispatch(channel, windowId, raw) {
@@ -175,6 +195,7 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
     forgetWindow(windowId) {
       greeted.delete(windowId);
       derive.forgetWindow(windowId);
+      renames.forgetWindow(windowId);
       // The old page's queued library calls see the new generation when
       // their turn comes and never run (`budgeted`). Its spent budget
       // stays: a page can reload itself, so a reset here would let it
@@ -184,6 +205,7 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
     closeWindow(windowId) {
       greeted.delete(windowId);
       derive.closeWindow(windowId);
+      renames.forgetWindow(windowId);
       generations.set(windowId, (generations.get(windowId) ?? 0) + 1);
     },
   };
@@ -193,6 +215,7 @@ function createRawHandlers(
   deps: DocHandlerDeps,
   greeted: Set<number>,
   derive: DeriveHandlers,
+  renames: ReturnType<typeof createRenameForwarding>,
   generations: Map<number, number> = new Map(),
 ): Record<CallChannel, DocHandler> {
   const { registry, call, focusWindow, files, settings } = deps;
@@ -453,5 +476,38 @@ function createRawHandlers(
     "derive.next": derive["derive.next"],
     "derive.put": derive["derive.put"],
     "derive.release": derive["derive.release"],
+
+    "app.showDocument": typed(
+      "app.showDocument",
+      async (windowId, { docId }) => {
+        const refused = docId === null ? null : requireHolder(docId, windowId);
+        if (refused) return refused;
+        deps.showDocument?.(windowId, docId);
+        return ok(null);
+      },
+    ),
+
+    "doc.rename": typed("doc.rename", async (windowId, { docId, title }) => {
+      // The window's library budget pays for the request (a flood of
+      // renames is refused like any library call); the wait for the
+      // holder's answer runs outside its queue, so it never holds up the
+      // window's other calls.
+      const asked: { answer?: Promise<IpcResult<RenameAnswer>> } = {};
+      const admitted = await budgeted(windowId, 1, async (meter) => {
+        meter.ms = 0;
+        asked.answer = renames.request(windowId, docId, title);
+        return ok(null);
+      });
+      if (!admitted.ok) return admitted;
+      return asked.answer ?? fail("forbidden");
+    }),
+
+    "doc.renamed": typed(
+      "doc.renamed",
+      async (windowId, { requestId, ok: done, code }) =>
+        renames.answer(windowId, requestId, done, code)
+          ? ok(null)
+          : fail("forbidden"),
+    ),
   };
 }

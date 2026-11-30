@@ -5,6 +5,10 @@
  * utilities, so the web stylesheet doesn't grow. Logical properties only,
  * so a right-to-left interface mirrors.
  */
+:root {
+  --dk-sidebar-width: 240px;
+}
+
 .dk-shell {
   display: flex;
   flex-direction: column;
@@ -92,7 +96,7 @@
 }
 
 .dk-sidebar {
-  width: 240px;
+  width: var(--dk-sidebar-width);
   flex-shrink: 0;
   min-height: 0;
 }
@@ -250,4 +254,28 @@
   .dk-snap-preview {
     min-height: 200px;
   }
+}
+
+/*
+ * The status pill over a list or an empty state (Undo after a move or a
+ * trash): bottom centre of the main area, one line when it fits, never
+ * over the sidebar's search field. The pill is portalled to <body>, so the
+ * sidebar's state is read with :has(). Narrow: across the window, above
+ * the sidebar's footer row (Trash) while the overlay is open.
+ */
+[data-status-pill="shell"] {
+  position: fixed;
+  z-index: 50;
+  inset-block-end: 16px;
+  inset-inline: 0;
+  width: max-content;
+  max-width: min(32rem, calc(100vw - 32px));
+  margin-inline: auto;
+}
+body:has(.dk-sidebar:not([data-overlay])) [data-status-pill="shell"] {
+  inset-inline-start: var(--dk-sidebar-width);
+  max-width: min(32rem, calc(100vw - var(--dk-sidebar-width) - 32px));
+}
+body:has(.dk-sidebar[data-overlay]) [data-status-pill="shell"] {
+  inset-block-end: 64px;
 }

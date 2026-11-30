@@ -9,6 +9,44 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: the library wiring's four gaps
+
+Follow-ups to the library in the packaged app. Editor chunk group: +1 B
+in clean A/B builds (`check-editor-chunk-size.ts`, +16,662 B → +16,663 B;
+the status pill's placements become one map and gain `shell`, whose
+layout is desktop CSS), recorded as a ledger line with
+`EDITOR_CHUNK_LEDGER_BYTES` raised to 2,257 B.
+
+#### Fixed
+
+- **Desktop:** renaming a document another window holds no longer fails
+  (and no longer brings that window forward). Main forwards the rename to
+  the holder (`doc.rename` → `doc.renameRequested` → `doc.renamed`), which
+  edits the title heading through its own session (G4). A holder that
+  closes or reloads fails the rename, and the sidebar reverts it; one that
+  hasn't answered in 5 s may still be applying it, so the new title stays
+  and the pill says "Rename may take a moment." (`index.changed` corrects
+  the sidebar either way). `doc.rename` is charged to the window's library
+  budget; the wait for the holder runs outside its queue.
+- **Desktop:** after a reload or a renderer crash, a window reopens the
+  document it showed, not the one it was first opened for. The shell
+  reports each switch (`app.showDocument`, only for a document the window
+  holds, and `null` when it moves to a list), and main claims that
+  document again for the new page.
+- **Desktop:** at 390 px the status pill over a list wrapped to four lines
+  and covered the sidebar's search field. It now sits at the bottom of the
+  main area on one line, above the Trash row while the sidebar is an
+  overlay.
+
+#### Not changed
+
+- **Desktop:** no Playground row yet. The desktop Playground is OB1's
+  fixed teaching document (onboarding design §1.3), not the sandbox's
+  generator, whose remote images would break the offline rule; the UX
+  spec now says so.
+
+**Deploy:** none.
+
 ### Links between documents LK4a: the derive queue runs in the packaged app
 
 The desktop app now derives Linked from, headings, title and snippet for

@@ -445,7 +445,7 @@ The palette's budget rule (A7, 20 KB gz) applies to the web chunk. On desktop th
   - The docked sidebar becomes an overlay that opens from the toggle and closes on Esc, on an outside click, or after an open.
   - The person's choice ("open" or "collapsed") is kept and comes back when the window is widened again.
   - That keeps "nothing changes on its own" honest: only the presentation follows the width, as the outline already does when the main area is narrower than the page card plus 302 px (plan §5.1, preferences design §5.9).
-- **Sections.** Plan §5.1 order: Search, Playground, Recent, Pinned (after the first pin), Library tree, Tags (collapsed by default, D7), then Trash in the footer row.
+- **Sections.** Plan §5.1 order: Search, Playground, Recent, Pinned (after the first pin), Library tree, Tags (collapsed by default, D7), then Trash in the footer row. The desktop Playground row arrives with OB1: it opens the fixed teaching document (onboarding design §1.3), never the sandbox generator, whose picsum images would break "no network with the Playground open". Until OB1, the packaged app's sidebar starts at Recent.
   - In the Local release there is **no Live section**. The Live release adds it after Pinned.
 - **Recent in the sidebar** shows the 5 most recent titles inline. Its header row opens the full Recent list.
 - **Live updates.**

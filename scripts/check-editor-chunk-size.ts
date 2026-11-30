@@ -81,8 +81,10 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   +1,119 B), and logical CSS (+68 B). The 837 B over the line is added
  *   here (byte budgets don't block features, owner 2026-11-22): 2,290
  *   (with Q7's 34 B) + 837 = 3,127.
+ * - The status pill's placement map and `shell` placement (#212, desktop
+ *   library gaps): +1 B (+16,662 B → +16,663 B, clean A/B builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 3_137;
+export const EDITOR_CHUNK_LEDGER_BYTES = 3_138;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
