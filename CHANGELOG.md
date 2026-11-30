@@ -19,10 +19,19 @@ since the previous tag.
   Root causes fixed (`extensions/markdown-linear`, used by the editor and
   the headless schema):
   - the task list tokenizer split the whole remainder into lines at every
-    block (`parseIndentedBlocks`); it now runs only when the first line is
-    a task item, on the list's own lines;
+    block, and `parseIndentedBlocks` (`@tiptap/core`) copied the rest of
+    the lines for every blank line; it now runs only when the first line
+    is a task item, on the list's own lines, and a `bun patch` finds the
+    next non-blank line once;
   - the table tokenizer's `start` and `tokenize` split the whole
-    remainder; they now read the next two lines and the table's own text;
+    remainder, and `start` (called mid-line) cut one-character
+    paragraphs; `start` now never fires (marked's GFM paragraph rule ends a
+    paragraph at a table), and `tokenize` checks the header and delimiter
+    cell counts and reads only the table's own lines;
+  - marked's GFM paragraph rule checked "a table starts here" by reading
+    every following table row, at every line; its lookahead now stops
+    after the delimiter row (same answer), and marked's table tokenizer
+    declines rows with different cell counts at once;
   - underline's `start` lowercased the whole remainder at every inline
     stop; it now looks at a short window (marked stops at every `<` anyway);
   - marked's URL trim removed trailing punctuation one pass at a time; a
@@ -35,23 +44,26 @@ since the previous tag.
   block pass (now linear) runs with inline lexing stubbed out to find the
   exact inline runs, and text whose runs would take too long (delimiters
   times length, plus length squared for marked's per-stop copy of the run)
-  or that has more than 4,000 runs pastes as plain text. The size cap is
-  64 KiB.
+  or that has more than 4,000 runs and blank lines, or containers nested
+  over 32 levels deep (`>`, list markers, indentation), pastes as plain
+  text. The size cap is 64 KiB.
 - **Web, desktop:** Markdown where bold and inline code overlap
   (``**`code`**``) pasted as plain text, because the two marks exclude each
   other; the code mark now wins, as in an HTML paste, so design docs paste
   formatted.
-- **Editor chunk:** +559 B gz, a new ledger line (the tokenizers have to
-  be in the editor's extension list).
+- **Editor chunk:** +1,028 B gz, a new ledger line (the tokenizers have to
+  be in the editor's extension list and marked instance).
 - **Tests:** a seeded fuzz test (`markdown-paste-budget.test.ts`, serial)
-  times the paste decision on 37 repeated shapes at three sizes and 150
+  times the paste decision on 42 repeated and 4 built shapes at four sizes
+  (8, 16, 32 and 64 KiB) and 150
   random mixes up to 64 KiB and fails if any takes 100 ms; `tests/TESTING.md`
   and every spec's first 64 KiB must still convert. The linear tokenizers
   are checked against the stock ones on a corpus. The e2e spec times the
   rule in Chromium.
 - **Upstream:** issues to file with Tiptap (`parseIndentedBlocks`, the
   table tokenizer, underline's `start`, `parseHTMLToken`'s schema) and
-  marked (the URL backpedal loop).
+  marked (the URL backpedal loop, the GFM paragraph rule's table
+  lookahead, quadratic emphasis matching).
 
 ### Desktop storage: lock waits, and derived rows without the fsync
 
