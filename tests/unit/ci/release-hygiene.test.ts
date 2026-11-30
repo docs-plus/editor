@@ -17,18 +17,26 @@ import { parse } from "yaml";
 const ROOT = resolve(import.meta.dir, "../../..");
 const read = (file: string) => readFileSync(join(ROOT, file), "utf8");
 
+/** Every `bunfig.toml` in the repository (the root and each desktop package). */
 const BUNFIGS = [
-  "bunfig.toml",
-  "desktop/build/bunfig.toml",
-  "desktop/smoke/bunfig.toml",
-  "desktop/storage-harness/bunfig.toml",
-];
+  ...new Bun.Glob("**/bunfig.toml").scanSync({ cwd: ROOT, dot: false }),
+]
+  .filter((file) => !file.split(/[\\/]/).includes("node_modules"))
+  .sort();
 
 const THREE_DAYS = 259_200;
 const ADVISORY = /\b(GHSA(-[23456789cfghjmpqrvwx]{4}){3}|CVE-\d{4}-\d{4,})\b/;
+/** Placeholders that look like ids: `x` is a valid GHSA character. */
+const PLACEHOLDER = /\bGHSA(-x{4}){3}\b|\bCVE-0{4}-0+\b/i;
 const EXPIRES = /\bExpires (\d{4}-\d{2}-\d{2})\b/;
 
-/** What is wrong with a bunfig's release-age settings (empty when fine). */
+/**
+ * What is wrong with a bunfig's release-age settings (empty when fine).
+ *
+ * An `Expires` date in the past is deliberately not a failure: CI would
+ * then turn red on `main` for every unrelated PR the day it passes. The
+ * removal is a row in the release issue (desktop release runbook).
+ */
 function releaseAgeProblems(toml: string): string[] {
   const problems: string[] = [];
   const age = /^minimumReleaseAge\s*=\s*(\d+)\s*$/m.exec(toml);
@@ -41,7 +49,7 @@ function releaseAgeProblems(toml: string): string[] {
     for (let i = index - 1; i >= 0 && /^\s*#/.test(lines[i] ?? ""); i--)
       comments.unshift(lines[i] ?? "");
     const note = comments.join(" ");
-    if (!ADVISORY.test(note))
+    if (!ADVISORY.test(note) || PLACEHOLDER.test(note))
       problems.push("an exception must name its advisory (GHSA or CVE)");
     const expires = EXPIRES.exec(note)?.[1];
     if (!expires || Number.isNaN(Date.parse(expires)))
@@ -50,26 +58,57 @@ function releaseAgeProblems(toml: string): string[] {
   return problems;
 }
 
+/** An exception block as the runbook shows it, with `advisory` in it. */
+const exception = (advisory: string) =>
+  [
+    "[install]",
+    "minimumReleaseAge = 259200",
+    `# Security override: ${advisory} (Electron 45.3.3). Expires 2026-12-05;`,
+    "# remove it in a follow-up PR on or after that date.",
+    'minimumReleaseAgeExcludes = ["electron"]',
+  ].join("\n");
+
+const NO_ADVISORY = "an exception must name its advisory (GHSA or CVE)";
+
 describe("minimumReleaseAge", () => {
+  test("finds every bunfig, outside node_modules", () => {
+    expect(BUNFIGS).toEqual(
+      expect.arrayContaining([
+        "bunfig.toml",
+        "desktop/build/bunfig.toml",
+        "desktop/smoke/bunfig.toml",
+        "desktop/storage-harness/bunfig.toml",
+      ]),
+    );
+  });
+
   test.each(BUNFIGS)("%s keeps the 3-day hold", (file) => {
     expect(releaseAgeProblems(read(file))).toEqual([]);
   });
 
-  test("an exception with its advisory and expiry passes", () => {
-    const toml = [
-      "[install]",
-      "minimumReleaseAge = 259200",
-      "# Security override: GHSA-abcd-efgh-jmpq (Electron 45.3.3). Expires 2026-12-05;",
-      "# remove it in a follow-up PR on or after that date.",
-      'minimumReleaseAgeExcludes = ["electron"]',
-    ].join("\n");
-    // `abcd-efgh` holds letters GHSA ids never use: the id pattern is strict.
-    expect(releaseAgeProblems(toml)).toEqual([
-      "an exception must name its advisory (GHSA or CVE)",
+  test("an exception naming a real GHSA or CVE id and an expiry passes", () => {
+    expect(releaseAgeProblems(exception("GHSA-2c3f-gh4j-m5pq"))).toEqual([]);
+    expect(releaseAgeProblems(exception("CVE-2026-12345"))).toEqual([]);
+  });
+
+  test("an id with characters GHSA never uses is refused", () => {
+    expect(releaseAgeProblems(exception("GHSA-abcd-efgh-jmpq"))).toEqual([
+      NO_ADVISORY,
     ]);
-    expect(
-      releaseAgeProblems(toml.replace("GHSA-abcd-efgh-jmpq", "CVE-2026-12345")),
-    ).toEqual([]);
+  });
+
+  test("placeholders are refused, including the runbook's example", () => {
+    for (const placeholder of [
+      "GHSA-<id>",
+      "GHSA-xxxx-xxxx-xxxx",
+      "CVE-0000-0000",
+    ])
+      expect(releaseAgeProblems(exception(placeholder))).toEqual([NO_ADVISORY]);
+    const runbook = read("docs/operations/desktop-release-runbook.md");
+    const example = /```toml\n([\s\S]*?)```/.exec(runbook)?.[1] ?? "";
+    const toml = example.replace(/^ {3}/gm, "");
+    expect(toml).toContain("minimumReleaseAgeExcludes");
+    expect(releaseAgeProblems(toml)).toEqual([NO_ADVISORY]);
   });
 
   test("an exception without a note, or a lowered age, is refused", () => {
@@ -77,10 +116,7 @@ describe("minimumReleaseAge", () => {
       releaseAgeProblems(
         '[install]\nminimumReleaseAge = 259200\nminimumReleaseAgeExcludes = ["electron"]\n',
       ),
-    ).toEqual([
-      "an exception must name its advisory (GHSA or CVE)",
-      "an exception must say `Expires YYYY-MM-DD`",
-    ]);
+    ).toEqual([NO_ADVISORY, "an exception must say `Expires YYYY-MM-DD`"]);
     expect(releaseAgeProblems("[install]\nminimumReleaseAge = 3600\n")).toEqual(
       ["minimumReleaseAge must stay at 259200 or more"],
     );
