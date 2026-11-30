@@ -9,6 +9,46 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web library: Import (W7), dark
+
+#### Added
+
+- **Import** (`lib/platform/web/library/import-library.ts`): what the
+  person picks or drops into the web library, whether `.tinydoc`, `.md`,
+  `.txt`, a backup zip or a folder. A backup's `library.json` restores its
+  folders, tags, pins and views. Into an empty library every id and
+  lineage is kept; into a non-empty one lineage is kept, and an id or
+  `link_key` is minted only when it is taken. A folder whose name is
+  taken gets " (2)", and tags merge by name. Loose files become new
+  documents. An `.md` beside a `.tinydoc` of the same name (an export
+  pair) is skipped. Images come from the backup's `assets/` through the
+  image store, which re-checks each one, so a swapped file is dropped.
+  Everything is untrusted: zips go through the capped reader, every
+  path must be a safe relative path, and every document goes through
+  the import converter. Each document is written with its content in
+  one transaction, so a cancel or a failure never leaves an empty
+  shell. Summary copy: "Imported 118 documents. 2 files couldn't be
+  read."
+- **Lineage dialog logic:** a `.tinydoc` of a document already here is
+  not imported but returned for the dialog ("This is a backup of "Q4
+  plan" from 12 Nov." [Open current] [Restore this version…] [Keep as
+  separate copy]). `keepAsSeparateCopy` imports it with a new lineage.
+  `restoreVersion` (`lib/import/restore-version.ts`) makes the open
+  document the backup's content as one forward edit that one undo takes
+  back.
+
+#### Changed
+
+- **Import converter:** an image whose source is an image store ref
+  (`asset:sha256-<hex>`) is kept instead of dropped, so restored backups
+  keep their images on the web and on desktop. The ref only resolves to
+  bytes stored in the library.
+
+Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
+the Import… entry, drop target and dialogs are W5/W6's. Editor chunk +0 B.
+
+**Deploy:** none.
+
 ### Web library: Export all (W7), dark
 
 #### Added
