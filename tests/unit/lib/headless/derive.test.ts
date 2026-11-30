@@ -16,9 +16,16 @@ import {
   docFromContent,
   SchemaMismatchError,
 } from "@/lib/headless/derive";
-import { SNIPPET_MAX, TITLE_MAX } from "@/lib/headless/document-text";
-import { DOCUMENT_FRAGMENT, jsonToYDoc } from "@/lib/headless/headless-schema";
-import { documentTitle } from "@/lib/headless/markdown-export";
+import {
+  documentTitle,
+  SNIPPET_MAX,
+  TITLE_MAX,
+} from "@/lib/headless/document-text";
+import {
+  DOCUMENT_FRAGMENT,
+  jsonToYDoc,
+  yDocToProseMirror,
+} from "@/lib/headless/headless-schema";
 import { DERIVE_VERSION as LINKS_DERIVE_VERSION } from "@/lib/links/derive-version";
 import { TEXT_MAX } from "@/lib/links/extract-links";
 
@@ -123,7 +130,7 @@ describe("deriveYDoc", () => {
     expect(rows.title).toBe("Kitchen sink");
     expect(rows.headings.length).toBeGreaterThan(0);
     expectStorable(rows);
-    expect(documentTitle).toBeFunction();
+    expect(rows.title).toBe(documentTitle(yDocToProseMirror(ydoc)));
   });
 
   it("refuses a document that doesn't fit the schema, rather than guess", () => {

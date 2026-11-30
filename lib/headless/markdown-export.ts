@@ -37,9 +37,6 @@ function prepareForMarkdown(node: JSONContent): JSONContent {
   };
 }
 
-/** The document's title (`document-text.ts`, shared with the derive). */
-export { documentTitle };
-
 /**
  * A document as Markdown with front matter (title, tags, created and
  * modified dates). Reads only the node and `meta`: comments, share secrets
