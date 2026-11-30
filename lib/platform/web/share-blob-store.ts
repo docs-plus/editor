@@ -8,6 +8,16 @@
  * reload doesn't fetch them again. A hash names exactly one content, so the
  * cache is shared by every share on this origin and never goes stale.
  *
+ * The cache is bounded like offline document copies: an image unused for
+ * {@link SHARE_ASSET_MAX_AGE_DAYS} days is dropped, and past
+ * {@link SHARE_ASSET_MAX_ENTRIES} images or {@link SHARE_ASSET_MAX_BYTES}
+ * the least recently used go first. Small `meta` rows (last use, size) are
+ * kept apart from the bytes, so expiry and eviction never read an image.
+ * "Delete offline copies" and `NEXT_PUBLIC_OFFLINE_CACHE=0` delete it
+ * (`lib/sharing/share-asset-db.ts`). A cached image is drawn without asking
+ * the server again, so an operator's removal (410) reaches only readers
+ * who hadn't cached it (an owner decision, P4.3 PR).
+ *
  * Nothing about the document is stored: only bytes keyed by their own hash.
  * The view never uploads (`put` refuses), so it holds no `doc_blobs` rows.
  * At most {@link MAX_CONCURRENT_FETCHES} requests run at once (R4: asset
@@ -18,9 +28,16 @@ import { sha256Hex } from "@/lib/assets/hash";
 import { MAX_ASSET_BYTES } from "@/lib/assets/limits";
 import { sniffImageType } from "@/lib/assets/sniff";
 import { type BlobStore, BlobStoreError } from "@/lib/platform/blob-store";
+import {
+  SHARE_ASSET_DB,
+  SHARE_ASSET_MAX_AGE_DAYS,
+  SHARE_ASSET_MAX_BYTES,
+  SHARE_ASSET_MAX_ENTRIES,
+} from "@/lib/sharing/share-asset-db";
 
-export const SHARE_ASSET_DB = "tinydocy-share-assets";
-const STORE = "blobs";
+const BLOBS = "blobs";
+const META = "meta";
+const DAY_MS = 24 * 60 * 60 * 1000;
 export const MAX_CONCURRENT_FETCHES = 2;
 
 /** Why an image has no bytes, for the image box (spec §7 joiner rows). */
@@ -42,6 +59,12 @@ export type ShareBlobStoreOptions = {
   token: () => string;
   fetchFn?: typeof fetch;
   indexedDB?: IDBFactory;
+  /** False: no cache (`NEXT_PUBLIC_OFFLINE_CACHE=0`); the caller deletes it. */
+  cache?: boolean;
+  now?: () => number;
+  /** Limits, for tests. */
+  maxEntries?: number;
+  maxBytes?: number;
 };
 
 export type ShareBlobStore = BlobStore & {
@@ -49,7 +72,8 @@ export type ShareBlobStore = BlobStore & {
   missReason(hex: AssetHex): ShareAssetMiss | null;
 };
 
-type Row = { hex: AssetHex; type: string; bytes: Uint8Array };
+type BlobRow = { hex: AssetHex; type: string; bytes: Uint8Array };
+type MetaRow = { hex: AssetHex; at: number; size: number };
 
 function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -72,13 +96,46 @@ function openCache(
       return;
     }
     open.onupgradeneeded = () => {
-      open.result.createObjectStore(STORE, { keyPath: "hex" });
+      open.result.createObjectStore(BLOBS, { keyPath: "hex" });
+      open.result
+        .createObjectStore(META, { keyPath: "hex" })
+        .createIndex("at", "at");
     };
     open.onsuccess = () => resolve(open.result);
     // Private windows and blocked storage: work without a cache.
     open.onerror = () => resolve(null);
     open.onblocked = () => resolve(null);
   });
+}
+
+/**
+ * The body's bytes, or null past `MAX_ASSET_BYTES`: read as a stream, so a
+ * body with no (or a false) `Content-Length` can't fill memory.
+ */
+async function readCapped(
+  response: Response,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  const reader = response.body?.getReader();
+  if (!reader) return new Uint8Array(0);
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_ASSET_BYTES) {
+      void reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
 }
 
 /** Resolves `run`s at most `limit` at a time, in call order. */
@@ -102,33 +159,82 @@ export function createShareBlobStore(
   options: ShareBlobStoreOptions,
 ): ShareBlobStore {
   const fetchFn = options.fetchFn ?? fetch;
+  const now = options.now ?? Date.now;
+  const maxEntries = options.maxEntries ?? SHARE_ASSET_MAX_ENTRIES;
+  const maxBytes = options.maxBytes ?? SHARE_ASSET_MAX_BYTES;
+  const maxAgeMs = SHARE_ASSET_MAX_AGE_DAYS * DAY_MS;
   const cache = openCache(
-    options.indexedDB ??
-      (typeof indexedDB === "undefined" ? undefined : indexedDB),
+    options.cache === false
+      ? undefined
+      : (options.indexedDB ??
+          (typeof indexedDB === "undefined" ? undefined : indexedDB)),
   );
   const misses = new Map<AssetHex, ShareAssetMiss>();
   const inFlight = new Map<AssetHex, Promise<Blob | null>>();
   const limit = limiter(MAX_CONCURRENT_FETCHES);
 
-  const readCached = async (hex: AssetHex): Promise<Row | null> => {
+  const remove = (tx: IDBTransaction, hex: AssetHex) => {
+    tx.objectStore(BLOBS).delete(hex);
+    tx.objectStore(META).delete(hex);
+  };
+  /** A live (unexpired) cached image, marked used now; null otherwise. */
+  const readCached = async (
+    hex: AssetHex,
+    touch: boolean,
+  ): Promise<BlobRow | null> => {
     const db = await cache;
     if (!db) return null;
     try {
-      const row = await request<Row | undefined>(
-        db.transaction(STORE, "readonly").objectStore(STORE).get(hex),
+      const tx = db.transaction([BLOBS, META], "readwrite");
+      const meta = await request<MetaRow | undefined>(
+        tx.objectStore(META).get(hex),
       );
+      if (!meta) return null;
+      if (now() - meta.at > maxAgeMs) {
+        remove(tx, hex);
+        return null;
+      }
+      const row = await request<BlobRow | undefined>(
+        tx.objectStore(BLOBS).get(hex),
+      );
+      if (row && touch) tx.objectStore(META).put({ ...meta, at: now() });
       return row ?? null;
     } catch {
       return null;
     }
   };
-  const writeCached = async (row: Row) => {
+  /** Drops expired images, then the least recently used past the caps. */
+  const evict = async (db: IDBDatabase) => {
+    const tx = db.transaction([BLOBS, META], "readwrite");
+    // Newest first: keep while within both caps.
+    const metas = await request<MetaRow[]>(
+      tx.objectStore(META).index("at").getAll(),
+    );
+    let entries = 0;
+    let bytes = 0;
+    for (const meta of metas.reverse()) {
+      entries += 1;
+      bytes += meta.size;
+      if (
+        now() - meta.at > maxAgeMs ||
+        entries > maxEntries ||
+        bytes > maxBytes
+      )
+        remove(tx, meta.hex);
+    }
+  };
+  const writeCached = async (row: BlobRow) => {
     const db = await cache;
     if (!db) return;
     try {
+      const tx = db.transaction([BLOBS, META], "readwrite");
+      tx.objectStore(BLOBS).put(row);
       await request(
-        db.transaction(STORE, "readwrite").objectStore(STORE).put(row),
+        tx
+          .objectStore(META)
+          .put({ hex: row.hex, at: now(), size: row.bytes.byteLength }),
       );
+      await evict(db);
     } catch {
       // Quota or a closed database: the image still shows, uncached.
     }
@@ -163,17 +269,10 @@ export function createShareBlobStore(
       return null;
     }
     const declared = Number(response.headers.get("content-length") ?? "0");
-    if (declared > MAX_ASSET_BYTES) {
-      misses.set(hex, "invalid");
-      return null;
-    }
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    const type = sniffImageType(bytes);
-    if (
-      bytes.byteLength > MAX_ASSET_BYTES ||
-      !type ||
-      (await sha256Hex(bytes)) !== hex
-    ) {
+    const bytes =
+      declared > MAX_ASSET_BYTES ? null : await readCapped(response);
+    const type = bytes && sniffImageType(bytes);
+    if (!bytes || !type || (await sha256Hex(bytes)) !== hex) {
       misses.set(hex, "invalid");
       return null;
     }
@@ -192,7 +291,7 @@ export function createShareBlobStore(
     },
     url: () => null,
     async get(hex) {
-      const cached = await readCached(hex);
+      const cached = await readCached(hex, true);
       if (cached)
         return new Blob([new Uint8Array(cached.bytes)], { type: cached.type });
       let pending = inFlight.get(hex);
@@ -204,7 +303,8 @@ export function createShareBlobStore(
     },
     async has(hexes) {
       const present: AssetHex[] = [];
-      for (const hex of hexes) if (await readCached(hex)) present.push(hex);
+      for (const hex of hexes)
+        if (await readCached(hex, false)) present.push(hex);
       return present;
     },
     // A reader holds no rows: nothing to count or collect.

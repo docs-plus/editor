@@ -80,6 +80,7 @@ import { WriteGate } from "@/extensions/write-gate/write-gate";
 import { SUBSCRIPT_SHORTCUT } from "@/lib/app-shortcuts";
 import type { LinkHost } from "@/lib/links/link-host-types";
 import { lowlight } from "@/lib/lowlight";
+import { isShareNamespace } from "@/lib/sharing/share-name";
 import { isWebLink } from "@/lib/web-link";
 
 import type { ImageStoreHost } from "./image-store-host";
@@ -307,8 +308,9 @@ export function buildDocumentEditorExtensions({
     HeadingDrag,
     HeadingFold.configure({
       documentId,
-      // Every stored fold lives under this key: never change it.
-      storageKeyPrefix: "tinydocy-folds-",
+      // Every stored fold lives under this key: never change it. A live
+      // share's folds stay in memory: `/s/` stores nothing (P4.3).
+      storageKeyPrefix: isShareNamespace(documentId) ? null : "tinydocy-folds-",
       onFoldChange,
     }),
     HeadingFilter.configure({

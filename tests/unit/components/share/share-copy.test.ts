@@ -11,6 +11,7 @@ import {
 } from "@/components/share/share-report";
 import {
   SHARE_ENDED_COPY,
+  SHARE_REFUSED_COPY,
   shareStatusCopy,
 } from "@/components/share/share-view";
 import { isAnalyticsExcludedPath } from "@/lib/analytics-config";
@@ -69,5 +70,15 @@ describe("share status copy", () => {
         "edit",
       ),
     ).toContain("Trying again");
+  });
+
+  it("says why syncing stopped for good on a refusal the server would repeat", () => {
+    for (const reason of ["document_too_large", "schema_rejected"])
+      expect(shareStatusCopy({ kind: "refused", reason }, "edit")).toBe(
+        SHARE_REFUSED_COPY[reason],
+      );
+    expect(shareStatusCopy({ kind: "refused", reason: "new" }, "edit")).toBe(
+      SHARE_REFUSED_COPY.other,
+    );
   });
 });

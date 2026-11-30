@@ -8,9 +8,8 @@
  * emits a loader that fetches the editor's chunk group with
  * `Promise.all([...chunk paths])`; this script finds the chunk holding the
  * editor (by a string only `document-editor.tsx` contains), then the
- * sandbox's loader array that lists it (searched in the home page's entry
- * chunks only, so the `/s/` view's own loader is never picked), and sums
- * every file in that group, gzipped. Lazy
+ * sandbox's loader array that lists it (the `/s/` view's own loader is
+ * skipped), and sums every file in that group, gzipped. Lazy
  * chunks the editor loads later (colour popover, Mermaid, lowlight) are
  * not in the group and do not count.
  *
@@ -126,22 +125,18 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - Paste rule refactor (`replaySlice`): +3 B with no editor code; the
  *   editor's loader list names the lazy rule chunk, whose content hash
  *   changed (+19,882 → +19,885 B on main at c57b825, clean A/B builds).
- * - P4.3 web share view: +1,976 B (main f3f33b1 398,371 → 400,347 B,
- *   clean builds). 174 B is the toolbar floor (`Action.minSchema`, the
+ * - P4.3 web share view: +2,105 B (main f3f33b1 398,371 → 400,476 B,
+ *   clean builds). 129 B keeps a share's folds in memory (`HeadingFold`'s
+ *   `storageKeyPrefix: null` and the share-name check); 174 B is the
+ *   toolbar floor (`Action.minSchema`, the
  *   `Ctx.schemaFloor` gate in `availability()`, the `SchemaFloor`
  *   extension; main plus those files alone measured 398,545 B); the other
  *   1,802 B is Turbopack's chunking: `/s/` loads the editor from a second
  *   lazy root (the same `sandbox-document-editor` module, which saved
  *   616 B over a module of its own), so the shared code splits into more,
  *   smaller chunks. No sandbox code runs differently.
- * - P4.6 schema skew: +421 B (400,347 → 400,768 B over the P4.3 branch,
- *   clean builds): `minSchema` on the colour and size actions with the
- *   name registry they read, and the `extensions` prop that lets the `/s/`
- *   view pass its `SchemaFloor` (whose guard plugin now lives in the share
- *   chunk, not the editor's). The checker finds the sandbox's loader in
- *   the home page's entry chunks.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 8_119;
+export const EDITOR_CHUNK_LEDGER_BYTES = 7_827;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
@@ -152,30 +147,12 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
 /** Only `document-editor.tsx` renders this string. */
 const EDITOR_MARKER = "Main content area, start typing to enter text.";
 /**
- * The home page's entry chunks, from its client reference manifest: the
- * sandbox's editor loader is among them. Other routes that load the editor
- * (the `/s/` share view, P4.3) have loaders of their own, with groups that
- * aren't the sandbox's first load. Null when the manifest can't be read.
+ * The `/s/` share view (P4.3) loads the editor through a loader of its
+ * own, in its own chunk; its group is not the sandbox's first load, so a
+ * loader in a chunk holding this (share-view-only) string is skipped.
  */
-function homeEntryChunks(nextDir: string): Set<string> | null {
-  try {
-    const manifest = readFileSync(
-      join(nextDir, "server", "app", "page_client-reference-manifest.js"),
-      "utf8",
-    );
-    const js = manifest.slice(manifest.indexOf('"entryJSFiles"'));
-    const list = /"\[project\]\/app\/page":\[([^\]]*)\]/.exec(js)?.[1];
-    if (!list) return null;
-    if (!js.startsWith('"entryJSFiles"')) return null;
-    return new Set(
-      [...list.matchAll(CHUNK_PATH)].map((match) =>
-        match[1].slice("static/chunks/".length),
-      ),
-    );
-  } catch {
-    return null;
-  }
-}
+export const SHARE_VIEW_MARKER =
+  "Sharing is turned off on this server right now.";
 const LOADER_ARRAY = /Promise\.all\(\[([^\]]*)\]/g;
 const CHUNK_PATH = /"(static\/chunks\/[^"]+)"/g;
 
@@ -201,9 +178,8 @@ export function measureEditorChunk(nextDir: string): EditorChunkReport {
 
   const editorPath = `static/chunks/${editor}`;
   let group = [editorPath];
-  const home = homeEntryChunks(nextDir);
-  for (const [name, source] of sources) {
-    if (home && !home.has(name)) continue;
+  for (const source of sources.values()) {
+    if (source.includes(SHARE_VIEW_MARKER)) continue;
     for (const [, list] of source.matchAll(LOADER_ARRAY)) {
       const paths = [...list.matchAll(CHUNK_PATH)].map((match) => match[1]);
       if (paths.includes(editorPath)) group = paths;

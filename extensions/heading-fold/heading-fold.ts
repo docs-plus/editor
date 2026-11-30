@@ -14,8 +14,10 @@ export interface HeadingFoldOptions {
   /**
    * Folds persist in `localStorage` under this prefix plus `documentId`.
    * Give each app its own prefix so two apps on one origin keep apart.
+   * `null` keeps folds in memory only (a document the device must not
+   * remember, such as a live share opened on `/s/`).
    */
-  storageKeyPrefix: string;
+  storageKeyPrefix: string | null;
   onFoldChange?: (foldedIds: Set<string>) => void;
 }
 
@@ -119,11 +121,15 @@ export const HeadingFold = Extension.create<HeadingFoldOptions>({
   },
 
   addProseMirrorPlugins() {
-    const storageKey = this.options.storageKeyPrefix + this.options.documentId;
+    const { storageKeyPrefix } = this.options;
+    const storageKey =
+      storageKeyPrefix === null
+        ? null
+        : storageKeyPrefix + this.options.documentId;
     return [
       createHeadingFoldPlugin({
         storageKey,
-        initialFoldedIds: loadFoldedIds(storageKey),
+        initialFoldedIds: storageKey ? loadFoldedIds(storageKey) : new Set(),
         onFoldChange: this.options.onFoldChange,
       }),
     ];

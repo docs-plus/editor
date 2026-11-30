@@ -38,11 +38,15 @@ since the previous tag.
   link to the desktop app (hidden on iOS, iPadOS and Android; Copy link on
   iOS in Safari). The view follows the share server's contract
   (`share_unavailable` and `busy` retry with backoff, `view_only` reads
-  read-only, an ended share says why and turns read-only), disables
-  toolbar actions above the share's schema floor, and draws `asset:`
-  images fetched with the token, verified by hash and cached in IndexedDB
-  (P4.3+). `/s/` sends `Referrer-Policy: no-referrer`, `noindex` and
-  `no-store`, loads no analytics and keeps no continue position. Report
+  read-only, an ended share says why and turns read-only; a close the
+  server would repeat, `document_too_large` or `schema_rejected`, stops
+  syncing instead of reconnecting), disables toolbar actions above the
+  share's schema floor, and draws `asset:` images fetched with the token,
+  verified by hash and cached in IndexedDB (P4.3+; dropped after 14 days
+  unused, at most 200 images or 64 MiB, deleted by Delete offline copies
+  and by `NEXT_PUBLIC_OFFLINE_CACHE=0`). `/s/` sends
+  `Referrer-Policy: no-referrer`, `noindex` and `no-store`, loads no
+  analytics and stores no continue position or folds. Report
   opens an email to the privacy contact until the report endpoint
   (P4.2e) ships.
 

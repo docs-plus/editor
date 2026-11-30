@@ -10,9 +10,12 @@ import { EventEmitter } from "node:events";
 import {
   CLIENT_OUTDATED_REASON,
   createShareSession,
+  DOCUMENT_TOO_LARGE_REASON,
   RETRY_MAX_MS,
   retryDelay,
+  SCHEMA_REJECTED_REASON,
   type ShareProvider,
+  STABLE_SYNC_MS,
 } from "@/lib/platform/web/share-doc-session";
 import { CLIENT_OUTDATED_REASON as GATE_REASON } from "@/lib/security/client-schema-gate";
 import type { ShareEndReason } from "@/lib/sharing/share-reasons";
@@ -102,8 +105,16 @@ describe("createShareSession", () => {
     expect(share.getConnection()).toMatchObject({ kind: "retrying" });
     timers[0].run();
     expect(calls.at(-1)).toBe("connect:EDIT");
-    // A success resets the backoff.
+    // Joining alone doesn't reset the backoff…
     events.emit("authenticated", { scope: "read-write" });
+    events.emit("authenticationFailed", { reason: "share_unavailable" });
+    expect(timers.at(-1)?.ms).toBe(30000);
+    // …staying synced for STABLE_SYNC_MS does.
+    events.emit("authenticated", { scope: "read-write" });
+    events.emit("synced", {});
+    const stable = timers.at(-1);
+    expect(stable?.ms).toBe(STABLE_SYNC_MS);
+    stable?.run();
     events.emit("authenticationFailed", { reason: "share_unavailable" });
     expect(timers.at(-1)?.ms).toBe(2000);
   });
@@ -197,5 +208,44 @@ describe("a close from the server", () => {
     events.emit("authenticationFailed", { reason: "removed" });
     events.emit("close", { event: { code: 1000, reason: "" } });
     expect(timers).toEqual([]);
+  });
+});
+
+describe("closes the server would repeat (no reconnect loop)", () => {
+  for (const reason of [DOCUMENT_TOO_LARGE_REASON, SCHEMA_REJECTED_REASON]) {
+    it(`${reason} stops syncing for good, read-only, with no reconnect`, () => {
+      const { share, handle, events, timers, calls } = setup();
+      events.emit("authenticated", { scope: "read-write" });
+      events.emit("synced", {});
+      const before = timers.length;
+      events.emit("close", { event: { code: 1000, reason } });
+      expect(share.getConnection()).toEqual({ kind: "refused", reason });
+      expect(handle.getState().readOnlyReason).toBe("view_only");
+      expect(calls.at(-1)).toBe("disconnect");
+      // Only the (cancelled) stable timer from the sync: no reconnect.
+      expect(timers.length).toBe(before);
+      events.emit("close", { event: { code: 1000, reason: "" } });
+      expect(timers.length).toBe(before);
+    });
+  }
+
+  it("a close right after every join backs off instead of looping", () => {
+    const { events, timers } = setup();
+    const delays: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      events.emit("authenticated", { scope: "read-write" });
+      events.emit("synced", {});
+      events.emit("close", { event: { code: 1000, reason: "" } });
+      const retry = timers.at(-1);
+      delays.push(retry?.ms ?? -1);
+      retry?.run();
+    }
+    expect(delays).toEqual([2000, 4000, 8000, 16000, 30000, 30000]);
+  });
+
+  it("matches collab-session's stop-sync reasons", async () => {
+    const sandbox = await import("@/lib/collab-session");
+    expect(DOCUMENT_TOO_LARGE_REASON).toBe(sandbox.DOCUMENT_TOO_LARGE_REASON);
+    expect(SCHEMA_REJECTED_REASON).toBe(sandbox.SCHEMA_REJECTED_REASON);
   });
 });

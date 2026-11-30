@@ -21,6 +21,7 @@ import { createShareImages } from "@/components/share/share-images";
 import { ShareReportLink } from "@/components/share/share-report";
 import { SchemaFloor } from "@/extensions/schema-floor/schema-floor";
 import { getHocuspocusWsUrl } from "@/lib/hocuspocus";
+import { OFFLINE_CACHE_ENABLED } from "@/lib/offline/offline-cache";
 import { createShareBlobStore } from "@/lib/platform/web/share-blob-store";
 import {
   createShareSession,
@@ -31,6 +32,7 @@ import type { HandoffLink } from "@/lib/sharing/handoff";
 import { SHARE_HEADER_COPY } from "@/lib/sharing/handoff";
 import { hocusHttpOrigin } from "@/lib/sharing/hocus-http-origin";
 import { fetchShareServerInfo } from "@/lib/sharing/server-info-client";
+import { deleteShareAssetCache } from "@/lib/sharing/share-asset-db";
 import type { ShareEndReason } from "@/lib/sharing/share-reasons";
 import { SHARE_SCHEMA_FLOOR } from "@/lib/sharing/share-schema";
 import { deriveJoinTokens } from "@/lib/sharing/share-web-tokens";
@@ -64,6 +66,22 @@ export const SHARE_ENDED_COPY: Readonly<Record<ShareEndReason, string>> = {
   removed: "This document was removed by the server operator.",
 };
 
+/** Why the view couldn't start. */
+export const SHARE_SETUP_COPY = {
+  server: "This site isn't set up to open shared documents.",
+  crypto:
+    "This browser can't open shared documents. Try a current version of Chrome, Edge, Firefox or Safari.",
+} as const;
+
+/** Why syncing stopped for good (a refusal the server would repeat). */
+export const SHARE_REFUSED_COPY: Readonly<Record<string, string>> = {
+  document_too_large:
+    "This document is larger than the server allows, so it stopped syncing. Changes made here now aren't saved.",
+  schema_rejected:
+    "The server didn't accept a change, so this page stopped syncing. Reload to keep editing.",
+  other: "The server didn't open this document.",
+};
+
 /** The status line under the header, or null when live. */
 export function shareStatusCopy(
   connection: ShareConnection,
@@ -79,7 +97,7 @@ export function shareStatusCopy(
     case "outdated":
       return "This page is out of date. Reload to keep editing.";
     case "refused":
-      return "The server didn't open this document.";
+      return SHARE_REFUSED_COPY[connection.reason] ?? SHARE_REFUSED_COPY.other;
     case "live":
       return connection.readOnly && role === "edit"
         ? "Editing was turned off for everyone. You can still read it."
@@ -176,9 +194,13 @@ export function ShareView({ link }: { link: JoinLink }) {
     void (async () => {
       const wsUrl = getHocuspocusWsUrl();
       const origin = hocusHttpOrigin(wsUrl);
-      const info = origin
-        ? await fetchShareServerInfo(origin, controller.signal)
-        : ({ kind: "unknown" } as const);
+      // Not a ws:/wss: URL: refuse rather than send the token anywhere else
+      // (a relative image URL would carry it to this page's own origin).
+      if (!origin) {
+        setPhase({ kind: "message", text: SHARE_SETUP_COPY.server });
+        return;
+      }
+      const info = await fetchShareServerInfo(origin, controller.signal);
       if (controller.signal.aborted) return;
       if (info.kind === "newer") {
         setPhase({
@@ -194,11 +216,20 @@ export function ShareView({ link }: { link: JoinLink }) {
         });
         return;
       }
-      const tokens = await deriveJoinTokens(link.role, link.secret);
+      let tokens: Awaited<ReturnType<typeof deriveJoinTokens>>;
+      try {
+        tokens = await deriveJoinTokens(link.role, link.secret);
+      } catch {
+        // No WebCrypto (an insecure origin, or a very old browser).
+        setPhase({ kind: "message", text: SHARE_SETUP_COPY.crypto });
+        return;
+      }
       if (controller.signal.aborted) return;
       share = createShareSession({ wsUrl, shareId: link.shareId, tokens });
+      if (!OFFLINE_CACHE_ENABLED) void deleteShareAssetCache();
       const store = createShareBlobStore({
-        origin: origin ?? "",
+        cache: OFFLINE_CACHE_ENABLED,
+        origin,
         shareId: link.shareId,
         // Either token reads images; the view one survives "view only".
         token: () => tokens.viewToken,
