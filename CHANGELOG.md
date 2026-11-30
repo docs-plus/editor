@@ -9,6 +9,53 @@ since the previous tag.
 
 ## [Unreleased]
 
+### P4.4a desktop share service and consent window
+
+#### Added
+
+- **Desktop sharing, main's half** (off unless main runs with
+  `TINYDOCY_SHARING=1`, until the upload in P4.4b and P4.4d completes the
+  flow).
+  - `desktop/main/share-crypto.ts`: `e` and the owner secret from
+    `randomBytes`, made independently. Tokens are derived through the
+    HKDF label registry, and the server gets only their SHA-256 hashes.
+  - `desktop/main/secret-sealer.ts` seals secrets with `safeStorage`
+    before the storage worker sees them. On Linux without a keyring it
+    reports plain text, and the consent window says so. With no
+    encryption at all, nothing is shared.
+  - `desktop/main/share-service.ts` runs through `net.fetch`:
+    - A share is recorded `pending`, secrets sealed, as soon as the
+      server mints it, before anything uploads.
+    - It goes live only once the server reports it committed.
+    - Cancel, and the next start after a quit or crash, stop a pending
+      share on the server, so nothing is published.
+    - Reset link, Make view-only, Stop sharing (refused offline) and
+      Stop syncing here.
+    - An HTML answer or a TLS error is `captive`, never a refusal.
+  - `share.*` IPC channels: document windows only, holder-checked,
+    30 calls per 10 s per window, and never an owner secret.
+  - **The consent window**, a small modal window main owns (`/consent`,
+    sender kind `consent`, which may call only `consent.info`,
+    `consent.answer`, `prefs.get`, `app.hello` and `shell.openLink`).
+    - It shows the plan §5.4 copy, the size against the server's cap,
+      and the terms link.
+    - It asks for a name when none is set. Cancel or Esc publishes
+      nothing.
+    - On Share, the identity moves into `meta('identity')` through the
+      F2 rules.
+- **Tests:**
+  - `share-service.test.ts` against the real share HTTP API and
+    library: pending, commit, cancel, recovery, reset, view-only, stop,
+    the captive and offline mapping, and no raw secret on the server or
+    in the logs;
+  - `share-handlers.test.ts`: the gates, holder checks, rate limit,
+    consent flow, identity move and the contract;
+  - an `electron` spec against Hocus with `HOCUS_SHARES=on`. A
+    test-flavor-only `TINYDOCY_TEST_SECRETS` sealer avoids the macOS
+    Keychain prompt, and the release bundle check forbids it.
+
+**Deploy:** none (desktop only, and off by default).
+
 ### P4.0 desktop sync foundations
 
 #### Added
