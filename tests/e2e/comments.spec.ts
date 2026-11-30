@@ -72,6 +72,17 @@ async function selectText(page: Page, text: string) {
   }, text);
 }
 
+/** Runs the palette's Comment (Alt+/), for when the bubble is away. */
+async function paletteComment(page: Page) {
+  await page.keyboard.press("Alt+/");
+  await page.keyboard.type("Comment");
+  await page
+    .locator("[data-command-palette]")
+    .getByRole("option", { name: /^Comment/ })
+    .first()
+    .click();
+}
+
 /** Clicks the selection bubble's Comment (spec §7.6). */
 async function commentCommand(page: Page) {
   await page
@@ -162,9 +173,13 @@ test.describe("comments UI: the rail (wide window)", () => {
     await dialog.getByRole("button", { name: "Discard" }).click();
     await expect(page.locator("[data-comment-draft]")).toHaveCount(0);
     await expect(page.locator(".comment-range--draft")).toHaveCount(0);
-    // An empty draft cancels at once.
+    // An empty draft cancels at once (the palette: the dialog's exit can
+    // keep the bubble away for a moment).
     await selectText(page, "Third paragraph");
-    await commentCommand(page);
+    await paletteComment(page);
+    await expect(
+      page.getByRole("textbox", { name: "Add a comment…" }),
+    ).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-comment-draft]")).toHaveCount(0);
   });
