@@ -8,10 +8,15 @@ import { describe, expect, it } from "bun:test";
 import { IDBFactory as FakeIDBFactory } from "fake-indexeddb";
 
 import { sha256Hex } from "@/lib/assets/hash";
+import { MAX_ASSET_BYTES } from "@/lib/assets/limits";
 import {
   createShareBlobStore,
   MAX_CONCURRENT_FETCHES,
 } from "@/lib/platform/web/share-blob-store";
+import {
+  deleteShareAssetCache,
+  SHARE_ASSET_MAX_AGE_DAYS,
+} from "@/lib/sharing/share-asset-db";
 
 const ID = "7f3a2c1e-9b4d-4e8f-a1b2-c3d4e5f6a7b8";
 // A 1×1 PNG.
@@ -144,5 +149,157 @@ describe("createShareBlobStore (P4.3+)", () => {
       fetchFn: server(() => new Response(PNG)).fetchFn,
     });
     expect((await share.get(hex))?.type).toBe("image/png");
+  });
+});
+
+describe("the image cache is bounded and can be deleted", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  /** Distinct valid PNGs: trailing bytes after IEND change only the hash. */
+  const png = (n: number) => new Uint8Array([...PNG, n]);
+
+  /** A server that answers any hash with the matching variant. */
+  async function variants(count: number) {
+    const byHex = new Map<string, Uint8Array>();
+    for (let n = 0; n < count; n++) {
+      const bytes = png(n);
+      byHex.set(await sha256Hex(bytes), bytes);
+    }
+    const s = server((url) => {
+      const bytes = byHex.get(url.slice(-64));
+      return bytes
+        ? new Response(Buffer.from(bytes))
+        : new Response(null, { status: 404 });
+    });
+    return { hexes: [...byHex.keys()], ...s };
+  }
+
+  it("drops an image unused for the max age and fetches it again", async () => {
+    const { hexes, calls, fetchFn } = await variants(1);
+    const factory = new FakeIDBFactory();
+    let now = 0;
+    const open = () =>
+      createShareBlobStore({
+        origin: "https://ws.example",
+        shareId: ID,
+        token: () => "TOKEN",
+        fetchFn,
+        indexedDB: factory,
+        now: () => now,
+      });
+    await open().get(hexes[0]);
+    now = (SHARE_ASSET_MAX_AGE_DAYS - 1) * DAY;
+    await open().get(hexes[0]);
+    expect(calls).toHaveLength(1);
+    // Reading it refreshed its last use: another max age from here.
+    now += (SHARE_ASSET_MAX_AGE_DAYS + 1) * DAY;
+    expect(await open().has([hexes[0]])).toEqual([]);
+    await open().get(hexes[0]);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("evicts the least recently used past the entry cap", async () => {
+    const { hexes, fetchFn } = await variants(3);
+    let now = 0;
+    const share = createShareBlobStore({
+      origin: "https://ws.example",
+      shareId: ID,
+      token: () => "TOKEN",
+      fetchFn,
+      indexedDB: new FakeIDBFactory(),
+      now: () => ++now,
+      maxEntries: 2,
+    });
+    await share.get(hexes[0]);
+    await share.get(hexes[1]);
+    await share.get(hexes[0]); // used again: now the newest
+    await share.get(hexes[2]);
+    expect(await share.has(hexes)).toEqual([hexes[0], hexes[2]]);
+  });
+
+  it("evicts by bytes too", async () => {
+    const { hexes, fetchFn } = await variants(3);
+    const share = createShareBlobStore({
+      origin: "https://ws.example",
+      shareId: ID,
+      token: () => "TOKEN",
+      fetchFn,
+      indexedDB: new FakeIDBFactory(),
+      maxBytes: PNG.byteLength * 2 + 2,
+    });
+    for (const hex of hexes) await share.get(hex);
+    expect(await share.has(hexes)).toHaveLength(2);
+  });
+
+  it("stores nothing with the cache off (NEXT_PUBLIC_OFFLINE_CACHE=0)", async () => {
+    const { hexes, calls, fetchFn } = await variants(1);
+    const factory = new FakeIDBFactory();
+    const off = () =>
+      createShareBlobStore({
+        origin: "https://ws.example",
+        shareId: ID,
+        token: () => "TOKEN",
+        fetchFn,
+        indexedDB: factory,
+        cache: false,
+      });
+    expect((await off().get(hexes[0]))?.type).toBe("image/png");
+    await off().get(hexes[0]);
+    expect(calls).toHaveLength(2);
+    expect(await factory.databases()).toEqual([]);
+  });
+
+  it("caps a body with no Content-Length while reading it", async () => {
+    const big = new Uint8Array(MAX_ASSET_BYTES * 2);
+    big.set(PNG);
+    const hex = await sha256Hex(big);
+    let pulled = 0;
+    const share = store(
+      server(
+        () =>
+          new Response(
+            new ReadableStream({
+              pull(controller) {
+                const chunk = big.subarray(pulled, pulled + 256 * 1024);
+                pulled += chunk.byteLength;
+                if (chunk.byteLength) controller.enqueue(chunk);
+                else controller.close();
+              },
+            }),
+          ),
+      ).fetchFn,
+    );
+    expect(await share.get(hex)).toBeNull();
+    expect(share.missReason(hex)).toBe("invalid");
+    expect(pulled).toBeLessThan(big.byteLength);
+  });
+
+  it("is deleted whole by Delete offline copies", async () => {
+    const { hexes, fetchFn } = await variants(1);
+    const factory = new FakeIDBFactory();
+    const share = createShareBlobStore({
+      origin: "https://ws.example",
+      shareId: ID,
+      token: () => "TOKEN",
+      fetchFn,
+      indexedDB: factory,
+    });
+    await share.get(hexes[0]);
+    expect((await factory.databases()).map((d) => d.name)).toEqual([
+      "tinydocy-share-assets",
+    ]);
+    // From another tab (the privacy page), with no view holding it open.
+    const other = new FakeIDBFactory();
+    await new Promise<void>((resolve) => {
+      const open = other.open("tinydocy-share-assets", 1);
+      open.onsuccess = () => {
+        open.result.close();
+        resolve();
+      };
+    });
+    expect(await other.databases()).toHaveLength(1);
+    await deleteShareAssetCache(other);
+    expect(await other.databases()).toEqual([]);
+    // Without IndexedDB it does nothing and never throws.
+    await deleteShareAssetCache(undefined);
   });
 });
