@@ -30,6 +30,7 @@ function shell() {
     intents: {
       newDocument: () => calls.push("new"),
       quickOpen: () => calls.push("quickOpen"),
+      importFiles: () => calls.push("import"),
       toggleSidebar: () => calls.push("sidebar"),
     },
   };
@@ -65,7 +66,7 @@ describe("menu intents", () => {
     chrome.runMenuIntent("quickOpen", intents);
     chrome.runMenuIntent("sidebar.toggle", intents);
     chrome.runMenuIntent("import", intents);
-    expect(calls).toEqual(["new", "quickOpen", "sidebar"]);
+    expect(calls).toEqual(["new", "quickOpen", "sidebar", "import"]);
   });
 
   it("Page Width sets the width through the page write path", async () => {
@@ -129,6 +130,7 @@ describe("menu state", () => {
       hasDoc: true,
       hasSidebar: true,
       sidebar: false,
+      canImport: false,
       outline: true,
       simpleToolbar: false,
       readingMode: true,

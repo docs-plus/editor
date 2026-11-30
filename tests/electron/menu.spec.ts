@@ -5,6 +5,10 @@
  * OS. Menu items are clicked through Electron (`MenuItem.click`), the way
  * the OS would; Playwright's keyboard never reaches native accelerators.
  */
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { expect, type Page, test } from "@playwright/test";
 
 import { firstPage, type Launched, launch } from "./helpers";
@@ -164,4 +168,27 @@ test("View › Hide Sidebar hides the files sidebar; the title bar row matches t
       ),
     )
     .toMatch(/^Untitled( – TinyDocy)?$/);
+});
+
+test("File › Import… runs the library's import (P2.8b)", async () => {
+  current = await launch();
+  const launched = current;
+  const page = await openDocument(launched);
+  await expect
+    .poll(async () => (await menuItem(launched, "import"))?.enabled)
+    .toBe(true);
+  const folder = mkdtempSync(join(tmpdir(), "tinydocy-menu-import-"));
+  const file = join(folder, "menu-import.md");
+  writeFileSync(file, "# From the menu\n\nImported through File › Import….\n");
+  await launched.app.evaluate(({ dialog }, picked) => {
+    dialog.showOpenDialog = (async () => ({
+      canceled: false,
+      filePaths: [picked],
+    })) as typeof dialog.showOpenDialog;
+  }, file);
+  await clickMenu(launched, "import");
+  await expect(page.locator(`${EDITOR} h1`).first()).toHaveText(
+    "From the menu",
+    { timeout: 15_000 },
+  );
 });

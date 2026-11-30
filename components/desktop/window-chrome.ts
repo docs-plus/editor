@@ -52,6 +52,8 @@ export interface WindowChrome {
 export interface ShellIntents {
   newDocument(): void;
   quickOpen(): void;
+  /** File › Import… (P2.8b's picker, into the folder on screen). */
+  importFiles(): void;
   toggleSidebar(): void;
 }
 
@@ -130,7 +132,7 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
       shell.quickOpen();
       break;
     case "import":
-      // P2.8 handles it; the menu keeps the item disabled until then.
+      shell.importFiles();
       break;
     case "edit.undo":
       void runEditorAction("history.undo");
@@ -178,6 +180,8 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
 export interface ShellMenuState {
   hasDoc: boolean;
   sidebar: boolean;
+  /** File › Import… works in this window. */
+  canImport?: boolean;
 }
 
 /** What the menu shows for this window now. */
@@ -188,6 +192,7 @@ export function menuStateOf(shell: ShellMenuState): MenuState {
     hasDoc: shell.hasDoc,
     hasSidebar: true,
     sidebar: shell.sidebar,
+    canImport: shell.canImport === true,
     outline: readChoice(OUTLINE_OPEN_CHOICE).last,
     simpleToolbar: readChoice(TOOLBAR_DENSITY_CHOICE).last === "simple",
     readingMode: isReadingMode(),

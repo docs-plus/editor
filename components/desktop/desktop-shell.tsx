@@ -471,8 +471,11 @@ function useNativeMenu(
   shell: {
     hasDoc: boolean;
     sidebarShown: boolean;
+    /** File › Import… works here (P2.8b's file actions exist). */
+    canImport: boolean;
     newDocument(): void;
     quickOpen(): void;
+    importFiles(): void;
     toggleSidebar(): void;
   },
 ): void {
@@ -485,17 +488,22 @@ function useNativeMenu(
       runMenuIntent(intent, {
         newDocument: () => latest.current.newDocument(),
         quickOpen: () => latest.current.quickOpen(),
+        importFiles: () => latest.current.importFiles(),
         toggleSidebar: () => latest.current.toggleSidebar(),
       }),
     );
   }, [chrome]);
 
-  const { hasDoc, sidebarShown } = shell;
+  const { hasDoc, sidebarShown, canImport } = shell;
   useEffect(() => {
     if (!chrome) return;
     let sent = "";
     const report = () => {
-      const state = menuStateOf({ hasDoc, sidebar: sidebarShown });
+      const state = menuStateOf({
+        hasDoc,
+        sidebar: sidebarShown,
+        canImport,
+      });
       const json = JSON.stringify(state);
       if (json === sent) return;
       sent = json;
@@ -515,7 +523,7 @@ function useNativeMenu(
       offChoices();
       observer.disconnect();
     };
-  }, [chrome, hasDoc, sidebarShown]);
+  }, [chrome, hasDoc, sidebarShown, canImport]);
 
   useEffect(() => (chrome ? installWheelTextSize() : undefined), [chrome]);
 }
@@ -537,7 +545,7 @@ function ShellLayout({
   setSidebarHidden: (hidden: boolean) => void;
   chrome: WindowChrome | null;
 }) {
-  const { actions } = useLibrary();
+  const { actions, fileActions } = useLibrary();
   const showSidebar = narrow ? sidebarOpen : !sidebarHidden;
   const toggleSidebar = useCallback(() => {
     if (narrow) setSidebarOpen(!sidebarOpen);
@@ -553,8 +561,16 @@ function ShellLayout({
   useNativeMenu(chrome, {
     hasDoc: view.kind === "doc",
     sidebarShown: showSidebar,
+    canImport: fileActions?.importFiles !== undefined,
     newDocument: () => actions.createDocumentHere(),
     quickOpen: () => actions.openQuickOpen(),
+    // Into the folder on screen, else the library's top level (P2.8b).
+    importFiles: () =>
+      fileActions?.importFiles?.(
+        view.kind === "place" && view.place.kind === "folder"
+          ? view.place.id
+          : null,
+      ),
     toggleSidebar,
   });
 

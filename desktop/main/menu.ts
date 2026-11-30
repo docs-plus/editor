@@ -35,6 +35,9 @@ export type AppMenuDeps = {
   newWindow: () => void;
 };
 
+/** At most one menu rebuild per this many ms from `app.menuState`. */
+export const REBUILD_MS = 16;
+
 export class AppMenu {
   private readonly states = new Map<number, string>();
   private shownFor: number | null = null;
@@ -53,7 +56,21 @@ export class AppMenu {
     const json = JSON.stringify(state);
     if (this.states.get(windowId) === json) return;
     this.states.set(windowId, json);
-    if (this.deps.focusedWindow()?.id === windowId) this.rebuild();
+    if (this.deps.focusedWindow()?.id === windowId) this.scheduleRebuild();
+  }
+
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * A page reports on every change, and a hostile one could report in a
+   * loop: rebuilds coalesce to one per {@link REBUILD_MS}.
+   */
+  private scheduleRebuild(): void {
+    if (this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.rebuild();
+    }, REBUILD_MS);
   }
 
   forget(windowId: number): void {
