@@ -1,0 +1,441 @@
+/**
+ * The ⌘K link picker (search-linking §4.2, LK2): the Hyperlink extension's
+ * `createHyperlink` popover for a host with a library. Typing a web address
+ * links to it as the stock popover does; typing anything else lists
+ * documents by title (Documents) and this document's headings (In this
+ * document). ⇥ (→ in a left-to-right field, ← in a right-to-left one) on a
+ * document lists its headings; ⇧⇥ (or the opposite arrow at the field's
+ * start) goes back.
+ *
+ * - The field is a `combobox` with `aria-activedescendant` into a
+ *   `listbox` of grouped `option`s; the footer keys are its description,
+ *   and the count is said once results settle (400 ms), not per key.
+ * - A pick is one undo step: with a selection the selection becomes the
+ *   link text; without one it inserts the title, "Title › Heading" or the
+ *   heading. Yjs's capture is cut before and after, so the typing around
+ *   it stays separate.
+ * - The first document link this device inserts adds the one-time hint
+ *   (§8) to the announcement.
+ *
+ * Lives in the host's lazy chunk with the rest of `lib/links/`.
+ */
+import {
+  type CreateHyperlinkOptions,
+  getDefaultController,
+  toStoredLink,
+} from "@docs.plus/extension-hyperlink";
+import type { Editor } from "@tiptap/core";
+import { yUndoPluginKey } from "@tiptap/y-tiptap";
+
+import {
+  headingStepGroup,
+  linkFor,
+  looksLikeUrl,
+  type PickerGroup,
+  type PickerHeading,
+  type PickerLibrary,
+  type PickerRow,
+  pickerGroups,
+  type Range,
+  shortPath,
+} from "@/lib/links/link-picker-model";
+
+export interface LinkPickerDeps {
+  /** The library snapshot (`LibraryIndex.snapshot()`). */
+  getLibrary(): PickerLibrary;
+  /** The document `editor` shows, left out of Documents. */
+  currentDocId(editor: Editor): string | null;
+  /**
+   * A closed document's headings, title first (`index.docHeadings`).
+   * Without it the heading step lists only Whole document.
+   */
+  loadHeadings?(docId: string): Promise<readonly PickerHeading[]>;
+  announce(message: string, options?: { pill?: string }): void;
+  /** Whether this device has inserted a document link before. */
+  hintSeen?(): boolean;
+  markHintSeen?(): void;
+}
+
+export const PICKER_COPY = {
+  placeholder: "Paste a link or search documents",
+  footer: "↵ Link   ⇥ Headings   esc Cancel",
+  footerStep: "↵ Link   ⇧⇥ Back   esc Cancel",
+  loadingHeadings: "Loading headings…",
+  noResults: "No documents match.",
+  invalidUrl: "Please enter a valid URL",
+  firstHint:
+    "Link text is part of the document. If you share it, people see the text but can't open your documents.",
+  linked: (text: string) => `Linked to ${text}.`,
+  count: (n: number) => (n === 1 ? "1 result" : `${n} results`),
+} as const;
+
+/** The count is spoken once typing settles (§4.2a "Inserting"). */
+const COUNT_SETTLE_MS = 400;
+/** A closed document's headings: after this, "Loading headings…" stays. */
+const HEADINGS_TIMEOUT_MS = 2_000;
+
+let pickerSerial = 0;
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/** `text` in its own direction, with `ranges` in <mark>. */
+function marked(text: string, ranges: readonly Range[] = []): HTMLElement {
+  const bdi = el("bdi");
+  bdi.dir = "auto";
+  let at = 0;
+  for (const [start, end] of ranges) {
+    if (start > at) bdi.append(text.slice(at, start));
+    bdi.append(el("mark", undefined, text.slice(start, end)));
+    at = end;
+  }
+  if (at < text.length) bdi.append(text.slice(at));
+  return bdi;
+}
+
+function rowContent(row: PickerRow): HTMLElement[] {
+  switch (row.kind) {
+    case "doc": {
+      const parts = [marked(row.title, row.ranges)];
+      if (row.path.length > 0) {
+        // Read as "Q4 budget, in Work", as Quick Open's rows (§7).
+        parts.push(el("span", "sr-only", ", in "));
+        const path = el("span", "doc-link-picker-path");
+        path.append(marked(shortPath(row.path)));
+        path.title = row.path.join(" › ");
+        parts.push(path);
+      }
+      return parts;
+    }
+    case "whole":
+      return [el("span", undefined, "Whole document")];
+    case "here":
+    case "heading":
+      return [marked(row.text, row.ranges)];
+  }
+}
+
+/** Cuts Yjs's undo capture, so the pick is its own undo step. */
+function stopCapturing(editor: Editor): void {
+  const state = yUndoPluginKey.getState(editor.state) as
+    | { undoManager?: { stopCapturing(): void } }
+    | undefined;
+  state?.undoManager?.stopCapturing();
+}
+
+/** Inserts the link for `row`; false when the editor refused it. */
+export function insertDocLink(editor: Editor, row: PickerRow): boolean {
+  const { href, text } = linkFor(row);
+  if (!editor.can().setHyperlink({ href })) return false;
+  stopCapturing(editor);
+  const chain = editor.chain().focus();
+  const ok = editor.state.selection.empty
+    ? chain
+        .insertContent({
+          type: "text",
+          text,
+          marks: [{ type: "hyperlink", attrs: { href } }],
+        })
+        .run()
+    : chain.setHyperlink({ href }).run();
+  stopCapturing(editor);
+  return ok;
+}
+
+export function createLinkPicker(
+  options: CreateHyperlinkOptions,
+  deps: LinkPickerDeps,
+): HTMLElement {
+  const { editor } = options;
+  const id = `doc-link-picker-${++pickerSerial}`;
+  const root = el("div", "hyperlink-create-popover doc-link-picker");
+  const form = el("form");
+  const field = el("div", "inputs-wrapper doc-link-picker-field");
+  const input = el("input");
+  input.type = "text";
+  input.name = "hyperlink-url";
+  input.placeholder = PICKER_COPY.placeholder;
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.dir = "auto";
+  input.value = options.attributes?.href ?? "";
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-expanded", "true");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-controls", `${id}-list`);
+  input.setAttribute("aria-describedby", `${id}-footer`);
+  input.setAttribute("aria-label", "Link to");
+  const error = el("div", "error-message", PICKER_COPY.invalidUrl);
+  field.append(input, error);
+  const list = el("div", "doc-link-picker-list");
+  list.id = `${id}-list`;
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", "Link targets");
+  const note = el("p", "doc-link-picker-note");
+  const status = el("div", "sr-only");
+  status.setAttribute("role", "status");
+  const footer = el("div", "doc-link-picker-footer", PICKER_COPY.footer);
+  footer.id = `${id}-footer`;
+  form.append(field, list, note, status, footer);
+  root.append(form);
+
+  const currentDocId = deps.currentDocId(editor);
+  let groups: PickerGroup[] = [];
+  let rows: PickerRow[] = [];
+  let active = -1;
+  /** The heading step: the document, and the query it was entered from. */
+  let step: {
+    doc: { docId: string; key: string; title: string };
+    headings: readonly PickerHeading[] | null;
+    query: string;
+    serial: number;
+  } | null = null;
+  let stepSerial = 0;
+  let countTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const hereHeadings = (): PickerHeading[] => {
+    const out: PickerHeading[] = [];
+    editor.state.doc.forEach((node) => {
+      if (node.type.name !== "heading") return;
+      out.push({
+        tocId: String(node.attrs["data-toc-id"] ?? ""),
+        text: node.textContent,
+        level: Number(node.attrs.level ?? 1),
+      });
+    });
+    return out;
+  };
+
+  const optionId = (at: number) => `${id}-opt-${at}`;
+
+  const setActive = (at: number) => {
+    active = at;
+    for (const node of list.querySelectorAll<HTMLElement>("[role=option]")) {
+      const selected = node.id === optionId(at);
+      node.setAttribute("aria-selected", String(selected));
+      if (selected) node.scrollIntoView?.({ block: "nearest" });
+    }
+    if (at >= 0) input.setAttribute("aria-activedescendant", optionId(at));
+    else input.removeAttribute("aria-activedescendant");
+  };
+
+  const hideError = () => {
+    field.classList.remove("error");
+    error.classList.remove("show");
+  };
+
+  const sayCount = () => {
+    clearTimeout(countTimer);
+    countTimer = setTimeout(() => {
+      if (root.isConnected) status.textContent = PICKER_COPY.count(rows.length);
+    }, COUNT_SETTLE_MS);
+  };
+
+  const render = () => {
+    const query = input.value;
+    if (step) {
+      groups = [headingStepGroup(step.doc, step.headings, query)];
+    } else {
+      groups = looksLikeUrl(query)
+        ? []
+        : pickerGroups({
+            library: deps.getLibrary(),
+            query,
+            currentDocId,
+            hereHeadings: hereHeadings(),
+          });
+    }
+    rows = groups.flatMap((group) => group.rows);
+    list.replaceChildren();
+    let at = 0;
+    for (const group of groups) {
+      const box = el("div", "doc-link-picker-group");
+      box.setAttribute("role", "group");
+      const label = el("div", "doc-link-picker-group-label");
+      label.id = `${id}-group-${group.id}`;
+      label.append(marked(group.label));
+      label.setAttribute("aria-hidden", "true");
+      box.setAttribute("aria-labelledby", label.id);
+      box.append(label);
+      for (const row of group.rows) {
+        const option = el("div", "doc-link-picker-option");
+        option.id = optionId(at);
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", "false");
+        option.dataset.kind = row.kind;
+        option.append(...rowContent(row));
+        const index = at;
+        // Keep focus in the field; act on click, never on pointer-down.
+        option.addEventListener("mousedown", (event) => event.preventDefault());
+        option.addEventListener("click", () => pick(index));
+        box.append(option);
+        at += 1;
+      }
+      list.append(box);
+    }
+    list.hidden = rows.length === 0;
+    note.textContent =
+      step && step.headings === null
+        ? PICKER_COPY.loadingHeadings
+        : !step && rows.length === 0 && query.trim() && !looksLikeUrl(query)
+          ? PICKER_COPY.noResults
+          : "";
+    note.hidden = note.textContent === "";
+    if (step) note.setAttribute("role", "status");
+    else note.removeAttribute("role");
+    footer.textContent = step ? PICKER_COPY.footerStep : PICKER_COPY.footer;
+    // A web address links on Enter; a search starts on its first row.
+    setActive(rows.length > 0 && (step || !looksLikeUrl(query)) ? 0 : -1);
+    sayCount();
+  };
+
+  const close = () => {
+    clearTimeout(countTimer);
+    getDefaultController().close();
+  };
+
+  const pick = (at: number) => {
+    const row = rows[at];
+    if (!row) return;
+    if (!insertDocLink(editor, row)) return;
+    close();
+    const { text } = linkFor(row);
+    const first = deps.hintSeen ? !deps.hintSeen() : false;
+    if (first) deps.markHintSeen?.();
+    deps.announce(
+      first
+        ? `${PICKER_COPY.linked(text)} ${PICKER_COPY.firstHint}`
+        : PICKER_COPY.linked(text),
+      first ? { pill: PICKER_COPY.firstHint } : undefined,
+    );
+  };
+
+  const enterStep = (row: PickerRow) => {
+    if (row.kind !== "doc") return;
+    const serial = ++stepSerial;
+    step = {
+      doc: { docId: row.docId, key: row.key, title: row.title },
+      headings: deps.loadHeadings ? null : [],
+      query: input.value,
+      serial,
+    };
+    input.value = "";
+    render();
+    if (!deps.loadHeadings) return;
+    const timeout = new Promise<null>((resolve) =>
+      setTimeout(() => resolve(null), HEADINGS_TIMEOUT_MS),
+    );
+    void Promise.race([deps.loadHeadings(row.docId), timeout])
+      .catch(() => [] as PickerHeading[])
+      .then((headings) => {
+        if (!step || step.serial !== serial || !root.isConnected) return;
+        step = { ...step, headings: headings ?? [] };
+        render();
+      });
+  };
+
+  const leaveStep = () => {
+    if (!step) return;
+    input.value = step.query;
+    step = null;
+    render();
+  };
+
+  const submitUrl = () => {
+    const url = toStoredLink(input.value, {
+      customValidator: options.validate,
+    });
+    if (!url || !editor.can().setHyperlink({ href: url })) {
+      field.classList.add("error");
+      error.classList.add("show");
+      return;
+    }
+    const chain = editor.chain().setHyperlink({ href: url });
+    if (editor.state.selection.empty) {
+      chain.insertContent({ type: "text", text: url });
+    }
+    if (!chain.run()) return;
+    close();
+    editor.commands.focus();
+  };
+
+  const rtl = () => getComputedStyle(input).direction === "rtl";
+
+  input.addEventListener("input", () => {
+    hideError();
+    render();
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    const row = rows[active];
+    const atEnd =
+      input.selectionStart === input.value.length &&
+      input.selectionEnd === input.value.length;
+    const atStart = input.selectionStart === 0 && input.selectionEnd === 0;
+    const forward = rtl() ? "ArrowLeft" : "ArrowRight";
+    const back = rtl() ? "ArrowRight" : "ArrowLeft";
+    switch (event.key) {
+      case "ArrowDown":
+      case "ArrowUp": {
+        if (rows.length === 0) return;
+        event.preventDefault();
+        const delta = event.key === "ArrowDown" ? 1 : -1;
+        setActive(
+          active < 0
+            ? delta > 0
+              ? 0
+              : rows.length - 1
+            : (active + delta + rows.length) % rows.length,
+        );
+        return;
+      }
+      case "Tab":
+        if (event.shiftKey) {
+          if (step) {
+            event.preventDefault();
+            leaveStep();
+          }
+        } else if (row?.kind === "doc") {
+          event.preventDefault();
+          enterStep(row);
+        }
+        return;
+      case "Escape":
+        event.preventDefault();
+        close();
+        editor.commands.focus();
+        return;
+      default:
+        if (event.key === forward && atEnd && row?.kind === "doc") {
+          event.preventDefault();
+          enterStep(row);
+        } else if (event.key === back && atStart && step) {
+          event.preventDefault();
+          leaveStep();
+        }
+    }
+  });
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (active >= 0) pick(active);
+    else if (input.value.trim()) submitUrl();
+  });
+
+  render();
+  // The extension focuses the field 100 ms after it shows; take it on the
+  // first frame, so a query typed right after ⌘K lands here, not in the text.
+  requestAnimationFrame(() => {
+    if (root.isConnected && document.activeElement !== input) {
+      input.focus({ preventScroll: true });
+    }
+  });
+  return root;
+}

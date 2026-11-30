@@ -8,6 +8,7 @@
  * the editor through `linkHost.popovers`.
  */
 import {
+  type CreateHyperlinkOptions,
   createHyperlinkPopover,
   editHyperlinkPopover,
   getDefaultController,
@@ -23,6 +24,11 @@ import type { LinkState } from "@/lib/links/resolve";
 
 export interface LinkPopoverDeps {
   resolve(href: string): LinkState | null;
+  /**
+   * The ⌘K popover (`createLinkPicker`, LK2) when the host has a library;
+   * the package's own create popover otherwise.
+   */
+  createHyperlink?(options: CreateHyperlinkOptions): HTMLElement;
   /** Follows the link through the host's `navigate`. */
   follow(href: string, newTab: boolean): void;
   /** Writes the link to the clipboard; the default uses the Clipboard API. */
@@ -173,6 +179,7 @@ export function createLinkPopovers(deps: LinkPopoverDeps): Popovers {
           )
         : editHyperlinkPopover(options);
     },
-    createHyperlink: (options) => createHyperlinkPopover(options),
+    createHyperlink: (options) =>
+      deps.createHyperlink?.(options) ?? createHyperlinkPopover(options),
   };
 }

@@ -172,3 +172,19 @@ body {
 .h-list {
   height: 100%;
 }
+
+/*
+ * The app maps the Hyperlink package's popover tokens to shadcn variables
+ * (`document-editor.scss`); the harness does the same, since Bun's CSS
+ * lowering of the package's `light-dark()` leaves them unset here.
+ */
+html:root {
+  --hl-bg: var(--popover);
+  --hl-fg: var(--popover-foreground);
+  --hl-muted: var(--muted-foreground);
+  --hl-border: var(--border);
+  --hl-hover: var(--accent);
+  --hl-radius: var(--radius);
+  --hl-radius-sm: calc(var(--radius) * 0.8);
+  --hl-font: var(--font-sans), system-ui, sans-serif;
+}

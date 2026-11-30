@@ -23,6 +23,7 @@ import { trackLinkGestures } from "@/lib/links/gestures";
 import { LINK_COPY } from "@/lib/links/link-copy";
 import type { LinkHost } from "@/lib/links/link-host-types";
 import { createLinkIcon, refreshLinkIcons } from "@/lib/links/link-icon";
+import { createLinkPicker, type LinkPickerDeps } from "@/lib/links/link-picker";
 import { createLinkPopovers } from "@/lib/links/link-preview";
 import {
   createLinkNavigator,
@@ -31,15 +32,16 @@ import {
 import { type LinkIndexSnapshot, resolveDocLink } from "@/lib/links/resolve";
 
 export interface LinkHostDeps
-  extends Pick<
-    LinkNavigatorDeps,
-    | "openDocument"
-    | "goToHeadingHere"
-    | "openExternal"
-    | "announce"
-    | "getSource"
-    | "onFollow"
-  > {
+  extends Pick<LinkPickerDeps, "loadHeadings" | "hintSeen" | "markHintSeen">,
+    Pick<
+      LinkNavigatorDeps,
+      | "openDocument"
+      | "goToHeadingHere"
+      | "openExternal"
+      | "announce"
+      | "getSource"
+      | "onFollow"
+    > {
   /** The current library snapshot (`LibraryIndex.snapshot()`). */
   getSnapshot(): LinkIndexSnapshot;
   /** Keys of purged documents, when the host knows any (`resolve.ts`). */
@@ -123,6 +125,25 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
     popovers: createLinkPopovers({
       resolve,
       follow: (href, newTab) => navigate(href, { newTab }),
+      // ⌘K lists documents and this document's headings (LK2).
+      createHyperlink: (options) =>
+        createLinkPicker(options, {
+          getLibrary: () => {
+            const snapshot = deps.getSnapshot();
+            return {
+              items: snapshot.items,
+              folders: snapshot.folders ?? [],
+            };
+          },
+          currentDocId: (editor) => {
+            const source = deps.getSource?.();
+            return source && source.editor === editor ? source.docId : null;
+          },
+          loadHeadings: deps.loadHeadings,
+          announce: (message, options) => deps.announce(message, options),
+          hintSeen: deps.hintSeen,
+          markHintSeen: deps.markHintSeen,
+        }),
     }),
   });
   return {

@@ -32,3 +32,137 @@
   text-decoration-style: dashed;
   text-decoration-thickness: max(1px, 0.07em);
 }
+
+/*
+ * The ⌘K link picker (search-linking §4.2, LK2) inside the extension's
+ * create popover. The active row is `--accent` plus an inset ring, so it
+ * never rests on colour alone; logical properties only, so it mirrors in
+ * a right-to-left field.
+ */
+.hyperlink-create-popover.doc-link-picker {
+  display: block;
+  inline-size: min(460px, calc(100vw - 16px));
+  box-sizing: border-box;
+  padding: 6px;
+}
+
+.hyperlink-create-popover.doc-link-picker form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.doc-link-picker .doc-link-picker-field input {
+  inline-size: 100%;
+}
+
+.doc-link-picker-list {
+  max-block-size: min(320px, 50vh);
+  overflow-y: auto;
+  padding-block: 2px;
+}
+
+.doc-link-picker-group-label {
+  padding: 6px 8px 2px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.doc-link-picker-option {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-block-size: 28px;
+  padding: 4px 8px;
+  border-radius: var(--radius-md, 6px);
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--popover-foreground, var(--foreground));
+  cursor: pointer;
+}
+
+.doc-link-picker-option > bdi:first-child,
+.doc-link-picker-option > span:first-child {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-link-picker-option:hover {
+  background: var(--accent);
+}
+
+.doc-link-picker-option[aria-selected="true"] {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--focus-ring, var(--ring));
+}
+
+.doc-link-picker-option mark {
+  background: none;
+  color: inherit;
+  font-weight: 600;
+}
+
+.doc-link-picker-path {
+  margin-inline-start: auto;
+  flex: none;
+  max-inline-size: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+/* ⇥ lists a document's headings: a chevron with no accessible text. */
+.doc-link-picker-option[data-kind="doc"]::after {
+  content: "›" / "";
+  flex: none;
+  color: var(--muted-foreground);
+}
+
+.doc-link-picker-option[data-kind="doc"]:not(
+  :has(.doc-link-picker-path)
+)::after {
+  margin-inline-start: auto;
+}
+
+/* Muted text on the accent fill falls under 4.5:1: take the row's colour. */
+.doc-link-picker-option:hover .doc-link-picker-path,
+.doc-link-picker-option:hover::after,
+.doc-link-picker-option[aria-selected="true"] .doc-link-picker-path,
+.doc-link-picker-option[aria-selected="true"]::after {
+  color: var(--accent-foreground, var(--foreground));
+}
+
+.doc-link-picker-option[data-kind="whole"] {
+  font-weight: 500;
+}
+
+.doc-link-picker-note {
+  margin: 0;
+  padding: 6px 8px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+.doc-link-picker-footer {
+  border-block-start: 1px solid var(--border);
+  padding: 6px 8px 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted-foreground);
+  white-space: pre;
+}
+
+@media (forced-colors: active) {
+  .doc-link-picker-option[aria-selected="true"] {
+    box-shadow: none;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
