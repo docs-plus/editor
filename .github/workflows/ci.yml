@@ -197,6 +197,11 @@ jobs:
       - name: Editor chunk size
         run: bun scripts/check-editor-chunk-size.ts
 
+      # Desktop branches fold away on the web: no desktop-only code (the
+      # remote media gate, the X link card) may reach the web build.
+      - name: No desktop-only code in the web build
+        run: bun scripts/check-web-build.ts
+
   e2e:
     name: Playwright shard ${{ matrix.shard }}/4
     needs: changes
@@ -389,8 +394,12 @@ jobs:
 
       # Built on Linux, as releases build it (#103). Fails if a web-only
       # route, a web metadata tag, the dev bridge or the Windows segment
-      # layout reaches out/.
+      # layout reaches out/. The GA ID is a decoy: analytics must stay out of
+      # the export even when one is configured (OF1), which the output check
+      # and the export project's boot-network test both assert.
       - name: Desktop export
+        env:
+          NEXT_PUBLIC_GA_MEASUREMENT_ID: G-DESKTOPOF1
         run: bun run build:desktop
 
       # The export served with the app:// protocol handler's path rules.

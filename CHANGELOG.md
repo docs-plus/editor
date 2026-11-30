@@ -280,6 +280,70 @@ from ⋯, or 10,856 B of JS from the phone's Aa sheet, which doesn't share
 - **Prefs:** `startPrefsRuntime()` starts once per page, so a control
   used before the idle load starts the runtime itself. The store gains
   `clearPage()`, which is the Undo for leaving the previous look.
+### Desktop: embeds and remote images wait for a click (OF2)
+
+Opening a document on desktop no longer reaches the network by itself
+(offline data-model revision §7.1 OF2). Before, a YouTube, Vimeo, Loom,
+SoundCloud or Spotify embed loaded its player as soon as the document
+opened (the desktop CSP allows those frames), and remote images were held
+back only by the CSP.
+
+- **Desktop:** embeds draw a placeholder card naming the service and URL,
+  with a **Load** button; Load swaps in the player for every copy of that
+  URL for the rest of the session. Offline, the button reads **Connect to
+  load** (its accessible name too) and waits for the network. Enter or
+  Space on a placeholder the user selected (a click or the arrow keys)
+  loads it as well; an embed a paste or insert leaves selected keeps
+  Enter's meaning, so the next line starts as before. Loading is a meta-only transaction: no
+  document change, no undo step, no Yjs update.
+- **Desktop:** remote images, video and audio draw "Image from
+  example.com" (with the alt text) and load nothing. The per-document
+  **Load images** consent and how such images are served stay with P2.9b;
+  the CSP still refuses them.
+- **Desktop:** Download is hidden for a remote src (the kit's Download
+  `fetch`es it), and the asset Copy/Download path never fetches a URL off
+  the device.
+- **Desktop:** Tiptap's `EditorContent` clears every node view on unmount
+  with the editor's DOM still in the page, which redrew each media node from
+  `renderHTML` and briefly loaded every embed and image. The gate keeps its
+  node views through that clear, and `NodeViewsRenderOnce` now rebuilds when
+  any node view is missing (it checked for none). +14 B gz editor chunk,
+  recorded as a D23 ledger line.
+- **Web:** unchanged. The gate sits in a branch the web build folds away;
+  the X link card and the placeholder share the new `stand-in-dom.ts`.
+- **CI:** a new build step, `bun scripts/check-web-build.ts`, fails if
+  desktop-only code (the gate, the X link card) reaches the web build.
+- **Tests:** unit tests for the gate (including the library kit, a
+  full-document replace after Load and the keyboard), the `local` project
+  opens a saved document with an embed and a remote image and asserts no
+  request leaves the app until Load, and loads one with Enter, and the
+  Electron net-log session now pastes both.
+
+**Deploy:** none.
+
+### Desktop: no analytics, asserted (OF1)
+
+The desktop app makes no request at boot (Gate 2), and Google Analytics was
+the one web feature that could break that: a desktop build that inherited a
+measurement ID would ask for consent and then load gtag.js
+(offline data-model revision G8, §7.1 OF1).
+
+- **Desktop:** the build has no GA measurement ID, no consent banner and no
+  gtag.js, whatever `NEXT_PUBLIC_GA_MEASUREMENT_ID` or a stored consent says.
+  `GA_MEASUREMENT_ID`, `<GoogleAnalytics />` and its mount in the root layout
+  each check `NEXT_PUBLIC_APP_TARGET` as a literal, so the tag and prompt
+  are compiled out, not just hidden.
+- **Desktop:** `bun run build:desktop` fails if a GA host or the configured
+  ID reaches `out/`. CI and the desktop shell workflow build the export
+  with a decoy ID, and the `desktop` project boots `/` and `/about` with
+  consent already granted and asserts that no request or socket leaves the
+  app origin.
+- **Web:** unchanged. Every chunk is byte-identical apart from one module
+  reference in the root layout's client chunk (+11 B raw); the editor chunk
+  group is unchanged (394,540 B gz).
+- **Tests:** `tests/unit/lib/analytics.test.ts` sets the GA ID through env
+  and a fresh import instead of `mock.module`, whose mock outlived the file
+  and leaked the ID into later files.
 
 **Deploy:** none.
 

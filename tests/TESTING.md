@@ -94,7 +94,7 @@ tests/
 │   ├── tab-close-undo.spec.ts            # Undo pill after closing, Recently closed, purge after the closed window
 │   ├── continue-chip.spec.ts             # "Continue where you left off" chip (reopen, Go, dismissal, phone, leaks, axe)
 │   ├── desktop-seams.spec.ts             # Desktop static export: every request answers, no web-only route or /privacy request (desktop project)
-│   ├── local/                            # Desktop renderer over the dev bridge, no Hocus (local project): storage round trip, sockets, X link card
+│   ├── local/                            # Desktop renderer over the dev bridge, no Hocus (local project): storage round trip, sockets, X link card, remote media placeholders
 │   ├── toc-sidebar.spec.ts               # TOC rendering + scroll-to-heading
 │   ├── toc-drag.spec.ts                  # TOC drag-and-drop reorder + level change
 │   ├── tabs.spec.ts                      # Tab bar: regenerate, Mod+Shift+R on the Playground aligns right, Alt+/ › Regenerate Playground (Playground only), new tab, close-all
@@ -346,7 +346,7 @@ Offline is simulated with `context.setOffline(true)`, which also cuts the worker
 |------|---------|-----------|
 | `desktop-seams.spec.ts` | `desktop` (the desktop static export, `bun run build:desktop`, served with the `app://` protocol handler's path rules) | Every same-origin request the renderer makes on `/about` and a client navigation to `/` answers (pages as `.html`, RSC `.txt` payloads and segment prefetches, `favicon.ico`), and none goes to a web-only route (manifest, Open Graph image, Apple icon, `/icon`, sitemap, robots, `/api`, `/privacy`, `/offline`); `/` shows the desktop root (no storage in a release build until P2.5); `/about` never requests `/privacy` (its Privacy link goes to the website's page in a new window) |
 | `local/local-library.spec.ts` | `local` (desktop-target `next dev` with `NEXT_PUBLIC_DESKTOP_BRIDGE=dev`, no Hocus; one dev storage host per worker) | A document opens from storage and an edit survives a reload (negative control: a library per connection fails it); the only sockets are `next dev`'s and the storage host's, and nothing requests a web-only route |
-| `local/editor-seams.spec.ts` | `local` | A pasted X post renders as the static link card, its button opens the post in a new window, and nothing is requested from X's hosts, loads `widgets.js` or requests `/privacy` |
+| `local/editor-seams.spec.ts` | `local` | A pasted X post renders as the static link card, its button opens the post in a new window, and nothing is requested from X's hosts, loads `widgets.js` or requests `/privacy`; a saved document with a YouTube embed and a remote image reopens with placeholders and no request off the app origin (off-origin requests are answered by a route, never the internet) until Load, which brings the player and the first request to its host; Enter on a clicked placeholder loads it without changing the document (OF2) |
 
 Prefetch runs only in production builds, so `desktop` runs on the export. CI's `desktop` job runs both projects on Linux, where releases build the renderer (#103). Use free ports and localhost only. A desktop-target `next dev` shares `.next/dev` with `make dev`, so run it on its own:
 
@@ -365,7 +365,7 @@ The `local` fixture (`tests/e2e/local/fixtures.ts`) spawns `bun desktop/dev/stor
 
 Unit tests: the desktop route allowlist and the output check (web-only routes, metadata tags, the dev bridge's marker, the Windows segment layout) in `tests/unit/scripts/desktop-export.test.ts`; the protocol path rules in `tests/unit/desktop/export-paths.test.ts`; the dev bridge's wire, host (token, origin, production refusal, holds, order, closed sockets) and spawned CLI in `tests/unit/desktop/dev-bridge.test.ts`; P2.1's `DocStore` contract through the whole bridge in `tests/unit/desktop/dev-bridge-contract.test.ts`; the desktop build never registering the service worker in `tests/unit/components/service-worker-registration.test.ts`.
 
-The web behaviour with the flag off, and the flag-on branches, are unit tested in `tests/unit/extensions/x-link-card.test.ts`, `tests/unit/helpers/media-embed.test.ts` and `tests/unit/components/privacy-link.test.tsx`.
+The web behaviour with the flag off, and the flag-on branches, are unit tested in `tests/unit/extensions/x-link-card.test.ts`, `tests/unit/extensions/remote-media-gate.test.ts`, `tests/unit/helpers/media-embed.test.ts` and `tests/unit/components/privacy-link.test.tsx`.
 
 ### Library UI (`components/library`)
 
@@ -424,7 +424,7 @@ The `electron` project (`playwright.electron.config.ts`, `tests/electron/`) driv
 | #106 quit, large document (`quit-large-doc.spec.ts`) | After pasting a 500-heading document (about 840 KB of HTML), arming a vetoing `beforeunload` and typing under a 4× CDP CPU throttle that stays on, Playwright's `close()` resolves and the app exits 0 in under 6 s with the same four marks; timings go to `quit-timings-large-<os>.json` and the job summary. It hangs without the quit coordinator and the ignored unload veto |
 | Last window | With the same veto and edits, closing the last window flushes it; Windows and Linux then quit, macOS keeps running with no window |
 | Hardening (`hardening.spec.ts`) | A subframe can neither navigate the top window to `https` nor `window.open` one (main denies every `window.open`; no `external_open`); the top frame's links reach the browser through `shell.openLink`, at most 3 per 10 s; a download is refused; scripts, stylesheets, `/icon` and a 404 carry a CSP |
-| Offline (`offline.spec.ts`) | A whole session with Chromium's net-log on: no host off the machine (exact allowlist: Chromium's IPv6 route probe `[2001:4860:4860::8888]`, which sends nothing, and Windows' `wpad` lookup), nothing unparsed, no `gvt1.com`, while spellcheck is on (Linux: the bundled dictionary loaded, #100) and no spellcheck download was tried; hosts go to `netlog-hosts-<os>.json` |
+| Offline (`offline.spec.ts`) | A whole session with Chromium's net-log on, a YouTube URL and a remote image pasted (both stay placeholders): no host off the machine (exact allowlist: Chromium's IPv6 route probe `[2001:4860:4860::8888]`, which sends nothing, and Windows' `wpad` lookup), nothing unparsed, no `gvt1.com`, no YouTube or image host, while spellcheck is on (Linux: the bundled dictionary loaded, #100) and no spellcheck download was tried; hosts go to `netlog-hosts-<os>.json` |
 
 **Two flavors.** `bun desktop/build/build.ts` builds the **release** flavor (no test hooks, `wss:` sync URL; the installers, with the inspect fuse off). `--flavor test` keeps the hooks (`desktop/main/test-hooks.ts`) and is packaged unpacked with the inspect fuse on; the specs and `self-test.ts` run against it. The installed release app gets `check-fuses --inspect off` and `release-smoke.ts`: it starts with its real userData, opens its library, refuses a second instance's `tinydocy://local/<uuid> --inspect=9229`, opens no inspector on 9229, and closes gracefully.
 
@@ -613,7 +613,7 @@ Each client gets a unique identity token (`load-client-{i}-{docId}`).
 | Job | Runs |
 |---|---|
 | Changed files | Pull requests: decides whether the browser suites run (not on a draft; not when only docs or Markdown changed, from `gh api .../pulls/N/files`). Every run: reads the shard timings from the latest green push run on `main` |
-| Lint, typecheck, unit tests, build | `bun audit`, `bun run check`, `bun run lint`, `bun run typecheck`, `bun scripts/unit-tests.ts` (unit tests in parallel, then the clock-budget files serially), `bun run build`, editor chunk size |
+| Lint, typecheck, unit tests, build | `bun audit`, `bun run check`, `bun run lint`, `bun run typecheck`, `bun scripts/unit-tests.ts` (unit tests in parallel, then the clock-budget files serially), `bun run build`, editor chunk size, no desktop-only code in the web build (`scripts/check-web-build.ts`) |
 | Playwright shard 1/4 … 4/4 | `make dev`, a warm-up request per page, the library harness (`tests/harness/library/serve.ts`), then `bun scripts/e2e-shards.ts plan N/4` and `CI= bun playwright test --project=chromium --project=library --test-list=<shard files> --retries=1` with a blob report |
 | Playwright perf (typing budget), Playwright perf (features) | the same servers, each on a runner of its own, then `CI= bun playwright test --project=perf --no-deps --retries=1` (one worker): `performance.spec.ts` and `toolbar-perf.spec.ts` with `--test-list`, and every other perf spec with `--test-list-invert` of the same list, so a new perf spec lands in features |
 | Desktop renderer (export and local) | not required: `bun run build:desktop`, the `desktop` project on the served export, then the `local` project over the dev bridge (`next dev` on port 3926, no retries) |
