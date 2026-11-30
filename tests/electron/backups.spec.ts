@@ -229,7 +229,9 @@ test("Change… takes main's picker only, refuses the library, and shows a faili
   });
   await expect(status).toContainText("Backups aren't being written to");
   await expect(status).toContainText("Your documents are safe in the library.");
-  await expect(status).toContainText("Reason: The folder can't be found.");
+  await expect(status).toContainText(
+    "Reason: The folder can't be found, or it isn't the one TinyDocy was backing up to.",
+  );
   // A chosen folder is never re-created.
   expect(existsSync(chosen)).toBe(false);
   await expect(

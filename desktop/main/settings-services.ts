@@ -92,16 +92,18 @@ export function createSettingsServices(deps: {
         lastBackup: mirror.lastBackup,
         backupRunning: mirror.running,
         backupProblem: mirror.problem,
+        backupHeld: mirror.heldBack,
       };
     },
     backupNow: async () => {
       // The readable folder too; its pass reports through the status.
-      void deps.backups.runNow(true);
+      const mirroring = deps.backups.canRun();
+      if (mirroring) void deps.backups.runNow(true);
       const result = await call("backupNow", {}).catch(() => ({
         started: false,
       }));
       deps.log(result.started ? "backup_now_started" : "backup_now_skipped");
-      return { started: true };
+      return { started: mirroring || result.started };
     },
     chooseBackupFolder: async () => {
       const current = deps.backupFolder();
@@ -119,11 +121,12 @@ export function createSettingsServices(deps: {
           problem: problem === "library" ? "library" : "root",
         };
       }
-      if (picked === current.path) return { changed: false, problem: null };
+      // The same folder again (say, a drive plugged back in, or its
+      // manifest gone): it is taken as new and filled from scratch.
       await deps.setBackupFolder(picked);
       deps.log("backup_folder_changed");
       deps.backups.folderChanged();
-      return { changed: true, problem: null };
+      return { changed: picked !== current.path, problem: null };
     },
     restoreFromBackup: async () => {
       const { path } = deps.backupFolder();

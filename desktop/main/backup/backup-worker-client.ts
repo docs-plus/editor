@@ -12,6 +12,7 @@ import type {
   BackupWorkerReply,
   BackupWorkerRequest,
   InspectedBackup,
+  RenderedMarkdown,
 } from "../../backup-thread/protocol";
 
 /** One document's Markdown; the import worker's deadline is 20 s too. */
@@ -50,16 +51,20 @@ export class BackupWorkerClient {
     private readonly options: { timeoutMs?: number; idleMs?: number } = {},
   ) {}
 
-  /** Markdown with front matter for a document's state. */
+  /**
+   * Markdown with front matter for a document's state (null when the
+   * schema can't read it) and the images it references. The state is
+   * copied: the caller still writes it to the `.tinydoc`.
+   */
   async render(input: {
     state: Uint8Array;
     tags: readonly string[];
     createdAt: number;
     modifiedAt: number;
-  }): Promise<string> {
+  }): Promise<RenderedMarkdown> {
     const reply = await this.request({ op: "render", ...input });
-    if (!("markdown" in reply)) throw new BackupWorkerError("crashed");
-    return reply.markdown;
+    if (!("rendered" in reply)) throw new BackupWorkerError("crashed");
+    return reply.rendered;
   }
 
   /** A backup file's contents (Restore from backup…); main never parses it. */
@@ -101,7 +106,7 @@ export class BackupWorkerClient {
         this.options.timeoutMs ?? RENDER_TIMEOUT_MS,
       );
       this.waiting.set(id, { resolve, reject, timer });
-      // Copied, not transferred: the caller may still write the state.
+      // Copied: the mirror still writes the same state to the `.tinydoc`.
       worker.postMessage({ ...message, id });
     });
   }

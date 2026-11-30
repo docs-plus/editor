@@ -58,18 +58,27 @@ export type PrefsPatch = Partial<Omit<DesktopPrefs, "v">>;
 export type MainPrefs = {
   /** An absolute path main checked when it was chosen; null: the default. */
   backupFolder?: string | null;
+  /**
+   * The chosen backup folder a pass has written its manifest to. Without
+   * the manifest there later, the folder reads as missing (an unplugged
+   * drive's empty mount point) instead of being filled again.
+   */
+  backupFolderReady?: string | null;
 };
 
 /** Longest stored backup folder path; longer reads as the default. */
 export const MAX_BACKUP_FOLDER_LENGTH = 4096;
 
 /** The stored backup folder, or null (the default) when absent or invalid. */
-export function parseBackupFolder(json: string | null): string | null {
+export function parseBackupFolder(
+  json: string | null,
+  field: keyof MainPrefs = "backupFolder",
+): string | null {
   try {
     const raw: unknown = json === null ? null : JSON.parse(json);
     const value =
       typeof raw === "object" && raw !== null && !Array.isArray(raw)
-        ? (raw as Record<string, unknown>).backupFolder
+        ? (raw as Record<string, unknown>)[field]
         : null;
     return typeof value === "string" &&
       value.length > 0 &&

@@ -62,7 +62,10 @@ export function backupTime(at: number, now = new Date()): string {
 const PROBLEM_REASONS: Record<BackupProblem, string> = {
   permission: "TinyDocy isn't allowed to write to this folder.",
   disk_full: "The disk is full.",
-  missing: "The folder can't be found.",
+  missing:
+    "The folder can't be found, or it isn't the one TinyDocy was backing up to.",
+  unsafe:
+    "Its Deleted or assets folder links to somewhere else, so TinyDocy won't write there.",
   unavailable: "TinyDocy couldn't read the library.",
 };
 
@@ -148,6 +151,14 @@ export function restoreLine(report: RestoreReport): string {
           : `${existing} were already in your library and were left as they are.`,
     );
   return parts.join(" ");
+}
+
+/** The brake's note: files kept in place when many documents went at once. */
+export function heldNote(held: number): string | null {
+  if (held === 0) return null;
+  return held === 1
+    ? "1 document is gone from the library, but its backup files were kept in place. TinyDocy moves them to Deleted only when a few documents go at a time."
+    : `${held} documents are gone from the library, but their backup files were kept in place. TinyDocy moves them to Deleted only when a few documents go at a time.`;
 }
 
 const isBusy = (status: BackupStatus | null) =>
@@ -236,7 +247,7 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
       );
       return;
     }
-    if (!result.value.changed) return;
+    // A new folder, or the same one taken again: follow its first pass.
     waiting.current = true;
     settle(await refresh());
   };
@@ -337,6 +348,11 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
                 </p>
               ) : null}
               {note ? <p className="st-hint">{note}</p> : null}
+              {status && heldNote(status.backupHeld) ? (
+                <p className="st-hint" data-testid="backup-held">
+                  {heldNote(status.backupHeld)}
+                </p>
+              ) : null}
               <p
                 className="st-status"
                 id={backupLineId}

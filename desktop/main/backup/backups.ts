@@ -14,8 +14,10 @@
  * - A failing folder is reported in the status, never thrown: the library
  *   itself is never affected (architecture §5.4 "Backup failures").
  */
+
+import type { RenderedMarkdown } from "../../backup-thread/protocol";
 import type { StorageCall } from "../doc-handlers";
-import type { BackupFs } from "./doc-files";
+import { type BackupFs, folderProblemOf } from "./doc-files";
 import {
   type MirrorDoc,
   type MirrorResult,
@@ -36,6 +38,8 @@ export type BackupProblem =
   | "disk_full"
   /** The chosen folder isn't there (an unplugged drive, a deleted folder). */
   | "missing"
+  /** Its `Deleted/` or `assets/` is a link or junction: never written through. */
+  | "unsafe"
   /** The library couldn't be read, or anything else. */
   | "unavailable";
 
@@ -44,6 +48,8 @@ export type MirrorStatus = {
   lastBackup: number | null;
   running: boolean;
   problem: BackupProblem | null;
+  /** Documents gone from the library whose files the brake kept in place. */
+  heldBack: number;
 };
 
 export type BackupsDeps = {
@@ -54,13 +60,22 @@ export type BackupsDeps = {
     tags: readonly string[];
     createdAt: number;
     modifiedAt: number;
-  }) => Promise<string>;
+  }) => Promise<RenderedMarkdown>;
   /** Stops the Markdown thread (quit, folder changed). */
   stopRender: () => void;
   /** The folder now (the person's choice, or the default). */
   folder: () => string;
   /** True while `folder()` is the default one, which may be created. */
   isDefaultFolder: () => boolean;
+  /** The open library's id, once storage is ready. */
+  libraryId: () => string | null;
+  /**
+   * The chosen folder a pass has already written a manifest to (main's
+   * prefs), so an empty mount point in its place is "missing", not a new
+   * folder to fill; `markReady` records it after the first good pass.
+   */
+  readyFolder: () => string | null;
+  markReady: (folder: string) => void;
   now: () => number;
   log: (event: string, fields?: Record<string, string | number>) => void;
   setTimer?: (ms: number, run: () => void) => () => void;
@@ -85,6 +100,15 @@ export function createBackups(deps: BackupsDeps) {
   let lastBackup: number | null = null;
   let lastBackupFolder: string | null = null;
   let problem: BackupProblem | null = null;
+  let heldBack = 0;
+  /** Folders swept for temp files this session (the first pass only). */
+  const swept = new Set<string>();
+  /**
+   * Something may have changed since the last good pass: a metadata
+   * change (`index.changed`) or a content write. A scheduled pass with
+   * nothing new skips listing the library at all.
+   */
+  let dirty = true;
 
   const docs = async (): Promise<MirrorDoc[]> => {
     const [sidebar, trash] = await Promise.all([
@@ -114,9 +138,13 @@ export function createBackups(deps: BackupsDeps) {
     const mine = generation;
     const folder = deps.folder();
     const started = deps.now();
+    const isDefault = deps.isDefaultFolder();
+    dirty = false;
     let result: MirrorResult;
     try {
-      if (deps.isDefaultFolder()) await deps.fs.mkdir(folder);
+      const libraryId = deps.libraryId();
+      if (libraryId === null) throw new Error("library not open");
+      if (isDefault) await deps.fs.mkdir(folder);
       const list = await docs();
       result = await runMirror(
         folder,
@@ -129,31 +157,40 @@ export function createBackups(deps: BackupsDeps) {
           render: deps.render,
           now: deps.now,
           stopped: () => stopped || mine !== generation,
+          libraryId,
         },
-        { force },
+        {
+          force,
+          sweep: !swept.has(folder),
+          requireManifest: !isDefault && deps.readyFolder() === folder,
+        },
       );
+      swept.add(folder);
     } catch (error) {
-      const code = (error as { code?: unknown } | null)?.code;
-      result = {
-        ok: false,
-        problem:
-          code === "EACCES" || code === "EPERM" || code === "EROFS"
-            ? "permission"
-            : code === "ENOSPC"
-              ? "disk_full"
-              : "unavailable",
-      };
+      result = { ok: false, problem: folderProblemOf(error) ?? "unavailable" };
     }
+    // Anything not finished is looked at again next time.
+    if (
+      !result.ok ||
+      result.pending > 0 ||
+      result.failed > 0 ||
+      result.markdownFailed > 0
+    )
+      dirty = true;
     // A pass for a folder that has since changed says nothing about the new one.
     if (mine !== generation) return result;
     if (result.ok) {
       problem = null;
+      heldBack = result.heldBack;
       lastBackup = result.lastBackup;
       lastBackupFolder = folder;
+      if (!isDefault && deps.readyFolder() !== folder) deps.markReady(folder);
       deps.log("mirror_pass", {
         written: result.written,
-        failed: result.markdownFailed,
+        markdown_failed: result.markdownFailed,
+        failed: result.failed,
         moved: result.moved,
+        held: result.heldBack,
         pending: result.pending,
         ms: Math.round(deps.now() - started),
       });
@@ -187,7 +224,9 @@ export function createBackups(deps: BackupsDeps) {
     cancelTimer?.();
     if (stopped) return;
     cancelTimer = setTimer(ms, () => {
-      void run(false).finally(() => schedule(MIRROR_INTERVAL_MS));
+      // Nothing changed since the last good pass: skip listing the library.
+      const next = dirty ? run(false) : Promise.resolve();
+      void next.finally(() => schedule(MIRROR_INTERVAL_MS));
     });
   };
 
@@ -206,6 +245,16 @@ export function createBackups(deps: BackupsDeps) {
       deps.stopRender();
     },
 
+    /** Something in the library changed (metadata or content): the next pass looks. */
+    noteChange(): void {
+      dirty = true;
+    },
+
+    /** True when a pass can run (the library is open and not quitting). */
+    canRun(): boolean {
+      return !stopped && deps.libraryId() !== null;
+    },
+
     /** One pass now; `force` takes documents being edited too (Back up now). */
     runNow(force = true): Promise<MirrorResult> {
       return run(force);
@@ -214,7 +263,9 @@ export function createBackups(deps: BackupsDeps) {
     /** The folder changed: the running pass stops; a new one starts at once. */
     folderChanged(): void {
       generation += 1;
+      dirty = true;
       problem = null;
+      heldBack = 0;
       lastBackup = null;
       lastBackupFolder = null;
       void run(true);
@@ -234,7 +285,13 @@ export function createBackups(deps: BackupsDeps) {
           (await readManifest(deps.fs, folder).catch(() => null))?.at ?? null;
         lastBackupFolder = folder;
       }
-      return { folder, lastBackup, running: running !== null, problem };
+      return {
+        folder,
+        lastBackup,
+        running: running !== null,
+        problem,
+        heldBack,
+      };
     },
   };
 }

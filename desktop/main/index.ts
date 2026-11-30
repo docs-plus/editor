@@ -129,6 +129,8 @@ function start(): void {
   const registry = new OpenDocRegistry();
   /** The library opened read-only (too new, or a lock it can't write). */
   let libraryReadOnly = false;
+  /** The open library's `meta.library_id` (whose backups the folder lists). */
+  let libraryId: string | null = null;
   let ready = false;
   const pending: Array<{ args: string[]; cwd: string }> = [];
 
@@ -149,6 +151,7 @@ function start(): void {
         events,
       ).then((client) => {
         libraryReadOnly = Boolean(client.status.readOnly);
+        libraryId = client.status.libraryId;
         diagnostics.log("storage_started", {
           readyMs: Math.round(client.timings.readyMs),
           readOnly: client.status.readOnly ?? "no",
@@ -156,7 +159,10 @@ function start(): void {
         return client;
       }),
     log: (event, fields) => diagnostics.log(event, fields),
-    onIndexChanged: (rev, changes) => indexFanout.changed(rev, changes),
+    onIndexChanged: (rev, changes) => {
+      indexFanout.changed(rev, changes);
+      backups.noteChange();
+    },
   });
 
   const quit = new QuitCoordinator({
@@ -287,6 +293,9 @@ function start(): void {
     stopRender: () => backupWorker.stop(),
     folder: () => backupFolder().path,
     isDefaultFolder: () => backupFolder().isDefault,
+    libraryId: () => libraryId,
+    readyFolder: () => prefs.backupFolderReady(),
+    markReady: (folder) => void prefs.setBackupFolderReady(folder),
     now: () => Date.now(),
     log: (event, fields) => diagnostics.log(event, fields),
   });
@@ -395,6 +404,7 @@ function start(): void {
       return outcome === "opened" || outcome === "focused";
     },
     log: (event, fields) => diagnostics.log(event, fields),
+    onContentWrite: () => backups.noteChange(),
     appFocused: isAppFocused,
     showDocument: (windowId, docId) => windows.setDoc(windowId, docId),
     sendRenameRequest: (windowId, request) => {

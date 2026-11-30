@@ -15,9 +15,14 @@ import {
   rm,
   stat,
 } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { BackupFs } from "./doc-files";
+
+/** Temp files are `.tdy-<uuid>.tmp` (the mirror sweeps leftovers). */
+export const TEMP_PREFIX = ".tdy-";
+export const TEMP_FILE =
+  /^\.tdy-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
 
 const READ_FLAGS =
   constants.O_RDONLY |
@@ -74,7 +79,9 @@ export const nodeBackupFs: BackupFs = {
     }
   },
   async writeAtomic(path, data) {
-    const temp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
+    // Short and independent of the target's name, which may already use
+    // the 255-byte name limit (a long or CJK title).
+    const temp = join(dirname(path), `${TEMP_PREFIX}${randomUUID()}.tmp`);
     try {
       const handle = await open(temp, "wx");
       try {
@@ -94,6 +101,16 @@ export const nodeBackupFs: BackupFs = {
     const info = await lstat(from);
     if (!info.isFile()) return;
     await rename(from, to);
+  },
+  async kind(path) {
+    try {
+      const info = await lstat(path);
+      if (info.isSymbolicLink()) return "link";
+      return info.isDirectory() ? "directory" : "other";
+    } catch (error) {
+      if ((error as { code?: string }).code === "ENOENT") return "missing";
+      throw error;
+    }
   },
   async remove(path) {
     try {

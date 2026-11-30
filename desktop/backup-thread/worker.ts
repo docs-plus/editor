@@ -61,18 +61,25 @@ function render(request: RenderRequest): BackupWorkerReply {
   const doc = new Y.Doc();
   try {
     Y.applyUpdate(doc, request.state);
-    const markdown = exportMarkdown(doc, {
-      tags: request.tags,
-      createdAt: request.createdAt,
-      modifiedAt: request.modifiedAt,
-    });
-    return { id: request.id, ok: true, markdown };
-  } catch (error) {
-    return {
-      id: request.id,
-      ok: false,
-      code: error instanceof SchemaMismatchError ? "schema" : "corrupt",
-    };
+  } catch {
+    doc.destroy();
+    return { id: request.id, ok: false, code: "corrupt" };
+  }
+  try {
+    const hexes = collectAssetRefs(doc);
+    let markdown: string | null = null;
+    try {
+      markdown = exportMarkdown(doc, {
+        tags: request.tags,
+        createdAt: request.createdAt,
+        modifiedAt: request.modifiedAt,
+      });
+    } catch {
+      // SchemaMismatchError (or a serializer bug): the `.tinydoc` and the
+      // images are still backed up.
+      markdown = null;
+    }
+    return { id: request.id, ok: true, rendered: { markdown, hexes } };
   } finally {
     doc.destroy();
   }

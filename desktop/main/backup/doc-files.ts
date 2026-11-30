@@ -31,7 +31,31 @@ export type BackupFs = {
   rename(from: string, to: string): Promise<void>;
   /** Removes a file; fine if it is already gone. */
   remove(path: string): Promise<void>;
+  /** What is at `path`, never following a link (`lstat`). */
+  kind(path: string): Promise<"missing" | "directory" | "link" | "other">;
 };
+
+/** A subfolder of ours that is a link or junction: never written through. */
+export const UNSAFE_CODE = "TINYDOCY_UNSAFE_FOLDER";
+
+/**
+ * Creates a subfolder of the backup folder (`Deleted/`, `assets/`), and
+ * refuses one that is a link or a junction: a `rm` or `rename` through it
+ * would reach outside the folder.
+ */
+export async function ensureDir(fs: BackupFs, path: string): Promise<void> {
+  if ((await fs.kind(path)) === "missing") await fs.mkdir(path);
+  await assertNotLink(fs, path);
+}
+
+/** Throws {@link UNSAFE_CODE} when `path` exists and isn't a plain folder. */
+export async function assertNotLink(fs: BackupFs, path: string): Promise<void> {
+  const kind = await fs.kind(path);
+  if (kind !== "missing" && kind !== "directory")
+    throw Object.assign(new Error("backup subfolder is a link"), {
+      code: UNSAFE_CODE,
+    });
+}
 
 /** What one document's files are made from. */
 export type RenderedDoc = {
@@ -40,6 +64,8 @@ export type RenderedDoc = {
   schema: number;
   /** The Markdown, with `asset:sha256-…` image refs still in it; null if it failed. */
   markdown: string | null;
+  /** The images the document references (written even without Markdown). */
+  hexes: readonly string[];
 };
 
 /** Image files already in a folder's `assets/` (hex → file name). */
@@ -58,10 +84,10 @@ export async function readAssetIndex(
 }
 
 /**
- * Writes the files of one document. Images the Markdown references are
- * written first (once: `assets` lists those already there), so a `.md`
- * never links to a file that isn't there yet. An image the library no
- * longer has keeps its `asset:` ref in the Markdown.
+ * Writes the files of one document. Its images are written first (once:
+ * `assets` lists those already there), so a `.md` never links to a file
+ * that isn't there yet, and they are written even when the Markdown
+ * failed. An image the library no longer has keeps its `asset:` ref.
  */
 export async function writeDocFiles(
   fs: BackupFs,
@@ -85,22 +111,26 @@ export async function writeDocFiles(
       assets: "external",
     }),
   );
-  if (doc.markdown === null) return;
   const links = new Map<string, string>();
-  for (const hex of findAssetRefs(doc.markdown)) {
+  const hexes = new Set([
+    ...doc.hexes,
+    ...(doc.markdown ? findAssetRefs(doc.markdown) : []),
+  ]);
+  for (const hex of hexes) {
     let name = assets.get(hex);
     if (!name) {
       const asset = await readAsset(hex);
       const fileName = asset ? assetFileName(hex, asset.mime) : null;
       if (!asset || !fileName) continue;
       const dir = childPath(folder, BACKUP_ASSETS_DIR);
-      await fs.mkdir(dir);
+      await ensureDir(fs, dir);
       await fs.writeAtomic(childPath(dir, fileName), asset.bytes);
       assets.set(hex, fileName);
       name = fileName;
     }
     links.set(hex, `${BACKUP_ASSETS_DIR}/${name}`);
   }
+  if (doc.markdown === null) return;
   await fs.writeAtomic(
     childPath(folder, names.md),
     rewriteAssetRefs(doc.markdown, links),
@@ -114,7 +144,7 @@ export function fsCode(error: unknown): string | null {
 }
 
 /** Why a folder can't be written, from an error's code; null for a per-file problem. */
-export type FolderProblem = "permission" | "disk_full" | "missing";
+export type FolderProblem = "permission" | "disk_full" | "missing" | "unsafe";
 
 export function folderProblemOf(error: unknown): FolderProblem | null {
   switch (fsCode(error)) {
@@ -128,6 +158,8 @@ export function folderProblemOf(error: unknown): FolderProblem | null {
     case "ENOENT":
     case "ENOTDIR":
       return "missing";
+    case UNSAFE_CODE:
+      return "unsafe";
     default:
       return null;
   }

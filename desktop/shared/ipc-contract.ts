@@ -360,6 +360,7 @@ export type BackupProblem =
   | "permission"
   | "disk_full"
   | "missing"
+  | "unsafe"
   | "unavailable";
 
 /** A sync service that copies the backup folder (UX §5.1, informational). */
@@ -398,6 +399,11 @@ export type BackupFolderStatus = {
   backupRunning: boolean;
   /** Why the last pass failed, or null. */
   backupProblem: BackupProblem | null;
+  /**
+   * Documents gone from the library whose backup files were kept in place
+   * because too many went at once (the brake), or 0.
+   */
+  backupHeld: number;
 };
 
 export type AboutInfo = {
