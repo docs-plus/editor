@@ -9,6 +9,22 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Spike B0: long documents measured, T20's marks set
+
+#### Added
+
+- **Research:** spike B0 (offline data-model revision §5.3) measures
+  1, 2, 4, 8 and 32 MiB documents at T20's density (625 headings, 250
+  links and 37.5 comment threads per MiB) in the desktop app (Electron,
+  production renderer, real storage worker), in plain Chromium (the web
+  build) and in the storage engine. The note,
+  `docs/research/2026-11-30-spike-b0-long-docs.md`, records the numbers,
+  where a keystroke's time goes in a long document, and T20's marks.
+  The scripts are in `scripts/spike-b0/` (`electron.ts`, `web.ts`,
+  `storage.ts`, `profile.ts`); nothing ships to users.
+
+**Deploy:** none.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed

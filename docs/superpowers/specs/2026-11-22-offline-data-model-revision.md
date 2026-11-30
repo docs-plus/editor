@@ -1,6 +1,6 @@
 # Offline data model revision: format 2, the relationship layer and the offline feature matrix
 
-- **Status:** Approved by the owner on 2026-11-22 (§9, "Approve as recommended"). Built on `main` (checked 2026-11-30 at `44d48d8`): P2.6d (#170), P2.6e (#171) and P2.6f (#172); W2's IndexedDB version 1 takes the §3.6 shape (#150). Not built: LK4a, LJ1, P2.5b, B0, OF1, OF2, and the bundled Linux dictionaries (§8). The [Phase 2 status page](../plans/2026-11-22-phase-2-status.md) tracks each row.
+- **Status:** Approved by the owner on 2026-11-22 (§9, "Approve as recommended"). Built on `main` (checked 2026-11-30 at `44d48d8`): P2.6d (#170), P2.6e (#171) and P2.6f (#172); W2's IndexedDB version 1 takes the §3.6 shape (#150). B0 ran on 2026-11-30 ([note](../../research/2026-11-30-spike-b0-long-docs.md); T20's marks below). Not built: LK4a, LJ1, P2.5b, OF1, OF2, and the bundled Linux dictionaries (§8). The [Phase 2 status page](../plans/2026-11-22-phase-2-status.md) tracks each row.
 - **Author:** head of engineering. Folds in the data-architect draft and three critiques (staff data and migrations, performance, security and privacy).
 - **Goal (the owner's):** people use the desktop app, and the web library, **fully offline with every feature**. This includes long documents, links and backlinks between documents, and all metadata: folders, tags, pins, dates, properties, images, comments, templates, imports and preferences. Sync to the server is opt-in, for sharing and collaboration.
 - **Amends:**
@@ -459,6 +459,12 @@ At the hard cap, appends are refused with a `document_too_large` state and the e
 
 **First, spike B0** (half a day, before T20's marks are fixed): `generateLargeDocument` at 1, 2, 4, 8 and 32 MiB, with real headings, links and threads, measuring open, typing and compaction on the reference Mac and on Windows. The marks below marked *provisional* are replaced by B0's measurements plus 25% headroom, and recorded here.
 
+*B0 result (2026-11-30, [note](../../research/2026-11-30-spike-b0-long-docs.md); an M5 Max context machine, the reference Mac and Windows pending owner hardware):*
+- **Storage is ready.** Loading 8 MiB takes 3 ms. Compaction at `long-8m` is 191 ms (31 ms encode plus 160 ms `compact` with I10).
+- **The editor is not.** In the desktop app, `long-8m` opens in 3.97 s (settled 5.21 s), and typing is p95 1,478 ms, max 4,412 ms. Typing stays under 50 ms p95 only up to about 1 MiB (19 ms; 98 ms at 2 MiB).
+- **At the cap.** `long-32m` opens in 55.7 s without a crash: 1.34 GiB JS heap, 2.4 GiB renderer.
+- **Marks.** The open and compaction marks below are now B0's medians plus 25%. The typing mark stays, and T20 fails it until the proposed LD1 (long-document editing, in the note) removes the per-keystroke work that grows with the document: a quadratic outline rebuild, a full outline re-render, a sibling-combinator style rule, and prosemirror-view's linear top-level diff.
+
 **New fixtures** (in Q1's `scripts/fixtures/generate.ts`, which is not on `main` yet):
 - `library-10k-linked`: 10,000 documents, 200,000 links, 100,000 headings;
 - `long-8m`;
@@ -466,7 +472,7 @@ At the hard cap, appends are refused with a `document_too_large` state and the e
 
 | Case | Runs | Pass mark |
 |---|---|---|
-| **T20** long document | `long-8m`: 5,000 headings, 2,000 links, 300 threads | Open ≤ 2.0 s on Mac and ≤ 3.0 s on Windows *(provisional, B0)*. Typing: the same document with background work on vs off, ratio ≤ 1.10 with `chrome-control` reported (the S5 rule), and max input latency ≤ 50 ms. Compaction ≤ 320 ms *(provisional)*, never while typing. The I10 check in the worker is reported. |
+| **T20** long document | `long-8m`: 5,000 headings, 2,000 links, 300 threads | Open (every block in the editor) ≤ 5.0 s on Mac *(B0: 3.97 s + 25%; was 2.0 s)* and ≤ 7.5 s on Windows *(provisional: Mac × 1.5 until Windows is measured; was 3.0 s)*; settle time reported. Typing: the same document with background work on vs off, ratio ≤ 1.10 with `chrome-control` reported (the S5 rule), and max input latency ≤ 50 ms *(B0: p95 1,478 ms, max 4,412 ms; fails until LD1)*. Compaction ≤ 240 ms *(B0: 191 ms + 25%; was 320 ms)*, never while typing. The I10 check in the worker is reported. |
 | **T20b** at the cap | `long-32m` | Opens; the cap refusal works; deletion works; no out-of-memory crash in the renderer or the worker |
 | **T21** 10,000 documents | `library-10k-linked` | Sidebar reported as three numbers (SQL, IPC, first paint), total ≤ 1.5 s Mac and ≤ 2.5 s Windows. Backlinks for one document ≤ 5 ms end to end while a `derive.put` runs. Quick Open ≤ 16 ms or the fallback. |
 | **T22** derive rebuild | 1,000 stale documents from `library-10k-linked` | Mac and Windows reported separately, with the duty cycle stated. Drains in the background; typing ratio ≤ 1.10 as in T20. |
@@ -496,7 +502,7 @@ T20–T25 enter the Gate 2 streak once P2.6d merges.
 | Feature | Offline today | After | Row |
 |---|---|---|---|
 | Write and read documents | Yes, unbounded | Yes, 32 MiB cap (desktop), 8 MiB (web) | P2.6d, T20 |
-| Long documents (5,000 headings) | Untested above 1.9 MB | Benchmarked | B0, T20 |
+| Long documents (5,000 headings) | Untested above 1.9 MB | Benchmarked (B0: opens; typing slow above 2 MiB until LD1) | B0, T20 |
 | Folders, Trash, Restore, Delete forever | Docs only; no folder ops | Yes, crash-safe | P2.6d, P2.6e |
 | Pins, tags, tag merge, list views, Manual order | Memory fake only | Persisted | P2.6e |
 | Linked from (backlinks) | No | Yes, including never-opened documents | P2.6d tables, LK4a queue, LK4 UI |
@@ -531,7 +537,7 @@ T20–T25 enter the Gate 2 streak once P2.6d merges.
 | **LK4a** (split from LK4) | `lib/headless/derive.ts` (title, snippet, headings, links); the derive queue Web Worker; `derive.put` IPC with authorisation and shape caps; the web op; open-document derive from the outline | SE | LK1, P2.6d, P2.8a | `lib/links/derive-queue.ts`, `lib/headless/derive.ts`, `lib/platform/desktop/derive-rpc.ts` | A restored library shows correct Linked from on never-opened documents; race and authorisation tests pass |
 | **LJ1** | Shared `library.json` v1 (`lib/library-format/*`): every column, including `pin_key`, folder `sort`, `view` and `group`, tag colours, `doc_view`, `import_sources` and Trash; the platform-only field list; "too new" refusal; never imports derived columns; desktop→web→desktop identity test | SE | P2.6d, W2 | `lib/library-format/*` | The identity round trip is byte-equal on user-intent fields |
 | **P2.5b** | Direct renderer↔storage-worker `MessageChannelMain` port for loads, compaction and derive | DE + SE | P2.5 | `desktop/main/*`, `desktop/storage/client.ts` | S5 runner→renderer latency re-measured with no main-thread stall in the path |
-| **B0** | Long-document spike (§5.3) | SE | Q1 fixtures | `docs/research/2026-11-2x-spike-b0-long-docs.md` | Fixes T20's marks |
+| **B0** | Long-document spike (§5.3) | SE | Q1 fixtures | `docs/research/2026-11-30-spike-b0-long-docs.md` | Fixes T20's marks<br>*Done (2026-11-30):* T20's open and compaction marks set (§5.3). Scripts in `scripts/spike-b0/`. Reference Mac and Windows runs pending owner hardware. Proposes LD1 (long-document editing). |
 | **OF1** | Analytics off on desktop, asserted by a test: the `GoogleAnalytics` render in `app/layout.tsx` is gated on `APP_TARGET`, and the desktop build never reads a GA measurement id | DE | P2.4a | `app/layout.tsx`, `components/analytics*` | The desktop build contains no GA script, asserted |
 | **OF2** | Offline placeholder for embeds | DE | — | the HyperMultimedia embed node view host | No request while offline; a "Connect to load" placeholder. **Built** (`extensions/hyper-multimedia/remote-media-gate.ts`): on desktop every embed waits for a Load click, online or not, and remote images, video and audio show a placeholder; the `local` project and the Electron net-log session assert no request until the click |
 
