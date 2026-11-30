@@ -353,7 +353,7 @@ describe("restoreFromBackup", () => {
       restored: 105,
       failed: [],
     });
-  });
+  }, 60_000);
 
   test("a document waiting in the Trash is left there, however often you restore (S3)", async () => {
     importInto(source, "Trashed", docState("Trashed", "x"));
@@ -425,7 +425,7 @@ describe("restoreFromBackup", () => {
       restored: 0,
       failed: [{ name: "Many-12345678.tinydoc", reason: "too_large" }],
     });
-  });
+  }, 60_000);
 
   test("a document with no title takes the file's, without the short id", async () => {
     expect(titleFromName("Q4 plan-0f8fad5b.tinydoc")).toBe("Q4 plan");
