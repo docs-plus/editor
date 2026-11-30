@@ -101,6 +101,8 @@ describe("CI workflow", () => {
     const run = runOf(e2e, "Run Playwright");
     expect(run).toContain("--project=chromium");
     expect(run).toContain("--project=library");
+    // The phone ring (phones and tablets M28) rides in the same shards.
+    expect(run).toContain("--project=mobile");
     expect(run).toContain('"$SHARD_ARGS"');
     expect(run).toContain("--retries=1");
     expect(run).toContain("blob");

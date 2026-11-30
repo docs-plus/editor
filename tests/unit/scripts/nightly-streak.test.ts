@@ -629,6 +629,7 @@ const TEST_STEPS = [
   "Run the pwa project",
   "Palette budget",
   "Slash menu budget",
+  "Mobile perf budgets",
   "Yjs reconnection and rapid tab switch",
   "Multi-user soak (30 s, 3 users)",
   "Single-user soak (5 min, 50 headings)",
@@ -641,6 +642,7 @@ const TEST_STEPS = [
   "Property test",
   // The firefox project on Gecko (test strategy Q7).
   "Run the firefox project",
+  "Run the mobile-webkit project",
   // CI's parallel unit tests checked against a serial run (unit-runs).
   "Unit tests (serial)",
   "Unit tests (as CI runs them)",
