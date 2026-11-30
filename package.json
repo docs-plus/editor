@@ -131,6 +131,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "electron": "45.3.2",
+    "electron-updater": "6.8.11",
     "eslint": "^10.14.0",
     "eslint-config-next": "16.4.6",
     "eslint-plugin-react": "^7.37.5",
