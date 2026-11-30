@@ -88,6 +88,33 @@ Traefik route to Next, and `LIBRARY_HOST=my.tiny.docs.plus` both in
   in one tab only. Nothing in the web app imports it yet
   (`NEXT_PUBLIC_LIBRARY` stays off); the web build is unchanged.
 
+### Web library image store (W11), dark
+
+#### Added
+
+- **Web library images:** `IdbBlobStore` keeps images for the web library
+  in IndexedDB (`blobs` and `doc_blobs`, created empty by W2), behind the
+  same `BlobStore` port as desktop and passing the same contract suite.
+  Every put re-checks the size cap and the magic bytes, recomputes the
+  SHA-256 with Web Crypto, and stores the bytes and the provisional
+  reference in one strict transaction before the image is inserted. A
+  full browser refuses the image with "Your browser is out of space for
+  TinyDocy. Export or delete some documents, then try again." and stores
+  nothing. GC matches desktop: 30-day grace, nothing a stored snapshot or
+  update still names, batches of 100 re-checked in each transaction, at
+  most once a day across tabs (`gcIfDue`). Images render through the
+  shared object-URL cache, and every URL is revoked once its views and
+  the editor go. `createWebLibraryImages` is the editor host for the
+  library root (W4) to pass; the desktop host now shares its code
+  (`components/document-editor/store-images.ts`).
+- **Tests:** the contract on `fake-indexeddb`, quota, GC and leak cases,
+  and `image-store-idb.spec.ts`, the store on a real browser's IndexedDB
+  with a real `QuotaExceededError` from Chromium's quota override.
+
+Nothing in the web app imports it yet: the library stays off
+(`NEXT_PUBLIC_LIBRARY=0`) and the public sandbox keeps inline images.
+Editor chunk +0 B.
+
 **Deploy:** none.
 
 ### Tiptap 3.35.1, with the patches carried over
