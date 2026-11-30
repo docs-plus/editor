@@ -19,6 +19,11 @@
  *   that reject with `library_unavailable`, which is retryable, so the
  *   batcher keeps them, and the `beforeunload` guard stays armed, until the
  *   reload.
+ * - `onversionchange` with no new version: another tab is deleting the
+ *   library (**Delete my library**, §6.5). The connection closes at once,
+ *   without the close hooks (nothing should be written into a library the
+ *   person chose to delete), and `library_deleted` tells the root to drop
+ *   its queued batches and disarm `beforeunload`.
  * - `onblocked` then a failed open: `library_upgrade_unblocked` still ends
  *   the notice, and the open rejects with `library_unavailable`.
  * - A database or `format_version` newer than this bundle knows opens
@@ -48,6 +53,8 @@ export type LibraryEvent =
   | "library_upgrade_blocked"
   | "library_upgrade_unblocked"
   | "library_reload"
+  /** Another tab deleted the library (§6.5); nothing here is kept. */
+  | "library_deleted"
   | "library_too_new";
 
 export type OpenLibraryOptions = {
@@ -124,7 +131,8 @@ export class LibraryDb {
     readonly evictionSentinel: string | null = null,
   ) {
     // Never rejects: hooks are settled, a throwing listener is caught.
-    db.onversionchange = () => void this.handleVersionChange();
+    db.onversionchange = (event) =>
+      void this.handleVersionChange(event.newVersion === null);
     // The browser closed it (site data cleared, say): writes now reject.
     db.onclose = () => {
       this.closedFlag = true;
@@ -243,12 +251,18 @@ export class LibraryDb {
 
   /**
    * @internal Runs the close hooks (at most {@link CLOSE_HOOK_TIMEOUT_MS}),
-   * closes and asks for a reload (another tab upgrades). Never rejects,
-   * even when a hook throws synchronously, so callers may leave it
-   * floating.
+   * closes and asks for a reload (another tab upgrades). When `deleted`
+   * (another tab deletes the library), it closes at once without the hooks
+   * and reports `library_deleted`. Never rejects, even when a hook throws
+   * synchronously, so callers may leave it floating.
    */
-  async handleVersionChange(): Promise<void> {
+  async handleVersionChange(deleted = false): Promise<void> {
     if (this.closedFlag) return;
+    if (deleted) {
+      this.close();
+      this.emit("library_deleted");
+      return;
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
       Promise.allSettled([...this.closeHooks].map(async (hook) => hook())),
@@ -258,8 +272,12 @@ export class LibraryDb {
     ]);
     clearTimeout(timer);
     this.close();
+    this.emit("library_reload");
+  }
+
+  private emit(event: LibraryEvent): void {
     try {
-      this.onEvent("library_reload");
+      this.onEvent(event);
     } catch {
       // The listener's failure is its own; the connection is closed anyway.
     }
@@ -396,8 +414,10 @@ export async function openLibraryDb(
   // A newer tab may ask to upgrade while the format is read: let it in at
   // once, and hand back a closed library that asks for a reload.
   let upgradedMeanwhile = false;
-  db.onversionchange = () => {
+  let deletedMeanwhile = false;
+  db.onversionchange = (event) => {
     upgradedMeanwhile = true;
+    deletedMeanwhile = event.newVersion === null;
     db.close();
   };
   let sentinel: string | null = null;
@@ -427,6 +447,6 @@ export async function openLibraryDb(
     sentinel,
   );
   // Never rejects (see `handleVersionChange`).
-  if (upgradedMeanwhile) void library.handleVersionChange();
+  if (upgradedMeanwhile) void library.handleVersionChange(deletedMeanwhile);
   return library;
 }
