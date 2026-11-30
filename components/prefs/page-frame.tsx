@@ -14,17 +14,20 @@ export interface PageFrameState {
 const INITIAL: PageFrameState = { readOnly: false, outlineOverlay: false };
 
 /**
- * Loads the preferences runtime (`lib/prefs/runtime.ts`) once, when the
- * page is idle: until a preference changes, the boot script's attributes
- * are already right, so the first load carries none of the store. Started
- * from the frame, so pages without a document never load it.
+ * Loads the preferences runtime once, when the page is idle: until a
+ * preference changes, the boot script's attributes are already right, so
+ * the first load carries none of the store. Started from the frame, so
+ * pages without a document never load it. Through `prefs-api.ts`, the
+ * module the palette's prefs actions load too, so they find it loaded.
  */
 let runtimeStarted = false;
 function startRuntime(): void {
   if (runtimeStarted) return;
   runtimeStarted = true;
   const load = () =>
-    import("@/lib/prefs/runtime").then((module) => module.startPrefsRuntime());
+    import("@/lib/prefs/prefs-api").then((module) =>
+      module.startPrefsRuntime(),
+    );
   if ("requestIdleCallback" in window) requestIdleCallback(load);
   else setTimeout(load, 200);
 }

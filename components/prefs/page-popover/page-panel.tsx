@@ -25,6 +25,7 @@ import {
   NOT_SAVED_LINE,
   SCOPE_LINE,
   SPACING_LABELS,
+  STYLE_COPY,
   WIDTH_HINTS,
   WIDTH_LABELS,
 } from "@/lib/prefs/page-copy";
@@ -47,22 +48,6 @@ import { LargerTextIcon, SmallerTextIcon } from "./text-size-icons";
 
 /** `NEXT_PUBLIC_REMEMBER_CHOICES`: 0 keeps every choice for this tab only. */
 const REMEMBER = process.env.NEXT_PUBLIC_REMEMBER_CHOICES !== "0";
-
-const STYLE_COPY: Record<PageStyleId, { label: string; hint: string }> = {
-  default: { label: "Default", hint: "Balanced for reading and writing." },
-  comfortable: {
-    label: "Comfortable reading",
-    hint: "Larger text, shorter lines, more space.",
-  },
-  compact: {
-    label: "Compact",
-    hint: "More on screen. Good for tables and long lists.",
-  },
-  legible: {
-    label: "High legibility",
-    hint: "Clear letter shapes, large text and extra spacing.",
-  },
-};
 
 const WIDTH_OPTIONS = PAGE_WIDTHS.map(
   (width) => [width, WIDTH_LABELS[width]] as const,

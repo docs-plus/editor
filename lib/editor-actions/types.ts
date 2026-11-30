@@ -123,6 +123,8 @@ export interface ActionOption<Arg> {
   note?: string;
   /** A saved format's formatting, for its palette chip (design pass §8). */
   bundle?: FormatBundle;
+  /** The value in effect now: the palette marks its row current. */
+  current?: true;
 }
 
 /**

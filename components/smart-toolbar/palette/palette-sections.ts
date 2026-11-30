@@ -111,6 +111,11 @@ const VALUE_IN_LABEL = "table.mergeOrSplit";
  * §8). So do the saved formats' options: a name, "Restore ‘X’".
  */
 const BARE_OPTION_GROUPS: ReadonlySet<ActionGroup> = new Set(["color", "size"]);
+/**
+ * The palette's preferences (`prefs-actions.ts`): a switch that is on and
+ * an option in effect are marked current, like the choices below.
+ */
+const PREFS = "prefs.";
 /** Groups of mutually exclusive choices: the active row is marked current. */
 const CURRENT_GROUPS: ReadonlySet<ActionGroup> = new Set([
   "style",
@@ -174,6 +179,7 @@ function itemsOf(action: AnyAction, ctx: Ctx): PaletteItem[] {
       shortcut: undefined,
       swatch: swatchOf(action, option.value),
       bundle: option.bundle,
+      ...(option.current ? { current: true as const } : {}),
     }));
   }
   const value =
@@ -182,7 +188,8 @@ function itemsOf(action: AnyAction, ctx: Ctx): PaletteItem[] {
       : null;
   const inLabel = value && action.id === VALUE_IN_LABEL;
   const current =
-    CURRENT_GROUPS.has(action.group) && action.isActive?.(ctx) === true;
+    (CURRENT_GROUPS.has(action.group) || action.id.startsWith(PREFS)) &&
+    action.isActive?.(ctx) === true;
   return [
     {
       ...base,
