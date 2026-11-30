@@ -9,6 +9,35 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Markdown paste off the main thread
+
+- **Web, desktop:** a text paste that looks like Markdown no longer parses
+  on the main thread. It is held back, converted in a Web Worker on the
+  headless schema (`lib/markdown/paste-worker.ts`), and inserted when the
+  worker answers within 150 ms, at the original selection mapped through
+  any edits since (a collaborator's included), as one undo step: the
+  paste is replayed through ProseMirror's `pasteText`, so `transformPasted`
+  and the title paste handler run as for any paste. Late, failed or
+  declined, it pastes as plain text. ⌘⇧V never waits. Text with inline
+  HTML (`<sup>`) is still parsed on the main thread, under the same guard,
+  because a worker has no `DOMParser`.
+- **Web, desktop:** the worker is built outside Next.js
+  (`scripts/build-workers.ts`, run on `bun install`, `bun run dev`,
+  `bun run build`, `make dev` and the desktop build) into
+  `public/workers/markdown-paste.js` (about 256 KB gz, fetched when the
+  browser is first idle). Through `new Worker(new URL(…))` Turbopack
+  re-chunked the editor group around the modules the worker shares with
+  it: +117 KB gz of first load, measured. Editor chunk +14 B gz (ledger
+  line). A worker still starting up is never killed by the deadline, so a
+  slow device's first pastes fall back to plain text until it is warm.
+- **Tests:** unit tests for the worker client (deadline, a stuck or
+  missing worker, the real worker on the headless schema) and the paste
+  hook (held back, then converted; edits during the conversion; ⌘⇧V). The
+  e2e spec checks that every pathological shape's paste event blocks under
+  50 ms and is decided within 250 ms, that ordinary Markdown converts as
+  one undo step, and that ⌘⇧V is immediate.
+- **Deploy:** none (the worker is built by `bun run build`).
+
 ### Markdown paste: never freeze the tab on pathological text
 
 - **Web, desktop:** the Markdown paste rule (P2.12) parses on the main
