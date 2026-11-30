@@ -25,7 +25,11 @@ since the previous tag.
   `electron` spec runs the app against the same feed (automatic checks
   off with the new test hook `TINYDOCY_UPDATE_MANUAL_ONLY`): N-1 finds N,
   a halt and a lower version offer nothing, and choosing Beta reads the
-  beta file and still isn't offered the lower version. Nothing in the
+  beta file and still isn't offered the lower version. It also checks
+  that an unsigned Windows or macOS build only offers Download, and that
+  a redirect off the feed, a manifest naming another origin and (on
+  Linux) a badly signed manifest are refused before anything reaches
+  another host. Nothing in the
   unit job loads the `electron` package, whose entry downloads the
   Electron binary.
 
