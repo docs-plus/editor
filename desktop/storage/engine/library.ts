@@ -52,6 +52,7 @@ import {
   sweepPartialCopies,
 } from "./daily-copy";
 import * as derive from "./derive";
+import * as docView from "./doc-view";
 import * as docsCopy from "./docs-copy";
 import type { OpenSqlite, SqliteDriver, SqlRow } from "./driver";
 import { checkpointTruncate, storageErrorFrom } from "./driver";
@@ -1131,6 +1132,20 @@ export class Library {
   /** `meta('prefs')`: main's preferences JSON, validated by main. */
   readPrefs(): string | null {
     return readMeta(this.conn, "prefs");
+  }
+
+  // Per-document view (P2.9c-2, preferences §5.8)
+
+  /** The document's own page width, or null (it follows the default). */
+  docWidth(docId: string): docView.DocViewWidth | null {
+    return docView.readDocWidth(this.conn, docId);
+  }
+
+  /** Sets, or with `null` clears, the document's own page width. */
+  setDocWidth(docId: string, width: docView.DocViewWidth | null): null {
+    this.assertWritable();
+    docView.writeDocWidth(this.conn, docId, width);
+    return null;
   }
 
   writePrefs(json: string): null {
