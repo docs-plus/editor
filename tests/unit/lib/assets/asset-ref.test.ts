@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import {
+  collectAssetRefsInBytes,
   findAssetRefs,
   formatAssetRef,
   isAssetHex,
@@ -111,5 +112,31 @@ describe("findAssetRefs and rewriteAssetRefs", () => {
 
   it("returns the text unchanged with an empty map", () => {
     expect(rewriteAssetRefs(md, new Map())).toBe(md);
+  });
+});
+
+describe("collectAssetRefsInBytes", () => {
+  const bytes = (text: string) => new TextEncoder().encode(text);
+
+  it("finds every sha256 ref in encoded bytes, once", () => {
+    const found = new Set<string>();
+    collectAssetRefsInBytes(
+      bytes(
+        `\u0003src${formatAssetRef(HEX)}\u0000x asset:sha256-${OTHER}"${formatAssetRef(HEX)}`,
+      ),
+      found,
+    );
+    expect([...found]).toEqual([HEX, OTHER]);
+  });
+
+  it("skips short, uppercase and other-algorithm refs", () => {
+    const found = new Set<string>();
+    collectAssetRefsInBytes(
+      bytes(
+        `asset:sha256-${HEX.slice(0, 63)} asset:sha256-${HEX.toUpperCase()} asset:blake3-${HEX} asset:sha256-`,
+      ),
+      found,
+    );
+    expect(found.size).toBe(0);
   });
 });
