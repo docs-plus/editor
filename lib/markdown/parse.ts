@@ -380,10 +380,13 @@ function hasHtmlBlock(tokens: readonly MarkdownToken[]): boolean {
 export function markdownPasteSlice(
   parser: MarkdownPasteParser,
   schema: Schema,
-  text: string,
+  pasted: string,
   model: MarkdownModel,
 ): Slice | null {
-  if (text.length > MARKDOWN_PASTE_MAX_CHARS) return null;
+  if (pasted.length > MARKDOWN_PASTE_MAX_CHARS) return null;
+  // Line breaks as marked reads them, so every check below sees the lines
+  // the parser builds (a CRLF or CR-only table was invisible to them).
+  const text = pasted.replace(/\r\n?/g, "\n");
   if (!hasMarkdownSyntax(text)) return null;
   let fragment: Fragment;
   try {

@@ -87,7 +87,9 @@ since the previous tag.
   or that has more than 4,000 runs and blank lines, containers nested
   over 32 levels deep (`>`, list markers, indentation), or tables over
   100,000 cells (header cells times table lines: marked pads every row to
-  the header's width), pastes as plain text. The size cap is 64 KiB.
+  the header's width), pastes as plain text. The size cap is 64 KiB. Line
+  endings are normalised first (`\r\n`, `\r`), as marked does, so every
+  check sees the lines the parser builds.
 - **Web, desktop:** Markdown where bold and inline code overlap
   (``**`code`**``) pasted as plain text, because the two marks exclude each
   other; the code mark now wins, as in an HTML paste, so design docs paste

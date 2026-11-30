@@ -15,7 +15,6 @@ import { StarterKit } from "@tiptap/starter-kit";
 import { Marked, type marked } from "marked";
 
 import {
-  cellCount,
   createLinearMarked,
   LinearTable,
   LinearTaskList,
@@ -117,6 +116,8 @@ function random(seed: number): () => number {
 }
 
 const PIECES = [
+  "\r",
+  "\r\n",
   "a",
   "b",
   "Name",
@@ -150,18 +151,19 @@ const PIECES = [
 
 /**
  * The one documented difference: a line with a pipe over a delimiter row
- * with a pipe and a different cell count. The stock `start` (called
- * mid-line) cut the paragraph after one character; GFM keeps it whole.
+ * with a pipe that doesn't become a table (different cell counts, say).
+ * The stock `start` (called mid-line) cut such a paragraph after one
+ * character; GFM keeps it whole.
  */
-function hasMismatchedTable(text: string): boolean {
-  const lines = text.split("\n");
+function hasPipeRowPair(text: string): boolean {
+  // Line breaks as marked reads them.
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
   return lines.some(
     (line, i) =>
       i + 1 < lines.length &&
       line.includes("|") &&
       /^[ \t|:]*-[ \t|:-]*$/.test(lines[i + 1]) &&
-      lines[i + 1].includes("|") &&
-      cellCount(line) !== cellCount(lines[i + 1]),
+      lines[i + 1].includes("|"),
   );
 }
 
@@ -182,12 +184,13 @@ describe("random inputs parse like the stock tokenizers", () => {
       const pieces = 1 + Math.floor(next() * 14);
       for (let k = 0; k < pieces; k++)
         text += PIECES[Math.floor(next() * PIECES.length)];
-      if (hasMismatchedTable(text)) continue;
       // marked itself throws on a few inputs (a list continuing a quote):
       // both must then throw.
       const a = outcome(() => stock.parse(text));
       const b = outcome(() => linear.parse(text));
-      if (a !== b) differences.push(JSON.stringify(text));
+      if (a === b) continue;
+      if (hasPipeRowPair(text) && !b.includes('"type":"table"')) continue;
+      differences.push(JSON.stringify(text));
     }
     expect(differences).toEqual([]);
   }, 120_000);
