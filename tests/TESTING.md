@@ -173,6 +173,10 @@ happy-dom has no IndexedDB, so the web library's tests use `fake-indexeddb` thro
 - **Reload-only recovery** (`idb-local-session.test.ts`): with `local-session` over `IdbDocStore`, a session drain registered as a close hook writes a queued batch before another tab's upgrade closes the connection; without it the batch stays queued and fails with `library_unavailable`.
 - **Not covered by `fake-indexeddb`:** `durability: "strict"`, the `[docId, Infinity]` key range, `onblocked` and `onversionchange` timing and real quota aborts are only modelled. No test runs the library in a real browser.
 
+### Web library storage states (`storage-states.test.ts`, W6)
+
+The §9 decisions and copy: main-area state order (off, unavailable, documents, removed by the browser via the eviction marker, installed Safari app, first run), the storage card's four variants (persistent, not persistent, refused, Safari tab whatever `persisted()` says; the installed app is not a tab), usage rounding and the folder action only where a folder can be picked, Can't save reasons, Storage almost full, the reminder card, the folder states and the delete dialog. On fake-indexeddb: documents changed since a time, and Delete my library (`delete-library.ts`) removing the database and its marker after another tab's connection closes on `versionchange`. `library-flag.test.ts` still forbids `deleteDatabase` anywhere else in the library folder, and checks that the switch's module doesn't import the deleter.
+
 ### Desktop image store (`tests/unit/desktop/storage/`, P2.6b)
 
 The engine's `assets/` files and `blobs`/`doc_blobs` rows on `bun:sqlite` with real files (image store spec §3.2, §3.4):
