@@ -1,8 +1,8 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index 6f3600b5f409e5b0439cafbbdb9edf08a68673f0..fd04c02866241ce3ddf1cb31ce85e4b6bbd0f0ad 100644
+index 362597153e1c8de46ca9016652d8997135fc43bb..89ad6f67ce976a23d962f1f0c6136293cce8a585 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -953,7 +953,9 @@ var MarkdownManager = class {
+@@ -1002,7 +1002,9 @@ var MarkdownManager = class {
  		if (this.isUnrecognizedHtml(html)) return this.htmlAsLiteralText(html, !!token.block);
  		if (typeof window === "undefined" || typeof window.DOMParser === "undefined") return this.htmlAsLiteralText(html, !!token.block);
  		try {
@@ -14,7 +14,7 @@ index 6f3600b5f409e5b0439cafbbdb9edf08a68673f0..fd04c02866241ce3ddf1cb31ce85e4b6
  				if (token.block) return parsed.content;
  				const inlineContent = this.toInlineContent(parsed.content);
 diff --git a/dist/index.js b/dist/index.js
-index 8ba62a7921c6ba5fbfd9544d6e0aa56d13c02d2f..936bbc4f42d903a7a2472f07296f567409072ed3 100644
+index 1e896b96ba0e4be96aca8218eec0e275ceccb42f..0092944f35c8e38fbd180deaae9b6112ec018d4d 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -1,4 +1,5 @@
@@ -24,7 +24,7 @@ index 8ba62a7921c6ba5fbfd9544d6e0aa56d13c02d2f..936bbc4f42d903a7a2472f07296f5674
  import { marked } from "marked";
  //#region src/utils.ts
  /**
-@@ -952,7 +953,9 @@ var MarkdownManager = class {
+@@ -1001,7 +1002,9 @@ var MarkdownManager = class {
  		if (this.isUnrecognizedHtml(html)) return this.htmlAsLiteralText(html, !!token.block);
  		if (typeof window === "undefined" || typeof window.DOMParser === "undefined") return this.htmlAsLiteralText(html, !!token.block);
  		try {

@@ -1,5 +1,5 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index 30371677b4e32734cd44d826b683d6affb0a368b..61f05bb00c714daa11ac12ddda4c0c7c066a0ea4 100644
+index 575f581e69c20a3519798d5e413c4ae32cfab001..9b79716a5e2d8953ba4401188eeddc7a1c7207c1 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -4879,6 +4879,13 @@ function parseContinuation(mainContent, nestedContent, lexer) {
@@ -30,7 +30,7 @@ index 30371677b4e32734cd44d826b683d6affb0a368b..61f05bb00c714daa11ac12ddda4c0c7c
  					totalRaw = `${totalRaw}${nextLine}\n`;
  					i += 1;
 diff --git a/dist/index.js b/dist/index.js
-index 158d419e30c111209ff390b864013124767636e0..45de392ff21cea718789fa40565f5bcab334cffd 100644
+index b2c42618cdf4e9816e8ff3a824c2cb2aaeedb96e..cb8201958847f901a3e1f2c31c8f88081c798839 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -4867,6 +4867,13 @@ function parseContinuation(mainContent, nestedContent, lexer) {

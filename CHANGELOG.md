@@ -9,6 +9,25 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tiptap 3.35.1, with the patches carried over
+
+#### Changed
+
+- **Dependencies:** every `@tiptap/*` package moves from 3.34.0 to
+  3.35.1 and `@tiptap/y-tiptap` from 3.3.0 to 3.3.1 (supersedes the
+  scheduled update #191). Upstream fixes: `nodeInputRule` no longer types
+  the last character twice, a Backspace right after focusing on Android
+  no longer misplaces the caret, "Ms." and "Dr." no longer start an
+  ordered list, and Markdown export keeps spaces outside mark delimiters.
+  None of the three Tiptap patches is fixed upstream, so each is re-made
+  unchanged on the new version: `@tiptap/core`'s `parseIndentedBlocks`
+  next-non-blank lookup, `@tiptap/markdown`'s one HTML schema per
+  manager, and `@tiptap/y-tiptap`'s `addToHistory` on appended
+  transactions. Editor chunk group +602 B gz (upstream code; ledger
+  line recorded).
+
+**Deploy:** none (dependencies install from the lockfile as usual).
+
 ### Paint format: the pill stays put when an early brush press arms
 
 #### Fixed

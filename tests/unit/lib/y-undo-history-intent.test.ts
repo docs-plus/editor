@@ -18,7 +18,7 @@ import {
  * the transactions plugins append to it: UniqueID and the TOC ids for a new
  * heading. y-tiptap 3.3.0 took the flag from the last doc-changing
  * transaction of a dispatch, the appended one, and recorded the whole
- * dispatch (`patches/@tiptap%2Fy-tiptap@3.3.0.patch`).
+ * dispatch (`patches/@tiptap%2Fy-tiptap@3.3.1.patch`).
  */
 
 const CONTENT: JSONContent = {
