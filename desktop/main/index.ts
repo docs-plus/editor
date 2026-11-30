@@ -211,11 +211,12 @@ function start(): void {
     onFlushed: (windowId, requestId) =>
       quit.confirmFlushed(windowId, requestId),
     log: (event, fields) => diagnostics.log(event, fields),
-    openWindow: async (_windowId, docId) => {
+    openWindow: async (windowId, docId) => {
       const outcome = await openDocFromLink(docId, {
         ...linkDeps,
         probeLimiter: openWindowProbeLimiter,
         limiter: openWindowLimiter,
+        budgetKey: windowId,
       });
       return outcome === "opened" || outcome === "focused";
     },
@@ -249,8 +250,8 @@ function start(): void {
     DEEP_LINK_WINDOW_MS,
   );
   // "Open in New Window" from the library (`app.openWindow`): the same
-  // checks as a link, with budgets of its own, so neither path can use up
-  // the other's.
+  // checks as a link, with budgets of its own, per asking window, so
+  // neither path (nor one window) can use up another's.
   const openWindowLimiter = new FixedWindowLimiter(
     DEEP_LINK_WINDOWS,
     DEEP_LINK_WINDOW_MS,
