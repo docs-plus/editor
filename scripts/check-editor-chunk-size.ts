@@ -65,15 +65,15 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * Spent so far, as measured in each PR (gzipped, against `main` then):
  * - LK1 `linkHost` pass-through: −3 B of its 60 B line (1e535b4 →
  *   +16,527 B; LK1 → +16,524 B; `DocumentEditor` spreads its props).
- * - P2.13 right-to-left blocks: 1,167 B against its 350 B line (b049b10
- *   → +16,676 B; P2.13 → +17,843 B, clean builds): the `dir` attribute,
- *   `textDir`, the empty-block caret rule and three direction actions with
- *   their icons in the eager registry (JS +1,099 B), and logical CSS
- *   (+68 B). The 817 B over the line is added here (byte budgets don't
- *   block features, owner 2026-11-22): 2,290 (with Q7's 34 B) + 817 =
- *   3,107.
+ * - P2.13 right-to-left blocks: 1,187 B against its 350 B line (9956cdc
+ *   → +16,710 B; P2.13 → +17,897 B, clean builds): the `dir` attribute,
+ *   `textDir`, the empty-block caret rule, three direction actions with
+ *   their icons in the eager registry and `<bdi>` outline titles (JS
+ *   +1,119 B), and logical CSS (+68 B). The 837 B over the line is added
+ *   here (byte budgets don't block features, owner 2026-11-22): 2,290
+ *   (with Q7's 34 B) + 837 = 3,127.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 3_107;
+export const EDITOR_CHUNK_LEDGER_BYTES = 3_127;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
