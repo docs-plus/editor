@@ -14,6 +14,19 @@ export const SITE_URL = (
 /** Build-time switch: set SEO_NOINDEX=1 when building previews or staging. */
 export const SITE_INDEXABLE = process.env.SEO_NOINDEX !== "1";
 
+/**
+ * Build-time switch for the desktop product pages (`/releases` and its
+ * feed now; brand design §4.1). Off by default: every merge deploys
+ * tiny.docs.plus, and the desktop app isn't public before Gate 5. Off, the
+ * pages answer 404 and stay out of the sitemap, JSON-LD and `llms.txt`.
+ */
+export const PRODUCT_PAGES = process.env.NEXT_PUBLIC_PRODUCT_PAGES === "1";
+
+/** `/releases` (brand design §4.4, B6). */
+export const RELEASES_TITLE = "TinyDocy release notes";
+export const RELEASES_DESCRIPTION =
+  "What changed in each release of the TinyDocy desktop app for Mac, Windows and Linux, newest first.";
+
 export const SITE_NAME = "TinyDocy";
 export const SITE_TITLE =
   "Open-Source Collaborative Editor on Tiptap + Yjs | TinyDocy";

@@ -99,6 +99,19 @@ test.describe("SEO surfaces", () => {
   });
 });
 
+test.describe("desktop product pages (dark until Gate 5)", () => {
+  // The dev servers run without NEXT_PUBLIC_PRODUCT_PAGES, as production
+  // does until the launch (brand design B6): every merge deploys.
+  test("/releases and its feed answer 404 and stay out of the sitemap", async ({
+    page,
+  }) => {
+    expect((await page.request.get("/releases")).status()).toBe(404);
+    expect((await page.request.get("/releases/feed.xml")).status()).toBe(404);
+    const sitemap = await (await page.request.get("/sitemap.xml")).text();
+    expect(sitemap).not.toContain("/releases");
+  });
+});
+
 test.describe("live editor", () => {
   test("replaces the intro and keeps one main landmark", async ({ page }) => {
     const editor = new EditorPage(page);

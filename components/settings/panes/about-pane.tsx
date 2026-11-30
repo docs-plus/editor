@@ -21,6 +21,11 @@ export const ABOUT_LINKS = [
   // `licenses` folder (`desktop/build/licenses.ts`).
   ["Third-party notices", "https://tiny.docs.plus/licenses"],
   ["Privacy policy", "https://tiny.docs.plus/privacy"],
+  // Every release on the website (brand design §4.4, B6), once the
+  // product pages are public; Release notes above is the bundled copy.
+  ...(process.env.NEXT_PUBLIC_PRODUCT_PAGES === "1"
+    ? ([["All releases", "https://tiny.docs.plus/releases"]] as const)
+    : []),
 ] as const;
 
 /** The two lines the pane shows, also what Copy Version Info copies. */
