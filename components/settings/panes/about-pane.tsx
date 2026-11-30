@@ -16,6 +16,9 @@ export const ABOUT_LINKS = [
   ["Licence (MIT)", `${REPO}/blob/main/LICENSE`],
   ["Source code", REPO],
   ["Release notes", `${REPO}/blob/main/CHANGELOG.md`],
+  // The bundled fonts' OFL texts; the app also ships them in its
+  // `licenses` folder (`desktop/build/licenses.ts`).
+  ["Third-party notices", "https://tiny.docs.plus/licenses"],
   ["Privacy policy", "https://tiny.docs.plus/privacy"],
 ] as const;
 
