@@ -130,7 +130,13 @@ describe("release-desktop.yml", () => {
   });
 
   it("builds in jobs with no secrets and no environment", () => {
-    for (const name of ["prepare", "renderer", "package", "release"]) {
+    for (const name of [
+      "prepare",
+      "renderer",
+      "package",
+      "release",
+      "attest",
+    ]) {
       expect(JSON.stringify(jobs[name]), name).not.toContain("secrets.");
       expect(jobs[name].environment, name).toBeUndefined();
     }
@@ -153,23 +159,34 @@ describe("release-desktop.yml", () => {
   });
 
   it("attests provenance and the SBOM only on tag runs, without checking out", () => {
-    const { release } = jobs;
-    expect(release.permissions).toEqual({
+    const { attest, release } = jobs;
+    // A dry run never holds an id-token: only `attest` may, on tag runs.
+    expect(release.permissions).toEqual({ contents: "read" });
+    expect(attest.if).toBe("needs.prepare.outputs.release == 'true'");
+    expect([attest.needs].flat()).toEqual(
+      expect.arrayContaining(["prepare", "release"]),
+    );
+    expect(attest.permissions).toEqual({
       contents: "read",
       "id-token": "write",
       attestations: "write",
     });
-    const attest = (release.steps ?? []).filter((step) =>
+    for (const [name, job] of Object.entries(jobs)) {
+      if (name === "attest") continue;
+      expect(job.permissions?.["id-token"], name).not.toBe("write");
+    }
+    const steps = (attest.steps ?? []).filter((step) =>
       step.uses?.startsWith("actions/attest-"),
     );
-    expect(attest.map((step) => step.uses?.split("@")[0]).sort()).toEqual([
+    expect(steps.map((step) => step.uses?.split("@")[0]).sort()).toEqual([
       "actions/attest-build-provenance",
       "actions/attest-sbom",
     ]);
-    for (const step of attest) expect(step.if).toBe("env.RELEASE == 'true'");
-    for (const step of release.steps ?? []) {
-      expect(step.uses?.startsWith("actions/checkout@") ?? false).toBe(false);
-      expect(step.run ?? "").not.toMatch(/\bbun\b/);
+    for (const job of [attest, release]) {
+      for (const step of job.steps ?? []) {
+        expect(step.uses?.startsWith("actions/checkout@") ?? false).toBe(false);
+        expect(step.run ?? "").not.toMatch(/\bbun\b/);
+      }
     }
   });
 
