@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 
-import { announce } from "@/lib/announce";
+import { announce, dismissNotice, getNotice } from "@/lib/announce";
 
 // Other files share this DOM (and may already have made the announcer's
 // node): start each test with no status nodes, so the announcer makes a
@@ -47,5 +47,36 @@ describe("announce", () => {
     await settle();
     expect(regions()).toHaveLength(1);
     expect(regions()[0]?.textContent).toBe("third");
+  });
+
+  it("a notice that continues the pill's own text keeps that pill", async () => {
+    announce("Moved to Trash");
+    const first = getNotice();
+    // The same message again restarts the pill (a new notice).
+    announce("Moved to Trash");
+    expect(getNotice()?.id).not.toBe(first?.id);
+    const second = getNotice();
+    // `continues` with the same pill text keeps it, and is still spoken.
+    announce("Moved “a” to Trash. Undo with ⌘Z.", {
+      pill: "Moved to Trash",
+      continues: true,
+    });
+    expect(getNotice()?.id).toBe(second?.id);
+    await settle();
+    expect(regions()[0]?.textContent).toBe("Moved “a” to Trash. Undo with ⌘Z.");
+    // Other text, or a pill with an action, is a new notice.
+    announce("Something else", { continues: true });
+    expect(getNotice()?.id).not.toBe(second?.id);
+    const third = getNotice();
+    announce("Something else", {
+      continues: true,
+      action: { label: "Undo", run: () => {} },
+    });
+    expect(getNotice()?.id).not.toBe(third?.id);
+    // Nothing showing: a new notice.
+    dismissNotice();
+    announce("Something else", { continues: true });
+    expect(getNotice()?.id).not.toBe(third?.id);
+    dismissNotice();
   });
 });

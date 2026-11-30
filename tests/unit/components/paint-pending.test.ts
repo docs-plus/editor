@@ -148,6 +148,23 @@ describe("Paint format pressed before the engine lands", () => {
     expect(getNotice()?.text).toBe(PAINT_PILLS.applied);
   });
 
+  it("a landing that only arms keeps the pill the press showed", async () => {
+    // The pill is keyed by its notice: a new one would remount it, restart
+    // its enter animation and flicker under the finger.
+    pressBrush(editor, true);
+    const shown = getNotice();
+    expect(shown?.text).toBe(PAINT_PILLS.touch);
+    installV11Engine(v11Engine);
+    await settle();
+    expect(v11Engine.paint.isPainting(editor)).toBe(true);
+    expect(getNotice()?.id).toBe(shown?.id);
+    expect(getNotice()?.text).toBe(PAINT_PILLS.touch);
+    // A fresh arm (no press pending) is a new notice, as before.
+    v11Engine.paint.toggle(editor);
+    v11Engine.paint.toggle(editor, true);
+    expect(getNotice()?.id).not.toBe(shown?.id);
+  });
+
   it("only arms when the selection did not move to other text", async () => {
     pressBrush(editor, false);
     installV11Engine(v11Engine);
