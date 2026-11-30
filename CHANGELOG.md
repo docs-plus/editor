@@ -9,6 +9,20 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Markdown paste: charge long email local parts
+
+#### Fixed
+
+- **Markdown paste:** a long run of email local-part characters ending in
+  `@` (`"a."` repeated, then `@`) stayed under the paste cost cap at
+  15 KB yet took 195 ms to parse in Chromium, and with inline HTML in the
+  paste the main thread parses it. marked stops after each of its
+  characters and reads on to the `@` and the run's end from every one, so
+  it is now charged its length times the rest of the run: admitted only
+  up to about 3 KB, which parses in 10 ms. A paragraph listing
+  addresses (`first.last@example.com, ` repeated) still converts up to
+  4.6 KB, as on `main`; no spec's headroom changes.
+
 ### Markdown paste cost: room for long specs
 
 #### Changed
