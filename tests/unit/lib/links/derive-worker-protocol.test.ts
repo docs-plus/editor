@@ -93,7 +93,7 @@ describe("derive worker protocol", () => {
     }
   });
 
-  it("carries a storage refusal back as the document's failure", async () => {
+  it("carries a refusal's code back: invalid_argument fails the document", async () => {
     let handed = false;
     const storage: DeriveStorage = {
       async nextDerive(skip) {
@@ -102,7 +102,9 @@ describe("derive worker protocol", () => {
         return { docId: "a", atSeq: 1, snapshot: titled("A"), updates: [] };
       },
       async putDerived() {
-        throw new Error("too many links");
+        throw Object.assign(new Error("too many links"), {
+          code: "invalid_argument",
+        });
       },
     };
     const events: DeriveEvent[] = [];
@@ -117,7 +119,7 @@ describe("derive worker protocol", () => {
       expect(events[0]).toEqual({
         type: "failed",
         docId: "a",
-        reason: "Error: too many links",
+        reason: "DeriveCallError: too many links",
       });
     } finally {
       close();
@@ -154,6 +156,74 @@ describe("derive worker protocol", () => {
       expect(puts).toEqual(["late"]);
     } finally {
       close();
+    }
+  });
+
+  it("fails a call that never gets a reply, and reports it", async () => {
+    const events: DeriveEvent[] = [];
+    const storage: DeriveStorage = {
+      nextDerive: () => new Promise(() => {}),
+      async putDerived() {
+        return "ok";
+      },
+    };
+    const { host, worker, close } = channel();
+    serveDeriveQueue(worker, { callTimeoutMs: 20 });
+    attachDeriveWorker(host, storage, {
+      focused: false,
+      onEvent: (event) => events.push(event),
+    });
+    try {
+      await until(() => events.length === 1);
+      expect(events[0]).toEqual({
+        type: "error",
+        code: "timeout",
+        reason: "DeriveCallError: nextDerive had no reply in 20 ms",
+      });
+    } finally {
+      close();
+    }
+  });
+
+  it("drops a call for an op it doesn't know", async () => {
+    let calls = 0;
+    const storage: DeriveStorage = {
+      async nextDerive() {
+        calls += 1;
+        return null;
+      },
+      async putDerived() {
+        calls += 1;
+        return "ok";
+      },
+    };
+    const { port1, port2 } = new MessageChannel();
+    port1.start();
+    port2.start();
+    const replies: unknown[] = [];
+    port2.addEventListener("message", ({ data }) => {
+      if (data.type === "reply") replies.push(data);
+    });
+    attachDeriveWorker(
+      port1 as unknown as Endpoint<FromDeriveWorker, ToDeriveWorker>,
+      storage,
+    );
+    try {
+      port2.postMessage({ type: "call", id: 1, op: "purgeDoc", args: {} });
+      port2.postMessage({
+        type: "call",
+        id: 2,
+        op: "nextDerive",
+        args: { skip: [] },
+      });
+      await until(() => replies.length === 1);
+      expect(calls).toBe(1);
+      expect(replies).toEqual([
+        { type: "reply", id: 2, ok: true, value: null },
+      ]);
+    } finally {
+      port1.close();
+      port2.close();
     }
   });
 });

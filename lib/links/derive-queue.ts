@@ -13,9 +13,14 @@
  *   focused; unthrottled (one task turn apart) when it is not. T22
  *   measures it.
  * - **Failures:** a document that can't be derived (its content doesn't
- *   fit the schema, or `derive.put` refuses the rows) is skipped for the
- *   rest of the session and reported, so it never loops. After
- *   `MAX_FAILED` failures the queue halts: something systemic is wrong.
+ *   fit the schema or doesn't parse, or `derive.put` refuses the rows as
+ *   `invalid_argument`) is skipped for the rest of the session and
+ *   reported, so it never loops. After `MAX_FAILED` failures the queue
+ *   halts: something systemic is wrong.
+ * - **Refusals:** a refusal of the whole library (read-only, too new,
+ *   corrupt…) stops the queue: no write can land. Any other error (a
+ *   restarting worker, a timeout, a transport failure) is reported and the
+ *   queue waits for `wake()`.
  * - **Idle:** when nothing is stale, the queue waits for `wake()` (the
  *   host calls it on `index.changed`).
  *
@@ -47,9 +52,47 @@ export interface DeriveSource {
 export type DeriveEvent =
   | { readonly type: DerivePutResult; readonly docId: string; ms: number }
   | { readonly type: "failed"; readonly docId: string; reason: string }
-  /** `next` failed: the queue waits for the next `wake()`. */
-  | { readonly type: "error"; reason: string }
+  /** A call failed: the queue waits for the next `wake()`. */
+  | { readonly type: "error"; code: string | null; reason: string }
+  /** The library refuses every write: the queue has stopped. */
+  | { readonly type: "refused"; code: string; reason: string }
   | { readonly type: "halted"; failed: number };
+
+/**
+ * A failed storage call, with the storage error's `code` (the worker's
+ * envelope), so the queue can tell a refused document from a refused
+ * library or a passing failure. `code` is null when there is none.
+ */
+export class DeriveCallError extends Error {
+  readonly code: string | null;
+
+  constructor(message: string, code: string | null) {
+    super(message);
+    this.name = "DeriveCallError";
+    this.code = code;
+  }
+}
+
+/** An error's string `code` (a `StorageError` or `DeriveCallError`), or null. */
+export function errorCode(error: unknown): string | null {
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? error.code
+      : null;
+  return typeof code === "string" ? code : null;
+}
+
+/** `derive.put` refusing this document's rows (the shape check). */
+const DOCUMENT_REFUSAL = "invalid_argument";
+/** Storage refusing every write in the library. */
+export const LIBRARY_REFUSALS: ReadonlySet<string> = new Set([
+  "library_read_only",
+  "library_too_new",
+  "migration_failed",
+  "corrupt",
+  "locked_elsewhere",
+  "cloud_folder",
+]);
 
 export interface DeriveQueueOptions {
   readonly source: DeriveSource;
@@ -136,6 +179,19 @@ export function createDeriveQueue(options: DeriveQueueOptions): DeriveQueue {
     }
   };
 
+  /**
+   * A failed call: a library refusal stops the queue; anything else is
+   * reported and waits for `wake()`. Returns false (stop pumping).
+   */
+  const callFailed = (error: unknown): false => {
+    const code = errorCode(error);
+    if (code !== null && LIBRARY_REFUSALS.has(code)) {
+      stopped = true;
+      emit({ type: "refused", code, reason: reasonOf(error) });
+    } else emit({ type: "error", code, reason: reasonOf(error) });
+    return false;
+  };
+
   /** One document; false when there is nothing to do until `wake()`. */
   const step = async (): Promise<boolean> => {
     // A wake during this step's `next` may concern a document it missed.
@@ -144,8 +200,7 @@ export function createDeriveQueue(options: DeriveQueueOptions): DeriveQueue {
     try {
       job = await source.next([...failed]);
     } catch (error) {
-      emit({ type: "error", reason: reasonOf(error) });
-      return false;
+      return callFailed(error);
     }
     if (job === null) return woken;
     const started = now();
@@ -153,6 +208,7 @@ export function createDeriveQueue(options: DeriveQueueOptions): DeriveQueue {
     try {
       rows = derive(job);
     } catch (error) {
+      // The deriver is pure: a throw is about this document's content.
       fail(job.docId, error);
       return true;
     }
@@ -160,7 +216,7 @@ export function createDeriveQueue(options: DeriveQueueOptions): DeriveQueue {
       const result = await source.put(job.docId, job.atSeq, rows);
       emit({ type: result, docId: job.docId, ms: now() - started });
     } catch (error) {
-      // `invalid_argument` (the shape check) or a transport failure.
+      if (errorCode(error) !== DOCUMENT_REFUSAL) return callFailed(error);
       fail(job.docId, error);
     }
     return true;
