@@ -9,6 +9,8 @@
  * - `action.<id>.label`
  * - `action.<id>.keywords`: comma-separated search words (an ASCII comma,
  *   or the Arabic `،` and CJK `、` `，` a translator naturally types)
+ * - `action.<id>.option.<value>`: a fixed option's label ("Small text",
+ *   "Flowchart"); options built at run time (saved formats) stay as given
  * - `reason:<English text>`
  *
  * Not imported by the app yet: L1a adds the about 6 render sites.
@@ -37,6 +39,13 @@ export function actionKeywords(action: LabelledAction): readonly string[] {
     .map((word) => word.trim())
     .filter(Boolean);
 }
+
+/** The translated label of one of an action's options. */
+export const optionLabel = (
+  action: { readonly id: string },
+  option: { readonly value: unknown; readonly label: string },
+): string =>
+  lookup(`action.${action.id}.option.${String(option.value)}`) ?? option.label;
 
 /** A disabled reason, looked up by its English text. */
 export const reasonText = (english: string): string =>

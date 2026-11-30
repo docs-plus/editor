@@ -7,7 +7,8 @@
  *   must be string literals. A `// i18n: …` comment on the line before a
  *   call becomes a translator note.
  * - **The action registry** (`lib/editor-actions`): each action's label and
- *   search keywords, under `action.<id>.label` and `action.<id>.keywords`.
+ *   search keywords, under `action.<id>.label` and `action.<id>.keywords`,
+ *   and its fixed options' labels under `action.<id>.option.<value>`.
  * - **`Enabled` reasons** in {@link REASON_SOURCES}, under
  *   `reason:<English>` (read at render by `reasonText`): literals in
  *   `reason:` fields (both sides of a ternary, constants they name), in
@@ -108,6 +109,33 @@ export interface ExtractableAction {
   readonly id: string;
   readonly label: string;
   readonly keywords?: readonly string[];
+  /** Read with a context that throws: only fixed options are extracted. */
+  readonly options?: (
+    ctx: never,
+  ) => readonly { readonly value: unknown; readonly label: string }[];
+}
+
+/** Options that are code-language names, which stay English. */
+const ENGLISH_OPTIONS = new Set(["code.language", "mermaid.language"]);
+
+/** A context whose every read throws, so options that need one are skipped. */
+const NO_CONTEXT = new Proxy(
+  {},
+  {
+    get() {
+      throw new Error("options need a context");
+    },
+  },
+) as never;
+
+/** An action's fixed options (those that read no context), else none. */
+function fixedOptions(action: ExtractableAction) {
+  if (!action.options || ENGLISH_OPTIONS.has(action.id)) return [];
+  try {
+    return action.options(NO_CONTEXT);
+  } catch {
+    return [];
+  }
 }
 
 export interface Extraction {
@@ -392,6 +420,13 @@ export function extractMessages(
     } else if (action.keywords?.length) {
       add(`action.${action.id}.keywords`, action.keywords.join(", "), at);
     }
+    for (const option of fixedOptions(action)) {
+      add(
+        `action.${action.id}.option.${String(option.value)}`,
+        option.label,
+        at,
+      );
+    }
   }
 
   return { catalogs, notes, errors, warnings };
@@ -470,14 +505,18 @@ export function writeExtraction(root: string, extraction: Extraction): void {
 
 /**
  * The registry, loaded in Bun (it imports no DOM), with the lazy bodies
- * the surfaces install (P2.12's Block and Document keywords and shortcut).
+ * the surfaces install (P2.12's Block and Document keywords and shortcut,
+ * PR E's keywords and diagram templates).
  */
 export async function registryActions(): Promise<
   readonly (ExtractableAction & { readonly shortcut?: string })[]
 > {
   const { editorActions } = await import("@/lib/editor-actions");
   await import("@/lib/editor-actions/document-actions-body");
-  return editorActions.list();
+  await import("@/lib/editor-actions/v11-engine");
+  return editorActions.list() as readonly (ExtractableAction & {
+    readonly shortcut?: string;
+  })[];
 }
 
 if (import.meta.main) {

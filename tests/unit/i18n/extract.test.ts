@@ -92,6 +92,39 @@ const c = t(
     });
   });
 
+  it("writes fixed option labels, not options that read the context", () => {
+    const result = extractMessages(fixture({}), {
+      actions: [
+        {
+          id: "size.set",
+          label: "Font size",
+          options: () => [
+            { value: "sm", label: "Small text" },
+            { value: "lg", label: "Large text" },
+          ],
+        },
+        {
+          id: "formats.apply",
+          label: "Apply format",
+          options: (ctx: { formats: string[] }) =>
+            ctx.formats.map((name) => ({ value: name, label: name })),
+        },
+        {
+          id: "code.language",
+          label: "Code language",
+          options: () => [{ value: "bash", label: "Bash" }],
+        },
+      ],
+    });
+    expect(result.catalogs.get("actions")).toEqual({
+      "action.code.language.label": "Code language",
+      "action.formats.apply.label": "Apply format",
+      "action.size.set.label": "Font size",
+      "action.size.set.option.lg": "Large text",
+      "action.size.set.option.sm": "Small text",
+    });
+  });
+
   it("reports non-literal calls, unknown namespaces, bad ICU and conflicts", () => {
     const root = fixture({
       "components/bad.tsx": `${IMPORT}
