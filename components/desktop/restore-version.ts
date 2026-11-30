@@ -6,30 +6,53 @@
  * §5.5's open check). Nothing is deleted, and no "are you sure?" is asked:
  * Undo is the safety net.
  *
- * The document opens in this window first; the edit waits for its editor.
- * A lazy desktop module: it adds nothing to the editor chunk.
+ * The document opens in this window first, and the edit goes only to the
+ * editor bound to that document (`data-document-id` on its shell wrapper),
+ * never to one a later open put on screen. A lazy desktop module: it adds
+ * nothing to the editor chunk.
  */
-import type { Editor, JSONContent } from "@tiptap/core";
+import type {
+  Editor,
+  JSONContent,
+  TiptapEditorHTMLElement,
+} from "@tiptap/core";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 
 import { announce } from "@/lib/announce";
 
 import { dayLabel } from "./file-words";
-import { documentEditor } from "./window-chrome";
 
 /** How long to wait for the document's editor after it opened. */
 export const EDITOR_WAIT_MS = 10_000;
 
-/** Resolves with the first editor `ready` accepts, or null after `ms`. */
+/** What opening the document in this window came to (`DesktopShell`). */
+export type OpenOutcome = "opened" | "already_open" | "failed" | "superseded";
+
+/** The live editor bound to `docId` in this window, if any. */
+export function editorOf(docId: string): Editor | null {
+  for (const root of document.querySelectorAll<HTMLElement>(
+    "[data-document-id]",
+  )) {
+    if (root.dataset.documentId !== docId) continue;
+    const dom = root.querySelector<TiptapEditorHTMLElement>(
+      ".document-editor-content .ProseMirror",
+    );
+    const editor = dom?.editor;
+    if (editor && !editor.isDestroyed) return editor;
+  }
+  return null;
+}
+
+/** Resolves with `docId`'s editor once it is there, or null after `ms`. */
 export function waitForEditor(
-  ready: (editor: Editor) => boolean,
+  docId: string,
   ms = EDITOR_WAIT_MS,
 ): Promise<Editor | null> {
   return new Promise((resolve) => {
     const started = performance.now();
     const look = () => {
-      const editor = documentEditor();
-      if (editor && ready(editor)) resolve(editor);
+      const editor = editorOf(docId);
+      if (editor) resolve(editor);
       else if (performance.now() - started >= ms) resolve(null);
       else requestAnimationFrame(look);
     };
@@ -37,16 +60,39 @@ export function waitForEditor(
   });
 }
 
+type UndoManagerLike = { undoStack: unknown[]; stopCapturing(): void };
+
+function undoManagerOf(editor: Editor): UndoManagerLike | null {
+  try {
+    return (
+      (yUndoPluginKey.getState(editor.state)?.undoManager as
+        | UndoManagerLike
+        | undefined) ?? null
+    );
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Replaces the editor's content with `json` as one undo step: capture
  * stops before and after, so it never merges with typing around it.
+ * Content that doesn't fit the schema throws instead of emptying the
+ * document (`errorOnInvalidContent`).
  */
 export function applyVersion(editor: Editor, json: JSONContent): boolean {
-  const manager = yUndoPluginKey.getState(editor.state)?.undoManager;
+  const manager = undoManagerOf(editor);
   manager?.stopCapturing();
-  const applied = editor.commands.setContent(json, { emitUpdate: true });
-  manager?.stopCapturing();
-  return applied;
+  try {
+    return editor.commands.setContent(json, {
+      emitUpdate: true,
+      errorOnInvalidContent: true,
+    });
+  } catch {
+    return false;
+  } finally {
+    manager?.stopCapturing();
+  }
 }
 
 export type RestoreRequest = {
@@ -55,10 +101,10 @@ export type RestoreRequest = {
   /** The snapshot's day (`YYYY-MM-DD`). */
   date: string;
   json: JSONContent;
-  /** The document this window shows now, if any. */
-  shownDocId: string | null;
-  /** Opens the document in this window; false when it couldn't. */
-  open: (docId: string) => Promise<boolean>;
+  /** Opens the document in this window (or finds it already shown). */
+  open: (docId: string) => Promise<OpenOutcome>;
+  /** Tests: how long to wait for the editor. */
+  waitMs?: number;
 };
 
 /** The pill after a restore (UX §5.5). */
@@ -73,13 +119,18 @@ export function restoredMessage(title: string, date: string): string {
 export async function restoreVersion(
   request: RestoreRequest,
 ): Promise<boolean> {
-  const before = documentEditor();
-  const shown = request.shownDocId === request.docId && before !== null;
-  if (!shown && !(await request.open(request.docId))) return false;
-  // A newly opened document gets a new editor; wait for it, never the old.
-  const editor = shown
-    ? before
-    : await waitForEditor((candidate) => candidate !== before);
+  const name = request.title || "Untitled";
+  const outcome = await request.open(request.docId);
+  if (outcome === "already_open") {
+    announce(`“${name}” is open in another window. Restore it there.`);
+    return false;
+  }
+  // A newer open replaced this one: the person moved on; restore nothing.
+  if (outcome === "superseded") return false;
+  const editor =
+    outcome === "opened"
+      ? await waitForEditor(request.docId, request.waitMs)
+      : null;
   if (!editor) {
     announce("Couldn't restore that version.");
     return false;
@@ -89,15 +140,27 @@ export async function restoreVersion(
     return false;
   }
   if (!applyVersion(editor, request.json)) {
-    announce("Couldn't restore that version.");
+    announce(
+      "That version couldn't be restored: it doesn't fit this document.",
+    );
     return false;
   }
+  // Undo reverts the restore only while it is still the last step.
+  const manager = undoManagerOf(editor);
+  const step = manager?.undoStack.at(-1);
   announce(restoredMessage(request.title, request.date), {
     done: true,
     action: {
       label: "Undo",
       run: () => {
-        if (!editor.isDestroyed) editor.chain().focus().undo().run();
+        if (editor.isDestroyed) return;
+        if (manager && manager.undoStack.at(-1) !== step) {
+          announce(
+            "The document changed after the restore. Use Edit › Undo to step back.",
+          );
+          return;
+        }
+        editor.chain().focus().undo().run();
       },
     },
   });

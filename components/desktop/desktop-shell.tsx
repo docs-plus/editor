@@ -57,6 +57,7 @@ import { isMac } from "@/lib/shortcuts";
 
 import { DesktopTitlebar } from "./desktop-titlebar";
 import type { ImportProblem } from "./file-actions";
+import type { OpenOutcome } from "./restore-version";
 import {
   installSettingsKey,
   installWheelTextSize,
@@ -194,8 +195,13 @@ export function DesktopShell(props: DesktopShellProps) {
   /** The person opened something: the first-place fallback stands down. */
   const acted = useRef(false);
 
+  /**
+   * Opens `id` in this window. "superseded" when a newer open replaced
+   * this one before it finished (#216 review): the caller must not act on
+   * what is on screen then.
+   */
   const openDocument = useCallback(
-    async (id: string): Promise<boolean> => {
+    async (id: string): Promise<OpenOutcome> => {
       serial.current += 1;
       const mine = serial.current;
       // A document created a moment ago is written first (`index.create`
@@ -204,17 +210,17 @@ export function DesktopShell(props: DesktopShellProps) {
       const result = await loadThrough(session, id);
       if (!result.ok) {
         // `already_open`: main brought the window that has it forward.
-        if (result.code !== "already_open" && mine === serial.current)
-          announce("Couldn't open that document.");
-        return false;
+        if (result.code === "already_open") return "already_open";
+        if (mine === serial.current) announce("Couldn't open that document.");
+        return mine === serial.current ? "failed" : "superseded";
       }
       // The editor opens its own handle on the same session; this one
       // goes once it has (release waits a second before closing).
       requestAnimationFrame(() => result.handle.release());
-      if (mine !== serial.current) return true;
+      if (mine !== serial.current) return "superseded";
       writeLastDoc(id);
       setView({ kind: "doc", id });
-      return true;
+      return "opened";
     },
     [session, written],
   );
@@ -227,7 +233,7 @@ export function DesktopShell(props: DesktopShellProps) {
       const settled = () => cancelled || acted.current;
       for (const id of new Set([initialDocId, readLastDoc()])) {
         if (settled()) return;
-        if (id && (await openDocument(id))) return;
+        if (id && (await openDocument(id)) === "opened") return;
       }
       await loaded.catch(() => undefined);
       if (settled()) return;
@@ -259,7 +265,7 @@ export function DesktopShell(props: DesktopShellProps) {
       }
       if (narrow) setSidebarOpen(false);
       void openDocument(id).then((opened) => {
-        if (!opened) return;
+        if (opened !== "opened") return;
         // After an open, focus goes to the editor (UX §8.2).
         requestAnimationFrame(() =>
           requestAnimationFrame(() =>
@@ -457,7 +463,6 @@ export function DesktopShell(props: DesktopShellProps) {
                   title,
                   date,
                   json,
-                  shownDocId: view.kind === "doc" ? view.id : null,
                   open: openDocument,
                 }),
               );
@@ -701,16 +706,20 @@ function MainArea({ view }: { view: DesktopView }): ReactNode {
               : "This document is in Trash. Restore it to keep editing."}
           </p>
         ) : null}
-        <PageFrame>
-          {({ readOnly, outlineOverlay }) => (
-            <DocumentEditor
-              key={view.id}
-              documentId={view.id}
-              readOnly={readOnly || trashed}
-              outlineOverlay={outlineOverlay}
-            />
-          )}
-        </PageFrame>
+        {/* Binds the editor to its document for Restore This Version
+            (`restore-version.ts`); `display: contents` keeps the layout. */}
+        <div className="dk-doc" data-document-id={view.id}>
+          <PageFrame>
+            {({ readOnly, outlineOverlay }) => (
+              <DocumentEditor
+                key={view.id}
+                documentId={view.id}
+                readOnly={readOnly || trashed}
+                outlineOverlay={outlineOverlay}
+              />
+            )}
+          </PageFrame>
+        </div>
       </>
     );
   }
