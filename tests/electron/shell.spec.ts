@@ -452,7 +452,7 @@ test("navigation, window.open and bad argv from a second instance are refused", 
   expect(flushed.ok).toBe(true);
 });
 
-test("the editor runs under the strict CSP, and no spellcheck dictionary is downloaded", async () => {
+test("the editor runs under the strict CSP, and spellcheck downloads nothing", async () => {
   current = await launch();
   const { app } = current;
   const page = await firstPage(app);
@@ -467,10 +467,23 @@ test("the editor runs under the strict CSP, and no spellcheck dictionary is down
   console.log(`[csp] ${process.platform}`, JSON.stringify(violations));
   // Remote images stay placeholders until the user loads them (D10).
   expect(violations.filter((v) => !/^img-src https?:$/.test(v))).toEqual([]);
-  const spellcheck = events.filter((e) => e.event.startsWith("spellcheck_"));
+  // #100: on Linux the bundled dictionary loads (macOS and Windows use the
+  // OS spellchecker and log nothing).
+  if (process.platform === "linux")
+    await waitForEvent(
+      app,
+      "spellcheck_dictionary_ready",
+      (e) => e.language === "en-US",
+      10_000,
+    );
+  const spellcheck = (await diagnostics(app)).filter((e) =>
+    e.event.startsWith("spellcheck_"),
+  );
   console.log(`[spellcheck] ${process.platform}`, JSON.stringify(spellcheck));
-  // Not even an attempt (#100), and no configuration step failed.
-  expect(spellcheck).toEqual([]);
+  // Not even a download attempt, no failed copy and no failed step.
+  expect(
+    spellcheck.filter((e) => e.event !== "spellcheck_dictionary_ready"),
+  ).toEqual([]);
 });
 
 test("#106: quit with unsynced edits and a vetoing beforeunload exits within budget", async () => {

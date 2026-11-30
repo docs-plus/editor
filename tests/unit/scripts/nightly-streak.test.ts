@@ -620,6 +620,7 @@ const TEST_STEPS = [
   "Install (Windows)",
   "Install (Linux)",
   "Check the fuses in the installed binary (inspect off)",
+  "Check the licence notices in the installed app",
   "Smoke the installed release app (no inspector)",
   "Check the tinydocy:// handler (Windows)",
   "Smoke the release AppImage (Linux)",
