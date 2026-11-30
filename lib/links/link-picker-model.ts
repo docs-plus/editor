@@ -205,14 +205,17 @@ export function headingStepGroup(
   headings: readonly PickerHeading[] | null,
   query: string,
 ): PickerGroup {
-  const rows: PickerRow[] = [{ kind: "whole", ...doc }];
+  const { docId, key, title } = doc;
+  const rows: PickerRow[] = [{ kind: "whole", docId, key, title }];
   for (const { heading, ranges } of matchHeadings(
     linkableHeadings(headings ?? []),
     query,
   )) {
     rows.push({
       kind: "heading",
-      ...doc,
+      docId,
+      key,
+      title,
       tocId: heading.tocId,
       text: headingLabel(heading.text),
       level: heading.level,
