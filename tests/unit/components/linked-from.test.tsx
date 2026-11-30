@@ -151,6 +151,45 @@ describe("LinkedFrom", () => {
     expect(onOpen).toHaveBeenCalledWith("src", "h1", "Board notes");
   });
 
+  it("keeps reading through a steady stream of changes (never starves)", async () => {
+    const index = library();
+    const backlinks = mock(index.backlinks.bind(index));
+    index.backlinks = backlinks;
+    mount(index, 20);
+    await flush();
+    // A change every 5 ms for 150 ms, like a derive drain's fan-out.
+    await act(async () => {
+      for (let n = 0; n < 30; n += 1) {
+        index.setLinks("src", [
+          { targetKey: KEY, text: `t${n}`, context: "c" },
+        ]);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    });
+    await flush();
+    // About one read per 20 ms window, never one per change.
+    const reads = backlinks.mock.calls.length - 1;
+    expect(reads).toBeGreaterThanOrEqual(3);
+    expect(reads).toBeLessThan(30);
+  });
+
+  it("shows the storage's count and says when the rows were cut", async () => {
+    const index = library();
+    index.backlinks = async () => ({
+      links: [link({ srcDocId: "src" })],
+      documents: 12_345,
+      capped: true,
+    });
+    const { host } = mount(index);
+    await flush();
+    const toggle = host.querySelector("h2 button");
+    expect(toggle?.textContent).toBe("Linked from 12,345 documents");
+    act(() => (toggle as HTMLButtonElement | null)?.click());
+    expect(host.querySelector(".linked-from-capped")?.textContent).toBe(
+      "Showing 1 of the links.",
+    );
+  });
+
   it("updates after the index changes, once per burst", async () => {
     const index = library();
     const backlinks = mock(index.backlinks.bind(index));

@@ -9,11 +9,16 @@
  *
  * - Rows come from the derived `links` rows (`BacklinkSource`), which the
  *   derive queue keeps for documents never opened in this session (LK4a).
- * - Read on mount, and again 1 s after the index changes (a `derive.put`
- *   in any window changes its source document), so a new link elsewhere
- *   shows within about a second of its window going idle.
+ * - Read on mount, then throttled on index changes (a `derive.put` in
+ *   any window changes its source document): reads stay at least
+ *   {@link LINKED_FROM_REFRESH_MS} apart, and a change is read at most that
+ *   long after it arrives, so a derive drain (one change a second from
+ *   `index-fanout.ts`) neither re-reads constantly nor starves the list.
+ * - The count is the storage's, uncapped; the rows stop at the cap
+ *   (`MAX_BACKLINKS`, a part chosen by the storage's index order) with a
+ *   note saying so.
  * - Hidden when nothing links here; links from this document to itself
- *   don't count.
+ *   don't count (the storage leaves them out).
  * - A region labelled by its `h2` whose toggle is a `button[aria-expanded]`
  *   in the normal Tab order, and an F6 stop (`data-region`). Expanding is
  *   instant.
@@ -23,13 +28,17 @@ import "./linked-from.css";
 import { useEffect, useId, useMemo, useState } from "react";
 
 import { ChevronDownIcon, ChevronRightIcon, FileTextIcon } from "@/lib/icons";
-import type { Backlink, BacklinkSource } from "@/lib/platform/backlinks";
+import type {
+  Backlink,
+  BacklinkPage,
+  BacklinkSource,
+} from "@/lib/platform/backlinks";
 import type {
   DocumentEntry,
   LibraryIndex,
 } from "@/lib/platform/document-index";
 
-/** How long after an index change Linked from reads again (§5 Freshness). */
+/** The least time between two Linked from reads (§5 Freshness). */
 export const LINKED_FROM_REFRESH_MS = 1_000;
 
 export interface LinkedFromProps {
@@ -56,6 +65,10 @@ export interface LinkedFromRow {
 }
 
 const UNTITLED = "Untitled";
+
+const EMPTY: BacklinkPage = { links: [], documents: 0, capped: false };
+
+const count = new Intl.NumberFormat("en-GB");
 
 function sectionHeading(link: Backlink): string | null {
   const heading = link.srcHeading?.trim();
@@ -141,14 +154,14 @@ export function LinkedFrom({
 }: LinkedFromProps) {
   const headingId = useId();
   const listId = useId();
-  const [links, setLinks] = useState<readonly Backlink[]>([]);
+  const [page, setPage] = useState<BacklinkPage>(EMPTY);
   const [expanded, setExpanded] = useState(false);
   const [linkKey, setLinkKey] = useState(() => linkKeyOf(index, docId));
 
   // A different document starts collapsed and empty.
   useEffect(() => {
     setExpanded(false);
-    setLinks([]);
+    setPage(EMPTY);
     setLinkKey(linkKeyOf(index, docId));
   }, [index, docId]);
 
@@ -156,15 +169,18 @@ export function LinkedFrom({
     let alive = true;
     let asked = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let lastRead = Number.NEGATIVE_INFINITY;
     const read = () => {
+      timer = undefined;
+      lastRead = performance.now();
       const key = linkKeyOf(index, docId);
       setLinkKey(key);
       if (!key) return;
       const mine = ++asked;
       source.backlinks(key).then(
-        (rows) => {
+        (next) => {
           // Only the newest answer counts.
-          if (alive && mine === asked) setLinks(rows);
+          if (alive && mine === asked) setPage(next);
         },
         () => {
           // A refused or failed read keeps what is shown; the next change
@@ -174,9 +190,11 @@ export function LinkedFrom({
     };
     read();
     const off = index.subscribe(() => {
-      // Trailing: a burst of changes reads once, a second after the last.
-      clearTimeout(timer);
-      timer = setTimeout(read, refreshMs);
+      // Throttled: one read pending at a time, never sooner than
+      // `refreshMs` after the last, never later than that after a change.
+      if (timer !== undefined) return;
+      const wait = Math.max(0, lastRead + refreshMs - performance.now());
+      timer = setTimeout(read, Math.min(wait, refreshMs));
     });
     return () => {
       alive = false;
@@ -185,14 +203,15 @@ export function LinkedFrom({
     };
   }, [index, source, docId, refreshMs]);
 
-  const { rows, documents } = useMemo(
-    () => linkedFromRows(links, docId),
-    [links, docId],
+  const rows = useMemo(
+    () => linkedFromRows(page.links, docId).rows,
+    [page.links, docId],
   );
+  const { documents } = page;
 
   if (!linkKey || documents === 0) return null;
   const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
-  const label = `Linked from ${documents} ${documents === 1 ? "document" : "documents"}`;
+  const label = `Linked from ${count.format(documents)} ${documents === 1 ? "document" : "documents"}`;
   return (
     <section
       className="linked-from"
@@ -244,6 +263,11 @@ export function LinkedFrom({
             </button>
           </li>
         ))}
+        {page.capped ? (
+          <li className="linked-from-capped">
+            Showing {count.format(page.links.length)} of the links.
+          </li>
+        ) : null}
       </ul>
     </section>
   );

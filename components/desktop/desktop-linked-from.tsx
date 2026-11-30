@@ -29,25 +29,37 @@ const cardOf = (docId: string) =>
     `.dk-doc[data-document-id="${CSS.escape(docId)}"] .document-editor-content`,
   );
 
-/** The page card of `docId`'s editor, once it renders (and again after). */
+/**
+ * The page card of `docId`'s editor, once it renders. While it is missing
+ * (the skeleton before the first load) a `MutationObserver` watches that
+ * document's `.dk-doc` subtree; once found it stops, so typing (a DOM
+ * mutation per transaction) costs nothing here. A remounted editor gets a
+ * new shell view (`DesktopLinkedFrom` is keyed by the document), which
+ * looks again.
+ */
 function usePageCard(docId: string): HTMLElement | null {
   const [card, setCard] = useState<HTMLElement | null>(null);
   useEffect(() => {
-    const look = () => {
-      const found = cardOf(docId);
-      setCard((current) =>
-        current === found || (found === null && current?.isConnected)
-          ? current
-          : found,
-      );
-    };
-    look();
-    const root = document.querySelector(".dk-main") ?? document.body;
-    const observer = new MutationObserver(look);
+    const found = cardOf(docId);
+    if (found) {
+      setCard(found);
+      return;
+    }
+    const root =
+      document.querySelector(
+        `.dk-doc[data-document-id="${CSS.escape(docId)}"]`,
+      ) ?? document.querySelector(".dk-main");
+    if (!root) return;
+    const observer = new MutationObserver(() => {
+      const next = cardOf(docId);
+      if (!next) return;
+      observer.disconnect();
+      setCard(next);
+    });
     observer.observe(root, { childList: true, subtree: true });
     return () => observer.disconnect();
   }, [docId]);
-  return card;
+  return card?.isConnected ? card : null;
 }
 
 /** `docId`'s editor, once its view is on screen; null after the wait. */
