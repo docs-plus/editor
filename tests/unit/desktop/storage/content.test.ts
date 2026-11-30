@@ -103,7 +103,8 @@ describe("load and append", () => {
     expect(b).toBe(a + 1);
   });
 
-  test("an append updates the title, snippet, schema, size and modified time", () => {
+  test("a migration append updates the title, snippet, schema and size, not the modified time", () => {
+    const before = library.sidebar().docs[0]?.modifiedAt;
     clock.advance(5000);
     const update = edit(new Y.Doc(), "hello");
     library.append(docId, "w1", {
@@ -117,9 +118,16 @@ describe("load and append", () => {
     expect(row?.title).toBe("Hello");
     // Snippets leave the sidebar; Preview rows fetch them (§3.5).
     expect(library.snippets([docId])).toEqual({ [docId]: "hello world" });
-    expect(row?.modifiedAt).toBe(clock.now);
+    // The app's edit, not the writer's (P2.6c): Modified stays.
+    expect(row?.modifiedAt).toBe(before);
     expect(row?.sizeBytes).toBe(update.byteLength);
     expect(library.load(docId, "w1").schema).toBe(2);
+    clock.advance(5000);
+    library.append(docId, "w1", {
+      origin: "local",
+      update: edit(new Y.Doc(), "typed"),
+    });
+    expect(library.sidebar().docs[0]?.modifiedAt).toBe(clock.now);
   });
 
   test("an append without a title keeps the old one; titles are capped", () => {

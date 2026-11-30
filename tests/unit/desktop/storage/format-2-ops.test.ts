@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
 import * as Y from "yjs";
 
-import { DOC_CAP_BYTES } from "@/desktop/storage/engine/content";
+import {
+  DOC_CAP_BYTES,
+  MIGRATION_CAP_HEADROOM_BYTES,
+} from "@/desktop/storage/engine/content";
 import type { DerivedRows } from "@/desktop/storage/engine/derive";
 import { StorageError } from "@/desktop/storage/engine/errors";
 import { MAX_FOLDER_DEPTH } from "@/desktop/storage/engine/format-2";
@@ -431,6 +434,67 @@ describe("content guards", () => {
     expect(
       library.append(id, "w1", { origin: "local", update: deletion }),
     ).toBeGreaterThan(0);
+  });
+
+  test("a migration append passes the cap by at most its headroom (P2.6c)", () => {
+    const { id } = library.createDoc();
+    library.load(id, "w1");
+    const doc = new Y.Doc();
+    const add = (text: string) => {
+      let update: Uint8Array = new Uint8Array();
+      doc.once("update", (u: Uint8Array) => {
+        update = u;
+      });
+      doc.getText("t").insert(0, text);
+      return update;
+    };
+    library.append(id, "w1", {
+      origin: "local",
+      update: add("x".repeat(DOC_CAP_BYTES - 1000)),
+    });
+    const small = add("y".repeat(2000));
+    expect(
+      codeOf(() =>
+        library.append(id, "w1", { origin: "local", update: small }),
+      ),
+    ).toBe("document_too_large");
+    // The inline-image migration's edit at the cap: accepted.
+    expect(
+      library.append(id, "w1", { origin: "migration", update: small }),
+    ).toBeGreaterThan(0);
+    // Beyond the headroom: refused like any other growth.
+    expect(
+      codeOf(() =>
+        library.append(id, "w1", {
+          origin: "migration",
+          update: add("z".repeat(MIGRATION_CAP_HEADROOM_BYTES)),
+        }),
+      ),
+    ).toBe("document_too_large");
+  });
+
+  test("a migration append keeps the Modified date (P2.6c)", () => {
+    const { id } = library.createDoc();
+    write(id, "first");
+    const modified = () =>
+      (
+        row("SELECT modified_at FROM docs WHERE id = ?", id).get() as {
+          modified_at: number;
+        }
+      ).modified_at;
+    const before = modified();
+    clock.advance(60_000);
+    const doc = new Y.Doc();
+    let update: Uint8Array = new Uint8Array();
+    doc.once("update", (u: Uint8Array) => {
+      update = u;
+    });
+    doc.getText("t").insert(0, "migrated");
+    library.append(id, "w1", { origin: "migration", update });
+    expect(modified()).toBe(before);
+    clock.advance(60_000);
+    write(id, "typed");
+    expect(modified()).toBe(clock.now);
   });
 
   test("I10: a compaction whose snapshot misses rows it replaces is refused", () => {
