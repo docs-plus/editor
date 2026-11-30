@@ -187,20 +187,26 @@ describe("release-desktop.yml", () => {
     expect(refresh?.if).toBe("steps.credentials.outputs.configured == 'true'");
   });
 
-  it("signs Windows through the two allowlisted Azure actions, without the cache", () => {
-    const uses = (jobs.sign.steps ?? []).flatMap((step) =>
-      step.uses ? [step] : [],
-    );
-    expect(
-      uses
-        .map((step) => step.uses?.split("@")[0])
-        .filter((u) => u?.startsWith("azure/")),
-    ).toEqual(["azure/login", "azure/artifact-signing-action"]);
-    const signer = uses.find((step) =>
-      step.uses?.startsWith("azure/artifact-signing-action@"),
-    );
-    expect(signer?.with?.["cache-dependencies"]).toBe(false);
-    expect(signer?.with?.["files-folder-filter"]).toBe("exe");
+  it("signs Windows with a pinned client fetched before the Azure login", () => {
+    const steps = jobs.sign.steps ?? [];
+    const azure = steps
+      .map((step) => step.uses?.split("@")[0])
+      .filter((uses) => uses?.startsWith("azure/"));
+    // No signing action: it would install tools after the login.
+    expect(azure).toEqual(["azure/login"]);
+    const names = steps.map((step) => step.name);
+    const fetch = names.indexOf("Fetch the signing client (Windows)");
+    const login = names.indexOf("Sign in to Azure (Windows)");
+    const sign = names.indexOf("Sign the installer (Windows)");
+    expect(fetch).toBeGreaterThan(-1);
+    expect(fetch).toBeLessThan(login);
+    expect(login).toBeLessThan(sign);
+    const client = steps[fetch] as Step & { env?: Record<string, string> };
+    expect(client.env?.CLIENT_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(client.env?.CLIENT_SHA256).toMatch(/^[0-9a-f]{64}$/);
+    expect(client.run).toContain("Get-FileHash -Algorithm SHA256");
+    expect(client.run).toContain("O=Microsoft Corporation");
+    expect(steps[sign].run).toContain("/dlib $env:DLIB /dmdf $metadata");
   });
 
   it("tells the build who signs it only on tag runs", () => {

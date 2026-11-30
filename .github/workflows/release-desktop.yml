@@ -620,8 +620,43 @@ jobs:
           KEYCHAIN: ${{ steps.keychain.outputs.keychain }}
         run: security delete-keychain "$KEYCHAIN"
 
-      # --- Windows: Azure Artifact Signing over OIDC. The federated
-      # credential's subject is this environment
+      # --- Windows: Azure Artifact Signing over OIDC, with the runner's own
+      # signtool and Microsoft's signing client (the "dlib"). The client is
+      # fetched and checked BEFORE azure/login: pinned to a version and its
+      # SHA-256, and its DLL must carry Microsoft's valid Authenticode
+      # signature. Nothing else is downloaded, and nothing is installed.
+      # Version 1.0.128 targets .NET 8 and rolls forward to the runner's
+      # newer runtimes. To update: bump both values together after checking
+      # the new package (docs/operations/desktop-signing-runbook.md).
+      - name: Fetch the signing client (Windows)
+        id: client
+        if: matrix.label == 'windows' && steps.credentials.outputs.configured == 'true'
+        shell: pwsh
+        env:
+          CLIENT_VERSION: 1.0.128
+          CLIENT_SHA256: 74bd7d27e6ce1051409c38d9b46bc8df0400ecd643d51ffbf2ac00869061e40b
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'artifact-signing'
+          $zip = "$dir.zip"
+          $url = "https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/$env:CLIENT_VERSION/microsoft.artifactsigning.client.$env:CLIENT_VERSION.nupkg"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          if ($hash -ne $env:CLIENT_SHA256) { throw "signing client is $hash, expected $env:CLIENT_SHA256" }
+          Expand-Archive -Path $zip -DestinationPath $dir
+          $dlib = Join-Path $dir 'bin\x64\Azure.CodeSigning.Dlib.dll'
+          $sig = Get-AuthenticodeSignature -FilePath $dlib
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "the signing client's DLL is not validly signed by Microsoft: $($sig.Status) $($sig.SignerCertificate.Subject)"
+          }
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'signtool.exe is not on the runner' }
+          "dlib=$dlib" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          "signtool=$($signtool.FullName)" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          Write-Output "signing client $env:CLIENT_VERSION ($hash), signtool $($signtool.FullName)"
+
+      # The federated credential's subject is this environment
       # (repo:docs-plus/editor:environment:desktop-release).
       - name: Sign in to Azure (Windows)
         if: matrix.label == 'windows' && steps.credentials.outputs.configured == 'true'
@@ -633,21 +668,30 @@ jobs:
 
       # The installer is what SmartScreen and the updater check. The app
       # and uninstaller inside it stay unsigned until a two-pass build signs
-      # them before NSIS packs them (P3.2 follow-up). No Actions cache for
-      # its tools.
+      # them before NSIS packs them (P3.2 follow-up). The dlib authenticates
+      # with the Azure CLI session azure/login left.
       - name: Sign the installer (Windows)
         if: matrix.label == 'windows' && steps.credentials.outputs.configured == 'true'
-        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
-        with:
-          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
-          files-folder: ${{ github.workspace }}\files
-          files-folder-filter: exe
-          file-digest: SHA256
-          timestamp-rfc3161: http://timestamp.acs.microsoft.com
-          timestamp-digest: SHA256
-          cache-dependencies: false
+        shell: pwsh
+        env:
+          SIGNTOOL: ${{ steps.client.outputs.signtool }}
+          DLIB: ${{ steps.client.outputs.dlib }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_CERTIFICATE_PROFILE: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $metadata = Join-Path $env:RUNNER_TEMP 'signing-metadata.json'
+          @{
+            Endpoint = $env:AZURE_SIGNING_ENDPOINT
+            CodeSigningAccountName = $env:AZURE_SIGNING_ACCOUNT
+            CertificateProfileName = $env:AZURE_CERTIFICATE_PROFILE
+          } | ConvertTo-Json | Set-Content -Encoding utf8 $metadata
+          $files = @(Get-ChildItem files -Filter *.exe | ForEach-Object { $_.FullName })
+          if ($files.Count -eq 0) { throw 'no installer to sign' }
+          & $env:SIGNTOOL sign /v /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 `
+            /dlib $env:DLIB /dmdf $metadata @files
+          if ($LASTEXITCODE -ne 0) { throw "signtool exited $LASTEXITCODE" }
 
       # The updater accepts an update only from this publisher name (the
       # certificate's CN), so the signature must carry exactly it.

@@ -130,11 +130,12 @@ const SECRET_JOB_ACTIONS = [
   "actions/upload-artifact@",
   // P3.2, Windows signing in release-desktop.yml's `sign` job: Azure
   // Artifact Signing over OIDC, so no Windows secret is stored. azure/login
-  // exchanges the job's OIDC token; the signing action fetches Microsoft's
-  // pinned signing tools (it runs with `cache-dependencies: false`, so no
-  // Actions cache feeds it). Both are SHA-pinned like every action.
+  // only exchanges the job's OIDC token for an Azure CLI session; it
+  // installs nothing. Signing itself is the runner's signtool with
+  // Microsoft's client DLL, fetched by hash before the login. Not
+  // azure/artifact-signing-action: it installs a PowerShell module and
+  // NuGet tools at run time, after the login.
   "azure/login@",
-  "azure/artifact-signing-action@",
 ] as const;
 
 /** Shell commands that download or install code, by name. */
@@ -297,15 +298,14 @@ describe("secretJobProblems", () => {
     ]);
   });
 
-  it("passes the two allowlisted Azure signing actions", () => {
+  it("passes azure/login, and only that Azure action", () => {
     expect(
-      secretJobProblems(
-        signing([
-          { uses: `azure/login@${SHA}` },
-          { uses: `azure/artifact-signing-action@${SHA}` },
-        ]),
-      ),
+      secretJobProblems(signing([{ uses: `azure/login@${SHA}` }])),
     ).toEqual([]);
+    const action = `azure/artifact-signing-action@${SHA}`;
+    expect(secretJobProblems(signing([{ uses: action }]))).toEqual([
+      `uses an action outside the allowlist: ${action}`,
+    ]);
   });
 
   it("fails containers and service containers", () => {
