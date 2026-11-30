@@ -39,6 +39,7 @@ import type { CallMeter, StorageOp, StorageOps } from "../storage/protocol";
 import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
 import type { SafeFields } from "./diagnostics";
 import type { FileOps } from "./file-ops";
+import { createIdentityHandlers } from "./identity-handlers";
 import type { OpenDocRegistry } from "./registry";
 import {
   createRenameForwarding,
@@ -247,6 +248,21 @@ function createRawHandlers(
     registry.holds(docId, windowId) ? null : fail("forbidden");
 
   const generationOf = (windowId: number) => generations.get(windowId) ?? 0;
+
+  const identity = createIdentityHandlers({
+    read: () => call("readIdentity", {}),
+    write: (json) => call("writeIdentity", { json }),
+  });
+  /** A storage failure in a handler that answers `IpcResult` itself. */
+  const settle = async <T>(
+    run: () => Promise<IpcResult<T>>,
+  ): Promise<IpcResult<T>> => {
+    try {
+      return await run();
+    } catch (error) {
+      return fail(errorCodeOf(error));
+    }
+  };
 
   /**
    * Each window's share of the worker (`window-work.ts`): the worker is one
@@ -543,6 +559,14 @@ function createRawHandlers(
         renames.answer(windowId, requestId, done, code)
           ? ok(null)
           : fail("forbidden"),
+    ),
+
+    // Identity (P4.0): F2-checked in main, stored in `meta('identity')`.
+    "identity.get": typed("identity.get", async () =>
+      settle(() => identity.get()),
+    ),
+    "identity.set": typed("identity.set", async (_windowId, args) =>
+      settle(() => identity.set(args)),
     ),
   };
 }

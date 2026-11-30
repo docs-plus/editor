@@ -76,7 +76,7 @@ function sharedInput(docId: string, extra: Partial<PutRemoteInput> = {}) {
 
 /** Types `text` into the document as one stored update; returns its seq. */
 function type(docId: string, doc: Y.Doc, text: string): number {
-  let update = new Uint8Array();
+  let update: Uint8Array = new Uint8Array();
   doc.once("update", (u: Uint8Array) => {
     update = u;
   });
@@ -318,7 +318,7 @@ describe("versions", () => {
     type(id, doc, "The whole plan. ");
     type(id, doc, "With details.");
     // A collaborator's batch deletes almost everything.
-    let wipe = new Uint8Array();
+    let wipe: Uint8Array = new Uint8Array();
     doc.once("update", (u: Uint8Array) => {
       wipe = u;
     });
@@ -360,7 +360,7 @@ describe("versions", () => {
       origin: "insert",
     });
     const doc = new Y.Doc();
-    let update = new Uint8Array();
+    let update: Uint8Array = new Uint8Array();
     doc.once("update", (u: Uint8Array) => {
       update = u;
     });
@@ -369,7 +369,7 @@ describe("versions", () => {
     library.saveVersion(id, { kind: "labelled", label: "with image" });
 
     // The image leaves the document and the stored state.
-    let removal = new Uint8Array();
+    let removal: Uint8Array = new Uint8Array();
     doc.once("update", (u: Uint8Array) => {
       removal = u;
     });

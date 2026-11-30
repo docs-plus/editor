@@ -52,6 +52,8 @@ import {
   MAX_ERROR_CODE_LENGTH,
   MAX_EXPORT_BYTES,
   MAX_FILE_NAME_LENGTH,
+  MAX_IDENTITY_COLOR_LENGTH,
+  MAX_IDENTITY_NAME_LENGTH,
   MAX_IMPORT_FILES,
   MAX_IMPORT_STATE_BYTES,
   MAX_IMPORT_TAGS,
@@ -390,6 +392,9 @@ export const SETTINGS_WINDOW_CHANNELS: readonly string[] = [
   // window exports nothing, so it holds no export token.
   "shell.reveal",
   ...Object.keys(settingsCalls),
+  // Settings › General › Your name (P4.0).
+  "identity.get",
+  "identity.set",
 ];
 
 const SETTINGS_ONLY = new Set<string>(SETTINGS_WINDOW_CHANNELS);
@@ -585,6 +590,28 @@ const assetCalls = {
   },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
+/** Your name and colour as collaborators see them (P4.0, F2). */
+export type IdentityValue = { name: string; color: string };
+
+/**
+ * `meta('identity')` (P4.0; preferences design §5.12). `get` answers null
+ * until the first share, join or Settings change moves the identity there
+ * (until then the renderer keeps `tinydocy-user`, D-A8). `set` is checked
+ * by main with the F2 rules (`lib/user-identity.ts`): a name that cleans to
+ * nothing or runs past 32 graphemes, or a colour outside the palette, is
+ * `invalid_argument`, and nothing is stored.
+ */
+const identityCalls = {
+  "identity.get": { req: empty, res: null as IdentityValue | null },
+  "identity.set": {
+    req: obj({
+      name: str(MAX_IDENTITY_NAME_LENGTH),
+      color: str(MAX_IDENTITY_COLOR_LENGTH),
+    }),
+    res: {} as IdentityValue,
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
 /** renderer → main (`ipcRenderer.invoke`). `res` documents the result type. */
 export const calls = {
   /** First call from every window: build check, and which document it is for. */
@@ -692,6 +719,7 @@ export const calls = {
     res: null,
   },
   ...assetCalls,
+  ...identityCalls,
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;
