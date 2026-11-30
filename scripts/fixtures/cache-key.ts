@@ -37,6 +37,7 @@ export const FIXTURE_SOURCES: readonly string[] = [
   "lib/schema-names.ts",
   "lib/library/tag-rules.ts",
   "lib/search/normalize.ts",
+  "lib/links/derive-version.ts",
   "bun.lock",
 ];
 
