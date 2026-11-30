@@ -1,0 +1,271 @@
+/**
+ * **Export all** for the web library (web library §6.1, W7): the whole
+ * library as one zip, `TinyDocy backup <YYYY-MM-DD>.zip`, in the layout of
+ * `lib/archive/backup-layout.ts`:
+ *
+ * - `library.json` first (LJ1, through `writeLibraryJson`), with each
+ *   document's `.tinydoc` path, so an import plans from the first entry;
+ * - each document (Trash included) as `.tinydoc` (`TINYDOC2`, images
+ *   `"external"`) and `.md`, read from storage without opening it
+ *   (`readStoredState`), so no editor mounts and no lease is taken;
+ * - each image once, as `assets/<hex>.<ext>`, stored, not deflated.
+ *
+ * The Markdown comes from the `md` cache when it reflects the document's
+ * `modified_at`, else from the headless serializer. A document whose
+ * Markdown can't be made still gets its `.tinydoc` (counted in
+ * `markdownFailed`). Files stream to the sink one at a time, so memory
+ * stays near the largest document; a cancel aborts the sink and records
+ * nothing.
+ *
+ * On success, in one transaction: `meta.last_full_export_at` (the reminder
+ * clock, §6.2; a snooze ends) and each exported document's `exported_at`.
+ * Never in the zip (D5): share secrets, the backup-folder handle,
+ * `device_id` or identity, none of which `library.json` carries.
+ */
+import {
+  assetArchivePath,
+  BackupPaths,
+  type DocumentFiles,
+} from "@/lib/archive/backup-layout";
+import { createZipWriter, type ZipSink } from "@/lib/archive/zip";
+import { isAssetMime } from "@/lib/assets/limits";
+import type { MarkdownExportMeta } from "@/lib/headless/markdown-export";
+import { LIBRARY_JSON_NAME } from "@/lib/library-format/schema";
+import { writeLibraryJson } from "@/lib/library-format/write";
+import { encodeTinydoc } from "@/lib/tinydoc/format";
+
+import { REMINDER_META_KEYS } from "./backup-reminders";
+import type { LibraryDb } from "./library-db";
+import {
+  libraryJsonFromWeb,
+  readWebLibraryStores,
+  type WebLibraryStores,
+} from "./library-json";
+import { type DocRow, STORES } from "./library-schema";
+import { freshMarkdown, readMdRow, renderStoredMarkdown } from "./md-cache";
+import { readStoredState } from "./stored-state";
+
+export type ExportProgress = { done: number; total: number };
+
+export type ExportResult = {
+  /** Documents written (`.tinydoc`, and `.md` unless it failed). */
+  exported: number;
+  /** Documents whose Markdown couldn't be made. */
+  markdownFailed: number;
+  /** Images written to `assets/`. */
+  images: number;
+  /** Images listed in the library whose bytes are missing here. */
+  imagesMissing: number;
+  /** Documents open in other tabs that didn't answer the save request. */
+  fromLastSave: number;
+};
+
+export type ExportAllOptions = {
+  library: LibraryDb;
+  sink: ZipSink;
+  now?: () => number;
+  signal?: AbortSignal;
+  onProgress?: (progress: ExportProgress) => void;
+  /**
+   * Asks the tabs editing documents to save first (the session's
+   * `requestFlush`); resolves with how many didn't answer in time, whose
+   * last save is exported.
+   */
+  flushOthers?: () => Promise<number>;
+  /** The stale-cache fallback; default the headless serializer. */
+  render?: (state: Uint8Array, meta: MarkdownExportMeta) => Promise<string>;
+};
+
+/** "Exporting 34 of 120…" (§6.1 progress pill). */
+export function exportProgressText({ done, total }: ExportProgress): string {
+  return `Exporting ${Math.min(done + 1, total)} of ${total}…`;
+}
+
+/** The §6.1 done message; the second sentence only when it is true. */
+export function exportDoneText(result: ExportResult): string {
+  const docs = result.exported === 1 ? "document" : "documents";
+  let text = `Exported ${result.exported} ${docs}.`;
+  if (result.fromLastSave === 1) {
+    text += " 1 document open in another tab was exported from its last save.";
+  } else if (result.fromLastSave > 1) {
+    text += ` ${result.fromLastSave} documents open in other tabs were exported from their last save.`;
+  }
+  return text;
+}
+
+/** A cancelled export: `DOMException` `AbortError`, as `fetch` uses. */
+function abortError(): DOMException {
+  return new DOMException("The export was cancelled.", "AbortError");
+}
+
+/** Tag names by document id (S8b: names, not ids). */
+function tagNamesByDoc(stores: WebLibraryStores): Map<string, string[]> {
+  const names = new Map(stores.tags.map((tag) => [tag.id, tag.name]));
+  const out = new Map<string, string[]>();
+  for (const { doc_id, tag_id } of stores.docTags) {
+    const name = names.get(tag_id);
+    if (name === undefined) continue;
+    const list = out.get(doc_id);
+    if (list) list.push(name);
+    else out.set(doc_id, [name]);
+  }
+  return out;
+}
+
+/** An empty document, for a row whose content was never stored. */
+async function emptyState(): Promise<Uint8Array> {
+  const Y = await import("yjs");
+  return Y.encodeStateAsUpdate(new Y.Doc());
+}
+
+function readBlobBytes(
+  library: LibraryDb,
+  hex: string,
+): Promise<Uint8Array | null> {
+  return library.run<Uint8Array | null>(
+    [STORES.blobs],
+    "readonly",
+    null,
+    (tx, { done, guard }) => {
+      const request = tx.objectStore(STORES.blobs).get(hex);
+      request.onsuccess = guard(() => {
+        const row = request.result as
+          | { size?: number; data?: unknown }
+          | undefined;
+        const data = row?.data;
+        done(
+          data instanceof Uint8Array && data.byteLength === row?.size
+            ? data
+            : null,
+        );
+      });
+    },
+  );
+}
+
+/** One transaction: the reminder clock and each document's `exported_at`. */
+async function markExported(
+  library: LibraryDb,
+  docIds: readonly string[],
+  at: number,
+): Promise<void> {
+  if (library.readOnly) return;
+  await library.run(
+    [STORES.meta, STORES.docs],
+    "readwrite",
+    "strict",
+    (tx, { done, guard }) => {
+      done(undefined);
+      const meta = tx.objectStore(STORES.meta);
+      meta.put({ key: REMINDER_META_KEYS.lastFullExportAt, value: at });
+      meta.put({ key: REMINDER_META_KEYS.snoozedUntil, value: null });
+      const docs = tx.objectStore(STORES.docs);
+      for (const id of docIds) {
+        const row = docs.get(id);
+        row.onsuccess = guard(() => {
+          const doc = row.result as DocRow | undefined;
+          if (doc) docs.put({ ...doc, exported_at: at });
+        });
+      }
+    },
+  );
+}
+
+/**
+ * Writes the whole library to `sink` as a backup zip. Rejects with an
+ * `AbortError` when `signal` aborts (the sink is aborted, nothing is
+ * recorded), or with the sink's or the library's error.
+ */
+export async function exportAll(
+  options: ExportAllOptions,
+): Promise<ExportResult> {
+  const { library, sink, signal } = options;
+  const now = options.now ?? Date.now;
+  const render = options.render ?? renderStoredMarkdown;
+  if (signal?.aborted) throw abortError();
+
+  const fromLastSave = (await options.flushOthers?.()) ?? 0;
+  const stores = await readWebLibraryStores(library);
+  const exportedAt = now();
+  const paths = new BackupPaths(stores.folders);
+  const files = new Map<string, DocumentFiles>();
+  for (const doc of stores.docs) files.set(doc.id, paths.document(doc));
+  const json = writeLibraryJson(
+    libraryJsonFromWeb(stores, {
+      exportedAt,
+      fileOf: (doc) => (files.get(doc.id) as DocumentFiles).tinydoc,
+    }),
+  );
+  const tags = tagNamesByDoc(stores);
+
+  const writer = await createZipWriter(sink);
+  const result: ExportResult = {
+    exported: 0,
+    markdownFailed: 0,
+    images: 0,
+    imagesMissing: 0,
+    fromLastSave,
+  };
+  const total = stores.docs.length;
+  const exportedIds: string[] = [];
+  try {
+    await writer.add(LIBRARY_JSON_NAME, new TextEncoder().encode(json));
+    for (const doc of stores.docs) {
+      if (signal?.aborted) throw abortError();
+      options.onProgress?.({ done: result.exported, total });
+      const target = files.get(doc.id) as DocumentFiles;
+      const state =
+        (await readStoredState(library, doc.id)) ?? (await emptyState());
+      await writer.add(
+        target.tinydoc,
+        encodeTinydoc({
+          state,
+          lineage: doc.lineage,
+          schema: doc.schema,
+          savedAt: doc.modified_at,
+          assets: "external",
+        }),
+      );
+      const meta: MarkdownExportMeta = {
+        tags: tags.get(doc.id) ?? [],
+        createdAt: doc.created_at,
+        modifiedAt: doc.modified_at,
+      };
+      let markdown = freshMarkdown(await readMdRow(library, doc.id), doc);
+      if (markdown === null) {
+        try {
+          markdown = await render(state, meta);
+        } catch {
+          result.markdownFailed += 1;
+        }
+      }
+      if (markdown !== null)
+        await writer.add(target.md, new TextEncoder().encode(markdown));
+      result.exported += 1;
+      exportedIds.push(doc.id);
+    }
+    for (const blob of stores.blobs) {
+      if (signal?.aborted) throw abortError();
+      const bytes = isAssetMime(blob.mime)
+        ? await readBlobBytes(library, blob.hash)
+        : null;
+      if (!bytes || !isAssetMime(blob.mime)) {
+        result.imagesMissing += 1;
+        continue;
+      }
+      // Images are already compressed: stored, not deflated.
+      await writer.add(assetArchivePath(blob.hash, blob.mime), bytes, {
+        compress: false,
+      });
+      result.images += 1;
+    }
+    if (signal?.aborted) throw abortError();
+    options.onProgress?.({ done: total, total });
+    await writer.finish();
+  } catch (error) {
+    await writer.abort(error);
+    throw error;
+  }
+  await markExported(library, exportedIds, exportedAt);
+  return result;
+}
