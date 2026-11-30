@@ -445,7 +445,7 @@ describe("extractLinks", () => {
   });
 
   it("caps text at TEXT_MAX with an ellipsis, for a 200 KB linked paragraph", () => {
-    expect(TEXT_MAX).toBe(200);
+    expect(TEXT_MAX).toBe(160);
     const words = Array.from({ length: 40_000 }, (_, i) => `w${i}`).join(" ");
     expect(words.length).toBeGreaterThan(200_000);
     const fragment = fragmentOf(
@@ -488,7 +488,7 @@ describe("extractLinks", () => {
   });
 
   it("never splits a surrogate pair when capping text", () => {
-    // 199 is odd, so a plain slice would end on a high surrogate.
+    // TEXT_MAX - 1 (159) is odd, so a plain slice would end on a high surrogate.
     const fragment = fragmentOf(
       heading(TOC_T, [text("Title")]),
       paragraph(text("😀".repeat(150), [link(`tinydocy:doc/${KEY_A}`)])),
@@ -496,7 +496,7 @@ describe("extractLinks", () => {
     const [row] = extractLinks(fragment);
     expect(row.text.length).toBeLessThanOrEqual(TEXT_MAX);
     expect(row.text.endsWith("…")).toBe(true);
-    expect(row.text.slice(0, -1)).toBe("😀".repeat(99));
+    expect(row.text.slice(0, -1)).toBe("😀".repeat(79));
   });
 
   it("reads only document-link text and its own block, nothing else", () => {

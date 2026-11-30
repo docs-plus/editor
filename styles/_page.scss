@@ -1,4 +1,5 @@
 @use "sass:map";
+@use "sass:math";
 @use "page-scopes" as *;
 
 // Page preferences, the part the first paint needs (preferences design
@@ -22,7 +23,7 @@ $measures: (
 /* =====================
      VARIABLES: the Default style. Its knobs (`data-text-size`,
      `data-page-width`) map in `_page-text.scss`, which the editor waits
-     for; before P2.9c-2 adds controls, no one has a knob set.
+     for; the Page popover and ⋯ › Page width set them.
      ===================== */
 :root {
   --page-size: 1rem;
@@ -45,18 +46,37 @@ $measures: (
 // The skeleton's outline column shows only where the live outline docks:
 // at least the card plus 302 px (§5.9), as `PageFrame` computes. The card
 // is in em, which a media query takes from the browser's own text size, as
-// the frame does; the 270 px outline and its gutter stay px. Known gaps:
-// - only the Default page's own size and width get the rule (the only
-//   ones reachable before P2.9c-2 adds controls, which adds the rest);
-// - the frame measures the main area, this the viewport, which differ only
-//   beside a files sidebar (library hosts).
+// the frame does; the 270 px outline and its gutter stay px. One rule per
+// size and width the Page controls can set (an attribute is written only
+// when it differs from the Default style's 16 px and Standard); Full never
+// docks. Known gap: the frame measures the main area, this the viewport,
+// which differ only beside a files sidebar (library hosts).
 // `classic` keeps today's skeleton.
-// Standard at 16 px: 33 em of 1 rem plus 6 rem of padding.
-@media (max-width: calc(#{map.get($measures, standard) + 6}em + 301.98px)) {
-  :root:not([data-page-style="classic"], [data-text-size], [data-page-width])
-    .skeleton-toc {
-    display: none;
+$text-sizes: (14, 16, 18, 20, 24, 28, 32);
+
+@each $size in $text-sizes {
+  @each $width in (narrow, standard, wide) {
+    $size-attr: '[data-text-size="#{$size}"]';
+    @if $size == 16 {
+      $size-attr: ":not([data-text-size])";
+    }
+    $width-attr: '[data-page-width="#{$width}"]';
+    @if $width == standard {
+      $width-attr: ":not([data-page-width])";
+    }
+    // The card: the measure in em of the text size, plus 6 rem of padding.
+    $card-em: math.div(map.get($measures, $width) * $size, 16) + 6;
+    @media (max-width: calc(#{$card-em}em + 301.98px)) {
+      :root:not([data-page-style="classic"])#{$size-attr}#{$width-attr}
+        .skeleton-toc {
+        display: none;
+      }
+    }
   }
+}
+
+:root[data-page-width="full"]:not([data-page-style="classic"]) .skeleton-toc {
+  display: none;
 }
 
 /* =====================

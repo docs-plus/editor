@@ -111,6 +111,11 @@ export type StorageOps = {
     args: { docId: string; atSeq: number; rows: DerivedRows };
     result: Out<"putDerived">;
   };
+  /**
+   * The derive queue's next stale document with its `head_seq` and
+   * content (LK4a); `skip` is the queue's failures this session. Read-only.
+   */
+  nextDerive: { args: { skip: string[] }; result: Out<"nextDerive"> };
   backlinks: { args: { linkKey: string }; result: Out<"backlinks"> };
   trashDoc: { args: { id: string }; result: number };
   restoreDoc: {
@@ -133,6 +138,9 @@ export type StorageOps = {
 
 export type StorageOp = keyof StorageOps;
 
+/** Filled in when a call's reply arrives: the worker's own time on it. */
+export type CallMeter = { ms?: number };
+
 export type Result<T> =
   | { ok: true; value: T }
   | { ok: false; error: StorageErrorEnvelope };
@@ -146,7 +154,11 @@ export type StorageRequest = {
 export type StorageMessage =
   | { type: "ready"; status: LibraryStatus; openMs: number }
   | { type: "open_failed"; error: StorageErrorEnvelope }
-  | { type: "reply"; id: number; result: Result<unknown> }
+  /**
+   * `ms`: how long the worker spent on this request itself, not counting
+   * the time it waited behind others (main charges it to the window).
+   */
+  | { type: "reply"; id: number; result: Result<unknown>; ms?: number }
   /** Metadata changed (architecture §7 `index.changed`); main fans it out. */
   | { type: "index_changed"; rev: number; changes: IndexChange[] };
 
@@ -261,6 +273,8 @@ function run(library: Library, request: StorageRequest): unknown {
         request.args.atSeq,
         request.args.rows,
       );
+    case "nextDerive":
+      return library.nextDerive(request.args.skip);
     case "backlinks":
       return library.backlinks(request.args.linkKey);
     case "trashDoc":

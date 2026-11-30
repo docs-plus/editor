@@ -1,6 +1,13 @@
 import { HyperMultimediaKit as BaseHyperMultimediaKit } from "@docs.plus/extension-hypermultimedia";
+import type { Node, NodeViewRenderer } from "@tiptap/core";
 import type { Plugin } from "@tiptap/pm/state";
 
+import {
+  REMOTE_MEDIA_NODES,
+  RemoteMediaLoad,
+  withoutRemoteDownload,
+  withRemoteGate,
+} from "./remote-media-gate";
 import { createXLinkCardView } from "./x-link-card";
 
 /**
@@ -41,15 +48,17 @@ export function keepViewOnReconfigure(plugin: Plugin): void {
 }
 
 /**
- * `HyperMultimediaKit` whose media controls survive a plugin view rebuild:
- * a gripper on the hovered image stays up, and a resize drag keeps going.
+ * The kit whose media controls survive a plugin view rebuild: a gripper on
+ * the hovered image stays up, and a resize drag keeps going.
  *
  * Desktop builds (`NEXT_PUBLIC_APP_TARGET=desktop`) keep the `x` node, so
  * documents with X posts stay valid, but draw it as a static link card: no
- * X script may run in the desktop app. The literal comparison folds at build
- * time, so the web build keeps the kit's embed and drops the card.
+ * X script may run in the desktop app. They also draw embeds and remote
+ * images, video and audio through `remote-media-gate.ts` (OF2). The literal
+ * comparison folds at build time, so the web build keeps the kit's views and
+ * drops the card and the gate.
  */
-export const HyperMultimediaKit = BaseHyperMultimediaKit.extend({
+const MediaKit = BaseHyperMultimediaKit.extend({
   addExtensions() {
     return (this.parent?.() ?? []).map((extension) => {
       if (MEDIA_CONTROL_EXTENSIONS.has(extension.name)) {
@@ -68,8 +77,36 @@ export const HyperMultimediaKit = BaseHyperMultimediaKit.extend({
           void import("./x-link-card.scss");
           return extension.extend({ addNodeView: () => createXLinkCardView });
         }
+        if (REMOTE_MEDIA_NODES.has(extension.name)) {
+          void import("./remote-media.scss");
+          return (extension as Node).extend({
+            addNodeView() {
+              return withRemoteGate(this.parent?.() as NodeViewRenderer);
+            },
+          });
+        }
       }
       return extension;
     });
   },
 });
+
+/**
+ * `HyperMultimediaKit` for the editor. On desktop a document opens without
+ * reaching the network: embeds and remote media wait for a Load click (the
+ * plugin holds what was loaded), and Download never fetches a remote src.
+ * The web build gets `MediaKit` itself.
+ */
+export const HyperMultimediaKit =
+  process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
+    ? MediaKit.extend({
+        addStorage() {
+          const storage = this.parent?.() ?? {};
+          storage.mediaActions = withoutRemoteDownload(storage.mediaActions);
+          return storage;
+        },
+        addExtensions() {
+          return [...(this.parent?.() ?? []), RemoteMediaLoad];
+        },
+      })
+    : MediaKit;

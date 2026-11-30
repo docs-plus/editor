@@ -8,10 +8,13 @@ import { ERROR_CODES, fail, isErrorCode } from "@/desktop/shared/errors";
 import {
   arr,
   bytes,
+  hex32,
   int,
+  nullable,
   obj,
   oneOf,
   opt,
+  safeId,
   str,
   uuid,
 } from "@/desktop/shared/guard";
@@ -20,6 +23,8 @@ import {
   calls,
   EVENT_CHANNELS,
   events,
+  LIBRARY_OPS,
+  type LibraryChannel,
 } from "@/desktop/shared/ipc-contract";
 import { MAX_BATCH_BYTES } from "@/desktop/shared/limits";
 import { STORAGE_ERROR_CODES } from "@/desktop/storage/engine/errors";
@@ -115,6 +120,24 @@ describe("guards", () => {
     expect(uuid(id.toUpperCase())).toBe(false);
     expect(uuid(`${id} `)).toBe(false);
     expect(uuid("playground")).toBe(false);
+  });
+
+  test("safeId takes the engine's ids only", () => {
+    for (const ok of ["doc-a", "f_1", crypto.randomUUID(), "A".repeat(64)])
+      expect(safeId(ok)).toBe(true);
+    for (const bad of ["", "-a", "../x", "a b", "a/b", "A".repeat(65), 7])
+      expect(safeId(bad)).toBe(false);
+  });
+
+  test("hex32 and nullable", () => {
+    expect(hex32("0123456789abcdef0123456789abcdef")).toBe(true);
+    expect(hex32("0123456789ABCDEF0123456789ABCDEF")).toBe(false);
+    expect(hex32("0123")).toBe(false);
+    const g = nullable(str(3));
+    expect(g(null)).toBe(true);
+    expect(g("abc")).toBe(true);
+    expect(g(undefined)).toBe(false);
+    expect(g("abcd")).toBe(false);
   });
 
   test("int refuses floats, NaN, unsafe and out-of-range numbers", () => {
@@ -236,5 +259,248 @@ describe("contract", () => {
     expect(fail("worker_restarting").error.retryable).toBe(true);
     expect(fail("forbidden").error.retryable).toBe(false);
     expect(Object.keys(ERROR_CODES)).toContain("build_mismatch");
+  });
+});
+
+// ── Library channels: what a guard accepts is in bounds ────────────────
+
+const SAFE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const uid = () => crypto.randomUUID();
+
+/** One valid request per library channel: the fuzz mutates these. */
+const TEMPLATES: Record<LibraryChannel, () => Record<string, unknown>> = {
+  "index.sidebar": () => ({}),
+  "index.trashList": () => ({}),
+  "index.placeViews": () => ({}),
+  "index.createDoc": () => ({
+    id: uid(),
+    linkKey: "0123456789abcdef0123456789abcdef",
+    title: "Plan",
+    folderId: "f-1",
+    sortKey: "m000001",
+  }),
+  "index.createFolder": () => ({ id: uid(), name: "Work", parentId: null }),
+  "index.renameFolder": () => ({ id: "f-1", name: "Work" }),
+  "index.setFolderView": () => ({
+    id: "f-1",
+    columns: { sort: "title", view: null, group: null },
+  }),
+  "index.moveItems": () => ({
+    items: [
+      { kind: "doc", id: "d-1" },
+      { kind: "folder", id: "f-1" },
+    ],
+    folderId: null,
+  }),
+  "index.trashFolder": () => ({ id: "f-1" }),
+  "index.restoreFolder": () => ({ id: "f-1" }),
+  "index.purgeFolder": () => ({ id: "f-1" }),
+  "index.trashDoc": () => ({ id: "d-1" }),
+  "index.restoreDoc": () => ({ id: "d-1" }),
+  "index.purgeDoc": () => ({ id: "d-1" }),
+  "index.markOpened": () => ({ id: "d-1" }),
+  "index.createTag": () => ({ name: "finance", color: null, id: uid() }),
+  "index.renameTag": () => ({ id: "t-1", name: "plans" }),
+  "index.mergeTags": () => ({ fromId: "t-1", intoId: "t-2" }),
+  "index.addTag": () => ({ docId: "d-1", tagId: "t-1" }),
+  "index.removeTag": () => ({ docId: "d-1", tagId: "t-1" }),
+  "index.pinDoc": () => ({ id: "d-1", pinKey: "p000001" }),
+  "index.unpinDoc": () => ({ id: "d-1" }),
+  "index.setPinKeys": () => ({
+    keys: [
+      { id: "d-1", key: "p000001" },
+      { id: "d-2", key: "p000002" },
+    ],
+  }),
+  "index.setSortKeys": () => ({ keys: [{ id: "d-1", key: "m000001" }] }),
+  "index.setPlaceView": () => ({ place: "library", json: '{"sort":"title"}' }),
+  "index.snippets": () => ({ ids: ["d-1", "d-2"] }),
+  "index.searchTitles": () => ({ query: "q4" }),
+  "index.searchHeadings": () => ({ query: "q4" }),
+};
+
+/**
+ * The oracle's own caps, written out (not imported from limits.ts), so a
+ * raised limit fails here instead of moving the check with it.
+ */
+const ROWS_MAX = 10_000;
+const SNIPPET_IDS_MAX = 2_000;
+
+const ID_KEYS = new Set(["id", "docId", "tagId", "fromId", "intoId"]);
+const NULLABLE_ID_KEYS = new Set(["folderId", "parentId"]);
+const CAPS: Record<string, number> = {
+  name: 200,
+  title: 200,
+  key: 256,
+  pinKey: 256,
+  sortKey: 256,
+  query: 200,
+  json: 1000,
+  place: 80,
+  sort: 32,
+  view: 32,
+  group: 32,
+  color: 32,
+};
+/** Channels whose `id` is a new row the renderer mints. */
+const CREATES = new Set([
+  "index.createDoc",
+  "index.createFolder",
+  "index.createTag",
+]);
+
+/** Independent of guard.ts: why an accepted request would be out of bounds. */
+function outOfBounds(
+  channel: LibraryChannel,
+  value: unknown,
+  template: Record<string, unknown>,
+): string | null {
+  const walk = (node: unknown, shape: unknown, path: string): string | null => {
+    if (Array.isArray(node)) {
+      const max = path === "ids" ? SNIPPET_IDS_MAX : ROWS_MAX;
+      if (node.length > max) return `${path}: ${node.length} items`;
+      const keys = node.map((item) =>
+        typeof item === "string"
+          ? item
+          : `${(item as { kind?: string }).kind ?? ""}:${(item as { id?: string }).id}`,
+      );
+      if (new Set(keys).size !== keys.length) return `${path}: duplicates`;
+      const itemShape = (shape as unknown[])[0];
+      for (const item of node) {
+        const problem = walk(item, itemShape, `${path}[]`);
+        if (problem) return problem;
+      }
+      return null;
+    }
+    if (node === null || typeof node !== "object") return null;
+    if (Object.getPrototypeOf(node) !== Object.prototype)
+      return `${path}: not plain`;
+    for (const [key, field] of Object.entries(node)) {
+      if (!Object.hasOwn(shape as object, key))
+        return `${path}.${key}: unknown key`;
+      // An optional key may hold undefined (`opt`): nothing to bound.
+      if (field === undefined) continue;
+      if (ID_KEYS.has(key) || NULLABLE_ID_KEYS.has(key)) {
+        if (field === null && NULLABLE_ID_KEYS.has(key)) continue;
+        if (typeof field !== "string" || !SAFE.test(field))
+          return `${path}.${key}: bad id`;
+        if (
+          key === "id" &&
+          path === "" &&
+          CREATES.has(channel) &&
+          !UUID.test(field)
+        )
+          return `${path}.${key}: new row without a UUID`;
+      }
+      if (key === "linkKey" && !/^[0-9a-f]{32}$/.test(String(field)))
+        return "linkKey: not hex32";
+      if (
+        typeof field === "string" &&
+        CAPS[key] !== undefined &&
+        field.length > CAPS[key]
+      )
+        return `${path}.${key}: ${field.length} characters`;
+      if (
+        key === "kind" &&
+        path.endsWith("[]") &&
+        field !== "doc" &&
+        field !== "folder"
+      )
+        return `${path}.kind: ${String(field)}`;
+      const problem = walk(field, (shape as Record<string, unknown>)[key], key);
+      if (problem) return problem;
+    }
+    return null;
+  };
+  return walk(value, template, "");
+}
+
+/**
+ * A hostile variant of `value`: one change, often at the edges. Values
+ * that throw when read (randomValue's getters) go to the guard as they
+ * are.
+ */
+function mutate(value: unknown, next: () => number): unknown {
+  try {
+    return mutateOnce(value, next);
+  } catch {
+    return value;
+  }
+}
+
+function mutateOnce(value: unknown, next: () => number): unknown {
+  if (Array.isArray(value)) {
+    const pick = Math.floor(next() * 4);
+    if (pick === 0 && value.length > 0) return [...value, value[0]];
+    if (pick === 1 && value.length > 0)
+      return Array.from({ length: ROWS_MAX + 1 }, (_, at) =>
+        typeof value[0] === "string"
+          ? `x-${at}`
+          : { ...(value[0] as object), id: `x-${at}` },
+      );
+    if (pick === 2) return randomValue(next);
+    return value.map((item) => (next() < 0.5 ? mutate(item, next) : item));
+  }
+  if (value !== null && typeof value === "object") {
+    // Maps and class instances go to the guard as they are; only plain
+    // objects are taken apart.
+    if (Object.getPrototypeOf(value) !== Object.prototype) return value;
+    const out: Record<string, unknown> = { ...value };
+    const keys = Object.keys(out);
+    const pick = Math.floor(next() * 5);
+    if (pick === 0 || keys.length === 0)
+      out[next() < 0.5 ? "owner" : "kind"] = "w2";
+    else {
+      const key = keys[Math.floor(next() * keys.length)];
+      if (pick === 1) delete out[key];
+      else out[key] = mutate(out[key], next);
+    }
+    return out;
+  }
+  if (typeof value === "string") {
+    const options = [
+      value.repeat(300),
+      "../etc/passwd",
+      "",
+      value.toUpperCase(),
+      `${value} `,
+      crypto.randomUUID(),
+    ];
+    return options[Math.floor(next() * options.length)];
+  }
+  return randomValue(next);
+}
+
+describe("library guards", () => {
+  test(`fuzz: an accepted library request is in bounds (seed ${SEED})`, () => {
+    const next = rng(SEED + 1);
+    let accepted = 0;
+    let refused = 0;
+    const channels = Object.keys(LIBRARY_OPS) as LibraryChannel[];
+    for (const channel of channels) {
+      const template = TEMPLATES[channel]();
+      expect(calls[channel].req(template)).toBe(true);
+    }
+    for (let round = 0; round < 3_000; round++) {
+      const channel = channels[round % channels.length];
+      const template = TEMPLATES[channel]();
+      let value: unknown = template;
+      const steps = 1 + Math.floor(next() * 3);
+      for (let step = 0; step < steps; step++) value = mutate(value, next);
+      let ok = false;
+      expect(() => {
+        ok = calls[channel].req(value);
+      }).not.toThrow();
+      if (!ok) {
+        refused++;
+        continue;
+      }
+      accepted++;
+      const problem = outOfBounds(channel, value, template);
+      if (problem) throw new Error(`${channel} accepted ${problem}`);
+    }
+    expect(accepted).toBeGreaterThan(0);
+    expect(refused).toBeGreaterThan(accepted);
   });
 });

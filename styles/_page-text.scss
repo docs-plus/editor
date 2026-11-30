@@ -69,11 +69,6 @@ $spacings: (
   }
 }
 
-// Full never docks the outline, so the skeleton never shows its column.
-:root[data-page-width="full"]:not([data-page-style="classic"]) .skeleton-toc {
-  display: none;
-}
-
 /* =====================
      VARIABLES: the Default style, then the spacing knob
      ===================== */

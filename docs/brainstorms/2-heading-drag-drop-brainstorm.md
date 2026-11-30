@@ -64,7 +64,7 @@ Fork the Tiptap drag-handle extension source into the project, then modify it fo
 | Component | Purpose |
 |-----------|---------|
 | `computeSection(doc, headingPos, headingLevel)` | Compute section range: heading → next same-or-higher-level heading (or end of doc) |
-| `canMapDecorations(tr, oldDoc)` + `buildHandleDecos(doc)` | Node decorations with `has-drag-handle` class for CSS styling; shared safety check determines whether `DecorationSet.map()` is safe or a full rebuild is needed |
+| `canMapDecorations(tr, oldDoc)` + `buildHandleDecos(doc)` | Node decorations with `has-drag-handle` class for CSS styling; shared safety check determines whether `DecorationSet.map()` is safe or a full rebuild is needed. **Removed in #196:** no CSS used the class; HeadingDrag keeps no plugin state now |
 | Drop indicator DOM element | Thin horizontal line (2px, brand color) positioned at candidate drop position during drag |
 | Section visual feedback | `heading-section-dragging` class for opacity reduction + lift/shadow on the section being dragged |
 | Custom drag ghost | Notion-style: heading text in a small floating card |
@@ -156,7 +156,7 @@ The handle is a single DOM element created once in `plugin.view()` and destroyed
 
 ### Decoration lifecycle (canMapDecorations optimization)
 
-Node decorations for `has-drag-handle` class (HeadingDrag) and `--hd-size` style (HeadingScale) both use a two-tier `apply` pattern guarded by a shared `canMapDecorations` safety check:
+Node decorations for `has-drag-handle` class (HeadingDrag) and `--hd-size` style (HeadingScale) both use a two-tier `apply` pattern guarded by a shared `canMapDecorations` safety check (HeadingDrag's decoration was removed in #196; HeadingScale still works this way):
 
 1. **No doc change** → return `prev` directly (zero allocation)
 2. **Doc changed, content-only edit** (passes `canMapDecorations` check) → `DecorationSet.map()` (O(log H) position remap)
@@ -180,7 +180,7 @@ The design uses **two complementary UI mechanisms**:
 
 1. **Floating handle element** (from upstream fork) — a single DOM element positioned via `@floating-ui/dom` next to the currently hovered heading. This is the interactive drag affordance. It lives outside contenteditable and follows the mouse as it moves between headings.
 
-2. **Node decorations** (`has-drag-handle` class) — applied to all non-title headings via ProseMirror `Decoration.node()`. These provide CSS hooks for subtle visual cues (e.g. cursor change on hover, heading highlight). They do NOT render the grip icon — the floating handle does that.
+2. **Node decorations** (`has-drag-handle` class) — applied to all non-title headings via ProseMirror `Decoration.node()`. These provide CSS hooks for subtle visual cues (e.g. cursor change on hover, heading highlight). They do NOT render the grip icon — the floating handle does that. **Removed in #196:** no style ever used the hook, and its decoration set was mapped on every edit; only the floating handle remains.
 
 ### Custom drag ghost
 

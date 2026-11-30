@@ -3,7 +3,8 @@ import {
   isValidXUrl,
 } from "@docs.plus/extension-hypermultimedia";
 import type { NodeViewRenderer } from "@tiptap/core";
-import type { Node as PMNode } from "@tiptap/pm/model";
+
+import { applyMediaLayout, element, lucideIcon } from "./stand-in-dom";
 
 /** What the card can show without asking X: the URL itself. */
 export interface XPostLink {
@@ -46,66 +47,12 @@ export function describeXPost(src: unknown): XPostLink | null {
   };
 }
 
-const SVG_NS = "http://www.w3.org/2000/svg";
 /** lucide `external-link`. */
 const EXTERNAL_LINK_PATHS = [
   "M15 3h6v6",
   "M10 14 21 3",
   "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
 ];
-
-function externalLinkIcon(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  for (const [name, value] of Object.entries({
-    viewBox: "0 0 24 24",
-    width: "14",
-    height: "14",
-    fill: "none",
-    stroke: "currentColor",
-    "stroke-width": "2",
-    "stroke-linecap": "round",
-    "stroke-linejoin": "round",
-    "aria-hidden": "true",
-  })) {
-    svg.setAttribute(name, value);
-  }
-  for (const d of EXTERNAL_LINK_PATHS) {
-    const path = document.createElementNS(SVG_NS, "path");
-    path.setAttribute("d", d);
-    svg.append(path);
-  }
-  return svg;
-}
-
-function element<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  el.className = className;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
-
-/** The kit's layout attributes, applied as its own X view applies them. */
-function applyLayout(dom: HTMLElement, attrs: PMNode["attrs"]): void {
-  const style: Record<string, unknown> = {
-    display: attrs.display,
-    float: attrs.float,
-    clear: attrs.clear,
-    margin: attrs.margin,
-    justifyContent: attrs.justifyContent,
-  };
-  for (const [name, value] of Object.entries(style)) {
-    dom.style.setProperty(
-      name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`),
-      value == null ? null : String(value),
-    );
-  }
-  const width = Number(attrs.maxwidth);
-  dom.style.width = Number.isFinite(width) && width > 0 ? `${width}px` : "";
-}
 
 /**
  * A button, not an anchor: the Hyperlink extension takes every click on an
@@ -117,7 +64,7 @@ function openButton(href: string): HTMLButtonElement {
   button.type = "button";
   button.title = href;
   button.dataset.href = href;
-  button.append(externalLinkIcon());
+  button.append(lucideIcon(EXTERNAL_LINK_PATHS));
   button.addEventListener("click", () => {
     window.open(href, "_blank", "noopener,noreferrer");
   });
@@ -159,7 +106,7 @@ export const createXLinkCardView: NodeViewRenderer = ({ node }) => {
   const frame = element("div", "x-link-card__frame");
   dom.append(frame);
   let current = node;
-  applyLayout(dom, current.attrs);
+  applyMediaLayout(dom, current.attrs, "maxwidth");
   renderCard(frame, current.attrs.src);
 
   return {
@@ -169,7 +116,7 @@ export const createXLinkCardView: NodeViewRenderer = ({ node }) => {
       if (next.attrs.src !== current.attrs.src) {
         renderCard(frame, next.attrs.src);
       }
-      applyLayout(dom, next.attrs);
+      applyMediaLayout(dom, next.attrs, "maxwidth");
       current = next;
       return true;
     },

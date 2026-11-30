@@ -27,6 +27,8 @@
  * after a worker restart); main's own content writes (purge, and P2.8's
  * import-into and restore) refuse an open document with `document_open`.
  */
+import { DERIVE_VERSION } from "@/lib/links/derive-version";
+
 import { cloudFolderOf } from "./cloud-folder";
 import {
   type AppendInput,
@@ -102,6 +104,8 @@ export type OpenLibraryOptions = {
   trace?: Trace;
   /** How long without a write counts as idle; default {@link IDLE_MS}. Soak only. */
   idleMs?: number;
+  /** Tests only: this build's `DERIVE_VERSION` (`lib/links/derive-version.ts`). */
+  deriveVersion?: number;
   /** Soak T24b only: called at each statement boundary of a migration. */
   migrationBoundary?: (name: string) => void;
 };
@@ -317,6 +321,12 @@ export class Library {
         if (!status.readOnly) {
           if (!status.uncleanExit) countCleanOpen(db, host, dir);
           writeMeta(db, "unclean_exit", "1");
+          // Format 1 has no derived columns (a format-step test opens one).
+          if (status.formatVersion >= 2)
+            derive.syncDeriveVersion(
+              db,
+              options.deriveVersion ?? DERIVE_VERSION,
+            );
           sweepPartialCopies(host, dir);
         }
       }
@@ -802,6 +812,21 @@ export class Library {
   /** The next document the derive queue should derive, or null. */
   nextStale(): string | null {
     return derive.nextStale(this.conn, (id) => this.holders.has(id));
+  }
+
+  /**
+   * The derive queue's next job (LK4a): a stale document no window holds
+   * and not in `skip` (the queue's failures this session), with its
+   * `head_seq` and content. Null on a read-only library: its `putDerived`
+   * is refused, so a job would be derived for nothing.
+   */
+  nextDerive(skip: readonly string[] = []): derive.DeriveJob | null {
+    if (this.status.readOnly) return null;
+    const skipped = new Set(skip);
+    return derive.nextDeriveJob(
+      this.conn,
+      (id) => this.holders.has(id) || skipped.has(id),
+    );
   }
 
   backlinks(linkKey: string) {

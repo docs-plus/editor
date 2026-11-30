@@ -10,7 +10,9 @@ import { parse } from "yaml";
 // runs on every pull request and in the merge queue, and fails closed.
 
 interface Step {
+  id?: string;
   name?: string;
+  if?: string;
   run?: string;
 }
 
@@ -78,6 +80,45 @@ describe("desktop shell workflow", () => {
     expect(jobs.renderer.if).toBe("needs.changes.outputs.build == 'true'");
     // package needs renderer, so it is skipped with it.
     expect(needsOf(jobs.package)).toContain("renderer");
+  });
+});
+
+// Bot-made pull requests (the docs.plus update) start no workflows, so the
+// update job dispatches every workflow that holds a required check, or the
+// pull request waits on "Desktop shell (gate)" forever (#191).
+describe("docs.plus update", () => {
+  const update = parse(
+    readFileSync(
+      path.resolve(process.cwd(), ".github/workflows/docs-plus-extensions.yml"),
+      "utf8",
+    ),
+  ) as { jobs: Record<string, Job & { permissions?: Record<string, string> }> };
+  const { pr } = update.jobs;
+  const steps = pr.steps ?? [];
+  const publish = steps.find((step) => step.id === "publish");
+  const dispatch = steps.find((step) => step.run?.includes("gh workflow run"));
+
+  it("starts CI and the desktop shell on its branch", () => {
+    // workflow_dispatch needs actions: write.
+    expect(pr.permissions?.actions).toBe("write");
+    for (const file of ["ci.yml", "desktop-shell.yml"]) {
+      expect(dispatch?.run).toContain(
+        `gh workflow run ${file} --ref "$UPDATE_BRANCH"`,
+      );
+    }
+  });
+
+  // An open update PR with someone else's commits is left alone (exit 0):
+  // no push, so no daily CI and 3-OS build on a branch the job didn't move.
+  it("starts them only after it pushed the branch", () => {
+    const script = publish?.run ?? "";
+    const leftAlone = script.indexOf("not overwriting it");
+    const push = script.indexOf("git_auth push");
+    const pushed = script.indexOf('echo "pushed=true" >> "$GITHUB_OUTPUT"');
+    expect(leftAlone).toBeGreaterThan(-1);
+    expect(push).toBeGreaterThan(leftAlone);
+    expect(pushed).toBeGreaterThan(push);
+    expect(dispatch?.if).toBe("steps.publish.outputs.pushed == 'true'");
   });
 });
 

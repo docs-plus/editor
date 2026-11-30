@@ -40,6 +40,23 @@ export const uuid: Guard<string> = guard(
   (value) => typeof value === "string" && UUID_PATTERN.test(value),
 );
 
+const SAFE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+/**
+ * A library row id (document, folder or tag): what the engine accepts
+ * (`SAFE_ID`), safe in SQL, file names and logs. New rows a renderer
+ * creates are UUIDs ({@link uuid}); rows made by imports or older code
+ * may be any safe id.
+ */
+export const safeId: Guard<string> = guard(
+  (value) => typeof value === "string" && SAFE_ID_PATTERN.test(value),
+);
+
+/** 32 lowercase hex characters (a `docs.link_key`). */
+export const hex32: Guard<string> = guard(
+  (value) => typeof value === "string" && /^[0-9a-f]{32}$/.test(value),
+);
+
 /** A safe integer in `[min, max]`. */
 export const int = (
   min = 0,
@@ -82,6 +99,10 @@ export const none: Guard<null | undefined> = guard(
   (value) => value === null || value === undefined,
 );
 
+/** `null` or a value `inner` accepts (never `undefined`). */
+export const nullable = <T>(inner: Guard<T>): Guard<T | null> =>
+  guard((value) => value === null || inner(value));
+
 /** An array of at most `max` items, each passing `item`. */
 export const arr = <T>(item: Guard<T>, max: number): Guard<T[]> =>
   guard(
@@ -90,6 +111,25 @@ export const arr = <T>(item: Guard<T>, max: number): Guard<T[]> =>
       value.length <= max &&
       value.every((entry) => item(entry)),
   );
+
+/**
+ * An array `inner` accepts whose items' keys are all different (a move
+ * that names one row twice is refused, not merged).
+ */
+export const unique = <T>(
+  inner: Guard<T[]>,
+  keyOf: (item: T) => string,
+): Guard<T[]> =>
+  guard((value) => {
+    if (!inner(value)) return false;
+    const seen = new Set<string>();
+    for (const item of value as T[]) {
+      const key = keyOf(item);
+      if (seen.has(key)) return false;
+      seen.add(key);
+    }
+    return true;
+  });
 
 type Shape = Record<string, Guard<unknown>>;
 

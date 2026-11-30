@@ -109,7 +109,8 @@ test("D-A12: the worker opens node:sqlite with WAL and the protocol serves the e
   const appended = await page.evaluate(async () => {
     const created = await (
       window as unknown as { tinydocy: Bridge }
-    ).tinydocy.invoke("index.create", {
+    ).tinydocy.invoke("index.createDoc", {
+      id: crypto.randomUUID(),
       title: "WAL",
     });
     const docId = (created.value as { id: string }).id;
@@ -191,7 +192,10 @@ test("the typed bridge round-trips a document and enforces the contract", async 
   const page = await firstPage(current.app);
   const result = await page.evaluate(async () => {
     const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
-    const created = await t.invoke("index.create", { title: "Bridge" });
+    const created = await t.invoke("index.createDoc", {
+      id: crypto.randomUUID(),
+      title: "Bridge",
+    });
     const docId = (created.value as { id: string }).id;
     const opened = await t.invoke("doc.open", { docId });
     const appended = await t.invoke("doc.append", {
@@ -256,7 +260,10 @@ test("opening a document already open in another window focuses that window", as
     for (const title of ["A", "B"]) {
       const created = await (
         window as unknown as { tinydocy: Bridge }
-      ).tinydocy.invoke("index.create", { title });
+      ).tinydocy.invoke("index.createDoc", {
+        id: crypto.randomUUID(),
+        title,
+      });
       ids.push((created.value as { id: string }).id);
     }
     return ids;
@@ -355,6 +362,30 @@ test("a first-launch link to a document the library lacks opens one plain window
   expect(created.map((e) => e.forDoc)).toEqual([false]);
 });
 
+test("a share deep link is accepted with its server kept, and a malformed one refused (S5b)", async () => {
+  // Joining is P4.5: until then an accepted share link only brings the
+  // app forward. One URL per launch, as the OS delivers it.
+  const share = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b";
+  const fragment = "#e=AAECAwQFBgcICQoLDA0ODw";
+  for (const [link, accepted] of [
+    [`tinydocy://open?server=tiny.docs.plus&id=${share}${fragment}`, 1],
+    [`tinydocy://open?server=self.example:8443&id=${share}${fragment}`, 1],
+    [`tinydocy://open?server=tiny.docs.plus&id=not-a-uuid${fragment}`, 0],
+  ] as const) {
+    const run = await runOnce([link]);
+    if (run.code !== 0) console.log(run.stderr.slice(-2000));
+    expect(run.code).toBe(0);
+    expect(run.events.find((e) => e.event === "argv_accepted")?.count).toBe(
+      accepted,
+    );
+    expect(run.events.some((e) => e.event === "argv_refused")).toBe(
+      accepted === 0,
+    );
+    const created = run.events.filter((e) => e.event === "window_created");
+    expect(created.map((e) => e.forDoc)).toEqual([false]);
+  }
+});
+
 test("navigation, window.open and bad argv from a second instance are refused", async () => {
   const dir = mkdtempSync(join(tmpdir(), "tinydocy-argv-"));
   const goodFile = join(dir, "notes.md");
@@ -428,7 +459,7 @@ test("navigation, window.open and bad argv from a second instance are refused", 
   expect(flushed.ok).toBe(true);
 });
 
-test("the editor runs under the strict CSP, and no spellcheck dictionary is downloaded", async () => {
+test("the editor runs under the strict CSP, and spellcheck downloads nothing", async () => {
   current = await launch();
   const { app } = current;
   const page = await firstPage(app);
@@ -443,10 +474,23 @@ test("the editor runs under the strict CSP, and no spellcheck dictionary is down
   console.log(`[csp] ${process.platform}`, JSON.stringify(violations));
   // Remote images stay placeholders until the user loads them (D10).
   expect(violations.filter((v) => !/^img-src https?:$/.test(v))).toEqual([]);
-  const spellcheck = events.filter((e) => e.event.startsWith("spellcheck_"));
+  // #100: on Linux the bundled dictionary loads (macOS and Windows use the
+  // OS spellchecker and log nothing).
+  if (process.platform === "linux")
+    await waitForEvent(
+      app,
+      "spellcheck_dictionary_ready",
+      (e) => e.language === "en-US",
+      10_000,
+    );
+  const spellcheck = (await diagnostics(app)).filter((e) =>
+    e.event.startsWith("spellcheck_"),
+  );
   console.log(`[spellcheck] ${process.platform}`, JSON.stringify(spellcheck));
-  // Not even an attempt (#100), and no configuration step failed.
-  expect(spellcheck).toEqual([]);
+  // Not even a download attempt, no failed copy and no failed step.
+  expect(
+    spellcheck.filter((e) => e.event !== "spellcheck_dictionary_ready"),
+  ).toEqual([]);
 });
 
 test("#106: quit with unsynced edits and a vetoing beforeunload exits within budget", async () => {

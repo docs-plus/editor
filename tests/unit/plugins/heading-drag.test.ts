@@ -1,101 +1,61 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 
-import { buildHandleDecos } from "@/extensions/heading-drag/helpers/drag-helpers";
-import { createTestEditor } from "@/tests/helpers/create-test-editor";
+import { Editor, type Extension } from "@tiptap/core";
 
-describe("buildHandleDecos (HeadingDrag)", () => {
-  it("single heading (title only): empty DecorationSet", () => {
-    const editor = createTestEditor({
-      content: {
-        type: "doc",
-        content: [
-          {
-            type: "heading",
-            attrs: { level: 1 },
-            content: [{ type: "text", text: "Title" }],
-          },
-        ],
-      },
-    });
+import { HeadingDrag, headingDragPluginKey } from "@/extensions/heading-drag";
+import { DEFAULT_EXTENSIONS } from "@/tests/helpers/create-test-editor";
 
-    const decos = buildHandleDecos(editor.state.doc);
-    expect(decos.find().length).toBe(0);
-    editor.destroy();
+const CONTENT = {
+  type: "doc",
+  content: [
+    {
+      type: "heading",
+      attrs: { level: 1 },
+      content: [{ type: "text", text: "Title" }],
+    },
+    {
+      type: "heading",
+      attrs: { level: 2 },
+      content: [{ type: "text", text: "Section A" }],
+    },
+    { type: "paragraph", content: [{ type: "text", text: "Content" }] },
+  ],
+};
+
+let host: HTMLElement;
+let editor: Editor | null = null;
+
+afterEach(() => {
+  editor?.destroy();
+  editor = null;
+  host.remove();
+});
+
+function mountEditor(): Editor {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  return new Editor({
+    element: host,
+    content: CONTENT,
+    extensions: [...DEFAULT_EXTENSIONS, HeadingDrag] as Extension[],
+  });
+}
+
+describe("HeadingDrag", () => {
+  it("keeps no plugin state, so edits cost it nothing", () => {
+    editor = mountEditor();
+    const plugin = headingDragPluginKey.get(editor.state);
+    expect(plugin).toBeDefined();
+    expect(plugin?.spec.state).toBeUndefined();
+    expect(plugin?.spec.props?.decorations).toBeUndefined();
   });
 
-  it("multiple headings: one decoration per heading except title (pos > 0)", () => {
-    const editor = createTestEditor({
-      content: {
-        type: "doc",
-        content: [
-          {
-            type: "heading",
-            attrs: { level: 1 },
-            content: [{ type: "text", text: "Title" }],
-          },
-          {
-            type: "heading",
-            attrs: { level: 2 },
-            content: [{ type: "text", text: "Section A" }],
-          },
-          { type: "paragraph", content: [{ type: "text", text: "Content" }] },
-          {
-            type: "heading",
-            attrs: { level: 2 },
-            content: [{ type: "text", text: "Section B" }],
-          },
-        ],
-      },
-    });
-
-    const doc = editor.state.doc;
-    const decos = buildHandleDecos(doc);
-    const found = decos.find();
-
-    let headingCount = 0;
-    doc.forEach((node, pos) => {
-      if (node.type.name === "heading" && pos > 0) headingCount++;
-    });
-
-    expect(found.length).toBe(headingCount);
-    expect(headingCount).toBe(2);
+  it("mounts one handle beside the editor and removes it on destroy", () => {
+    editor = mountEditor();
+    expect(host.querySelectorAll(".heading-drag-wrapper")).toHaveLength(1);
+    expect(host.querySelector(".heading-drag-handle")).not.toBeNull();
     editor.destroy();
-  });
-
-  it("document with headings and paragraphs: only headings (except title) get decorations", () => {
-    const editor = createTestEditor({
-      content: {
-        type: "doc",
-        content: [
-          {
-            type: "heading",
-            attrs: { level: 1, "data-toc-id": "title" },
-            content: [{ type: "text", text: "Title" }],
-          },
-          {
-            type: "heading",
-            attrs: { level: 2, "data-toc-id": "sec-a" },
-            content: [{ type: "text", text: "Section A" }],
-          },
-          { type: "paragraph", content: [{ type: "text", text: "Content A" }] },
-          {
-            type: "heading",
-            attrs: { level: 3, "data-toc-id": "sec-a1" },
-            content: [{ type: "text", text: "Subsection A1" }],
-          },
-          {
-            type: "heading",
-            attrs: { level: 2, "data-toc-id": "sec-b" },
-            content: [{ type: "text", text: "Section B" }],
-          },
-        ],
-      },
-    });
-
-    const decos = buildHandleDecos(editor.state.doc);
-    const found = decos.find();
-
-    expect(found.length).toBe(3);
-    editor.destroy();
+    editor = null;
+    expect(host.querySelector(".heading-drag-wrapper")).toBeNull();
   });
 });
