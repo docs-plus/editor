@@ -9,6 +9,21 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Phones M27: tablets with a trackpad or hardware keyboard (dark)
+
+#### Added
+
+- **`NEXT_PUBLIC_TABLET_INPUT`** (build time, off by default; phones and
+  tablets design §5.10, PR M27): on a touch-first device, a trackpad
+  hover shows tooltips (a finger never does), and shortcut glyphs appear
+  in menus after the first ⌘, Ctrl or Alt key press. The listener is in
+  the app shell, not the editor chunk.
+- **Tests:** the toolbar ladder spec sweeps real iPad sizes in both
+  orientations (simplified toolbar off and on) and checks iPad mini
+  portrait gets the phone bar; `text-scale-measure.spec.ts` records the
+  OS text scale and 200% zoom measurements. Android's `text-scale` meta
+  stays out of v1: the touch row overflows at 130% (768 px) and at 200%.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
