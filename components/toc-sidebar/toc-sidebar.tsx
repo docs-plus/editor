@@ -60,12 +60,15 @@ interface TocSidebarProps {
   onNavigate?: () => void;
 }
 
-function filterItemsByFoldState(
+export function filterItemsByFoldState(
   items: TableOfContentData,
   foldedIds: Set<string>,
 ): { visible: TableOfContentData; foldableIds: Set<string> } {
   const visible: TableOfContentData = [];
   const foldableIds = new Set<string>();
+  // A heading without an id (stored without one) is never listed: dnd-kit
+  // throws on a null sortable id.
+  items = items.filter((item) => item.id);
 
   for (let i = 0; i < items.length; i++) {
     if (i === 0) continue;
