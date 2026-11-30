@@ -1,14 +1,20 @@
-import { afterEach, describe, expect, it, mock, vi } from "bun:test";
+import { afterAll, afterEach, describe, expect, it, vi } from "bun:test";
 
-import * as analyticsConfig from "@/lib/analytics-config";
+import {
+  parseMeasurementId,
+  resolveMeasurementId,
+} from "@/lib/analytics-config";
+import { snapshotEnv } from "@/tests/helpers/env-snapshot";
+import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
 
-const { parseMeasurementId, resolveMeasurementId } = analyticsConfig;
-
-mock.module("@/lib/analytics-config", () => ({
-  ...analyticsConfig,
-  GA_MEASUREMENT_ID: "G-TEST1234",
-}));
-// Loaded after the mock: static imports are hoisted above `mock.module`.
+// A production web build with GA configured, read at import time. Env and
+// a fresh copy, not `mock.module`: a module mock outlives this file and
+// would hand later files (tests/unit/analytics) this ID.
+const restoreEnv = snapshotEnv(["NODE_ENV", "NEXT_PUBLIC_GA_MEASUREMENT_ID"]);
+Object.assign(process.env, {
+  NODE_ENV: "production",
+  NEXT_PUBLIC_GA_MEASUREMENT_ID: "G-TEST1234",
+});
 const {
   bucketPeers,
   hasPrivacySignal,
@@ -19,7 +25,10 @@ const {
   saveConsent,
   trackEvent,
   trackPageView,
-} = await import("@/lib/analytics");
+} = await importFresh<typeof import("@/lib/analytics")>("@/lib/analytics");
+restoreEnv();
+
+afterAll(resetModules);
 
 type TestNavigator = Partial<Navigator & { globalPrivacyControl: boolean }>;
 const fakeNavigator = (fields: TestNavigator) => fields as Navigator;

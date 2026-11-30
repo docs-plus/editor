@@ -9,13 +9,18 @@
 
 import { join } from "node:path";
 
+import { loadEnvConfig } from "@next/env";
+
 import { buildBootScript } from "@/lib/prefs/boot-script";
 
 import { checkDesktopExport } from "./desktop-export";
 
 async function main(): Promise<number> {
-  // One env for the build and for the boot script it must inline (the
-  // script inlines NEXT_PUBLIC_REMEMBER_CHOICES at build time).
+  // One env for the build and for the checks on its output: the boot
+  // script inlines NEXT_PUBLIC_REMEMBER_CHOICES, and the GA ID check must
+  // see an ID that `next build` reads from `.env.production` or
+  // `.env.local`, not only one in the shell.
+  loadEnvConfig(process.cwd(), false, { info: () => {}, error: console.error });
   const env: Record<string, string | undefined> = {
     ...process.env,
     NEXT_PUBLIC_APP_TARGET: "desktop",
@@ -29,6 +34,7 @@ async function main(): Promise<number> {
 
   const problems = checkDesktopExport(join(process.cwd(), "out"), {
     bootScript: buildBootScript(env.NEXT_PUBLIC_REMEMBER_CHOICES !== "0"),
+    gaMeasurementId: env.NEXT_PUBLIC_GA_MEASUREMENT_ID,
   });
   for (const problem of problems) console.error(`[desktop-export] ${problem}`);
   if (problems.length > 0) return 1;

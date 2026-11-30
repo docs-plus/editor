@@ -113,6 +113,35 @@ describe("checkDesktopExport", () => {
     ]);
   });
 
+  it("reports analytics in any page, chunk, RSC payload or stylesheet (OF1)", () => {
+    validExport();
+    write(
+      "out/_next/static/chunks/c.js",
+      'src:"https://www.googletagmanager.com/gtag/js?id="',
+    );
+    write("out/_next/static/chunks/d.js", 'f:"G-OFTEST1234"');
+    write("out/_next/static/chunks/e.css", "url(https://analytics.google.com)");
+    write("out/about.html", `${PAGE}https://region1.google-analytics.com`);
+    write("out/about/__next.about.__PAGE__.txt", '"G-OFTEST1234"');
+    expect(
+      checkDesktopExport(join(root, "out"), {
+        gaMeasurementId: "G-OFTEST1234",
+      }).sort(),
+    ).toEqual([
+      `${join("_next", "static", "chunks", "c.js")} names googletagmanager.com`,
+      `${join("_next", "static", "chunks", "d.js")} has the GA measurement ID`,
+      `${join("_next", "static", "chunks", "e.css")} names analytics.google.com`,
+      "about.html names google-analytics.com",
+      `${join("about", "__next.about.__PAGE__.txt")} has the GA measurement ID`,
+    ]);
+    // An invalid or unset ID is no marker, so it can't flag random text.
+    expect(
+      checkDesktopExport(join(root, "out"), { gaMeasurementId: "" }),
+    ).not.toContain(
+      `${join("_next", "static", "chunks", "d.js")} has the GA measurement ID`,
+    );
+  });
+
   it("reports the Windows segment layout (#103)", () => {
     validExport();
     write("out/about/__next.about/__PAGE__.txt", "");
