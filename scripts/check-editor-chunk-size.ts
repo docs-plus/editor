@@ -30,12 +30,12 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * The D23 editor-chunk ledger (desktop details spec §1 rule 5): every line
  * the desktop, library and v1 feature work may add to this chunk, each
  * measured in its PR. While D41's conditional 80 B undo line is
- * unconfirmed the total is 2,260 B (1,580 B, plus P2.1c's 275 B sandbox
+ * unconfirmed the total is 2,266 B (1,580 B, plus P2.1c's 275 B sandbox
  * DocSession line, K14, #134's 198 B status-chip boundary line,
  * P2.12's 152 B Markdown paste hook and the bubble and quick insert
  * work's 26 B, owner-approved 2026-11-22, P2.9c-2's 11 B page
- * controls, OF2's 14 B and P2.9b's 4 B); if spike M18 confirms it, this
- * becomes 2,340 B with no further approval. P4.10's
+ * controls, OF2's 14 B, P2.8b's 6 B outline guard and P2.9b's 4 B); if
+ * spike M18 confirms it, this becomes 2,346 B with no further approval. P4.10's
  * 420 B line (in the details spec) is added by its own PR.
  *
  * Lines (gz): P2.2 no-provider + `WriteGate` + decoration host 300 (294
@@ -56,7 +56,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * (measured 80316bf 394,540 → 394,554 B), P2.9b Settings 4 (no editor
  * code: the editor's loader list names the Page popover chunk, whose
  * content hash changed when the panel took Settings' `scope`; measured
- * bcaf3d6 394,550 → 394,554 B, clean builds).
+ * 394,555 → 394,559 B over #203 at d8c0ccf, clean builds).
  *
  * #168 security allowlist: +145 B (84a9458 → +16,130 B; #168 → +16,275 B).
  * A security exemption, coordinator-approved 2026-11-22, outside the
@@ -71,7 +71,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - LK1 `linkHost` pass-through: −3 B of its 60 B line (1e535b4 →
  *   +16,527 B; LK1 → +16,524 B; `DocumentEditor` spreads its props).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 2_262;
+export const EDITOR_CHUNK_LEDGER_BYTES = 2_266;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
