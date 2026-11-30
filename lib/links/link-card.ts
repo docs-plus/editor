@@ -328,6 +328,7 @@ function renderBody(
 }
 
 function footerButton(
+  action: "open" | "copy" | "more",
   className: string,
   iconName: CardIconName,
   label: string,
@@ -336,6 +337,8 @@ function footerButton(
 ): HTMLButtonElement {
   const button = element("button", `doc-link-card-btn ${className}`);
   button.type = "button";
+  // What focus restore looks a rebuilt control up by.
+  button.dataset.action = action;
   if (!tabbable) button.tabIndex = -1;
   button.append(icon(iconName));
   if (withText) button.append(element("span", "", label));
@@ -475,7 +478,13 @@ function createMenu(
     close(false);
   };
   card.addEventListener("pointerdown", onPointerDown);
-  return { menu, isOpen, close };
+  return {
+    menu,
+    isOpen,
+    close,
+    /** Removes the card listener (a rebuilt footer makes a new menu). */
+    dispose: () => card.removeEventListener("pointerdown", onPointerDown),
+  };
 }
 
 /**
@@ -520,19 +529,22 @@ export function createLinkCard(
   let menuApi: ReturnType<typeof createMenu> | null = null;
 
   const tooltips: (() => void)[] = [];
-  detach.push(() => {
+  const dropFooter = () => {
     for (const off of tooltips.splice(0)) off();
-  });
-  const buildFooter = () => {
-    for (const off of tooltips.splice(0)) off();
-    row.replaceChildren();
+    menuApi?.dispose();
     menuApi?.menu.remove();
     menuApi = null;
+  };
+  detach.push(dropFooter);
+  const buildFooter = () => {
+    dropFooter();
+    row.replaceChildren();
     const state = model.state.state;
     const opens = state === "resolves" || state === "in_trash";
     const tabbable = dialog;
     if (opens || state === "here") {
       const primary = footerButton(
+        "open",
         "is-primary",
         "arrow-up-right",
         opens ? "Open" : "Go to Section",
@@ -543,6 +555,7 @@ export function createLinkCard(
       if (dialog) primary.dataset.popoverAutofocus = "";
       row.append(primary);
       const copy = footerButton(
+        "copy",
         "is-icon is-copy",
         "copy",
         "Copy Link",
@@ -556,6 +569,7 @@ export function createLinkCard(
     const groups = menuGroups(model, handlers, options.editable);
     if (groups.length > 0) {
       const more = footerButton(
+        "more",
         "is-icon is-more",
         "ellipsis",
         "More link actions",
@@ -580,10 +594,21 @@ export function createLinkCard(
   card.append(footer);
   buildFooter();
 
-  // Esc: the menu first (its own handler), then the card.
-  card.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !menuApi?.isOpen()) handlers.dismiss?.();
-  });
+  // Esc peels one layer at a time (§4.5a): a showing tooltip, then the
+  // menu (its own handler, which runs first and stops the key), then the
+  // card.
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    if (document.querySelector(".floating-tooltip.visible")) {
+      hideTooltip();
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (!menuApi?.isOpen()) handlers.dismiss?.();
+  };
+  card.addEventListener("keydown", onKeyDown);
+  detach.push(() => card.removeEventListener("keydown", onKeyDown));
 
   return {
     element: card,
@@ -597,15 +622,15 @@ export function createLinkCard(
       // ⋯'s contents can change (Use Current Title appears once the
       // details arrive); rebuild it only then, and not while it is open.
       if (currentTitleFor(model) !== null && !hadTitle && !menuApi?.isOpen()) {
-        const focused = row.contains(document.activeElement)
-          ? (document.activeElement as HTMLElement).className
-          : null;
+        const focused =
+          document.activeElement instanceof HTMLElement &&
+          row.contains(document.activeElement)
+            ? document.activeElement.dataset.action
+            : undefined;
         buildFooter();
         if (focused) {
           row
-            .querySelector<HTMLElement>(
-              `.${focused.trim().split(/\s+/).join(".")}`,
-            )
+            .querySelector<HTMLElement>(`[data-action="${focused}"]`)
             ?.focus({ preventScroll: true });
         }
       }

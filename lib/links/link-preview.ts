@@ -16,11 +16,15 @@ import {
   type PreviewHyperlinkOptions,
   previewHyperlinkPopover,
 } from "@docs.plus/extension-hyperlink";
-import type { Editor } from "@tiptap/core";
 
 import { isOurScheme } from "@/lib/links/doc-link";
 import { createLinkCard, type LinkDetails } from "@/lib/links/link-card";
-import { removeLinkAt, replaceLinkText } from "@/lib/links/link-edits";
+import { LINK_COPY } from "@/lib/links/link-copy";
+import {
+  removeLinkAt,
+  replaceLinkText,
+  returningFocus,
+} from "@/lib/links/link-edits";
 import { hereHeading, linkTextOf } from "@/lib/links/link-hovercard";
 import type { LinkState } from "@/lib/links/resolve";
 
@@ -36,6 +40,8 @@ export interface LinkPopoverDeps {
   moreDetails?(state: LinkState): Promise<LinkDetails | null>;
   /** Brings a document back from the Trash. */
   restore?(docId: string): void;
+  /** Says what happened when there is nothing to show (the link is gone). */
+  announce?(message: string): void;
 }
 
 type Popovers = NonNullable<HyperlinkOptions["popovers"]>;
@@ -51,8 +57,15 @@ export function docLinkPreview(
   const href = options.attrs.href ?? "";
   const state = deps.resolve(href) ?? ({ state: "invalid" } as const);
   const close = () => getDefaultController().close();
-  const refocus = (target: Editor) => {
-    if (!target.isDestroyed) target.view.focus();
+  // Every action closes the card; focus in it goes back to the editor.
+  const act = (run: () => unknown) => {
+    void returningFocus(card.element, editor, () => {
+      close();
+      return run();
+    });
+  };
+  const edited = (done: boolean) => {
+    if (!done) deps.announce?.(LINK_COPY.linkGone);
   };
   const details = (): LinkDetails | null => {
     if (state.state === "here") {
@@ -68,37 +81,23 @@ export function docLinkPreview(
   const card = createLinkCard(
     { state, linkText: link ? linkTextOf(link) : "", details: details() },
     {
-      open: (newTab) => {
-        close();
-        deps.follow(href, newTab);
-      },
+      open: (newTab) => act(() => deps.follow(href, newTab)),
       copy: () => {
         const copy =
           deps.copyText ?? ((text) => navigator.clipboard.writeText(text));
-        void copy(href).then(close, close);
+        act(() => copy(href).catch(() => {}));
       },
       restore:
         state.state === "in_trash" && deps.restore
-          ? () => {
-              close();
-              deps.restore?.(state.docId);
-            }
+          ? () => act(() => deps.restore?.(state.docId))
           : undefined,
       useCurrentTitle:
         editable && link
-          ? (title) => {
-              close();
-              replaceLinkText(editor, link, title);
-              refocus(editor);
-            }
+          ? (title) => act(() => edited(replaceLinkText(editor, link, title)))
           : undefined,
       removeLink:
         editable && link
-          ? () => {
-              close();
-              removeLinkAt(editor, link);
-              refocus(editor);
-            }
+          ? () => act(() => edited(removeLinkAt(editor, link)))
           : undefined,
     },
     { mode: "dialog", editable },

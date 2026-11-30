@@ -150,6 +150,9 @@ test("the hover card's Use Current Title rewrites the hovered link", async ({
   await card.getByRole("button", { name: "More link actions" }).click();
   await card.getByRole("menuitem", { name: "Use Current Title" }).click();
   await expect(card).toHaveCount(0);
+  // Focus was in the card's menu: it goes back to the editor, never to
+  // <body>, so the next keystroke lands in the document.
+  await expect(editor(page)).toBeFocused();
   // The heading's current text, still a link to the same place.
   const rewritten = editor(page).locator("a", { hasText: /^Travel$/ });
   await expect(rewritten).toHaveCount(1);
