@@ -12,8 +12,8 @@
  * The library port's calls are `index.<op>`, one per storage op that
  * `RpcLibraryIndex` sends (P2.6e `LibraryOp`), with the op's own argument
  * shape: main checks the guard and forwards the arguments unchanged
- * ({@link LIBRARY_CHANNELS}). Later PRs add `dialog.*`, `prefs.*` and
- * `asset.*` here, each with its guard.
+ * ({@link LIBRARY_CHANNELS}). P2.6b adds `asset.*`; later PRs add
+ * `dialog.*` and `prefs.*` here, each with its guard.
  */
 import { RENDERER_ORIGINS } from "./doc-origins";
 import type { ErrorCode, IpcResult } from "./errors";
@@ -23,6 +23,7 @@ import {
   bytes,
   type Guard,
   hex32,
+  hex64,
   type Infer,
   int,
   isoDate,
@@ -37,6 +38,9 @@ import {
   uuid,
 } from "./guard";
 import {
+  ASSET_MIME_TYPES,
+  MAX_ASSET_BYTES,
+  MAX_ASSET_HASHES,
   MAX_BATCH_BYTES,
   MAX_BUILD_ID_LENGTH,
   MAX_DERIVE_SKIP,
@@ -547,6 +551,40 @@ export type DeriveJobResult = {
   updates: Uint8Array[];
 } | null;
 
+/** How an image a renderer stores arrived (`blobs.origin`): import and fetch are main's. */
+export const ASSET_RENDERER_ORIGINS = ["insert", "migration"] as const;
+
+/**
+ * The image store (P2.6b; image store spec §3.2). Main checks the window
+ * holds `docId` (put, recount); the guard caps the size and allows only the
+ * four stored types; the worker sniffs the magic bytes and recomputes the
+ * SHA-256, refusing a mismatch with the renderer's `hex` (`invalid_image`).
+ * Bytes are read back through `app://tinydocy/_asset/<hex>`, never IPC.
+ */
+const assetCalls = {
+  /** Stores an image durably; insert the node only after it answers. */
+  "asset.put": {
+    req: obj({
+      docId: uuid,
+      bytes: bytes(MAX_ASSET_BYTES),
+      mime: oneOf(ASSET_MIME_TYPES),
+      hex: hex64,
+      origin: oneOf(ASSET_RENDERER_ORIGINS),
+    }),
+    res: {} as { hex: string },
+  },
+  /** Which of `hexes` are stored with their bytes, in the order given. */
+  "asset.has": {
+    req: obj({ hexes: arr(hex64, MAX_ASSET_HASHES) }),
+    res: [] as string[],
+  },
+  /** The document's full set of referenced images, at compaction and close. */
+  "asset.recount": {
+    req: obj({ docId: uuid, hexes: arr(hex64, MAX_ASSET_HASHES) }),
+    res: null,
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
 /** renderer → main (`ipcRenderer.invoke`). `res` documents the result type. */
 export const calls = {
   /** First call from every window: build check, and which document it is for. */
@@ -653,6 +691,7 @@ export const calls = {
     }),
     res: null,
   },
+  ...assetCalls,
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;

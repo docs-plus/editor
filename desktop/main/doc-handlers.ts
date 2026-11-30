@@ -423,6 +423,41 @@ function createRawHandlers(
       files ? files.reveal(windowId, args) : fail("forbidden"),
     ),
 
+    // Images (P2.6b): the guard capped size and type; the worker sniffs and
+    // rehashes before anything is written. A put and a recount are content
+    // writes behind the holder check, like `doc.append`; `has` is a read any
+    // window may make, so it spends the window's budget by hash count.
+    "asset.put": typed(
+      "asset.put",
+      async (windowId, { docId, bytes, mime, hex, origin }) => {
+        const refused = requireHolder(docId, windowId);
+        if (refused) return refused;
+        return forward(() =>
+          call("putAsset", {
+            owner: ownerOf(windowId),
+            input: { docId, bytes, mime, hex, origin },
+          }),
+        );
+      },
+    ),
+
+    "asset.has": typed("asset.has", async (windowId, { hexes }) =>
+      budgeted(windowId, Math.max(1, hexes.length), (meter) =>
+        forward(() => call("hasAssets", { hexes }, meter)),
+      ),
+    ),
+
+    "asset.recount": typed(
+      "asset.recount",
+      async (windowId, { docId, hexes }) => {
+        const refused = requireHolder(docId, windowId);
+        if (refused) return refused;
+        return forward(() =>
+          call("recountAssets", { docId, owner: ownerOf(windowId), hexes }),
+        );
+      },
+    ),
+
     "doc.flush": typed("doc.flush", async (windowId) =>
       budgeted(windowId, 1, (meter) => forward(() => call("flush", {}, meter))),
     ),

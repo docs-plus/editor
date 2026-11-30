@@ -107,3 +107,18 @@ export const DERIVE_BUDGET_WINDOW_MS = 10_000;
 export const DERIVE_CALL_TIMEOUT_MS = 30_000;
 /** The window running the queue loses it after this long without a call, if another window asks. */
 export const DERIVE_LEASE_IDLE_MS = 15_000;
+
+// ── Images (P2.6b; image store spec §2.2). Mirrors `lib/assets/limits.ts`
+// (this folder imports nothing outside itself; a unit test compares them).
+
+/** One stored image (`MAX_ASSET_BYTES`). */
+export const MAX_ASSET_BYTES = 2 * 1024 * 1024;
+/** The four stored types (`ASSET_MIME_TYPES`): never SVG. */
+export const ASSET_MIME_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+] as const;
+/** Hashes in one `asset.has` or `asset.recount` (a document's images). */
+export const MAX_ASSET_HASHES = 10_000;

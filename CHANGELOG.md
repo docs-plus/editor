@@ -9,6 +9,53 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop P2.6b: images in the library's asset store
+
+Images in desktop documents are stored once, as files beside the library,
+and the document keeps only an `asset:sha256-…` reference (image store
+spec §3.2, §3.4). Desktop only: the web sandbox keeps inline images.
+
+#### Added
+
+- **Storage:** the worker keeps image bytes as immutable, content-addressed
+  files under `<library>/assets/<ab>/<hex>` (mode 0600), indexed by format
+  2's `blobs` and `doc_blobs` rows. Every write goes temp file → fsync →
+  rename → folder fsync, and only then the rows, so a document never
+  references bytes that aren't on disk. Interrupted writes are swept when
+  the library opens, orphan files after a day, and unreferenced images 30
+  days after their last reference was dropped, in a once-a-day idle job,
+  and never while any stored snapshot or update still names the image
+  (an undo after a recount, a crash). Duplicating a document keeps every
+  live image of the source, a just-inserted one included. An unclean exit
+  also samples asset rows for missing files.
+- **IPC:** `asset.put`, `asset.has` and `asset.recount`. The guards cap an
+  image at 2 MiB and allow only PNG, JPEG, WebP and GIF; main checks the
+  window holds the document; the worker sniffs the magic bytes and
+  recomputes the SHA-256, refusing a mismatch with the renderer's.
+- **Protocol:** `app://tinydocy/_asset/<hex>` serves a stored image from
+  disk with its sniffed type, `nosniff` and immutable caching. Only 64
+  lowercase hex characters match; links and anything else are 404.
+- **Editor:** pasted, dropped and picked images in desktop documents are
+  stripped of metadata, stored, then inserted (up to 10 at a time, 20 MB
+  each before preparing). They render from the app origin, with no `blob:`
+  URL. References are recounted from each stored state (when the document
+  opens and at each compaction, never from unsaved edits), and an image
+  this window stored stays counted until a stored state includes it, so a
+  crash between storing and saving never leads GC to an image a document
+  uses. A failed save
+  says why ("Couldn't save this image (the disk is full). It wasn't
+  added.").
+- **Tests:** the `BlobStore` contract (with the GC property test) on the
+  engine, T16 (SIGKILL at each write step) and T18 (a simulated year of
+  image churn) as unit tests, the route fuzz, the channel guards, and an
+  `electron` spec (paste, render, reload, traversal 404s, no off-origin
+  request).
+
+#### Changed
+
+- **Editor chunk:** +104 B gz for the editor's `images` option, recorded
+  as a D23 ledger line (`EDITOR_CHUNK_LEDGER_BYTES` 2,256 → 2,360 B).
+
 ### Desktop: the library wiring's four gaps
 
 Follow-ups to the library in the packaged app. Editor chunk group: +1 B

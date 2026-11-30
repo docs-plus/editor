@@ -76,6 +76,7 @@ import type { LinkHost } from "@/lib/links/link-host-types";
 import { lowlight } from "@/lib/lowlight";
 import { isWebLink } from "@/lib/web-link";
 
+import type { ImageStoreHost } from "./image-store-host";
 import { SafeCodeBlock } from "./safe-code-block";
 
 /** Minimal valid doc per TitleDocument schema (H1 + body). */
@@ -221,6 +222,11 @@ interface BuildDocumentEditorExtensionsOptions {
    * through as they are; the web sandbox passes none.
    */
   linkHost?: LinkHost;
+  /**
+   * Library documents with an image store (P2.6b): `asset:` images and
+   * stored uploads. The web sandbox passes none (inline data URLs).
+   */
+  images?: ImageStoreHost;
 }
 
 function createHeadingFilterFoldAdapter() {
@@ -253,6 +259,7 @@ export function buildDocumentEditorExtensions({
   onTocUpdate,
   onInvalidContent,
   linkHost,
+  images,
 }: BuildDocumentEditorExtensionsOptions) {
   return [
     StarterKit.configure({
@@ -334,7 +341,7 @@ export function buildDocumentEditorExtensions({
     TaskList,
     TaskItem.configure({ nested: true }),
     TokenHighlight.configure({ multicolor: true }),
-    HyperMultimediaKit,
+    images ? images.mediaKit(documentId) : HyperMultimediaKit,
     SmartTypography,
     Superscript,
     SubscriptByTarget,
@@ -353,10 +360,13 @@ export function buildDocumentEditorExtensions({
     }),
     ImageUploadNode.configure({
       accept: "image/*",
-      maxSize: MAX_FILE_SIZE,
-      limit: IMAGE_UPLOAD_LIMIT,
-      upload: handleImageUpload,
-      onError: (error) => console.error("Upload failed:", error),
+      maxSize: images?.maxFileBytes ?? MAX_FILE_SIZE,
+      limit: images?.limit ?? IMAGE_UPLOAD_LIMIT,
+      upload: images
+        ? (file, _progress, signal) => images.upload(documentId, file, signal)
+        : handleImageUpload,
+      onError:
+        images?.onError ?? ((error) => console.error("Upload failed:", error)),
     }),
     TableKit.configure({ table: { resizable: true } }),
     Markdown.configure({ marked: createMarkedInstance() }),

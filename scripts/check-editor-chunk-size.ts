@@ -60,7 +60,10 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * Settings 4 (no editor
  * code: the editor's loader list names the Page popover chunk, whose
  * content hash changed when the panel took Settings' `scope`; measured
- * 394,555 → 394,559 B over #203 at d8c0ccf, clean builds).
+ * 394,555 → 394,559 B over #203 at d8c0ccf, clean builds), P2.6b image-store host 104
+ * (the `images` option: the host's media kit and upload in place of the
+ * sandbox's, and the paste listener taking them; measured on bcaf3d6,
+ * integrate/wave-1-batch, 394,550 → 394,654 B).
  *
  * #168 security allowlist: +145 B (84a9458 → +16,130 B; #168 → +16,275 B).
  * A security exemption, coordinator-approved 2026-11-22, outside the
@@ -84,7 +87,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - The status pill's placement map and `shell` placement (#212, desktop
  *   library gaps): +1 B (+16,662 B → +16,663 B, clean A/B builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 3_138;
+export const EDITOR_CHUNK_LEDGER_BYTES = 3_242;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

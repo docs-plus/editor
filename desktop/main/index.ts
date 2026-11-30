@@ -23,6 +23,7 @@ import { app, BrowserWindow, nativeTheme } from "electron";
 
 import { DEEP_LINK_SCHEME } from "../shared/app-identity";
 import { StorageClient } from "../storage/client";
+import { ASSETS_DIR } from "../storage/engine/assets";
 import { createAppFocus } from "./app-focus";
 import { installAppProtocol, registerAppScheme } from "./app-protocol";
 import {
@@ -480,6 +481,7 @@ function start(): void {
     diagnostics.log("app_ready");
     installAppProtocol({
       rendererDir: join(appPath, "renderer"),
+      assetsDir: join(libraryDir(), ASSETS_DIR),
       syncUrl: SYNC_URL,
       runtimeStyleHashes: RUNTIME_STYLE_HASHES,
     });

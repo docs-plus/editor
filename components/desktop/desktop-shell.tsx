@@ -36,6 +36,7 @@ import {
 } from "react";
 
 import { DocumentEditor } from "@/components/document-editor/document-editor";
+import type { ImageStoreHost } from "@/components/document-editor/image-store-host";
 import {
   type LibraryFileActions,
   type LibraryPlace,
@@ -103,6 +104,8 @@ export interface DesktopShellProps {
    * window's first document.
    */
   showDocument?(id: string | null): void;
+  /** The library's image store (P2.6b): `asset:` images and stored uploads. */
+  images?: ImageStoreHost;
 }
 
 type FileModules = [
@@ -195,6 +198,7 @@ export function DesktopShell(props: DesktopShellProps) {
     chrome = null,
     files,
     showDocument,
+    images,
   } = props;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -460,6 +464,7 @@ export function DesktopShell(props: DesktopShellProps) {
       >
         <ShellLayout
           view={view}
+          images={images}
           narrow={narrow}
           sidebarOpen={sidebarOpen}
           setSidebarOpen={setSidebarOpen}
@@ -592,6 +597,7 @@ function useNativeMenu(
 
 function ShellLayout({
   view,
+  images,
   narrow,
   sidebarOpen,
   setSidebarOpen,
@@ -600,6 +606,7 @@ function ShellLayout({
   chrome,
 }: {
   view: DesktopView;
+  images?: ImageStoreHost;
   narrow: boolean;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
@@ -694,7 +701,7 @@ function ShellLayout({
           aria-label="Document"
           data-view={view.kind}
         >
-          <MainArea view={view} />
+          <MainArea view={view} images={images} />
         </section>
       </div>
       {view.kind === "doc" ? null : (
@@ -706,7 +713,13 @@ function ShellLayout({
   );
 }
 
-function MainArea({ view }: { view: DesktopView }): ReactNode {
+function MainArea({
+  view,
+  images,
+}: {
+  view: DesktopView;
+  images?: ImageStoreHost;
+}): ReactNode {
   const { snapshot } = useLibrary();
   if (view.kind === "place") {
     return (
@@ -743,6 +756,7 @@ function MainArea({ view }: { view: DesktopView }): ReactNode {
                 documentId={view.id}
                 readOnly={readOnly || trashed}
                 outlineOverlay={outlineOverlay}
+                images={images}
               />
             )}
           </PageFrame>

@@ -3,8 +3,9 @@
  * §3.3, §6). A lazy chunk: the editor chunk only calls `BlobStore.url`
  * (desktop's synchronous path) and loads this module when that misses.
  *
- * - Desktop: `store.url(hex)` is `app://tinydocy/_asset/<hex>` for present
- *   blobs, so nothing here runs.
+ * - Desktop: `store.url(hex)` is `app://tinydocy/_asset/<hex>` for blobs
+ *   known present, and `store.ensure` checks the others in a batch; no
+ *   object URL is ever made (the desktop CSP has no `blob:`).
  * - Web library: the bytes come from `store.get` and render through the
  *   shared object-URL cache. Each view's `AbortSignal` releases its hold.
  */
@@ -48,7 +49,9 @@ export function createAssetResolver(
       scope.store.url(hex) ?? cache.peek(hex, signal),
     load: async (scope, hex, signal) =>
       scope.store.url(hex) ??
-      cache.acquire(hex, () => scope.store.get(hex), signal),
+      (scope.store.ensure
+        ? scope.store.ensure(hex)
+        : cache.acquire(hex, () => scope.store.get(hex), signal)),
     track(editor) {
       if (tracked.has(editor)) return;
       tracked.add(editor);
