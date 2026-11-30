@@ -952,6 +952,8 @@ The footer is the same on the hover card and the dialog. ⋯ holds three groups 
 
 > **Built (LK4 part 3, `feat/lk4-link-sheet`):** the phone sheet: `lib/links/link-long-press.ts` (touch only, 500 ms within 10 px, cancelled by a lift, a scroll or a move; it swallows the touch's own `touchend`, on which 2.3.0 opens the preview, and its compatibility mouse events and context menu, on the pressed link only) and `components/links/link-sheet.tsx` (`components/ui/sheet`, its own lazy root; the card body from `renderLinkCardBody`, rows from `sheetGroups`). The host passes it as `openSheet`. **Turn into Chip / Turn into Link is not built:** it needs smart chips (`docChip`, §4.2a), which LK2 owns; `sheetGroups` and ⋯ leave a place for it in the edits group.
 
+> **Built (LK4 part 5, `feat/lk4-closed-headings`):** Q10 as decided: a closed document's heading comes from `doc_headings`. `index.linkPeek` (`{ id, tocId }` → `{ snippet, heading }`, `engine/derive.ts` `linkPeek`, the `doc_headings_toc` index) is `RpcLibraryIndex.linkPeek`, which the production host passes as `createLinkHost`'s `peek: (id, tocId) => index.linkPeek(id, tocId)`. `linkDetails` asks it only when the snapshot lacks the snippet or the link names a heading.
+
 #### Acceptance criteria
 
 **Anti-slop (design review fails the PR on any one):**

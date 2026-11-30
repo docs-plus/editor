@@ -9,6 +9,19 @@ since the previous tag.
 
 ## [Unreleased]
 
+### The link card names a closed document's heading (LK4, part 5)
+
+#### Added
+
+- **Desktop IPC:** `index.linkPeek` (`{ id, tocId }`) answers a closed
+  document's snippet and the text of heading `tocId` from the derived
+  `doc_headings` (search-linking Q10 as decided), with no document load.
+  `RpcLibraryIndex.linkPeek` is the link host's `peek`, so a heading
+  link's card reads "Q4 budget › Travel" for a document no window has
+  open. Used once LK2 wires the production link host.
+
+**Deploy:** none.
+
 ### Links to This Document (LK4, part 4)
 
 #### Added
