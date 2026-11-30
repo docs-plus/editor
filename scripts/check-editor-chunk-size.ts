@@ -42,7 +42,9 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * tokenizers and #221's 14 B paste worker), the Tiptap 3.35.1 bump's
  * 602 B (#225) and the paste rule refactor's 3 B (#226); if spike M18
  * confirms it, this becomes 5,802 B with no further approval. P4.10's
- * 420 B line (in the details spec) is added by its own PR.
+ * 420 B line (in the details spec) is spent by the PR that turns comments
+ * on (`NEXT_PUBLIC_COMMENTS=on`): a build without the flag drops the
+ * mount, so P4.10 itself adds only its 16 B line below.
  *
  * Lines (gz): P2.2 no-provider + `WriteGate` + decoration host 300 (294
  * measured), P2.1c sandbox `DocSession` 275, #134 status-chip boundary
@@ -109,6 +111,15 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * no TinyDocy change; clean builds 397,770 → 398,372 B on main at
  * c57b825, +19,882 → +20,484 B).
  *
+ * P4.10 comments UI, part 1: +16 B (`DocumentEditor`'s `comments` prop
+ * and the `useState` that keeps it; the mount itself is a `require`
+ * behind a build-time constant, so a build without
+ * `NEXT_PUBLIC_COMMENTS=on` never bundles it; clean builds +20,483 →
+ * +20,499 B on main at f3f33b1). With the flag on the editor group
+ * measured +21,642 B (+1,159 B over the dark build: `mountComments`,
+ * the comment intents, ⌥⌘M and the lazy layer's loader), which the PR
+ * that turns comments on records against the 420 B D23 line.
+ *
  * Spent so far, as measured in each PR (gzipped, against `main` then):
  * - LK1 `linkHost` pass-through: −3 B of its 60 B line (1e535b4 →
  *   +16,527 B; LK1 → +16,524 B; `DocumentEditor` spreads its props).
@@ -125,7 +136,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   editor's loader list names the lazy rule chunk, whose content hash
  *   changed (+19,882 → +19,885 B on main at c57b825, clean A/B builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 5_722;
+export const EDITOR_CHUNK_LEDGER_BYTES = 5_738;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
