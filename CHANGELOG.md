@@ -9,6 +9,50 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Page controls P2.9c-2, the rest: styles, fonts and letter spacing
+
+The page gets its other three styles, a font choice with bundled fonts and
+letter spacing (preferences design §2.1 rows 9 and 11, §4.3, §4.4, §5.13),
+on the web and the desktop. Browsers in the previous look and on Default see
+no change (the classic pixel guard is green). The editor chunk group is
+unchanged (394,559 B gz over #216, clean builds), and so is first load: the
+font faces are declared in the page-text stylesheet, which loads with the
+editor.
+
+#### Added
+
+- **Page:** Style offers Default, Comfortable reading (Serif, 18 px, Narrow,
+  Relaxed), Compact (Sans, 14 px, Wide, Compact) and High legibility
+  (Legible, 20 px, Narrow, Relaxed, Wider letters).
+- **Page:** Adjust font and spacing (a disclosure in the Page popover and
+  sheet, open in Settings › Page) holds Font (Default (Arial), Sans
+  (Inter), Serif (Source Serif), Mono (JetBrains Mono), Legible (Atkinson
+  Hyperlegible)), Spacing and Letter spacing (Normal, Wide, Wider: WCAG
+  1.4.12's 0.12 em letters and 0.16 em words).
+- **Fonts:** Source Serif 4, JetBrains Mono and Atkinson Hyperlegible Next
+  are self-hosted from `@fontsource-variable/*` (OFL 1.1), roman and italic.
+  A browser downloads a face only when document text uses it; the files
+  are hashed into `/_next/static/media`, cached offline by the service
+  worker and shipped in the desktop export. Each has a metric-matched
+  fallback face (`size-adjust`, ascent, descent and line-gap overrides, by
+  `next/font`'s formula), so the swap barely moves the text: a layout
+  shift of under 0.0001 where it was about 0.025 for Serif and Legible.
+- **Licences:** the fonts' OFL notices ship in the desktop app's
+  `licenses/fonts/` (checked in every installed app by `check-licenses.ts`)
+  and on a new `/licenses` page, linked from `/about` and Settings ›
+  About.
+- **Page:** right-to-left and Arabic-script text keeps its normal letter
+  spacing (spacing breaks Arabic joining).
+- **Desktop:** View › Font ▸ (radio items, checked as the window's font),
+  and Page settings… in the Page popover, which opens Settings › Page.
+
+#### Changed
+
+- **Prefs:** each knob whose value in effect differs from Default's is an
+  attribute (`data-page-font` and `data-letters` are new), so a style needs
+  no CSS of its own. The boot script grows from about 2,550 to 2,851
+  characters (cap raised to 3,000).
+
 ### Desktop P2.9b: the Settings window, backups and Restore This Version
 
 The packaged app gets its Settings window (UX §7; preferences design §4.1,

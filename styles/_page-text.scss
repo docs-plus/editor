@@ -83,6 +83,69 @@ $spacings: (
   }
 }
 
+// Font (§2.1 row 9, §5.13): the bundled faces (`page-text-styles.ts`
+// declares them), each followed by a metric-matched fallback face, so the
+// swap when the file arrives barely moves the text (§5.13 "Fallback
+// metrics", as `next/font` does for Inter). The values are `next/font`'s
+// formula over the Capsize metrics Next ships; `font-fallbacks.test.ts`
+// recomputes them.
+@font-face {
+  font-family: "Source Serif 4 Fallback";
+  src: local("Georgia");
+  size-adjust: 107.45%;
+  ascent-override: 96.42%;
+  descent-override: 31.18%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "JetBrains Mono Fallback";
+  src: local("Courier New");
+  size-adjust: 99.98%;
+  ascent-override: 102.02%;
+  descent-override: 30%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Atkinson Hyperlegible Fallback";
+  src: local("Arial");
+  size-adjust: 99.37%;
+  ascent-override: 95.6%;
+  descent-override: 29.18%;
+  line-gap-override: 0%;
+}
+
+:root[data-page-font="serif"] {
+  --page-font:
+    "Source Serif 4 Variable", "Source Serif 4 Fallback", Georgia,
+    "Times New Roman", serif;
+}
+:root[data-page-font="mono"] {
+  --page-font:
+    "JetBrains Mono Variable", "JetBrains Mono Fallback", ui-monospace, Menlo,
+    Consolas, monospace;
+}
+:root[data-page-font="legible"] {
+  --page-font:
+    "Atkinson Hyperlegible Next Variable", "Atkinson Hyperlegible Fallback",
+    Verdana, sans-serif;
+}
+// Sans is Inter, which `next/font` names in `--font-sans` on <body>: the
+// variable is set there, where that name resolves.
+:root[data-page-font="sans"] body {
+  --page-font: var(--font-sans), Inter, system-ui, sans-serif;
+}
+
+// Letter spacing (row 11, Q3): Wider is WCAG 1.4.12's letter and word
+// spacing.
+:root[data-letters="wide"] {
+  --page-letter: 0.05em;
+  --page-word: 0.08em;
+}
+:root[data-letters="wider"] {
+  --page-letter: 0.12em;
+  --page-word: 0.16em;
+}
+
 // Today's line heights for list items and headings, and headings in pt
 // (twelfths of 16 px) at any browser text size (a real selector, so it
 // outranks the Default variables on `:root`).
@@ -110,6 +173,14 @@ $spacings: (
 #{$paged} .tiptap.ProseMirror {
   font-family: var(--page-font);
   font-size: var(--page-size);
+  letter-spacing: var(--page-letter, normal);
+  word-spacing: var(--page-word, normal);
+
+  // Letter spacing breaks Arabic joining (and spaces Hebrew needlessly):
+  // right-to-left and Arabic-script text keep their normal spacing.
+  :is([dir="rtl"], :lang(ar), :lang(fa), :lang(ur)) {
+    letter-spacing: normal;
+  }
 
   p {
     line-height: var(--page-leading);

@@ -10,6 +10,7 @@ const PAGES: ReadonlyArray<{
   { path: "/", changeFrequency: "weekly", priority: 1 },
   { path: "/about", changeFrequency: "monthly", priority: 0.8 },
   { path: "/privacy", changeFrequency: "yearly", priority: 0.3 },
+  { path: "/licenses", changeFrequency: "yearly", priority: 0.1 },
 ];
 
 export default function sitemap(): MetadataRoute.Sitemap {

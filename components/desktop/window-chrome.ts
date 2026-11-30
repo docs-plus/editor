@@ -15,6 +15,7 @@ import type { Editor, TiptapEditorHTMLElement } from "@tiptap/core";
 
 import type {
   MenuIntent,
+  MenuPageFont,
   MenuPageWidth,
   MenuState,
 } from "@/desktop/shared/menu-intents";
@@ -186,6 +187,13 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
         intent.slice("page.width.".length) as MenuPageWidth,
       );
       break;
+    case "page.font.default":
+    case "page.font.sans":
+    case "page.font.serif":
+    case "page.font.mono":
+    case "page.font.legible":
+      choosePageKnob("font", intent.slice("page.font.".length) as MenuPageFont);
+      break;
     case "text.larger":
       stepTextSize(1);
       break;
@@ -222,7 +230,7 @@ export function menuStateOf(shell: ShellMenuState): MenuState {
     simpleToolbar: readChoice(TOOLBAR_DENSITY_CHOICE).last === "simple",
     readingMode: isReadingMode(),
     spellcheck: prefs.spellcheck,
-    ...(page ? { pageWidth: page.width } : {}),
+    ...(page ? { pageWidth: page.width, pageFont: page.font } : {}),
     textSize: page?.size ?? CLASSIC_TEXT_SIZE,
     minTextSize: TEXT_SIZES[0],
     maxTextSize: TEXT_SIZES[TEXT_SIZES.length - 1],

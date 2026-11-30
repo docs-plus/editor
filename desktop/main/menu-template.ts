@@ -20,8 +20,10 @@
 import type { MenuItemConstructorOptions } from "electron";
 
 import {
+  MENU_PAGE_FONTS,
   MENU_PAGE_WIDTHS,
   type MenuIntent,
+  type MenuPageFont,
   type MenuPageWidth,
   type MenuState,
 } from "../shared/menu-intents";
@@ -49,6 +51,14 @@ const WIDTH_LABELS: Record<MenuPageWidth, string> = {
   standard: "Standard",
   wide: "Wide",
   full: "Full",
+};
+
+const FONT_LABELS: Record<MenuPageFont, string> = {
+  default: "Default",
+  sans: "Sans",
+  serif: "Serif",
+  mono: "Mono",
+  legible: "Legible",
 };
 
 const separator: MenuItemConstructorOptions = { type: "separator" };
@@ -219,6 +229,16 @@ export function buildMenuTemplate(
     ],
   };
 
+  const font: MenuItemConstructorOptions = {
+    label: "Font",
+    submenu: MENU_PAGE_FONTS.map((id) =>
+      item(FONT_LABELS[id], `page.font.${id}`, {
+        type: "radio",
+        checked: state.pageFont === id,
+      }),
+    ),
+  };
+
   const viewMenu: MenuItemConstructorOptions = {
     label: "View",
     submenu: [
@@ -255,6 +275,7 @@ export function buildMenuTemplate(
       separator,
       pageWidth,
       textSize,
+      font,
       item(mac ? "Reading Mode" : "Reading mode", "reading.toggle", {
         type: "checkbox",
         checked: state.readingMode === true,

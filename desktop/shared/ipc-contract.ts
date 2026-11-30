@@ -58,7 +58,12 @@ import {
   MAX_VIEW_COLUMN_LENGTH,
   MAX_VIEW_JSON_LENGTH,
 } from "./limits";
-import { MENU_INTENTS, MENU_PAGE_WIDTHS, type MenuState } from "./menu-intents";
+import {
+  MENU_INTENTS,
+  MENU_PAGE_FONTS,
+  MENU_PAGE_WIDTHS,
+  type MenuState,
+} from "./menu-intents";
 import {
   APPEARANCES,
   type DesktopPrefs,
@@ -300,6 +305,7 @@ const menuState: Guard<MenuState> = obj({
   spellcheck: opt(bool),
   canImport: opt(bool),
   pageWidth: opt(oneOf(MENU_PAGE_WIDTHS)),
+  pageFont: opt(oneOf(MENU_PAGE_FONTS)),
   textSize: opt(int(1, 200)),
   minTextSize: opt(int(1, 200)),
   maxTextSize: opt(int(1, 200)),

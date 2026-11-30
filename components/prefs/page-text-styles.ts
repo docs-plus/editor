@@ -6,6 +6,17 @@
  * the same way.
  */
 import "@/styles/_page-text.scss";
+// The bundled page fonts (preferences design §5.13): `@font-face` rules
+// only. A browser fetches a face when document text uses its family and
+// range, so a page that never picks a font downloads nothing; the files
+// are hashed into `/_next/static/media`, cached offline by the service
+// worker and shipped in the desktop export. Sans is Inter (`next/font`).
+import "@fontsource-variable/source-serif-4/wght.css";
+import "@fontsource-variable/source-serif-4/wght-italic.css";
+import "@fontsource-variable/jetbrains-mono/wght.css";
+import "@fontsource-variable/jetbrains-mono/wght-italic.css";
+import "@fontsource-variable/atkinson-hyperlegible-next/wght.css";
+import "@fontsource-variable/atkinson-hyperlegible-next/wght-italic.css";
 
 /**
  * Safari can apply a lazy stylesheet a moment after its import resolved:

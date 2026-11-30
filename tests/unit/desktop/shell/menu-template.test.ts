@@ -225,6 +225,7 @@ describe("state (app.menuState)", () => {
       readingMode: true,
       spellcheck: false,
       pageWidth: "wide",
+      pageFont: "mono",
     });
     expect(byId(template, "sidebar.toggle")?.label).toBe("Show Sidebar");
     expect(byId(template, "outline.toggle")?.label).toBe("Show Outline");
@@ -232,6 +233,8 @@ describe("state (app.menuState)", () => {
     expect(byId(template, "reading.toggle")?.checked).toBe(true);
     expect(byId(template, "spellcheck.toggle")?.checked).toBe(false);
     expect(byId(template, "page.width.wide")?.checked).toBe(true);
+    expect(byId(template, "page.font.mono")?.checked).toBe(true);
+    expect(byId(template, "page.font.default")?.checked).toBe(false);
     expect(byId(template, "page.width.standard")?.checked).toBe(false);
   });
 

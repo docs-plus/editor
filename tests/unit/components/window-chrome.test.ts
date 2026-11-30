@@ -69,6 +69,15 @@ describe("menu intents", () => {
     expect(calls).toEqual(["new", "quickOpen", "sidebar", "import"]);
   });
 
+  it("View › Font sets the font through the page write path", async () => {
+    const { chrome, store } = await load();
+    chrome.runMenuIntent("page.font.serif", shell().intents);
+    expect(store.getPrefs().page).toEqual({ style: "default", font: "serif" });
+    expect(chrome.menuStateOf({ hasDoc: true, sidebar: true }).pageFont).toBe(
+      "serif",
+    );
+  });
+
   it("Page Width sets the width through the page write path", async () => {
     const { chrome, store } = await load();
     chrome.runMenuIntent("page.width.wide", shell().intents);
@@ -174,6 +183,7 @@ describe("menu state", () => {
       readingMode: true,
       spellcheck: true,
       pageWidth: "full",
+      pageFont: "default",
       textSize: 18,
       minTextSize: 14,
       maxTextSize: 32,
