@@ -450,9 +450,17 @@ jobs:
         run: |
           set -euo pipefail
           export LC_ALL=C
+          shopt -s nullglob dotglob
           files=(*)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::the release folder is empty"; exit 1
+          fi
+          # Only plain files: a folder or a link would be left out of, or
+          # mislead, the sums people check.
           for file in "${files[@]}"; do
-            [ -f "$file" ] || { echo "::error::not a file: $file"; exit 1; }
+            if [ -L "$file" ] || [ ! -f "$file" ]; then
+              echo "::error::not a plain file: $file"; exit 1
+            fi
           done
           sha256sum -- "${files[@]}" > "$RUNNER_TEMP/SHA256SUMS"
           mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS

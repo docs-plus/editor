@@ -1,9 +1,11 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -296,26 +298,37 @@ describe("release-desktop.yml scripts", () => {
   const hasSha256sum =
     Bun.spawnSync(["bash", "-c", "command -v sha256sum"]).exitCode === 0;
 
+  /** Runs the step in a fresh release folder that `fill` populates. */
+  const writeSums = (name: string, fill: (release: string) => void) => {
+    const release = path.join(dir, name, "release");
+    const temp = path.join(dir, name, "temp");
+    mkdirSync(release, { recursive: true });
+    mkdirSync(temp, { recursive: true });
+    fill(release);
+    const result = Bun.spawnSync(["bash", "-e", "-c", sums], {
+      cwd: release,
+      env: { PATH: process.env.PATH ?? "", RUNNER_TEMP: temp },
+    });
+    return { release, exitCode: result.exitCode };
+  };
+
+  const writeFiles = (release: string, files: Record<string, string>) => {
+    for (const [name, body] of Object.entries(files)) {
+      writeFileSync(path.join(release, name), body);
+    }
+  };
+
   it.skipIf(!hasSha256sum)(
     "writes SHA256SUMS for every file in the release folder",
     () => {
-      const release = path.join(dir, "release");
-      const temp = path.join(dir, "temp");
-      mkdirSync(release);
-      mkdirSync(temp);
-      const files = {
-        "tinydocy-1.0.0-setup.exe": "exe",
-        "tinydocy-1.0.0-arm64.dmg": "dmg",
-        "latest.yml": "yml",
-      };
-      for (const [name, body] of Object.entries(files)) {
-        writeFileSync(path.join(release, name), body);
-      }
-      const result = Bun.spawnSync(["bash", "-e", "-c", sums], {
-        cwd: release,
-        env: { PATH: process.env.PATH ?? "", RUNNER_TEMP: temp },
-      });
-      expect(result.exitCode).toBe(0);
+      const { release, exitCode } = writeSums("sums-ok", (folder) =>
+        writeFiles(folder, {
+          "tinydocy-1.0.0-setup.exe": "exe",
+          "tinydocy-1.0.0-arm64.dmg": "dmg",
+          "latest.yml": "yml",
+        }),
+      );
+      expect(exitCode).toBe(0);
       const parsed = parseSha256Sums(
         readFileSync(path.join(release, "SHA256SUMS"), "utf8"),
       );
@@ -329,6 +342,29 @@ describe("release-desktop.yml scripts", () => {
       );
     },
   );
+
+  it.skipIf(!hasSha256sum)("fails closed on an empty release folder", () => {
+    const { release, exitCode } = writeSums("sums-empty", () => {});
+    expect(exitCode).not.toBe(0);
+    expect(existsSync(path.join(release, "SHA256SUMS"))).toBe(false);
+  });
+
+  it.skipIf(!hasSha256sum)("fails closed on a subdirectory", () => {
+    const { release, exitCode } = writeSums("sums-dir", (folder) => {
+      writeFiles(folder, { "tinydocy-1.0.0-setup.exe": "exe" });
+      mkdirSync(path.join(folder, "mac-arm64"));
+    });
+    expect(exitCode).not.toBe(0);
+    expect(existsSync(path.join(release, "SHA256SUMS"))).toBe(false);
+  });
+
+  it.skipIf(!hasSha256sum)("fails closed on a symbolic link", () => {
+    const { exitCode } = writeSums("sums-link", (folder) => {
+      writeFiles(folder, { "tinydocy-1.0.0-setup.exe": "exe" });
+      symlinkSync("/etc/hosts", path.join(folder, "tinydocy-1.0.0-x64.dmg"));
+    });
+    expect(exitCode).not.toBe(0);
+  });
 
   it("fails closed when credentials are set before the signing steps exist", () => {
     const sign = runOf(desktop.jobs.sign, "Sign and notarize");
