@@ -12,12 +12,12 @@
  */
 import { dirOf, SOURCE_LOCALE } from "@/lib/i18n/dir";
 import { isPseudoLocale, pseudoMessage } from "@/lib/i18n/pseudo";
+import {
+  PSEUDO_LANG_PARAM,
+  PSEUDO_SESSION_KEY,
+} from "@/lib/i18n/pseudo-request";
 import { addMessages, setUiLocale } from "@/lib/i18n/t-core";
 import { CATALOG_LOADERS } from "@/locales/loaders";
-
-/** The query parameter that picks a pseudo-locale. */
-export const PSEUDO_LANG_PARAM = "lang";
-const SESSION_KEY = "tinydocy-pseudo-lang";
 
 /**
  * The pseudo-locale a page asks for: the `lang` parameter when present
@@ -35,9 +35,10 @@ export function requestedPseudoLocale(
 function rememberedLocale(search: string): string | null {
   const asked = new URLSearchParams(search).get(PSEUDO_LANG_PARAM);
   try {
-    if (asked === null) return sessionStorage.getItem(SESSION_KEY);
-    if (isPseudoLocale(asked)) sessionStorage.setItem(SESSION_KEY, asked);
-    else sessionStorage.removeItem(SESSION_KEY);
+    if (asked === null) return sessionStorage.getItem(PSEUDO_SESSION_KEY);
+    if (isPseudoLocale(asked))
+      sessionStorage.setItem(PSEUDO_SESSION_KEY, asked);
+    else sessionStorage.removeItem(PSEUDO_SESSION_KEY);
   } catch {
     // Storage blocked: the parameter still applies to this load.
   }

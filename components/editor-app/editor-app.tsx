@@ -19,6 +19,7 @@ import {
   hasUnsyncedCollabChanges,
   subscribeUnsyncedChanges,
 } from "@/lib/collab-session";
+import { pseudoLocaleAsked } from "@/lib/i18n/pseudo-request";
 
 /**
  * Dev and CI only (languages design §3.12): `?lang=en-XA` or `?lang=ar-XB`

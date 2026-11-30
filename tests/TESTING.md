@@ -284,14 +284,17 @@ What Firefox does differently, and how the specs handle it:
 ### Languages (i18n, `i18n-english.spec.ts`, `i18n-pseudo.spec.ts`)
 
 Languages design §8.2, for the L2 string sweep. Both open the same surfaces
-through `tests/e2e/helpers/ui-strings.ts`: the page, every row menu, popover
-and submenu at 1440 px and at 820 px (where the collapse ladder's menus
-show), the palette, the "/" menu, the selection bubble and the find bar,
-reading text nodes and accessible names outside `.tiptap`.
+through `tests/e2e/helpers/ui-strings.ts`: the page, the tab strip, the
+outline, every row menu, popover and submenu at 1440 px (`wide:`) and at
+820 px (`narrow:`, where the collapse ladder's menus show), the palette, the
+"/" menu, the selection bubble and the find bar, reading text nodes and
+accessible names outside `.tiptap`. Row menus are named by their toolbar
+group and place in it (`wide:style-0`, `narrow:more-0>2` for a submenu), so a
+button added elsewhere renames nothing.
 
 | Test | Validates |
 |------|-----------|
-| `i18n-english.spec.ts` | English is byte-identical through the sweep: every surface matches `fixtures/i18n-english-strings.json`, taken on `main` before any string moved into `t()`. A deliberate copy change updates it in the same PR (`UPDATE_I18N_SNAPSHOT=1`, then `bun biome format --write tests/e2e/fixtures`). |
+| `i18n-english.spec.ts` | English is byte-identical through the sweep: every surface matches `fixtures/i18n-english-strings.json`, taken on `main` before any string moved into `t()`, as macOS (pinned user agent and `userAgentData`, so shortcut hints match on every host). A sweep check, not a gate: in CI it runs only on `feat/l2-*` branches (and with `I18N_ENGLISH_SNAPSHOT=1`), always locally. A deliberate copy change updates it in the same PR (`UPDATE_I18N_SNAPSHOT=1`, then `bun biome format --write tests/e2e/fixtures`); the failure message names the command. |
 | `i18n-pseudo.spec.ts` | `?lang=ar-XB` sets `<html lang="ar-XB" dir="rtl">` and `?lang=en-XA` `lang="en-XA"` before the shell renders, and `?lang=en` goes back; on every swept surface (`SWEPT`) each string is pseudo-localized (inside ⟦ ⟧) apart from that surface's listed exceptions. Needs `NEXT_PUBLIC_PSEUDO_LOCALES=1`, which `make dev` sets. |
 
 ### Performance Tests

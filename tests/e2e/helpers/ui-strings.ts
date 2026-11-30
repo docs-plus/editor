@@ -4,8 +4,11 @@
  * snapshot taken before the L2 sweep (the sweep must not change a byte),
  * and `i18n-pseudo.spec.ts` checks that swept surfaces render in `en-XA`.
  *
- * Each surface is opened the same way in every locale and named by
- * position, never by its (translated) text.
+ * Each surface is opened the same way in every locale and named by what
+ * holds it, never by its (translated) text: a row menu by its toolbar
+ * group and its place in that group (`style-0`, `color-2`), a submenu by
+ * its place in that menu (`more-0>1`), so a button added elsewhere renames
+ * nothing.
  */
 import { expect, type Page } from "@playwright/test";
 
@@ -91,12 +94,13 @@ export function collectStrings(
 /**
  * {@link collectStrings} once the surface stops changing: lazy menu bodies
  * and their sections (Your formats) arrive a little after the menu opens,
- * later on a busy machine, so it waits for 800 ms without a change.
+ * later on a busy machine, so it waits for 800 ms without a change, and
+ * at most 3 s, so every surface fits the test's timeout.
  */
 async function collectStable(page: Page, selector: string): Promise<string[]> {
   let last = await collectStrings(page, selector);
   let still = 0;
-  for (let i = 0; i < 60 && still < 8; i++) {
+  for (let i = 0; i < 30 && still < 8; i++) {
     await page.waitForTimeout(100);
     const next = await collectStrings(page, selector);
     still = JSON.stringify(next) === JSON.stringify(last) ? still + 1 : 0;
@@ -185,6 +189,24 @@ const selectWords = (page: Page) =>
 const ROW = '[role="toolbar"]';
 const ROW_TRIGGERS = `${ROW} [aria-haspopup]`;
 
+/**
+ * Stable names for the row's menu triggers, in DOM order: the toolbar
+ * group (`data-toolbar-group`) and the trigger's place in it.
+ */
+const rowTriggerNames = (page: Page) =>
+  page.evaluate((selector) => {
+    const seen = new Map<string, number>();
+    return [...document.querySelectorAll(selector)].map((trigger) => {
+      const group =
+        trigger
+          .closest("[data-toolbar-group]")
+          ?.getAttribute("data-toolbar-group") ?? "row";
+      const index = seen.get(group) ?? 0;
+      seen.set(group, index + 1);
+      return `${group}-${index}`;
+    });
+  }, ROW_TRIGGERS);
+
 /** Each visible row menu and popover, and the submenus inside it. */
 async function captureRowMenus(
   page: Page,
@@ -192,15 +214,15 @@ async function captureRowMenus(
   out: Record<string, string[]>,
 ): Promise<void> {
   const triggers = page.locator(ROW_TRIGGERS);
-  const count = await triggers.count();
-  for (let i = 0; i < count; i++) {
+  const names = await rowTriggerNames(page);
+  for (const [i, name] of names.entries()) {
     const trigger = triggers.nth(i);
     if (!(await trigger.isVisible())) continue;
     await caretInLastParagraph(page);
     await trigger.click({ timeout: 5_000 });
     await expect(page.locator(POPUPS).first()).toBeVisible();
     await settle(page);
-    out[`${prefix}-${i}`] = await collectStable(page, POPUPS);
+    out[`${prefix}:${name}`] = await collectStable(page, POPUPS);
     const subs = page.locator(
       `[role="menu"] [role="menuitem"][aria-haspopup="menu"]`,
     );
@@ -218,7 +240,7 @@ async function captureRowMenus(
         .catch(() => false);
       if (!opened) continue;
       await settle(page);
-      out[`${prefix}-${i}-sub-${j}`] = await collectStable(
+      out[`${prefix}:${name}>${j}`] = await collectStable(
         page,
         '[role="menu"]',
       );
@@ -250,14 +272,14 @@ export async function captureSurfaces(
   out.tabs = await collectStable(page, '[role="tablist"]');
   await expect(page.locator(".outline-panel")).toBeVisible();
   out.outline = await collectStable(page, ".outline-panel");
-  await captureRowMenus(page, "row", out);
+  await captureRowMenus(page, "wide", out);
   await page.setViewportSize({ width: 820, height: 900 });
   await caretInLastParagraph(page);
   await expect(page.locator("[data-empty-line-plus]")).toBeVisible({
     timeout: 15_000,
   });
   out["narrow-page"] = await collectStable(page, "body");
-  await captureRowMenus(page, "narrow-row", out);
+  await captureRowMenus(page, "narrow", out);
   await page.setViewportSize({ width: 1440, height: 900 });
   await settle(page);
 
