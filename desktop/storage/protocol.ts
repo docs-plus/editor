@@ -111,6 +111,11 @@ export type StorageOps = {
     args: { docId: string; atSeq: number; rows: DerivedRows };
     result: Out<"putDerived">;
   };
+  /**
+   * The derive queue's next stale document with its `head_seq` and
+   * content (LK4a); `skip` is the queue's failures this session. Read-only.
+   */
+  nextDerive: { args: { skip: string[] }; result: Out<"nextDerive"> };
   backlinks: { args: { linkKey: string }; result: Out<"backlinks"> };
   trashDoc: { args: { id: string }; result: number };
   restoreDoc: {
@@ -261,6 +266,8 @@ function run(library: Library, request: StorageRequest): unknown {
         request.args.atSeq,
         request.args.rows,
       );
+    case "nextDerive":
+      return library.nextDerive(request.args.skip);
     case "backlinks":
       return library.backlinks(request.args.linkKey);
     case "trashDoc":

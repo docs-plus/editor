@@ -19,12 +19,14 @@
  * Authorisation (SEC-003) is main's: it forwards a call only for a document
  * it gave that renderer to derive, or one that renderer holds.
  */
+import { type LoadedContent, load } from "./content";
 import type { SqliteDriver } from "./driver";
 import { StorageError } from "./errors";
 import { titleKey } from "./format-2";
 import type { Hasher } from "./host";
 import { isLinkKey, MAX_NAME_LENGTH } from "./library-index";
-import { bumpRev, scalar, transaction } from "./sql";
+import { resetDerivedChunk } from "./repair";
+import { bumpRev, readMeta, scalar, transaction, writeMeta } from "./sql";
 
 /** One `links` row, less `src_doc_id` (LK1's `toLinkRows`). */
 export type DerivedLink = {
@@ -210,18 +212,66 @@ export function putDerived(
   });
 }
 
-/** The next stale document for the derive queue (`docs_stale`), or null. */
+const STALE_PAGE = 64;
+
+/**
+ * The next stale document for the derive queue (`docs_stale`, in id
+ * order), or null. It pages past skipped ids, so any number of open or
+ * failed documents can't hide the rest of the queue.
+ */
 export function nextStale(
   db: SqliteDriver,
   skip: (docId: string) => boolean = () => false,
 ): string | null {
-  for (const row of db
-    .prepare("SELECT id FROM docs WHERE derived_seq IS NOT head_seq LIMIT 64")
-    .all()) {
-    const id = String(row.id);
-    if (!skip(id)) return id;
+  const page = db.prepare(
+    `SELECT id FROM docs WHERE derived_seq IS NOT head_seq AND id > ?
+     ORDER BY id LIMIT ${STALE_PAGE}`,
+  );
+  for (let after = ""; ; ) {
+    const rows = page.all(after);
+    for (const row of rows) {
+      const id = String(row.id);
+      if (!skip(id)) return id;
+      after = id;
+    }
+    if (rows.length < STALE_PAGE) return null;
   }
-  return null;
+}
+
+/**
+ * One document for the derive queue (offline revision §4.3): its id, its
+ * `head_seq` and its stored content, read together, so rows derived from
+ * that content may claim `atSeq`. Nothing is claimed: the queue only reads.
+ */
+export type DeriveJob = LoadedContent & { docId: string; atSeq: number };
+
+export function nextDeriveJob(
+  db: SqliteDriver,
+  skip: (docId: string) => boolean,
+): DeriveJob | null {
+  const docId = nextStale(db, skip);
+  if (docId === null) return null;
+  const atSeq = Number(
+    scalar(db, "SELECT head_seq FROM docs WHERE id = ?", docId),
+  );
+  return { docId, atSeq, ...load(db, docId) };
+}
+
+/**
+ * Compares `meta.derive_version` with this build's `DERIVE_VERSION` at
+ * open (§3.2, §4.5): a mismatch resets derivation through Rebuild index's
+ * chunks, then records the version, so a crash part way resets again.
+ * Returns how many documents it reset.
+ */
+export function syncDeriveVersion(db: SqliteDriver, version: number): number {
+  if (readMeta(db, "derive_version") === String(version)) return 0;
+  let reset = 0;
+  for (let chunk = resetDerivedChunk(db); chunk > 0; ) {
+    reset += chunk;
+    chunk = resetDerivedChunk(db);
+  }
+  writeMeta(db, "derive_version", String(version));
+  return reset;
 }
 
 /** Documents linking to `linkKey`: live, non-template sources (§4.4). */
