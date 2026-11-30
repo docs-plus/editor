@@ -754,7 +754,8 @@ Each client gets a unique identity token (`load-client-{i}-{docId}`).
   pinned to commit SHAs. Every job in a workflow that runs on `pull_request`
   or `merge_group` must have explicit read-only permissions. A job that uses
   secrets (`secrets.X`, `secrets['X']`, `toJSON(secrets)`; not the job
-  token) must name an environment, and a job that uses secrets or names an
+  token) must name an environment, no workflow-level `env` or `defaults`
+  may hold one (every job inherits them), and a job that uses secrets or names an
   environment installs nothing (plan P3.1): its actions come from an
   allowlist (`actions/download-artifact`, `actions/upload-artifact`; P3.2
   adds its signing actions there by name), it runs no container or service

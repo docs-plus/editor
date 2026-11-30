@@ -37,7 +37,9 @@ since the previous tag.
 - **Supply chain:** the release workflow installs Bun without the Actions
   cache, compares the renderer manifest with a hash passed between jobs
   (not one inside the same artifact), downloads each artifact by name, and
-  checks the tag against the SHA of `refs/heads/main`. The secrets rule is
+  checks the tag against the SHA of `refs/heads/main`. No workflow may put a
+  secret in its top-level `env` or `defaults`, which every job (including
+  the ones that install) inherits. The secrets rule is
   an allowlist: a job with secrets or an environment may use only
   `actions/download-artifact` and `actions/upload-artifact`, no container
   or service containers, and none of a list of shell installs (Bun,
@@ -55,9 +57,11 @@ Before the first desktop tag, the owner creates:
 
 Anything that verifies a release's attestations (the feed publish in P3.3,
 the release runbook) must pin `--signer-workflow
-docs-plus/editor/.github/workflows/release-desktop.yml` and `--source-ref
-refs/tags/desktop-v<version>`, because a branch copy of the workflow can
-also mint attestations.
+docs-plus/editor/.github/workflows/release-desktop.yml`, `--source-ref
+refs/tags/desktop-v<version>` and `--source-digest <the tag's commit>`, and
+pass `--deny-self-hosted-runners`, because a branch copy of the workflow can
+also mint attestations. Attestation runs in its own job, on tag runs only,
+so a dry run never holds an id-token.
 
 ### Tiptap 3.35.1, with the patches carried over
 
