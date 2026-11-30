@@ -67,9 +67,13 @@ export class BackupWorkerClient {
     return reply.rendered;
   }
 
-  /** A backup file's contents (Restore from backup…); main never parses it. */
-  async inspect(bytes: Uint8Array): Promise<InspectedBackup> {
-    const reply = await this.request({ op: "inspect", bytes });
+  /**
+   * A backup file's contents (Restore from backup…), converted as an import
+   * is; main never parses it. The bytes are transferred: the caller must
+   * not use them afterwards.
+   */
+  async inspect(name: string, bytes: Uint8Array): Promise<InspectedBackup> {
+    const reply = await this.request({ op: "inspect", name, bytes });
     if (!("inspected" in reply)) throw new BackupWorkerError("crashed");
     return reply.inspected;
   }
@@ -106,8 +110,15 @@ export class BackupWorkerClient {
         this.options.timeoutMs ?? RENDER_TIMEOUT_MS,
       );
       this.waiting.set(id, { resolve, reject, timer });
-      // Copied: the mirror still writes the same state to the `.tinydoc`.
-      worker.postMessage({ ...message, id });
+      // A render's state is copied (the mirror still writes it to the
+      // `.tinydoc`); an inspect's file bytes are the caller's to give.
+      const transfer =
+        message.op === "inspect" &&
+        message.bytes.byteOffset === 0 &&
+        message.bytes.byteLength === message.bytes.buffer.byteLength
+          ? [message.bytes.buffer as ArrayBuffer]
+          : [];
+      worker.postMessage({ ...message, id }, transfer);
     });
   }
 

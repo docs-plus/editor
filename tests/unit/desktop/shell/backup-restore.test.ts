@@ -137,6 +137,7 @@ async function mirror() {
       render: (input) => worker.render(input),
       now: () => clock.now,
       stopped: () => false,
+      libraryId: "lib-a",
     },
   );
   expect(result.ok).toBe(true);
@@ -145,7 +146,7 @@ async function mirror() {
 const logs: unknown[] = [];
 const deps = (library: Library): RestoreDeps => ({
   fs: nodeFileOpsFs,
-  inspect: (bytes) => worker.inspect(bytes),
+  inspect: (name, bytes) => worker.inspect(name, bytes),
   call: callOf(library),
   now: () => clock.now,
   log: (...entry) => logs.push(entry),
@@ -187,7 +188,12 @@ describe("restoreFromBackup", () => {
     expect(readdirSync(join(folder, "assets"))).toEqual([`${hex}.png`]);
 
     const report = await restoreFromBackup(tinydocs(), deps(target));
-    expect(report).toEqual({ restored: 2, existing: 0, failed: [] });
+    expect(report).toEqual({
+      restored: 2,
+      existing: 0,
+      inTrash: 0,
+      failed: [],
+    });
     const docs = target.sidebar().docs;
     expect(docs.map((doc) => doc.title).sort()).toEqual(["Notes", "Q4 plan"]);
     const restored = docs.find((doc) => doc.title === "Q4 plan");
@@ -207,6 +213,7 @@ describe("restoreFromBackup", () => {
     expect(await restoreFromBackup(tinydocs(), deps(source))).toEqual({
       restored: 0,
       existing: 1,
+      inTrash: 0,
       failed: [],
     });
     expect(source.sidebar().docs).toHaveLength(1);
@@ -266,6 +273,160 @@ describe("restoreFromBackup", () => {
     expect(target.sidebar().docs).toHaveLength(0);
   });
 
+  test("a restore runs the import pipeline: links filtered, no history, newer schema refused (B1)", async () => {
+    // A document with a javascript: link and text typed then deleted.
+    const doc = jsonToYDoc({
+      type: "doc",
+      content: [
+        {
+          type: "heading",
+          attrs: { level: 1 },
+          content: [{ type: "text", text: "Linked" }],
+        },
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "click",
+              marks: [
+                { type: "hyperlink", attrs: { href: "javascript:alert(1)" } },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const fragment = doc.getXmlFragment("default");
+    const secret = new Y.XmlText("SECRET-DELETED-TEXT");
+    fragment.insert(fragment.length, [secret]);
+    fragment.delete(fragment.length - 1, 1);
+    const file = join(folder, "Linked-12345678.tinydoc");
+    writeFileSync(
+      file,
+      encodeTinydoc({
+        state: Y.encodeStateAsUpdate(doc),
+        lineage: null,
+        schema: 0,
+      }),
+    );
+    doc.destroy();
+    const newer = join(folder, "Newer-12345678.tinydoc");
+    writeFileSync(
+      newer,
+      encodeTinydoc({
+        state: docState("Newer", "x"),
+        lineage: null,
+        schema: 999,
+      }),
+    );
+    const report = await restoreFromBackup([file, newer], deps(target));
+    expect(report).toMatchObject({
+      restored: 1,
+      failed: [{ name: "Newer-12345678.tinydoc", reason: "too_new" }],
+    });
+    const restored = target.sidebar().docs[0];
+    expect(target.docIdentity(restored.id).schema).toBe(0);
+    const stored = target.stateOf(restored.id);
+    expect(new TextDecoder().decode(stored)).not.toContain(
+      "SECRET-DELETED-TEXT",
+    );
+    expect(textOf(target, restored.id)).toContain("click");
+    expect(textOf(target, restored.id)).not.toContain("javascript:");
+  });
+
+  test("more than 100 files are all restored (S2)", async () => {
+    const paths: string[] = [];
+    for (let i = 0; i < 105; i += 1) {
+      const path = join(folder, `Doc ${i}-12345678.tinydoc`);
+      writeFileSync(
+        path,
+        encodeTinydoc({
+          state: docState(`Doc ${i}`, "x"),
+          lineage: null,
+          schema: 0,
+        }),
+      );
+      paths.push(path);
+    }
+    expect(await restoreFromBackup(paths, deps(target))).toMatchObject({
+      restored: 105,
+      failed: [],
+    });
+  });
+
+  test("a document waiting in the Trash is left there, however often you restore (S3)", async () => {
+    importInto(source, "Trashed", docState("Trashed", "x"));
+    await mirror();
+    await restoreFromBackup(tinydocs(), deps(target));
+    const id = target.sidebar().docs[0].id;
+    target.trashDoc(id);
+    for (let i = 0; i < 2; i += 1)
+      expect(await restoreFromBackup(tinydocs(), deps(target))).toMatchObject({
+        restored: 0,
+        inTrash: 1,
+      });
+    expect(target.sidebar().docs).toHaveLength(0);
+    expect(
+      restoreLine({ restored: 0, existing: 0, inTrash: 1, failed: [] }),
+    ).toBe("1 is in the Trash. Restore it from there.");
+  });
+
+  test("an image that can't be restored is a broken image, not a failed file (S4)", async () => {
+    const hex = "d".repeat(64);
+    const file = join(folder, "Pic-12345678.tinydoc");
+    writeFileSync(
+      file,
+      encodeTinydoc({
+        state: docState("Pic", "x", formatAssetRef(hex)),
+        lineage: null,
+        schema: 0,
+      }),
+    );
+    mkdirSync(join(folder, "assets"));
+    // Not the image its name says: the hash check refuses it.
+    writeFileSync(join(folder, "assets", `${hex}.png`), contractImage(2));
+    expect(await restoreFromBackup([file], deps(target))).toEqual({
+      restored: 1,
+      existing: 0,
+      inTrash: 0,
+      failed: [],
+    });
+    expect(target.hasAssets([hex])).toEqual([]);
+  });
+
+  test("a file referencing more images than the store allows is refused (S5)", async () => {
+    const images = Array.from({ length: 10_001 }, (_, i) => ({
+      type: "image",
+      attrs: { src: formatAssetRef(i.toString(16).padStart(64, "0")) },
+    }));
+    const doc = jsonToYDoc({
+      type: "doc",
+      content: [
+        {
+          type: "heading",
+          attrs: { level: 1 },
+          content: [{ type: "text", text: "Many" }],
+        },
+        ...images,
+      ],
+    });
+    const file = join(folder, "Many-12345678.tinydoc");
+    writeFileSync(
+      file,
+      encodeTinydoc({
+        state: Y.encodeStateAsUpdate(doc),
+        lineage: null,
+        schema: 0,
+      }),
+    );
+    doc.destroy();
+    expect(await restoreFromBackup([file], deps(target))).toMatchObject({
+      restored: 0,
+      failed: [{ name: "Many-12345678.tinydoc", reason: "too_large" }],
+    });
+  });
+
   test("a document with no title takes the file's, without the short id", async () => {
     expect(titleFromName("Q4 plan-0f8fad5b.tinydoc")).toBe("Q4 plan");
     expect(titleFromName("Q4-0f8fad5bd9cb469fa16570867728950e.tinydoc")).toBe(
@@ -290,19 +451,24 @@ describe("restoreFromBackup", () => {
 
 describe("restoreLine (UX §5.1 copy)", () => {
   test("says what happened, in the backup's words", () => {
-    expect(restoreLine({ restored: 3, existing: 0, failed: [] })).toBe(
-      "Restored 3 documents from your backup.",
-    );
-    expect(restoreLine({ restored: 1, existing: 2, failed: [] })).toBe(
+    expect(
+      restoreLine({ restored: 3, existing: 0, inTrash: 0, failed: [] }),
+    ).toBe("Restored 3 documents from your backup.");
+    expect(
+      restoreLine({ restored: 1, existing: 2, inTrash: 0, failed: [] }),
+    ).toBe(
       "Restored 1 document from your backup. 2 were already in your library and were left as they are.",
     );
-    expect(restoreLine({ restored: 0, existing: 1, failed: [] })).toBe(
+    expect(
+      restoreLine({ restored: 0, existing: 1, inTrash: 0, failed: [] }),
+    ).toBe(
       "This document is already in your library, so nothing was restored.",
     );
     expect(
       restoreLine({
         restored: 2,
         existing: 0,
+        inTrash: 0,
         failed: [{ name: "old.tinydoc", reason: "too_new" }],
       }),
     ).toBe(
@@ -312,6 +478,7 @@ describe("restoreLine (UX §5.1 copy)", () => {
       restoreLine({
         restored: 0,
         existing: 0,
+        inTrash: 0,
         failed: [
           { name: "a.tinydoc", reason: "damaged" },
           { name: "b.md", reason: "unsupported" },
@@ -322,8 +489,8 @@ describe("restoreLine (UX §5.1 copy)", () => {
     );
     // Never the per-document restore's words (UX §5.5).
     for (const line of [
-      restoreLine({ restored: 1, existing: 0, failed: [] }),
-      restoreLine({ restored: 0, existing: 3, failed: [] }),
+      restoreLine({ restored: 1, existing: 0, inTrash: 0, failed: [] }),
+      restoreLine({ restored: 0, existing: 3, inTrash: 0, failed: [] }),
     ])
       expect(line).not.toMatch(/version|snapshot/i);
   });

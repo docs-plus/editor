@@ -315,6 +315,26 @@ export function findLineage(
   return row ? { id: String(row.id), title: String(row.title) } : null;
 }
 
+/**
+ * Whether a document with `lineage` is here: `live`, only in the Trash
+ * (`trashed`), or not at all. Restore from backup leaves both kinds as
+ * they are, so restoring twice never adds a second copy of a document
+ * waiting in the Trash.
+ */
+export function lineageStatus(
+  db: SqliteDriver,
+  lineage: string,
+): "live" | "trashed" | null {
+  requireUuid(lineage, "lineage");
+  const row = db
+    .prepare(
+      "SELECT MIN(trashed_at IS NOT NULL) AS trashed FROM docs WHERE lineage = ?",
+    )
+    .get(lineage);
+  if (!row || row.trashed === null) return null;
+  return Number(row.trashed) === 0 ? "live" : "trashed";
+}
+
 /** What a `.tinydoc` export's header carries for a document (S8). */
 export function docIdentity(
   db: SqliteDriver,

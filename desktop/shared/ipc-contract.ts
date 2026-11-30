@@ -383,7 +383,10 @@ export type RestoreFailure =
 /** What Restore from backup… did (base names only, never a path). */
 export type RestoreReport = {
   restored: number;
+  /** Already in the library: left as they are. */
   existing: number;
+  /** Their document is in the Trash: left there (restore it from the Trash). */
+  inTrash: number;
   failed: { name: string; reason: RestoreFailure }[];
 };
 

@@ -17,15 +17,24 @@ export type RenderRequest = {
 
 /**
  * Restore from backup… (P2.9b follow-up): a `.tinydoc` file's bytes, read
- * by main, decoded here (`decodeTinydoc`, then the state into a throwaway
- * Y.Doc) so main never parses a file it didn't write.
+ * by main and converted here exactly as an import is (`convertImportFile`:
+ * the import guard, migrations, address filtering, heading ids, a fresh
+ * document), keeping only `asset:sha256-…` image refs besides, so main
+ * never parses a file it didn't write.
  */
-export type InspectRequest = { id: number; op: "inspect"; bytes: Uint8Array };
+export type InspectRequest = {
+  id: number;
+  op: "inspect";
+  /** The file's base name (its kind, and the title of last resort). */
+  name: string;
+  bytes: Uint8Array;
+};
 
 export type BackupWorkerRequest = RenderRequest | InspectRequest;
 
 /** What a backup file holds, as far as a restore needs it. */
 export type InspectedBackup = {
+  /** One update of a fresh document (no history), at `DOC_SCHEMA`. */
   state: Uint8Array;
   lineage: string | null;
   schema: number;

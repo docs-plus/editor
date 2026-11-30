@@ -70,6 +70,7 @@ export function createSettingsServices(deps: {
   restore: (paths: readonly string[]) => Promise<RestoreReport>;
 }): SettingsDeps {
   const { call } = deps;
+  let restoring = false;
   return {
     getPrefs: () => deps.prefs.get(),
     setPrefs: (patch) => deps.prefs.set(patch),
@@ -129,10 +130,18 @@ export function createSettingsServices(deps: {
       return { changed: picked !== current.path, problem: null };
     },
     restoreFromBackup: async () => {
-      const { path } = deps.backupFolder();
-      const paths = await deps.pickBackupFiles(path);
-      if (!paths || paths.length === 0) return { picked: false };
-      return { picked: true, ...(await deps.restore(paths)) };
+      // One at a time: a second request while one runs is refused.
+      if (restoring)
+        throw Object.assign(new Error("busy"), { code: "rate_limited" });
+      restoring = true;
+      try {
+        const { path } = deps.backupFolder();
+        const paths = await deps.pickBackupFiles(path);
+        if (!paths || paths.length === 0) return { picked: false };
+        return { picked: true, ...(await deps.restore(paths)) };
+      } finally {
+        restoring = false;
+      }
     },
     showBackupFolder: async () => {
       const { path, isDefault } = deps.backupFolder();

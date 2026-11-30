@@ -380,7 +380,7 @@ function start(): void {
       restore: (paths) =>
         restoreFromBackup(paths, {
           fs: nodeFileOpsFs,
-          inspect: (bytes) => backupWorker.inspect(bytes),
+          inspect: (name, bytes) => backupWorker.inspect(name, bytes),
           call: storage.call,
           now: () => Date.now(),
           log: (event, fields) => diagnostics.log(event, fields),
