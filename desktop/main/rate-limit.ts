@@ -4,7 +4,9 @@
  *
  * `take(key)` answers `"ok"` while the key is under `limit` in the current
  * window, then `"first_drop"` once (log one summary there) and `"dropped"`
- * for the rest of that window.
+ * for the rest of that window. `take(key, cost)` spends `cost` units at
+ * once (a library write counts its rows); a refused take still spends,
+ * so a flood stays refused until the window ends.
  */
 export type TakeResult = "ok" | "first_drop" | "dropped";
 
@@ -19,7 +21,7 @@ export class FixedWindowLimiter {
     private readonly now: () => number = () => Date.now(),
   ) {}
 
-  take(key: string | number): TakeResult {
+  take(key: string | number, cost = 1): TakeResult {
     const now = this.now();
     let bucket = this.buckets.get(key);
     if (!bucket || now - bucket.start >= this.windowMs) {
@@ -27,9 +29,17 @@ export class FixedWindowLimiter {
       this.buckets.set(key, bucket);
       this.prune(now);
     }
-    bucket.count++;
+    const before = bucket.count;
+    bucket.count += cost;
     if (bucket.count <= this.limit) return "ok";
-    return bucket.count === this.limit + 1 ? "first_drop" : "dropped";
+    return before <= this.limit ? "first_drop" : "dropped";
+  }
+
+  /** What `key` has spent in the current window (0 once it ended). */
+  used(key: string | number): number {
+    const bucket = this.buckets.get(key);
+    if (!bucket || this.now() - bucket.start >= this.windowMs) return 0;
+    return bucket.count;
   }
 
   /** The key is gone (a window closed). */

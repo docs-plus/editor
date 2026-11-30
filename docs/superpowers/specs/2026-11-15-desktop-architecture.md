@@ -450,7 +450,20 @@ export const calls = {                           // renderer → main (ipcRender
   "doc.compact": { req: obj({ docId: uuid, state: bytes(MAX_DOC), upToSeq: int() }), res: none },
   "doc.close":   { req: obj({ docId: uuid }), res: none },
   "doc.markdown":{ req: obj({ docId: uuid, md: str(MAX_MD) }), res: none },  // for the mirror
-  "index.snapshot": …, "index.create": …, "index.rename": …, "index.move": …, "index.trash": …, "index.searchTitles": …,
+  "doc.flush":   { req: obj({}), res: none },                                   // also the library port's flush
+  // The library port (P2.6e `LibraryOp`, P2.7 on desktop): one channel per storage op, forwarded unchanged
+  // after its guard. Results are the engine's (typed renderer-side by `LibraryCall`). 28 channels:
+  //   reads:   index.sidebar, index.trashList, index.placeViews, index.snippets, index.searchTitles, index.searchHeadings
+  //   docs:    index.createDoc, index.trashDoc, index.restoreDoc, index.purgeDoc (Trash only), index.markOpened,
+  //            index.pinDoc, index.unpinDoc, index.setPinKeys, index.setSortKeys
+  //   folders: index.createFolder, index.renameFolder, index.setFolderView, index.moveItems,
+  //            index.trashFolder, index.restoreFolder, index.purgeFolder
+  //   tags:    index.createTag, index.renameTag, index.mergeTags, index.addTag, index.removeTag
+  //   views:   index.setPlaceView
+  "index.createDoc":  { req: obj({ id: uuid, linkKey: opt(hex32), title: opt(str(200)), folderId: opt(nullable(safeId)), sortKey: opt(str(256)) }), res: CreatedDoc },
+  "index.moveItems":  { req: obj({ items: unique(arr(obj({ kind: oneOf(["doc", "folder"]), id: safeId }), 10_000)), folderId: nullable(safeId) }), res: MoveResult },
+  …,
+  "app.openWindow": { req: obj({ docId: uuid }), res: obj({ opened: bool }) },  // focus the holder, else a new window (deep-link checks, per-window budget)
   "dialog.import": …, "dialog.export": …, "restore.listDays": …, "restore.readDay": …,
   "app.installUpdate": …, "app.reveal": …, "diagnostics.copy": …,
   "prefs.get": …, "prefs.set": …,                 // P2.9b; main validates against lib/prefs/schema.ts and stores meta('prefs')
@@ -466,12 +479,19 @@ export const events = {                          // main → renderer (webConten
 As built for the window chrome (P2.9a): calls `app.menuState` (the focused window's check marks, radios and enablement, `desktop/shared/menu-intents.ts`) and `app.popupMenu` (the Windows ≡ button, Alt and F10), events `app.menuIntent` (`oneOf(MENU_INTENTS)`) and `app.windowState` (`{ fullScreen }`); the bridge carries `platform` for the title bar row.
 
 - **Validation.**
-  - `desktop/shared/guard.ts` holds about 100 lines of combinators: `str(max)`, `uuid`, `int`, `bytes(max)`, `oneOf`, `opt`, `arr(max)`, `obj` (which rejects unknown keys), and `Infer<>`.
+  - `desktop/shared/guard.ts` holds about 150 lines of combinators: `str(max)`, `uuid`, `safeId` (the engine's `SAFE_ID`), `hex32`, `int`, `bytes(max)`, `oneOf`, `opt`, `nullable`, `arr(max)`, `unique` (an array whose items' keys differ), `obj` (which rejects unknown keys), and `Infer<>`.
+  - **Ids (P2.7 on desktop).** A row the renderer creates carries a UUID it minted (`index.createDoc`, `index.createFolder`, `index.createTag`); a renderer never picks a template `kind` or a `schema`. Rows it acts on (`index.*`) take `safeId`, the engine's own bound. Opening (`doc.*`, `app.openWindow`) stays UUID-only, because an opened id becomes a window, a deep link and (P2.8) a mirror file name; every document a real library holds is a UUID.
+  - **Library budget** (`desktop/main/window-work.ts`). The worker is one thread and every window's saves queue behind it, so one window must not be able to hold it near the 3 s quit flush.
+    - A library request names at most 10,000 rows, each once (`MAX_LIBRARY_ITEMS`, `unique`). The costliest allowed call, a move of 10,000 folders, takes about 430 ms.
+    - A window's library work (`index.*`, `doc.open`, `doc.flush`) runs one call at a time behind a queue of 32 (`LIBRARY_MAX_PENDING`), so at most one of its calls is ever ahead of another window's save. Saves (`doc.append`, `doc.compact`, `doc.close`) never queue there.
+    - Each call spends the window's row budget before it runs (20,000 rows per 10 s) and its measured time after (2 s per 10 s): rows alone don't price a sidebar read or a folder trash, which touch the whole library or subtree.
+    - Past any of these, calls are refused with the retryable `rate_limited`. `RpcLibraryIndex` retries a retryable refusal with backoff (250 ms to 2 s, about 4 s in all) on its serial chain, so `written()` and the quit flush wait for it; past the last retry the window tells the person the change wasn't saved.
+    - A reply to a page that reloaded meanwhile (`doc.close`, a failed `doc.open`) never releases the new page's claims: main checks the window's page generation after the call.
   - They run **in main only**, the one trust boundary. The worker trusts main, and the renderer trusts replies, so the renderer bundle doesn't grow.
   - **Why hand-written instead of zod or valibot:** the messages are flat, the caps are one-liners, and the signed main bundle stays free of a dependency (K6, `minimumReleaseAge`). Revisit past about 60 channels.
-  - A fuzz test checks that no guard throws and none accepts input out of bounds.
+  - A fuzz test checks that no guard throws and none accepts input out of bounds (`tests/unit/desktop/shell/guard.test.ts`: every channel's guard on random and mutated requests, the library channels against an independent bounds check).
 - **Sender checks.** Every handler checks that `event.senderFrame` is the top frame of a window main created, that its URL has the app origin (**decided by S1**), and that the channel is in `calls`. For `doc.append`, `doc.compact`, `doc.markdown` and `asset.put`, the registry must hold `docId` open **for this window**. The YouTube iframe gets no preload.
-- **Navigation (P2.5).** `will-navigate` refuses every main-frame navigation off `app://tinydocy`; one the app's top frame started (a plain link in the document) goes to the system browser. `setWindowOpenHandler` denies every `window.open` and never opens anything (N2), so an embed or ad frame can't open a tab. The app's own links reach the browser only through the `shell.openLink` bridge call, which main accepts from the top app frame alone (the sender check), `https` only, at most 3 per window per 10 s; DesktopRoot's link router sends `window.open` and new-window link clicks there. A navigation **within** the app origin is allowed, a deliberate narrowing of plan §7's "in-app navigation is blocked": Next's router falls back to a full document load on the same origin when a client navigation fails, and blocking it would strand the window on an error. Such a load is the app's own CSP-guarded export; the window says hello again after it commits. Reload has no menu item or accelerator.
+- **Navigation (P2.5).** `will-navigate` refuses every main-frame navigation off `app://tinydocy`; one the app's top frame started (a plain link in the document) goes to the system browser. `setWindowOpenHandler` denies every `window.open` and never opens anything (N2), so an embed or ad frame can't open a tab. The app's own links reach the browser only through the `shell.openLink` bridge call, which main accepts from the top app frame alone (the sender check), `https` only, at most 3 per window per 10 s; DesktopRoot's link router sends `window.open` and new-window link clicks there. A navigation **within** the app origin is allowed, a deliberate narrowing of plan §7's "in-app navigation is blocked": Next's router falls back to a full document load on the same origin when a client navigation fails, and blocking it would strand the window on an error. Such a load is the app's own CSP-guarded export; the window says hello again after it commits, and, as after a renderer crash, the old page's documents go to Closing: main releases its registry claims and its worker owner and claims only the document it opened the window for again (`desktop/main/window-reset.ts`). Reload has no menu item or accelerator.
 - **No path from the renderer, ever.** Import, export, the backup folder and Reveal all take paths from main's native dialogs or settings.
 - **Error envelope.** Nothing is thrown across IPC:
 

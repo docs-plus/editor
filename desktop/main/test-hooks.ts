@@ -12,6 +12,8 @@
  * - `TINYDOCY_EXTERNAL_OPEN=log`: log links instead of opening a browser.
  * - `TINYDOCY_QUIT_AFTER_READY=1`: start, open the library, quit.
  * - `TINYDOCY_HIDDEN=1`: never show a window (local runs on a desktop).
+ * - `TINYDOCY_RATE_WINDOW_MS`: the window of time of "Open in New Window"'s
+ *   budget, so a spec can count opens without racing the clock.
  */
 declare const __TINYDOCY_TEST_HOOKS__: boolean | undefined;
 
@@ -21,6 +23,7 @@ export type TestHooks = {
   externalOpenLogOnly: boolean;
   quitAfterReady: boolean;
   hidden: boolean;
+  rateWindowMs: number | undefined;
 };
 
 export const testHooks: TestHooks | null =
@@ -31,6 +34,10 @@ export const testHooks: TestHooks | null =
         externalOpenLogOnly: process.env.TINYDOCY_EXTERNAL_OPEN === "log",
         quitAfterReady: process.env.TINYDOCY_QUIT_AFTER_READY === "1",
         hidden: process.env.TINYDOCY_HIDDEN === "1",
+        rateWindowMs:
+          Number(process.env.TINYDOCY_RATE_WINDOW_MS) > 0
+            ? Number(process.env.TINYDOCY_RATE_WINDOW_MS)
+            : undefined,
       }
     : null;
 

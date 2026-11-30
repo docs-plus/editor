@@ -42,6 +42,11 @@ export type DeepLinkDeps = {
   probeLimiter: FixedWindowLimiter;
   /** Before a new window. */
   limiter: FixedWindowLimiter;
+  /**
+   * Whose budget both limiters spend: app-wide for links from the OS
+   * (default), the asking window's for the library's Open in New Window.
+   */
+  budgetKey?: string | number;
   log: (event: string, fields?: Record<string, number>) => void;
 };
 
@@ -59,7 +64,7 @@ export async function openDocFromLink(
 ): Promise<DeepLinkOutcome> {
   if (focusHolder(docId, deps)) return "focused";
 
-  const probe = deps.probeLimiter.take("deep_link_probe");
+  const probe = deps.probeLimiter.take(deps.budgetKey ?? "deep_link_probe");
   if (probe !== "ok") {
     if (probe === "first_drop") deps.log("deep_link_throttled");
     return "throttled";
@@ -76,7 +81,7 @@ export async function openDocFromLink(
   // Storage answered asynchronously: another window may have opened it.
   if (focusHolder(docId, deps)) return "focused";
 
-  const verdict = deps.limiter.take("deep_link");
+  const verdict = deps.limiter.take(deps.budgetKey ?? "deep_link");
   if (verdict !== "ok") {
     if (verdict === "first_drop") deps.log("deep_link_throttled");
     return "throttled";

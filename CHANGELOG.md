@@ -111,14 +111,33 @@ preload, main and worker.
 - **Desktop:** IPC contract: there is one `index.<op>` channel for each
   library storage op. Each channel has its own guard, and main forwards
   the arguments unchanged. A renderer creates only UUID rows, and it can
-  never choose a template kind or a schema. New guards: `safeId`, `hex32`
-  and `nullable`.
+  never choose a template kind or a schema. New guards: `safeId`, `hex32`,
+  `nullable` and `unique`. The id-less `index.create` channel is gone.
+- **Desktop (security):** a request names at most 10,000 rows, each once.
+  Each window's library work (`index.*`, `doc.open`, `doc.flush`) runs one
+  call at a time behind a queue of 32. It spends 20,000 rows and 2 s of
+  measured time per 10 s; past that, calls are refused with
+  `rate_limited`. Before this, one call could hold the storage worker, and
+  every window's saves behind it, for 19 s.
+- **Desktop:** the library retries a `rate_limited` write with backoff
+  instead of dropping it, and says so if the write still fails.
+- **Desktop (security):** `purgeDoc` deletes only a document in Trash. A
+  live document is refused with `not_found`.
+- **Desktop:** a same-origin reload releases the documents the old page
+  held, in the registry and in the worker, as a renderer crash does. It
+  keeps only the window's own document. Before this, the held documents
+  could never be opened by another window again.
+- **Desktop:** "Open in New Window" budgets are per asking window.
+  `describeDoc` stops reading once the snippet is full; it no longer
+  copies every block on each save.
 - **Tests:** the `LibraryIndex` contract now also runs over IPC (main's
   guards and handlers, with the engine on `bun:sqlite`). The new unit tests
   cover the channel map, the refusals, the title helpers and the
-  session-based rename. A new `electron` spec covers the sidebar, folders,
-  Move to…, ⌘N, rename, Quick Open, the lists, Trash, the narrow overlay
-  and a relaunch. `E2E_HOCUS_PORT` moves the electron specs' sync server
+  session-based rename. A fuzz test checks every accepted library request
+  against a bounds check written without the guards. A new `electron`
+  spec covers the sidebar, folders, Move to…, ⌘N, rename, Quick Open, the
+  lists, Trash, the narrow overlay, a relaunch, Open in New Window with
+  its budget, and a reload. `E2E_HOCUS_PORT` moves the electron specs' sync server
   off port 1234.
 
 **Deploy:** none.

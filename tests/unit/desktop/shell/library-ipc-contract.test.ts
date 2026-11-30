@@ -8,7 +8,8 @@
  *
  * The contract's rename (G4) goes through storage directly, as the
  * harness's other runs do: on desktop it is a title edit through the
- * session (`renameThroughSession`, tested in `desktop-library.test.ts`).
+ * session (`renameThroughSession`, tested in
+ * `tests/unit/components/desktop-root.test.ts`).
  */
 import { afterEach } from "bun:test";
 

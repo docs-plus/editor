@@ -109,7 +109,8 @@ test("D-A12: the worker opens node:sqlite with WAL and the protocol serves the e
   const appended = await page.evaluate(async () => {
     const created = await (
       window as unknown as { tinydocy: Bridge }
-    ).tinydocy.invoke("index.create", {
+    ).tinydocy.invoke("index.createDoc", {
+      id: crypto.randomUUID(),
       title: "WAL",
     });
     const docId = (created.value as { id: string }).id;
@@ -191,7 +192,10 @@ test("the typed bridge round-trips a document and enforces the contract", async 
   const page = await firstPage(current.app);
   const result = await page.evaluate(async () => {
     const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
-    const created = await t.invoke("index.create", { title: "Bridge" });
+    const created = await t.invoke("index.createDoc", {
+      id: crypto.randomUUID(),
+      title: "Bridge",
+    });
     const docId = (created.value as { id: string }).id;
     const opened = await t.invoke("doc.open", { docId });
     const appended = await t.invoke("doc.append", {
@@ -256,7 +260,10 @@ test("opening a document already open in another window focuses that window", as
     for (const title of ["A", "B"]) {
       const created = await (
         window as unknown as { tinydocy: Bridge }
-      ).tinydocy.invoke("index.create", { title });
+      ).tinydocy.invoke("index.createDoc", {
+        id: crypto.randomUUID(),
+        title,
+      });
       ids.push((created.value as { id: string }).id);
     }
     return ids;

@@ -169,6 +169,16 @@ describe("Trash and purge", () => {
     expect(library.sidebar().docs[0]?.folderId).toBe(folder.id);
   });
 
+  test("purge refuses a live document: only Trash can be emptied", async () => {
+    const doc = library.createDoc({ title: "Live" });
+    expect(codeOf(() => library.purgeDoc(doc.id))).toBe("not_found");
+    expect(library.sidebar().docs.map((row) => row.id)).toEqual([doc.id]);
+    expect(codeOf(() => library.purgeDoc("no-such-doc"))).toBe("not_found");
+    library.trashDoc(doc.id);
+    library.purgeDoc(doc.id);
+    expect(library.trashList().items).toEqual([]);
+  });
+
   test("purge cascades to rows, snapshot, tags, view and import source", async () => {
     const doc = library.createDoc();
     const tag = mustTag(library, "t");
@@ -193,6 +203,7 @@ describe("Trash and purge", () => {
       .run(doc.id);
     raw.close();
     library = openTestLibrary(temp.dir, createTestHost(clock));
+    library.trashDoc(doc.id);
     library.purgeDoc(doc.id);
     library.shutdown();
     const check = new Database(join(temp.dir, LIBRARY_FILE));
