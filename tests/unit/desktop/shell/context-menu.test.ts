@@ -12,6 +12,7 @@ import {
 } from "@/desktop/main/context-menu-template";
 import {
   chromeOptions,
+  fitToWorkArea,
   titlebarHeight,
   trafficLightPosition,
 } from "@/desktop/main/window-chrome";
@@ -192,6 +193,16 @@ describe("window chrome per OS (UX §2.1)", () => {
       x: 14,
       y: 33,
     });
+  });
+
+  test("Settings fits the display's work area at a high zoom (#216 review)", () => {
+    const area = { width: 1280, height: 800 };
+    expect(fitToWorkArea(1360, 520, area)).toEqual({
+      width: 1280,
+      height: 520,
+    });
+    expect(fitToWorkArea(680, 900, area)).toEqual({ width: 680, height: 800 });
+    expect(fitToWorkArea(680, 520, area)).toEqual({ width: 680, height: 520 });
   });
 
   test("Linux: the native frame with a visible menu bar", () => {

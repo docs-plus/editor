@@ -13,13 +13,14 @@
  */
 import { join } from "node:path";
 
-import { app, BrowserWindow, nativeTheme } from "electron";
+import { app, BrowserWindow, nativeTheme, screen } from "electron";
 
 import { APP_ORIGIN } from "../shared/app-identity";
 import type { SettingsPane } from "../shared/prefs-contract";
 import { installContextMenu } from "./context-menu";
 import { diagnostics } from "./diagnostics";
 import { testHooks } from "./test-hooks";
+import { fitToWorkArea } from "./window-chrome";
 
 export const SETTINGS_SIZE = { width: 680, height: 520 } as const;
 const MIN_HEIGHT = 360;
@@ -68,12 +69,17 @@ export class SettingsWindow {
       return existing;
     }
     const zoom = this.options.zoomFactor();
+    const size = fitToWorkArea(
+      settingsWidth(zoom),
+      SETTINGS_SIZE.height,
+      screen.getPrimaryDisplay().workArea,
+    );
     const window = new BrowserWindow({
-      width: settingsWidth(zoom),
-      height: SETTINGS_SIZE.height,
-      minWidth: settingsWidth(zoom),
-      maxWidth: settingsWidth(zoom),
-      minHeight: MIN_HEIGHT,
+      width: size.width,
+      height: size.height,
+      minWidth: size.width,
+      maxWidth: size.width,
+      minHeight: Math.min(MIN_HEIGHT, size.height),
       maximizable: false,
       fullscreenable: false,
       minimizable: true,
@@ -132,11 +138,18 @@ export class SettingsWindow {
     const window = this.get();
     if (!window) return;
     window.webContents.setZoomFactor(factor);
-    const width = settingsWidth(factor);
-    const [, height] = window.getSize();
-    window.setMinimumSize(width, MIN_HEIGHT);
+    // Never wider or taller than the display it is on (a 200 % zoom on a
+    // small screen).
+    const area = screen.getDisplayMatching(window.getBounds()).workArea;
+    const [, current] = window.getSize();
+    const { width, height } = fitToWorkArea(
+      settingsWidth(factor),
+      Math.max(current, MIN_HEIGHT),
+      area,
+    );
+    window.setMinimumSize(width, Math.min(MIN_HEIGHT, height));
     window.setMaximumSize(width, MAX_HEIGHT);
-    window.setSize(width, Math.max(height, MIN_HEIGHT));
+    window.setSize(width, height);
   }
 
   /** Follows the theme: the background shown while it paints. */

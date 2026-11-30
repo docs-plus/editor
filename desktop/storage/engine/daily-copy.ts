@@ -34,9 +34,11 @@ export function dailyCopyName(date: string): string {
 }
 
 /**
- * The day's previous copy, kept when Back up now replaces the day's copy
- * (#216 review): the two most recent of a day survive. Not listed as a
- * restore day; it goes when its day does.
+ * The day's first copy, kept when Back up now replaces the day's copy
+ * (#216 review): the day's first restore point (usually the morning's)
+ * and its latest survive, whatever happened in between. It is not a
+ * restore day of its own (Daily Snapshots… lists the latest); Settings ›
+ * Storage › Show snapshots reveals it, and it goes when its day does.
  */
 export function previousCopyName(date: string): string {
   return `library-${date}.prev.sqlite`;
@@ -118,13 +120,11 @@ export function finishDailyCopy(
 ): string {
   const folder = host.join(dir, DAILY_DIR);
   if (host.exists(job.target)) {
-    if (job.forced) {
-      // Back up now keeps the day's earlier copy (the morning's restore
-      // point) as `.prev`, replacing an older `.prev`.
-      const previous = host.join(folder, previousCopyName(job.date));
-      if (host.exists(previous)) host.remove(previous);
-      host.rename(job.target, previous);
-    } else host.remove(job.target);
+    const first = host.join(folder, previousCopyName(job.date));
+    // Back up now keeps the day's first copy as `.prev`; a copy in between
+    // goes.
+    if (job.forced && !host.exists(first)) host.rename(job.target, first);
+    else host.remove(job.target);
   }
   host.rename(job.partial, job.target);
   writeMeta(db, "last_daily_copy", job.date);

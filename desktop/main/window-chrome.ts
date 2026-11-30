@@ -64,3 +64,15 @@ export const chromePlatform: ChromePlatform =
   process.platform === "darwin" || process.platform === "win32"
     ? process.platform
     : "linux";
+
+/** A window size kept inside a display's work area (#216 review). */
+export function fitToWorkArea(
+  width: number,
+  height: number,
+  area: { width: number; height: number },
+): { width: number; height: number } {
+  return {
+    width: Math.min(width, area.width),
+    height: Math.min(height, area.height),
+  };
+}

@@ -43,14 +43,20 @@ export function editorOf(docId: string): Editor | null {
   return null;
 }
 
-/** Resolves with `docId`'s editor once it is there, or null after `ms`. */
+/**
+ * Resolves with `docId`'s editor once it is there, null after `ms`, or
+ * "moved" once `isCurrent` says the window shows something else (the
+ * person moved on: the restore stops quietly).
+ */
 export function waitForEditor(
   docId: string,
   ms = EDITOR_WAIT_MS,
-): Promise<Editor | null> {
+  isCurrent: () => boolean = () => true,
+): Promise<Editor | null | "moved"> {
   return new Promise((resolve) => {
     const started = performance.now();
     const look = () => {
+      if (!isCurrent()) return resolve("moved");
       const editor = editorOf(docId);
       if (editor) resolve(editor);
       else if (performance.now() - started >= ms) resolve(null);
@@ -103,6 +109,8 @@ export type RestoreRequest = {
   json: JSONContent;
   /** Opens the document in this window (or finds it already shown). */
   open: (docId: string) => Promise<OpenOutcome>;
+  /** The window still shows the document (the person hasn't moved on). */
+  isCurrent?: () => boolean;
   /** Tests: how long to wait for the editor. */
   waitMs?: number;
 };
@@ -129,8 +137,9 @@ export async function restoreVersion(
   if (outcome === "superseded") return false;
   const editor =
     outcome === "opened"
-      ? await waitForEditor(request.docId, request.waitMs)
+      ? await waitForEditor(request.docId, request.waitMs, request.isCurrent)
       : null;
+  if (editor === "moved") return false;
   if (!editor) {
     announce("Couldn't restore that version.");
     return false;
@@ -139,14 +148,21 @@ export async function restoreVersion(
     announce("This document can't be changed now, so nothing was restored.");
     return false;
   }
+  const manager = undoManagerOf(editor);
+  const before = manager?.undoStack.length;
   if (!applyVersion(editor, request.json)) {
     announce(
       "That version couldn't be restored: it doesn't fit this document.",
     );
     return false;
   }
+  // The same content adds no undo step: there is nothing to undo, and
+  // Undo would remove the person's own last edit (#216 review).
+  if (manager && manager.undoStack.length === before) {
+    announce(`“${name}” already matches that version.`, { done: true });
+    return true;
+  }
   // Undo reverts the restore only while it is still the last step.
-  const manager = undoManagerOf(editor);
   const step = manager?.undoStack.at(-1);
   announce(restoredMessage(request.title, request.date), {
     done: true,

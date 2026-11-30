@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import * as Y from "yjs";
@@ -229,8 +229,8 @@ describe("Back up now (Settings › Storage, P2.9b)", () => {
   });
 });
 
-describe("Back up now keeps today's earlier snapshot (#216 review)", () => {
-  test("the day's previous copy survives as .prev, and is pruned with its day", async () => {
+describe("Back up now keeps today's first snapshot (#216 review)", () => {
+  test("the day's first copy survives as .prev, and is pruned with its day", async () => {
     const docId = library.createDoc().id;
     write(docId, "morning");
     clock.advance(IDLE_MS);
@@ -249,6 +249,21 @@ describe("Back up now keeps today's earlier snapshot (#216 review)", () => {
     ]);
     // The restore list still shows one entry a day.
     expect(library.listDailyCopies()).toEqual([day]);
+    // Another Back up now keeps the day's FIRST copy as .prev (#216 review).
+    const first = readFileSync(join(folder, `library-${day}.prev.sqlite`));
+    write(docId, " evening");
+    const again = library.beginBackupNow();
+    await copyLibraryBatched(openBunSqlite, again!.source, again!.partial, {
+      yieldNow: async () => {},
+    });
+    library.completeDailyCopy(again!);
+    expect(
+      readFileSync(join(folder, `library-${day}.prev.sqlite`)).equals(first),
+    ).toBe(true);
+    expect(readdirSync(folder).sort()).toEqual([
+      `library-${day}.prev.sqlite`,
+      `library-${day}.sqlite`,
+    ]);
     // A week later the day and its .prev go together.
     for (let i = 0; i < DAILY_KEEP; i += 1) {
       clock.advance(DAY);
