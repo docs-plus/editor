@@ -19,7 +19,8 @@ since the previous tag.
   comment-only bubble with 💬 alone, which opens the draft card while the
   document stays read-only. Lands dark with the comments UI
   (`NEXT_PUBLIC_COMMENTS`): the web sandbox never offers Comment and
-  carries no icon. Editor chunk group +9 B (ledger line recorded).
+  carries no icon. Editor chunk group +13 B in the dark build, +141 B with
+  comments on (ledger line recorded).
 
 **Deploy:** none.
 
