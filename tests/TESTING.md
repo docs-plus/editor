@@ -831,15 +831,24 @@ cost and share of `MARKDOWN_PASTE_MAX_COST` (1,000,000), for example
 MARKDOWN_PASTE_MAX_COST`.
 
 What fills the budget is a long inline run (one paragraph or table cell)
-dense with delimiters (`` ` ``, `*`, `_`, `|`, `<`, `[`, `@` …): each is
-charged the rest of its run (`markdownParseCost`), plus the run's length
-squared over 250. Many short paragraphs cost far less than one long one.
-On 2026-11-30 the highest were `2026-11-15-desktop-architecture.md` (61%),
-this file (57%) and `2026-11-13-smart-toolbar-v1-contract.md` (54%); the
-worst adversarial shape at the cap parsed in 23 ms (Chromium and Bun, Apple
-M5 Max), and the specs in under 5 ms. If a spec goes over, split its
-longest paragraphs or table cells; never raise the cap without timing the
-worst shapes at the new cap in Chromium (see the constant's comment).
+dense with delimiters (`` ` ``, `*`, `_`, `|`, `<`, `[`, `@` …), plus the
+run's length squared over 250 (`markdownParseCost`). `*`, `_`, `~` and
+`=` are each charged the whole run (a matched pair re-lexes what it
+holds, so nesting reads the run again at every level); any other
+delimiter is charged the rest of its run. Many short paragraphs cost far
+less than one long one. On 2026-11-30 the highest were
+`2026-11-15-desktop-architecture.md` (68%), this file (66%) and
+`2026-11-13-smart-toolbar-v1-contract.md` and the details spec (58%);
+at the cap the worst adversarial shape (nested emphasis pairs) parsed in
+18 ms in Chromium and 61 ms in Bun (Apple M5 Max), and the specs in under
+5 ms. If a spec goes over, split its longest paragraphs or table cells;
+never raise the cap without timing the worst shapes at the new cap in
+Chromium (see the constant's comment).
+
+The "admitted just under the cost cap" cases keep each shape to one run
+under 8,000 characters, so its length squared alone can't decline it,
+and search the delimiter count up to just under the cap: the paste is
+admitted, and its parse is timed.
 
 ## Clipboard fixtures (text style paste)
 
