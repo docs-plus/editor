@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
+import { snapshotEnv } from "@/tests/helpers/env-snapshot";
 import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
 
 type ConfigModule = typeof import("@/lib/analytics-config");
@@ -21,7 +22,11 @@ type AnalyticsModule = typeof import("@/lib/analytics");
 
 const ID = "G-OFTEST1234";
 const CONSENT_KEY = "tinydocy-analytics-consent";
-const NODE_ENV = process.env.NODE_ENV;
+const restoreEnv = snapshotEnv([
+  "NODE_ENV",
+  "NEXT_PUBLIC_APP_TARGET",
+  "NEXT_PUBLIC_GA_MEASUREMENT_ID",
+]);
 const mounted: { root: Root; container: HTMLElement }[] = [];
 
 function setBuild(target: "web" | "desktop"): void {
@@ -61,9 +66,7 @@ afterEach(() => {
     act(() => root.unmount());
     container.remove();
   }
-  Object.assign(process.env, { NODE_ENV });
-  delete process.env.NEXT_PUBLIC_APP_TARGET;
-  delete process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
+  restoreEnv();
   delete window.dataLayer;
   delete window.gtag;
   delete window[`ga-disable-${ID}`];

@@ -22,7 +22,9 @@ measurement ID would ask for consent and then load gtag.js
   each check `NEXT_PUBLIC_APP_TARGET` as a literal, so the tag and prompt
   are compiled out, not just hidden.
 - **Desktop:** `bun run build:desktop` fails if a GA host or the configured
-  ID reaches `out/`. CI and the desktop shell workflow build the export
+  ID (from the shell or a `.env` file, through `@next/env`, a new dev
+  dependency pinned to Next's version) reaches any page, chunk, RSC payload
+  or stylesheet in `out/`. CI and the desktop shell workflow build the export
   with a decoy ID, and the `desktop` project boots `/` and `/about` with
   consent already granted and asserts that no request or socket leaves the
   app origin.
