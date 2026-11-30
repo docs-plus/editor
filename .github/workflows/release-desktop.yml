@@ -1,0 +1,484 @@
+name: Release desktop
+
+# P3.1: the desktop release (plan §7 "Supply chain", §8.4 P3.1; test
+# strategy §2.4, §5.1). Only a `desktop-vX.Y.Z[-beta.N]` tag on main starts
+# a release; web `vX.Y.Z` tags stay with release.yml, and
+# tests/unit/ci/release-desktop-workflow.test.ts pins both directions.
+#
+#   git tag -a desktop-v0.2.0-beta.1 -m "TinyDocy desktop 0.2.0-beta.1" origin/main
+#   git push origin desktop-v0.2.0-beta.1
+#
+# A manual run (Actions › Release desktop › Run workflow) is a dry run: the
+# same build as version 0.0.0-dryrun.<run>, unsigned, with no signing job,
+# no environment approval and no attestations.
+#
+# 1. `prepare` checks the tag (format, on main) and names the version.
+# 2. `renderer` exports `out/` once on Linux (#103) with a sha256 manifest,
+#    and writes the SBOM from bun.lock (scripts/desktop-sbom.ts).
+# 3. `package` (macOS, Windows, Linux) checks the manifest, bundles the
+#    release flavor and builds the installers. No secrets.
+# 4. `sign` (macOS, Windows; tag runs only) runs in the `desktop-release`
+#    environment, which needs the owner's approval. It installs nothing and
+#    checks out nothing: it signs the files `package` built. Without signing
+#    credentials it passes them on and the run says "unsigned"; P3.2 adds
+#    the signing and notarizing steps.
+# 5. `release` gathers the files, attests build provenance and the SBOM for
+#    tag runs (actions/attest-*), and uploads them as one artifact. The
+#    update feed (P3.3) publishes from it.
+#
+# tests/unit/ci/workflow-permissions.test.ts: a job that uses secrets names
+# an environment and installs nothing; tokens are read-only unless a job
+# needs more; actions are pinned to commit SHAs.
+
+on:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The renderer's export and main's connect-src name the same sync server.
+  NEXT_PUBLIC_HOCUS_URL: wss://ws.tiny.docs.plus
+
+jobs:
+  prepare:
+    name: Version and tag checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Never checks out repository code: only gh reads the API.
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - name: Name the version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ github.ref_name }}
+          RUN: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != push ]; then
+            version="0.0.0-dryrun.$RUN"
+            release=false
+            echo "::notice::Dry run: version $version, unsigned, no attestations"
+          else
+            semver='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+            if [ "$REF_TYPE" != tag ] ||
+              [[ ! "$TAG" =~ ^desktop-v$semver(-(internal|beta)\.(0|[1-9][0-9]*))?$ ]]; then
+              echo "::error::$TAG is not desktop-vX.Y.Z, desktop-vX.Y.Z-beta.N or desktop-vX.Y.Z-internal.N"
+              exit 1
+            fi
+            version="${TAG#desktop-v}"
+            release=true
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Desktop version $version (release: $release)"
+
+      # Like deploy.yml: a release is built only from a commit on main.
+      - name: Require the tagged commit on main
+        if: steps.version.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          status=$(gh api "repos/$GH_REPO/compare/$SHA...main" --jq .status)
+          case "$status" in
+            identical|ahead) echo "$SHA is on main ($status)" ;;
+            *) echo "::error::$SHA is not on main ($status)"; exit 1 ;;
+          esac
+
+  renderer:
+    name: Renderer export and SBOM (Linux)
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .tool-versions
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Block Node.js
+        run: |
+          mkdir -p "$RUNNER_TEMP/no-node"
+          cat > "$RUNNER_TEMP/no-node/node" <<'EOF'
+          #!/bin/sh
+          echo "::error::node was called: $*" >&2
+          exit 1
+          EOF
+          chmod +x "$RUNNER_TEMP/no-node/node"
+          echo "$RUNNER_TEMP/no-node" >> "$GITHUB_PATH"
+
+      - name: Export the desktop renderer
+        run: bun run build:desktop
+
+      # Every installer must carry these exact bytes: each package leg
+      # checks the manifest before it stages (test strategy §2.4).
+      - name: Write the renderer manifest
+        run: bun scripts/sha256-manifest.ts write out renderer.sha256
+
+      - name: Write the SBOM
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) \
+            bun scripts/desktop-sbom.ts --version "$VERSION" \
+            --out "TinyDocy-$VERSION-sbom.cdx.json"
+
+      - name: Upload out/
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-renderer
+          path: |
+            out/
+            renderer.sha256
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Upload the SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-sbom
+          path: TinyDocy-*-sbom.cdx.json
+          retention-days: 3
+          if-no-files-found: error
+
+  package:
+    name: Package (${{ matrix.label }})
+    needs: [prepare, renderer]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: macos-26
+            label: mac
+            targets: --mac dmg --arm64 --x64
+          - os: windows-latest
+            label: windows
+            targets: --win nsis --x64
+          - os: ubuntu-24.04
+            label: linux
+            targets: --linux deb AppImage --x64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .tool-versions
+
+      - name: Install
+        run: |
+          bun install --frozen-lockfile
+          (cd desktop/build && bun install --frozen-lockfile)
+
+      - name: Audit the packaging dependencies
+        working-directory: desktop/build
+        run: bun audit --audit-level=high
+
+      - name: Download out/
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-renderer
+          path: .
+
+      - name: Check the renderer manifest
+        run: bun scripts/sha256-manifest.ts check out renderer.sha256
+
+      # Everything after install runs on Bun. Windows spawns look for
+      # node.exe, so a compiled stub sits beside the sh one (spike S3).
+      - name: Block Node.js
+        run: |
+          mkdir -p "$RUNNER_TEMP/no-node"
+          cat > "$RUNNER_TEMP/no-node/node" <<'EOF'
+          #!/bin/sh
+          echo "::error::node was called: $*" >&2
+          exit 1
+          EOF
+          chmod +x "$RUNNER_TEMP/no-node/node"
+          echo "$RUNNER_TEMP/no-node" >> "$GITHUB_PATH"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cat > "$RUNNER_TEMP/node-stub.ts" <<'EOF'
+          console.error(`::error::node was called: ${process.argv.slice(2).join(" ")}`);
+          process.exit(1);
+          EOF
+            bun build --compile "$RUNNER_TEMP/node-stub.ts" --outfile "$RUNNER_TEMP/no-node/node.exe"
+          fi
+
+      # The release flavor: no test hooks (SEC-006), the inspect fuse off.
+      - name: Bundle and stage (release)
+        run: bun desktop/build/build.ts --flavor release
+
+      # The tag names the version; extraMetadata writes it into the app's
+      # package.json, so app.getVersion() and the file names agree.
+      - name: Build the installers
+        working-directory: desktop/build
+        env:
+          TARGETS: ${{ matrix.targets }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          # shellcheck disable=SC2086
+          bun electron-builder --config electron-builder.yml $TARGETS --publish never \
+            -c.extraMetadata.version="$VERSION" 2>&1 | tee "$RUNNER_TEMP/builder.log"
+          if grep -q "node was called" "$RUNNER_TEMP/builder.log"; then
+            echo "::error::electron-builder called node"
+            exit 1
+          fi
+          ls -la ../../dist/desktop-release
+
+      - name: Check the fuses and licence notices
+        run: |
+          root=dist/desktop-release
+          case "$RUNNER_OS" in
+            macOS) apps="$root/mac-arm64/TinyDocy.app $root/mac/TinyDocy.app" ;;
+            Windows) apps="$root/win-unpacked/TinyDocy.exe" ;;
+            Linux) apps="$root/linux-unpacked/tinydocy" ;;
+          esac
+          for app in $apps; do
+            bun desktop/build/check-fuses.ts "$app" --inspect off
+            bun desktop/build/check-licenses.ts "$app"
+          done
+
+      - name: Upload the installers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-build-${{ matrix.label }}
+          path: |
+            dist/desktop-release/*.dmg
+            dist/desktop-release/*.zip
+            dist/desktop-release/*.exe
+            dist/desktop-release/*.deb
+            dist/desktop-release/*.AppImage
+            dist/desktop-release/*.blockmap
+            dist/desktop-release/latest*.yml
+          retention-days: 14
+          if-no-files-found: error
+
+  sign:
+    name: Sign (${{ matrix.label }})
+    needs: [prepare, package]
+    if: needs.prepare.outputs.release == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    # The owner approves every run of this environment, and its secrets
+    # exist only here. No checkout, no install: this job runs only the
+    # runner's own tools on the files `package` built.
+    environment: desktop-release
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: macos-26
+            label: mac
+          - os: windows-latest
+            label: windows
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Download the installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-build-${{ matrix.label }}
+          path: files
+
+      # macOS: a Developer ID certificate (P3.2). Windows: Azure Trusted
+      # Signing through OIDC (an environment variable, no secret) or an OV
+      # certificate.
+      - name: Find the signing credentials
+        id: credentials
+        env:
+          LABEL: ${{ matrix.label }}
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          WINDOWS_CERTIFICATE_PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          case "$LABEL" in
+            mac) configured="${APPLE_CERTIFICATE_P12:+yes}" ;;
+            windows) configured="${AZURE_CLIENT_ID:+yes}${WINDOWS_CERTIFICATE_PFX:+yes}" ;;
+          esac
+          if [ -n "$configured" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No $LABEL signing credentials in the desktop-release environment: the $LABEL files are unsigned"
+          fi
+
+      # Fails closed until P3.2 lands its steps here: credentials that are
+      # set must never yield files that look signed but are not.
+      - name: Sign and notarize
+        if: steps.credentials.outputs.configured == 'true'
+        env:
+          LABEL: ${{ matrix.label }}
+        run: |
+          echo "::error::$LABEL signing credentials are set, but this workflow has no signing steps yet (P3.2)"
+          exit 1
+
+      - name: Record the signing state
+        env:
+          LABEL: ${{ matrix.label }}
+          CONFIGURED: ${{ steps.credentials.outputs.configured }}
+        run: |
+          mkdir -p signing
+          if [ "$CONFIGURED" = true ]; then state=signed; else state=unsigned; fi
+          echo "$LABEL: $state" > "signing/$LABEL.txt"
+          echo "### $LABEL: $state" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the signed installers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-release-${{ matrix.label }}
+          path: files/
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload the signing state
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signing-${{ matrix.label }}
+          path: signing/
+          retention-days: 14
+          if-no-files-found: error
+
+  release:
+    name: Attest and collect
+    needs: [prepare, renderer, package, sign]
+    # A dry run skips `sign`; a tag run needs it to pass.
+    if: >-
+      always() &&
+      needs.package.result == 'success' &&
+      (needs.sign.result == 'success' ||
+      (needs.sign.result == 'skipped' && needs.prepare.outputs.release != 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Never checks out or runs repository code. id-token and attestations
+    # sign the provenance and SBOM attestations through Sigstore.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      RELEASE: ${{ needs.prepare.outputs.release }}
+    steps:
+      - name: Download the signed installers
+        if: env.RELEASE == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-release-*
+          path: release
+          merge-multiple: true
+
+      # Linux has nothing to sign: its update manifests are signed with the
+      # feed (P3.3).
+      - name: Download the Linux installers
+        if: env.RELEASE == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-build-linux
+          path: release
+
+      - name: Download the unsigned installers (dry run)
+        if: env.RELEASE != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-build-*
+          path: release
+          merge-multiple: true
+
+      - name: Download the SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-sbom
+          path: sbom
+
+      - name: Download the signing state
+        if: env.RELEASE == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: signing-*
+          path: signing
+          merge-multiple: true
+
+      - name: Summary
+        run: |
+          set -euo pipefail
+          {
+            echo "## TinyDocy desktop $VERSION"
+            if [ "$RELEASE" = true ]; then
+              echo "linux: unsigned (no code signing on Linux)"
+              cat signing/*.txt
+            else
+              echo "Dry run: every file is **unsigned**, with no attestations."
+            fi
+            echo
+            echo '```'
+            (cd release && ls -l)
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if grep -qs unsigned signing/*.txt; then
+            echo "::warning::This release is unsigned"
+          fi
+
+      - name: Attest build provenance
+        if: env.RELEASE == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release/*
+
+      - name: Attest the SBOM
+        if: env.RELEASE == 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: release/*
+          sbom-path: sbom/TinyDocy-${{ needs.prepare.outputs.version }}-sbom.cdx.json
+
+      - name: Upload the release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tinydocy-desktop-${{ needs.prepare.outputs.version }}
+          path: |
+            release/
+            sbom/
+          retention-days: 90
+          if-no-files-found: error

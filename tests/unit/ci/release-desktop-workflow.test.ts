@@ -1,0 +1,282 @@
+import { afterAll, describe, expect, it } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { parse } from "yaml";
+
+// The desktop release (plan P3.1; test strategy §5.1 "Tag hygiene", Q12):
+// `desktop-v*` tags start release-desktop.yml and never the web release,
+// and web `v*` tags never start the desktop release. Its signing job is the
+// only one with secrets; workflow-permissions.test.ts holds the rule that
+// such a job names an environment and installs nothing.
+
+interface Step {
+  id?: string;
+  name?: string;
+  if?: string;
+  run?: string;
+  uses?: string;
+  with?: Record<string, unknown>;
+}
+
+interface Job {
+  if?: string;
+  needs?: string | string[];
+  environment?: string | { name: string };
+  permissions?: Record<string, string>;
+  steps?: Step[];
+}
+
+interface Workflow {
+  on: Record<string, { tags?: string[]; branches?: string[] } | null>;
+  jobs: Record<string, Job>;
+}
+
+const read = (file: string) =>
+  parse(
+    readFileSync(
+      path.resolve(process.cwd(), ".github/workflows", file),
+      "utf8",
+    ),
+  ) as Workflow;
+
+const desktop = read("release-desktop.yml");
+const web = read("release.yml");
+
+const runOf = (job: Job, name: string) => {
+  const step = job.steps?.find((s) => s.name === name);
+  if (!step?.run) throw new Error(`no step named ${name}`);
+  return step.run;
+};
+
+/**
+ * GitHub's filter pattern for one ref name: `*` is any run of characters
+ * but `/`, `**` any run at all, `[…]` a character class. The other
+ * operators (`?`, `+`, `!`) throw, so a pattern that starts using them gets
+ * this matcher extended before the test trusts it.
+ */
+function matchesFilter(pattern: string, ref: string): boolean {
+  if (/[?+!]/.test(pattern)) throw new Error(`unsupported: ${pattern}`);
+  let source = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const char = pattern[i];
+    if (char === "*" && pattern[i + 1] === "*") {
+      source += ".*";
+      i++;
+    } else if (char === "*") source += "[^/]*";
+    else if (char === "[") {
+      const end = pattern.indexOf("]", i);
+      if (end < 0) throw new Error(`unclosed class: ${pattern}`);
+      source += pattern.slice(i, end + 1);
+      i = end;
+    } else source += char.replace(/[.\\^$(){}|]/g, "\\$&");
+  }
+  return new RegExp(`^${source}$`).test(ref);
+}
+
+const startsFor = (workflow: Workflow, tag: string) =>
+  (workflow.on.push?.tags ?? []).some((pattern) => matchesFilter(pattern, tag));
+
+describe("matchesFilter", () => {
+  it("reads GitHub's * and ** like the docs", () => {
+    expect(matchesFilter("v*", "v1.0.0")).toBe(true);
+    expect(matchesFilter("v*", "release/v1")).toBe(false);
+    expect(matchesFilter("v*", "a/v1")).toBe(false);
+    expect(matchesFilter("v**", "v1/x")).toBe(true);
+    expect(matchesFilter("v[0-9]*", "v1.2.3")).toBe(true);
+    expect(matchesFilter("v[0-9]*", "vx")).toBe(false);
+    expect(matchesFilter("desktop-v*", "desktop-v1.0.0")).toBe(true);
+    expect(() => matchesFilter("v?.*", "v1")).toThrow();
+  });
+});
+
+const DESKTOP_TAGS = [
+  "desktop-v0.1.0-internal.1",
+  "desktop-v0.2.0-beta.1",
+  "desktop-v1.0.0-beta.12",
+  "desktop-v1.0.0",
+];
+const WEB_TAGS = ["v0.1.0", "v0.3.0", "v1.0.0", "v1.0.0-rc.1"];
+
+describe("tag patterns", () => {
+  it.each(DESKTOP_TAGS)("%s starts only the desktop release", (tag) => {
+    expect(startsFor(desktop, tag)).toBe(true);
+    expect(startsFor(web, tag)).toBe(false);
+  });
+
+  it.each(WEB_TAGS)("%s starts only the web release", (tag) => {
+    expect(startsFor(web, tag)).toBe(true);
+    expect(startsFor(desktop, tag)).toBe(false);
+  });
+
+  it("leaves branch pushes to both alone", () => {
+    for (const workflow of [desktop, web]) {
+      expect(workflow.on.push?.branches).toBeUndefined();
+      expect(workflow.on.push?.tags?.length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("release-desktop.yml", () => {
+  const { jobs } = desktop;
+
+  it("runs only for a desktop tag or a manual dry run", () => {
+    expect(Object.keys(desktop.on).sort()).toEqual([
+      "push",
+      "workflow_dispatch",
+    ]);
+    expect(desktop.on.push?.tags).toEqual(["desktop-v*"]);
+  });
+
+  it("builds in jobs with no secrets and no environment", () => {
+    for (const name of ["prepare", "renderer", "package", "release"]) {
+      expect(JSON.stringify(jobs[name]), name).not.toContain("secrets.");
+      expect(jobs[name].environment, name).toBeUndefined();
+    }
+  });
+
+  it("signs in the desktop-release environment, for tag runs only", () => {
+    const { sign } = jobs;
+    expect(sign.environment).toBe("desktop-release");
+    expect(sign.if).toBe("needs.prepare.outputs.release == 'true'");
+    expect([sign.needs].flat()).toEqual(
+      expect.arrayContaining(["prepare", "package"]),
+    );
+    expect(sign.permissions).toEqual({ contents: "read" });
+  });
+
+  it("never checks out code in the signing job", () => {
+    for (const step of jobs.sign.steps ?? []) {
+      expect(step.uses?.startsWith("actions/checkout@") ?? false).toBe(false);
+    }
+  });
+
+  it("attests provenance and the SBOM only on tag runs, without checking out", () => {
+    const { release } = jobs;
+    expect(release.permissions).toEqual({
+      contents: "read",
+      "id-token": "write",
+      attestations: "write",
+    });
+    const attest = (release.steps ?? []).filter((step) =>
+      step.uses?.startsWith("actions/attest-"),
+    );
+    expect(attest.map((step) => step.uses?.split("@")[0]).sort()).toEqual([
+      "actions/attest-build-provenance",
+      "actions/attest-sbom",
+    ]);
+    for (const step of attest) expect(step.if).toBe("env.RELEASE == 'true'");
+    for (const step of release.steps ?? []) {
+      expect(step.uses?.startsWith("actions/checkout@") ?? false).toBe(false);
+      expect(step.run ?? "").not.toMatch(/\bbun\b/);
+    }
+  });
+
+  it("collects the release only after signing passed, or for a dry run", () => {
+    const condition = jobs.release.if ?? "";
+    expect(condition).toContain("needs.sign.result == 'success'");
+    expect(condition).toContain(
+      "needs.sign.result == 'skipped' && needs.prepare.outputs.release != 'true'",
+    );
+  });
+
+  it("checks the renderer manifest before staging on every OS", () => {
+    const names = (jobs.package.steps ?? []).map((step) => step.name);
+    expect(names.indexOf("Check the renderer manifest")).toBeGreaterThan(-1);
+    expect(names.indexOf("Check the renderer manifest")).toBeLessThan(
+      names.indexOf("Bundle and stage (release)"),
+    );
+  });
+});
+
+describe("release-desktop.yml scripts", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "release-desktop-"));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  const run = (script: string, env: Record<string, string>) => {
+    const output = path.join(dir, "output.txt");
+    writeFileSync(output, "");
+    const result = Bun.spawnSync(["bash", "-e", "-c", script], {
+      env: { PATH: process.env.PATH ?? "", GITHUB_OUTPUT: output, ...env },
+    });
+    return {
+      exitCode: result.exitCode,
+      stdout: result.stdout.toString(),
+      output: readFileSync(output, "utf8").trim().split("\n").join(" "),
+    };
+  };
+
+  const version = runOf(desktop.jobs.prepare, "Name the version");
+  const tagRun = (tag: string) =>
+    run(version, { EVENT: "push", REF_TYPE: "tag", TAG: tag, RUN: "7" });
+
+  it.each([
+    ["desktop-v0.1.0-internal.3", "0.1.0-internal.3"],
+    ["desktop-v0.2.0-beta.1", "0.2.0-beta.1"],
+    ["desktop-v1.0.0", "1.0.0"],
+  ])("releases %s as %s", (tag, expected) => {
+    const result = tagRun(tag);
+    expect(result.exitCode).toBe(0);
+    expect(result.output).toBe(`version=${expected} release=true`);
+  });
+
+  it.each([
+    "desktop-v1.0",
+    "desktop-v01.0.0",
+    "desktop-v1.0.0-alpha.1",
+    "desktop-v1.0.0-beta",
+    "desktop-v1.0.0+build.1",
+    "desktop-v1.0.0-beta.1;rm -rf /",
+  ])("refuses %s", (tag) => {
+    expect(tagRun(tag).exitCode).not.toBe(0);
+  });
+
+  it("refuses a branch push", () => {
+    expect(
+      run(version, {
+        EVENT: "push",
+        REF_TYPE: "branch",
+        TAG: "desktop-v1.0.0",
+        RUN: "7",
+      }).exitCode,
+    ).not.toBe(0);
+  });
+
+  it("names a manual run a dry run", () => {
+    const result = run(version, {
+      EVENT: "workflow_dispatch",
+      REF_TYPE: "branch",
+      TAG: "main",
+      RUN: "42",
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.output).toBe("version=0.0.0-dryrun.42 release=false");
+  });
+
+  const credentials = runOf(desktop.jobs.sign, "Find the signing credentials");
+
+  it.each(["mac", "windows"])(
+    "says %s is unsigned when no credentials are set",
+    (label) => {
+      const result = run(credentials, { LABEL: label });
+      expect(result.exitCode).toBe(0);
+      expect(result.output).toBe("configured=false");
+      expect(result.stdout).toContain(`the ${label} files are unsigned`);
+    },
+  );
+
+  it.each([
+    ["mac", { APPLE_CERTIFICATE_P12: "x" }],
+    ["windows", { AZURE_CLIENT_ID: "x" }],
+    ["windows", { WINDOWS_CERTIFICATE_PFX: "x" }],
+  ])("finds %s credentials", (label, env) => {
+    const result = run(credentials, { LABEL: label, ...env });
+    expect(result.output).toBe("configured=true");
+  });
+
+  it("fails closed when credentials are set before the signing steps exist", () => {
+    const sign = runOf(desktop.jobs.sign, "Sign and notarize");
+    expect(run(sign, { LABEL: "mac" }).exitCode).not.toBe(0);
+  });
+});
