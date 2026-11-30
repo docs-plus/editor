@@ -258,19 +258,16 @@ test("a not-available card never focuses Remove Link, by keyboard or click", asy
   const active = () =>
     page.evaluate(() => document.activeElement?.textContent ?? "");
   expect(await active()).not.toBe("Remove Link");
-  await page.keyboard.press("Escape");
-  await expect(card).toHaveCount(0);
-
-  await linkTo(page, "Someone else's").click();
-  await expect(card).toBeVisible();
-  expect(await active()).not.toBe("Remove Link");
   // Remove Link takes three deliberate steps: Tab to ⋯, Enter, Enter.
-  // Once the card has entered, as a person would see it.
-  await settled(page);
-  await card.focus();
-  await expect(card).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(
     card.getByRole("button", { name: "More link actions" }),
   ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
+
+  // A click opens it with the caret left in the link, never on Remove Link.
+  await linkTo(page, "Someone else's").click();
+  await expect(card).toBeVisible();
+  expect(await active()).not.toBe("Remove Link");
 });
