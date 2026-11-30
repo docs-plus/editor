@@ -18,6 +18,8 @@ import {
   type CallResult,
   calls,
   IPC_BUILD,
+  LIBRARY_OPS,
+  type LibraryChannel,
 } from "../shared/ipc-contract";
 import type { StorageOp, StorageOps } from "../storage/protocol";
 import type { OpenDocRegistry } from "./registry";
@@ -44,6 +46,12 @@ export type DocHandlerDeps = {
   openLink?: (windowId: number, url: string) => boolean;
   /** Answers `app.flushed` (the quit coordinator). */
   onFlushed?: (windowId: number, requestId: number) => void;
+  /**
+   * Opens `docId` in its own window (`app.openWindow`): focuses the window
+   * that holds it, else creates one. False when it opened nothing (the
+   * document is gone, or the window asked too often).
+   */
+  openWindow?: (windowId: number, docId: string) => Promise<boolean>;
 };
 
 export type DocHandler = (
@@ -125,7 +133,24 @@ function createRawHandlers(
   const requireHolder = (docId: string, windowId: number) =>
     registry.holds(docId, windowId) ? null : fail("forbidden");
 
+  /**
+   * The library port (`index.<op>`): the guard ran, so the arguments go to
+   * storage op `<op>` as they are. Metadata only: content writes stay
+   * behind the registry (`doc.*`), and the engine refuses a purge of an
+   * open document itself (`document_open`).
+   */
+  const library = Object.fromEntries(
+    (Object.keys(LIBRARY_OPS) as LibraryChannel[]).map((channel) => [
+      channel,
+      typed(channel, async (_windowId, args) =>
+        forward(() => call(LIBRARY_OPS[channel], args as never)),
+      ),
+    ]),
+  ) as Record<LibraryChannel, DocHandler>;
+
   return {
+    ...library,
+
     "app.hello": typed("app.hello", async (windowId, { build: theirs }) => {
       if (theirs !== build) {
         greeted.delete(windowId);
@@ -192,6 +217,12 @@ function createRawHandlers(
 
     "shell.openLink": typed("shell.openLink", async (windowId, { url }) =>
       ok({ opened: deps.openLink?.(windowId, url) ?? false }),
+    ),
+
+    "app.openWindow": typed("app.openWindow", async (windowId, { docId }) =>
+      forward(async () => ({
+        opened: (await deps.openWindow?.(windowId, docId)) ?? false,
+      })),
     ),
 
     "doc.flush": typed("doc.flush", async () =>

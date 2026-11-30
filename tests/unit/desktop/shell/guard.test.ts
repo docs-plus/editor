@@ -8,10 +8,13 @@ import { ERROR_CODES, fail, isErrorCode } from "@/desktop/shared/errors";
 import {
   arr,
   bytes,
+  hex32,
   int,
+  nullable,
   obj,
   oneOf,
   opt,
+  safeId,
   str,
   uuid,
 } from "@/desktop/shared/guard";
@@ -115,6 +118,24 @@ describe("guards", () => {
     expect(uuid(id.toUpperCase())).toBe(false);
     expect(uuid(`${id} `)).toBe(false);
     expect(uuid("playground")).toBe(false);
+  });
+
+  test("safeId takes the engine's ids only", () => {
+    for (const ok of ["doc-a", "f_1", crypto.randomUUID(), "A".repeat(64)])
+      expect(safeId(ok)).toBe(true);
+    for (const bad of ["", "-a", "../x", "a b", "a/b", "A".repeat(65), 7])
+      expect(safeId(bad)).toBe(false);
+  });
+
+  test("hex32 and nullable", () => {
+    expect(hex32("0123456789abcdef0123456789abcdef")).toBe(true);
+    expect(hex32("0123456789ABCDEF0123456789ABCDEF")).toBe(false);
+    expect(hex32("0123")).toBe(false);
+    const g = nullable(str(3));
+    expect(g(null)).toBe(true);
+    expect(g("abc")).toBe(true);
+    expect(g(undefined)).toBe(false);
+    expect(g("abcd")).toBe(false);
   });
 
   test("int refuses floats, NaN, unsafe and out-of-range numbers", () => {
