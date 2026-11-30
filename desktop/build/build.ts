@@ -23,6 +23,11 @@
  * - `TINYDOCY_SYNC_URL`: the default sync server for `connect-src`; the
  *   same `NEXT_PUBLIC_HOCUS_URL` the renderer was exported with.
  * - `TINYDOCY_RUNTIME_STYLE_HASHES`: Tiptap's injected stylesheet.
+ * - `TINYDOCY_UPDATE_FEED_URL` and `TINYDOCY_UPDATE_PUBLIC_KEY` (P3.3):
+ *   the update feed (`https:`, never GitHub; default
+ *   `DEFAULT_UPDATE_FEED_URL`) and the Ed25519 key Linux manifests are
+ *   checked with (base64, optional: without it Linux shows "Download
+ *   update"). A test build gets neither: it checks only a test's own feed.
  */
 import {
   cpSync,
@@ -48,6 +53,7 @@ import {
 } from "./bundle-checks";
 import { type Flavor, validateSyncUrl } from "./sync-url";
 import { tiptapStyleText } from "./tiptap-style";
+import { updateFeedDefines } from "./update-feed";
 
 const ROOT = join(import.meta.dir, "../..");
 const OUT = join(ROOT, "out");
@@ -83,6 +89,7 @@ const define = {
   "process.env.TINYDOCY_RUNTIME_STYLE_HASHES": JSON.stringify(
     JSON.stringify([sha256Source(tiptapStyleText(ROOT))]),
   ),
+  ...updateFeedDefines(FLAVOR, process.env),
 };
 
 async function bundle(entry: string, name: string): Promise<string> {

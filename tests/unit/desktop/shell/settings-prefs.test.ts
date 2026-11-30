@@ -165,7 +165,8 @@ describe("Settings channels", () => {
     expect(calls["backup.showSnapshots"].req({})).toBe(true);
     expect(calls["backup.showSnapshots"].req({ path: "/" })).toBe(false);
     expect(calls["settings.open"].req({ pane: "page" })).toBe(true);
-    expect(calls["settings.open"].req({ pane: "updates" })).toBe(false);
+    expect(calls["settings.open"].req({ pane: "updates" })).toBe(true);
+    expect(calls["settings.open"].req({ pane: "network" })).toBe(false);
   });
 
   test("events carry whole, valid preferences", () => {
@@ -201,6 +202,10 @@ describe("Settings channels", () => {
       "backup.now",
       "backup.showSnapshots",
       "app.about",
+      "update.status",
+      "update.check",
+      "update.download",
+      "update.openDownloadPage",
     ];
     for (const channel of CALL_CHANNELS)
       expect(channelAllowed("document", channel)).toBe(
@@ -226,7 +231,7 @@ describe("Settings channels", () => {
       ...base,
       settings: {
         getPrefs: () => DEFAULT_PREFS,
-        setPrefs: async (patch) => ({ ...DEFAULT_PREFS, ...patch }),
+        setPrefs: async (patch) => parsePrefs(mergePrefs(null, patch)),
         openSettings: (pane) => opened.push(pane),
         backupStatus: async () => {
           throw Object.assign(new Error("x"), { code: "library_read_only" });

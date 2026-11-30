@@ -122,3 +122,11 @@ export const ASSET_MIME_TYPES = [
 ] as const;
 /** Hashes in one `asset.has` or `asset.recount` (a document's images). */
 export const MAX_ASSET_HASHES = 10_000;
+
+// The update feed (P3.3).
+/** The feed URL a build or a test may set. */
+export const MAX_UPDATE_FEED_URL_LENGTH = 512;
+/** A channel manifest (`latest-linux.yml`); real ones are about 1 KiB. */
+export const MAX_UPDATE_MANIFEST_BYTES = 256 * 1024;
+/** A manifest's detached signature envelope (`latest-linux.yml.sig`). */
+export const MAX_UPDATE_SIGNATURE_BYTES = 4 * 1024;

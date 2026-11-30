@@ -19,7 +19,11 @@ import {
 
 type Item = MenuItemConstructorOptions;
 
-function build(platform: MenuPlatform, state: MenuState = {}) {
+function build(
+  platform: MenuPlatform,
+  state: MenuState = {},
+  updateReady = false,
+) {
   const sent: MenuIntent[] = [];
   const opened: string[] = [];
   let windows = 0;
@@ -33,6 +37,9 @@ function build(platform: MenuPlatform, state: MenuState = {}) {
     openHelp: (page) => opened.push(page),
     showAbout: () => opened.push("about"),
     openSettings: () => opened.push("settings"),
+    checkForUpdates: () => opened.push("update.check"),
+    restartToUpdate: () => opened.push("update.restart"),
+    updateReady,
   });
   return { template, sent, opened, windows: () => windows };
 }
@@ -80,6 +87,50 @@ describe("menu order (UX §2.4)", () => {
       expect(file.some((item) => item.role === "quit")).toBe(true);
       expect(byId(template, "help.about")).toBeDefined();
     }
+  });
+});
+
+describe("updates (P3.3, UX §2.4, §5.7)", () => {
+  test("macOS: Check for Updates… follows About in the app menu", () => {
+    const { template, opened } = build("darwin");
+    const appMenu = (template[0].submenu as Item[]).map(
+      (item) => item.id ?? item.role ?? item.type,
+    );
+    expect(appMenu.slice(0, 3)).toEqual(["about", "update.check", "separator"]);
+    expect(byId(template, "update.restart")).toBeUndefined();
+    click(byId(template, "update.check"));
+    expect(opened).toEqual(["update.check"]);
+  });
+
+  test("Windows and Linux: Help › Check for updates…, before About", () => {
+    for (const platform of ["win32", "linux"] as const) {
+      const { template } = build(platform);
+      const help = (template[template.length - 1].submenu as Item[]).map(
+        (item) => item.id ?? item.type,
+      );
+      expect(help).toEqual([
+        "help.open",
+        "help.report",
+        "separator",
+        "update.check",
+        "separator",
+        "help.about",
+      ]);
+      expect(byId(template, "update.check")?.label).toBe("Check for updates…");
+    }
+  });
+
+  test("Restart to Update… appears once an update is ready", () => {
+    const mac = build("darwin", {}, true);
+    expect(byId(mac.template, "update.restart")?.label).toBe(
+      "Restart to Update…",
+    );
+    click(byId(mac.template, "update.restart"));
+    expect(mac.opened).toEqual(["update.restart"]);
+    const win = build("win32", {}, true);
+    expect(byId(win.template, "update.restart")?.label).toBe(
+      "Restart to update…",
+    );
   });
 });
 

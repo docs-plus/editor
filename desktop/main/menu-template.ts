@@ -44,6 +44,11 @@ export type MenuDeps = {
   showAbout: () => void;
   /** Opens Settings (P2.9b), or brings it forward. */
   openSettings: () => void;
+  /** Check for Updates… (P3.3): Settings › Updates, and a check. */
+  checkForUpdates: () => void;
+  /** Restart to Update… (P3.3, UX §5.7), shown once an update is ready. */
+  restartToUpdate: () => void;
+  updateReady: boolean;
 };
 
 const WIDTH_LABELS: Record<MenuPageWidth, string> = {
@@ -100,10 +105,29 @@ export function buildMenuTemplate(
     click: () => deps.openSettings(),
   };
 
+  // P3.3 (UX §2.4, §5.7): the app menu on macOS, Help elsewhere.
+  const updateItems: MenuItemConstructorOptions[] = [
+    {
+      label: mac ? "Check for Updates…" : "Check for updates…",
+      id: "update.check",
+      click: () => deps.checkForUpdates(),
+    },
+    ...(deps.updateReady
+      ? [
+          {
+            label: mac ? "Restart to Update…" : "Restart to update…",
+            id: "update.restart",
+            click: () => deps.restartToUpdate(),
+          },
+        ]
+      : []),
+  ];
+
   const appMenu: MenuItemConstructorOptions = {
     role: "appMenu",
     submenu: [
       { role: "about" },
+      ...updateItems,
       separator,
       settings,
       separator,
@@ -322,6 +346,8 @@ export function buildMenuTemplate(
       ...(mac
         ? []
         : [
+            separator,
+            ...updateItems,
             separator,
             {
               label: "About TinyDocy",

@@ -35,6 +35,10 @@ export type AppMenuDeps = {
   newWindow: () => void;
   /** Opens Settings, or brings it forward (⌘,). */
   openSettings: () => void;
+  /** The update feed's items (P3.3). */
+  checkForUpdates: () => void;
+  restartToUpdate: () => void;
+  updateReady: () => boolean;
 };
 
 /** At most one menu rebuild per this many ms from `app.menuState`. */
@@ -44,6 +48,7 @@ export class AppMenu {
   private readonly states = new Map<number, string>();
   private shownFor: number | null = null;
   private shownState = "";
+  private shownReady = false;
   private menu: Menu | null = null;
 
   constructor(private readonly deps: AppMenuDeps) {}
@@ -79,6 +84,11 @@ export class AppMenu {
     this.states.delete(windowId);
   }
 
+  /** Something the menu shows outside a window changed (an update is ready). */
+  refresh(): void {
+    this.rebuild();
+  }
+
   /** The Windows ≡ button (and Alt, F10): the whole menu, under the button. */
   popup(window: BrowserWindow, x: number, y: number): void {
     this.rebuild();
@@ -102,9 +112,17 @@ export class AppMenu {
     const focused = this.deps.focusedWindow();
     const id = focused?.id ?? null;
     const json = id === null ? "" : (this.states.get(id) ?? "");
-    if (this.menu && id === this.shownFor && json === this.shownState) return;
+    const ready = this.deps.updateReady();
+    if (
+      this.menu &&
+      id === this.shownFor &&
+      json === this.shownState &&
+      ready === this.shownReady
+    )
+      return;
     this.shownFor = id;
     this.shownState = json;
+    this.shownReady = ready;
     const template: MenuItemConstructorOptions[] = buildMenuTemplate({
       platform: chromePlatform,
       state: json ? (JSON.parse(json) as MenuState) : {},
@@ -119,6 +137,9 @@ export class AppMenu {
           .catch(() => diagnostics.log("external_open_failed"));
       },
       showAbout: () => app.showAboutPanel(),
+      checkForUpdates: () => this.deps.checkForUpdates(),
+      restartToUpdate: () => this.deps.restartToUpdate(),
+      updateReady: ready,
     });
     this.menu = Menu.buildFromTemplate(template);
     Menu.setApplicationMenu(this.menu);
