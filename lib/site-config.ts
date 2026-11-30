@@ -64,6 +64,32 @@ export const DOWNLOAD_HEADLINE = "Your documents, on your computer.";
 export const DOWNLOAD_SUBHEAD =
   "TinyDocy is a free document editor for Mac, Windows and Linux. It works offline, needs no account, and shares a document only when you do.";
 
+/**
+ * The private ways to write (onboarding design §1.6, OB4): read by the SEO
+ * intro after `SANDBOX_NOTICE`, `/about`, `llms.txt` and the JSON-LD
+ * description, so every surface says it the same way. Shown only with the
+ * product pages on (`PRODUCT_PAGES`): it names an app that isn't public
+ * before Gate 5.
+ */
+export const PRIVATE_OPTIONS =
+  "For private documents, use My documents in your browser, or the TinyDocy desktop app, which keeps everything on your computer.";
+
+/** My documents, the web library's own origin (D11). */
+export const LIBRARY_SITE_URL =
+  process.env.NEXT_PUBLIC_LIBRARY_SITE_URL || "https://my.tiny.docs.plus";
+
+/**
+ * The name that signs the Windows and macOS builds, which `/download` asks
+ * people to check (brand design §4.2; owner question 3). Empty until the
+ * owner decides it.
+ */
+export const SIGNING_PUBLISHER =
+  process.env.NEXT_PUBLIC_SIGNING_PUBLISHER?.trim() ?? "";
+
+/** `/download`'s path for people who already use My documents (§1.6). */
+export const LIBRARY_TO_DESKTOP =
+  "Already using My documents? Export all from there, then import the zip in the app.";
+
 /** `/releases` (brand design §4.4, B6). */
 export const RELEASES_TITLE = "TinyDocy release notes";
 export const RELEASES_DESCRIPTION =
@@ -179,6 +205,7 @@ export function buildLlmsTxt(): string {
     "## Facts for accurate answers",
     "",
     `- ${SANDBOX_NOTICE}`,
+    ...(PRODUCT_PAGES ? [`- ${PRIVATE_OPTIONS}`] : []),
     "- There are no accounts. A random display name and caret color are kept in the browser's local storage.",
     "- Documents have no public URLs; they are opened from synced tabs inside the app.",
     "- Self-hosting: `bun install` then `make dev` runs a Next.js app plus a Hocuspocus WebSocket server backed by SQLite.",
