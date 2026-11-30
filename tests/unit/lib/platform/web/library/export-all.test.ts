@@ -7,7 +7,9 @@ import { jsonToYDoc } from "@/lib/headless/headless-schema";
 import { readLibraryJson } from "@/lib/library-format/read";
 import { readReminderMeta } from "@/lib/platform/web/library/backup-reminders";
 import {
+  EXPORT_TOO_LARGE_TEXT,
   type ExportAllOptions,
+  ExportTooLargeError,
   exportAll,
   exportDoneText,
   exportProgressText,
@@ -140,6 +142,7 @@ describe("exportAll", () => {
     expect(result).toEqual({
       exported: fixture.docs.length,
       markdownFailed: 0,
+      purged: 0,
       images: 1,
       // The fixture's image rows carry metadata only.
       imagesMissing: fixture.blobs.length,
@@ -183,22 +186,44 @@ describe("exportAll", () => {
     expect((await docRow(library, "doc-1"))?.exported_at).toBe(NOW);
   });
 
-  it("uses a fresh md cache and renders a stale one", async () => {
+  it("uses a fresh cached body, renders a stale one, and takes tags from the library at export time", async () => {
     const { library } = await setup();
     const doc1 = (await docRow(library, "doc-1")) as DocRow;
     const doc2 = (await docRow(library, "doc-2")) as DocRow;
     await writeMdCache(library, {
       doc_id: "doc-1",
-      markdown: "cached one",
+      title: "Cached title",
+      body: "cached one",
       modified_at: doc1.modified_at,
     });
     await writeMdCache(library, {
       doc_id: "doc-2",
-      markdown: "stale two",
+      title: "Stale",
+      body: "stale two",
       modified_at: doc2.modified_at - 1,
     });
     expect((await docRow(library, "doc-1"))?.md_at).toBe(doc1.modified_at);
-    const render = mock(async () => "rendered");
+    // A tag added after the cache was written (no edit, no new modified_at).
+    await library.run(
+      [STORES.tags, STORES.docTags],
+      "readwrite",
+      null,
+      (tx, { done }) => {
+        tx.objectStore(STORES.tags).put({
+          id: "t-new",
+          name: "added-later",
+          name_key: "added-later",
+          color: null,
+          created_at: NOW,
+        });
+        tx.objectStore(STORES.docTags).put({
+          doc_id: "doc-1",
+          tag_id: "t-new",
+        });
+        done(undefined);
+      },
+    );
+    const render = mock(async () => ({ title: "Rendered", body: "rendered" }));
     const out = sink();
     await exportAll({ library, sink: out, render });
     const files = await unzip(out.chunks);
@@ -211,8 +236,12 @@ describe("exportAll", () => {
         files.get(file.replace(/\.tinydoc$/, ".md")),
       );
     };
-    expect(mdOf("doc-1")).toBe("cached one");
-    expect(mdOf("doc-2")).toBe("rendered");
+    expect(mdOf("doc-1")).toContain('title: "Cached title"');
+    expect(mdOf("doc-1")).toContain("added-later");
+    expect(mdOf("doc-1").endsWith("\ncached one\n")).toBe(true);
+    expect(mdOf("doc-2")).toContain('title: "Rendered"');
+    expect(mdOf("doc-2").endsWith("\nrendered\n")).toBe(true);
+    expect(render).toHaveBeenCalledTimes(json.docs.length - 1);
   });
 
   it("keeps the .tinydoc when its Markdown can't be made", async () => {
@@ -281,6 +310,60 @@ describe("exportAll", () => {
   });
 });
 
+describe("exportAll edge cases (review round 1)", () => {
+  it("leaves out a document deleted for good while the export runs, and counts it", async () => {
+    const { library } = await setup();
+    const out = sink();
+    const result = await exportAll({
+      library,
+      sink: out,
+      onProgress: ({ done }) => {
+        if (done !== 0) return;
+        // Another tab purges doc-3 from Trash mid-export.
+        void library.run(
+          [STORES.docs],
+          "readwrite",
+          null,
+          (tx, { done: end }) => {
+            tx.objectStore(STORES.docs).delete("doc-3");
+            end(undefined);
+          },
+        );
+      },
+    });
+    expect(result.purged).toBe(1);
+    const files = await unzip(out.chunks);
+    expect([...files.keys()].some((path) => path.includes("doc3"))).toBe(false);
+  });
+
+  it("refuses up front a library too big for one archive", async () => {
+    const { library } = await setup();
+    await library.run(
+      [STORES.docs],
+      "readwrite",
+      null,
+      (tx, { done, guard }) => {
+        const docs = tx.objectStore(STORES.docs);
+        const row = docs.get("doc-1");
+        row.onsuccess = guard(() => {
+          docs.put({
+            ...(row.result as DocRow),
+            size_bytes: 2 * 1024 * 1024 * 1024,
+          });
+          done(undefined);
+        });
+      },
+    );
+    const out = sink();
+    const error = await exportAll({ library, sink: out }).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(ExportTooLargeError);
+    expect(out.chunks).toHaveLength(0);
+    expect(EXPORT_TOO_LARGE_TEXT).toContain("too large to export as one file");
+  });
+});
+
 describe("readStoredState", () => {
   it("merges the snapshot and updates, and is null for nothing stored", async () => {
     const { library } = await setup();
@@ -304,6 +387,7 @@ describe("export copy", () => {
     );
     const base = {
       markdownFailed: 0,
+      purged: 0,
       images: 0,
       imagesMissing: 0,
       fromLastSave: 0,

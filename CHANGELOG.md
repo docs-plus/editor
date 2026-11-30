@@ -58,19 +58,24 @@ the Import… entry, drop target and dialogs are W5/W6's. Editor chunk +0 B.
   `library.json` first (LJ1); each document, Trash included, as a
   `.tinydoc` (images `"external"`) and a `.md` with front matter; and
   each image once in `assets/`. Documents are read straight from
-  storage, so no editor mounts and no tab's lease is taken. Markdown
-  comes from the new `md` cache when it is fresh, else from the
-  headless serializer; a document whose Markdown fails still gets its
-  `.tinydoc`. Files stream to the sink one at a time: a picked file
+  storage, so no editor mounts and no tab's lease is taken. The Markdown
+  body comes from the new `md` cache when it is fresh, else from the
+  headless serializer, and the front matter (tags, dates) always comes
+  from the library at export time, so a tag change without an edit is
+  never missed. A document whose Markdown fails still gets its
+  `.tinydoc`; one deleted for good while the export runs is left out
+  and counted. A library too big for one archive the import could read
+  back is refused before anything is written. Files stream to the sink one at a time: a picked file
   where the browser has a save picker (Chromium), else a download.
   Cancel aborts the file and records nothing. Success records
   `last_full_export_at` (the reminder clock) and each document's
   `exported_at`. Copy: "Exporting 34 of 120…" and "Exported 120
   documents." (with the "exported from their last save" sentence only
   when it applies).
-- **`md` cache** (`md-cache.ts`): Markdown per document with the
-  `modified_at` it reflects, for the editing tab to write on idle and on
-  release.
+- **`md` cache** (`md-cache.ts`): each document's title and Markdown
+  body with the `modified_at` they reflect, for the editing tab to write
+  on idle and on release. The headless renderer now exposes the body
+  and the front matter separately (`markdownBody`, `withFrontMatter`).
 
 #### Changed
 
@@ -88,18 +93,31 @@ Editor chunk +0 B.
 
 #### Added
 
-- **Archive module** (`lib/archive/`): streaming zip writing and reading
-  for the web library's Export all and Import, on `fflate` (new
-  dependency, loaded only when an export or import starts). The writer
-  hands each file to its sink before the next one, so memory stays near
-  the largest document. The reader treats a zip as hostile: entry names
-  must be safe relative paths (no `..`, absolute or drive paths,
-  backslashes or controls), duplicates and unknown compression methods
-  are refused, and entry count, per-entry size, total size and the
-  inflation ratio are capped on the inflated bytes as they come out, so
-  a zip bomb stops at the first byte over a cap. `backup-layout.ts`
-  names the files: `library.json`, `Documents/<folders>/<title>-<id>`
-  `.tinydoc` and `.md`, `Trash/`, and `assets/<hex>.<ext>`.
+- **Archive module** (`lib/archive/`): zip writing and reading for the web
+  library's Export all and Import, on `fflate` (new dependency, loaded
+  only when an export or import starts).
+  - **Writing:** each file is handed to the sink before the next one, so
+    memory stays near the largest document. The writer refuses anything
+    the reader would refuse: unsafe or colliding names, more entries or
+    bytes than the import limits, and archives past 4 GiB (no ZIP64).
+  - **Reading** treats a zip as hostile and parses its structure from the
+    central directory itself; fflate only inflates raw DEFLATE (its
+    streaming reader could loop forever on a forged ZIP64 header).
+    - Before anything is inflated: entry count, sizes, the inflation
+      ratio, overlapping entries, ZIP64, encryption and compression
+      methods are checked. Names must be safe relative paths (no `..`,
+      absolute or drive paths, backslashes, C0/C1 controls or bidi
+      overrides) and may not collide by case or Unicode normalisation.
+    - Each entry inflates in 16 KiB slices, giving the page its thread
+      back every few milliseconds. It must match its declared size and
+      CRC-32 exactly: one byte more stops it, so memory is bounded by one
+      entry.
+    - Local headers must agree with the directory, so a smuggled header
+      is never read. Directories and macOS litter are skipped without
+      being inflated.
+  - `backup-layout.ts` names the files: `library.json`,
+    `Documents/<folders>/<title>-<id>` `.tinydoc` and `.md`, `Trash/`, and
+    `assets/<hex>.<ext>`.
 
 Nothing imports it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`).
 Editor chunk +0 B.

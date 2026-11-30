@@ -11,6 +11,10 @@ import {
   type ZipLimits,
   type ZipSink,
 } from "@/lib/archive/zip";
+import {
+  rawZip as buildZip,
+  z64LocalHeaderOnly,
+} from "@/tests/helpers/raw-zip";
 
 async function readAll(
   input: Uint8Array | Blob,
@@ -238,10 +242,15 @@ describe("zip reader (hostile archives)", () => {
   });
 
   it("refuses compression methods other than stored and deflate", async () => {
-    const zip = zipSync({ "a.md": strToU8("hello") }, { level: 0 });
-    // Local header compression method (offset 8) → 12 (bzip2).
-    const bzip = zip.slice();
-    bzip[8] = 12;
+    const bzip = buildZip([
+      {
+        name: "a.md",
+        content: strToU8("hello"),
+        method: 0,
+        central: { method: 12 },
+        local: { method: 12 },
+      },
+    ]);
     expect(await code(readAll(bzip))).toBe("unsupported");
   });
 
@@ -253,5 +262,189 @@ describe("zip reader (hostile archives)", () => {
       break;
     }
     expect(seen).toEqual(["a.md"]);
+  });
+});
+
+describe("zip reader (review round 1)", () => {
+  it("never hangs on a local header claiming ZIP64 sizes (fflate's z64e loop)", async () => {
+    expect(await code(readAll(z64LocalHeaderOnly()))).toBe("corrupt");
+    // A regression loops forever: the test runner's timeout catches it.
+    // And ZIP64 sizes in the directory are refused, not followed.
+    const z64 = buildZip([
+      { name: "a.md", content: strToU8("x"), central: { size: 0xffffffff } },
+    ]);
+    expect(await code(readAll(z64))).toBe("unsupported");
+  });
+
+  it("stops a data-descriptor bomb before inflating it", async () => {
+    // Sizes only in the descriptor and the directory: the directory's say.
+    const bomb = buildZip([
+      {
+        name: "a.tinydoc",
+        content: new Uint8Array(8 * 1024 * 1024),
+        descriptor: true,
+      },
+    ]);
+    expect(bomb.length).toBeLessThan(100_000);
+    expect(await code(readAll(bomb))).toBe("bomb");
+    // A directory that understates the size: one byte past it stops inflation.
+    const lying = buildZip([
+      {
+        name: "a.md",
+        content: new Uint8Array(200_000),
+        descriptor: true,
+        central: { size: 1000 },
+      },
+    ]);
+    expect(await code(readAll(lying))).toBe("bomb");
+  });
+
+  it("checks the ratio from 64 KiB, so a 1 MiB entry can't hide under a floor", async () => {
+    const zip = buildZip([
+      { name: "a.md", content: new Uint8Array(1024 * 1024) },
+    ]);
+    expect(await code(readAll(zip))).toBe("bomb");
+    // Real text is far below the ratio.
+    // Very repetitive text is still far below the ratio.
+    const text = strToU8(
+      "Lorem ipsum dolor sit amet, consectetur. ".repeat(3000),
+    );
+    expect(
+      Object.keys(await readAll(buildZip([{ name: "t.md", content: text }]))),
+    ).toEqual(["t.md"]);
+  });
+
+  it("refuses overlapping entries and a local header that disagrees with the directory", async () => {
+    const overlap = buildZip([
+      { name: "a.md", content: strToU8("aaaa".repeat(100)) },
+      { name: "b.md", content: strToU8("b"), central: { offset: 0 } },
+    ]);
+    expect(await code(readAll(overlap))).toBe("bomb");
+    const smuggled = buildZip([
+      { name: "a.md", content: strToU8("a"), local: { name: "../evil.md" } },
+    ]);
+    expect(await code(readAll(smuggled))).toBe("corrupt");
+    // An entry the directory doesn't list is never read.
+    const between = buildZip([{ name: "a.md", content: strToU8("a") }], {
+      between: buildZip([{ name: "../hidden.md", content: strToU8("x") }]),
+    });
+    expect(Object.keys(await readAll(between))).toEqual(["a.md"]);
+  });
+
+  it("refuses a checksum or size mismatch", async () => {
+    expect(
+      await code(
+        readAll(
+          buildZip([
+            { name: "a.md", content: strToU8("a"), central: { crc: 1 } },
+          ]),
+        ),
+      ),
+    ).toBe("corrupt");
+    expect(
+      await code(
+        readAll(
+          buildZip([
+            {
+              name: "a.md",
+              content: strToU8("abc"),
+              method: 0,
+              central: { size: 2, compressed: 2 },
+            },
+          ]),
+        ),
+      ),
+    ).toBe("corrupt");
+  });
+
+  it("refuses encrypted entries and names that collide or hide their meaning", async () => {
+    expect(
+      await code(
+        readAll(
+          buildZip([{ name: "a.md", content: strToU8("a"), flags: 0x801 }]),
+        ),
+      ),
+    ).toBe("unsupported");
+    expect(
+      await code(
+        readAll(
+          buildZip([
+            { name: "Notes.md", content: strToU8("a") },
+            { name: "NOTES.md", content: strToU8("b") },
+          ]),
+        ),
+      ),
+    ).toBe("duplicate_path");
+    expect(
+      await code(
+        readAll(
+          buildZip([
+            { name: "caf\u00e9.md", content: strToU8("a") },
+            { name: "cafe\u0301.md", content: strToU8("b") },
+          ]),
+        ),
+      ),
+    ).toBe("duplicate_path");
+    expect(
+      await code(
+        readAll(buildZip([{ name: "a\u202Edm.exe", content: strToU8("a") }])),
+      ),
+    ).toBe("unsafe_path");
+    expect(
+      await code(
+        readAll(buildZip([{ name: "a\u0085.md", content: strToU8("a") }])),
+      ),
+    ).toBe("unsafe_path");
+  });
+
+  it("skips directories and litter without inflating them", async () => {
+    const zip = buildZip([
+      { name: "Documents/", content: new Uint8Array(0), method: 0 },
+      // Litter that would be a bomb if it were inflated.
+      {
+        name: "__MACOSX/._a.md",
+        content: new Uint8Array(200),
+        central: { crc: 1 },
+      },
+      { name: "Documents/a.md", content: strToU8("a") },
+    ]);
+    expect(Object.keys(await readAll(zip))).toEqual(["Documents/a.md"]);
+  });
+
+  it("counts the directory's entries against the cap", async () => {
+    const names = Array.from({ length: 4 }, (_, n) => ({
+      name: `d${n}/`,
+      content: new Uint8Array(0),
+      method: 0 as const,
+    }));
+    expect(
+      await code(
+        readAll(buildZip(names), { ...ZIP_IMPORT_LIMITS, maxEntries: 3 }),
+      ),
+    ).toBe("too_many_entries");
+  });
+});
+
+describe("zip writer limits (review round 1)", () => {
+  it("refuses what the reader would refuse, with the reader's codes", async () => {
+    const limits = {
+      ...ZIP_IMPORT_LIMITS,
+      maxEntries: 2,
+      maxEntryBytes: 10,
+      maxTotalBytes: 15,
+    };
+    const writer = await createZipWriter(memorySink(), limits);
+    expect(await code(writer.add("big.md", new Uint8Array(11)))).toBe(
+      "entry_too_large",
+    );
+    await writer.add("a.md", new Uint8Array(10));
+    expect(await code(writer.add("b.md", new Uint8Array(6)))).toBe("too_large");
+    await writer.add("b.md", new Uint8Array(5));
+    expect(await code(writer.add("c.md", new Uint8Array(1)))).toBe(
+      "too_many_entries",
+    );
+    expect(await code(writer.add("A.MD", new Uint8Array(1)))).toBe(
+      "duplicate_path",
+    );
   });
 });
