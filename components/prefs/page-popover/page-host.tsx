@@ -71,6 +71,16 @@ const getState = () => state;
 const close = () => update({ open: false });
 
 /**
+ * Once the close has finished: drop the surface, so a closed popover keeps
+ * no editor, ⋯ or outline toggle alive. Where focus goes back to stays
+ * only while reading mode still needs it for its exit button.
+ */
+const closed = (open: boolean) => {
+  if (open) return;
+  update({ surface: null, returnTo: isReadingMode() ? state.returnTo : null });
+};
+
+/**
  * Resolves once `element` (the closing ⋯ menu or Aa sheet) has left the
  * page and handed focus back, at most 1 s: opening earlier would let its
  * focus return land after ours.
@@ -134,6 +144,7 @@ function ReadingModeExit({
       onClick={() => {
         setReadingMode(false);
         if (returnTo?.isConnected) returnTo.focus();
+        update({ returnTo: null });
       }}
     >
       Exit reading mode
@@ -144,10 +155,20 @@ function ReadingModeExit({
 function PageHost() {
   const { surface, open, returnTo } = useSyncExternalStore(subscribe, getState);
   const exitRef = useRef<HTMLButtonElement>(null);
-  // Esc, a click outside or Done: back to ⋯ (or Aa); into reading mode:
-  // to its exit button, since the toolbar is hidden.
+  const popupRef = useRef<HTMLDivElement>(null);
+  // Esc or Done: back to ⋯ (or Aa). Into reading mode: to its exit
+  // button, since the toolbar is hidden. A click outside that already put
+  // focus somewhere (the text, a field) keeps it there, so typing goes on.
   const finalFocus = () => {
     if (isReadingMode()) return exitRef.current ?? true;
+    const active = document.activeElement;
+    if (
+      active &&
+      active !== document.body &&
+      !popupRef.current?.contains(active)
+    ) {
+      return false;
+    }
     return returnTo?.isConnected ? returnTo : true;
   };
   const onOpenChange = (next: boolean) => {
@@ -156,8 +177,14 @@ function PageHost() {
   return (
     <>
       {surface?.kind === "popover" ? (
-        <Popover open={open} onOpenChange={onOpenChange} modal="trap-focus">
+        <Popover
+          open={open}
+          onOpenChange={onOpenChange}
+          onOpenChangeComplete={closed}
+          modal="trap-focus"
+        >
           <PopoverContent
+            ref={popupRef}
             anchor={surface.anchor}
             align="end"
             sideOffset={6}
@@ -174,8 +201,13 @@ function PageHost() {
         </Popover>
       ) : null}
       {surface?.kind === "sheet" ? (
-        <Sheet open={open} onOpenChange={onOpenChange}>
+        <Sheet
+          open={open}
+          onOpenChange={onOpenChange}
+          onOpenChangeComplete={closed}
+        >
           <SheetContent
+            ref={popupRef}
             keyboard={false}
             finalFocus={finalFocus}
             className="page-sheet"

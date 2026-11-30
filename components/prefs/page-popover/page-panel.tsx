@@ -5,6 +5,7 @@ import {
   type ReactNode,
   useCallback,
   useId,
+  useRef,
   useSyncExternalStore,
 } from "react";
 
@@ -236,6 +237,7 @@ export function PagePanel({
     reading: useId(),
     readingHint: useId(),
   };
+  const stylesRef = useRef<HTMLDivElement>(null);
   return (
     <div className="page-panel">
       <p id={ids.scope} className="page-hint page-scope">
@@ -244,7 +246,7 @@ export function PagePanel({
       {classic ? <p className="page-classic">{CLASSIC_LINE}</p> : null}
 
       <Field labelId={ids.style} label="Style">
-        <div className="page-styles">
+        <div ref={stylesRef} className="page-styles">
           <Segmented
             labelledBy={ids.style}
             value={classic ? null : page.style}
@@ -264,7 +266,14 @@ export function PagePanel({
               variant="link"
               size="sm"
               className="page-reset"
-              onClick={() => choosePage({ style: page.style as PageStyleId })}
+              onClick={() => {
+                const style = page.style as PageStyleId;
+                // The reset removes itself: focus goes to its style.
+                stylesRef.current
+                  ?.querySelector<HTMLInputElement>(`input[value="${style}"]`)
+                  ?.focus();
+                choosePage({ style });
+              }}
             >
               Reset to {STYLE_COPY[page.style as PageStyleId].label}
             </Button>

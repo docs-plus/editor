@@ -128,6 +128,8 @@ test.describe("⋯ › Page width", () => {
     expect(await cardWidth(page)).toBe(576);
     const pill = page.locator("[data-status-pill]");
     await expect(pill).toContainText("Pages now use the new look.");
+    // The shot shows the pill alone, once ⋯'s menu has finished closing.
+    await expect(moreMenu(page)).toBeHidden();
     await shot(page, "classic-left-pill");
     await pill.getByRole("button", { name: "Undo" }).click();
     await expect(html(page)).toHaveAttribute("data-page-style", "classic");
@@ -155,6 +157,21 @@ test.describe("Page popover", () => {
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(more(page)).toBeFocused();
+  });
+
+  test("a click into the text keeps focus there, so typing goes on", async ({
+    page,
+  }) => {
+    await open(page, "new");
+    const dialog = await openPopover(page);
+    const title = page.locator(".tiptap h1").first();
+    await title.click();
+    await expect(dialog).toBeHidden();
+    // Focus stays in the text: it never jumps back to ⋯.
+    await expect(page.locator(".tiptap")).toBeFocused();
+    await page.keyboard.type("Kept typing");
+    await expect(title).toHaveText("Kept typing");
+    await expect(more(page)).not.toBeFocused();
   });
 
   test("text size, width and spacing by keyboard, applied at once", async ({
@@ -194,6 +211,8 @@ test.describe("Page popover", () => {
     await shot(page, "popover-custom-light");
 
     await dialog.getByRole("button", { name: "Reset to Default" }).click();
+    // The reset removes itself; focus lands on its style.
+    await expect(dialog.getByRole("radio", { name: "Default" })).toBeFocused();
     await expect(html(page)).not.toHaveAttribute("data-text-size", /.*/);
     await expect(html(page)).not.toHaveAttribute("data-page-width", /.*/);
     await expect(html(page)).not.toHaveAttribute("data-spacing", /.*/);
