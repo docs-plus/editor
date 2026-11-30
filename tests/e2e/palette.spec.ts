@@ -822,12 +822,15 @@ test.describe("palette design pass (§7, §8)", () => {
 
 test.describe("palette accessibility", () => {
   test.skip(process.env.PALETTE_BUDGET === "1", "budget run only");
-  test.skip(({ browserName }) => browserName === "firefox", GECKO_ROLE_CRASH);
 
   for (const theme of ["light", "dark"] as const) {
     test(`open palette and save view have no serious axe violations (${theme})`, async ({
       page,
+      browserName,
     }) => {
+      // Crashes Gecko at its first read of the open palette (role queries
+      // on the combobox and listbox first); seen in every Firefox run.
+      test.skip(browserName === "firefox", GECKO_ROLE_CRASH);
       await setTheme(page, theme);
       await openDoc(page);
       await select(page, "alpha");
