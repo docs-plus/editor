@@ -1,0 +1,257 @@
+import { describe, expect, it } from "bun:test";
+
+import { strToU8, Zip, ZipPassThrough, zipSync } from "fflate";
+
+import {
+  checkArchivePath,
+  createZipWriter,
+  memorySink,
+  readZipEntries,
+  ZIP_IMPORT_LIMITS,
+  type ZipLimits,
+  type ZipSink,
+} from "@/lib/archive/zip";
+
+async function readAll(
+  input: Uint8Array | Blob,
+  limits?: ZipLimits,
+): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for await (const entry of readZipEntries(input, limits)) {
+    out[entry.path] = new TextDecoder().decode(entry.data);
+  }
+  return out;
+}
+
+async function code(promise: Promise<unknown>): Promise<string | undefined> {
+  try {
+    await promise;
+  } catch (error) {
+    return (error as { code?: string }).code;
+  }
+  return undefined;
+}
+
+function concat(chunks: readonly Uint8Array[]): Uint8Array {
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+/** A zip whose entries carry exactly these names (fflate writes any name). */
+function rawZip(names: readonly string[], data = strToU8("x")): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  const zip = new Zip((error, chunk) => {
+    if (error) throw error;
+    chunks.push(chunk);
+  });
+  for (const name of names) {
+    const file = new ZipPassThrough(name);
+    zip.add(file);
+    file.push(data, true);
+  }
+  zip.end();
+  return concat(chunks);
+}
+
+describe("checkArchivePath", () => {
+  it("accepts relative paths of safe segments", () => {
+    for (const path of [
+      "library.json",
+      "Documents/Q4 plan-1a2b3c4d.tinydoc",
+      "Documents/a/b/ünïcode – name.md",
+      "Documents/",
+      ".hidden",
+    ])
+      expect(checkArchivePath(path)).toBeNull();
+  });
+
+  it("refuses traversal, absolute, drive, backslash and control paths", () => {
+    expect(checkArchivePath("")).toBe("empty");
+    expect(checkArchivePath("../x")).toBe("dot_segment");
+    expect(checkArchivePath("a/../../x")).toBe("dot_segment");
+    expect(checkArchivePath("a/./x")).toBe("dot_segment");
+    expect(checkArchivePath("/etc/passwd")).toBe("absolute");
+    expect(checkArchivePath("C:/Windows/x")).toBe("absolute");
+    expect(checkArchivePath("c:x")).toBe("absolute");
+    expect(checkArchivePath("a\\..\\x")).toBe("backslash");
+    expect(checkArchivePath("a\u0000b")).toBe("control");
+    expect(checkArchivePath("a//b")).toBe("empty_segment");
+    expect(checkArchivePath("a".repeat(1025))).toBe("too_long");
+    expect(checkArchivePath(Array(33).fill("a").join("/"))).toBe("too_deep");
+  });
+});
+
+describe("zip writer", () => {
+  it("round-trips files, deflated or stored, in order", async () => {
+    const sink = memorySink();
+    const writer = await createZipWriter(sink);
+    await writer.add("library.json", strToU8('{"format":1}'));
+    await writer.add("Documents/A/b.md", strToU8("# Hello\n".repeat(500)));
+    await writer.add("assets/x.png", strToU8("PNG"), { compress: false });
+    await writer.finish();
+    const files = await readAll(concat(sink.chunks));
+    expect(Object.keys(files)).toEqual([
+      "library.json",
+      "Documents/A/b.md",
+      "assets/x.png",
+    ]);
+    expect(files["Documents/A/b.md"]).toBe("# Hello\n".repeat(500));
+    // Also as a Blob, the way an import reads a picked file.
+    const blob = new Blob(sink.chunks as Uint8Array<ArrayBuffer>[]);
+    expect(Object.keys(await readAll(blob))).toHaveLength(3);
+  });
+
+  it("refuses unsafe and duplicate paths it would not read back", async () => {
+    const writer = await createZipWriter(memorySink());
+    expect(await code(writer.add("../x", strToU8("x")))).toBe("unsafe_path");
+    expect(await code(writer.add("dir/", strToU8("x")))).toBe("unsafe_path");
+    await writer.add("a.md", strToU8("x"));
+    expect(await code(writer.add("a.md", strToU8("y")))).toBe("duplicate_path");
+  });
+
+  it("waits for a slow sink before the next file (backpressure)", async () => {
+    let inFlight = 0;
+    let most = 0;
+    const sink: ZipSink = {
+      async write() {
+        inFlight += 1;
+        most = Math.max(most, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        inFlight -= 1;
+      },
+      close() {},
+    };
+    const writer = await createZipWriter(sink);
+    let resolved = 0;
+    for (let n = 0; n < 5; n++) {
+      await writer.add(`f${n}.md`, strToU8(`file ${n}`));
+      resolved += 1;
+      // Every byte of the file reached the sink before `add` resolved.
+      expect(inFlight).toBe(0);
+    }
+    await writer.finish();
+    expect(resolved).toBe(5);
+    expect(most).toBe(1);
+  });
+
+  it("abort stops the archive and aborts the sink", async () => {
+    let aborted = false;
+    const writer = await createZipWriter({
+      write() {},
+      close() {
+        throw new Error("never closed");
+      },
+      abort() {
+        aborted = true;
+      },
+    });
+    await writer.add("a.md", strToU8("x"));
+    await writer.abort();
+    expect(aborted).toBe(true);
+    expect(await code(writer.add("b.md", strToU8("x")))).toBe("aborted");
+  });
+
+  it("a failing sink rejects the add that hit it", async () => {
+    const writer = await createZipWriter({
+      write() {
+        throw new DOMException("full", "QuotaExceededError");
+      },
+      close() {},
+    });
+    await expect(writer.add("a.md", strToU8("x"))).rejects.toThrow("full");
+  });
+});
+
+describe("zip reader (hostile archives)", () => {
+  const small: ZipLimits = {
+    ...ZIP_IMPORT_LIMITS,
+    maxEntries: 3,
+    maxEntryBytes: 4096,
+    maxTotalBytes: 6000,
+  };
+
+  it("refuses traversal and absolute entry names", async () => {
+    for (const name of [
+      "../evil.tinydoc",
+      "Documents/../../evil",
+      "/abs.md",
+      "C:/x.md",
+      "a\\..\\b.md",
+    ]) {
+      expect(await code(readAll(rawZip([name])))).toBe("unsafe_path");
+    }
+  });
+
+  it("refuses duplicate entry names", async () => {
+    expect(await code(readAll(rawZip(["a.md", "a.md"])))).toBe(
+      "duplicate_path",
+    );
+  });
+
+  it("skips directory entries and macOS litter", async () => {
+    const files = await readAll(
+      rawZip([
+        "Documents/",
+        "Documents/a.md",
+        "__MACOSX/._a.md",
+        "x/.DS_Store",
+      ]),
+    );
+    expect(Object.keys(files)).toEqual(["Documents/a.md"]);
+  });
+
+  it("caps the entry count", async () => {
+    expect(await code(readAll(rawZip(["a", "b", "c", "d"]), small))).toBe(
+      "too_many_entries",
+    );
+    expect(Object.keys(await readAll(rawZip(["a", "b", "c"]), small))).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+  });
+
+  it("caps one entry and the total by the inflated bytes, not the header", async () => {
+    const big = zipSync({ "a.md": new Uint8Array(5000) });
+    expect(await code(readAll(big, small))).toBe("entry_too_large");
+    const many = zipSync({
+      "a.md": new Uint8Array(4000),
+      "b.md": new Uint8Array(4000),
+    });
+    expect(await code(readAll(many, small))).toBe("too_large");
+  });
+
+  it("stops a zip bomb at the ratio cap", async () => {
+    // 64 MiB of zeros deflates to about 64 KB: 1000×.
+    const bomb = zipSync({ "bomb.tinydoc": new Uint8Array(64 * 1024 * 1024) });
+    expect(bomb.length).toBeLessThan(200_000);
+    expect(await code(readAll(bomb))).toBe("bomb");
+  });
+
+  it("refuses what isn't a zip, and truncated or damaged archives", async () => {
+    expect(await code(readAll(strToU8("not a zip at all")))).toBe("corrupt");
+    expect(await code(readAll(new Uint8Array(0)))).toBe("corrupt");
+    const good = zipSync({ "a.md": strToU8("hello ".repeat(1000)) });
+    expect(await code(readAll(good.subarray(0, 40)))).toBe("corrupt");
+    const damaged = good.slice();
+    damaged.fill(0xff, 40, 60);
+    expect(await code(readAll(damaged))).toBe("corrupt");
+  });
+
+  it("refuses compression methods other than stored and deflate", async () => {
+    const zip = zipSync({ "a.md": strToU8("hello") }, { level: 0 });
+    // Local header compression method (offset 8) → 12 (bzip2).
+    const bzip = zip.slice();
+    bzip[8] = 12;
+    expect(await code(readAll(bzip))).toBe("unsupported");
+  });
+
+  it("stopping the loop early stops reading", async () => {
+    const zip = zipSync({ "a.md": strToU8("a"), "b.md": strToU8("b") });
+    const seen: string[] = [];
+    for await (const entry of readZipEntries(zip)) {
+      seen.push(entry.path);
+      break;
+    }
+    expect(seen).toEqual(["a.md"]);
+  });
+});
