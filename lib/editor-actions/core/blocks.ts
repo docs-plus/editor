@@ -8,11 +8,13 @@ import {
   prepareBlockToggle,
   selectionWithinConvertibleTypes,
 } from "@/lib/editor-utils";
+import { textDir } from "@/lib/i18n/dir";
 import {
   AlignCenterIcon,
   AlignJustifyIcon,
   AlignLeftIcon,
   AlignRightIcon,
+  ArrowRightLeftIcon,
   HeadingFiveIcon,
   HeadingFourIcon,
   HeadingOneIcon,
@@ -24,6 +26,8 @@ import {
   ListIcon,
   ListOrderedIcon,
   ListTodoIcon,
+  PilcrowLeftIcon,
+  PilcrowRightIcon,
 } from "@/lib/icons";
 import { canToggleList, toggleList } from "@/lib/list-commands";
 import {
@@ -292,10 +296,16 @@ function listAction(
 export type TextAlign = "left" | "center" | "right" | "justify";
 const ALIGNABLE = new Set(["paragraph", "heading"]);
 
-/** The alignment of the block at the head (default left). */
+/**
+ * The alignment of the block at the head. With none stored it follows the
+ * block's direction: right in a right-to-left block, else left (P2.13).
+ */
 export function alignOf(ctx: Ctx): TextAlign {
   const { parent } = ctx.state.selection.$head;
-  return ((parent.attrs.textAlign as TextAlign | null) ?? "left") as TextAlign;
+  const align = parent.attrs.textAlign as TextAlign | null;
+  if (align) return align;
+  const dir = parent.attrs.dir ?? textDir(parent.textContent);
+  return dir === "rtl" ? "right" : "left";
 }
 
 function alignAction(
@@ -324,6 +334,66 @@ function alignAction(
     isActive: (ctx) => alignOf(ctx) === value,
     value: (ctx) => alignOf(ctx),
     run: (editor) => editor.chain().focus().setTextAlign(value).run(),
+  };
+}
+
+// --- Text direction (P2.13) ---------------------------------------------
+
+/** "auto" follows each block's first letter; the others are stored. */
+export type BlockDir = "auto" | "ltr" | "rtl";
+
+const DIRECTION_REASON = "Direction works in text, lists, quotes and tables.";
+
+/** The stored direction of the block at the head ("auto" when none). */
+export function blockDirOf(ctx: Ctx): BlockDir {
+  return ctx.state.selection.$head.parent.attrs.dir ?? "auto";
+}
+
+/**
+ * Sets (or, for "auto", clears) `dir` on every block in the selection that
+ * has one: text blocks and their lists, items, quotes and cells, so a
+ * list's markers move with its text. One transaction, one undo step.
+ */
+export function setBlockDir(editor: Editor, value: BlockDir): boolean {
+  const dir = value === "auto" ? null : value;
+  return editor
+    .chain()
+    .focus()
+    .command(({ tr, state }) => {
+      const before = tr.steps.length;
+      for (const { $from, $to } of state.selection.ranges) {
+        state.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
+          if (node.attrs.dir !== undefined && node.attrs.dir !== dir) {
+            tr.setNodeAttribute(pos, "dir", dir);
+          }
+        });
+      }
+      return tr.steps.length > before;
+    })
+    .run();
+}
+
+function directionAction(
+  value: BlockDir,
+  label: string,
+  keywords: string[],
+  icon: IconComponent,
+): AnyAction {
+  return {
+    id: `dir.${value}`,
+    label,
+    group: "direction",
+    contexts: "any",
+    icon,
+    keywords: ["text direction", "bidi", ...keywords],
+    enabled: (ctx) =>
+      !ctx.nodeSelectionType &&
+      ctx.state.selection.$head.parent.attrs.dir !== undefined
+        ? true
+        : { reason: DIRECTION_REASON },
+    isActive: (ctx) => blockDirOf(ctx) === value,
+    value: blockDirOf,
+    run: (editor) => setBlockDir(editor, value),
   };
 }
 
@@ -437,6 +507,19 @@ export const blockActions: readonly AnyAction[] = [
   alignAction("center", "Align center", "Mod-Shift-e", AlignCenterIcon),
   alignAction("right", "Align right", "Mod-Shift-r", AlignRightIcon),
   alignAction("justify", "Justify", "Mod-Shift-j", AlignJustifyIcon),
+  directionAction(
+    "auto",
+    "Automatic direction",
+    ["auto", "first letter"],
+    ArrowRightLeftIcon,
+  ),
+  directionAction("ltr", "Left to right", ["ltr"], PilcrowRightIcon),
+  directionAction(
+    "rtl",
+    "Right to left",
+    ["rtl", "Persian", "Arabic", "Hebrew"],
+    PilcrowLeftIcon,
+  ),
   indentAction(
     "outdent",
     "Outdent",
