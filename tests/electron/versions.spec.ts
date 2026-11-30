@@ -245,3 +245,37 @@ test("a document someone else changed shows Updated until it is opened", async (
   await expect(page.locator(`${EDITOR} h1`).first()).toHaveText("Shared notes");
   await expect(row.locator("[data-updated]")).toHaveCount(0);
 });
+
+test("File › Version History… and ⋯ › Version History… open the shown document's history", async () => {
+  current = await launch();
+  const launched = current;
+  const page = await firstPage(launched.app);
+  const editor = page.locator(EDITOR).first();
+  await editor.waitFor({ timeout: 60_000 });
+  await page.locator(`${EDITOR} h1`).first().click();
+  await page.keyboard.type("Menus");
+  await expect(tree(page).getByRole("treeitem", { name: /Menus/ })).toBeVisible(
+    { timeout: 15_000 },
+  );
+
+  // The native menu, clicked as the OS would.
+  const enabled = await launched.app.evaluate(
+    ({ Menu }) =>
+      Menu.getApplicationMenu()?.getMenuItemById("doc.versions")?.enabled,
+  );
+  expect(enabled).toBe(true);
+  await launched.app.evaluate(({ BrowserWindow, Menu }) => {
+    const item = Menu.getApplicationMenu()?.getMenuItemById("doc.versions");
+    const window = BrowserWindow.getAllWindows()[0];
+    item?.click(undefined, window, window.webContents);
+  });
+  const dialog = page.getByTestId("versions-dialog");
+  await expect(dialog).toContainText("Version history of “Menus”");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+
+  // The document's ⋯ menu.
+  await page.getByRole("button", { name: "More formatting" }).click();
+  await page.getByRole("menuitem", { name: "Version History…" }).click();
+  await expect(dialog).toContainText("Version history of “Menus”");
+});

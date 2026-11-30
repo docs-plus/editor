@@ -3,8 +3,15 @@
  * desktop window passes one over IPC (`ipc-versions.ts`); a host without
  * versions passes none and the library offers no Version History…
  *
- * Types only: no runtime imports.
+ * Types and one event name: no runtime imports.
  */
+
+/**
+ * The document's ⋯ menu asks the desktop window to open Version History…
+ * for the document on screen (a `window` event: the menu chunk imports
+ * nothing from the desktop shell).
+ */
+export const VERSION_HISTORY_EVENT = "tinydocy:version-history";
 
 export type DocVersionKind = "auto" | "labelled" | "pre_wipe";
 

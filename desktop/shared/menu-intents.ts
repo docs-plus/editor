@@ -45,6 +45,8 @@ export const MENU_INTENTS = [
   "text.smaller",
   "text.reset",
   "reading.toggle",
+  // File › Version History… (P4.8)
+  "doc.versions",
 ] as const;
 
 export type MenuIntent = (typeof MENU_INTENTS)[number];

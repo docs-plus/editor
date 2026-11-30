@@ -9,6 +9,18 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: Version History… in the File and ⋯ menus
+
+#### Added
+
+- **File › Version History…** (macOS; "Version history…" on Windows and
+  Linux), enabled while a document is open, and **⋯ › Version
+  History…** in the document's toolbar menu, both open the version
+  history of the document on screen (P4.8). The ⋯ entry is desktop only;
+  the web build folds it away.
+
+**Deploy:** none.
+
 ### Desktop: version history and the Updated marker (P4.8)
 
 #### Added

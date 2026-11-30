@@ -54,7 +54,10 @@ import { entryTitle } from "@/lib/library/tree-rows";
 import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
-import type { DocVersions } from "@/lib/platform/doc-versions";
+import {
+  type DocVersions,
+  VERSION_HISTORY_EVENT,
+} from "@/lib/platform/doc-versions";
 import type { LibraryIndex } from "@/lib/platform/document-index";
 import { subscribePrefs } from "@/lib/prefs/store-web";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
@@ -602,6 +605,7 @@ function useNativeMenu(
     quickOpen(): void;
     importFiles(): void;
     toggleSidebar(): void;
+    versionHistory(): void;
   },
 ): void {
   const latest = useRef(shell);
@@ -615,6 +619,7 @@ function useNativeMenu(
         quickOpen: () => latest.current.quickOpen(),
         importFiles: () => latest.current.importFiles(),
         toggleSidebar: () => latest.current.toggleSidebar(),
+        versionHistory: () => latest.current.versionHistory(),
       }),
     );
   }, [chrome]);
@@ -690,6 +695,10 @@ function ShellLayout({
   }, [narrow, sidebarOpen, sidebarHidden, setSidebarOpen, setSidebarHidden]);
   const title = useViewTitle(view);
   const platform = chrome?.platform ?? null;
+  /** File › and ⋯ › Version History… for the document on screen (P4.8). */
+  const versionHistory = useCallback(() => {
+    if (view.kind === "doc") fileActions?.openVersions?.(view.id);
+  }, [view, fileActions]);
 
   useEffect(() => {
     if (platform) document.title = windowTitle(title, platform);
@@ -709,7 +718,15 @@ function ShellLayout({
           : null,
       ),
     toggleSidebar,
+    versionHistory,
   });
+
+  // The document's ⋯ › Version History… (a window event from the menu chunk).
+  useEffect(() => {
+    window.addEventListener(VERSION_HISTORY_EVENT, versionHistory);
+    return () =>
+      window.removeEventListener(VERSION_HISTORY_EVENT, versionHistory);
+  }, [versionHistory]);
 
   useEffect(() => {
     const stop = trackRegionFocus(document.body);
