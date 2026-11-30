@@ -168,6 +168,12 @@ const BUILT: [string, (size: number) => string][] = [
     "a wide table, CR only",
     (size) => wideTable(size, "a\n").replaceAll("\n", "\r"),
   ],
+  // marked trims closing parentheses after a URL one a pass (55 ms in
+  // Chromium at the cost cap); `extensions/markdown-linear` in one step.
+  [
+    "a URL, then closing parentheses",
+    (size) => `http://a.b/a${")".repeat(size)}`,
+  ],
 ];
 
 const SIZES = [8 * 1024, 16 * 1024, 32 * 1024, MAX];
