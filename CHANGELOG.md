@@ -9,6 +9,23 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Paint format: the pill stays put when an early brush press arms
+
+#### Fixed
+
+- **Toolbar:** a Paint format brush pressed before the lazy engine
+  loaded showed the pill at once, then the engine's arm announced it
+  again as a new notice, which remounted the pill mid-animation (a
+  flicker under the finger). That race made the phone e2e "the status
+  pill sits above the bar" flaky on loaded CI runners (8 of 40 runs under
+  load). `announce(…, { continues: true })` keeps a pill that already
+  shows the same text, and still speaks the fuller message; the arm uses
+  it only when it lands a pending press. A repeated message still
+  restarts the pill as before. Editor chunk group unchanged (`announce`
+  loads with lazy surfaces only).
+
+**Deploy:** none.
+
 ### Markdown paste off the main thread
 
 - **Web, desktop:** a text paste that looks like Markdown no longer parses

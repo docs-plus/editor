@@ -170,6 +170,9 @@ function arm(editor: Editor, touch: boolean, source?: PaintSource): void {
   emit();
   announce(`Picked up ${bundleSetLabel(bundle)}. Select text to apply.`, {
     pill: touch ? PAINT_PILLS.touch : PAINT_PILLS.pointer,
+    // A press made before the engine loaded already shows this pill:
+    // keep it, or it remounts mid-animation and flickers.
+    continues: source !== undefined,
   });
 }
 

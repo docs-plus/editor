@@ -25,10 +25,20 @@ export interface NoticeOptions {
   done?: boolean;
   /** Keeps the pill for 5 s instead of 2.5 s. */
   action?: NoticeAction;
+  /**
+   * The state the pill already shows, confirmed (a Paint format press made
+   * before the engine loaded, then armed): when the pill shows the same
+   * text with no action, it stays as it is (its time restarts) instead of
+   * restarting. The message is spoken either way.
+   */
+  continues?: boolean;
 }
 
 export interface Notice extends NoticeOptions {
-  /** New for every announcement, so a repeated message restarts the pill. */
+  /**
+   * New for every announcement, so a repeated message restarts the pill;
+   * kept by one that {@link NoticeOptions.continues} it.
+   */
   id: number;
   text: string;
 }
@@ -56,8 +66,15 @@ export function announce(message: string, options: NoticeOptions = {}): void {
   timer = setTimeout(() => {
     node.textContent = message;
   }, 100);
-  lastId += 1;
-  notice = { ...options, id: lastId, text: options.pill ?? message };
+  const text = options.pill ?? message;
+  const kept =
+    options.continues === true &&
+    notice !== null &&
+    notice.text === text &&
+    !notice.action &&
+    !options.action;
+  if (!kept) lastId += 1;
+  notice = { ...options, id: lastId, text };
   emit();
 }
 
