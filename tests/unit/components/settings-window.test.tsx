@@ -284,6 +284,7 @@ describe("Updates (P3.3, UX §5.7, preferences rows 22–23)", () => {
     channel: "stable",
     channelChosen: false,
     failed: null,
+    refusal: null,
     archNote: null,
   };
 
@@ -422,10 +423,24 @@ describe("Updates (P3.3, UX §5.7, preferences rows 22–23)", () => {
       action: "restart",
     });
     expect(line({ phase: "error", failed: "download" })).toEqual({
-      text: "Couldn't download the update. TinyDocy will try again later.",
+      text: "Couldn't download the update. TinyDocy will try again later, or you can download it from the website.",
       action: "download",
+      fallback: true,
     });
-    expect(line({ phase: "error", failed: "check" }).action).toBe("check");
+    // #240 review: a check that keeps failing always has a way out.
+    expect(line({ phase: "error", failed: "check" })).toEqual({
+      text: "Couldn't check for updates. TinyDocy will try again later, or you can download the latest version from the website.",
+      action: "check",
+      fallback: true,
+    });
+    expect(
+      line({ phase: "error", failed: "check", refusal: "clock" }).hint,
+    ).toBe(
+      "If this keeps happening, check that your computer's date and time are right.",
+    );
+    expect(
+      line({ phase: "error", failed: "check", refusal: "manifest" }).hint,
+    ).toBeUndefined();
     expect(line({ mode: "off", phase: "idle" })).toEqual({
       text: "TinyDocy 1.3.2. This copy doesn't check for updates.",
       action: null,

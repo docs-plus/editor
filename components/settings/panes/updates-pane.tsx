@@ -50,11 +50,24 @@ export type UpdateAction =
   | "restart"
   | null;
 
-/** The status line and its one action (UX §5.7). */
+export const CLOCK_HINT =
+  "If this keeps happening, check that your computer's date and time are right.";
+
+/**
+ * The status line and its one action (UX §5.7). A failure also offers the
+ * website's download (`fallback`), so a feed that keeps failing for this
+ * install (an expired signature, a wrong clock, a build that can't verify)
+ * never leaves the person stuck; a `clock` refusal adds {@link CLOCK_HINT}.
+ */
 export function statusLine(
   status: UpdateStatus,
   now = new Date(),
-): { text: string; action: UpdateAction } {
+): {
+  text: string;
+  action: UpdateAction;
+  fallback?: boolean;
+  hint?: string;
+} {
   const name = `TinyDocy ${status.available ?? status.version}`;
   if (status.mode === "off")
     return {
@@ -84,12 +97,15 @@ export function statusLine(
     case "error":
       return status.failed === "download"
         ? {
-            text: "Couldn't download the update. TinyDocy will try again later.",
+            text: "Couldn't download the update. TinyDocy will try again later, or you can download it from the website.",
             action: "download",
+            fallback: true,
           }
         : {
-            text: "Couldn't check for updates. TinyDocy will try again later.",
+            text: "Couldn't check for updates. TinyDocy will try again later, or you can download the latest version from the website.",
             action: "check",
+            fallback: true,
+            ...(status.refusal === "clock" ? { hint: CLOCK_HINT } : {}),
           };
     case "up-to-date": {
       const checked =
@@ -251,8 +267,18 @@ export function UpdatesPane({
                 >
                   {ACTION_LABELS[line.action]}
                 </Button>
+                {line.fallback ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void run("openDownloadPage")}
+                  >
+                    Download from Website
+                  </Button>
+                ) : null}
               </div>
             ) : null}
+            {line?.hint ? <p className="st-hint">{line.hint}</p> : null}
             {arch ? (
               <div className="st-arch">
                 <p className="st-hint st-arch-text">{arch.text}</p>
