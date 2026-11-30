@@ -771,7 +771,18 @@ Each client gets a unique identity token (`load-client-{i}-{docId}`).
   installs without the Actions cache, the renderer manifest's hash passed
   as a job output (`sha256-manifest.ts check --expect`), artifacts
   downloaded by name, and the tag compared with the SHA of
-  `refs/heads/main`. It runs the release job's `Write SHA256SUMS` step on a
+  `refs/heads/main`. For signing (P3.2) it covers:
+  - the all-or-none credential rule, with each credential missing on its own;
+  - every signing step running only for its OS and only with credentials;
+  - the Azure actions with `cache-dependencies: false`;
+  - the signer variables set only on tag runs;
+  - the one entitlement;
+  - the update-manifest rewrite (sums, sizes, dropped block maps, an unknown
+    file failing);
+  - on macOS only, the real signing script signing a tiny app inside a DMG
+    ad hoc (about 15 s; skipped on Linux CI).
+
+  It runs the release job's `Write SHA256SUMS` step on a
   sample folder (skipped where `sha256sum` is missing), checks that it fails
   closed on an empty folder, a subdirectory or a symbolic link, and that
   both attestations cover exactly the files it lists. `lib/desktop-release.ts` and

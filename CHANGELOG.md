@@ -9,6 +9,44 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop signing steps (P3.2)
+
+#### Added
+
+- **Release:** the `sign` job of `release-desktop.yml` now signs, once the
+  owner sets the credentials (`docs/operations/desktop-signing-runbook.md`).
+  - **macOS:** each app is signed inside out in a writable copy of its DMG,
+    which keeps the DMG's layout. Every signature has the hardened runtime
+    and a secure timestamp, and the app and helpers get
+    `desktop/build/entitlements.mac.plist`, which holds `allow-jit` only.
+    The DMG is then signed, notarized with an App Store Connect API key,
+    stapled and checked (`codesign --verify --deep --strict`, the Team ID,
+    and `spctl` "Notarized Developer ID"). The update zip is rebuilt from
+    the notarized app.
+  - **Windows:** the installer is signed with Azure Artifact Signing over
+    OIDC (`azure/login`, `azure/artifact-signing-action` with no Actions
+    cache). The job checks the signature is valid and timestamped, and its
+    CN is the publisher name.
+  - **Both:** `sha512` and `size` in the update manifests are rewritten for
+    re-signed files, and their stale block maps are dropped.
+  - Credentials are all or none per OS. None leaves the files unsigned and
+    labelled so; some fails the job and names what is missing.
+- **Updates:** on tag runs the build learns its signer through
+  `TINYDOCY_UPDATE_PUBLISHER_NAME` (Windows) and
+  `TINYDOCY_UPDATE_MAC_TEAM_ID` (macOS), from repository variables, for
+  the updater (P3.3). They are empty on dry runs and before enrolment.
+- **Builder:** `electron-builder.yml` gains the hardened runtime, the
+  entitlements and `notarize: false`. These are inert while
+  `identity: null`, so PR builds stay ad-hoc signed.
+- **Tests:** the secrets-job allowlist adds the two Azure actions. Workflow
+  tests cover every credential missing on its own, the step conditions,
+  the manifest rewrite, and (on macOS) an ad-hoc sign of a tiny app inside
+  a DMG.
+
+**Deploy:** none for the web app. Desktop releases stay unsigned until the
+owner sets the variables and secrets in the signing runbook's owner
+checklist.
+
 ### Desktop release checksums and the web release record (B3)
 
 #### Added

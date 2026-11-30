@@ -270,7 +270,7 @@ Every new workflow (`nightly-desktop.yml`, `release-desktop.yml`, `update-snapsh
 
 **On signing:**
 - PR builds stay **unsigned**, because fork PRs get no secrets.
-- Signing happens only in the `desktop-release` environment, in a job that **installs nothing** and only signs and notarizes artifacts built by a job with no secrets (P3.1).
+- Signing happens only in the `desktop-release` environment, in a job that **installs nothing** and only signs and notarizes artifacts built by a job with no secrets (P3.1). *P3.2:* the one exception is Windows. `azure/login` and `azure/artifact-signing-action` fetch Microsoft's pinned signing tools, never from the Actions cache, and they are the only actions on the secrets-job allowlist besides artifact upload and download (`workflow-permissions.test.ts`). macOS uses only the runner's own tools ([signing runbook](../../operations/desktop-signing-runbook.md)).
 - S3 must show that `bun electron-builder` and `_electron` work with the Node stub on PATH. Electron's own bundled Node is fine; the system `node` is what the stub blocks. If S3 shows a builder step needs `node`, the exception is written into the workflow test, scoped to that one step.
 
 **On the renderer (#103, [Windows export spike](../../research/2026-11-17-spike-windows-export.md)):**
