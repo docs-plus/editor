@@ -229,7 +229,7 @@ t("doc.moved", "Moved “{title}” to {folder}", { title, folder })            
 | **i18n subtotal** | | **≤ 400 B** | | |
 | The `dir` global attribute on text blocks and the Format › Text Direction command wiring | P2.13 | ≈ 150–250 B | **Not budgeted anywhere today.** Rule 5's 600 B doesn't cover P2.13. | Needs its own P2.13 line item; added to LQ2 |
 | Enter inherits direction (`CaretBlockVisible` sets `dir` on an empty caret block) | P2.13 | ≈ 60 B | P2.13 line item | Added to LQ2 |
-| Quotes by script (« » after Arabic-script text) inside the smart-quotes gate | P2.13 or L4 | ≈ 60 B | The gate's ≤ 150 B **only if its measured size leaves room**; otherwise the P2.13 line item | Measured when the gate lands |
+| Quotes by script (« » after Arabic-script text) inside the smart-quotes gate | P2.13 or L4 | ≈ 60 B | The gate's ≤ 150 B **only if its measured size leaves room**; otherwise the P2.13 line item | **Measured 218 B** (P2.13 follow-up): added to the ledger, as P2.13's own overrun was |
 | RTL letter-spacing rule, logical CSS, `@font-face` for script fallbacks | P2.13, L3, L4 | 0 B (CSS) | — | — |
 | **Everything** | | **≈ 650–750 B** | | About a fifth of the free 3.7 KB |
 
@@ -388,7 +388,7 @@ Grep estimate on `main` at `e93169d` (regex, so ±10 %):
 - Pasted HTML keeps a text block's `dir` only where it differs from what its first letter gives (Google Docs marks every paragraph `ltr`), and a container's only when it is `rtl`.
 - **Letter spacing (§5.3), checked on Chromium and Gecko:** both keep joined Arabic-script letters together at 0.12em and space only word breaks and non-joining letters (`rtl-blocks.spec.ts` measures a fully joined word against a Latin one). The planned `.tiptap :dir(rtl) { letter-spacing: normal }` is therefore not needed for joining, and it would not work as written: Lightning CSS lowers `:dir()` to a `:lang()` list for our targets (Chrome < 120), which misses `dir="auto"` blocks. L4 should scope any tracking rule with `[dir="rtl"]` or a decoration, not `:dir()`. WebKit is still unchecked.
 - Markdown export drops `dir` (Markdown has no direction; the text decides again on import), listed in the Markdown mapping's "Lost" column. Outline titles are isolated with `<bdi>` (§4.6).
-- Not built: « » by script (first in the cut order) and logical gutters for the heading fold, drag and filter controls, which stay on the interface's side.
+- P2.13 follow-ups: « » by script (§6.5, as built there), and the heading gutter on each heading's start side. In the editor the only heading gutter control is the drag grip (fold and filter are driven from the outline and the toolbar; the fold widget spans the page, now with logical margins). The grip is placed by floating-ui on the heading's `left` or `right` from its computed `direction`, read once per hover frame where floating-ui reads the layout anyway, never on a keystroke, so `dir="auto"` headings with Persian text get it on the right. `rtl-blocks.spec.ts` asserts the side; screenshots in `docs/design/fix-rtl-heading-gutters/`.
 
 **Known quirks and mitigations:**
 
@@ -486,6 +486,7 @@ So RTL text falls back to whatever the OS has, which differs across Windows, mac
 - Tiptap's Typography extension picks quote marks from the **editor-wide** `textDirection` only (checked in `node_modules/@tiptap/extension-typography`), and its RTL default reverses the curly quotes, which is wrong for Persian.
 - **Rule in the smart-quotes gate** (preferences §5.10, which already decides on or off): when the block's first strong character is Arabic script, `"` becomes « and » (the usual Persian and Arabic convention; the W3C Arabic and Persian layout requirements don't specify quote marks, so the reviewer confirms). `'` stays ’. Otherwise “ ” ‘ ’ as today. Hebrew keeps “ ”: the W3C Hebrew layout requirements accept high marks where low marks („ ”) can't be typed ([hlreq, Quotations](https://w3c.github.io/hlreq/)).
 - **Cost:** about 60 B gz. It goes inside the gate's ≤ 150 B only if the gate's measured size leaves room; otherwise it goes in the P2.13 line item (§3.7.1).
+- **As built (P2.13 follow-up, 2026-11-30):** the rule reads the block's first letter (`firstLetter` in `lib/i18n/dir.ts`, the letter `textDir` already uses), so `۱۲` digits before Persian text don't decide. Two additions: an empty block takes the script of the nearest earlier block with a letter (up to 20 back, the walk the empty-block caret rule uses), so a Persian line can open with «; and a closing `"` matches the open mark before it in the block, so «Next.js» pairs up even though N decides the block. English typing is unchanged except after a typed « (`<<`), which now closes with ». Single quotes are unchanged in every script. Known limitation: on a Persian line that opens with a quoted Latin word («Next.js» است), the Latin letter becomes the block's first letter, so every later quote on that line opens and closes with “ ”. Measured +218 B gz (clean builds), recorded in the ledger.
 - An explicit "Quotation marks" setting (Automatic · “ ” · « » · „ “) is deferred until per-document language exists.
 
 ### 6.6 Hyphenation

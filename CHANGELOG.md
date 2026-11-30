@@ -9,6 +9,50 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Windows-built desktop renderer: segment prefetches answer (#103)
+
+#### Fixed
+
+- **Desktop build:** Next 16.4's static export on Windows writes
+  segment-prefetch payloads as `out/about/__next.about/__PAGE__.txt`
+  where macOS and Linux write `out/about/__next.about.__PAGE__.txt`, the
+  name the client requests (upstream vercel/next.js#85374).
+  `bun run build:desktop` now moves every file under a `__next.<x>/`
+  directory to the dotted name in its parent before checking the export,
+  so a renderer exported on Windows prefetches instead of 404ing. Only
+  plain files move, each within its own folder; a symlink or a name
+  already taken by different bytes fails the build. The protocol handler
+  still serves files only under their exported names, releases still
+  export once on Linux, and nothing changes on macOS or Linux.
+
+### Right-to-left headings: the drag grip on the start side
+
+#### Fixed
+
+- **Editor:** the heading drag grip now sits on the start side of each
+  heading: on the right of a right-to-left heading (a `dir="auto"`
+  heading with Persian text included), on the left as before otherwise.
+  The fold widget's page-wide margins are logical. Editor chunk group
+  +6 B gz (ledger line recorded). Screenshots in
+  `docs/design/fix-rtl-heading-gutters/`.
+
+**Deploy:** none.
+
+### Smart quotes by script: « » in Arabic-script text
+
+#### Added
+
+- **Editor:** with smart quotes on, a `"` typed in Arabic-script text
+  (Persian, Arabic, Urdu) becomes « or », following the block's first
+  letter (languages design §6.5). An empty line takes the script of the
+  text before it, so a Persian line can open with «, and a closing mark
+  matches the open one before it, so «Next.js» pairs up. Hebrew and Latin
+  text keep “ ”, single quotes are unchanged in every script, and English
+  typing is unchanged except after a typed « (`<<`), which now closes
+  with ». Editor chunk group +218 B gz (ledger line recorded).
+
+**Deploy:** none.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed

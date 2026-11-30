@@ -30,7 +30,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * The D23 editor-chunk ledger (desktop details spec §1 rule 5): every line
  * the desktop, library and v1 feature work may add to this chunk, each
  * measured in its PR. While D41's conditional 80 B undo line is
- * unconfirmed the total is 5,722 B (1,580 B, plus P2.1c's 275 B sandbox
+ * unconfirmed the total is 5,946 B (1,580 B, plus P2.1c's 275 B sandbox
  * DocSession line, K14, #134's 198 B status-chip boundary line,
  * P2.12's 152 B Markdown paste hook and the bubble and quick insert
  * work's 26 B, owner-approved 2026-11-22, P2.9c-2's 11 B page
@@ -40,8 +40,9 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * inline-image watch, P2.12's 238 B surfaces, P2.10's 69 B Download,
  * #219's 490 B paste rule budget, #217's 1,028 B linear Markdown
  * tokenizers and #221's 14 B paste worker), the Tiptap 3.35.1 bump's
- * 602 B (#225) and the paste rule refactor's 3 B (#226); if spike M18
- * confirms it, this becomes 5,802 B with no further approval. P4.10's
+ * 602 B (#225), the paste rule refactor's 3 B (#226), « » by script's
+ * 218 B and the RTL heading grip's 6 B; if spike M18 confirms it, this
+ * becomes 6,026 B with no further approval. P4.10's
  * 420 B line (in the details spec) is added by its own PR.
  *
  * Lines (gz): P2.2 no-provider + `WriteGate` + decoration host 300 (294
@@ -124,8 +125,19 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - Paste rule refactor (`replaySlice`): +3 B with no editor code; the
  *   editor's loader list names the lazy rule chunk, whose content hash
  *   changed (+19,882 → +19,885 B on main at c57b825, clean A/B builds).
+ * - « » by script in the smart-quotes gate (P2.13 follow-up, languages
+ *   design §6.5): +218 B against its ≈60 B estimate, added here (byte
+ *   budgets don't block features, owner 2026-11-22): the Arabic-script
+ *   test, the closing mark that matches the open one, the empty-block
+ *   walk shared with the caret rule, and Typography's `"` rule builders
+ *   no longer inlined (+20,483 → +20,701 B on main at f3f33b1, clean
+ *   A/B builds).
+ * - The heading drag grip on the start side of right-to-left headings
+ *   (P2.13 follow-up): +6 B, one `direction` read per hover frame and
+ *   the fold widget's logical margins (+20,701 → +20,707 B over « » by
+ *   script, clean A/B builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 5_722;
+export const EDITOR_CHUNK_LEDGER_BYTES = 5_946;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
