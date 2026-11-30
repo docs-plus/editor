@@ -5,6 +5,7 @@ import {
   linkableHeadings,
   linkFor,
   looksLikeUrl,
+  markTitle,
   type PickerHeading,
   pickerGroups,
   shortPath,
@@ -51,7 +52,7 @@ const DOCS: DocumentEntry[] = [
 const library = { items: DOCS, folders: FOLDERS };
 
 const HERE: PickerHeading[] = [
-  { tocId: toc(1), text: "Planning", level: 1 },
+  { tocId: toc(1), text: "Planning", level: 1, title: true },
   { tocId: toc(2), text: "Budget assumptions", level: 2 },
   { tocId: "", text: "No id yet", level: 2 },
   { tocId: toc(3), text: "", level: 3 },
@@ -193,7 +194,7 @@ describe("pickerGroups", () => {
 describe("the heading step", () => {
   const doc = { docId: "d-budget", key: key(2), title: "Q4 budget" };
   const headings: PickerHeading[] = [
-    { tocId: toc(10), text: "Q4 budget", level: 1 },
+    { tocId: toc(10), text: "Q4 budget", level: 1, title: true },
     { tocId: toc(11), text: "Travel", level: 2 },
     { tocId: toc(12), text: "Approvals", level: 2 },
   ];
@@ -224,7 +225,7 @@ describe("the heading step", () => {
   it("drops the title and headings without an id", () => {
     expect(
       linkableHeadings([
-        { tocId: toc(1), text: "Title", level: 1 },
+        { tocId: toc(1), text: "Title", level: 1, title: true },
         { tocId: "", text: "x", level: 2 },
         { tocId: toc(2), text: "y", level: 2 },
       ]),
@@ -283,5 +284,37 @@ describe("shortPath", () => {
     expect(shortPath(["Work"])).toBe("Work");
     expect(shortPath(["Work", "Finance"])).toBe("Work › Finance");
     expect(shortPath(["Work", "Finance", "Q4"])).toBe("… › Finance › Q4");
+  });
+});
+
+describe("markTitle (closed documents, #256 review)", () => {
+  const rows = [
+    { tocId: toc(20), text: "Intro", level: 2 },
+    { tocId: toc(21), text: "Plan", level: 2 },
+  ];
+
+  it("keeps an Untitled document's first section (its blank title has no row)", () => {
+    const marked = markTitle(rows, "");
+    expect(linkableHeadings(marked).map((h) => h.text)).toEqual([
+      "Intro",
+      "Plan",
+    ]);
+  });
+
+  it("marks the first row when it is the stored title", () => {
+    const marked = markTitle(
+      [{ tocId: toc(22), text: "Q4  budget ", level: 1 }, ...rows],
+      "Q4 budget",
+    );
+    expect(linkableHeadings(marked).map((h) => h.text)).toEqual([
+      "Intro",
+      "Plan",
+    ]);
+  });
+
+  it("keeps a first section that only differs from the title", () => {
+    expect(
+      linkableHeadings(markTitle(rows, "Plans")).map((h) => h.text),
+    ).toEqual(["Intro", "Plan"]);
   });
 });
