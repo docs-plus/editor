@@ -181,6 +181,35 @@ body {
 }
 
 /* =====================
+     RIGHT-TO-LEFT BLOCKS (P2.13)
+     Text blocks render `dir="auto"` (or a stored direction), so each one
+     follows its first letter; node styles use logical properties.
+     - An empty block after right-to-left text takes its direction until
+       the first letter (`.is-rtl-caret`, CaretBlockVisible), so the caret
+       stays on the right after Enter.
+     - Code stays a left-to-right island inside right-to-left text.
+     - No letter-spacing rule: Chromium and Gecko keep joined Arabic-script
+       letters together under letter spacing (rtl-blocks.spec.ts), and
+       Lightning CSS lowers `:dir()` to a `:lang()` list for our targets,
+       which would miss `dir="auto"` blocks.
+     ===================== */
+.tiptap.ProseMirror {
+  .is-rtl-caret {
+    direction: rtl;
+  }
+
+  pre,
+  code {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+
+  pre {
+    text-align: left;
+  }
+}
+
+/* =====================
      @docs.plus EXTENSION THEME
      Map the packages' neutral tokens to shadcn variables so their popovers
      and media toolbar match the app chrome in both themes. `html:root`

@@ -483,7 +483,7 @@ describe("documented degradations", () => {
     expect(table.content?.[1]?.content?.[0]?.content).toEqual([
       {
         type: "paragraph",
-        attrs: { textAlign: null },
+        attrs: { dir: null, textAlign: null },
         content: [
           { type: "text", text: "one" },
           { type: "hardBreak" },

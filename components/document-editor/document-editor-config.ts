@@ -43,6 +43,7 @@ import {
   MAX_FILE_SIZE,
 } from "@/components/tiptap-node/image-upload-node/upload-utils";
 import { ActionPreview } from "@/extensions/action-preview";
+import { BlockDirection } from "@/extensions/block-direction/block-direction";
 import {
   renderCaret,
   renderCaretSelection,
@@ -328,6 +329,8 @@ export function buildDocumentEditorExtensions({
     DecorationHost.configure({ layers: [{ name: "comments", map: true }] }),
     HorizontalRule,
     TextAlign.configure({ types: ["heading", "paragraph"] }),
+    // Right-to-left blocks (P2.13): `dir` on text blocks and containers.
+    BlockDirection,
     TaskList,
     TaskItem.configure({ nested: true }),
     TokenHighlight.configure({ multicolor: true }),

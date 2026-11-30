@@ -112,10 +112,11 @@
     &__label {
       color: var(--tt-collaboration-carets-label);
       border-radius: 0.25rem;
-      border-bottom-left-radius: 0;
+      // The flag hangs from the caret toward the block's end (P2.13).
+      border-end-start-radius: 0;
       font-size: 0.75rem;
       font-weight: 600;
-      left: -1px;
+      inset-inline-start: -1px;
       line-height: 1;
       padding: 0.125rem 0.375rem;
       position: absolute;
