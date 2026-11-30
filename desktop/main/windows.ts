@@ -32,7 +32,8 @@ import {
   CAPTION_COLORS,
   chromeOptions,
   chromePlatform,
-  TITLEBAR_HEIGHT,
+  titlebarHeight,
+  trafficLightPosition,
 } from "./window-chrome";
 
 export const hidden = testHooks?.hidden === true;
@@ -68,22 +69,39 @@ export class WindowManager {
     return this.zoom;
   }
 
-  /** Applies the interface zoom to every document window (P2.9b). */
+  /**
+   * Applies the interface zoom to every document window (P2.9b), and keeps
+   * the native chrome in step with the zoomed 40 px row (#216 review): the
+   * traffic lights stay centred and Windows' caption area as tall.
+   */
   setZoomFactor(factor: number): void {
     this.zoom = factor;
-    for (const id of this.ids())
-      this.get(id)?.webContents.setZoomFactor(factor);
+    for (const id of this.ids()) {
+      const window = this.get(id);
+      if (!window) continue;
+      window.webContents.setZoomFactor(factor);
+      this.fitChrome(window);
+    }
+  }
+
+  private fitChrome(window: BrowserWindow): void {
+    if (chromePlatform === "darwin")
+      window.setWindowButtonPosition(trafficLightPosition(this.zoom));
+    else if (chromePlatform === "win32")
+      window.setTitleBarOverlay({
+        ...CAPTION_COLORS[nativeTheme.shouldUseDarkColors ? "dark" : "light"],
+        height: titlebarHeight(this.zoom),
+      });
   }
 
   private followTheme(): void {
     const dark = nativeTheme.shouldUseDarkColors;
-    const colors = CAPTION_COLORS[dark ? "dark" : "light"];
     for (const id of this.ids()) {
       const window = this.get(id);
-      window?.setBackgroundColor(dark ? BACKGROUND.dark : BACKGROUND.light);
+      if (!window) continue;
+      window.setBackgroundColor(dark ? BACKGROUND.dark : BACKGROUND.light);
       // Windows draws the caption buttons: recolour them with the theme.
-      if (chromePlatform === "win32")
-        window?.setTitleBarOverlay({ ...colors, height: TITLEBAR_HEIGHT });
+      if (chromePlatform === "win32") this.fitChrome(window);
     }
   }
 
@@ -131,7 +149,11 @@ export class WindowManager {
       minHeight: 400,
       show: false,
       title: "TinyDocy",
-      ...chromeOptions(chromePlatform, nativeTheme.shouldUseDarkColors),
+      ...chromeOptions(
+        chromePlatform,
+        nativeTheme.shouldUseDarkColors,
+        this.zoom,
+      ),
       backgroundColor: nativeTheme.shouldUseDarkColors
         ? BACKGROUND.dark
         : BACKGROUND.light,

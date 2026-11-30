@@ -38,17 +38,30 @@ ledger line (`EDITOR_CHUNK_LEDGER_BYTES` 2,256 → 2,260 B).
   choices… with Undo.
 - **Desktop:** Storage: the library folder with Show in Finder, the daily
   snapshots ("7 kept · last taken today."), Back up now (takes today's
-  snapshot at once, in the copy thread) and Show snapshots. About: the
+  snapshot at once, in the copy thread, keeping the day's earlier one as
+  `library-<date>.prev.sqlite`, so the morning's restore point survives)
+  and Show snapshots. About: the
   versions, Copy Version Info, and links to the licence, source code,
   release notes and privacy policy.
 - **Desktop:** Daily Snapshots… has Restore This Version: the day's content
   becomes the document's again as one edit the editor's undo tracks, and
-  the pill says "Restored “Q4 plan” to how it was yesterday." with Undo.
+  the pill says "Restored “Q4 plan” to how it was yesterday." with Undo
+  (offered only while the restore is still the last step). It writes only
+  into the editor bound to that document, never one a later open put on
+  screen; a document open in another window says to restore it there; and
+  content that doesn't fit the schema is refused, never an empty document.
 - **Desktop:** IPC `prefs.get`, `prefs.set`, `settings.open`,
   `backup.status`, `backup.now`, `backup.showSnapshots` and `app.about`
   (calls), `prefs.changed` and `settings.pane` (events), and storage ops
   `readPrefs`, `writePrefs` and `backupNow`. The Settings window may call
-  only these, `app.hello`, `shell.openLink` and `shell.reveal`.
+  only these, `app.hello`, `shell.openLink` and `shell.reveal`; backups and
+  About are its alone, a document window may set only the appearance (its
+  ⋯ theme), and each Settings channel is rate-limited per window. With
+  Settings focused, the menu acts on no document.
+- **Desktop:** the interface zoom keeps the native chrome in step: the
+  traffic lights stay centred in the zoomed title bar row, Windows'
+  caption area is as tall, the Settings window widens with it, and the ≡
+  menu pops where its button is.
 
 #### Changed
 

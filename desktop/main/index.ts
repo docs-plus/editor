@@ -19,7 +19,7 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 
-import { app, type BrowserWindow, nativeTheme } from "electron";
+import { app, BrowserWindow, nativeTheme } from "electron";
 
 import { DEEP_LINK_SCHEME } from "../shared/app-identity";
 import { StorageClient } from "../storage/client";
@@ -38,6 +38,7 @@ import { electronFileOpsDeps } from "./file-ops-electron";
 import { installIpc } from "./ipc";
 import { type LaunchIntent, parseLaunchArgs, userArgs } from "./launch-args";
 import { AppMenu } from "./menu";
+import { menuTarget } from "./menu-target";
 import { PopupGuard } from "./popup-guard";
 import { PrefsStore } from "./prefs-store";
 import { QuitCoordinator } from "./quit-coordinator";
@@ -239,7 +240,13 @@ function start(): void {
 
   const popupGuard = new PopupGuard();
   const menu = new AppMenu({
-    focusedWindow: () => windows.latest(),
+    // Never a document behind a focused Settings window (#216 review).
+    focusedWindow: () =>
+      menuTarget(
+        BrowserWindow.getFocusedWindow(),
+        (id) => windows.isOurs(id),
+        () => windows.latest(),
+      ),
     newWindow: () => windows.create(null),
     openSettings: () => settingsWindow.open(),
   });
@@ -278,8 +285,10 @@ function start(): void {
     }),
     popupMenu: (windowId, x, y) => {
       const window = windows.get(windowId);
+      // The page sends CSS px; the menu pops in window points (zoom).
+      const zoom = windows.zoomFactor();
       if (window && popupGuard.allow(windowId, window.isFocused()))
-        menu.popup(window, x, y);
+        menu.popup(window, Math.round(x * zoom), Math.round(y * zoom));
       else diagnostics.log("popup_refused");
     },
     log: (event, fields) => diagnostics.log(event, fields),

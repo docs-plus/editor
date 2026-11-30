@@ -10,7 +10,11 @@ import {
   type ContextParams,
   MAX_SUGGESTIONS,
 } from "@/desktop/main/context-menu-template";
-import { chromeOptions } from "@/desktop/main/window-chrome";
+import {
+  chromeOptions,
+  titlebarHeight,
+  trafficLightPosition,
+} from "@/desktop/main/window-chrome";
 
 const FLAGS = {
   canUndo: true,
@@ -171,6 +175,22 @@ describe("window chrome per OS (UX §2.1)", () => {
       height: 40,
       color: "#171717",
       symbolColor: "#fafafa",
+    });
+  });
+
+  test("the chrome follows the interface zoom (#216 review)", () => {
+    expect(titlebarHeight(1)).toBe(40);
+    expect(titlebarHeight(0.75)).toBe(30);
+    expect(titlebarHeight(2)).toBe(80);
+    expect(trafficLightPosition(1)).toEqual({ x: 14, y: 13 });
+    expect(trafficLightPosition(2)).toEqual({ x: 14, y: 33 });
+    expect(trafficLightPosition(0.75)).toEqual({ x: 14, y: 8 });
+    expect(chromeOptions("win32", false, 1.5).titleBarOverlay).toMatchObject({
+      height: 60,
+    });
+    expect(chromeOptions("darwin", false, 2).trafficLightPosition).toEqual({
+      x: 14,
+      y: 33,
     });
   });
 

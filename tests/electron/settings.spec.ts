@@ -249,3 +249,65 @@ test("⌘, in a document window opens Settings, and Esc closes it", async () => 
   await settings.keyboard.press("Escape").catch(() => undefined);
   await expect.poll(() => settingsWindows(launched)).toBe(0);
 });
+
+test("interface zoom keeps the native chrome in step (#216 review)", async () => {
+  current = await launch();
+  const launched = current;
+  const doc = await documentWindow(launched);
+  const settings = await openSettings(launched);
+  const shots = process.env.DESIGN_SHOTS;
+  await launched.app.evaluate(({ BrowserWindow }) => {
+    for (const window of BrowserWindow.getAllWindows())
+      if (!window.webContents.getURL().includes("/settings"))
+        window.setContentSize(1280, 820);
+  });
+  for (const zoom of [75, 100, 150, 200]) {
+    await settings.getByRole("combobox", { name: "Interface zoom" }).click();
+    await settings
+      .getByRole("option", { name: `${zoom} %`, exact: true })
+      .click();
+    const factor = zoom / 100;
+    await expect
+      .poll(() =>
+        launched.app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows().map((window) => ({
+            url: window.webContents.getURL(),
+            zoom: window.webContents.getZoomFactor(),
+            width: window.getSize()[0],
+            buttons:
+              process.platform === "darwin"
+                ? window.getWindowButtonPosition()
+                : null,
+          })),
+        ),
+      )
+      .toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            url: expect.stringContaining("/settings"),
+            zoom: factor,
+            width: Math.round(680 * factor),
+          }),
+          expect.objectContaining({
+            url: expect.not.stringContaining("/settings"),
+            zoom: factor,
+            ...(process.platform === "darwin"
+              ? {
+                  buttons: {
+                    x: 14,
+                    y: Math.round((Math.round(40 * factor) - 14) / 2),
+                  },
+                }
+              : {}),
+          }),
+        ]),
+      );
+    if (process.platform === "darwin") {
+      const inset = await doc
+        .getByTestId("desktop-titlebar")
+        .evaluate((row) => getComputedStyle(row).paddingInlineStart);
+      expect(Number.parseFloat(inset)).toBeCloseTo(78 / factor, 1);
+    }
+    if (shots) await shot(doc, `zoom-${zoom}-${process.platform}`);
+  }
+});

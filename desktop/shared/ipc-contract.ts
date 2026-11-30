@@ -382,9 +382,36 @@ const SETTINGS_ONLY = new Set<string>(SETTINGS_WINDOW_CHANNELS);
 /** Which kind of app window sent a call. */
 export type SenderKind = "document" | "settings";
 
+/** Calls only the Settings window makes (#216 review). */
+const SETTINGS_WINDOW_ONLY = new Set<string>([
+  "backup.status",
+  "backup.now",
+  "backup.showSnapshots",
+  "app.about",
+]);
+
 /** May this kind of window use this channel? (main's sender check) */
 export function channelAllowed(kind: SenderKind, channel: string): boolean {
-  return kind === "document" || SETTINGS_ONLY.has(channel);
+  if (kind === "settings") return SETTINGS_ONLY.has(channel);
+  return !SETTINGS_WINDOW_ONLY.has(channel);
+}
+
+/**
+ * The sender check with the request in hand: a document window may hand
+ * main its theme (`appearance`, `components/desktop/appearance-sync.ts`)
+ * but no other preference. Runs before the guard, so `raw` is untrusted.
+ */
+export function senderMayCall(
+  kind: SenderKind,
+  channel: string,
+  raw: unknown,
+): boolean {
+  if (!channelAllowed(kind, channel)) return false;
+  if (kind === "document" && channel === "prefs.set") {
+    if (typeof raw !== "object" || raw === null) return false;
+    return Object.keys(raw).every((key) => key === "appearance");
+  }
+  return true;
 }
 
 /** Why main left a picked file out of an import job. */

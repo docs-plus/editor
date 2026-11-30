@@ -8,7 +8,7 @@
  * folder and "Restore from backup…" arrive with P2.8b's files; a single
  * document is restored from its Document menu (UX §5.5).
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { dayLabel, revealLabel } from "@/components/desktop/file-words";
 import { Button } from "@/components/ui/button";
@@ -43,6 +43,7 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
   const [status, setStatus] = useState<BackupStatus | null>(null);
   const [spinner, setSpinner] = useState(false);
   const waiting = useRef(false);
+  const lineId = useId();
 
   const refresh = useCallback(async () => {
     const result = await bridge.invoke("backup.status", {});
@@ -54,24 +55,28 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
     void refresh();
   }, [refresh]);
 
+  /** Back up now ended (it may end before the first status check). */
+  const settle = useCallback((next: BackupStatus | null) => {
+    if (!next || next.running || !waiting.current) return;
+    waiting.current = false;
+    setSpinner(false);
+    // The one announcement: the status line isn't a live region.
+    announce(
+      next.failed
+        ? "The snapshot couldn't be taken. TinyDocy tries again soon."
+        : "Snapshot taken.",
+      { done: !next.failed },
+    );
+  }, []);
+
   // Follow a running copy until it lands, then say so.
   useEffect(() => {
     if (!status?.running) return;
     const timer = window.setInterval(() => {
-      void refresh().then((next) => {
-        if (!next || next.running || !waiting.current) return;
-        waiting.current = false;
-        setSpinner(false);
-        announce(
-          next.failed
-            ? "The snapshot couldn't be taken. TinyDocy tries again soon."
-            : "Snapshot taken.",
-          { done: !next.failed },
-        );
-      });
+      void refresh().then(settle);
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [status?.running, refresh]);
+  }, [status?.running, refresh, settle]);
 
   const backUpNow = async () => {
     const spin = window.setTimeout(() => setSpinner(true), SPINNER_AFTER_MS);
@@ -88,7 +93,7 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
     }
     waiting.current = true;
     setSpinner(true);
-    await refresh();
+    settle(await refresh());
   };
 
   const showLibrary = async () => {
@@ -109,12 +114,11 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
       <SettingRow label="Library" hint="Where your documents are kept.">
         {({ hintId }) => (
           <div className="st-path-row">
-            <span className="st-path" aria-describedby={hintId}>
-              {status?.libraryPath ?? "…"}
-            </span>
+            <span className="st-path">{status?.libraryPath ?? "…"}</span>
             <Button
               variant="outline"
               size="sm"
+              aria-describedby={hintId}
               onClick={() => void showLibrary()}
             >
               {show}
@@ -129,14 +133,14 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
       >
         {({ hintId }) => (
           <>
-            <p className="st-status" aria-live="polite" id={`${hintId}-line`}>
+            <p className="st-status" id={lineId}>
               {status ? snapshotLine(status) : "…"}
             </p>
             <div className="st-buttons">
               <Button
                 variant="outline"
                 size="sm"
-                aria-describedby={hintId}
+                aria-describedby={`${lineId} ${hintId}`}
                 disabled={!status || status.readOnly || status.running}
                 aria-busy={spinner || undefined}
                 onClick={() => void backUpNow()}
