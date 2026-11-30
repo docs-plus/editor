@@ -19,6 +19,8 @@ import {
 import { itemMenuEntries } from "@/components/library/item-menu";
 import type { LibraryActions } from "@/components/library/library-context";
 import { jsonToYDoc } from "@/lib/headless/headless-schema";
+import type { Converter } from "@/lib/import/convert-client";
+import { convertImportFile } from "@/lib/import/single-file";
 import type {
   DesktopFiles,
   ImportCommit,
@@ -27,6 +29,12 @@ import type {
 import type { LibraryIndexSnapshot } from "@/lib/platform/document-index";
 
 const enc = (text: string) => new TextEncoder().encode(text);
+
+/** The worker's job, run here: the worker itself is covered in lib/import. */
+const inThread: Converter = {
+  convert: async (name, bytes) => convertImportFile(name, bytes),
+  dispose: () => undefined,
+};
 
 function stateOf(title: string, body: string): Uint8Array {
   const doc = jsonToYDoc({
@@ -83,7 +91,7 @@ const JOB: ImportJob = {
 describe("runImportJob", () => {
   test("commits what converts and reports the rest, with UX copy", async () => {
     const { files, commits } = fakeFiles();
-    const outcome = await runImportJob(files, JOB, "folder-1");
+    const outcome = await runImportJob(files, JOB, "folder-1", inThread);
     expect(outcome.imported).toEqual([{ id: "doc-0", name: "notes.md" }]);
     expect(commits[0]).toMatchObject({
       title: "Notes",
@@ -98,7 +106,7 @@ describe("runImportJob", () => {
       },
       {
         name: "huge.md",
-        message: "Too large to import (14 MB; the limit is 5 MB).",
+        message: "Too large to import (14 MB; the limit is 1 MB).",
       },
     ]);
     expect(importedMessage(outcome)).toBe(
@@ -119,6 +127,7 @@ describe("runImportJob", () => {
       files,
       { jobId: JOB.jobId, files: JOB.files.slice(0, 2) },
       null,
+      inThread,
     );
     expect(outcome.existing).toEqual(["had-it"]);
     expect(outcome.imported).toEqual([]);

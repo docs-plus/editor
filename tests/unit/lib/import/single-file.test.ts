@@ -12,7 +12,7 @@ import {
   convertImportFile,
   filterAddresses,
   importKindOf,
-  MAX_TEXT_FILE_BYTES,
+  MAX_MARKDOWN_FILE_BYTES,
 } from "@/lib/import/single-file";
 import {
   decodeTinydoc,
@@ -232,7 +232,7 @@ describe("convertImportFile", () => {
       failure: "corrupt",
     });
     expect(
-      convertImportFile("a.md", new Uint8Array(MAX_TEXT_FILE_BYTES + 1)),
+      convertImportFile("a.md", new Uint8Array(MAX_MARKDOWN_FILE_BYTES + 1)),
     ).toEqual({ ok: false, failure: "too_large" });
     expect(convertImportFile("a.docx", text("x"))).toEqual({
       ok: false,

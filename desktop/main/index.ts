@@ -38,6 +38,7 @@ import { electronFileOpsDeps } from "./file-ops-electron";
 import { installIpc } from "./ipc";
 import { type LaunchIntent, parseLaunchArgs, userArgs } from "./launch-args";
 import { AppMenu } from "./menu";
+import { PopupGuard } from "./popup-guard";
 import { PrefsStore } from "./prefs-store";
 import { QuitCoordinator } from "./quit-coordinator";
 import { FixedWindowLimiter } from "./rate-limit";
@@ -149,6 +150,7 @@ function start(): void {
   const windows: WindowManager = new WindowManager(appPath, {
     onClosed: (windowId) => {
       menu.forget(windowId);
+      popupGuard.forget(windowId);
       registry.releaseWindow(windowId);
       handlers.forgetWindow(windowId);
       files.forgetWindow(windowId);
@@ -235,6 +237,7 @@ function start(): void {
     log: (event) => diagnostics.log(event),
   });
 
+  const popupGuard = new PopupGuard();
   const menu = new AppMenu({
     focusedWindow: () => windows.latest(),
     newWindow: () => windows.create(null),
@@ -275,7 +278,9 @@ function start(): void {
     }),
     popupMenu: (windowId, x, y) => {
       const window = windows.get(windowId);
-      if (window) menu.popup(window, x, y);
+      if (window && popupGuard.allow(windowId, window.isFocused()))
+        menu.popup(window, x, y);
+      else diagnostics.log("popup_refused");
     },
     log: (event, fields) => diagnostics.log(event, fields),
     openWindow: async (windowId, docId) => {

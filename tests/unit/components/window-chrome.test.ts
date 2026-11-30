@@ -120,6 +120,44 @@ describe("menu intents", () => {
   });
 });
 
+describe("Edit › Undo and Redo in a text field (#203 review)", () => {
+  it("act on the focused field, not the document", async () => {
+    const { chrome } = await load();
+    const field = document.createElement("input");
+    document.body.append(field);
+    field.focus();
+    const commands: string[] = [];
+    const original = document.execCommand;
+    document.execCommand = ((command: string) => {
+      commands.push(command);
+      return true;
+    }) as typeof document.execCommand;
+    try {
+      chrome.runMenuIntent("edit.undo", shell().intents);
+      chrome.runMenuIntent("edit.redo", shell().intents);
+    } finally {
+      document.execCommand = original;
+      field.remove();
+    }
+    expect(commands).toEqual(["undo", "redo"]);
+  });
+
+  it("a field inside the document editor is the document", async () => {
+    const { chrome } = await load();
+    expect(chrome.isOwnTextField(document.body)).toBe(false);
+    const editor = document.createElement("div");
+    editor.className = "ProseMirror";
+    editor.contentEditable = "true";
+    document.body.append(editor);
+    expect(chrome.isOwnTextField(editor)).toBe(false);
+    const area = document.createElement("textarea");
+    document.body.append(area);
+    expect(chrome.isOwnTextField(area)).toBe(true);
+    editor.remove();
+    area.remove();
+  });
+});
+
 describe("menu state", () => {
   it("mirrors the prefs, the window and reading mode", async () => {
     const { chrome } = await load();

@@ -23,13 +23,8 @@ import {
   yDocToJSON,
 } from "@/lib/headless/headless-schema";
 import { exportMarkdown } from "@/lib/headless/markdown-export";
-import {
-  convertImportFile,
-  type ImportFailure,
-  importKindOf,
-  MAX_TEXT_FILE_BYTES,
-  MAX_TINYDOC_FILE_BYTES,
-} from "@/lib/import/single-file";
+import type { Converter, ConvertFailure } from "@/lib/import/convert-client";
+import { importKindOf, maxBytesFor } from "@/lib/import/single-file";
 import type {
   DesktopFiles,
   ImportJob,
@@ -38,7 +33,7 @@ import type {
 
 export { dayLabel, revealLabel } from "./file-words";
 
-export type ImportReason = ImportFailure | "unreadable";
+export type ImportReason = ConvertFailure;
 
 export type ImportProblem = { name: string; message: string };
 
@@ -63,12 +58,12 @@ export function problemMessage(
     case "unsupported":
       return "This file type isn't supported. Use .md, .txt or .tinydoc.";
     case "too_large": {
-      const limit =
-        importKindOf(file.name) === "tinydoc"
-          ? MAX_TINYDOC_FILE_BYTES
-          : MAX_TEXT_FILE_BYTES;
-      return `Too large to import (${megabytes(file.size)}; the limit is ${megabytes(limit)}).`;
+      const kind = importKindOf(file.name);
+      const limit = kind ? megabytes(maxBytesFor(kind)) : "";
+      return `Too large to import (${megabytes(file.size)}; the limit is ${limit}).`;
     }
+    case "too_slow":
+      return "This file took too long to convert.";
     case "too_new":
       return "Made with a newer TinyDocy. Update to import it.";
     case "corrupt":
@@ -96,12 +91,15 @@ function reasonOfCode(code: unknown): ImportReason {
 
 /**
  * Imports every file of `job` into `folderId` (null: the Library root),
- * one at a time. Never throws for one file: each problem is collected.
+ * one at a time. Each file converts in the import worker (`converter`),
+ * which is killed after 20 s, never on this thread. Never throws for one
+ * file: each problem is collected.
  */
 export async function runImportJob(
   files: DesktopFiles,
   job: ImportJob,
   folderId: string | null,
+  converter: Converter,
 ): Promise<ImportOutcome> {
   const outcome: ImportOutcome = { imported: [], existing: [], problems: [] };
   for (const file of job.files) {
@@ -114,7 +112,7 @@ export async function runImportJob(
     }
     try {
       const bytes = await files.read(job.jobId, file.index);
-      const converted = convertImportFile(file.name, bytes);
+      const converted = await converter.convert(file.name, bytes);
       if (!converted.ok) {
         outcome.problems.push({
           name: file.name,
@@ -134,6 +132,7 @@ export async function runImportJob(
         tags: doc.tags,
         createdAt: doc.createdAt,
         modifiedAt: doc.modifiedAt,
+        savedAt: doc.savedAt,
         folderId,
       });
       if (result.outcome === "imported" && result.id)

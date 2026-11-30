@@ -97,6 +97,7 @@ export interface DesktopShellProps {
 type FileModules = [
   typeof import("./file-actions"),
   typeof import("./file-dialogs"),
+  typeof import("@/lib/import/convert-client"),
 ];
 
 type FileDialog =
@@ -281,6 +282,7 @@ export function DesktopShell(props: DesktopShellProps) {
     fileModules.current ??= Promise.all([
       import("./file-actions"),
       import("./file-dialogs"),
+      import("@/lib/import/convert-client"),
     ]).then((modules) => {
       setDialogs(modules[1]);
       return modules;
@@ -292,8 +294,11 @@ export function DesktopShell(props: DesktopShellProps) {
     async (job: ImportJob, folderId: string | null) => {
       if (!files) return;
       acted.current = true;
-      const [actions] = await loadFileModules();
-      const outcome = await actions.runImportJob(files, job, folderId);
+      const [actions, , convert] = await loadFileModules();
+      const converter = convert.createImportConverter();
+      const outcome = await actions
+        .runImportJob(files, job, folderId, converter)
+        .finally(() => converter.dispose());
       if (outcome.problems.length > 0) {
         setFileDialog({
           kind: "problems",
