@@ -467,6 +467,8 @@ export function createHeadingFoldPlugin(
         if (pendingTimers.has(id)) clearTimeout(pendingTimers.get(id));
         const timer = setTimeout(() => {
           if (destroyed) return;
+          // Never dispatch into an IME composition (phones §5.8): retry.
+          if (view.composing) return scheduleEnd(view, id);
           pendingTimers.delete(id);
           const { tr } = view.state;
           tr.setMeta(headingFoldPluginKey, {
