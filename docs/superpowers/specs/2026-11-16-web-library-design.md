@@ -479,7 +479,7 @@ Tab bar: [Playground] [doc] [doc] …  +  ·  chip [Public ▾] · "My documents
 **Format:** a zip, `TinyDocy backup <YYYY-MM-DD>.zip`:
 
 ```text
-library.json         { format: 1, library_id, exported_at, folders[], tags[], docs[{ id, title, folder_id, pinned, tags[] (names, not ids), created_at, modified_at, lineage, link_key, kind, sort_key, file }] }
+library.json         { format: 1, library_id, exported_at, folders[], tags[{ name, color, created_at }], docs[{ …every carried docs column, tags[] (names, not ids), view, import_source, file }], blobs[], doc_blobs[] }   (LJ1: lib/library-format/)
 Documents/<folder path>/<clean title>-<short id>.tinydoc   (TINYDOC2: magic + JSON header with v, minReader, enc: null, lineage + state, as P2.8; v8, S8)
 Documents/<folder path>/<clean title>-<short id>.md        (front matter: tags, created, modified)
 ```
@@ -487,7 +487,7 @@ Documents/<folder path>/<clean title>-<short id>.md        (front matter: tags, 
 - **File names** go through desktop's `filenames.ts` rules: separators, `..`, reserved names, trailing dots, and paths of at most 240 characters.
 - **Format rules (v8, S8, S8b, D40):** readers of `library.json` ignore unknown keys and refuse a higher `format` major; `.tinydoc` readers refuse a `minReader` above their own and any `enc` other than `null` with "made with a newer TinyDocy". Nothing writes or reads `TINYDOC1`. `library.json` never carries `device_id`, identity or secrets (D5).
 - **Restore keeps ids (S8c):** restoring a backup zip or `library.json` into an empty library keeps document, folder and link ids and lineage; importing into a non-empty library keeps lineage and mints a new id only on collision. A single `.tinydoc` import still gets a new `link_key`, and its header carries no id.
-- **Shared code:** the cleaning rules and the `library.json` schema live in a pure, shared module, so the desktop **Export all…** and **Restore from backup…** read and write the same archive.
+- **Shared code:** the cleaning rules and the `library.json` schema live in a pure, shared module, so the desktop **Export all…** and **Restore from backup…** read and write the same archive. *As built (LJ1, 2026-11-30):* `lib/library-format/` (`readLibraryJson`, `writeLibraryJson`; the carried columns are `CARRIED_FIELDS` in `fields.ts`), with the web adapter in `lib/platform/web/library/library-json.ts`.
 - **Zip library:** `fflate`, **lazy-loaded** when export starts (about 8 KB gz [unverified size]). It runs streaming, per file, so memory stays near the largest document.
   - Chromium streams to `showSaveFilePicker()` when available.
   - Elsewhere it builds a `Blob` and downloads through `<a download>`. iOS saves this to Files.
