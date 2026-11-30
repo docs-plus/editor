@@ -16,6 +16,7 @@ import type {
   AwarenessLike,
   PresenceSource,
 } from "@/lib/presence/presence-store";
+import { getUserIdentity } from "@/lib/user-identity";
 
 import { PresenceBar } from "./presence-bar";
 
@@ -57,7 +58,10 @@ export function SandboxPresence() {
   }, []);
   const awareness = awarenessOf(editor);
   const source = useMemo<PresenceSource | null>(
-    () => (awareness ? { awareness, readOnly: false } : null),
+    () =>
+      awareness
+        ? { awareness, readOnly: false, identity: getUserIdentity() }
+        : null,
     [awareness],
   );
   if (!source) return null;

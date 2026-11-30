@@ -10,6 +10,7 @@
  * marks viewers only in what it relays to others).
  */
 import {
+  cleanRemoteName,
   type Presence,
   presenceSignature,
   readPresence,
@@ -28,7 +29,12 @@ export type PresenceSource = {
   awareness: AwarenessLike;
   /** You hold a view-only link: the row says "View only". */
   readOnly: boolean;
+  /** Your own name and colour, as you set them (never read from awareness). */
+  identity: { name: string; color: string };
 };
+
+/** Cleaned names kept per raw name; cleared when it grows past this. */
+const NAME_CACHE_SIZE = 1000;
 
 export type PresenceSnapshot = Presence & { readOnly: boolean };
 
@@ -46,8 +52,25 @@ export type PresenceStore = {
 export function createPresenceStore(source: PresenceSource): PresenceStore {
   const { awareness } = source;
   const listeners = new Set<() => void>();
+  // Every awareness change (each keystroke moves a caret) re-reads every
+  // state: cleaning a name (NFC, Intl.Segmenter) runs once per raw name.
+  const names = new Map<string, string>();
+  const clean = (raw: string): string => {
+    let name = names.get(raw);
+    if (name === undefined) {
+      if (names.size >= NAME_CACHE_SIZE) names.clear();
+      name = cleanRemoteName(raw);
+      names.set(raw, name);
+    }
+    return name;
+  };
   const read = (): PresenceSnapshot => ({
-    ...readPresence(awareness.getStates(), awareness.clientID),
+    ...readPresence(
+      awareness.getStates(),
+      awareness.clientID,
+      source.identity,
+      clean,
+    ),
     readOnly: source.readOnly,
   });
   let snapshot = read();

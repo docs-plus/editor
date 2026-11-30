@@ -9,8 +9,14 @@
  *   most 32 graphemes). An empty result reads "Someone". They are only ever
  *   rendered as text, never HTML.
  * - **Colours** go through `toRemoteCaretColor` (`#rrggbb` or grey).
- * - **Viewers** are marked by the server (P4.2b: `viewer: true`, cursor
- *   stripped); a client can't mark itself, and nothing else is read as a role.
+ * - **Viewers** are what `viewer: true` says. The server owns that field
+ *   on every state: a share sets it for view-only connections and deletes
+ *   it for the rest (P4.2b, `share-server.ts`), every other document
+ *   deletes it, and a connection can't write another connection's client
+ *   ids (`hocus-document-guard.ts`). Nothing else is read as a role, and a
+ *   viewer never has a cursor.
+ * - **You** are shown with your own identity, never with what awareness
+ *   says about your client id.
  * - Two people with the same name read "Sam", "Sam (2)": you come first,
  *   so someone who takes your name is the one numbered.
  * - At most {@link MAX_PEOPLE} states are read, so a flood of clients can't
@@ -56,16 +62,21 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
     : null;
 
 /** A person's name and colour, from the caret extension's `user` field. */
-function userOf(state: Record<string, unknown>): {
+/** A remote name, cleaned with F2's receiving side ("Someone" if empty). */
+export function cleanRemoteName(raw: string): string {
+  return clampRemoteName(raw) || UNNAMED;
+}
+
+function userOf(
+  state: Record<string, unknown>,
+  clean: (raw: string) => string,
+): {
   name: string;
   color: string;
 } {
   const user = asRecord(state.user);
   const raw = typeof user?.name === "string" ? user.name : "";
-  return {
-    name: clampRemoteName(raw) || UNNAMED,
-    color: toRemoteCaretColor(user?.color),
-  };
+  return { name: clean(raw), color: toRemoteCaretColor(user?.color) };
 }
 
 function hasCursor(state: Record<string, unknown>): boolean {
@@ -80,10 +91,10 @@ function hasCursor(state: Record<string, unknown>): boolean {
 export function readPresence(
   states: ReadonlyMap<number, unknown>,
   selfId: number,
+  self: { name: string; color: string },
+  clean: (raw: string) => string = cleanRemoteName,
 ): Presence {
-  const self = asRecord(states.get(selfId));
-  const selfUser = self ? userOf(self) : null;
-  const selfName = selfUser?.name ?? UNNAMED;
+  const selfName = cleanRemoteName(self.name);
   const seen = new Map<string, number>([[selfName, 1]]);
   const people: Person[] = [];
   let more = 0;
@@ -95,7 +106,7 @@ export function readPresence(
       more += 1;
       continue;
     }
-    const { name, color } = userOf(state);
+    const { name, color } = userOf(state, clean);
     const count = (seen.get(name) ?? 0) + 1;
     seen.set(name, count);
     const viewer = state.viewer === true;
@@ -112,7 +123,7 @@ export function readPresence(
     people,
     more,
     selfLabel: selfName,
-    selfColor: selfUser?.color ?? toRemoteCaretColor(null),
+    selfColor: toRemoteCaretColor(self.color),
   };
 }
 

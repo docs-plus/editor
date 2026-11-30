@@ -326,7 +326,10 @@ export function buildDocumentEditorExtensions({
     CollaborationCaret.configure({
       // The caret plugin's view broadcasts this `user` when the editor view
       // mounts, which is after the editor effect's `updateUser`: without it
-      // every collaborator showed as an unnamed caret (P4.7).
+      // every collaborator showed as an unnamed caret (P4.7). A later
+      // `registerPlugin` re-creates that view and re-broadcasts this
+      // build-time identity, so a rename since then reverts until the next
+      // `updateUser` (one more reason never to register plugins late).
       user: getUserIdentity(),
       provider: {
         awareness,

@@ -50,8 +50,12 @@ const person = (name: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+/** Your own name in these tests (the identity the source carries). */
+let SELF = "Me";
+
 let mounted: { root: Root; container: HTMLElement } | null = null;
 afterEach(() => {
+  SELF = "Me";
   if (mounted) {
     const { root, container } = mounted;
     act(() => root.unmount());
@@ -94,6 +98,7 @@ describe("presence bar", () => {
     const container = await render({
       awareness: alone.awareness,
       readOnly: false,
+      identity: { name: SELF, color: "#E57373" },
     });
     expect(container.querySelector("[data-presence]")).toBeNull();
     act(() => mounted?.root.unmount());
@@ -101,6 +106,7 @@ describe("presence bar", () => {
     const viewing = await render({
       awareness: alone.awareness,
       readOnly: true,
+      identity: { name: SELF, color: "#E57373" },
     });
     expect(viewing.textContent).toBe("View only");
   });
@@ -120,6 +126,7 @@ describe("presence bar", () => {
     const container = await render({
       awareness: fake.awareness,
       readOnly: false,
+      identity: { name: SELF, color: "#E57373" },
     });
     const avatars = container.querySelectorAll(
       ".presence-row .presence-avatar",
@@ -137,6 +144,7 @@ describe("presence bar", () => {
   });
 
   it("lists people: Names aren't verified, viewers, Go to, cleaned names as text", async () => {
+    SELF = "Sam";
     const fake = fakeAwareness();
     fake.set(1, person("Sam"));
     fake.set(2, person("Sam"));
@@ -146,6 +154,7 @@ describe("presence bar", () => {
     const container = await render({
       awareness: fake.awareness,
       readOnly: false,
+      identity: { name: SELF, color: "#E57373" },
     });
     const list = await openList(container);
     expect(list?.textContent).toContain("Names aren't verified.");
@@ -177,9 +186,16 @@ describe("presence bar", () => {
     fake.set(1, person("Me"));
     fake.set(2, person("Ana"));
     let renders = 0;
-    await render({ awareness: fake.awareness, readOnly: false }, () => {
-      renders += 1;
-    });
+    await render(
+      {
+        awareness: fake.awareness,
+        readOnly: false,
+        identity: { name: SELF, color: "#E57373" },
+      },
+      () => {
+        renders += 1;
+      },
+    );
     const settled = renders;
     await act(async () => {
       for (let i = 0; i < 100; i += 1)
@@ -196,7 +212,11 @@ describe("presence bar", () => {
     const fake = fakeAwareness();
     fake.set(1, person("Me"));
     fake.set(2, person("Ana"));
-    await render({ awareness: fake.awareness, readOnly: false });
+    await render({
+      awareness: fake.awareness,
+      readOnly: false,
+      identity: { name: SELF, color: "#E57373" },
+    });
     expect(fake.listeners.size).toBe(1);
     act(() => mounted?.root.unmount());
     mounted = null;

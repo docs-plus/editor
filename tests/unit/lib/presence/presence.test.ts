@@ -19,6 +19,9 @@ import {
 import { createPresenceStore } from "@/lib/presence/presence-store";
 import { UNKNOWN_CARET_COLOR } from "@/lib/user-identity";
 
+/** Your own identity, as the sandbox or a share passes it. */
+const ME = { name: "Me", color: "#64b5f6" };
+
 const states = (entries: Array<[number, unknown]>) =>
   new Map<number, unknown>(entries);
 const user = (name: unknown, color: unknown = "#E57373", extra = {}) => ({
@@ -41,6 +44,7 @@ describe("reading people (F2 on receive)", () => {
         [9, user(42)],
       ]),
       1,
+      ME,
     );
     const byId = new Map(people.map((person) => [person.clientId, person]));
     expect(byId.get(2)?.name).toBe("evil name");
@@ -66,12 +70,21 @@ describe("reading people (F2 on receive)", () => {
         [5, "not an object"],
       ]),
       1,
+      ME,
     );
     expect(presence.people.map((person) => person.clientId)).toEqual([2, 3]);
     expect(presence.people[0].color).toBe(UNKNOWN_CARET_COLOR);
     expect(presence.people[1].color).toBe("#123456");
     expect(presence.selfLabel).toBe("Me");
     expect(presence.selfColor).toBe("#64B5F6");
+    // You are your identity, whatever awareness says about your client id
+    // (another client could have written it before the server guard).
+    const spoofed = readPresence(
+      states([[1, user("Mallory", "#000000")]]),
+      1,
+      ME,
+    );
+    expect([spoofed.selfLabel, spoofed.selfColor]).toEqual(["Me", "#64B5F6"]);
   });
 
   test("viewers are only what the server marks, and never have a cursor", () => {
@@ -83,6 +96,7 @@ describe("reading people (F2 on receive)", () => {
         [4, user("Fake", "#E57373", { viewer: "true" })],
       ]),
       1,
+      ME,
     );
     expect(people.map((p) => [p.label, p.viewer, p.hasCursor])).toEqual([
       ["Vi", true, false],
@@ -101,6 +115,7 @@ describe("reading people (F2 on receive)", () => {
         [5, user(" Sam ")],
       ]),
       1,
+      { name: "Sam", color: "#E57373" },
     );
     expect(people.map((person) => person.label)).toEqual([
       "Sam (2)",
@@ -114,7 +129,7 @@ describe("reading people (F2 on receive)", () => {
     const entries: Array<[number, unknown]> = [[0, user("Me")]];
     for (let id = 1; id <= MAX_PEOPLE + 50; id += 1)
       entries.push([id, user(`P${id}`)]);
-    const presence = readPresence(states(entries), 0);
+    const presence = readPresence(states(entries), 0, ME);
     expect(presence.people).toHaveLength(MAX_PEOPLE);
     expect(presence.more).toBe(50);
     const row = avatarRow(presence);
@@ -133,12 +148,13 @@ describe("reading people (F2 on receive)", () => {
         [5, user("Ed")],
       ]),
       0,
+      ME,
     );
     expect(avatarRow(presence).overflow).toBe(1);
     expect(rowLabel(presence)).toBe(
       "5 other people here: ana, Bo, Cy, Di and 1 more",
     );
-    expect(rowLabel(readPresence(states([[0, user("Me")]]), 0))).toBe(
+    expect(rowLabel(readPresence(states([[0, user("Me")]]), 0, ME))).toBe(
       "Only you are here",
     );
     expect(initial("ana")).toBe("A");
@@ -168,7 +184,11 @@ describe("the coarse store (plan P4.7: a caret move re-renders nothing)", () => 
   test("emits on a join, a rename and a leave, never on a caret move", () => {
     const { local, remote, relay } = pair();
     local.setLocalStateField("user", { name: "Me", color: "#E57373" });
-    const store = createPresenceStore({ awareness: local, readOnly: false });
+    const store = createPresenceStore({
+      awareness: local,
+      readOnly: false,
+      identity: ME,
+    });
     let emits = 0;
     store.subscribe(() => {
       emits += 1;
@@ -208,7 +228,11 @@ describe("the coarse store (plan P4.7: a caret move re-renders nothing)", () => 
 
   test("readOnly is the source's: you hold a view link", () => {
     const { local } = pair();
-    const store = createPresenceStore({ awareness: local, readOnly: true });
+    const store = createPresenceStore({
+      awareness: local,
+      readOnly: true,
+      identity: ME,
+    });
     expect(store.getSnapshot().readOnly).toBe(true);
     store.destroy();
   });
