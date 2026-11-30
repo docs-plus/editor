@@ -1,9 +1,17 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { parse } from "yaml";
+
+import { parseSha256Sums } from "@/lib/desktop-release";
 
 // The desktop release (plan P3.1; test strategy §5.1 "Tag hygiene", Q12):
 // `desktop-v*` tags start release-desktop.yml and never the web release,
@@ -166,7 +174,16 @@ describe("release-desktop.yml", () => {
       "actions/attest-build-provenance",
       "actions/attest-sbom",
     ]);
-    for (const step of attest) expect(step.if).toBe("env.RELEASE == 'true'");
+    for (const step of attest) {
+      expect(step.if).toBe("env.RELEASE == 'true'");
+      // Exactly the files SHA256SUMS lists (B3).
+      expect(step.with?.["subject-checksums"]).toBe("release/SHA256SUMS");
+    }
+    const names = (release.steps ?? []).map((step) => step.name);
+    expect(names.indexOf("Write SHA256SUMS")).toBeGreaterThan(-1);
+    expect(names.indexOf("Write SHA256SUMS")).toBeLessThan(
+      names.indexOf("Attest build provenance"),
+    );
     for (const step of release.steps ?? []) {
       expect(step.uses?.startsWith("actions/checkout@") ?? false).toBe(false);
       expect(step.run ?? "").not.toMatch(/\bbun\b/);
@@ -274,6 +291,44 @@ describe("release-desktop.yml scripts", () => {
     const result = run(credentials, { LABEL: label, ...env });
     expect(result.output).toBe("configured=true");
   });
+
+  const sums = runOf(desktop.jobs.release, "Write SHA256SUMS");
+  const hasSha256sum =
+    Bun.spawnSync(["bash", "-c", "command -v sha256sum"]).exitCode === 0;
+
+  it.skipIf(!hasSha256sum)(
+    "writes SHA256SUMS for every file in the release folder",
+    () => {
+      const release = path.join(dir, "release");
+      const temp = path.join(dir, "temp");
+      mkdirSync(release);
+      mkdirSync(temp);
+      const files = {
+        "tinydocy-1.0.0-setup.exe": "exe",
+        "tinydocy-1.0.0-arm64.dmg": "dmg",
+        "latest.yml": "yml",
+      };
+      for (const [name, body] of Object.entries(files)) {
+        writeFileSync(path.join(release, name), body);
+      }
+      const result = Bun.spawnSync(["bash", "-e", "-c", sums], {
+        cwd: release,
+        env: { PATH: process.env.PATH ?? "", RUNNER_TEMP: temp },
+      });
+      expect(result.exitCode).toBe(0);
+      const parsed = parseSha256Sums(
+        readFileSync(path.join(release, "SHA256SUMS"), "utf8"),
+      );
+      expect([...parsed.keys()]).toEqual([
+        "latest.yml",
+        "tinydocy-1.0.0-arm64.dmg",
+        "tinydocy-1.0.0-setup.exe",
+      ]);
+      expect(parsed.get("latest.yml")).toBe(
+        new Bun.CryptoHasher("sha256").update("yml").digest("hex"),
+      );
+    },
+  );
 
   it("fails closed when credentials are set before the signing steps exist", () => {
     const sign = runOf(desktop.jobs.sign, "Sign and notarize");

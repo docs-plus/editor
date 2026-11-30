@@ -22,9 +22,11 @@ name: Release desktop
 #    checks out nothing: it signs the files `package` built. Without signing
 #    credentials it passes them on and the run says "unsigned"; P3.2 adds
 #    the signing and notarizing steps.
-# 5. `release` gathers the files, attests build provenance and the SBOM for
-#    tag runs (actions/attest-*), and uploads them as one artifact. The
-#    update feed (P3.3) publishes from it.
+# 5. `release` gathers the files, writes SHA256SUMS (hex, B3), attests
+#    build provenance and the SBOM for every file it lists on tag runs
+#    (actions/attest-*), and uploads them as one artifact. The update feed
+#    (P3.3) publishes from it; scripts/desktop-web-release.ts turns it into
+#    lib/desktop-release.json for the download page.
 #
 # tests/unit/ci/workflow-permissions.test.ts: a job that uses secrets names
 # an environment and installs nothing; tokens are read-only unless a job
@@ -440,6 +442,22 @@ jobs:
           path: signing
           merge-multiple: true
 
+      # SHA-256 hex next to the files (brand spec B3): what people compare
+      # with `shasum -a 256`, unlike electron-updater's base64 SHA-512.
+      # scripts/desktop-web-release.ts turns it into lib/desktop-release.json.
+      - name: Write SHA256SUMS
+        working-directory: release
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          files=(*)
+          for file in "${files[@]}"; do
+            [ -f "$file" ] || { echo "::error::not a file: $file"; exit 1; }
+          done
+          sha256sum -- "${files[@]}" > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
+          sha256sum -c SHA256SUMS
+
       - name: Summary
         run: |
           set -euo pipefail
@@ -455,6 +473,10 @@ jobs:
             echo '```'
             (cd release && ls -l)
             echo '```'
+            echo
+            echo '```'
+            cat release/SHA256SUMS
+            echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           if grep -qs unsigned signing/*.txt; then
             echo "::warning::This release is unsigned"
@@ -464,13 +486,13 @@ jobs:
         if: env.RELEASE == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: release/*
+          subject-checksums: release/SHA256SUMS
 
       - name: Attest the SBOM
         if: env.RELEASE == 'true'
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
-          subject-path: release/*
+          subject-checksums: release/SHA256SUMS
           sbom-path: sbom/TinyDocy-${{ needs.prepare.outputs.version }}-sbom.cdx.json
 
       - name: Upload the release
