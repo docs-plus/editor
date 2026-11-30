@@ -21,8 +21,8 @@ import { captureSurfaces, openStringsDoc } from "./helpers/ui-strings";
 const SWEPT: Record<string, readonly RegExp[]> = {
   ...toolbarSurfaces(),
   // L2b: the list menu (`tiptap-ui`) and the find bar.
-  "row-8": [],
-  "narrow-row-8": [],
+  "wide:list-0": [],
+  "narrow:list-0": [],
   find: [],
 };
 
