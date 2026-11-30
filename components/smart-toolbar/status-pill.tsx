@@ -35,7 +35,11 @@ const GAP = 8;
 
 const getNoNotice = () => null;
 
-export type PillPlacement = "desktop" | "phone";
+/**
+ * `desktop`: under the editor's sticky row; `phone`: above the phone bar;
+ * `shell`: the desktop app's lists, placed by `desktop-shell.css`.
+ */
+export type PillPlacement = "desktop" | "phone" | "shell";
 
 type Box = Pick<DOMRect, "top" | "right" | "bottom" | "left">;
 
@@ -207,7 +211,8 @@ function Pill({
         "forced-colors:border-[CanvasText] forced-colors:bg-[Canvas] forced-colors:text-[CanvasText]",
         placement === "phone"
           ? "absolute inset-x-2 bottom-[calc(100%+8px)] z-50"
-          : "z-50 max-w-[min(32rem,calc(100vw-2rem))]",
+          : placement === "desktop" &&
+              "z-50 max-w-[min(32rem,calc(100vw-2rem))]",
         placement === "desktop" && !position && "invisible",
       )}
     >

@@ -334,7 +334,7 @@ function ShellLayout({
       {view.kind === "doc" ? null : (
         // The editor shows notices itself; lists and empty states get the
         // same pill here (Undo after a move or a trash).
-        <StatusPill placement="desktop" />
+        <StatusPill placement="shell" />
       )}
     </div>
   );
