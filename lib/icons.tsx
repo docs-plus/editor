@@ -56,6 +56,7 @@ export {
   Heading6 as HeadingSixIcon,
   Highlighter as HighlighterIcon,
   History as HistoryIcon,
+  ImageOff as ImageOffIcon,
   ImagePlus as ImagePlusIcon,
   Info as InfoIcon,
   Italic as ItalicIcon,

@@ -62,6 +62,10 @@ import { isMac } from "@/lib/shortcuts";
 
 import { DesktopTitlebar } from "./desktop-titlebar";
 import type { ImportProblem } from "./file-actions";
+import {
+  REMOTE_IMAGES_BANNER_COPY,
+  RemoteImagesBanner,
+} from "./remote-images-banner";
 import type { OpenOutcome } from "./restore-version";
 import {
   installSettingsKey,
@@ -79,7 +83,15 @@ const NARROW = 720;
 const LAST_DOC_KEY = "tinydocy-desktop-default-doc";
 
 export type DesktopView =
-  | { kind: "doc"; id: string }
+  | {
+      kind: "doc";
+      id: string;
+      /**
+       * The document has remote images waiting for consent: the banner
+       * shows with it (decided at open, never inserted later).
+       */
+      imagesBlocked?: boolean;
+    }
   | { kind: "place"; place: LibraryPlace; focus: boolean }
   | { kind: "none" };
 
@@ -234,6 +246,10 @@ export function DesktopShell(props: DesktopShellProps) {
         if (mine === serial.current) announce("Couldn't open that document.");
         return mine === serial.current ? "failed" : "superseded";
       }
+      const imagesBlocked =
+        (await images?.remoteImages
+          ?.blocked(id, result.handle.doc)
+          .catch(() => false)) ?? false;
       // The editor opens its own handle on the same session; this one
       // goes once it has (release waits a second before closing).
       requestAnimationFrame(() => result.handle.release());
@@ -241,10 +257,28 @@ export function DesktopShell(props: DesktopShellProps) {
       writeLastDoc(id);
       shownDoc.current = id;
       showDocument?.(id);
-      setView({ kind: "doc", id });
+      setView({ kind: "doc", id, imagesBlocked });
       return "opened";
     },
-    [session, written, showDocument],
+    [session, written, showDocument, images],
+  );
+
+  /** The banner's Load Images: the consent is saved, the banner goes. */
+  const loadImages = useCallback(
+    async (id: string): Promise<boolean> => {
+      const saved = (await images?.remoteImages?.allowAll(id)) ?? false;
+      if (!saved) {
+        announce(REMOTE_IMAGES_BANNER_COPY.failed);
+        return false;
+      }
+      setView((current) =>
+        current.kind === "doc" && current.id === id
+          ? { ...current, imagesBlocked: false }
+          : current,
+      );
+      return true;
+    },
+    [images],
   );
 
   // The first place: main's document, else the last one shown, else a
@@ -465,6 +499,7 @@ export function DesktopShell(props: DesktopShellProps) {
         <ShellLayout
           view={view}
           images={images}
+          loadImages={loadImages}
           narrow={narrow}
           sidebarOpen={sidebarOpen}
           setSidebarOpen={setSidebarOpen}
@@ -598,6 +633,7 @@ function useNativeMenu(
 function ShellLayout({
   view,
   images,
+  loadImages,
   narrow,
   sidebarOpen,
   setSidebarOpen,
@@ -607,6 +643,7 @@ function ShellLayout({
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
+  loadImages: (id: string) => Promise<boolean>;
   narrow: boolean;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
@@ -701,7 +738,7 @@ function ShellLayout({
           aria-label="Document"
           data-view={view.kind}
         >
-          <MainArea view={view} images={images} />
+          <MainArea view={view} images={images} loadImages={loadImages} />
         </section>
       </div>
       {view.kind === "doc" ? null : (
@@ -716,9 +753,11 @@ function ShellLayout({
 function MainArea({
   view,
   images,
+  loadImages,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
+  loadImages: (id: string) => Promise<boolean>;
 }): ReactNode {
   const { snapshot } = useLibrary();
   if (view.kind === "place") {
@@ -745,6 +784,9 @@ function MainArea({
               ? `“${entryTitle(entry)}” is in Trash. Restore it to keep editing.`
               : "This document is in Trash. Restore it to keep editing."}
           </p>
+        ) : null}
+        {view.imagesBlocked ? (
+          <RemoteImagesBanner onLoad={() => loadImages(view.id)} />
         ) : null}
         {/* Binds the editor to its document for Restore This Version
             (`restore-version.ts`); `display: contents` keeps the layout. */}

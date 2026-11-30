@@ -3,6 +3,7 @@
  * `asset:` images drawn by `AssetHyperMultimediaKit` from the window's
  * `IpcBlobStore`, and picked, dropped or pasted files prepared (stripped,
  * capped, hashed) and stored durably before their node is inserted.
+ * Remote images wait for the user's consent (`desktop-remote-images.ts`).
  *
  * Desktop chunk only: the public sandbox never imports it (I7).
  */
@@ -13,6 +14,10 @@ import { AssetHyperMultimediaKit } from "@/extensions/hyper-multimedia/asset-kit
 import { announce } from "@/lib/announce";
 import { ASSET_UPLOAD_LIMIT, MAX_ASSET_INPUT_BYTES } from "@/lib/assets/limits";
 import { type BlobStore, BlobStoreError } from "@/lib/platform/blob-store";
+
+import type { DesktopRemoteImages } from "./desktop-remote-images";
+
+export { createDesktopRemoteImages } from "./desktop-remote-images";
 
 /** Why a save failed, for "Couldn't save this image (…)" (spec §7). */
 const SAVE_REASONS: Record<string, string> = {
@@ -34,14 +39,22 @@ export function saveFailedMessage(error: unknown): string {
  * here (uploads and the migration) stay counted until a stored state
  * includes them.
  */
-export function createDesktopImages(store: BlobStore): ImageStoreHost {
+export function createDesktopImages(
+  store: BlobStore,
+  remoteImages?: DesktopRemoteImages,
+): ImageStoreHost {
   // The view's chunk loads now, so the first image never shows its cold box.
   void loadAssetImages();
   return {
     mediaKit(docId) {
       const scope = { store, docId };
-      return AssetHyperMultimediaKit.configure({ assets: () => scope });
+      const access = remoteImages?.access(docId) ?? null;
+      return AssetHyperMultimediaKit.configure({
+        assets: () => scope,
+        remoteImages: () => access,
+      });
     },
+    remoteImages,
     async upload(docId, file, signal) {
       const { prepareImageAsset, putImageAsset } = await import(
         "@/lib/assets/prepare-image-asset"

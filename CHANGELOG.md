@@ -45,6 +45,55 @@ since the previous tag.
 
 **Deploy:** none.
 
+### Desktop: Load for remote images, with the per-document consent (OF2 follow-up)
+
+#### Added
+
+- **Remote images on desktop wait for the user, then load through the
+  app.** A document that opens with remote (`http`/`https`) images shows
+  the "Remote images blocked" banner with it (UX §5.3): "This document has
+  images from the internet. Loading them tells those sites you opened
+  it." **Load Images** ("Always load images in this document") is saved
+  for that document only (`doc_view.remote_images`, never a setting), and
+  every image in it loads, now and each time it opens. Each image's
+  placeholder has **Load** (that image, until the window reloads), named
+  "Load image from example.com" for screen readers; Enter or Space on a
+  selected placeholder does the same. An image pasted later gets its
+  placeholder only, never the banner.
+- **The fetch is main's, after a check.** The CSP keeps `img-src 'self'`.
+  A loaded image draws from `app://tinydocy/_remote/<token>/<src>`. The
+  token is random, one per window and document (`remoteImages.get`),
+  never stored, and forgotten when the page reloads; a request from any
+  other window is cancelled. Main answers only while that window holds
+  the document and its consent is on, or that window loaded the image,
+  and refuses (403, logged) before any request otherwise. A stored src
+  naming the route itself never loads. The consent is per document, so an
+  image added later loads without asking.
+- **Where main fetches from:** Node `http`/`https`, never the page's
+  network stack. Single-label names and `.local`, `.internal`, `.lan`,
+  `.home.arpa`, `.localhost` are refused before resolving (trailing dot
+  dropped). Every address a name resolves to must be global (IPv4-mapped,
+  NAT64 and 6to4 checked as the IPv4 they carry), and the socket connects
+  to the checked address, so DNS rebinding has no window. Address literals
+  get the same check. Redirects are followed by hand, at most 3, each
+  re-checked. At most 2 MiB in 20 s, six fetches at once (four per
+  document, one per src), only PNG, JPEG, GIF or WebP within the pixel
+  caps, served `no-store`. Remote images ignore the system proxy.
+- **IPC:** `remoteImages.get`, `remoteImages.set` and
+  `remoteImages.allowOne`, each behind the holder check; storage ops
+  `remoteImages` and `setRemoteImages`.
+- **Tests:** `tests/electron/remote-images.spec.ts` counts every request
+  a local image server gets: none before consent (the route's 403 and the
+  CSP's `img-src` refusal included), one per image after; a redirect to a
+  refused target never reaches it; another window can't use a token. Unit
+  tests cover the address ranges, the name rules, the resolver with a
+  fake lookup, redirects and caps against local servers, the guards, the
+  route, the tokens, the fetch limits, the storage row and the gate.
+  Video and audio stay placeholders. Web build unchanged (+0 B editor
+  chunk).
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
 ### Quit during a daily copy stays inside the 2 s budget on Windows (#223)
 
 #### Fixed

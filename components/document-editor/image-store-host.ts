@@ -37,4 +37,24 @@ export interface ImageStoreHost {
    * one; only while `canWrite()`. Returns the stop.
    */
   watch(docId: string, doc: Y.Doc, canWrite: () => boolean): () => void;
+  /** Remote images and their per-document consent (desktop). */
+  remoteImages?: RemoteImagesHost;
+}
+
+/**
+ * A document's "Load Images" consent (OF2 follow-up; UX §5.3 "Remote
+ * images blocked"). The composition root shows the banner; the media kit
+ * from `mediaKit` draws each image.
+ */
+export interface RemoteImagesHost {
+  /**
+   * Called once the document loaded, before it shows: true when it has
+   * remote images that wait for consent, so the banner shows with it.
+   */
+  blocked(docId: string, doc: Y.Doc): Promise<boolean>;
+  /**
+   * Load Images: every remote image in the document loads, now and each
+   * time it opens. Resolves false when the consent couldn't be saved.
+   */
+  allowAll(docId: string): Promise<boolean>;
 }

@@ -393,7 +393,10 @@ async function startPackaged(
         .invoke("app.showDocument", { docId: id })
         .catch(() => undefined);
     },
-    images: desktopImages.createDesktopImages(blobs),
+    images: desktopImages.createDesktopImages(
+      blobs,
+      desktopImages.createDesktopRemoteImages(bridge.invoke.bind(bridge)),
+    ),
     flush: () => session.flush(),
   };
 }

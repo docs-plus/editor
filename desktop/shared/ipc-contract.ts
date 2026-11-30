@@ -585,6 +585,37 @@ const assetCalls = {
   },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
+/**
+ * Remote images (OF2 follow-up; UX §5.3 "Remote images blocked"). Main
+ * checks the window holds `docId` for each. The consent lives in
+ * `doc_view.remote_images` (per document, never a setting: UX §7); a Load
+ * of one image lasts for the window's page. Bytes never cross IPC: the page
+ * draws `app://tinydocy/_remote/<token>/<src>`, which main serves only
+ * to that window, after the same checks (`remote-image-route.ts`).
+ */
+const remoteImageCalls = {
+  /**
+   * The document's "Load Images" consent, read when it opens, and this
+   * window's token for the document's `/_remote/` paths (random, never
+   * stored; a page reset forgets it).
+   */
+  "remoteImages.get": {
+    req: docId,
+    res: {} as { on: boolean; token: string },
+  },
+  /** Load Images (on), remembered for this document. */
+  "remoteImages.set": { req: obj({ docId: uuid, on: bool }), res: null },
+  /**
+   * Load on one image: main may fetch `src` for this window's page.
+   * `invalid_argument` when main would never fetch it (not `http(s)`,
+   * credentials, a local name or a non-global address literal).
+   */
+  "remoteImages.allowOne": {
+    req: obj({ docId: uuid, src: str(MAX_LINK_LENGTH) }),
+    res: null,
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
 /** renderer → main (`ipcRenderer.invoke`). `res` documents the result type. */
 export const calls = {
   /** First call from every window: build check, and which document it is for. */
@@ -692,6 +723,7 @@ export const calls = {
     res: null,
   },
   ...assetCalls,
+  ...remoteImageCalls,
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;

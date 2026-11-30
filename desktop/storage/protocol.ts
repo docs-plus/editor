@@ -177,6 +177,9 @@ export type StorageOps = {
     args: { now?: number; graceMs?: number };
     result: { deleted: number; bytes: number; orphans: number };
   };
+  // A document's "Load images" consent (OF2 follow-up, `doc_view`).
+  remoteImages: { args: { docId: string }; result: boolean };
+  setRemoteImages: { args: { docId: string; on: boolean }; result: null };
 };
 
 export type StorageOp = keyof StorageOps;
@@ -377,6 +380,11 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.readAsset(request.args.hex);
     case "gcAssets":
       return library.gcAssets(request.args.now, request.args.graceMs);
+    case "remoteImages":
+      return library.remoteImages(request.args.docId);
+    case "setRemoteImages":
+      library.setRemoteImages(request.args.docId, request.args.on);
+      return null;
   }
 }
 

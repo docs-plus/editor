@@ -159,7 +159,7 @@ These are kept so the app behaves as you left it. They never appear in Settings.
 | Window bounds, sidebar width, tabs, history head | Win | `win` | — (the web has `activeTabId`) | P2.9a |
 | Folder sort, view, group | per folder | `folders.*` | `idb` `folders` | P2.7b; W2 |
 | Last Settings pane | D | `prefs.settingsPane` | `ui.settingsPane` | P2.9b; W13 |
-| "Load remote images" for one document | Doc | `doc_view.remoteImages` | — | P2.9b. Not a setting, on purpose (UX §7). |
+| "Load remote images" for one document | Doc | `doc_view.remote_images` | — | Built (OF2 follow-up): `remoteImages.get`/`set`. Not a setting, on purpose (UX §7). |
 
 ### 2.3 Considered and left out
 

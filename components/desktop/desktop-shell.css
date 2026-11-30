@@ -138,6 +138,33 @@
   text-align: center;
 }
 
+/* Remote images blocked (UX §5.3): text, then Load Images. */
+.dk-banner--images {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  text-align: start;
+}
+
+.dk-banner__icon {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--muted-foreground);
+}
+
+.dk-banner__text {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
+.dk-banner__action {
+  flex-shrink: 0;
+}
+
 .dk-empty {
   display: flex;
   flex: 1;
