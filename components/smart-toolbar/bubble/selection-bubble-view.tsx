@@ -107,6 +107,11 @@ function createBubbleRoot(): HTMLDivElement {
   root.dataset.state = "closed";
   root.style.position = "absolute";
   root.style.visibility = "hidden";
+  // A click on the root itself (outside the panel's rounded corners, which
+  // Gecko leaves to the root) keeps the editor's focus, as the panel does.
+  root.addEventListener("mousedown", (event) => {
+    if (event.target === root) event.preventDefault();
+  });
   return root;
 }
 
