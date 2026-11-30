@@ -14,7 +14,12 @@ const linkTo = (page: Page, text: string) =>
   editor(page).locator("a", { hasText: text }).first();
 const sheet = (page: Page) => page.locator(".doc-link-sheet");
 
-async function longPress(page: Page, target: Locator) {
+/**
+ * A touch hold on `target`, as Android sends it: the touch, then the
+ * platform's `contextmenu` on the held link (headless Chromium sends none,
+ * so it is dispatched here), then the lift after `holdMs`.
+ */
+async function longPress(page: Page, target: Locator, holdMs = 700) {
   await target.scrollIntoViewIfNeeded();
   // The first line box: a wrapped link's bounding box centre can fall
   // between its lines, on the paragraph.
@@ -28,7 +33,9 @@ async function longPress(page: Page, target: Locator) {
     type: "touchStart",
     touchPoints: [point],
   });
-  await page.waitForTimeout(700);
+  await page.waitForTimeout(500);
+  await target.dispatchEvent("contextmenu");
+  await page.waitForTimeout(Math.max(0, holdMs - 500));
   await cdp.send("Input.dispatchTouchEvent", {
     type: "touchEnd",
     touchPoints: [],
@@ -87,7 +94,7 @@ test("Open in the sheet follows the link", async ({ page }) => {
   await expect(page.getByTestId("last-open")).toHaveText("d-budget current");
 });
 
-test("a not-available sheet focuses itself, never Remove Link; Esc returns to the editor", async ({
+test("a not-available sheet focuses itself, never Remove Link; Esc never raises the keyboard", async ({
   page,
 }) => {
   await longPress(page, linkTo(page, "Someone else's"));
@@ -99,7 +106,8 @@ test("a not-available sheet focuses itself, never Remove Link; Esc returns to th
   await expect(sheet(page)).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(sheet(page)).toHaveCount(0);
-  await expect(editor(page)).toBeFocused();
+  // Editing on a phone: focus goes nowhere, so the keyboard stays down.
+  await expect(editor(page)).not.toBeFocused();
 });
 
 test("Remove Link in the sheet keeps the text", async ({ page }) => {
@@ -126,4 +134,25 @@ test("a tap still shows the preview; a mouse hold opens no sheet", async ({
   await page.waitForTimeout(700);
   await page.mouse.up();
   await expect(sheet(page)).toHaveCount(0);
+});
+
+test("a 1.5 s hold opens only the sheet: no preview beside it after the lift", async ({
+  page,
+}) => {
+  await longPress(page, linkTo(page, "Q4 budget"), 1_500);
+  await expect(sheet(page)).toBeVisible();
+  // Give the lift's touchend and compatibility events time to land.
+  await page.waitForTimeout(300);
+  await expect(page.locator(".doc-link-preview")).toHaveCount(0);
+  await expect(sheet(page)).toBeVisible();
+});
+
+test("a read-only sheet returns focus to the link on Esc", async ({ page }) => {
+  await page.getByTestId("readonly-toggle").click();
+  const link = linkTo(page, "Q4 budget");
+  await longPress(page, link);
+  await expect(sheet(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sheet(page)).toHaveCount(0);
+  await expect(link).toBeFocused();
 });
