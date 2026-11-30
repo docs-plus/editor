@@ -367,6 +367,12 @@ export const calls = {
     res: "ok" as "ok" | "stale" | "gone",
   },
   /**
+   * This window's derive queue stopped (its worker failed to start, threw,
+   * halted or the library refuses writes): another window may take the
+   * queue at once instead of after `DERIVE_LEASE_IDLE_MS`.
+   */
+  "derive.release": { req: obj({}), res: null },
+  /**
    * The document this window now shows (the shell switched to it). Main
    * reopens it after a reload or a renderer crash instead of the one it
    * opened the window for. Only a document the window holds.
@@ -422,9 +428,13 @@ export const events = {
     requestId: int(1),
     reason: oneOf(["quit", "close"] as const),
   }),
-  /** Library metadata changed; the sidebar refetches what it shows. */
+  /**
+   * Library metadata changed at revs `fromRev`…`rev` (main merges a burst,
+   * `index-fanout.ts`); the sidebar refetches unless it has them all.
+   */
   "index.changed": obj({
     rev: int(),
+    fromRev: int(),
     changes: arr(
       obj({ kind: oneOf(["doc", "folder", "tag"] as const), id: str(64) }),
       100_000,

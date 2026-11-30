@@ -12,8 +12,8 @@ name: Refresh docs.plus extensions
 #           unit tests and the production build against the new packages.
 #   pr      write token, but never installs or executes dependencies: it
 #           only commits the verified package.json / bun.lock with git/gh,
-#           then starts CI on the branch (bot-made PRs start no workflows,
-#           and CI is a required check on main).
+#           then starts CI and Desktop shell on the branch (bot-made PRs
+#           start no workflows, and both hold required checks on main).
 #
 # Requires: Settings → Actions → General → "Allow GitHub Actions to create
 # and approve pull requests".
@@ -235,6 +235,7 @@ jobs:
           fi
 
       - name: Commit, push and open or update pull request
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -274,6 +275,8 @@ jobs:
           git_auth push \
             --force-with-lease="refs/heads/$UPDATE_BRANCH:$remote_sha" \
             origin "HEAD:refs/heads/$UPDATE_BRANCH"
+          # Only a branch this job pushed needs its checks started.
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
 
           body_file="$RUNNER_TEMP/pr-body.md"
           head -c 60000 "$dir/pr-body.md" > "$body_file"
@@ -289,11 +292,16 @@ jobs:
           fi
 
       # Pushes and pull requests made with GITHUB_TOKEN start no workflows,
-      # so the PR would wait forever on the required CI checks. A
-      # workflow_dispatch is the documented exception; its check runs land
-      # on the branch head, which is the PR head.
-      - name: Run CI on the update branch
+      # so the PR would wait forever on the required checks: CI's and
+      # "Desktop shell (gate)". A workflow_dispatch is the documented
+      # exception; its check runs land on the branch head, which is the PR
+      # head. A dispatched Desktop shell always builds (as nightly does).
+      # Skipped when the step above left someone else's open PR alone.
+      - name: Run the required checks on the update branch
+        if: steps.publish.outputs.pushed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh workflow run ci.yml --ref "$UPDATE_BRANCH"
+        run: |
+          gh workflow run ci.yml --ref "$UPDATE_BRANCH"
+          gh workflow run desktop-shell.yml --ref "$UPDATE_BRANCH"

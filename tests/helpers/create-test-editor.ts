@@ -37,7 +37,10 @@ export const DEFAULT_EXTENSIONS = [
   TitleDocument,
   TableOfContents,
   HeadingScale,
-  HeadingFold.configure({ documentId: "test" }),
+  HeadingFold.configure({
+    documentId: "test",
+    storageKeyPrefix: "tinydocy-folds-",
+  }),
   HeadingFilter.configure({
     foldAdapter: {
       getFoldedIds: (state) =>

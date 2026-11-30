@@ -17,7 +17,6 @@ import { app, BrowserWindow, nativeTheme } from "electron";
 
 import { APP_ORIGIN } from "../shared/app-identity";
 import { diagnostics } from "./diagnostics";
-import { spellcheckEnabled } from "./spellcheck";
 import { testHooks } from "./test-hooks";
 
 export const hidden = testHooks?.hidden === true;
@@ -108,7 +107,8 @@ export class WindowManager {
         webviewTag: false,
         safeDialogs: true,
         navigateOnDragDrop: false,
-        spellcheck: spellcheckEnabled,
+        // Linux: bundled dictionaries only (spellcheck.ts, #100).
+        spellcheck: true,
         devTools: !app.isPackaged,
       },
     });

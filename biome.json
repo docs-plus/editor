@@ -123,6 +123,16 @@
       }
     },
     {
+      "includes": ["components/prefs/page-popover/controls.tsx"],
+      "linter": {
+        "rules": {
+          "a11y": {
+            "useAriaPropsForRole": "off"
+          }
+        }
+      }
+    },
+    {
       "includes": ["**/*.svg"],
       "linter": {
         "rules": {

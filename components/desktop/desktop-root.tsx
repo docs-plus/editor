@@ -163,21 +163,33 @@ export function answerRenameRequests(
   });
 }
 
+/** Queue events after which this window's queue won't run again. */
+const QUEUE_ENDED = new Set(["halted", "refused"]);
+
 /**
  * Starts the derive queue's Web Worker (offline revision §4.3, LK4a): it
  * derives Linked from, headings, title and snippet for documents no editor
  * has open. Every window starts one; main hands documents to one window at
  * a time. It throttles while any app window has focus (`app.focusChanged`),
  * looks again on `index.changed` and on focus (the window that ran the
- * queue may have closed), and stops with the page. Returns the stop.
+ * queue may have closed), and stops with the page. A queue that halts, is
+ * refused or whose worker fails releases the queue (`derive.release`), so
+ * another window takes it at once. Returns the stop.
  */
 export function startDeriveQueue(
   bridge: TinydocyBridge,
   appFocused: boolean,
 ): () => void {
   let stopped = false;
-  let stop = () => {
+  let teardown = () => {};
+  const stop = () => {
     stopped = true;
+    teardown();
+    teardown = () => {};
+  };
+  // Another window may take the queue at once (`derive.release`).
+  const release = () => {
+    void bridge.invoke("derive.release", {}).catch(() => undefined);
   };
   void Promise.all([
     import("@/lib/links/derive-worker-host"),
@@ -188,8 +200,15 @@ export function startDeriveQueue(
       const queue = host.startDeriveWorker(rpc.createIpcDeriveStorage(bridge), {
         focused: appFocused,
         onEvent: (event) => {
-          if (event.type === "failed" || event.type === "halted")
+          if (event.type === "failed" || QUEUE_ENDED.has(event.type))
             console.warn(`[derive] ${event.type}`, event);
+          const dead =
+            QUEUE_ENDED.has(event.type) ||
+            (event.type === "error" && event.code === "worker_error");
+          if (dead) {
+            stop();
+            release();
+          }
         },
       });
       const wake = () => queue.wake();
@@ -198,21 +217,24 @@ export function startDeriveQueue(
         queue.setFocused(focused),
       );
       window.addEventListener("focus", wake);
-      window.addEventListener("pagehide", stop);
-      stop = () => {
-        stopped = true;
+      teardown = () => {
         offChanged();
         offFocus();
         window.removeEventListener("focus", wake);
-        window.removeEventListener("pagehide", stop);
         queue.stop();
       };
     })
     .catch((error: unknown) => {
       // Linked from waits for the next launch; the library works without it.
       console.warn("[derive] the queue did not start", error);
+      release();
     });
-  return () => stop();
+  // A stable handler: it always runs the current teardown.
+  window.addEventListener("pagehide", stop, { once: true });
+  return () => {
+    window.removeEventListener("pagehide", stop);
+    stop();
+  };
 }
 
 /**
@@ -229,6 +251,19 @@ export function reportLibraryError(error: unknown, op: string): void {
       ? "Couldn't update the library. It may be out of date for a moment."
       : "Couldn't save that change to your library. Try again in a moment.",
   );
+}
+
+/**
+ * Main's flush request (quit or window close; 3 s at most). The document
+ * saves start at once, never behind the library: its retry backoff ends
+ * (`stopRetries`) and its last writes settle alongside the saves.
+ */
+export async function flushForQuit(
+  index: { stopRetries(): void; written(): Promise<void> },
+  session: { flush(): Promise<void> },
+): Promise<void> {
+  index.stopRetries();
+  await Promise.all([session.flush(), index.written().catch(() => undefined)]);
 }
 
 function devBridgeConfig(): DevBridgeConfig | null {
@@ -265,15 +300,15 @@ async function startPackaged(
     renameTitle: renameAcrossWindows(bridge, renameHere),
     onError: reportLibraryError,
   });
-  const offChanged = ipcLibrary.onIndexChanged(bridge, (rev, changes) =>
-    index.indexChanged(rev, changes),
+  const offChanged = ipcLibrary.onIndexChanged(
+    bridge,
+    (rev, changes, fromRev) => index.indexChanged(rev, changes, fromRev),
   );
   // Main asks before a quit or a window close; the preload answers once
   // this settles (3 s at most). Library writes queue on the same flush.
-  const offFlush = bridge.on("app.flushRequested", async () => {
-    await index.written().catch(() => undefined);
-    await session.flush();
-  });
+  const offFlush = bridge.on("app.flushRequested", () =>
+    flushForQuit(index, session),
+  );
   const stopDerive = startDeriveQueue(bridge, hello.value.appFocused);
   onClose(() => {
     offChanged();

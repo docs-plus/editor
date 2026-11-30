@@ -1,6 +1,6 @@
 # Offline data model revision: format 2, the relationship layer and the offline feature matrix
 
-- **Status:** Proposed (2026-11-22). The owner decides §9. Nothing here is built yet.
+- **Status:** Approved by the owner on 2026-11-22 (§9, "Approve as recommended"). Built on `main` (checked 2026-11-30 at `44d48d8`): P2.6d (#170), P2.6e (#171) and P2.6f (#172); W2's IndexedDB version 1 takes the §3.6 shape (#150). Not built: LK4a, LJ1, P2.5b, B0, OF1, OF2, and the bundled Linux dictionaries (§8). The [Phase 2 status page](../plans/2026-11-22-phase-2-status.md) tracks each row.
 - **Author:** head of engineering. Folds in the data-architect draft and three critiques (staff data and migrations, performance, security and privacy).
 - **Goal (the owner's):** people use the desktop app, and the web library, **fully offline with every feature**. This includes long documents, links and backlinks between documents, and all metadata: folders, tags, pins, dates, properties, images, comments, templates, imports and preferences. Sync to the server is opt-in, for sharing and collaboration.
 - **Amends:**
@@ -381,8 +381,10 @@ W2 is unmerged, so these changes go straight into its version 1, and `LIBRARY_DB
 **Closed documents (the queue):**
 - It lives in a **dedicated renderer Web Worker** in the library window. On the web it runs in the W3 writer tab, under the same `navigator.locks` lease.
 - It takes **one document per call** from `docs_stale`, skipping ids that main's registry has claimed for an open editor.
-- On desktop every window is a library window: each starts the worker, and main hands documents to one window at a time (the first to ask, until it closes or reloads). "Focused" means any app window has focus (`app.focusChanged`), not the window running the queue.
-- Each `derive.put` changes the sidebar, so main sends `index.changed` at most once per second during a burst (`desktop/main/index-fanout.ts`); one sidebar reload per derived document cost T22 a 5.9× typing p95.
+- On desktop every window is a library window: each starts the worker, and main hands documents to one window at a time: the first to ask, until it closes, reloads, calls `derive.release` (its worker failed or halted, or the library refuses writes) or makes no call for 15 s while another window asks. "Focused" means any app window has focus (`app.focusChanged`), not the window running the queue.
+- Main checks a `derive.put`'s grant on its id before the full shape check, and runs `derive.*` one call at a time per window on its own share of the storage worker (2,000 calls and 3 s of measured time per 10 s); over budget answers `rate_limited`, which the renderer waits out and retries.
+- Each `derive.put` changes the sidebar, so main sends `index.changed` at most once per second during a burst (`desktop/main/index-fanout.ts`); one sidebar reload per derived document cost T22 a 5.9× typing p95. A merged event spans `fromRev`…`rev`, and a window skips it only when it already reflects every rev in that span (its last load or its own writes).
+- Until the repair report stores per-document results (P2.6f), a shape violation (step 2) is logged by main as `derive_refused` with no id, and the queue skips the document for the session instead of marking it `derive_failed`.
 - It loads the state read-only, derives headlessly with `lib/headless/derive.ts` (P2.8a's schema module plus LK1's extractors), and calls `derive.put`.
 - One `Y.applyUpdate` on an 8 MiB document is a long task, but it happens in the worker, never on a thread that handles input.
 - The duty cycle is at most 1 document per 250 ms while the app is focused and unthrottled when it is idle. T22 measures it.
@@ -510,7 +512,7 @@ T20–T25 enter the Gate 2 streak once P2.6d merges.
 | Preferences | Local | Local, `v: 1`, one validator | P2.9c-1 |
 | Fonts | — | Bundled woff2 only | P2.9c-1/2 |
 | Web lazy features, locales, fonts | After first use only | Precached | W4 |
-| Linux spellcheck | Network | Bundled `.bdic` | P2.5 |
+| Linux spellcheck | Network | Bundled `.bdic` (not built: as merged, Linux keeps spellcheck off, §8) | P2.5 |
 | Embeds (YouTube and others) | Network by nature | Offline placeholder | OF2 |
 | Analytics | Leak risk | Off on desktop, tested | OF1 |
 | Sharing, live sync, update check | Network (expected) | Network (expected, disclosed) | — |
@@ -531,7 +533,7 @@ T20–T25 enter the Gate 2 streak once P2.6d merges.
 | **P2.5b** | Direct renderer↔storage-worker `MessageChannelMain` port for loads, compaction and derive | DE + SE | P2.5 | `desktop/main/*`, `desktop/storage/client.ts` | S5 runner→renderer latency re-measured with no main-thread stall in the path |
 | **B0** | Long-document spike (§5.3) | SE | Q1 fixtures | `docs/research/2026-11-2x-spike-b0-long-docs.md` | Fixes T20's marks |
 | **OF1** | Analytics off on desktop, asserted by a test: the `GoogleAnalytics` render in `app/layout.tsx` is gated on `APP_TARGET`, and the desktop build never reads a GA measurement id | DE | P2.4a | `app/layout.tsx`, `components/analytics*` | The desktop build contains no GA script, asserted |
-| **OF2** | Offline placeholder for embeds | DE | — | the HyperMultimedia embed node view host | No request while offline; a "Connect to load" placeholder |
+| **OF2** | Offline placeholder for embeds | DE | — | the HyperMultimedia embed node view host | No request while offline; a "Connect to load" placeholder. **Built** (`extensions/hyper-multimedia/remote-media-gate.ts`): on desktop every embed waits for a Load click, online or not, and remote images, video and audio show a placeholder; the `local` project and the Electron net-log session assert no request until the click |
 
 ### 7.2 Changes to existing rows
 
@@ -582,7 +584,7 @@ Q1 fixtures ── B0 ── T20 marks
 | **W2** (`feat/w2-web-library-storage`, workflow) | Before merging, into version 1: <br>• the `links` and `headings` stores; <br>• the `docs` fields `head_seq`, `derived_seq`, `links_hash`, `headings_hash`, `title_key` and `stale`, with `by_stale`; <br>• the `folders` fields `trash_group` and `trashed_from`; <br>• `doc_blobs` in snake_case (`doc_id`, `dropped_at`); <br>• `''` for nullable key parts; <br>• the platform-only field list; <br>• the version rule and the `pre-v<n>` copy rule; <br>• a skeleton test that upgrades a populated library; <br>• the eviction sentinel with its `localStorage` marker. <br>Don't add tags or parent indexes; they exist. |
 | **P4.9** (`feat/p4-9-comments-core`, workflow) | Add no table. <br>• Export a pure `listThreads(ydoc)` that works on a bare `Y.Doc`. Repair reports use it, and a later additive `comment_index` derives from it. <br>• Comment roots count in `size_bytes`. <br>• Anchoring needs no network. <br>• Derive `Author.id` per document as `HMAC(deviceSecret, lineage)`, not one id across documents (SEC-002). |
 | **p29c1-page-engine** (P2.9c-1) | Add `v: 1` to the prefs schema. <br>• One shared validator for `meta('prefs')` and the web store. <br>• Page fonts are bundled woff2 only, never fetched. |
-| **p25-electron-shell** (#135) | Fold into the security fixes: <br>• bundled Linux `.bdic` dictionaries served from `file://`, with no `*.gvt1.com`; <br>• an Electron e2e that boots with the network blocked and asserts zero requests apart from the disclosed update check; <br>• `foreign_keys = ON` stays in the worker open path. <br>The `MessageChannelMain` port is P2.5b, not this PR. |
+| **p25-electron-shell** (#135) | Fold into the security fixes: <br>• bundled Linux `.bdic` dictionaries served from `file://`, with no `*.gvt1.com` (as shipped in #100: copied into `<userData>/Dictionaries/`, because Electron 45's downloader refuses `file:`; architecture §6.3); <br>• an Electron e2e that boots with the network blocked and asserts zero requests apart from the disclosed update check; <br>• `foreign_keys = ON` stays in the worker open path. <br>The `MessageChannelMain` port is P2.5b, not this PR. <br>**As merged:** #135 shipped Linux with spellcheck off (`desktop/main/spellcheck.ts`); #205 then bundled the en-US `.bdic`, copied into `<userData>/Dictionaries/` at startup, and turned it on (issue #100). The network-blocked e2e is `tests/electron/offline.spec.ts`, which checks Chromium's net-log for any non-loopback host. `foreign_keys = ON` stays in the open path (`desktop/storage/engine/library.ts:116`). |
 
 Sessions not listed (`p22-no-provider`, `p2-7a-library-files-side`, `rethink-the-bubble-menu`, `electron-quit-spell`, and the finished P2.1, P2.4, P2.6 and CI sessions) need no change.
 

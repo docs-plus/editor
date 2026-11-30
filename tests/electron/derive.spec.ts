@@ -204,14 +204,21 @@ test("refusals reach the renderer with their codes", async () => {
     };
     // A read-only library hands nothing out.
     const next = await t.invoke("derive.next", { skip: [] });
-    // The shape check: main's guard.
-    const shape = await t.invoke("derive.put", { docId, atSeq: 1, rows: bad });
-    // A document this window holds may get rows; storage refuses the write.
+    // Rows for a document the window neither was handed nor holds are
+    // refused on the id, before their shape is read (SEC-003).
+    const forged = await t.invoke("derive.put", { docId, atSeq: 1, rows: bad });
+    // A document this window holds may get rows: main's guard checks their
+    // shape, and storage refuses the write.
     const open = await t.invoke("doc.open", { docId });
+    const shape = await t.invoke("derive.put", { docId, atSeq: 1, rows: bad });
     const write = await t.invoke("derive.put", { docId, atSeq: 1, rows });
-    return { next, shape, open: open.ok, write };
+    return { next, forged, shape, open: open.ok, write };
   }, doc.id);
   expect(answers.next).toEqual({ ok: true, value: null });
+  expect(answers.forged).toEqual({
+    ok: false,
+    error: { code: "forbidden", retryable: false },
+  });
   expect(answers.shape).toEqual({
     ok: false,
     error: { code: "invalid_argument", retryable: false },

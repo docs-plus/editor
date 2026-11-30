@@ -34,7 +34,7 @@ function resolveTagState(): TagState {
  * Opt-in GA4. Renders nothing on the server, nothing without
  * NEXT_PUBLIC_GA_MEASUREMENT_ID, and never requests gtag.js before Allow.
  */
-export function GoogleAnalytics() {
+function GoogleAnalyticsTag() {
   const [state, setState] = useState<TagState>("idle");
   const pathname = usePathname();
 
@@ -98,3 +98,13 @@ export function GoogleAnalytics() {
     </section>
   );
 }
+
+/**
+ * Null in the desktop build (OF1): the layout never mounts it there, and
+ * the literal check also drops the tag and the consent prompt from the
+ * bundle (the layout's import keeps this client module in it).
+ */
+export const GoogleAnalytics =
+  process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
+    ? () => null
+    : GoogleAnalyticsTag;

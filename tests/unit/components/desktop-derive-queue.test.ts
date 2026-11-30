@@ -12,10 +12,14 @@ const handle = {
   wake: mock(() => undefined),
   stop: mock(() => undefined),
 };
-const started: Array<{ focused?: boolean }> = [];
+type Options = {
+  focused?: boolean;
+  onEvent?: (event: { type: string; code?: string | null }) => void;
+};
+const started: Options[] = [];
 mock.module("@/lib/links/derive-worker-host", () => ({
   ...realHost,
-  startDeriveWorker: (_storage: unknown, options: { focused?: boolean }) => {
+  startDeriveWorker: (_storage: unknown, options: Options) => {
     started.push(options);
     return handle;
   },
@@ -32,10 +36,15 @@ type Listener = (payload: unknown) => void;
 
 function fakeBridge() {
   const listeners = new Map<string, Set<Listener>>();
+  const invoked: string[] = [];
   return {
+    invoked,
     bridge: {
       build: "test",
-      invoke: async () => ({ ok: true, value: null }),
+      invoke: async (channel: string) => {
+        invoked.push(channel);
+        return { ok: true, value: null };
+      },
       on(channel: string, listener: Listener) {
         const set = listeners.get(channel) ?? new Set();
         set.add(listener);
@@ -86,4 +95,43 @@ test("a stop before the worker loads starts nothing", async () => {
   startDeriveQueue(bridge as never, true)();
   await settle();
   expect(started).toHaveLength(before);
+});
+
+test("a queue that ends releases it to the other windows and stops", async () => {
+  for (const event of [
+    { type: "halted" },
+    { type: "refused", code: "library_read_only" },
+    { type: "error", code: "worker_error" },
+  ]) {
+    const { bridge, invoked, count } = fakeBridge();
+    const before = started.length;
+    const stops = handle.stop.mock.calls.length;
+    startDeriveQueue(bridge as never, true);
+    await until(() => started.length > before);
+    started.at(-1)?.onEvent?.(event);
+    await settle();
+    expect(invoked).toEqual(["derive.release"]);
+    expect(handle.stop.mock.calls.length).toBe(stops + 1);
+    expect(count("index.changed")).toBe(0);
+  }
+  // A passing failure keeps the queue (it waits for the next wake).
+  const { bridge, invoked } = fakeBridge();
+  const before = started.length;
+  const stop = startDeriveQueue(bridge as never, true);
+  await until(() => started.length > before);
+  started.at(-1)?.onEvent?.({ type: "error", code: "timeout" });
+  await settle();
+  expect(invoked).toEqual([]);
+  stop();
+});
+
+test("pagehide stops the queue that is running, not a placeholder", async () => {
+  const { bridge, count } = fakeBridge();
+  const before = started.length;
+  const stops = handle.stop.mock.calls.length;
+  startDeriveQueue(bridge as never, true);
+  await until(() => started.length > before);
+  window.dispatchEvent(new Event("pagehide"));
+  expect(handle.stop.mock.calls.length).toBe(stops + 1);
+  expect(count("index.changed")).toBe(0);
 });

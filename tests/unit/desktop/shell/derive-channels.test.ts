@@ -15,6 +15,9 @@ import {
 import { OpenDocRegistry } from "@/desktop/main/registry";
 import { calls, type TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import {
+  DERIVE_BUDGET_TIME_MS,
+  DERIVE_BUDGET_WINDOW_MS,
+  DERIVE_LEASE_IDLE_MS,
   MAX_DERIVE_SKIP,
   MAX_DERIVED_CONTEXT,
   MAX_DERIVED_ROWS,
@@ -26,7 +29,10 @@ import {
   type DeriveEvent,
   MAX_FAILED,
 } from "@/lib/links/derive-queue";
-import { createIpcDeriveStorage } from "@/lib/platform/desktop/derive-rpc";
+import {
+  createIpcDeriveStorage,
+  DERIVE_RETRY_MS,
+} from "@/lib/platform/desktop/derive-rpc";
 
 const A = 1;
 const B = 2;
@@ -56,14 +62,21 @@ const put = (docId = DOC, over: Record<string, unknown> = {}) => ({
   rows: rows(over),
 });
 
-function setup(stale: string[] = [DOC]) {
+function setup(stale: string[] = [DOC], clock = { now: 0 }) {
   const registry = new OpenDocRegistry();
+  /** Set to hold `nextDerive` until `release()`; `meterMs` is its measured time. */
+  const gate: { hold: Promise<void> | null; meterMs: number } = {
+    hold: null,
+    meterMs: 0,
+  };
   const seen: Array<{ op: string; args: unknown }> = [];
   const logged: Array<{ event: string; fields: unknown }> = [];
   const queue = [...stale];
-  const call = (async (op: string, args: unknown) => {
+  const call = (async (op: string, args: unknown, meter?: { ms?: number }) => {
     seen.push({ op, args });
+    if (meter) meter.ms = gate.meterMs;
     if (op === "nextDerive") {
+      if (gate.hold) await gate.hold;
       const docId = queue.shift();
       return docId === undefined
         ? null
@@ -86,8 +99,9 @@ function setup(stale: string[] = [DOC]) {
     windowDoc: () => null,
     build: "test-build",
     log: (event, fields) => logged.push({ event, fields }),
+    now: () => clock.now,
   });
-  return { handlers, forgetWindow, registry, seen, logged, queue };
+  return { handlers, forgetWindow, registry, seen, logged, queue, gate, clock };
 }
 
 describe("derive guards (§4.3 step 2)", () => {
@@ -244,7 +258,7 @@ describe("derive.put authorisation (SEC-003)", () => {
     expect((await handlers["derive.put"](B, put(OTHER))).ok).toBe(false);
   });
 
-  test("a shape violation is refused and logged before authorisation", async () => {
+  test("a shape violation from a granted window is refused, logged and spends the grant", async () => {
     const { handlers, logged, seen } = setup();
     await handlers["derive.next"](A, { skip: [] });
     const bad = put(DOC, { headings: [{ ...heading(), level: 9 }] });
@@ -257,6 +271,26 @@ describe("derive.put authorisation (SEC-003)", () => {
       fields: { window: A, reason: "shape" },
     });
     expect(seen.filter((s) => s.op === "putDerived")).toEqual([]);
+    expect((await handlers["derive.put"](A, put())).ok).toBe(false);
+  });
+
+  test("the grant is checked on the id alone, before the full shape check", async () => {
+    const { handlers, logged } = setup();
+    // 10,001 rows (over the cap) from a window with no grant: refused as
+    // forbidden, which only reading the id can tell.
+    const flood = put(DOC, {
+      links: Array.from({ length: 10_001 }, (_, ord) => link(ord)),
+    });
+    expect(await handlers["derive.put"](A, flood)).toMatchObject({
+      ok: false,
+      error: { code: "forbidden" },
+    });
+    expect(logged).toEqual([
+      { event: "derive_refused", fields: { window: A, reason: "not_granted" } },
+    ]);
+    expect(
+      await handlers["derive.put"](A, { ...put(), docId: "../x" }),
+    ).toMatchObject({ ok: false, error: { code: "invalid_argument" } });
   });
 
   test("main remembers a bounded number of hand-outs per window", async () => {
@@ -298,6 +332,89 @@ describe("derive.next", () => {
       ok: true,
       value: null,
     });
+  });
+
+  test("the queue moves to another window once its holder goes idle", async () => {
+    const { handlers, clock, logged } = setup([DOC, OTHER]);
+    await handlers["derive.next"](A, { skip: [] });
+    clock.now += DERIVE_LEASE_IDLE_MS - 1;
+    expect(await handlers["derive.next"](B, { skip: [] })).toEqual({
+      ok: true,
+      value: null,
+    });
+    clock.now += 2;
+    const job = await handlers["derive.next"](B, { skip: [] });
+    expect(job.ok && (job.value as { docId: string }).docId).toBe(OTHER);
+    expect(logged.at(-1)).toEqual({
+      event: "derive_queue_moved",
+      fields: { window: B },
+    });
+    // A's grant is still its own: its last write lands.
+    expect((await handlers["derive.put"](A, put())).ok).toBe(true);
+  });
+
+  test("derive.release hands the queue on at once and drops the grants", async () => {
+    const { handlers } = setup([DOC, OTHER]);
+    await handlers["derive.next"](A, { skip: [] });
+    expect(await handlers["derive.release"](A, {})).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect((await handlers["derive.put"](A, put())).ok).toBe(false);
+    const job = await handlers["derive.next"](B, { skip: [] });
+    expect(job.ok && (job.value as { docId: string }).docId).toBe(OTHER);
+    // Another window's release changes nothing.
+    await handlers["derive.release"](A, {});
+    expect(await handlers["derive.next"](A, { skip: [] })).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect((await handlers["derive.release"](A, { x: 1 })).ok).toBe(false);
+  });
+
+  test("a hand-out whose page reset while it loaded grants nothing", async () => {
+    const { handlers, forgetWindow, gate } = setup([DOC, OTHER]);
+    let release = () => {};
+    gate.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const asked = handlers["derive.next"](A, { skip: [] });
+    await Promise.resolve();
+    forgetWindow(A);
+    gate.hold = null;
+    release();
+    expect(await asked).toEqual({ ok: true, value: null });
+    // The new page holds no grant for it.
+    expect((await handlers["derive.put"](A, put())).ok).toBe(false);
+  });
+
+  test("one call at a time per window, on the derive queue's own time budget", async () => {
+    const { handlers, gate, clock } = setup(
+      Array.from({ length: 10 }, () => crypto.randomUUID()),
+    );
+    let release = () => {};
+    gate.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const first = handlers["derive.next"](A, { skip: [] });
+    expect(await handlers["derive.next"](A, { skip: [] })).toMatchObject({
+      ok: false,
+      error: { code: "rate_limited", retryable: true },
+    });
+    gate.hold = null;
+    release();
+    expect((await first).ok).toBe(true);
+    // A load that measured the whole time budget: the next is refused
+    // until the window of time turns over.
+    gate.meterMs = DERIVE_BUDGET_TIME_MS;
+    expect((await handlers["derive.next"](A, { skip: [] })).ok).toBe(true);
+    expect(await handlers["derive.next"](A, { skip: [] })).toMatchObject({
+      ok: false,
+      error: { code: "rate_limited" },
+    });
+    gate.meterMs = 0;
+    clock.now += DERIVE_BUDGET_WINDOW_MS;
+    expect((await handlers["derive.next"](A, { skip: [] })).ok).toBe(true);
   });
 
   test("an empty queue answers null and grants nothing", async () => {
@@ -352,6 +469,36 @@ describe("the renderer's derive storage", () => {
       { channel: "derive.put", args: put() },
     ]);
     expect(calls["derive.put"].req(sent[1]?.args)).toBe(true);
+  });
+
+  test("rate_limited is waited out and retried, then fails like any refusal", async () => {
+    const answers = [
+      { ok: false, error: { code: "rate_limited", retryable: true } },
+      { ok: false, error: { code: "rate_limited", retryable: true } },
+      { ok: true, value: "ok" },
+    ];
+    let calls = 0;
+    const waits: number[] = [];
+    const bridge = {
+      build: "test",
+      invoke: async () => answers[Math.min(calls++, answers.length - 1)],
+      on: () => () => undefined,
+    } as unknown as TinydocyBridge;
+    const storage = createIpcDeriveStorage(bridge, async (ms) => {
+      waits.push(ms);
+    });
+    expect(await storage.putDerived(DOC, 3, rows())).toBe("ok");
+    expect(waits).toEqual(DERIVE_RETRY_MS.slice(0, 2));
+
+    const always = {
+      build: "test",
+      invoke: async () => answers[0],
+      on: () => () => undefined,
+    } as unknown as TinydocyBridge;
+    const error = await createIpcDeriveStorage(always, async () => {})
+      .nextDerive([])
+      .catch((e) => e);
+    expect((error as DeriveCallError).code).toBe("rate_limited");
   });
 
   test("a refusal rejects as a DeriveCallError with its code", async () => {

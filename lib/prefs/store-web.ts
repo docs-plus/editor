@@ -120,7 +120,10 @@ function writeSlot(slot: Slot, value: unknown): void {
   notify();
 }
 
-/** True when the slot reached storage. */
+/**
+ * True when the slot reached storage. `undefined` removes the slot, so the
+ * look marker decides the page again.
+ */
 function storeSlot(slot: Slot, value: unknown): boolean {
   try {
     const raw = localStorage.getItem(UI_STORAGE_KEY);
@@ -139,7 +142,8 @@ function storeSlot(slot: Slot, value: unknown): boolean {
     for (const [name, entry] of Object.entries(slots)) {
       if (isRecord(entry)) next[name] = entry;
     }
-    next[slot] = { last: value, recent: [] };
+    if (value === undefined) delete next[slot];
+    else next[slot] = { last: value, recent: [] };
     localStorage.setItem(
       UI_STORAGE_KEY,
       JSON.stringify({ v: PREFS_VERSION, slots: next }),
@@ -153,6 +157,14 @@ function storeSlot(slot: Slot, value: unknown): boolean {
 /** Replaces the page slot (a style and its overrides). */
 export function setPage(slot: PageSlot): void {
   writeSlot("page", slot);
+}
+
+/**
+ * Forgets the page choice, so the page falls back by the look marker
+ * again: the Undo of leaving `classic` (§4.4), the only way back to it.
+ */
+export function clearPage(): void {
+  writeSlot("page", undefined);
 }
 
 /** Changes one knob; the first change leaves `classic` for Default. */

@@ -10,8 +10,8 @@
  * - downloads are refused until managed export lands (SEC-004), and
  *   Bluetooth, HID, serial and USB choosers are dismissed;
  * - YouTube player frames get a web Referer (D-A11: Error 153 without it);
- * - spellcheck is guarded per session from `index.ts` (`spellcheck.ts`; off
- *   on Linux, #100).
+ * - spellcheck is guarded per session from `index.ts` (`spellcheck.ts`;
+ *   bundled dictionaries only on Linux, #100).
  */
 import {
   app,
