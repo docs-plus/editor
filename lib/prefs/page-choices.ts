@@ -82,11 +82,12 @@ export const shownPageWidth = (): PageWidth | null =>
 /**
  * Width (§4.3 "Width semantics"): on a library host it is this document's,
  * and choosing the default's value removes the override (§5.8 "Never
- * written by default"); elsewhere it is the default.
+ * written by default"); elsewhere, and in `classic`, it is the default.
  */
 export function choosePageWidth(width: PageWidth): void {
   const docId = docWidthTarget();
-  if (!docId) {
+  // `classic` has no width to differ from: the pick leaves it (§4.4).
+  if (!docId || getPrefs().page.style === "classic") {
     choosePageKnob("width", width);
     return;
   }
@@ -97,7 +98,7 @@ export function choosePageWidth(width: PageWidth): void {
  * "Use for all documents" (§5.8): the default becomes this document's
  * width, and its own width goes. Other documents with their own keep it.
  */
-export function useWidthForAll(): void {
+export function applyWidthToAll(): void {
   const docId = docWidthTarget();
   const own = ownPageWidth();
   if (!docId || !own) return;

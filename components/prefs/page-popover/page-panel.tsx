@@ -17,13 +17,13 @@ import {
   subscribeDocWidths,
 } from "@/lib/prefs/doc-width";
 import {
+  applyWidthToAll,
   choosePage,
   choosePageKnob,
   choosePageWidth,
   pageWidthOf,
   resetDocWidth,
   stepPageTextSize,
-  useWidthForAll,
 } from "@/lib/prefs/page-choices";
 import {
   CLASSIC_LINE,
@@ -300,7 +300,7 @@ function ThisDocument({
       </Field>
       {differs ? (
         <div className="page-doc-actions">
-          <Button variant="outline" size="sm" onClick={useWidthForAll}>
+          <Button variant="outline" size="sm" onClick={applyWidthToAll}>
             Use for all documents
           </Button>
           <Button variant="ghost" size="sm" onClick={resetDocWidth}>
@@ -350,7 +350,8 @@ export function PagePanel({
   const width = pageWidthOf(page);
   const doc = useDocWidth();
   // Settings sets the default only; the popover, this document's width.
-  const perDocument = !scope && doc.docId !== null;
+  // `classic` (sandbox browsers only) shows the app-wide Width.
+  const perDocument = !scope && doc.docId !== null && !classic;
   const ids = {
     scope: useId(),
     style: useId(),

@@ -92,14 +92,72 @@ describe("per-document width", () => {
     expect(await docWidth.loadDocWidth(OTHER)).toBeNull();
   });
 
-  it("an unreadable width reads as the default, so the page still shows", async () => {
+  it("a failed read shows the default, stays unset and retries once", async () => {
     const { docWidth } = await load();
+    let reads = 0;
+    let fail = true;
     docWidth.installDocWidthStore({
-      read: () => Promise.reject(new Error("library_unavailable")),
+      read: async () => {
+        reads++;
+        if (fail) throw new Error("rate_limited");
+        return "wide";
+      },
+      write: async () => undefined,
+    });
+    // The page shows at the default; nothing is cached as "no width".
+    expect(await docWidth.loadDocWidth(DOC)).toBeNull();
+    expect(docWidth.docWidthOf(DOC)).toBeUndefined();
+    fail = false;
+    await new Promise((resolve) =>
+      setTimeout(resolve, docWidth.DOC_WIDTH_RETRY_MS + 50),
+    );
+    expect(reads).toBe(2);
+    expect(docWidth.docWidthOf(DOC)).toBe("wide");
+  });
+
+  it("a second failure stays unset; the next show reads again", async () => {
+    const { docWidth } = await load();
+    let reads = 0;
+    docWidth.installDocWidthStore({
+      read: async () => {
+        reads++;
+        throw new Error("rate_limited");
+      },
       write: async () => undefined,
     });
     expect(await docWidth.loadDocWidth(DOC)).toBeNull();
-    expect(docWidth.docWidthOf(DOC)).toBeNull();
+    await new Promise((resolve) =>
+      setTimeout(resolve, docWidth.DOC_WIDTH_RETRY_MS + 50),
+    );
+    expect(reads).toBe(2);
+    expect(docWidth.docWidthOf(DOC)).toBeUndefined();
+    await docWidth.loadDocWidth(DOC);
+    expect(reads).toBe(3);
+  });
+
+  it("forgetting a width makes the next show see another window's change", async () => {
+    const { docWidth } = await load();
+    // Two windows over one doc_view: window 2 read "no width" first.
+    const memory = memoryStore();
+    docWidth.installDocWidthStore(memory.store);
+    expect(await docWidth.loadDocWidth(DOC)).toBeNull();
+    memory.rows.set(DOC, "wide"); // window 1 sets Wide
+    expect(await docWidth.loadDocWidth(DOC)).toBeNull(); // still shown: cached
+    docWidth.forgetDocWidth(DOC); // window 2's frame leaves the document
+    expect(docWidth.docWidthOf(DOC)).toBeUndefined();
+    expect(await docWidth.loadDocWidth(DOC)).toBe("wide");
+  });
+
+  it("in classic, Width stays the app-wide width", async () => {
+    localStorage.setItem("tinydocy-look", "classic");
+    const { choices, docWidth, store } = await load();
+    const memory = memoryStore();
+    docWidth.installDocWidthStore(memory.store);
+    docWidth.showDocument(DOC);
+    choices.choosePageWidth("wide");
+    await settle();
+    expect(memory.rows.size).toBe(0);
+    expect(store.getPrefs().page).toEqual({ style: "default", width: "wide" });
   });
 
   it("Width sets the shown document; the default's value removes the row", async () => {
@@ -132,7 +190,7 @@ describe("per-document width", () => {
     docWidth.showDocument(DOC);
     choices.choosePageWidth("full");
     await settle();
-    choices.useWidthForAll();
+    choices.applyWidthToAll();
     await settle();
     expect(store.getPrefs().page).toEqual({ style: "default", width: "full" });
     expect(memory.rows.has(DOC)).toBe(false);

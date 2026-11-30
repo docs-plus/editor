@@ -68,26 +68,57 @@ export const docWidthTarget = (): string | null => (store ? shown : null);
 export const docWidthOf = (docId: string): PageWidth | null | undefined =>
   widths.get(docId);
 
-/** Reads the document's width once (later calls share the read). */
+/** How long a failed read waits before its one retry. */
+export const DOC_WIDTH_RETRY_MS = 750;
+
+/**
+ * Reads the document's width (concurrent calls share the read). A failed
+ * read (the library is busy or closing: `rate_limited`) resolves with the
+ * default so the page shows, leaves the entry unset and tries once more
+ * after `DOC_WIDTH_RETRY_MS`; the frame then picks the width up.
+ */
 export function loadDocWidth(docId: string): Promise<PageWidth | null> {
   if (widths.has(docId)) return Promise.resolve(widths.get(docId) ?? null);
   const current = store;
   if (!current) return Promise.resolve(null);
   let read = pending.get(docId);
   if (!read) {
-    const settle = (width: PageWidth | null) => {
-      pending.delete(docId);
-      if (store === current && !widths.has(docId)) {
-        widths.set(docId, width);
-        notify();
-      }
-      return widths.get(docId) ?? width;
-    };
-    // Unreadable (the library is closing): the default, so the page shows.
-    read = current.read(docId).then(settle, () => settle(null));
+    read = fetchWidth(current, docId)
+      .catch(() => {
+        setTimeout(() => {
+          if (store === current && !widths.has(docId))
+            fetchWidth(current, docId).catch(() => undefined);
+        }, DOC_WIDTH_RETRY_MS);
+        return null;
+      })
+      .finally(() => pending.delete(docId));
     pending.set(docId, read);
   }
   return read;
+}
+
+/** One read through `current`, kept unless the store changed meanwhile. */
+function fetchWidth(
+  current: DocWidthStore,
+  docId: string,
+): Promise<PageWidth | null> {
+  return current.read(docId).then((width) => {
+    if (store === current && !widths.has(docId)) {
+      widths.set(docId, width);
+      notify();
+    }
+    return widths.get(docId) ?? width;
+  });
+}
+
+/**
+ * Forgets the document's width, so its next show reads it again: another
+ * window may have changed it meanwhile. The frame calls it when it stops
+ * showing the document.
+ */
+export function forgetDocWidth(docId: string): void {
+  if (!widths.delete(docId)) return;
+  notify();
 }
 
 /**
