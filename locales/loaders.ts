@@ -17,7 +17,9 @@ export const CATALOG_LOADERS: Record<
     insert: () => import("./en/insert.json"),
     menus: () => import("./en/menus.json"),
     palette: () => import("./en/palette.json"),
+    pwa: () => import("./en/pwa.json"),
     reasons: () => import("./en/reasons.json"),
     slash: () => import("./en/slash.json"),
+    tabs: () => import("./en/tabs.json"),
   },
 };
