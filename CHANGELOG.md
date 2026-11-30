@@ -35,7 +35,9 @@ export.
   writes, and loses it after 15 s without a call when another window
   asks. `derive.*` runs one call at a time per window on its own share of
   the storage worker (2,000 calls and 3 s per 10 s); the renderer waits
-  out `rate_limited` and retries.
+  out `rate_limited` and retries, and a hand-out is spent only when its
+  write runs. A stopped queue stops retrying, and a quit or window-close
+  flush stops the queue first, so no load sits ahead of the flush's saves.
 - **Desktop:** `app.focusChanged` tells every window whether any app
   window has focus, and `app.hello` answers it too, so the queue takes one
   document per 250 ms while the app is focused, whichever window runs it.
