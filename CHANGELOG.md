@@ -38,15 +38,17 @@ ledger line (`EDITOR_CHUNK_LEDGER_BYTES` 2,262 → 2,266 B).
   choices… with Undo.
 - **Desktop:** Storage: the library folder with Show in Finder, the daily
   snapshots ("7 kept · last taken today."), Back up now (takes today's
-  snapshot at once, in the copy thread, keeping the day's earlier one as
-  `library-<date>.prev.sqlite`, so the morning's restore point survives)
-  and Show snapshots. About: the
+  snapshot at once, in the copy thread, keeping the day's first one as
+  `library-<date>.prev.sqlite`, so the morning's restore point survives;
+  Daily Snapshots… lists the latest, Show snapshots reveals both) and
+  Show snapshots. About: the
   versions, Copy Version Info, and links to the licence, source code,
   release notes and privacy policy.
 - **Desktop:** Daily Snapshots… has Restore This Version: the day's content
   becomes the document's again as one edit the editor's undo tracks, and
   the pill says "Restored “Q4 plan” to how it was yesterday." with Undo
-  (offered only while the restore is still the last step). It writes only
+  (offered only while the restore is still the last step; restoring the
+  content the document already has says so and offers none). It writes only
   into the editor bound to that document, never one a later open put on
   screen; a document open in another window says to restore it there; and
   content that doesn't fit the schema is refused, never an empty document.

@@ -28,8 +28,4 @@ export class SettingsLimits {
     const limiter = this.limiters.get(channel);
     return !limiter || limiter.take(windowId) === "ok";
   }
-
-  forget(windowId: number): void {
-    for (const limiter of this.limiters.values()) limiter.forget(windowId);
-  }
 }
