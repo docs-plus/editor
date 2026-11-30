@@ -9,6 +9,44 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: the library in the packaged app
+
+The packaged app opens on the SQLite library instead of one default
+document. The shared files sidebar, list views, Quick Open and Move to…
+(P2.7a/b) now run against the storage worker (P2.6e), through the renderer,
+preload, main and worker.
+
+- **Desktop:** each window shows the files sidebar next to one place: a
+  document or a list (Recent, Pinned, Library, a folder, a tag, Trash).
+  The following all write to the library: create, rename, move, pin,
+  Trash, restore, tags, sort, view and filters. ⌘N creates a document by
+  the fixed rule, ⌘O opens Quick Open and F6 moves between regions.
+  Below 720 px the sidebar becomes an overlay.
+- **Desktop:** opening a document loads it through the window's
+  `DocSession` before the editor switches to it. If another window holds
+  the document, that window comes forward and this window keeps what it
+  shows. "Open in New Window" goes to main (`app.openWindow`), which runs
+  the deep link's checks with a budget of its own. A new window reopens
+  the last document it showed. A window in an empty library starts with
+  one new document. Otherwise it shows Recent.
+- **Desktop:** titles and snippets come from the content. The first
+  heading travels with each save. A rename from the sidebar edits that
+  heading through the session (G4), whether the document is open or not.
+- **Desktop:** IPC contract: there is one `index.<op>` channel for each
+  library storage op. Each channel has its own guard, and main forwards
+  the arguments unchanged. A renderer creates only UUID rows, and it can
+  never choose a template kind or a schema. New guards: `safeId`, `hex32`
+  and `nullable`.
+- **Tests:** the `LibraryIndex` contract now also runs over IPC (main's
+  guards and handlers, with the engine on `bun:sqlite`). The new unit tests
+  cover the channel map, the refusals, the title helpers and the
+  session-based rename. A new `electron` spec covers the sidebar, folders,
+  Move to…, ⌘N, rename, Quick Open, the lists, Trash, the narrow overlay
+  and a relaunch. `E2E_HOCUS_PORT` moves the electron specs' sync server
+  off port 1234.
+
+**Deploy:** none.
+
 ### Desktop storage: lock waits, and derived rows without the fsync
 
 Two Windows soak failures on #170 and #171, fixed in the engine.
