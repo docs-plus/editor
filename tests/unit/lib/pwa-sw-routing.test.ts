@@ -6,6 +6,7 @@ import {
   extractStaticAssets,
   isCacheableResponse,
   loadedStaticPaths,
+  WORKER_HASH_LENGTH,
 } from "@/lib/pwa/sw-routing";
 
 const origin = "https://tiny.docs.plus";
@@ -55,6 +56,11 @@ describe("classifyRequest", () => {
       "bypass",
     ],
     ["the worker manifest", req(`${origin}/workers/manifest.json`), "bypass"],
+    [
+      "a worker named as scripts/build-workers.ts names it",
+      req(`${origin}/workers/x.${"0".repeat(WORKER_HASH_LENGTH)}.js`),
+      "static",
+    ],
     [
       "the worker itself",
       req(`${origin}/_next/static/service-worker/sw.js`),

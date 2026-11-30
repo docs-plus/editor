@@ -24,6 +24,8 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 
+import { WORKER_HASH_LENGTH } from "@/lib/pwa/sw-routing";
+
 const ROOT = join(import.meta.dir, "..");
 const OUT = join(ROOT, "public", "workers");
 
@@ -65,7 +67,10 @@ export async function buildWorkers(): Promise<Record<string, string>> {
       throw new Error(`could not build ${worker.entry}`);
     }
     const code = await result.outputs[0].text();
-    const hash = createHash("sha256").update(code).digest("hex").slice(0, 16);
+    const hash = createHash("sha256")
+      .update(code)
+      .digest("hex")
+      .slice(0, WORKER_HASH_LENGTH);
     const file = `${worker.name}.${hash}.js`;
     await Bun.write(join(OUT, file), code);
     prune(worker.name, file);
