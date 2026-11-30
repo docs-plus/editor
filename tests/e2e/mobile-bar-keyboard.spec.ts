@@ -275,9 +275,11 @@ test.describe("the slash menu on the store (M20a, leak spec)", () => {
     await expect.poll(() => htmlVar(page, "--keyboard-inset")).toBe("");
     const base = await listenerCounts(cdp);
 
-    // Wide: the menu alone holds the store, for as long as it is open.
+    // Wide: the menu alone holds the store, for as long as it is open,
+    // and never writes the page-wide variables (a restyle of the page).
     await openSlash(page);
     await expect.poll(() => listenerCounts(cdp)).toEqual(plusStore(base));
+    expect(await htmlVar(page, "--keyboard-inset")).toBe("");
     await page.keyboard.press("Escape");
     await expect(menu(page)).toBeHidden();
     await expect.poll(() => listenerCounts(cdp)).toEqual(base);
