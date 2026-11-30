@@ -14,7 +14,9 @@ interface Step {
 
 interface Job {
   if?: string;
+  environment?: string | { name: string; url?: string };
   permissions?: Permissions;
+  secrets?: unknown;
   steps?: Step[];
   uses?: string;
 }
@@ -99,6 +101,152 @@ describe.each(WORKFLOW_FILES)("workflow %s", (file) => {
     for (const ref of actionRefs(source)) {
       expect(isPinned(ref), ref).toBe(true);
     }
+  });
+});
+
+// A job that holds secrets (plan §7 "Supply chain", P3.1): it names an
+// environment, so the secrets live behind that environment's protection
+// rules, and it installs nothing, so no package or toolchain download runs
+// next to them. The job token (secrets.GITHUB_TOKEN) is governed by
+// `permissions`, not this rule.
+const SECRET_REF = /\$\{\{[^}]*\bsecrets\.(?!GITHUB_TOKEN\b)[A-Za-z_]/;
+const INSTALLS =
+  /\b(bun (install|add|update|x)|bunx|npm|npx|pnpm|yarn|pip3? install|gem install|cargo install|go install|apt(-get)? install|brew install|choco install|winget install)\b/;
+const INSTALLING_ACTIONS = /^(actions\/setup-[\w-]+|oven-sh\/setup-bun)@/;
+
+/** Whether a job reads repository or environment secrets. */
+const usesSecrets = (job: Job) =>
+  job.secrets !== undefined || SECRET_REF.test(JSON.stringify(job));
+
+/** Why a job breaks the secrets rule; empty when it keeps it. */
+const secretJobProblems = (job: Job): string[] => {
+  const secrets = usesSecrets(job);
+  if (!secrets && job.environment === undefined) return [];
+  const problems: string[] = [];
+  if (secrets && job.environment === undefined) {
+    problems.push("uses secrets without naming an environment");
+  }
+  if (job.uses !== undefined) {
+    problems.push("hands its secrets to a reusable workflow");
+  }
+  for (const step of job.steps ?? []) {
+    const install = step.run?.match(INSTALLS)?.[0];
+    if (install) problems.push(`installs: ${install}`);
+    if (step.uses && INSTALLING_ACTIONS.test(step.uses)) {
+      problems.push(`installs: ${step.uses.split("@")[0]}`);
+    }
+  }
+  return problems;
+};
+
+describe.each(WORKFLOW_FILES)("secrets in workflow %s", (file) => {
+  const { workflow } = readWorkflow(file);
+
+  it("names an environment and installs nothing in every job with secrets", () => {
+    for (const [name, job] of Object.entries(workflow.jobs)) {
+      expect(secretJobProblems(job), name).toEqual([]);
+    }
+  });
+});
+
+it("finds the jobs that hold secrets", () => {
+  const holders = WORKFLOW_FILES.flatMap((file) =>
+    Object.entries(readWorkflow(file).workflow.jobs)
+      .filter(([, job]) => usesSecrets(job))
+      .map(([name]) => `${file} → ${name}`),
+  );
+  expect(holders).toEqual(
+    expect.arrayContaining([
+      "deploy.yml → deploy",
+      "release-desktop.yml → sign",
+    ]),
+  );
+});
+
+describe("secretJobProblems", () => {
+  const SECRET = "$" + "{{ secrets.APPLE_CERTIFICATE_P12 }}";
+
+  it("fails a job that uses secrets and installs dependencies", () => {
+    expect(
+      secretJobProblems({
+        environment: "desktop-release",
+        steps: [
+          { run: "bun install --frozen-lockfile" },
+          { run: "sign", with: { key: SECRET } },
+        ],
+      }),
+    ).toEqual(["installs: bun install"]);
+  });
+
+  it("fails a job that uses secrets without an environment", () => {
+    expect(secretJobProblems({ steps: [{ run: `echo ${SECRET}` }] })).toEqual([
+      "uses secrets without naming an environment",
+    ]);
+  });
+
+  it("fails toolchain installs and package runners in an environment job", () => {
+    expect(
+      secretJobProblems({
+        environment: { name: "desktop-release" },
+        steps: [
+          {
+            uses: "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6",
+          },
+          {
+            uses: "actions/setup-node@0c5077e51419868618aeaa5fe8019c62421857d6",
+          },
+          { run: "bunx electron-builder" },
+          { run: "npx notarize" },
+          { run: "brew install jsign" },
+        ],
+      }),
+    ).toEqual([
+      "installs: oven-sh/setup-bun",
+      "installs: actions/setup-node",
+      "installs: bunx",
+      "installs: npx",
+      "installs: brew install",
+    ]);
+  });
+
+  it("fails secrets handed to a reusable workflow", () => {
+    expect(
+      secretJobProblems({
+        environment: "production",
+        uses: "./.github/workflows/x.yml",
+        secrets: "inherit",
+      }),
+    ).toEqual(["hands its secrets to a reusable workflow"]);
+  });
+
+  it("passes a signing job that only downloads and signs", () => {
+    expect(
+      secretJobProblems({
+        environment: "desktop-release",
+        steps: [
+          {
+            uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          },
+          {
+            run: 'codesign --sign "$IDENTITY" files/*.dmg',
+            with: { p12: SECRET },
+          },
+        ],
+      }),
+    ).toEqual([]);
+  });
+
+  it("ignores the job token and jobs without secrets", () => {
+    expect(
+      secretJobProblems({
+        steps: [
+          {
+            run: "bun install",
+            with: { token: "$" + "{{ secrets.GITHUB_TOKEN }}" },
+          },
+        ],
+      }),
+    ).toEqual([]);
   });
 });
 
