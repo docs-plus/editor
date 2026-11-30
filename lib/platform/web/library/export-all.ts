@@ -18,7 +18,8 @@
  * nothing.
  *
  * On success, in one transaction: `meta.last_full_export_at` (the reminder
- * clock, §6.2; a snooze ends) and each exported document's `exported_at`.
+ * clock, §6.2; a snooze ends) and each exported document's `exported_at`,
+ * both set to when the export **started** reading, as `recordFullExport`.
  * Never in the zip (D5): share secrets, the backup-folder handle,
  * `device_id` or identity, none of which `library.json` carries.
  */
@@ -185,8 +186,11 @@ export async function exportAll(
   if (signal?.aborted) throw abortError();
 
   const fromLastSave = (await options.flushOthers?.()) ?? 0;
-  const stores = await readWebLibraryStores(library);
+  // The backup's moment is when reading starts: a document edited while
+  // the export runs has a later `modified_at`, so it still counts as
+  // changed since this backup (§6.2).
   const exportedAt = now();
+  const stores = await readWebLibraryStores(library);
   const paths = new BackupPaths(stores.folders);
   const files = new Map<string, DocumentFiles>();
   for (const doc of stores.docs) files.set(doc.id, paths.document(doc));
