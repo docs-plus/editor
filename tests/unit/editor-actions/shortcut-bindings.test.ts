@@ -30,6 +30,7 @@ const BOUND_OUTSIDE_EDITOR = {
   "palette.open": "components/smart-toolbar/palette/palette-store.ts", // window capture keydown, Alt-/
   "history.undo": "Collaboration (filtered: collaborationRenderOnce)",
   "history.redo": "Collaboration (filtered: collaborationRenderOnce)",
+  "document.print": "the browser's own print key (Mod-p); never an editor key",
 } as const;
 
 async function loadEditor(): Promise<{
@@ -40,6 +41,8 @@ async function loadEditor(): Promise<{
     buildDocumentEditorExtensions: typeof BuildExtensions;
   }>("@/components/document-editor/document-editor-config");
   const { editorActions } = await import("@/lib/editor-actions");
+  // The lazy surfaces install Block and Document's shortcuts with this.
+  await import("@/lib/editor-actions/document-actions-body");
   const extensions = buildDocumentEditorExtensions({
     documentId: "keys",
     ydoc: new Y.Doc(),
@@ -116,6 +119,16 @@ describe("editor key bindings", () => {
     const { keys } = await loadEditor();
     expect(keys.get("Mod-Shift-s")).toEqual(["strike"]);
     expect(keys.has("Mod-d")).toBe(false);
+  });
+
+  it("leaves Print's Mod-p to the browser, and the desktop shows none (P2.12)", async () => {
+    const web = await loadEditor();
+    expect(web.keys.has("Mod-p")).toBe(false);
+    expect(web.actions.get("document.print")?.shortcut).toBe("Mod-p");
+    resetModules();
+    process.env.NEXT_PUBLIC_APP_TARGET = "desktop";
+    const desktop = await loadEditor();
+    expect(desktop.actions.get("document.print")?.shortcut).toBeUndefined();
   });
 
   it("web: Subscript is Mod-, (unchanged)", async () => {

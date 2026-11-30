@@ -18,6 +18,8 @@ import type { ContextKind } from "@/lib/editor-actions/types";
 import { ChevronRightIcon, FileTextIcon } from "@/lib/icons";
 import { PAGE_LOAD_FAILED } from "@/lib/prefs/page-copy";
 import type { RecentColor } from "@/lib/remembered-choice";
+// Installs Block and Document's checks and runs (P2.12) in the registry.
+import "@/lib/editor-actions/document-actions-body";
 // Installs the per-item lift behind the text styles (spec §7.2) in the
 // registry, keeping it out of the editor chunk (`core/blocks.ts`).
 import "@/lib/editor-actions/style-lift";
@@ -39,6 +41,10 @@ const MORE_HEADING_IDS = [
   "style.heading6",
 ] as const;
 const BLOCK_IDS = ["list.bullet", "list.ordered", "list.task", "insert.quote"];
+/** Block (details spec E4: menu only, so phones lose nothing). */
+const BLOCK_MOVE_IDS = ["block.moveUp", "block.moveDown", "block.duplicate"];
+/** Document (E3, E6): each opens over the page, so the sheet closes first. */
+const DOCUMENT_IDS = ["document.wordCount", "document.print"];
 const ALIGN_IDS = [
   "align.left",
   "align.center",
@@ -315,9 +321,10 @@ function PageRow({ onClose }: { onClose: () => void }) {
 /**
  * Body of the phone "Text format" sheet (spec §4.7, design pass §6, §13.1):
  * Style first (used more than colour, F16), then Colours, the slot's
- * tools (below 360px), Your formats, Size, Align and More (Redo
- * below 404px, Outdent, underline, strikethrough, clear formatting,
- * Link, Theme, Page). Every formatting control is a registry action (`ActionButton`,
+ * tools (below 360px), Your formats, Size, Align, Block (move up, move
+ * down, duplicate), More (Redo below 404px, Outdent, underline,
+ * strikethrough, clear formatting, Link, Theme, Page) and Document (Word
+ * count, Print). Every formatting control is a registry action (`ActionButton`,
  * `FontSizeStepper` over `size.*`, `ColorPanel` over `color.*`), so the
  * reasons (title, headings, code, read-only) and `aria-pressed` states are
  * the row's. Part of the phone bar's lazy chunk (contract A9).
@@ -364,6 +371,19 @@ export function FormatSheetBody({
           ))}
         </div>
       </Section>
+      <Section title="Block">
+        <div className="st-sheet-list">
+          {BLOCK_MOVE_IDS.map((id) => (
+            <ActionButton
+              key={id}
+              id={id}
+              editor={editor}
+              variant="phone"
+              showLabel
+            />
+          ))}
+        </div>
+      </Section>
       <Section title="More">
         <div className="st-sheet-list">
           {MORE_IDS.map((id) => (
@@ -378,6 +398,19 @@ export function FormatSheetBody({
           <LinkRow editor={editor} onClose={onClose} />
           <ThemeToggle cycle />
           <PageRow onClose={onClose} />
+        </div>
+      </Section>
+      <Section title="Document">
+        <div className="st-sheet-list" onClickCapture={onClose}>
+          {DOCUMENT_IDS.map((id) => (
+            <ActionButton
+              key={id}
+              id={id}
+              editor={editor}
+              variant="phone"
+              showLabel
+            />
+          ))}
         </div>
       </Section>
     </div>

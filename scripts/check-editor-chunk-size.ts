@@ -65,7 +65,11 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * sandbox's, and the paste listener taking them; measured on bcaf3d6,
  * integrate/wave-1-batch, 394,550 → 394,654 B), P2.6c inline-image
  * watch 36 (the editor starts the host's `watch` once bound, gated by
- * WriteGate and the schema guard; 394,654 → 394,690 B).
+ * WriteGate and the schema guard; 394,654 → 394,690 B),
+ * P2.12 surfaces 238 (the
+ * five `block.` / `document.` registry stubs, ids and labels only, their
+ * bodies lazy; measured against `integrate/wave-1-batch` bcaf3d6
+ * 394,550 → 394,788 B, clean builds).
  *
  * #168 security allowlist: +145 B (84a9458 → +16,130 B; #168 → +16,275 B).
  * A security exemption, coordinator-approved 2026-11-22, outside the
@@ -89,7 +93,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - The status pill's placement map and `shell` placement (#212, desktop
  *   library gaps): +1 B (+16,662 B → +16,663 B, clean A/B builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 3_278;
+export const EDITOR_CHUNK_LEDGER_BYTES = 3_516;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

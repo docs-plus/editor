@@ -278,6 +278,20 @@ describe("import boundaries", () => {
 // block move, the Markdown parser and word count stay out of the editor's
 // static graph: whatever wires them in must load them lazily.
 const EDITOR_ENTRY = "components/document-editor/document-editor.tsx";
+/** The registry, which the toolbar loads with the editor. */
+const REGISTRY_ENTRY = "lib/editor-actions/index.ts";
+
+/** P2.12 modules only the lazy surfaces may load. */
+function expectNoP212Engine(files: Set<string>) {
+  for (const file of files) {
+    expect(file.startsWith("extensions/block-move/")).toBe(false);
+    expect(file.startsWith("lib/markdown/")).toBe(false);
+    expect(file.startsWith("components/word-count/")).toBe(false);
+    expect(file).not.toBe("lib/word-count.ts");
+    expect(file).not.toBe("lib/editor-actions/document-actions-body.ts");
+    expect(file).not.toBe("extensions/markdown-paste/paste-hint.ts");
+  }
+}
 
 describe("editor chunk boundary (P2.12)", () => {
   it(`${EDITOR_ENTRY} statically loads no P2.12 engine`, () => {
@@ -287,11 +301,13 @@ describe("editor chunk boundary (P2.12)", () => {
       "components/document-editor/document-editor-config.ts",
     );
     expect(files).toContain("extensions/title-document/title-document.ts");
-    for (const file of files) {
-      expect(file.startsWith("extensions/block-move/")).toBe(false);
-      expect(file.startsWith("lib/markdown/")).toBe(false);
-      expect(file).not.toBe("lib/word-count.ts");
-    }
+    expectNoP212Engine(files);
+  });
+
+  it(`${REGISTRY_ENTRY} holds only the Block and Document stubs`, () => {
+    const { files } = staticImports(REGISTRY_ENTRY);
+    expect(files).toContain("lib/editor-actions/document-actions.ts");
+    expectNoP212Engine(files);
   });
 
   it("lib/markdown/parse.ts loads no DOM, React or editor code (IM1's worker)", () => {

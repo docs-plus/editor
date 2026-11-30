@@ -9,6 +9,39 @@ since the previous tag.
 
 ## [Unreleased]
 
+### P2.12 surfaces: block move and duplicate, word count, print, and the Markdown paste hint
+
+The P2.12 engines that were already merged now have their entry points on
+the web and in the shared editor (details spec §5 E2, E3, E4, E6; contract
+A23). Against `integrate/wave-1-batch` at `bcaf3d6` (clean builds,
+gzipped), the editor chunk group grows 238 B (394,550 → 394,788 B): the
+five registry stubs (ids and labels only). That is a new D23 ledger line
+(`EDITOR_CHUNK_LEDGER_BYTES` 2,256 → 2,494 B). The block-move engine,
+word count and the paste hint stay in lazy chunks.
+
+#### Added
+
+- **Editor:** ⋯ › Block: Move block up, Move block down and Duplicate
+  block. A block is every top-level block the selection touches (a list or
+  table moves whole, a folded section moves as one), the title never moves
+  or copies, and each item says why when it can't run ("Already the first
+  block."). Each move is one undo step and is announced on the status
+  pill. Menu only, as the spec decides for v1: no keys.
+- **Editor:** ⋯ › Document › Word count, a popover beside ⋯ with words,
+  characters and characters without spaces, counted once when it opens;
+  with a selection each figure reads "12 of 340".
+- **Editor:** ⋯ › Document › Print…, the browser's print dialog with the
+  print stylesheet; it shows the browser's own ⌘P / Ctrl+P.
+- **Editor:** the palette (Alt+/) lists Move block up, Move block down and
+  Duplicate block under Format, and Word count and Print… under View.
+- **Phones:** the Aa sheet gains a Block section (it stays open, so a
+  block can move again) and a Document section (Word count as a bottom
+  sheet, Print).
+- **Editor:** the first time pasted plain text turns into formatting, the
+  status pill says "Pasted as formatted text. ⌘⇧V pastes plain text."
+  (⌥⇧⌘V in Safari) once, remembered in this browser (`tinydocy-ui`, kept by Forget my
+  choices).
+
 ### Desktop P2.6c: inline images move into the asset store
 
 Inline (`data:`) images in desktop library documents are converted to
