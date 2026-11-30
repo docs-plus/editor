@@ -27,6 +27,10 @@ export function focusOutlineTrigger() {
   target?.focus();
 }
 
+/** Focus on `next` is outside the overlay, its scrim and its trigger. */
+const isOutside = (panel: HTMLElement | null, next: Element) =>
+  !panel?.contains(next) && !next.closest(`.outline-scrim, ${VIEW_GROUP}`);
+
 /** A keyboard drag of an outline item is in progress (Esc cancels it). */
 const isDragging = (panel: HTMLElement) =>
   panel.querySelector('[aria-pressed="true"]') !== null ||
@@ -127,15 +131,21 @@ export function OutlinePanel({ mode, onClose, children }: OutlinePanelProps) {
   // toggles), nor to nothing (a window switch, a removed item).
   const onBlur = (event: FocusEvent<HTMLDivElement>) => {
     const next = event.relatedTarget as Element | null;
-    if (
-      overlay &&
-      next &&
-      !event.currentTarget.contains(next) &&
-      !next.closest(`.outline-scrim, ${VIEW_GROUP}`)
-    ) {
-      onClose();
-    }
+    if (overlay && next && isOutside(ref.current, next)) onClose();
   };
+
+  // A removed item (a toolbar action rebuilds the outline) blurs nothing, so
+  // focus then lands outside from nowhere. On macOS, Gecko and WebKit don't
+  // focus a clicked button, so that is how a toolbar click arrives there.
+  useEffect(() => {
+    if (!overlay) return;
+    const onFocusIn = (event: globalThis.FocusEvent) => {
+      const target = event.target as Element;
+      if (!event.relatedTarget && isOutside(ref.current, target)) onClose();
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, [overlay, onClose]);
 
   return (
     <>
