@@ -28,6 +28,8 @@ import type {
   IndexChange,
   SidebarSnapshot,
 } from "./engine/library-index";
+import type { PutRemoteInput, RemoteStatus } from "./engine/remotes";
+import type { SaveVersionInput } from "./engine/versions";
 
 /** The result of a `Library` method, as a reply carries it. */
 type Out<K extends keyof Library> = Library[K] extends (
@@ -173,6 +175,29 @@ export type StorageOps = {
     args: { now?: number; graceMs?: number };
     result: { deleted: number; bytes: number; orphans: number };
   };
+  // Live (P4.0, format 3). Main validates every request; secrets arrive and
+  // leave sealed (`SecretStore`), and only main ever asks for them.
+  readIdentity: { args: None; result: string | null };
+  writeIdentity: { args: { json: string }; result: null };
+  putRemote: { args: PutRemoteInput; result: Out<"putRemote"> };
+  getRemote: { args: { docId: string }; result: Out<"getRemote"> };
+  findRemote: {
+    args: { server: string; shareId: string };
+    result: Out<"findRemote">;
+  };
+  listRemotes: { args: None; result: Out<"listRemotes"> };
+  setRemoteStatus: {
+    args: { docId: string; status: RemoteStatus; statusReason: string | null };
+    result: Out<"setRemoteStatus">;
+  };
+  remoteSecrets: { args: { docId: string }; result: Out<"remoteSecrets"> };
+  deleteRemote: { args: { docId: string }; result: boolean };
+  saveVersion: {
+    args: { docId: string; input: SaveVersionInput };
+    result: Out<"saveVersion">;
+  };
+  listVersions: { args: { docId: string }; result: Out<"listVersions"> };
+  readVersion: { args: { docId: string; id: number }; result: Uint8Array };
 };
 
 export type StorageOp = keyof StorageOps;
@@ -373,6 +398,34 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.readAsset(request.args.hex);
     case "gcAssets":
       return library.gcAssets(request.args.now, request.args.graceMs);
+    case "readIdentity":
+      return library.readIdentity();
+    case "writeIdentity":
+      return library.writeIdentity(request.args.json);
+    case "putRemote":
+      return library.putRemote(request.args);
+    case "getRemote":
+      return library.getRemote(request.args.docId);
+    case "findRemote":
+      return library.findRemote(request.args.server, request.args.shareId);
+    case "listRemotes":
+      return library.listRemotes();
+    case "setRemoteStatus":
+      return library.setRemoteStatus(
+        request.args.docId,
+        request.args.status,
+        request.args.statusReason,
+      );
+    case "remoteSecrets":
+      return library.remoteSecrets(request.args.docId);
+    case "deleteRemote":
+      return library.deleteRemote(request.args.docId);
+    case "saveVersion":
+      return library.saveVersion(request.args.docId, request.args.input);
+    case "listVersions":
+      return library.listVersions(request.args.docId);
+    case "readVersion":
+      return library.readVersion(request.args.docId, request.args.id);
   }
 }
 

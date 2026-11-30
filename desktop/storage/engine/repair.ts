@@ -19,7 +19,8 @@ import { readOnlyUri } from "./copy-library";
 import type { OpenSqlite, SqliteDriver, SqlRow, SqlValue } from "./driver";
 import { storageErrorFrom } from "./driver";
 import { StorageError } from "./errors";
-import { MAX_FOLDER_DEPTH, TABLES_V2 } from "./format-2";
+import { MAX_FOLDER_DEPTH } from "./format-2";
+import { TABLES_V3 } from "./format-3";
 import type { StorageHost } from "./host";
 import { FORMAT_STEPS, runFormatSteps } from "./migrations";
 import { FORMAT_VERSION, SCHEMA_V1, YJS_ENCODING } from "./schema";
@@ -554,7 +555,7 @@ function copyRows(
   );
   dest.exec("BEGIN IMMEDIATE");
   try {
-    for (const table of TABLES_V2) {
+    for (const table of TABLES_V3) {
       const sql = sourceTables.get(table);
       if (sql === undefined) continue;
       const have = new Set(columnsOf(src, table));

@@ -192,7 +192,7 @@ describe("plan §5.5, row by row", () => {
     const shown = present(chip);
     expect(shown.word).toBe(word);
     expect(shown.popover).toBe(popover);
-    expect([...shown.actions]).toEqual(actions);
+    expect([...shown.actions] as string[]).toEqual(actions);
   });
 });
 

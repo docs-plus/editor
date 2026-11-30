@@ -343,7 +343,7 @@ const REF_PREFIX = new TextEncoder().encode("asset:sha256-");
 const HEX_BYTE = /^[0-9a-f]$/;
 
 /** Each `asset:sha256-<64 hex>` in `data` (Yjs keeps strings as UTF-8). */
-function refsIn(data: Uint8Array, into: Set<string>): void {
+export function refsIn(data: Uint8Array, into: Set<string>): void {
   const first = REF_PREFIX[0];
   for (let i = data.indexOf(first); i !== -1; i = data.indexOf(first, i + 1)) {
     let match = true;
@@ -362,9 +362,19 @@ function refsIn(data: Uint8Array, into: Set<string>): void {
   }
 }
 
+function hasTable(db: SqliteDriver, name: string): boolean {
+  return (
+    db
+      .prepare(
+        "SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?",
+      )
+      .get(name) !== undefined
+  );
+}
+
 /**
- * Every asset hash the stored content names: one pass over each snapshot
- * and update row, read one at a time so a large library never sits in
+ * Every asset hash the stored content names: one pass over each snapshot,
+ * update row and version, read one at a time so a large library never sits in
  * memory whole.
  */
 function storedRefs(db: SqliteDriver): Set<string> {
@@ -378,6 +388,14 @@ function storedRefs(db: SqliteDriver): Set<string> {
   for (const row of db.prepare("SELECT seq FROM updates").all()) {
     const data = update.get(Number(row.seq))?.data;
     if (data instanceof Uint8Array) refsIn(data, found);
+  }
+  // Format 3: an unpruned version keeps its images (image store §3.4).
+  if (hasTable(db, "versions")) {
+    const version = db.prepare("SELECT data FROM versions WHERE id = ?");
+    for (const row of db.prepare("SELECT id FROM versions").all()) {
+      const data = version.get(Number(row.id))?.data;
+      if (data instanceof Uint8Array) refsIn(data, found);
+    }
   }
   return found;
 }

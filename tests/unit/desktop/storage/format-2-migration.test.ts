@@ -11,6 +11,7 @@ import {
   type Library,
 } from "@/desktop/storage/engine/library";
 import { updatesInvariant } from "@/desktop/storage/engine/migrations";
+import { FORMAT_VERSION } from "@/desktop/storage/engine/schema";
 import { docId, writeFormat1Library } from "@/tests/helpers/format-1-library";
 import {
   createClock,
@@ -84,7 +85,10 @@ describe("format 1 → 2 (offline revision §3)", () => {
     const texts = Array.from({ length: 20 }, (_, d) => textOfRaw(v1, docId(d)));
     v1.close();
     const library = openLib();
-    expect(library.status).toMatchObject({ formatVersion: 2, readOnly: null });
+    expect(library.status).toMatchObject({
+      formatVersion: FORMAT_VERSION,
+      readOnly: null,
+    });
     library.shutdown();
     open.length = 0;
     expect(invariantOf(temp.dir)).toBe(before);

@@ -67,10 +67,12 @@ import {
   runFormatSteps,
 } from "./migrations";
 import * as queries from "./queries";
+import * as remotes from "./remotes";
 import * as repair from "./repair";
 import { FORMAT_VERSION, SCHEMA_V1, YJS_ENCODING } from "./schema";
 import { readMeta, readRev, scalar, transaction, writeMeta } from "./sql";
 import * as tags from "./tags";
+import * as versions from "./versions";
 
 export const LIBRARY_FILE = "library.sqlite";
 /** Idle jobs (daily copy, Trash purge) wait for this long without a write. */
@@ -79,6 +81,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** `meta('prefs')` is a few hundred bytes; this caps a hostile write. */
 export const MAX_PREFS_CHARS = 16 * 1024;
+/** `meta('identity')`: a name of 32 graphemes and a colour, as JSON. */
+export const MAX_IDENTITY_CHARS = 2 * 1024;
 
 export type ReadOnlyReason = "library_too_new" | "migration_failed" | "corrupt";
 
@@ -1139,6 +1143,102 @@ export class Library {
       throw new StorageError("invalid_argument", "prefs too large");
     writeMeta(this.conn, "prefs", json);
     return null;
+  }
+
+  // ── Live (P4.0, format 3) ─────────────────────────────────────────────
+
+  /**
+   * `meta('identity')`: the name and colour shown to collaborators, as JSON
+   * main validated with the F2 rules (`lib/user-identity.ts`). Null until
+   * the first share, join or Settings change moves it here.
+   */
+  readIdentity(): string | null {
+    return readMeta(this.conn, "identity");
+  }
+
+  writeIdentity(json: string): null {
+    this.assertWritable();
+    if (json.length > MAX_IDENTITY_CHARS)
+      throw new StorageError("invalid_argument", "identity too large");
+    writeMeta(this.conn, "identity", json);
+    return null;
+  }
+
+  /** A committed share or a join. Secrets arrive sealed by main. */
+  putRemote(input: remotes.PutRemoteInput): remotes.RemoteRow {
+    this.assertWritable();
+    const row = remotes.putRemote(this.conn, input, this.host.now());
+    this.wrote();
+    return row;
+  }
+
+  getRemote(docId: string): remotes.RemoteRow | null {
+    return remotes.getRemote(this.conn, docId);
+  }
+
+  findRemote(server: string, shareId: string): string | null {
+    return remotes.findRemote(this.conn, server, shareId);
+  }
+
+  listRemotes(): remotes.RemoteRow[] {
+    return remotes.listRemotes(this.conn);
+  }
+
+  setRemoteStatus(
+    docId: string,
+    status: remotes.RemoteStatus,
+    statusReason: string | null,
+  ): remotes.RemoteRow {
+    this.assertWritable();
+    const row = remotes.setRemoteStatus(
+      this.conn,
+      docId,
+      status,
+      statusReason,
+      this.host.now(),
+    );
+    this.wrote();
+    return row;
+  }
+
+  /** Sealed secrets: main's `SecretStore` is the only caller. */
+  remoteSecrets(docId: string): remotes.SealedSecrets | null {
+    return remotes.remoteSecrets(this.conn, docId);
+  }
+
+  /**
+   * The document is Local again. Its sealed secrets go with the row, and
+   * the WAL is truncated as after a purge, so they don't linger there.
+   */
+  deleteRemote(docId: string): boolean {
+    this.assertWritable();
+    const deleted = remotes.deleteRemote(this.conn, docId);
+    if (deleted) this.afterPurge();
+    return deleted;
+  }
+
+  /** Saves a version (and prunes the document's versions in the same transaction). */
+  saveVersion(
+    docId: string,
+    input: versions.SaveVersionInput,
+  ): versions.VersionInfo {
+    this.assertWritable();
+    const saved = versions.saveVersion(
+      this.conn,
+      docId,
+      input,
+      this.host.now(),
+    );
+    this.wrote();
+    return saved;
+  }
+
+  listVersions(docId: string): versions.VersionInfo[] {
+    return versions.listVersions(this.conn, docId);
+  }
+
+  readVersion(docId: string, id: number): Uint8Array {
+    return versions.readVersion(this.conn, docId, id);
   }
 
   /** Forces today's daily copy now, ignoring idle (diagnostics, tests). */
