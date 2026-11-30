@@ -25,6 +25,8 @@ afterAll(() => {
 });
 
 const { startDeriveQueue } = await import("@/components/desktop/desktop-root");
+// Warm the queue's lazy imports, so a stop can be ordered against them.
+await import("@/lib/platform/desktop/derive-rpc");
 
 type Listener = (payload: unknown) => void;
 
@@ -50,10 +52,18 @@ function fakeBridge() {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
 
+async function until(check: () => boolean, ms = 5000) {
+  const deadline = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("timed out");
+    await settle();
+  }
+}
+
 test("follows app focus, wakes on changes and focus, and stops", async () => {
   const { bridge, emit, count } = fakeBridge();
   const stop = startDeriveQueue(bridge as never, false);
-  await settle();
+  await until(() => started.length > 0);
   expect(started).toEqual([expect.objectContaining({ focused: false })]);
 
   emit("index.changed", { rev: 2, changes: [] });
