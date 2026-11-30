@@ -9,6 +9,21 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: File › Export All…
+
+#### Added
+
+- **File › Export All… (desktop, UX §2.4, §5.4):** the native menu item
+  opens the export folder picker over the focused window, then shows
+  the progress in that window's pill: "Exporting 37 of 214…", a
+  determinate bar and Cancel (one pill, spoken once), then the summary
+  with Show in Finder. Settings › Export all… keeps its own progress
+  row. New IPC: the `app.exportProgress` event and `app.exportCancel` /
+  `app.showExport` for document windows; the picker and its checks are
+  shared with Settings (`startExportAll`).
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
 ### Desktop: backup images cleaned up
 
 #### Added
