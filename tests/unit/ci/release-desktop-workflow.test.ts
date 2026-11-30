@@ -209,19 +209,39 @@ describe("release-desktop.yml", () => {
     expect(steps[sign].run).toContain("/dlib $env:DLIB /dmdf $metadata");
   });
 
-  it("tells the build who signs it only on tag runs", () => {
-    const stage = (jobs.package.steps ?? []).find(
-      (step) => step.name === "Bundle and stage (release)",
-    ) as Step & { env?: Record<string, string> };
-    expect(stage.env?.TINYDOCY_UPDATE_PUBLISHER_NAME).toBe(
-      "$" +
-        "{{ needs.prepare.outputs.release == 'true' && matrix.label == 'windows' && vars.WINDOWS_PUBLISHER_NAME || '' }}",
-    );
-    expect(stage.env?.TINYDOCY_UPDATE_MAC_TEAM_ID).toBe(
-      "$" +
-        "{{ needs.prepare.outputs.release == 'true' && matrix.label == 'mac' && vars.APPLE_TEAM_ID || '' }}",
-    );
-  });
+  // The updater's contract (P3.3, #240): a Windows tag build carries the
+  // publisher name, a macOS tag build the Team ID, and nothing else ever
+  // does. Evaluates the step's expressions for every leg and run kind.
+  it.each([
+    ["windows", "true", { publisher: "PUBLISHER", team: "" }],
+    ["mac", "true", { publisher: "", team: "TEAM" }],
+    ["linux", "true", { publisher: "", team: "" }],
+    ["windows", "false", { publisher: "", team: "" }],
+    ["mac", "false", { publisher: "", team: "" }],
+  ])(
+    "gives the %s build (release %s) its signer",
+    (label, release, expected) => {
+      const stage = (jobs.package.steps ?? []).find(
+        (step) => step.name === "Bundle and stage (release)",
+      ) as Step & { env?: Record<string, string> };
+      const vars: Record<string, string> = {
+        WINDOWS_PUBLISHER_NAME: "PUBLISHER",
+        APPLE_TEAM_ID: "TEAM",
+      };
+      // `cond && cond && vars.X || ''`, the only shape these values take.
+      const evaluate = (expression = "") => {
+        const match = expression.match(
+          /^\$\{\{ needs\.prepare\.outputs\.release == 'true' && matrix\.label == '(\w+)' && vars\.(\w+) \|\| '' \}\}$/,
+        );
+        if (!match) throw new Error(`unexpected expression: ${expression}`);
+        return release === "true" && label === match[1] ? vars[match[2]] : "";
+      };
+      expect({
+        publisher: evaluate(stage.env?.TINYDOCY_UPDATE_PUBLISHER_NAME),
+        team: evaluate(stage.env?.TINYDOCY_UPDATE_MAC_TEAM_ID),
+      }).toEqual(expected);
+    },
+  );
 
   it("asks for one hardened-runtime entitlement", () => {
     const plist = readFileSync(
