@@ -9,6 +9,25 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Page fonts: Arabic-script and Hebrew fallback faces
+
+#### Added
+
+- **Page fonts (preferences §5.13, languages §5.2):** Arabic-script and
+  Hebrew text in the page now has bundled faces of its own, so it looks
+  the same on every system instead of falling to whatever the OS has.
+  Default, Sans, Mono and Legible use Vazirmatn and Noto Sans Hebrew;
+  Serif uses Noto Naskh Arabic and Noto Serif Hebrew. Only the Arabic or
+  Hebrew subset of each is bundled (46, 94, 12 and 18 KB woff2), fetched
+  only when such text renders, cached offline and shipped in the desktop
+  app; their OFL notices are on `/licenses`. Each face takes the page
+  font's baseline, so a mixed line keeps its height. Browsers still on
+  the previous look (`classic`) keep today's fonts. First load and the
+  editor chunk group are unchanged; the page-text stylesheet, which loads
+  with the editor, grows 254 B gz.
+
+**Deploy:** none.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
