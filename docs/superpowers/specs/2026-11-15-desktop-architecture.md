@@ -477,6 +477,8 @@ export const events = {                          // main → renderer (webConten
 } as const;
 ```
 
+As built for Settings (P2.9b): calls `prefs.get`, `prefs.set` (a patch guarded against `desktop/shared/prefs-contract.ts`; main stores `meta('prefs')` through the worker's `readPrefs`/`writePrefs` and broadcasts `prefs.changed`), `settings.open`, `backup.status`, `backup.now` (the worker's `backupNow`, in the copy thread), `backup.showSnapshots` and `app.about`; event `settings.pane`. The Settings window is a second kind of app window: the sender check (`ipc.ts`, `channelAllowed`) lets it call only `SETTINGS_WINDOW_CHANNELS`. Main owns `appearance` (`nativeTheme.themeSource`) and `zoom` (each window's zoom factor); the page and writing preferences stay in the renderer's per-origin store until the preload boot snapshot lands.
+
 As built for the window chrome (P2.9a): calls `app.menuState` (the focused window's check marks, radios and enablement, `desktop/shared/menu-intents.ts`) and `app.popupMenu` (the Windows ≡ button, Alt and F10), events `app.menuIntent` (`oneOf(MENU_INTENTS)`) and `app.windowState` (`{ fullScreen }`); the bridge carries `platform` for the title bar row.
 
 - **Validation.**

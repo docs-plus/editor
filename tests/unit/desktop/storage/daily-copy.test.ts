@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import * as Y from "yjs";
 
@@ -194,4 +196,93 @@ test("a partial copy Windows won't delete yet doesn't stop the library opening",
   // Once the handle is gone, the next open sweeps it.
   library = openTestLibrary(temp.dir, host);
   expect(host.exists(partial)).toBe(false);
+});
+
+describe("Back up now (Settings › Storage, P2.9b)", () => {
+  test("takes today's copy while busy, and again to replace it", async () => {
+    const docId = library.createDoc().id;
+    write(docId, "first");
+    const job = library.beginBackupNow();
+    expect(job?.date).toBe(localDate(clock.now));
+    // One copy at a time.
+    expect(library.beginBackupNow()).toBeNull();
+    await copyLibraryBatched(openBunSqlite, job!.source, job!.partial, {
+      yieldNow: async () => {},
+    });
+    library.completeDailyCopy(job!);
+    write(docId, "second");
+    const again = library.beginBackupNow();
+    expect(again).not.toBeNull();
+    await copyLibraryBatched(openBunSqlite, again!.source, again!.partial, {
+      yieldNow: async () => {},
+    });
+    library.completeDailyCopy(again!);
+    expect(library.listDailyCopies()).toEqual([localDate(clock.now)]);
+    const restored = new Y.Doc();
+    Y.applyUpdate(restored, library.readDailyCopy(localDate(clock.now), docId));
+    // Both writes are in today's replaced copy (their order is Yjs's).
+    const text = restored.getText("t").toString();
+    expect(text).toHaveLength("firstsecond".length);
+    expect(text).toContain("first");
+    expect(text).toContain("second");
+    expect(library.stats().lastDailyCopy).toBe(localDate(clock.now));
+  });
+});
+
+describe("Back up now keeps today's first snapshot (#216 review)", () => {
+  test("the day's first copy survives as .prev, and is pruned with its day", async () => {
+    const docId = library.createDoc().id;
+    write(docId, "morning");
+    clock.advance(IDLE_MS);
+    await library.runIdleJobs();
+    const day = localDate(clock.now);
+    write(docId, " afternoon");
+    const job = library.beginBackupNow();
+    await copyLibraryBatched(openBunSqlite, job!.source, job!.partial, {
+      yieldNow: async () => {},
+    });
+    library.completeDailyCopy(job!);
+    const folder = join(temp.dir, "daily");
+    expect(readdirSync(folder).sort()).toEqual([
+      `library-${day}.prev.sqlite`,
+      `library-${day}.sqlite`,
+    ]);
+    // The restore list still shows one entry a day.
+    expect(library.listDailyCopies()).toEqual([day]);
+    // Another Back up now keeps the day's FIRST copy as .prev (#216 review).
+    const first = readFileSync(join(folder, `library-${day}.prev.sqlite`));
+    write(docId, " evening");
+    const again = library.beginBackupNow();
+    await copyLibraryBatched(openBunSqlite, again!.source, again!.partial, {
+      yieldNow: async () => {},
+    });
+    library.completeDailyCopy(again!);
+    expect(
+      readFileSync(join(folder, `library-${day}.prev.sqlite`)).equals(first),
+    ).toBe(true);
+    expect(readdirSync(folder).sort()).toEqual([
+      `library-${day}.prev.sqlite`,
+      `library-${day}.sqlite`,
+    ]);
+    // A week later the day and its .prev go together.
+    for (let i = 0; i < DAILY_KEEP; i += 1) {
+      clock.advance(DAY);
+      write(docId, ` day ${i}`);
+      clock.advance(IDLE_MS);
+      await library.runIdleJobs();
+    }
+    expect(readdirSync(folder).some((file) => file.includes(day))).toBe(false);
+  });
+});
+
+describe("meta('prefs') (P2.9b)", () => {
+  test("reads null until written, then what was written", () => {
+    expect(library.readPrefs()).toBeNull();
+    library.writePrefs('{"v":1,"zoom":125}');
+    expect(library.readPrefs()).toBe('{"v":1,"zoom":125}');
+  });
+
+  test("refuses an oversized payload", () => {
+    expect(() => library.writePrefs("x".repeat(16 * 1024 + 1))).toThrow();
+  });
 });

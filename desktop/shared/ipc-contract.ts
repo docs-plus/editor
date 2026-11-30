@@ -27,6 +27,7 @@ import {
   int,
   isoDate,
   nullable,
+  numberIn,
   obj,
   oneOf,
   opt,
@@ -58,6 +59,12 @@ import {
   MAX_VIEW_JSON_LENGTH,
 } from "./limits";
 import { MENU_INTENTS, MENU_PAGE_WIDTHS, type MenuState } from "./menu-intents";
+import {
+  APPEARANCES,
+  type DesktopPrefs,
+  SETTINGS_PANES,
+  ZOOM_LEVELS,
+} from "./prefs-contract";
 
 /** Replaced with the git SHA by `desktop/build/build.ts` (`define`). */
 declare const __TINYDOCY_IPC_BUILD__: string | undefined;
@@ -306,6 +313,107 @@ const windowCalls = {
   },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
+/**
+ * Settings (P2.9b, UX §7, preferences design §4.1): main's preferences,
+ * opening the Settings window, backups and the About pane. No call takes a
+ * path: main knows where the snapshots are, and the library folder is
+ * P2.8b's `shell.reveal` with `{ target: "library" }`.
+ */
+const prefsPatch = obj({
+  appearance: opt(oneOf(APPEARANCES)),
+  zoom: opt(numberIn(ZOOM_LEVELS)),
+  settingsPane: opt(oneOf(SETTINGS_PANES)),
+});
+
+export type BackupStatus = {
+  /** The library folder, for display only (`~` for the home folder). */
+  libraryPath: string;
+  /** The newest daily snapshot's day (`YYYY-MM-DD`), or null. */
+  lastCopy: string | null;
+  /** How many daily snapshots are kept now. */
+  copies: number;
+  /** A copy is being written. */
+  running: boolean;
+  /** The last copy failed (a retry runs on the next idle pass). */
+  failed: boolean;
+  /** The library opened read-only: no copy can be taken. */
+  readOnly: boolean;
+};
+
+export type AboutInfo = {
+  version: string;
+  electron: string;
+  chrome: string;
+  node: string;
+  formatVersion: number | null;
+};
+
+const settingsCalls = {
+  "prefs.get": { req: obj({}), res: {} as DesktopPrefs },
+  "prefs.set": { req: prefsPatch, res: {} as DesktopPrefs },
+  /** Opens Settings, or brings it forward, on a pane if one is named. */
+  "settings.open": {
+    req: obj({ pane: opt(oneOf(SETTINGS_PANES)) }),
+    res: null,
+  },
+  "backup.status": { req: obj({}), res: {} as BackupStatus },
+  /** Takes today's snapshot now (in the storage worker's copy thread). */
+  "backup.now": { req: obj({}), res: {} as { started: boolean } },
+  /** Shows the daily snapshots' folder in the file manager. */
+  "backup.showSnapshots": { req: obj({}), res: {} as { opened: boolean } },
+  "app.about": { req: obj({}), res: {} as AboutInfo },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
+ * What the Settings window may call: it holds no document, so no `doc.*`,
+ * `index.*` or window-chrome channel (main refuses the rest, `ipc.ts`).
+ */
+export const SETTINGS_WINDOW_CHANNELS: readonly string[] = [
+  "app.hello",
+  "shell.openLink",
+  // Only `{ target: "library" }` reveals anything here: the Settings
+  // window exports nothing, so it holds no export token.
+  "shell.reveal",
+  ...Object.keys(settingsCalls),
+];
+
+const SETTINGS_ONLY = new Set<string>(SETTINGS_WINDOW_CHANNELS);
+
+/** Which kind of app window sent a call. */
+export type SenderKind = "document" | "settings";
+
+/** Calls only the Settings window makes (#216 review). */
+const SETTINGS_WINDOW_ONLY = new Set<string>([
+  "backup.status",
+  "backup.now",
+  "backup.showSnapshots",
+  "app.about",
+]);
+
+/** May this kind of window use this channel? (main's sender check) */
+export function channelAllowed(kind: SenderKind, channel: string): boolean {
+  if (kind === "settings") return SETTINGS_ONLY.has(channel);
+  return !SETTINGS_WINDOW_ONLY.has(channel);
+}
+
+/**
+ * The sender check with the request in hand: a document window may hand
+ * main its theme (`appearance`, `components/desktop/appearance-sync.ts`)
+ * but no other preference. Runs before the guard, so `raw` is untrusted.
+ */
+export function senderMayCall(
+  kind: SenderKind,
+  channel: string,
+  raw: unknown,
+): boolean {
+  if (!channelAllowed(kind, channel)) return false;
+  if (kind === "document" && channel === "prefs.set") {
+    if (typeof raw !== "object" || raw === null) return false;
+    return Object.keys(raw).every((key) => key === "appearance");
+  }
+  return true;
+}
+
 /** Why main left a picked file out of an import job. */
 export type ImportRefusal = "unsupported" | "too_large" | "unreadable";
 
@@ -443,6 +551,7 @@ export const calls = {
   },
   ...libraryCalls,
   ...windowCalls,
+  ...settingsCalls,
   ...fileCalls,
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
@@ -487,6 +596,15 @@ export const events = {
   "app.menuIntent": obj({ intent: oneOf(MENU_INTENTS) }),
   /** The window entered or left full screen (the traffic lights hide). */
   "app.windowState": obj({ fullScreen: bool }),
+  /** Main's preferences changed (any window, or Settings): apply them. */
+  "prefs.changed": obj({
+    v: int(),
+    appearance: oneOf(APPEARANCES),
+    zoom: numberIn(ZOOM_LEVELS),
+    settingsPane: oneOf(SETTINGS_PANES),
+  }),
+  /** The open Settings window was asked for a pane ("Page settings…"). */
+  "settings.pane": obj({ pane: oneOf(SETTINGS_PANES) }),
   /**
    * Files were opened with the app (Open With, a Dock drop, `argv`): the
    * window takes the jobs with `import.offered`. A nudge only, so a page

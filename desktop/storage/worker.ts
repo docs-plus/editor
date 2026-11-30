@@ -27,6 +27,7 @@ import { Library } from "./engine/library";
 import { createNodeHost } from "./node-host";
 import {
   dispatch,
+  type Result,
   type StorageMessage,
   type StorageRequest,
   type StorageWorkerOptions,
@@ -226,12 +227,29 @@ port.on("message", (request: StorageRequest) => {
     void shutDown(open, request);
     return;
   }
+  if (request.op === "backupNow") {
+    post({ type: "reply", id: request.id, result: backupNow(open) });
+    return;
+  }
   const started = performance.now();
   const result = dispatch(open, request);
   const ms = performance.now() - started;
   post({ type: "reply", id: request.id, result, ms });
   announceChanges(open);
 });
+
+/** Settings › Storage › Back up now: today's copy, in the copy thread. */
+function backupNow(open: Library): Result<{ started: boolean }> {
+  try {
+    if (copy || !options.copyWorkerPath)
+      return { ok: true, value: { started: false } };
+    const job = open.beginBackupNow();
+    if (job) startCopy(open, job, options.copyWorkerPath);
+    return { ok: true, value: { started: job !== null } };
+  } catch (error) {
+    return { ok: false, error: toEnvelope(error) };
+  }
+}
 
 /**
  * The quit flush's last step. Every request sent before it has committed:

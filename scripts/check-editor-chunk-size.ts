@@ -56,7 +56,11 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * (measured 80316bf 394,540 → 394,554 B), Q7 (#215) outline overlay
  * focus fix 34 (the overlay closes when focus lands outside it from
  * nowhere, as after a macOS click on a toolbar button that rebuilds the
- * outline; measured b049b10 394,564 → 394,598 B, clean builds).
+ * outline; measured b049b10 394,564 → 394,598 B, clean builds), P2.9b
+ * Settings 4 (no editor
+ * code: the editor's loader list names the Page popover chunk, whose
+ * content hash changed when the panel took Settings' `scope`; measured
+ * 394,555 → 394,559 B over #203 at d8c0ccf, clean builds).
  *
  * #168 security allowlist: +145 B (84a9458 → +16,130 B; #168 → +16,275 B).
  * A security exemption, coordinator-approved 2026-11-22, outside the
@@ -78,7 +82,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   here (byte budgets don't block features, owner 2026-11-22): 2,290
  *   (with Q7's 34 B) + 837 = 3,127.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 3_133;
+export const EDITOR_CHUNK_LEDGER_BYTES = 3_137;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

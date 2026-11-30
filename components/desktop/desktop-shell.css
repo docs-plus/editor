@@ -32,14 +32,16 @@
   -webkit-app-region: drag;
   user-select: none;
 }
+/* 78 and 138 window points: the page's zoom (`--dk-zoom`, Settings ›
+   General) doesn't scale the native traffic lights or caption buttons. */
 .dk-titlebar[data-platform="darwin"]:not([data-full-screen]) {
-  padding-inline-start: 78px;
+  padding-inline-start: calc(78px / var(--dk-zoom, 1));
 }
 .dk-titlebar[data-platform="win32"] {
   padding-inline-end: calc(
     100vw -
     env(titlebar-area-x, 0px) -
-    env(titlebar-area-width, calc(100vw - 138px))
+    env(titlebar-area-width, calc(100vw - 138px / var(--dk-zoom, 1)))
   );
 }
 .dk-titlebar button {
@@ -109,6 +111,11 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
+}
+
+/* The editor's document wrapper (`data-document-id`): no box of its own. */
+.dk-doc {
+  display: contents;
 }
 
 .dk-list {

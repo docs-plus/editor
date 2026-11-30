@@ -32,6 +32,7 @@ function build(platform: MenuPlatform, state: MenuState = {}) {
     },
     openHelp: (page) => opened.push(page),
     showAbout: () => opened.push("about"),
+    openSettings: () => opened.push("settings"),
   });
   return { template, sent, opened, windows: () => windows };
 }

@@ -205,18 +205,25 @@ function TextSizeStepper({ size }: { size: number }) {
  * Width and Spacing for all documents in this browser, then the outline
  * and reading mode. Every change applies at once through the prefs store
  * (`page-choices.ts`), never through the editor.
+ *
+ * Settings › Page (P2.9b, `scope` set) shows the same choices for every
+ * document on this computer, without the per-window rows (the outline and
+ * reading mode belong to a document window).
  */
 export function PagePanel({
   editor,
   toggleOutline,
   onReadingMode,
+  scope,
 }: {
   /** The editor whose ⋯ opened the panel; none from the phone sheet. */
   editor: Editor | null;
   /** Toggles that editor's outline (from ⋯). */
   toggleOutline?: () => void;
   /** Turning reading mode on hides the toolbar: the surface closes. */
-  onReadingMode: () => void;
+  onReadingMode?: () => void;
+  /** Settings' scope line; leaves out the per-window rows. */
+  scope?: string;
 }) {
   const { page } = usePrefs();
   const reading = useReadingMode();
@@ -241,7 +248,7 @@ export function PagePanel({
   return (
     <div className="page-panel">
       <p id={ids.scope} className="page-hint page-scope">
-        {REMEMBER ? SCOPE_LINE : NOT_SAVED_LINE}
+        {REMEMBER ? (scope ?? SCOPE_LINE) : NOT_SAVED_LINE}
       </p>
       {classic ? <p className="page-classic">{CLASSIC_LINE}</p> : null}
 
@@ -320,7 +327,7 @@ export function PagePanel({
         />
       </Field>
 
-      <hr className="page-separator" />
+      {scope ? null : <hr className="page-separator" />}
 
       {outline === "none" || !toggleOutline ? null : (
         <Field
@@ -338,23 +345,25 @@ export function PagePanel({
           />
         </Field>
       )}
-      <Field
-        labelId={ids.reading}
-        hintId={ids.readingHint}
-        label="Reading mode"
-        hint="Read without changing anything. For this tab only."
-        inline
-      >
-        <PageSwitch
-          labelledBy={ids.reading}
-          describedBy={ids.readingHint}
-          checked={reading}
-          onChange={(on) => {
-            setReadingMode(on);
-            if (on) onReadingMode();
-          }}
-        />
-      </Field>
+      {scope ? null : (
+        <Field
+          labelId={ids.reading}
+          hintId={ids.readingHint}
+          label="Reading mode"
+          hint="Read without changing anything. For this tab only."
+          inline
+        >
+          <PageSwitch
+            labelledBy={ids.reading}
+            describedBy={ids.readingHint}
+            checked={reading}
+            onChange={(on) => {
+              setReadingMode(on);
+              if (on) onReadingMode?.();
+            }}
+          />
+        </Field>
+      )}
     </div>
   );
 }

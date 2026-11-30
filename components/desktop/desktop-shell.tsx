@@ -57,7 +57,9 @@ import { isMac } from "@/lib/shortcuts";
 
 import { DesktopTitlebar } from "./desktop-titlebar";
 import type { ImportProblem } from "./file-actions";
+import type { OpenOutcome } from "./restore-version";
 import {
+  installSettingsKey,
   installWheelTextSize,
   menuStateOf,
   runMenuIntent,
@@ -188,13 +190,23 @@ export function DesktopShell(props: DesktopShellProps) {
   /** Wide windows: the person hid the sidebar (the title bar's ▤, ⌃⌘S). */
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [view, setView] = useState<DesktopView>({ kind: "none" });
+  /**
+   * The document this window shows, set with every view change before the
+   * render, so a restore can tell the person moved on (#216 review).
+   */
+  const shownDoc = useRef<string | null>(null);
   /** The latest open wins: an older one that finishes later is dropped. */
   const serial = useRef(0);
   /** The person opened something: the first-place fallback stands down. */
   const acted = useRef(false);
 
+  /**
+   * Opens `id` in this window. "superseded" when a newer open replaced
+   * this one before it finished (#216 review): the caller must not act on
+   * what is on screen then.
+   */
   const openDocument = useCallback(
-    async (id: string): Promise<boolean> => {
+    async (id: string): Promise<OpenOutcome> => {
       serial.current += 1;
       const mine = serial.current;
       // A document created a moment ago is written first (`index.create`
@@ -203,17 +215,18 @@ export function DesktopShell(props: DesktopShellProps) {
       const result = await loadThrough(session, id);
       if (!result.ok) {
         // `already_open`: main brought the window that has it forward.
-        if (result.code !== "already_open" && mine === serial.current)
-          announce("Couldn't open that document.");
-        return false;
+        if (result.code === "already_open") return "already_open";
+        if (mine === serial.current) announce("Couldn't open that document.");
+        return mine === serial.current ? "failed" : "superseded";
       }
       // The editor opens its own handle on the same session; this one
       // goes once it has (release waits a second before closing).
       requestAnimationFrame(() => result.handle.release());
-      if (mine !== serial.current) return true;
+      if (mine !== serial.current) return "superseded";
       writeLastDoc(id);
+      shownDoc.current = id;
       setView({ kind: "doc", id });
-      return true;
+      return "opened";
     },
     [session, written],
   );
@@ -226,7 +239,7 @@ export function DesktopShell(props: DesktopShellProps) {
       const settled = () => cancelled || acted.current;
       for (const id of new Set([initialDocId, readLastDoc()])) {
         if (settled()) return;
-        if (id && (await openDocument(id))) return;
+        if (id && (await openDocument(id)) === "opened") return;
       }
       await loaded.catch(() => undefined);
       if (settled()) return;
@@ -258,7 +271,7 @@ export function DesktopShell(props: DesktopShellProps) {
       }
       if (narrow) setSidebarOpen(false);
       void openDocument(id).then((opened) => {
-        if (!opened) return;
+        if (opened !== "opened") return;
         // After an open, focus goes to the editor (UX §8.2).
         requestAnimationFrame(() =>
           requestAnimationFrame(() =>
@@ -410,6 +423,7 @@ export function DesktopShell(props: DesktopShellProps) {
       serial.current += 1;
       // A list opened from the keyboard takes focus.
       const focus = document.activeElement?.matches(":focus-visible") ?? false;
+      shownDoc.current = null;
       setView({ kind: "place", place, focus });
       if (narrow) setSidebarOpen(false);
     },
@@ -447,6 +461,20 @@ export function DesktopShell(props: DesktopShellProps) {
             docId={fileDialog.docId}
             title={fileDialog.title}
             onClose={() => setFileDialog(null)}
+            onRestore={({ date, json }) => {
+              const { docId, title } = fileDialog;
+              acted.current = true;
+              void import("./restore-version").then(({ restoreVersion }) =>
+                restoreVersion({
+                  docId,
+                  title,
+                  date,
+                  json,
+                  open: openDocument,
+                  isCurrent: () => shownDoc.current === docId,
+                }),
+              );
+            }}
           />
         ) : null}
       </LibraryProvider>
@@ -531,6 +559,16 @@ function useNativeMenu(
   }, [chrome, hasDoc, sidebarShown, canImport]);
 
   useEffect(() => (chrome ? installWheelTextSize() : undefined), [chrome]);
+  useEffect(
+    () =>
+      chrome
+        ? installSettingsKey(
+            () => chrome.openSettings(),
+            chrome.platform === "darwin",
+          )
+        : undefined,
+    [chrome],
+  );
 }
 
 function ShellLayout({
@@ -676,16 +714,20 @@ function MainArea({ view }: { view: DesktopView }): ReactNode {
               : "This document is in Trash. Restore it to keep editing."}
           </p>
         ) : null}
-        <PageFrame>
-          {({ readOnly, outlineOverlay }) => (
-            <DocumentEditor
-              key={view.id}
-              documentId={view.id}
-              readOnly={readOnly || trashed}
-              outlineOverlay={outlineOverlay}
-            />
-          )}
-        </PageFrame>
+        {/* Binds the editor to its document for Restore This Version
+            (`restore-version.ts`); `display: contents` keeps the layout. */}
+        <div className="dk-doc" data-document-id={view.id}>
+          <PageFrame>
+            {({ readOnly, outlineOverlay }) => (
+              <DocumentEditor
+                key={view.id}
+                documentId={view.id}
+                readOnly={readOnly || trashed}
+                outlineOverlay={outlineOverlay}
+              />
+            )}
+          </PageFrame>
+        </div>
       </>
     );
   }

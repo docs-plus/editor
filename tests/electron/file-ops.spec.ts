@@ -329,10 +329,29 @@ test("a document's daily snapshots open read-only", async () => {
   await expect(preview).not.toContainText("Words from today.");
   await expect(preview.locator("[contenteditable]")).toHaveCount(0);
   await shot(page, "files-snapshots");
-  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
   // The open document kept today's edit.
   await expect(page.locator(EDITOR).first()).toContainText("Words from today.");
+
+  // Restore This Version (P2.9b, UX §5.5): yesterday's content comes back
+  // as one edit, and the pill's Undo brings today's back in one step.
+  await rowMenu(page, doc?.id as string);
+  await page.getByRole("menuitem", { name: "Daily Snapshots…" }).click();
+  await expect(dialog.getByTestId("snapshot-preview")).toContainText(
+    "Words from yesterday.",
+  );
+  await dialog.getByRole("button", { name: "Restore This Version" }).click();
+  await expect(dialog).toBeHidden();
+  const editor = page.locator(EDITOR).first();
+  await expect(editor).not.toContainText("Words from today.");
+  await expect(editor).toContainText("Words from yesterday.");
+  const pill = page.locator("[data-status-pill]");
+  await expect(pill).toContainText(
+    "Restored “Snapshot me” to how it was yesterday.",
+  );
+  await pill.getByRole("button", { name: "Undo" }).click();
+  await expect(editor).toContainText("Words from today.");
 });
 
 /**
@@ -408,7 +427,7 @@ test("design screenshots", async () => {
   await page.getByRole("menuitem", { name: "Daily Snapshots…" }).click();
   await expect(page.getByTestId("snapshot-preview")).toContainText("Goals");
   await variants("files-snapshots");
-  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Cancel" }).click();
 
   const { md, docx } = fixtures();
   await stubOpen(theApp, [md, docx]);

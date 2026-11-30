@@ -90,6 +90,14 @@ export const oneOf = <const T extends readonly string[]>(
   return guard((value) => allowed.has(value));
 };
 
+/** One of a fixed list of numbers (a select's steps). */
+export const numberIn = <const T extends readonly number[]>(
+  values: T,
+): Guard<T[number]> => {
+  const allowed = new Set<unknown>(values);
+  return guard((value) => allowed.has(value));
+};
+
 export const opt = <T>(
   inner: Guard<T>,
 ): Guard<T | undefined> & { readonly optional: true } => {

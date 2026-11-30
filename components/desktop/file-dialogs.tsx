@@ -9,6 +9,7 @@
  *   "Restore This Version" joins it in P2.9b; the preview is a static
  *   render, never a second editor.
  */
+import type { JSONContent } from "@tiptap/core";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -115,11 +116,17 @@ export function SnapshotsDialog({
   docId,
   title,
   onClose,
+  onRestore,
 }: {
   files: DesktopFiles;
   docId: string;
   title: string;
   onClose: () => void;
+  /**
+   * Restore This Version (P2.9b, UX §5.5): the chosen day's content
+   * becomes the document's again, with Undo. The dialog closes first.
+   */
+  onRestore?: (day: { date: string; json: JSONContent }) => void;
 }) {
   const [days, setDays] = useState<SnapshotDay[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -234,9 +241,28 @@ export function SnapshotsDialog({
           TinyDocy keeps one snapshot a day for the last 7 days.
         </p>
         <DialogFooter className="lib-dialog-footer">
-          <Button autoFocus onClick={onClose}>
-            Close
-          </Button>
+          {onRestore ? (
+            <>
+              <Button variant="outline" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button
+                autoFocus
+                disabled={!current || !usable(current)}
+                onClick={() => {
+                  if (!current?.json || current.unchanged) return;
+                  onClose();
+                  onRestore({ date: current.date, json: current.json });
+                }}
+              >
+                Restore This Version
+              </Button>
+            </>
+          ) : (
+            <Button autoFocus onClick={onClose}>
+              Close
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

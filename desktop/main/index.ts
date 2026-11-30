@@ -19,7 +19,7 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 
-import { app, type BrowserWindow } from "electron";
+import { app, BrowserWindow, nativeTheme } from "electron";
 
 import { DEEP_LINK_SCHEME } from "../shared/app-identity";
 import { StorageClient } from "../storage/client";
@@ -38,11 +38,15 @@ import { electronFileOpsDeps } from "./file-ops-electron";
 import { installIpc } from "./ipc";
 import { type LaunchIntent, parseLaunchArgs, userArgs } from "./launch-args";
 import { AppMenu } from "./menu";
+import { menuTarget } from "./menu-target";
 import { PopupGuard } from "./popup-guard";
+import { PrefsStore } from "./prefs-store";
 import { QuitCoordinator } from "./quit-coordinator";
 import { FixedWindowLimiter } from "./rate-limit";
 import { OpenDocRegistry } from "./registry";
 import { hardenSession, openExternally } from "./session-hardening";
+import { createSettingsServices } from "./settings-services";
+import { SettingsWindow } from "./settings-window";
 import { installSpellcheckGuard } from "./spellcheck";
 import { StorageSupervisor } from "./storage-supervisor";
 import { testHooks } from "./test-hooks";
@@ -100,6 +104,8 @@ function start(): void {
 
   const appPath = app.getAppPath();
   const registry = new OpenDocRegistry();
+  /** The library opened read-only (too new, or a lock it can't write). */
+  let libraryReadOnly = false;
   let ready = false;
   const pending: Array<{ args: string[]; cwd: string }> = [];
 
@@ -111,6 +117,7 @@ function start(): void {
         { dir: libraryDir() },
         events,
       ).then((client) => {
+        libraryReadOnly = Boolean(client.status.readOnly);
         diagnostics.log("storage_started", {
           readyMs: Math.round(client.timings.readyMs),
           readOnly: client.status.readOnly ?? "no",
@@ -205,10 +212,43 @@ function start(): void {
     docOf: (windowId) => windows.docOf(windowId),
   };
 
+  // Settings (P2.9b): one window, main's preferences in `meta('prefs')`.
+  const settingsWindow = new SettingsWindow(appPath, {
+    zoomFactor: () => windows.zoomFactor(),
+    onNewDocument: (windowId) => handlers.forgetWindow(windowId),
+    onClosed: (windowId) => handlers.forgetWindow(windowId),
+  });
+  const prefs = new PrefsStore({
+    read: () => storage.call("readPrefs", {}),
+    write: async (json) => {
+      await storage.call("writePrefs", { json });
+    },
+    apply: (next) => {
+      nativeTheme.themeSource = next.appearance;
+      const factor = next.zoom / 100;
+      windows.setZoomFactor(factor);
+      settingsWindow.setZoomFactor(factor);
+      settingsWindow.setBackground(nativeTheme.shouldUseDarkColors);
+    },
+    broadcast: (next) => {
+      for (const id of windows.ids())
+        windows.get(id)?.webContents.send("prefs.changed", next);
+      settingsWindow.get()?.webContents.send("prefs.changed", next);
+    },
+    log: (event) => diagnostics.log(event),
+  });
+
   const popupGuard = new PopupGuard();
   const menu = new AppMenu({
-    focusedWindow: () => windows.latest(),
+    // Never a document behind a focused Settings window (#216 review).
+    focusedWindow: () =>
+      menuTarget(
+        BrowserWindow.getFocusedWindow(),
+        (id) => windows.isOurs(id),
+        () => windows.latest(),
+      ),
     newWindow: () => windows.create(null),
+    openSettings: () => settingsWindow.open(),
   });
 
   const files = createFileOps(
@@ -235,10 +275,20 @@ function start(): void {
     onFlushed: (windowId, requestId) =>
       quit.confirmFlushed(windowId, requestId),
     onMenuState: (windowId, state) => menu.setState(windowId, state),
+    settings: createSettingsServices({
+      call: storage.call,
+      libraryDir,
+      readOnly: () => libraryReadOnly || storage.state === "degraded",
+      prefs,
+      openSettings: (pane) => settingsWindow.open(pane),
+      log: (event) => diagnostics.log(event),
+    }),
     popupMenu: (windowId, x, y) => {
       const window = windows.get(windowId);
+      // The page sends CSS px; the menu pops in window points (zoom).
+      const zoom = windows.zoomFactor();
       if (window && popupGuard.allow(windowId, window.isFocused()))
-        menu.popup(window, x, y);
+        menu.popup(window, Math.round(x * zoom), Math.round(y * zoom));
       else diagnostics.log("popup_refused");
     },
     log: (event, fields) => diagnostics.log(event, fields),
@@ -406,8 +456,12 @@ function start(): void {
     });
     hardenSession();
     menu.install();
-    installIpc(handlers, windows);
+    installIpc(handlers, {
+      windows,
+      isSettings: (windowId) => settingsWindow.isOurs(windowId),
+    });
     const storageReady = storage.start();
+    void storageReady.then(() => prefs.load());
     if (app.isPackaged && process.platform === "win32")
       // `"…\TinyDocy.exe" -- "%1"`: the link is always last and after
       // `--`, so it can never be read as a switch (SEC-001).
