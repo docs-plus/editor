@@ -56,6 +56,7 @@ export const CHOICE_SLOTS = {
   spellcheck: "ui",
   smartQuotes: "ui",
   rememberPlace: "ui",
+  markdownPasteHint: "ui", // the one-time Markdown paste hint (P2.12)
 } as const satisfies Record<string, "choices" | "ui">;
 
 export type ChoiceSlot = keyof typeof CHOICE_SLOTS;
