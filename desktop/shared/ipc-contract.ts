@@ -100,7 +100,16 @@ const docTag = obj({ docId: safeId, tagId: safeId });
  *
  * New rows a renderer creates carry UUIDs it minted (the port answers
  * synchronously); a renderer never picks a `kind` (templates) or a
- * `schema`. Rows it acts on may have any engine id ({@link safeId}).
+ * `schema`. Rows it acts on may have any engine id ({@link safeId}): that
+ * is the engine's own bound, safe in SQL, file names and logs, and the
+ * shared `LibraryIndex` contract's fixtures use such ids.
+ *
+ * Opening stays UUID-only (`doc.*`, `app.openWindow`): an opened id
+ * becomes a window, a deep link (`tinydocy://local/<uuid>`, which
+ * `launch-args.ts` accepts only as a UUID) and, with P2.8, a mirror file
+ * name. Every document anything creates in a real library is a UUID
+ * (`createDoc` mints one, the port mints one, a backup restore keeps the
+ * backup's), so no openable row is left out.
  */
 const libraryCalls = {
   "index.sidebar": { req: empty, res: null as unknown },
