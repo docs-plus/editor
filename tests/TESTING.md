@@ -752,7 +752,21 @@ Each client gets a unique identity token (`load-client-{i}-{docId}`).
   workflow file. Each workflow needs a read-only default token, explicit
   per-job permissions, `persist-credentials: false` on checkout, and actions
   pinned to commit SHAs. Every job in a workflow that runs on `pull_request`
-  or `merge_group` must have explicit read-only permissions.
+  or `merge_group` must have explicit read-only permissions. A job that uses
+  `secrets.*` (other than the job token) must name an environment, and a job
+  that uses secrets or names an environment must install nothing: no
+  `bun install`, `bunx`, `npm`, package managers or `setup-*` actions (plan
+  P3.1).
+- **Desktop release:** `tests/unit/ci/release-desktop-workflow.test.ts` (Q12)
+  checks that `desktop-v*` tags start only `release-desktop.yml` and web
+  `v*` tags only `release.yml`, with a matcher for GitHub's tag filters; that
+  the signing job alone holds secrets, in the `desktop-release` environment,
+  for tag runs only; and runs the workflow's version and signing-credential
+  scripts (a malformed tag fails; no credentials reads "unsigned"; set
+  credentials fail closed until P3.2's steps exist).
+  `scripts/desktop-sbom.ts` (CycloneDX from `bun.lock`) and
+  `scripts/sha256-manifest.ts` (the renderer manifest) have unit tests in
+  `tests/unit/scripts/`.
 
 ## Generated fixtures and the nightly streak
 

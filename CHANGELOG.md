@@ -9,6 +9,36 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop release workflow (P3.1)
+
+#### Added
+
+- **CI:** `.github/workflows/release-desktop.yml` builds the desktop
+  installers for a `desktop-vX.Y.Z[-beta.N|-internal.N]` tag on `main`.
+  The renderer is exported once on Linux with a SHA-256 manifest that each
+  package leg (macOS arm64 and x64 DMGs, Windows NSIS, Linux deb and
+  AppImage) checks before staging; the tag names the app version. Builds
+  run with no secrets. A signing job in the `desktop-release` environment
+  (owner approval) installs and checks out nothing; until signing lands
+  (P3.2) it passes the files on and the run says "unsigned", and it fails
+  closed if credentials are set before the signing steps exist. Tag runs
+  attest build provenance and the SBOM (`actions/attest-build-provenance`,
+  `actions/attest-sbom`). A manual run is a dry run: version
+  `0.0.0-dryrun.<run>`, unsigned, no environment, no attestations.
+- **Supply chain:** `scripts/desktop-sbom.ts` writes a CycloneDX 1.6 SBOM
+  from `bun.lock` (the production dependency closure plus the Electron
+  runtime, with `bun patch` files noted); `scripts/sha256-manifest.ts`
+  writes and checks `sha256sum`-format folder manifests.
+- **Tests:** a job that uses secrets must name an environment and install
+  nothing (`workflow-permissions.test.ts`), and
+  `release-desktop-workflow.test.ts` pins that `desktop-v*` tags never
+  start the web release and `v*` tags never start the desktop release.
+
+**Deploy:** none for the web app. Before the first desktop tag, the owner
+creates the `desktop-release` environment (required reviewer: the owner)
+and a tag ruleset that lets only the owner create, update or delete
+`desktop-v*` tags.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
