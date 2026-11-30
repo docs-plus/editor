@@ -230,9 +230,10 @@ async function captureRowMenus(
 }
 
 /**
- * Every surface's strings: the page itself and each row menu, popover and
- * submenu at a wide and a narrow width (where the collapse ladder's menus
- * show), the palette, the "/" menu, the selection bubble and the find bar.
+ * Every surface's strings: the page itself, the tab strip and the outline,
+ * each row menu, popover and submenu at a wide and a narrow width (where
+ * the collapse ladder's menus show), the palette, the "/" menu, the
+ * selection bubble and the find bar.
  */
 export async function captureSurfaces(
   page: Page,
@@ -245,6 +246,9 @@ export async function captureSurfaces(
     timeout: 15_000,
   });
   out.page = await collectStable(page, "body");
+  out.tabs = await collectStable(page, '[role="tablist"]');
+  await expect(page.locator(".outline-panel")).toBeVisible();
+  out.outline = await collectStable(page, ".outline-panel");
   await captureRowMenus(page, "row", out);
   await page.setViewportSize({ width: 820, height: 900 });
   await caretInLastParagraph(page);

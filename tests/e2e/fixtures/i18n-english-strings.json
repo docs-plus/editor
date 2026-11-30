@@ -73,6 +73,31 @@
     "title:Recently closed",
     "title:Regenerate content"
   ],
+  "tabs": [
+    "aria-label:Close Doc",
+    "aria-label:Close all tabs",
+    "aria-label:Document tabs",
+    "aria-label:New tab (⌘T)",
+    "aria-label:Recently closed",
+    "aria-label:Regenerate content",
+    "aria-roledescription:sortable",
+    "text:Doc",
+    "text:Playground",
+    "text:To pick up a draggable item, press the space bar. While dragging, use the arrow keys to move the item. Press space again to drop the item in its new position, or press escape to cancel.",
+    "title:Close all tabs",
+    "title:New tab (⌘T)",
+    "title:Recently closed",
+    "title:Regenerate content"
+  ],
+  "outline": [
+    "aria-label:Document outline",
+    "aria-label:Drag to reorder",
+    "aria-roledescription:sortable",
+    "text:Doc",
+    "text:Outline",
+    "text:Part",
+    "text:To pick up a draggable item, press the space bar. While dragging, use the arrow keys to move the item. Press space again to drop the item in its new position, or press escape to cancel."
+  ],
   "row-1": [
     "aria-label:Text style",
     "text:Bullet list",
