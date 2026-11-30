@@ -218,7 +218,8 @@ describe("going live", () => {
     expect(begun.value.documentName).toMatch(/^share:[0-9a-f-]{36}$/);
     const row = library.getRemote(id);
     expect(row?.status).toBe("pending");
-    expect(await shares.links(id)).toMatchObject({ ok: true });
+    // No link exists while pending.
+    expect(await shares.links(id)).toEqual({ ok: false, code: "not_found" });
 
     // Not stored yet: commit waits, then reports offline, still pending.
     expect(await shares.commit(id)).toEqual({ ok: false, code: "offline" });
@@ -350,6 +351,48 @@ describe("going live", () => {
   });
 });
 
+describe("never losing an owner secret (#304 review)", () => {
+  test("a commit that loses the network after the server committed keeps the row pending", async () => {
+    const shares = service();
+    const { id } = library.createDoc();
+    await shares.begin(id);
+    const shareId = library.getRemote(id)?.shareId ?? "";
+    recordShareStored(db, shareId, 10);
+    for (const mode of ["throw", "html"] as const) {
+      const down = service({
+        fetch: async () => {
+          if (mode === "throw")
+            throw new Error("net::ERR_INTERNET_DISCONNECTED");
+          return new Response("<html>portal</html>", {
+            headers: { "content-type": "text/html" },
+          });
+        },
+      });
+      const result = await down.commit(id);
+      expect(result.ok).toBe(false);
+      expect(library.getRemote(id)?.status).toBe("pending");
+      expect(library.remoteSecrets(id)?.owner).not.toBeNull();
+      // Cancel can't reach the server either: the row stays for later.
+      expect(await down.cancel(id)).toBe(false);
+      expect(library.getRemote(id)?.status).toBe("pending");
+    }
+    // Back online: the next start stops it with the kept secret.
+    expect(await shares.recoverPending()).toBe(1);
+    expect(getShare(db, shareId)?.status).toBe("ended");
+    expect(library.getRemote(id)).toBeNull();
+  });
+
+  test("two begins for one document create one share", async () => {
+    const shares = service();
+    const { id } = library.createDoc();
+    const [a, b] = await Promise.all([shares.begin(id), shares.begin(id)]);
+    expect([a.ok, b.ok].sort()).toEqual([false, true]);
+    expect(db.query("SELECT COUNT(*) AS n FROM shares").get()).toEqual({
+      n: 1,
+    });
+  });
+});
+
 describe("managing a share", () => {
   async function live() {
     const shares = service();
@@ -360,16 +403,58 @@ describe("managing a share", () => {
     return { shares, id, shareId: library.getRemote(id)?.shareId ?? "" };
   }
 
-  test("Reset link: a new share id and secrets; the old link ends", async () => {
+  test("Reset link: a new pending share that goes live through the upload; the old link ends", async () => {
     const { shares, id, shareId } = await live();
     const before = await shares.links(id);
     const reset = await shares.resetLink(id);
     if (!reset.ok) throw new Error(reset.code);
-    expect(reset.value.shareId).not.toBe(shareId);
+    const next = library.getRemote(id);
+    expect(next?.shareId).not.toBe(shareId);
+    expect(next?.status).toBe("pending");
+    expect(reset.value.documentName).toBe(`share:${next?.shareId}`);
     expect(getShare(db, shareId)?.status).toBe("ended");
+    // No links, and no second reset or view-only, until it commits.
+    expect(await shares.links(id)).toEqual({ ok: false, code: "not_found" });
+    expect(await shares.resetLink(id)).toEqual({
+      ok: false,
+      code: "forbidden",
+    });
+    expect(await shares.makeViewOnly(id)).toEqual({
+      ok: false,
+      code: "forbidden",
+    });
+    recordShareStored(db, next?.shareId ?? "", 10);
+    expect((await shares.commit(id)).ok).toBe(true);
     const after = await shares.links(id);
     expect(JSON.stringify(after)).not.toBe(JSON.stringify(before));
-    expect(library.getRemote(id)?.shareId).toBe(reset.value.shareId);
+  });
+
+  test("a reset whose new share can't be recorded deletes it at once", async () => {
+    const { shares, id } = await live();
+    const real = library.putRemote.bind(library);
+    library.putRemote = () => {
+      throw Object.assign(new Error("disk"), { code: "disk_full" });
+    };
+    try {
+      expect(await shares.resetLink(id)).toEqual({
+        ok: false,
+        code: "server_error",
+      });
+    } finally {
+      library.putRemote = real;
+    }
+    const all = db.query("SELECT status FROM shares").all() as {
+      status: string;
+    }[];
+    // The old share ended with the reset; the new one was deleted.
+    expect(all.every((row) => row.status === "ended")).toBe(true);
+  });
+
+  test("a view-only share hands out the view link alone", async () => {
+    const { shares, id } = await live();
+    await shares.makeViewOnly(id);
+    const links = await shares.links(id);
+    expect(links.ok && links.value.map((link) => link.role)).toEqual(["view"]);
   });
 
   test("Make view-only keeps the share and marks it view-only", async () => {

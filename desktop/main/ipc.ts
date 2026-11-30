@@ -40,17 +40,26 @@ export type AppWindows = {
 /** CSP violations the preload reports, for diagnostics (directive only). */
 export const CSP_REPORT_CHANNEL = "diag.csp";
 
+/** Why a sender was refused, for the diagnostics line (never a URL). */
+export type RefusedSender =
+  | "no_frame"
+  | "subframe"
+  | "no_window"
+  | "unknown_window"
+  | "not_app_url";
+
 function trustedSender(
   event: {
     sender: Electron.WebContents;
     senderFrame: Electron.WebFrameMain | null;
   },
   app: AppWindows,
-): { windowId: number; kind: SenderKind } | null {
+): { windowId: number; kind: SenderKind } | { refused: RefusedSender } {
   const frame = event.senderFrame;
-  if (!frame || frame.parent !== null) return null;
+  if (!frame) return { refused: "no_frame" };
+  if (frame.parent !== null) return { refused: "subframe" };
   const window = BrowserWindow.fromWebContents(event.sender);
-  if (!window) return null;
+  if (!window) return { refused: "no_window" };
   const kind: SenderKind | null = app.windows.isOurs(window.id)
     ? "document"
     : app.isSettings(window.id)
@@ -58,7 +67,8 @@ function trustedSender(
       : app.isConsent?.(window.id)
         ? "consent"
         : null;
-  if (!kind || !isAppUrl(frame.url)) return null;
+  if (!kind) return { refused: "unknown_window" };
+  if (!isAppUrl(frame.url)) return { refused: "not_app_url" };
   return { windowId: window.id, kind };
 }
 
@@ -67,8 +77,12 @@ export function installIpc(handlers: DocHandlers, app: AppWindows): void {
   for (const channel of CALL_CHANNELS) {
     ipcMain.handle(channel, (event: IpcMainInvokeEvent, raw: unknown) => {
       const sender = trustedSender(event, app);
-      if (sender === null || !senderMayCall(sender.kind, channel, raw)) {
-        diagnostics.log("sender_refused", { channel });
+      if ("refused" in sender) {
+        diagnostics.log("sender_refused", { channel, reason: sender.refused });
+        return fail("forbidden");
+      }
+      if (!senderMayCall(sender.kind, channel, raw)) {
+        diagnostics.log("sender_refused", { channel, reason: "channel" });
         return fail("forbidden");
       }
       if (!limits.allow(sender.windowId, channel)) {
@@ -86,8 +100,9 @@ export function installIpc(handlers: DocHandlers, app: AppWindows): void {
   ipcMain.on(
     CSP_REPORT_CHANNEL,
     (event, directive: unknown, scheme: unknown) => {
-      const windowId = trustedSender(event, app)?.windowId ?? null;
-      if (windowId === null) return;
+      const sender = trustedSender(event, app);
+      if ("refused" in sender) return;
+      const windowId = sender.windowId;
       const verdict = cspReports.take(windowId);
       if (verdict === "first_drop")
         diagnostics.log("csp_reports_dropped", { window: windowId });

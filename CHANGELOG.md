@@ -28,9 +28,16 @@ since the previous tag.
       server mints it, before anything uploads.
     - It goes live only once the server reports it committed.
     - Cancel, and the next start after a quit or crash, stop a pending
-      share on the server, so nothing is published.
-    - Reset link, Make view-only, Stop sharing (refused offline) and
-      Stop syncing here.
+      share on the server, so nothing is published. The row (and its
+      owner secret) goes only once the server confirms; a commit or
+      cancel that can't reach the server leaves it pending for the next
+      try.
+    - One begin or reset at a time per document; a second start from the
+      same window is refused while the first asks.
+    - Reset link (sealed first, recorded pending, live through the
+      upload and commit like a first share), Make view-only, Stop
+      sharing (refused offline) and Stop syncing here. Links only once
+      live; a view-only share hands out the view link alone.
     - An HTML answer or a TLS error is `captive`, never a refusal.
   - `share.*` IPC channels: document windows only, holder-checked,
     30 calls per 10 s per window, and never an owner secret.

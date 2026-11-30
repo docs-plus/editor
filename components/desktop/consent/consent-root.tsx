@@ -53,7 +53,8 @@ export function ConsentRoot() {
 
   useEffect(() => {
     if (!bridge) return;
-    const offAppearance = installAppearanceSync(bridge);
+    // Paint main's theme only: this window may not write preferences.
+    const offAppearance = installAppearanceSync(bridge, { follow: true });
     void bridge.invoke("consent.info", {}).then((result) => {
       if (!result.ok) return;
       setDetails(result.value);

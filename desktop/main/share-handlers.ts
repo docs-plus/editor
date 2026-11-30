@@ -25,7 +25,7 @@
 import { CARET_COLORS } from "@/lib/identity-rules";
 import type { ShareResult } from "@/lib/platform/share-service";
 
-import { type ErrorCode, fail, type IpcResult, ok } from "../shared/errors";
+import { fail, type IpcResult, ok } from "../shared/errors";
 import type {
   CallArgs,
   ConsentDetails,
@@ -34,7 +34,7 @@ import type {
   ShareStateValue,
 } from "../shared/ipc-contract";
 import type { SafeFields } from "./diagnostics";
-import type { StorageCall } from "./doc-handlers";
+import { errorCodeOf, type StorageCall } from "./doc-handlers";
 import { parseIdentityJson, validIdentity } from "./identity-handlers";
 import { FixedWindowLimiter } from "./rate-limit";
 import type { OpenDocRegistry } from "./registry";
@@ -149,12 +149,7 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
     try {
       return await run();
     } catch (error) {
-      const code = (error as { code?: unknown } | null)?.code;
-      return fail(
-        typeof code === "string" && code === "secrets_unavailable"
-          ? "secrets_unavailable"
-          : ((code as ErrorCode | undefined) ?? "library_unavailable"),
-      );
+      return fail(errorCodeOf(error));
     }
   };
 
@@ -210,11 +205,14 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
       const refused = gate(windowId, args.docId);
       if (refused) return refused;
       if (asking.has(windowId)) return fail("forbidden");
+      // Taken before the first await: a second start from this window,
+      // while this one reads storage or waits on consent, is refused.
+      asking.add(windowId);
       type Started = {
         started: boolean;
         connection: ShareConnectionValue | null;
       };
-      return settle<Started>(async () => {
+      const result = settle<Started>(async () => {
         if (await deps.call("getRemote", { docId: args.docId }))
           return fail("forbidden");
         const server = await deps.service.info();
@@ -235,7 +233,6 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
           protection: deps.protection(),
         };
         let accepted = false;
-        asking.add(windowId);
         try {
           await deps.askConsent(windowId, details, async (answer) => {
             if (!answer.accept) return ok(null);
@@ -249,6 +246,7 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
             return moved;
           });
         } finally {
+          // Begin (below) has its own per-document lock in the service.
           asking.delete(windowId);
         }
         if (!accepted) {
@@ -261,6 +259,11 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
           connection,
         }));
       });
+      try {
+        return await result;
+      } finally {
+        asking.delete(windowId);
+      }
     },
 
     commit: byDoc(async (docId) =>
@@ -295,10 +298,9 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
     connection: byDoc(async (docId) =>
       fromShare(await deps.service.connection(docId), (value) => value),
     ),
+    // The new share is pending: the window uploads and commits it (P4.4b).
     reset: byDoc(async (docId) =>
-      fromShare(await deps.service.resetLink(docId), (record) => ({
-        shareId: record.shareId,
-      })),
+      fromShare(await deps.service.resetLink(docId), (value) => value),
     ),
     viewOnly: byDoc(async (docId) =>
       fromShare(await deps.service.makeViewOnly(docId), () => null),

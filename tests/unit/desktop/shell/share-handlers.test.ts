@@ -215,6 +215,19 @@ describe("consent first", () => {
     expect(begun).toEqual([]);
   });
 
+  test("a second start from the window while the first asks is refused at once", async () => {
+    const { handlers, begun } = setup({
+      answers: [{ accept: true, name: "Ana" }],
+    });
+    const [first, second] = await Promise.all([
+      handlers.start(WINDOW, { docId: DOC }),
+      handlers.start(WINDOW, { docId: DOC }),
+    ]);
+    expect(first).toMatchObject({ ok: true, value: { started: true } });
+    expect(second).toMatchObject({ ok: false, error: { code: "forbidden" } });
+    expect(begun).toEqual([DOC]);
+  });
+
   test("only the open consent window may read or answer", async () => {
     const broker = new ConsentBroker();
     expect(broker.info(CONSENT_WINDOW)).toMatchObject({ ok: false });

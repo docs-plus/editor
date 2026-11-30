@@ -17,8 +17,10 @@
  *    `committed`, and only then turns the row `live`: the link exists from
  *    here on.
  * 4. `cancel` (Cancel, a failed upload, the window closing) and
- *    `recoverPending` (start and quit) stop the pending share with the
- *    owner token and delete the row. Nothing is ever published either way.
+ *    `recoverPending` (at start-up) stop the pending share with the owner
+ *    token, and delete the row only once the server confirms. Nothing is
+ *    ever published either way; an unreachable server leaves the row (and
+ *    its owner secret) pending for the next try.
  *
  * **Errors** carry a `ShareErrorCode`, never a token or a body. An answer
  * that isn't JSON (a captive portal's login page) or a TLS failure is
@@ -36,7 +38,7 @@ import type {
   ShareServerInfo,
 } from "@/lib/platform/share-service";
 import { formatLinkFragment } from "@/lib/sharing/link";
-import { shareDocumentName } from "@/lib/sharing/share-name";
+import { isShareId, shareDocumentName } from "@/lib/sharing/share-name";
 
 import type { SafeFields } from "./diagnostics";
 import type { StorageCall } from "./doc-handlers";
@@ -122,6 +124,8 @@ export function createShareService(deps: ShareServiceDeps) {
         body:
           options.body === undefined ? undefined : JSON.stringify(options.body),
         redirect: "error",
+        credentials: "omit",
+        cache: "no-store",
         signal: AbortSignal.timeout(SHARE_REQUEST_TIMEOUT_MS),
       });
     } catch (error) {
@@ -182,17 +186,58 @@ export function createShareService(deps: ShareServiceDeps) {
 
   const remoteOf = (docId: string) => deps.call("getRemote", { docId });
 
-  return {
-    info,
+  /** One begin at a time per document (two windows, or a double click). */
+  const busy = new Set<string>();
 
-    /**
-     * Step 1: a pending share for `docId`. The caller (IPC) has checked the
-     * window holds the document and the person confirmed in the consent
-     * window. Refused while the document already has a share. The pending
-     * row, with the sealed secrets, is written before anything uploads, so
-     * a crash never loses the owner secret (`recoverPending`).
-     */
-    async begin(docId: string): Promise<ShareResult<ShareConnection>> {
+  /** Codes after which the server may still have done what was asked. */
+  const RETRYABLE: ReadonlySet<ShareErrorCode> = new Set([
+    "offline",
+    "captive",
+    "rate_limited",
+    "server_error",
+  ]);
+
+  /**
+   * Records a minted share as pending with its sealed secrets; if that
+   * fails, takes the share back while the owner secret is still here.
+   */
+  async function recordPending(
+    docId: string,
+    shareId: string,
+    keys: ShareKeys,
+    sealed: { edit: Uint8Array; owner: Uint8Array },
+  ): Promise<ShareResult<null>> {
+    try {
+      await deps.call("putRemote", {
+        docId,
+        server: deps.server,
+        shareId,
+        role: "edit",
+        status: "pending",
+        statusReason: null,
+        secrets: { edit: sealed.edit, view: null, owner: sealed.owner },
+      });
+      return ok(null);
+    } catch {
+      await request("DELETE", `/api/shares/${shareId}`, {
+        token: keys.ownerToken,
+      });
+      return fail("server_error");
+    }
+  }
+
+  /**
+   * Step 1: a pending share for `docId`. The caller (IPC) has checked the
+   * window holds the document and the person confirmed in the consent
+   * window. Refused while the document already has a share or a begin is
+   * running. Secrets are sealed before the server is asked, and the
+   * pending row written before anything uploads, so a crash never loses
+   * the owner secret (`recoverPending`).
+   */
+  async function begin(docId: string): Promise<ShareResult<ShareConnection>> {
+    if (busy.has(docId)) return fail("forbidden");
+    busy.add(docId);
+    try {
       if (await remoteOf(docId)) return fail("forbidden");
       const server = await info();
       if (!server.ok) return server;
@@ -200,10 +245,8 @@ export function createShareService(deps: ShareServiceDeps) {
       if (server.value.minClientSchema > deps.schema)
         return fail("client_outdated");
       const keys = makeKeys();
-      // Sealed first: no share is created that couldn't be recorded.
-      const secrets = {
+      const sealed = {
         edit: deps.sealer.seal(keys.e),
-        view: null,
         owner: deps.sealer.seal(keys.owner),
       };
       const { lineage } = await deps.call("docIdentity", { docId });
@@ -212,24 +255,10 @@ export function createShareService(deps: ShareServiceDeps) {
       });
       if (!created.ok) return created;
       const shareId = created.value.share_id;
-      if (typeof shareId !== "string") return fail("server_error");
-      try {
-        await deps.call("putRemote", {
-          docId,
-          server: deps.server,
-          shareId,
-          role: "edit",
-          status: "pending",
-          statusReason: null,
-          secrets,
-        });
-      } catch {
-        // Not recorded: take the share back now, while the secret is here.
-        await request("DELETE", `/api/shares/${shareId}`, {
-          token: keys.ownerToken,
-        });
+      if (typeof shareId !== "string" || !isShareId(shareId))
         return fail("server_error");
-      }
+      const recorded = await recordPending(docId, shareId, keys, sealed);
+      if (!recorded.ok) return recorded;
       log("share_begun");
       return ok({
         server: deps.server,
@@ -237,126 +266,184 @@ export function createShareService(deps: ShareServiceDeps) {
         role: "edit",
         token: keys.authEdit,
       });
-    },
+    } finally {
+      busy.delete(docId);
+    }
+  }
 
-    /** Step 3: waits for the server to report committed, then goes live. */
-    async commit(docId: string): Promise<ShareResult<ShareRecord>> {
-      const stored = await storedKeys(docId);
-      if (stored?.row.status !== "pending" || !stored.owner)
-        return fail("not_found");
-      const ownerToken = linkSecret(stored.owner);
-      const polls = deps.commitPolls ?? COMMIT_POLLS;
-      for (let poll = 0; poll < polls; poll++) {
-        const status = await request(
-          "GET",
-          `/api/shares/${stored.row.shareId}/status`,
-          { token: ownerToken },
-        );
-        if (!status.ok && status.code !== "rate_limited") {
-          await this.cancel(docId);
-          return status;
-        }
-        if (status.ok && status.value.status === "ended") {
-          await deps.call("deleteRemote", { docId });
-          return fail("sharing_stopped");
-        }
-        if (status.ok && status.value.status === "committed") {
-          await deps.call("setRemoteStatus", {
-            docId,
-            status: "live",
-            statusReason: null,
-          });
-          log("share_committed");
-          return ok({
-            docId,
-            server: stored.row.server,
-            shareId: stored.row.shareId,
-            role: "edit",
-            owner: true,
-          });
-        }
-        await sleep(COMMIT_POLL_MS);
-      }
-      return fail("offline");
-    },
-
-    /**
-     * Step 4 (Cancel, a failed upload, a closed window): stops the pending
-     * share on the server, then forgets it. Never touches a committed one.
-     */
-    async cancel(docId: string): Promise<void> {
-      const stored = await storedKeys(docId);
-      if (stored?.row.status !== "pending") return;
-      if (stored.owner)
-        await request("DELETE", `/api/shares/${stored.row.shareId}`, {
-          token: linkSecret(stored.owner),
-        });
-      await deps.call("deleteRemote", { docId });
-      log("share_cancelled");
-    },
-
-    /**
-     * At start, and before quit: every pending share is stopped and
-     * forgotten. A share the app quit or crashed during is never published
-     * (plan §5.4), even if the server committed it meanwhile.
-     */
-    async recoverPending(): Promise<number> {
-      const rows = (await deps.call("listRemotes", {})).filter(
-        (row) => row.status === "pending",
-      );
-      for (const row of rows) await this.cancel(row.docId);
-      return rows.length;
-    },
-
-    /** What the holder window connects with (P4.4b). */
-    async connection(docId: string): Promise<ShareResult<ShareConnection>> {
-      const stored = await storedKeys(docId);
-      if (!stored) return fail("not_found");
-      const { row } = stored;
-      const documentName = shareDocumentName(row.shareId);
-      if (row.role === "edit" && stored.e)
-        return ok({
-          server: row.server,
-          documentName,
-          role: "edit",
-          token: authEditFrom(stored.e),
-        });
-      // A view joiner holds only `view`: `auth_view = HKDF(view, …)`.
-      if (stored.view)
-        return ok({
-          server: row.server,
-          documentName,
-          role: "view",
-          token: authViewFrom(stored.view),
-        });
+  /**
+   * Step 3: waits for the server to report committed, then goes live.
+   * Retryable failures (offline, a portal, busy, a server error) keep
+   * polling and, if they last, answer with the row still pending: the
+   * server may already have committed it, and only the owner secret in
+   * that row can stop it. Only an answer that the share is gone deletes it.
+   */
+  async function commit(docId: string): Promise<ShareResult<ShareRecord>> {
+    const stored = await storedKeys(docId);
+    if (stored?.row.status !== "pending" || !stored.owner)
       return fail("not_found");
-    },
-
-    /** The edit link and the view link derived from it; view only for a viewer. */
-    async links(docId: string): Promise<ShareResult<ShareLink[]>> {
-      const stored = await storedKeys(docId);
-      if (!stored) return fail("not_found");
-      const base = `https://${deps.linkHost}/s/${stored.row.shareId}#`;
-      const view = stored.view ?? (stored.e ? viewFrom(stored.e) : null);
-      const links: ShareLink[] = [];
-      if (stored.row.role === "edit" && stored.e)
-        links.push({
+    const ownerToken = linkSecret(stored.owner);
+    const polls = deps.commitPolls ?? COMMIT_POLLS;
+    let last: ShareErrorCode = "offline";
+    for (let poll = 0; poll < polls; poll++) {
+      const status = await request(
+        "GET",
+        `/api/shares/${stored.row.shareId}/status`,
+        { token: ownerToken },
+      );
+      if (!status.ok && !RETRYABLE.has(status.code)) {
+        // Not found or refused: the share is gone, nothing to keep.
+        await deps.call("deleteRemote", { docId });
+        return status;
+      }
+      if (!status.ok) last = status.code;
+      if (status.ok && status.value.status === "ended") {
+        await deps.call("deleteRemote", { docId });
+        return fail("sharing_stopped");
+      }
+      if (status.ok && status.value.status === "committed") {
+        await deps.call("setRemoteStatus", {
+          docId,
+          status: "live",
+          statusReason: null,
+        });
+        log("share_committed");
+        return ok({
+          docId,
+          server: stored.row.server,
+          shareId: stored.row.shareId,
           role: "edit",
-          url: base + formatLinkFragment("edit", linkSecret(stored.e)),
+          owner: true,
         });
-      if (view)
-        links.push({
-          role: "view",
-          url: base + formatLinkFragment("view", linkSecret(view)),
-        });
-      return links.length > 0 ? ok(links) : fail("not_found");
-    },
+      }
+      await sleep(COMMIT_POLL_MS);
+    }
+    return fail(last);
+  }
 
-    /** Reset link: new secrets and a new share id; both links change. Owner only. */
-    async resetLink(docId: string): Promise<ShareResult<ShareRecord>> {
-      const stored = await storedKeys(docId);
+  /**
+   * Step 4 (Cancel, a failed upload, a closed window) and start-up
+   * recovery: stops the pending share on the server, then forgets it, but
+   * only once the server confirms it is gone (stopped, ended or unknown).
+   * On any other failure the pending row stays for the next attempt, with
+   * the owner secret. Never touches a committed share.
+   */
+  async function cancel(docId: string): Promise<boolean> {
+    const stored = await storedKeys(docId);
+    if (stored?.row.status !== "pending") return false;
+    if (stored.owner) {
+      const stopped = await request(
+        "DELETE",
+        `/api/shares/${stored.row.shareId}`,
+        { token: linkSecret(stored.owner) },
+      );
+      if (
+        !stopped.ok &&
+        stopped.code !== "not_found" &&
+        stopped.code !== "sharing_stopped"
+      )
+        return false;
+    }
+    await deps.call("deleteRemote", { docId });
+    log("share_cancelled");
+    return true;
+  }
+
+  /**
+   * At start-up: every pending share is stopped and forgotten. A share the
+   * app quit or crashed during is never published (plan §5.4), even if the
+   * server committed it meanwhile. Returns how many were cleared; one the
+   * server can't be reached for stays pending until the next start.
+   */
+  async function recoverPending(): Promise<number> {
+    const rows = (await deps.call("listRemotes", {})).filter(
+      (row) => row.status === "pending",
+    );
+    let cleared = 0;
+    for (const row of rows) if (await cancel(row.docId)) cleared += 1;
+    return cleared;
+  }
+
+  /** What the holder window connects with: a pending share's upload, or a live one. */
+  async function connection(
+    docId: string,
+  ): Promise<ShareResult<ShareConnection>> {
+    const stored = await storedKeys(docId);
+    if (!stored) return fail("not_found");
+    const { row } = stored;
+    const documentName = shareDocumentName(row.shareId);
+    if (row.role === "edit" && stored.e)
+      return ok({
+        server: row.server,
+        documentName,
+        role: "edit",
+        token: authEditFrom(stored.e),
+      });
+    // A view joiner holds only `view`: `auth_view = HKDF(view, …)`.
+    if (stored.view)
+      return ok({
+        server: row.server,
+        documentName,
+        role: "view",
+        token: authViewFrom(stored.view),
+      });
+    return fail("not_found");
+  }
+
+  /**
+   * The links to copy, only once the share is live (never while pending):
+   * the edit link and the view link derived from it, or the view link
+   * alone for a viewer or a share made view-only.
+   */
+  async function links(docId: string): Promise<ShareResult<ShareLink[]>> {
+    const stored = await storedKeys(docId);
+    if (!stored || stored.row.status === "pending") return fail("not_found");
+    const base = `https://${deps.linkHost}/s/${stored.row.shareId}#`;
+    const view = stored.view ?? (stored.e ? viewFrom(stored.e) : null);
+    const result: ShareLink[] = [];
+    if (
+      stored.row.role === "edit" &&
+      stored.row.status !== "view_only" &&
+      stored.e
+    )
+      result.push({
+        role: "edit",
+        url: base + formatLinkFragment("edit", linkSecret(stored.e)),
+      });
+    if (view)
+      result.push({
+        role: "view",
+        url: base + formatLinkFragment("view", linkSecret(view)),
+      });
+    return result.length > 0 ? ok(result) : fail("not_found");
+  }
+
+  /** The stored share with its owner secret, unless it is still pending. */
+  async function owned(docId: string) {
+    const stored = await storedKeys(docId);
+    return stored?.owner && stored.row.status !== "pending" ? stored : null;
+  }
+
+  /**
+   * Reset link: new secrets and a new share id; both links change. Owner
+   * only, never while pending. The new secrets are sealed before the
+   * server is asked; the new share is recorded pending (the server holds
+   * it pending too) and goes live through the upload and `commit`, like a
+   * first share. If it can't be recorded, it is deleted at once.
+   */
+  async function resetLink(
+    docId: string,
+  ): Promise<ShareResult<ShareConnection>> {
+    if (busy.has(docId)) return fail("forbidden");
+    busy.add(docId);
+    try {
+      const stored = await owned(docId);
       if (!stored?.owner) return fail("forbidden");
       const keys = makeKeys();
+      const sealed = {
+        edit: deps.sealer.seal(keys.e),
+        owner: deps.sealer.seal(keys.owner),
+      };
       const reset = await request(
         "POST",
         `/api/shares/${stored.row.shareId}/reset`,
@@ -367,79 +454,81 @@ export function createShareService(deps: ShareServiceDeps) {
       );
       if (!reset.ok) return reset;
       const shareId = reset.value.share_id;
-      if (typeof shareId !== "string") return fail("server_error");
-      await deps.call("putRemote", {
-        docId,
-        server: stored.row.server,
-        shareId,
-        role: "edit",
-        status: "live",
-        statusReason: null,
-        secrets: {
-          edit: deps.sealer.seal(keys.e),
-          view: null,
-          owner: deps.sealer.seal(keys.owner),
-        },
-      });
+      if (typeof shareId !== "string" || !isShareId(shareId))
+        return fail("server_error");
+      const recorded = await recordPending(docId, shareId, keys, sealed);
+      if (!recorded.ok) return recorded;
       log("share_reset");
       return ok({
-        docId,
-        server: stored.row.server,
-        shareId,
+        server: deps.server,
+        documentName: shareDocumentName(shareId),
         role: "edit",
-        owner: true,
+        token: keys.authEdit,
       });
-    },
+    } finally {
+      busy.delete(docId);
+    }
+  }
 
-    /** Turns editing off for everyone; the view link keeps working. Owner only. */
-    async makeViewOnly(docId: string): Promise<ShareResult<null>> {
-      const stored = await storedKeys(docId);
-      if (!stored?.owner) return fail("forbidden");
-      const done = await request(
-        "POST",
-        `/api/shares/${stored.row.shareId}/view-only`,
-        { token: linkSecret(stored.owner), body: {} },
-      );
-      if (!done.ok) return done;
-      await deps.call("setRemoteStatus", {
-        docId,
-        status: "view_only",
-        statusReason: null,
-      });
-      return ok(null);
-    },
+  /** Turns editing off for everyone; the view link keeps working. Owner only. */
+  async function makeViewOnly(docId: string): Promise<ShareResult<null>> {
+    const stored = await owned(docId);
+    if (!stored?.owner) return fail("forbidden");
+    const done = await request(
+      "POST",
+      `/api/shares/${stored.row.shareId}/view-only`,
+      { token: linkSecret(stored.owner), body: {} },
+    );
+    if (!done.ok) return done;
+    await deps.call("setRemoteStatus", {
+      docId,
+      status: "view_only",
+      statusReason: null,
+    });
+    return ok(null);
+  }
 
-    /**
-     * Ends the share for everyone. Refused offline (details spec §8.2:
-     * "Connect to stop sharing"). An already-ended share still goes Local.
-     */
-    async stopSharing(docId: string): Promise<ShareResult<null>> {
-      const stored = await storedKeys(docId);
-      if (!stored?.owner) return fail("forbidden");
-      const done = await request(
-        "DELETE",
-        `/api/shares/${stored.row.shareId}`,
-        {
-          token: linkSecret(stored.owner),
-        },
-      );
-      if (
-        !done.ok &&
-        done.code !== "sharing_stopped" &&
-        done.code !== "not_found"
-      )
-        return done;
-      await deps.call("deleteRemote", { docId });
-      log("share_stopped");
-      return ok(null);
-    },
+  /**
+   * Ends the share for everyone. Refused offline (details spec §8.2:
+   * "Connect to stop sharing"). An already-ended share still goes Local.
+   */
+  async function stopSharing(docId: string): Promise<ShareResult<null>> {
+    const stored = await owned(docId);
+    if (!stored?.owner) return fail("forbidden");
+    const done = await request("DELETE", `/api/shares/${stored.row.shareId}`, {
+      token: linkSecret(stored.owner),
+    });
+    if (
+      !done.ok &&
+      done.code !== "sharing_stopped" &&
+      done.code !== "not_found"
+    )
+      return done;
+    await deps.call("deleteRemote", { docId });
+    log("share_stopped");
+    return ok(null);
+  }
 
-    /** This device leaves the share; the document is Local again. */
-    async stopSyncingHere(docId: string): Promise<ShareResult<null>> {
-      if (!(await remoteOf(docId))) return fail("not_found");
-      await deps.call("deleteRemote", { docId });
-      return ok(null);
-    },
+  /** This device leaves the share; the document is Local again. Never a pending one. */
+  async function stopSyncingHere(docId: string): Promise<ShareResult<null>> {
+    const row = await remoteOf(docId);
+    if (!row || row.status === "pending") return fail("not_found");
+    await deps.call("deleteRemote", { docId });
+    return ok(null);
+  }
+
+  return {
+    info,
+    begin,
+    commit,
+    cancel,
+    recoverPending,
+    connection,
+    links,
+    resetLink,
+    makeViewOnly,
+    stopSharing,
+    stopSyncingHere,
   };
 }
 

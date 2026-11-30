@@ -692,7 +692,8 @@ const shareCalls = {
     res: [] as { role: "edit" | "view"; url: string }[],
   },
   "share.connection": { req: shareDoc, res: {} as ShareConnectionValue },
-  "share.reset": { req: shareDoc, res: {} as { shareId: string } },
+  /** New secrets and a new share, pending until the window uploads and commits it. */
+  "share.reset": { req: shareDoc, res: {} as ShareConnectionValue },
   "share.viewOnly": { req: shareDoc, res: null },
   "share.stop": { req: shareDoc, res: null },
   "share.stopSyncing": { req: shareDoc, res: null },
