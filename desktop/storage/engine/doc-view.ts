@@ -16,6 +16,20 @@ import { transaction } from "./sql";
 export const DOC_VIEW_WIDTHS = ["narrow", "standard", "wide", "full"] as const;
 export type DocViewWidth = (typeof DOC_VIEW_WIDTHS)[number];
 
+/** A `doc_view` row whose fields are all at their defaults says nothing. */
+const AT_DEFAULTS = "width IS NULL AND place IS NULL AND remote_images = 0";
+
+/**
+ * Deletes the document's `doc_view` row once every field is back at its
+ * default (§5.8 "Never written by default"). Every writer that clears a
+ * field calls it inside its own transaction.
+ */
+export function pruneDocView(db: SqliteDriver, docId: string): void {
+  db.prepare(`DELETE FROM doc_view WHERE doc_id = ? AND ${AT_DEFAULTS}`).run(
+    docId,
+  );
+}
+
 const isWidth = (value: unknown): value is DocViewWidth =>
   DOC_VIEW_WIDTHS.includes(value as DocViewWidth);
 
@@ -49,10 +63,7 @@ export function writeDocWidth(
       db.prepare("UPDATE doc_view SET width = NULL WHERE doc_id = ?").run(
         docId,
       );
-      db.prepare(
-        `DELETE FROM doc_view WHERE doc_id = ? AND width IS NULL
-           AND place IS NULL AND remote_images = 0`,
-      ).run(docId);
+      pruneDocView(db, docId);
       return;
     }
     db.prepare(
@@ -92,10 +103,7 @@ export function clearDocWidths(db: SqliteDriver): DocWidthRow[] {
     db.prepare(
       "UPDATE doc_view SET width = NULL WHERE width IS NOT NULL",
     ).run();
-    db.prepare(
-      `DELETE FROM doc_view WHERE width IS NULL AND place IS NULL
-         AND remote_images = 0`,
-    ).run();
+    db.prepare(`DELETE FROM doc_view WHERE ${AT_DEFAULTS}`).run();
     return rows;
   });
 }

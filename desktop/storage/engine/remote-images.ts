@@ -8,6 +8,7 @@
  * (preferences design §5.8): turning the consent off deletes a row that no
  * longer holds anything else.
  */
+import { pruneDocView } from "./doc-view";
 import type { SqliteDriver } from "./driver";
 import { requireChanged } from "./library-index";
 import { scalar, transaction } from "./sql";
@@ -41,9 +42,6 @@ export function setRemoteImages(
     db.prepare("UPDATE doc_view SET remote_images = 0 WHERE doc_id = ?").run(
       docId,
     );
-    db.prepare(
-      `DELETE FROM doc_view WHERE doc_id = ? AND width IS NULL
-         AND place IS NULL AND remote_images = 0`,
-    ).run(docId);
+    pruneDocView(db, docId);
   });
 }
