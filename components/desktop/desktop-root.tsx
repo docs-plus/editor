@@ -159,18 +159,26 @@ async function startPackaged(
   bridge: TinydocyBridge,
   onClose: (close: () => void) => void,
 ): Promise<Packaged> {
-  const [ipc, local, rpc, ipcLibrary, title] = await Promise.all([
-    import("@/lib/platform/desktop/ipc-doc-store"),
-    import("@/lib/platform/local-session"),
-    import("@/lib/platform/desktop/library-index-rpc"),
-    import("@/lib/platform/desktop/ipc-library-index"),
-    import("@/lib/platform/desktop/doc-title"),
-  ]);
+  const [ipc, local, rpc, ipcLibrary, title, ipcBlobs, refs, desktopImages] =
+    await Promise.all([
+      import("@/lib/platform/desktop/ipc-doc-store"),
+      import("@/lib/platform/local-session"),
+      import("@/lib/platform/desktop/library-index-rpc"),
+      import("@/lib/platform/desktop/ipc-library-index"),
+      import("@/lib/platform/desktop/doc-title"),
+      import("@/lib/platform/desktop/ipc-blob-store"),
+      import("@/lib/assets/asset-recount"),
+      import("./desktop-images"),
+    ]);
   const hello = await bridge.invoke("app.hello", { build: bridge.build });
   if (!hello.ok) throw new Error(hello.error.code);
+  // Images this window stores stay current until a stored state names them.
+  const blobs = refs.withPendingRefs(ipcBlobs.createIpcBlobStore(bridge));
   const session = local.createLocalSession({
     store: ipc.createIpcDocStore(bridge),
     describe: title.describeDoc,
+    // References follow each stored state, at open and compaction (§3.4).
+    onStoredState: refs.recountStoredStates(blobs),
   });
   const index = new rpc.RpcLibraryIndex({
     call: ipcLibrary.createIpcLibraryCall(bridge),
@@ -199,6 +207,7 @@ async function startPackaged(
     openInNewWindow: (id) => {
       void bridge.invoke("app.openWindow", { docId: id });
     },
+    images: desktopImages.createDesktopImages(blobs),
     flush: () => session.flush(),
   };
 }

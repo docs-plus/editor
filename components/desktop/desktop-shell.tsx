@@ -27,6 +27,7 @@ import {
 } from "react";
 
 import { DocumentEditor } from "@/components/document-editor/document-editor";
+import type { ImageStoreHost } from "@/components/document-editor/image-store-host";
 import {
   type LibraryPlace,
   LibraryProvider,
@@ -68,6 +69,8 @@ export interface DesktopShellProps {
   loaded: Promise<void>;
   /** Opens a document in its own window (`app.openWindow`). */
   openInNewWindow(id: string): void;
+  /** The library's image store (P2.6b): `asset:` images and stored uploads. */
+  images?: ImageStoreHost;
 }
 
 function readLastDoc(): string | null {
@@ -139,8 +142,15 @@ function isNewDocumentKey(event: KeyboardEvent, mac: boolean): boolean {
 }
 
 export function DesktopShell(props: DesktopShellProps) {
-  const { session, index, initialDocId, written, loaded, openInNewWindow } =
-    props;
+  const {
+    session,
+    index,
+    initialDocId,
+    written,
+    loaded,
+    openInNewWindow,
+    images,
+  } = props;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [view, setView] = useState<DesktopView>({ kind: "none" });
@@ -250,6 +260,7 @@ export function DesktopShell(props: DesktopShellProps) {
       >
         <ShellLayout
           view={view}
+          images={images}
           narrow={narrow}
           sidebarOpen={sidebarOpen}
           setSidebarOpen={setSidebarOpen}
@@ -261,11 +272,13 @@ export function DesktopShell(props: DesktopShellProps) {
 
 function ShellLayout({
   view,
+  images,
   narrow,
   sidebarOpen,
   setSidebarOpen,
 }: {
   view: DesktopView;
+  images?: ImageStoreHost;
   narrow: boolean;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
@@ -328,7 +341,7 @@ function ShellLayout({
           aria-label="Document"
           data-view={view.kind}
         >
-          <MainArea view={view} />
+          <MainArea view={view} images={images} />
         </section>
       </div>
       {view.kind === "doc" ? null : (
@@ -340,7 +353,13 @@ function ShellLayout({
   );
 }
 
-function MainArea({ view }: { view: DesktopView }): ReactNode {
+function MainArea({
+  view,
+  images,
+}: {
+  view: DesktopView;
+  images?: ImageStoreHost;
+}): ReactNode {
   const { snapshot } = useLibrary();
   if (view.kind === "place") {
     return (
@@ -374,6 +393,7 @@ function MainArea({ view }: { view: DesktopView }): ReactNode {
               documentId={view.id}
               readOnly={readOnly || trashed}
               outlineOverlay={outlineOverlay}
+              images={images}
             />
           )}
         </PageFrame>

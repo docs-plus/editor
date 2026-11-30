@@ -1,0 +1,59 @@
+/**
+ * The desktop editor's image store (image store spec §3.2, §6.2; P2.6b):
+ * `asset:` images drawn by `AssetHyperMultimediaKit` from the window's
+ * `IpcBlobStore`, and picked, dropped or pasted files prepared (stripped,
+ * capped, hashed) and stored durably before their node is inserted.
+ *
+ * Desktop chunk only: the public sandbox never imports it (I7).
+ */
+
+import type { ImageStoreHost } from "@/components/document-editor/image-store-host";
+import { loadAssetImages } from "@/extensions/hyper-multimedia/asset-image";
+import { AssetHyperMultimediaKit } from "@/extensions/hyper-multimedia/asset-kit";
+import { announce } from "@/lib/announce";
+import { ASSET_UPLOAD_LIMIT, MAX_ASSET_INPUT_BYTES } from "@/lib/assets/limits";
+import { type BlobStore, BlobStoreError } from "@/lib/platform/blob-store";
+
+/** Why a save failed, for "Couldn't save this image (…)" (spec §7). */
+const SAVE_REASONS: Record<string, string> = {
+  disk_full: "the disk is full",
+  io_error: "the library couldn't write it",
+  invalid_image: "the file isn't a readable image",
+  too_large: "it is too large",
+  quota_exceeded: "storage is full",
+};
+
+/** The spec §7 copy for a refused save. */
+export function saveFailedMessage(error: unknown): string {
+  const code = error instanceof BlobStoreError ? error.code : "io_error";
+  return `Couldn't save this image (${SAVE_REASONS[code] ?? SAVE_REASONS.io_error}). It wasn't added.`;
+}
+
+export function createDesktopImages(store: BlobStore): ImageStoreHost {
+  // The view's chunk loads now, so the first image never shows its cold box.
+  void loadAssetImages();
+  return {
+    mediaKit(docId) {
+      const scope = { store, docId };
+      return AssetHyperMultimediaKit.configure({ assets: () => scope });
+    },
+    async upload(docId, file, signal) {
+      const { prepareImageAsset, putImageAsset } = await import(
+        "@/lib/assets/prepare-image-asset"
+      );
+      // Its errors already carry the spec's copy (too large, SVG…).
+      const prepared = await prepareImageAsset(file, { signal });
+      try {
+        return (await putImageAsset(store, docId, prepared)).src;
+      } catch (error) {
+        throw new Error(saveFailedMessage(error));
+      }
+    },
+    maxFileBytes: MAX_ASSET_INPUT_BYTES,
+    limit: ASSET_UPLOAD_LIMIT,
+    onError: (error) =>
+      announce(
+        error instanceof Error ? error.message : saveFailedMessage(error),
+      ),
+  };
+}

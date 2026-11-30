@@ -78,6 +78,7 @@ import { setTheme } from "@/lib/theme";
 import { EDITOR_FRAGMENT_NAME } from "@/lib/yjs-mark-migration";
 
 import { useDocumentEditorEffects } from "./use-document-editor-effects";
+import type { ImageStoreHost } from "./image-store-host";
 import { useMediaFileUpload } from "./use-media-file-upload";
 import { useToolbarFocusHandoff } from "./use-toolbar-focus-handoff";
 import {
@@ -106,6 +107,12 @@ interface DocumentEditorProps {
    * object for the editor's life: a new one rebuilds the extensions.
    */
   linkHost?: LinkHost;
+  /**
+   * The image store for library documents (P2.6b): `asset:` images and
+   * stored uploads. Keep one object for the editor's life; the web sandbox
+   * passes none and keeps inline images.
+   */
+  images?: ImageStoreHost;
   /**
    * The outline overlays the page instead of docking beside it. Decided
    * by the page frame (`PageFrame`, preferences design §5.9).
@@ -185,6 +192,7 @@ function DocumentEditorContent({
   onPlaygroundRegenerate,
   readOnly,
   linkHost,
+  images,
   outlineOverlay = false,
   statusChip,
   rejectedReason,
@@ -254,8 +262,9 @@ function DocumentEditorContent({
         onTocUpdate: tocStore.set,
         onInvalidContent: schemaGuard.onInvalidContent,
         linkHost,
+        images,
       }),
-    [documentId, ydoc, awareness, tocStore, schemaGuard, linkHost],
+    [documentId, ydoc, awareness, tocStore, schemaGuard, linkHost, images],
   );
 
   const editor = useEditor({
@@ -317,7 +326,7 @@ function DocumentEditorContent({
     defaultContent: DEFAULT_EDITOR_CONTENT,
   });
 
-  useMediaFileUpload(editor);
+  useMediaFileUpload(editor, documentId, images);
 
   // D1 (contract §5.2): shell intents from registry actions and Alt+F10.
   const toggleFilterBar = headingFilter.toggleBar;
