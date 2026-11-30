@@ -10,8 +10,9 @@
  *   (`readStoredState`), so no editor mounts and no lease is taken;
  * - each image once, as `assets/<hex>.<ext>`, stored, not deflated.
  *
- * The Markdown comes from the `md` cache when it reflects the document's
- * `modified_at`, else from the headless serializer. A document whose
+ * The Markdown body comes from the `md` cache when it reflects the
+ * document's `modified_at`, else from the headless serializer; the front
+ * matter (tags, dates) always comes from the library at export time. A document whose
  * Markdown can't be made still gets its `.tinydoc` (counted in
  * `markdownFailed`). Files stream to the sink one at a time, so memory
  * stays near the largest document; a cancel aborts the sink and records
@@ -28,7 +29,11 @@ import {
   BackupPaths,
   type DocumentFiles,
 } from "@/lib/archive/backup-layout";
-import { createZipWriter, type ZipSink } from "@/lib/archive/zip";
+import {
+  createZipWriter,
+  ZIP_IMPORT_LIMITS,
+  type ZipSink,
+} from "@/lib/archive/zip";
 import { isAssetMime } from "@/lib/assets/limits";
 import type { MarkdownExportMeta } from "@/lib/headless/markdown-export";
 import { LIBRARY_JSON_NAME } from "@/lib/library-format/schema";
@@ -43,7 +48,13 @@ import {
   type WebLibraryStores,
 } from "./library-json";
 import { type DocRow, STORES } from "./library-schema";
-import { freshMarkdown, readMdRow, renderStoredMarkdown } from "./md-cache";
+import {
+  freshBody,
+  type MarkdownBody,
+  markdownFile,
+  readMdRow,
+  renderStoredBody,
+} from "./md-cache";
 import { readStoredState } from "./stored-state";
 
 export type ExportProgress = { done: number; total: number };
@@ -53,6 +64,8 @@ export type ExportResult = {
   exported: number;
   /** Documents whose Markdown couldn't be made. */
   markdownFailed: number;
+  /** Documents deleted for good while the export ran (left out). */
+  purged: number;
   /** Images written to `assets/`. */
   images: number;
   /** Images listed in the library whose bytes are missing here. */
@@ -74,7 +87,7 @@ export type ExportAllOptions = {
    */
   flushOthers?: () => Promise<number>;
   /** The stale-cache fallback; default the headless serializer. */
-  render?: (state: Uint8Array, meta: MarkdownExportMeta) => Promise<string>;
+  render?: (state: Uint8Array) => Promise<MarkdownBody>;
 };
 
 /** "Exporting 34 of 120…" (§6.1 progress pill). */
@@ -92,6 +105,53 @@ export function exportDoneText(result: ExportResult): string {
     text += ` ${result.fromLastSave} documents open in other tabs were exported from their last save.`;
   }
   return text;
+}
+
+/**
+ * A library too big for one archive the import could read back
+ * (`ZIP_IMPORT_LIMITS`), refused before anything is written.
+ */
+export class ExportTooLargeError extends Error {
+  constructor(
+    readonly files: number,
+    readonly bytes: number,
+  ) {
+    super("too large for one backup file");
+    this.name = "ExportTooLargeError";
+  }
+}
+
+/** Proposed copy (not in §6.1 or §9): owner to confirm. */
+export const EXPORT_TOO_LARGE_TEXT =
+  "This library is too large to export as one file. Empty the Trash or delete documents you don't need, then try again.";
+
+/**
+ * Refuses up front a library whose zip would pass the import limits: its
+ * file count, or its documents' and images' stored sizes (Markdown roughly
+ * doubles a document). The writer would refuse it part-way anyway.
+ */
+function assertFitsOneArchive(stores: WebLibraryStores): void {
+  const files = 1 + stores.docs.length * 2 + stores.blobs.length;
+  const bytes =
+    stores.docs.reduce((sum, doc) => sum + doc.size_bytes * 2, 0) +
+    stores.blobs.reduce((sum, blob) => sum + blob.size, 0);
+  if (
+    files > ZIP_IMPORT_LIMITS.maxEntries ||
+    bytes > ZIP_IMPORT_LIMITS.maxTotalBytes
+  )
+    throw new ExportTooLargeError(files, bytes);
+}
+
+function docExists(library: LibraryDb, id: string): Promise<boolean> {
+  return library.run<boolean>(
+    [STORES.docs],
+    "readonly",
+    null,
+    (tx, { done, guard }) => {
+      const request = tx.objectStore(STORES.docs).getKey(id);
+      request.onsuccess = guard(() => done(request.result !== undefined));
+    },
+  );
 }
 
 /** A cancelled export: `DOMException` `AbortError`, as `fetch` uses. */
@@ -182,7 +242,7 @@ export async function exportAll(
 ): Promise<ExportResult> {
   const { library, sink, signal } = options;
   const now = options.now ?? Date.now;
-  const render = options.render ?? renderStoredMarkdown;
+  const render = options.render ?? renderStoredBody;
   if (signal?.aborted) throw abortError();
 
   const fromLastSave = (await options.flushOthers?.()) ?? 0;
@@ -201,11 +261,13 @@ export async function exportAll(
     }),
   );
   const tags = tagNamesByDoc(stores);
+  assertFitsOneArchive(stores);
 
   const writer = await createZipWriter(sink);
   const result: ExportResult = {
     exported: 0,
     markdownFailed: 0,
+    purged: 0,
     images: 0,
     imagesMissing: 0,
     fromLastSave,
@@ -218,8 +280,16 @@ export async function exportAll(
       if (signal?.aborted) throw abortError();
       options.onProgress?.({ done: result.exported, total });
       const target = files.get(doc.id) as DocumentFiles;
-      const state =
-        (await readStoredState(library, doc.id)) ?? (await emptyState());
+      let state = await readStoredState(library, doc.id);
+      if (state === null) {
+        // Deleted for good while the export ran: left out and counted.
+        // (`library.json` lists it, so an import reports it as missing.)
+        if (!(await docExists(library, doc.id))) {
+          result.purged += 1;
+          continue;
+        }
+        state = await emptyState();
+      }
       await writer.add(
         target.tinydoc,
         encodeTinydoc({
@@ -235,16 +305,19 @@ export async function exportAll(
         createdAt: doc.created_at,
         modifiedAt: doc.modified_at,
       };
-      let markdown = freshMarkdown(await readMdRow(library, doc.id), doc);
-      if (markdown === null) {
+      let body = freshBody(await readMdRow(library, doc.id), doc);
+      if (body === null) {
         try {
-          markdown = await render(state, meta);
+          body = await render(state);
         } catch {
           result.markdownFailed += 1;
         }
       }
-      if (markdown !== null)
+      if (body !== null) {
+        // Tags and dates come from the library now, never from the cache.
+        const markdown = await markdownFile(body, meta);
         await writer.add(target.md, new TextEncoder().encode(markdown));
+      }
       result.exported += 1;
       exportedIds.push(doc.id);
     }

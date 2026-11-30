@@ -36,7 +36,12 @@ function browserHost(): SinkHost {
   };
 }
 
-/** A sink that collects the zip and downloads it as `name` on close. */
+/**
+ * A sink that collects the zip and downloads it as `name` on close. It
+ * holds the whole zip in memory, and briefly twice over while the `Blob`
+ * is built from the chunks: about 2× the archive at the peak. Browsers
+ * with a save picker stream instead (`pickedFileSink`).
+ */
 export function downloadSink(name: string, host = browserHost()): ZipSink {
   let chunks: Uint8Array[] = [];
   return {
