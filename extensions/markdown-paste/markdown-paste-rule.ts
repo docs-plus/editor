@@ -71,6 +71,24 @@ function editorOf(view: EditorView): Editor | undefined {
   return (view.dom as TiptapEditorHTMLElement).editor;
 }
 
+/**
+ * The slice a replayed paste inserts: the worker's, or for inline HTML
+ * (`"main"`) a main-thread parse, since only the main thread's DOMParser
+ * reads it as the editor does (bounded by the same guard). Null pastes the
+ * text plain.
+ */
+function replaySlice(
+  replay: Replay,
+  text: string,
+  view: EditorView,
+  model: MarkdownModel,
+): Slice | null {
+  if (replay.slice !== "main") return replay.slice;
+  const editor = editorOf(view);
+  if (!editor?.markdown) return null;
+  return markdownPasteSlice(editor.markdown, editor.schema, text, model);
+}
+
 export const markdownPasteRule = {
   parse(
     text: string,
@@ -85,15 +103,7 @@ export const markdownPasteRule = {
     const replay = replays.get(view);
     if (replay) {
       replays.delete(view);
-      // Inline HTML: only the main thread's DOMParser reads it as the
-      // editor does; the parse is bounded by the same guard.
-      const editor = editorOf(view);
-      const slice =
-        replay.slice !== "main"
-          ? replay.slice
-          : editor?.markdown
-            ? markdownPasteSlice(editor.markdown, editor.schema, text, model)
-            : null;
+      const slice = replaySlice(replay, text, view, model);
       if (slice) hintOnce();
       return slice;
     }
