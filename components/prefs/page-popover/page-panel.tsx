@@ -328,6 +328,7 @@ export function PagePanel({
   toggleOutline,
   onReadingMode,
   scope,
+  afterWidth,
 }: {
   /** The editor whose ⋯ opened the panel; none from the phone sheet. */
   editor: Editor | null;
@@ -337,6 +338,8 @@ export function PagePanel({
   onReadingMode?: () => void;
   /** Settings' scope line; leaves out the per-window rows. */
   scope?: string;
+  /** Under the app-wide Width (Settings › Page: documents with their own). */
+  afterWidth?: ReactNode;
 }) {
   const { page } = usePrefs();
   const reading = useReadingMode();
@@ -447,6 +450,7 @@ export function PagePanel({
           />
         </Field>
       )}
+      {perDocument ? null : afterWidth}
 
       <button
         type="button"
