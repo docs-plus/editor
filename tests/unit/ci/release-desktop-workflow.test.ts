@@ -153,7 +153,72 @@ describe("release-desktop.yml", () => {
     expect([sign.needs].flat()).toEqual(
       expect.arrayContaining(["prepare", "package"]),
     );
-    expect(sign.permissions).toEqual({ contents: "read" });
+    // id-token only for Azure Artifact Signing over OIDC (P3.2).
+    expect(sign.permissions).toEqual({ contents: "read", "id-token": "write" });
+  });
+
+  it("runs every signing step only for its OS and only with credentials", () => {
+    const signing = (jobs.sign.steps ?? []).filter((step) =>
+      / \((macOS|Windows)\)$/.test(step.name ?? ""),
+    );
+    expect(signing.length).toBeGreaterThanOrEqual(8);
+    for (const step of signing) {
+      const label = step.name?.endsWith("(macOS)") ? "mac" : "windows";
+      // The keychain cleanup runs whenever a keychain was made.
+      if (step.name === "Remove the signing keychain (macOS)") {
+        expect(step.if).toBe(
+          "always() && steps.keychain.outputs.keychain != ''",
+        );
+        continue;
+      }
+      expect(step.if, step.name).toBe(
+        `matrix.label == '${label}' && steps.credentials.outputs.configured == 'true'`,
+      );
+    }
+    const refresh = (jobs.sign.steps ?? []).find(
+      (step) => step.name === "Refresh the update manifests",
+    );
+    expect(refresh?.if).toBe("steps.credentials.outputs.configured == 'true'");
+  });
+
+  it("signs Windows through the two allowlisted Azure actions, without the cache", () => {
+    const uses = (jobs.sign.steps ?? []).flatMap((step) =>
+      step.uses ? [step] : [],
+    );
+    expect(
+      uses
+        .map((step) => step.uses?.split("@")[0])
+        .filter((u) => u?.startsWith("azure/")),
+    ).toEqual(["azure/login", "azure/artifact-signing-action"]);
+    const signer = uses.find((step) =>
+      step.uses?.startsWith("azure/artifact-signing-action@"),
+    );
+    expect(signer?.with?.["cache-dependencies"]).toBe(false);
+    expect(signer?.with?.["files-folder-filter"]).toBe("exe");
+  });
+
+  it("tells the build who signs it only on tag runs", () => {
+    const stage = (jobs.package.steps ?? []).find(
+      (step) => step.name === "Bundle and stage (release)",
+    ) as Step & { env?: Record<string, string> };
+    expect(stage.env?.TINYDOCY_UPDATE_PUBLISHER_NAME).toBe(
+      "$" +
+        "{{ needs.prepare.outputs.release == 'true' && matrix.label == 'windows' && vars.WINDOWS_PUBLISHER_NAME || '' }}",
+    );
+    expect(stage.env?.TINYDOCY_UPDATE_MAC_TEAM_ID).toBe(
+      "$" +
+        "{{ needs.prepare.outputs.release == 'true' && matrix.label == 'mac' && vars.APPLE_TEAM_ID || '' }}",
+    );
+  });
+
+  it("asks for one hardened-runtime entitlement", () => {
+    const plist = readFileSync(
+      path.resolve(process.cwd(), "desktop/build/entitlements.mac.plist"),
+      "utf8",
+    ).replace(/<!--[\s\S]*?-->/g, "");
+    expect(
+      [...plist.matchAll(/<key>([^<]+)<\/key>/g)].map((m) => m[1]),
+    ).toEqual(["com.apple.security.cs.allow-jit"]);
   });
 
   it("never checks out code in the signing job", () => {
@@ -330,13 +395,50 @@ describe("release-desktop.yml scripts", () => {
     },
   );
 
+  const MAC = {
+    APPLE_CERTIFICATE_P12: "p12",
+    APPLE_CERTIFICATE_PASSWORD: "pw",
+    APPLE_API_KEY_P8: "p8",
+    APPLE_API_KEY_ID: "KEYID",
+    APPLE_API_ISSUER: "issuer",
+    APPLE_TEAM_ID: "TEAM123456",
+  };
+  const WINDOWS = {
+    AZURE_CLIENT_ID: "client",
+    AZURE_TENANT_ID: "tenant",
+    AZURE_SUBSCRIPTION_ID: "subscription",
+    AZURE_SIGNING_ENDPOINT: "https://eus.codesigning.azure.net/",
+    AZURE_SIGNING_ACCOUNT: "account",
+    AZURE_CERTIFICATE_PROFILE: "profile",
+    WINDOWS_PUBLISHER_NAME: "docs.plus",
+  };
+
   it.each([
-    ["mac", { APPLE_CERTIFICATE_P12: "x" }],
-    ["windows", { AZURE_CLIENT_ID: "x" }],
-    ["windows", { WINDOWS_CERTIFICATE_PFX: "x" }],
-  ])("finds %s credentials", (label, env) => {
+    ["mac", MAC],
+    ["windows", WINDOWS],
+  ])("signs %s when every credential is set", (label, env) => {
     const result = run(credentials, { LABEL: label, ...env });
+    expect(result.exitCode).toBe(0);
     expect(result.output).toBe("configured=true");
+  });
+
+  // Each credential missing on its own fails: a build told its publisher
+  // (the variables) but shipped unsigned would refuse its own updates.
+  it.each([
+    ...Object.keys(MAC).map((name) => ["mac", MAC, name] as const),
+    ...Object.keys(WINDOWS).map((name) => ["windows", WINDOWS, name] as const),
+  ])("fails %s with %s missing", (label, all, missing) => {
+    const env: Record<string, string> = { ...all };
+    delete env[missing];
+    const result = run(credentials, { LABEL: label, ...env });
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stdout).toContain(`Missing: ${missing}`);
+    expect(result.output).toBe("");
+  });
+
+  it("ignores the other platform's credentials", () => {
+    const result = run(credentials, { LABEL: "mac", ...WINDOWS });
+    expect(result.output).toBe("configured=false");
   });
 
   const sums = runOf(desktop.jobs.release, "Write SHA256SUMS");
@@ -411,8 +513,200 @@ describe("release-desktop.yml scripts", () => {
     expect(exitCode).not.toBe(0);
   });
 
-  it("fails closed when credentials are set before the signing steps exist", () => {
-    const sign = runOf(desktop.jobs.sign, "Sign and notarize");
-    expect(run(sign, { LABEL: "mac" }).exitCode).not.toBe(0);
+  const refresh = runOf(desktop.jobs.sign, "Refresh the update manifests");
+  const b64 = (body: string) =>
+    new Bun.CryptoHasher("sha512").update(body).digest("base64");
+
+  /** A signed folder with electron-builder's manifests (stale values). */
+  const refreshIn = (name: string, manifest: string) => {
+    const root = path.join(dir, name);
+    const files = path.join(root, "files");
+    mkdirSync(files, { recursive: true });
+    writeFileSync(path.join(files, "tinydocy-1.0.0-mac-arm64.zip"), "zip!");
+    writeFileSync(path.join(files, "tinydocy-1.0.0-arm64.dmg"), "dmg!!");
+    writeFileSync(
+      path.join(files, "tinydocy-1.0.0-mac-arm64.zip.blockmap"),
+      "m",
+    );
+    writeFileSync(path.join(files, "tinydocy-1.0.0-arm64.dmg.blockmap"), "m");
+    writeFileSync(path.join(files, "latest-mac.yml"), manifest);
+    const result = Bun.spawnSync(["bash", "-e", "-c", refresh], {
+      cwd: root,
+      env: { PATH: process.env.PATH ?? "" },
+    });
+    return { files, result };
+  };
+
+  const MANIFEST = [
+    "version: 1.0.0",
+    "files:",
+    "  - url: tinydocy-1.0.0-mac-arm64.zip",
+    "    sha512: stale",
+    "    size: 1",
+    "    blockMapSize: 99",
+    "  - url: tinydocy-1.0.0-arm64.dmg",
+    "    sha512: stale",
+    "    size: 1",
+    "path: tinydocy-1.0.0-mac-arm64.zip",
+    "sha512: stale",
+    "releaseDate: '2027-01-15T00:00:00.000Z'",
+    "",
+  ].join("\n");
+
+  it("rewrites each manifest's sums and sizes for the signed files", () => {
+    const { files, result } = refreshIn("refresh-ok", MANIFEST);
+    expect(result.exitCode).toBe(0);
+    expect(readFileSync(path.join(files, "latest-mac.yml"), "utf8")).toBe(
+      [
+        "version: 1.0.0",
+        "files:",
+        "  - url: tinydocy-1.0.0-mac-arm64.zip",
+        `    sha512: ${b64("zip!")}`,
+        "    size: 4",
+        "  - url: tinydocy-1.0.0-arm64.dmg",
+        `    sha512: ${b64("dmg!!")}`,
+        "    size: 5",
+        "path: tinydocy-1.0.0-mac-arm64.zip",
+        `sha512: ${b64("zip!")}`,
+        "releaseDate: '2027-01-15T00:00:00.000Z'",
+        "",
+      ].join("\n"),
+    );
+    // Stale block maps would patch against the unsigned bytes.
+    expect(
+      existsSync(path.join(files, "tinydocy-1.0.0-arm64.dmg.blockmap")),
+    ).toBe(false);
+    expect(
+      existsSync(path.join(files, "tinydocy-1.0.0-mac-arm64.zip.blockmap")),
+    ).toBe(false);
   });
+
+  it("fails on a manifest that names a file outside the release", () => {
+    const { result } = refreshIn(
+      "refresh-unknown",
+      MANIFEST.replace(
+        "url: tinydocy-1.0.0-arm64.dmg",
+        "url: tinydocy-1.0.0-x64.dmg",
+      ),
+    );
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr.toString()).toContain(
+      "names tinydocy-1.0.0-x64.dmg, which is not in the release",
+    );
+  });
+
+  // The real signing script, ad hoc (no Developer ID, no timestamp) on a
+  // tiny app in a DMG: inside-out signing, helper entitlements, the
+  // hardened runtime and the DMG layout survive the round trip.
+  it.skipIf(process.platform !== "darwin")(
+    "signs an app inside its DMG, inside out (macOS, ad hoc)",
+    () => {
+      const sign = runOf(
+        desktop.jobs.sign,
+        "Sign the apps and disk images (macOS)",
+      );
+      const root = path.join(dir, "mac-sign");
+      const source = path.join(root, "source");
+      const app = path.join(source, "Tiny.app");
+      const bundle = (at: string, name: string, id: string) => {
+        mkdirSync(path.join(at, "Contents/MacOS"), { recursive: true });
+        writeFileSync(
+          path.join(at, "Contents/Info.plist"),
+          `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>${name}</string><key>CFBundleIdentifier</key><string>${id}</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+        );
+        Bun.spawnSync([
+          "cp",
+          "/usr/bin/true",
+          path.join(at, "Contents/MacOS", name),
+        ]);
+      };
+      bundle(app, "Tiny", "test.tiny");
+      bundle(
+        path.join(app, "Contents/Frameworks/Tiny Helper.app"),
+        "Tiny Helper",
+        "test.tiny.helper",
+      );
+      symlinkSync("/Applications", path.join(source, "Applications"));
+      mkdirSync(path.join(root, "files"));
+      const dmg = path.join(root, "files/tiny-1.0.0-arm64.dmg");
+      expect(
+        Bun.spawnSync([
+          "hdiutil",
+          "create",
+          "-quiet",
+          "-srcfolder",
+          source,
+          "-format",
+          "UDZO",
+          "-volname",
+          "Tiny",
+          dmg,
+        ]).exitCode,
+      ).toBe(0);
+      const entitlements = path.resolve(
+        process.cwd(),
+        "desktop/build/entitlements.mac.plist",
+      );
+      const result = Bun.spawnSync(["bash", "-e", "-c", sign], {
+        cwd: root,
+        env: {
+          PATH: process.env.PATH ?? "",
+          IDENTITY: "-",
+          ENTITLEMENTS: entitlements,
+          WORK: path.join(root, "work"),
+        },
+      });
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+
+      const mnt = path.join(root, "mnt");
+      Bun.spawnSync([
+        "hdiutil",
+        "attach",
+        dmg,
+        "-quiet",
+        "-nobrowse",
+        "-noautoopen",
+        "-readonly",
+        "-mountpoint",
+        mnt,
+      ]);
+      try {
+        const details = (target: string) =>
+          Bun.spawnSync([
+            "codesign",
+            "-dv",
+            "--entitlements",
+            "-",
+            target,
+          ]).stderr.toString() +
+          Bun.spawnSync([
+            "codesign",
+            "-d",
+            "--entitlements",
+            "-",
+            target,
+          ]).stdout.toString();
+        const mounted = path.join(mnt, "Tiny.app");
+        expect(
+          Bun.spawnSync(["codesign", "--verify", "--deep", "--strict", mounted])
+            .exitCode,
+        ).toBe(0);
+        for (const target of [
+          mounted,
+          path.join(mounted, "Contents/Frameworks/Tiny Helper.app"),
+        ]) {
+          const info = details(target);
+          expect(info, target).toMatch(/flags=.*runtime/);
+          expect(info, target).toContain("com.apple.security.cs.allow-jit");
+        }
+        // The DMG's own layout survives.
+        expect(existsSync(path.join(mnt, "Applications"))).toBe(true);
+      } finally {
+        Bun.spawnSync(["hdiutil", "detach", mnt, "-quiet"]);
+      }
+      // The DMG itself is signed too.
+      expect(Bun.spawnSync(["codesign", "--verify", dmg]).exitCode).toBe(0);
+    },
+    60_000,
+  );
 });

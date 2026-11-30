@@ -276,7 +276,16 @@ jobs:
           fi
 
       # The release flavor: no test hooks (SEC-006), the inspect fuse off.
+      # On tag runs the updater learns who signs its updates (P3.2, read by
+      # P3.3): Windows checks an update's publisher (the certificate's CN)
+      # and macOS updates only between builds of the same Team ID. Both are
+      # repository variables, so this job needs no secret, and `sign` fails
+      # unless it signs with exactly these. Empty (dry runs, or before
+      # enrolment) means unsigned: the updater offers Download update.
       - name: Bundle and stage (release)
+        env:
+          TINYDOCY_UPDATE_PUBLISHER_NAME: ${{ needs.prepare.outputs.release == 'true' && matrix.label == 'windows' && vars.WINDOWS_PUBLISHER_NAME || '' }}
+          TINYDOCY_UPDATE_MAC_TEAM_ID: ${{ needs.prepare.outputs.release == 'true' && matrix.label == 'mac' && vars.APPLE_TEAM_ID || '' }}
         run: bun desktop/build/build.ts --flavor release
 
       # The tag names the version; extraMetadata writes it into the app's
@@ -324,18 +333,38 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      # `sign` checks out nothing, so it gets the entitlements from here.
+      - name: Upload the entitlements
+        if: matrix.label == 'mac'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-entitlements
+          path: desktop/build/entitlements.mac.plist
+          retention-days: 14
+          if-no-files-found: error
+
   sign:
     name: Sign (${{ matrix.label }})
     needs: [prepare, package]
     if: needs.prepare.outputs.release == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     # The owner approves every run of this environment, and its secrets
-    # exist only here. No checkout, no install: this job runs only the
-    # runner's own tools on the files `package` built.
+    # exist only here. No checkout, no install: this job runs the runner's
+    # own tools (codesign, hdiutil, notarytool, stapler, spctl,
+    # Get-AuthenticodeSignature) and, on Windows, the two allowlisted Azure
+    # actions (workflow-permissions.test.ts) on the files `package` built.
+    #
+    # Credentials are all or nothing per OS (P3.2):
+    # - none: the files pass through and the run says "unsigned";
+    # - all: they are signed, verified, and the run says "signed";
+    # - some: the job fails and names what is missing.
     environment: desktop-release
+    # id-token: Azure Artifact Signing over OIDC (azure/login), so no
+    # Windows secret is stored. The macOS leg shares the job's token.
     permissions:
       contents: read
+      id-token: write
     strategy:
       fail-fast: true
       matrix:
@@ -354,38 +383,333 @@ jobs:
           name: desktop-build-${{ matrix.label }}
           path: files
 
-      # macOS: a Developer ID certificate (P3.2). Windows: Azure Trusted
-      # Signing through OIDC (an environment variable, no secret) or an OV
-      # certificate.
+      # macOS: a Developer ID Application certificate and an App Store
+      # Connect API key (environment secrets) and the Team ID (repository
+      # variable, also baked into the build). Windows: Azure Artifact
+      # Signing over OIDC (environment variables, no secret) and the
+      # publisher name (repository variable, also baked into the build).
       - name: Find the signing credentials
         id: credentials
         env:
           LABEL: ${{ matrix.label }}
           APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
-          WINDOWS_CERTIFICATE_PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_CERTIFICATE_PROFILE: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+          WINDOWS_PUBLISHER_NAME: ${{ vars.WINDOWS_PUBLISHER_NAME }}
         run: |
           set -euo pipefail
           case "$LABEL" in
-            mac) configured="${APPLE_CERTIFICATE_P12:+yes}" ;;
-            windows) configured="${AZURE_CLIENT_ID:+yes}${WINDOWS_CERTIFICATE_PFX:+yes}" ;;
+            mac) names="APPLE_CERTIFICATE_P12 APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_TEAM_ID" ;;
+            windows) names="AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_SIGNING_ENDPOINT AZURE_SIGNING_ACCOUNT AZURE_CERTIFICATE_PROFILE WINDOWS_PUBLISHER_NAME" ;;
+            *) echo "::error::unknown platform $LABEL"; exit 1 ;;
           esac
-          if [ -n "$configured" ]; then
+          set_names=""
+          missing=""
+          for name in $names; do
+            if [ -n "${!name:-}" ]; then set_names="$set_names $name"; else missing="$missing $name"; fi
+          done
+          if [ -z "$missing" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
+            echo "Signing the $LABEL files"
+          elif [ -z "$set_names" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "::warning::No $LABEL signing credentials in the desktop-release environment: the $LABEL files are unsigned"
+          else
+            echo "::error::$LABEL signing credentials are partly set. Missing:$missing (set:$set_names). Set all of them, or none for an unsigned release."
+            exit 1
           fi
 
-      # Fails closed until P3.2 lands its steps here: credentials that are
-      # set must never yield files that look signed but are not.
-      - name: Sign and notarize
-        if: steps.credentials.outputs.configured == 'true'
+      # --- macOS: sign each app inside out in a writable copy of its DMG
+      # (keeping the DMG's layout), sign the DMG, notarize, staple, verify.
+      - name: Import the signing certificate (macOS)
+        id: keychain
+        if: matrix.label == 'mac' && steps.credentials.outputs.configured == 'true'
         env:
-          LABEL: ${{ matrix.label }}
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: |
-          echo "::error::$LABEL signing credentials are set, but this workflow has no signing steps yet (P3.2)"
-          exit 1
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          printf '%s' "$APPLE_CERTIFICATE_P12" | openssl base64 -d -A > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          # Keep the runner's keychains on the search list (their paths have
+          # no spaces), with ours first.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          # Exactly one Developer ID Application identity, of the Team ID
+          # the build was told about.
+          identities=$(security find-identity -v -p codesigning "$keychain" |
+            grep -F "Developer ID Application:" | grep -F "($APPLE_TEAM_ID)\"" || true)
+          if [ "$(printf '%s\n' "$identities" | grep -c .)" != 1 ]; then
+            echo "::error::Expected one Developer ID Application identity for Team ID $APPLE_TEAM_ID, found:"
+            security find-identity -v -p codesigning "$keychain"
+            exit 1
+          fi
+          identity=$(printf '%s\n' "$identities" | awk '{print $2}')
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
+          echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$identities"
+
+      - name: Download the entitlements (macOS)
+        if: matrix.label == 'mac' && steps.credentials.outputs.configured == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-entitlements
+          path: ${{ runner.temp }}/entitlements
+
+      # Inside out, as @electron/osx-sign does: every Mach-O file, then each
+      # nested bundle deepest first (helpers get the app's entitlements),
+      # then the app, all with the hardened runtime and a secure timestamp.
+      # IDENTITY "-" (ad hoc, no timestamp) is for the unit test only.
+      - name: Sign the apps and disk images (macOS)
+        if: matrix.label == 'mac' && steps.credentials.outputs.configured == 'true'
+        env:
+          IDENTITY: ${{ steps.keychain.outputs.identity }}
+          ENTITLEMENTS: ${{ runner.temp }}/entitlements/entitlements.mac.plist
+          WORK: ${{ runner.temp }}/sign
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          timestamp=--timestamp
+          if [ "$IDENTITY" = - ]; then timestamp=--timestamp=none; fi
+          sign() { codesign --force --options runtime "$timestamp" --sign "$IDENTITY" "$@"; }
+          sign_app() {
+            local app=$1 file bundle
+            while IFS= read -r -d '' file; do
+              if file -b "$file" | grep -q '^Mach-O'; then sign "$file"; fi
+            done < <(find "$app/Contents" -type f -print0)
+            while IFS= read -r -d '' bundle; do
+              case "$bundle" in
+                *.app) sign --entitlements "$ENTITLEMENTS" "$bundle" ;;
+                *) sign "$bundle" ;;
+              esac
+            done < <(find "$app/Contents" -depth -type d \( -name '*.framework' -o -name '*.app' -o -name '*.xpc' \) -print0)
+            sign --entitlements "$ENTITLEMENTS" "$app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+          }
+          dmgs=(files/*.dmg)
+          if [ "${#dmgs[@]}" -eq 0 ]; then echo "::error::no DMG to sign"; exit 1; fi
+          for dmg in "${dmgs[@]}"; do
+            work="$WORK/$(basename "$dmg" .dmg)"
+            rm -rf "$work"
+            mkdir -p "$work"
+            # A sparse copy with room for the signatures, shrunk back after.
+            hdiutil convert "$dmg" -format UDSP -o "$work/image.sparseimage" -quiet
+            hdiutil resize -size 4g "$work/image.sparseimage"
+            hdiutil attach "$work/image.sparseimage" -nobrowse -noautoopen -mountpoint "$work/mnt" -quiet
+            apps=("$work/mnt"/*.app)
+            if [ "${#apps[@]}" -ne 1 ]; then echo "::error::$dmg holds ${#apps[@]} apps"; exit 1; fi
+            sign_app "${apps[0]}"
+            hdiutil detach "$work/mnt" -quiet
+            hdiutil resize -sectors min "$work/image.sparseimage"
+            rm "$dmg"
+            hdiutil convert "$work/image.sparseimage" -format UDZO -o "$dmg" -quiet
+            codesign --force "$timestamp" --sign "$IDENTITY" "$dmg"
+          done
+
+      - name: Notarize and staple (macOS)
+        if: matrix.label == 'mac' && steps.credentials.outputs.configured == 'true'
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$APPLE_API_KEY_P8" | openssl base64 -d -A > "$key"
+          trap 'rm -f "$key"' EXIT
+          auth=(--key "$key" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER")
+          for dmg in files/*.dmg; do
+            echo "Notarizing $dmg"
+            result=$(xcrun notarytool submit "$dmg" "${auth[@]}" --wait --timeout 45m --output-format json)
+            echo "$result"
+            id=$(printf '%s' "$result" | plutil -extract id raw -o - -)
+            status=$(printf '%s' "$result" | plutil -extract status raw -o - -)
+            if [ "$status" != Accepted ]; then
+              xcrun notarytool log "$id" "${auth[@]}" || true
+              echo "::error::Notarization of $dmg: $status"
+              exit 1
+            fi
+            xcrun stapler staple "$dmg"
+            xcrun stapler validate "$dmg"
+          done
+
+      # Electron's update zip (P3.3) holds the app too: rebuild it from the
+      # signed, notarized app of the DMG for the same architecture.
+      - name: Rebuild the update zips (macOS)
+        if: matrix.label == 'mac' && steps.credentials.outputs.configured == 'true'
+        env:
+          WORK: ${{ runner.temp }}/zip
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for zip in files/*.zip; do
+            # electron-builder's default zip name leaves x64 out
+            # (`<app>-<version>-mac.zip`; arm64 is `-arm64-mac.zip`).
+            arch=$(basename "$zip" | sed -nE 's/.*[-_](arm64|x64)[-_.].*/\1/p')
+            arch=${arch:-x64}
+            dmgs=(files/*-"$arch".dmg)
+            if [ "${#dmgs[@]}" -ne 1 ]; then
+              echo "::error::no single DMG for $zip"; exit 1
+            fi
+            work="$WORK/$arch"
+            rm -rf "$work"
+            mkdir -p "$work/app"
+            hdiutil attach "${dmgs[0]}" -nobrowse -noautoopen -readonly -mountpoint "$work/mnt" -quiet
+            ditto "$work/mnt"/*.app "$work/app/$(basename "$work/mnt"/*.app)"
+            hdiutil detach "$work/mnt" -quiet
+            xcrun stapler staple "$work/app"/*.app
+            rm "$zip"
+            ditto -c -k --sequesterRsrc --keepParent "$work/app"/*.app "$zip"
+          done
+
+      - name: Verify the signatures (macOS)
+        if: matrix.label == 'mac' && steps.credentials.outputs.configured == 'true'
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          WORK: ${{ runner.temp }}/verify
+        run: |
+          set -euo pipefail
+          for dmg in files/*.dmg; do
+            spctl --assess --type open --context context:primary-signature -vv "$dmg"
+            xcrun stapler validate "$dmg"
+            mnt="$WORK/$(basename "$dmg" .dmg)"
+            mkdir -p "$mnt"
+            hdiutil attach "$dmg" -nobrowse -noautoopen -readonly -mountpoint "$mnt" -quiet
+            for app in "$mnt"/*.app; do
+              codesign --verify --deep --strict --verbose=2 "$app"
+              details=$(codesign -dv --verbose=2 "$app" 2>&1)
+              grep -qx "TeamIdentifier=$APPLE_TEAM_ID" <<< "$details" ||
+                { echo "::error::$app is not signed by Team ID $APPLE_TEAM_ID"; exit 1; }
+              grep -q 'flags=.*runtime' <<< "$details" ||
+                { echo "::error::$app lacks the hardened runtime"; exit 1; }
+              assessment=$(spctl --assess --type execute -vv "$app" 2>&1)
+              echo "$assessment"
+              grep -q "source=Notarized Developer ID" <<< "$assessment" ||
+                { echo "::error::Gatekeeper does not see $app as notarized"; exit 1; }
+            done
+            hdiutil detach "$mnt" -quiet
+          done
+
+      - name: Remove the signing keychain (macOS)
+        if: always() && steps.keychain.outputs.keychain != ''
+        env:
+          KEYCHAIN: ${{ steps.keychain.outputs.keychain }}
+        run: security delete-keychain "$KEYCHAIN"
+
+      # --- Windows: Azure Artifact Signing over OIDC. The federated
+      # credential's subject is this environment
+      # (repo:docs-plus/editor:environment:desktop-release).
+      - name: Sign in to Azure (Windows)
+        if: matrix.label == 'windows' && steps.credentials.outputs.configured == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # The installer is what SmartScreen and the updater check. The app
+      # and uninstaller inside it stay unsigned until a two-pass build signs
+      # them before NSIS packs them (P3.2 follow-up). No Actions cache for
+      # its tools.
+      - name: Sign the installer (Windows)
+        if: matrix.label == 'windows' && steps.credentials.outputs.configured == 'true'
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+          files-folder: ${{ github.workspace }}\files
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          cache-dependencies: false
+
+      # The updater accepts an update only from this publisher name (the
+      # certificate's CN), so the signature must carry exactly it.
+      - name: Verify the signatures (Windows)
+        if: matrix.label == 'windows' && steps.credentials.outputs.configured == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_PUBLISHER_NAME: ${{ vars.WINDOWS_PUBLISHER_NAME }}
+        run: |
+          $files = @(Get-ChildItem files -Filter *.exe)
+          if ($files.Count -eq 0) { throw "no installer to verify" }
+          foreach ($file in $files) {
+            $sig = Get-AuthenticodeSignature -FilePath $file.FullName
+            if ($sig.Status -ne 'Valid') { throw "$($file.Name): $($sig.Status) $($sig.StatusMessage)" }
+            $cn = $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+            if ($cn -cne $env:WINDOWS_PUBLISHER_NAME) { throw "$($file.Name) is signed by '$cn', not '$env:WINDOWS_PUBLISHER_NAME'" }
+            if (-not $sig.TimeStamperCertificate) { throw "$($file.Name) has no timestamp" }
+            Write-Output "$($file.Name): signed by $cn, timestamped"
+          }
+
+      # Signing changes the bytes the update manifests (P3.3) describe:
+      # rewrite each listed file's sha512 and size, and drop the block maps
+      # (and their sizes) of re-signed files, so the updater downloads them
+      # whole instead of patching against stale maps.
+      - name: Refresh the update manifests
+        if: steps.credentials.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          cd files
+          table=$(mktemp)
+          for file in *; do
+            case "$file" in *.yml|*.blockmap) continue ;; esac
+            sha512=$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)
+            size=$(wc -c < "$file" | tr -d ' ')
+            printf '%s\t%s\t%s\n' "$file" "$sha512" "$size" >> "$table"
+          done
+          for signed in *.dmg *.zip *.exe; do rm -f "$signed.blockmap"; done
+          for manifest in *.yml; do
+            awk -F'\t' -v manifest="$manifest" '
+              FNR == NR { sha[$1] = $2; size[$1] = $3; next }
+              {
+                line = $0
+                if (match(line, /^ *- url: /) || match(line, /^path: /)) {
+                  current = substr(line, RLENGTH + 1)
+                  gsub(/^["\047]|["\047]$/, "", current)
+                  if (!(current in sha)) {
+                    printf "%s names %s, which is not in the release\n", manifest, current > "/dev/stderr"
+                    failed = 1
+                  }
+                } else if (current in sha && match(line, /^ *sha512: /)) {
+                  line = substr(line, 1, RLENGTH) sha[current]
+                } else if (current in sha && match(line, /^ *size: /)) {
+                  line = substr(line, 1, RLENGTH) size[current]
+                } else if (current in sha && line ~ /^ *blockMapSize: /) {
+                  next
+                } else if (line ~ /^[A-Za-z]/) {
+                  current = ""
+                }
+                print line
+              }
+              END { exit failed }
+            ' "$table" "$manifest" > "$manifest.new"
+            mv "$manifest.new" "$manifest"
+            echo "Refreshed $manifest"
+          done
+          rm -f "$table"
 
       - name: Record the signing state
         env:
