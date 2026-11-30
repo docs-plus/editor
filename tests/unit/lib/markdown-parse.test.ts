@@ -13,6 +13,7 @@ import {
   MARKDOWN_PASTE_MAX_CHARS,
   MARKDOWN_PASTE_MAX_COST,
   MARKDOWN_PASTE_MAX_RUNS,
+  MARKDOWN_PASTE_TAG_COST,
   markdownParseCost,
   markdownPasteSlice,
   parseMarkdownFragment,
@@ -316,8 +317,14 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
       (n) => `**b** ${"_a ".repeat(n / 20)}${"word ".repeat(n / 20)}`,
     ],
     [
-      "<, then a plain tail",
-      (n) => `**b** ${"<a ".repeat(n / 20)}${"word ".repeat(n / 20)}`,
+      "[, then a plain tail",
+      (n) => `**b** ${"[a ".repeat(n / 20)}${"word ".repeat(n / 20)}`,
+    ],
+    // Inline HTML: each tag is a DOMParser and a ProseMirror parse, on
+    // the main thread (145 ms in Chromium here before tags were charged).
+    [
+      "inline HTML tags in 3,900 list items (under the runs cap)",
+      () => `**b**\n\n${"- <b><b><b><b>\n".repeat(3_900)}`,
     ],
     // Over the cap only through its local part's charge.
     [
@@ -426,11 +433,11 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     const lengthSquared = (n: number) => n ** 2 / 250;
     const charge = (text: string) =>
       markdownParseCost(parser(), text) - lengthSquared(text.length);
-    // `<` scans from where it is: ahead of the plain text, all of it…
-    const angles = "<a ".repeat(100);
-    expect(charge(angles + plain)).toBeGreaterThan(100 * plain.length);
+    // `[` scans from where it is: ahead of the plain text, all of it…
+    const brackets = "[a ".repeat(100);
+    expect(charge(brackets + plain)).toBeGreaterThan(100 * plain.length);
     // …after it, only what follows.
-    expect(charge(plain + angles)).toBeLessThan(100 * angles.length);
+    expect(charge(plain + brackets)).toBeLessThan(100 * brackets.length);
     // A matched `*` pair re-lexes what it holds, so `*` costs the whole
     // run wherever it is.
     const stars = "*a ".repeat(100);
@@ -450,6 +457,15 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     // Ended by any other character, the run before an `@` is a new one.
     expect(markdownParseCost(parser(), `${local} x@x`) - plain).toBeLessThan(
       100,
+    );
+  });
+
+  it("charges each inline HTML tag, and a bare < nothing of its own", () => {
+    const tags = markdownParseCost(parser(), "a <u>b</u> <br> c");
+    expect(tags).toBeGreaterThanOrEqual(3 * MARKDOWN_PASTE_TAG_COST);
+    expect(tags).toBeLessThan(4 * MARKDOWN_PASTE_TAG_COST);
+    expect(markdownParseCost(parser(), "a < b, 1 <2 and c>d")).toBeLessThan(
+      MARKDOWN_PASTE_TAG_COST,
     );
   });
 

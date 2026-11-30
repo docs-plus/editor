@@ -12,6 +12,10 @@
  */
 import { expect, type Page, test } from "@playwright/test";
 
+import {
+  MARKDOWN_PASTE_MAX_COST,
+  MARKDOWN_PASTE_TAG_COST,
+} from "@/lib/markdown/parse";
 import { budget } from "@/tests/helpers/time-budget";
 
 import { EditorPage } from "./helpers/editor-page";
@@ -28,7 +32,13 @@ const DOC = {
   ],
 };
 
-type Landed = { blockMs: number; decideMs: number; landMs: number };
+type Landed = {
+  blockMs: number;
+  decideMs: number;
+  landMs: number;
+  /** How long the replayed paste held the main thread (-1: no replay). */
+  replayMs: number;
+};
 
 /**
  * Pastes `text` as plain text (Shift held for ⌘⇧V). Resolves once the
@@ -46,11 +56,14 @@ const paste = (page: Page, value: string, shift = false) =>
         const view = editor.view;
         const before = editor.state.doc;
         let decidedAt = -1;
+        let replayMs = -1;
         const replay = view.pasteText.bind(view);
         view.pasteText = (replayed, event) => {
           decidedAt = performance.now();
           view.pasteText = replay;
-          return replay(replayed, event);
+          const handled = replay(replayed, event);
+          replayMs = performance.now() - decidedAt;
+          return handled;
         };
         view.dom.dispatchEvent(
           new KeyboardEvent("keydown", { key: "Shift", shiftKey: shift }),
@@ -75,6 +88,7 @@ const paste = (page: Page, value: string, shift = false) =>
               decideMs:
                 (decidedAt < 0 ? started + blockMs : decidedAt) - started,
               landMs: performance.now() - started,
+              replayMs,
             });
           } else if (performance.now() - started > 10_000) {
             reject(new Error(`nothing landed (${text.slice(0, 40)})`));
@@ -200,6 +214,33 @@ test.describe("Markdown paste off the main thread", () => {
         .soft(decideMs, `${name} at the cap: decided`)
         .toBeLessThan(budget(250));
     }
+  });
+
+  test("inline HTML is parsed on the main thread only up to the cost cap", async ({
+    page,
+  }) => {
+    // Inline HTML makes the worker hand the parse to the main thread, and
+    // each tag costs a DOMParser and a ProseMirror parse (`<span>` is the
+    // slowest measured): 15,600 tags in list items took 145 ms before
+    // each was charged `MARKDOWN_PASTE_TAG_COST`.
+    await open(page);
+    const items = (n: number) =>
+      `<u>x</u>\n\n${"- <span><span><span><span>\n".repeat(n)}`;
+    // Just under the cap (the tags' `<` and `>` are delimiters too, about
+    // 4% more): converted on the main thread, in time.
+    const fits = Math.floor(
+      (0.95 * MARKDOWN_PASTE_MAX_COST) / MARKDOWN_PASTE_TAG_COST / 4,
+    );
+    const { replayMs } = await paste(page, items(fits));
+    expect(replayMs, `${fits * 4} tags`).toBeGreaterThan(0);
+    // The replay is the parse (about 22 ms) plus inserting the items (65–74
+    // ms in all on an Apple M5 Max), under the landing budgets above.
+    expect(replayMs, `${fits * 4} tags`).toBeLessThan(budget(150));
+    expect(await bodyTypes(page)).toContain("bulletList");
+    // Over it, plain text: no main-thread parse.
+    await reset(page);
+    await paste(page, items(4 * fits));
+    expect(await bodyTypes(page)).not.toContain("bulletList");
   });
 
   test("ordinary Markdown converts, as one undo step", async ({ page }) => {

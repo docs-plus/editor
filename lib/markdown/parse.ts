@@ -66,12 +66,14 @@ export const MARKDOWN_PASTE_MAX_CHARS = 64 * 1024;
  * Most inline work the paste rule allows on the main thread, in
  * {@link markdownParseCost} units: at most about 25 ns each in Chromium in
  * the shapes measured, so about 25 ms on a desktop and under ~100 ms on a
- * slower phone. Worst measured at the cap (2026-11-30, Apple M5 Max, best
- * of 5): nested emphasis pairs (`*a ` … ` a*`), 18 ms in Chromium and 61 ms
- * in Bun; unmatched `_` or `*` spread through one paragraph, 12 ms and
- * 24 ms; hard breaks, 10 ms and 27 ms; an email local part ending in
- * `@`, 10 ms in Chromium (195 ms before it had a charge of its own). The
- * specs' first 64 KiB cost at most 68% of it and parse in under 5 ms.
+ * slower phone. Worst measured at the cap in Chromium (2026-12-01, Apple
+ * M5 Max, best of 5): inline `<span>` tags in list items, 22 ms (the
+ * main-thread parse; inserting the 339 items takes it to 65–74 ms);
+ * nested emphasis pairs (`*a ` … ` a*`), 15–18 ms (61 ms in Bun);
+ * unmatched `_` or `*` spread through one paragraph, 12–13 ms; hard breaks
+ * and a long email local part, about 10 ms. One known exception, fixed in
+ * `extensions/markdown-linear` next: closing parentheses after a URL. The
+ * specs' first 64 KiB cost at most 69% of it and parse in under 5 ms.
  */
 export const MARKDOWN_PASTE_MAX_COST = 1_000_000;
 
@@ -247,6 +249,23 @@ function localPartRescan(run: string): number {
   return work;
 }
 
+/** What may start an inline HTML tag: `<` or `</` and a letter. */
+const INLINE_TAG = /<\/?[A-Za-z]/g;
+
+/**
+ * What one inline HTML tag costs, in delimiter units: `@tiptap/markdown`
+ * reads each with a `DOMParser` and ProseMirror's DOM parser, up to about
+ * 18 µs in Chromium (`<span>`), and inline HTML makes the paste worker
+ * hand the parse to the main thread. 700 a tag admits about 1,430 at the
+ * cap, about 25 ms.
+ */
+export const MARKDOWN_PASTE_TAG_COST = 700;
+
+/** Inline HTML tags (or what could start one) in `run`. */
+function inlineTags(run: string): number {
+  return run.match(INLINE_TAG)?.length ?? 0;
+}
+
 /** {@link markdownParseCost} of a set of inline runs. */
 function runsCost(runs: readonly string[]): number {
   let cost = 0;
@@ -254,7 +273,8 @@ function runsCost(runs: readonly string[]): number {
     cost +=
       delimiterReach(run) +
       (run.length * run.length) / LENGTH_SQUARED_DIVISOR +
-      localPartRescan(run) / LOCAL_PART_DIVISOR;
+      localPartRescan(run) / LOCAL_PART_DIVISOR +
+      inlineTags(run) * MARKDOWN_PASTE_TAG_COST;
   return cost;
 }
 
@@ -277,7 +297,10 @@ function runsCost(runs: readonly string[]): number {
  * - a run of email local-part characters ending in `@` (`"a."` repeated,
  *   then `@`) is read again from every character in it: 15 KB took 195 ms
  *   in Chromium. Charged as its length times the rest of the run from
- *   it, over {@link LOCAL_PART_DIVISOR}.
+ *   it, over {@link LOCAL_PART_DIVISOR};
+ * - each inline HTML tag is parsed on its own (a `DOMParser` and a
+ *   ProseMirror parse), on the main thread: 15,600 `<b>` in list items
+ *   took 145 ms in Chromium. Charged {@link MARKDOWN_PASTE_TAG_COST} each.
  */
 export function markdownParseCost(
   parser: MarkdownPasteParser,

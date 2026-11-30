@@ -20,7 +20,7 @@ since the previous tag.
   is declined in under 1 ms instead of 30–90 ms, which used most of the
   paste's 100 ms test budget.
 
-### Markdown paste: charge long email local parts
+### Markdown paste: charge email local parts and inline HTML
 
 #### Fixed
 
@@ -33,6 +33,12 @@ since the previous tag.
   up to about 3 KB, which parses in 10 ms. A paragraph listing
   addresses (`first.last@example.com, ` repeated) still converts up to
   4.6 KB, as on `main`; no spec's headroom changes.
+- **Markdown paste:** inline HTML tags had no cost of their own, yet
+  `@tiptap/markdown` parses each one with a `DOMParser`, and any inline
+  HTML moves the parse to the main thread: 3,900 list items of
+  `<b><b><b><b>` (58.5 KB) froze the tab for 145 ms in Chromium. Each tag
+  now costs `MARKDOWN_PASTE_TAG_COST` (700), so at most about 1,430 are
+  parsed (22 ms); the specs still convert (at most 69% of the cap).
 
 ### Markdown paste cost: room for long specs
 
@@ -46,8 +52,8 @@ since the previous tag.
   cells full of `code`, links and HTML no longer count as an attack: the
   architecture spec's first 64 KiB drops from 98% of
   `MARKDOWN_PASTE_MAX_COST` to 68%, and no spec is above that. The cap is
-  unchanged, and its worst shape (nested emphasis pairs) is admitted at
-  the same size as before: 18 ms in Chromium.
+  unchanged, and nested emphasis pairs are admitted at the same size as
+  before (18 ms in Chromium).
 - **Tests:** the spec paste test names the file, its cost and its share
   of the cap when a spec outgrows it, and five adversarial shapes, each
   one run under 8,000 characters searched up to just under the cap, are
