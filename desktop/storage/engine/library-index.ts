@@ -317,8 +317,22 @@ export function purgeDocRows(db: SqliteDriver, id: string, now: number) {
   );
 }
 
+/**
+ * Deletes a document in the Trash forever. A live document is refused
+ * (`not_found`, as `purgeFolder` refuses a live folder): only Trash can
+ * be emptied, so no caller can delete a document in one step.
+ */
 export function purgeDoc(db: SqliteDriver, id: string, now: number): number {
-  return indexWrite(db, () => purgeDocRows(db, id, now));
+  return indexWrite(db, () => {
+    const trashed = scalar(
+      db,
+      "SELECT 1 FROM docs WHERE id = ? AND trashed_at IS NOT NULL",
+      id,
+    );
+    if (trashed === undefined)
+      throw new StorageError("not_found", "no such trashed document");
+    purgeDocRows(db, id, now);
+  });
 }
 
 /** Ids of documents in Trash for longer than {@link TRASH_RETENTION_MS}. */
