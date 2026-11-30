@@ -14,7 +14,10 @@ export interface LinkSheetRequest {
   readonly model: LinkCardModel;
   /** The rows for a model, grouped (`sheetGroups`). */
   actionsFor(model: LinkCardModel): LinkCardAction[][];
-  /** Focus on close: the editor while editing, the link while reading. */
+  /**
+   * Focus on close: the link while reading; null (nowhere) while editing,
+   * since focusing the editor on a phone raises the keyboard.
+   */
   readonly returnFocus: HTMLElement | null;
   /** Made `inert` while the sheet is open (the page behind it). */
   readonly page: HTMLElement | null;

@@ -11,7 +11,8 @@
  *   close it. The page behind it is `inert` while it is open.
  * - Initial focus: the first row; the sheet itself when nothing opens
  *   (Not available), so Remove Link is never focused by default.
- * - Focus returns to the editor (editing) or the link (reading).
+ * - Focus returns to the link while reading, and to nothing while editing:
+ *   focusing the editor on a phone would raise the keyboard.
  */
 import "./link-sheet.css";
 
@@ -135,7 +136,7 @@ function LinkSheetHost() {
         // Nothing opens (Not available): the sheet, never Remove Link.
         initialFocus={opens ? firstRowRef : popupRef}
         finalFocus={() =>
-          request.returnFocus?.isConnected ? request.returnFocus : true
+          request.returnFocus?.isConnected ? request.returnFocus : false
         }
       >
         <Body model={model} titleId={titleId} />
