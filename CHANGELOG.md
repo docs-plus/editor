@@ -9,6 +9,67 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Links between documents LK4a: the headless derive and the derive queue
+
+Linked from, headings, title and snippet for documents no editor has open
+(offline data-model revision §4.3, D-O2). Nothing in the web app or the
+desktop shell starts the queue yet: main's `nextDerive` and `putDerived`
+forwarding (with SEC-003's batch check) and the library window's worker
+start come next. Editor chunk group unchanged.
+
+#### Added
+
+- **Headless:** `lib/headless/derive.ts` derives a stored document (a
+  snapshot plus newer rows) into `derive.put`'s rows: links and headings
+  from LK1's walk, title and snippet from P2.8a's headless schema. A
+  document that doesn't fit the schema throws instead of storing rows from
+  content this build can't read. `document-text.ts` holds the title and
+  snippet rules, shared with Markdown export. The snippet stops reading
+  once it has 300 characters. A 2.2 MB document derives in about 5 ms on
+  an Apple silicon Mac.
+- **Links:** the derive queue (`lib/links/derive-queue.ts`) takes one
+  stale document per call. While the app is focused it derives at most
+  one document per 250 ms. When the app is not focused it derives one per
+  task turn, yielding through a `MessageChannel` because nested timeouts
+  are clamped to 4 ms. A document that fails to derive, or whose rows are
+  refused, is skipped for the session and reported. After 500 failures the
+  queue halts. A `stale` answer is derived again from the newer state.
+  When nothing is stale, the queue waits for `wake()`.
+- **Links:** the queue's Web Worker (`derive-worker.ts`), its messages
+  (`derive-worker-protocol.ts`, any `postMessage` endpoint; job buffers
+  move to the worker instead of being copied) and `startDeriveWorker` for
+  the library window.
+- **Desktop:** the storage worker's `nextDerive` op hands out a stale
+  document no window holds, with its `head_seq` and content read
+  together, and claims nothing. `nextStale` now pages past skipped ids in
+  `docs_stale` order, so any number of open or failed documents can't hide
+  the rest of the queue.
+- **Desktop:** `meta.derive_version`. At open, a library whose stored
+  version differs from `DERIVE_VERSION` resets derivation (Rebuild
+  index's chunks) and only then records the new version, so a crash part
+  way through resets again.
+
+#### Changed
+
+- **Links:** LK1 caps link and heading text at 160 characters (was 200),
+  `derive.put`'s stored shape, which refused a whole document for one
+  longer row. A `data-toc-id` over 160 characters counts as no id, and a
+  document keeps at most 5,000 heading rows. `DERIVE_VERSION` stays 1:
+  nothing has been stored with it yet.
+- **Tests:** P2.6f's repair tests run on real editor content with the real
+  deriver instead of the stub.
+- **Tests:** T22 drains 1,000 never-opened documents shaped like
+  `library-10k-linked` through the protocol and the queue: 0.66 ms each
+  unthrottled on an Apple silicon Mac, with a median of 0.43 ms to derive
+  and write one document. It checks every row against a fresh derive (I7),
+  check mode, and backlinks. Further tests cover a `derive_version` change
+  (the same rows after the reset), open documents (skipped until closed),
+  a racing append (`stale`, then the newer title) and a document that
+  doesn't fit the schema (skipped, never looped). The typing ratio needs
+  the queue running in Electron.
+
+**Deploy:** none.
+
 ### Desktop storage: lock waits, and derived rows without the fsync
 
 Two Windows soak failures on #170 and #171, fixed in the engine.

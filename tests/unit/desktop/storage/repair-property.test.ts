@@ -4,14 +4,12 @@
  *   check-mode repair at any point is a no-op.
  * - **P2:** damaged derived rows come back exactly after "Rebuild index"
  *   and a drain.
- * - **T22, engine half:** 1,000 stale documents drain with the stub
- *   deriver. The real T22 (renderer queue, duty cycle, typing ratio) waits
- *   for LK4a.
+ *
+ * Documents are real editor content, derived by LK4a's headless deriver.
+ * T22 (the derive queue's drain) is in `derive-queue-t22.test.ts`.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-
-import * as Y from "yjs";
 
 import type { SqliteDriver } from "@/desktop/storage/engine/driver";
 import { MAX_FOLDER_DEPTH } from "@/desktop/storage/engine/format-2";
@@ -27,13 +25,13 @@ import {
 import {
   createRng,
   derivedSnapshot,
-  drainWithStub,
+  deriveRows,
+  drainDerive,
   type Identity,
   invariantViolations,
   type Rng,
   randomEdit,
   rawDb,
-  stubDerive,
 } from "@/tests/helpers/storage-repair";
 
 let temp: ReturnType<typeof createTempDir>;
@@ -274,7 +272,7 @@ function randomOperation(rng: Rng, identities: Map<string, Identity>): string {
       const id = rng.next() < 0.7 ? firstStale(db) : rng.pick(allDocs);
       if (!id) return "derive (none)";
       const head = headSeq(db, id);
-      const rows = stubDerive(library.stateOf(id));
+      const rows = deriveRows(library.stateOf(id));
       if (head > 0 && rng.next() < 0.2) {
         const before = derivedSnapshot(db);
         expect(library.putDerived(id, head - 1, rows)).toBe("stale");
@@ -329,7 +327,7 @@ describe("P1: random operations keep I1–I9, and check mode is a no-op", () => 
       }
       assertInvariants(identities, "end");
       expect(check()).toEqual(CLEAN);
-      drainWithStub(library);
+      drainDerive(library);
       assertInvariants(identities, "drained");
       expect(check()).toEqual(CLEAN);
       expect(check()).toEqual(CLEAN);
@@ -382,7 +380,7 @@ describe("P2: rebuild restores damaged derived rows exactly", () => {
       }
       library.close(id, OWNER);
     }
-    drainWithStub(library);
+    drainDerive(library);
     return created;
   }
 
@@ -434,57 +432,13 @@ describe("P2: rebuild restores damaged derived rows exactly", () => {
       expect(derivedSnapshot(db)).not.toEqual(healthy);
 
       expect(library.resetDerived()).toBe(docs.length);
-      expect(drainWithStub(library)).toBe(docs.length);
+      expect(drainDerive(library)).toBe(docs.length);
       expect(derivedSnapshot(db)).toEqual(healthy);
       // Idempotent: a second rebuild changes nothing in the end.
       expect(library.resetDerived()).toBe(docs.length);
-      drainWithStub(library);
+      drainDerive(library);
       expect(derivedSnapshot(db)).toEqual(healthy);
       expect(check()).toEqual(CLEAN);
     });
   }
-});
-
-describe("T22, engine half: the derive drain", () => {
-  test("1,000 stale documents drain with the stub deriver", () => {
-    const db = rawDb(library);
-    const rng = createRng(1000);
-    const insertDoc = db.prepare(
-      `INSERT INTO docs (id, created_at, modified_at, lineage, link_key)
-         VALUES (?, 0, 0, ?, ?)`,
-    );
-    const insertRow = db.prepare(
-      "INSERT INTO updates (doc_id, data, origin, created_at) VALUES (?, ?, 'local', 0)",
-    );
-    const setHead = db.prepare(
-      "UPDATE docs SET head_seq = ?, size_bytes = ? WHERE id = ?",
-    );
-    const empty = Y.encodeStateAsUpdate(new Y.Doc());
-    db.exec("BEGIN");
-    for (let i = 0; i < 1000; i += 1) {
-      const id = `doc-${String(i).padStart(4, "0")}`;
-      insertDoc.run(id, crypto.randomUUID(), rng.hex32());
-      let state = empty;
-      let size = 0;
-      let seq = 0;
-      for (let edit = 0; edit < 8; edit += 1) {
-        const update = randomEdit(state, rng, []);
-        state = Y.mergeUpdates([state, update]);
-        seq = insertRow.run(id, update).lastInsertRowid;
-        size += update.byteLength;
-      }
-      setHead.run(seq, size, id);
-    }
-    db.exec("COMMIT");
-
-    const started = performance.now();
-    const drained = drainWithStub(library);
-    const ms = performance.now() - started;
-    expect(drained).toBe(1000);
-    expect(library.nextStale()).toBeNull();
-    expect(check()).toEqual(CLEAN);
-    console.info(
-      `T22 engine drain: 1000 documents in ${ms.toFixed(0)} ms (${(ms / 1000).toFixed(2)} ms each); the renderer queue is LK4a`,
-    );
-  }, 60_000);
 });
