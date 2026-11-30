@@ -30,7 +30,8 @@ import {
  *    step. Late, failed or declined, the same replay pastes plain text.
  *
  * ⌘⇧V (`plain`) never waits. It imports nothing the editor's chunk group
- * loads (`MarkdownModel`).
+ * loads (`MarkdownModel`). The one-time hint is a chunk of its own,
+ * fetched on the first formatted paste.
  */
 
 type Replay = { text: string; slice: Slice | null | "main" };
@@ -55,6 +56,17 @@ export function warmMarkdownPaste(): Promise<void> {
   return getConverter().warm();
 }
 
+/**
+ * The one-time hint (P2.12 surfaces) is a chunk of its own, fetched on the
+ * first paste that turns into formatting.
+ */
+function hintOnce(): void {
+  import("./paste-hint").then(
+    ({ hintMarkdownPaste }) => hintMarkdownPaste(),
+    () => undefined,
+  );
+}
+
 function editorOf(view: EditorView): Editor | undefined {
   return (view.dom as TiptapEditorHTMLElement).editor;
 }
@@ -73,13 +85,17 @@ export const markdownPasteRule = {
     const replay = replays.get(view);
     if (replay) {
       replays.delete(view);
-      if (replay.slice !== "main") return replay.slice;
       // Inline HTML: only the main thread's DOMParser reads it as the
       // editor does; the parse is bounded by the same guard.
       const editor = editorOf(view);
-      return editor?.markdown
-        ? markdownPasteSlice(editor.markdown, editor.schema, text, model)
-        : null;
+      const slice =
+        replay.slice !== "main"
+          ? replay.slice
+          : editor?.markdown
+            ? markdownPasteSlice(editor.markdown, editor.schema, text, model)
+            : null;
+      if (slice) hintOnce();
+      return slice;
     }
     if (
       plain ||
