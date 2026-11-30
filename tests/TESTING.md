@@ -852,7 +852,12 @@ under 8,000 characters, so its length squared alone can't decline it,
 and search the delimiter count up to just under the cap: the paste is
 admitted, and its parse is timed. They include a long email local part,
 alone, after inline HTML (the worker answers `main` and the main thread
-parses it) and several through one run.
+parses it) and several through one run. The "admitted just under the runs cap"
+cases do the same for `MARKDOWN_PASTE_MAX_RUNS` (inline runs plus blank
+lines): short paragraphs, quotes, loose list and task items, email
+paragraphs and bare blank lines, each grown to the largest text that
+still converts, timed. Past the cap their blank lines decline them before
+the block pass, which `markdown-parse.test.ts` checks by counting lexers.
 
 ## Clipboard fixtures (text style paste)
 

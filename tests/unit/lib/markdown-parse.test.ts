@@ -345,6 +345,40 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     },
   );
 
+  // Short paragraphs, quotes and loose list items: each brings a blank
+  // line, and past the runs cap the blank lines alone decline the text,
+  // before the block pass (about 80 ms on 64 KiB of `"a\n\n"`).
+  it.each(["a\n\n", "> a\n\n", "- a\n\n", "a@b.c\n\n", "\n"])(
+    `declines over ${MARKDOWN_PASTE_MAX_RUNS} blank lines of %p before the block pass`,
+    (unit) => {
+      const { instance } = parser();
+      let lexers = 0;
+      class CountingLexer extends instance.Lexer {
+        constructor(options: never) {
+          super(options);
+          lexers++;
+        }
+      }
+      const counting = {
+        parse: (text: string) => parser().parse(text),
+        instance: { ...instance, Lexer: CountingLexer },
+      };
+      const text = `**b**\n\n${unit.repeat(MARKDOWN_PASTE_MAX_CHARS)}`.slice(
+        0,
+        MARKDOWN_PASTE_MAX_CHARS - 1,
+      );
+      expect(
+        markdownPasteSlice(counting, editor.schema, text, MODEL),
+      ).toBeNull();
+      expect(lexers).toBe(0);
+      // Under the cap, the same wrapper does run the block pass.
+      expect(
+        markdownPasteSlice(counting, editor.schema, "**b**\n\na", MODEL),
+      ).not.toBeNull();
+      expect(lexers).toBe(1);
+    },
+  );
+
   it("keeps a formatted README of tens of KB as Markdown", () => {
     const readme = (
       "## Section\n\nSome *emphasis* and **strong** text with `code` and " +
