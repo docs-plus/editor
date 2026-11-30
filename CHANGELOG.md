@@ -13,7 +13,8 @@ since the previous tag.
 
 The packaged app gets each OS's window chrome and a full native menu (UX
 design §2.1, §2.3–§2.5; preferences design §4.5). Desktop only: the web
-build is unchanged (editor chunk group +0 B, 394,551 B gz).
+build is unchanged (editor chunk group +0 B: 394,547 B gz with and
+without it, over #197, #198 and #210).
 
 #### Added
 
@@ -31,6 +32,8 @@ build is unchanged (editor chunk group +0 B, 394,551 B gz).
   Width ▸, Text Size ▸ ⌘+ / ⌘− / ⌘0, Reading Mode ⌥⌘R, Enter Full Screen),
   Window and Help, with each platform's keys (AltGr combinations are
   menu-only off macOS). Check marks follow the focused window.
+- **Desktop:** File › Import… (⌥⌘O on macOS) runs the library's import
+  (P2.8b) into the folder on screen, else the library's top level.
 - **Desktop:** ⌘ / Ctrl + wheel and trackpad pinch step the document's Text
   size, once per 150 ms, and say "Text size 18 px" on the pill.
 - **Desktop:** a native context menu in the document: spelling suggestions
