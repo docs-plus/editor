@@ -186,6 +186,18 @@ describe("Markdown paste hook", () => {
     expect(e.state.doc.textContent).toContain("## Section");
   });
 
+  it("parses Markdown with inline HTML on the main thread", async () => {
+    const { paste, editor: e } = await setup();
+    await paste.loadMarkdownPaste();
+    await warm();
+    // A worker has no DOMParser, so it answers "main" for inline HTML.
+    pastePlainText(e, "## Section\n\nE = mc<sup>2</sup>");
+    expect(e.state.doc.textContent).not.toContain("Section");
+    await waitFor(() => formattedBlocks(e).length > 0);
+    expect(formattedBlocks(e)).toEqual(["heading"]);
+    expect(e.state.doc.textContent).not.toContain("<sup>");
+  });
+
   it("inserts nothing when the editor became read-only meanwhile", async () => {
     const { paste, editor: e } = await setup();
     await paste.loadMarkdownPaste();
