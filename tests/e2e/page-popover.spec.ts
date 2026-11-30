@@ -1,6 +1,9 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { expectNoSeriousA11yViolations } from "./helpers/a11y";
+import {
+  expectNoSeriousA11yViolations,
+  GECKO_ROLE_CRASH,
+} from "./helpers/a11y";
 import { EditorPage } from "./helpers/editor-page";
 
 /*
@@ -314,7 +317,9 @@ test.describe("phone: the Page sheet", () => {
   for (const dark of [false, true]) {
     test(`Aa › Page opens the sheet, without Width (${dark ? "dark" : "light"})`, async ({
       page,
+      browserName,
     }) => {
+      test.skip(browserName === "firefox", GECKO_ROLE_CRASH);
       await open(page, "new", { dark });
       const bar = page.getByRole("toolbar", { name: "Formatting" });
       const aa = bar.getByRole("button", { name: "Text format" });
