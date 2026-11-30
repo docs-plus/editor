@@ -21,6 +21,8 @@ import * as Y from "yjs";
 import { buildDocumentEditorExtensions } from "@/components/document-editor/document-editor-config";
 import {
   MARKDOWN_PASTE_MAX_CHARS,
+  MARKDOWN_PASTE_MAX_COST,
+  markdownParseCost,
   markdownPasteSlice,
 } from "@/lib/markdown/parse";
 import { budget, fastestOf } from "@/tests/helpers/time-budget";
@@ -296,7 +298,17 @@ describe("ordinary documents still paste as Markdown", () => {
       .map((file) => `docs/superpowers/specs/${file}`),
   ];
   it.each(docs)("%s (first 64 KiB)", (file) => {
-    const { markdown } = paste(readFileSync(file, "utf8").slice(0, MAX));
+    const text = readFileSync(file, "utf8").slice(0, MAX);
+    // Long runs dense with delimiters (a table cell or a paragraph full of
+    // `code` and **bold**) are what fills the budget: say which file and
+    // by how much, rather than only that it pasted as plain text.
+    const cost = Math.round(markdownParseCost(parser(), text));
+    const share = Math.round((cost / MARKDOWN_PASTE_MAX_COST) * 100);
+    expect(
+      cost,
+      `${file}: Markdown paste cost ${cost} is ${share}% of MARKDOWN_PASTE_MAX_COST; split its longest paragraphs or table cells (tests/TESTING.md, "Markdown paste cost")`,
+    ).toBeLessThanOrEqual(MARKDOWN_PASTE_MAX_COST);
+    const { markdown } = paste(text);
     expect(markdown).toBe(true);
   });
 });
