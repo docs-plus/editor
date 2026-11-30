@@ -531,3 +531,82 @@ describe("comments controller", () => {
     expect(highlighted(f)).toEqual([]);
   });
 });
+
+describe("comments controller: the UI's tints (P4.10)", () => {
+  const classesOf = (f: CollabEditorFixture) =>
+    [...f.editor.view.dom.querySelectorAll(".comment-range")].map(
+      (node) => `${node.textContent}:${node.className}`,
+    );
+
+  it("draws the draft with its own tint and maps it through typing before it", () => {
+    const { fixture: f, controller: ctl } = setup();
+    ctl.setDraft(WORLD);
+    expect(classesOf(f)).toEqual(["world:comment-range comment-range--draft"]);
+    // Typing before the range moves it; the draft follows.
+    f.editor.commands.insertContentAt(8, "big ");
+    expect(ctl.draftRange()).toEqual({ from: 18, to: 23 });
+    expect(f.editor.state.doc.textBetween(18, 23)).toBe("world");
+    // Posting on the draft's range clears it.
+    const result = ctl.createFromSelection("On the draft", ctl.draftRange());
+    expect(result.ok).toBe(true);
+    expect(ctl.draftRange()).toBeNull();
+    expect(classesOf(f)).toEqual(["world:comment-range"]);
+  });
+
+  it("drops the draft once its text is deleted", () => {
+    const { fixture: f, controller: ctl } = setup();
+    ctl.setDraft(WORLD);
+    f.editor.commands.deleteRange(WORLD);
+    expect(ctl.draftRange()).toBeNull();
+  });
+
+  it("tints the active thread and redraws only when it changes", () => {
+    const { fixture: f, controller: ctl } = setup();
+    const tid = comment(ctl, f);
+    let draws = 0;
+    f.editor.on("transaction", ({ transaction }) => {
+      if (transaction.getMeta("decorationLayer")) draws++;
+    });
+    ctl.setActive(tid);
+    ctl.setActive(tid);
+    expect(draws).toBe(1);
+    expect(classesOf(f)).toEqual(["world:comment-range comment-range--active"]);
+    ctl.setActive(null);
+    expect(classesOf(f)).toEqual(["world:comment-range"]);
+  });
+
+  it("finds the innermost thread at a position and cycles with `after`", () => {
+    const { fixture: f, controller: ctl } = setup();
+    // "hello world": the paragraph's text is 8..19.
+    f.editor.commands.setTextSelection({ from: 8, to: 19 });
+    const outer = ctl.createFromSelection("Whole line");
+    const inner = comment(ctl, f);
+    if (!outer.ok) throw new Error(outer.reason);
+    expect(ctl.threadAt(15)).toBe(inner);
+    expect(ctl.threadAt(15, inner)).toBe(outer.tid);
+    expect(ctl.threadAt(15, outer.tid)).toBe(inner);
+    expect(ctl.threadAt(9)).toBe(outer.tid);
+    // Resolved threads draw nothing and take no clicks.
+    ctl.store.setResolved(inner, true);
+    expect(ctl.threadAt(15)).toBe(outer.tid);
+  });
+
+  it("hides every highlight but the draft while hidden", () => {
+    const { fixture: f, controller: ctl } = setup();
+    comment(ctl, f);
+    ctl.setHidden(true);
+    expect(highlighted(f)).toEqual([]);
+    ctl.setDraft({ from: 8, to: 13 });
+    expect(classesOf(f)).toEqual(["hello:comment-range comment-range--draft"]);
+    ctl.setHidden(false);
+    expect(highlighted(f)).toEqual(["hello", "world"]);
+  });
+
+  it("knows the selection's comment range and this browser's author id", () => {
+    const { fixture: f, controller: ctl } = setup();
+    f.editor.commands.setTextSelection({ from: 13, to: 19 });
+    // Trimmed of the leading space.
+    expect(ctl.selectionRange()).toEqual(WORLD);
+    expect(ctl.authorId()).toBe(IDENTITY.id);
+  });
+});
