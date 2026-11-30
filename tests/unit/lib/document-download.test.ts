@@ -62,7 +62,9 @@ const bytesOf = async (blob: Blob) => new Uint8Array(await blob.arrayBuffer());
 describe("documentFile", () => {
   it("makes a TINYDOC2 file the import reads back to the same document", async () => {
     const target = openEditor();
+    const before = Date.now();
     const file = documentFile(target, "tinydoc");
+    const after = Date.now();
     if (!file || !ydoc) throw new Error("no file");
     expect(file.name).toBe("Title.tinydoc");
     const bytes = await bytesOf(file.blob);
@@ -74,6 +76,10 @@ describe("documentFile", () => {
       enc: null,
       assets: [],
     });
+    // When it was written, as the desktop export records it.
+    const savedAt = decoded.file.header.savedAt ?? 0;
+    expect(savedAt).toBeGreaterThanOrEqual(before);
+    expect(after).toBeGreaterThanOrEqual(savedAt);
     const copy = new Y.Doc();
     Y.applyUpdate(copy, decoded.file.state);
     expect(yDocToJSON(copy)).toEqual(yDocToJSON(ydoc));

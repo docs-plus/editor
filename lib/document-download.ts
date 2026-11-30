@@ -84,6 +84,8 @@ export function documentFile(
     lineage: newLineage(),
     state: Y.encodeStateAsUpdate(ydoc),
     schema: DOC_SCHEMA,
+    // As the desktop export writes it.
+    savedAt: Date.now(),
   });
   return {
     name,
