@@ -42,6 +42,7 @@ import {
   reanchor,
   refreshAnchors,
 } from "@/lib/comments/reanchor";
+import { isRenderableEntry } from "@/lib/comments/renderable";
 import { commentRangeFor, quoteOf } from "@/lib/comments/selection";
 import {
   type CommentResult,
@@ -197,6 +198,14 @@ export function attachComments({
   /** Threads still to resolve on open, parked until the binding exists. */
   let awaitingBinding: Id[] | null = null;
   let draft: CommentRange | null = null;
+  /**
+   * The draft's range as Yjs positions: a collaborator's change reaches
+   * ProseMirror as one replace over whole top-level blocks, whose mapping
+   * would collapse a draft inside them, so it is resolved from these.
+   */
+  let draftAnchors: Pick<Anchors, "s" | "e"> | null = null;
+  /** The draft moved in a remote change: the next frame redraws. */
+  let draftMoved = false;
   let active: Id | null = null;
   let hidden = false;
 
@@ -326,6 +335,34 @@ export function attachComments({
     requestFrame();
   }
 
+  /** Keeps the draft's Yjs pair in step with its range (after local edits). */
+  function anchorDraft() {
+    const current = binding();
+    draftAnchors =
+      draft && current ? createAnchorPair(deps, current, draft) : null;
+  }
+
+  function moveDraft(transaction: Transaction) {
+    if (!draft) return;
+    const remote = deps.isChangeOrigin(transaction);
+    const current = remote ? binding() : null;
+    const resolved =
+      current && draftAnchors
+        ? resolveAnchors(deps, current, draftAnchors)
+        : null;
+    if (resolved) {
+      draft = resolved;
+    } else {
+      // Start sticks to the text after it, end to the text before it.
+      const from = transaction.mapping.map(draft.from, 1);
+      const to = transaction.mapping.map(draft.to, -1);
+      draft = from < to ? { from, to } : null;
+    }
+    if (remote) draftMoved = true;
+    // Local: the sync plugin has written Yjs by now.
+    else anchorDraft();
+  }
+
   function runFrame() {
     cancelFrame = null;
     if (destroyed || editor.isDestroyed) return;
@@ -333,7 +370,8 @@ export function attachComments({
     toResolve.clear();
     // Mapping alone moved the ranges; the layer mapped its set the same way.
     const moved = resolve(tids);
-    if (moved || commentsChanged) draw();
+    if (moved || commentsChanged || draftMoved) draw();
+    draftMoved = false;
     // Typing that only maps ranges notifies nobody (no per-keystroke work).
     if (moved || commentsChanged) notify();
     commentsChanged = false;
@@ -350,12 +388,7 @@ export function attachComments({
       resolveOnOpen(rest);
     }
     if (!transaction.docChanged) return;
-    if (draft) {
-      // Start sticks to the text after it, end to the text before it.
-      const from = transaction.mapping.map(draft.from, 1);
-      const to = transaction.mapping.map(draft.to, -1);
-      draft = from < to ? { from, to } : null;
-    }
+    if (draft) moveDraft(transaction);
     if (deps.isChangeOrigin(transaction)) {
       // Never re-anchor from a remote change: its mapping is one replace
       // over the changed span and would invent positions (§5.3).
@@ -424,6 +457,7 @@ export function attachComments({
       if (result.ok) {
         tracker.ranges.set(result.tid, range);
         draft = null;
+        draftAnchors = null;
         draw();
       }
       return result;
@@ -437,6 +471,7 @@ export function attachComments({
     setDraft(range) {
       if (sameRange(draft, range)) return;
       draft = range;
+      anchorDraft();
       draw();
     },
 
@@ -493,7 +528,7 @@ export function attachComments({
 
     getSnapshot() {
       snapshot ??= {
-        threads: readThreads(store.map),
+        threads: readThreads(store.map, isRenderableEntry),
         ranges: tracker.ranges,
         detached: new Set(detached),
       };

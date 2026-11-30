@@ -553,6 +553,28 @@ describe("comments controller: the UI's tints (P4.10)", () => {
     expect(classesOf(f)).toEqual(["world:comment-range"]);
   });
 
+  it("keeps the draft on its text when a collaborator edits its paragraph", () => {
+    const { fixture: f, controller: ctl } = setup();
+    ctl.setDraft(WORLD);
+    // A remote change replaces the whole paragraph in ProseMirror, so a
+    // mapping alone would collapse the draft; Yjs knows where it went.
+    f.remote((fragment) => {
+      const text = (fragment.get(1) as Y.XmlElement).get(0) as Y.XmlText;
+      text.insert(0, "remote ");
+      text.insert(text.length, " and more");
+    });
+    ctl.flush();
+    const range = ctl.draftRange();
+    expect(range).not.toBeNull();
+    expect(
+      f.editor.state.doc.textBetween(range?.from ?? 0, range?.to ?? 0),
+    ).toBe("world");
+    expect(classesOf(f)).toEqual(["world:comment-range comment-range--draft"]);
+    // Still posts on its text.
+    const result = ctl.createFromSelection("After the edit", ctl.draftRange());
+    expect(result.ok).toBe(true);
+  });
+
   it("drops the draft once its text is deleted", () => {
     const { fixture: f, controller: ctl } = setup();
     ctl.setDraft(WORLD);
