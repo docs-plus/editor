@@ -24,9 +24,11 @@ import "@/components/prefs/page-text-styles";
 
 import dynamic from "next/dynamic";
 import {
+  memo,
   type ReactNode,
   useCallback,
   useEffect,
+  useMemo,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -574,7 +576,7 @@ const noop = () => () => {};
  * One open document: the lease banner above the editor. Holds its own
  * handle, so the lease is known before the editor chunk arrives.
  */
-function OpenDocument({
+const OpenDocument = memo(function OpenDocument({
   session,
   docId,
   readOnly,
@@ -592,7 +594,11 @@ function OpenDocument({
     setHandle(opened);
     return opened.release;
   }, [session, docId]);
-  const lease = handle ? session.lease(docId) : null;
+  // One control per handle: a new object each render would re-subscribe.
+  const lease = useMemo(
+    () => (handle ? session.lease(docId) : null),
+    [handle, session, docId],
+  );
   const state = useSyncExternalStore(
     handle?.subscribe ?? noop,
     () => handle?.getState() ?? null,
@@ -603,7 +609,13 @@ function OpenDocument({
   }, []);
 
   if (state?.error) {
-    return <LibraryProblem kind="not_in_browser" />;
+    return (
+      <LibraryProblem
+        kind={
+          state.error.code === "not_found" ? "not_in_browser" : "doc_unreadable"
+        }
+      />
+    );
   }
   return (
     <DocSessionProvider value={session}>
@@ -628,4 +640,4 @@ function OpenDocument({
       </div>
     </DocSessionProvider>
   );
-}
+});

@@ -77,8 +77,9 @@ interface LibraryContentSecurityPolicyOptions {
   /**
    * `'sha256-…'` sources for every inline script on the prerendered
    * library page, computed from the built HTML (`scripts/library-csp.ts`).
-   * Null when unknown (a dev server, or a build that skipped the step):
-   * `'unsafe-inline'` then stays, still with no third-party host.
+   * Null when unknown. A dev server then allows inline scripts; a
+   * production server allows `'self'` only (the page won't start, which is
+   * safer than running any inline script) and `proxy.ts` logs it.
    */
   scriptHashes: readonly string[] | null;
 }
@@ -97,10 +98,9 @@ export function buildLibraryContentSecurityPolicy({
   const development = nodeEnv === "development";
   const scriptSources = [
     "'self'",
-    ...(development || !scriptHashes
-      ? ["'unsafe-inline'"]
-      : scriptHashes.map((hash) => `'${hash}'`)),
-    ...(development ? ["'unsafe-eval'"] : []),
+    ...(development
+      ? ["'unsafe-inline'", "'unsafe-eval'"]
+      : (scriptHashes ?? []).map((hash) => `'${hash}'`)),
   ];
   const frameHosts = MEDIA_FRAME_HOSTS.filter(
     (host) =>

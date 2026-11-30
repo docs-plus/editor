@@ -37,12 +37,12 @@ describe("buildLibraryContentSecurityPolicy", () => {
     expect(directive(csp, "frame-src").join(" ")).not.toMatch(/twitter/);
   });
 
-  it("keeps 'unsafe-inline' (still with no third-party host) without hashes", () => {
+  it("allows no inline script in production without hashes", () => {
     const csp = buildLibraryContentSecurityPolicy({
       nodeEnv: "production",
       scriptHashes: null,
     });
-    expect(directive(csp, "script-src")).toEqual(["'self'", "'unsafe-inline'"]);
+    expect(directive(csp, "script-src")).toEqual(["'self'"]);
   });
 
   it("lets the dev server evaluate and hot-reload", () => {

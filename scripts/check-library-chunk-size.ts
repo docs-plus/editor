@@ -11,8 +11,11 @@
  * by the same amount. Keep lazy what is cheap to keep lazy (the spec names
  * `fflate`, import, tag dialogs, Settings › Storage and the backup folder).
  *
- * Usage: `bun scripts/check-library-chunk-size.ts [--dir .next]` after
- * `bun run build`. Exits 1 when over budget or when the chunk is not found.
+ * Usage: `NEXT_PUBLIC_LIBRARY=1 LIBRARY_ALLOW_SHARED_ORIGIN=1 bun run build`,
+ * then `NEXT_PUBLIC_LIBRARY=1 bun scripts/check-library-chunk-size.ts
+ * [--dir .next]`. Exits 1 when over budget, or when the flag says the
+ * library is in the build and its chunk isn't. A flag-off build (CI's,
+ * production's) carries no library: the check says so and passes.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,17 +25,17 @@ import { join } from "node:path";
  * the root, the lease session and banner, the basic list, its CSS; clean
  * build on f3f33b1 plus W3 and W4).
  */
-export const LIBRARY_CHUNK_BASELINE_BYTES = 20_866;
+export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
 /**
  * Growth allowed since W4, one measured line per PR (gz):
- * - W5 library UI: +75,021 B. The shared `components/library` UI on the
+ * - W5 library UI: +74,938 B. The shared `components/library` UI on the
  *   web adapters (files sidebar and tree, lists with sort, group and
  *   filter, drag and drop, Quick Open, Move to…, the tag dialogs and item
  *   menus, as desktop loads them), `IdbDocumentIndex`, the This browser
- *   chip; clean builds 20,866 → 95,887 B. Follow-up: lazy-load Move to…
+ *   chip; clean builds with the library on 21,144 → 96,082 B. Follow-up: lazy-load Move to…
  *   and the tag dialogs (shared with desktop).
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 75_021;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 74_938;
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
 
@@ -77,9 +80,28 @@ export function measureLibraryChunk(nextDir: string): LibraryChunkReport {
   return { files: group, gzipBytes };
 }
 
+/** True when `nextDir` holds the library route's app (a flag-on build). */
+export function hasLibrary(nextDir: string): boolean {
+  const chunksDir = join(nextDir, "static", "chunks");
+  return readdirSync(chunksDir).some(
+    (name) =>
+      name.endsWith(".js") &&
+      readFileSync(join(chunksDir, name), "utf8").includes(LIBRARY_MARKER),
+  );
+}
+
 function main() {
   const dirFlag = process.argv.indexOf("--dir");
   const nextDir = dirFlag === -1 ? ".next" : process.argv[dirFlag + 1];
+  // A build with the library off ships none of it (production today);
+  // the fence then has nothing to measure. Build with NEXT_PUBLIC_LIBRARY=1
+  // (and LIBRARY_ALLOW_SHARED_ORIGIN=1 locally) to measure it.
+  if (process.env.NEXT_PUBLIC_LIBRARY?.trim() !== "1" && !hasLibrary(nextDir)) {
+    console.log(
+      "Library chunk: not in this build (NEXT_PUBLIC_LIBRARY is off).",
+    );
+    return;
+  }
   const { files, gzipBytes } = measureLibraryChunk(nextDir);
   const bytes = (n: number) => `${n.toLocaleString("en-US")} B`;
   console.log(
