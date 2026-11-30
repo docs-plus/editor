@@ -85,9 +85,14 @@ const TRANSITIONS: Row[] = [
     "Joining → Paused (client_outdated)",
     JOINING,
     refused("client_outdated"),
-    paused("update_needed"),
+    { ...paused("update_needed"), joining: true } as SyncState,
   ],
-  ["Joining → Paused (rate)", JOINING, refused("rate_limited"), paused("busy")],
+  [
+    "Joining → Paused (rate)",
+    JOINING,
+    refused("rate_limited"),
+    { ...paused("busy"), joining: true } as SyncState,
+  ],
   ["Connecting → Online", connecting, { type: "SYNCED", role: "edit" }, online],
   ["Online → Connecting", online, { type: "SOCKET_DOWN" }, connecting],
   [
@@ -225,11 +230,11 @@ const TRANSITIONS: Row[] = [
     "Live → SharesOff",
     online,
     { type: "FEATURES", shares: false },
-    { kind: "shares_off" },
+    { kind: "shares_off", resume: online },
   ],
   [
     "SharesOff → Live",
-    { kind: "shares_off" },
+    { kind: "shares_off", resume: online },
     { type: "FEATURES", shares: true },
     connecting,
   ],
@@ -384,7 +389,7 @@ describe("backoff (2 s base, doubling, 5 min cap, ±50%)", () => {
       paused("too_large"),
       paused("comments_full"),
       ended("stopped"),
-      { kind: "shares_off" } as SyncState,
+      { kind: "shares_off", resume: online } as SyncState,
     ])
       expect(retriesOnItsOwn(state)).toBe(false);
   });
@@ -472,5 +477,119 @@ describe("editability (§6.1, highest priority first)", () => {
   test("app health is apart from both", () => {
     expect(healthWarns(HEALTHY)).toBe(false);
     expect(healthWarns({ ...HEALTHY, cantSave: true })).toBe(true);
+  });
+});
+
+describe("sharing turned off on the server keeps what it interrupted (#276 review)", () => {
+  const off: SyncEvent = { type: "FEATURES", shares: false };
+  const on: SyncEvent = { type: "FEATURES", shares: true };
+
+  test("a view-only document stays view-only, and read-only, through it", () => {
+    const stopped = reduceSync(viewOnly, off);
+    expect(stopped).toEqual({
+      kind: "shares_off",
+      resume: viewOnly,
+    } as SyncState);
+    expect(persistedRemote(stopped)).toEqual({
+      status: "view_only",
+      statusReason: null,
+    });
+    const none = {
+      libraryTooNew: false,
+      docTooNew: false,
+      unrepairable: false,
+    };
+    const back = reduceSync(stopped, on);
+    expect(back).toEqual(viewOnly);
+    expect(readOnlyReasonOf(none, back)).toBe("view_only");
+  });
+
+  test("a refused or too-large pause survives it and a restart", () => {
+    for (const reason of [
+      "refused",
+      "too_large",
+      "update_needed",
+      "comments_full",
+    ] as const) {
+      const stopped = reduceSync(paused(reason), off);
+      expect(stopped).toEqual({
+        kind: "shares_off",
+        resume: paused(reason),
+      } as SyncState);
+      expect(persistedRemote(stopped)).toEqual({
+        status: "paused",
+        statusReason: reason,
+      });
+      expect(reduceSync(stopped, on)).toEqual(paused(reason));
+      expect(
+        wantsConnection(syncStateFromRemote(persistedRemote(stopped))),
+      ).toBe(false);
+    }
+  });
+
+  test("a live one redials when sharing comes back, and late refusals are ignored", () => {
+    const stopped = reduceSync(offline, off);
+    expect(reduceSync(stopped, refused("rate_limited"))).toBe(stopped);
+    expect(reduceSync(stopped, { type: "BACKOFF_TICK" })).toBe(stopped);
+    expect(retriesOnItsOwn(stopped)).toBe(false);
+    expect(reduceSync(stopped, on)).toEqual({
+      kind: "live",
+      connection: "connecting",
+      attempt: 1,
+    });
+  });
+});
+
+describe("joining (#276 review)", () => {
+  test("an offline join backs off, counts attempts and can be cancelled", () => {
+    let state = reduceSync(JOINING, { type: "GRACE_ELAPSED" });
+    expect(state).toEqual({
+      kind: "joining",
+      connection: "offline",
+      attempt: 1,
+    });
+    expect(retriesOnItsOwn(state)).toBe(true);
+    expect(wantsConnection(state)).toBe(false);
+    state = reduceSync(state, { type: "BACKOFF_TICK" });
+    expect(state).toEqual({
+      kind: "joining",
+      connection: "connecting",
+      attempt: 1,
+    });
+    state = reduceSync(state, { type: "SOCKET_DOWN" });
+    expect(state).toEqual({
+      kind: "joining",
+      connection: "offline",
+      attempt: 2,
+    });
+    expect(reduceSync(state, { type: "JOIN_CANCELLED" })).toEqual(LOCAL);
+    expect(reduceSync(JOINING, { type: "CAPTIVE" }).kind).toBe("joining");
+  });
+
+  test("a join refused as busy or outdated stores nothing and resumes as a join", () => {
+    const busyJoin = reduceSync(JOINING, refused("rate_limited"));
+    expect(busyJoin).toEqual({
+      kind: "paused",
+      reason: "busy",
+      attempt: 1,
+      joining: true,
+    });
+    expect(persistedRemote(busyJoin)).toBeNull();
+    expect(reduceSync(busyJoin, { type: "BACKOFF_TICK" })).toEqual({
+      kind: "joining",
+      connection: "connecting",
+      attempt: 1,
+    });
+    const outdated = reduceSync(JOINING, refused("client_outdated"));
+    expect(persistedRemote(outdated)).toBeNull();
+    expect(reduceSync(outdated, { type: "JOIN_CANCELLED" })).toEqual(LOCAL);
+    // A join has no share to stop or turn off yet.
+    expect(reduceSync(outdated, { type: "FEATURES", shares: false })).toBe(
+      outdated,
+    );
+    // Ends still end it.
+    expect(reduceSync(busyJoin, refused("link_reset"))).toEqual(
+      ended("link_reset"),
+    );
   });
 });

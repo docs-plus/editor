@@ -218,9 +218,13 @@ describe("the chip's rules", () => {
     const states: SyncState[] = [
       LOCAL,
       { kind: "sharing" },
-      { kind: "joining", attempt: 0 },
+      { kind: "joining", connection: "connecting", attempt: 0 },
+      { kind: "joining", connection: "offline", attempt: 1 },
       { kind: "live", connection: "connecting", attempt: 0 },
-      { kind: "shares_off" },
+      {
+        kind: "shares_off",
+        resume: { kind: "live", connection: "online", attempt: 0 },
+      },
       { kind: "ended", reason: "not_found" },
     ];
     for (const state of states) {

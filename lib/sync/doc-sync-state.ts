@@ -26,6 +26,10 @@
  *   refusal.
  * - Paused reasons persist, except busy, so a restart never redials a
  *   document the server refused.
+ * - The driver (P4.4b) must also keep a minimum delay between dials: a
+ *   server that accepts and then drops at once moves Online → Connecting
+ *   with no refusal, and `attempt` resets on every SYNCED, so without a
+ *   floor that loop would redial as fast as the socket opens.
  * - An event a state has no row for leaves it unchanged (the same object),
  *   so a late provider event can never move a document the user already
  *   took Local.
@@ -49,7 +53,11 @@ export type SyncState =
   /** `shareFailed`: the last share attempt published nothing (§5.5 "Share failed"). */
   | { kind: "local"; shareFailed: boolean }
   | { kind: "sharing" }
-  | { kind: "joining"; attempt: number }
+  /**
+   * Opening a link, before the first sync. `connection` and `attempt` back
+   * off like Live's; nothing is stored for it (no `remotes` row yet).
+   */
+  | { kind: "joining"; connection: "connecting" | "offline"; attempt: number }
   /** `attempt` counts tries since the last sync, for {@link retryDelayMs}. */
   | { kind: "live"; connection: Connection; attempt: number }
   | {
@@ -58,15 +66,30 @@ export type SyncState =
       attempt: number;
       /** `too_large`: the document's size and the server's cap, in bytes. */
       size?: { bytes: number; limit: number };
+      /**
+       * Refused before the first sync of a join: no `remotes` row exists,
+       * so nothing is persisted, and resuming goes back to Joining.
+       */
+      joining?: true;
     }
   /** `forkedEdits`: offline edits made before the role changed went to a Local copy. */
   | { kind: "view_only"; forkedEdits: boolean }
   | { kind: "ended"; reason: EndedReason }
   | { kind: "removed" }
-  /** The server turned sharing off (`/api/info`): detached, no auto-retry. */
-  | { kind: "shares_off" };
+  /**
+   * The server turned sharing off (`/api/info`): detached, no auto-retry.
+   * `resume` is the state it was in, restored when sharing comes back and
+   * persisted meanwhile, so a pause or a view-only role is never lost.
+   */
+  | { kind: "shares_off"; resume: ResumableState };
 
 export type SyncKind = SyncState["kind"];
+
+/** The states `shares_off` can come from and go back to. */
+export type ResumableState = Extract<
+  SyncState,
+  { kind: "live" | "paused" | "view_only" }
+>;
 
 /**
  * Why the server refused a connection or a change: the server's reason
@@ -110,12 +133,18 @@ export type SyncEvent =
   | { type: "SIZE_BELOW_LIMIT" }
   | { type: "STOP_SHARING" }
   | { type: "STOP_SYNCING_HERE" }
-  | { type: "KEEP_AS_LOCAL" };
+  | { type: "KEEP_AS_LOCAL" }
+  /** The person gave up on a join (Cancel, or closed the window). */
+  | { type: "JOIN_CANCELLED" };
 
 export const LOCAL: SyncState = { kind: "local", shareFailed: false };
 
 /** A document opened from a link (`tinydocy://`, Open Link…). */
-export const JOINING: SyncState = { kind: "joining", attempt: 0 };
+export const JOINING: SyncState = {
+  kind: "joining",
+  connection: "connecting",
+  attempt: 0,
+};
 
 const CONNECTING: SyncState = {
   kind: "live",
@@ -164,9 +193,30 @@ function refuse(
   // A view-only document has nothing to push: only an end moves it.
   if (state.kind === "view_only") return state;
   const attempt = state.attempt + 1;
-  return refusal.reason === "too_large" && event.size
-    ? { kind: "paused", reason: "too_large", attempt, size: event.size }
-    : { kind: "paused", reason: refusal.reason, attempt };
+  const joining =
+    state.kind === "joining" || (state.kind === "paused" && state.joining);
+  return {
+    kind: "paused",
+    reason: refusal.reason,
+    attempt,
+    ...(refusal.reason === "too_large" && event.size
+      ? { size: event.size }
+      : {}),
+    ...(joining ? { joining: true as const } : {}),
+  };
+}
+
+/** Sharing turned off: detach, keeping the state to come back to. */
+const sharesOff = (state: ResumableState): SyncState => ({
+  kind: "shares_off",
+  resume: state,
+});
+
+/** Where `resume` goes back to: a live one redials (it was detached). */
+function resumeFrom(state: ResumableState): SyncState {
+  return state.kind === "live"
+    ? { kind: "live", connection: "connecting", attempt: state.attempt }
+    : state;
 }
 
 /** Events a paused document leaves on, by reason (§6.1 `Paused --> Live`). */
@@ -201,24 +251,25 @@ export function reduceSync(state: SyncState, event: SyncEvent): SyncState {
       }
 
     case "joining":
-      switch (event.type) {
-        case "SYNCED":
-          return event.role === "view"
-            ? { kind: "view_only", forkedEdits: false }
-            : { kind: "live", connection: "online", attempt: 0 };
-        case "REFUSED":
-          return refuse(state, event);
-        default:
-          return state;
-      }
+      return reduceJoining(state, event);
 
     case "live":
       return reduceLive(state, event);
 
     case "paused":
       if (event.type === "REFUSED") return refuse(state, event);
-      if (event.type === "FEATURES" && !event.shares)
-        return { kind: "shares_off" };
+      if (state.joining) {
+        // Nothing joined yet: Cancel gives up, and a resume retries the join.
+        if (event.type === "JOIN_CANCELLED") return LOCAL;
+        return RESUMES[state.reason].has(event.type)
+          ? {
+              kind: "joining",
+              connection: "connecting",
+              attempt: state.attempt,
+            }
+          : state;
+      }
+      if (event.type === "FEATURES" && !event.shares) return sharesOff(state);
       if (event.type === "STOP_SHARING" || event.type === "STOP_SYNCING_HERE")
         return LOCAL;
       if (event.type === "ROLE_VIEW")
@@ -235,7 +286,7 @@ export function reduceSync(state: SyncState, event: SyncEvent): SyncState {
         case "STOP_SHARING":
           return LOCAL;
         case "FEATURES":
-          return event.shares ? state : { kind: "shares_off" };
+          return event.shares ? state : sharesOff(state);
         default:
           return state;
       }
@@ -250,9 +301,47 @@ export function reduceSync(state: SyncState, event: SyncEvent): SyncState {
       return event.type === "KEEP_AS_LOCAL" ? LOCAL : state;
 
     case "shares_off":
-      if (event.type === "FEATURES" && event.shares) return CONNECTING;
+      if (event.type === "FEATURES" && event.shares)
+        return resumeFrom(state.resume);
       if (event.type === "STOP_SHARING" || event.type === "STOP_SYNCING_HERE")
         return LOCAL;
+      return state;
+  }
+}
+
+function reduceJoining(
+  state: Extract<SyncState, { kind: "joining" }>,
+  event: SyncEvent,
+): SyncState {
+  switch (event.type) {
+    case "SYNCED":
+      return event.role === "view"
+        ? { kind: "view_only", forkedEdits: false }
+        : { kind: "live", connection: "online", attempt: 0 };
+    case "REFUSED":
+      return refuse(state, event);
+    case "GRACE_ELAPSED":
+    case "CAPTIVE":
+    case "NAV_OFFLINE":
+      return state.connection === "connecting"
+        ? { kind: "joining", connection: "offline", attempt: state.attempt + 1 }
+        : state;
+    case "SOCKET_DOWN":
+      // Dropped before the first sync: count it, so the redial backs off.
+      return {
+        kind: "joining",
+        connection: "offline",
+        attempt: state.attempt + 1,
+      };
+    case "NAV_ONLINE":
+    case "RETRY_NOW":
+    case "BACKOFF_TICK":
+      return state.connection === "offline"
+        ? { kind: "joining", connection: "connecting", attempt: state.attempt }
+        : state;
+    case "JOIN_CANCELLED":
+      return LOCAL;
+    default:
       return state;
   }
 }
@@ -293,7 +382,7 @@ function reduceLive(
     case "ROLE_VIEW":
       return { kind: "view_only", forkedEdits: event.forkedEdits };
     case "FEATURES":
-      return event.shares ? state : { kind: "shares_off" };
+      return event.shares ? state : sharesOff(state);
     case "STOP_SHARING":
     case "STOP_SYNCING_HERE":
       return LOCAL;
@@ -326,7 +415,8 @@ export function retryDelayMs(attempt: number, random: () => number): number {
  */
 export function retriesOnItsOwn(state: SyncState): boolean {
   return (
-    (state.kind === "live" && state.connection === "offline") ||
+    ((state.kind === "live" || state.kind === "joining") &&
+      state.connection === "offline") ||
     (state.kind === "paused" && state.reason === "busy")
   );
 }
@@ -348,8 +438,8 @@ export type PersistedRemote = {
 /**
  * What to store for a state, or null when the document has no remote row
  * (Local; Sharing, whose row is written only once the share commits; a
- * join not synced yet). Busy is stored as live: a restart may redial it.
- * `shares_off` stores live too, because the server may turn sharing back on.
+ * join not synced yet, paused or not). Busy is stored as live: a restart
+ * may redial it. `shares_off` stores the state it will go back to.
  */
 export function persistedRemote(state: SyncState): PersistedRemote | null {
   switch (state.kind) {
@@ -358,9 +448,11 @@ export function persistedRemote(state: SyncState): PersistedRemote | null {
     case "joining":
       return null;
     case "live":
-    case "shares_off":
       return { status: "live", statusReason: null };
+    case "shares_off":
+      return persistedRemote(state.resume);
     case "paused":
+      if (state.joining) return null;
       return state.reason === "busy"
         ? { status: "live", statusReason: null }
         : { status: "paused", statusReason: state.reason };
@@ -422,9 +514,9 @@ export function syncStateFromRemote(
 /** Whether the document holds a connection to the server in this state. */
 export function wantsConnection(state: SyncState): boolean {
   return (
-    state.kind === "joining" ||
     state.kind === "view_only" ||
-    (state.kind === "live" && state.connection !== "offline")
+    ((state.kind === "live" || state.kind === "joining") &&
+      state.connection !== "offline")
   );
 }
 

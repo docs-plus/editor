@@ -141,12 +141,19 @@ export function present(input: ChipInput): ChipView {
         ["cancel"],
       );
     case "joining":
-      return view(
-        "sharing",
-        "Joining…",
-        "Opening the live document. Your copy is saved here as it arrives.",
-        [],
-      );
+      return sync.connection === "offline"
+        ? view(
+            "offline",
+            "Offline",
+            "You're offline. The live document opens when you reconnect.",
+            ["cancel"],
+          )
+        : view(
+            "sharing",
+            "Joining…",
+            "Opening the live document. Your copy is saved here as it arrives.",
+            ["cancel"],
+          );
     case "live":
       if (sync.connection === "offline")
         return view(

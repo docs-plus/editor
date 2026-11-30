@@ -67,3 +67,6 @@ db-soak-test.sqlite-shm
 
 # Built by scripts/build-workers.ts (postinstall, dev, build)
 /public/workers/
+
+# Soak reports (tests/load/*-soak.ts)
+soak-out/
