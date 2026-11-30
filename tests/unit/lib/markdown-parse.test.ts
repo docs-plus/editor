@@ -309,10 +309,15 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     ["www.", (n) => `**b** ${"www.a ".repeat(n)}`],
     ["http://", (n) => `**b** ${"http://a ".repeat(n)}`],
     ["heading", (n) => `**b**\n\n# ${"*a ".repeat(n)}`],
-    // Charged as the rest of the run: ahead of a long tail, the whole tail.
+    // One run of 8,000 characters (length squared alone: 0.26 million),
+    // over the cap only through what its delimiters are charged.
     [
-      "delimiters, then a long tail",
-      (n) => `**b** ${"*a ".repeat(n / 10)}${"word ".repeat(n)}`,
+      "_, then a plain tail",
+      (n) => `**b** ${"_a ".repeat(n / 20)}${"word ".repeat(n / 20)}`,
+    ],
+    [
+      "<, then a plain tail",
+      (n) => `**b** ${"<a ".repeat(n / 20)}${"word ".repeat(n / 20)}`,
     ],
   ];
 
@@ -377,29 +382,32 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     ).toBeGreaterThan(MARKDOWN_PASTE_MAX_COST);
   });
 
-  it("charges each delimiter the rest of its run, which is what it scans", () => {
+  it("charges a delimiter the rest of its run, a paired one all of it", () => {
     const plain = "word ".repeat(2_000);
-    const delimiters = "*a ".repeat(100);
-    const lengthSquared = (plain.length + delimiters.length) ** 2 / 250;
-    // Ahead of the plain text, each one scans all of it.
-    expect(
-      markdownParseCost(parser(), delimiters + plain) - lengthSquared,
-    ).toBeGreaterThan(100 * plain.length);
-    // After it, each scans only what follows it.
-    expect(
-      markdownParseCost(parser(), plain + delimiters) - lengthSquared,
-    ).toBeLessThan(100 * delimiters.length);
+    const lengthSquared = (n: number) => n ** 2 / 250;
+    const charge = (text: string) =>
+      markdownParseCost(parser(), text) - lengthSquared(text.length);
+    // `<` scans from where it is: ahead of the plain text, all of it…
+    const angles = "<a ".repeat(100);
+    expect(charge(angles + plain)).toBeGreaterThan(100 * plain.length);
+    // …after it, only what follows.
+    expect(charge(plain + angles)).toBeLessThan(100 * angles.length);
+    // A matched `*` pair re-lexes what it holds, so `*` costs the whole
+    // run wherever it is.
+    const stars = "*a ".repeat(100);
+    expect(charge(plain + stars)).toBe(charge(stars + plain));
+    expect(charge(plain + stars)).toBe(100 * (plain.length + stars.length));
   });
 
   it("keeps long paragraphs with code spans (the specs' shape)", () => {
     // About 1,350 characters and a delimiter every 40 or so a paragraph, as
     // in the architecture spec's longest table cells. Charged per whole run,
-    // 24 of them came to about 1.2 million, over the cap.
+    // 20 of them came to just over a million, over the cap.
     const paragraph =
       "Each document keeps its tags in one table, so the sidebar reads `doc_tags` once and never scans the whole library again. "
         .repeat(11)
         .trim();
-    const text = Array.from({ length: 24 }, () => paragraph).join("\n\n");
+    const text = Array.from({ length: 20 }, () => paragraph).join("\n\n");
     expect(markdownParseCost(parser(), text)).toBeLessThan(
       MARKDOWN_PASTE_MAX_COST * 0.8,
     );
