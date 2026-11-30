@@ -65,6 +65,17 @@ mac:
   target: [dmg]
   identity: null
   category: public.app-category.productivity
+  # ── Signing (P3.2) ──
+  # release-desktop.yml's `sign` job signs, notarizes and staples with the
+  # runner's own tools (it installs nothing), so `identity: null` keeps this
+  # build unsigned and these apply only to a local signed build
+  # (`-c.mac.identity=<Developer ID>`): the hardened runtime, the one
+  # entitlement the sign job also uses (entitlements.mac.plist explains it),
+  # and no notarization here.
+  hardenedRuntime: true
+  entitlements: entitlements.mac.plist
+  entitlementsInherit: entitlements.mac.plist
+  notarize: false
 dmg:
   artifactName: ${name}-${version}-${arch}.${ext}
 

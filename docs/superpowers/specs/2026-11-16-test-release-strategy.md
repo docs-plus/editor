@@ -270,7 +270,7 @@ Every new workflow (`nightly-desktop.yml`, `release-desktop.yml`, `update-snapsh
 
 **On signing:**
 - PR builds stay **unsigned**, because fork PRs get no secrets.
-- Signing happens only in the `desktop-release` environment, in a job that **installs nothing** and only signs and notarizes artifacts built by a job with no secrets (P3.1).
+- Signing happens only in the `desktop-release` environment, in a job that **installs nothing** and only signs and notarizes artifacts built by a job with no secrets (P3.1). *P3.2:* Windows signing uses `azure/login`, the only action on the secrets-job allowlist besides artifact upload and download (`workflow-permissions.test.ts`). It also downloads Microsoft's signing client before the login, pinned by SHA-256 and checked for Microsoft's Authenticode signature, and signs with the runner's `signtool`. Nothing is installed. macOS uses only the runner's own tools ([signing runbook](../../operations/desktop-signing-runbook.md)).
 - S3 must show that `bun electron-builder` and `_electron` work with the Node stub on PATH. Electron's own bundled Node is fine; the system `node` is what the stub blocks. If S3 shows a builder step needs `node`, the exception is written into the workflow test, scoped to that one step.
 
 **On the renderer (#103, [Windows export spike](../../research/2026-11-17-spike-windows-export.md)):**
@@ -710,7 +710,7 @@ Effort is in agent-days. Rows marked "in P…" ride inside an existing plan PR. 
 | Q9 | `test(visual): Linux baselines and update-snapshots workflow` | the `classic` and page-matrix baselines, ≤ 40 images | 1.0 | P2.9c-1 |
 | Q10 | `test(security): ZAP baseline against staging` | `security-scan.yml` (`workflow_dispatch`, read-only, staging URL from an environment variable, refuses non-staging hosts) | 1.0 | P4.2 |
 | Q11 | `test: golden libraries and the local update feed` | `make-golden-library.ts`, the every-PR golden open, N-1 → N with a Bun static feed | 2.0 | P2.6, P3.3 |
-| Q12 | `test(ci): tag-pattern and release-workflow rules` | `v*` vs `desktop-v*` in both directions; the secrets-job rule | 0.5 | P3.1 |
+| Q12 | `test(ci): tag-pattern and release-workflow rules` | `v*` vs `desktop-v*` in both directions; the secrets-job rule. **Built** (2026-11-30, with P3.1): `release-desktop-workflow.test.ts` and the secrets rule in `workflow-permissions.test.ts`. | 0.5 | P3.1 |
 | Q13 | `docs(ops): desktop release and beta runbook` | in P3.4: §4 and §5 as `docs/operations/desktop-release-runbook.md` and `desktop-beta-program.md`; the `desktop-release` issue template; the check-in template | 1.0 | P3.4 |
 | Q14 | `feat(desktop): Report a Problem and What's New` | in P3.4: the dialog, `mailto` template (to the D31 alias), `desktop-bug` issue form, `desktop-release-notes.ts`, the bundled What's New page and pill. **Merged with OB3** (onboarding design): one PR, one What's New. **Design review.** | 1.5 | P3.4 |
 | Q15 | `test(perf): trend reports` | `perf-trend.ts`, 90-day artifacts, the 15% drift issue | 1.0 | P2.6 |

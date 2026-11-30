@@ -282,7 +282,14 @@ load layers twice a day (03:41 and 08:00 UTC).
 **Releases:** tag `main` with `vX.Y.Z` and push the tag;
 `.github/workflows/release.yml` publishes the GitHub release, listing the pull
 requests merged since the previous tag and linking to
-[CHANGELOG.md](CHANGELOG.md).
+[CHANGELOG.md](CHANGELOG.md). Desktop releases use their own
+`desktop-vX.Y.Z[-beta.N]` tags: `.github/workflows/release-desktop.yml`
+builds the installers on three OSes in a job with no secrets, signs them in
+the owner-approved `desktop-release` environment (macOS notarized,
+Windows through Azure Artifact Signing; unsigned until the owner sets the
+signing credentials, see `docs/operations/desktop-signing-runbook.md`),
+and attests build provenance and an
+SBOM. A manual run is an unsigned dry run.
 
 The `@docs.plus/extension-*` packages are refreshed daily (04:17 UTC) by
 `.github/workflows/docs-plus-extensions.yml`. It opens a pull request after a
