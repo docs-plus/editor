@@ -15,7 +15,8 @@ import { EditorPage } from "./helpers/editor-page";
  */
 
 const SHOTS = process.env.PAGE_UI_SHOTS_DIR;
-const PERSIAN = "سلام دنیا، این یک متن فارسی است.";
+// With a ZWNJ (U+200C) in "می‌خواهم", as Persian writes it.
+const PERSIAN = "سلام دنیا، این یک متن فارسی است و می\u200cخواهم بخوانم.";
 const ARABIC = "مرحبا بالعالم، هذا نص عربي.";
 const HEBREW = "שלום עולם, זה טקסט בעברית.";
 const FILES = /vazirmatn|noto-naskh-arabic|noto-sans-hebrew|noto-serif-hebrew/;
@@ -83,9 +84,12 @@ const loaded = (page: Page) =>
   });
 
 test.describe("page script fallback fonts", () => {
-  test("Latin text fetches no script face", async ({ page }) => {
+  test("Latin text, even with a stray byte-order mark, fetches no script face", async ({
+    page,
+  }) => {
     const { editor, fonts } = await open(page, "new");
-    await fill(editor, ["Plain Latin text only."]);
+    // U+FEFF (ZWNBSP) is outside the Arabic range (#233 review).
+    await fill(editor, ["Plain Latin text only.", "\uFEFFPasted with a BOM."]);
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(300);
     expect(fonts).toEqual([]);
@@ -149,7 +153,10 @@ test.describe("page script fallback fonts", () => {
 
   test("a mixed line keeps the Latin line height", async ({ page }) => {
     const { editor } = await open(page, "new");
-    await fill(editor, ["Latin only line", `Latin ${PERSIAN} ${HEBREW}`]);
+    await fill(editor, [
+      "Latin only line",
+      "Latin سلام می\u200cخواهم שלום עולם",
+    ]);
     await expect
       .poll(() => loaded(page))
       .toEqual(
