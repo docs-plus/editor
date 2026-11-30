@@ -9,6 +9,20 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Sharing: one tolerant link-fragment parser (seam S1b)
+
+- **Sharing:** `lib/sharing/link.ts` reads and writes the share link
+  fragment (`#e=…` edit, `#v=…` view) for the `/s/` page, desktop joins and
+  the web library (post-v1 roadmap S1b). It parses `key=value&…`, checks
+  each secret is canonical base64url of the right size, and sorts every
+  other link into "newer" ("Update TinyDocy to open this link", never "not
+  found": only unknown keys, or a reserved `k`, `s` or `x`), "incomplete"
+  (truncated or mangled) or "missing". Pure and browser-safe; nothing uses
+  it yet.
+- **Tests:** unit cases plus seeded property and fuzz runs (round trip,
+  agreement with the server's base64url decoder, unknown keys in any
+  order, truncation and one-character mutations never opening a link).
+
 ### Desktop storage: lock waits, and derived rows without the fsync
 
 Two Windows soak failures on #170 and #171, fixed in the engine.
