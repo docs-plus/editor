@@ -9,6 +9,20 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Bubble P5: Comment in the selection bubble
+
+#### Added
+
+- **Bubble (bubble design §7.2, §7.6):** where a document takes comments,
+  the selection bubble's Comment has its icon (💬), last after a
+  separator; in reading mode with comments, selecting text shows a
+  comment-only bubble with 💬 alone, which opens the draft card while the
+  document stays read-only. Lands dark with the comments UI
+  (`NEXT_PUBLIC_COMMENTS`): the web sandbox never offers Comment and
+  carries no icon. Editor chunk group +9 B (ledger line recorded).
+
+**Deploy:** none.
+
 ### Comments UI, part 2: filters, count, Hide Comments, reading mode (P4.10)
 
 #### Added
