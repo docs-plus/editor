@@ -14,6 +14,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -195,12 +196,13 @@ describe("the Markdown thread", () => {
   test("renders a document with front matter", async () => {
     const client = new BackupWorkerClient(WORKER);
     try {
-      const markdown = await client.render({
+      const { markdown, hexes } = await client.render({
         state: state("Q4 plan", "Ship it."),
         tags: ["work"],
         createdAt: Date.UTC(2026, 10, 1),
         modifiedAt: Date.UTC(2026, 10, 2),
       });
+      expect(hexes).toEqual([]);
       expect(markdown).toContain('title: "Q4 plan"');
       expect(markdown).toContain("work");
       expect(markdown).toContain("# Q4 plan");
@@ -236,7 +238,7 @@ describe("the Markdown thread", () => {
           createdAt: 0,
           modifiedAt: 0,
         }),
-      ).toContain("again");
+      ).toMatchObject({ markdown: expect.stringContaining("again") });
     } finally {
       client.stop();
     }
@@ -307,10 +309,11 @@ function mirrorDeps(over: Partial<MirrorDeps> = {}): MirrorDeps {
       const text = doc.getXmlFragment("default").toString();
       doc.destroy();
       renders.push(text);
-      return `# ${text}\n`;
+      return { markdown: `# ${text}\n`, hexes: [] };
     },
     now: () => clock.now,
     stopped: () => false,
+    libraryId: "lib-a",
     ...over,
   };
 }
@@ -368,7 +371,7 @@ describe("runMirror", () => {
   });
 
   test("temp files a quit left mid-write are swept; other dotfiles stay", async () => {
-    const stale = ".Q4-0f8fad5b.md.0f8fad5b-d9cb-469f-a165-70867728950e.tmp";
+    const stale = ".tdy-0f8fad5b-d9cb-469f-a165-70867728950e.tmp";
     writeFileSync(join(backupDir, stale), "half");
     writeFileSync(join(backupDir, ".DS_Store"), "finder");
     await runMirror(backupDir, [], mirrorDeps());
@@ -433,6 +436,131 @@ describe("runMirror", () => {
     expect(files(join(backupDir, "Deleted"))).toEqual([]);
   });
 
+  test("a new library (a reinstall) never moves another library's backups", async () => {
+    const id = importDoc("Kept");
+    clock.advance(MIRROR_SETTLE_MS);
+    await runMirror(backupDir, docsOf(), mirrorDeps());
+    const before = files();
+    expect(before).toHaveLength(2);
+    // The reinstalled app: another library id, no documents yet.
+    const result = await runMirror(
+      backupDir,
+      [],
+      mirrorDeps({ libraryId: "lib-b" }),
+    );
+    expect(result).toMatchObject({ ok: true, moved: 0 });
+    expect(files()).toEqual(before);
+    const manifest = parseManifest(
+      readFileSync(join(backupDir, MIRROR_MANIFEST), "utf8"),
+    );
+    expect(manifest.library).toBe("lib-b");
+    expect([...manifest.others]).toEqual([mirrorStem("Kept", id)]);
+    // Still kept 30 days later, on every pass.
+    clock.advance(DELETED_RETENTION_MS);
+    await runMirror(backupDir, [], mirrorDeps({ libraryId: "lib-b" }));
+    expect(files()).toEqual(before);
+  });
+
+  test("the brake: many documents gone at once moves nothing (B1)", async () => {
+    for (let i = 0; i < 15; i += 1) importDoc(`Doc ${i}`);
+    clock.advance(MIRROR_SETTLE_MS);
+    await runMirror(backupDir, docsOf(), mirrorDeps());
+    const before = files();
+    expect(before).toHaveLength(30);
+    // 12 of 15 gone in one pass (a repair, a broken library): held back.
+    const kept = docsOf().slice(0, 3);
+    const held = await runMirror(backupDir, kept, mirrorDeps());
+    expect(held).toMatchObject({ ok: true, moved: 0, heldBack: 12 });
+    expect(files()).toEqual(before);
+    // An empty library moves nothing either, however small.
+    expect(await runMirror(backupDir, [], mirrorDeps())).toMatchObject({
+      moved: 0,
+      heldBack: 15,
+    });
+    // A few at a time still move.
+    expect(
+      await runMirror(backupDir, docsOf().slice(1), mirrorDeps()),
+    ).toMatchObject({ moved: 1, heldBack: 0 });
+  });
+
+  test("a case-only rename keeps the files (B2)", async () => {
+    const id = importDoc("Plan");
+    clock.advance(MIRROR_SETTLE_MS);
+    await runMirror(backupDir, docsOf(), mirrorDeps());
+    const docs = docsOf().map((doc) => ({
+      ...doc,
+      title: "PLAN",
+      modifiedAt: doc.modifiedAt + 1,
+    }));
+    expect(
+      await runMirror(backupDir, docs, mirrorDeps(), { force: true }),
+    ).toMatchObject({ written: 1 });
+    const stem = mirrorStem("PLAN", id);
+    expect(files()).toEqual([`${stem}.md`, `${stem}.tinydoc`]);
+    expect(readFileSync(join(backupDir, `${stem}.md`), "utf8")).toContain(
+      "Plan",
+    );
+  });
+
+  test("Deleted/ or assets/ as a link is refused, and nothing outside is touched (S4)", async () => {
+    const outside = join(temp.dir, "outside");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "notes.md"), "keep");
+    const id = importDoc("Gone");
+    clock.advance(MIRROR_SETTLE_MS);
+    await runMirror(backupDir, docsOf(), mirrorDeps());
+    const stem = mirrorStem("Gone", id);
+    symlinkSync(outside, join(backupDir, "Deleted"));
+    // Name the outside file as if it were this document's copy in Deleted/.
+    writeFileSync(join(outside, `${stem}.md`), "keep too");
+    clock.advance(DELETED_RETENTION_MS);
+    const result = await runMirror(backupDir, [], mirrorDeps());
+    expect(result).toEqual({ ok: false, problem: "unsafe" });
+    expect(readdirSync(outside).sort()).toEqual([`${stem}.md`, "notes.md"]);
+    expect(files()).toEqual(["Deleted", `${stem}.md`, `${stem}.tinydoc`]);
+  });
+
+  test("a manifest stem must end in its own document's id (S5)", async () => {
+    const id = importDoc("Doc");
+    writeFileSync(join(backupDir, "notes.md"), "mine");
+    writeFileSync(
+      join(backupDir, MIRROR_MANIFEST),
+      JSON.stringify({
+        v: 1,
+        library: "lib-a",
+        docs: { [id]: { stem: "notes", modifiedAt: 0 } },
+        others: ["notes"],
+        deleted: { notes: 0 },
+      }),
+    );
+    const manifest = parseManifest(
+      readFileSync(join(backupDir, MIRROR_MANIFEST), "utf8"),
+    );
+    expect(manifest.docs.size).toBe(0);
+    expect(manifest.others.size).toBe(0);
+    expect(manifest.deleted.size).toBe(0);
+    clock.advance(DELETED_RETENTION_MS);
+    await runMirror(
+      backupDir,
+      docsOf().map((doc) => ({ ...doc, title: "Renamed" })),
+      mirrorDeps(),
+    );
+    expect(readFileSync(join(backupDir, "notes.md"), "utf8")).toBe("mine");
+  });
+
+  test("long and CJK titles fit the 255-byte name limit, temp file included", async () => {
+    const latin = importDoc("x".repeat(250));
+    const cjk = importDoc("文".repeat(200));
+    clock.advance(MIRROR_SETTLE_MS);
+    const result = await runMirror(backupDir, docsOf(), mirrorDeps());
+    expect(result).toMatchObject({ ok: true, written: 2, failed: 0 });
+    for (const id of [latin, cjk]) {
+      const name = files().find((n) => n.includes(id.slice(0, 8)));
+      expect(name).toBeTruthy();
+      expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(255);
+    }
+  });
+
   test("a hostile manifest can't reach outside the folder", async () => {
     const outside = join(temp.dir, "outside.md");
     writeFileSync(outside, "keep me");
@@ -489,20 +617,49 @@ describe("runMirror", () => {
     expect(files()).toHaveLength(4);
   });
 
-  test("a Markdown failure still writes the .tinydoc", async () => {
+  test("a Markdown failure still writes the .tinydoc and is tried again next pass (B3)", async () => {
     importDoc("Odd");
     clock.advance(MIRROR_SETTLE_MS);
+    let fail = true;
+    const deps = mirrorDeps({
+      render: async () =>
+        fail
+          ? { markdown: null, hexes: [] }
+          : { markdown: "# fixed\n", hexes: [] },
+    });
+    const result = await runMirror(backupDir, docsOf(), deps);
+    expect(result).toMatchObject({ ok: true, written: 1, markdownFailed: 1 });
+    expect(files().map((name) => name.split(".").pop())).toEqual(["tinydoc"]);
+    // Nothing changed in the library, yet the next pass makes the `.md`.
+    fail = false;
+    expect(await runMirror(backupDir, docsOf(), deps)).toMatchObject({
+      written: 1,
+      markdownFailed: 0,
+    });
+    expect(
+      files()
+        .map((name) => name.split(".").pop())
+        .sort(),
+    ).toEqual(["md", "tinydoc"]);
+  });
+
+  test("a pass stopped mid-document writes nothing for it (pending)", async () => {
+    importDoc("Stopped");
+    clock.advance(MIRROR_SETTLE_MS);
+    let stopped = false;
     const result = await runMirror(
       backupDir,
       docsOf(),
       mirrorDeps({
         render: async () => {
-          throw new BackupWorkerError("schema");
+          stopped = true;
+          throw new BackupWorkerError("stopped");
         },
+        stopped: () => stopped,
       }),
     );
-    expect(result).toMatchObject({ ok: true, written: 1, markdownFailed: 1 });
-    expect(files().map((name) => name.split(".").pop())).toEqual(["tinydoc"]);
+    expect(result).toMatchObject({ ok: true, written: 0, pending: 1 });
+    expect(files()).toEqual([]);
   });
 
   test("images are written once to assets/ and the Markdown links to them", async () => {
@@ -510,8 +667,10 @@ describe("runMirror", () => {
     const png = new Uint8Array([137, 80, 78, 71]);
     let reads = 0;
     const deps = mirrorDeps({
-      render: async () =>
-        `![x](asset:sha256-${hex})\n![y](asset:sha256-${"c".repeat(64)})\n`,
+      render: async () => ({
+        markdown: `![x](asset:sha256-${hex})\n![y](asset:sha256-${"c".repeat(64)})\n`,
+        hexes: [hex, "c".repeat(64)],
+      }),
       readAsset: async (asked) => {
         reads += 1;
         return asked === hex ? { bytes: png, mime: "image/png" } : null;
@@ -555,6 +714,10 @@ describe("runMirror", () => {
 
 describe("createBackups", () => {
   const timers: Array<() => void> = [];
+  let ready: string | null = null;
+  beforeEach(() => {
+    ready = null;
+  });
   const backupsFor = (
     folder: string,
     isDefault = false,
@@ -563,10 +726,15 @@ describe("createBackups", () => {
     createBackups({
       call,
       fs,
-      render: async () => "# md\n",
+      render: async () => ({ markdown: "# md\n", hexes: [] }),
       stopRender: () => undefined,
       folder: () => folder,
       isDefaultFolder: () => isDefault,
+      libraryId: () => "lib-a",
+      readyFolder: () => ready,
+      markReady: (folder) => {
+        ready = folder;
+      },
       now: () => clock.now,
       log: () => undefined,
       setTimer: (_ms, run) => {
@@ -604,6 +772,18 @@ describe("createBackups", () => {
     expect(existsSync(fresh)).toBe(true);
   });
 
+  test("a chosen folder that lost its manifest (an empty mount point) is missing (S6)", async () => {
+    importDoc("Doc");
+    const backups = backupsFor(backupDir);
+    expect(await backups.runNow()).toMatchObject({ ok: true });
+    expect(ready).toBe(backupDir);
+    // The drive is unplugged: the mount point is an empty folder.
+    for (const name of readdirSync(backupDir))
+      rmSync(join(backupDir, name), { recursive: true, force: true });
+    expect(await backups.runNow()).toEqual({ ok: false, problem: "missing" });
+    expect(readdirSync(backupDir)).toEqual([]);
+  });
+
   test("passes asked for while one runs coalesce into one more", async () => {
     importDoc("Doc");
     let lists = 0;
@@ -614,10 +794,15 @@ describe("createBackups", () => {
     const backups = createBackups({
       call: counting,
       fs: nodeBackupFs,
-      render: async () => "# md\n",
+      render: async () => ({ markdown: "# md\n", hexes: [] }),
       stopRender: () => undefined,
       folder: () => backupDir,
       isDefaultFolder: () => false,
+      libraryId: () => "lib-a",
+      readyFolder: () => ready,
+      markReady: (folder) => {
+        ready = folder;
+      },
       now: () => clock.now,
       log: () => undefined,
       setTimer: () => () => undefined,

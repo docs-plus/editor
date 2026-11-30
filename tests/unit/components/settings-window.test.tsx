@@ -73,6 +73,7 @@ const FOLDER_STATUS = {
   lastBackup: null,
   backupRunning: false,
   backupProblem: null,
+  backupHeld: 0,
 } as const;
 
 const html = document.documentElement;

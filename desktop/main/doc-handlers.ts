@@ -99,6 +99,8 @@ export type DocHandlerDeps = {
   appFocused?: () => boolean;
   /** The clock of the library budget (tests pass their own). */
   now?: () => number;
+  /** A document's content is being written (the backup folder's next pass looks). */
+  onContentWrite?: () => void;
   /** Settings, backups and About (P2.9b). Absent: those calls fail. */
   settings?: SettingsDeps;
 };
@@ -355,6 +357,7 @@ function createRawHandlers(
     "doc.append": typed("doc.append", async (windowId, { docId, record }) => {
       const refused = requireHolder(docId, windowId);
       if (refused) return refused;
+      deps.onContentWrite?.();
       return forward(() =>
         call("append", { docId, owner: ownerOf(windowId), record }),
       );

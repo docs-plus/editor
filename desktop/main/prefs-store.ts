@@ -92,9 +92,23 @@ export class PrefsStore {
    * for this run, like any early change.
    */
   async setBackupFolder(path: string | null): Promise<void> {
-    this.stored = mergePrefs(this.stored, { backupFolder: path });
+    // A new choice starts over: its first pass writes the manifest.
+    await this.setMain({ backupFolder: path, backupFolderReady: null });
+  }
+
+  /** The chosen folder a pass has written its manifest to (main only). */
+  backupFolderReady(): string | null {
+    return parseBackupFolder(this.stored, "backupFolderReady");
+  }
+
+  async setBackupFolderReady(path: string | null): Promise<void> {
+    await this.setMain({ backupFolderReady: path });
+  }
+
+  private async setMain(patch: MainPrefs): Promise<void> {
+    this.stored = mergePrefs(this.stored, patch);
     if (!this.loaded) {
-      this.pendingPatch = { ...this.pendingPatch, backupFolder: path };
+      this.pendingPatch = { ...this.pendingPatch, ...patch };
       return;
     }
     await this.queueWrite(this.stored);

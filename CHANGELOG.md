@@ -19,10 +19,13 @@ since the previous tag.
   (`TINYDOC2`, images `"external"`) per document, and each image once
   in `assets/`, which the Markdown links to. A pass runs a minute after
   launch and then every 5 minutes, writes only documents changed since
-  their last copy (a document being edited waits 30 s), renames files
-  with the title, and moves the copies of a document deleted forever to
-  `Deleted/` for 30 days. Every file is written to a temp file, synced
-  and renamed. The Markdown is made in its own thread
+  their last copy (a document being edited waits 30 s; a pass is skipped
+  when nothing changed), renames files with the title, and moves the
+  copies of a document deleted forever to `Deleted/` for 30 days. Every
+  file is written to a short temp file (`.tdy-<uuid>.tmp`), synced and
+  renamed; one that can't be written is retried next pass without
+  stopping the others, and a `.md` that couldn't be made is retried too.
+  Images are copied even when the Markdown fails. The Markdown is made in its own thread
   (`backup-worker.cjs`, the headless serializer, 20 s per document), so
   main never decodes Yjs.
 - **Settings › Storage › Backups:** the folder with Show and Change…
@@ -38,9 +41,18 @@ since the previous tag.
   take `{}` and only the Settings window may call them (rate-limited).
   The folder is a main-only preference in `meta('prefs')`, never sent to
   a window and never settable through `prefs.set`. Every backup file
-  name is one checked path component; the folder's manifest
-  (`.tinydocy-backup.json`) is re-validated on every read, so a
-  hand-edited one can't move or write anything outside the folder.
+  name is one checked path component, and a `Deleted/` or `assets/`
+  that is a link or junction is refused. The folder's manifest
+  (`.tinydocy-backup.json`) is re-validated on every read and each entry
+  must name a file ending in its own document's id, so a hand-edited one
+  can't reach a person's own files or anything outside the folder.
+- **Safe with a new or damaged library:** the manifest records which
+  library wrote it. A reinstalled (empty) library never moves the old
+  library's backups; and a pass that finds many documents gone at once
+  (more than 10 and over 20%, or an empty library) moves nothing to
+  `Deleted/` and says so in Settings. A chosen folder whose manifest has
+  disappeared (an unplugged drive's empty mount point) reads as missing
+  instead of being filled again.
 
 **Deploy:** none (desktop only; ships in the next desktop build).
 

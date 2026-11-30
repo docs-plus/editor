@@ -17,6 +17,13 @@ export type RenderRequest = {
 
 export type BackupWorkerRequest = RenderRequest;
 
+/**
+ * A rendered document: its Markdown (null when the headless schema can't
+ * read it), and the images it references either way, so a backup copies
+ * them even when the Markdown fails.
+ */
+export type RenderedMarkdown = { markdown: string | null; hexes: string[] };
+
 export type BackupWorkerReply =
-  | { id: number; ok: true; markdown: string }
-  | { id: number; ok: false; code: "schema" | "corrupt" };
+  | { id: number; ok: true; rendered: RenderedMarkdown }
+  | { id: number; ok: false; code: "corrupt" };
