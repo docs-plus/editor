@@ -313,6 +313,7 @@ const menuState: Guard<MenuState> = obj({
   readingMode: opt(bool),
   spellcheck: opt(bool),
   canImport: opt(bool),
+  playground: opt(bool),
   pageWidth: opt(oneOf(MENU_PAGE_WIDTHS)),
   pageFont: opt(oneOf(MENU_PAGE_FONTS)),
   textSize: opt(int(1, 200)),
@@ -585,6 +586,25 @@ const assetCalls = {
   },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
+/**
+ * Onboarding (OB1, onboarding design §1.1, §1.3): the Playground's
+ * document and the first-run sheet. Main makes the Playground's row the
+ * first time it is asked; the renderer writes its content.
+ */
+const onboardingCalls = {
+  /**
+   * `firstRun` is true until the welcome sheet is answered, and never for a
+   * library that already has documents. `playgroundId` is null when the
+   * library can't be written (read-only, too new).
+   */
+  "onboarding.state": {
+    req: obj({}),
+    res: {} as { firstRun: boolean; playgroundId: string | null },
+  },
+  /** The welcome sheet was answered (either button, or Esc). */
+  "onboarding.done": { req: obj({}), res: null },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
 /** renderer → main (`ipcRenderer.invoke`). `res` documents the result type. */
 export const calls = {
   /** First call from every window: build check, and which document it is for. */
@@ -692,6 +712,7 @@ export const calls = {
     res: null,
   },
   ...assetCalls,
+  ...onboardingCalls,
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;

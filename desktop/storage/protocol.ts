@@ -154,6 +154,12 @@ export type StorageOps = {
   docIdentity: { args: { docId: string }; result: Out<"docIdentity"> };
   /** The quit flush's last step: checkpoint, clear `unclean_exit`, close. */
   shutdown: { args: Record<string, never>; result: null };
+  // Onboarding (OB1): the Playground's row and the first-run flag.
+  onboarding: {
+    args: { ensurePlayground: boolean };
+    result: Out<"onboarding">;
+  };
+  setFirstRunDone: { args: None; result: null };
   // Images (P2.6b): main has checked the window holds `docId`.
   putAsset: {
     args: { owner: string; input: PutAssetInput };
@@ -373,6 +379,10 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.readAsset(request.args.hex);
     case "gcAssets":
       return library.gcAssets(request.args.now, request.args.graceMs);
+    case "onboarding":
+      return library.onboarding(request.args.ensurePlayground === true);
+    case "setFirstRunDone":
+      return library.setFirstRunDone();
   }
 }
 

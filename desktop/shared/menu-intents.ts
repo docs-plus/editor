@@ -45,6 +45,8 @@ export const MENU_INTENTS = [
   "text.smaller",
   "text.reset",
   "reading.toggle",
+  // Document (OB1)
+  "playground.reset",
 ] as const;
 
 export type MenuIntent = (typeof MENU_INTENTS)[number];
@@ -74,6 +76,8 @@ export type MenuState = {
   spellcheck?: boolean;
   /** Import exists in this build (P2.8 sets it); until then it is disabled. */
   canImport?: boolean;
+  /** The window shows the Playground: Document › Reset Playground… (OB1). */
+  playground?: boolean;
   /** The width the Page Width radios show; absent in `classic` (none checked). */
   pageWidth?: MenuPageWidth;
   /** The font the Font radios show; absent in `classic` (none checked). */

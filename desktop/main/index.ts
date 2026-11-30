@@ -313,6 +313,7 @@ function start(): void {
       return outcome === "opened" || outcome === "focused";
     },
     log: (event, fields) => diagnostics.log(event, fields),
+    onboardingOff: testHooks?.onboardingOff === true,
     appFocused: isAppFocused,
     showDocument: (windowId, docId) => windows.setDoc(windowId, docId),
     sendRenameRequest: (windowId, request) => {

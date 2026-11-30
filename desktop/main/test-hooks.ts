@@ -14,6 +14,8 @@
  * - `TINYDOCY_HIDDEN=1`: never show a window (local runs on a desktop).
  * - `TINYDOCY_RATE_WINDOW_MS`: the window of time of "Open in New Window"'s
  *   budget, so a spec can count opens without racing the clock.
+ * - `TINYDOCY_ONBOARDING=off`: no Playground and no welcome sheet (OB1),
+ *   so specs about other things start in an empty library as before.
  */
 declare const __TINYDOCY_TEST_HOOKS__: boolean | undefined;
 
@@ -24,6 +26,7 @@ export type TestHooks = {
   quitAfterReady: boolean;
   hidden: boolean;
   rateWindowMs: number | undefined;
+  onboardingOff: boolean;
 };
 
 export const testHooks: TestHooks | null =
@@ -38,6 +41,7 @@ export const testHooks: TestHooks | null =
           Number(process.env.TINYDOCY_RATE_WINDOW_MS) > 0
             ? Number(process.env.TINYDOCY_RATE_WINDOW_MS)
             : undefined,
+        onboardingOff: process.env.TINYDOCY_ONBOARDING === "off",
       }
     : null;
 

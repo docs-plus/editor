@@ -55,12 +55,13 @@ const titles = (items: readonly Item[]) =>
   items.map((item) => item.label ?? item.role);
 
 describe("menu order (UX §2.4)", () => {
-  test("macOS: app menu, File, Edit, View, Window, Help", () => {
+  test("macOS: app menu, File, Edit, View, Document, Window, Help", () => {
     expect(titles(build("darwin").template)).toEqual([
       "appMenu",
       "File",
       "Edit",
       "View",
+      "Document",
       "windowMenu",
       "help",
     ]);
@@ -73,6 +74,7 @@ describe("menu order (UX §2.4)", () => {
         "File",
         "Edit",
         "View",
+        "Document",
         "Window",
         "help",
       ]);
@@ -81,6 +83,22 @@ describe("menu order (UX §2.4)", () => {
       expect(byId(template, "help.about")).toBeDefined();
     }
   });
+});
+
+describe("Document menu (OB1)", () => {
+  test.each(["darwin", "win32", "linux"] as const)(
+    "%s: Reset Playground… works only while the Playground is shown",
+    (platform) => {
+      const off = byId(build(platform).template, "playground.reset");
+      expect(off?.label).toBe("Reset Playground…");
+      expect(off?.enabled).toBe(false);
+      const on = build(platform, { playground: true });
+      const item = byId(on.template, "playground.reset");
+      expect(item?.enabled).toBe(true);
+      click(item);
+      expect(on.sent).toEqual(["playground.reset"]);
+    },
+  );
 });
 
 describe("browser-isms stay out (UX §2.3)", () => {

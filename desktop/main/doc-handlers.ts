@@ -101,6 +101,8 @@ export type DocHandlerDeps = {
   now?: () => number;
   /** Settings, backups and About (P2.9b). Absent: those calls fail. */
   settings?: SettingsDeps;
+  /** Tests (`TINYDOCY_ONBOARDING=off`): no Playground, no welcome sheet. */
+  onboardingOff?: boolean;
 };
 
 /** What the Settings calls reach in main (P2.9b). */
@@ -536,6 +538,23 @@ function createRawHandlers(
       if (!admitted.ok) return admitted;
       return asked.answer ?? fail("forbidden");
     }),
+
+    // Onboarding (OB1): the Playground's row and the first-run flag.
+    "onboarding.state": typed("onboarding.state", async () => {
+      if (deps.onboardingOff)
+        return ok({ firstRun: false, playgroundId: null });
+      return forward(async () => {
+        const state = await call("onboarding", { ensurePlayground: true });
+        return {
+          firstRun: !state.firstRunDone && state.playgroundId !== null,
+          playgroundId: state.playgroundId,
+        };
+      });
+    }),
+
+    "onboarding.done": typed("onboarding.done", async () =>
+      forward(() => call("setFirstRunDone", {})),
+    ),
 
     "doc.renamed": typed(
       "doc.renamed",
