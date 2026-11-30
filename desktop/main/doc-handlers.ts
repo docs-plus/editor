@@ -339,5 +339,6 @@ function createRawHandlers(
 
     "derive.next": derive["derive.next"],
     "derive.put": derive["derive.put"],
+    "derive.release": derive["derive.release"],
   };
 }

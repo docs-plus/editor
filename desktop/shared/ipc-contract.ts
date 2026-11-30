@@ -365,6 +365,12 @@ export const calls = {
     req: obj({ docId: safeId, atSeq: int(), rows: derivedRows }),
     res: "ok" as "ok" | "stale" | "gone",
   },
+  /**
+   * This window's derive queue stopped (its worker failed to start, threw,
+   * halted or the library refuses writes): another window may take the
+   * queue at once instead of after `DERIVE_LEASE_IDLE_MS`.
+   */
+  "derive.release": { req: obj({}), res: null },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;
