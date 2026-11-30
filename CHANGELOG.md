@@ -22,8 +22,9 @@ since the previous tag. An entry that changes the desktop app adds
   facts, the privacy sentence as written, screenshot pointers, colour and
   type; the mark and lockups wait for B1; a press contact placeholder) and
   **`claims.md`**, every public claim about the desktop app with the test
-  that backs it: 11 rows backed, 4 not yet (update-check payload, readable
-  backups, sharing, the diagnostics privacy test), so they are cut or tested
+  that backs it: 11 rows backed, 5 not yet (the update check as the only
+  automatic request and its payload, readable backups, sharing, the
+  diagnostics privacy test), so they are cut or tested
   before the product pages turn on.
 - **`tests/unit/brand/claims.test.ts`**: every product feature has a claims
   row, every test file the table names exists, every row has a status, and

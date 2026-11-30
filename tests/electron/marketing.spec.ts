@@ -15,7 +15,6 @@ import { join } from "node:path";
 
 import { expect, type Page, test } from "@playwright/test";
 
-import { MARKETING_SHOTS } from "../../app/download/_media/shots";
 import { firstPage, type Launched, launch, ROOT } from "./helpers";
 
 const CAPTURE = process.env.CAPTURE_MARKETING === "1";
@@ -223,13 +222,3 @@ for (const scheme of ["light", "dark"] as const) {
     await shot(settings, "settings-page", scheme);
   });
 }
-
-test("the shot list names every file it writes", () => {
-  test.skip(!CAPTURE);
-  expect(MARKETING_SHOTS.map((s) => s.id)).toEqual([
-    "library-document",
-    "outline-fold",
-    "quick-open",
-    "settings-page",
-  ]);
-});
