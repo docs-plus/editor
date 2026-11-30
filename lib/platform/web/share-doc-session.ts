@@ -46,6 +46,22 @@ import type { JoinTokens } from "@/lib/sharing/share-web-tokens";
  */
 export const CLIENT_OUTDATED_REASON = "client_outdated";
 
+/**
+ * Close reasons that stop syncing for good (collab-session's
+ * `STOP_SYNC_CLOSE_REASONS`, defined there with the sandbox code): the
+ * server would refuse the same edits again, and reconnecting every few
+ * seconds would get the reader's address banned by Throttle.
+ */
+export const DOCUMENT_TOO_LARGE_REASON = "document_too_large";
+export const SCHEMA_REJECTED_REASON = "schema_rejected";
+const STOP_SYNC_CLOSE_REASONS: ReadonlySet<string> = new Set([
+  DOCUMENT_TOO_LARGE_REASON,
+  SCHEMA_REJECTED_REASON,
+]);
+
+/** Synced this long without a close, the reconnect backoff starts over. */
+export const STABLE_SYNC_MS = 30_000;
+
 export type ShareConnection =
   | { kind: "connecting" }
   | { kind: "live"; readOnly: boolean }
@@ -53,7 +69,10 @@ export type ShareConnection =
   | { kind: "retrying"; reason: string; retryInMs: number }
   | { kind: "ended"; reason: ShareEndReason }
   | { kind: "outdated" }
-  /** Refused for a reason this build doesn't know: stopped. */
+  /**
+   * Stopped for good: a refusal this build doesn't know, or a close the
+   * server would repeat (`document_too_large`, `schema_rejected`).
+   */
   | { kind: "refused"; reason: string };
 
 export const RETRY_BASE_MS = 2000;
@@ -120,6 +139,8 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
   let cancelRetry: (() => void) | null = null;
   /** Set while this session's own reconnect is under way. */
   let reconnecting = false;
+  /** Resets the backoff once the session has stayed synced a while. */
+  let cancelStable: (() => void) | null = null;
   let stopped = false;
   const listeners = new Set<() => void>();
 
@@ -166,6 +187,8 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
     stopped = true;
     cancelRetry?.();
     cancelRetry = null;
+    cancelStable?.();
+    cancelStable = null;
     readOnly = true;
     void provider.disconnect();
     setConnection(next);
@@ -182,19 +205,31 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
   };
 
   provider.on("authenticated", ({ scope }: { scope: string }) => {
-    attempt = 0;
     if (scope !== "read-write") readOnly = true;
     setConnection({ kind: "live", readOnly });
   });
-  // The server closed the document (or the socket dropped): rejoin, so a
-  // stopped or reset share is refused with its reason.
-  provider.on("close", () => {
+  // The server closed the document (or the socket dropped). A close the
+  // server would repeat stops syncing; any other rejoins after a backoff,
+  // so a stopped or reset share is refused with its reason. The backoff
+  // starts over only after a stable stretch, never on authentication, so a
+  // close right after every join can't become a reconnect loop.
+  provider.on("close", ({ event }: { event?: { reason?: string } }) => {
     if (stopped || reconnecting) return;
+    cancelStable?.();
+    cancelStable = null;
+    const reason = event?.reason ?? "";
+    if (STOP_SYNC_CLOSE_REASONS.has(reason))
+      return stop({ kind: "refused", reason });
     setConnection({ kind: "connecting" });
     reconnect(retryDelay(attempt++, options.random));
   });
   provider.on("synced", () => {
     synced = true;
+    cancelStable?.();
+    cancelStable = setTimer(() => {
+      cancelStable = null;
+      attempt = 0;
+    }, STABLE_SYNC_MS);
     notify();
   });
   provider.on("authenticationFailed", ({ reason }: { reason: string }) => {
@@ -244,6 +279,7 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
     destroy() {
       stopped = true;
       cancelRetry?.();
+      cancelStable?.();
       provider.destroy();
       awareness.destroy();
       doc.destroy();
