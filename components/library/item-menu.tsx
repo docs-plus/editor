@@ -15,7 +15,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuShortcut,
 } from "@/components/ui/dropdown-menu";
-import { pinnedEntries } from "@/lib/library/tree-rows";
+import { announce } from "@/lib/announce";
+import { entryTitle, pinnedEntries } from "@/lib/library/tree-rows";
+import { copyDocLink } from "@/lib/links/copy-link";
+import { docHref } from "@/lib/links/doc-link";
 import type {
   LibraryIndexSnapshot,
   LibraryItemRef,
@@ -133,6 +136,20 @@ export function itemMenuEntries(
         run: () => actions.movePin(item.id, at + 1),
       });
     }
+  }
+  // Copy Link to Document (search-linking §4.2): pasted into another
+  // document it becomes a link to this one.
+  const linkKey = doc?.linkKey;
+  if (doc && linkKey) {
+    entries.push(null, {
+      id: "copy-link",
+      label: "Copy Link to Document",
+      run: () => {
+        void copyDocLink(docHref(linkKey), entryTitle(doc)).then((ok) =>
+          announce(ok ? "Link copied" : "Couldn't copy the link."),
+        );
+      },
+    });
   }
   const fileEntries: ItemMenuEntry[] = [];
   if (files?.exportDocument) {

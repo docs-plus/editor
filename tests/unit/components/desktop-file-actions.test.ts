@@ -305,4 +305,26 @@ describe("row menu file entries", () => {
     );
     expect(plain.some((entry) => entry?.id.startsWith("export"))).toBe(false);
   });
+
+  test("Copy Link to Document is offered for a document with a link key (LK2)", () => {
+    const keyed = {
+      ...snapshot,
+      items: [
+        { id: "d1", title: "Doc", createdAt: 0, linkKey: "ab".repeat(16) },
+      ],
+    } as unknown as LibraryIndexSnapshot;
+    const ids = (snap: LibraryIndexSnapshot) =>
+      itemMenuEntries({ kind: "doc", id: "d1" }, snap, actions, {
+        pinnedRow: false,
+        mac: true,
+      }).map((entry) => entry?.id ?? "-");
+    expect(ids(keyed)).toContain("copy-link");
+    expect(ids(snapshot)).not.toContain("copy-link");
+    expect(
+      itemMenuEntries({ kind: "doc", id: "d1" }, keyed, actions, {
+        pinnedRow: false,
+        mac: true,
+      }).find((entry) => entry?.id === "copy-link")?.label,
+    ).toBe("Copy Link to Document");
+  });
 });
