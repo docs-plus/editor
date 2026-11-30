@@ -21,6 +21,9 @@ import { useToolbarDensity } from "@/hooks/use-toolbar-density";
 import { announceLater } from "@/lib/announce-later";
 import { editorActions } from "@/lib/editor-actions";
 import { runAction } from "@/lib/editor-actions/registry";
+// Installs Block and Document's checks and runs (P2.12) in the registry,
+// keeping the block-move engine out of the editor chunk.
+import "@/lib/editor-actions/document-actions-body";
 import { SquareCheckIcon, SquareIcon } from "@/lib/icons";
 import {
   PAGE_LOAD_FAILED,
@@ -124,6 +127,9 @@ export function AlignMenuItems({
 /** Text group: toggles as checkbox items, then plain commands (spec §9.2). */
 const TOGGLES = ["mark.superscript", "mark.subscript", "mark.inlineCode"];
 const TEXT_COMMANDS = ["format.clear", "repeat.copy"];
+/** Block (details spec E4, menu only in v1) and Document (E3, E6). */
+const BLOCK_IDS = ["block.moveUp", "block.moveDown", "block.duplicate"];
+const DOCUMENT_IDS = ["document.wordCount", "document.print"];
 
 const THEME_LABELS: Record<ThemePreference, string> = {
   system: "System",
@@ -349,8 +355,9 @@ const redoInMore = () =>
 
 /**
  * ⋯ More formatting (spec §9.2): Text (superscript, subscript, inline code,
- * clear formatting, paint format), View (Page width, Page…, Simplified
- * toolbar, Appearance), Help (All actions…), then Forget my choices on its
+ * clear formatting, paint format), Block (move up, move down, duplicate),
+ * View (Page width, Page…, Simplified toolbar, Appearance), Document (Word
+ * count, Print…), Help (All actions…), then Forget my choices on its
  * own. Every row keeps
  * the 16 px leading slot, so the labels line up. On a touch tablet whose
  * row hides Redo, Redo leads, on its own (`TOUCH_ROW_REDO_IN_MORE`).
@@ -392,12 +399,16 @@ export function OverflowMenuItems({
         {TEXT_COMMANDS.filter(hasAction).map(plain)}
       </MenuGroup>
       <DropdownMenuSeparator />
+      <MenuGroup label="Block">{BLOCK_IDS.map(plain)}</MenuGroup>
+      <DropdownMenuSeparator />
       <MenuGroup label="View">
         <PageWidthMenu />
         <PageMenuItem editor={editor} />
         <DensityMenuItem editor={editor} />
         <AppearanceMenu />
       </MenuGroup>
+      <DropdownMenuSeparator />
+      <MenuGroup label="Document">{DOCUMENT_IDS.map(plain)}</MenuGroup>
       {hasAction("palette.open") ? (
         <>
           <DropdownMenuSeparator />

@@ -502,16 +502,17 @@ test.describe("more menu groups", () => {
         els.map((el) => el.getAttribute("data-action-id") ?? el.textContent),
       );
 
-  test("Text, View and Help groups, then Forget my choices alone", async ({
+  test("Text, Block, View, Document and Help groups, then Forget my choices alone", async ({
     page,
   }) => {
     await openDoc(page);
     await caretIn(page, "Plain paragraph");
     const more = await openMore(page);
     const groups = more.getByRole("group");
-    await expect(groups).toHaveCount(3);
+    await expect(groups).toHaveCount(5);
+    const names = ["Text", "Block", "View", "Document", "Help"];
     // Named by the visible heading (aria-labelledby from the group label).
-    for (const [index, name] of ["Text", "View", "Help"].entries()) {
+    for (const [index, name] of names.entries()) {
       await expect(groups.nth(index)).toHaveAccessibleName(name);
     }
     expect(await idsIn(more.getByRole("group", { name: "Text" }))).toEqual([
@@ -520,6 +521,16 @@ test.describe("more menu groups", () => {
       "mark.inlineCode",
       "format.clear",
       "repeat.copy",
+    ]);
+    // P2.12: Block (details spec E4) and Document (E3, E6).
+    expect(await idsIn(more.getByRole("group", { name: "Block" }))).toEqual([
+      "block.moveUp",
+      "block.moveDown",
+      "block.duplicate",
+    ]);
+    expect(await idsIn(more.getByRole("group", { name: "Document" }))).toEqual([
+      "document.wordCount",
+      "document.print",
     ]);
     const view = more.getByRole("group", { name: "View" });
     // P2.9c-2: Page width ▸ and Page… lead View (bubble design §9.2).
@@ -550,7 +561,7 @@ test.describe("more menu groups", () => {
     expect(
       await last.evaluate((el) => el.closest('[role="group"]') === null),
     ).toBe(true);
-    for (const heading of ["Text", "View", "Help"]) {
+    for (const heading of names) {
       await expect(more.getByText(heading, { exact: true })).toBeVisible();
     }
   });
@@ -585,10 +596,17 @@ test.describe("more menu groups", () => {
       "repeat.copy",
     ]);
     expect(seen.slice(5)).toEqual([
+      // Block (P2.12): Move block up is unavailable under the title, but
+      // stays focusable so its reason is read.
+      "block.moveUp",
+      "block.moveDown",
+      "block.duplicate",
       "Page width",
       "Page…",
       "view.simpleToolbar",
       "Appearance",
+      "document.wordCount",
+      "document.print",
       "palette.open",
       "memory.forget",
     ]);

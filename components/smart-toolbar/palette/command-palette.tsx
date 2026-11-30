@@ -50,6 +50,8 @@ import type { PaletteMode } from "./palette-store";
 // Installs the per-item lift behind the text styles (spec §7.2) in the
 // registry, keeping it out of the editor chunk (`core/blocks.ts`).
 import "@/lib/editor-actions/style-lift";
+// Installs Block and Document's checks and runs (P2.12) in the registry.
+import "@/lib/editor-actions/document-actions-body";
 
 export interface CommandPaletteProps {
   editor: Editor;
