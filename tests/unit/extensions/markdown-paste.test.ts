@@ -306,12 +306,22 @@ describe("the one-time Markdown paste hint (E2)", () => {
   const hintText =
     /^Pasted as formatted text\. (⌘⇧V|Ctrl\+Shift\+V) pastes plain text\.$/;
 
-  /** The pill's notice once the hint's own chunk has had time to load. */
-  async function noticeAfter(run: () => void) {
+  /**
+   * The pill's notice after a paste. The paste lands asynchronously (the
+   * worker's reply, then the hint's own chunk), so wait for the document to
+   * change, then give the hint up to a second to appear.
+   */
+  async function noticeAfter(target: Editor, run: () => void) {
     const { dismissNotice, getNotice } = await import("@/lib/announce");
     dismissNotice();
+    const before = target.state.doc;
     run();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor(() => target.state.doc !== before);
+    try {
+      await waitFor(() => getNotice() !== null, 1_000);
+    } catch {
+      // No notice: the paste was plain, or the hint was already shown.
+    }
     return getNotice()?.text ?? null;
   }
 
@@ -322,10 +332,10 @@ describe("the one-time Markdown paste hint (E2)", () => {
   it("says so on the first formatted paste, and never again", async () => {
     const { paste, editor: e } = await setup();
     await paste.loadMarkdownPaste();
-    expect(await noticeAfter(() => pastePlainText(e, MARKDOWN))).toMatch(
+    expect(await noticeAfter(e, () => pastePlainText(e, MARKDOWN))).toMatch(
       hintText,
     );
-    expect(await noticeAfter(() => pastePlainText(e, MARKDOWN))).toBeNull();
+    expect(await noticeAfter(e, () => pastePlainText(e, MARKDOWN))).toBeNull();
     expect(localStorage.getItem("tinydocy-ui")).toContain(
       '"markdownPasteHint":{"last":true',
     );
@@ -334,9 +344,11 @@ describe("the one-time Markdown paste hint (E2)", () => {
   it("stays quiet for plain text and for ⌘⇧V", async () => {
     const { paste, editor: e } = await setup();
     await paste.loadMarkdownPaste();
-    expect(await noticeAfter(() => pastePlainText(e, "just words"))).toBeNull();
     expect(
-      await noticeAfter(() => pastePlainText(e, MARKDOWN, true)),
+      await noticeAfter(e, () => pastePlainText(e, "just words")),
+    ).toBeNull();
+    expect(
+      await noticeAfter(e, () => pastePlainText(e, MARKDOWN, true)),
     ).toBeNull();
   });
 
@@ -347,7 +359,7 @@ describe("the one-time Markdown paste hint (E2)", () => {
     );
     const { paste, editor: e } = await setup();
     await paste.loadMarkdownPaste();
-    expect(await noticeAfter(() => pastePlainText(e, MARKDOWN))).toBeNull();
+    expect(await noticeAfter(e, () => pastePlainText(e, MARKDOWN))).toBeNull();
     expect(formattedBlocks(e)).toEqual(["heading", "bulletList"]);
   });
 });
