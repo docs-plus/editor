@@ -8,7 +8,8 @@ signing section.
 
 ## What runs where
 
-`release-desktop.yml` builds the installers in `package`, with no secrets.
+`release-desktop.yml` builds the installers in `package` (macOS, Linux)
+and `package-windows`, with no secrets.
 Three signing jobs run in the `desktop-release` environment, each after the
 owner approves it:
 - `sign-mac`;
@@ -16,7 +17,24 @@ owner approves it:
 - `sign-installer`, which comes later, after `installer-windows` builds the
   Windows installer with no secrets.
 
-None of them checks out code or installs anything of its own:
+None of them checks out code or installs anything of its own.
+
+**What the signing jobs trust, and what they catch.** The build jobs
+(`package`, `package-windows`, `installer-windows`) are trusted builds: they
+install dependencies with `bun install --frozen-lockfile`, and a compromised
+dependency there could build a malicious app that then gets signed. The
+signing jobs don't defend against that; the lockfile, `bun audit`,
+`minimumReleaseAge` and the SBOM do. What the signing jobs do catch is a
+file swapped or added between a build and its signing (an overwritten
+artifact, or a later job tampering with it):
+- each Windows build reports the SHA-256 of what it hands on as a **job
+  output**, outside the artifact, and the next job recomputes it before
+  doing anything;
+- `sign-windows-app` also checks the harvest is exactly `elevate.exe` and
+  one uninstaller, matching their recorded hashes;
+- `sign-installer` also checks there is exactly one `*-<version>-setup.exe`.
+
+So a stray `payload.exe` is never signed with the publisher's certificate.
 
 - **macOS** (`sign-mac`) uses only the runner's own tools:
   1. It imports the Developer ID Application certificate into a temporary
@@ -40,11 +58,12 @@ None of them checks out code or installs anything of its own:
   7. It deletes the keychain, even on failure.
 - **Windows** signs in **two passes**, so the installer and everything it
   installs are signed. electron-builder never runs in a job that can sign:
-  1. `package` builds the unpacked app. A throwaway NSIS build on a copy of
-     it then *harvests* the two binaries NSIS adds and would sign mid-build:
-     `elevate.exe` and the uninstaller. electron-builder's sign hook
-     (`desktop/build/windows-sign-hook.mjs`) copies them out and records
-     their SHA-256.
+  1. `package-windows` builds the unpacked app. A throwaway NSIS build on a
+     copy of it then *harvests* the two binaries NSIS adds and would sign
+     mid-build: `elevate.exe` and the uninstaller. electron-builder's sign
+     hook (`desktop/build/windows-sign-hook.mjs`) copies them out and
+     records their SHA-256. The job reports a hash over all of it as an
+     output.
   2. `sign-windows-app` signs every `.exe` and `.dll` of the unpacked app
      that isn't validly signed yet (`TinyDocy.exe` and Electron's DLLs;
      Microsoft's own keep their signatures), plus the two harvested
@@ -56,7 +75,9 @@ None of them checks out code or installs anything of its own:
      copies, and refuses any file whose bytes differ from the harvest. The
      job then installs the result and checks that every installed `.exe`
      and `.dll`, the uninstaller included, is validly signed. It also
-     checks the fuses and licence notices.
+     checks the fuses and licence notices. On unsigned runs (every dry run)
+     it builds once more from a changed copy of the app, discarded, to
+     prove on Windows that NSIS output doesn't depend on the payload.
   4. `sign-installer` signs `*-setup.exe`.
 
   Without Windows credentials, step 2 passes the app through unsigned,
