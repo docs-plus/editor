@@ -36,7 +36,7 @@ const indentOf = (line: string) => /^\s*/.exec(line)?.[0].length ?? 0;
 /**
  * How much of `src` a task list starting here can span, which is where
  * `parseIndentedBlocks` stops: leading blank lines, then task items with
- * the lines indented deeper than the first item, up to a line that is
+ * the lines indented deeper than the current item, up to a line that is
  * neither, or to a blank run followed by a line no deeper than the item
  * (another item included: the stock parser ends the list there). 0 when
  * the first non-blank line isn't a task item. Each line is read once.
@@ -55,7 +55,9 @@ export function taskListExtent(src: string): number {
     } else if (indent >= 0 && blankFrom >= 0) {
       return blankFrom;
     } else if (TASK_ITEM.test(line)) {
-      if (indent < 0) indent = indentOf(line);
+      // Nested lines are measured against the current item, which may be
+      // shallower than the first (` - [ ] a\n- [ ] b\n\tc` nests `c`).
+      indent = indentOf(line);
       blankFrom = -1;
     } else {
       return indent < 0 ? 0 : at;
@@ -94,15 +96,17 @@ export function cellCount(row: string): number {
 }
 
 /**
- * The table that starts here, as far as it goes: a header row with a pipe,
- * a delimiter row with as many cells, then rows up to a blank line or a
+ * The table that starts here, as far as it goes: a header row, a
+ * delimiter row with a pipe and as many cells, then rows up to a blank line or a
  * line that starts another block. Null when no table starts here. Reads
  * the table's own lines only.
  */
 export function tableAt(src: string): string | null {
   const [first, next] = lineAt(src, 0);
-  if (next < 0 || !first.includes("|")) return null;
+  if (next < 0) return null;
   const [second, after] = lineAt(src, next);
+  // The stock tokenizer needs a pipe in the delimiter row (not the header:
+  // `Name\n---|` is a one-column table), and declines otherwise.
   if (!DELIMITER_ROW.test(second) || !second.includes("|")) return null;
   if (cellCount(first) !== cellCount(second)) return null;
   let at = after;
@@ -218,8 +222,10 @@ const paragraph = function (
  */
 const table = ((src: string) => {
   const [first, next] = lineAt(src, 0);
-  if (next < 0 || !first.includes("|")) return undefined;
+  if (next < 0) return undefined;
   const [second] = lineAt(src, next);
+  // marked's own rule: a header line (pipes optional, `a\n:-` is a table)
+  // and a delimiter row with as many cells. It checks the rest.
   return DELIMITER_ROW.test(second) && cellCount(first) === cellCount(second)
     ? false
     : undefined;
