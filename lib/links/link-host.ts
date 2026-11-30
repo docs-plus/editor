@@ -143,6 +143,7 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
     details: moreDetails,
     follow,
     restore,
+    announce: (message) => deps.announce(message),
   });
   const host: LinkHost = Object.freeze({
     isAllowedUri: isAllowedLinkUri,
@@ -156,6 +157,7 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
       details: (state) => snapshotDetails(deps.getSnapshot(), state),
       moreDetails: deps.peek ? moreDetails : undefined,
       restore,
+      announce: (message) => deps.announce(message),
     }),
     // The same card on hover; `shouldShow` keeps web links out.
     hovercard: hovercard.options,
