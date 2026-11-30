@@ -58,11 +58,15 @@ since the previous tag.
   build without a test feed, never checks. `allowDowngrade = false` is set
   after the channel setter before every check. electron-updater's
   `x-user-staging-id` header is dropped.
-- **Signed builds only:** Windows and macOS install updates in-app only
-  from a build made with `TINYDOCY_UPDATE_PUBLISHER_NAME` (the signing
-  certificate's subject, set by the signing release job). Windows then
-  requires every downloaded installer's Authenticode signature to name
-  it. Unsigned builds, every Gate 2 build included, offer Download update.
+- **Signed builds only:** Windows installs updates in-app only from a
+  build made with `TINYDOCY_UPDATE_PUBLISHER_NAME` (the signing
+  certificate's full subject DN), and requires every downloaded
+  installer's Authenticode signature to match it; macOS only from a build
+  made with `TINYDOCY_UPDATE_MAC_TEAM_ID`. The signing release job sets
+  both. Unsigned builds, every Gate 2 build included, offer Download
+  update. When a check keeps failing (an expired Linux signature, a wrong
+  clock), Settings › Updates also offers the website's download, with a
+  hint to check the computer's clock when that is the likely cause.
 - **Linux:** an AppImage built with `TINYDOCY_UPDATE_PUBLIC_KEY` installs
   only manifests whose Ed25519 envelope (channel file, feed URL, version,
   issue time, expiry, SHA-512) checks out and is not expired. It refuses

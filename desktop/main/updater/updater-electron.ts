@@ -31,6 +31,7 @@ import { diagnostics } from "../diagnostics";
 import { testHooks } from "../test-hooks";
 import {
   linuxFormat,
+  parseMacTeamId,
   parsePublisherName,
   resolveFeed,
   updateConfigYaml,
@@ -52,6 +53,7 @@ const BUILD_FEED = process.env.TINYDOCY_UPDATE_FEED_URL;
 const BUILD_KEY = process.env.TINYDOCY_UPDATE_PUBLIC_KEY;
 /** The signing certificate's subject: set only on a build that is signed. */
 const BUILD_PUBLISHER = process.env.TINYDOCY_UPDATE_PUBLISHER_NAME;
+const BUILD_MAC_TEAM_ID = process.env.TINYDOCY_UPDATE_MAC_TEAM_ID;
 const BUILD_TIME = process.env.TINYDOCY_BUILD_TIME;
 
 /** electron-updater's own session partition (`electronHttpExecutor.ts`). */
@@ -177,6 +179,7 @@ function setUp(
     chosen: UpdateChannel | null;
     publicKey: KeyObject | null;
     publisherName: string | null;
+    onRefused: (reason: string) => void;
   },
 ): AppUpdater {
   const updater = autoUpdater;
@@ -218,8 +221,10 @@ function setUp(
     now: () => Date.now(),
     // The updater's own session: confined to the feed's origin above.
     fetch: (target) => updaterSession.fetch(target.href, { cache: "no-store" }),
-    onRefused: (reason) =>
-      diagnostics.log("update_manifest_refused", { reason }),
+    onRefused: (reason) => {
+      diagnostics.log("update_manifest_refused", { reason });
+      options.onRefused(reason);
+    },
   };
   updater.setFeedURL(
     providerOptions as unknown as Parameters<AppUpdater["setFeedURL"]>[0],
@@ -249,6 +254,9 @@ export function createUpdates(options: {
     testFeed: testHooks?.updateTestFeed,
     hasManifestKey: publicKey !== null,
     publisherName,
+    macTeamId: parseMacTeamId(
+      testBuild ? testHooks?.updateTestMacTeamId : BUILD_MAC_TEAM_ID,
+    ),
     linuxFormat: linuxFormat(readPackageType(), process.env.APPIMAGE),
   });
   diagnostics.log("update_feed_resolved", {
@@ -258,6 +266,8 @@ export function createUpdates(options: {
 
   let updater: AppUpdater | null = null;
   let mode = feed.mode;
+  // Set below; the provider reports refusals to it during a check.
+  let controller: UpdateController | null = null;
   if (feed.url) {
     try {
       updater = setUp(feed.url, {
@@ -266,6 +276,7 @@ export function createUpdates(options: {
         chosen: options.prefs().channel,
         publicKey: process.platform === "linux" ? publicKey : null,
         publisherName,
+        onRefused: (reason) => controller?.noteRefusal(reason),
       });
     } catch {
       // A userData folder it can't write: no updates this run, never a
@@ -276,7 +287,7 @@ export function createUpdates(options: {
     }
   }
 
-  return new UpdateController({
+  controller = new UpdateController({
     mode,
     updater: updater ? port(updater) : null,
     version,
@@ -294,4 +305,5 @@ export function createUpdates(options: {
     quit: options.quit,
     log: (event, fields) => diagnostics.log(event, fields),
   });
+  return controller;
 }

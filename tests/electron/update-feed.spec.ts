@@ -48,12 +48,16 @@ import { diagnostics, firstPage, type Launched, launch } from "./helpers";
 
 const PLATFORM = process.platform as FeedPlatform;
 /**
- * Windows and macOS run as a signed build (`TINYDOCY_UPDATE_TEST_PUBLISHER`,
- * the test stand-in for `TINYDOCY_UPDATE_PUBLISHER_NAME`); an unpackaged
+ * Windows and macOS run as a signed build (`TINYDOCY_UPDATE_TEST_PUBLISHER`
+ * and `TINYDOCY_UPDATE_TEST_MAC_TEAM_ID`, the test stand-ins for
+ * `TINYDOCY_UPDATE_PUBLISHER_NAME` and `TINYDOCY_UPDATE_MAC_TEAM_ID`); an unpackaged
  * Linux run is neither an AppImage nor a .deb.
  */
 const MODE = PLATFORM === "linux" ? "manual" : "in-app";
-const SIGNED = { TINYDOCY_UPDATE_TEST_PUBLISHER: "TinyDocy Test" };
+const SIGNED = {
+  TINYDOCY_UPDATE_TEST_PUBLISHER: "CN=TinyDocy Test, O=TinyDocy Test",
+  TINYDOCY_UPDATE_TEST_MAC_TEAM_ID: "ABCDE12345",
+};
 /** What `resolveFeed` reports for that mode. */
 const REASON = PLATFORM === "linux" ? "linux_unverified" : "enabled";
 

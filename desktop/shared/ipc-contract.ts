@@ -83,6 +83,7 @@ import {
   UPDATE_CHANNELS,
   UPDATE_MODES,
   UPDATE_PHASES,
+  UPDATE_REFUSALS,
   type UpdateStatus,
 } from "./update-contract";
 
@@ -406,6 +407,7 @@ const updateStatus: Guard<UpdateStatus> = obj({
   channel: oneOf(UPDATE_CHANNELS),
   channelChosen: bool,
   failed: nullable(oneOf(["check", "download"] as const)),
+  refusal: nullable(oneOf(UPDATE_REFUSALS)),
   archNote: nullable(oneOf(["rosetta", "windows-arm"] as const)),
 });
 

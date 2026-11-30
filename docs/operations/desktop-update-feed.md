@@ -25,9 +25,9 @@ The channel setter turns electron-updater's `allowDowngrade` on. The app assigns
 
 | Install | How it updates |
 |---|---|
-| macOS (DMG, the `zip` is the update payload), **signed** build | in-app, checked by the code signature (Squirrel.Mac) |
+| macOS (DMG, the `zip` is the update payload), **signed** build (`TINYDOCY_UPDATE_MAC_TEAM_ID`) | in-app, checked by the code signature (Squirrel.Mac) |
 | Windows (NSIS), **signed** build | in-app, silent installer at quit or relaunch. Each downloaded installer's Authenticode signature must name the build's publisher (`TINYDOCY_UPDATE_PUBLISHER_NAME`, written into the updater's `publisherName`), or it isn't installed. |
-| Windows or macOS, **unsigned** build (every Gate 2 build; no `TINYDOCY_UPDATE_PUBLISHER_NAME`) | **Download update**. Without a publisher name electron-updater would install any installer the feed served on Windows, and Squirrel.Mac refuses updates to an unsigned app (spike S3 row 2d). |
+| Windows or macOS, **unsigned** build (every Gate 2 build: no `TINYDOCY_UPDATE_PUBLISHER_NAME` on Windows, no `TINYDOCY_UPDATE_MAC_TEAM_ID` on macOS) | **Download update**. Without a publisher name electron-updater would install any installer the feed served on Windows, and Squirrel.Mac refuses updates to an unsigned app (spike S3 row 2d). |
 | Linux AppImage, build with a manifest key | in-app, only after the channel file's signature checks out (below) |
 | Linux `.deb`, an AppImage built without the key, any other Linux build | **Download update**: TinyDocy checks and says "TinyDocy 1.4 is available. Download it from the website to update." with a [Download] button (`DOWNLOAD_PAGE_URL`). The `.deb` stays here until the owner checks the `pkexec dpkg -i` prompt on a real desktop (plan §7). |
 | The x64 build on an Arm Mac (Rosetta) | Settings › Updates says so. electron-updater installs the Apple silicon zip with the next update. |
@@ -45,7 +45,11 @@ The channel setter turns electron-updater's `allowDowngrade` on. The app assigns
    ```
 
    It writes `update-signing-key.pem` (mode 0600; never commit it, keep a backup with the other release secrets) and prints the public key. Release builds take the public key as `TINYDOCY_UPDATE_PUBLIC_KEY` (the release workflow, P3.1). A build without it gives Linux users **Download update**.
-5. **The publisher name.** The release job that signs (P3.2) builds with `TINYDOCY_UPDATE_PUBLISHER_NAME` set to the signing certificate's subject name (the organisation, D35). That one value turns on in-app updates on Windows and macOS, and Windows checks every downloaded installer against it. A build without it is treated as unsigned and offers **Download update**.
+5. **The signing values (P3.2 sets them on tag builds).**
+   - **Windows:** the repo variable `WINDOWS_PUBLISHER_NAME`, which the release job passes as `TINYDOCY_UPDATE_PUBLISHER_NAME`, must be the certificate's **full subject DN** (for example `CN=docs.plus GmbH, O=docs.plus GmbH, L=Berlin, C=DE`), exactly as Windows shows it. A bare CN would match any certificate issued with that CN. The value turns on in-app updates on Windows, and every downloaded installer's Authenticode signature is checked against it before it is installed.
+   - **Known limit (upstream):** electron-updater checks the signature with PowerShell (`Get-AuthenticodeSignature`). If PowerShell can't run on a computer (blocked by policy, missing), it **fails open** and accepts the installer. The feed's HTTPS and the owner-only feed host are then the remaining protection.
+   - **macOS:** `TINYDOCY_UPDATE_MAC_TEAM_ID`, the Apple Team ID the build is signed with. It turns on in-app updates on macOS; Squirrel.Mac checks each update against the running app's own signature.
+   - A build without the value for its OS is treated as unsigned and offers **Download update**.
 6. **Re-sign the Linux channel files at least every 30 days.** Each signature expires (30 days by default, 90 at most, `--days`); an expired one is refused and Linux installs stop finding updates until it is signed again. `stage` and `sign` both renew it. Put it on the release calendar.
 
 ## Feed layout

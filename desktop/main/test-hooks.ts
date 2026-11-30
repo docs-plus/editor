@@ -19,8 +19,9 @@
  * - `TINYDOCY_UPDATE_TEST_KEY`: the Linux manifest key that feed signs with.
  * - `TINYDOCY_UPDATE_MANUAL_ONLY=1`: no automatic update checks; only the
  *   ones a spec asks for, so it can count requests without racing a timer.
- * - `TINYDOCY_UPDATE_TEST_PUBLISHER`: a publisher name, so a spec runs as a
- *   signed Windows or macOS build (in-app mode).
+ * - `TINYDOCY_UPDATE_TEST_PUBLISHER` / `TINYDOCY_UPDATE_TEST_MAC_TEAM_ID`:
+ *   a Windows publisher or an Apple Team ID, so a spec runs as a signed
+ *   Windows or macOS build (in-app mode).
  */
 declare const __TINYDOCY_TEST_HOOKS__: boolean | undefined;
 
@@ -35,6 +36,7 @@ export type TestHooks = {
   updateTestKey: string | undefined;
   updateManualOnly: boolean;
   updateTestPublisher: string | undefined;
+  updateTestMacTeamId: string | undefined;
 };
 
 export const testHooks: TestHooks | null =
@@ -54,6 +56,8 @@ export const testHooks: TestHooks | null =
         updateManualOnly: process.env.TINYDOCY_UPDATE_MANUAL_ONLY === "1",
         updateTestPublisher:
           process.env.TINYDOCY_UPDATE_TEST_PUBLISHER || undefined,
+        updateTestMacTeamId:
+          process.env.TINYDOCY_UPDATE_TEST_MAC_TEAM_ID || undefined,
       }
     : null;
 

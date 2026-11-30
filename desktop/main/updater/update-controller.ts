@@ -29,6 +29,7 @@ import type { UpdatePrefs } from "../../shared/prefs-contract";
 import {
   type ArchNote,
   defaultChannel,
+  refusalKind,
   type UpdateChannel,
   type UpdateMode,
   type UpdateStatus,
@@ -87,6 +88,7 @@ export class UpdateController {
   private percent: number | null = null;
   private checkedAt: number | null = null;
   private failed: UpdateStatus["failed"] = null;
+  private refusal: UpdateStatus["refusal"] = null;
   /** The version downloaded and ready to install, or null. */
   private downloaded: string | null = null;
   private restartRequested = false;
@@ -121,8 +123,18 @@ export class UpdateController {
       channel: this.channel(),
       channelChosen: chosen !== null,
       failed: this.failed,
+      refusal: this.refusal,
       archNote: this.deps.archNote,
     };
+  }
+
+  /**
+   * The feed provider refused the manifest it fetched (a reason from
+   * `manifest-signature.ts`, `foreign_file`, `too_large`); the check that
+   * asked fails right after, and the status says which kind.
+   */
+  noteRefusal(reason: string): void {
+    this.refusal = refusalKind(reason);
   }
 
   /** Is an update downloaded and waiting (the Restart to Update item)? */
@@ -238,6 +250,7 @@ export class UpdateController {
     const before = this.phase;
     this.phase = "checking";
     this.failed = null;
+    this.refusal = null;
     this.emit();
     let found: string | null;
     try {

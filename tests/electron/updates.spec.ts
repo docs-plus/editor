@@ -118,6 +118,7 @@ test("Updates pane states, light and dark (design review)", async () => {
     channel: "stable",
     channelChosen: false,
     failed: null,
+    refusal: null,
     archNote: null,
   };
   const states: Array<[string, UpdateStatus]> = [
@@ -132,6 +133,10 @@ test("Updates pane states, light and dark (design review)", async () => {
       { ...base, mode: "manual", phase: "available", available: "1.4.0" },
     ],
     ["rosetta", { ...base, archNote: "rosetta" }],
+    [
+      "error-clock",
+      { ...base, phase: "error", failed: "check", refusal: "clock" },
+    ],
   ];
   for (const theme of ["light", "dark"] as const) {
     await settings.evaluate(
@@ -162,4 +167,12 @@ test("Updates pane states, light and dark (design review)", async () => {
       name: "Download and install updates automatically",
     }),
   ).toBeDisabled();
+  // A check that keeps failing has a way out, and the clock hint.
+  await showStatus(launched, states[5][1]);
+  await expect(
+    settings.getByRole("button", { name: "Download from Website" }),
+  ).toBeVisible();
+  await expect(
+    settings.getByText("check that your computer's date and time are right"),
+  ).toBeVisible();
 });
