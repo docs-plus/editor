@@ -1,0 +1,99 @@
+/**
+ * The desktop `SyncAttachment` (P4.4b; architecture §4): one
+ * `HocuspocusProvider` per live document, on its own socket, attached on
+ * top of `local-session`. The desktop root `import()`s this module only
+ * when a live document opens, so a Local document never loads it.
+ *
+ * - **The driver dials, not the provider:** the socket makes one attempt
+ *   (`maxAttempts: 1`) and never reconnects by itself. `SyncDriver` decides
+ *   when to dial again, with jitter and a floor.
+ * - **Signals** in the reducer's vocabulary: `synced` → SYNCED (a
+ *   `readonly` scope → the view role), `authenticationFailed` → REFUSED
+ *   with the server's reason, a close carrying a known server reason or
+ *   code 1009 → REFUSED, any other drop → SOCKET_DOWN.
+ * - **Remote edits** are stored by `local-session` with origin `remote`
+ *   (`registerRemoteOrigin`).
+ * - The token goes only in the provider's auth message (never a URL), and
+ *   nothing here logs.
+ */
+import {
+  HocuspocusProvider,
+  HocuspocusProviderWebsocket,
+} from "@hocuspocus/provider";
+
+import { registerRemoteOrigin } from "@/lib/platform/local-session";
+import type {
+  Detach,
+  SyncAttachment,
+  SyncAttachOptions,
+  SyncSignal,
+} from "@/lib/platform/sync-attachment";
+
+/** Close reasons the server sends on purpose (`lib/sharing`, Hocus guards). */
+export const SERVER_CLOSE_REASONS: ReadonlySet<string> = new Set([
+  "document_too_large",
+  "client_outdated",
+  "schema_rejected",
+  "rate_limited",
+  "share_unavailable",
+  "comments_full",
+  "sharing_stopped",
+  "link_reset",
+  "expired",
+  "removed",
+  "not_found",
+]);
+
+/** A closed socket as a signal: a server refusal, or just a drop. */
+export function closeSignal(event: {
+  code?: number;
+  reason?: string;
+}): SyncSignal {
+  if (event.code === 1009) return { type: "REFUSED", reason: "1009" };
+  const reason = event.reason ?? "";
+  return SERVER_CLOSE_REASONS.has(reason)
+    ? { type: "REFUSED", reason }
+    : { type: "SOCKET_DOWN" };
+}
+
+export const hocusSyncAttachment: SyncAttachment = {
+  attach(options: SyncAttachOptions): Detach {
+    const socket = new HocuspocusProviderWebsocket({
+      url: options.serverUrl,
+      maxAttempts: 1,
+      autoConnect: true,
+    });
+    let done = false;
+    const signal = (value: SyncSignal) => {
+      if (!done) options.onSignal(value);
+    };
+    let scopeView = false;
+    const provider = new HocuspocusProvider({
+      websocketProvider: socket,
+      name: options.name,
+      document: options.doc,
+      awareness: options.awareness,
+      token: options.token,
+      onAuthenticated: ({ scope }) => {
+        scopeView = scope === "readonly";
+      },
+      onAuthenticationFailed: ({ reason }) =>
+        signal({ type: "REFUSED", reason }),
+      onSynced: ({ state }) => {
+        if (state)
+          signal({
+            type: "SYNCED",
+            role: scopeView || options.role === "view" ? "view" : "edit",
+          });
+      },
+      onClose: ({ event }) => signal(closeSignal(event)),
+    });
+    registerRemoteOrigin(provider);
+    return () => {
+      if (done) return;
+      done = true;
+      provider.destroy();
+      socket.destroy();
+    };
+  },
+};

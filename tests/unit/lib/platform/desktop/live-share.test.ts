@@ -1,0 +1,215 @@
+/**
+ * P4.4b: the renderer's share flow. Cancel publishes nothing; the link
+ * exists only after the upload syncs and main commits; any failure, abort
+ * or timeout cancels the pending share; a live document's driver dials with
+ * main's token and persists through `share.setStatus`.
+ */
+import { describe, expect, test } from "bun:test";
+
+import { Awareness } from "y-protocols/awareness";
+import * as Y from "yjs";
+
+import { closeSignal } from "@/lib/platform/desktop/hocus-sync-attachment";
+import {
+  openLive,
+  startShare,
+  UPLOAD_TIMEOUT_MS,
+} from "@/lib/platform/desktop/live-share";
+import type { SyncSignal } from "@/lib/platform/sync-attachment";
+
+const DOC = "4f1c2a3b-5d6e-4f70-8a9b-0c1d2e3f4a5b";
+const CONNECTION = {
+  server: "wss://s.test",
+  documentName: "share:x",
+  role: "edit" as const,
+  token: "tok",
+};
+
+function fakeClock() {
+  let now = 0;
+  const timers = new Set<{ at: number; run: () => void }>();
+  return {
+    now: () => now,
+    setTimer(ms: number, run: () => void) {
+      const timer = { at: now + ms, run };
+      timers.add(timer);
+      return () => timers.delete(timer);
+    },
+    advance(ms: number) {
+      now += ms;
+      for (const timer of [...timers])
+        if (timer.at <= now) {
+          timers.delete(timer);
+          timer.run();
+        }
+    },
+  };
+}
+
+type Attached = {
+  onSignal: (s: SyncSignal) => void;
+  detached: boolean;
+  token: string;
+};
+
+function setup(answers: Record<string, unknown>) {
+  const calls: { channel: string; args: unknown }[] = [];
+  const attached: Attached[] = [];
+  const clock = fakeClock();
+  const invoke = (async (channel: string, args: unknown) => {
+    calls.push({ channel, args });
+    const answer = answers[channel];
+    return answer === undefined ? { ok: true, value: null } : answer;
+  }) as never;
+  const attachment = {
+    attach(options: { onSignal: (s: SyncSignal) => void; token: string }) {
+      const entry: Attached = {
+        onSignal: options.onSignal,
+        detached: false,
+        token: options.token,
+      };
+      attached.push(entry);
+      return () => {
+        entry.detached = true;
+      };
+    },
+  };
+  const doc = new Y.Doc();
+  const target = { docId: DOC, doc, awareness: new Awareness(doc) };
+  const deps = {
+    invoke,
+    attachment: attachment as never,
+    clock,
+    random: () => 0.5,
+  };
+  const channels = () => calls.map((call) => call.channel);
+  return { deps, target, attached, clock, channels, calls };
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const STARTED = {
+  ok: true,
+  value: { started: true, connection: CONNECTION },
+};
+
+describe("startShare", () => {
+  test("Cancel in the consent window publishes nothing and attaches nothing", async () => {
+    const { deps, target, attached, channels } = setup({
+      "share.start": { ok: true, value: { started: false, connection: null } },
+    });
+    expect(await startShare(deps, target)).toEqual({ kind: "declined" });
+    expect(attached).toEqual([]);
+    expect(channels()).toEqual(["share.start"]);
+  });
+
+  test("upload, then commit: live with the share id", async () => {
+    const { deps, target, attached, channels } = setup({
+      "share.start": STARTED,
+      "share.commit": { ok: true, value: { shareId: "abc" } },
+    });
+    const outcome = startShare(deps, target);
+    await tick();
+    expect(attached[0]?.token).toBe("tok");
+    attached[0]?.onSignal({ type: "SYNCED", role: "edit" });
+    expect(await outcome).toEqual({ kind: "live", shareId: "abc" });
+    expect(attached[0]?.detached).toBe(true);
+    expect(channels()).toEqual(["share.start", "share.commit"]);
+  });
+
+  test("a refusal, a drop, an abort or a timeout cancels the pending share", async () => {
+    for (const end of ["refused", "drop", "abort", "timeout"] as const) {
+      const { deps, target, attached, clock, channels } = setup({
+        "share.start": STARTED,
+      });
+      const abort = new AbortController();
+      const outcome = startShare(deps, target, { signal: abort.signal });
+      await tick();
+      if (end === "refused")
+        attached[0]?.onSignal({
+          type: "REFUSED",
+          reason: "document_too_large",
+        });
+      if (end === "drop") attached[0]?.onSignal({ type: "SOCKET_DOWN" });
+      if (end === "abort") abort.abort();
+      if (end === "timeout") clock.advance(UPLOAD_TIMEOUT_MS);
+      const result = await outcome;
+      expect(result.kind).toBe("failed");
+      expect(channels()).toEqual(["share.start", "share.cancel"]);
+      expect(attached[0]?.detached).toBe(true);
+    }
+  });
+
+  test("a commit main refuses cancels too", async () => {
+    const { deps, target, attached, channels } = setup({
+      "share.start": STARTED,
+      "share.commit": {
+        ok: false,
+        error: { code: "offline", retryable: true },
+      },
+    });
+    const outcome = startShare(deps, target);
+    await tick();
+    attached[0]?.onSignal({ type: "SYNCED", role: "edit" });
+    expect(await outcome).toEqual({ kind: "failed", code: "offline" });
+    expect(channels()).toEqual(["share.start", "share.commit", "share.cancel"]);
+  });
+});
+
+describe("openLive", () => {
+  test("a Local or pending document gets no driver", async () => {
+    for (const state of [null, { status: "pending", statusReason: null }]) {
+      const { deps, target } = setup({
+        "share.state": { ok: true, value: state },
+      });
+      expect(await openLive(deps, target, () => {})).toBeNull();
+    }
+  });
+
+  test("a live document dials with main's token and persists a pause", async () => {
+    const { deps, target, attached, calls } = setup({
+      "share.state": {
+        ok: true,
+        value: {
+          shareId: "x",
+          role: "edit",
+          owner: true,
+          status: "live",
+          statusReason: null,
+        },
+      },
+      "share.connection": { ok: true, value: CONNECTION },
+    });
+    const driver = await openLive(deps, target, () => {});
+    await tick();
+    expect(attached[0]?.token).toBe("tok");
+    attached[0]?.onSignal({ type: "REFUSED", reason: "schema_rejected" });
+    expect(driver?.getState()).toMatchObject({
+      kind: "paused",
+      reason: "refused",
+    });
+    expect(calls.at(-1)).toEqual({
+      channel: "share.setStatus",
+      args: { docId: DOC, status: "paused", statusReason: "refused" },
+    });
+    driver?.stop();
+  });
+});
+
+describe("closeSignal", () => {
+  test("only the server's own reasons and 1009 are refusals", () => {
+    expect(closeSignal({ code: 4000, reason: "sharing_stopped" })).toEqual({
+      type: "REFUSED",
+      reason: "sharing_stopped",
+    });
+    expect(closeSignal({ code: 1009, reason: "" })).toEqual({
+      type: "REFUSED",
+      reason: "1009",
+    });
+    expect(closeSignal({ code: 1006, reason: "" })).toEqual({
+      type: "SOCKET_DOWN",
+    });
+    expect(closeSignal({ code: 1000, reason: "Connection timeout" })).toEqual({
+      type: "SOCKET_DOWN",
+    });
+  });
+});

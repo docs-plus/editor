@@ -602,6 +602,9 @@ function createRawHandlers(
         ? sharing.handlers.stopSyncing(windowId, args)
         : fail("shares_off"),
     ),
+    "share.setStatus": typed("share.setStatus", async (windowId, args) =>
+      sharing ? sharing.handlers.setStatus(windowId, args) : fail("shares_off"),
+    ),
     "consent.info": typed("consent.info", async (windowId) =>
       sharing ? sharing.consent.info(windowId) : fail("forbidden"),
     ),

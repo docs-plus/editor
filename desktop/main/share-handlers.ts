@@ -312,6 +312,28 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
       fromShare(await deps.service.stopSyncingHere(docId), () => null),
     ),
 
+    /**
+     * The driver's persisted state (P4.4b). Never touches a pending share
+     * (only `commit` makes it live) or creates a row.
+     */
+    async setStatus(
+      windowId: number,
+      args: CallArgs<"share.setStatus">,
+    ): Promise<IpcResult<null>> {
+      const refused = gate(windowId, args.docId);
+      if (refused) return refused;
+      return settle(async () => {
+        const row = await deps.call("getRemote", { docId: args.docId });
+        if (!row || row.status === "pending") return fail("not_found");
+        await deps.call("setRemoteStatus", {
+          docId: args.docId,
+          status: args.status,
+          statusReason: args.statusReason,
+        });
+        return ok(null);
+      });
+    },
+
     /** The window closed or reloaded: a pending share it began is stopped. */
     async closeWindow(docIds: readonly string[]): Promise<void> {
       for (const docId of docIds) await deps.service.cancel(docId);
