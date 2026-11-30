@@ -42,34 +42,65 @@ import {
 } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 
+import { t } from "@/lib/i18n/t-core";
+
 import { applyMediaLayout, element, lucideIcon } from "./stand-in-dom";
 
-/** Embed nodes, by the name the card shows. */
+/** Embed nodes, by the name the card shows (getters: read at draw time). */
 const EMBEDS: Readonly<Record<string, string>> = {
-  youtube: "YouTube video",
-  vimeo: "Vimeo video",
-  loom: "Loom video",
-  soundcloud: "SoundCloud audio",
-  spotify: "Spotify audio",
+  get youtube() {
+    return t("core.media.youtube", "YouTube video");
+  },
+  get vimeo() {
+    return t("core.media.vimeo", "Vimeo video");
+  },
+  get loom() {
+    return t("core.media.loom", "Loom video");
+  },
+  get soundcloud() {
+    return t("core.media.soundcloud", "SoundCloud audio");
+  },
+  get spotify() {
+    return t("core.media.spotify", "Spotify audio");
+  },
 };
 
 /** File nodes whose src may be a URL, by the word the placeholder uses. */
 const FILES: Readonly<Record<string, string>> = {
-  image: "Image",
-  video: "Video",
-  audio: "Audio",
+  get image() {
+    return t("core.media.image", "Image");
+  },
+  get video() {
+    return t("core.media.video", "Video");
+  },
+  get audio() {
+    return t("core.media.audio", "Audio");
+  },
 };
 
 export const REMOTE_MEDIA_COPY = {
-  load: "Load",
-  offline: "Connect to load",
+  get load() {
+    return t("core.media.load", "Load");
+  },
+  get offline() {
+    return t("core.media.offline", "Connect to load");
+  },
   /** The button's accessible name, matching its visible text. */
   loadLabel: (kind: string, host: string, online: boolean) =>
-    `${online ? "Load" : "Connect to load"} ${kind} from ${host}`,
+    online
+      ? t("core.media.loadFrom", "Load {kind} from {host}", { kind, host })
+      : t("core.media.offlineFrom", "Connect to load {kind} from {host}", {
+          kind,
+          host,
+        }),
   /** On the Load button: what loading tells the host. */
-  hint: (host: string) => `Loading it tells ${host} you opened this document.`,
-  from: (kind: string, host: string) => `${kind} from ${host}`,
-} as const;
+  hint: (host: string) =>
+    t("core.media.hint", "Loading it tells {host} you opened this document.", {
+      host,
+    }),
+  from: (kind: string, host: string) =>
+    t("core.media.from", "{kind} from {host}", { kind, host }),
+};
 
 /** Node names the gate draws (`hyper-multimedia-kit.ts` wraps these). */
 export const REMOTE_MEDIA_NODES: ReadonlySet<string> = new Set([
@@ -331,7 +362,10 @@ function placeholderView({ node, view }: NodeViewRendererProps) {
     body.append(element("span", "remote-media__title", title));
     if (alt) body.append(element("span", "remote-media__url", alt));
     dom.setAttribute("role", "img");
-    dom.setAttribute("aria-label", alt ? `${title}: ${alt}` : title);
+    dom.setAttribute(
+      "aria-label",
+      alt ? t("core.media.alt", "{title}: {alt}", { title, alt }) : title,
+    );
   }
   let current = node;
   applyMediaLayout(dom, current.attrs, "width");

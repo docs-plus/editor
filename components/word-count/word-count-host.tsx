@@ -15,6 +15,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { t } from "@/lib/i18n/t-core";
 import { whenGone } from "@/lib/when-gone";
 import { countWords, type TextCount } from "@/lib/word-count";
 
@@ -124,26 +125,34 @@ const number = new Intl.NumberFormat();
 function figure(counts: Counts, key: keyof TextCount): string {
   const whole = number.format(counts.document[key]);
   return counts.selection
-    ? `${number.format(counts.selection[key])} of ${whole}`
+    ? t("menus.wordCount.part", "{part} of {whole}", {
+        part: number.format(counts.selection[key]),
+        whole,
+      })
     : whole;
 }
 
-const ROWS: readonly [keyof TextCount, string][] = [
-  ["words", "Words"],
-  ["characters", "Characters"],
-  ["charactersWithoutSpaces", "Characters without spaces"],
+const ROWS: readonly [keyof TextCount, () => string][] = [
+  ["words", () => t("menus.wordCount.words", "Words")],
+  ["characters", () => t("menus.wordCount.characters", "Characters")],
+  [
+    "charactersWithoutSpaces",
+    () => t("menus.wordCount.noSpaces", "Characters without spaces"),
+  ],
 ];
 
 function WordCountPanel({ counts }: { counts: Counts }) {
   return (
     <div className="word-count-panel">
       <p className="word-count-scope">
-        {counts.selection ? "In the selection" : "In this document"}
+        {counts.selection
+          ? t("menus.wordCount.inSelection", "In the selection")
+          : t("menus.wordCount.inDocument", "In this document")}
       </p>
       <dl className="word-count-list">
         {ROWS.map(([key, label]) => (
           <div key={key} className="word-count-row">
-            <dt>{label}</dt>
+            <dt>{label()}</dt>
             <dd data-count={key}>{figure(counts, key)}</dd>
           </div>
         ))}
@@ -177,7 +186,9 @@ function WordCountHost() {
         finalFocus={finalFocus}
         className="word-count-popover"
       >
-        <PopoverTitle className="word-count-title">Word count</PopoverTitle>
+        <PopoverTitle className="word-count-title">
+          {t("menus.wordCount.title", "Word count")}
+        </PopoverTitle>
         <WordCountPanel counts={counts} />
       </PopoverContent>
     </Popover>
@@ -194,10 +205,10 @@ function WordCountHost() {
       >
         <SheetHeader>
           <SheetTitle className="word-count-title word-count-sheet-title">
-            Word count
+            {t("menus.wordCount.title", "Word count")}
           </SheetTitle>
           <SheetClose render={<Button variant="ghost" size="sm" />}>
-            Done
+            {t("menus.wordCount.done", "Done")}
           </SheetClose>
         </SheetHeader>
         <WordCountPanel counts={counts} />

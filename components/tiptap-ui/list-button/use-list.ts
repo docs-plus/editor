@@ -7,6 +7,7 @@ import { useCallback } from "react";
 import { useTiptapEditor } from "@/hooks/use-tiptap-editor";
 // --- Lib ---
 import { isNodeInSchema, shouldShowEditorButton } from "@/lib/editor-utils";
+import { t } from "@/lib/i18n/t-core";
 // --- Icons ---
 import { ListIcon, ListOrderedIcon, ListTodoIcon } from "@/lib/icons";
 import { canToggleList, toggleList } from "@/lib/list-commands";
@@ -48,10 +49,17 @@ export const listIcons = {
   taskList: ListTodoIcon,
 };
 
+/** Getters: each label is read at render, in the interface language. */
 export const listLabels: Record<ListType, string> = {
-  bulletList: "Bullet list",
-  orderedList: "Numbered list",
-  taskList: "Task list",
+  get bulletList() {
+    return t("core.list.bullet", "Bullet list");
+  },
+  get orderedList() {
+    return t("core.list.ordered", "Numbered list");
+  },
+  get taskList() {
+    return t("core.list.task", "Task list");
+  },
 };
 
 export const LIST_SHORTCUT_KEYS: Record<ListType, string> = {

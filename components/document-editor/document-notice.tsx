@@ -3,13 +3,11 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { t } from "@/lib/i18n/t-core";
 import { RefreshCwIcon } from "@/lib/icons";
 import type { ReadOnlyReason } from "@/lib/platform/doc-session";
 import { useDocSession } from "@/lib/platform/doc-session-context";
 import type { SchemaGuardState } from "@/lib/schema-guard";
-
-const OUTDATED_NOTICE =
-  "A newer TinyDocy is available. Reload to keep editing; your changes on this device are kept.";
 
 const GUARD_OUTDATED: SchemaGuardState = "outdated";
 const GUARD_UNREPAIRABLE: SchemaGuardState = "unrepairable";
@@ -18,19 +16,46 @@ const GUARD_UNREPAIRABLE: SchemaGuardState = "unrepairable";
 // Literals, not collab-session's constants: the editor must not import it.
 const CLIENT_OUTDATED: ReadOnlyReason = "client_outdated";
 
-const NOTICES: Record<string, string> = {
-  ["document_too_large" satisfies ReadOnlyReason]:
-    "This document is over the size limit, so new changes can't be saved. Copy what you need into a new tab.",
-  ["document_deleted" satisfies ReadOnlyReason]:
-    "This document was deleted. You're seeing your device's last copy; copy what you need into a new tab.",
-  ["offline_budget" satisfies ReadOnlyReason]:
-    "You've made a lot of changes offline. Editing resumes when you're back online; nothing is lost.",
-  ["schema_rejected" satisfies ReadOnlyReason]:
-    "The server didn't accept this document's latest changes. Your changes on this device are kept.",
-  [CLIENT_OUTDATED]: OUTDATED_NOTICE,
-  [GUARD_OUTDATED]: OUTDATED_NOTICE,
-  [GUARD_UNREPAIRABLE]: "This document can't be edited in this version.",
-};
+function noticeText(reason: string): string {
+  switch (reason) {
+    case "document_too_large" satisfies ReadOnlyReason:
+      return t(
+        "core.notice.tooLarge",
+        "This document is over the size limit, so new changes can't be saved. Copy what you need into a new tab.",
+      );
+    case "document_deleted" satisfies ReadOnlyReason:
+      return t(
+        "core.notice.deleted",
+        "This document was deleted. You're seeing your device's last copy; copy what you need into a new tab.",
+      );
+    case "offline_budget" satisfies ReadOnlyReason:
+      return t(
+        "core.notice.offline",
+        "You've made a lot of changes offline. Editing resumes when you're back online; nothing is lost.",
+      );
+    case "schema_rejected" satisfies ReadOnlyReason:
+      return t(
+        "core.notice.rejected",
+        "The server didn't accept this document's latest changes. Your changes on this device are kept.",
+      );
+    case CLIENT_OUTDATED:
+    case GUARD_OUTDATED:
+      return t(
+        "core.notice.outdated",
+        "A newer TinyDocy is available. Reload to keep editing; your changes on this device are kept.",
+      );
+    case GUARD_UNREPAIRABLE:
+      return t(
+        "core.notice.unrepairable",
+        "This document can't be edited in this version.",
+      );
+    default:
+      return t(
+        "core.notice.readOnly",
+        "New changes to this document can't be saved.",
+      );
+  }
+}
 
 const RELOAD_REASONS = new Set<string>([CLIENT_OUTDATED, GUARD_OUTDATED]);
 
@@ -83,7 +108,7 @@ function ReloadButton() {
       onClick={() => void reload()}
     >
       <RefreshCwIcon aria-hidden="true" />
-      Reload
+      {t("core.notice.reload", "Reload")}
     </Button>
   );
 }
@@ -95,7 +120,7 @@ function ReloadButton() {
 export function DocumentNotice({ reason }: { reason: string }) {
   return (
     <div role="alert" className="document-size-notice">
-      <p>{NOTICES[reason] ?? "New changes to this document can't be saved."}</p>
+      <p>{noticeText(reason)}</p>
       {RELOAD_REASONS.has(reason) && <ReloadButton />}
     </div>
   );

@@ -35,6 +35,25 @@ import ts from "typescript";
  * listed here must stay clean; add a folder when its sweep is done.
  */
 export const MIGRATED_PATHS: readonly string[] = [
+  "components/document-editor/comments-test-hooks.ts",
+  "components/document-editor/continue-chip-loader.tsx",
+  "components/document-editor/continue-chip.tsx",
+  "components/document-editor/document-editor-config.ts",
+  "components/document-editor/document-editor.tsx",
+  "components/document-editor/document-notice.tsx",
+  "components/document-editor/image-store-host.ts",
+  "components/document-editor/incremental-lowlight.ts",
+  "components/document-editor/index.ts",
+  "components/document-editor/main-toolbar-content.tsx",
+  "components/document-editor/playground-diagrams.ts",
+  "components/document-editor/playground-scenarios.ts",
+  "components/document-editor/safe-code-block.ts",
+  "components/document-editor/theme-toggle.tsx",
+  "components/document-editor/toolbar-test-hooks.ts",
+  "components/document-editor/use-document-editor-effects.ts",
+  "components/document-editor/use-document-editor-ui-state.ts",
+  "components/document-editor/use-media-file-upload.ts",
+  "components/document-editor/use-toolbar-focus-handoff.ts",
   "components/smart-toolbar/action-button.tsx",
   "components/smart-toolbar/bubble",
   "components/smart-toolbar/coarse-pointer.ts",
@@ -62,6 +81,10 @@ export const MIGRATED_PATHS: readonly string[] = [
   "components/smart-toolbar/status-pill.tsx",
   "components/smart-toolbar/type-icon.ts",
   "components/smart-toolbar/types.ts",
+  "components/tiptap-node",
+  "components/tiptap-ui",
+  "components/word-count",
+  "extensions",
   "lib/slash-menu",
 ];
 

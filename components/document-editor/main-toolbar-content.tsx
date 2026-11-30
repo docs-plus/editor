@@ -24,6 +24,7 @@ import { FilterToolbarButton } from "@/components/tiptap-ui/heading-filter";
 import { Spacer } from "@/components/ui/spacer";
 import { ToolbarGroup, ToolbarSeparator } from "@/components/ui/toolbar";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
+import { t } from "@/lib/i18n/t-core";
 import { PanelLeftIcon } from "@/lib/icons";
 
 interface MainToolbarContentProps {
@@ -81,12 +82,15 @@ export function MainToolbarContent({
 }: MainToolbarContentProps) {
   return (
     <>
-      <ToolbarGroup data-toolbar-group="view" aria-label="View">
+      <ToolbarGroup
+        data-toolbar-group="view"
+        aria-label={t("core.group.view", "View")}
+      >
         <Collapse tier="t4">
           <ToolbarButton
             onClick={onTocToggle}
-            aria-label="Toggle outline"
-            tooltip="Toggle outline"
+            aria-label={t("core.outline.toggle", "Toggle outline")}
+            tooltip={t("core.outline.toggle", "Toggle outline")}
             isActive={tocVisible}
           >
             <PanelLeftIcon />
@@ -109,17 +113,26 @@ export function MainToolbarContent({
 
       <Spacer />
 
-      <ToolbarGroup data-toolbar-group="history" aria-label="History">
+      <ToolbarGroup
+        data-toolbar-group="history"
+        aria-label={t("core.group.history", "History")}
+      >
         <ActionButton id="history.undo" />
         <ActionButton id="history.redo" />
       </ToolbarGroup>
 
       <ToolbarSeparator />
 
-      <ToolbarGroup data-toolbar-group="style" aria-label="Text style">
+      <ToolbarGroup
+        data-toolbar-group="style"
+        aria-label={t("core.group.style", "Text style")}
+      >
         <StyleMenu />
       </ToolbarGroup>
-      <ToolbarGroup data-toolbar-group="size" aria-label="Text size">
+      <ToolbarGroup
+        data-toolbar-group="size"
+        aria-label={t("core.group.size", "Text size")}
+      >
         <Collapse tier="t2">
           <FontSizeStepper />
         </Collapse>
@@ -130,7 +143,10 @@ export function MainToolbarContent({
 
       <ToolbarSeparator />
 
-      <ToolbarGroup data-toolbar-group="marks" aria-label="Formatting">
+      <ToolbarGroup
+        data-toolbar-group="marks"
+        aria-label={t("core.group.marks", "Formatting")}
+      >
         <ActionButton id="mark.bold" />
         <ActionButton id="mark.italic" />
         <Collapse tier="t5">
@@ -141,7 +157,10 @@ export function MainToolbarContent({
           <AaCollapseMenu />
         </StandIn>
       </ToolbarGroup>
-      <ToolbarGroup data-toolbar-group="color" aria-label="Colour">
+      <ToolbarGroup
+        data-toolbar-group="color"
+        aria-label={t("core.group.colour", "Colour")}
+      >
         <Collapse tier="t4">
           <ColorControls />
         </Collapse>
@@ -149,13 +168,19 @@ export function MainToolbarContent({
           <ColorCollapseButton />
         </StandIn>
       </ToolbarGroup>
-      <ToolbarGroup data-toolbar-group="link" aria-label="Link">
+      <ToolbarGroup
+        data-toolbar-group="link"
+        aria-label={t("core.group.link", "Link")}
+      >
         <ActionButton id="mark.link" />
       </ToolbarGroup>
 
       <ToolbarSeparator />
 
-      <ToolbarGroup data-toolbar-group="paragraph" aria-label="Paragraph">
+      <ToolbarGroup
+        data-toolbar-group="paragraph"
+        aria-label={t("core.group.paragraph", "Paragraph")}
+      >
         <Collapse tier="t3">
           <AlignMenu />
         </Collapse>
@@ -184,16 +209,25 @@ export function MainToolbarContent({
 
       <ToolbarSeparator />
 
-      <ToolbarGroup data-toolbar-group="insert" aria-label="Insert">
+      <ToolbarGroup
+        data-toolbar-group="insert"
+        aria-label={t("core.group.insert", "Insert")}
+      >
         <InsertMenu />
       </ToolbarGroup>
-      <ToolbarGroup data-toolbar-group="more" aria-label="More">
+      <ToolbarGroup
+        data-toolbar-group="more"
+        aria-label={t("core.group.more", "More")}
+      >
         <OverflowMenu />
       </ToolbarGroup>
 
       <Spacer />
 
-      <ToolbarGroup data-toolbar-group="theme" aria-label="Theme">
+      <ToolbarGroup
+        data-toolbar-group="theme"
+        aria-label={t("core.group.theme", "Theme")}
+      >
         <Collapse tier="t2">
           <ThemeToggle />
         </Collapse>

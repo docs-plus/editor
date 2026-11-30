@@ -3,15 +3,18 @@
  * saved on Enter or Save, closed on Escape. Inserts never prompt for alt
  * text, so pasting ten images never opens ten dialogs.
  *
- * A lazy chunk that imports nothing from the editor chunk (a shared module
- * would split the editor group): the media kit's popover helpers arrive as
- * `AltTextDeps` from `hyper-multimedia-kit.ts`.
+ * A lazy chunk that imports nothing from the editor chunk but `t-core` (any
+ * other shared module would split the editor group): the media kit's
+ * popover helpers arrive as `AltTextDeps` from `hyper-multimedia-kit.ts`.
+
  */
 import type {
   closeToolbarPopover,
   MediaActionContext,
   openMediaPopover,
 } from "@docs.plus/extension-hypermultimedia";
+
+import { t } from "@/lib/i18n/t-core";
 
 /** Short names: the editor chunk spells each key out. */
 export interface AltTextDeps {
@@ -63,14 +66,18 @@ export function createAltTextForm(
   input.value = String(
     ctx.editor.state.doc.nodeAt(imagePos(ctx))?.attrs.alt ?? "",
   );
-  input.placeholder = "Describe this image";
-  input.setAttribute("aria-label", "Alt text");
+  input.placeholder = t("menus.altText.placeholder", "Describe this image");
+  input.setAttribute("aria-label", t("menus.altText.label", "Alt text"));
   input.maxLength = 1000;
   const save = document.createElement("button");
   save.type = "submit";
   save.className = "media-toolbar__submenu-item";
-  // Icon and label, as on the kit's Replace URL button.
-  save.innerHTML = `${CHECK_ICON}<span>Save</span>`;
+  // Icon and label, as on the kit's Replace URL button. The label is
+  // text, never markup: it may come from a translation.
+  save.innerHTML = CHECK_ICON;
+  const label = document.createElement("span");
+  label.textContent = t("menus.altText.save", "Save");
+  save.append(label);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     saveAltText(ctx, input.value);
@@ -99,7 +106,8 @@ export function openAltTextPopover(
     trigger: ctx.wrapper,
     variant: "dialog",
     role: "dialog",
-    ariaLabel: "Alt text",
+    ariaLabel: t("menus.altText.label", "Alt text"),
+
     toggle: false,
   });
   const input = content.querySelector("input");

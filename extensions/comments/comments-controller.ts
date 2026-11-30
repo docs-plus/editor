@@ -360,8 +360,10 @@ export function attachComments({
       const current = binding();
       const { doc: pmDoc, selection } = editor.state;
       const range = commentRangeFor(pmDoc, selection.from, selection.to);
+      // i18n-ignore: a result code, not text
       if (!range) return { ok: false, reason: "empty" };
       const anchors = current && createAnchorPair(deps, current, range);
+      // i18n-ignore: a result code, not text
       if (!anchors) return { ok: false, reason: "empty" };
       const result = store.create({
         anchors,
@@ -384,6 +386,7 @@ export function attachComments({
           : null;
       const anchors =
         range && current && createAnchorPair(deps, current, range);
+      // i18n-ignore: a result code, not text
       if (!range || !anchors) return { ok: false, reason: "empty" };
       const result = store.setAnchors(tid, anchors, "reattach");
       if (result.ok) {
