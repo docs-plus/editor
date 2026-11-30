@@ -22,10 +22,11 @@
  * - **`gc`** never deletes a referenced blob (I10): every row dropped at
  *   least the grace ago, or no rows and created that long ago, and no
  *   stored snapshot or update still names the hash (rows can lag content
- *   after a crash, as on desktop). Candidates are re-checked inside each
- *   delete transaction, so a `put` racing it (in this tab or another)
- *   either lands first and keeps the blob, or lands after and stores it
- *   again.
+ *   after a crash, as on desktop). Each delete transaction re-checks the
+ *   rows and scans the stored content itself, so another tab's `put`, or
+ *   its update naming a pasted ref, either lands first and keeps the
+ *   blob, or lands after it is gone (a put then stores it again), as on
+ *   desktop, whose worker runs GC in one thread.
  *
  * Several tabs may hold the same library: every read-modify-write is one
  * transaction, which IndexedDB serialises across connections.
@@ -96,6 +97,11 @@ export type IdbBlobStoreOptions = {
   now?: () => number;
   /** Default 30 days (`ASSET_GC_GRACE_MS`). */
   graceMs?: number;
+  /**
+   * Test seam: runs after `gc` picked its candidates and before it deletes,
+   * so a test can land another tab's write in between.
+   */
+  beforeCollect?: (candidates: readonly AssetHex[]) => Promise<void> | void;
 };
 
 /** The `BlobStoreError` for a library failure (`DocStoreError` or DOMException). */
@@ -142,11 +148,42 @@ function rowsByHash(rows: readonly DocBlobRow[]): Map<AssetHex, DocBlobRow[]> {
   return byHash;
 }
 
+/**
+ * Every asset hash the stored content names, scanned inside `tx`: one pass
+ * over each snapshot and update with cursors, so a large library never
+ * sits in memory whole. Calls `then` once both passes finished.
+ */
+function scanStoredRefs(
+  tx: IDBTransaction,
+  guard: <A extends unknown[]>(
+    fn: (...args: A) => void,
+  ) => (...args: A) => void,
+  then: (named: Set<AssetHex>) => void,
+): void {
+  const named = new Set<AssetHex>();
+  let left = 2;
+  for (const name of [STORES.snapshots, STORES.updates]) {
+    const cursor = tx.objectStore(name).openCursor();
+    cursor.onsuccess = guard(() => {
+      const at = cursor.result;
+      if (at) {
+        const data = (at.value as SnapshotRow | UpdateRow).data;
+        if (data instanceof Uint8Array) collectAssetRefsInBytes(data, named);
+        at.continue();
+        return;
+      }
+      left -= 1;
+      if (left === 0) then(named);
+    });
+  }
+}
+
 export class IdbBlobStore implements BlobStore {
   private readonly library: Promise<LibraryDb>;
   private readonly keyRange: typeof IDBKeyRange | undefined;
   private readonly now: () => number;
   private readonly graceMs: number;
+  private readonly beforeCollect: IdbBlobStoreOptions["beforeCollect"];
 
   constructor(options: IdbBlobStoreOptions) {
     this.library = Promise.resolve(options.library);
@@ -157,6 +194,7 @@ export class IdbBlobStore implements BlobStore {
       (globalThis.IDBKeyRange as typeof IDBKeyRange | undefined);
     this.now = options.now ?? Date.now;
     this.graceMs = options.graceMs ?? ASSET_GC_GRACE_MS;
+    this.beforeCollect = options.beforeCollect;
   }
 
   /** Every `doc_blobs` key of one document (arrays sort after strings). */
@@ -189,11 +227,12 @@ export class IdbBlobStore implements BlobStore {
     mime: AssetMime,
     origin: BlobOrigin = "insert",
   ): Promise<{ hex: AssetHex }> {
-    // Snapshot first: the caller may reuse its buffer while we hash.
-    const copy = bytes.slice();
-    if (copy.byteLength > MAX_ASSET_BYTES) {
+    // Over the cap: refused before anything is copied.
+    if (bytes.byteLength > MAX_ASSET_BYTES) {
       throw new BlobStoreError("too_large");
     }
+    // Snapshot first: the caller may reuse its buffer while we hash.
+    const copy = bytes.slice();
     const check = checkImageBytes(copy, mime);
     if (!check.ok) {
       throw new BlobStoreError(
@@ -343,33 +382,6 @@ export class IdbBlobStore implements BlobStore {
   }
 
   /**
-   * Every asset hash the stored content names: one pass over each snapshot
-   * and update, with cursors so a large library never sits in memory whole.
-   */
-  private async storedRefs(library: LibraryDb): Promise<Set<AssetHex>> {
-    return library.run<Set<AssetHex>>(
-      [STORES.snapshots, STORES.updates],
-      "readonly",
-      null,
-      (tx, { done, guard }) => {
-        const found = new Set<AssetHex>();
-        done(found);
-        for (const name of [STORES.snapshots, STORES.updates]) {
-          const cursor = tx.objectStore(name).openCursor();
-          cursor.onsuccess = guard(() => {
-            const at = cursor.result;
-            if (!at) return;
-            const data = (at.value as SnapshotRow | UpdateRow).data;
-            if (data instanceof Uint8Array)
-              collectAssetRefsInBytes(data, found);
-            at.continue();
-          });
-        }
-      },
-    );
-  }
-
-  /**
    * Hashes collectable at `cutoff` by their rows. Reads keys and rows, not
    * bytes: only a blob with no rows at all (none on the web, where the row
    * is written with the blob) is read, for its `created_at`.
@@ -408,14 +420,20 @@ export class IdbBlobStore implements BlobStore {
     );
   }
 
-  /** Deletes `batch` where still collectable, re-checked in this transaction. */
+  /**
+   * Deletes `batch` where still collectable. One transaction over the
+   * blobs, their rows **and the stored content**: the rows are re-checked
+   * and the snapshots and updates scanned inside it, so nothing another
+   * tab writes (a put, or an update naming a pasted ref) can land between
+   * the check and the delete.
+   */
   private async collect(
     library: LibraryDb,
     batch: readonly AssetHex[],
     cutoff: number,
   ): Promise<{ deleted: number; bytes: number }> {
     return library.run(
-      [STORES.blobs, STORES.docBlobs],
+      [STORES.blobs, STORES.docBlobs, STORES.snapshots, STORES.updates],
       "readwrite",
       "strict",
       (tx, { done, guard }) => {
@@ -424,22 +442,27 @@ export class IdbBlobStore implements BlobStore {
         const blobs = tx.objectStore(STORES.blobs);
         const docBlobs = tx.objectStore(STORES.docBlobs);
         const byHash = docBlobs.index("by_hash");
-        for (const hex of batch) {
-          const stored = blobs.get(hex);
-          const rows = byHash.getAll(hex);
-          rows.onsuccess = guard(() => {
-            const blob = stored.result as BlobRow | undefined;
-            const list = rows.result as DocBlobRow[];
-            if (!blob || !collectable(blob, list, cutoff)) return;
-            // Rows first, then the blob (RESTRICT); one transaction.
-            for (const row of list) {
-              docBlobs.delete([row.doc_id, row.hash, row.kind]);
-            }
-            blobs.delete(hex);
-            result.deleted += 1;
-            result.bytes += blob.size;
-          });
-        }
+        // Defence in depth: rows can lag the content (an undo after a
+        // recount, a ref pasted from another document, then a crash).
+        scanStoredRefs(tx, guard, (named) => {
+          for (const hex of batch) {
+            if (named.has(hex)) continue;
+            const stored = blobs.get(hex);
+            const rows = byHash.getAll(hex);
+            rows.onsuccess = guard(() => {
+              const blob = stored.result as BlobRow | undefined;
+              const list = rows.result as DocBlobRow[];
+              if (!blob || !collectable(blob, list, cutoff)) return;
+              // Rows first, then the blob (RESTRICT); one transaction.
+              for (const row of list) {
+                docBlobs.delete([row.doc_id, row.hash, row.kind]);
+              }
+              blobs.delete(hex);
+              result.deleted += 1;
+              result.bytes += blob.size;
+            });
+          }
+        });
       },
     );
   }
@@ -451,14 +474,11 @@ export class IdbBlobStore implements BlobStore {
     try {
       const candidates = await this.candidates(library, cutoff);
       if (candidates.length === 0) return total;
-      // Defence in depth: rows can lag the content (an undo after a
-      // recount, a ref pasted from another document, then a crash).
-      const named = await this.storedRefs(library);
-      const doomed = candidates.filter((hex) => !named.has(hex));
-      for (let i = 0; i < doomed.length; i += BLOB_GC_BATCH) {
+      await this.beforeCollect?.(candidates);
+      for (let i = 0; i < candidates.length; i += BLOB_GC_BATCH) {
         const pass = await this.collect(
           library,
-          doomed.slice(i, i + BLOB_GC_BATCH),
+          candidates.slice(i, i + BLOB_GC_BATCH),
           cutoff,
         );
         total.deleted += pass.deleted;

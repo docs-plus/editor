@@ -281,19 +281,57 @@ describe("IdbBlobStore: GC (spec §3.4)", () => {
     expect(await store.rows("d")).toEqual([]);
   });
 
-  it("a put in another tab racing a gc keeps the bytes", async () => {
+  it("another tab's put between picking candidates and deleting keeps the bytes", async () => {
     const browser = createFakeBrowser();
-    const a = await tab(browser);
     const b = await tab(browser);
-    const { hex } = await a.store.put("d", contractImage(1), "image/png");
-    await a.store.recount("d", []);
-    const later = START + ASSET_GC_GRACE_MS * 2;
-    await Promise.all([
-      a.store.gc(later),
-      b.store.put("e", contractImage(1), "image/png"),
-    ]);
-    expect(await a.store.has([hex])).toEqual([hex]);
-    await a.store.gc(later + ASSET_GC_GRACE_MS * 2);
+    let hex = "";
+    const library = await browser.open();
+    open.push(library);
+    const a = new IdbBlobStore({
+      library,
+      keyRange: browser.keyRange,
+      now: () => START,
+      // Deterministic: the other tab writes after the candidates are picked.
+      beforeCollect: async (candidates) => {
+        expect(candidates).toEqual([hex]);
+        await b.store.put("e", contractImage(1), "image/png");
+      },
+    });
+    hex = (await a.put("d", contractImage(1), "image/png")).hex;
+    await a.recount("d", []);
+    expect(await a.gc(START + ASSET_GC_GRACE_MS * 2)).toEqual({
+      deleted: 0,
+      bytes: 0,
+    });
+    expect(await b.store.has([hex])).toEqual([hex]);
+  });
+
+  it("another tab's update naming a pasted ref between picking and deleting keeps the bytes", async () => {
+    const browser = createFakeBrowser();
+    const b = await tab(browser);
+    await createLibraryDoc(b.library, { id: "doc", schema: 1 });
+    let hex = "";
+    const library = await browser.open();
+    open.push(library);
+    const a = new IdbBlobStore({
+      library,
+      keyRange: browser.keyRange,
+      now: () => START,
+      // A ref pasted into another document, stored with no put (no row).
+      beforeCollect: async () => {
+        const update: Omit<UpdateRow, "seq"> = {
+          doc_id: "doc",
+          data: new TextEncoder().encode(formatAssetRef(hex)),
+          origin: "local",
+          created_at: START,
+          writer: "b",
+        };
+        await rawPut(b.library, STORES.updates, update);
+      },
+    });
+    hex = (await a.put("d", contractImage(1), "image/png")).hex;
+    await a.recount("d", []);
+    expect((await a.gc(START + ASSET_GC_GRACE_MS * 2)).deleted).toBe(0);
     expect(await b.store.has([hex])).toEqual([hex]);
   });
 
