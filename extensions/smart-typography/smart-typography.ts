@@ -1,3 +1,4 @@
+import type { InputRule } from "@tiptap/core";
 import {
   closeDoubleQuote,
   openDoubleQuote,
@@ -43,6 +44,23 @@ function typesGuillemet(
   return ARABIC_LETTER.test(letter ?? "");
 }
 
+type RuleHandler = InputRule["handler"];
+
+/**
+ * The handler for one typed match: the rule's guillemet when the `"` is
+ * typed in Arabic-script text (`typesGuillemet`), the rule's own otherwise.
+ */
+function pickHandler(
+  props: Parameters<RuleHandler>[0],
+  handler: RuleHandler,
+  guillemet: InputRule | undefined,
+): RuleHandler {
+  return guillemet &&
+    typesGuillemet(props.state, props.range.from, guillemet !== OPEN_GUILLEMET)
+    ? guillemet.handler
+    : handler;
+}
+
 /**
  * Smart quotes and dashes, gated by the `smartQuotes` preference (owner
  * Q2, preferences design §5.10). Each rule reads the `<html>` attribute
@@ -63,13 +81,10 @@ export const SmartTypography = Typography.extend({
     for (const rule of rules) {
       const handler = rule.handler;
       const guillemet = GUILLEMETS.get(String(rule.find));
-      const closing = guillemet !== OPEN_GUILLEMET;
       rule.handler = (props) =>
         document.documentElement.dataset.smartQuotes === "off"
           ? null
-          : (guillemet && typesGuillemet(props.state, props.range.from, closing)
-              ? guillemet.handler
-              : handler)(props);
+          : pickHandler(props, handler, guillemet)(props);
     }
     return rules;
   },
