@@ -229,8 +229,9 @@ async function startPackaged(
     renameTitle: renameThroughSession(session, title.setTitleText),
     onError: reportLibraryError,
   });
-  const offChanged = ipcLibrary.onIndexChanged(bridge, (rev, changes) =>
-    index.indexChanged(rev, changes),
+  const offChanged = ipcLibrary.onIndexChanged(
+    bridge,
+    (rev, changes, fromRev) => index.indexChanged(rev, changes, fromRev),
   );
   // Main asks before a quit or a window close; the preload answers once
   // this settles (3 s at most). Library writes queue on the same flush.

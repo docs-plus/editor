@@ -396,9 +396,13 @@ export const events = {
     requestId: int(1),
     reason: oneOf(["quit", "close"] as const),
   }),
-  /** Library metadata changed; the sidebar refetches what it shows. */
+  /**
+   * Library metadata changed at revs `fromRev`…`rev` (main merges a burst,
+   * `index-fanout.ts`); the sidebar refetches unless it has them all.
+   */
   "index.changed": obj({
     rev: int(),
+    fromRev: int(),
     changes: arr(
       obj({ kind: oneOf(["doc", "folder", "tag"] as const), id: str(64) }),
       100_000,

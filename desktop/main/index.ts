@@ -103,9 +103,11 @@ function start(): void {
   const pending: Array<{ args: string[]; cwd: string }> = [];
 
   const indexFanout = createIndexFanout({
-    send: (rev, changes) => {
+    send: (rev, fromRev, changes) => {
       for (const id of windows.ids())
-        windows.get(id)?.webContents.send("index.changed", { rev, changes });
+        windows
+          .get(id)
+          ?.webContents.send("index.changed", { rev, fromRev, changes });
     },
   });
   const storage = new StorageSupervisor({
