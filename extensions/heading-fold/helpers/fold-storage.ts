@@ -1,8 +1,10 @@
-const STORAGE_PREFIX = "tinydocy-folds-";
-
-export function loadFoldedIds(documentId: string): Set<string> {
+/**
+ * Folded heading ids per document in `localStorage`, under the key
+ * `${storageKeyPrefix}${documentId}` (both `HeadingFold` options).
+ */
+export function loadFoldedIds(key: string): Set<string> {
   try {
-    const raw = localStorage.getItem(`${STORAGE_PREFIX}${documentId}`);
+    const raw = localStorage.getItem(key);
     if (!raw) return new Set();
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return new Set();
@@ -12,18 +14,12 @@ export function loadFoldedIds(documentId: string): Set<string> {
   }
 }
 
-export function saveFoldedIds(
-  documentId: string,
-  foldedIds: Set<string>,
-): void {
+export function saveFoldedIds(key: string, foldedIds: Set<string>): void {
   try {
     if (foldedIds.size === 0) {
-      localStorage.removeItem(`${STORAGE_PREFIX}${documentId}`);
+      localStorage.removeItem(key);
     } else {
-      localStorage.setItem(
-        `${STORAGE_PREFIX}${documentId}`,
-        JSON.stringify([...foldedIds]),
-      );
+      localStorage.setItem(key, JSON.stringify([...foldedIds]));
     }
   } catch {
     // localStorage may be full or unavailable
