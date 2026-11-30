@@ -19,13 +19,15 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 
-import { app, BrowserWindow, nativeTheme } from "electron";
+import { app, BrowserWindow, nativeTheme, net, safeStorage } from "electron";
 
-import { DEEP_LINK_SCHEME } from "../shared/app-identity";
+import { DEEP_LINK_SCHEME, DEFAULT_SHARE_HOST } from "../shared/app-identity";
+import { SHARE_CLIENT_SCHEMA } from "../shared/limits";
 import { StorageClient } from "../storage/client";
 import { ASSETS_DIR } from "../storage/engine/assets";
 import { createAppFocus } from "./app-focus";
 import { installAppProtocol, registerAppScheme } from "./app-protocol";
+import { createAskConsent } from "./consent-window";
 import {
   DEEP_LINK_PROBES,
   DEEP_LINK_WINDOW_MS,
@@ -47,12 +49,15 @@ import { PrefsStore } from "./prefs-store";
 import { QuitCoordinator } from "./quit-coordinator";
 import { FixedWindowLimiter } from "./rate-limit";
 import { OpenDocRegistry } from "./registry";
+import { createSealer } from "./secret-sealer";
 import { hardenSession, openExternally } from "./session-hardening";
 import { createSettingsServices } from "./settings-services";
 import { SettingsWindow } from "./settings-window";
+import { ConsentBroker, createShareHandlers } from "./share-handlers";
+import { createShareService } from "./share-service";
 import { installSpellcheckGuard } from "./spellcheck";
 import { StorageSupervisor } from "./storage-supervisor";
-import { testHooks } from "./test-hooks";
+import { testHooks, testSafeStorage } from "./test-hooks";
 import { resetWindow, type WindowResetDeps } from "./window-reset";
 import { hidden, WindowManager } from "./windows";
 
@@ -74,6 +79,11 @@ function libraryDir(): string {
 
 /** Set by the build (`desktop/build/build.ts`) from the renderer's build env. */
 const SYNC_URL = process.env.TINYDOCY_SYNC_URL ?? "ws://127.0.0.1:1234";
+/**
+ * Live sharing (P4.4a) lands dark: off unless `TINYDOCY_SHARING=1`, until
+ * the upload (P4.4b, d) completes the flow.
+ */
+const SHARING = process.env.TINYDOCY_SHARING === "1";
 const RUNTIME_STYLE_HASHES: string[] = JSON.parse(
   process.env.TINYDOCY_RUNTIME_STYLE_HASHES ?? "[]",
 );
@@ -273,8 +283,43 @@ function start(): void {
       (windowId) => windows.get(windowId) ?? undefined,
     ),
   );
+  // Sharing (P4.4a): owner calls through `net.fetch`, secrets sealed with
+  // `safeStorage`, consent in a modal window main owns.
+  const sealer = createSealer(
+    (testHooks?.testSecrets && testSafeStorage) || safeStorage,
+    process.platform,
+  );
+  const shareService = createShareService({
+    fetch: (url, init) => net.fetch(url, init),
+    call: storage.call,
+    sealer,
+    server: SYNC_URL,
+    linkHost: DEFAULT_SHARE_HOST,
+    schema: SHARE_CLIENT_SCHEMA,
+    log: (event, fields) => diagnostics.log(event, fields),
+  });
+  const consent = new ConsentBroker();
+  const sharing = {
+    consent,
+    handlers: createShareHandlers({
+      registry,
+      call: storage.call,
+      service: shareService,
+      enabled: SHARING,
+      protection: () => sealer.protection(),
+      askConsent: createAskConsent({
+        appPath,
+        broker: consent,
+        parentOf: (windowId) => windows.get(windowId) ?? null,
+        forget: (windowId) => handlers.forgetWindow(windowId),
+      }),
+      log: (event, fields) => diagnostics.log(event, fields),
+    }),
+  };
+
   const handlers = createDocHandlers({
     registry,
+    sharing,
     files,
     call: storage.call,
     focusWindow: (windowId) => windows.focus(windowId),
@@ -490,9 +535,19 @@ function start(): void {
     installIpc(handlers, {
       windows,
       isSettings: (windowId) => settingsWindow.isOurs(windowId),
+      isConsent: (windowId) => consent.isConsentWindow(windowId),
     });
     const storageReady = storage.start();
     void storageReady.then(() => prefs.load());
+    // A share left pending by a quit or crash is never published (plan
+    // §5.4): stop it on the server and forget it.
+    if (SHARING)
+      void storageReady
+        .then(() => shareService.recoverPending())
+        .then((count) => {
+          if (count > 0) diagnostics.log("share_pending_recovered", { count });
+        })
+        .catch(() => diagnostics.log("share_pending_recovery_failed"));
     if (app.isPackaged && process.platform === "win32")
       // `"…\TinyDocy.exe" -- "%1"`: the link is always last and after
       // `--`, so it can never be read as a switch (SEC-001).

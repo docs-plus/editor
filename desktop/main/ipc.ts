@@ -30,6 +30,8 @@ import type { WindowManager } from "./windows";
 export type AppWindows = {
   windows: WindowManager;
   isSettings: (windowId: number) => boolean;
+  /** The consent window while its request is open (P4.4a). */
+  isConsent?: (windowId: number) => boolean;
 };
 
 // The Settings window holds no document, so it gets the Settings channels
@@ -53,7 +55,9 @@ function trustedSender(
     ? "document"
     : app.isSettings(window.id)
       ? "settings"
-      : null;
+      : app.isConsent?.(window.id)
+        ? "consent"
+        : null;
   if (!kind || !isAppUrl(frame.url)) return null;
   return { windowId: window.id, kind };
 }

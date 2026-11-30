@@ -46,6 +46,7 @@ import {
   type RenameAnswer,
   type RenameRequest,
 } from "./rename-forwarding";
+import type { ConsentBroker, ShareHandlers } from "./share-handlers";
 import { REFUSED, TIMED_OUT, WindowWork, type WorkMeter } from "./window-work";
 
 /**
@@ -102,6 +103,8 @@ export type DocHandlerDeps = {
   now?: () => number;
   /** Settings, backups and About (P2.9b). Absent: those calls fail. */
   settings?: SettingsDeps;
+  /** Sharing (P4.4a). Absent: every `share.*` call is `shares_off`. */
+  sharing?: { handlers: ShareHandlers; consent: ConsentBroker };
 };
 
 /** What the Settings calls reach in main (P2.9b). */
@@ -219,7 +222,7 @@ function createRawHandlers(
   renames: ReturnType<typeof createRenameForwarding>,
   generations: Map<number, number> = new Map(),
 ): Record<CallChannel, DocHandler> {
-  const { registry, call, focusWindow, files, settings } = deps;
+  const { registry, call, focusWindow, files, settings, sharing } = deps;
   const build = deps.build ?? IPC_BUILD;
 
   const forward = async <T>(run: () => Promise<T>): Promise<IpcResult<T>> => {
@@ -559,6 +562,51 @@ function createRawHandlers(
         renames.answer(windowId, requestId, done, code)
           ? ok(null)
           : fail("forbidden"),
+    ),
+
+    // Sharing (P4.4a, `share-handlers.ts`): holder-checked, rate-limited.
+    "share.info": typed("share.info", async (windowId) =>
+      sharing ? sharing.handlers.info(windowId) : fail("shares_off"),
+    ),
+    "share.start": typed("share.start", async (windowId, args) =>
+      sharing ? sharing.handlers.start(windowId, args) : fail("shares_off"),
+    ),
+    "share.commit": typed("share.commit", async (windowId, args) =>
+      sharing ? sharing.handlers.commit(windowId, args) : fail("shares_off"),
+    ),
+    "share.cancel": typed("share.cancel", async (windowId, args) =>
+      sharing ? sharing.handlers.cancel(windowId, args) : fail("shares_off"),
+    ),
+    "share.state": typed("share.state", async (windowId, args) =>
+      sharing ? sharing.handlers.state(windowId, args) : fail("shares_off"),
+    ),
+    "share.links": typed("share.links", async (windowId, args) =>
+      sharing ? sharing.handlers.links(windowId, args) : fail("shares_off"),
+    ),
+    "share.connection": typed("share.connection", async (windowId, args) =>
+      sharing
+        ? sharing.handlers.connection(windowId, args)
+        : fail("shares_off"),
+    ),
+    "share.reset": typed("share.reset", async (windowId, args) =>
+      sharing ? sharing.handlers.reset(windowId, args) : fail("shares_off"),
+    ),
+    "share.viewOnly": typed("share.viewOnly", async (windowId, args) =>
+      sharing ? sharing.handlers.viewOnly(windowId, args) : fail("shares_off"),
+    ),
+    "share.stop": typed("share.stop", async (windowId, args) =>
+      sharing ? sharing.handlers.stop(windowId, args) : fail("shares_off"),
+    ),
+    "share.stopSyncing": typed("share.stopSyncing", async (windowId, args) =>
+      sharing
+        ? sharing.handlers.stopSyncing(windowId, args)
+        : fail("shares_off"),
+    ),
+    "consent.info": typed("consent.info", async (windowId) =>
+      sharing ? sharing.consent.info(windowId) : fail("forbidden"),
+    ),
+    "consent.answer": typed("consent.answer", async (windowId, args) =>
+      sharing ? sharing.consent.answer(windowId, args) : fail("forbidden"),
     ),
 
     // Identity (P4.0): F2-checked in main, stored in `meta('identity')`.

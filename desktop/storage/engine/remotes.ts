@@ -287,3 +287,30 @@ export function deleteRemote(db: SqliteDriver, docId: string): boolean {
     db.prepare("DELETE FROM remotes WHERE doc_id = ?").run(docId).changes > 0
   );
 }
+
+/**
+ * What the consent window shows before a share (details spec §8.2): the
+ * document's stored size and its current images' bytes. The server's caps
+ * are the real check.
+ */
+export function shareSize(
+  db: SqliteDriver,
+  docId: string,
+): { title: string; docBytes: number; imageBytes: number } {
+  const doc = db
+    .prepare("SELECT title, size_bytes FROM docs WHERE id = ?")
+    .get(docId);
+  if (!doc) throw new StorageError("not_found", "no such document");
+  const images = db
+    .prepare(
+      `SELECT COALESCE(SUM(b.size), 0) AS bytes FROM blobs b
+       WHERE b.hash IN (SELECT hash FROM doc_blobs
+         WHERE doc_id = ? AND kind = 'current' AND dropped_at IS NULL)`,
+    )
+    .get(docId);
+  return {
+    title: String(doc.title),
+    docBytes: Number(doc.size_bytes),
+    imageBytes: Number(images?.bytes ?? 0),
+  };
+}

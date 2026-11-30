@@ -1185,6 +1185,10 @@ export class Library {
     return null;
   }
 
+  shareSize(docId: string) {
+    return remotes.shareSize(this.conn, docId);
+  }
+
   getRemote(docId: string): remotes.RemoteRow | null {
     return remotes.getRemote(this.conn, docId);
   }

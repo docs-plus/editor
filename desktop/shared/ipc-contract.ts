@@ -400,7 +400,7 @@ export const SETTINGS_WINDOW_CHANNELS: readonly string[] = [
 const SETTINGS_ONLY = new Set<string>(SETTINGS_WINDOW_CHANNELS);
 
 /** Which kind of app window sent a call. */
-export type SenderKind = "document" | "settings";
+export type SenderKind = "document" | "settings" | "consent";
 
 /** Calls only the Settings window makes (#216 review). */
 const SETTINGS_WINDOW_ONLY = new Set<string>([
@@ -412,6 +412,8 @@ const SETTINGS_WINDOW_ONLY = new Set<string>([
 
 /** May this kind of window use this channel? (main's sender check) */
 export function channelAllowed(kind: SenderKind, channel: string): boolean {
+  if (kind === "consent") return CONSENT_ONLY.has(channel);
+  if (channel.startsWith("consent.")) return false;
   if (kind === "settings") return SETTINGS_ONLY.has(channel);
   return !SETTINGS_WINDOW_ONLY.has(channel);
 }
@@ -612,6 +614,112 @@ const identityCalls = {
   },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
+/** What a document window connects a live document with (P4.4a). */
+export type ShareConnectionValue = {
+  server: string;
+  documentName: string;
+  role: "edit" | "view";
+  token: string;
+};
+
+/** A document's share as the window sees it: never a secret. */
+export type ShareStateValue = {
+  shareId: string;
+  role: "edit" | "view";
+  owner: boolean;
+  status: "pending" | "live" | "paused" | "view_only" | "ended" | "removed";
+  statusReason: string | null;
+} | null;
+
+/** What the consent window shows (details spec §8.2, plan §5.4). */
+export type ConsentDetails = {
+  title: string;
+  /** The document's stored size and its images', against the server's cap. */
+  docBytes: number;
+  imageBytes: number;
+  maxDocBytes: number;
+  /** No `meta('identity')` yet: the window asks for a name. */
+  needsName: boolean;
+  /** The name the window starts from (this computer's own, until moved). */
+  name: string;
+  /** Linux without a keyring stores link secrets in plain text. */
+  protection: "os_keychain" | "plain_text";
+};
+
+const shareDoc = obj({ docId: uuid });
+
+/**
+ * Sharing (P4.4a; plan §5.4, details spec §8.2). Document windows only, and
+ * every call naming a document needs the window to hold it (main's
+ * registry). Off unless main runs with `TINYDOCY_SHARING=1` (`shares_off`).
+ * Owner secrets never cross; `share.start` and `share.connection` give the
+ * holder its connection token, `share.links` the links it copies.
+ */
+const shareCalls = {
+  "share.info": {
+    req: empty,
+    res: {} as {
+      enabled: boolean;
+      shares: boolean;
+      maxDocBytes: number;
+      protection: "os_keychain" | "plain_text";
+    },
+  },
+  /**
+   * Opens the consent window over this one; on Share, moves the identity
+   * into `meta('identity')` if it isn't there, then creates the pending
+   * share. `started: false` when the person cancelled.
+   */
+  "share.start": {
+    req: obj({
+      docId: uuid,
+      /** This window's own identity (`tinydocy-user`), moved on first share. */
+      identity: opt(
+        obj({
+          name: str(MAX_IDENTITY_NAME_LENGTH),
+          color: str(MAX_IDENTITY_COLOR_LENGTH),
+        }),
+      ),
+    }),
+    res: {} as { started: boolean; connection: ShareConnectionValue | null },
+  },
+  /** Waits for the server's commit after the upload; then the link exists. */
+  "share.commit": { req: shareDoc, res: {} as { shareId: string } },
+  "share.cancel": { req: shareDoc, res: null },
+  "share.state": { req: shareDoc, res: null as ShareStateValue },
+  "share.links": {
+    req: shareDoc,
+    res: [] as { role: "edit" | "view"; url: string }[],
+  },
+  "share.connection": { req: shareDoc, res: {} as ShareConnectionValue },
+  "share.reset": { req: shareDoc, res: {} as { shareId: string } },
+  "share.viewOnly": { req: shareDoc, res: null },
+  "share.stop": { req: shareDoc, res: null },
+  "share.stopSyncing": { req: shareDoc, res: null },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/** The consent window's own calls: it holds no document (`SenderKind` `consent`). */
+const consentCalls = {
+  "consent.info": { req: empty, res: {} as ConsentDetails },
+  /** Share or Cancel. A name, when the window asked for one. */
+  "consent.answer": {
+    req: obj({ accept: bool, name: opt(str(MAX_IDENTITY_NAME_LENGTH)) }),
+    res: null,
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/** What the consent window may call (and nothing else may call `consent.*`). */
+export const CONSENT_WINDOW_CHANNELS: readonly string[] = [
+  "app.hello",
+  // Its theme and zoom (`installAppearanceSync`): a read, nothing more.
+  "prefs.get",
+  // The terms of use link.
+  "shell.openLink",
+  ...Object.keys(consentCalls),
+];
+
+const CONSENT_ONLY = new Set<string>(CONSENT_WINDOW_CHANNELS);
+
 /** renderer → main (`ipcRenderer.invoke`). `res` documents the result type. */
 export const calls = {
   /** First call from every window: build check, and which document it is for. */
@@ -720,6 +828,8 @@ export const calls = {
   },
   ...assetCalls,
   ...identityCalls,
+  ...shareCalls,
+  ...consentCalls,
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;

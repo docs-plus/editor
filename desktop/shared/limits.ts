@@ -130,3 +130,7 @@ export const MAX_ASSET_HASHES = 10_000;
 export const MAX_IDENTITY_NAME_LENGTH = 320;
 /** A caret colour: `#rrggbb`, one of `CARET_COLORS`. */
 export const MAX_IDENTITY_COLOR_LENGTH = 7;
+
+// ── Sharing (P4.4a). Mirrors `CLIENT_SCHEMA` in `lib/schema-version.ts`
+// (a unit test compares them): the schema `POST /api/shares` declares.
+export const SHARE_CLIENT_SCHEMA = 3;
