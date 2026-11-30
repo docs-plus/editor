@@ -19,10 +19,12 @@
 // height. `font-fallbacks.test.ts` recomputes the values from the Capsize
 // metrics Next ships.
 
-// The ranges §5.13 names. Not the joiners (U+200C, U+200D): an emoji
-// sequence would fetch Vazirmatn for its ZWJ; a joiner shapes with the
-// letters around it.
-$arabic: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF;
+// The ranges §5.13 names, ending at U+FEFC as fontsource's Arabic subset
+// does: U+FEFF is the byte-order mark (ZWNBSP), and a stray one in a
+// Latin document would fetch the face for nothing. Not the joiners
+// (U+200C, U+200D) either: an emoji sequence would fetch Vazirmatn for
+// its ZWJ; a joiner shapes with the letters around it.
+$arabic: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFC;
 $hebrew: U+0590-05FF, U+FB1D-FB4F;
 
 @font-face {
