@@ -463,7 +463,11 @@ At the hard cap, appends are refused with a `document_too_large` state and the e
 - **Storage is ready.** Loading 8 MiB takes 3 ms. Compaction at `long-8m` is 191 ms (31 ms encode plus 160 ms `compact` with I10).
 - **The editor is not.** In the desktop app, `long-8m` opens in 3.97 s (settled 5.21 s), and typing is p95 1,478 ms, max 4,412 ms. Typing stays under 50 ms p95 only up to about 1 MiB (19 ms; 98 ms at 2 MiB).
 - **At the cap.** `long-32m` opens in 55.7 s without a crash: 1.34 GiB JS heap, 2.4 GiB renderer.
-- **Marks.** The open and compaction marks below are now B0's medians plus 25%. The typing mark stays, and T20 fails it until the proposed LD1 (long-document editing, in the note) removes the per-keystroke work that grows with the document: a quadratic outline rebuild, a full outline re-render, a sibling-combinator style rule, and prosemirror-view's linear top-level diff.
+- **Marks.** The open and compaction marks below are now B0's medians plus 25%, provisional until the owner's M1 run. The typing mark stays, and T20 fails it until the proposed LD1 (long-document editing, in the note) removes the per-keystroke work that grows with the document:
+  - a quadratic outline rebuild;
+  - outline rows re-rendering on every key (trigger still to be profiled);
+  - one whole-document restyle on the first key after each focus;
+  - heading-scale's per-heading node decorations, which `DecorationSet.forChild` scans for every top-level child (blocks × headings).
 
 **New fixtures** (in Q1's `scripts/fixtures/generate.ts`, which is not on `main` yet):
 - `library-10k-linked`: 10,000 documents, 200,000 links, 100,000 headings;
@@ -472,7 +476,7 @@ At the hard cap, appends are refused with a `document_too_large` state and the e
 
 | Case | Runs | Pass mark |
 |---|---|---|
-| **T20** long document | `long-8m`: 5,000 headings, 2,000 links, 300 threads | Open (every block in the editor) ≤ 5.0 s on Mac *(B0: 3.97 s + 25%; was 2.0 s)* and ≤ 7.5 s on Windows *(provisional: Mac × 1.5 until Windows is measured; was 3.0 s)*; settle time reported. Typing: the same document with background work on vs off, ratio ≤ 1.10 with `chrome-control` reported (the S5 rule), and max input latency ≤ 50 ms *(B0: p95 1,478 ms, max 4,412 ms; fails until LD1)*. Compaction ≤ 240 ms *(B0: 191 ms + 25%; was 320 ms)*, never while typing. The I10 check in the worker is reported. |
+| **T20** long document | `long-8m`: 5,000 headings, 2,000 links, 300 threads | Open (every block in the editor) ≤ 5.0 s on Mac *(provisional, context machine: B0 3.97 s + 25% until the owner's M1 run; was 2.0 s)* and ≤ 7.5 s on Windows *(provisional: Mac × 1.5 until Windows is measured; was 3.0 s)*; settle time reported. Typing: the same document with background work on vs off, ratio ≤ 1.10 with `chrome-control` reported (the S5 rule), and max input latency ≤ 50 ms *(B0: p95 1,478 ms, max 4,412 ms; fails until LD1)*. Compaction ≤ 240 ms *(provisional, context machine: B0 191 ms + 25% until the owner's M1 run; was 320 ms)*, never while typing. The I10 check in the worker is reported. |
 | **T20b** at the cap | `long-32m` | Opens; the cap refusal works; deletion works; no out-of-memory crash in the renderer or the worker |
 | **T21** 10,000 documents | `library-10k-linked` | Sidebar reported as three numbers (SQL, IPC, first paint), total ≤ 1.5 s Mac and ≤ 2.5 s Windows. Backlinks for one document ≤ 5 ms end to end while a `derive.put` runs. Quick Open ≤ 16 ms or the fallback. |
 | **T22** derive rebuild | 1,000 stale documents from `library-10k-linked` | Mac and Windows reported separately, with the duty cycle stated. Drains in the background; typing ratio ≤ 1.10 as in T20. |

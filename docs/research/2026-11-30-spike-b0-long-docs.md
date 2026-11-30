@@ -16,17 +16,19 @@ Per §5.3, the provisional marks become B0's medians plus 25% headroom. That mak
 
 | T20 mark | Provisional | B0 median (Mac, context machine) | New mark |
 |---|---|---|---|
-| Open, `long-8m`, Mac | ≤ 2.0 s | 3.97 s (range 3.76–5.05 s) | **≤ 5.0 s** |
+| Open, `long-8m`, Mac | ≤ 2.0 s | 3.97 s (range 3.76–5.05 s) | **≤ 5.0 s**, provisional (context machine) until the owner's M1 run |
 | Open, `long-8m`, Windows | ≤ 3.0 s | not measured | **≤ 7.5 s**, provisional (Mac × 1.5, the provisional ratio) until Windows is measured |
-| Compaction, `long-8m` | ≤ 320 ms | 191 ms (31 ms encode + 160 ms `compact` with I10) | **≤ 240 ms** |
+| Compaction, `long-8m` | ≤ 320 ms | 191 ms (31 ms encode + 160 ms `compact` with I10) | **≤ 240 ms**, provisional (context machine) until the owner's M1 run |
 | Typing: max input latency ≤ 50 ms, background on/off ratio ≤ 1.10 | not provisional | p95 1,478 ms, max 4,412 ms | unchanged: T20 fails it until LD1 (below) lands |
 | T20b at the cap: opens, no OOM | not provisional | opens in 55.7 s, no crash; JS heap 1.34 GiB, renderer 2.4 GiB, main 151 MiB, storage 317 MiB peak | unchanged |
 
 **Proposed new row: LD1, long-document editing** (the per-keystroke work that grows with the document; the diagnosis is below):
 1. **Outline rebuild is quadratic.** `collectTocItems` (`extensions/table-of-contents/table-of-contents-items.ts:48`) calls `view.nodeDOM(pos)` for every heading. `nodeDOM` resolves through prosemirror-view's `descAt`, which scans the top-level children from the start. So each rebuild costs headings × blocks: 5,373 × 18,202 at `long-8m`. It runs at most every 250 ms while typing. Fix: map headings to DOM in one pass over the top-level children, and rebuild only when a step touches a heading.
-2. **The outline re-renders every row.** React takes about 150 ms per key, most likely the outline's 5,373 dnd-kit `useSortable` rows (`components/toc-sidebar/sortable-toc-item.tsx`, the only `useSortable` user on desktop): dnd-kit's hook alone shows 25–60 ms, and the trace shows 1,250 inline-style mutations on `.toc-sidebar-item-row`. Fix: virtualize the outline and keep unchanged rows memoized.
-3. **One style change re-styles the rest of the document (probable cause).** In `document-editor.scss` (`OFF-SCREEN BLOCKS`), the `> :is([style*="float: left"], [style*="float: right"]) ~ *` rule is a general-sibling selector on the top-level children. When any top-level block's `style` attribute changes, Chromium has to re-style every block after it. LD1 should confirm this by measuring without the rule. On the first key after focus, that was one 3.8 s recalc of 36,438 elements at `long-8m`. Fix: mark the blocks after a float with a class from a plugin, never with a sibling combinator.
-4. **prosemirror-view's top-level diff is linear.** `updateChildren`/`forChild` walk all 18,202 top-level children on every transaction (about 146 ms per key). That is upstream behaviour. Measure again after 1–3; a lasting fix would mean fewer top-level nodes, a schema question.
+2. **The outline re-renders every row; the trigger is unknown.** React takes about 150 ms per key, and the profile puts most of it in the outline's rows (`SortableTocItem` 64 ms per key, their icons 13 ms, `TocSidebar` itself on every key). That shouldn't happen: a rebuild calls `onUpdate` only when the outline changed (`sameTocItems`), and the rows are `memo`'d. Something above `TocSidebar` or `DndContext` re-renders, or a context consumer bypasses the memo. LD1 should find the trigger with the React Profiler and fix it, and virtualize only if profiling still asks for it.
+3. **The first key after focus re-styles the whole document, once per focus.** At `long-8m` that was one 3.8 s recalc of 36,438 elements. It is not a per-key cost. The trace shows a `PseudoClass` change on the editor root, with "Invalidation set invalidates subtree" on `.ProseMirror-focused`, and the insertion of the title as `H1.is-caret-block`. Two candidates; LD1 should measure with each removed:
+   - a focus-dependent rule with a descendant part (it re-styles the subtree when the root gains `:focus` or `.ProseMirror-focused`);
+   - the `> :is([style*="float: left"], [style*="float: right"]) ~ *` general-sibling rule in `document-editor.scss` (`OFF-SCREEN BLOCKS`), with the `is-caret-block` insertion: a sibling combinator makes a change at one top-level block re-style the blocks after it.
+4. **Heading sizes cost blocks × headings per key.** The `forChild` time (about 141 ms per key self) is prosemirror-view's `DecorationSet.forChild`, not its view diff. On every update, the view asks the decoration set for each top-level child's decorations, and `forChild` scans the root set's whole `local` array each time (prosemirror-view 1.42.9, `dist/index.js:4345`). `extensions/heading-scale/heading-scale.ts:103` adds one `Decoration.node` per heading, 5,373 at `long-8m`, all in that root `local` array, so each update costs blocks × headings. A review micro-benchmark: 4,551 blocks / 1,343 decorations 9.6 ms; 9,101 / 2,685 61 ms; 18,202 / 5,370 370 ms; without them about 0.1 ms. Fix heading-scale (a node view, a plugin view that sets the style only on headings that changed, or a nested set) and keep the extension portable. Its header's "O(log H)" claim is wrong too.
 
 **Decisions for the owner:**
 - Whether to adopt LD1 before T20 joins the Gate 2 streak. Until it lands, T20 fails on typing by design.
@@ -49,7 +51,7 @@ From the click on the document's row. Key latency: p50 / p95 / max over all 120 
 | 8 MiB | 3.97 s | 5.21 s | 3.35 s | 206 MiB | 155,396 | 963 / 234 MiB | 951 / 1,478 / 4,412 ms | 1,333 ms |
 | 32 MiB (cap) | 55.7 s | 56.1 s | 50.0 s | 1,338 MiB | 595,271 | 2,449 / 151 MiB | 16,099 / 27,711 / 69,915 ms | 27,711 ms |
 
-Open time grows faster than size: about 2.9× per doubling from 2 to 8 MiB, and 14× from 8 to 32 MiB. Above 2 MiB a key takes longer than the 80 ms gap between keys, so keys queue and latency exceeds the per-key CPU time. T20's typing run would see the same.
+Open time grows faster than size: about 2.9× per doubling from 2 to 8 MiB, and 14× from 8 to 32 MiB. Above 2 MiB a key's work takes longer than the 80 ms gap between keys, so a key's latency can include the tail of the previous key's work. T20's typing run would see the same.
 
 ### Plain Chromium (Playwright Chromium 158, the web build over a local Hocus), medians of 3 rounds
 
@@ -87,14 +89,14 @@ From navigation start, so the app's own start-up (the baseline) is in every numb
 
 | Work | ms per key | Source |
 |---|---|---|
-| prosemirror-view's top-level diff (`updateChildren` → `forChild`) | ~146 | 18,202 top-level children walked per transaction |
-| React commits (`renderRoot`/`beginWork`/`commitRoot`) | ~150 | most likely the outline's 5,373 `useSortable` rows (dnd-kit's hook alone is 25–60 ms) |
+| `DecorationSet.forChild`, under the view's `updateChildren` | ~146 | heading-scale's 5,373 node decorations scanned for each of 18,202 top-level children (LD1 item 4) |
+| React commits (`renderRoot`/`beginWork`/`commitRoot`) | ~150 | the outline's rows (`SortableTocItem` 64 ms, row icons 13 ms); the trigger is unknown (LD1 item 2) |
 | Outline rebuild (`collectTocItems`: `descendants` + `nodeDOM` → `descAt`) | 70–110 | quadratic; at most every 250 ms, spread over the keys |
 | Native style and layout (`(program)`) | ~120 | — |
 | GC | ~23 | — |
 | **Busy per key** | **≈ 530** | out of ≈ 780 ms of wall time per key |
 
-- **The first key after focus** costs one more style recalc: 3.8 s for 36,438 elements. The trace attributes it to a `PseudoClass` change on the editor root and a `style` attribute change on the title heading, with every later sibling invalidated. That fits the general-sibling rule in LD1 item 3.
+- **The first key after focus** costs one more style recalc: 3.8 s for 36,438 elements, once per focus. The trace shows a `PseudoClass` change on the editor root ("Invalidation set invalidates subtree" on `.ProseMirror-focused`) and the title inserted as `H1.is-caret-block`. LD1 item 3 lists the two candidate rules.
 - The trace also shows the content-visibility reattach of every block (`Removed from layout` / `Added to layout`, 10,731 paragraphs).
 
 ## Reproduce
