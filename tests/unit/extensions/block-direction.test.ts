@@ -1,8 +1,17 @@
 import { afterEach, describe, expect, it } from "bun:test";
 
-import type { Editor, Extension, JSONContent } from "@tiptap/core";
-import { TextSelection } from "@tiptap/pm/state";
-import { prosemirrorJSONToYXmlFragment } from "@tiptap/y-tiptap";
+import {
+  type Editor,
+  type Extension,
+  getSchema,
+  type JSONContent,
+} from "@tiptap/core";
+import { EditorState, TextSelection } from "@tiptap/pm/state";
+import {
+  initProseMirrorDoc,
+  prosemirrorJSONToYXmlFragment,
+  updateYFragment,
+} from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 
 import { BlockDirection } from "@/extensions/block-direction/block-direction";
@@ -156,6 +165,82 @@ describe("BlockDirection", () => {
     expect(stored.getAttribute("dir")).toBe("rtl");
   });
 
+  it("an older client drops dir along the path it edits, and keeps the text", () => {
+    // A quote > list > two items, all right to left, and a paragraph after.
+    const rtl = { dir: "rtl" };
+    const item = (text: string): JSONContent => ({
+      type: "listItem",
+      attrs: rtl,
+      content: [para(text, rtl)],
+    });
+    const json: JSONContent = {
+      type: "doc",
+      content: [
+        TITLE,
+        {
+          type: "blockquote",
+          attrs: rtl,
+          content: [
+            {
+              type: "bulletList",
+              attrs: rtl,
+              content: [item("one"), item("two")],
+            },
+          ],
+        },
+        para("after", rtl),
+      ],
+    };
+    const ydoc = new Y.Doc();
+    const fragment = ydoc.getXmlFragment("default");
+    prosemirrorJSONToYXmlFragment(
+      getSchema(DEFAULT_EXTENSIONS),
+      json,
+      fragment,
+    );
+
+    // The older bundle: the same schema without the attribute. It types in
+    // "one" and its binding writes the changed path back to Yjs.
+    const old = getSchema(
+      DEFAULT_EXTENSIONS.filter((extension) => extension !== BlockDirection),
+    );
+    const { doc, meta } = initProseMirrorDoc(fragment, old);
+    let at = -1;
+    doc.descendants((node, pos) => {
+      if (node.text === "one") at = pos + node.nodeSize;
+    });
+    const typed = EditorState.create({ doc }).tr.insertText("!", at).doc;
+    ydoc.transact(() => updateYFragment(ydoc, fragment, typed, meta));
+
+    // What every client now reads: the text is all there, and `dir` is gone
+    // from the edited block and every container above it, but not from the
+    // untouched item or paragraph.
+    const stored = new Map<string, unknown>();
+    const walk = (element: Y.XmlElement, path: string) => {
+      const label = `${path}${element.nodeName}`;
+      stored.set(label, element.getAttribute("dir") ?? null);
+      element.toArray().forEach((child, index) => {
+        if (child instanceof Y.XmlElement) walk(child, `${label}[${index}]>`);
+      });
+    };
+    fragment.toArray().forEach((child, index) => {
+      if (child instanceof Y.XmlElement) walk(child, `${index}:`);
+    });
+    expect(fragment.toString()).toContain("one!");
+    expect(fragment.toString()).toContain("two");
+    expect(fragment.toString()).toContain("after");
+    expect(Object.fromEntries(stored)).toEqual({
+      "0:heading": null,
+      "1:blockquote": null,
+      "1:blockquote[0]>bulletList": null,
+      "1:blockquote[0]>bulletList[0]>listItem": null,
+      "1:blockquote[0]>bulletList[0]>listItem[0]>paragraph": null,
+      "1:blockquote[0]>bulletList[1]>listItem": "rtl",
+      "1:blockquote[0]>bulletList[1]>listItem[0]>paragraph": "rtl",
+      "2:paragraph": "rtl",
+    });
+  });
+
   it("keeps a stored direction on Enter", () => {
     const target = make(para(MIXED, { dir: "rtl" }));
     caretIn(target, MIXED, MIXED.length);
@@ -250,6 +335,26 @@ describe("an empty block after right-to-left text", () => {
     expect(marked(target)).toHaveLength(1);
     target.commands.insertContent("س");
     expect(marked(target)).toHaveLength(0);
+  });
+
+  it("looks back at most 20 text blocks", () => {
+    const caretInLast = (target: Editor) => {
+      const end = target.state.doc.content.size - 1;
+      target.commands.setTextSelection(end);
+    };
+    const near = make(
+      para(PERSIAN),
+      ...Array.from({ length: 19 }, () => para()),
+    );
+    caretInLast(near);
+    expect(marked(near)).toHaveLength(1);
+    near.destroy();
+    const far = make(
+      para(PERSIAN),
+      ...Array.from({ length: 21 }, () => para()),
+    );
+    caretInLast(far);
+    expect(marked(far)).toHaveLength(0);
   });
 
   it("does not after left-to-right text, or with a stored direction", () => {

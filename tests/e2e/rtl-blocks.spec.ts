@@ -225,6 +225,23 @@ test.describe("right-to-left blocks", () => {
     expect(PERSIAN).toContain(doc as string);
   });
 
+  test("the outline isolates each title in its own direction", async ({
+    page,
+  }) => {
+    await openDoc(
+      page,
+      { type: "heading", attrs: { level: 2 }, content: [text("فهرست مطالب")] },
+      paragraph(PERSIAN),
+    );
+    const title = page.locator(".toc-sidebar-item bdi", {
+      hasText: "فهرست مطالب",
+    });
+    await expect(title).toBeVisible();
+    expect(
+      await title.evaluate((element) => getComputedStyle(element).direction),
+    ).toBe("rtl");
+  });
+
   test("letter spacing leaves joined Persian letters joined (languages §5.3)", async ({
     page,
   }) => {
