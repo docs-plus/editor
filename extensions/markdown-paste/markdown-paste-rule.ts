@@ -142,6 +142,13 @@ export const markdownPasteRule = {
             slice = null;
           }
         }
+        // Where the writer is now. If they moved on (typed or clicked past
+        // the paste point while it converted), they get that place back,
+        // mapped through the paste; else the caret ends after the paste.
+        const live = editor.state.selection;
+        const pasteFrom = textual ? from : selection.from;
+        const pasteTo = textual ? Math.max(from, to) : selection.to;
+        const movedOn = live.from !== pasteFrom || live.to !== pasteTo;
         if (textual) {
           const size = editor.state.doc.content.size;
           editor
@@ -160,12 +167,29 @@ export const markdownPasteRule = {
           );
         }
         replays.set(view, { text, slice });
+        let restored = live;
+        const follow = ({
+          transaction,
+          appendedTransactions,
+        }: {
+          transaction: Transaction;
+          appendedTransactions: Transaction[];
+        }) => {
+          for (const tr of [transaction, ...appendedTransactions])
+            restored = restored.map(tr.doc, tr.mapping);
+        };
+        editor.on("transaction", follow);
         try {
           view.pasteText(text);
         } finally {
+          editor.off("transaction", follow);
           // Never left behind for an unrelated paste.
           replays.delete(view);
         }
+        if (movedOn && !editor.isDestroyed)
+          view.dispatch(
+            view.state.tr.setSelection(restored).setMeta("addToHistory", false),
+          );
       });
     return true;
   },

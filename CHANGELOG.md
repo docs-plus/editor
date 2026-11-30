@@ -18,8 +18,9 @@ since the previous tag.
   one undo step: the paste is replayed through ProseMirror's `pasteText`,
   so `transformPasted` and the title paste handler run as for any paste.
   It lands at the original selection mapped through any edits since: what
-  is typed (or a split with Enter) during the wait goes after it, and a
-  collaborator's insert at the selection's edge is kept. Late, failed,
+  is typed (or a split with Enter) during the wait goes after it, the
+  caret stays where the writer had moved it, and a collaborator's insert
+  at the selection's edge is kept. Late, failed,
   declined, invalid, or after the editor became read-only: plain text, or
   nothing when read-only. ⌘⇧V never waits. Text with inline
   HTML (`<sup>`) is still parsed on the main thread, under the same guard,

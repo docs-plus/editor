@@ -236,6 +236,25 @@ describe("Markdown paste hook", () => {
     expect(text.indexOf("two")).toBeLessThan(text.indexOf("z"));
   });
 
+  it("leaves the caret after text typed while it converts", async () => {
+    const { paste, editor: e } = await setup();
+    await paste.loadMarkdownPaste();
+    await warm();
+    e.chain().setMeta("addToHistory", false).insertContent("ab").run();
+    pastePlainText(e, MARKDOWN);
+    e.commands.insertContent("xy");
+    await waitFor(() => formattedBlocks(e).length > 0);
+    // Typing goes on where the writer was, after "xy", not after the paste.
+    e.commands.insertContent("z");
+    const text = e.state.doc.textContent;
+    expect(text).toContain("xyz");
+    expect(text.indexOf("two")).toBeLessThan(text.indexOf("xyz"));
+    const { $head } = e.state.selection;
+    expect($head.parent.textContent.slice(0, $head.parentOffset)).toMatch(
+      /xyz$/,
+    );
+  });
+
   it("pastes before a paragraph split while it converts", async () => {
     const { paste, editor: e } = await setup();
     await paste.loadMarkdownPaste();
