@@ -67,6 +67,10 @@ export type Enabled = true | { reason: string };
 /** The one reason every mutating action shows in a read-only document (#308). */
 export const READ_ONLY_REASON = "This document is read-only.";
 
+/** Why an action above a live document's schema floor is off (P4.3). */
+export const ABOVE_FLOOR_REASON =
+  "Not available in live documents yet: some people editing it have an older TinyDocy.";
+
 /**
  * Selection snapshot, O(depth) to build; never mutated. The store memoizes
  * it by version while subscribed, else by `(editor.state, isEditable)`.
@@ -101,6 +105,11 @@ export interface Ctx {
   readonly headingId: string | null;
   /** Mark names active across the selection (or stored marks at a caret). */
   readonly activeMarks: ReadonlySet<string>;
+  /**
+   * The document's schema floor (a live share's `minDesktopSchema`), or
+   * undefined where none is set. Gated centrally against `minSchema`.
+   */
+  readonly schemaFloor?: number;
   /** Per-snapshot lazy cache (selection-dependent values). */
   memo<T>(key: string, compute: () => T): T;
   /** Per-`state.doc` lazy cache (doc-only values); survives selection moves. */
@@ -154,6 +163,13 @@ export interface Action<Arg = undefined> {
    * need not check. Set false only for actions that never change the doc:
    * `view.*`, `code.copy`, `mermaid.copySource`, `palette.open`.
    */
+  /**
+   * The client schema that first knows what this action writes. Above a
+   * live share's floor it is off for everyone (`ABOVE_FLOOR_REASON`), so
+   * an older collaborator never meets content it can't read. Unset: every
+   * schema since 1.
+   */
+  readonly minSchema?: number;
   readonly mutates?: boolean;
   /**
    * Default true. `false` leaves the action out of the palette in this

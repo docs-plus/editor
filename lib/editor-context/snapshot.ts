@@ -3,6 +3,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { type EditorState, NodeSelection } from "@tiptap/pm/state";
 import { CellSelection } from "@tiptap/pm/tables";
 
+import { schemaFloorOf } from "@/extensions/schema-floor/schema-floor";
 import type { ContextKind, Ctx } from "@/lib/editor-actions/types";
 
 /** The HyperMultimedia kit's node types (`MediaNodeType`). */
@@ -177,6 +178,7 @@ export function computeContext(editor: Editor): Ctx {
     kind,
     state,
     editable: editor.isEditable,
+    schemaFloor: schemaFloorOf(editor),
     empty: selection.empty,
     parentType: $head.parent.type.name,
     inTable: structure.inTable,

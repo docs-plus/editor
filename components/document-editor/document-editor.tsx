@@ -127,6 +127,11 @@ interface DocumentEditorProps {
    * editor never imports it: it reads `collab-session` (architecture §3.3).
    */
   statusChip?: ReactNode;
+  /**
+   * A live share's schema floor (P4.3): toolbar actions above it are off.
+   * The web sandbox and local documents pass none.
+   */
+  schemaFloor?: number;
 }
 
 type DocumentEditorContentProps = DocumentEditorProps & {
@@ -197,6 +202,7 @@ function DocumentEditorContent({
   readOnly,
   linkHost,
   images,
+  schemaFloor,
   outlineOverlay = false,
   statusChip,
   rejectedReason,
@@ -267,8 +273,18 @@ function DocumentEditorContent({
         onInvalidContent: schemaGuard.onInvalidContent,
         linkHost,
         images,
+        schemaFloor,
       }),
-    [documentId, ydoc, awareness, tocStore, schemaGuard, linkHost, images],
+    [
+      documentId,
+      ydoc,
+      awareness,
+      tocStore,
+      schemaGuard,
+      linkHost,
+      images,
+      schemaFloor,
+    ],
   );
 
   const editor = useEditor({

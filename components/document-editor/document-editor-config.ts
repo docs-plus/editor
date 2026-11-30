@@ -70,6 +70,7 @@ import {
   NodeViewsRenderOnce,
 } from "@/extensions/render-once";
 import { RepeatFormatting } from "@/extensions/repeat-formatting";
+import { SchemaFloor } from "@/extensions/schema-floor/schema-floor";
 import { SlashTrigger } from "@/extensions/slash-trigger/slash-trigger";
 import { SmartTypography } from "@/extensions/smart-typography/smart-typography";
 import { FastTableOfContents } from "@/extensions/table-of-contents";
@@ -222,6 +223,11 @@ interface BuildDocumentEditorExtensionsOptions {
    * stored uploads. The web sandbox passes none (inline data URLs).
    */
   images?: ImageStoreHost;
+  /**
+   * A live share's schema floor (`minDesktopSchema`, P4.3): actions above
+   * it are off. Unset everywhere else.
+   */
+  schemaFloor?: number;
 }
 
 function createHeadingFilterFoldAdapter() {
@@ -255,8 +261,12 @@ export function buildDocumentEditorExtensions({
   onInvalidContent,
   linkHost,
   images,
+  schemaFloor,
 }: BuildDocumentEditorExtensionsOptions) {
   return [
+    ...(schemaFloor === undefined
+      ? []
+      : [SchemaFloor.configure({ floor: schemaFloor })]),
     StarterKit.configure({
       document: false,
       horizontalRule: false,
