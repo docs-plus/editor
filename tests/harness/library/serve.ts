@@ -22,9 +22,11 @@ const HERE = import.meta.dir;
 const PORT = Number(process.env.LIBRARY_HARNESS_PORT ?? 3871);
 const PROD = process.env.LIBRARY_HARNESS_PROD === "1";
 
-async function buildScript(): Promise<string> {
+type Bundle = { js: string; css: string };
+
+async function buildEntry(entry: string): Promise<Bundle> {
   const result = await Bun.build({
-    entrypoints: [path.join(HERE, "main.tsx")],
+    entrypoints: [path.join(HERE, entry)],
     target: "browser",
     minify: PROD,
     define: {
@@ -40,13 +42,11 @@ async function buildScript(): Promise<string> {
   const js = result.outputs.find((output) => output.kind === "entry-point");
   const css = result.outputs.filter((output) => output.path.endsWith(".css"));
   if (!js) throw new Error("library harness: no entry bundle");
-  cssFromScript = (await Promise.all(css.map((file) => file.text()))).join(
-    "\n",
-  );
-  return js.text();
+  return {
+    js: await js.text(),
+    css: (await Promise.all(css.map((file) => file.text()))).join("\n"),
+  };
 }
-
-let cssFromScript = "";
 
 async function buildStyles(): Promise<string> {
   const from = path.join(ROOT, "app/globals.css");
@@ -57,20 +57,38 @@ async function buildStyles(): Promise<string> {
   return result.css;
 }
 
-const [script, globals] = await Promise.all([buildScript(), buildStyles()]);
-const html = (await Bun.file(path.join(HERE, "index.html")).text()).replace(
-  "<!-- styles -->",
-  '<link rel="stylesheet" href="/globals.css" /><link rel="stylesheet" href="/library.css" />',
-);
+const [main, lease, globals, template] = await Promise.all([
+  buildEntry("main.tsx"),
+  // The writer-lease page (W3): `/lease?doc=…`, two pages are two tabs.
+  buildEntry("lease.tsx"),
+  buildStyles(),
+  Bun.file(path.join(HERE, "index.html")).text(),
+]);
+const page = (name: string) =>
+  template
+    .replace(
+      "<!-- styles -->",
+      `<link rel="stylesheet" href="/globals.css" /><link rel="stylesheet" href="/${name}.css" />`,
+    )
+    .replace('src="/main.js"', `src="/${name}.js"`);
+const html = page("library");
+const leaseHtml = page("lease").replace("Library harness", "Lease harness");
+const assets: Record<string, [string, string]> = {
+  "/main.js": [main.js, "text/javascript"],
+  "/library.css": [main.css, "text/css"],
+  "/lease.js": [lease.js, "text/javascript"],
+  "/lease.css": [lease.css, "text/css"],
+};
 
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: PORT,
   fetch(request) {
     const { pathname } = new URL(request.url);
-    if (pathname === "/main.js") {
-      return new Response(script, {
-        headers: { "content-type": "text/javascript; charset=utf-8" },
+    const asset = assets[pathname];
+    if (asset) {
+      return new Response(asset[0], {
+        headers: { "content-type": `${asset[1]}; charset=utf-8` },
       });
     }
     if (pathname === "/globals.css") {
@@ -78,9 +96,9 @@ const server = Bun.serve({
         headers: { "content-type": "text/css; charset=utf-8" },
       });
     }
-    if (pathname === "/library.css") {
-      return new Response(cssFromScript, {
-        headers: { "content-type": "text/css; charset=utf-8" },
+    if (pathname === "/lease") {
+      return new Response(leaseHtml, {
+        headers: { "content-type": "text/html; charset=utf-8" },
       });
     }
     if (pathname === "/" || pathname === "/index.html") {

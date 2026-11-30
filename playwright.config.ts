@@ -12,6 +12,7 @@ const BROWSER_SUITE_IGNORE = [
   "**/library-sidebar.spec.ts",
   "**/library-links*.spec.ts",
   "**/library-lists*.spec.ts",
+  "**/library-lease*.spec.ts",
   "**/performance.spec.ts",
   "**/toolbar-perf.spec.ts",
   "**/find-perf.spec.ts",
@@ -147,6 +148,7 @@ export default defineConfig({
         "**/library-sidebar.spec.ts",
         "**/library-links*.spec.ts",
         "**/library-lists*.spec.ts",
+        "**/library-lease*.spec.ts",
       ],
       use: {
         browserName: "chromium",
