@@ -148,7 +148,11 @@ describe("doc.rename, doc.renamed and app.showDocument through main", () => {
     const registry = new OpenDocRegistry();
     const shown: Array<[number, string | null]> = [];
     const requests: Array<[number, RenameRequest]> = [];
-    const { handlers: raw, forgetWindow } = createDocHandlers({
+    const {
+      handlers: raw,
+      forgetWindow,
+      closeWindow,
+    } = createDocHandlers({
       registry,
       call: (async () => null) as StorageCall,
       focusWindow: () => {
@@ -163,7 +167,7 @@ describe("doc.rename, doc.renamed and app.showDocument through main", () => {
         return true;
       },
     });
-    return { raw, forgetWindow, registry, shown, requests };
+    return { raw, forgetWindow, closeWindow, registry, shown, requests };
   }
 
   test("a window says it shows a document only if it holds it", async () => {
@@ -203,6 +207,18 @@ describe("doc.rename, doc.renamed and app.showDocument through main", () => {
     expect(await flood.at(-1)).toMatchObject({
       ok: false,
       error: { code: "rate_limited" },
+    });
+  });
+
+  test("a holder window that closes fails the rename it was asked", async () => {
+    const { raw, registry, requests, closeWindow } = handlers();
+    registry.claim(DOC, B);
+    const pending = raw["doc.rename"](A, { docId: DOC, title: "Gone" });
+    await until(() => requests.length > 0);
+    closeWindow(B);
+    expect(await pending).toMatchObject({
+      ok: false,
+      error: { code: "library_unavailable" },
     });
   });
 

@@ -175,6 +175,7 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
     closeWindow(windowId) {
       greeted.delete(windowId);
       derive.closeWindow(windowId);
+      renames.forgetWindow(windowId);
       generations.set(windowId, (generations.get(windowId) ?? 0) + 1);
     },
   };
