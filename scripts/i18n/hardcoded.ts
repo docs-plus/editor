@@ -54,6 +54,7 @@ export const MIGRATED_PATHS: readonly string[] = [
   "components/document-editor/use-document-editor-ui-state.ts",
   "components/document-editor/use-media-file-upload.ts",
   "components/document-editor/use-toolbar-focus-handoff.ts",
+  "components/find",
   "components/smart-toolbar/action-button.tsx",
   "components/smart-toolbar/bubble",
   "components/smart-toolbar/coarse-pointer.ts",

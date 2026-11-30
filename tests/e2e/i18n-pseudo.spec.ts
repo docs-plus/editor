@@ -18,7 +18,13 @@ import { captureSurfaces, openStringsDoc } from "./helpers/ui-strings";
  * `t()`, each with the strings that rightly stay as they are. The sweep
  * adds a surface when its folder joins `MIGRATED_PATHS`.
  */
-const SWEPT: Record<string, readonly RegExp[]> = toolbarSurfaces();
+const SWEPT: Record<string, readonly RegExp[]> = {
+  ...toolbarSurfaces(),
+  // L2b: the list menu (`tiptap-ui`) and the find bar.
+  "row-8": [],
+  "narrow-row-8": [],
+  find: [],
+};
 
 /**
  * The surfaces `components/smart-toolbar` draws (L2a): the row's menus and
