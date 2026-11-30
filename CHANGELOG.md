@@ -9,6 +9,24 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Paste: plain-text pastes no longer stall on Markdown-style syntax
+
+- **Editor:** Tiptap's paste rules (bold, italic, strike, inline code,
+  highlight, links, media embeds) converted every match with steps on one
+  transaction, so a paste cost the square of its matches: 12 KB of `*a `
+  took 1.8 s, 12 KB of `` `a` `` about 10 s, and a 63 KB paste could crash
+  the tab. ⌘⇧V and pastes the Markdown rule declines both hit it.
+  `PasteRuleBudget` (`extensions/paste-rule-budget/`) now runs every paste
+  rule under one budget of 100 matches per paste
+  (`PASTE_RULE_MAX_MATCHES`): a rule whose matches no longer fit keeps its
+  syntax as typed, all or nothing. Ordinary pastes convert as before. 64 KB
+  pathological pastes land in about 30 ms in Chromium.
+- **Editor chunk:** +585 B gz, recorded as its own line in the D23 ledger
+  (`EDITOR_CHUNK_LEDGER_BYTES` 2,231 → 2,816 B).
+- **Tests:** `tests/helpers/paste-fuzz.ts` generates seeded,
+  delimiter-heavy paste text for timing fuzz tests (shared with the
+  Markdown paste work).
+
 ### Desktop: no analytics, asserted (OF1)
 
 The desktop app makes no request at boot (Gate 2), and Google Analytics was
