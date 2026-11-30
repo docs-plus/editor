@@ -9,6 +9,49 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Links between documents LK4a: the derive queue runs in the packaged app
+
+The desktop app now derives Linked from, headings, title and snippet for
+documents no editor has open (offline data-model revision §4.3, D-O2):
+the library window's Web Worker drains `docs_stale` through main.
+Editor chunk group unchanged; the worker is its own chunk in the desktop
+export.
+
+#### Added
+
+- **Desktop:** `derive.next` and `derive.put` IPC channels. Main's guards
+  cap the rows (§4.3 step 2: `target_key` 32 lowercase hex, `level` 1–6,
+  text ≤ 160, context ≤ 240, ≤ 5,000 link and heading rows, a skip list of
+  at most 500 ids); the storage worker still strips controls and hashes
+  the rows itself.
+- **Desktop (SEC-003):** main forwards `derive.put` only for a document it
+  handed that window in `derive.next` (once per hand-out) or one the
+  window holds open; anything else is `forbidden` and logged
+  (`derive_refused`). `derive.next` skips every document main's registry
+  has claimed, and one window runs the queue at a time.
+- **Desktop:** `app.focusChanged` tells every window whether any app
+  window has focus, and `app.hello` answers it too, so the queue takes one
+  document per 250 ms while the app is focused, whichever window runs it.
+- **Desktop renderer:** `DesktopRoot` starts the derive worker once per
+  window, wakes it on `index.changed` and on focus, and stops it with the
+  page. Refusals arrive with their storage code (`DeriveCallError`), so a
+  refused document is skipped and a read-only library stops the queue.
+- **Tests:** unit tests for the guards, the SEC-003 checks, the queue
+  lease, app focus and the fan-out; an `electron` spec that seeds a
+  library headlessly and sees titles, headings and Linked from appear with
+  no document opened, and refusal codes over the real IPC path; an opt-in
+  T22 typing measurement (`T22_TYPING=1`).
+
+#### Changed
+
+- **Desktop:** main sends `index.changed` at once after a quiet second
+  and at most once per second during a burst, merged. Each derived
+  document used to reload every window's sidebar: T22 measured typing p95
+  at 5.9× idle while the queue drained, against about 1.1× without the
+  reloads.
+
+**Deploy:** none.
+
 ### Desktop: the library in the packaged app
 
 The packaged app opens on the SQLite library instead of one default

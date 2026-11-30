@@ -381,6 +381,8 @@ W2 is unmerged, so these changes go straight into its version 1, and `LIBRARY_DB
 **Closed documents (the queue):**
 - It lives in a **dedicated renderer Web Worker** in the library window. On the web it runs in the W3 writer tab, under the same `navigator.locks` lease.
 - It takes **one document per call** from `docs_stale`, skipping ids that main's registry has claimed for an open editor.
+- On desktop every window is a library window: each starts the worker, and main hands documents to one window at a time (the first to ask, until it closes or reloads). "Focused" means any app window has focus (`app.focusChanged`), not the window running the queue.
+- Each `derive.put` changes the sidebar, so main sends `index.changed` at most once per second during a burst (`desktop/main/index-fanout.ts`); one sidebar reload per derived document cost T22 a 5.9× typing p95.
 - It loads the state read-only, derives headlessly with `lib/headless/derive.ts` (P2.8a's schema module plus LK1's extractors), and calls `derive.put`.
 - One `Y.applyUpdate` on an 8 MiB document is a long task, but it happens in the worker, never on a thread that handles input.
 - The duty cycle is at most 1 document per 250 ms while the app is focused and unthrottled when it is idle. T22 measures it.
