@@ -9,6 +9,46 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Comments UI, part 1: draft card, rail, markers and panel (P4.10)
+
+#### Added
+
+- **Comments UI (dark):** the comments core (P4.9) gets its interface,
+  comments design §11. **Comment** (the selection bubble, menu and
+  palette's `comment.add`, and ⌥⌘M on macOS) opens a draft card beside
+  the range with a "draft" tint and "Commenting as … · Change" on first
+  use; ⌘Enter posts, Esc cancels (asking "Discard this comment?" when
+  there is text), and focus returns to the editor at the range's end.
+  Open threads draw an underline plus a tint (forced-colours `Mark`),
+  the active one stronger; a click activates the innermost thread
+  (⌥-click cycles) and the caret entering a range activates its thread.
+  The right margin holds the **rail** (cards beside their lines, the
+  active card pinned and the cards above walked up, only threads near
+  the viewport placed) from 280 px, else one 20 px **marker** per
+  commented line, else highlights only (phones). The **Comments panel**
+  is a 360 px sheet over the right side (a bottom sheet on phones),
+  opened by a marker, a tap on phones or ⌥⌘⇧M, with reply, edit and
+  delete of your own messages, resolve with an Undo pill, delete with a
+  confirm and Undo, Detached threads with Re-attach to selection, and
+  "Names aren't verified.". Everything renders as plain text.
+- **Lazy, and dark on the web:** the UI is one lazy chunk (11.6 KB gz,
+  plus 1.7 KB gz CSS) loaded once the controller attaches; it imports
+  no editor-chunk module and never calls `registerPlugin` (the draft,
+  active and hidden tints are the controller's `comments` decoration
+  layer, which maps through edits). Hosts pass `comments` to
+  `DocumentEditor`; nothing does yet (the desktop and web library need
+  the document's lineage in the renderer), and a build without
+  `NEXT_PUBLIC_COMMENTS=on` drops the mount: editor chunk group +16 B gz
+  (ledger line recorded). With the flag on the mount measures +1,159 B
+  gz (the D23 line was 420 B for `mountComments` alone).
+- **Tests:** `tests/e2e/comments.spec.ts` (rail, markers, panel, phone
+  sheet, Esc and discard, reply, resolve and delete with Undo, a
+  collaborator in a second context) on the sandbox's editor through the
+  dev hook `window.__COMMENTS_TEST` (renamed from `__COMMENTS_PERF`);
+  unit tests for the layout rules, the copy and the controller's tints.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
