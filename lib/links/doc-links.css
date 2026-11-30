@@ -166,3 +166,9 @@
     outline-offset: -2px;
   }
 }
+
+/* The `[[` menu (LK3): the picker's list under the caret, no field. */
+.hyperlink-create-popover.doc-link-trigger {
+  max-block-size: min(360px, 60vh);
+  overflow: hidden;
+}

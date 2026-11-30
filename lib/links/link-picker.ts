@@ -150,6 +150,59 @@ export function insertDocLink(editor: Editor, row: PickerRow): boolean {
   return ok;
 }
 
+/**
+ * Renders `groups` into `list` as grouped `option`s with ids from
+ * `optionId`; a click picks (pointer-down never takes focus). Shared by
+ * the ⌘K picker and the `[[` trigger (LK3).
+ */
+export function fillPickerList(
+  list: HTMLElement,
+  groups: readonly PickerGroup[],
+  optionId: (at: number) => string,
+  pick: (at: number) => void,
+): void {
+  list.replaceChildren();
+  let at = 0;
+  for (const group of groups) {
+    const box = el("div", "doc-link-picker-group");
+    box.setAttribute("role", "group");
+    const label = el("div", "doc-link-picker-group-label");
+    label.id = `${optionId(-1)}-group-${group.id}`;
+    label.append(marked(group.label));
+    label.setAttribute("aria-hidden", "true");
+    box.setAttribute("aria-labelledby", label.id);
+    box.append(label);
+    for (const row of group.rows) {
+      const option = el("div", "doc-link-picker-option");
+      option.id = optionId(at);
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "false");
+      option.dataset.kind = row.kind;
+      option.append(...rowContent(row));
+      const index = at;
+      option.addEventListener("mousedown", (event) => event.preventDefault());
+      option.addEventListener("click", () => pick(index));
+      box.append(option);
+      at += 1;
+    }
+    list.append(box);
+  }
+}
+
+/** Marks option `at` of `list` selected; -1 for none. Returns its id. */
+export function selectOption(
+  list: HTMLElement,
+  optionId: (at: number) => string,
+  at: number,
+): string | null {
+  for (const node of list.querySelectorAll<HTMLElement>("[role=option]")) {
+    const selected = node.id === optionId(at);
+    node.setAttribute("aria-selected", String(selected));
+    if (selected) node.scrollIntoView?.({ block: "nearest" });
+  }
+  return at >= 0 ? optionId(at) : null;
+}
+
 export function createLinkPicker(
   options: CreateHyperlinkOptions,
   deps: LinkPickerDeps,
@@ -218,12 +271,8 @@ export function createLinkPicker(
 
   const setActive = (at: number) => {
     active = at;
-    for (const node of list.querySelectorAll<HTMLElement>("[role=option]")) {
-      const selected = node.id === optionId(at);
-      node.setAttribute("aria-selected", String(selected));
-      if (selected) node.scrollIntoView?.({ block: "nearest" });
-    }
-    if (at >= 0) input.setAttribute("aria-activedescendant", optionId(at));
+    const selected = selectOption(list, optionId, at);
+    if (selected) input.setAttribute("aria-activedescendant", selected);
     else input.removeAttribute("aria-activedescendant");
   };
 
@@ -254,33 +303,7 @@ export function createLinkPicker(
           });
     }
     rows = groups.flatMap((group) => group.rows);
-    list.replaceChildren();
-    let at = 0;
-    for (const group of groups) {
-      const box = el("div", "doc-link-picker-group");
-      box.setAttribute("role", "group");
-      const label = el("div", "doc-link-picker-group-label");
-      label.id = `${id}-group-${group.id}`;
-      label.append(marked(group.label));
-      label.setAttribute("aria-hidden", "true");
-      box.setAttribute("aria-labelledby", label.id);
-      box.append(label);
-      for (const row of group.rows) {
-        const option = el("div", "doc-link-picker-option");
-        option.id = optionId(at);
-        option.setAttribute("role", "option");
-        option.setAttribute("aria-selected", "false");
-        option.dataset.kind = row.kind;
-        option.append(...rowContent(row));
-        const index = at;
-        // Keep focus in the field; act on click, never on pointer-down.
-        option.addEventListener("mousedown", (event) => event.preventDefault());
-        option.addEventListener("click", () => pick(index));
-        box.append(option);
-        at += 1;
-      }
-      list.append(box);
-    }
+    fillPickerList(list, groups, optionId, pick);
     list.hidden = rows.length === 0;
     note.textContent =
       step && step.headings === null

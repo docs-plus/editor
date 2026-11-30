@@ -30,10 +30,12 @@ import { useEffect, useRef, useState } from "react";
 
 import { LibraryProvider } from "@/components/library/library-context";
 import { LibrarySidebar } from "@/components/library/library-sidebar";
+import { SlashTrigger } from "@/extensions/slash-trigger/slash-trigger";
 import { announce } from "@/lib/announce";
 import { docHref, hereHref } from "@/lib/links/doc-link";
 import { createIconRefresher } from "@/lib/links/icon-refresh";
 import { createLinkHost, openAtHeading } from "@/lib/links/link-host";
+import { installLinkTrigger } from "@/lib/links/link-trigger";
 import type { DocumentEntry, FolderEntry } from "@/lib/platform/document-index";
 import { MemoryDocumentIndex } from "@/tests/helpers/memory-document-index";
 
@@ -323,10 +325,18 @@ export function LinksHarness() {
         TableHeader,
         TableCell,
         Hyperlink.configure({ ...handle.host }),
+        SlashTrigger,
       ],
       content: FIRST,
     });
     editorRef.current = editor;
+    // `[[` (LK3): the inline menu over the same library.
+    const trigger = installLinkTrigger(editor, {
+      docId: "d-demo",
+      getLibrary: () => index.snapshot(),
+      loadHeadings: (id) => Promise.resolve(headingsOf(CONTENT[id])),
+      announce: (message) => announce(message),
+    });
     // The extension draws icons once per link: redraw, debounced, when a
     // key or Trash state changes.
     const refresher = createIconRefresher({
@@ -335,6 +345,7 @@ export function LinksHarness() {
       refresh: () => handle.refreshIcons(editor.view.dom),
     });
     return () => {
+      trigger.dispose();
       refresher.dispose();
       editor.destroy();
       handle.dispose();
