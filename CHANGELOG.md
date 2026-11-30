@@ -44,7 +44,13 @@ preload, main and worker.
   `rate_limited`. Before this, one call could hold the storage worker, and
   every window's saves behind it, for 19 s.
 - **Desktop:** the library retries a `rate_limited` write with backoff
-  instead of dropping it, and says so if the write still fails.
+  instead of dropping it, and says so if the write still fails. A quit or
+  close flush starts the document saves at once and ends any retry
+  backoff.
+- **Desktop:** a window is charged the worker's own time on each call (the
+  worker reports it), not the time it waited behind others. A library call
+  with no reply after 30 s frees its window's queue. A call the old page
+  queued before a reload never runs for the new page.
 - **Desktop (security):** `purgeDoc` deletes only a document in Trash. A
   live document is refused with `not_found`.
 - **Desktop:** a same-origin reload releases the documents the old page
