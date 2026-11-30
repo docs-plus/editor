@@ -67,15 +67,19 @@ export function sweepPartialCopies(host: StorageHost, dir: string) {
   }
 }
 
-/** Today's copy job, or null when today's copy exists. */
+/**
+ * Today's copy job, or null when today's copy exists. `force` (Settings ›
+ * Storage › Back up now) plans one anyway: it replaces today's copy.
+ */
 export function planDailyCopy(
   db: SqliteDriver,
   host: StorageHost,
   dir: string,
   source: string,
   now: number,
+  force = false,
 ): DailyCopyJob | null {
-  if (!isDailyCopyDue(db, now)) return null;
+  if (!force && !isDailyCopyDue(db, now)) return null;
   const date = localDate(now);
   const folder = host.join(dir, DAILY_DIR);
   host.mkdirp(folder);

@@ -134,6 +134,11 @@ export type StorageOps = {
   listDailyCopies: { args: Record<string, never>; result: string[] };
   readDailyCopy: { args: { date: string; docId: string }; result: Uint8Array };
   stats: { args: Record<string, never>; result: ReturnType<Library["stats"]> };
+  // Settings (P2.9b): main's preferences and Back up now.
+  readPrefs: { args: None; result: string | null };
+  writePrefs: { args: { json: string }; result: null };
+  /** Starts today's copy now in the copy thread; `started` false if one runs. */
+  backupNow: { args: None; result: { started: boolean } };
   // Single-file import (P2.8b).
   importDoc: {
     args: { input: ImportDocInput; state: Uint8Array };
@@ -297,6 +302,14 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.readDailyCopy(request.args.date, request.args.docId);
     case "stats":
       return library.stats();
+    case "readPrefs":
+      return library.readPrefs();
+    case "writePrefs":
+      return library.writePrefs(request.args.json);
+    case "backupNow":
+      // The worker runs it in its copy thread (`worker.ts`); a host with no
+      // copy thread (the dev storage host) has no backups to take.
+      return { started: false };
     case "importDoc": {
       // The import guard (P2.6) before anything is written: size, Yjs,
       // and only node, mark and root names this build knows.

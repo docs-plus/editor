@@ -195,3 +195,42 @@ test("a partial copy Windows won't delete yet doesn't stop the library opening",
   library = openTestLibrary(temp.dir, host);
   expect(host.exists(partial)).toBe(false);
 });
+
+describe("Back up now (Settings › Storage, P2.9b)", () => {
+  test("takes today's copy while busy, and again to replace it", async () => {
+    const docId = library.createDoc().id;
+    write(docId, "first");
+    const job = library.beginBackupNow();
+    expect(job?.date).toBe(localDate(clock.now));
+    // One copy at a time.
+    expect(library.beginBackupNow()).toBeNull();
+    await copyLibraryBatched(openBunSqlite, job!.source, job!.partial, {
+      yieldNow: async () => {},
+    });
+    library.completeDailyCopy(job!);
+    write(docId, "second");
+    const again = library.beginBackupNow();
+    expect(again).not.toBeNull();
+    await copyLibraryBatched(openBunSqlite, again!.source, again!.partial, {
+      yieldNow: async () => {},
+    });
+    library.completeDailyCopy(again!);
+    expect(library.listDailyCopies()).toEqual([localDate(clock.now)]);
+    const restored = new Y.Doc();
+    Y.applyUpdate(restored, library.readDailyCopy(localDate(clock.now), docId));
+    expect(restored.getText("t").toString()).toBe("firstsecond");
+    expect(library.stats().lastDailyCopy).toBe(localDate(clock.now));
+  });
+});
+
+describe("meta('prefs') (P2.9b)", () => {
+  test("reads null until written, then what was written", () => {
+    expect(library.readPrefs()).toBeNull();
+    library.writePrefs('{"v":1,"zoom":125}');
+    expect(library.readPrefs()).toBe('{"v":1,"zoom":125}');
+  });
+
+  test("refuses an oversized payload", () => {
+    expect(() => library.writePrefs("x".repeat(16 * 1024 + 1))).toThrow();
+  });
+});

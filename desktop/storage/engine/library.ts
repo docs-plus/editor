@@ -73,6 +73,9 @@ export const LIBRARY_FILE = "library.sqlite";
 /** Idle jobs (daily copy, Trash purge) wait for this long without a write. */
 export const IDLE_MS = 30_000;
 
+/** `meta('prefs')` is a few hundred bytes; this caps a hostile write. */
+export const MAX_PREFS_CHARS = 16 * 1024;
+
 export type ReadOnlyReason = "library_too_new" | "migration_failed" | "corrupt";
 
 export type LibraryStatus = {
@@ -985,6 +988,40 @@ export class Library {
       );
       return null;
     }
+  }
+
+  /**
+   * Back up now (Settings › Storage, P2.9b): today's copy, taken now even
+   * when the library is busy or today already has one (which it then
+   * replaces). Null while a copy runs or when the library is read-only.
+   */
+  beginBackupNow(): DailyCopyJob | null {
+    if (this.copyJob || this.status.readOnly || this.db === null) return null;
+    this.copyJob = planDailyCopy(
+      this.conn,
+      this.host,
+      this.dir,
+      this.path,
+      this.host.now(),
+      true,
+    );
+    if (this.copyJob) this.trace?.(`COPY_BEGIN ${this.copyJob.date} now`);
+    return this.copyJob;
+  }
+
+  // ── Preferences (P2.9b) ───────────────────────────────────────────────
+
+  /** `meta('prefs')`: main's preferences JSON, validated by main. */
+  readPrefs(): string | null {
+    return readMeta(this.conn, "prefs");
+  }
+
+  writePrefs(json: string): null {
+    this.assertWritable();
+    if (json.length > MAX_PREFS_CHARS)
+      throw new StorageError("invalid_argument", "prefs too large");
+    writeMeta(this.conn, "prefs", json);
+    return null;
   }
 
   /** Forces today's daily copy now, ignoring idle (diagnostics, tests). */
