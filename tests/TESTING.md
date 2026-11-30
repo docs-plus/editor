@@ -753,17 +753,25 @@ Each client gets a unique identity token (`load-client-{i}-{docId}`).
   per-job permissions, `persist-credentials: false` on checkout, and actions
   pinned to commit SHAs. Every job in a workflow that runs on `pull_request`
   or `merge_group` must have explicit read-only permissions. A job that uses
-  `secrets.*` (other than the job token) must name an environment, and a job
-  that uses secrets or names an environment must install nothing: no
-  `bun install`, `bunx`, `npm`, package managers or `setup-*` actions (plan
-  P3.1).
+  secrets (`secrets.X`, `secrets['X']`, `toJSON(secrets)`; not the job
+  token) must name an environment, and a job that uses secrets or names an
+  environment installs nothing (plan P3.1): its actions come from an
+  allowlist (`actions/download-artifact`, `actions/upload-artifact`; P3.2
+  adds its signing actions there by name), it runs no container or service
+  containers, and its shell runs none of the listed installs (Bun, Node, pip,
+  system package managers, `dotnet tool`, `nuget`, `Install-Module`, piped
+  `curl | sh`). Each pattern has a self-test.
 - **Desktop release:** `tests/unit/ci/release-desktop-workflow.test.ts` (Q12)
   checks that `desktop-v*` tags start only `release-desktop.yml` and web
   `v*` tags only `release.yml`, with a matcher for GitHub's tag filters; that
   the signing job alone holds secrets, in the `desktop-release` environment,
   for tag runs only; and runs the workflow's version and signing-credential
   scripts (a malformed tag fails; no credentials reads "unsigned"; set
-  credentials fail closed until P3.2's steps exist).
+  credentials fail closed until P3.2's steps exist). It also pins Bun
+  installs without the Actions cache, the renderer manifest's hash passed
+  as a job output (`sha256-manifest.ts check --expect`), artifacts
+  downloaded by name, and the tag compared with the SHA of
+  `refs/heads/main`.
   `scripts/desktop-sbom.ts` (CycloneDX from `bun.lock`) and
   `scripts/sha256-manifest.ts` (the renderer manifest) have unit tests in
   `tests/unit/scripts/`.

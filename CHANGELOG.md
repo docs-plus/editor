@@ -34,10 +34,30 @@ since the previous tag.
   `release-desktop-workflow.test.ts` pins that `desktop-v*` tags never
   start the web release and `v*` tags never start the desktop release.
 
-**Deploy:** none for the web app. Before the first desktop tag, the owner
-creates the `desktop-release` environment (required reviewer: the owner)
-and a tag ruleset that lets only the owner create, update or delete
-`desktop-v*` tags.
+- **Supply chain:** the release workflow installs Bun without the Actions
+  cache, compares the renderer manifest with a hash passed between jobs
+  (not one inside the same artifact), downloads each artifact by name, and
+  checks the tag against the SHA of `refs/heads/main`. The secrets rule is
+  an allowlist: a job with secrets or an environment may use only
+  `actions/download-artifact` and `actions/upload-artifact`, no container
+  or service containers, and none of a list of shell installs (Bun,
+  Node, pip, system package managers, `dotnet tool`, `nuget`,
+  `Install-Module`, piped `curl | sh`). `secrets['X']` and
+  `toJSON(secrets)` count as using secrets.
+
+**Deploy:** none for the web app. Tag releases are unsigned until P3.2.
+Before the first desktop tag, the owner creates:
+- the `desktop-release` environment, with the owner as required reviewer
+  and deployment branches and tags set to "Selected" with only the tag rule
+  `desktop-v*`;
+- a tag ruleset that lets only the owner create, update or delete
+  `desktop-v*` tags.
+
+Anything that verifies a release's attestations (the feed publish in P3.3,
+the release runbook) must pin `--signer-workflow
+docs-plus/editor/.github/workflows/release-desktop.yml` and `--source-ref
+refs/tags/desktop-v<version>`, because a branch copy of the workflow can
+also mint attestations.
 
 ### Tiptap 3.35.1, with the patches carried over
 

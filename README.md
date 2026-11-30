@@ -285,8 +285,9 @@ requests merged since the previous tag and linking to
 [CHANGELOG.md](CHANGELOG.md). Desktop releases use their own
 `desktop-vX.Y.Z[-beta.N]` tags: `.github/workflows/release-desktop.yml`
 builds the installers on three OSes in a job with no secrets, signs them in
-the owner-approved `desktop-release` environment, and attests build
-provenance and an SBOM. A manual run is an unsigned dry run.
+the owner-approved `desktop-release` environment (tag releases stay
+unsigned until signing lands, P3.2), and attests build provenance and an
+SBOM. A manual run is an unsigned dry run.
 
 The `@docs.plus/extension-*` packages are refreshed daily (04:17 UTC) by
 `.github/workflows/docs-plus-extensions.yml`. It opens a pull request after a
