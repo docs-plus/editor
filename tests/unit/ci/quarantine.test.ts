@@ -8,6 +8,7 @@
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import config from "@/playwright.config";
@@ -35,6 +36,15 @@ type ListSuite = {
   suites?: ListSuite[];
 };
 
+/**
+ * This process's env without `JEST_WORKER_ID`: `bun test --parallel` sets it
+ * in its workers, and Playwright then refuses to load any spec.
+ */
+function playwrightEnv(): NodeJS.ProcessEnv {
+  const { JEST_WORKER_ID: _, ...env } = process.env;
+  return env;
+}
+
 /** Every test a config selects for `@quarantine`, as Playwright lists it. */
 function listTagged(configFile: string, testDir: string): TaggedTest[] {
   const run = spawnSync(
@@ -52,11 +62,21 @@ function listTagged(configFile: string, testDir: string): TaggedTest[] {
     {
       cwd: ROOT,
       encoding: "utf8",
-      env: { ...process.env, QUARANTINE_LIST: "1", CI: "" },
+      env: { ...playwrightEnv(), QUARANTINE_LIST: "1", CI: "" },
       maxBuffer: 64 * 1024 * 1024,
     },
   );
-  const report = JSON.parse(run.stdout) as { suites?: ListSuite[] };
+  const report = JSON.parse(run.stdout) as {
+    suites?: ListSuite[];
+    errors?: { message?: string }[];
+  };
+  // "No tests found" is the only error a clean listing may have (nothing is
+  // tagged). Anything else, such as a spec that fails to load, would hide
+  // its tags from this check.
+  const errors = (report.errors ?? []).map((error) => error.message ?? "");
+  expect(
+    errors.filter((message) => !message.includes("No tests found")),
+  ).toEqual([]);
   const found = new Map<string, TaggedTest>();
   const walk = (suite: ListSuite, titles: string[]) => {
     const here =
@@ -241,6 +261,14 @@ describe("the Playwright projects", () => {
 
   it("the Electron suite skips them too", () => {
     expect(tagged(electronConfig.grepInvert)).toBe(true);
+  });
+
+  it("no workflow sets QUARANTINE_LIST (it would lift the filter from the gate)", () => {
+    const dir = path.join(ROOT, ".github/workflows");
+    const mentions = readdirSync(dir).filter((name) =>
+      readFileSync(path.join(dir, name), "utf8").includes("QUARANTINE_LIST"),
+    );
+    expect(mentions).toEqual([]);
   });
 
   describe("QUARANTINE_LIST=1 (the listing above, and running one by hand)", () => {
