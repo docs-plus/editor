@@ -44,7 +44,13 @@ scope.addEventListener("message", async ({ data }) => {
     } catch {
       draft = { ok: false, failure: "corrupt" };
     }
-    scope.postMessage({ id: data.id, draft });
+    // A Word file's images move to the window (transferred, not copied).
+    scope.postMessage(
+      { id: data.id, draft },
+      draft.ok
+        ? (draft.draft.images ?? []).map((image) => image.buffer as ArrayBuffer)
+        : [],
+    );
     return;
   }
   let result: Extract<ConvertWorkerReply, { result: unknown }>["result"];

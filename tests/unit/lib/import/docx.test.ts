@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { JSONContent } from "@tiptap/core";
-import { deflateSync, strToU8, zipSync } from "fflate";
+import { deflateSync, strToU8, unzipSync, zipSync } from "fflate";
 import * as Y from "yjs";
 
 import { readZipEntries, ZipError } from "@/lib/archive/zip";
@@ -17,9 +17,11 @@ import {
   DOCX_ZIP_LIMITS,
   docxDraft,
   MAX_DOCX_HTML_CHARS,
+  MAX_DOCX_IMAGE_BYTES,
+  MAX_DOCX_IMAGE_READS,
   rewriteNotes,
 } from "@/lib/import/docx";
-import { finishDraft } from "@/lib/import/finish";
+import { finishDraft, OVER_BUDGET } from "@/lib/import/finish";
 import { emptyReport, reportLines, skipMessage } from "@/lib/import/report";
 
 import { docxFixture, PNG_1PX } from "../../../helpers/docx-fixture";
@@ -287,16 +289,45 @@ describe("JSZip never reads more than the pre-check approved", () => {
   });
 
   test("a central directory with bytes past its entries is refused", async () => {
-    const zip = zipSync({ "a.xml": strToU8("x") });
+    // Two files, but the end record counts one: the second central record
+    // is left over, which JSZip would still read.
+    const zip = zipSync({ "a.xml": strToU8("x"), "b.xml": strToU8("y") });
     const view = new DataView(zip.buffer);
     const end = zip.length - 22;
-    // Claim one byte more of directory, moved one byte earlier.
-    view.setUint32(end + 12, view.getUint32(end + 12, true) + 1, true);
-    view.setUint32(end + 16, view.getUint32(end + 16, true) - 1, true);
+    view.setUint16(end + 8, 1, true);
+    view.setUint16(end + 10, 1, true);
     const read = async () => {
       for await (const _ of readZipEntries(zip, DOCX_ZIP_LIMITS));
     };
-    await expect(read()).rejects.toBeInstanceOf(ZipError);
+    await expect(read()).rejects.toThrow("central directory has extra bytes");
+  });
+
+  test("a Unicode Path extra field can't rename an entry for mammoth", async () => {
+    // `word/zz.xml` says, in a 0x7075 extra field, that its name is
+    // `word/document.xml`. Our reader ignores the field; JSZip honours it,
+    // so reading the original bytes would show the hidden document.
+    const name = strToU8("word/zz.xml");
+    const unicode = strToU8("word/document.xml");
+    const field = new Uint8Array(5 + unicode.length);
+    field[0] = 1;
+    new DataView(field.buffer).setUint32(1, crc32(name), true);
+    field.set(unicode, 5);
+    const hidden = strToU8(
+      '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>HIDDEN DOC</w:t></w:r></w:p></w:body></w:document>',
+    );
+    const base = unzipSync(docxFixture());
+    const crafted = zipSync({
+      ...base,
+      "word/zz.xml": [hidden, { extra: { 28789: field } }],
+    });
+    // The control: JSZip on the original bytes reads the hidden one.
+    const JSZip = (await import("jszip")).default;
+    const original = await JSZip.loadAsync(crafted);
+    expect(await original.file("word/document.xml")?.async("string")).toContain(
+      "HIDDEN DOC",
+    );
+    const result = await docxDraft("Report.docx", crafted);
+    expect(result.ok && result.draft.title).toBe("Quarterly report");
   });
 });
 
@@ -312,4 +343,120 @@ test("the report counts Word comments", () => {
   expect(reportLines(report).changed).toEqual([
     "3 Word comments weren't imported.",
   ]);
+});
+
+/** CRC-32 (IEEE), for the Unicode Path field's check of the stored name. */
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let k = 0; k < 8; k += 1)
+      crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+describe("Word images are read within the budget (review of #363)", () => {
+  const drawing = (rId: string) =>
+    `<w:p><w:r><w:drawing><wp:inline><wp:extent cx="9525" cy="9525"/><wp:docPr id="1" name="pic"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="p.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rId}"/></pic:blipFill><pic:spPr/></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+  const MiB = 1024 * 1024;
+  /** Random bytes (incompressible, so no zip-bomb ratio trips). */
+  const noise = (size: number) => {
+    const data = new Uint8Array(size);
+    for (let at = 0; at < size; at += 65_536)
+      crypto.getRandomValues(data.subarray(at, Math.min(size, at + 65_536)));
+    return data;
+  };
+
+  /** The fixture plus `count` distinct stored images, each referenced once. */
+  function distinct(count: number, size: number): Uint8Array {
+    const files = unzipSync(
+      docxFixture({
+        body: Array.from({ length: count }, (_, i) => drawing(`rIdX${i}`)).join(
+          "",
+        ),
+      }),
+    );
+    const rels = Array.from(
+      { length: count },
+      (_, i) =>
+        `<Relationship Id="rIdX${i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/x${i}.png"/>`,
+    ).join("");
+    const relsPath = "word/_rels/document.xml.rels";
+    files[relsPath] = strToU8(
+      new TextDecoder()
+        .decode(files[relsPath])
+        .replace("</Relationships>", `${rels}</Relationships>`),
+    );
+    for (let i = 0; i < count; i += 1)
+      files[`word/media/x${i}.png`] = noise(size);
+    return zipSync(files, { level: 0 });
+  }
+
+  test("one stored image referenced 400 times is read and posted once", async () => {
+    const big = new Uint8Array(MiB);
+    big.set(PNG_1PX);
+    const result = await docxDraft(
+      "Many.docx",
+      docxFixture({
+        body: Array.from({ length: 400 }, () => drawing("rIdImg")).join(""),
+        extra: { "word/media/pic.png": big },
+      }),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // The fixture's own image and the 400 references are the same bytes.
+    expect(result.draft.images?.map((image) => image.byteLength)).toEqual([
+      MiB,
+    ]);
+    const refs = result.draft.html[0].match(/<img /g) ?? [];
+    expect(refs.length).toBe(401);
+  });
+
+  test("distinct images past the budget are not read", async () => {
+    // 40 images of 1 MiB: past the 32 MiB budget (a 40 MiB reference
+    // case at a small scale).
+    const result = await docxDraft("Heavy.docx", distinct(40, MiB));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const total = (result.draft.images ?? []).reduce(
+      (sum, image) => sum + image.byteLength,
+      0,
+    );
+    expect(total).toBeLessThanOrEqual(MAX_DOCX_IMAGE_BYTES);
+    expect(result.draft.html[0]).toContain(
+      `${result.draft.imagePrefix}${OVER_BUDGET}`,
+    );
+  });
+
+  test("past the read count, references are not read", async () => {
+    const result = await docxDraft(
+      "Count.docx",
+      distinct(MAX_DOCX_IMAGE_READS + 20, 64),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect((result.draft.images ?? []).length).toBeLessThanOrEqual(
+      MAX_DOCX_IMAGE_READS,
+    );
+    expect(result.draft.html[0]).toContain(
+      `${result.draft.imagePrefix}${OVER_BUDGET}`,
+    );
+  });
+
+  test("an over-budget reference resolves as over the budget", async () => {
+    const result = await docxDraft("Heavy.docx", distinct(40, MiB));
+    if (!result.ok) throw new Error(result.failure);
+    const prefix = result.draft.imagePrefix as string;
+    const finished = await finishDraft(result.draft, {
+      htmlToBlocks: (): JSONContent[] => [
+        { type: "image", attrs: { src: `${prefix}${OVER_BUDGET}` } },
+      ],
+      prepareImageBytes: async () => ({
+        ok: true,
+        src: "data:image/png;base64,AA==",
+      }),
+    });
+    expect(finished.imagesOverBudget).toBe(1);
+  });
 });

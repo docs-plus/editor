@@ -26,10 +26,16 @@ import type { JSONContent } from "@tiptap/core";
 import { zipSync } from "fflate";
 
 import { readZipEntries, ZipError, type ZipLimits } from "@/lib/archive/zip";
+import { sha256Hex } from "@/lib/assets/hash";
 import { cleanText } from "@/lib/clean-text";
 
 import type { DraftResult } from "./convert-document";
+import { OVER_BUDGET } from "./finish";
 import { htmlPlaceholder } from "./html-handoff";
+import {
+  MAX_DRAFT_HTML_CHARS,
+  MAX_INLINE_IMAGE_CHARS_PER_DOC,
+} from "./manifest";
 import { randomToken } from "./random-token";
 
 /**
@@ -45,13 +51,67 @@ export const DOCX_ZIP_LIMITS: ZipLimits = {
 };
 
 /**
- * The HTML mammoth may hand to the renderer, in UTF-16 code units. It
- * crosses to the window's thread for the sanitiser, the schema parse and
- * Yjs, so it is capped like Markdown's source (1 MiB) with room for the
- * markup HTML adds around the same text; images never count, they travel
- * as bytes beside it.
+ * The HTML mammoth may hand to the renderer, in UTF-16 code units: the
+ * engine's cap on any draft's HTML (it crosses to the window's thread
+ * for the sanitiser and the schema parse). Images never count: they
+ * travel as bytes beside it.
  */
-export const MAX_DOCX_HTML_CHARS = 2 * 1024 * 1024;
+export const MAX_DOCX_HTML_CHARS = MAX_DRAFT_HTML_CHARS;
+
+/**
+ * Word images a document may read (review of #363): mammoth calls
+ * `convertImage` once per reference and every `read()` is a fresh copy,
+ * so one stored image referenced 400 times was 400 copies. Past
+ * {@link MAX_DOCX_IMAGE_READS} reads, or once the distinct images read
+ * reach the document's inline image budget (raw bytes), an image is no
+ * longer read: its reference resolves as over the budget.
+ */
+export const MAX_DOCX_IMAGE_READS = 200;
+export const MAX_DOCX_IMAGE_BYTES = MAX_INLINE_IMAGE_CHARS_PER_DOC;
+
+/** The `src` words a Word image reference can be: an index, or over budget. */
+function imageWords(prefix: string) {
+  return {
+    image: (index: number) => `${prefix}${index}`,
+    overBudget: `${prefix}${OVER_BUDGET}`,
+  };
+}
+
+type MammothImageData = ArrayBuffer | Uint8Array;
+
+/**
+ * mammoth's `convertImage` for one document: identical bytes share one
+ * index (posted once), and nothing is read past the count or byte budget.
+ */
+function budgetedImages(
+  words: ReturnType<typeof imageWords>,
+  images: Uint8Array[],
+) {
+  let reads = 0;
+  let bytes = 0;
+  const byHash = new Map<string, number>();
+  return async (image: { read(): Promise<MammothImageData> }) => {
+    if (reads >= MAX_DOCX_IMAGE_READS || bytes >= MAX_DOCX_IMAGE_BYTES)
+      return { src: words.overBudget };
+    reads += 1;
+    const raw = await image.read();
+    const data = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+    const hash = await sha256Hex(data);
+    const known = byHash.get(hash);
+    if (known !== undefined) return { src: words.image(known) };
+    if (bytes + data.byteLength > MAX_DOCX_IMAGE_BYTES)
+      return { src: words.overBudget };
+    bytes += data.byteLength;
+    // Its own buffer, so it can be transferred to the window, not copied.
+    images.push(
+      data.byteOffset === 0 && data.byteLength === data.buffer.byteLength
+        ? data
+        : data.slice(),
+    );
+    byHash.set(hash, images.length - 1);
+    return { src: words.image(images.length - 1) };
+  };
+}
 
 /** The parts of a `.docx` mammoth reads; nothing else is rebuilt for it. */
 const MAMMOTH_PARTS = /^(\[Content_Types\]\.xml|_rels\/[^/]+\.rels|word\/.+)$/;
@@ -181,6 +241,7 @@ export async function docxDraft(
   // names its index under a prefix no source can guess.
   const images: Uint8Array[] = [];
   const imagePrefix = `tinydocy-word-image-${randomToken()}/`;
+  const words = imageWords(imagePrefix);
   try {
     const converter = await loadMammoth();
     const rebuilt = zipSync(parts, { level: 0 });
@@ -191,11 +252,9 @@ export async function docxDraft(
       {
         styleMap: STYLE_MAP,
         externalFileAccess: false,
-        convertImage: converter.images.imgElement(async (image) => {
-          const data = await image.read();
-          images.push(data instanceof Uint8Array ? data : new Uint8Array(data));
-          return { src: `${imagePrefix}${images.length - 1}` };
-        }),
+        convertImage: converter.images.imgElement(
+          budgetedImages(words, images),
+        ),
       },
     );
     html = result.value;

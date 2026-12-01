@@ -184,6 +184,9 @@ async function resolveImages(
   return { ...node, content };
 }
 
+/** A Word image reference past its document's read budget (`docx.ts`). */
+export const OVER_BUDGET = "over-budget";
+
 /**
  * How the draft's image sources resolve: its own images (bytes beside the
  * HTML, named by its random prefix) first, then the import set.
@@ -193,13 +196,15 @@ function resolverFor(
   deps: FinishDeps,
 ): FinishDeps["resolveImage"] {
   const { images, imagePrefix } = draft;
-  if (!imagePrefix || !images?.length) return deps.resolveImage;
+  if (!imagePrefix) return deps.resolveImage;
   return async (src) => {
     if (!src.startsWith(imagePrefix))
       return deps.resolveImage
         ? deps.resolveImage(src)
         : { ok: false, reason: "missing" };
-    const bytes = images[Number(src.slice(imagePrefix.length))];
+    const word = src.slice(imagePrefix.length);
+    if (word === OVER_BUDGET) return { ok: false, reason: "over_budget" };
+    const bytes = images?.[Number(word)];
     if (!bytes) return { ok: false, reason: "missing" };
     return deps.prepareImageBytes
       ? deps.prepareImageBytes(bytes)

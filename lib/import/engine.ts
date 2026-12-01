@@ -483,15 +483,20 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
       spent += resolved.src.length;
       return resolved;
     };
+    // Once the budget is spent, nothing more goes through the pipeline.
+    const full = () => spent >= MAX_INLINE_IMAGE_CHARS_PER_DOC;
+    const over: ImageResolution = { ok: false, reason: "over_budget" };
     return {
       resolve: async (src: string): Promise<ImageResolution> => {
-        if (DATA_IMAGE.test(src)) return fit(await prepareInline(src));
+        if (DATA_IMAGE.test(src))
+          return full() ? over : fit(await prepareInline(src));
         const image = images.find(src, notePath);
         if (!image) return { ok: false, reason: "missing" };
         touched.add(image.index);
-        return fit(await cachedImage(image));
+        return full() ? over : fit(await cachedImage(image));
       },
-      prepareBytes: async (bytes: Uint8Array) => fit(await prepareBytes(bytes)),
+      prepareBytes: async (bytes: Uint8Array) =>
+        full() ? over : fit(await prepareBytes(bytes)),
     };
   };
 
