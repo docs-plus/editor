@@ -51,9 +51,10 @@ since the previous tag.
   inline scripts by hash (computed after `next build`), no third-party
   script host, `connect-src 'self'` and no referrer. `LIBRARY_HOST`
   gives the library its own origin once DNS exists.
-- **CI:** the library chunk group is fenced like the editor's
-  (`scripts/check-library-chunk-size.ts`, measured on a build with the
-  library on), and the e2e dev server runs with the library on. A
+- **CI:** the e2e dev server runs with the library on. The library's
+  size fence (`scripts/check-library-chunk-size.ts`) measures a build
+  with the library on, so it runs by hand for now; CI's production build
+  has the library off, and the step there only reports that. A
   production build with the library on and no `LIBRARY_HOST` fails: the
   library never ships on the sandbox's origin.
 
