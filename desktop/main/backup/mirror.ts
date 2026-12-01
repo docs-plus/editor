@@ -124,7 +124,7 @@ export type MirrorOptions = {
    * folder): documents are still written, and gone ones are looked at again
    * next pass.
    */
-  holdMoves?: boolean;
+  holdMoves?: boolean | (() => boolean);
   /**
    * Stems a restore just brought back into this library: their files move
    * to `Deleted/` (the restored documents are written under new stems).
@@ -422,7 +422,10 @@ export async function runMirror(
       if (clock() - savedAt >= MIRROR_SAVE_MS) await save();
     }
 
-    if (!deps.stopped() && !partial && !holdMoves) {
+    // Read now, not at the start: a restore may have begun while this
+    // pass rendered documents.
+    const movesHeld = typeof holdMoves === "function" ? holdMoves() : holdMoves;
+    if (!deps.stopped() && !partial && !movesHeld) {
       // Deleted forever: the files move to `Deleted/` for 30 days. The
       // brake looks only at documents that went missing since the last
       // pass: when too many went at once (or the library is empty) they

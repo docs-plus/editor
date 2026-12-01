@@ -1086,6 +1086,60 @@ describe("createBackups", () => {
     expect(await backups.runNow()).toMatchObject({ moved: 3, heldBack: 0 });
   });
 
+  test("a pass already running when a restore starts moves nothing during it (#245 final recheck)", async () => {
+    importDoc("Keep");
+    const gone = importDoc("Gone");
+    let gate: (() => void) | null = null;
+    let entered: () => void = () => undefined;
+    const inRender = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let block = false;
+    const backups = createBackups({
+      call,
+      fs: nodeBackupFs,
+      render: async () => {
+        if (block) {
+          entered();
+          await new Promise<void>((resolve) => {
+            gate = resolve;
+          });
+        }
+        return { markdown: "# md\n", hexes: [] };
+      },
+      stopRender: () => undefined,
+      folder: () => backupDir,
+      isDefaultFolder: () => false,
+      libraryId: () => "lib-a",
+      readyFolder: () => null,
+      markReady: () => undefined,
+      now: () => clock.now,
+      log: () => undefined,
+      setTimer: () => () => undefined,
+    });
+    await backups.runNow();
+    const goneStem = mirrorStem("Gone", gone);
+    // A new document makes the next pass render; Gone is deleted forever.
+    importDoc("Fresh");
+    library.trashDoc(gone);
+    library.purgeDoc(gone);
+    block = true;
+    const running = backups.runNow();
+    await inRender;
+    let movedDuringRestore = true;
+    await backups.withMovesPaused(async () => {
+      (gate as (() => void) | null)?.();
+      await running;
+      movedDuringRestore = !readdirSync(backupDir).includes(
+        `${goneStem}.tinydoc`,
+      );
+    });
+    expect(movedDuringRestore).toBe(false);
+    // After the restore, the next pass moves it.
+    block = false;
+    expect(await backups.runNow()).toMatchObject({ moved: 1 });
+  });
+
   test("a document deleted during a restore moves only after it (#245 recheck)", async () => {
     const keep = importDoc("Keep");
     const gone = importDoc("Gone");
