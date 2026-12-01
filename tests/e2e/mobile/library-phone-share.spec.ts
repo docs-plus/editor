@@ -270,6 +270,30 @@ test.describe("Export all and import on phones", () => {
   });
 });
 
+test.describe("Send a copy and the Back gesture", () => {
+  test.use({ userAgent: ANDROID });
+
+  test("Back closes the sheet, and it never comes back", async ({ page }) => {
+    await stubShare(page, { can: true });
+    await openLibrary(page);
+    await newDocument(page, "Leaving");
+    await openSendCopy(page);
+    // Android's Back gesture: a popstate under the open sheet.
+    await page.evaluate(() => history.back());
+    await expect(page.locator(".lwp-home")).toBeVisible();
+    await expect(sheet(page)).toHaveCount(0);
+    // Forward to the same document: still closed.
+    await page.evaluate(() => history.forward());
+    await expect(page.locator(".lwp-title bdi")).toHaveText("Leaving");
+    await expect(sheet(page)).toHaveCount(0);
+    // Another document: closed too.
+    await page.evaluate(() => history.back());
+    await page.locator(".lwp-fab").click();
+    await expect(editor(page)).toBeVisible({ timeout: 30_000 });
+    await expect(sheet(page)).toHaveCount(0);
+  });
+});
+
 test.describe("Copy as Markdown without a clipboard", () => {
   test.use({ userAgent: ANDROID });
 
