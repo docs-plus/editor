@@ -24,6 +24,8 @@ const PERF_EXTRA_ROUNDS = Number(process.env.PERF_EXTRA_ROUNDS ?? PERF_ROUNDS);
 const PERF_MAX_REGRESSION = Number(process.env.PERF_MAX_REGRESSION ?? 0.1);
 
 const perfResults: Array<{
+  /** The attempt (`testInfo.retry`): the trend keeps a retried test's last. */
+  retry: number;
   label: string;
   headingCount: number;
   shape: string;
@@ -97,6 +99,8 @@ test.describe("typing latency", () => {
         `perf ${n} headings: off=${p95.off.map((v) => v.toFixed(1))} on=${p95.on.map((v) => v.toFixed(1))} median off=${off.toFixed(1)} on=${on.toFixed(1)} paired ratio=${ratio.toFixed(3)}`,
       );
       perfResults.push({
+        // The trend keeps only a retried test's last attempt.
+        retry: test.info().retry,
         label: `${n} headings (${PERF_SHAPE})`,
         headingCount: n,
         shape: PERF_SHAPE,

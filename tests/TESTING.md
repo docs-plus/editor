@@ -1220,6 +1220,29 @@ the test (`FROZEN_SHA256`), and every folder name must be a release or
 - An unreleased golden may be regenerated; a released one never is, and
   never to make a migration pass.
 
+## Performance trends
+
+Test strategy Q15. The perf budgets pass or fail on one run; a slow creep
+passes every time. So:
+
+- The perf specs write JSON reports to `test-reports/` (typing budget,
+  toolbar catch-up and arrow keys, Find, the page engine, the image
+  encoder). On a green push to `main`, the perf jobs upload them as
+  `perf-reports-perf-typing` and `perf-reports-perf-features`, kept 90
+  days. Pull requests never upload them.
+- `.github/workflows/perf-trend.yml` runs every Monday (or from Actions →
+  Performance trends): `scripts/perf-trend.ts` downloads those reports,
+  builds one series per metric and writes a table (baseline, recent median,
+  change, a sparkline of the last 20 runs) to the job summary and the
+  `perf-trend` artifact.
+- **Drift**: the median of the last 5 runs more than 15% above the median
+  before them (8 runs at least). The workflow then opens one issue labelled
+  `perf-drift`, or comments on the open one. It never fails a build.
+
+Locally: `bun scripts/perf-trend.ts collect --out /tmp/perf` (read-only
+`gh`), then `bun scripts/perf-trend.ts report /tmp/perf`. A new perf spec
+joins the trend by writing a report and adding an extractor in the script.
+
 ## Key Conventions
 
 - **Rich document content** — `generateLargeDocument` produces 3-5 paragraphs + mixed structured blocks per heading section by default. Pass `{ richContent: false }` for lightweight documents. Playground content includes tables, syntax-highlighted code blocks (multi-language), and highlighted text.
