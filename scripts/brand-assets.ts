@@ -13,7 +13,13 @@
  * SVGs compare byte for byte; raster containers compare frame by frame on
  * decoded pixels, so a different zlib can't fail the check on another OS.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
 import { documentIconSvg } from "@/lib/brand/document-icon";
@@ -194,6 +200,13 @@ function desktopIcons(): BrandAsset[] {
       build: svg(TINYDOC_MIME_XML),
     },
     {
+      // The scalable app icon (§2.4). electron-builder reads only NxN.png
+      // from icons/, so the deb's hicolor input installs it.
+      path: `${RESOURCES}/linux/hicolor/scalable/apps/tinydocy.svg`,
+      kind: "text",
+      build: svg(markSvg(unplatedMark("amber"))),
+    },
+    {
       path: "brand/masters/document.svg",
       kind: "text",
       build: svg(documentIconSvg(1024)),
@@ -291,7 +304,37 @@ function read(path: string): Buffer | null {
   }
 }
 
-/** Paths whose committed bytes don't match the master (empty: no drift). */
+/**
+ * Folders only this script writes: a file there that it no longer
+ * generates (a renamed or dropped master) is an orphan.
+ */
+export const GENERATED_DIRS = ["brand/masters", RESOURCES] as const;
+
+/** Committed files in `GENERATED_DIRS` that no asset generates. */
+export function orphanFiles(assets: BrandAsset[] = brandAssets()): string[] {
+  const generated = new Set(assets.map((asset) => asset.path));
+  return GENERATED_DIRS.flatMap((dir) => {
+    let files: string[];
+    try {
+      files = readdirSync(join(ROOT, dir), {
+        recursive: true,
+        encoding: "utf8",
+      });
+    } catch {
+      return [];
+    }
+    return files
+      .map((file) => `${dir}/${file.split("\\").join("/")}`)
+      .filter((path) => !generated.has(path) && read(path) !== null)
+      .filter((path) => !path.endsWith("/.DS_Store"))
+      .sort();
+  });
+}
+
+/**
+ * Paths that don't match the master (empty: no drift): generated files
+ * whose committed bytes differ or are missing, and orphans.
+ */
 export async function staleAssets(
   assets: BrandAsset[] = brandAssets(),
 ): Promise<string[]> {
@@ -301,7 +344,10 @@ export async function staleAssets(
     if (!committed || !sameAsset(asset.kind, await asset.build(), committed))
       stale.push(asset.path);
   }
-  return stale;
+  return [
+    ...stale,
+    ...orphanFiles(assets).map((path) => `${path} (not generated)`),
+  ];
 }
 
 async function main() {
@@ -322,6 +368,10 @@ async function main() {
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, await asset.build());
     console.log(`Wrote ${relative(ROOT, target)}`);
+  }
+  for (const orphan of orphanFiles(assets)) {
+    rmSync(join(ROOT, orphan));
+    console.log(`Removed ${orphan} (not generated)`);
   }
 }
 

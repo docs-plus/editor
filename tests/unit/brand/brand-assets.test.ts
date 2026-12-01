@@ -5,7 +5,7 @@
  * renderers draw the same rectangles.
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { createElement } from "react";
@@ -31,6 +31,7 @@ import {
 } from "@/scripts/brand/raster";
 import {
   brandAssets,
+  orphanFiles,
   sameAsset,
   TINYDOC_MIME_XML,
 } from "@/scripts/brand-assets";
@@ -80,6 +81,17 @@ describe("committed brand files", () => {
 });
 
 describe("drift check", () => {
+  test("finds a committed file the generator no longer writes", () => {
+    expect(orphanFiles()).toEqual([]);
+    const orphan = "brand/masters/renamed-master.svg";
+    writeFileSync(join(ROOT, orphan), "<svg/>");
+    try {
+      expect(orphanFiles()).toEqual([orphan]);
+    } finally {
+      rmSync(join(ROOT, orphan));
+    }
+  });
+
   test("compares ICO frames by pixels and catches a changed pixel", () => {
     const frames = parseIco(readFileSync(join(ROOT, "app/favicon.ico")));
     const ico = packIco(frames);
@@ -166,6 +178,14 @@ describe("desktop icons (B2)", () => {
       16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256,
     ]);
     expect(widths("tinydoc.ico")).toEqual([16, 20, 24, 32, 48, 64, 256]);
+  });
+
+  test("Linux gets a scalable app icon named after the executable", () => {
+    const svg = readFileSync(
+      join(RESOURCES, "linux/hicolor/scalable/apps/tinydocy.svg"),
+      "utf8",
+    );
+    expect(svg).toBe(markSvg(unplatedMark("amber")));
   });
 
   test("the macOS art is Apple's 824 px template", () => {

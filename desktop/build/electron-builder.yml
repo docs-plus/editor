@@ -112,7 +112,8 @@ deb:
   artifactName: ${name}_${version}_${arch}.${ext}
   # ── .tinydoc on Linux (B2): fpm inputs, relative to this folder ──
   # The shared-mime-info entry (the postinst runs update-mime-database) and
-  # the hicolor mimetype icons it names by default (application-x-tinydoc).
+  # the hicolor mimetype icons it names by default (application-x-tinydoc),
+  # and the scalable app icon (electron-builder reads only icons/NxN.png).
   fpm:
     - resources/linux/tinydocy-mime.xml=/usr/share/mime/packages/tinydocy.xml
     - resources/linux/hicolor/=/usr/share/icons/hicolor/
