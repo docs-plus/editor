@@ -9,6 +9,27 @@ since the previous tag.
 
 ## [Unreleased]
 
+### P4.4d-3 images in the web share view
+
+#### Added
+
+- **Images in the `/s/` share view retry like the desktop joiner's**
+  (image store design §5.3), dark behind `NEXT_PUBLIC_SHARES` and the
+  server's `HOCUS_ASSETS`: an image nobody has uploaded yet shows a quiet
+  "This image hasn't been shared yet" label and appears by itself once
+  its bytes arrive (the server's `asset_available`, a reconnect, or the
+  retry: 2 s up to 5 min, all waiting images together, never after
+  24 h). Images stay fetched with the share's token in `Authorization`
+  only, verified by their hash and cached in IndexedDB with a cap, as
+  P4.3+ built them. No CSP change: `img-src` already allows `blob:`.
+  When the share ends the retries stop, and cached images still show. An
+  image whose bytes fail the hash check now says "This image couldn't be
+  verified, so it isn't shown." (desktop too) instead of "not found".
+
+#### Fixed
+
+- A view-only share no longer shows "New changes to this document can't
+  be saved." in the editor: its bar already says View only.
 ### P4.4d-2 images in live shared documents (desktop)
 
 #### Added
@@ -137,7 +158,6 @@ route `ws.tiny.docs.plus/api/shares/*` (PUT included) to Hocus in
 Traefik, make sure `dirname(DB_PATH)/assets` is on a disk with room for
 `MAX_ASSET_STORE_BYTES`, and back the folder up with `db.sqlite`
 (`rsync --ignore-existing` plus `VACUUM INTO`).
-
 ### Security: refuse updates that reference their own client's future clocks
 
 #### Fixed
@@ -174,7 +194,6 @@ Traefik, make sure `dirname(DB_PATH)/assets` is on a disk with room for
   database (`sqlite3 db.sqlite ".backup /tmp/audit.sqlite"`) and against
   the latest backup in `backups/`. Restore any document it lists from an
   older backup (the daily `VACUUM INTO` copies).
-
 ### Dependencies: cross-spawn and fflate security updates
 
 - **`cross-spawn` 7.1.2** (was 7.0.6, through ESLint, the shadcn CLI and

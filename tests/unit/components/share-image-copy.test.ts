@@ -83,7 +83,7 @@ describe("progress and placeholders", () => {
     expect(missingCopy("offline")).toContain("not downloaded yet");
     expect(missingCopy("removed")).toContain("server operator");
     expect(missingCopy("ended")).toContain("before sharing ended");
-    expect(missingCopy("invalid")).toBe(ASSET_IMAGE_COPY.missing);
+    expect(missingCopy("invalid")).toContain("couldn't be verified");
   });
 
   test("passing states are quiet; only what won't change by itself is an error (#343 review)", () => {

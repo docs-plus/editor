@@ -44,8 +44,12 @@ export const MAX_CONCURRENT_FETCHES = 2;
 export type ShareAssetMiss =
   /** 404: the person who added it hasn't uploaded it yet. */
   | "not_shared"
-  /** 410: removed by the operator. */
+  /** 410 `removed`: removed by the operator. */
   | "removed"
+  /** 410 with the share's end reason: sharing ended before it came. */
+  | "ended"
+  /** 429: the server's per-address limit; never shown as a reason. */
+  | "rate_limited"
   /** Network down, or a 5xx: try again later. */
   | "offline"
   /** The bytes weren't the ref's content, or not an image. */
@@ -136,6 +140,19 @@ async function readCapped(
     offset += chunk.byteLength;
   }
   return bytes;
+}
+
+/** Why a refused GET has no bytes (the wire contract's statuses and codes). */
+async function missOf(response: Response): Promise<ShareAssetMiss> {
+  if (response.status === 404) return "not_shared";
+  if (response.status === 429) return "rate_limited";
+  if (response.status !== 410) return "offline";
+  try {
+    const body = (await response.json()) as { error?: unknown };
+    return body.error === "removed" ? "removed" : "ended";
+  } catch {
+    return "removed";
+  }
 }
 
 /** Resolves `run`s at most `limit` at a time, in call order. */
@@ -258,14 +275,7 @@ export function createShareBlobStore(
       return null;
     }
     if (!response.ok) {
-      misses.set(
-        hex,
-        response.status === 404
-          ? "not_shared"
-          : response.status === 410
-            ? "removed"
-            : "offline",
-      );
+      misses.set(hex, await missOf(response));
       return null;
     }
     const declared = Number(response.headers.get("content-length") ?? "0");

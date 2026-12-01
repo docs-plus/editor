@@ -34,6 +34,7 @@ import type {
 } from "@/desktop/shared/ipc-contract";
 import type { AssetHex } from "@/lib/assets/asset-ref";
 import { collectAssetRefs } from "@/lib/assets/doc-asset-refs";
+import { assetAvailableHex } from "@/lib/assets/live-assets";
 import { isRemoteOrigin } from "@/lib/platform/local-session";
 import type { SyncAttachment } from "@/lib/platform/sync-attachment";
 import {
@@ -43,7 +44,7 @@ import {
 } from "@/lib/sync/doc-sync-state";
 import { type DriverClock, SyncDriver } from "@/lib/sync/sync-driver";
 
-export { collectAssetRefs };
+export { assetAvailableHex, collectAssetRefs };
 
 /** How long the first upload may take before the share is given up. */
 export const UPLOAD_TIMEOUT_MS = 60_000;
@@ -327,25 +328,6 @@ export function shouldFork(
   dirty: boolean,
 ): boolean {
   return dirty && previous.kind !== "view_only" && next.kind === "view_only";
-}
-
-const HEX = /^[0-9a-f]{64}$/;
-
-/**
- * The image hash of a server's `asset_available` message (P4.4d, contract
- * `ShareAssetAvailableMessage`), or null for anything else.
- */
-export function assetAvailableHex(payload: string): AssetHex | null {
-  try {
-    const message = JSON.parse(payload) as { t?: unknown; h?: unknown };
-    return message.t === "asset_available" &&
-      typeof message.h === "string" &&
-      HEX.test(message.h)
-      ? (message.h as AssetHex)
-      : null;
-  } catch {
-    return null;
-  }
 }
 
 /**

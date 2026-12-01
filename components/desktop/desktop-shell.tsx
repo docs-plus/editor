@@ -50,6 +50,7 @@ import { ShortcutSheetLoader } from "@/components/shortcut-sheet/shortcut-sheet-
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { announce } from "@/lib/announce";
+import type { LiveAssets } from "@/lib/assets/live-assets";
 import { FileTextIcon, FlaskConicalIcon } from "@/lib/icons";
 import {
   isBackKey,
@@ -61,7 +62,6 @@ import { docHref } from "@/lib/links/doc-link";
 import type { PeekLink } from "@/lib/links/link-details";
 import type { PickerHeading } from "@/lib/links/link-picker-model";
 import type { BacklinkSource } from "@/lib/platform/backlinks";
-import type { LiveAssets } from "@/lib/platform/desktop/live-assets";
 import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
@@ -1281,10 +1281,10 @@ function ShellLayout({
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
+  liveAssets?: LiveAssets;
   loadImages: (id: string) => Promise<boolean>;
   /** Undefined while the links chunk loads; null if it failed. */
   links: DesktopLinks | null | undefined;
-  liveAssets?: LiveAssets;
   narrow: boolean;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;

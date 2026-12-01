@@ -56,19 +56,19 @@ export const ASSET_IMAGE_COPY = {
  * A live document's image that isn't here yet (P4.4d; spec §7), by the
  * reason the store gives; anything else reads as missing.
  */
-export const LIVE_IMAGE_COPY: Readonly<Record<MissingReason, string>> = {
+export const LIVE_IMAGE_COPY: Record<MissingReason, string> = {
   get pending() {
     return ASSET_IMAGE_COPY.loading;
   },
   get not_uploaded() {
     return t(
-      "core.image.notUploaded",
+      "core.image.notShared",
       "This image hasn't been shared yet. It appears when the person who added it is back online.",
     );
   },
   get offline() {
     return t(
-      "core.image.offline",
+      "core.image.notDownloaded",
       "Image not downloaded yet. It will appear when you're back online.",
     );
   },
@@ -80,12 +80,15 @@ export const LIVE_IMAGE_COPY: Readonly<Record<MissingReason, string>> = {
   },
   get ended() {
     return t(
-      "core.image.ended",
+      "core.image.shareEnded",
       "This image wasn't downloaded before sharing ended.",
     );
   },
   get invalid() {
-    return ASSET_IMAGE_COPY.missing;
+    return t(
+      "core.image.unverified",
+      "This image couldn't be verified, so it isn't shown.",
+    );
   },
   get unshared() {
     return ASSET_IMAGE_COPY.missing;

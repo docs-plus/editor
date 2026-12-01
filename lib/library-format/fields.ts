@@ -115,8 +115,9 @@ export const DERIVED_FIELDS = {
 
 /**
  * Stores whose rows never appear in `library.json` (web `md` and `remotes`
- * included, and desktop's saved `versions`, P4.8: a document's history stays
- * with its library).
+ * included, desktop's saved `versions`, P4.8: a document's history stays
+ * with its library, and `share_blobs`, P4.4d: what a share's server holds,
+ * bookkeeping like `remotes`).
  */
 export const CONTENT_STORES = {
   meta: "*",
@@ -125,4 +126,5 @@ export const CONTENT_STORES = {
   md: "*",
   remotes: "*",
   versions: "*",
+  share_blobs: "*",
 } as const;

@@ -116,6 +116,25 @@ describe("createShareBlobStore (P4.3+)", () => {
     expect(down.missReason(hex)).toBe("offline");
   });
 
+  it("tells a blocked image, an ended share and a 429 apart (P4.4d-3)", async () => {
+    const hex = "c".repeat(64);
+    const json = (status: number, error: string) =>
+      new Response(JSON.stringify({ error }), {
+        status,
+        headers: { "content-type": "application/json" },
+      });
+    for (const [response, reason] of [
+      [() => json(410, "removed"), "removed"],
+      [() => json(410, "sharing_stopped"), "ended"],
+      [() => json(410, "link_reset"), "ended"],
+      [() => json(429, "rate_limited"), "rate_limited"],
+    ] as const) {
+      const share = store(server(response).fetchFn);
+      expect(await share.get(hex)).toBeNull();
+      expect(share.missReason(hex)).toBe(reason);
+    }
+  });
+
   it("runs at most two requests at once and fetches each hash once", async () => {
     let active = 0;
     let peak = 0;

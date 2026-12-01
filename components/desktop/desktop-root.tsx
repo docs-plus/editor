@@ -386,8 +386,8 @@ async function startPackaged(
     ipcBlobs,
     refs,
     desktopImages,
-    ipcVersions,
     liveAssetsModule,
+    ipcVersions,
   ] = await Promise.all([
     import("@/lib/platform/desktop/ipc-doc-store"),
     import("@/lib/platform/local-session"),
@@ -398,8 +398,8 @@ async function startPackaged(
     import("@/lib/platform/desktop/ipc-blob-store"),
     import("@/lib/assets/asset-recount"),
     import("./desktop-images"),
+    import("@/lib/assets/live-assets"),
     import("@/lib/platform/desktop/ipc-versions"),
-    import("@/lib/platform/desktop/live-assets"),
   ]);
   const hello = await bridge.invoke("app.hello", { build: bridge.build });
   if (!hello.ok) throw new Error(hello.error.code);
