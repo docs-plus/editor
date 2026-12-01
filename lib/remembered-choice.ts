@@ -55,6 +55,7 @@ export const CHOICE_SLOTS = {
   a11y: "ui",
   spellcheck: "ui",
   smartQuotes: "ui",
+  chipColor: "ui",
   rememberPlace: "ui",
   markdownPasteHint: "ui", // the one-time Markdown paste hint (P2.12)
   hints: "ui", // one-time hints seen (onboarding OB2, `lib/hints.ts`)

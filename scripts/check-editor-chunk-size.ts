@@ -151,6 +151,10 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - LK2 chips 2 (inserting chips, C8's `DOC_SCHEMA` step): +0 B
  *   (+20,639 → +20,639 B over chips 1, clean builds; earlier, over an
  *   older base, the Download chunk's hash cost 2 B). No ledger change.
+ * - LK2 chips 3 (C10 chip colour): +8 B, the `chipColor` slot in
+ *   `remembered-choice`'s `CHOICE_SLOTS`, which the editor chunk carries
+ *   (+20,639 → +20,647 B over chips 2, clean builds). Raised the ledger
+ *   by 8 B.
  * - LK3 `[[` link trigger: 140 B against its 120 B line (the second
  *   trigger string and `kind` in `slash-trigger.ts`, plus #268's review
  *   fixes: the remote-step `from`, the inline-code check on the first "[",
@@ -275,7 +279,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   bytes, and the shared chunk that joined the group with L2a leaves it
  *   again. Clean builds +22,521 → +21,590 B (feat/l2-editor).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 12_556;
+export const EDITOR_CHUNK_LEDGER_BYTES = 12_564;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

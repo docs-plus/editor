@@ -9,6 +9,30 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Smart chips: chip colour (LK2 part 2, chips 3 of 3)
+
+#### Added
+
+- **Chip colour** (search-linking §4.2a C10): one setting per device,
+  Neutral, **Blue** (the default), Green, Amber, Rose or Teal, in desktop
+  Settings › Page as a radio group of mini-chip swatches (one Tab stop;
+  the arrows move and apply it). It lives in the `tinydocy-ui` slot
+  `chipColor`, never in Yjs or an export. The boot script sets
+  `data-chip-color` on `<html>` before the first paint (none for Blue), so
+  chips never flash, and every window repaints through CSS alone. Broken
+  chips stay Neutral and dashed in every colour; increased contrast gives
+  the border and icon the text colour; forced colours ignore it all.
+- Each colour's nine contrast pairs (text on its fills, the border on the
+  page, the chip and every highlight, the icon, the focus ring, the open
+  state, increased contrast, the selection) are pinned in both themes.
+
+The boot script grows by about 130 characters in every HTML response
+(2,994 now); on the web nothing sets the slot, since only libraries have
+chips. Editor chunk group: +8 B (the `chipColor` choice slot; ledger
+raised by 8 B).
+
+**Deploy:** none.
+
 ### Desktop: backup images cleaned up
 
 #### Added
