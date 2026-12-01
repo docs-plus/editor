@@ -54,7 +54,16 @@ export async function browserGuarantee(): Promise<BrowserGuarantee> {
  * `card` (W6's storage card) replaces the plain copy when the host gives
  * one: the same promise, with usage and actions.
  */
-export function BrowserChip({ card }: { card?: ReactNode } = {}) {
+export function BrowserChip({
+  card,
+  open,
+  onOpenChange,
+}: {
+  card?: ReactNode;
+  /** Controlled by the host when it opens the card itself (W7 reminder). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+} = {}) {
   const [guarantee, setGuarantee] = useState<BrowserGuarantee | null>(null);
   useEffect(() => {
     let live = true;
@@ -67,7 +76,7 @@ export function BrowserChip({ card }: { card?: ReactNode } = {}) {
   }, []);
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger className="lw-chip" data-testid="browser-chip">
         <MonitorIcon aria-hidden="true" />
         <span>This browser</span>

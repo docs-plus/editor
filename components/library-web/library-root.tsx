@@ -72,6 +72,13 @@ import {
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { isMac } from "@/lib/shortcuts";
 
+import {
+  ExportPill,
+  ReminderPill,
+  useBackupReminder,
+  useExportAll,
+  useFirstRunNudge,
+} from "./backup-ui";
 import { BrowserChip } from "./browser-chip";
 import { LibraryProblem, type ProblemKind } from "./library-problem";
 import {
@@ -402,16 +409,9 @@ export function LibraryRoot() {
             problem === "library_deleted" ? (
               <LibraryProblem kind={problem} />
             ) : null}
-            <StorageNotices
-              storage={storage}
-              session={library.session}
-              index={library.index}
-              onOpenTrash={() =>
-                show({ kind: "place", place: { kind: "trash" } })
-              }
-            />
           </>
         }
+        onOpenTrash={() => show({ kind: "place", place: { kind: "trash" } })}
         storage={storage}
         onDeleteLibrary={(onBlocked) =>
           deleteThisLibrary(closeLibrary, onBlocked)
@@ -458,6 +458,7 @@ function Shell({
   readOnly,
   storage,
   onDeleteLibrary,
+  onOpenTrash,
 }: {
   library: Library;
   view: View;
@@ -469,9 +470,21 @@ function Shell({
   readOnly: boolean;
   storage: StorageHealth;
   onDeleteLibrary: (onBlocked: () => void) => Promise<DeleteLibraryResult>;
+  onOpenTrash: () => void;
 }) {
   const { actions, snapshot } = useLibrary();
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [cardOpen, setCardOpen] = useState(false);
+  const openCard = useCallback(() => setCardOpen(true), []);
+  // Backups (W7): the reminder pill and card, Export all and its pill.
+  const reminder = useBackupReminder(library.db);
+  const exporter = useExportAll(library.db, library.session, reminder.refresh);
+  useFirstRunNudge(
+    library.db,
+    snapshot.items.length,
+    openCard,
+    view.kind !== "doc",
+  );
 
   useEffect(() => {
     const stop = trackRegionFocus(document.body);
@@ -537,7 +550,12 @@ function Shell({
             label="My documents"
             currentPlace={place}
             header={<SidebarHead />}
-            footer={<SandboxLink />}
+            footer={
+              <>
+                <ReminderPill reminder={reminder} onOpen={openCard} />
+                <SandboxLink />
+              </>
+            }
           />
         </div>
       ) : null}
@@ -567,10 +585,39 @@ function Shell({
             {open ? entryTitle(open) : place ? placeTitle(place, snapshot) : ""}
           </span>
           <BrowserChip
-            card={<StorageCard onDeleteLibrary={() => setDeleteOpen(true)} />}
+            open={cardOpen}
+            onOpenChange={setCardOpen}
+            card={
+              <StorageCard
+                onExportAll={() => {
+                  setCardOpen(false);
+                  void exporter.start();
+                }}
+                onDeleteLibrary={() => {
+                  setCardOpen(false);
+                  setDeleteOpen(true);
+                }}
+                reminder={
+                  reminder.card
+                    ? {
+                        copy: reminder.card,
+                        onSnooze: reminder.snooze,
+                        onDontRemind: reminder.dontRemind,
+                      }
+                    : null
+                }
+              />
+            }
           />
         </header>
         {notices}
+        <StorageNotices
+          storage={storage}
+          session={library.session}
+          index={library.index}
+          onOpenTrash={onOpenTrash}
+          onExportAll={() => void exporter.start()}
+        />
         <section
           className="lw-content"
           data-region=""
@@ -588,12 +635,18 @@ function Shell({
         </section>
       </div>
       {view.kind === "doc" ? null : <StatusPill placement="shell" />}
+      <ExportPill
+        status={exporter.status}
+        onCancel={exporter.cancel}
+        onDismiss={exporter.dismiss}
+      />
       {deleteOpen ? (
         <DeleteLibraryDialog
           open={deleteOpen}
           onOpenChange={setDeleteOpen}
           documentCount={snapshot.items.length + snapshot.trashCount}
           onDelete={onDeleteLibrary}
+          onExportAll={() => void exporter.start()}
         />
       ) : null}
     </div>
