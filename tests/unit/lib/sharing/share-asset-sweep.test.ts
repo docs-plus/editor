@@ -28,6 +28,7 @@ import * as Y from "yjs";
 
 import { formatAssetRef } from "@/lib/assets/asset-ref";
 import {
+  blockAsset,
   deleteUnlinkedAsset,
   linkAsset,
 } from "@/lib/sharing/share-asset-store";
@@ -371,6 +372,61 @@ describe("the disk walk (#338 review)", () => {
       other.close();
     }
     expect(sweep(true).unlinkedAssets).toBe(2);
+  });
+});
+
+describe("blocked hashes (#357 re-review)", () => {
+  it("keeps a blocked image's row and file however long it has had no link", () => {
+    const { shareId } = seedShare(db, now);
+    const image = upload(shareId, 40);
+    blockAsset(db, image.hex, "evidence", now - 3 * GRACE);
+    // `end --preserve` dropped its links long ago.
+    unlinkedFor(image.hex, 3 * GRACE);
+    for (const at of [now, now + 2 * GRACE, now + 10 * GRACE]) {
+      expect(sweep(false, at)).toMatchObject({
+        unlinkedAssets: 0,
+        newlyUnlinked: 0,
+      });
+      expect(sweep(true, at)).toMatchObject({
+        unlinkedAssets: 0,
+        strayFiles: 0,
+      });
+    }
+    expect(
+      db.query("SELECT hash FROM assets WHERE hash = ?").get(image.hex),
+    ).toEqual({ hash: image.hex });
+    expect(existsSync(fileOf(image.hex))).toBe(true);
+  });
+
+  it("never deletes a blocked hash's stray file, nor its row through the delete helper", () => {
+    const hex = hexOf(pngBytes(41, 41));
+    mkdirSync(join(dir, hex.slice(0, 2)), { recursive: true });
+    writeFileSync(fileOf(hex), pngBytes(41, 41));
+    age(fileOf(hex), 3 * GRACE);
+    blockAsset(db, hex, "evidence", now);
+    expect(sweep(true).strayFiles).toBe(0);
+    expect(existsSync(fileOf(hex))).toBe(true);
+    let removed = false;
+    expect(
+      deleteUnlinkedAsset(
+        db,
+        hex,
+        () => true,
+        () => {
+          removed = true;
+        },
+      ),
+    ).toBe(false);
+    expect(removed).toBe(false);
+  });
+
+  it("sweeps as usual where no blocklist table exists", () => {
+    const { shareId } = seedShare(db, now);
+    const image = upload(shareId, 42);
+    unlinkedFor(image.hex, 2 * GRACE);
+    db.exec("DROP TABLE blocked_assets");
+    expect(sweep(true).unlinkedAssets).toBe(1);
+    expect(existsSync(fileOf(image.hex))).toBe(false);
   });
 });
 

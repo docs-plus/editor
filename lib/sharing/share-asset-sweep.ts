@@ -6,7 +6,10 @@ import * as Y from "yjs";
 
 import { collectAssetRefs } from "@/lib/assets/doc-asset-refs";
 import { withBusyRetry } from "@/lib/security/json-body";
-import { deleteUnlinkedAsset } from "@/lib/sharing/share-asset-store";
+import {
+  deleteUnlinkedAsset,
+  isBlockedIfTracked,
+} from "@/lib/sharing/share-asset-store";
 import { shareDocumentName } from "@/lib/sharing/share-name";
 
 /**
@@ -232,8 +235,13 @@ export function sweepShareAssets(
 
   // 3: assets with no link. Their grace starts when the sweep first sees
   // them unlinked; a dry run counts as if this run's drops had happened.
+  // Blocked hashes are never swept: their rows let a restore answer 410
+  // "removed", and block-asset removes their files itself (S-A2).
+  const blockedFilter = hasTable(db, "blocked_assets")
+    ? " WHERE hash NOT IN (SELECT hash FROM blocked_assets)"
+    : "";
   const assets = db
-    .query("SELECT hash, size, unlinked_at FROM assets")
+    .query(`SELECT hash, size, unlinked_at FROM assets${blockedFilter}`)
     .all() as { hash: string; size: number; unlinked_at: number | null }[];
   const linksOf = db.prepare(
     "SELECT share_id FROM share_assets WHERE hash = ?",
@@ -286,6 +294,7 @@ export function sweepShareAssets(
 
   // 4: the disk: files in ab/ with no row, and abandoned uploads.
   const known = db.prepare("SELECT 1 FROM assets WHERE hash = ?");
+  const blocked = (hash: string) => isBlockedIfTracked(db, hash);
   for (const prefix of entriesOf(options.dir)) {
     // `tmp/` is swept below; `quarantine/` holds `share-admin`'s evidence
     // (S-A2) and is never read, counted or touched.
@@ -306,7 +315,12 @@ export function sweepShareAssets(
       const path = join(options.dir, prefix.name, entry.name);
       const stray = () => {
         const mtime = fileMtime(path);
-        return mtime !== null && mtime < cutoff && !known.get(entry.name);
+        return (
+          mtime !== null &&
+          mtime < cutoff &&
+          !known.get(entry.name) &&
+          !blocked(entry.name)
+        );
       };
       if (!stray()) continue;
       if (!apply) {

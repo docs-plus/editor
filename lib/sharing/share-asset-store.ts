@@ -260,11 +260,21 @@ export function blockAsset(
   ).run(hash, reason, nowMs);
 }
 
+/** True when `hash` is on the blocklist; false where no blocklist exists. */
+export function isBlockedIfTracked(db: Database, hash: string): boolean {
+  const table = db
+    .query(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'blocked_assets'",
+    )
+    .get();
+  return table !== null && isAssetBlocked(db, hash);
+}
+
 /**
  * Deletes an asset no share links (the sweep, P4.4d-1b): inside one
  * immediate transaction it re-checks that no link exists and that
- * `stillStale` holds (for a row: unlinked for longer than the grace), then
- * drops the row and calls `removeFile`. A link being made holds the same
+ * `stillStale` holds (for a row: unlinked for longer than the grace) and
+ * that the hash isn't blocked, then drops the row and calls `removeFile`. A link being made holds the same
  * lock, clears `unlinked_at` and puts the file back if it is missing
  * (`linkAsset`'s `place`), so the two can't interleave. False when the
  * asset was linked or refreshed meanwhile.
@@ -280,7 +290,9 @@ export function deleteUnlinkedAsset(
       const linked =
         db.query("SELECT 1 FROM share_assets WHERE hash = ?").get(hash) !==
         null;
-      if (linked || !stillStale()) return false;
+      // A blocked hash keeps its row (and any file, which block-asset
+      // removes itself): a restore must still answer 410 "removed".
+      if (linked || isBlockedIfTracked(db, hash) || !stillStale()) return false;
       db.prepare("DELETE FROM assets WHERE hash = ?").run(hash);
       removeFile();
       return true;

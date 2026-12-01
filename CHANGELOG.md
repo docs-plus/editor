@@ -27,7 +27,9 @@ since the previous tag.
   - Only real folders and regular files: symlinks, a prefix that is a
     file or a 64-hex folder are skipped and counted, never followed, so
     nothing outside the store is deleted. `assets/quarantine/` (the
-    blocked images `share-admin` keeps as evidence) is never entered.
+    blocked images `share-admin` keeps as evidence) is never entered, and
+    a blocked hash's row and files are never swept, so a restore can still
+    answer 410 "removed".
   - Race-safe: each delete re-checks for a link inside an immediate
     transaction, the same lock an upload's link step takes, which puts
     its file back if it is gone. A delete that stays busy or fails is
