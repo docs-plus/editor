@@ -19,7 +19,8 @@ since the previous tag.
   or zip with its structure. It also gets footnotes, highlights,
   callouts, links between notes kept as text, inline tags, sanitised raw
   HTML, images found inside the import, Word `.docx` and the report.
-  - Web limits: 500 MB per import and per zip.
+  - Web limits: 500 MB per import and per zip; more than 10,000 files
+    is reported as too many. A cancel's error carries what was imported.
   - A backup with `library.json` still restores through W7's path, with
     its folders, tags, pins and views. `.tinydoc` lineage matches and a
     loose `.tinydoc`'s images from `assets/` work as before.
