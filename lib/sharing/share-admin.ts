@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -212,13 +213,22 @@ export function exportShare(
 }
 
 /** Writes `share.json`: the row without hashes, and when it was written. */
-function writeShareSummary(db: Database, shareId: string, dir: string): void {
+function writeShareSummary(
+  db: Database,
+  shareId: string,
+  dir: string,
+  overrides: Partial<ShareSummary> = {},
+): void {
   const share = getShare(db, shareId);
   if (!share) return;
   writePrivate(
     path.join(dir, SHARE_EXPORT_FILES.share),
     `${JSON.stringify(
-      { ...summarizeShare(share), exported_at: new Date().toISOString() },
+      {
+        ...summarizeShare(share),
+        ...overrides,
+        exported_at: new Date().toISOString(),
+      },
       null,
       2,
     )}\n`,
@@ -252,6 +262,16 @@ export function quarantineRoot(baseDir: string): string {
 /** The quarantine folder for one share (`end --preserve`, `restore`). */
 export function quarantineDir(baseDir: string, shareId: string): string {
   return path.join(quarantineRoot(baseDir), shareId);
+}
+
+/** Where `restore` keeps the copy it used: `exports/<id>-restored-<time>/`. */
+export function restoredCopyDir(
+  baseDir: string,
+  shareId: string,
+  at: Date = new Date(),
+): string {
+  const stamp = at.toISOString().replace(/[:.]/g, "-");
+  return path.join(baseDir, "exports", `${shareId}-restored-${stamp}`);
 }
 
 /** A timestamped folder for `export` under `baseDir/exports/`. */
@@ -321,10 +341,19 @@ export function takeDownShare(
     preserve && quarantineDir
       ? exportShare(db, shareId, quarantineDir, assetsDir)
       : null;
+  // The copy records the takedown it belongs to before the share ends
+  // (`endShare` stamps `ended_at` with this same `nowMs`), so no write after
+  // the end can fail and leave a takedown that can't be restored.
+  if (preservedAt) {
+    writeShareSummary(db, shareId, preservedAt, {
+      status: "ended",
+      ended_reason: "removed",
+      ended_at: nowMs,
+    });
+  }
   // Read before ending: ending drops the share's links.
   const hashes = shareAssetHashes(db, shareId);
   if (!endShare(db, shareId, "removed", nowMs)) return alreadyEnded();
-  if (preservedAt) writeShareSummary(db, shareId, preservedAt);
   return {
     kind: "ended",
     preservedAt,
@@ -346,10 +375,10 @@ export type RestoreResult =
  * Brings back the stored document (a share that never stored one comes
  * back empty), lifts the tombstone and reopens the share as `committed`
  * with its old tokens, so its original link works again. Its expiry clock
- * restarts now. The copy is deleted afterwards, so it can't be used twice.
- * With `assetsDir`, its preserved images come back too; blocked ones are
- * linked without their bytes (410). Shares ended any other way never come
- * back.
+ * restarts now. The copy then leaves quarantine (moved to `keepCopyAt`,
+ * or deleted without it), so it can't be used twice. With `assetsDir`, its
+ * preserved images come back too; blocked ones are linked without their
+ * bytes (410). Shares ended any other way never come back.
  */
 export function restoreShare(
   db: Database,
@@ -358,11 +387,14 @@ export function restoreShare(
   {
     assetsDir,
     blockedDir,
+    keepCopyAt,
     nowMs = Date.now(),
   }: {
     assetsDir?: string;
     /** `block-asset`'s evidence folder, to rebuild a blocked image's row. */
     blockedDir?: string;
+    /** Where the used copy goes (kept as a record); deleted when unset. */
+    keepCopyAt?: string;
     nowMs?: number;
   } = {},
 ): RestoreResult {
@@ -413,7 +445,12 @@ export function restoreShare(
         blockedDir,
       })
     : { linked: 0, blocked: 0, skipped: 0 };
-  rmSync(preserveDir, { recursive: true, force: true });
+  if (keepCopyAt) {
+    mkdirSync(path.dirname(keepCopyAt), { recursive: true, mode: 0o700 });
+    renameSync(preserveDir, keepCopyAt);
+  } else {
+    rmSync(preserveDir, { recursive: true, force: true });
+  }
   return {
     kind: "restored",
     assetsLinked: assets.linked,

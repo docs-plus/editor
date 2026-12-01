@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -20,7 +21,11 @@ import path from "node:path";
 import * as Y from "yjs";
 
 import { isTombstoned } from "@/lib/security/activity-store";
-import { digestDocument, quarantineDir } from "@/lib/sharing/share-admin";
+import {
+  digestDocument,
+  quarantineDir,
+  takeDownShare,
+} from "@/lib/sharing/share-admin";
 import { shareDocumentName } from "@/lib/sharing/share-name";
 import {
   insertShareReport,
@@ -212,8 +217,14 @@ describe("share-admin", () => {
     const kept = quarantineDir(baseDir, shareId);
     expect(run("end", shareId, "--reason", "removed", "--preserve")).toBe(0);
     expect(run("restore", shareId)).toBe(0);
-    // A restore uses its copy once.
+    // A restore uses its copy once, and keeps it as a record in exports/.
     expect(existsSync(kept)).toBe(false);
+    const records = readdirSync(path.join(baseDir, "exports"));
+    expect(records).toHaveLength(1);
+    expect(records[0].startsWith(`${shareId}-restored-`)).toBe(true);
+    expect(
+      existsSync(path.join(baseDir, "exports", records[0], "share.json")),
+    ).toBe(true);
     db.prepare('UPDATE "documents" SET data = ? WHERE name = ?').run(
       Y.encodeStateAsUpdate(new Y.Doc()),
       shareDocumentName(shareId),
@@ -238,6 +249,28 @@ describe("share-admin", () => {
     ).run(shareId);
     expect(run("end", shareId, "--reason", "removed")).toBe(0);
     expect(existsSync(kept)).toBe(false);
+  });
+
+  it("writes the takedown's ended_at into the copy before the share ends", () => {
+    const { shareId } = seedShare(db);
+    const kept = quarantineDir(baseDir, shareId);
+    const result = takeDownShare(
+      db,
+      shareId,
+      { quarantineDir: kept, preserve: true },
+      1_234_567,
+    );
+    expect(result.kind).toBe("ended");
+    const summary = JSON.parse(
+      readFileSync(path.join(kept, "share.json"), "utf8"),
+    );
+    expect(summary).toMatchObject({
+      share_id: shareId,
+      status: "ended",
+      ended_reason: "removed",
+      ended_at: 1_234_567,
+    });
+    expect(getShare(db, shareId)?.ended_at).toBe(1_234_567);
   });
 
   it("restores only from the copy made for this takedown", () => {

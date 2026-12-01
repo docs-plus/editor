@@ -198,7 +198,9 @@ bun scripts/share-admin.ts restore <share-id>
 Works only for the latest takedown of a share, made with `end --reason
 removed --preserve`, from its `quarantine/<share-id>/` copy, and only once:
 the copy's `share.json` records that takedown's `ended_at`, which must match
-the share, and the copy is deleted after a restore. A takedown without
+the share (it is written before the share ends), and after a restore the
+copy moves out of quarantine to `exports/<share-id>-restored-<time>/` as a
+record. A takedown without
 `--preserve` deletes any older copy, so a share removed for good can't come
 back from an earlier one.
 

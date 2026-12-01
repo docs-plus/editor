@@ -12,6 +12,7 @@ import {
   prepareShareAdmin,
   quarantineDir,
   quarantineRoot,
+  restoredCopyDir,
   restoreShare,
   takeDownShare,
 } from "../lib/sharing/share-admin";
@@ -261,6 +262,7 @@ export function runShareAdmin(
         {
           assetsDir,
           blockedDir: path.join(quarantineRoot(baseDir), BLOCKED_FOLDER),
+          keepCopyAt: restoredCopyDir(baseDir, shareId, new Date(nowMs)),
           nowMs,
         },
       );
