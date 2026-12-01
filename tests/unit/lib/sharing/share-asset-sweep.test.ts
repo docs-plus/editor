@@ -31,7 +31,10 @@ import {
   deleteUnlinkedAsset,
   linkAsset,
 } from "@/lib/sharing/share-asset-store";
-import { sweepShareAssets } from "@/lib/sharing/share-asset-sweep";
+import {
+  QUARANTINE_DIR,
+  sweepShareAssets,
+} from "@/lib/sharing/share-asset-sweep";
 import { shareDocumentName } from "@/lib/sharing/share-name";
 import { endShare } from "@/lib/sharing/share-store";
 import { hexOf, pngBytes } from "@/tests/helpers/share-asset-images";
@@ -308,6 +311,31 @@ describe("the disk walk (#338 review)", () => {
     expect(report.strayFiles).toBe(1);
     expect(existsSync(outside)).toBe(true);
     expect(existsSync(join(dir, "ef", hexDir))).toBe(true);
+  });
+
+  it("never touches quarantine/, the blocked images kept as evidence", () => {
+    const evidence = join(dir, QUARANTINE_DIR, "share-1");
+    mkdirSync(evidence, { recursive: true });
+    const hex = hexOf(pngBytes(25, 25));
+    // Old, hex-named, with no row: anywhere else it would be a stray.
+    for (const path of [join(dir, QUARANTINE_DIR, hex), join(evidence, hex)]) {
+      writeFileSync(path, pngBytes(25, 25));
+      age(path, 10 * GRACE);
+    }
+    const before = readdirSync(join(dir, QUARANTINE_DIR), { recursive: true })
+      .map(String)
+      .sort();
+    const dry = sweep(false);
+    const report = sweep(true);
+    expect(
+      readdirSync(join(dir, QUARANTINE_DIR), { recursive: true })
+        .map(String)
+        .sort(),
+    ).toEqual(before);
+    for (const counts of [dry, report]) {
+      expect(counts.strayFiles).toBe(0);
+      expect(counts.skippedEntries).toBe(0);
+    }
   });
 
   it("a delete that stays busy is skipped and counted; the rest of the run goes on", () => {

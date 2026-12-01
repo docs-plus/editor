@@ -31,7 +31,8 @@ import { shareDocumentName } from "@/lib/sharing/share-name";
  *    after placing a file) and `tmp/` leftovers older than the grace go.
  *    Only real folders and regular files: a symlink, a prefix that is a
  *    file or a 64-hex folder is skipped and counted, never followed, so
- *    nothing outside the store is ever deleted.
+ *    nothing outside the store is ever deleted. `quarantine/` (removed
+ *    images kept as evidence) is never entered.
  *
  * A delete that stays busy or fails is skipped and counted; the next run
  * tries again. With `apply: false` (`PURGE_MODE=dry-run`) it counts the
@@ -63,6 +64,9 @@ export type AssetSweepReport = {
   /** Deletes that stayed busy or failed; tried again tomorrow. */
   skippedDeletes: number;
 };
+
+/** `share-admin block-asset`'s evidence folder (T27, S-A2): never swept. */
+export const QUARANTINE_DIR = "quarantine";
 
 const HEX_FILE = /^[0-9a-f]{64}$/;
 const PREFIX_DIR = /^[0-9a-f]{2}$/;
@@ -283,7 +287,9 @@ export function sweepShareAssets(
   // 4: the disk: files in ab/ with no row, and abandoned uploads.
   const known = db.prepare("SELECT 1 FROM assets WHERE hash = ?");
   for (const prefix of entriesOf(options.dir)) {
-    if (prefix.name === "tmp") continue;
+    // `tmp/` is swept below; `quarantine/` holds `share-admin`'s evidence
+    // (S-A2) and is never read, counted or touched.
+    if (prefix.name === "tmp" || prefix.name === QUARANTINE_DIR) continue;
     if (!prefix.isDirectory() || !PREFIX_DIR.test(prefix.name)) {
       report.skippedEntries += 1;
       continue;
