@@ -75,6 +75,7 @@ import { subscribeChoices } from "@/lib/remembered-choice";
 import { isMac } from "@/lib/shortcuts";
 import { TEMPLATE_EVENT } from "@/lib/templates/events";
 
+import { BackupsHealth, useBackupsPill } from "./backups-health";
 import { DesktopLinkedFrom } from "./desktop-linked-from";
 import type { DesktopLinks } from "./desktop-links";
 import { DesktopTitlebar } from "./desktop-titlebar";
@@ -1275,6 +1276,8 @@ function ShellLayout({
     if (platform) document.title = windowTitle(title, platform);
   }, [platform, title]);
 
+  useBackupsPill(chrome);
+
   useNativeMenu(chrome, {
     hasDoc: view.kind === "doc",
     sidebarShown: showSidebar,
@@ -1388,6 +1391,7 @@ function ShellLayout({
                   />
                 ) : undefined
               }
+              footer={<BackupsHealth chrome={chrome} />}
             />
           </div>
         ) : null}

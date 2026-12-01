@@ -112,6 +112,7 @@ export {
   Tag as TagIcon,
   TextQuote as BlockquoteIcon,
   Trash2 as TrashIcon,
+  TriangleAlert as TriangleAlertIcon,
   Type as TypeIcon,
   Underline as UnderlineIcon,
   Undo2 as Undo2Icon,

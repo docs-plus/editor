@@ -79,6 +79,8 @@ export type BackupsDeps = {
    */
   readyFolder: () => string | null;
   markReady: (folder: string) => void;
+  /** Backups started or stopped failing: app health `backups_failing`. */
+  onProblemChange?: (problem: BackupProblem | null) => void;
   now: () => number;
   log: (event: string, fields?: Record<string, string | number>) => void;
   setTimer?: (ms: number, run: () => void) => () => void;
@@ -121,6 +123,12 @@ export function createBackups(deps: BackupsDeps) {
   let pausedDuring = false;
   /** Stems in the folder a restore just brought back (adopted next pass). */
   const adoptRequested = new Set<string>();
+  /** Tells main when backups start or stop failing (app health, plan §5.5). */
+  const setProblem = (next: BackupProblem | null) => {
+    if (next === problem) return;
+    problem = next;
+    deps.onProblemChange?.(next);
+  };
   /** Folders swept for temp files this session (the first pass only). */
   const swept = new Set<string>();
   /**
@@ -219,7 +227,7 @@ export function createBackups(deps: BackupsDeps) {
     // A pass for a folder that has since changed says nothing about the new one.
     if (mine !== generation) return result;
     if (result.ok) {
-      problem = null;
+      setProblem(null);
       heldBack = result.heldBack;
       lastBackup = result.lastBackup;
       lastBackupFolder = folder;
@@ -236,7 +244,7 @@ export function createBackups(deps: BackupsDeps) {
     } else {
       if (problem !== result.problem)
         deps.log("mirror_failed", { problem: result.problem });
-      problem = result.problem;
+      setProblem(result.problem);
     }
     return result;
   };
@@ -340,7 +348,7 @@ export function createBackups(deps: BackupsDeps) {
     folderChanged(): void {
       generation += 1;
       dirty = true;
-      problem = null;
+      setProblem(null);
       heldBack = 0;
       lastBackup = null;
       lastBackupFolder = null;

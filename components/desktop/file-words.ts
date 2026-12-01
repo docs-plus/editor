@@ -1,8 +1,10 @@
 /**
  * Words the desktop's file features share (P2.8b, P2.9b): a snapshot's
- * day and each OS's name for revealing a file. No imports, so the Settings
- * window's chunk takes them without the import and export code.
+ * day, a backup's time, why backups fail, and each OS's name for
+ * revealing a file. No runtime imports, so the Settings window's chunk
+ * takes them without the import and export code.
  */
+import type { BackupProblem } from "@/desktop/shared/ipc-contract";
 
 /** "Today", "Yesterday" or "Wed 12 Nov" for a `YYYY-MM-DD` day. */
 export function dayLabel(date: string, today: Date = new Date()): string {
@@ -29,3 +31,29 @@ export function revealLabel(userAgent: string = navigator.userAgent): string {
   if (/Windows/i.test(userAgent)) return "Show in File Explorer";
   return "Show in Files";
 }
+
+/** "today, 09:12", "yesterday, 18:40" or "Wed 12 Nov, 09:12". */
+export function backupTime(at: number, now = new Date()): string {
+  const date = new Date(at);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const day = dayLabel(
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
+    now,
+  );
+  const time = date.toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return `${/^(Today|Yesterday)$/.test(day) ? day.toLowerCase() : day}, ${time}`;
+}
+
+/** Why backups aren't being written (UX §5.1), for Settings and the footer popover. */
+export const BACKUP_PROBLEM_REASONS: Record<BackupProblem, string> = {
+  permission: "TinyDocy isn't allowed to write to this folder.",
+  disk_full: "The disk is full.",
+  missing:
+    "The folder can't be found, or it isn't the one TinyDocy was backing up to. If it's back, choose it again with Change Folder….",
+  unsafe:
+    "Its Deleted or assets folder links to somewhere else, so TinyDocy won't write there.",
+  unavailable: "TinyDocy couldn't read the library.",
+};

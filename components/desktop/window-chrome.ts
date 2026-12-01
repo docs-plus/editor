@@ -14,6 +14,7 @@
 import type { Editor, TiptapEditorHTMLElement } from "@tiptap/core";
 
 import { openShortcutSheet } from "@/components/shortcut-sheet/open-shortcut-sheet";
+import type { BackupHealth } from "@/desktop/shared/ipc-contract";
 import type {
   MenuIntent,
   MenuPageFont,
@@ -50,8 +51,15 @@ export interface WindowChrome {
   onMenuIntent(listener: (intent: MenuIntent) => void): () => void;
   onFullScreen(listener: (fullScreen: boolean) => void): () => void;
   reportMenuState(state: MenuState): void;
-  /** Opens Settings (⌘,), or brings it forward. */
-  openSettings(): void;
+  /** Opens Settings (⌘,), or brings it forward, on a pane if one is named. */
+  openSettings(pane?: "storage"): void;
+  /**
+   * The backups' app health now and whenever it changes (plan §5.5
+   * "Backups failing"); null while backups are fine. Returns unsubscribe.
+   */
+  onBackupHealth?(listener: (health: BackupHealth | null) => void): () => void;
+  /** Main picked this window for the once-a-day "Backups aren't being written" pill. */
+  onBackupsPill?(listener: () => void): () => void;
   /** Windows: pops the application menu at a point in the window. */
   popupMenu(x: number, y: number): void;
 }
