@@ -18,9 +18,8 @@ since the previous tag.
   `nodeDOM`, which scans the document's top-level blocks from the start;
   it now maps every heading to its element in one pass (nested headings
   and a repeated id still use `nodeDOM`). In the desktop app at 8 MiB,
-  typing p95 at the end of the document drops from 829 to 262 ms (spike
-  B0's scripts, interleaved with `main`). Editor chunk +85 B gz (ledger
-  line recorded).
+  typing p95 at the end of the document drops from 829 to 262 ms (interleaved runs against `main`: `docs/research/spike-evidence/b0/ld1-interleaved/`, #269). Editor chunk +85 B gz (ledger
+  line recorded; +1,153 B for the four LD1 changes together).
 
 **Deploy:** none.
 
