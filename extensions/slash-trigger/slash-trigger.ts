@@ -77,8 +77,14 @@ function typedSlash(tr: Transaction, state: EditorState): SlashState | null {
   if (!selection.empty || selection.head !== from + 1) return null;
   const $from = doc.resolve(from);
   if ($from.parent.type.name !== "paragraph") return null;
-  if (text.marks.some((mark) => mark.type.spec.code)) return null;
   const before = $from.nodeBefore;
+  // Never in inline code: the typed character, or the first "[".
+  if (
+    [...text.marks, ...((link && before?.marks) || [])].some(
+      (mark) => mark.type.spec.code,
+    )
+  )
+    return null;
   const prior = before?.isText ? before.text : "";
   if (link) {
     return /(^|\s)\[$/.test(prior ?? "")
@@ -100,11 +106,11 @@ function track(
 ): SlashState {
   const { selection, doc } = state;
   const head = selection.head;
+  const mark = prev.kind ? "[[" : "/";
   const from = tr.getMeta(ySyncPluginKey)
-    ? head - 1 - prev.query.length
+    ? head - mark.length - prev.query.length
     : tr.mapping.map(prev.from, -1);
   if (!selection.empty || from < 0 || head <= from) return CLOSED;
-  const mark = prev.kind ? "[[" : "/";
   const at = from + mark.length;
   if (head < at || head > doc.resolve(from).end()) return CLOSED;
   const query = doc.textBetween(at, head);
@@ -139,9 +145,12 @@ export const SlashTrigger = Extension.create({
             if (tr.getMeta(slashTriggerKey) || tr.getMeta("blur")) {
               return CLOSED;
             }
-            return tr.docChanged || tr.selectionSet
-              ? track(prev, tr, state)
-              : prev;
+            if (!tr.docChanged && !tr.selectionSet) return prev;
+            const next = track(prev, tr, state);
+            // A "/" typed into a "[[" query closes it and may open "/".
+            return next.open || !prev.kind
+              ? next
+              : (editor.isEditable && typedSlash(tr, state)) || next;
           },
         },
       }),

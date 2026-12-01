@@ -114,8 +114,11 @@ export class NoteMap {
     }
     const parts = from.replace(/\\/g, "/").split("/").slice(0, -1);
     for (const part of decoded.split("/")) {
-      if (part === "..") parts.pop();
-      else if (part && part !== ".") parts.push(part);
+      if (part === "..") {
+        // Above the imported folder: not one of its notes.
+        if (parts.length === 0) return null;
+        parts.pop();
+      } else if (part && part !== ".") parts.push(part);
     }
     return this.byPath.get(pathKey(parts.join("/"))) ?? null;
   }

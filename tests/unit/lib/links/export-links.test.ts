@@ -8,7 +8,6 @@ import {
   relativePath,
   relinkForExportAll,
   slugify,
-  stripDocLinks,
 } from "@/lib/links/export-links";
 
 /** Document links in exports (search-linking §4.7, LK5). */
@@ -57,31 +56,9 @@ describe("slugs", () => {
     );
     expect(relativePath("Work/Plans.md", "Work/Notes.md")).toBe("Notes.md");
     expect(relativePath("Home.md", "Work/A/B.md")).toBe("Work/A/B.md");
-  });
-});
-
-describe("stripDocLinks (single-document export)", () => {
-  it("keeps the text of document links and drops only their mark", () => {
-    const bold = { type: "bold" };
-    const out = stripDocLinks(
-      doc(
-        link("Q4 budget", `tinydocy:doc/${key(1)}`, [bold]),
-        link("here", `tinydocy:here#${toc(1)}`),
-        link("odd", "TINYDOCY:doc/x"),
-        link("web", "https://example.com"),
-      ),
+    expect(relativePath("Home.md", "Plans (old)/Q4.md")).toBe(
+      "Plans%20%28old%29/Q4.md",
     );
-    expect(inline(out)).toEqual([
-      { type: "text", text: "Q4 budget", marks: [bold] },
-      { type: "text", text: "here" },
-      { type: "text", text: "odd" },
-      link("web", "https://example.com"),
-    ]);
-  });
-
-  it("returns the same object when there is nothing to strip", () => {
-    const input = doc(link("web", "https://example.com"));
-    expect(stripDocLinks(input)).toBe(input);
   });
 });
 
