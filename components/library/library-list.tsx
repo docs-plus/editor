@@ -1084,6 +1084,13 @@ function PlaceList(props: LibraryListProps) {
             <EmptyState
               place={place}
               filtering={filtering}
+              filterText={filterText.trim()}
+              onClearFilter={() => {
+                setFilterText("");
+                setFilterTags([]);
+                setSince("any");
+                filterRef.current?.focus();
+              }}
               title={title}
               onCreate={() =>
                 actions.createDocument(
@@ -1135,12 +1142,17 @@ function PlaceList(props: LibraryListProps) {
 function EmptyState({
   place,
   filtering,
+  filterText,
+  onClearFilter,
   title,
   onCreate,
   onImport,
 }: {
   place: LibraryPlace;
   filtering: boolean;
+  /** The filter's words and operators, for "No documents match “…”." (§8). */
+  filterText: string;
+  onClearFilter: () => void;
   title: string;
   onCreate: () => void;
   /** Import… beside New Document (UX §5.2), where the host has files. */
@@ -1150,10 +1162,23 @@ function EmptyState({
     return (
       <div className="lib-empty" role="status">
         <SearchIcon aria-hidden="true" />
-        <p className="lib-empty-title">No matches</p>
+        <p className="lib-empty-title">
+          {filterText ? (
+            <>
+              No documents match “<bdi dir="auto">{filterText}</bdi>”.
+            </>
+          ) : (
+            "No documents match."
+          )}
+        </p>
         <p className="lib-empty-text">
           The filter looks at titles, tags and folders, not inside documents.
         </p>
+        <div className="lib-empty-actions">
+          <Button variant="outline" onClick={onClearFilter}>
+            Clear Filter
+          </Button>
+        </div>
       </div>
     );
   }

@@ -240,7 +240,7 @@ export function LibrarySidebar({
           onClick={() => actions.openQuickOpen()}
         >
           <SearchIcon aria-hidden="true" />
-          <span className="lib-search-label">Search by title</span>
+          <span className="lib-search-label">Search</span>
           <kbd dir="ltr">{mac ? "⌘O" : "Ctrl+O"}</kbd>
         </button>
         {header}

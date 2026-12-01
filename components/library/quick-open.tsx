@@ -1,12 +1,14 @@
 "use client";
 
 /**
- * Quick Open (⌘O / Ctrl+O; UX §4.3, search-linking §3.6–3.7, D24): titles
- * and folder names only, never document text, through the shared
- * normalizer. Empty query: the 8 most recent. No match: a Create row and
- * the sentence that says what search looks at. Enter opens, ⌘Enter opens
- * in a new tab, ⌥⌘Enter (Shift+Enter off macOS) in a new window, Esc
- * closes and returns focus.
+ * Quick Open (⌘O / Ctrl+O; UX §4.3, search-linking §3.3–3.7, §8, D24):
+ * titles, tags and folder names only, never document text, through the
+ * shared normalizer. Empty query: the 8 most recent. `tag:` and `in:`
+ * become removable chips once a space follows them, and autocomplete tag
+ * and folder names while typed; Backspace at the start removes the last
+ * chip. No match: a Create row (words only) and the sentence that says
+ * what search looks at. Enter opens, ⌘Enter opens in a new tab, ⌥⌘Enter
+ * (Shift+Enter off macOS) in a new window, Esc closes and returns focus.
  */
 import { useEffect, useId, useMemo, useState } from "react";
 
@@ -17,16 +19,98 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { FilePlusIcon, FileTextIcon } from "@/lib/icons";
+import {
+  CloseIcon,
+  FilePlusIcon,
+  FileTextIcon,
+  FolderIcon,
+  TagIcon,
+  TrashIcon,
+} from "@/lib/icons";
+import { folderPath, indexFolders } from "@/lib/library/folder-rules";
 import { openTarget } from "@/lib/library/library-keys";
-import { type Range, searchDocuments } from "@/lib/library/quick-open-search";
+import {
+  type QuickOpenLibrary,
+  type Range,
+  searchDocuments,
+} from "@/lib/library/quick-open-search";
+import { nameCollator } from "@/lib/library/tree-rows";
+import { normalizeSearchText } from "@/lib/search/normalize";
+import {
+  formatOperator,
+  type PendingOperator,
+  parseQuery,
+  pendingOperator,
+  type QueryOperator,
+  takeOperators,
+} from "@/lib/search/query";
 import { isMac } from "@/lib/shortcuts";
 
 import { useLibrary } from "./library-context";
 
 const CREATE = "\u0000create";
+const SUGGESTION = "\u0000op:";
 /** "5 documents" is said once results settle, not per keystroke. */
 const SETTLE_MS = 500;
+const SUGGESTION_LIMIT = 8;
+
+interface Suggestion {
+  readonly operator: QueryOperator;
+  /** As listed: the tag, the folder path, or Trash. */
+  readonly label: string;
+}
+
+/** Tag names, folder paths or Trash for the `tag:` / `in:` being typed. */
+export function operatorSuggestions(
+  library: QuickOpenLibrary,
+  pending: PendingOperator,
+): Suggestion[] {
+  const prefix = normalizeSearchText(pending.prefix);
+  // Names that start with what was typed first, then the rest.
+  const rank = (name: string) => {
+    const at = normalizeSearchText(name).indexOf(prefix);
+    return at < 0 ? -1 : at === 0 ? 0 : 1;
+  };
+  const pick = <T,>(items: readonly T[], name: (item: T) => string) =>
+    items
+      .map((item) => ({ item, rank: rank(name(item)) }))
+      .filter((entry) => entry.rank >= 0)
+      .sort(
+        (a, b) =>
+          a.rank - b.rank || nameCollator.compare(name(a.item), name(b.item)),
+      )
+      .slice(0, SUGGESTION_LIMIT)
+      .map((entry) => entry.item);
+  if (pending.kind === "tag") {
+    return pick(library.tags ?? [], (tag) => tag.name).map((tag) => ({
+      operator: { kind: "tag", value: tag.name },
+      label: tag.name,
+    }));
+  }
+  const folders = indexFolders(library.folders);
+  const found: Suggestion[] = pick(
+    library.folders,
+    (folder) => folder.name,
+  ).map((folder) => {
+    const names = folderPath(folders, folder.id).map((entry) => entry.name);
+    return {
+      operator: { kind: "in", value: names.join("/") },
+      label: names.join(" › "),
+    };
+  });
+  if ("trash".startsWith(prefix)) {
+    found.push({ operator: { kind: "trash" }, label: "Trash" });
+  }
+  return found;
+}
+
+function operatorLabel(operator: QueryOperator): string {
+  return operator.kind === "trash"
+    ? "In Trash"
+    : operator.kind === "tag"
+      ? `Tag: ${operator.value}`
+      : `In: ${operator.value.split("/").join(" › ")}`;
+}
 
 /** `text` with `ranges` in <mark> (bold, never colour alone). */
 export function Highlighted({
@@ -51,14 +135,26 @@ export function Highlighted({
 export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
   const { snapshot, actions, index } = useLibrary();
   const [query, setQuery] = useState("");
+  const [chips, setChips] = useState<readonly QueryOperator[]>([]);
   const [value, setValue] = useState("");
   const [spoken, setSpoken] = useState("");
   const statusId = useId();
+  const pending = pendingOperator(query);
+  // The operator being typed narrows nothing until it is picked or ended.
+  const words = pending ? query.slice(0, pending.start) : query;
+  const search = [...chips.map(formatOperator), words].join(" ");
   const results = useMemo(
-    () => searchDocuments(snapshot, query),
-    [snapshot, query],
+    () => searchDocuments(snapshot, search),
+    [snapshot, search],
   );
-  const trimmed = query.trim();
+  // Tags and folders are few: no memo needed.
+  const suggestions = pending ? operatorSuggestions(snapshot, pending) : [];
+  const trimmed = search.trim();
+  // Create only from words: a title is never "tag:finance".
+  const createTitle =
+    chips.length === 0 && parseQuery(words).operators.length === 0
+      ? words.trim()
+      : "";
   const libraryEmpty = snapshot.items.length === 0;
 
   useEffect(() => {
@@ -79,16 +175,30 @@ export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
   };
 
   const create = (target: ReturnType<typeof openTarget>) => {
-    const entry = index.create({ title: trimmed, folderId: null });
+    const entry = index.create({ title: createTitle, folderId: null });
     if (!entry) return;
     onClose(true);
     actions.open(entry.id, target);
   };
 
+  const choose = (suggestion: Suggestion) => {
+    setChips((current) => [...current, suggestion.operator]);
+    setQuery((current) => {
+      const at = pendingOperator(current)?.start ?? current.length;
+      return current.slice(0, at);
+    });
+  };
+
   const run = (selected: string, target: ReturnType<typeof openTarget>) => {
     if (selected === CREATE) create(target);
-    else if (selected) open(selected, target);
+    else if (selected.startsWith(SUGGESTION)) {
+      const suggestion = suggestions[Number(selected.slice(SUGGESTION.length))];
+      if (suggestion) choose(suggestion);
+    } else if (selected) open(selected, target);
   };
+
+  const removeChip = (at: number) =>
+    setChips((current) => current.filter((_, k) => k !== at));
 
   const mac = isMac();
   return (
@@ -120,11 +230,71 @@ export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
         >
           <CommandInput
             value={query}
-            onValueChange={setQuery}
-            placeholder="Search by title"
+            onValueChange={(next) => {
+              const taken = takeOperators(next);
+              if (taken.operators.length > 0) {
+                setChips((current) => [...current, ...taken.operators]);
+              }
+              setQuery(taken.text);
+            }}
+            onKeyDown={(event) => {
+              const input = event.currentTarget;
+              if (
+                event.key === "Backspace" &&
+                chips.length > 0 &&
+                input.selectionStart === 0 &&
+                input.selectionEnd === 0
+              ) {
+                event.preventDefault();
+                removeChip(chips.length - 1);
+              }
+            }}
+            placeholder="Search titles, tags and folders"
             aria-describedby={statusId}
           />
+          {chips.length > 0 ? (
+            <ul className="lib-chips lib-qo-chips" aria-label="Search filters">
+              {chips.map((chip, at) => (
+                <li
+                  // biome-ignore lint/suspicious/noArrayIndexKey: chips repeat
+                  key={at}
+                  className="lib-tag-chip lib-tag-chip-filter"
+                >
+                  <bdi dir="auto">{operatorLabel(chip)}</bdi>
+                  <button
+                    type="button"
+                    aria-label={`Remove filter ${formatOperator(chip)}`}
+                    onClick={() => removeChip(at)}
+                  >
+                    <CloseIcon aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           <CommandList className="lib-qo-list">
+            {suggestions.map((suggestion, at) => (
+              <CommandItem
+                key={`${SUGGESTION}${formatOperator(suggestion.operator)}`}
+                value={`${SUGGESTION}${at}`}
+                onSelect={() => choose(suggestion)}
+                className="lib-qo-row"
+              >
+                {suggestion.operator.kind === "tag" ? (
+                  <TagIcon aria-hidden="true" />
+                ) : suggestion.operator.kind === "trash" ? (
+                  <TrashIcon aria-hidden="true" />
+                ) : (
+                  <FolderIcon aria-hidden="true" />
+                )}
+                <span className="lib-qo-title">
+                  <span className="sr-only">
+                    {suggestion.operator.kind === "tag" ? "Tag " : "In "}
+                  </span>
+                  <bdi dir="auto">{suggestion.label}</bdi>
+                </span>
+              </CommandItem>
+            ))}
             {results.map((result) => (
               <CommandItem
                 key={result.id}
@@ -141,38 +311,25 @@ export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
                     />
                   </bdi>
                 </span>
-                {/* The name reads "Q4 plan, in Library › Work › Q4". */}
-                <span className="sr-only">, in </span>
-                <span className="lib-qo-path">
-                  {["Library", ...result.path].map((name, at) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: path segments repeat
-                    <span key={at}>
-                      {at > 0 ? " › " : ""}
-                      <bdi dir="auto">
-                        <Highlighted
-                          text={name}
-                          ranges={
-                            at > 0 ? (result.pathRanges[at - 1] ?? []) : []
-                          }
-                        />
-                      </bdi>
-                    </span>
-                  ))}
-                </span>
+                <ResultPlace result={result} />
               </CommandItem>
             ))}
-            {trimmed && results.length === 0 ? (
+            {trimmed && results.length === 0 && !pending ? (
               <>
-                <CommandItem
-                  value={CREATE}
-                  onSelect={() => create("current")}
-                  className="lib-qo-row"
-                >
-                  <FilePlusIcon aria-hidden="true" />
-                  <span className="lib-qo-title">
-                    Create “<bdi dir="auto">{trimmed}</bdi>”
-                  </span>
-                </CommandItem>
+                {createTitle ? (
+                  <CommandItem
+                    value={CREATE}
+                    onSelect={() => create("current")}
+                    className="lib-qo-row"
+                  >
+                    <FilePlusIcon aria-hidden="true" />
+                    <span className="lib-qo-title">
+                      Create “<bdi dir="auto">{createTitle}</bdi>”
+                    </span>
+                  </CommandItem>
+                ) : (
+                  <p className="lib-qo-note">No documents match.</p>
+                )}
                 <p className="lib-qo-note">
                   Search looks at titles, tags and folders, not inside
                   documents.
@@ -205,5 +362,57 @@ export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
         </p>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * The row's second column (§8): "In Trash", the matching tag, or the
+ * folder path. The accessible name reads "Q4 plan, tagged Finance" or
+ * "Q4 plan, in Library › Work › Q4".
+ */
+function ResultPlace({
+  result,
+}: {
+  result: ReturnType<typeof searchDocuments>[number];
+}) {
+  if (result.inTrash) {
+    return (
+      <>
+        <span className="sr-only">, </span>
+        <span className="lib-qo-path">In Trash</span>
+      </>
+    );
+  }
+  if (result.tag) {
+    return (
+      <>
+        <span className="sr-only">, </span>
+        <span className="lib-qo-path">
+          tagged{" "}
+          <bdi dir="auto">
+            <Highlighted text={result.tag.name} ranges={result.tag.ranges} />
+          </bdi>
+        </span>
+      </>
+    );
+  }
+  return (
+    <>
+      <span className="sr-only">, in </span>
+      <span className="lib-qo-path">
+        {["Library", ...result.path].map((name, at) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: path segments repeat
+          <span key={at}>
+            {at > 0 ? " › " : ""}
+            <bdi dir="auto">
+              <Highlighted
+                text={name}
+                ranges={at > 0 ? (result.pathRanges[at - 1] ?? []) : []}
+              />
+            </bdi>
+          </span>
+        ))}
+      </span>
+    </>
   );
 }
