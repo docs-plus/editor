@@ -61,3 +61,21 @@ export async function openShare(
   await expect(page.locator(".tiptap")).toBeVisible({ timeout: 20_000 });
   return page;
 }
+
+/** An owner-only call, as the sharer's device makes it (`/view-only`…). */
+export async function ownerCall(
+  httpOrigin: string,
+  appOrigin: string,
+  share: Share,
+  method: string,
+  suffix = "",
+) {
+  const response = await fetch(
+    `${httpOrigin}/api/shares/${share.id}${suffix}`,
+    {
+      method,
+      headers: { authorization: `Bearer ${share.owner}`, origin: appOrigin },
+    },
+  );
+  expect(response.ok).toBe(true);
+}

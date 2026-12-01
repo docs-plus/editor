@@ -15,7 +15,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { type SpawnedHocus, spawnHocus } from "@/tests/helpers/spawn-hocus";
 
-import { createShare, openShare } from "./helpers/share-server";
+import { createShare, openShare, ownerCall } from "./helpers/share-server";
 
 test.use({ bypassCSP: true });
 test.describe.configure({ mode: "serial" });
@@ -157,4 +157,32 @@ test("an edit link comments; a view link reads them and writes nothing", async (
   }
   await editor.context().close();
   await viewer.context().close();
+});
+
+test("an edit link on a share made view-only reads comments, with its own copy", async ({
+  browser,
+}) => {
+  const share = await createShare(httpOrigin, appOrigin);
+  await ownerCall(httpOrigin, appOrigin, share, "POST", "/view-only");
+  const page = await openShare(
+    browser,
+    hocus.url,
+    `/s/${share.id}#e=${share.e}`,
+    { viewport: { width: 1680, height: 900 } },
+  );
+  await expect(
+    page.getByText("Editing was turned off for everyone"),
+  ).toBeVisible({ timeout: 20_000 });
+  await page
+    .locator('.document-editor-wrapper[data-comments="on"]')
+    .waitFor({ state: "attached", timeout: 15_000 })
+    .catch(() => undefined);
+  // The panel says why, without asking for the edit link they hold.
+  await page.keyboard.press("Meta+Alt+Shift+KeyM");
+  const panel = page.locator("[data-comments-panel]");
+  await expect(panel).toContainText(
+    "Editing was turned off for everyone, so comments are read-only too.",
+  );
+  await expect(panel).not.toContainText("Ask for an edit link");
+  await page.context().close();
 });

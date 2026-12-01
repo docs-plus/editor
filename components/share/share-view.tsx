@@ -9,13 +9,7 @@
  */
 import type { AnyExtension } from "@tiptap/core";
 import dynamic from "next/dynamic";
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import {
   SkeletonDocument,
@@ -124,30 +118,27 @@ type CommentsMode = "on" | "readonly" | "off";
 /**
  * Comments on the `/s/` view (P4.11; comments design §6.3): on in a build
  * with `NEXT_PUBLIC_COMMENTS=on` where the server has them (`HOCUS_COMMENTS`
- * `on`, or `readonly`: read only). Mounted once the share has gone live, so
- * the role is the server's, never a guess. A view link reads them, as does
- * an edit link once the share is view-only for everyone; an edit link
- * comments. The author id is keyed by the share id (SEC-002: unrelated
- * across shares). The web keeps no `seen_sv`, so no New dot. Null: no
- * comments mounted (yet).
+ * `on`, or `readonly`: read only). Mounted once the share has gone live,
+ * so the role is the server's, never a guess. A view link reads them; an
+ * edit link comments, and once the share is view-only for everyone the
+ * session's `view_only` reason makes them read-only with their own copy
+ * (they hold an edit link: not "ask for an edit link"). The author id is
+ * keyed by the share id (SEC-002: unrelated across shares). The web keeps
+ * no `seen_sv`, so no New dot. Null: no comments mounted (yet).
  */
 export function shareCommentRole({
   build,
   server,
   role,
-  connection,
   wentLive,
 }: {
   build: boolean;
   server: CommentsMode;
   role: JoinLink["role"];
-  connection: ShareConnection;
   wentLive: boolean;
 }): "view" | "edit" | null {
   if (!build || server === "off" || !wentLive) return null;
-  const viewOnly =
-    role === "view" || (connection.kind === "live" && connection.readOnly);
-  return viewOnly ? "view" : "edit";
+  return role === "view" ? "view" : "edit";
 }
 
 /** Read inline: a module the editor chunk shares would split it. */
@@ -223,14 +214,14 @@ function LiveShare({
     share.getConnection,
     share.getConnection,
   );
-  const wentLive = useRef(false);
-  if (connection.kind === "live") wentLive.current = true;
+  // Once live, stays mounted (a later retry or pause keeps the comments).
+  const [wentLive, setWentLive] = useState(false);
+  if (connection.kind === "live" && !wentLive) setWentLive(true);
   const role = shareCommentRole({
     build: COMMENTS_BUILD,
     server: commentsMode,
     role: link.role,
-    connection,
-    wentLive: wentLive.current,
+    wentLive,
   });
   const comments = useMemo<DocumentComments | undefined>(
     () =>
