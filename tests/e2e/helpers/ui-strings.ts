@@ -312,8 +312,10 @@ export async function captureSurfaces(
   out.find = await collectStable(page, '[role="search"]');
   await closePopups(page);
 
-  const editor = new EditorPage(page);
-  await editor.openFilter();
+  // By its shortcut and role, never by a (translated) name.
+  await caretInLastParagraph(page);
+  await page.keyboard.press("ControlOrMeta+Shift+f");
+  await expect(page.locator('[role="search"]')).toBeVisible();
   await settle(page);
   out.filter = await collectStable(page, '[role="search"]');
   await closePopups(page);
@@ -323,10 +325,17 @@ export async function captureSurfaces(
   out.recentlyClosed = await collectStable(page, '[role="menu"]');
   await closePopups(page);
 
-  // Last: it leaves the editor. The consent control lives on /privacy.
+  // Last: it leaves the editor. The analytics choice lives on /privacy,
+  // right before the Contact heading; it is marked here, not in the app.
   await page.goto("/privacy");
-  await expect(page.locator("[data-analytics-choice]")).toBeVisible();
-  out.consent = await collectStable(page, "[data-analytics-choice]");
+  await page.locator("main h2", { hasText: "Contact" }).waitFor();
+  await page.evaluate(() => {
+    const contact = [...document.querySelectorAll("main h2")].find(
+      (heading) => heading.textContent === "Contact",
+    );
+    contact?.previousElementSibling?.setAttribute("data-i18n-capture", "");
+  });
+  out.consent = await collectStable(page, "[data-i18n-capture]");
 
   return out;
 }

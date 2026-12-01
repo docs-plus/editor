@@ -34,8 +34,8 @@ const pseudoLocale: Promise<unknown> | null =
     ? import("@/lib/i18n/pseudo-boot").then((boot) => boot.bootPseudoLocale())
     : null;
 
-/** True once the pseudo-locale (if any) is applied; always true in production. */
-function usePseudoLocaleReady(): boolean {
+/** True once the requested pseudo-locale is applied. */
+function usePseudoLocaleApplied(): boolean {
   // The same on the server and the client's first render: the shell shows
   // the skeleton until the tabs sync anyway.
   const [ready, setReady] = useState(pseudoLocale === null);
@@ -50,6 +50,15 @@ function usePseudoLocaleReady(): boolean {
   }, []);
   return ready;
 }
+
+/**
+ * Whether the shell may render. The flag is inlined, so a production
+ * build keeps only `() => true` and drops the hook above.
+ */
+const usePseudoLocaleReady: () => boolean =
+  process.env.NEXT_PUBLIC_PSEUDO_LOCALES === "1"
+    ? usePseudoLocaleApplied
+    : () => true;
 
 /** How long the intro waits for the collab server before showing a notice. */
 const UNREACHABLE_AFTER_MS = 10_000;

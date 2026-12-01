@@ -25,17 +25,13 @@ export function AnalyticsChoice() {
   }, []);
 
   if (!GA_MEASUREMENT_ID) {
-    return (
-      <p data-analytics-choice="">
-        Analytics is not enabled on this deployment.
-      </p>
-    );
+    return <p>Analytics is not enabled on this deployment.</p>;
   }
   if (!ready) return null;
 
   const granted = consent === "granted";
   return (
-    <div data-analytics-choice="" className="flex flex-wrap items-center gap-3">
+    <div className="flex flex-wrap items-center gap-3">
       <p>Google Analytics is {granted ? "on" : "off"} for this browser.</p>
       <Button
         size="sm"
