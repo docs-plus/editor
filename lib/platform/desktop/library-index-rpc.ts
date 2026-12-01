@@ -112,6 +112,7 @@ export type LibraryOp =
   | "searchHeadings"
   | "linkedFrom"
   | "docHeadings"
+  | "linkPeek"
   | "flush";
 
 export type LibraryCall = <K extends LibraryOp>(
@@ -511,6 +512,21 @@ export class RpcLibraryIndex implements LibraryIndex {
   /** Cross-document heading matches, Quick Open's second group (§5.2). */
   searchHeadings(query: string) {
     return this.call("searchHeadings", { query });
+  }
+
+  /**
+   * The link card's snippet and heading for a closed document (LK4, Q10):
+   * the host's `peek` (`createLinkHost`), local storage only.
+   */
+  async linkPeek(
+    id: string,
+    tocId: string | null,
+  ): Promise<{ snippet?: string; heading: string | null }> {
+    const peek = await this.call("linkPeek", { id, tocId });
+    return {
+      ...(peek.snippet !== null ? { snippet: peek.snippet } : {}),
+      heading: peek.heading,
+    };
   }
 
   /**

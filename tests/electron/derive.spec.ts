@@ -119,11 +119,24 @@ test("never-opened documents get titles, headings and Linked from", async () => 
       query: "camp",
     });
     if (!answer.ok) throw new Error(answer.error?.code);
-    return answer.value as { docId: string; text: string }[];
+    return answer.value as { docId: string; tocId: string; text: string }[];
   });
   expect(headings.map((h) => h.text).sort()).toEqual(
     Array.from({ length: TRIPS }, (_, i) => `Camp ${i + 1} checklist`),
   );
+  // The link card names a closed document's heading from the same rows
+  // (Q10), with no document load.
+  const camp = headings.find((h) => h.text === "Camp 2 checklist");
+  const peek = await page.evaluate(async (target) => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    const answer = await t.invoke("index.linkPeek", {
+      id: target?.docId,
+      tocId: target?.tocId,
+    });
+    if (!answer.ok) throw new Error(answer.error?.code);
+    return answer.value;
+  }, camp);
+  expect(peek).toMatchObject({ heading: "Camp 2 checklist" });
   // Quick Open finds a document by the title the queue derived.
   await page.keyboard.press("ControlOrMeta+o");
   await expect(page.getByRole("combobox")).toBeFocused();

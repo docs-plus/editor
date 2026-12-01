@@ -357,6 +357,34 @@ export function backlinkCount(db: SqliteDriver, linkKey: string): number {
   );
 }
 
+/**
+ * What the link card shows for a closed document (search-linking §4.5,
+ * Q10 as decided: headings come from the derived `doc_headings`, with no
+ * document load): its snippet, and the text of heading `tocId` when the
+ * link points at one. Null fields when the document or heading is gone;
+ * a trashed document still answers (the card says "In Trash").
+ */
+export function linkPeek(
+  db: SqliteDriver,
+  docId: string,
+  tocId: string | null,
+): { snippet: string | null; heading: string | null } {
+  const snippet = scalar(db, "SELECT snippet FROM docs WHERE id = ?", docId);
+  const heading = tocId
+    ? scalar(
+        db,
+        `SELECT text FROM doc_headings WHERE doc_id = ? AND toc_id = ?
+         ORDER BY ord LIMIT 1`,
+        docId,
+        tocId,
+      )
+    : undefined;
+  return {
+    snippet: typeof snippet === "string" ? snippet : null,
+    heading: typeof heading === "string" ? heading : null,
+  };
+}
+
 /** How many documents still need deriving (diagnostics, T22). */
 export function staleCount(db: SqliteDriver): number {
   return Number(

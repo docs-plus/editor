@@ -942,6 +942,11 @@ export class Library {
     return derive.backlinks(this.conn, linkKey);
   }
 
+  /** The link card's details for a closed document (LK4, Q10). */
+  linkPeek(docId: string, tocId: string | null) {
+    return derive.linkPeek(this.conn, docId, tocId);
+  }
+
   /**
    * Linked from's one read (LK4): the capped rows, how many documents
    * link here in all, and whether the rows were cut at the cap.
