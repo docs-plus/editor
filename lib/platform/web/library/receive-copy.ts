@@ -21,6 +21,7 @@ import type {
   ConvertFailure,
   WorkerConvertResult,
 } from "@/lib/import/convert-client";
+import type { ConvertedFile } from "@/lib/import/single-file";
 import {
   type CopyMessage,
   parseCopyMessage,
@@ -36,14 +37,17 @@ export type ReceiveOptions = {
   here: Window;
   /** `window.opener`: the sandbox tab, or null (opened any other way). */
   opener: Window | null;
-  /** The only origin a copy is accepted from (`sandboxOrigin()`). */
-  sandboxOrigin: string;
+  /** The only origin a copy is accepted from (`sandboxOrigin()`); null: none. */
+  sandboxOrigin: string | null;
   timeoutMs?: number;
 };
 
 /**
  * Says `ready` to the opener and calls `onCopy` with the first valid copy
- * it sends. Returns the stop function. Does nothing without an opener.
+ * it sends. Returns the stop function. Does nothing without an opener or
+ * an origin to trust. Every way it stops (a copy, the timeout, a failed
+ * post, the caller) cuts `window.opener`: this window owes the sandbox
+ * nothing more.
  */
 export function receiveCopy(
   onCopy: (copy: CopyMessage) => void,
@@ -54,13 +58,18 @@ export function receiveCopy(
     timeoutMs = RECEIVE_TIMEOUT_MS,
   }: ReceiveOptions,
 ): () => void {
-  if (!opener) return () => {};
+  if (!opener || !sandboxOrigin) return () => {};
   let done = false;
   const stop = () => {
     if (done) return;
     done = true;
     here.removeEventListener("message", onMessage);
     clearTimeout(timer);
+    try {
+      (here as { opener: Window | null }).opener = null;
+    } catch {
+      // Some browsers keep it read-only; the listener is gone anyway.
+    }
   };
   function onMessage(event: MessageEvent) {
     if (done) return;
@@ -68,12 +77,6 @@ export function receiveCopy(
     const copy = parseCopyMessage(event.data);
     if (!copy) return;
     stop();
-    // The handshake is over: this window owes the sandbox nothing more.
-    try {
-      (here as { opener: Window | null }).opener = null;
-    } catch {
-      // Some browsers keep it read-only; the listener is gone anyway.
-    }
     onCopy(copy);
   }
   const timer = setTimeout(stop, timeoutMs);
@@ -86,30 +89,54 @@ export function receiveCopy(
   return stop;
 }
 
-export type StoreCopyResult =
-  | { ok: true; id: string }
-  | { ok: false; failure: ConvertFailure | "unavailable" };
+/** A copy converted by the import path, ready to show and, after Add, store. */
+export type ReceivedCopy = { title: string; file: ConvertedFile };
+
+export type ConvertCopyResult =
+  | { ok: true; received: ReceivedCopy }
+  | { ok: false; failure: ConvertFailure };
 
 /**
- * Adds a received copy as a new document: converted off the main thread
- * by the `.tinydoc` import path, listed through the index (new id, new
- * lineage), then its content appended once.
+ * Runs a received copy through the `.tinydoc` import path (size guard,
+ * schema check, migrations, address filtering), off the main thread.
+ * Stores nothing: the dialog shows the converted document's own title,
+ * and Add stores exactly what it shows.
+ */
+export async function convertCopy(
+  copy: CopyMessage,
+  convert: (name: string, bytes: Uint8Array) => Promise<WorkerConvertResult>,
+): Promise<ConvertCopyResult> {
+  let result: WorkerConvertResult;
+  try {
+    result = await convert("copy.tinydoc", copy.bytes);
+  } catch {
+    return { ok: false, failure: "unreadable" };
+  }
+  if (!result.ok) return { ok: false, failure: result.failure };
+  return {
+    ok: true,
+    received: { title: result.file.title || copy.title, file: result.file },
+  };
+}
+
+export type StoreCopyResult =
+  | { ok: true; id: string }
+  | { ok: false; failure: "unavailable" };
+
+/**
+ * Adds a converted copy as a new document: listed through the index (new
+ * id, new lineage), then its content appended once.
  */
 export async function storeCopy({
-  copy,
+  received,
   index,
   store,
-  convert,
 }: {
-  copy: CopyMessage;
+  received: ReceivedCopy;
   index: IdbDocumentIndex;
   store: Pick<DocStore, "append">;
-  convert: (name: string, bytes: Uint8Array) => Promise<WorkerConvertResult>;
 }): Promise<StoreCopyResult> {
-  const result = await convert("copy.tinydoc", copy.bytes);
-  if (!result.ok) return { ok: false, failure: result.failure };
-  const { file } = result;
-  const title = file.title || copy.title;
+  const { title, file } = received;
   const entry = index.create({ title });
   if (!entry) return { ok: false, failure: "unavailable" };
   // The row first: an append needs it.

@@ -58,13 +58,14 @@ export function libraryReceiveUrl(here: string = location.origin): string {
 export function sandboxOrigin(
   here: string = location.origin,
   siteUrl: string = SITE_URL,
-): string {
+): string | null {
   if (!configuredLibraryOrigin()) return here;
   try {
-    return new URL(siteUrl).origin;
+    const origin = new URL(siteUrl).origin;
+    return origin === "null" ? null : origin;
   } catch {
-    // A misconfigured site URL accepts nothing rather than anything.
-    return "null";
+    // A misconfigured site URL: listen to nothing rather than anything.
+    return null;
   }
 }
 
@@ -96,8 +97,10 @@ export function parseCopyMessage(data: unknown): CopyMessage | null {
     return null;
   if (typeof message.title !== "string") return null;
   const title = message.title
+    // Control characters (C0, DEL, C1) and bidi overrides and isolates,
+    // which could make the title read as something else.
     // biome-ignore lint/suspicious/noControlCharactersInRegex: strips them
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, " ")
     .trim()
     .slice(0, MAX_COPY_TITLE);
   return { kind: "tinydoc", bytes, title };

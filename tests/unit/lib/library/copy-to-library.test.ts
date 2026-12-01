@@ -18,6 +18,7 @@ import {
 import { sendCopy } from "@/lib/library/copy-to-library";
 import { IdbDocumentIndex } from "@/lib/platform/web/library/idb-document-index";
 import {
+  convertCopy,
   receiveCopy,
   storeCopy,
 } from "@/lib/platform/web/library/receive-copy";
@@ -69,6 +70,16 @@ describe("parseCopyMessage", () => {
       parseCopyMessage({ kind: "tinydoc", bytes: copyBytes.buffer, title: "x" })
         ?.bytes.byteLength,
     ).toBe(3);
+  });
+
+  it("strips bidi overrides, isolates and C1 controls from the title", () => {
+    expect(
+      parseCopyMessage({
+        kind: "tinydoc",
+        bytes: copyBytes,
+        title: "a\u202Eb\u2066c\u0085d",
+      })?.title,
+    ).toBe("a b c d");
   });
 
   it("refuses anything else", () => {
@@ -130,6 +141,32 @@ describe("receiveCopy (the library)", () => {
     expect(here.opener).toBeNull();
     here.deliver(good, { origin: SANDBOX, source: opener });
     expect(got).toHaveLength(1);
+  });
+
+  it("cuts the opener when it stops waiting, even with no copy", async () => {
+    const here = fakeWindow(LIBRARY);
+    here.opener = fakeWindow(SANDBOX);
+    receiveCopy(() => {}, {
+      here: here as unknown as Window,
+      opener: here.opener as Window,
+      sandboxOrigin: SANDBOX,
+      timeoutMs: 5,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(here.listeners.size).toBe(0);
+    expect(here.opener).toBeNull();
+  });
+
+  it("listens to nothing without an origin to trust", () => {
+    const here = fakeWindow(LIBRARY);
+    const opener = fakeWindow(SANDBOX);
+    receiveCopy(() => {}, {
+      here: here as unknown as Window,
+      opener: opener as unknown as Window,
+      sandboxOrigin: null,
+    });
+    expect(here.listeners.size).toBe(0);
+    expect(opener.posted).toEqual([]);
   });
 
   it("does nothing without an opener", () => {
@@ -206,6 +243,7 @@ describe("sendCopy (the sandbox)", () => {
   it("accepts copies from the sandbox's origin when the library has its own", () => {
     process.env.NEXT_PUBLIC_LIBRARY_ORIGIN = LIBRARY;
     expect(sandboxOrigin(LIBRARY, `${SANDBOX}/`)).toBe(SANDBOX);
+    expect(sandboxOrigin(LIBRARY, "not a url")).toBeNull();
     delete process.env.NEXT_PUBLIC_LIBRARY_ORIGIN;
     expect(sandboxOrigin("http://localhost:3000", SANDBOX)).toBe(
       "http://localhost:3000",
@@ -213,8 +251,8 @@ describe("sendCopy (the sandbox)", () => {
   });
 });
 
-describe("storeCopy", () => {
-  it("adds the copy as a new document through the import path", async () => {
+describe("convertCopy and storeCopy", () => {
+  it("converts through the import path, shows its title, and stores it on Add", async () => {
     const library = await createFakeLibrary();
     const index = await IdbDocumentIndex.open({
       library: library.admin,
@@ -234,12 +272,20 @@ describe("storeCopy", () => {
       lineage: crypto.randomUUID(),
       schema: 0,
     });
+    const converted = await convertCopy(
+      { kind: "tinydoc", bytes, title: "Sent title" },
+      async (name, input) => convertImportFile(name, input),
+    );
+    expect(converted.ok).toBe(true);
+    if (!converted.ok) return;
+    // The dialog shows the document's own title, which Add stores.
+    expect(converted.received.title).toBe("Q4 plan");
+    expect(index.snapshot().items).toEqual([]);
     const store = library.connect();
     const result = await storeCopy({
-      copy: { kind: "tinydoc", bytes, title: "Sent title" },
+      received: converted.received,
       index,
       store,
-      convert: async (name, input) => convertImportFile(name, input),
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -255,21 +301,20 @@ describe("storeCopy", () => {
     await library.dispose();
   });
 
-  it("refuses bytes that aren't a TinyDocy document and stores nothing", async () => {
-    const library = await createFakeLibrary();
-    const index = await IdbDocumentIndex.open({
-      library: library.admin,
-      channel: null,
-    });
-    const result = await storeCopy({
-      copy: { kind: "tinydoc", bytes: new Uint8Array([1, 2, 3]), title: "x" },
-      index,
-      store: library.connect(),
-      convert: async (name, input) => convertImportFile(name, input),
-    });
-    expect(result).toEqual({ ok: false, failure: "corrupt" });
-    expect(index.snapshot().items).toEqual([]);
-    index.destroy();
-    await library.dispose();
+  it("refuses bytes that aren't a TinyDocy document, before anything is stored", async () => {
+    expect(
+      await convertCopy(
+        { kind: "tinydoc", bytes: new Uint8Array([1, 2, 3]), title: "x" },
+        async (name, input) => convertImportFile(name, input),
+      ),
+    ).toEqual({ ok: false, failure: "corrupt" });
+    expect(
+      await convertCopy(
+        { kind: "tinydoc", bytes: new Uint8Array([1]), title: "x" },
+        async () => {
+          throw new Error("worker gone");
+        },
+      ),
+    ).toEqual({ ok: false, failure: "unreadable" });
   });
 });

@@ -645,6 +645,8 @@ const TEST_STEPS = [
   // under test, so starting it counts as a test step, like dev servers.
   "Start library harness",
   "Run the library-firefox project",
+  // The web library's Copy to My documents across two origins (W9).
+  "Copy across origins",
   // CI's parallel unit tests checked against a serial run (unit-runs).
   "Unit tests (serial)",
   "Unit tests (as CI runs them)",
