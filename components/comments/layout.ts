@@ -102,6 +102,36 @@ export function markerLines(
   return lines;
 }
 
+/**
+ * Next comment (§11.5): the first open thread starting after `caret`, or
+ * for `-1` the last one starting before it; wraps around. With the caret
+ * on the start of `current` (threads can share a start), it steps by
+ * `current`'s place in `order` instead, so each of them is visited.
+ */
+export function stepFrom(
+  order: readonly string[],
+  ranges: ReadonlyMap<string, { from: number }>,
+  caret: number,
+  dir: 1 | -1,
+  current: string | null = null,
+): string | null {
+  if (!order.length) return null;
+  const here = current ? order.indexOf(current) : -1;
+  if (here >= 0 && ranges.get(order[here])?.from === caret) {
+    return order[(here + dir + order.length) % order.length];
+  }
+  const starts = order.map((tid) => ranges.get(tid)?.from ?? 0);
+  if (dir === 1) {
+    const at = starts.findIndex((from) => from > caret);
+    return order[at < 0 ? 0 : at];
+  }
+  let at = -1;
+  starts.forEach((from, index) => {
+    if (from < caret) at = index;
+  });
+  return order[at < 0 ? order.length - 1 : at];
+}
+
 /** "14:10" today, "Nov 3" this year, else "Nov 3, 2025". */
 export function formatCommentTime(at: number, now = Date.now()): string {
   const date = new Date(at);

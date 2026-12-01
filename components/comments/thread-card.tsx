@@ -1,6 +1,6 @@
 "use client";
 
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -48,6 +48,8 @@ export interface CardContext {
   goTo(tid: Id): void;
   /** The Undo pill (§9.1). */
   pill(text: string, undo?: () => void): void;
+  /** Back to the editor, when no card or list is left to focus. */
+  focusEditor(): void;
   /** Reports a reply's text, kept if the thread is deleted meanwhile. */
   replyChanged(tid: Id, body: string): void;
 }
@@ -61,6 +63,64 @@ export interface ThreadCardProps {
   ctx: CardContext;
   style?: CSSProperties;
   ref?: (node: HTMLElement | null) => void;
+}
+
+/** Focuses the card before or after `card` in its list or rail. */
+function moveFocus(card: HTMLElement, by: 1 | -1): boolean {
+  const scope = card.closest(".cm-list, .cm-rail");
+  if (!scope) return false;
+  const cards = [...scope.querySelectorAll<HTMLElement>("[data-comment-card]")];
+  const next = cards[cards.indexOf(card) + by];
+  if (!next) return false;
+  next.focus();
+  next.scrollIntoView({ block: "nearest" });
+  return true;
+}
+
+/**
+ * After E or Delete the card may leave its list (resolved, reopened in the
+ * other tab, deleted): focus moves to the next card, else the previous
+ * one, else the panel, else the editor, so J and K keep working. Picked
+ * before acting, applied once React has re-rendered.
+ */
+function keepFocusNear(card: HTMLElement, focusEditor: () => void) {
+  const scope = card.closest(".cm-list, .cm-rail");
+  const cards = scope
+    ? [...scope.querySelectorAll<HTMLElement>("[data-comment-card]")]
+    : [];
+  const at = cards.indexOf(card);
+  const near = (cards[at + 1] ?? cards[at - 1])?.dataset.commentCard;
+  const panel = card.closest<HTMLElement>("[data-comments-panel]");
+  // The list re-renders in the controller's next frame: wait a few frames
+  // for the card to leave before deciding.
+  let frames = 0;
+  const settle = () => {
+    if (card.isConnected && ++frames < 4) {
+      requestAnimationFrame(settle);
+      return;
+    }
+    if (card.isConnected) {
+      card.focus();
+      return;
+    }
+    // In the same list: the rail and the panel can both show a thread.
+    const next =
+      near &&
+      (scope?.isConnected ? scope : document).querySelector<HTMLElement>(
+        `[data-comment-card="${CSS.escape(near)}"]`,
+      );
+    if (next) next.focus();
+    else if (panel?.isConnected) panel.focus();
+    else focusEditor();
+  };
+  requestAnimationFrame(settle);
+}
+
+/** R: the reply field, once the activated card has rendered it. */
+function focusReply(card: HTMLElement) {
+  requestAnimationFrame(() => {
+    card.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+  });
 }
 
 const replyCount = (thread: Thread) => Math.max(0, thread.messages.length - 1);
@@ -255,9 +315,19 @@ export function ThreadCard({
     }
   };
 
+  /** The card a Delete started from, for where focus goes after it. */
+  const deleteFrom = useRef<HTMLElement | null>(null);
+  const askDelete = (from: Element | null) => {
+    deleteFrom.current =
+      from?.closest<HTMLElement>("[data-comment-card]") ?? null;
+    setConfirmDelete(true);
+  };
+
   const deleteThread = () => {
     setConfirmDelete(false);
+    const from = deleteFrom.current;
     const result = ctx.controller.store.deleteThread(tid);
+    if (from) keepFocusNear(from, ctx.focusEditor);
     if (result.ok) {
       ctx.pill(COMMENT_COPY.deletedPill, () =>
         ctx.controller.store.restore(result.removed),
@@ -283,6 +353,43 @@ export function ThreadCard({
         // this card and shrink the last active one between mousedown and
         // click, moving the button out from under the pointer.
         if (!active && event.target === event.currentTarget) ctx.activate(tid);
+      }}
+      onKeyDown={(event) => {
+        // Card keys (§11.5) work only with focus on the card itself, never
+        // in a field or on a button.
+        if (event.target !== event.currentTarget) return;
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        const key = event.key;
+        const handled = (() => {
+          if (key === "ArrowDown" || key === "j" || key === "J") {
+            return moveFocus(event.currentTarget, 1);
+          }
+          if (key === "ArrowUp" || key === "k" || key === "K") {
+            return moveFocus(event.currentTarget, -1);
+          }
+          if (key === "Enter") {
+            ctx.goTo(tid);
+            return true;
+          }
+          if (readOnly || !ctx.canWrite) return false;
+          if (key === "r" || key === "R") {
+            if (resolved) return false;
+            ctx.activate(tid);
+            focusReply(event.currentTarget);
+            return true;
+          }
+          if (key === "e" || key === "E") {
+            keepFocusNear(event.currentTarget, ctx.focusEditor);
+            resolve(!resolved);
+            return true;
+          }
+          if ((key === "Delete" || key === "Backspace") && canDeleteThread) {
+            askDelete(event.currentTarget);
+            return true;
+          }
+          return false;
+        })();
+        if (handled) event.preventDefault();
       }}
       onMouseDown={(event) => {
         if (!active && !(event.target as HTMLElement).closest("button")) {
@@ -377,7 +484,7 @@ export function ThreadCard({
                   size="xs"
                   variant="ghost"
                   data-comment-delete
-                  onClick={() => setConfirmDelete(true)}
+                  onClick={(event) => askDelete(event.currentTarget)}
                 >
                   {COMMENT_COPY.delete}
                 </Button>
@@ -401,8 +508,16 @@ export function ThreadCard({
           )}
         </>
       )}
-      <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <DialogContent showCloseButton={false}>
+      <Dialog
+        open={confirmDelete}
+        onOpenChange={(open) => {
+          setConfirmDelete(open);
+          if (!open) deleteFrom.current?.focus();
+        }}
+      >
+        {/* Focus is placed after the delete (`keepFocusNear`), or back on
+            the card on Cancel. */}
+        <DialogContent showCloseButton={false} finalFocus={false}>
           <DialogHeader>
             <DialogTitle>
               {deleteThreadQuestion(replies, ctx.shared)}
@@ -412,7 +527,13 @@ export function ThreadCard({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmDelete(false)}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setConfirmDelete(false);
+                deleteFrom.current?.focus();
+              }}
+            >
               {COMMENT_COPY.cancel}
             </Button>
             <Button variant="destructive" onClick={deleteThread}>

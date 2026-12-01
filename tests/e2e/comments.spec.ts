@@ -456,6 +456,332 @@ test.describe("comments UI: filters, count, Hide Comments, reading mode", () => 
   });
 });
 
+/** Runs a palette action by its label. */
+async function palette(page: Page, label: string) {
+  await page.keyboard.press("Alt+/");
+  await page.keyboard.type(label);
+  await page
+    .locator("[data-command-palette]")
+    .getByRole("option", { name: new RegExp(`^${label}`) })
+    .first()
+    .click();
+}
+
+const caretText = (page: Page, length: number) =>
+  page.evaluate((n) => {
+    const editor = window.__tiptap_editor;
+    const from = editor?.state.selection.from ?? 0;
+    return editor?.state.doc.textBetween(from, from + n);
+  }, length);
+
+test.describe("comments UI: keyboard (§11.5)", () => {
+  test.use({ viewport: { width: 1680, height: 900 } });
+
+  test("card keys: J and K, R, E, Enter and Delete", async ({ page }) => {
+    await openWithComments(page);
+    await addComment(page, "desktop app", "First");
+    await addComment(page, "some words", "Second");
+    await palette(page, "Comments");
+    const panel = page.locator(PANEL);
+    const first = panel
+      .locator("[data-comment-card]")
+      .filter({ hasText: "First" });
+    const second = panel
+      .locator("[data-comment-card]")
+      .filter({ hasText: "Second" });
+    await first.focus();
+    await page.keyboard.press("j");
+    await expect(second).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(first).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("k");
+    await expect(first).toBeFocused();
+
+    // R replies, in the thread's own field.
+    await page.keyboard.press("r");
+    const reply = first.getByRole("textbox", { name: "Reply…" });
+    await expect(reply).toBeFocused();
+    await page.keyboard.type("By keyboard");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(first).toContainText("By keyboard");
+
+    // Delete asks first.
+    await first.focus();
+    await page.keyboard.press("Delete");
+    const dialog = page.getByRole("dialog", {
+      name: "Delete this comment and its reply?",
+    });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(first).toBeVisible();
+
+    // E resolves (with the pill), Enter goes to the text.
+    await second.focus();
+    await page.keyboard.press("e");
+    await expect(page.locator("[data-comment-pill]")).toContainText(
+      "Resolved.",
+    );
+    await expect(second).toHaveCount(0);
+    // The resolved card left the list: focus moved to its neighbour, so
+    // the keys keep working.
+    await expect(first).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect
+      .poll(() => page.evaluate(() => window.__tiptap_editor?.view.hasFocus()))
+      .toBe(true);
+    expect(await caretText(page, 11)).toBe("desktop app");
+  });
+
+  test("the palette's Next and Previous comment, Comments and Hide Comments", async ({
+    page,
+  }) => {
+    await openWithComments(page);
+    await addComment(page, "desktop app", "One");
+    await addComment(page, "Third paragraph", "Two");
+    await page.evaluate(() => {
+      window.__tiptap_editor?.chain().focus().setTextSelection(2).run();
+    });
+    await palette(page, "Next comment");
+    expect(await caretText(page, 11)).toBe("desktop app");
+    await expect(page.locator(".comment-range--active")).toHaveText(
+      "desktop app",
+    );
+    await palette(page, "Next comment");
+    expect(await caretText(page, 15)).toBe("Third paragraph");
+    await palette(page, "Previous comment");
+    expect(await caretText(page, 11)).toBe("desktop app");
+    await palette(page, "Hide Comments");
+    await expect(page.locator(".comment-range")).toHaveCount(0);
+    // Hidden, the palette offers Show Comments instead.
+    await page.keyboard.press("Alt+/");
+    await page.keyboard.type("Comments");
+    const options = page
+      .locator("[data-command-palette]")
+      .getByRole("option", { name: /^(Hide|Show) Comments/ });
+    await expect(options).toHaveCount(1);
+    await expect(options).toHaveAccessibleName(/^Show Comments/);
+    await options.click();
+    await expect(page.locator(".comment-range")).toHaveCount(2);
+  });
+
+  test("card keys never act inside a field: e and r type in a reply", async ({
+    page,
+  }) => {
+    await openWithComments(page);
+    await addComment(page, "desktop app", "Keys");
+    await clickCard(page, "Keys");
+    const reply = card(page, "Keys").getByRole("textbox", { name: "Reply…" });
+    await reply.focus();
+    await page.keyboard.type("error");
+    await expect(reply).toHaveValue("error");
+    await expect(page.locator("[data-comment-pill]")).toHaveCount(0);
+    await expect(card(page, "Keys")).toBeVisible();
+  });
+
+  test("Delete by keyboard moves focus to the next card", async ({ page }) => {
+    await openWithComments(page);
+    await addComment(page, "desktop app", "Gone soon");
+    await addComment(page, "some words", "Stays");
+    await palette(page, "Comments");
+    const panel = page.locator(PANEL);
+    const gone = panel
+      .locator("[data-comment-card]")
+      .filter({ hasText: "Gone soon" });
+    const stays = panel
+      .locator("[data-comment-card]")
+      .filter({ hasText: "Stays" });
+    await gone.focus();
+    await page.keyboard.press("Delete");
+    await page
+      .getByRole("dialog", { name: "Delete this comment?" })
+      .getByRole("button", { name: "Delete" })
+      .click();
+    await expect(gone).toHaveCount(0);
+    await expect(stays).toBeFocused();
+  });
+});
+
+test.describe("comments UI: copy rows (§11.10)", () => {
+  test.use({ viewport: { width: 1680, height: 900 } });
+
+  test("length: the count from 1,800 and the limit at 2,000", async ({
+    page,
+  }) => {
+    await openWithComments(page);
+    await selectText(page, "desktop app");
+    await commentCommand(page);
+    const field = page.getByRole("textbox", { name: "Add a comment…" });
+    await field.fill("x".repeat(1_800));
+    await expect(page.getByText("200 characters left")).toBeVisible();
+    await field.fill("x".repeat(2_001));
+    await expect(
+      page.getByText("Comments can be up to 2,000 characters."),
+    ).toBeVisible();
+    await expect(
+      page
+        .locator("[data-comment-draft]")
+        .getByRole("button", { name: "Comment" }),
+    ).toBeDisabled();
+  });
+
+  test("the client rate limit: a seventh thread in a minute waits", async ({
+    page,
+  }) => {
+    await openWithComments(page);
+    for (const word of [
+      "desktop",
+      "every",
+      "document",
+      "computer",
+      "Second",
+      "words",
+    ]) {
+      await addComment(page, word, `On ${word}`);
+    }
+    await selectText(page, "Third");
+    await commentCommand(page);
+    const field = page.getByRole("textbox", { name: "Add a comment…" });
+    await field.fill("One too many");
+    await field.press("ControlOrMeta+Enter");
+    await expect(
+      page.getByText(
+        "You're commenting very fast. Wait a moment and try again.",
+      ),
+    ).toBeVisible();
+    await expect(field).toHaveValue("One too many");
+  });
+
+  test("edited and deleted replies", async ({ page }) => {
+    await openWithComments(page);
+    await addComment(page, "desktop app", "Opening");
+    await clickCard(page, "Opening");
+    const thread = card(page, "Opening");
+    const reply = thread.getByRole("textbox", { name: "Reply…" });
+    await reply.fill("A reply");
+    await reply.press("ControlOrMeta+Enter");
+    const message = thread.locator(".cm-msg").filter({ hasText: "A reply" });
+    await message.hover();
+    await message.getByRole("button", { name: "Edit" }).click();
+    const edit = thread.getByRole("textbox", { name: "Edit" });
+    await edit.fill("A better reply");
+    await edit.press("ControlOrMeta+Enter");
+    await expect(thread).toContainText("A better reply");
+    await expect(thread).toContainText("(edited)");
+    const edited = thread
+      .locator(".cm-msg")
+      .filter({ hasText: "A better reply" });
+    await edited.hover();
+    await edited.getByRole("button", { name: "Delete" }).click();
+    await expect(thread).toContainText("Reply deleted");
+  });
+
+  test("Detached after the text goes, then Re-attach to selection", async ({
+    page,
+  }) => {
+    await openWithComments(page);
+    await addComment(page, "desktop app", "Will detach");
+    await page.evaluate(() => {
+      const editor = window.__tiptap_editor;
+      if (!editor) return;
+      let from = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (from < 0 && node.isText && node.text?.includes("desktop app ")) {
+          from = pos + (node.text?.indexOf("desktop app ") ?? 0);
+        }
+      });
+      editor.commands.deleteRange({ from, to: from + 12 });
+    });
+    await palette(page, "Comments");
+    // The panel's card: once re-attached the rail shows the thread too.
+    const thread = page
+      .locator(PANEL)
+      .locator("[data-comment-card]")
+      .filter({ hasText: "Will detach" });
+    await expect(thread).toContainText("Detached", { timeout: 5_000 });
+    await expect(thread).toContainText(
+      "The text this comment was on was deleted or changed.",
+    );
+    await thread.getByText("Will detach", { exact: true }).click();
+    const reattach = thread.getByRole("button", {
+      name: "Re-attach to selection",
+    });
+    await expect(reattach).toBeDisabled();
+    await expect(reattach).toHaveAttribute(
+      "title",
+      "Select text, then re-attach.",
+    );
+    await selectText(page, "Third paragraph");
+    await expect(reattach).toBeEnabled();
+    await reattach.click();
+    await expect(page.locator(".comment-range")).toHaveText("Third paragraph");
+    await expect(thread).not.toContainText("Detached");
+  });
+
+  test("a view link reads comments and can't write them", async ({
+    page,
+    browser,
+  }) => {
+    const docId = `comments-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    await openWithComments(page, DOC, docId);
+    await addComment(page, "desktop app", "For readers");
+    const other = await browser.newContext({
+      viewport: { width: 1680, height: 900 },
+    });
+    const viewer = await other.newPage();
+    await viewer.addInitScript(() => {
+      window.__COMMENTS_TEST = "view";
+    });
+    const viewerEditor = new EditorPage(viewer);
+    await viewerEditor.goto(docId);
+    await viewerEditor.waitForSync();
+    await viewer.waitForFunction(() => window.__comments !== undefined);
+    await viewer.evaluate(() => window.__comments?.ready());
+    await expect(viewer.locator(".comment-range")).toHaveText("desktop app");
+    await palette(viewer, "Comments");
+    const panel = viewer.locator(PANEL);
+    await expect(panel).toContainText(
+      "You can read this document and its comments. Ask for an edit link to comment.",
+    );
+    const thread = panel
+      .locator("[data-comment-card]")
+      .filter({ hasText: "For readers" });
+    await expect(thread).toBeVisible();
+    await expect(thread.getByRole("button", { name: "Resolve" })).toHaveCount(
+      0,
+    );
+    await expect(thread.getByRole("textbox")).toHaveCount(0);
+    await other.close();
+  });
+
+  test("a full document refuses the 301st thread", async ({ page }) => {
+    test.setTimeout(90_000);
+    const content: JSONContent = {
+      type: "doc",
+      content: [
+        {
+          type: "heading",
+          attrs: { level: 1 },
+          content: [{ type: "text", text: "Full" }],
+        },
+        ...Array.from({ length: 301 }, (_, n) => paragraph(`Line ${n} words`)),
+      ],
+    };
+    await openWithComments(page, content);
+    expect(await page.evaluate(() => window.__comments?.seed(300))).toBe(300);
+    await selectText(page, "Line 300 words");
+    await paletteComment(page);
+    const field = page.getByRole("textbox", { name: "Add a comment…" });
+    await field.fill("One more");
+    await field.press("ControlOrMeta+Enter");
+    await expect(
+      page.getByText(
+        "This document has 300 comments, the most it can hold. Delete resolved comments to add more.",
+      ),
+    ).toBeVisible();
+  });
+});
+
 test.describe("comments UI: markers and the panel", () => {
   // The docked outline leaves less than 280 px right of the page.
   test.use({ viewport: { width: 1100, height: 800 } });

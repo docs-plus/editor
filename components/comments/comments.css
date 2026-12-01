@@ -252,6 +252,8 @@
   position: absolute;
   inset-inline: 0;
   transition: top 120ms ease-out;
+  /* Typing relays out the text, never the cards (comments design §8). */
+  contain: layout paint style;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -275,6 +277,7 @@
 
 .cm-marker {
   position: absolute;
+  contain: strict;
   display: grid;
   place-items: center;
   width: 20px;

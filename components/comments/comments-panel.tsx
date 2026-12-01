@@ -231,7 +231,11 @@ export function CommentsPanel({
         {tab === "open" && draft}
         {shown.length === 0 && !(tab === "open" && draft) ? (
           <p className="cm-empty">
-            {tab === "open" ? emptyCopy : COMMENT_COPY.emptyResolved}
+            {tab === "resolved"
+              ? COMMENT_COPY.emptyResolved
+              : threads.length
+                ? COMMENT_COPY.noOpen
+                : emptyCopy}
           </p>
         ) : (
           <ul ref={listRef} className="cm-list">

@@ -116,7 +116,10 @@ export function createRangeTracker(deps: CommentsDeps): RangeTracker {
         next = { from: range.from + shift, to: range.to + shift };
         hit.add(tid);
       } else next = mapRange(tr, range);
-      ranges.set(tid, next);
+      // Most ranges sit outside the change: keep their object.
+      if (next.from !== range.from || next.to !== range.to) {
+        ranges.set(tid, next);
+      } else next = range;
       if (!zones || zones.some((zone) => overlaps(zone, next))) hit.add(tid);
     }
     return hit;
@@ -159,7 +162,8 @@ export function createRangeTracker(deps: CommentsDeps): RangeTracker {
  * brings it back. Writes go through the store, so `canComment()` gates
  * them, and all of them leave as ONE Yjs update (`store.batch`): a paste
  * or a section move over many threads is one message, not one per thread
- * (Throttle bans bursts). Returns the threads re-anchored.
+ * (Throttle bans bursts). Returns the threads re-anchored; `verified`
+ * collects those whose anchors already resolve to their tracked range.
  *
  * Run it before any remote change is applied: `tracker.ranges` must still
  * be the local transaction's mapping, which matches `binding` and `doc`.
@@ -171,6 +175,7 @@ export function reanchor(
   store: CommentStore,
   tracker: RangeTracker,
   tids: Iterable<Id>,
+  verified?: Set<Id>,
 ): Id[] {
   const writes: AnchorWrite[] = [];
   for (const tid of tids) {
@@ -181,7 +186,12 @@ export function reanchor(
     const mapped = tracked && textBounds(doc, tracked);
     if (!mapped || !anchors) continue;
     const current = resolvePair(deps, binding, anchors.s, anchors.e);
-    if (sameRange(current, mapped)) continue;
+    if (sameRange(current, mapped)) {
+      // Yjs agrees with the mapped range: nothing for the frame to resolve
+      // again (typing in a commented paragraph checks on every keystroke).
+      if (sameRange(tracked, mapped)) verified?.add(tid);
+      continue;
+    }
     const pair = createAnchorPair(deps, binding, mapped);
     if (pair) writes.push([tid, pair]);
   }

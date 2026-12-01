@@ -37,7 +37,7 @@ import {
   visibleRange,
 } from "./geometry";
 import { readHidden, writeHidden } from "./hidden";
-import { markerLines, placeCards, surfaceFor } from "./layout";
+import { markerLines, placeCards, stepFrom, surfaceFor } from "./layout";
 import { type CardContext, ThreadCard } from "./thread-card";
 
 import "./comments.css";
@@ -192,9 +192,12 @@ export function CommentsLayer({
   }, []);
 
   // Hidden: no highlights (the controller's layer), no rail, no markers.
+  // The pane's attribute tells the palette which of Hide and Show to offer.
   useLayoutEffect(() => {
     controller.setHidden(hidden);
-  }, [controller, hidden]);
+    wrapper?.toggleAttribute("data-comments-hidden", hidden);
+    return () => wrapper?.removeAttribute("data-comments-hidden");
+  }, [controller, hidden, wrapper]);
 
   const setActive = useCallback(
     (tid: Id | null) => {
@@ -302,8 +305,35 @@ export function CommentsLayer({
       case "comments.hide":
         setHidden(!hidden);
         break;
+      case "comments.step": {
+        const tid = stepFrom(
+          order,
+          controller.getSnapshot().ranges,
+          editor.state.selection.from,
+          request.intent.dir,
+          active,
+        );
+        if (tid) goTo(tid);
+        else if (snapshot.threads.length) showPill(COMMENT_COPY.noOpen);
+        else showPill(mac ? COMMENT_COPY.emptyOpenMac : COMMENT_COPY.emptyOpen);
+        break;
+      }
     }
-  }, [request, startDraft, openPanel, active, order, hidden, setHidden]);
+  }, [
+    request,
+    startDraft,
+    openPanel,
+    active,
+    order,
+    hidden,
+    setHidden,
+    controller,
+    editor,
+    goTo,
+    showPill,
+    mac,
+    snapshot,
+  ]);
 
   // The draft opens at the top of the panel when there is no rail.
   useEffect(() => {
@@ -464,6 +494,7 @@ export function CommentsLayer({
     hasSelection,
     activate: (tid) => setActive(tid),
     goTo,
+    focusEditor: () => view.focus(),
     pill: showPill,
     replyChanged: (tid, body) => {
       replyDrafts.current.set(tid, body);

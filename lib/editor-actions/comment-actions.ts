@@ -1,7 +1,7 @@
 import type { Editor } from "@tiptap/core";
 
 import type { AnyAction, Enabled } from "@/lib/editor-actions/types";
-import { emitUiIntent } from "@/lib/editor-actions/ui-intents";
+import { emitUiIntent, type UiIntent } from "@/lib/editor-actions/ui-intents";
 import { MessageSquarePlusIcon } from "@/lib/icons";
 
 /**
@@ -59,4 +59,56 @@ const addCommentAction: AnyAction = {
     commentGate(editor) && emitUiIntent(editor, { type: "comment.add" }),
 };
 
-export const commentActions: readonly AnyAction[] = [addCommentAction];
+/**
+ * The palette's comment views (§11.5, §11.2), offered wherever comments
+ * are mounted, view links included:
+ * the panel, Next and Previous comment (no default key), and Hide
+ * Comments. Each only asks the comments layer (P4.10) through an intent.
+ */
+/** Comments are mounted here: a view link reads them too (§6.1). */
+const commentsOn = (editor: Editor) => gates.has(editor);
+
+/**
+ * Hide Comments is on: the comments layer marks the pane, so this check
+ * needs none of its code.
+ */
+const commentsHidden = (editor: Editor) =>
+  !!editor.view.dom
+    .closest(".document-editor-wrapper")
+    ?.hasAttribute("data-comments-hidden");
+
+const view = (
+  id: string,
+  label: string,
+  intent: UiIntent,
+  shown: (editor: Editor) => boolean = commentsOn,
+): AnyAction => ({
+  id,
+  label,
+  group: "view",
+  contexts: "any",
+  mutates: false,
+  offered: (ctx) => ctx.can(id, shown),
+  enabled: () => true,
+  run: (editor) => commentsOn(editor) && emitUiIntent(editor, intent),
+});
+
+export const commentActions: readonly AnyAction[] = [
+  addCommentAction,
+  view("comment.panel", "Comments", { type: "comments.panel" }),
+  view("comment.next", "Next comment", { type: "comments.step", dir: 1 }),
+  view("comment.prev", "Previous comment", { type: "comments.step", dir: -1 }),
+  // One of the two, as the comments are: the label says what it does.
+  view(
+    "comment.hide",
+    "Hide Comments",
+    { type: "comments.hide" },
+    (editor) => commentsOn(editor) && !commentsHidden(editor),
+  ),
+  view(
+    "comment.show",
+    "Show Comments",
+    { type: "comments.hide" },
+    (editor) => commentsOn(editor) && commentsHidden(editor),
+  ),
+];

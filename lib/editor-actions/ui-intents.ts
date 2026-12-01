@@ -34,7 +34,12 @@ export type UiIntent =
    */
   | { type: "comments.panel" }
   /** Hide Comments, or show them again (§11.2): this window only. */
-  | { type: "comments.hide" };
+  | { type: "comments.hide" }
+  /**
+   * Next (1) or previous (-1) comment (§11.5): the caret to that thread's
+   * start, which becomes active.
+   */
+  | { type: "comments.step"; dir: 1 | -1 };
 
 /**
  * Return `true` only for an intent this listener handled. D1, D2 and E all

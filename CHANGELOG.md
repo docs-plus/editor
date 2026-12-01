@@ -9,6 +9,46 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Comments UI, part 3: keyboard, palette and copy rows (P4.10)
+
+#### Added
+
+- **Keyboard (dark, comments design §11.5):** on a focused card, ↑ / ↓
+  or J / K move between threads, R replies in the thread's own field, E
+  resolves or reopens, Enter puts the caret at the range's start with
+  its line at the top, and Delete asks before deleting the thread. Keys
+  never act while focus is in a field or on a button. After E or a
+  Delete the card can leave its list; focus moves to the next card (else
+  the previous one, the panel or the editor), so J and K keep working.
+- **Palette:** "Comments" (the panel), "Next comment" and "Previous
+  comment" (the caret to the next or previous thread's start, wrapping,
+  no default key) and "Hide Comments" or, while hidden, "Show Comments",
+  offered wherever comments are
+  mounted, view links included (they read comments). Registry stubs in
+  the editor chunk: +192 B gz (ledger line recorded).
+- **Copy rows:** e2e cases for the length count and limit, the client
+  rate limit, "(edited)" and "Reply deleted", Detached with Re-attach to
+  selection (disabled with "Select text, then re-attach." until there is
+  one), a view link's read-only panel ("You can read this document and
+  its comments. Ask for an edit link to comment."), and the 300-thread
+  cap.
+
+#### Changed
+
+- **Typing with comments costs less:** after a keystroke in a commented
+  paragraph, a thread the re-anchor check finds unchanged is no longer
+  resolved from Yjs a second time in the next frame, local typing
+  schedules no frame, ranges outside a change keep their objects, and
+  rail cards and markers are layout-contained.
+- **The comments typing case moves** from `performance.spec.ts` to its
+  own `tests/e2e/comments-perf.spec.ts` (still opt-in with
+  `PERF_COMMENTS=1`), typing with the whole comments UI mounted, on 500
+  headings rather than §8's 1,000, which is over the 2 MiB document cap
+  every Hocus runs with. The typing trial is shared from
+  `tests/e2e/helpers/typing-trial.ts`.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
 ### Markdown paste: closing parentheses after a URL
 
 #### Fixed
