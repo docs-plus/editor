@@ -61,8 +61,13 @@ since the previous tag.
   `@tiptap/markdown` parses each one with a `DOMParser`, and any inline
   HTML moves the parse to the main thread: 3,900 list items of
   `<b><b><b><b>` (58.5 KB) froze the tab for 145 ms in Chromium. Each tag
-  now costs `MARKDOWN_PASTE_TAG_COST` (700), so at most about 1,430 are
-  parsed (22 ms); the specs still convert (at most 69% of the cap).
+  now costs `MARKDOWN_PASTE_TAG_COST` (700), comments (`<!-->`),
+  declarations and processing instructions included, and the paste worker
+  answers plain text past 1,000 exact HTML tokens
+  (`MARKDOWN_PASTE_MAX_HTML_TOKENS`). The specs still convert (at most
+  69% of the cap).
+- **Markdown paste:** inline HTML in a table cell pasted as literal text:
+  the worker's HTML check never looked inside cells. It does now.
 
 ### Markdown paste cost: room for long specs
 
