@@ -10,7 +10,9 @@ import { StorageCallError } from "@/desktop/storage/client";
 const A = 1;
 const B = 2;
 
-function setup(opts: { windowDocs?: Record<number, string> } = {}) {
+function setup(
+  opts: { windowDocs?: Record<number, string>; shared?: boolean } = {},
+) {
   const registry = new OpenDocRegistry();
   const calls: Array<{ op: string; args: unknown }> = [];
   const focused: number[] = [];
@@ -32,6 +34,8 @@ function setup(opts: { windowDocs?: Record<number, string> } = {}) {
         return { snapshot: null, updates: [], maxSeq: 0, schema: 0 };
       case "append":
         return 7;
+      case "getRemote":
+        return opts.shared ? { docId, status: "live" } : null;
       case "compact":
         return { foreign: null };
       case "createDoc":
@@ -176,6 +180,22 @@ describe("doc-handlers", () => {
       op: "append",
       args: { docId, owner: "w1", record },
     });
+  });
+
+  test("server updates (`remote`) are stored only for a shared document", async () => {
+    const remote = { origin: "remote", update: new Uint8Array([1]) };
+    const local = setup();
+    await local.handlers["doc.open"](A, { docId });
+    expect(
+      await local.handlers["doc.append"](A, { docId, record: remote }),
+    ).toMatchObject({ ok: false, error: { code: "forbidden" } });
+    expect(local.calls.some((c) => c.op === "append")).toBe(false);
+
+    const shared = setup({ shared: true });
+    await shared.handlers["doc.open"](A, { docId });
+    expect(
+      await shared.handlers["doc.append"](A, { docId, record: remote }),
+    ).toEqual({ ok: true, value: 7 });
   });
 
   test("close releases the claim, so another window can open it", async () => {

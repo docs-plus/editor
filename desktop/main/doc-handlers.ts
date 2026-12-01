@@ -392,6 +392,12 @@ function createRawHandlers(
     "doc.append": typed("doc.append", async (windowId, { docId, record }) => {
       const refused = requireHolder(docId, windowId);
       if (refused) return refused;
+      // Server updates belong only to a document that has a share.
+      if (
+        record.origin === "remote" &&
+        (await call("getRemote", { docId }).catch(() => null)) === null
+      )
+        return fail("forbidden");
       return forward(() =>
         call("append", { docId, owner: ownerOf(windowId), record }),
       );
