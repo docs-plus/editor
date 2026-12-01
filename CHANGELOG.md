@@ -9,6 +9,70 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: File › Send a Copy and Print
+
+#### Added
+
+- **File › Send a Copy ▸** (details spec §8.1, UX §2.4): Markdown…, Web
+  Page…, TinyDocy Document…, Copy as Markdown and, on macOS, Share…, the
+  same actions as the document's ⋯ › Send a Copy ▸, for the document on
+  screen. **File › Print…** on ⌘P / Ctrl+P (the HIG's key; UX §4.6 kept
+  it free) prints once every image has loaded. Both are disabled while
+  the window shows a list instead of a document; Send a Copy also needs
+  the window's file actions. ⋯ › Print… now shows ⌘P on desktop too.
+- **Tests:** the menu per OS (labels, order, accelerator, enablement),
+  the intents in the window, and the `electron` spec
+  `file-send-copy.spec.ts`.
+
+### Menus follow the page's direction
+
+#### Fixed
+
+- **Right-to-left menus:** in a right-to-left page (or inside a
+  right-to-left block), menu submenus open to the left, ← opens them and
+  → closes them, and the menu itself reads right to left. Every menu built
+  on the shared dropdown gets it (⋯ › Appearance, Page width, Download;
+  Insert › Diagram; Remove a format; the bubble's Turn into).
+
+### Restore with deleted comments (P4.11, C8)
+
+#### Added
+
+- **"Also bring back deleted comments (4)"** in Version History (dark,
+  with comments): shown only when the chosen version has comments the
+  document lacks now, off by default. Ticked, Restore This Version also
+  sets those comment keys again. It only adds: a key that exists now (an
+  edit, a "Reply deleted" marker, a newer resolve) is never overwritten,
+  only entries that pass the validator's per-entry check come back, no
+  reply comes back without its thread, and nothing comes back past the
+  comment caps (the pill says so). Only where the person may comment.
+- **Who and how many:** a thread someone else wrote comes back only for
+  the sharer or a Local document's owner (as for delete), so a restore
+  can't undo a moderation delete or a takedown; the dialog says how many
+  of those stay deleted. On a live share at most the server's
+  per-minute numbers come back (10 threads, 40 comments, newest first;
+  a longer thread comes back with its newest comments), so a restore
+  alone stays within them; comments posted in the same minute still
+  count, so the share may pause briefly on `comment_rate` and recover.
+- **One undoable step:** the comments come back in the restore's own
+  undo step, so ⌘Z and the pill's Undo take back the text and the
+  comments together.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
+### Presence on phones (M26)
+
+#### Added
+
+- **Phones (dark, with presence):** below 768 px the avatar row collapses
+  to one avatar and a count ("+2"), a 44 px target that opens the People
+  list as a bottom sheet: "Names aren't verified.", you first, and 44 px
+  Go to buttons; Go to closes the sheet and scrolls to that person's
+  caret. Wider windows keep the row and popover. The toolbar still never
+  subscribes to presence.
+
+**Deploy:** none (presence stays off: `NEXT_PUBLIC_PRESENCE` is unset).
+
 ### Tests: the web library on WebKit and Firefox in every pull request (Q7)
 
 #### Added
@@ -23,215 +87,27 @@ since the previous tag.
 - "dropping on Pinned pins, on Trash trashes" is `fixme` on WebKit: the
   drop on Trash never lands there (#374).
 
-### Tests: performance trend reports (Q15)
+### P4.4d-3 images in the web share view
 
 #### Added
 
-- Green pushes to `main` upload the perf specs' JSON reports
-  (`perf-reports-*`, kept 90 days); the page-engine and image-encoder perf
-  specs now write one too.
-- `.github/workflows/perf-trend.yml` (weekly, or by hand) and
-  `scripts/perf-trend.ts`: each perf metric's history in the job summary,
-  with drift flagged when the recent median is more than 15% above the
-  baseline, and one `perf-drift` issue opened or updated. Non-blocking:
-  nothing waits on it, and the report job holds a read-only token.
-
-### Tests: golden desktop libraries for every format (Q11)
-
-#### Added
-
-- `scripts/fixtures/make-golden-library.ts --format <n> [--release <tag>]`
-  writes a small desktop library as a release at format `n` holds one (20
-  documents, folders, tags, one comment thread, 3 images, a `.tinydoc`
-  export and a manifest); `--manifest-only` writes the manifest for a
-  golden an older release made. Committed in `tests/fixtures/libraries/`:
-  `1-unreleased`, `2-v0.3.0` (written by v0.3.0's own engine) and
-  `3-unreleased`.
-- `tests/unit/desktop/storage/golden-libraries.test.ts` opens each with
-  the current engine on every pull request: it upgrades to the current
-  format with every document, folder, tag, image and thread the manifest
-  records, no `docs` row lacks a `link_key`, and the `.tinydoc` reads back
-  unchanged. Released goldens are pinned by sha256. A format without a
-  golden fails it, so format 4 (T25) adds its golden with `--format 4`.
-
-### Added
-
-- `scripts/fixtures/make-golden-library.ts --format <n>` writes a small
-  desktop library as a release at format `n` holds one (20 documents,
-  folders, tags, one comment thread, 3 images, a `.tinydoc` export and a
-  manifest). Goldens for formats 1–3 are committed in
-  `tests/fixtures/libraries/` (about 580 KB).
-- `tests/unit/desktop/storage/golden-libraries.test.ts` opens each with
-  the current engine on every pull request: it upgrades to the current
-  format with every document, folder, tag, image and thread the manifest
-  records, no `docs` row lacks a `link_key`, and the `.tinydoc` reads back
-  unchanged. A format without a golden fails it, so format 4 (T25) adds
-  its golden with `--format 4`.
-
-### Tests: Linux visual baselines and the update-snapshots workflow (Q9)
-
-#### Added
-
-- `tests/e2e/visual-baselines.spec.ts`: stored screenshots, Linux
-  Chromium only. The classic page (light and dark, desktop and phone,
-  pixel-identical) and every page style at every width (threshold 0.2,
-  50 pixels), 20 images in all. No images are committed yet, so it skips;
-  the first set follows from the workflow below, run on `main`. Once the
-  folder exists, a missing image fails. The Playwright shards and the
-  update workflow run on `ubuntu-24.04`, pinned.
-- `.github/workflows/update-snapshots.yml` (Actions → Update visual
-  baselines): run by hand on a branch, it writes the baselines on
-  ubuntu-24.04 and uploads them as the `visual-baselines` artifact for
-  the author to commit. Read-only token, no secrets, never pushes.
-- `tests/unit/ci/update-snapshots-workflow.test.ts` pins that, the exact
-  image names once the folder exists, and the 40-image cap;
-  `tests/TESTING.md` says how to make and update baselines.
-
-### Tests: flake quarantine (Q6) and the testing guide's new layers (Q17)
-
-#### Added
-
-- **`@quarantine`** (test strategy §1.7): a test tagged
-  `{ tag: "@quarantine" }` with an entry in `tests/quarantine.ts` (issue,
-  since, until) leaves every gating Playwright project (`grepInvert` on
-  each, and the Electron config) and runs only in the new `quarantine`
-  project. CI runs it in "Playwright quarantine (non-gating)", which never
-  fails and lists each test with its issue, its expiry and this run's
-  outcome in the job summary; with nothing quarantined it stops after
-  counting. Not a required check; the required check names are unchanged.
-- `tests/unit/ci/quarantine.test.ts` enforces the policy: every tag has an
-  entry and every entry its tag, at most 5 tests for at most 14 days, and
-  nothing on the never-quarantine list (unit, property and refusal tests,
-  the durability soaks T1–T24, the e2e soaks, the Electron quit, offline
-  and hardening specs).
-- `tests/TESTING.md`: Playwright projects, rings and the flake policy.
-
-### Languages L1a: `lazyWithMessages` and `bun run i18n:draft`
-
-The last two L1a pieces (languages design §3.7, §3.11). English is
-unchanged, and nothing visible changes on the site.
-
-#### Added
-
-- **`lazyWithMessages(ns, importer)`** (`lib/i18n/lazy-messages.ts`): a
-  lazy surface and its namespaces' messages load together, with no
-  waterfall. In English it is the importer alone. The "/" menu, palette,
-  colour panel, Insert steps, menu bodies, selection bubble and find bar
-  load through it.
-- **`bun run i18n:draft <locale>`** (`scripts/i18n/draft.ts`): writes a
-  work list of the language's missing and stale messages
-  (`.i18n-drafts/<locale>.json`, with notes, placeholders and the
-  glossary rules) for an agent to fill. `--apply` checks each text with
-  `i18n:check`'s rules and writes the good ones to `locales/<locale>`
-  for native review in a PR. `check.ts` now exports those rules
-  (`messageProblems`, `placeholderProblem`).
-
-### Menus follow the page's direction
+- **Images in the `/s/` share view retry like the desktop joiner's**
+  (image store design §5.3), dark behind `NEXT_PUBLIC_SHARES` and the
+  server's `HOCUS_ASSETS`: an image nobody has uploaded yet shows a quiet
+  "This image hasn't been shared yet" label and appears by itself once
+  its bytes arrive (the server's `asset_available`, a reconnect, or the
+  retry: 2 s up to 5 min, all waiting images together, never after
+  24 h). Images stay fetched with the share's token in `Authorization`
+  only, verified by their hash and cached in IndexedDB with a cap, as
+  P4.3+ built them. No CSP change: `img-src` already allows `blob:`.
+  When the share ends the retries stop, and cached images still show. An
+  image whose bytes fail the hash check now says "This image couldn't be
+  verified, so it isn't shown." (desktop too) instead of "not found".
 
 #### Fixed
 
-- **Right-to-left menus:** in a right-to-left page (or inside a
-  right-to-left block), menu submenus open to the left, ← opens them and
-  → closes them, and the menu itself reads right to left. Every menu built
-  on the shared dropdown gets it (⋯ › Appearance, Page width, Download;
-  Insert › Diagram; Remove a format; the bubble's Turn into).
-
-### Search SR1: operators, chips and search states
-
-#### Added
-
-- **Search operators** (search-linking §3.3, `lib/search/query.ts`):
-  `tag:finance`, `tag:"two words"`, `in:Drafts`, `in:"Work/Q4"` and
-  `in:trash` in Quick Open and the list filter. Unknown operators are
-  plain words, and the parser never throws (a 50,000-string property
-  test).
-- **Quick Open:** operators become removable chips; `tag:` and `in:`
-  autocomplete tag names, folder paths and Trash; Backspace at the start
-  removes the last chip. Words now match tag names too, and the row says
-  "tagged finance". Operators alone list documents newest-modified first.
-  A trashed document shows ("In Trash") when nothing else matches or
-  with `in:trash`. With an operator, a miss offers no Create row.
-- **List filter:** the same operators narrow the list (the Trash too). No
-  results reads "No documents match “…”." with a Clear Filter button.
-
-### Heading filter: ⌘⇧F on every keyboard layout
-
-#### Fixed
-
-- **⌘⇧F / Ctrl+Shift+F** (the heading filter) works on Persian, Arabic
-  and other non-Latin layouts: it matches the physical F key
-  (`event.code`) when the layout's letter is not Latin, as Find does. Like
-  Find's keys, it leaves other text fields, editable areas and dialogs
-  alone, works in read-only documents (reading mode, Trash, a share view),
-  and closes the bar again when pressed in the filter's own field.
-
-### Submenu chevrons point where the submenu opens
-
-#### Fixed
-
-- **Menu submenus** (⋯ › Appearance, Page width, Download; Insert ›
-  Diagram; Remove a format): the chevron follows the side the submenu
-  actually opened on, so a submenu flipped near the window edge, or
-  opened rightwards in a right-to-left page, no longer points away from
-  itself (bubble design §17, decision 7).
-
-### Brand B2: desktop app and document icons
-
-#### Added
-
-- **App icons** (brand design §2.4, PR B2): the desktop app shows the
-  TinyDocy mark instead of Electron's default icon. `bun
-  scripts/brand-assets.ts` now also writes `desktop/build/resources/`:
-  `icon.icns` (macOS, Apple's 824 px template, 32–1024 px), `icon.ico`
-  (Windows, 14 frames from 16 to 256 px, hand-tuned at 16, 20 and 24) and
-  `icons/NxN.png` (Linux, 16–512 px, plus a scalable `tinydocy.svg`
-  that the `.deb` installs), all from `lib/brand/mark.ts`. `--check`
-  covers them and also fails on a file in `brand/masters/` or
-  `desktop/build/resources/` that the script no longer writes (a write
-  run removes it).
-- **`.tinydoc` document icons:** a white page with a folded corner and the
-  app mark (`lib/brand/document-icon.ts`), as `tinydoc.icns`,
-  `tinydoc.ico` and hicolor mimetype icons. The `.deb` installs its own
-  shared-mime-info entry for `application/x-tinydoc`, so Linux file
-  managers show it instead of the generic document icon.
-- **Icon Composer layers** in `brand/masters/layer-*.svg`, for the
-  macOS 26 `.icon` bundle that is built by hand.
-
-#### Changed
-
-- `electron-builder.yml`: `directories.buildResources` is
-  `desktop/build/resources`; the `.tinydoc` association names its icon;
-  the MIME type moves from the association to `linux.mimeTypes` and the
-  deb's `fpm` inputs.
-
-### Brand B1: the mark drawn from one SVG geometry
-
-#### Changed
-
-- **New mark** (brand design §2, D34, PR B1): concept A, "Title page", an
-  amber page with a heavy title bar and two body lines, replaces the
-  font-rendered "T" in the favicon, the browser-tab icon, the Apple touch
-  icon, the PWA install icons and the share images. It is drawn from one
-  geometry module, `lib/brand/mark.ts`; `BrandMark` (Satori) and the new
-  `TinyDocyMark` (`lib/icons.tsx`) render its rectangles, so no icon
-  depends on a font any more.
-- **Browser-tab icon:** `app/icon.svg` (with a dark-mode palette) replaces
-  the 512 px PNG route `app/icon.tsx`; `/icon` is now `/icon.svg`.
-  `app/favicon.ico` carries a hand-tuned 16 px frame and a 32 px frame.
-- **In-app mark:** the site pages' header (`/about`, `/privacy`,
-  `/licenses`) and the desktop app's Settings › About show the mark.
-
-#### Added
-
-- **`bun scripts/brand-assets.ts`** writes `app/icon.svg`,
-  `app/favicon.ico`, every master in `brand/masters/` (amber, macOS dark
-  and the sandbox grey for Gate 5; square, rounded and maskable; the
-  unplated 48 grid and the 16, 20 and 24 px frames) and the press kit's
-  mark files; `--check` regenerates them in memory and fails on drift,
-  run by `tests/unit/brand/brand-assets.test.ts`. It replaces
-  `scripts/generate-favicon.tsx`.
-- Installed iOS Home Screen icons keep the old "T" until the app is
-  removed and added again; Android updates its installed icon itself.
+- A view-only share no longer shows "New changes to this document can't
+  be saved." in the editor: its bar already says View only.
 
 ### Phones M24: export, import and the share sheet on phones (dark)
 
@@ -253,6 +129,88 @@ unchanged, and nothing visible changes on the site.
   iPad, where to find it; the pill sits above the New button.
 - **Import on phones and tablets** hides Choose a folder… (no folder
   picker there) and says how to bring a folder in.
+
+### Comments on phones and tablets (M26)
+
+#### Added
+
+- **💬 Comment on phones (dark):** where the document takes comments
+  (`canComment()`), the selection cells' 🖌 Paint format cell becomes
+  💬 Comment, which opens the draft in the bottom sheet. Paint format
+  moves to the Aa sheet's new Selection section. The sandbox keeps 🖌.
+  While Paint format is armed the brush keeps its cell, so arm, select
+  and apply stay three taps; and the cell goes back to 🖌 as soon as a
+  share turns view-only.
+- **Touch tablets:** with a selection, the row's comment count button
+  becomes "💬 Comment" and opens a draft for that range; with none it
+  is the count, as on desktop. On touch both are 44 px targets.
+- **The comment sheet rides the keyboard:** on phones the sheet sits
+  on `--keyboard-inset` and fits the visual viewport, so the reply
+  field stays above the keyboard.
+
+#### Fixed
+
+- **The comment count stays off the phone bar:** it went into whichever
+  toolbar the page had, so on phones with threads it sat in the docked
+  bar. It is the row's only; phones open comments from a highlight, the
+  💬 cell or ⋯.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
+### Tests: performance trend reports (Q15)
+
+#### Added
+
+- Green pushes to `main` upload the perf specs' JSON reports
+  (`perf-reports-*`, kept 90 days); the page-engine and image-encoder perf
+  specs now write one too.
+- `.github/workflows/perf-trend.yml` (weekly, or by hand) and
+  `scripts/perf-trend.ts`: each perf metric's history in the job summary,
+  with drift flagged when the recent median is more than 15% above the
+  baseline, and one `perf-drift` issue opened or updated. Non-blocking:
+  nothing waits on it, and the report job holds a read-only token.
+
+### P2.10+: web Download includes images
+
+#### Added
+
+- **A web library document's Download carries its images** (image store
+  spec §5.4). The `.tinydoc` holds each stored image as a `TINYDOC2`
+  asset, read from the browser's image store and checked (type and
+  digest), so it imports into the desktop app with the same bytes.
+  Markdown with images downloads as a `.zip` holding `<name>.md` and
+  `<name>-images/<n>-<hex8>.<ext>`, the desktop export's layout; without
+  images it is still a plain `.md`. A Download is at most 64 MiB with its
+  images (the import cap, the `.tinydoc` counted whole): each image is
+  read once, a running total kept, and the Download stops and keeps
+  nothing as soon as it passes the cap, with a pill that says so. Images
+  the store no longer has are named in the pill. The public sandbox has
+  no image store: its Download is unchanged and still saved inside the
+  click. The pills, and the item menu's new entries, are translatable.
+- **Tests:** the Download of a library document with a stored image
+  imports into an empty desktop library with identical bytes (unit), and
+  `library-download-images.spec.ts` downloads both formats from
+  `/library` with a pasted image, on Chromium and WebKit.
+
+### Languages L1a: `lazyWithMessages` and `bun run i18n:draft`
+
+The last two L1a pieces (languages design §3.7, §3.11). English is
+unchanged, and nothing visible changes on the site.
+
+#### Added
+
+- **`lazyWithMessages(ns, importer)`** (`lib/i18n/lazy-messages.ts`): a
+  lazy surface and its namespaces' messages load together, with no
+  waterfall. In English it is the importer alone. The "/" menu, palette,
+  colour panel, Insert steps, menu bodies, selection bubble and find bar
+  load through it.
+- **`bun run i18n:draft <locale>`** (`scripts/i18n/draft.ts`): writes a
+  work list of the language's missing and stale messages
+  (`.i18n-drafts/<locale>.json`, with notes, placeholders and the
+  glossary rules) for an agent to fill. `--apply` checks each text with
+  `i18n:check`'s rules and writes the good ones to `locales/<locale>`
+  for native review in a PR. `check.ts` now exports those rules
+  (`messageProblems`, `placeholderProblem`).
 
 ### Phones M23: storage and install on phones (dark)
 
@@ -281,6 +239,173 @@ unchanged, and nothing visible changes on the site.
   iPad, or "this app" in the Home Screen app (without the deletion
   sentence until the M18 device check confirms it). Can't save adds "Stay
   in this tab until it says Saved." on phones.
+
+### Tests: golden desktop libraries for every format (Q11)
+
+#### Added
+
+- `scripts/fixtures/make-golden-library.ts --format <n> [--release <tag>]`
+  writes a small desktop library as a release at format `n` holds one (20
+  documents, folders, tags, one comment thread, 3 images, a `.tinydoc`
+  export and a manifest); `--manifest-only` writes the manifest for a
+  golden an older release made. Committed in `tests/fixtures/libraries/`:
+  `1-unreleased`, `2-v0.3.0` (written by v0.3.0's own engine),
+  `3-unreleased` and `4-unreleased` (P4.4d-2's format 4, added when wave 4
+  batch E was integrated).
+- `tests/unit/desktop/storage/golden-libraries.test.ts` opens each with
+  the current engine on every pull request: it upgrades to the current
+  format with every document, folder, tag, image and thread the manifest
+  records, no `docs` row lacks a `link_key`, and the `.tinydoc` reads back
+  unchanged. Released goldens are pinned by sha256. A format without a
+  golden fails it.
+
+### Sharing S-A2: image abuse tooling (dark)
+
+#### Added
+
+- **`share-admin assets <id> [--out DIR]`**: a share's images (full hash,
+  type, size, dimensions, upload time, blocked); `--out` writes the files
+  for review into a private folder.
+- **`share-admin block-asset <hex> --reason …`**: blocks an image's bytes
+  on every share (readers get 410 "removed", uploads get 451) and deletes
+  its file; evidence copies are kept. Logs carry an 8-character prefix.
+- **Images in takedowns:** `export` and `end --preserve` include the
+  share's images; `end` deletes the files no other share links (in one
+  transaction with the link check); `restore` brings back preserved
+  images whose bytes match their hash, and a blocked one as removed (410).
+- **Blocks hold against uploads in flight:** linking an upload re-checks
+  the blocklist under the same lock, so a block that lands mid-upload
+  answers 451 and the file never comes back. `block-asset` commits the
+  block before it copies and deletes the file, so a failed copy or a crash
+  leaves the hash blocked (a re-run finishes, and `end` never deletes a
+  blocked file meanwhile; a re-run that finds no file and no copy warns); it keeps an evidence copy in
+  `quarantine/blocked/`, and blocked bytes no longer count toward
+  `MAX_ASSET_STORE_BYTES`. `restore` rebuilds a blocked image's swept row
+  from that copy (still 410) and gives relinked rows a fresh sweep grace.
+- These alerts replace P4.4d-1b's separate asset alert counts (#338): the
+  same three counts, through the share alerts and their webhook.
+- **Alerts** for image bytes uploaded (`SHARE_ALERT_ASSET_BYTES`, 1 GiB/h),
+  uploads refused for quota (`SHARE_ALERT_QUOTA_REFUSALS`, 50/h) and
+  blocked uploads (`SHARE_ALERT_BLOCKED_HITS`, 1/h).
+
+#### Deploy
+
+None while `HOCUS_SHARES` and `HOCUS_ASSETS` are off (production).
+
+### Web library backup folder (W8), dark
+
+#### Added
+
+- **Back up to a folder…** (web library §6.3), Chromium only, behind
+  `NEXT_PUBLIC_LIBRARY` (off): the storage card picks a folder with
+  `showDirectoryPicker()`, and the library mirrors itself there in the
+  Export all layout on open, every 5 minutes and when the tab is hidden,
+  as the maintenance tab. A document is written when it changed or its
+  path moved (move, Trash, restore, folder rename), and its old files are
+  removed once `library.json` no longer lists them (a rename that only
+  changes capitals removes the old name first, as macOS and Windows match
+  names); images are written once; a run with nothing new writes nothing.
+  Import matches `library.json`'s files by exact path, then by `nameKey`
+  (case-insensitive) when only one listed file has that key, since a
+  folder there keeps the case it was made with. The handle lives in the library's `meta`; a
+  lost grant shows **Reconnect** (and "Reconnect backups" on the This
+  browser chip); a folder holding another library's backups, or files
+  that aren't ours, is refused. A healthy folder turns the backup
+  reminders off.
+
+### Comments in shares and copies (P4.11)
+
+#### Added
+
+- **Comments on desktop documents (dark):** the desktop window mounts
+  comments on a Local document (the owner's) and on a live one by its
+  share: the sharer manages every thread, an edit link comments, and a
+  view link reads them only ("You can read this document and its
+  comments. Ask for an edit link to comment."). A share turned
+  view-only is read-only for its sharer too, and so is a shared
+  document while sharing is off. Comments mount only once the share's
+  state is known (never as Local while it loads) and follow it while
+  the document is open. The author id is keyed by the document's
+  lineage, which the new `doc.lineage` channel answers (with the stored
+  share) only to the window holding the document, retried with backoff.
+- **The New dot (desktop only, comments §11.9):** a thread with a
+  message by someone else that this device hasn't seen gets a dot (and
+  "New:" in its name) until its card has been on screen for a second or
+  the thread is opened; a later reply makes it New again. The record (the
+  state vector when the document was left, and the threads still New)
+  stays on this device (`tinydocy-seen`, the latest 30 documents for 14 days, as Continue
+  keeps them; one key per document), never
+  in the document. The web has no dot.
+- **Send a copy › TinyDocy document** asks "Include comments (12)" when
+  the document has threads; unticked (the default) the copy has no
+  `comments` root and none of their text.
+- **Going live:** the consent window says "Everyone with the link will
+  see this document and its 12 comments." when it has any.
+- **Paused (comments full):** the chip's Show Comments opens the
+  Comments panel; Retry was already there.
+
+#### Changed
+
+- **Duplicate leaves comments out** (comments C7): the copy is the
+  document's text alone, cloned into a fresh state, so its bytes hold
+  no comment. A view-only share's fork of its offline edits keeps them,
+  so the edits keep their discussion. The fork has a new lineage, so
+  this device's author id there is new: as the fork's owner you can
+  still resolve or delete any thread, but can't edit your earlier
+  messages in it.
+- **Web Download (`.tinydoc`) leaves comments out**, as a copy does.
+- **Version restore** is pinned by a test to leave comments alone: it
+  writes no comment key, and a thread on text the version still has
+  stays attached.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
+### Submenu chevrons point where the submenu opens
+
+#### Fixed
+
+- **Menu submenus** (⋯ › Appearance, Page width, Download; Insert ›
+  Diagram; Remove a format): the chevron follows the side the submenu
+  actually opened on, so a submenu flipped near the window edge, or
+  opened rightwards in a right-to-left page, no longer points away from
+  itself (bubble design §17, decision 7).
+
+### P2.9b+: printing waits for images (web and desktop)
+
+#### Changed
+
+- **Print loads every image first** (image store spec §5.4, details spec
+  E6). Print…, Send a Copy › Print or Save as PDF and, on a document
+  page on the web, ⌘P / Ctrl+P turn lazy images eager, wait for image
+  views still resolving (`asset:` images whose bytes are on their way),
+  and decode every image before the print dialog opens, for at most 10 s.
+  A pill says "Loading images to print…" when the wait is noticeable;
+  an image that never arrives prints as its placeholder. One print runs
+  at a time: a second ⌘P (or a held key) during the wait joins it. The browser's
+  own File › Print starts the loads it can't wait for. The listener is in
+  the page shell (`lib/print-key.ts`), not the editor chunk.
+- **Tests:** `print-images.spec.ts` prints a document whose last image is
+  far down and served slowly, from ⌘P and from Print…; the `electron`
+  export spec prints from Send a Copy.
+
+### Tests: Linux visual baselines and the update-snapshots workflow (Q9)
+
+#### Added
+
+- `tests/e2e/visual-baselines.spec.ts`: stored screenshots, Linux
+  Chromium only. The classic page (light and dark, desktop and phone,
+  pixel-identical) and every page style at every width (threshold 0.2,
+  50 pixels), 20 images in all. No images are committed yet, so it skips;
+  the first set follows from the workflow below, run on `main`. Once the
+  folder exists, a missing image fails. The Playwright shards and the
+  update workflow run on `ubuntu-24.04`, pinned.
+- `.github/workflows/update-snapshots.yml` (Actions → Update visual
+  baselines): run by hand on a branch, it writes the baselines on
+  ubuntu-24.04 and uploads them as the `visual-baselines` artifact for
+  the author to commit. Read-only token, no secrets, never pushes.
+- `tests/unit/ci/update-snapshots-workflow.test.ts` pins that, the exact
+  image names once the folder exists, and the 40-image cap;
+  `tests/TESTING.md` says how to make and update baselines.
 
 ### Phones M21: the web library on phones and tablets (dark)
 
@@ -316,26 +441,88 @@ unchanged, and nothing visible changes on the site.
   as sheets when the host says it is on a phone; desktop never does.
   Editor chunk +0 B.
 
-### Web library backup folder (W8), dark
+### P2.8+: images in exports, and Send a Copy (desktop)
 
 #### Added
 
-- **Back up to a folder…** (web library §6.3), Chromium only, behind
-  `NEXT_PUBLIC_LIBRARY` (off): the storage card picks a folder with
-  `showDirectoryPicker()`, and the library mirrors itself there in the
-  Export all layout on open, every 5 minutes and when the tab is hidden,
-  as the maintenance tab. A document is written when it changed or its
-  path moved (move, Trash, restore, folder rename), and its old files are
-  removed once `library.json` no longer lists them (a rename that only
-  changes capitals removes the old name first, as macOS and Windows match
-  names); images are written once; a run with nothing new writes nothing.
-  Import matches `library.json`'s files by exact path, then by `nameKey`
-  (case-insensitive) when only one listed file has that key, since a
-  folder there keeps the case it was made with. The handle lives in the library's `meta`; a
-  lost grant shows **Reconnect** (and "Reconnect backups" on the This
-  browser chip); a folder holding another library's backups, or files
-  that aren't ours, is refused. A healthy folder turns the backup
-  reminders off.
+- **Exports carry their images** (image store spec §5.4). Markdown writes
+  `<name>.md` plus `<name>-images/<n>-<hex8>.<ext>` with relative links;
+  the new **Web Page (.html)** export is one file with each image as a
+  data URL, inert and making no request when opened (a CSP `<meta>` with
+  no script, no frames, no fetch and `data:` images only; a remote image
+  becomes a link; only web and mail links); `.tinydoc` files are
+  `TINYDOC2` with their assets. Main reads the bytes from the library and
+  checks every digest; images the library no longer has are named in the
+  pill. Inline `data:` images are written to the image folder too. File
+  names are fixed by the image's place and digest, so the same document
+  exports the same files. The image folder is always a new one
+  (`<name>-images-2` when the name is taken), the `.md` is written last,
+  and a failed export removes the folder it made.
+- **A size cap for single-file copies:** a `.tinydoc` (its whole file,
+  header and length fields included, as the import counts it), web page
+  or Share… whose document and images come to more than 64 MiB (the
+  import cap) is refused before any image is read, with a pill that says
+  how large it is and how far over. Markdown has no total cap: it writes
+  images one at a time, and a failed export removes the image folder it
+  made, whether an image or the `.md` failed.
+- **Importing a `.tinydoc` keeps its images:** main verifies each asset
+  (SHA-256, type, size) and the storage worker stores the good ones
+  before the document row, in the import; a damaged one is dropped and
+  shows as missing. `asset:` image refs now survive import.
+- **Send a Copy** (details spec §8.1): ⋯ › Send a Copy ▸ (and the phone
+  bar's Text format sheet in a narrow window) with Markdown, Web Page,
+  TinyDocy Document, Copy as Markdown, Print or Save as PDF, and on a Mac
+  **Share…** (the macOS Share menu with the document as a web page), and
+  the note "A copy won't get your later changes." The library's item menu
+  gains Export as Web Page…, Copy as Markdown and Share….
+- **Tests:** an export → import round trip into an empty library (same
+  refs, same bytes, one damaged asset dropped), the Markdown folder's
+  hashes and links, and the `electron` spec `export-images.spec.ts`.
+
+### Sharing: Gate 4 hardening (dark)
+
+#### Changed
+
+- **Soft per-IP cap on share connections:** an attach holds a slot of
+  `SHARE_WS_CONNECTIONS_PER_IP` from its first check, so concurrent
+  attaches can no longer overshoot it; a slot whose attempt never finishes
+  is freed after `SHARE_WS_PENDING_SECONDS` (15).
+- **One abuse line per refusal episode:** refused share HTTP requests
+  (429, refused origins, errors) log once per address and event per
+  `SHARE_ABUSE_LOG_WINDOW_SECONDS` (60), with a count of the rest.
+- **Disk watch:** below `SHARE_DISK_MIN_FREE_BYTES` (1 GiB) free on the
+  database volume, new shares answer `503 shares_full`; below
+  `SHARE_DISK_WARN_FREE_PERCENT` (10%) the hourly alert fires
+  (`SHARE_ALERT_DISK_LOW`). Checked every `SHARE_DISK_CHECK_SECONDS` (60).
+- **Throttle allowance for shares:** with sharing on, share documents get
+  their own Throttle (`SHARE_THROTTLE_MAX_ATTEMPTS` 120 per
+  `SHARE_THROTTLE_WINDOW_SECONDS` 60, `SHARE_THROTTLE_BAN_MINUTES` 5), so
+  20 readers behind one address reconnecting after a restart aren't
+  banned, and a share ban never reaches the sandbox. Ban log lines now
+  carry `scope` (`sandbox` or `shares`).
+
+- **Abuse lines are bounded:** a key quiet for a whole window is
+  forgotten after one summary line (`summary: true`, `suppressed`; for a
+  shared key such as `global` or `overflow`, only `key`, never a caller's
+  address), so
+  addresses that stop never fill the table and push new ones into
+  `overflow`.
+- **Share connection slots** count per IPv4 address and per IPv6 /64.
+- **Numeric env values must be plain digits** (every `parseEnvInt` limit,
+  sandbox ones too): `1G` used to read as 1; now it logs
+  `env_int_invalid` and keeps the default, as does a value too large to
+  hold exactly. A failing disk check logs once
+  per window and counts in `SHARE_ALERT_DISK_CHECK_FAILED`.
+
+#### Deploy
+
+None while `HOCUS_SHARES` is off (production); nothing changes for the
+sandbox Throttle then. The production env (`ecosystem.config.cjs`) uses
+plain digits, so the stricter number parsing changes nothing there. **After
+the first deploy, search the PM2 logs for `env_int_invalid`**
+(`bunx pm2@6.0.14 logs --nostream --lines 2000 | grep env_int_invalid`): a
+`.env*` file on the host that the repo can't see may hold a value such as
+`1G`, which now falls back to its default instead of being cut to 1.
 
 ### W13: the web Settings dialog (dark)
 
@@ -396,383 +583,43 @@ unchanged, and nothing visible changes on the site.
   in `.env.production` (a build-time value, so rebuild and deploy) after
   the W13 design review.
 
-### Desktop: File › Send a Copy and Print
+### Search SR1: operators, chips and search states
 
 #### Added
 
-- **File › Send a Copy ▸** (details spec §8.1, UX §2.4): Markdown…, Web
-  Page…, TinyDocy Document…, Copy as Markdown and, on macOS, Share…, the
-  same actions as the document's ⋯ › Send a Copy ▸, for the document on
-  screen. **File › Print…** on ⌘P / Ctrl+P (the HIG's key; UX §4.6 kept
-  it free) prints once every image has loaded. Both are disabled while
-  the window shows a list instead of a document; Send a Copy also needs
-  the window's file actions. ⋯ › Print… now shows ⌘P on desktop too.
-- **Tests:** the menu per OS (labels, order, accelerator, enablement),
-  the intents in the window, and the `electron` spec
-  `file-send-copy.spec.ts`.
+- **Search operators** (search-linking §3.3, `lib/search/query.ts`):
+  `tag:finance`, `tag:"two words"`, `in:Drafts`, `in:"Work/Q4"` and
+  `in:trash` in Quick Open and the list filter. Unknown operators are
+  plain words, and the parser never throws (a 50,000-string property
+  test).
+- **Quick Open:** operators become removable chips; `tag:` and `in:`
+  autocomplete tag names, folder paths and Trash; Backspace at the start
+  removes the last chip. Words now match tag names too, and the row says
+  "tagged finance". Operators alone list documents newest-modified first.
+  A trashed document shows ("In Trash") when nothing else matches or
+  with `in:trash`. With an operator, a miss offers no Create row.
+- **List filter:** the same operators narrow the list (the Trash too). No
+  results reads "No documents match “…”." with a Clear Filter button.
 
-### P2.10+: web Download includes images
-
-#### Added
-
-- **A web library document's Download carries its images** (image store
-  spec §5.4). The `.tinydoc` holds each stored image as a `TINYDOC2`
-  asset, read from the browser's image store and checked (type and
-  digest), so it imports into the desktop app with the same bytes.
-  Markdown with images downloads as a `.zip` holding `<name>.md` and
-  `<name>-images/<n>-<hex8>.<ext>`, the desktop export's layout; without
-  images it is still a plain `.md`. A Download is at most 64 MiB with its
-  images (the import cap, the `.tinydoc` counted whole): each image is
-  read once, a running total kept, and the Download stops and keeps
-  nothing as soon as it passes the cap, with a pill that says so. Images
-  the store no longer has are named in the pill. The public sandbox has
-  no image store: its Download is unchanged and still saved inside the
-  click. The pills, and the item menu's new entries, are translatable.
-- **Tests:** the Download of a library document with a stored image
-  imports into an empty desktop library with identical bytes (unit), and
-  `library-download-images.spec.ts` downloads both formats from
-  `/library` with a pasted image, on Chromium and WebKit.
-
-### P2.9b+: printing waits for images (web and desktop)
-
-#### Changed
-
-- **Print loads every image first** (image store spec §5.4, details spec
-  E6). Print…, Send a Copy › Print or Save as PDF and, on a document
-  page on the web, ⌘P / Ctrl+P turn lazy images eager, wait for image
-  views still resolving (`asset:` images whose bytes are on their way),
-  and decode every image before the print dialog opens, for at most 10 s.
-  A pill says "Loading images to print…" when the wait is noticeable;
-  an image that never arrives prints as its placeholder. One print runs
-  at a time: a second ⌘P (or a held key) during the wait joins it. The browser's
-  own File › Print starts the loads it can't wait for. The listener is in
-  the page shell (`lib/print-key.ts`), not the editor chunk.
-- **Tests:** `print-images.spec.ts` prints a document whose last image is
-  far down and served slowly, from ⌘P and from Print…; the `electron`
-  export spec prints from Send a Copy.
-
-### P2.8+: images in exports, and Send a Copy (desktop)
+### Tests: flake quarantine (Q6) and the testing guide's new layers (Q17)
 
 #### Added
 
-- **Exports carry their images** (image store spec §5.4). Markdown writes
-  `<name>.md` plus `<name>-images/<n>-<hex8>.<ext>` with relative links;
-  the new **Web Page (.html)** export is one file with each image as a
-  data URL, inert and making no request when opened (a CSP `<meta>` with
-  no script, no frames, no fetch and `data:` images only; a remote image
-  becomes a link; only web and mail links); `.tinydoc` files are
-  `TINYDOC2` with their assets. Main reads the bytes from the library and
-  checks every digest; images the library no longer has are named in the
-  pill. Inline `data:` images are written to the image folder too. File
-  names are fixed by the image's place and digest, so the same document
-  exports the same files. The image folder is always a new one
-  (`<name>-images-2` when the name is taken), the `.md` is written last,
-  and a failed export removes the folder it made.
-- **A size cap for single-file copies:** a `.tinydoc` (its whole file,
-  header and length fields included, as the import counts it), web page
-  or Share… whose document and images come to more than 64 MiB (the
-  import cap) is refused before any image is read, with a pill that says
-  how large it is and how far over. Markdown has no total cap: it writes
-  images one at a time, and a failed export removes the image folder it
-  made, whether an image or the `.md` failed.
-- **Importing a `.tinydoc` keeps its images:** main verifies each asset
-  (SHA-256, type, size) and the storage worker stores the good ones
-  before the document row, in the import; a damaged one is dropped and
-  shows as missing. `asset:` image refs now survive import.
-- **Send a Copy** (details spec §8.1): ⋯ › Send a Copy ▸ (and the phone
-  bar's Text format sheet in a narrow window) with Markdown, Web Page,
-  TinyDocy Document, Copy as Markdown, Print or Save as PDF, and on a Mac
-  **Share…** (the macOS Share menu with the document as a web page), and
-  the note "A copy won't get your later changes." The library's item menu
-  gains Export as Web Page…, Copy as Markdown and Share….
-- **Tests:** an export → import round trip into an empty library (same
-  refs, same bytes, one damaged asset dropped), the Markdown folder's
-  hashes and links, and the `electron` spec `export-images.spec.ts`.
+- **`@quarantine`** (test strategy §1.7): a test tagged
+  `{ tag: "@quarantine" }` with an entry in `tests/quarantine.ts` (issue,
+  since, until) leaves every gating Playwright project (`grepInvert` on
+  each, and the Electron config) and runs only in the new `quarantine`
+  project. CI runs it in "Playwright quarantine (non-gating)", which never
+  fails and lists each test with its issue, its expiry and this run's
+  outcome in the job summary; with nothing quarantined it stops after
+  counting. Not a required check; the required check names are unchanged.
+- `tests/unit/ci/quarantine.test.ts` enforces the policy: every tag has an
+  entry and every entry its tag, at most 5 tests for at most 14 days, and
+  nothing on the never-quarantine list (unit, property and refusal tests,
+  the durability soaks T1–T24, the e2e soaks, the Electron quit, offline
+  and hardening specs).
+- `tests/TESTING.md`: Playwright projects, rings and the flake policy.
 
-### Comments typing gate on in CI (P4.10)
-
-#### Changed
-
-- **CI:** the comments typing case (`tests/e2e/comments-perf.spec.ts`:
-  typing p95 with 300 threads within 5% of none, 500 headings) runs by
-  default in the `perf` project, so CI's "features" perf leg gates on
-  it; `PERF_COMMENTS=0` skips it locally. Lands after the heading-size
-  fix (#324), with which it measured 0.957–1.082 locally.
-
-### Presence on phones (M26)
-
-#### Added
-
-- **Phones (dark, with presence):** below 768 px the avatar row collapses
-  to one avatar and a count ("+2"), a 44 px target that opens the People
-  list as a bottom sheet: "Names aren't verified.", you first, and 44 px
-  Go to buttons; Go to closes the sheet and scrolls to that person's
-  caret. Wider windows keep the row and popover. The toolbar still never
-  subscribes to presence.
-
-**Deploy:** none (presence stays off: `NEXT_PUBLIC_PRESENCE` is unset).
-
-### Restore with deleted comments (P4.11, C8)
-
-#### Added
-
-- **"Also bring back deleted comments (4)"** in Version History (dark,
-  with comments): shown only when the chosen version has comments the
-  document lacks now, off by default. Ticked, Restore This Version also
-  sets those comment keys again. It only adds: a key that exists now (an
-  edit, a "Reply deleted" marker, a newer resolve) is never overwritten,
-  only entries that pass the validator's per-entry check come back, no
-  reply comes back without its thread, and nothing comes back past the
-  comment caps (the pill says so). Only where the person may comment.
-- **Who and how many:** a thread someone else wrote comes back only for
-  the sharer or a Local document's owner (as for delete), so a restore
-  can't undo a moderation delete or a takedown; the dialog says how many
-  of those stay deleted. On a live share at most the server's
-  per-minute numbers come back (10 threads, 40 comments, newest first;
-  a longer thread comes back with its newest comments), so a restore
-  alone stays within them; comments posted in the same minute still
-  count, so the share may pause briefly on `comment_rate` and recover.
-- **One undoable step:** the comments come back in the restore's own
-  undo step, so ⌘Z and the pill's Undo take back the text and the
-  comments together.
-
-**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
-
-### Comments on phones and tablets (M26)
-
-#### Added
-
-- **💬 Comment on phones (dark):** where the document takes comments
-  (`canComment()`), the selection cells' 🖌 Paint format cell becomes
-  💬 Comment, which opens the draft in the bottom sheet. Paint format
-  moves to the Aa sheet's new Selection section. The sandbox keeps 🖌.
-  While Paint format is armed the brush keeps its cell, so arm, select
-  and apply stay three taps; and the cell goes back to 🖌 as soon as a
-  share turns view-only.
-- **Touch tablets:** with a selection, the row's comment count button
-  becomes "💬 Comment" and opens a draft for that range; with none it
-  is the count, as on desktop. On touch both are 44 px targets.
-- **The comment sheet rides the keyboard:** on phones the sheet sits
-  on `--keyboard-inset` and fits the visual viewport, so the reply
-  field stays above the keyboard.
-
-#### Fixed
-
-- **The comment count stays off the phone bar:** it went into whichever
-  toolbar the page had, so on phones with threads it sat in the docked
-  bar. It is the row's only; phones open comments from a highlight, the
-  💬 cell or ⋯.
-
-**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
-
-### Comments in shares and copies (P4.11)
-
-#### Added
-
-- **Comments on desktop documents (dark):** the desktop window mounts
-  comments on a Local document (the owner's) and on a live one by its
-  share: the sharer manages every thread, an edit link comments, and a
-  view link reads them only ("You can read this document and its
-  comments. Ask for an edit link to comment."). A share turned
-  view-only is read-only for its sharer too, and so is a shared
-  document while sharing is off. Comments mount only once the share's
-  state is known (never as Local while it loads) and follow it while
-  the document is open. The author id is keyed by the document's
-  lineage, which the new `doc.lineage` channel answers (with the stored
-  share) only to the window holding the document, retried with backoff.
-- **The New dot (desktop only, comments §11.9):** a thread with a
-  message by someone else that this device hasn't seen gets a dot (and
-  "New:" in its name) until its card has been on screen for a second or
-  the thread is opened; a later reply makes it New again. The record (the
-  state vector when the document was left, and the threads still New)
-  stays on this device (`tinydocy-seen`, the latest 30 documents for 14 days, as Continue
-  keeps them; one key per document), never
-  in the document. The web has no dot.
-- **Send a copy › TinyDocy document** asks "Include comments (12)" when
-  the document has threads; unticked (the default) the copy has no
-  `comments` root and none of their text.
-- **Going live:** the consent window says "Everyone with the link will
-  see this document and its 12 comments." when it has any.
-- **Paused (comments full):** the chip's Show Comments opens the
-  Comments panel; Retry was already there.
-
-#### Changed
-
-- **Duplicate leaves comments out** (comments C7): the copy is the
-  document's text alone, cloned into a fresh state, so its bytes hold
-  no comment. A view-only share's fork of its offline edits keeps them,
-  so the edits keep their discussion. The fork has a new lineage, so
-  this device's author id there is new: as the fork's owner you can
-  still resolve or delete any thread, but can't edit your earlier
-  messages in it.
-- **Web Download (`.tinydoc`) leaves comments out**, as a copy does.
-- **Version restore** is pinned by a test to leave comments alone: it
-  writes no comment key, and a thread on text the version still has
-  stays attached.
-
-**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
-
-### Comments P4.2f-1: root allowlist per document kind (log only)
-
-#### Added
-
-- **Root allowlist** (comments design §7.1–§7.2): Hocus checks every update
-  against the roots its document kind writes (tab lists `tabs` and `meta`;
-  sandbox documents and the Playground `default`; shares `default` and
-  `comments`), for inserted items (nested ones too, through the update or
-  the server's copy) and for items its delete set newly deletes. It runs in
-  the same decode as the schema-name check; a unit benchmark measures about
-  1–2 µs per keystroke update on a 2,000-block document.
-- **`HOCUS_ROOT_ALLOWLIST`** (`log` by default): `log` applies such updates
-  and logs `ws_root_rejected` (`enforced: false`) once per document per
-  minute; `on` refuses them with `schema_rejected` (4422); `off` skips the
-  check. Stored documents keep stray roots; only new writes are refused.
-- **`scripts/audit-doc-roots.ts`**: a read-only audit of the roots stored
-  documents hold, per kind, listing the documents outside the allowlist
-  (exit 2) or confirming none are (exit 0). It takes the path of a copy
-  (required: it never falls back to `DB_PATH`), opens it read-only and
-  `immutable`, never writes, and refuses a file whose `-wal` holds
-  unmerged pages.
-
-#### Deploy
-
-- Nothing changes on deploy: the allowlist only logs. Operator: run
-  `bun scripts/audit-doc-roots.ts` against a copy of the production DB
-  before enabling (`sqlite3 db.sqlite ".backup /tmp/audit.sqlite"`, then
-  `bun scripts/audit-doc-roots.ts /tmp/audit.sqlite`). If it exits 0 and
-  no `ws_root_rejected` line from an ordinary client shows up in the logs,
-  set `HOCUS_ROOT_ALLOWLIST: "on"` for `editor-hocus` in
-  `ecosystem.config.cjs` and restart with `--update-env`.
-
-### Sharing S-A2: image abuse tooling (dark)
-
-#### Added
-
-- **`share-admin assets <id> [--out DIR]`**: a share's images (full hash,
-  type, size, dimensions, upload time, blocked); `--out` writes the files
-  for review into a private folder.
-- **`share-admin block-asset <hex> --reason …`**: blocks an image's bytes
-  on every share (readers get 410 "removed", uploads get 451) and deletes
-  its file; evidence copies are kept. Logs carry an 8-character prefix.
-- **Images in takedowns:** `export` and `end --preserve` include the
-  share's images; `end` deletes the files no other share links (in one
-  transaction with the link check); `restore` brings back preserved
-  images whose bytes match their hash, and a blocked one as removed (410).
-- **Blocks hold against uploads in flight:** linking an upload re-checks
-  the blocklist under the same lock, so a block that lands mid-upload
-  answers 451 and the file never comes back. `block-asset` commits the
-  block before it copies and deletes the file, so a failed copy or a crash
-  leaves the hash blocked (a re-run finishes, and `end` never deletes a
-  blocked file meanwhile; a re-run that finds no file and no copy warns); it keeps an evidence copy in
-  `quarantine/blocked/`, and blocked bytes no longer count toward
-  `MAX_ASSET_STORE_BYTES`. `restore` rebuilds a blocked image's swept row
-  from that copy (still 410) and gives relinked rows a fresh sweep grace.
-- These alerts replace P4.4d-1b's separate asset alert counts (#338): the
-  same three counts, through the share alerts and their webhook.
-- **Alerts** for image bytes uploaded (`SHARE_ALERT_ASSET_BYTES`, 1 GiB/h),
-  uploads refused for quota (`SHARE_ALERT_QUOTA_REFUSALS`, 50/h) and
-  blocked uploads (`SHARE_ALERT_BLOCKED_HITS`, 1/h).
-
-#### Deploy
-
-None while `HOCUS_SHARES` and `HOCUS_ASSETS` are off (production).
-
-### Sharing: Gate 4 hardening (dark)
-
-#### Changed
-
-- **Soft per-IP cap on share connections:** an attach holds a slot of
-  `SHARE_WS_CONNECTIONS_PER_IP` from its first check, so concurrent
-  attaches can no longer overshoot it; a slot whose attempt never finishes
-  is freed after `SHARE_WS_PENDING_SECONDS` (15).
-- **One abuse line per refusal episode:** refused share HTTP requests
-  (429, refused origins, errors) log once per address and event per
-  `SHARE_ABUSE_LOG_WINDOW_SECONDS` (60), with a count of the rest.
-- **Disk watch:** below `SHARE_DISK_MIN_FREE_BYTES` (1 GiB) free on the
-  database volume, new shares answer `503 shares_full`; below
-  `SHARE_DISK_WARN_FREE_PERCENT` (10%) the hourly alert fires
-  (`SHARE_ALERT_DISK_LOW`). Checked every `SHARE_DISK_CHECK_SECONDS` (60).
-- **Throttle allowance for shares:** with sharing on, share documents get
-  their own Throttle (`SHARE_THROTTLE_MAX_ATTEMPTS` 120 per
-  `SHARE_THROTTLE_WINDOW_SECONDS` 60, `SHARE_THROTTLE_BAN_MINUTES` 5), so
-  20 readers behind one address reconnecting after a restart aren't
-  banned, and a share ban never reaches the sandbox. Ban log lines now
-  carry `scope` (`sandbox` or `shares`).
-
-- **Abuse lines are bounded:** a key quiet for a whole window is
-  forgotten after one summary line (`summary: true`, `suppressed`; for a
-  shared key such as `global` or `overflow`, only `key`, never a caller's
-  address), so
-  addresses that stop never fill the table and push new ones into
-  `overflow`.
-- **Share connection slots** count per IPv4 address and per IPv6 /64.
-- **Numeric env values must be plain digits** (every `parseEnvInt` limit,
-  sandbox ones too): `1G` used to read as 1; now it logs
-  `env_int_invalid` and keeps the default, as does a value too large to
-  hold exactly. A failing disk check logs once
-  per window and counts in `SHARE_ALERT_DISK_CHECK_FAILED`.
-
-#### Deploy
-
-None while `HOCUS_SHARES` is off (production); nothing changes for the
-sandbox Throttle then. The production env (`ecosystem.config.cjs`) uses
-plain digits, so the stricter number parsing changes nothing there. **After
-the first deploy, search the PM2 logs for `env_int_invalid`**
-(`bunx pm2@6.0.14 logs --nostream --lines 2000 | grep env_int_invalid`): a
-`.env*` file on the host that the repo can't see may hold a value such as
-`1G`, which now falls back to its default instead of being cut to 1.
-
-### Sharing P4.2e: abuse reports, `share-admin`, alerts (dark)
-
-#### Added
-
-- **Report endpoint** `POST /api/shares/:id/report` on the Hocus server
-  (only with `HOCUS_SHARES` on): JSON `{reason, contact?, thread_id?}`,
-  reasons `illegal`, `spam`, `image`, `other`. Stores no IP address,
-  token or free text; the optional contact is cleared after
-  `SHARE_REPORT_CONTACT_DAYS` (90). Limited per address
-  (`SHARE_REPORT_RATE_LIMIT`, 5/h), across the server
-  (`SHARE_REPORT_GLOBAL_LIMIT`, 100/h) and per share
-  (`SHARE_REPORTS_PER_SHARE`, 20 open). Every well-formed report answers
-  the same `202`, so it reveals nothing about a share.
-- **The `/s/` Report button** opens a small form (reason, optional email)
-  that posts to the endpoint, loaded only when clicked; if the server
-  can't take it, it offers the old email link.
-- **`bun scripts/share-admin.ts`**: `list-reports`, `inspect`, `export`,
-  `end --reason removed [--preserve]`, `restore` (only the latest
-  takedown made with `--preserve`, once) and `dismiss`. Hocus closes the connections of a share ended
-  from the tool within `SHARE_ENDED_POLL_SECONDS` (10).
-- **Hourly alerts** for shares created, failed share tokens, Throttle bans
-  and reports, with `SHARE_ALERT_*` thresholds, as one log line and
-  optionally a JSON POST to `SHARE_ALERT_WEBHOOK_URL`.
-- [Share takedown runbook](docs/operations/share-takedown-runbook.md).
-
-#### Deploy
-
-None while `HOCUS_SHARES` is off (production). The `share_reports` table
-is created only when sharing is on.
-
-### P4.4d-3 images in the web share view
-
-#### Added
-
-- **Images in the `/s/` share view retry like the desktop joiner's**
-  (image store design §5.3), dark behind `NEXT_PUBLIC_SHARES` and the
-  server's `HOCUS_ASSETS`: an image nobody has uploaded yet shows a quiet
-  "This image hasn't been shared yet" label and appears by itself once
-  its bytes arrive (the server's `asset_available`, a reconnect, or the
-  retry: 2 s up to 5 min, all waiting images together, never after
-  24 h). Images stay fetched with the share's token in `Authorization`
-  only, verified by their hash and cached in IndexedDB with a cap, as
-  P4.3+ built them. No CSP change: `img-src` already allows `blob:`.
-  When the share ends the retries stop, and cached images still show. An
-  image whose bytes fail the hash check now says "This image couldn't be
-  verified, so it isn't shown." (desktop too) instead of "not found".
-
-#### Fixed
-
-- A view-only share no longer shows "New changes to this document can't
-  be saved." in the editor: its bar already says View only.
 ### P4.4d-2 images in live shared documents (desktop)
 
 #### Added
@@ -807,6 +654,97 @@ is created only when sharing is on.
 - **Library format 4**: the `share_blobs` table (what the server has for
   each share), one plain migration step after format 3, with rows going
   with their share. The storage soak's synthetic steps move with it.
+
+### Brand B2: desktop app and document icons
+
+#### Added
+
+- **App icons** (brand design §2.4, PR B2): the desktop app shows the
+  TinyDocy mark instead of Electron's default icon. `bun
+  scripts/brand-assets.ts` now also writes `desktop/build/resources/`:
+  `icon.icns` (macOS, Apple's 824 px template, 32–1024 px), `icon.ico`
+  (Windows, 14 frames from 16 to 256 px, hand-tuned at 16, 20 and 24) and
+  `icons/NxN.png` (Linux, 16–512 px, plus a scalable `tinydocy.svg`
+  that the `.deb` installs), all from `lib/brand/mark.ts`. `--check`
+  covers them and also fails on a file in `brand/masters/` or
+  `desktop/build/resources/` that the script no longer writes (a write
+  run removes it).
+- **`.tinydoc` document icons:** a white page with a folded corner and the
+  app mark (`lib/brand/document-icon.ts`), as `tinydoc.icns`,
+  `tinydoc.ico` and hicolor mimetype icons. The `.deb` installs its own
+  shared-mime-info entry for `application/x-tinydoc`, so Linux file
+  managers show it instead of the generic document icon.
+- **Icon Composer layers** in `brand/masters/layer-*.svg`, for the
+  macOS 26 `.icon` bundle that is built by hand.
+
+#### Changed
+
+- `electron-builder.yml`: `directories.buildResources` is
+  `desktop/build/resources`; the `.tinydoc` association names its icon;
+  the MIME type moves from the association to `linux.mimeTypes` and the
+  deb's `fpm` inputs.
+
+### Sharing P4.2e: abuse reports, `share-admin`, alerts (dark)
+
+#### Added
+
+- **Report endpoint** `POST /api/shares/:id/report` on the Hocus server
+  (only with `HOCUS_SHARES` on): JSON `{reason, contact?, thread_id?}`,
+  reasons `illegal`, `spam`, `image`, `other`. Stores no IP address,
+  token or free text; the optional contact is cleared after
+  `SHARE_REPORT_CONTACT_DAYS` (90). Limited per address
+  (`SHARE_REPORT_RATE_LIMIT`, 5/h), across the server
+  (`SHARE_REPORT_GLOBAL_LIMIT`, 100/h) and per share
+  (`SHARE_REPORTS_PER_SHARE`, 20 open). Every well-formed report answers
+  the same `202`, so it reveals nothing about a share.
+- **The `/s/` Report button** opens a small form (reason, optional email)
+  that posts to the endpoint, loaded only when clicked; if the server
+  can't take it, it offers the old email link.
+- **`bun scripts/share-admin.ts`**: `list-reports`, `inspect`, `export`,
+  `end --reason removed [--preserve]`, `restore` (only the latest
+  takedown made with `--preserve`, once) and `dismiss`. Hocus closes the connections of a share ended
+  from the tool within `SHARE_ENDED_POLL_SECONDS` (10).
+- **Hourly alerts** for shares created, failed share tokens, Throttle bans
+  and reports, with `SHARE_ALERT_*` thresholds, as one log line and
+  optionally a JSON POST to `SHARE_ALERT_WEBHOOK_URL`.
+- [Share takedown runbook](docs/operations/share-takedown-runbook.md).
+
+#### Deploy
+
+None while `HOCUS_SHARES` is off (production). The `share_reports` table
+is created only when sharing is on.
+
+### Comments P4.2f-1: root allowlist per document kind (log only)
+
+#### Added
+
+- **Root allowlist** (comments design §7.1–§7.2): Hocus checks every update
+  against the roots its document kind writes (tab lists `tabs` and `meta`;
+  sandbox documents and the Playground `default`; shares `default` and
+  `comments`), for inserted items (nested ones too, through the update or
+  the server's copy) and for items its delete set newly deletes. It runs in
+  the same decode as the schema-name check; a unit benchmark measures about
+  1–2 µs per keystroke update on a 2,000-block document.
+- **`HOCUS_ROOT_ALLOWLIST`** (`log` by default): `log` applies such updates
+  and logs `ws_root_rejected` (`enforced: false`) once per document per
+  minute; `on` refuses them with `schema_rejected` (4422); `off` skips the
+  check. Stored documents keep stray roots; only new writes are refused.
+- **`scripts/audit-doc-roots.ts`**: a read-only audit of the roots stored
+  documents hold, per kind, listing the documents outside the allowlist
+  (exit 2) or confirming none are (exit 0). It takes the path of a copy
+  (required: it never falls back to `DB_PATH`), opens it read-only and
+  `immutable`, never writes, and refuses a file whose `-wal` holds
+  unmerged pages.
+
+#### Deploy
+
+- Nothing changes on deploy: the allowlist only logs. Operator: run
+  `bun scripts/audit-doc-roots.ts` against a copy of the production DB
+  before enabling (`sqlite3 db.sqlite ".backup /tmp/audit.sqlite"`, then
+  `bun scripts/audit-doc-roots.ts /tmp/audit.sqlite`). If it exits 0 and
+  no `ws_root_rejected` line from an ordinary client shows up in the logs,
+  set `HOCUS_ROOT_ALLOWLIST: "on"` for `editor-hocus` in
+  `ecosystem.config.cjs` and restart with `--update-env`.
 
 ### P4.4d-1b share asset sweep
 
@@ -852,6 +790,47 @@ is created only when sharing is on.
 **Deploy:** none while `HOCUS_ASSETS` is unset; `editor-purge` does
 nothing new without the asset tables. With this merged, #335's
 condition for turning `HOCUS_ASSETS=on` is met.
+
+### Brand B1: the mark drawn from one SVG geometry
+
+#### Changed
+
+- **New mark** (brand design §2, D34, PR B1): concept A, "Title page", an
+  amber page with a heavy title bar and two body lines, replaces the
+  font-rendered "T" in the favicon, the browser-tab icon, the Apple touch
+  icon, the PWA install icons and the share images. It is drawn from one
+  geometry module, `lib/brand/mark.ts`; `BrandMark` (Satori) and the new
+  `TinyDocyMark` (`lib/icons.tsx`) render its rectangles, so no icon
+  depends on a font any more.
+- **Browser-tab icon:** `app/icon.svg` (with a dark-mode palette) replaces
+  the 512 px PNG route `app/icon.tsx`; `/icon` is now `/icon.svg`.
+  `app/favicon.ico` carries a hand-tuned 16 px frame and a 32 px frame.
+- **In-app mark:** the site pages' header (`/about`, `/privacy`,
+  `/licenses`) and the desktop app's Settings › About show the mark.
+
+#### Added
+
+- **`bun scripts/brand-assets.ts`** writes `app/icon.svg`,
+  `app/favicon.ico`, every master in `brand/masters/` (amber, macOS dark
+  and the sandbox grey for Gate 5; square, rounded and maskable; the
+  unplated 48 grid and the 16, 20 and 24 px frames) and the press kit's
+  mark files; `--check` regenerates them in memory and fails on drift,
+  run by `tests/unit/brand/brand-assets.test.ts`. It replaces
+  `scripts/generate-favicon.tsx`.
+- Installed iOS Home Screen icons keep the old "T" until the app is
+  removed and added again; Android updates its installed icon itself.
+
+### Heading filter: ⌘⇧F on every keyboard layout
+
+#### Fixed
+
+- **⌘⇧F / Ctrl+Shift+F** (the heading filter) works on Persian, Arabic
+  and other non-Latin layouts: it matches the physical F key
+  (`event.code`) when the layout's letter is not Latin, as Find does. Like
+  Find's keys, it leaves other text fields, editable areas and dialogs
+  alone, works in read-only documents (reading mode, Trash, a share view),
+  and closes the bar again when pressed in the filter's own field.
+
 ### P4.4d-1 share asset endpoints in Hocus
 
 #### Added
@@ -900,6 +879,17 @@ route `ws.tiny.docs.plus/api/shares/*` (PUT included) to Hocus in
 Traefik, make sure `dirname(DB_PATH)/assets` is on a disk with room for
 `MAX_ASSET_STORE_BYTES`, and back the folder up with `db.sqlite`
 (`rsync --ignore-existing` plus `VACUUM INTO`).
+
+### Comments typing gate on in CI (P4.10)
+
+#### Changed
+
+- **CI:** the comments typing case (`tests/e2e/comments-perf.spec.ts`:
+  typing p95 with 300 threads within 5% of none, 500 headings) runs by
+  default in the `perf` project, so CI's "features" perf leg gates on
+  it; `PERF_COMMENTS=0` skips it locally. Lands after the heading-size
+  fix (#324), with which it measured 0.957–1.082 locally.
+
 ### Security: refuse updates that reference their own client's future clocks
 
 #### Fixed
