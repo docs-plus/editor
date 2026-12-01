@@ -48,6 +48,8 @@ export type FinishDeps = {
   htmlToBlocks?: (html: string) => JSONContent[];
   /** A stored source for an image reference, relative to the note. */
   resolveImage?: (src: string) => Promise<ImageResolution>;
+  /** An image that travelled as bytes (a Word file's), through the pipeline. */
+  prepareImageBytes?: (bytes: Uint8Array) => Promise<ImageResolution>;
   /**
    * The last step, finished JSON to a state: the import worker's
    * `encodeDocument` in the app (never the window's thread); in-thread
@@ -182,6 +184,29 @@ async function resolveImages(
   return { ...node, content };
 }
 
+/**
+ * How the draft's image sources resolve: its own images (bytes beside the
+ * HTML, named by its random prefix) first, then the import set.
+ */
+function resolverFor(
+  draft: DocumentDraft,
+  deps: FinishDeps,
+): FinishDeps["resolveImage"] {
+  const { images, imagePrefix } = draft;
+  if (!imagePrefix || !images?.length) return deps.resolveImage;
+  return async (src) => {
+    if (!src.startsWith(imagePrefix))
+      return deps.resolveImage
+        ? deps.resolveImage(src)
+        : { ok: false, reason: "missing" };
+    const bytes = images[Number(src.slice(imagePrefix.length))];
+    if (!bytes) return { ok: false, reason: "missing" };
+    return deps.prepareImageBytes
+      ? deps.prepareImageBytes(bytes)
+      : { ok: false, reason: "failed" };
+  };
+}
+
 /** The draft as a stored document. Throws when it doesn't fit the schema. */
 export async function finishDraft(
   draft: DocumentDraft,
@@ -189,7 +214,7 @@ export async function finishDraft(
 ): Promise<FinishedDocument> {
   const counts = { missing: 0, failed: 0, over_budget: 0 };
   let json = await spliceHtml(draft.json, draft.html, deps.htmlToBlocks);
-  json = await resolveImages(json, deps.resolveImage, counts);
+  json = await resolveImages(json, resolverFor(draft, deps), counts);
   const encode =
     deps.encode ??
     (async (doc: JSONContent, title: string) => encodeDraftJson(doc, title));

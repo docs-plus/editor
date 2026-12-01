@@ -66,6 +66,13 @@ export type DocumentDraft = {
   savedAt: number | null;
   /** HTML fragments for the placeholders, in order (renderer sanitises). */
   html: string[];
+  /**
+   * Images that travel beside the HTML as bytes (a Word file's), named in
+   * it as `imagePrefix` + index; the renderer runs them through the image
+   * pipeline.
+   */
+  images?: Uint8Array[];
+  imagePrefix?: string;
   notes: DraftNotes;
 };
 

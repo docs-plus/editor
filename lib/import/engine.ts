@@ -470,7 +470,10 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
     return created ?? parent;
   };
 
-  /** One document's image resolver, with its inline budget. */
+  /**
+   * One document's image resolvers (sources in the import set or inline,
+   * and bytes a Word file carries), sharing its inline budget.
+   */
   const resolverFor = (notePath: string, touched: Set<number>) => {
     let spent = 0;
     const fit = (resolved: ImageResolution): ImageResolution => {
@@ -480,12 +483,15 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
       spent += resolved.src.length;
       return resolved;
     };
-    return async (src: string): Promise<ImageResolution> => {
-      if (DATA_IMAGE.test(src)) return fit(await prepareInline(src));
-      const image = images.find(src, notePath);
-      if (!image) return { ok: false, reason: "missing" };
-      touched.add(image.index);
-      return fit(await cachedImage(image));
+    return {
+      resolve: async (src: string): Promise<ImageResolution> => {
+        if (DATA_IMAGE.test(src)) return fit(await prepareInline(src));
+        const image = images.find(src, notePath);
+        if (!image) return { ok: false, reason: "missing" };
+        touched.add(image.index);
+        return fit(await cachedImage(image));
+      },
+      prepareBytes: async (bytes: Uint8Array) => fit(await prepareBytes(bytes)),
     };
   };
 
@@ -522,13 +528,22 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
       if ((usesLeft.get(index) ?? 0) <= 0) imageCache.delete(index);
   };
 
-  /** An inline image (Word's, or a data URL in Markdown), through the pipeline. */
-  const prepareInline = async (src: string): Promise<ImageResolution> => {
+  /** Image bytes (a Word file's, or a decoded data URL), through the pipeline. */
+  const prepareBytes = async (bytes: Uint8Array): Promise<ImageResolution> => {
     if (!options.prepareImage) return { ok: false, reason: "failed" };
     try {
-      const base64 = src.slice(src.indexOf(",") + 1);
-      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
       return { ok: true, src: await options.prepareImage(bytes, "image") };
+    } catch {
+      return { ok: false, reason: "failed" };
+    }
+  };
+  /** A data URL in Markdown, through the pipeline. */
+  const prepareInline = async (src: string): Promise<ImageResolution> => {
+    try {
+      const base64 = src.slice(src.indexOf(",") + 1);
+      return prepareBytes(
+        Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)),
+      );
     } catch {
       return { ok: false, reason: "failed" };
     }
@@ -570,9 +585,11 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
         continue;
       }
       const { draft } = converted;
+      const docImages = resolverFor(entry.path, touched);
       const finished = await finishDraft(draft, {
         htmlToBlocks: options.htmlToBlocks,
-        resolveImage: resolverFor(entry.path, touched),
+        resolveImage: docImages.resolve,
+        prepareImageBytes: docImages.prepareBytes,
         encode: converter.encodeDocument
           ? (json, title) =>
               (converter.encodeDocument as Encode)(json, title).then(
