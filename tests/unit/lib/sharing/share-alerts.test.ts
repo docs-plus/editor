@@ -18,6 +18,7 @@ const THRESHOLDS = {
   bans: 0,
   reports: 1,
   disk_low: 1,
+  disk_check_failed: 1,
 };
 
 afterEach(() => {
@@ -97,6 +98,7 @@ describe("createAlertSender", () => {
       bans: 0,
       reports: 2,
       disk_low: 0,
+      disk_check_failed: 0,
     },
     over: ["reports"],
     text: "TinyDocy share alert: reports 2",

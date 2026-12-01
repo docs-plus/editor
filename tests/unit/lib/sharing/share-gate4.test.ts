@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { onAuthenticatePayload } from "@hocuspocus/server";
 
 import { createAbuseLogLimiter } from "@/lib/security/abuse-log-limiter";
+import { parseEnvInt } from "@/lib/security/guardrail-config";
 import { createDiskWatch, readDiskUsage } from "@/lib/sharing/disk-watch";
 import { createFailedTokenLimiter } from "@/lib/sharing/failed-tokens";
 import { createShareConnectionSlots } from "@/lib/sharing/share-connection-slots";
@@ -22,11 +23,36 @@ import { shareDocumentName } from "@/lib/sharing/share-name";
 import {
   createShareServer,
   type ShareServer,
+  slotKey,
 } from "@/lib/sharing/share-server";
 import { createShareDb, seedShare } from "@/tests/helpers/share-db";
 
 const IP = "203.0.113.40";
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+describe("parseEnvInt", () => {
+  it("refuses a suffix instead of cutting it off", () => {
+    const warnings: string[] = [];
+    const spy = vi.spyOn(console, "warn").mockImplementation((line: string) => {
+      warnings.push(line);
+    });
+    process.env.TEST_GATE4_DISK = "1G";
+    expect(parseEnvInt(process.env.TEST_GATE4_DISK, 1024, 0)).toBe(1024);
+    expect(JSON.parse(warnings[0])).toMatchObject({
+      event: "env_int_invalid",
+      names: ["TEST_GATE4_DISK"],
+      value: "1G",
+      using: 1024,
+    });
+    delete process.env.TEST_GATE4_DISK;
+    expect(parseEnvInt(" 42 ", 7, 0)).toBe(42);
+    expect(parseEnvInt("1e3", 7, 0)).toBe(7);
+    expect(parseEnvInt("12.5", 7, 0)).toBe(7);
+    expect(parseEnvInt("-1", 7, 0)).toBe(7);
+    expect(parseEnvInt(undefined, 7, 0)).toBe(7);
+    spy.mockRestore();
+  });
+});
 
 describe("share connection slots", () => {
   it("counts pending attempts against the cap until they connect, are refused or expire", () => {
@@ -129,6 +155,29 @@ describe("share server soft cap (onConnect before connected)", () => {
     now += 16_000;
     server.checkConnect(name, headers, params);
   });
+
+  it("counts every address of one IPv6 /64 as one, raw or pinned", () => {
+    const { shareId } = seedShare(db, now);
+    const name = shareDocumentName(shareId);
+    const from = (ip: string) => new Headers({ "x-real-ip": ip });
+    for (let i = 1; i <= 9; i += 1) {
+      server.checkConnect(
+        name,
+        from(`2001:db8:7:9::${i.toString(16)}`),
+        params,
+      );
+    }
+    // The pinned form of the same /64 shares those slots.
+    server.checkConnect(name, from("2001:db8:7:9::/64"), params);
+    expect(() =>
+      server.checkConnect(name, from("2001:db8:7:9:ffff::42"), params),
+    ).toThrow();
+    // Another /64, and an IPv4 address, have slots of their own.
+    server.checkConnect(name, from("2001:db8:7:a::1"), params);
+    server.checkConnect(name, from("198.51.100.9"), params);
+    expect(slotKey("2001:DB8:7:9:0:0:0:1")).toBe("2001:db8:7:9::/64");
+    expect(slotKey("198.51.100.9")).toBe("198.51.100.9");
+  });
 });
 
 describe("abuse log limiter", () => {
@@ -144,9 +193,43 @@ describe("abuse log limiter", () => {
     limiter.log("x_throttled", "198.51.100.1", {});
     limiter.log("y_rejected", IP, {});
     expect(lines).toHaveLength(3);
+    // Still refused mid-window, so not quiet: the next line counts the rest.
+    now = 30_000;
+    limiter.log("x_throttled", IP, {});
     now = 60_000;
     limiter.log("x_throttled", IP, {});
-    expect(lines.at(-1)).toEqual(["x_throttled", { suppressed: 49 }]);
+    expect(lines.at(-1)).toEqual(["x_throttled", { suppressed: 50 }]);
+  });
+
+  it("forgets keys quiet for a whole window, with a summary, so the table never fills for good", () => {
+    let now = 0;
+    const lines: [string, Record<string, unknown>][] = [];
+    const limiter = createAbuseLogLimiter({
+      windowMs: 60_000,
+      maxKeys: 100,
+      now: () => now,
+      write: (event, payload) => lines.push([event, payload]),
+    });
+    // 100 addresses refused twice each, then quiet.
+    for (let i = 0; i < 100; i += 1) {
+      limiter.log("x", `10.0.0.${i}`, { ip: `10.0.0.${i}` });
+      limiter.log("x", `10.0.0.${i}`, { ip: `10.0.0.${i}` });
+    }
+    expect(limiter.size()).toBe(100);
+    now = 61_000;
+    lines.length = 0;
+    limiter.log("x", "10.0.1.1", { ip: "10.0.1.1" });
+    // Each quiet key reported its left-out refusal once, then went.
+    const summaries = lines.filter(([, payload]) => payload.summary);
+    expect(summaries).toHaveLength(100);
+    expect(summaries[0][1]).toEqual({
+      ip: "10.0.0.0",
+      suppressed: 1,
+      summary: true,
+    });
+    // The new address got its own line, not `overflow`.
+    expect(lines.at(-1)).toEqual(["x", { ip: "10.0.1.1" }]);
+    expect(limiter.size()).toBe(1);
   });
 
   it("folds keys past maxKeys into one overflow key", () => {
@@ -304,7 +387,7 @@ describe("share HTTP refusals and the disk watch", () => {
     ]);
   });
 
-  it("keeps its last state when a check fails, and reads a real volume", () => {
+  it("keeps its last state when a check fails", () => {
     let fail = false;
     const watch = createDiskWatch({
       dir: "/",
@@ -320,6 +403,31 @@ describe("share HTTP refusals and the disk watch", () => {
     fail = true;
     expect(watch.check()).toBeNull();
     expect(watch.isLow()).toBe(true);
+  });
+
+  it("counts every failed check, and logs a failing check once per window", () => {
+    let failures = 0;
+    const watch = createDiskWatch({
+      dir: "/",
+      minFreeBytes: 10,
+      warnFreePercent: 0,
+      intervalMs: 1000,
+      logWindowMs: 60_000,
+      onCheckFailed: () => {
+        failures += 1;
+      },
+      stat: () => {
+        throw new Error("EIO");
+      },
+    });
+    for (let i = 0; i < 5; i += 1) watch.check();
+    expect(failures).toBe(5);
+    expect(
+      lines.filter((line) => line.includes("share_disk_check_failed")),
+    ).toHaveLength(1);
+  });
+
+  it("reads a real volume", () => {
     const real = readDiskUsage(process.cwd());
     expect(real.totalBytes).toBeGreaterThan(0);
     expect(real.freeBytes).toBeGreaterThanOrEqual(0);
