@@ -9,6 +9,30 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Link card on phones: the long-press sheet (LK4, part 3)
+
+#### Added
+
+- **Link sheet:** a long-press on a document link on a touch screen opens
+  the link card as a bottom sheet (search-linking §4.5a, Phone): the same
+  body one type size up, and every action as a 44px row (Open or Go to
+  Section, Copy Link, Open in New Tab, Restore | Use Current Title |
+  Remove Link). The trigger is the platform's long-press (`contextmenu`;
+  a 500 ms hold on iOS, which sends none), and the hold's own events never
+  reach the link however long it lasts, so no preview opens beside the
+  sheet. The page behind it is inert; a Not available sheet takes focus
+  itself, never Remove Link; focus returns to the link while reading and
+  nowhere while editing, so the keyboard stays down. A plain tap still
+  shows the preview, and a mouse hold opens nothing. The host passes
+  `openLinkSheet` (`components/links/link-sheet.tsx`) as the link host's
+  `openSheet`; until LK2 wires the production host, nothing changes in
+  the app.
+
+#### Fixed
+
+- The link card's and Linked from's right-to-left rules use an ancestor's
+  `dir` instead of `:dir()`, which CSS builds lower to a list of
+  languages.
 ### Onboarding OB1: the teaching Playground and the welcome sheet (desktop)
 
 #### Added

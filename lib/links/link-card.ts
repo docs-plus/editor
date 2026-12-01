@@ -86,6 +86,11 @@ const DIRECTIONAL: ReadonlySet<CardIconName> = new Set([
   "square-arrow-up-right-exit",
 ]);
 
+/** True for an icon that mirrors in a right-to-left surface. */
+export function isDirectionalIcon(name: CardIconName): boolean {
+  return DIRECTIONAL.has(name);
+}
+
 const SEPARATOR = "›"; // ›, Bidi_Mirrored: never swapped in code
 
 let ids = 0;
@@ -147,11 +152,14 @@ export function currentTitleFor(model: LinkCardModel): string | null {
   return title;
 }
 
-interface MenuItem {
+/** One action: a ⋯ menu item, or a row of the phone sheet. */
+export interface LinkCardAction {
   readonly label: string;
   readonly icon: CardIconName;
   readonly run: () => void;
 }
+
+type MenuItem = LinkCardAction;
 
 /** ⋯'s groups in order, empty groups dropped (§4.5a States and actions). */
 function menuGroups(
@@ -192,6 +200,42 @@ function menuGroups(
   return [ways, edits, removes].filter((group) => group.length > 0);
 }
 
+/**
+ * The phone sheet's rows (§4.5a Phone): every action, no ⋯. The first
+ * group starts with Open (Go to Section on `here#`) and Copy Link, then
+ * ⋯'s ways to open; the edits and Remove Link follow in their own groups.
+ */
+export function sheetGroups(
+  model: LinkCardModel,
+  handlers: LinkCardHandlers,
+  editable: boolean,
+): LinkCardAction[][] {
+  const { state } = model;
+  const opens = state.state === "resolves" || state.state === "in_trash";
+  const first: LinkCardAction[] = [];
+  if (opens || state.state === "here") {
+    first.push(
+      {
+        label: opens ? "Open" : "Go to Section",
+        icon: "arrow-up-right",
+        run: () => handlers.open(false),
+      },
+      { label: "Copy Link", icon: "copy", run: () => handlers.copy() },
+    );
+  }
+  const groups = menuGroups(model, handlers, editable);
+  // ⋯'s first group is the ways to open when the link opens.
+  if (
+    first.length > 0 &&
+    opens &&
+    groups[0]?.[0]?.label === "Open in New Tab"
+  ) {
+    const [ways, ...rest] = groups;
+    return [[...first, ...(ways ?? [])], ...rest];
+  }
+  return [first, ...groups].filter((group) => group.length > 0);
+}
+
 /** Title (and "› Heading") in one isolate, so the title gives way first. */
 function titleRun(title: string, heading: string | null): HTMLElement {
   const run = document.createElement("bdi");
@@ -226,7 +270,7 @@ function metaLine(parts: (HTMLElement | null)[]): HTMLElement | null {
 }
 
 /** The body for one state: title row, meta, snippet. */
-function renderBody(
+export function renderLinkCardBody(
   model: LinkCardModel,
   titleId: string,
   now: number,
@@ -509,7 +553,7 @@ export function createLinkCard(
   if (dialog) card.tabIndex = -1;
   const detach: (() => void)[] = [];
   let model = initial;
-  let body = renderBody(model, titleId, now);
+  let body = renderLinkCardBody(model, titleId, now);
   const setState = () => {
     card.dataset.linkState = presentationOf(model.state.state);
     if (model.details) card.removeAttribute("aria-busy");
@@ -615,7 +659,7 @@ export function createLinkCard(
     update(next) {
       const hadTitle = currentTitleFor(model) !== null;
       model = next;
-      const fresh = renderBody(model, titleId, now);
+      const fresh = renderLinkCardBody(model, titleId, now);
       body.replaceWith(fresh);
       body = fresh;
       setState();
