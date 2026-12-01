@@ -8,7 +8,9 @@
  * - **Retries** are jittered (`retryDelayFor`: 2 s base, doubling, 5 min
  *   cap, 30 s for a transient pause, ±50%) and happen only where the
  *   reducer says a state retries on its own (Offline, Paused busy, the
- *   first tries of Paused transient).
+ *   first tries of Paused transient). The redial floor below still
+ *   applies, so a transient retry right after socket drops can wait
+ *   longer than 30 s.
  * - **Redials back off** (#309 review): at least {@link MIN_REDIAL_MS}
  *   between any two dials, and after a drop at least `retryDelayMs(drops)`,
  *   where `drops` counts drops since a connection last stayed up for

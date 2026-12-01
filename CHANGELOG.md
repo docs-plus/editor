@@ -11,6 +11,8 @@ since the previous tag.
 
 ### Comments P4.2f-2: server comments validator (dark)
 
+**Deploy:** none (`HOCUS_COMMENTS` defaults to `off`).
+
 #### Added
 
 - **Comments validator** (comments design §7.3, `lib/comments/validate.ts`,
@@ -87,7 +89,10 @@ since the previous tag.
   desktop pauses as `transient` and the web `/s/` view as `retrying`,
   retrying 2 s doubling to 30 s at most five times (counted across syncs,
   cleared after a stable stretch: desktop's sync driver now sends
-  `SYNC_STABLE` after 30 s synced), then wait for Retry. An update that
+  `SYNC_STABLE` after 30 s synced), then wait for Retry. Desktop's redial
+  floor after socket drops still applies, so a retry right after drops
+  can wait longer than 30 s. A sandbox document whose offline budget runs
+  out during the wait still rejoins, instead of staying read-only. An update that
   overlaps held clocks and also writes a disallowed root closes with
   `schema_rejected` under `HOCUS_ROOT_ALLOWLIST=on` (roots are checked
   first).
