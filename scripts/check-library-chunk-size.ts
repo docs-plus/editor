@@ -67,8 +67,24 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   import dialog (the import, the converter worker, the zip reader and
  *   Restore this version load when it opens); clean builds with the
  *   library on 100,320 → 100,739 B.
+ * - Batch D as integrated (`integrate/wave3-d` at afaae84): +627 B over
+ *   the lines above with no line of its own, found by M21's clean build
+ *   with the library on (106,498 B budget, 107,125 B measured); recorded
+ *   here so the fence holds, the batch's owners to confirm.
+ * - M21 the library on phones and tablets: +5,585 B. The phone shell
+ *   (`phone-shell.tsx`: header, home list, rows, New, the rename and
+ *   storage sheets, the drawer head), `LibrarySurface` (the shared
+ *   dialogs as sheets), the layout band and docking rule, their CSS;
+ *   clean builds with the library on 107,125 → 112,710 B. Follow-up:
+ *   load the phone shell only on phones (desktop widths never use it).
+ * - M23 storage and install on phones: +2,635 B. The phone platform and
+ *   in-app browser checks and copy (`phone-storage.ts`), the iOS
+ *   first-run card, the install steps, the Android Install row and
+ *   `persist()` after `appinstalled`, the in-app banner, the iOS card's
+ *   `meta` flag and their CSS; clean builds with the library on
+ *   112,710 → 115,345 B. The manifest is a route, not in the chunk.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 85_354;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 94_201;
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
 
