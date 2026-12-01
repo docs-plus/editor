@@ -56,7 +56,9 @@ import {
 } from "@/lib/library/library-keys";
 import { entryTitle } from "@/lib/library/tree-rows";
 import { docHref } from "@/lib/links/doc-link";
+import type { PeekLink } from "@/lib/links/link-details";
 import type { PickerHeading } from "@/lib/links/link-picker-model";
+import type { BacklinkSource } from "@/lib/platform/backlinks";
 import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
@@ -66,6 +68,7 @@ import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { subscribeChoices } from "@/lib/remembered-choice";
 import { isMac } from "@/lib/shortcuts";
 
+import { DesktopLinkedFrom } from "./desktop-linked-from";
 import type { DesktopLinks } from "./desktop-links";
 import { DesktopTitlebar } from "./desktop-titlebar";
 import type { ImportProblem } from "./file-actions";
@@ -118,6 +121,10 @@ export interface DesktopShellProps {
    * ⌘K picker's heading step on a closed document (LK2).
    */
   docHeadings?(docId: string): Promise<readonly PickerHeading[]>;
+  /** The link card's details for a closed document (`index.linkPeek`, LK4). */
+  linkPeek?: PeekLink;
+  /** Linked from's rows (LK4): the library's derived `links`. */
+  backlinks?: BacklinkSource;
 }
 
 type FileModules = [
@@ -183,6 +190,7 @@ export function loadThrough(
 function useDesktopLinks(
   index: LibraryIndex,
   docHeadings: DesktopShellProps["docHeadings"],
+  peek: DesktopShellProps["linkPeek"],
   openDocument: (id: string) => Promise<OpenOutcome>,
 ): DesktopLinks | null | undefined {
   const [links, setLinks] = useState<DesktopLinks | null | undefined>();
@@ -197,6 +205,7 @@ function useDesktopLinks(
         made = createDesktopLinks({
           index,
           docHeadings,
+          peek,
           open: async (id) => (await open.current(id)) === "opened",
         });
         setLinks(made);
@@ -209,7 +218,7 @@ function useDesktopLinks(
       live = false;
       made?.dispose();
     };
-  }, [index, docHeadings]);
+  }, [index, docHeadings, peek]);
   return links;
 }
 
@@ -250,6 +259,8 @@ export function DesktopShell(props: DesktopShellProps) {
     showDocument,
     images,
     docHeadings,
+    backlinks,
+    linkPeek,
   } = props;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -298,7 +309,7 @@ export function DesktopShell(props: DesktopShellProps) {
     [session, written, showDocument],
   );
 
-  const links = useDesktopLinks(index, docHeadings, openDocument);
+  const links = useDesktopLinks(index, docHeadings, linkPeek, openDocument);
 
   // The first place: main's document, else the last one shown, else a
   // new document in an empty library, else Recent.
@@ -535,6 +546,15 @@ export function DesktopShell(props: DesktopShellProps) {
           setSidebarHidden={setSidebarHidden}
           chrome={chrome}
         />
+        {/* Portals into the document's page card, after the last block. */}
+        {view.kind === "doc" && backlinks ? (
+          <DesktopLinkedFrom
+            key={view.id}
+            docId={view.id}
+            index={index}
+            source={backlinks}
+          />
+        ) : null}
         {dialogs && files && fileDialog?.kind === "problems" ? (
           <dialogs.ImportProblemsDialog
             problems={fileDialog.problems}

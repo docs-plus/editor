@@ -182,6 +182,112 @@ chunk; the web sandbox has no link host).
 
 **Deploy:** none (desktop only; the web sandbox is unchanged).
 
+### The link card names a closed document's heading (LK4, part 5)
+
+#### Added
+
+- **Desktop IPC:** `index.linkPeek` (`{ id, tocId }`) answers a closed
+  document's snippet and the text of heading `tocId` from the derived
+  `doc_headings` (search-linking Q10 as decided), with no document load.
+  `RpcLibraryIndex.linkPeek` is the link host's `peek`, so a heading
+  link's card reads "Q4 budget › Travel" for a document no window has
+  open. Used once LK2 wires the production link host.
+
+**Deploy:** none.
+
+### Links to This Document (LK4, part 4)
+
+#### Added
+
+- **Links to This Document** (desktop): in ⋯ › Document, the palette and
+  the phone Aa sheet, it expands the Linked from section, scrolls it to
+  the top (below the toolbar) and focuses its first row. Unavailable,
+  with "No other document links here.", while nothing links to the
+  document; never offered in the web sandbox, which has no backlinks.
+- **Word count:** in the desktop app the popover gains "Linked from N
+  documents", a link to the same section.
+- Editor chunk group +14 B gz with no editor code: the action is
+  desktop-only, so the web build drops it; the loader list names lazy
+  chunks whose hashes changed (ledger line recorded,
+  `EDITOR_CHUNK_LEDGER_BYTES` 5,736).
+
+#### Changed
+
+- Toolbar menu items wrap a long label beside its icon instead of moving
+  it below the icon.
+
+**Deploy:** none.
+
+### Link card on phones: the long-press sheet (LK4, part 3)
+
+#### Added
+
+- **Link sheet:** a long-press on a document link on a touch screen opens
+  the link card as a bottom sheet (search-linking §4.5a, Phone): the same
+  body one type size up, and every action as a 44px row (Open or Go to
+  Section, Copy Link, Open in New Tab, Restore | Use Current Title |
+  Remove Link). The trigger is the platform's long-press (`contextmenu`;
+  a 500 ms hold on iOS, which sends none), and the hold's own events never
+  reach the link however long it lasts, so no preview opens beside the
+  sheet. The page behind it is inert; a Not available sheet takes focus
+  itself, never Remove Link; focus returns to the link while reading and
+  nowhere while editing, so the keyboard stays down. A plain tap still
+  shows the preview, and a mouse hold opens nothing. The host passes
+  `openLinkSheet` (`components/links/link-sheet.tsx`) as the link host's
+  `openSheet`; until LK2 wires the production host, nothing changes in
+  the app.
+
+#### Fixed
+
+- The link card's and Linked from's right-to-left rules use an ancestor's
+  `dir` instead of `:dir()`, which CSS builds lower to a list of
+  languages.
+
+**Deploy:** none.
+
+### Linked from (LK4, part 2)
+
+#### Added
+
+- **Linked from (desktop):** after a document's last block, inside its
+  page card, a collapsed "Linked from 3 documents" row lists the
+  documents that link to it, including ones never opened (the derive
+  queue's rows): each section's title, "› Heading" and two lines of
+  context with the link text in bold. Activating a row opens that
+  document at the section. The list updates about a second after a link
+  changes in any window (reads at most once a second), and it is hidden
+  when nothing links here.
+- **Desktop IPC:** `index.linkedFrom` (`{ linkKey }`, 32 hex) answers
+  the rows (each with its source's title and section heading, newest
+  opened first, links from the document to itself left out), the exact
+  number of linking documents, and whether the rows stopped at the
+  2,000-row cap. The read's cost is bounded by the cap.
+- The section lives in the desktop shell and the library components, so
+  the web build and the editor chunk are unchanged.
+
+**Deploy:** none.
+
+### Link card for document links (LK4, part 1)
+
+#### Added
+
+- **Link card:** document links get the approved link card
+  (search-linking §4.5a) as both their hover card and their preview
+  dialog: the state icon, the current title (with "› Heading" for a
+  heading link), "In Trash · folder path · Edited 12 Nov", a two-line
+  snippet, and Open, Copy Link and ⋯ (Open in New Tab, Restore, Use
+  Current Title, Remove Link). Hover opens it in reading mode and
+  read-only documents, and with ⌘ (Ctrl) held while editing; Mod-K is the
+  keyboard path. Details come from the local index (no network request);
+  the raw link and its key never show. Web links keep the package's
+  popovers and get no hover card.
+- The card and its CSS (`lib/links/link-card.css`, with the extension's
+  `hovercard.css`) live in the link host's chunk. No production host
+  passes a link host yet (LK2 wires it), so nothing changes on the live
+  site; the editor chunk group is unchanged.
+
+**Deploy:** none.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed

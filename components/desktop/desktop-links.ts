@@ -19,10 +19,12 @@ import {
 } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
 
+import { openLinkSheet } from "@/components/links/link-sheet";
 import { announce } from "@/lib/announce";
 import { goToHeading } from "@/lib/heading-navigation";
 import { hereLinksOut } from "@/lib/links/copy-link";
 import { createIconRefresher } from "@/lib/links/icon-refresh";
+import type { PeekLink } from "@/lib/links/link-details";
 import { createLinkHost, openAtHeading } from "@/lib/links/link-host";
 import type { LinkHost } from "@/lib/links/link-host-types";
 import type { PickerHeading } from "@/lib/links/link-picker-model";
@@ -110,6 +112,11 @@ export interface DesktopLinksOptions {
   index: LibraryIndex;
   /** `index.docHeadings` when storage offers it (the packaged app). */
   docHeadings?(docId: string): Promise<readonly PickerHeading[]>;
+  /**
+   * `index.linkPeek` (LK4): the link card's snippet and heading for a
+   * closed document, from local storage.
+   */
+  peek?: PeekLink;
   /** Opens a document in this window; true once its editor is coming. */
   open(docId: string): Promise<boolean>;
 }
@@ -166,6 +173,14 @@ export function createDesktopLinks(options: DesktopLinksOptions): DesktopLinks {
     loadHeadings: options.docHeadings,
     hintSeen: readHint,
     markHintSeen: writeHint,
+    // LK4: the card's details for closed documents, its Restore, and the
+    // phone sheet on a long-press.
+    peek: options.peek,
+    restore: (docId) => {
+      const entry = index.snapshot().trashed?.find((doc) => doc.id === docId);
+      void index.restore([{ id: docId, title: entry?.title ?? "" }]);
+    },
+    openSheet: openLinkSheet,
     // Smart chips render in every library document; inserting them waits
     // for NEXT_PUBLIC_DOC_CHIPS=1 (§4.2a Kill switch, off by default).
     chips: { insert: process.env.NEXT_PUBLIC_DOC_CHIPS === "1" },

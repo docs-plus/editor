@@ -1,6 +1,7 @@
 /**
  * Assembles the `LinkHost` a host hands the editor (search-linking §4.1):
- * the write gate, `navigate` (§4.3) and the state icon (§4.6). Lives in the
+ * the write gate, `navigate` (§4.3), the state icon (§4.6), and the link
+ * card as the preview dialog and the hover card (§4.5a, LK4). Lives in the
  * host's lazy chunk; the editor only passes the object through. `host`
  * keeps its identity for the life of the host (the editor memoizes on it),
  * and reads the index lazily on every call.
@@ -12,11 +13,12 @@
  */
 import {
   buildPreviewOptionsFromAnchor,
+  copyToClipboard,
   focusPreviewFromKeyboard,
   openPreviewHyperlink,
   openPreviewPopover,
 } from "@docs.plus/extension-hyperlink";
-import { type Editor, getMarkRange } from "@tiptap/core";
+import type { Editor } from "@tiptap/core";
 
 import { findTocAnchor } from "@/extensions/table-of-contents/table-of-contents-items";
 import type { ScrollBlock } from "@/lib/heading-navigation";
@@ -31,16 +33,38 @@ import {
 import { DOC_CHIP } from "@/lib/links/doc-chip-node";
 import { isOurScheme, isWebLink, parseDocLink } from "@/lib/links/doc-link";
 import { trackLinkGestures } from "@/lib/links/gestures";
+import { type LinkCardModel, sheetGroups } from "@/lib/links/link-card";
 import { LINK_COPY } from "@/lib/links/link-copy";
+import {
+  linkDetails,
+  type PeekLink,
+  snapshotDetails,
+} from "@/lib/links/link-details";
+import {
+  linkRangeAt,
+  removeLinkAt,
+  replaceLinkText,
+} from "@/lib/links/link-edits";
 import type { LinkHost } from "@/lib/links/link-host-types";
+import {
+  createDocLinkHovercard,
+  hereHeading,
+  linkTextOf,
+} from "@/lib/links/link-hovercard";
 import { createLinkIcon, refreshLinkIcons } from "@/lib/links/link-icon";
+import { trackLinkLongPress } from "@/lib/links/link-long-press";
 import { createLinkPicker, type LinkPickerDeps } from "@/lib/links/link-picker";
 import { createLinkPopovers, docLinkPreview } from "@/lib/links/link-preview";
+import type { OpenLinkSheet } from "@/lib/links/link-sheet-types";
 import {
   createLinkNavigator,
   type LinkNavigatorDeps,
 } from "@/lib/links/navigate";
-import { type LinkIndexSnapshot, resolveDocLink } from "@/lib/links/resolve";
+import {
+  type LinkIndexSnapshot,
+  type LinkState,
+  resolveDocLink,
+} from "@/lib/links/resolve";
 
 export interface LinkHostDeps
   extends Pick<LinkPickerDeps, "loadHeadings" | "hintSeen" | "markHintSeen">,
@@ -57,6 +81,19 @@ export interface LinkHostDeps
   getSnapshot(): LinkIndexSnapshot;
   /** Keys of purged documents, when the host knows any (`resolve.ts`). */
   purgedKeys?(): ReadonlySet<string>;
+  /**
+   * The link card's snippet and heading when the snapshot lacks them
+   * (`link-details.ts`): local storage only, never the network.
+   */
+  peek?: PeekLink;
+  /** The card's Restore (In Trash, editable). */
+  restore?(docId: string): void;
+  /**
+   * Opens the link card as a bottom sheet on a long-press (§4.5a, Phone):
+   * `openLinkSheet` from `components/links/link-sheet.tsx`. Without it a
+   * long-press does what the platform does.
+   */
+  openSheet?: OpenLinkSheet;
   /**
    * Smart chips (§4.2a): render `docChip` nodes; `insert` is
    * `NEXT_PUBLIC_DOC_CHIPS` (whether chips may be inserted). Absent: the
@@ -135,7 +172,41 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
     // Only when the host listens: the source position costs a DOM read.
     onFollow: deps.onFollow && ((event) => deps.onFollow?.(event)),
   });
-  const follow = (href: string, newTab: boolean) => navigate(href, { newTab });
+  // The card's Open and Open in New Tab mean exactly that.
+  const follow = (href: string, newTab: boolean) =>
+    navigate(href, { newTab, exact: true });
+  const moreDetails = (state: LinkState) =>
+    linkDetails(deps.getSnapshot(), state, deps.peek);
+  const restore = deps.restore && ((docId: string) => deps.restore?.(docId));
+  const hovercard = createDocLinkHovercard({
+    resolve,
+    details: moreDetails,
+    follow,
+    restore,
+    announce: (message) => deps.announce(message),
+  });
+  const openSheet = deps.openSheet;
+  const stopLongPress = openSheet
+    ? trackLinkLongPress(document, {
+        accepts: (link) =>
+          isOurScheme(link.getAttribute("href") ?? "") &&
+          editorOf(link) !== null,
+        onLongPress: (link) => {
+          const request = sheetRequest(link, {
+            resolve,
+            follow,
+            restore,
+            announce: (message) => deps.announce(message),
+            snapshotDetails: (state) =>
+              snapshotDetails(deps.getSnapshot(), state),
+            moreDetails: deps.peek ? moreDetails : undefined,
+          });
+          if (request) openSheet(request);
+        },
+      })
+    : () => {};
+  // Smart chips (§4.2a): the node, its view and its card, with the card's
+  // Remove Link and Turn into Link acting on the chip.
   const chips = deps.chips
     ? createDocChip({
         resolve,
@@ -143,55 +214,69 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
         insertEnabled: deps.chips.insert,
         announce: (message, options) => deps.announce(message, options),
         openCard: (editor, anchor, href, pos) => {
+          const chipAt = () => {
+            const node = editor.state.doc.nodeAt(pos);
+            return node?.type.name === DOC_CHIP && node.attrs.href === href
+              ? node
+              : null;
+          };
           const card = docLinkPreview(
-            { editor, attrs: { href } as never },
+            {
+              editor,
+              attrs: { href } as never,
+              chip: {
+                remove: () => {
+                  const node = chipAt();
+                  if (!node) return deps.announce(LINK_COPY.linkGone);
+                  editor
+                    .chain()
+                    .insertContentAt(
+                      { from: pos, to: pos + node.nodeSize },
+                      {
+                        type: "text",
+                        text: String(node.attrs.label || "Document"),
+                      },
+                    )
+                    .run();
+                },
+                turnInto: deps.chips?.insert
+                  ? {
+                      label: "Turn into Link",
+                      run: () => {
+                        const node = chipAt();
+                        const mark = editor.schema.marks.hyperlink;
+                        if (!node || !mark) {
+                          return deps.announce(LINK_COPY.linkGone);
+                        }
+                        const shown = chipDisplay(
+                          resolve(href),
+                          String(node.attrs.label ?? ""),
+                          () => null,
+                        );
+                        stopCapturing(editor);
+                        editor.view.dispatch(
+                          editor.state.tr.replaceWith(
+                            pos,
+                            pos + node.nodeSize,
+                            editor.schema.text(shown.text, [
+                              mark.create({ href }),
+                            ]),
+                          ),
+                        );
+                        stopCapturing(editor);
+                        deps.announce(CHIP_COPY.toLink(shown.text));
+                      },
+                    }
+                  : undefined,
+              },
+            },
             {
               resolve,
               follow,
-              convert: deps.chips?.insert
-                ? {
-                    label: "Turn into Link",
-                    run: () => {
-                      const node = editor.state.doc.nodeAt(pos);
-                      if (node?.type.name !== DOC_CHIP) return;
-                      const shown = chipDisplay(
-                        resolve(href),
-                        String(node.attrs.label ?? ""),
-                        () => null,
-                      );
-                      const mark = editor.schema.marks.hyperlink;
-                      if (!mark) return;
-                      stopCapturing(editor);
-                      editor.view.dispatch(
-                        editor.state.tr.replaceWith(
-                          pos,
-                          pos + node.nodeSize,
-                          editor.schema.text(shown.text, [
-                            mark.create({ href }),
-                          ]),
-                        ),
-                      );
-                      stopCapturing(editor);
-                      deps.announce(CHIP_COPY.toLink(shown.text));
-                    },
-                  }
-                : null,
-              // A chip's Remove Link leaves its label as text (§4.2a).
-              remove: () => {
-                const node = editor.state.doc.nodeAt(pos);
-                if (node?.type.name !== DOC_CHIP || node.attrs.href !== href) {
-                  return;
-                }
-                const label = String(node.attrs.label || "Document");
-                editor
-                  .chain()
-                  .focus()
-                  .insertContentAt(
-                    { from: pos, to: pos + node.nodeSize },
-                    { type: "text", text: label },
-                  )
-                  .run();
-              },
+              details: (state) => snapshotDetails(deps.getSnapshot(), state),
+              moreDetails: deps.peek ? moreDetails : undefined,
+              restore,
+              announce: (message) => deps.announce(message),
             },
           );
           openPreviewPopover(anchor, card);
@@ -201,35 +286,34 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
         },
       })
     : null;
+
   const host: LinkHost = Object.freeze({
     ...(chips ? { extensions: [chips.extension] } : {}),
     isAllowedUri: isAllowedLinkUri,
     navigate,
     linkIcon: createLinkIcon(resolve),
-    // Document links get their own preview (never the href or key); web
-    // links keep the package's popovers.
+    // Document links get the link card as their preview dialog (never the
+    // href or key); web links keep the package's popovers.
     popovers: createLinkPopovers({
       resolve,
-      follow: (href, newTab) => navigate(href, { newTab }),
-      // Turn into Chip on a document link's preview (§4.2a).
+      follow,
+      details: (state) => snapshotDetails(deps.getSnapshot(), state),
+      moreDetails: deps.peek ? moreDetails : undefined,
+      restore,
+      announce: (message) => deps.announce(message),
+      // Turn into Chip on a document link's card (§4.2a): whole documents
+      // and `here#` headings (v1); a heading in another document stays
+      // link text (C4).
       turnIntoChip: deps.chips?.insert
-        ? ({ editor, nodePos, attrs }) => {
-            const href = String(attrs.href ?? "");
-            // Whole documents and `here#` headings (v1); a heading in
-            // another document stays link text (§4.2a C4).
-            const link = parseDocLink(href);
-            if (!link || (link.kind === "doc" && link.tocId)) return null;
+        ? (editor, link) => {
+            const href = link.getAttribute("href") ?? "";
+            const parsed = parseDocLink(href);
+            if (!parsed || (parsed.kind === "doc" && parsed.tocId)) return null;
             return {
               label: "Turn into Chip",
               run: () => {
-                const type = editor.schema.marks.hyperlink;
-                if (!type) return;
-                const range = getMarkRange(
-                  editor.state.doc.resolve(nodePos),
-                  type,
-                  { href },
-                );
-                if (!range) return;
+                const range = linkRangeAt(editor, link);
+                if (!range) return deps.announce(LINK_COPY.linkGone);
                 const text = editor.state.doc.textBetween(range.from, range.to);
                 editor.commands.setTextSelection(range);
                 if (insertDocChip(editor, href, text)) {
@@ -260,6 +344,8 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
           chips: deps.chips?.insert === true,
         }),
     }),
+    // The same card on hover; `shouldShow` keeps web links out.
+    hovercard: hovercard.options,
   });
   return {
     host,
@@ -268,7 +354,83 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
       refreshLinkIcons(root, resolve);
       chips?.refresh();
     },
-    dispose: gestures.dispose,
+    dispose: () => {
+      gestures.dispose();
+      hovercard.dispose();
+      stopLongPress();
+    },
+  };
+}
+
+/** The editor a link renders in (Tiptap keeps it on its view's DOM). */
+function editorOf(link: Element): Editor | null {
+  const dom = link.closest(".ProseMirror") as
+    | (HTMLElement & { editor?: Editor })
+    | null;
+  const editor = dom?.editor;
+  return editor && !editor.isDestroyed ? editor : null;
+}
+
+interface SheetDeps {
+  announce(message: string): void;
+  resolve(href: string): LinkState | null;
+  follow(href: string, newTab: boolean): void;
+  restore?(docId: string): void;
+  snapshotDetails(state: LinkState): ReturnType<typeof snapshotDetails>;
+  moreDetails?(state: LinkState): ReturnType<typeof linkDetails>;
+}
+
+/** The phone sheet's request for one long-pressed link. */
+function sheetRequest(link: HTMLAnchorElement, deps: SheetDeps) {
+  const editor = editorOf(link);
+  const href = link.getAttribute("href");
+  if (!editor || !href) return null;
+  const state = deps.resolve(href) ?? ({ state: "invalid" } as const);
+  const editable = editor.isEditable;
+  const model: LinkCardModel = {
+    state,
+    linkText: linkTextOf(link),
+    details:
+      state.state === "here"
+        ? { path: [], heading: hereHeading(editor, state.tocId) }
+        : (deps.snapshotDetails(state) ?? { path: [] }),
+  };
+  const restore = deps.restore;
+  const handlers = {
+    open: (newTab: boolean) => deps.follow(href, newTab),
+    copy: () => {
+      void copyToClipboard(href);
+    },
+    restore:
+      state.state === "in_trash" && restore
+        ? () => restore(state.docId)
+        : undefined,
+    useCurrentTitle: editable
+      ? (title: string) => {
+          if (!replaceLinkText(editor, link, title))
+            deps.announce(LINK_COPY.linkGone);
+        }
+      : undefined,
+    removeLink: editable
+      ? () => {
+          if (!removeLinkAt(editor, link)) deps.announce(LINK_COPY.linkGone);
+        }
+      : undefined,
+  };
+  const page =
+    editor.view.dom.closest<HTMLElement>(".app-shell, .dk-shell, .h-app") ??
+    (editor.view.dom as HTMLElement);
+  return {
+    model,
+    actionsFor: (next: LinkCardModel) => sheetGroups(next, handlers, editable),
+    // Reading: back to the link. Editing: nowhere, since focusing the
+    // editor on a phone raises the keyboard over the page.
+    returnFocus: editable ? null : link,
+    page,
+    moreDetails:
+      deps.moreDetails && state.state !== "here"
+        ? deps.moreDetails(state)
+        : undefined,
   };
 }
 

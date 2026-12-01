@@ -57,6 +57,7 @@ import {
   findTagByName,
   MAX_TAGS_PER_DOC,
 } from "@/lib/library/tag-rules";
+import type { Backlink, BacklinkPage } from "@/lib/platform/backlinks";
 import type {
   DocumentEntry,
   DocumentIndexEventType,
@@ -110,6 +111,8 @@ export type LibraryOp =
   | "searchTitles"
   | "searchHeadings"
   | "docHeadings"
+  | "linkedFrom"
+  | "linkPeek"
   | "flush";
 
 export type LibraryCall = <K extends LibraryOp>(
@@ -131,6 +134,26 @@ export async function fetchLibraryLoad(
   const trash = await call("trashList", {});
   const placeViews = await call("placeViews", {});
   return { sidebar, trash, placeViews };
+}
+
+type BacklinkRow = StorageOps["linkedFrom"]["result"]["rows"][number];
+
+const textOf = (value: unknown): string =>
+  typeof value === "string" ? value : "";
+
+/** An engine `backlinks` row as the port's `Backlink`. */
+export function toBacklink(row: BacklinkRow): Backlink {
+  const record = row as Record<string, unknown>;
+  const tocId = textOf(record.src_toc_id);
+  const heading = record.src_heading;
+  return {
+    srcDocId: textOf(record.src_doc_id),
+    srcTitle: textOf(record.src_title),
+    srcTocId: tocId || null,
+    srcHeading: typeof heading === "string" ? heading : null,
+    text: textOf(record.text),
+    context: textOf(record.context),
+  };
 }
 
 export interface RpcLibraryIndexOptions {
@@ -494,6 +517,34 @@ export class RpcLibraryIndex implements LibraryIndex {
    */
   docHeadings(id: string) {
     return this.call("docHeadings", { id });
+  }
+
+  /**
+   * The link card's snippet and heading for a closed document (LK4, Q10):
+   * the host's `peek` (`createLinkHost`), local storage only.
+   */
+  async linkPeek(
+    id: string,
+    tocId: string | null,
+  ): Promise<{ snippet?: string; heading: string | null }> {
+    const peek = await this.call("linkPeek", { id, tocId });
+    return {
+      ...(peek.snippet !== null ? { snippet: peek.snippet } : {}),
+      heading: peek.heading,
+    };
+  }
+
+  /**
+   * The documents linking to `linkKey` (Linked from, LK4): the derived
+   * `links` rows with each source's title and section heading.
+   */
+  async backlinks(linkKey: string): Promise<BacklinkPage> {
+    const page = await this.call("linkedFrom", { linkKey });
+    return {
+      links: page.rows.map(toBacklink),
+      documents: page.documents,
+      capped: page.capped,
+    };
   }
 
   // ── DocumentIndex ───────────────────────────────────────────────────

@@ -51,7 +51,22 @@ describe("countEditor", () => {
     expect(countEditor(target)).toEqual({
       document: { words: 5, characters: 21, charactersWithoutSpaces: 18 },
       selection: null,
+      // No Linked from section on this page (the web sandbox has none).
+      linkedFrom: null,
     });
+  });
+
+  it("names how many documents link here when Linked from is shown (LK4)", () => {
+    const target = setup();
+    const section = document.createElement("section");
+    section.id = "linked-from";
+    section.dataset.count = "3";
+    document.body.append(section);
+    try {
+      expect(countEditor(target).linkedFrom).toBe(3);
+    } finally {
+      section.remove();
+    }
   });
 
   it("counts the selection beside the document", () => {

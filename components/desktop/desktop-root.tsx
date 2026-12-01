@@ -400,6 +400,8 @@ async function startPackaged(
     },
     images: desktopImages.createDesktopImages(blobs),
     docHeadings: (id) => index.docHeadings(id),
+    linkPeek: (id, tocId) => index.linkPeek(id, tocId),
+    backlinks: index,
     flush: () => session.flush(),
   };
 }
