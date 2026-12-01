@@ -49,9 +49,41 @@ test.describe("heading filter", () => {
     await expect(page.getByLabel("Filter term")).toBeVisible();
   });
 
-  test("CMD+SHIFT+F belongs to the editor, not the page", async ({ page }) => {
-    await page.click(".tiptap");
-    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  test("CMD+SHIFT+F toggles: in the filter's own field it closes the bar", async ({
+    page,
+  }) => {
+    await editorPage.openFilter();
+    const input = page.getByLabel("Filter term");
+    await expect(input).toBeFocused();
+    await page.keyboard.press(`${getPlaywrightModifierKey()}+Shift+f`);
+    await expect(input).toBeHidden();
+    // Back in the editor, the same key opens it again.
+    await expect(page.locator(".tiptap")).toBeFocused();
+    await page.keyboard.press(`${getPlaywrightModifierKey()}+Shift+f`);
+    await expect(input).toBeVisible();
+  });
+
+  test("CMD+SHIFT+F works in reading mode (a read-only document)", async ({
+    page,
+  }) => {
+    await page.evaluate(() => window.__tinydocyPrefs?.setReadingMode(true));
+    await expect(page.locator(".tiptap.ProseMirror")).toHaveAttribute(
+      "contenteditable",
+      "false",
+    );
+    await page.locator(".tiptap h2").first().click();
+    await pressFilterKeyOnPersianLayout(page);
+    await expect(page.getByLabel("Filter term")).toBeVisible();
+    await page.evaluate(() => window.__tinydocyPrefs?.setReadingMode(false));
+  });
+
+  test("another text field keeps CMD+SHIFT+F", async ({ page }) => {
+    await page.evaluate(() => {
+      const field = document.createElement("input");
+      field.setAttribute("aria-label", "Other field");
+      document.body.append(field);
+    });
+    await page.getByLabel("Other field").focus();
     await page.keyboard.press(`${getPlaywrightModifierKey()}+Shift+f`);
     // Give a stray listener a frame to open the bar.
     await page.evaluate(

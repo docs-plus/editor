@@ -6,6 +6,10 @@ import { useEffect, useRef } from "react";
 import type * as Y from "yjs";
 
 import { preloadSurfaces } from "@/components/smart-toolbar/lazy-surface";
+import {
+  isHeadingFilterKey,
+  isHeadingFilterTarget,
+} from "@/components/tiptap-ui/heading-filter/heading-filter-key";
 import { loadMarkdownPaste } from "@/extensions/markdown-paste";
 import { PLAYGROUND_ID } from "@/lib/constants";
 import { getUserIdentity } from "@/lib/user-identity";
@@ -17,6 +21,7 @@ interface UseDocumentEditorEffectsOptions {
   playgroundRegenerateTrigger?: number;
   /** The server has confirmed the document (seeding waits for it). */
   serverSynced: boolean;
+  toggleFilterBar: () => void;
   generatePlaygroundContent: () => JSONContent;
   defaultContent: JSONContent;
 }
@@ -27,9 +32,16 @@ export function useDocumentEditorEffects({
   documentId,
   playgroundRegenerateTrigger,
   serverSynced,
+  toggleFilterBar,
   generatePlaygroundContent,
   defaultContent,
 }: UseDocumentEditorEffectsOptions) {
+  const toggleFilterBarRef = useRef(toggleFilterBar);
+
+  useEffect(() => {
+    toggleFilterBarRef.current = toggleFilterBar;
+  }, [toggleFilterBar]);
+
   // Dev-only Playwright hooks. Production builds keep an empty effect (the
   // branch is constant-false), and make no chunk for the dynamic import.
   useEffect(() => {
@@ -111,4 +123,22 @@ export function useDocumentEditorEffects({
       void loadMarkdownPaste();
     });
   }, [serverSynced]);
+
+  // ⌘⇧F on any layout, wherever Find's keys work (`heading-filter-key.ts`);
+  // the filter's own field closes the bar itself.
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        !isHeadingFilterKey(event) ||
+        !isHeadingFilterTarget(event.target)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      toggleFilterBarRef.current();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
 }

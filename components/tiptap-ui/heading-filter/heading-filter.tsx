@@ -2,6 +2,7 @@
 
 import type { KeyboardEvent } from "react";
 
+import { isHeadingFilterKey } from "@/components/tiptap-ui/heading-filter/heading-filter-key";
 import type { UseHeadingFilterReturn } from "@/components/tiptap-ui/heading-filter/use-heading-filter";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { CloseIcon, FilterIcon, SearchIcon } from "@/lib/icons";
@@ -23,6 +24,12 @@ export function FilterBar({
   inputRef,
 }: FilterBarProps) {
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    // ⌘⇧F toggles: in its own field it closes the bar.
+    if (isHeadingFilterKey(e)) {
+      e.preventDefault();
+      closeBar();
+      return;
+    }
     switch (e.key) {
       case "Enter":
         e.preventDefault();
