@@ -143,7 +143,7 @@ function holdsPlainValue(map: Y.Map<unknown>, key: string): boolean {
   );
 }
 
-/** Origin of the server's sweep of values that aren't plain records. */
+/** Origin of the server's post-apply repairs (sweep, restore). */
 export const COMMENT_VALUE_SWEEP_ORIGIN = "comments-value-sweep";
 
 /** Keys whose live value isn't a plain record (a type, text, binary, …). */
@@ -151,26 +151,113 @@ export function findStrayValueKeys(map: Y.Map<unknown>): string[] {
   return [...map._map.keys()].filter((key) => !holdsPlainValue(map, key));
 }
 
+export type StoredCheckOptions = {
+  /** The server's clock, for the entry check's time bounds. */
+  now: number;
+  limits?: CommentLimits;
+};
+
 /**
- * The backstop behind the validator: deletes any key whose value stops
- * being one plain record, in its own transaction. The validator refuses
- * such writes at ingress; this catches content Yjs held pending and
- * released into `comments` later, which no ingress check sees. Returns
- * the unsubscribe.
+ * Why the value `map` now holds at `key` must not stay, or null. The same
+ * rules as the validator, read from the map after Yjs applied the update
+ * rather than predicted from it: one plain record that passes the entry
+ * check and, when it replaced `previous` (a live value), the overwrite
+ * rules (heads are immutable; a message keeps its author and time).
+ */
+export function storedValueProblem(
+  map: Y.Map<unknown>,
+  key: string,
+  previous: unknown,
+  { now, limits = SERVER_LIMITS }: StoredCheckOptions,
+): string | null {
+  if (!holdsPlainValue(map, key)) return "not_a_record";
+  const value = liveValue(map, key);
+  if (value === undefined) return null;
+  const reason = checkEntry(key, value, { limits, now });
+  if (reason) return reason;
+  if (previous === undefined) return null;
+  const kind = parseKey(key)?.kind;
+  if (kind === "t") return "head_overwrite";
+  if (
+    kind === "m" &&
+    (authorId(previous) !== authorId(value) ||
+      own(previous, "c") !== own(value, "c"))
+  )
+    return "message_overwrite";
+  return null;
+}
+
+/** Keys whose stored value fails {@link storedValueProblem} (load time). */
+export function findInvalidKeys(
+  map: Y.Map<unknown>,
+  options: StoredCheckOptions,
+): string[] {
+  return [...map._map.keys()].filter(
+    (key) => storedValueProblem(map, key, undefined, options) !== null,
+  );
+}
+
+/** What one post-apply repair changed: never any comment text. */
+export type CommentRepair = {
+  keys: string[];
+  removed: number;
+  restored: number;
+  reasons: Record<string, number>;
+};
+
+/**
+ * The backstop behind the validator, which does not rely on predicting
+ * where Yjs puts a struct: after every transaction that changes the map,
+ * each changed value is checked as stored ({@link storedValueProblem}). A
+ * value that fails is replaced by the value it overwrote when that one was
+ * valid (a forged overwrite of someone's head or message), else deleted,
+ * in one transaction under {@link COMMENT_VALUE_SWEEP_ORIGIN}. Only the
+ * changed keys are read, and the observer runs only when the map changes,
+ * so a keystroke costs nothing. Returns the unsubscribe.
  */
 export function watchCommentValues(
   map: Y.Map<unknown>,
-  onSwept: (keys: string[]) => void,
+  onRepair: (repair: CommentRepair) => void,
+  options: { now?: () => number; limits?: CommentLimits } = {},
 ): () => void {
+  const clock = options.now ?? Date.now;
   const observer = (event: Y.YMapEvent<unknown>) => {
-    const stray = [...event.keysChanged].filter(
-      (key) => !holdsPlainValue(map, key),
-    );
-    if (stray.length === 0) return;
+    if (event.transaction.origin === COMMENT_VALUE_SWEEP_ORIGIN) return;
+    const check = { now: clock(), limits: options.limits };
+    const repairs: { key: string; restore: unknown; reason: string }[] = [];
+    for (const [key, change] of event.changes.keys) {
+      if (change.action === "delete") continue;
+      const previous = change.action === "update" ? change.oldValue : undefined;
+      const reason = storedValueProblem(map, key, previous, check);
+      if (!reason) continue;
+      // The value it overwrote, if that one was valid on its own.
+      const restorable =
+        previous !== undefined &&
+        isPlainRecord(previous) &&
+        checkEntry(key, previous, {
+          limits: options.limits ?? SERVER_LIMITS,
+          now: check.now,
+        }) === null;
+      repairs.push({ key, restore: restorable ? previous : undefined, reason });
+    }
+    if (repairs.length === 0) return;
     map.doc?.transact(() => {
-      for (const key of stray) map.delete(key);
+      for (const { key, restore } of repairs)
+        if (restore === undefined) map.delete(key);
+        else map.set(key, restore);
     }, COMMENT_VALUE_SWEEP_ORIGIN);
-    onSwept(stray);
+    const reasons: Record<string, number> = Object.create(null);
+    for (const { reason } of repairs)
+      reasons[reason] = (reasons[reason] ?? 0) + 1;
+    const restored = repairs.filter(
+      (repair) => repair.restore !== undefined,
+    ).length;
+    onRepair({
+      keys: repairs.map((repair) => repair.key),
+      removed: repairs.length - restored,
+      restored,
+      reasons,
+    });
   };
   map.observe(observer);
   return () => map.unobserve(observer);
@@ -231,6 +318,12 @@ export function trackComments(
   tally: CommentTally,
 ): () => void {
   const observer = (event: Y.YMapEvent<unknown>) => {
+    // After a post-apply repair, recount from the map itself, so a value
+    // that slipped past the validator can't leave the caps wrong.
+    if (event.transaction.origin === COMMENT_VALUE_SWEEP_ORIGIN) {
+      Object.assign(tally, tallyComments(map));
+      return;
+    }
     for (const [key, change] of event.changes.keys) {
       if (change.action !== "add") addEntry(tally, key, change.oldValue, -1);
       if (change.action !== "delete") addEntry(tally, key, map.get(key), 1);

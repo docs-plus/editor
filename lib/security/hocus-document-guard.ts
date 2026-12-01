@@ -17,8 +17,8 @@ import {
   type CommentsMode,
   type CommentTally,
   emptyCommentChanges,
+  findInvalidKeys,
   findOrphanKeys,
-  findStrayValueKeys,
   noteCommentItem,
   tallyComments,
   trackComments,
@@ -131,6 +131,9 @@ type DocumentGuardOptions = {
   /** `HOCUS_COMMENT_*_PER_MINUTE` (defaults 10 and 40). */
   commentRates?: CommentRates;
 };
+
+/** Logged when the post-apply backstop deletes or restores comment values. */
+const REPAIR_EVENT = "comments_post_apply_repair";
 
 /** Logged for an update writing to a root its document kind doesn't allow. */
 const ROOT_REJECTED_EVENT = "ws_root_rejected";
@@ -527,6 +530,7 @@ export class DocumentGuard implements Extension {
   private readonly caughtUp = new WeakSet<object>();
   private readonly foreignLogs: WindowedEventLog;
   private readonly rootLogs: WindowedEventLog;
+  private readonly repairLogs: WindowedEventLog;
 
   private get commentsMode(): CommentsMode {
     return this.options.comments ?? "off";
@@ -541,6 +545,7 @@ export class DocumentGuard implements Extension {
       now,
     );
     this.rootLogs = new WindowedEventLog(ROOT_REJECTED_EVENT, windowMs, now);
+    this.repairLogs = new WindowedEventLog(REPAIR_EVENT, windowMs, now);
   }
 
   /** Call after persistence writes `sizeBytes` for `documentName`. */
@@ -580,19 +585,19 @@ export class DocumentGuard implements Extension {
    */
   private loadComments(documentName: string, document: Y.Doc): void {
     const map = document.getMap<unknown>(COMMENTS_ROOT);
-    const logStray = (keys: string[]) =>
-      logAbuseEvent("comments_values_swept", {
-        documentName,
-        removed: keys.length,
-      });
-    // Values that aren't plain records (stored before the validator, or
-    // released from pending): readers can't take them.
-    const stray = findStrayValueKeys(map);
-    if (stray.length > 0) {
+    const now = () => (this.options.now ?? Date.now)();
+    // Values that fail the entry check as stored (not plain records, or
+    // stored before the validator): readers can't take them.
+    const invalid = findInvalidKeys(map, { now: now() });
+    if (invalid.length > 0) {
       document.transact(() => {
-        for (const key of stray) map.delete(key);
+        for (const key of invalid) map.delete(key);
       }, COMMENT_VALUE_SWEEP_ORIGIN);
-      logStray(stray);
+      logAbuseEvent(REPAIR_EVENT, {
+        documentName,
+        phase: "load",
+        removed: invalid.length,
+      });
     }
     const orphans = findOrphanKeys(map);
     if (orphans.length > 0) {
@@ -607,7 +612,18 @@ export class DocumentGuard implements Extension {
     this.commentTallies.get(documentName)?.stop();
     const tally = tallyComments(map);
     const stopTally = trackComments(map, tally);
-    const stopSweep = watchCommentValues(map, logStray);
+    // After every change: the stored values, checked again (§7.3 backstop).
+    const stopSweep = watchCommentValues(
+      map,
+      ({ removed, restored, reasons }) =>
+        this.repairLogs.record(documentName, {
+          phase: "update",
+          removed,
+          restored,
+          reasons,
+        }),
+      { now },
+    );
     this.commentTallies.set(documentName, {
       tally,
       stop: () => {
@@ -880,6 +896,7 @@ export class DocumentGuard implements Extension {
     this.sweepLogs.delete(documentName);
     this.foreignLogs.flush(documentName);
     this.rootLogs.flush(documentName);
+    this.repairLogs.flush(documentName);
     this.commentTallies.get(documentName)?.stop();
     this.commentTallies.delete(documentName);
     this.sizes.delete(documentName);
@@ -896,6 +913,7 @@ export class DocumentGuard implements Extension {
     this.sweepLogs.clear();
     this.foreignLogs.flushAll();
     this.rootLogs.flushAll();
+    this.repairLogs.flushAll();
     for (const { stop } of this.commentTallies.values()) stop();
     this.commentTallies.clear();
   }

@@ -901,7 +901,7 @@ describe("the value sweep backstop (§7.3)", () => {
       expect(() => readThreads(comments(server))).not.toThrow();
       expect(
         warn.mock.calls.map((call) => JSON.parse(String(call[0])).event),
-      ).toContain("comments_values_swept");
+      ).toContain("comments_post_apply_repair");
     } finally {
       warn.mockRestore();
     }
@@ -1118,8 +1118,10 @@ describe("the value sweep leaves client-shaped values alone", () => {
   it("keeps a head, anchors, status and a message", () => {
     const { server, client } = pair();
     const swept: string[][] = [];
-    const stop = watchCommentValues(comments(server), (keys) =>
-      swept.push(keys),
+    const stop = watchCommentValues(
+      comments(server),
+      (repair) => swept.push(repair.keys),
+      { now: () => NOW },
     );
     writeThread(client);
     comments(client).set(`s:${T1}`, { r: true, at: NOW, by: ALICE });
@@ -1136,7 +1138,11 @@ describe("the value sweep leaves client-shaped values alone", () => {
     const tally = tallyComments(map);
     const stopTally = trackComments(map, tally);
     const swept: string[][] = [];
-    const stopSweep = watchCommentValues(map, (keys) => swept.push(keys));
+    const stopSweep = watchCommentValues(
+      map,
+      (repair) => swept.push(repair.keys),
+      { now: () => NOW },
+    );
     const origins: unknown[] = [];
     server.on("update", (_update: Uint8Array, origin: unknown) =>
       origins.push(origin),
