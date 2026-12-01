@@ -66,10 +66,11 @@ since the previous tag.
       and a message keeps its author and time.
     - **It also enforces:**
       - `HOCUS_COMMENTS` as stored;
-      - the caps, as the validator counts them: when a transaction leaves
-        a count past its cap, the heads and messages it added or grew
-        there are reverted (never anchors or status, so a resolve at the
-        bytes cap stays). Writes count as live whatever the update's own
+      - the caps, as the validator counts them: when a transaction's net
+        change grows a count that is now past its cap, the heads and
+        messages it added or grew there are reverted (never anchors or
+        status, so a resolve at the bytes cap stays, and a head swap past
+        the cap is no growth). Writes count as live whatever the update's own
         delete set says, since a throwing apply never reaches it.
     - **What it does:** a failing value goes back to the last value the
       server accepted for that key, else it is deleted. The same check
@@ -85,7 +86,11 @@ since the previous tag.
   like the overlap hotfix's `update_overlap` (`lib/sync/retryable-refusals.ts`):
   desktop pauses as `transient` and the web `/s/` view as `retrying`,
   retrying 2 s doubling to 30 s at most five times (counted across syncs,
-  cleared after a stable stretch), then wait for Retry.
+  cleared after a stable stretch: desktop's sync driver now sends
+  `SYNC_STABLE` after 30 s synced), then wait for Retry. An update that
+  overlaps held clocks and also writes a disallowed root closes with
+  `schema_rejected` under `HOCUS_ROOT_ALLOWLIST=on` (roots are checked
+  first).
 - **Cost** (unit benchmark, each frame checked then applied, as Hocus
   does): in a share with 300 threads, about 4–5 µs per keystroke and
   7–9 µs per reply through the whole guard.
@@ -96,7 +101,9 @@ since the previous tag.
 - **Rates** per connection on live updates: `HOCUS_COMMENT_THREADS_PER_MINUTE`
   (10) and `HOCUS_COMMENT_MESSAGES_PER_MINUTE` (40), closing with
   `comment_rate` (4429) and logging `ws_comment_rate`. A connection's first
-  sync step 2 (its offline work) is exempt.
+  sync step 2 (its offline work) is exempt. A message counts once any write
+  of the update gives its key a new value that isn't a delete marker, so a
+  bigger marker written first can't hide it.
 - **Load-time orphan cleanup:** anchors, status and messages whose head
   is gone are deleted when Hocus loads a share (`comments_orphans_removed`).
 - **`HOCUS_COMMENTS`** (`on`, `readonly`, `off`; default `off`), reported
