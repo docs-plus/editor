@@ -852,33 +852,3 @@ describe("comments controller: typing skips the Yjs check only where it can (P4.
     expect(rangeText(ctl, tid, f)).toBe("world");
   });
 });
-
-describe("comments controller: a pending click before a redraw (#381)", () => {
-  it("lets ProseMirror read the DOM selection before each highlight redraw", () => {
-    const { editor } = setup();
-    const order: string[] = [];
-    const view = editor.view as unknown as {
-      domObserver: { flush: () => void };
-      dispatch: (tr: unknown) => void;
-    };
-    const flush = view.domObserver.flush.bind(view.domObserver);
-    view.domObserver.flush = () => {
-      order.push("flush");
-      flush();
-    };
-    const dispatch = view.dispatch.bind(view);
-    view.dispatch = (tr) => {
-      const metas = Object.keys((tr as { meta: object }).meta);
-      order.push(`dispatch:${metas.join(",")}`);
-      dispatch(tr);
-    };
-    // Hide, then show: two redraws.
-    controller?.setHidden(true);
-    controller?.setHidden(false);
-    const redraws = order.filter((step) => step.includes("decorationLayer"));
-    expect(redraws).toHaveLength(2);
-    // Every redraw comes right after a flush.
-    for (const [at, step] of order.entries())
-      if (step.includes("decorationLayer")) expect(order[at - 1]).toBe("flush");
-  });
-});

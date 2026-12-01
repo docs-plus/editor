@@ -322,25 +322,8 @@ export function attachComments({
     return !(store.map.get(statusKey(tid)) as Status | undefined)?.r;
   }
 
-  /**
-   * Adopts a selection the browser has moved but ProseMirror hasn't read
-   * yet: a click lands at mouseup, and its `selectionchange` can come tens
-   * of milliseconds later on a busy page. Redrawing the highlights writes
-   * the editor's selection back to the DOM, which would drop that click
-   * and leave the caret where it was (comments typing gate, batch E: the
-   * caret stayed at the end of a long document). ProseMirror's own
-   * observer reads it; `domObserver` isn't typed, so it is reached here.
-   */
-  function adoptPendingSelection() {
-    (
-      editor.view as unknown as { domObserver?: { flush?: () => void } }
-    ).domObserver?.flush?.();
-  }
-
   /** Redraws the layer; an editor without the host draws nothing. */
   function draw() {
-    if (editor.isDestroyed) return;
-    adoptPendingSelection();
     if (editor.isDestroyed) return;
     const { doc: pmDoc } = editor.state;
     const size = pmDoc.content.size;

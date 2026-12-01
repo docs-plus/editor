@@ -30,8 +30,6 @@ declare global {
       seed(count: number): number;
       /** Changes this page made to the comments map since boot (view: 0). */
       localCommentWrites(): number;
-      /** Redraws the highlights now, synchronously (after `ready()`). */
-      redraw(): void;
     };
   }
 }

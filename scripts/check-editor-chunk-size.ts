@@ -350,7 +350,8 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   10,859 + 558 = 11,417 B, this branch's integration fixes included.
  *   P2.10+ and #375 add no line (loader-name churn only).
  * - integrate/wave4-f1 reconciliation: +0 B. Batch F part 1 (the import
- *   stack #359, #363, #367, #371; #381; #383) records no line and
+ *   stack #359, #363, #367, #371; #383; #381 was dropped from the
+ *   batch) records no line and
  *   measures the same as `main` at a38a606 (clean builds, no flags: both
  *   403,219 B gz, +25,331 B); mammoth and the import engine stay in the
  *   import worker and lazy chunks. The ledger stays 11,417 B.

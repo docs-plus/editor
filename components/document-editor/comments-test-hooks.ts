@@ -65,20 +65,10 @@ export function installCommentsTestHooks(
     if (transaction.local) localWrites++;
   };
   comments.observe(countLocal);
-  // Kept once `ready()` resolves, so `redraw()` is synchronous.
-  let attached: Awaited<ReturnType<MountedComments["controller"]>> = null;
   window.__comments = {
-    ready: async () => {
-      attached = await mounted.controller();
-      return attached !== null;
-    },
+    ready: async () => (await mounted.controller()) !== null,
     seed: (count) => seedThreads(editor, doc, count),
     localCommentWrites: () => localWrites,
-    redraw: () => {
-      // Two window changes: two highlight redraws, in this task.
-      attached?.setWindow(new Set());
-      attached?.setWindow(null);
-    },
   };
   return () => {
     comments.unobserve(countLocal);
