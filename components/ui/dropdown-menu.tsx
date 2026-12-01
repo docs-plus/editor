@@ -4,7 +4,13 @@ import { useDirection } from "@base-ui/react/direction-provider";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { CheckIcon, ChevronRightIcon } from "lucide-react";
 import type * as React from "react";
-import { createContext, useCallback, useContext, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -129,8 +135,10 @@ function physicalSide(
 
 function DropdownMenuSub({ ...props }: MenuPrimitive.SubmenuRoot.Props) {
   const [side, setSide] = useState<SubmenuSide | null>(null);
+  // One value per side, so the submenu's items don't re-render with the row.
+  const value = useMemo(() => ({ side, setSide }), [side]);
   return (
-    <SubmenuSideContext.Provider value={{ side, setSide }}>
+    <SubmenuSideContext.Provider value={value}>
       <MenuPrimitive.SubmenuRoot data-slot="dropdown-menu-sub" {...props} />
     </SubmenuSideContext.Provider>
   );
