@@ -17,7 +17,8 @@
  *   `title:`, `description:`, `reason:`, `message:`, …);
  * - the first argument of `announce()`, `toast()` and `toast.*()`.
  *
- * Not reported: anything inside a `t()` call, text with no letter (`×`,
+ * Not reported: anything inside a `t()` call or a registry-boundary call
+ * (`actionLabel`, `optionLabel`, `reasonText`), text with no letter (`×`,
  * `⋯`), the names in {@link ALLOWED_TEXT}, and a line marked
  * `// i18n-ignore: <why>` (or `{/* i18n-ignore: <why> *\/}` in JSX) on the
  * line itself or the line before. The en-XA e2e detector
@@ -128,13 +129,25 @@ const reads = (text: string) => {
   return LETTER.test(trimmed) && !ALLOWED_TEXT.has(trimmed);
 };
 
-/** Whether `node` sits inside a `t(…)` call. */
+/**
+ * Calls that translate their argument: `t()`, and the registry render
+ * boundary (`actionLabel`, `optionLabel`, `reasonText`), whose English
+ * fallback is the data they are given.
+ */
+const TRANSLATING_CALLS = new Set([
+  "t",
+  "actionLabel",
+  "optionLabel",
+  "reasonText",
+]);
+
+/** Whether `node` sits inside a translating call. */
 function insideT(node: ts.Node): boolean {
   for (let at = node.parent; at; at = at.parent) {
     if (
       ts.isCallExpression(at) &&
       ts.isIdentifier(at.expression) &&
-      at.expression.text === "t"
+      TRANSLATING_CALLS.has(at.expression.text)
     ) {
       return true;
     }

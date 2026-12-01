@@ -14,6 +14,7 @@ import {
 import { announce } from "@/lib/announce";
 import { editorActions } from "@/lib/editor-actions";
 import { runAction } from "@/lib/editor-actions/registry";
+import { actionLabel } from "@/lib/i18n/registry-labels";
 import { t } from "@/lib/i18n/t-core";
 import { BanIcon, CheckIcon } from "@/lib/icons";
 import type { RecentColor } from "@/lib/remembered-choice";
@@ -72,7 +73,7 @@ function announcePick(editor: Editor, swatch: Swatch): void {
   announce(swatchName(swatch), {
     done: true,
     action: {
-      label: t("colour.undo", "Undo"),
+      label: actionLabel({ id: "history.undo", label: "Undo" }),
       run: () => {
         const undo = editorActions.get("history.undo");
         if (undo) runAction(editor, undo);
@@ -208,12 +209,12 @@ function SwatchGrid({
       : []),
     {
       id: "text",
-      label: t("colour.grid.text", "Text colour"),
+      label: actionLabel({ id: "color.text.apply", label: "Text colour" }),
       swatches: TEXT_ROW,
     },
     {
       id: "highlight",
-      label: t("colour.grid.highlight", "Highlight"),
+      label: actionLabel({ id: "color.highlight.apply", label: "Highlight" }),
       swatches: HIGHLIGHT_ROW,
     },
   ];

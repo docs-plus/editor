@@ -8,7 +8,7 @@ import { useActionView } from "@/hooks/use-editor-context";
 import { editorActions } from "@/lib/editor-actions";
 import { runAction } from "@/lib/editor-actions/registry";
 import { FONT_SIZE_SHORT } from "@/lib/editor-actions/surface-actions";
-import { reasonText } from "@/lib/i18n/registry-labels";
+import { actionLabel, reasonText } from "@/lib/i18n/registry-labels";
 import { t } from "@/lib/i18n/t-core";
 import {
   FONT_SIZE_EM,
@@ -100,7 +100,9 @@ export function FontSizeStepper({ editor: providedEditor }: SurfaceProps) {
     if (!reason) setStep(keys[event.key]);
   };
 
-  const fontSize = t("core.size.font", "Font size");
+  // "Font size": the size action's own label.
+  const sizeAction = editorActions.get("size.set");
+  const fontSize = sizeAction ? actionLabel(sizeAction) : "";
   return (
     <div className="st-stepper" role="group" aria-label={fontSize}>
       <ActionButton id="size.decrease" editor={editor} />

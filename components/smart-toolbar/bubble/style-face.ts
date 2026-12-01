@@ -4,6 +4,7 @@ import type { EditorState } from "@tiptap/pm/state";
 import { useSyncExternalStore } from "react";
 
 import { getEditorContextStore } from "@/lib/editor-context/store";
+import { actionLabel } from "@/lib/i18n/registry-labels";
 import { t } from "@/lib/i18n/t-core";
 
 /**
@@ -44,7 +45,7 @@ export const STYLE_FACES: readonly StyleFace[] = [
 export function faceWord(face: StyleFace): string {
   switch (face) {
     case "Text":
-      return t("menus.face.text", "Text");
+      return actionLabel({ id: "style.paragraph", label: "Text" });
     case "Title":
       return t("menus.face.title", "Title");
     case "List":
@@ -65,7 +66,8 @@ export function faceWord(face: StyleFace): string {
  * words of the registry's labels (BQ11: "Heading 2"), plus "Code block".
  */
 export function faceName(face: StyleFace): string {
-  if (face === "Code") return t("menus.face.codeBlock", "Code block");
+  if (face === "Code")
+    return actionLabel({ id: "insert.codeBlock", label: "Code block" });
   if (face.length === 2 && face.startsWith("H")) {
     return t("menus.face.heading", "Heading {level}", { level: face[1] });
   }

@@ -17,6 +17,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { actionLabel } from "@/lib/i18n/registry-labels";
 import { t } from "@/lib/i18n/t-core";
 import { BanIcon, CheckIcon } from "@/lib/icons";
 import type { RecentColor } from "@/lib/remembered-choice";
@@ -92,13 +93,16 @@ const COPY = {
   },
   highlight: {
     get label() {
-      return t("colour.rows.highlight", "Highlight");
+      return actionLabel({ id: "color.highlight.apply", label: "Highlight" });
     },
     get more() {
       return t("colour.rows.moreHighlight", "More highlights");
     },
     get none() {
-      return t("colour.rows.noHighlight", "No highlight");
+      return actionLabel({
+        id: "color.highlight.unset",
+        label: "No highlight",
+      });
     },
   },
 };

@@ -1,4 +1,5 @@
 import { announce } from "@/lib/announce";
+import { actionLabel } from "@/lib/i18n/registry-labels";
 import { t } from "@/lib/i18n/t-core";
 import {
   removeFormat,
@@ -17,7 +18,7 @@ export function removeFormatWithUndo(format: SavedFormat, index: number): void {
     {
       done: true,
       action: {
-        label: t("menus.undo", "Undo"),
+        label: actionLabel({ id: "history.undo", label: "Undo" }),
         run: () => {
           if (restoreFormat(format, index)) {
             announce(

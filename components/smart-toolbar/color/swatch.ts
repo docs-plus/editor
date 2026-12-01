@@ -1,6 +1,8 @@
 import type { CSSProperties } from "react";
 
-import { t } from "@/lib/i18n/t-core";
+import { colorLabel } from "@/lib/editor-actions/surface-actions";
+import { actionLabel, optionLabel } from "@/lib/i18n/registry-labels";
+import { lookup, t } from "@/lib/i18n/t-core";
 import {
   type HighlightToken,
   TEXT_COLOR_PALETTE,
@@ -12,46 +14,37 @@ export type Swatch =
   | { kind: "text"; token: TextColorToken | null }
   | { kind: "highlight"; token: HighlightToken | null };
 
-/** A colour token's name ("Teal"), in the interface language. */
-export function colourName(token: HighlightToken): string {
-  switch (token) {
-    case "gray":
-      return t("core.colour.gray", "Gray");
-    case "brown":
-      return t("core.colour.brown", "Brown");
-    case "red":
-      return t("core.colour.red", "Red");
-    case "orange":
-      return t("core.colour.orange", "Orange");
-    case "yellow":
-      return t("core.colour.yellow", "Yellow");
-    case "green":
-      return t("core.colour.green", "Green");
-    case "teal":
-      return t("core.colour.teal", "Teal");
-    case "blue":
-      return t("core.colour.blue", "Blue");
-    case "purple":
-      return t("core.colour.purple", "Purple");
-    default:
-      return t("core.colour.pink", "Pink");
-  }
-}
+/**
+ * A colour token's name ("Teal"): `core.colour.<token>` when a catalog has
+ * it, else the registry's English, so English ships once.
+ */
+export const colourName = (token: HighlightToken): string =>
+  lookup(`core.colour.${token}`) ?? colorLabel(token);
 
+/**
+ * A swatch's name ("Teal text", "No highlight"): the colour actions'
+ * option labels and the unset action's label, read at the registry
+ * boundary, so this file adds no copy of their English.
+ */
 export function swatchName(swatch: Swatch): string {
   if (swatch.kind === "text") {
     return swatch.token
-      ? t("core.colour.text", "{colour} text", {
-          colour: colourName(swatch.token),
+      ? optionLabel(TEXT_ACTION, {
+          value: swatch.token,
+          label: `${colorLabel(swatch.token)} text`,
         })
       : t("core.colour.defaultText", "Default text");
   }
   return swatch.token
-    ? t("core.colour.highlight", "{colour} highlight", {
-        colour: colourName(swatch.token),
+    ? optionLabel(HIGHLIGHT_ACTION, {
+        value: swatch.token,
+        label: `${colorLabel(swatch.token)} highlight`,
       })
-    : t("core.colour.none", "No highlight");
+    : actionLabel({ id: "color.highlight.unset", label: "No highlight" });
 }
+
+const TEXT_ACTION = { id: "color.text.apply" };
+const HIGHLIGHT_ACTION = { id: "color.highlight.apply" };
 
 /**
  * Inline custom properties read by `smart-toolbar.scss`, so the token

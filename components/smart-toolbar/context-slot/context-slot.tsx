@@ -18,7 +18,7 @@ import {
   type IconComponent,
   READ_ONLY_REASON,
 } from "@/lib/editor-actions/types";
-import { reasonText } from "@/lib/i18n/registry-labels";
+import { actionLabel, reasonText } from "@/lib/i18n/registry-labels";
 import { t } from "@/lib/i18n/t-core";
 import { Columns3Icon, LockIcon, Rows3Icon } from "@/lib/icons";
 
@@ -54,16 +54,16 @@ export function slotLabel(kind: ContextKind): string | undefined {
 function LanguageMenu({
   id,
   editor,
-  tooltip,
 }: {
   id: "code.language" | "mermaid.language";
   editor: Editor;
-  tooltip: string;
 }) {
   const view = useActionView(id, editor);
   const menu = useMenuFocus(editor);
   const action = editorActions.get(id);
   if (!view || !action) return null;
+  // "Code language" / "Diagram language": the action's own label.
+  const tooltip = actionLabel(action);
   const label = view.value ?? "Plain text";
   const readOnly =
     view.enabled !== true && view.enabled.reason === READ_ONLY_REASON;
@@ -156,22 +156,14 @@ function SlotContents({
     case "code":
       return (
         <>
-          <LanguageMenu
-            id="code.language"
-            editor={editor}
-            tooltip={t("core.slot.codeLanguage", "Code language")}
-          />
+          <LanguageMenu id="code.language" editor={editor} />
           <ActionButton id="code.copy" editor={editor} />
         </>
       );
     case "mermaid":
       return (
         <>
-          <LanguageMenu
-            id="mermaid.language"
-            editor={editor}
-            tooltip={t("core.slot.diagramLanguage", "Diagram language")}
-          />
+          <LanguageMenu id="mermaid.language" editor={editor} />
           <ActionButton id="mermaid.copySource" editor={editor} />
         </>
       );

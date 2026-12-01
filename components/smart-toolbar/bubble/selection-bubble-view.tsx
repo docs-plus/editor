@@ -17,6 +17,7 @@ import { editorActions } from "@/lib/editor-actions";
 import { runAction } from "@/lib/editor-actions/registry";
 import { emitUiIntent } from "@/lib/editor-actions/ui-intents";
 import { getEditorContextStore } from "@/lib/editor-context/store";
+import { actionLabel } from "@/lib/i18n/registry-labels";
 import { t } from "@/lib/i18n/t-core";
 
 import { ActionButton } from "../action-button";
@@ -155,7 +156,7 @@ function runInlineCode(editor: Editor, run: () => boolean) {
         : t("menus.bubble.colourRemoved", "Colour removed");
   announceLater(removed, {
     action: {
-      label: t("menus.undo", "Undo"),
+      label: actionLabel({ id: "history.undo", label: "Undo" }),
       // The registry's Undo, as the colour pill's (one path).
       run: () => {
         const undo = editorActions.get("history.undo");

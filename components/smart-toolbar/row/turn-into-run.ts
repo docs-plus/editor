@@ -16,6 +16,7 @@ import {
 } from "@/lib/editor-actions/style-lift";
 import type { AnyAction } from "@/lib/editor-actions/types";
 import { computeContext } from "@/lib/editor-context/snapshot";
+import { actionLabel } from "@/lib/i18n/registry-labels";
 import { t } from "@/lib/i18n/t-core";
 import { INSERT_KIND_CHOICE, rememberChoice } from "@/lib/remembered-choice";
 
@@ -111,7 +112,7 @@ function say(editor: Editor, notes: readonly string[]): void {
   if (notes.length === 0) return;
   announceLater(notes.join(" "), {
     action: {
-      label: t("menus.undo", "Undo"),
+      label: actionLabel({ id: "history.undo", label: "Undo" }),
       run: () => {
         const undo = editorActions.get("history.undo");
         if (undo) runAction(editor, undo);

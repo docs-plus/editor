@@ -351,7 +351,17 @@ function sourceFiles(root: string, dirs = SOURCE_DIRS): string[] {
 
 export function extractMessages(
   root: string,
-  { actions }: { actions: readonly ExtractableAction[] },
+  {
+    actions,
+    boundary = {},
+  }: {
+    actions: readonly ExtractableAction[];
+    /**
+     * Messages read with `lookup(key) ?? English` at a render boundary,
+     * whose English already ships as data (see {@link boundaryMessages}).
+     */
+    boundary?: Readonly<Record<string, string>>;
+  },
 ): Extraction {
   const catalogs = new Map<Namespace, Record<string, string>>();
   const notes = new Map<Namespace, Record<string, string>>();
@@ -410,6 +420,10 @@ export function extractMessages(
       if (text.trim()) add(`reason:${text}`, text, `${file}:${line}`);
     }
     warnings.push(...unkeyable);
+  }
+
+  for (const [key, english] of Object.entries(boundary)) {
+    add(key, english, "render boundary");
   }
 
   for (const action of actions) {
@@ -519,11 +533,33 @@ export async function registryActions(): Promise<
   })[];
 }
 
+/**
+ * Messages a render boundary looks up by a computed key, falling back to
+ * English that already ships as data, so the editor chunk carries no copy
+ * of it: colour names (`core.colour.<token>`, the registry's `colorLabel`).
+ */
+export async function boundaryMessages(): Promise<Record<string, string>> {
+  const { colorLabel } = await import("@/lib/editor-actions/surface-actions");
+  const { HIGHLIGHT_TOKENS } = await import("@/lib/highlight-tokens");
+  return Object.fromEntries(
+    HIGHLIGHT_TOKENS.map((token) => [
+      `core.colour.${token}`,
+      colorLabel(token),
+    ]),
+  );
+}
+
+/** Everything the extractor reads besides source files. */
+export async function extractionInputs() {
+  return {
+    actions: await registryActions(),
+    boundary: await boundaryMessages(),
+  };
+}
+
 if (import.meta.main) {
   const root = join(import.meta.dir, "..", "..");
-  const extraction = extractMessages(root, {
-    actions: await registryActions(),
-  });
+  const extraction = extractMessages(root, await extractionInputs());
   if (extraction.errors.length) {
     console.error(extraction.errors.join("\n"));
     process.exit(1);

@@ -9,12 +9,10 @@
   "menus.download.markdown": "Markdown (.md)",
   "menus.download.tinydoc": "TinyDocy document (.tinydoc)",
   "menus.face.code": "Code",
-  "menus.face.codeBlock": "Code block",
   "menus.face.heading": "Heading {level}",
   "menus.face.list": "List",
   "menus.face.mixed": "Mixed",
   "menus.face.quote": "Quote",
-  "menus.face.text": "Text",
   "menus.face.title": "Title",
   "menus.formats.remove": "Remove a format",
   "menus.formats.removeOne": "Remove {name}",
@@ -50,7 +48,6 @@
   "menus.turnInto.cells": "Table cells keep their type.",
   "menus.turnInto.titleStays": "The title stays a heading.",
   "menus.turnInto.unformatted": "Formatting removed",
-  "menus.undo": "Undo",
   "menus.view.filter": "Filter document",
   "menus.view.outline": "Outline"
 }
