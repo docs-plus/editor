@@ -126,8 +126,10 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   changed (+19,882 → +19,885 B on main at c57b825, clean A/B builds).
  * - LD1 heading sizes (HeadingScale on the editor root, exceptions only):
  *   +275 B (398,371 → 398,646 B on main at f3f33b1, clean builds).
+ * - canMapDecorations refuses whole top-level block deletes: +3 B
+ *   (398,646 → 398,649 B on #310, clean builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 5_997;
+export const EDITOR_CHUNK_LEDGER_BYTES = 6_000;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

@@ -9,6 +9,18 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Heading sizes stay right after deleting a whole heading
+
+#### Fixed
+
+- **Editor:** deleting a whole heading (a selected H1, for example) now
+  re-sizes the headings of the sections it merges; before, they kept
+  their old sizes until the next structural edit. The fast path that
+  maps heading sizes took a step that removes whole top-level blocks for
+  a plain text edit. Editor chunk +3 B gz (ledger line recorded).
+
+**Deploy:** none.
+
 ### Long documents: heading sizes no longer cost blocks × headings (LD1)
 
 #### Changed
