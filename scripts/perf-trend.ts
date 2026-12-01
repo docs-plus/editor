@@ -5,7 +5,7 @@
  * to `main` as `perf-reports-<suite>`, kept 90 days) and shows each metric
  * over time. Non-blocking: it never fails a build.
  *
- *   bun scripts/perf-trend.ts collect --out <dir> [--days 90] [--limit 200]
+ *   bun scripts/perf-trend.ts collect --out <dir> [--days 90] [--limit 2000]
  *     downloads the reports of green pushes to main with `gh` (read-only),
  *     one folder per run with its `run.json`.
  *   bun scripts/perf-trend.ts report <dir> [--json <file>] [--threshold 0.15]
@@ -38,7 +38,13 @@ export const DRIFT_THRESHOLD = 0.15;
 export const RECENT_RUNS = 5;
 export const MIN_POINTS = RECENT_RUNS + 3;
 
-export type Metric = { metric: string; value: number; unit: "ms" | "ratio" };
+export type Metric = {
+  metric: string;
+  value: number;
+  unit: "ms" | "ratio";
+  /** The test attempt that measured it (`testInfo.retry`; 0 when absent). */
+  retry?: number;
+};
 export type RunInfo = { id: number; createdAt: string; headSha: string };
 export type Point = { runId: number; date: string; sha: string; value: number };
 export type Series = { metric: string; unit: Metric["unit"]; points: Point[] };
@@ -147,11 +153,29 @@ const EXTRACTORS: [prefix: string, extract: Extractor][] = [
   ],
 ];
 
-/** The metrics in one report file (by its name), or none for others. */
+/**
+ * The metrics in one report file (by its name), or none for others, each
+ * with the attempt that measured it: the report's `retry`, or (in the
+ * typing report) each result's own.
+ */
 export function extractMetrics(fileName: string, data: unknown): Metric[] {
   if (typeof data !== "object" || data === null) return [];
   const found = EXTRACTORS.find(([prefix]) => fileName.startsWith(prefix));
-  return found ? found[1](data as Record<string, unknown>) : [];
+  if (!found) return [];
+  const record = data as Record<string, unknown>;
+  const fileRetry = num(record.retry) ?? 0;
+  if (fileName.startsWith("perf-report-")) {
+    // One result per test, each with its own attempt.
+    const results =
+      (record.results as Record<string, unknown>[] | undefined) ?? [];
+    return results.flatMap((result) =>
+      found[1]({ results: [result] }).map((metric) => ({
+        ...metric,
+        retry: num(result.retry) ?? fileRetry,
+      })),
+    );
+  }
+  return found[1](record).map((metric) => ({ ...metric, retry: fileRetry }));
 }
 
 const median = (values: number[]): number => {
@@ -174,10 +198,12 @@ export function readSeries(dir: string): Series[] {
     const files = readdirSync(path, { recursive: true })
       .map(String)
       .filter((file) => file.endsWith(".json") && !file.endsWith("run.json"));
-    // A metric seen twice in one run (a retried test): its median.
+    // A retried test measured again: only its last attempt counts (the
+    // failed first attempt is not this commit's speed). Several values
+    // from that attempt: their median.
     const perRun = new Map<
       string,
-      { unit: Metric["unit"]; values: number[] }
+      { unit: Metric["unit"]; retry: number; values: number[] }
     >();
     for (const file of files) {
       let data: unknown;
@@ -188,12 +214,15 @@ export function readSeries(dir: string): Series[] {
       }
       const name = file.split(/[\\/]/).at(-1) ?? file;
       for (const metric of extractMetrics(name, data)) {
-        const entry = perRun.get(metric.metric) ?? {
-          unit: metric.unit,
-          values: [],
-        };
-        entry.values.push(metric.value);
-        perRun.set(metric.metric, entry);
+        const retry = metric.retry ?? 0;
+        const entry = perRun.get(metric.metric);
+        if (!entry || retry > entry.retry)
+          perRun.set(metric.metric, {
+            unit: metric.unit,
+            retry,
+            values: [metric.value],
+          });
+        else if (retry === entry.retry) entry.values.push(metric.value);
       }
     }
     for (const [metric, { unit, values }] of perRun) {
@@ -370,7 +399,8 @@ function main(argv: string[]): void {
   if (command === "collect") {
     const out = flag("--out");
     if (!out) throw new Error("collect needs --out <dir>");
-    collect(out, Number(flag("--days") ?? 90), Number(flag("--limit") ?? 200));
+    // Enough runs for 90 days of pushes to main; gh pages through them.
+    collect(out, Number(flag("--days") ?? 90), Number(flag("--limit") ?? 2000));
     return;
   }
   if (command === "report") {

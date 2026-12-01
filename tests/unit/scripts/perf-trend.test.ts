@@ -62,12 +62,23 @@ describe("extractMetrics", () => {
         results: [{ label: "500 headings", on: 12, off: 10, ratio: 1.2 }],
       }),
     ).toEqual([
-      { metric: "typing 500 headings: toolbar on p95", value: 12, unit: "ms" },
-      { metric: "typing 500 headings: toolbar off p95", value: 10, unit: "ms" },
+      {
+        metric: "typing 500 headings: toolbar on p95",
+        value: 12,
+        unit: "ms",
+        retry: 0,
+      },
+      {
+        metric: "typing 500 headings: toolbar off p95",
+        value: 10,
+        unit: "ms",
+        retry: 0,
+      },
       {
         metric: "typing 500 headings: on/off ratio",
         value: 1.2,
         unit: "ratio",
+        retry: 0,
       },
     ]);
     expect(
@@ -153,6 +164,43 @@ describe("trends", () => {
       Array.from({ length: 8 }, (_, i) => 1000 + i),
     );
     expect(series?.points.at(-1)?.value).toBe(20);
+  });
+
+  it("keeps only a retried test's last attempt (the failed first one is dropped)", () => {
+    const dir = collected([10, 10, 10, 10, 10, 10, 10, 10], (run) =>
+      run === 7
+        ? [
+            ["toolbar-catch-up-a.json", { retry: 0, maxMs: 90, sumMs: 900 }],
+            ["toolbar-catch-up-b.json", { retry: 1, maxMs: 8, sumMs: 80 }],
+            [
+              "perf-report-retried.json",
+              {
+                results: [
+                  {
+                    retry: 1,
+                    label: "500 headings (mixed)",
+                    on: 11,
+                    off: 10,
+                    ratio: 1.1,
+                  },
+                ],
+              },
+            ],
+          ]
+        : [],
+    );
+    const series = readSeries(dir);
+    const longest = series.find(
+      (s) => s.metric === "toolbar catch-up: longest commit",
+    );
+    expect(longest?.points.map((p) => p.value)).toEqual([8]);
+    // The typing result: run 7's first-attempt report (retry 0, on 10) is
+    // outranked by the retried one (on 11).
+    const on = series.find((s) => s.metric.endsWith("toolbar on p95"));
+    expect(on?.points.at(-1)?.value).toBe(11);
+    expect(
+      extractMetrics("toolbar-catch-up-x.json", { maxMs: 5 })[0]?.retry,
+    ).toBe(0);
   });
 
   it("an empty or missing folder reports nothing, without failing", () => {

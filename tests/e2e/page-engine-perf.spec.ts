@@ -154,6 +154,8 @@ test("typing in the Default page costs the same as in classic", async ({
   // For the trend report (scripts/perf-trend.ts, Q15).
   writeReport(`page-engine-perf-${Date.now()}.json`, {
     timestamp: new Date().toISOString(),
+    // The trend keeps only a retried test's last attempt.
+    retry: test.info().retry,
     classicMedianMs: median(p95.classic),
     defaultMedianMs: median(p95.new),
     p95,
