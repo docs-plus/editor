@@ -9,6 +9,31 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Sharing: `share-admin delete-comment` through an operator socket (dark)
+
+#### Added
+
+- **`share-admin delete-comment <share-id> <thread-id>`** removes one
+  comment thread (head, anchors, status, messages) and keeps the share.
+  The running Hocus deletes it as a server write on the share's document,
+  so every open client receives the deletion and the stored state loses
+  it at once. The takedown runbook uses it instead of ending the share.
+- **Operator socket** (`HOCUS_ADMIN_SOCKET`, `HOCUS_ADMIN_TOKEN`): a Unix
+  socket created owner-only (0600), never a TCP port, opened only when
+  shares are on and both variables are set (the token at least 32
+  characters); bearer token compared in constant time; every request
+  logged as `hocus_admin_request`, never the token.
+
+#### Deploy
+
+- Nothing changes until shares launch: without both variables Hocus opens
+  no socket. To use `delete-comment` in production, set
+  `HOCUS_ADMIN_SOCKET` (a path only the Hocus user can reach, for example
+  `/opt/projects/editor.docs.plus/run/hocus-admin.sock`) and
+  `HOCUS_ADMIN_TOKEN` (`openssl rand -base64 32`) in the Hocus process's
+  environment from a root-only file, not in `ecosystem.config.cjs`, and
+  restart Hocus with `--update-env`.
+
 ### Comments P4.2f-2: server comments validator (dark)
 
 #### Added

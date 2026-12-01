@@ -86,9 +86,8 @@ lists every thread of the share's last stored state (Hocus stores a few
 seconds after an edit) with its author name and id, time, open or
 resolved, and each message's first 80 characters, made terminal-safe the
 same way. Names and author ids are not verified: anyone with the edit link
-can write under any name. Removing one thread without ending the share
-(`delete-comment`) is not built yet; until it is, end the share (§4) if
-the thread must go.
+can write under any name. To remove one thread and keep the share, use
+`delete-comment` (§3a) instead of ending the share.
 
 `inspect` prints the share's status, dates and size, its reports, the
 document's text one block per line, and its image sources (inline images
@@ -99,9 +98,45 @@ drive the terminal. Add `--json` for machine output.
 Then decide:
 
 - **Nothing wrong:** `bun scripts/share-admin.ts dismiss <report-id>`.
-- **Remove it:** go to §4.
+- **Remove one comment thread:** go to §3a.
+- **Remove the whole share:** go to §4.
 - **Unsure or legal hold needed:** export the evidence first (§5), then
   decide.
+
+## 3a. Remove one comment thread
+
+A report with a `thread=` id, or a thread found with `comments`, can be
+removed on its own; the share and the rest of its discussion stay.
+
+```bash
+bun scripts/share-admin.ts export <share-id>               # evidence first, if it may be needed (§5)
+HOCUS_ADMIN_SOCKET=... HOCUS_ADMIN_TOKEN=... \
+  bun scripts/share-admin.ts delete-comment <share-id> <thread-id>
+```
+
+- It deletes the thread's head, anchors, status and every message through
+  the running Hocus, as a server write on the share's document: every open
+  client receives the deletion at once, and Hocus stores the document
+  right away, so the stored state no longer has it. A share nobody has
+  open is loaded, changed, stored and unloaded.
+- It talks to Hocus over its **operator socket**, never the database:
+  writing the database directly would be overwritten by Hocus's next
+  store. The socket is a Unix socket (`HOCUS_ADMIN_SOCKET`), created
+  owner-only (0600), so only the user Hocus runs as can reach it; there is
+  no TCP port and no Traefik route. Each request needs
+  `HOCUS_ADMIN_TOKEN` (at least 32 characters). Hocus doesn't open the
+  socket when either variable is unset, or when sharing is off.
+- Use the values Hocus runs with. Keep the token out of `ecosystem.config.cjs`
+  (which is in git) and out of shell history, for example in a root-only
+  file sourced before the command.
+- Exit 0: deleted (it prints how many keys). Exit 1: Hocus refused
+  (`401` wrong token, `404 missing-thread`, `missing-share` or
+  `share-ended`) or isn't reachable. Exit 2: bad ids or the variables are
+  unset.
+- Hocus logs every request on the socket as `hocus_admin_request`
+  (method, path, status, `share_id`, `thread_id`, result; never the
+  token). Then mark the report: `bun scripts/share-admin.ts dismiss <report-id>`
+  (the report was handled without ending the share).
 
 ## 4. Take a share down
 
