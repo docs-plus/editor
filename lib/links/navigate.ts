@@ -51,7 +51,10 @@ export interface LinkNavigatorDeps {
   goToHeadingHere(tocId: string): boolean;
   openExternal(href: string, opts: { newTab: boolean }): void;
   /** `pill`: the status pill's text when it differs from what is said. */
-  announce(message: string, options?: { pill?: string }): void;
+  announce(
+    message: string,
+    options?: { pill?: string; action?: { label: string; run(): void } },
+  ): void;
   /**
    * Shows the preview card for a followed link that can't open; true when
    * it did, and then nothing is announced (the card says it). Absent or

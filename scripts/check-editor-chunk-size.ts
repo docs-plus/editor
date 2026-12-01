@@ -148,6 +148,9 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   −3 B): only the `linkHost.extensions` destructure and spread are
  *   eager; the node, view, card and CSS are the host's chunk (+20,622 →
  *   +20,639 B over LK5, clean builds).
+ * - LK2 chips 2 (inserting chips, C8's `DOC_SCHEMA` step): +0 B
+ *   (+20,639 → +20,639 B over chips 1, clean builds; earlier, over an
+ *   older base, the Download chunk's hash cost 2 B). No ledger change.
  * - LK3 `[[` link trigger: 140 B against its 120 B line (the second
  *   trigger string and `kind` in `slash-trigger.ts`, plus #268's review
  *   fixes: the remote-step `from`, the inline-code check on the first "[",

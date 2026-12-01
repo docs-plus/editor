@@ -27,6 +27,7 @@ import "@/components/prefs/page-text-styles";
 
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { announce } from "@/lib/announce";
+import { DOC_MIGRATIONS, DOC_SCHEMA } from "@/lib/doc-migrations";
 import { createIpcDocWidthStore } from "@/lib/platform/desktop/ipc-doc-width";
 import type { DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
@@ -391,6 +392,10 @@ async function startPackaged(
   const blobs = refs.withPendingRefs(ipcBlobs.createIpcBlobStore(bridge));
   const session = local.createLocalSession({
     store: ipc.createIpcDocStore(bridge),
+    // The schema this build writes and its forward steps (C8: 1 = chips),
+    // so a document this build stamped is never `doc_too_new` here.
+    schema: DOC_SCHEMA,
+    migrations: DOC_MIGRATIONS,
     describe: title.describeDoc,
     // References follow each stored state, at open and compaction (§3.4).
     onStoredState: refs.recountStoredStates(blobs),
@@ -506,6 +511,8 @@ export function DesktopRoot() {
           await bridge.call("create", { docId });
           const session = local.createLocalSession({
             store: retryWhileReleasing(rpc.createRpcDocStore(bridge.call)),
+            schema: DOC_SCHEMA,
+            migrations: DOC_MIGRATIONS,
           });
           return { session, docId };
         })

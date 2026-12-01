@@ -28,6 +28,11 @@ import type { Editor } from "@tiptap/core";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 
 import {
+  CHIP_COPY,
+  inTitle as caretInTitle,
+  insertDocChip,
+} from "@/lib/links/doc-chip";
+import {
   documentHeadings,
   headingStepGroup,
   linkFor,
@@ -56,6 +61,28 @@ export interface LinkPickerDeps {
   /** Whether this device has inserted a document link before. */
   hintSeen?(): boolean;
   markHintSeen?(): void;
+  /**
+   * Smart chips may be inserted (`NEXT_PUBLIC_DOC_CHIPS`, §4.2a C4): the
+   * footer shows "Insert as: Chip | Link text".
+   */
+  readonly chips?: boolean;
+}
+
+export type InsertForm = "chip" | "link";
+
+/**
+ * Why a row can't be inserted as a chip here (§4.2a C4), or null: the
+ * title never holds chips, and headings of other documents and web
+ * addresses insert as link text in v1.
+ */
+export function chipRefusal(
+  row: PickerRow | null,
+  inTitle: boolean,
+): string | null {
+  if (inTitle) return CHIP_COPY.inTitle;
+  if (!row) return CHIP_COPY.webAddress;
+  if (row.kind === "heading") return CHIP_COPY.otherHeading;
+  return null;
 }
 
 export const PICKER_COPY = {
@@ -242,8 +269,46 @@ export function createLinkPicker(
   note.setAttribute("role", "status");
   const status = el("div", "sr-only");
   status.setAttribute("role", "status");
-  const footer = el("div", "doc-link-picker-footer", PICKER_COPY.footer);
+  const footer = el("div", "doc-link-picker-footer");
   footer.id = `${id}-footer`;
+  const keys = el("span", "doc-link-picker-keys", PICKER_COPY.footer);
+  footer.append(keys);
+  // Insert as (C4): Chip with no selection, Link text with one; ⇧↵ the other.
+  const titleCaret = caretInTitle(editor, editor.state.selection.from);
+  let form_: InsertForm =
+    deps.chips && editor.state.selection.empty ? "chip" : "link";
+  const insertAs = el("div", "doc-link-picker-insert-as");
+  const reason = el("span", "doc-link-picker-reason");
+  const radios: Record<InsertForm, HTMLInputElement> = {
+    chip: el("input"),
+    link: el("input"),
+  };
+  if (deps.chips) {
+    insertAs.setAttribute("role", "radiogroup");
+    insertAs.setAttribute("aria-label", "Insert as");
+    insertAs.append(el("span", "doc-link-picker-insert-label", "Insert as:"));
+    for (const [value, text] of [
+      ["chip", "Chip"],
+      ["link", "Link text"],
+    ] as const) {
+      const label = el("label", "doc-link-picker-radio");
+      const radio = radios[value];
+      radio.type = "radio";
+      radio.name = `${id}-insert-as`;
+      radio.value = value;
+      radio.addEventListener("change", () => {
+        // A refused Chip stays unchecked; its reason is shown beside it.
+        if (!(value === "chip" && refusal())) form_ = value;
+        syncInsertAs();
+        input.focus();
+      });
+      label.append(radio, text);
+      insertAs.append(label);
+    }
+    reason.id = `${id}-reason`;
+    insertAs.append(reason);
+    footer.append(insertAs);
+  }
   form.append(field, list, note, status, footer);
   root.append(form);
 
@@ -266,11 +331,25 @@ export function createLinkPicker(
 
   const optionId = (at: number) => `${id}-opt-${at}`;
 
+  /** The active row's reason it can't be a chip, or null. */
+  const refusal = () =>
+    chipRefusal(active >= 0 ? (rows[active] ?? null) : null, titleCaret);
+
+  const syncInsertAs = () => {
+    if (!deps.chips) return;
+    const why = refusal();
+    radios.chip.setAttribute("aria-disabled", String(Boolean(why)));
+    reason.textContent = why ?? "";
+    radios.chip.checked = form_ === "chip" && !why;
+    radios.link.checked = !radios.chip.checked;
+  };
+
   const setActive = (at: number) => {
     active = at;
     const selected = selectOption(list, optionId, at);
     if (selected) input.setAttribute("aria-activedescendant", selected);
     else input.removeAttribute("aria-activedescendant");
+    syncInsertAs();
   };
 
   const hideError = () => {
@@ -310,7 +389,7 @@ export function createLinkPicker(
           ? PICKER_COPY.noResults
           : "";
     note.hidden = note.textContent === "";
-    footer.textContent = step ? PICKER_COPY.footerStep : PICKER_COPY.footer;
+    keys.textContent = step ? PICKER_COPY.footerStep : PICKER_COPY.footer;
     // A web address links on Enter; a search starts on its first row.
     setActive(rows.length > 0 && (step || !looksLikeUrl(query)) ? 0 : -1);
     sayCount();
@@ -321,12 +400,18 @@ export function createLinkPicker(
     getDefaultController().close();
   };
 
-  const pick = (at: number) => {
+  /** `other`: ⇧↵, the form not chosen (§4.2a C4). */
+  const pick = (at: number, other = false) => {
     const row = rows[at];
     if (!row) return;
-    if (!insertDocLink(editor, row)) return;
+    const wantChip = deps.chips === true && (form_ === "chip") !== other;
+    const asChip = wantChip && !chipRefusal(row, titleCaret);
+    const { href, text } = linkFor(row);
+    const ok = asChip
+      ? insertDocChip(editor, href, text)
+      : insertDocLink(editor, row);
+    if (!ok) return;
     close();
-    const { text } = linkFor(row);
     const first = deps.hintSeen ? !deps.hintSeen() : false;
     if (first) deps.markHintSeen?.();
     deps.announce(
@@ -429,13 +514,17 @@ export function createLinkPicker(
         return;
       }
       case "Tab":
+        // A Tab the picker takes never also moves focus: the popover's own
+        // Tab cycle (to the Insert as radios) must not see it.
         if (event.shiftKey) {
           if (step) {
             event.preventDefault();
+            event.stopPropagation();
             leaveStep();
           }
         } else if (row?.kind === "doc") {
           event.preventDefault();
+          event.stopPropagation();
           enterStep(row);
         }
         return;
@@ -443,6 +532,13 @@ export function createLinkPicker(
         event.preventDefault();
         close();
         editor.commands.focus();
+        return;
+      case "Enter":
+        // ⇧↵ inserts the other form; ↵ submits the form.
+        if (event.shiftKey && active >= 0) {
+          event.preventDefault();
+          pick(active, true);
+        }
         return;
       default:
         if (event.key === forward && atEnd && row?.kind === "doc") {

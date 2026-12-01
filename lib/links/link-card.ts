@@ -62,6 +62,8 @@ export interface LinkCardHandlers {
   useCurrentTitle?(title: string): void;
   /** Editable: removes the link, keeping its text. */
   removeLink?(): void;
+  /** Editable: Turn into Chip, or a chip's Turn into Link (§4.2a). */
+  convert?: { readonly label: string; run(): void };
   /** Esc on the card (no menu open). */
   dismiss?(): void;
 }
@@ -190,6 +192,14 @@ function menuGroups(
       label: "Use Current Title",
       icon: "refresh-cw",
       run: () => replaceTitle(title),
+    });
+  }
+  const convert = handlers.convert;
+  if (convert) {
+    edits.push({
+      label: convert.label,
+      icon: "refresh-cw",
+      run: () => convert.run(),
     });
   }
   const remove = handlers.removeLink;

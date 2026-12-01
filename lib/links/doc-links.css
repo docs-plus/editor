@@ -353,3 +353,47 @@
     display: none;
   }
 }
+
+.doc-link-picker-keys {
+  white-space: pre;
+}
+
+/* Insert as: Chip | Link text (§4.2a C4), in the picker's footer. */
+.doc-link-picker-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.doc-link-picker-insert-as {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-inline-start: auto;
+  white-space: normal;
+}
+
+.doc-link-picker-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-block-size: 28px;
+  color: var(--popover-foreground, var(--foreground));
+  cursor: pointer;
+}
+
+.doc-link-picker-radio:has(input[aria-disabled="true"]) {
+  color: var(--muted-foreground);
+  cursor: default;
+}
+
+.doc-link-picker-reason {
+  flex-basis: 100%;
+  color: var(--muted-foreground);
+}
+
+.doc-link-picker-reason:empty {
+  display: none;
+}

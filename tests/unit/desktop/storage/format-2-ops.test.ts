@@ -492,6 +492,39 @@ describe("derive.put (§4.3)", () => {
     expect(library.docHeadings(template.id)).toEqual([]);
   });
 
+  test("a no-op migration (schema only) keeps a derived document fresh (C8)", () => {
+    const stale = (docId: string) =>
+      Number(
+        (
+          row(
+            "SELECT derived_seq IS NOT head_seq AS stale FROM docs WHERE id = ?",
+            docId,
+          ).get() as { stale: number }
+        ).stale,
+      );
+    const { id } = library.createDoc();
+    library.putDerived(id, write(id, "x"), rows());
+    expect(stale(id)).toBe(0);
+    library.append(id, "w1", {
+      origin: "migration",
+      update: Y.encodeStateAsUpdate(new Y.Doc()),
+      schemaTo: 1,
+    });
+    expect(stale(id)).toBe(0);
+    expect(row("SELECT schema FROM docs WHERE id = ?", id).get()).toEqual({
+      schema: 1,
+    });
+    // A migration that changes content still makes it stale.
+    const doc = new Y.Doc();
+    doc.getText("t").insert(0, "moved");
+    library.append(id, "w1", {
+      origin: "migration",
+      update: Y.encodeStateAsUpdate(doc),
+      schemaTo: 2,
+    });
+    expect(stale(id)).toBe(1);
+  });
+
   test("a derive from an older state is stale and writes nothing; one from the future is refused", () => {
     const { id } = library.createDoc();
     const first = write(id, "a");
