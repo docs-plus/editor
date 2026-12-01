@@ -158,7 +158,6 @@ describe("linkImportedNotes over the fixture vault", () => {
       expect.stringMatching(
         /^the archive → tinydocy:doc\/<key>#[0-9a-f-]{36}$/,
       ),
-      "gone → Gone.md",
     ]);
     // `![[Plans]]` goes to the shortest path; the unknown ones stay text.
     expect(hrefs(home)[4]).toBe(
@@ -169,6 +168,9 @@ describe("linkImportedNotes over the fixture vault", () => {
     expect(homeText).toContain("[[#Nowhere]]");
     expect(homeText).toContain("![[diagram.png]]");
     expect(homeText).toContain("[[Not a link]]");
+    // A relative link to a note that wasn't imported keeps the text it was
+    // written as (the importer keeps relative links as text, §4.9).
+    expect(homeText).toContain("[gone](Gone.md)");
     // The code block in Plans is never rewritten.
     expect(
       JSON.stringify(yDocToJSON(docs.get("Work/Plans.md") as Y.Doc)),

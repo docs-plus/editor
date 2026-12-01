@@ -33,6 +33,7 @@ import type { Library } from "@/desktop/storage/engine/library";
 import { dispatch, type StorageRequest } from "@/desktop/storage/protocol";
 import { formatAssetRef } from "@/lib/assets/asset-ref";
 import { sha256Hex } from "@/lib/assets/hash";
+import { DOC_SCHEMA } from "@/lib/doc-migrations";
 import { jsonToYDoc } from "@/lib/headless/headless-schema";
 import { encodeTinydoc } from "@/lib/tinydoc/format";
 import { contractImage } from "@/tests/helpers/blob-store-contract";
@@ -359,7 +360,8 @@ describe("restoreFromBackup", () => {
       failed: [{ name: "Newer-12345678.tinydoc", reason: "too_new" }],
     });
     const restored = target.sidebar().docs[0];
-    expect(target.docIdentity(restored.id).schema).toBe(0);
+    // Migrated on restore to this build's schema (chips, LK2: schema 1).
+    expect(target.docIdentity(restored.id).schema).toBe(DOC_SCHEMA);
     const stored = target.stateOf(restored.id);
     expect(new TextDecoder().decode(stored)).not.toContain(
       "SECRET-DELETED-TEXT",
