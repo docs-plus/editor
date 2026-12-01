@@ -11,6 +11,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { loadV11Engine } from "@/lib/editor-actions/v11-actions";
+import { lazyWithMessages } from "@/lib/i18n/lazy-messages";
 import { t } from "@/lib/i18n/t-core";
 import { CircleAlertIcon } from "@/lib/icons";
 import { stylesApplied } from "@/lib/styles-applied";
@@ -23,14 +24,18 @@ let colorPanelModule: typeof import("./color/color-panel") | undefined;
  * Surface chunks that are not on screen at first paint (owner decision
  * O1): the colour popover body and the Insert steps.
  */
-export const loadColorPanel = () =>
-  import("./color/color-panel").then((module) => (colorPanelModule = module));
+export const loadColorPanel = lazyWithMessages("colour", () =>
+  import("./color/color-panel").then((module) => (colorPanelModule = module)),
+);
 /**
  * The colour chunk once loaded, for code that must run synchronously (the
  * popover's offset functions); hovering or focusing a trigger loads it.
  */
 export const loadedColorPanel = () => colorPanelModule;
-export const loadInsertStep = () => import("./insert/insert-step");
+export const loadInsertStep = lazyWithMessages(
+  "insert",
+  () => import("./insert/insert-step"),
+);
 /**
  * The identity dialog (`user-identity-button.tsx`), needed only after "Edit
  * identity" is clicked.
@@ -45,8 +50,10 @@ export const loadIdentityDialog = () =>
  * (`selection-bubble.tsx`). Phones never fetch it: below `DESKTOP_QUERY`
  * the phone bar carries its own pill.
  */
-export const loadSelectionBubble = () =>
-  import("./bubble/selection-bubble-view");
+export const loadSelectionBubble = lazyWithMessages(
+  "menus",
+  () => import("./bubble/selection-bubble-view"),
+);
 export const DESKTOP_QUERY = "(min-width: 768px)";
 
 /**

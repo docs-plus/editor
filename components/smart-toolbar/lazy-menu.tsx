@@ -3,6 +3,7 @@
 import { type ComponentType, useCallback, useEffect, useRef } from "react";
 
 import { announceLater } from "@/lib/announce-later";
+import { lazyWithMessages } from "@/lib/i18n/lazy-messages";
 import { t } from "@/lib/i18n/t-core";
 import { CheckIcon as Check } from "@/lib/icons";
 
@@ -26,7 +27,7 @@ export const CheckIcon = Check;
  * browser is idle after the first server sync (`preloadSurfaces`), and at
  * the latest on the first open, which waits for it (`useMenuGate`).
  */
-const loadMenuBodies = () => import("./menu-bodies");
+const loadMenuBodies = lazyWithMessages("menus", () => import("./menu-bodies"));
 
 let loaded: MenuBodies | null = null;
 let loading: Promise<MenuBodies> | null = null;

@@ -6,6 +6,7 @@ import { lazy, useEffect, useSyncExternalStore } from "react";
 import { announceLater } from "@/lib/announce-later";
 import { emitUiIntent, onUiIntent } from "@/lib/editor-actions/ui-intents";
 import { loadV11Engine } from "@/lib/editor-actions/v11-actions";
+import { lazyWithMessages } from "@/lib/i18n/lazy-messages";
 import { t } from "@/lib/i18n/t-core";
 import { stylesApplied } from "@/lib/styles-applied";
 
@@ -26,10 +27,15 @@ import type { SurfaceProps } from "./types";
  * Without the engine it still opens, and E's rows run once it lands. It
  * renders once its CSS applies, so Safari never shows it unstyled.
  */
+// Every action's label shows here first: `actions` comes with it.
+const importPalette = lazyWithMessages(
+  ["palette", "actions"],
+  () => import("./palette/command-palette"),
+);
 const loadPalette = () =>
   loadV11Engine()
     .catch(() => undefined)
-    .then(() => import("./palette/command-palette"))
+    .then(importPalette)
     .then((module) =>
       stylesApplied().then(() => ({ default: module.CommandPalette })),
     );

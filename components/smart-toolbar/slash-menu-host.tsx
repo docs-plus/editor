@@ -7,6 +7,7 @@ import {
   getSlashState,
   type SlashState,
 } from "@/extensions/slash-trigger/slash-trigger";
+import { lazyWithMessages } from "@/lib/i18n/lazy-messages";
 
 import type { SurfaceProps } from "./types";
 
@@ -20,8 +21,12 @@ let loading: Promise<SlashMenuModule> | null = null;
  * "/" tries again. (Before E's engine lands, Diagram is one row that runs
  * at once; its templates join once the engine is in.)
  */
+const importSlashMenu = lazyWithMessages(
+  ["slash", "menus"],
+  () => import("./slash/slash-menu"),
+);
 const loadSlashMenu = () =>
-  (loading ??= import("./slash/slash-menu").then(
+  (loading ??= importSlashMenu().then(
     (module) => (loaded = module),
     (error: unknown) => {
       loading = null;

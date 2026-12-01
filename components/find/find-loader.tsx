@@ -20,9 +20,11 @@ import {
   isMacPlatform,
   matchFindShortcut,
 } from "@/components/find/find-keys";
+import { lazyWithMessages } from "@/lib/i18n/lazy-messages";
 
-const loadFindBar = () =>
-  import("@/components/find/find-bar").then((module) => module.FindBar);
+const loadFindBar = lazyWithMessages("find", () =>
+  import("@/components/find/find-bar").then((module) => module.FindBar),
+);
 
 const DESKTOP_APP = process.env.NEXT_PUBLIC_APP_TARGET === "desktop";
 
