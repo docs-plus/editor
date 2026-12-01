@@ -9,6 +9,20 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tests: the web library on WebKit and Firefox in every pull request (Q7)
+
+#### Added
+
+- `library-webkit` and `library-firefox` Playwright projects (the library
+  specs on the library harness) and a per-PR CI job, "Browsers (webkit)"
+  and "Browsers (firefox)". Not required checks; the required check names
+  are unchanged.
+- Off a Mac, `library-webkit` sends a Linux WebKit user agent (Playwright's
+  WebKit claims to be a Mac everywhere, so the app took ⌘ shortcuts while
+  the specs pressed Ctrl).
+- "dropping on Pinned pins, on Trash trashes" is `fixme` on WebKit: the
+  drop on Trash never lands there (follow-up).
+
 ### Phones M27: tablets with a trackpad or hardware keyboard (dark)
 
 #### Added
