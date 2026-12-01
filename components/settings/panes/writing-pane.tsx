@@ -28,6 +28,13 @@ import {
 } from "@/lib/remembered-choice";
 
 import { SettingRow, SettingSwitch } from "../controls";
+import { PLACE_WORDS, type SettingsPlace } from "../place";
+
+/** The spelling row's hint: desktop names its menu; browsers check their own way. */
+const SPELLING_HINTS: Record<SettingsPlace, string> = {
+  computer: "The same setting as Edit › Spelling.",
+  browser: "Uses your browser's spelling dictionary.",
+};
 
 const readDensity = (): ToolbarDensity =>
   readChoice(TOOLBAR_DENSITY_CHOICE).last;
@@ -55,7 +62,7 @@ function setPref(name: BooleanPref, value: boolean): void {
 }
 
 /** Reset Writing (§4.6): every row's default, with Undo. */
-export function resetWriting(): void {
+export function resetWriting(place: SettingsPlace = "computer"): void {
   const before = writingState();
   const apply = (state: WritingState) => {
     setPref("spellcheck", state.spellcheck);
@@ -69,7 +76,7 @@ export function resetWriting(): void {
     rememberPlace: true,
     density: "full",
   });
-  announce("Writing settings reset on this computer.", {
+  announce(`Writing settings reset ${PLACE_WORDS[place]}.`, {
     done: true,
     action: { label: "Undo", run: () => apply(before) },
   });
@@ -125,13 +132,13 @@ function readSnapshot(): WritingState {
   return snapshot;
 }
 
-export function WritingPane() {
+export function WritingPane({ place = "computer" }: { place?: SettingsPlace }) {
   const state = useSyncExternalStore(subscribe, readSnapshot, readSnapshot);
   return (
     <>
       <SettingRow
         label="Check spelling while typing"
-        hint="The same setting as Edit › Spelling."
+        hint={SPELLING_HINTS[place]}
         inline
       >
         {({ labelId, hintId }) => (
@@ -180,7 +187,7 @@ export function WritingPane() {
 
       <SettingRow
         label="Remember my place in each document"
-        hint="Opens each document at the section you were reading. Kept on this computer only."
+        hint={`Opens each document at the section you were reading. Kept ${PLACE_WORDS[place]} only.`}
         inline
       >
         {({ labelId, hintId }) => (
@@ -216,7 +223,7 @@ export function WritingPane() {
       </SettingRow>
 
       <div className="st-reset">
-        <Button variant="outline" size="sm" onClick={resetWriting}>
+        <Button variant="outline" size="sm" onClick={() => resetWriting(place)}>
           Reset to defaults
         </Button>
       </div>

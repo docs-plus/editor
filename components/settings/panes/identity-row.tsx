@@ -1,12 +1,16 @@
 "use client";
 
 /**
- * Settings › General › Your name (P4.0; preferences design §4.1, §5.12).
- * The name and caret colour collaborators see, kept by main in
- * `meta('identity')` and checked there with the F2 rules. Until the first
- * share, join or change here, main has none, and the row shows the
- * renderer's own (`tinydocy-user`, D-A8); a change stores it in both, so
- * the editor's carets follow at once.
+ * Settings › General › Your name (P4.0, W13; preferences design §4.1,
+ * §4.2, §5.12). The name and caret colour collaborators see, checked with
+ * the F2 rules, kept by an `IdentityStore`:
+ *
+ * - Desktop (`bridgeIdentityStore`): main keeps it in `meta('identity')`.
+ *   Until the first share, join or change here, main has none, and the
+ *   row shows the renderer's own (`tinydocy-user`, D-A8); a change stores
+ *   it in both, so the editor's carets follow at once.
+ * - Web (`webIdentityStore`): `tinydocy-user`, and the editor's status
+ *   card hears `IDENTITY_CHANGE_EVENT` and tells collaborators.
  *
  * The name saves on Enter and on blur; the colour on choice. A refused
  * name keeps the field as typed, with the error under it and on
@@ -21,9 +25,49 @@ import type {
 import {
   CARET_COLORS,
   getUserIdentity,
+  IDENTITY_CHANGE_EVENT,
   normalizeName,
   saveUserIdentity,
 } from "@/lib/user-identity";
+
+/** Where the row reads and saves the identity. */
+export interface IdentityStore {
+  load(): Promise<IdentityValue>;
+  /** The identity as stored, or null when it was refused. */
+  save(next: IdentityValue): Promise<IdentityValue | null>;
+}
+
+/** Desktop: main's `meta('identity')`, mirrored into `tinydocy-user`. */
+export function bridgeIdentityStore(bridge: TinydocyBridge): IdentityStore {
+  return {
+    load: async () => {
+      const result = await bridge.invoke("identity.get", {});
+      return (result.ok ? result.value : null) ?? getUserIdentity();
+    },
+    save: async (next) => {
+      const result = await bridge.invoke("identity.set", next);
+      if (!result.ok) return null;
+      saveUserIdentity(result.value);
+      return result.value;
+    },
+  };
+}
+
+/** Web: this browser's `tinydocy-user`; the status card tells collaborators. */
+export const webIdentityStore: IdentityStore = {
+  load: async () => getUserIdentity(),
+  save: async (next) => {
+    if (!saveUserIdentity(next).ok) return null;
+    window.dispatchEvent(new Event(IDENTITY_CHANGE_EVENT));
+    return getUserIdentity();
+  },
+};
+
+/** The hint under the row: who sees the name. */
+export const IDENTITY_HINTS = {
+  desktop: "Shown to people you share documents with.",
+  web: "Shown next to your cursor to people editing the same document.",
+} as const;
 
 const NAME_ERROR_TEXT = {
   empty: "Enter a name.",
@@ -43,7 +87,14 @@ export const COLOR_NAMES: readonly string[] = [
   "Brown",
 ];
 
-export function IdentityRow({ bridge }: { bridge: TinydocyBridge }) {
+export function IdentityRow({
+  store,
+  hint,
+}: {
+  /** Module-level or memoised: a new store per render reloads the row. */
+  store: IdentityStore;
+  hint: string;
+}) {
   const [identity, setIdentity] = useState<IdentityValue | null>(null);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<keyof typeof NAME_ERROR_TEXT | null>(null);
@@ -60,10 +111,8 @@ export function IdentityRow({ bridge }: { bridge: TinydocyBridge }) {
 
   useEffect(() => {
     let live = true;
-    void bridge.invoke("identity.get", {}).then((result) => {
+    void store.load().then((next) => {
       if (!live) return;
-      const stored = result.ok ? result.value : null;
-      const next = stored ?? getUserIdentity();
       current.current = next;
       setIdentity(next);
       setDraft(next.name);
@@ -71,7 +120,7 @@ export function IdentityRow({ bridge }: { bridge: TinydocyBridge }) {
     return () => {
       live = false;
     };
-  }, [bridge]);
+  }, [store]);
 
   if (!identity) return null;
 
@@ -93,18 +142,17 @@ export function IdentityRow({ bridge }: { bridge: TinydocyBridge }) {
     }
     saving.current = true;
     try {
-      const result = await bridge.invoke("identity.set", {
+      const saved = await store.save({
         name: checked.name,
         color: next.color,
       });
-      if (!result.ok) {
+      if (!saved) {
         setError("save");
         return;
       }
-      saveUserIdentity(result.value);
-      current.current = result.value;
-      setIdentity(result.value);
-      setDraft(result.value.name);
+      current.current = saved;
+      setIdentity(saved);
+      setDraft(saved.name);
       setError(null);
     } finally {
       saving.current = false;
@@ -189,7 +237,7 @@ export function IdentityRow({ bridge }: { bridge: TinydocyBridge }) {
         </div>
       </div>
       <p id={hintId} className="st-hint">
-        Shown to people you share documents with.
+        {hint}
       </p>
     </div>
   );
