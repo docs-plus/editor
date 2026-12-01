@@ -66,6 +66,11 @@ export type MainPrefs = {
   backupFolderReady?: string | null;
   /** The local day (`YYYY-MM-DD`) the "Backups aren't being written" pill last showed. */
   backupsPillDay?: string | null;
+  /**
+   * The other library whose backups the person declined to restore
+   * ("Start Empty" / "Not Now"), so the reinstall sheet doesn't ask again.
+   */
+  backupAdoptDeclined?: string | null;
 };
 
 /** Longest stored backup folder path; longer reads as the default. */

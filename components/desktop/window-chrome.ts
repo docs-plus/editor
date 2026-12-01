@@ -55,6 +55,8 @@ export interface WindowChrome {
   onBackupHealth?(listener: (health: BackupHealth | null) => void): () => void;
   /** Main picked this window for the once-a-day "Backups aren't being written" pill. */
   onBackupsPill?(listener: () => void): () => void;
+  /** A pill main asks this window to show (the reinstall restore's result). */
+  onNotice?(listener: (message: string, done: boolean) => void): () => void;
   /** File › Export All… from this window: its progress, then its result. */
   onExportProgress?(listener: (status: ExportStatus) => void): () => void;
   /** Stops this window's Export All between documents. */

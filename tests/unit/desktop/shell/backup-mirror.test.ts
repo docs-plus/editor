@@ -1065,6 +1065,44 @@ describe("createBackups", () => {
     expect((await backups.status()).problem).toBe("missing");
   });
 
+  test("foreignBackups finds another library's current files, before and after this one claims the folder", async () => {
+    const id = importDoc("Old");
+    const old = backupsFor(backupDir);
+    await old.runNow();
+    const stem = mirrorStem("Old", id);
+    const ours = createBackups({
+      call,
+      fs: nodeBackupFs,
+      render: async () => ({ markdown: "# md\n", hexes: [] }),
+      stopRender: () => undefined,
+      folder: () => backupDir,
+      isDefaultFolder: () => false,
+      libraryId: () => "lib-b",
+      readyFolder: () => null,
+      markReady: () => undefined,
+      now: () => clock.now,
+      log: () => undefined,
+      setTimer: () => () => undefined,
+    });
+    const before = await ours.foreignBackups();
+    expect(before).toEqual({
+      library: "lib-a",
+      at: clock.now,
+      files: [join(backupDir, `${stem}.tinydoc`)],
+    });
+    // The same library sees nothing foreign.
+    expect(await old.foreignBackups()).toBeNull();
+    // After the new library's first pass the files are its "others".
+    library.trashDoc(id);
+    library.purgeDoc(id);
+    await ours.runNow();
+    expect((await ours.foreignBackups())?.files).toEqual(before?.files);
+    // Adopted: nothing foreign is left.
+    ours.adopt(before?.files ?? []);
+    await ours.runNow();
+    expect(await ours.foreignBackups()).toBeNull();
+  });
+
   test("passes asked for while one runs coalesce into one more", async () => {
     importDoc("Doc");
     let lists = 0;

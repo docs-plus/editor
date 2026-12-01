@@ -549,6 +549,11 @@ const healthCalls = {
  * offers Cancel, then Show in Finder. No path crosses either way.
  */
 const exportWindowCalls = {
+  /** A pill main kept for this window (see the `app.notice` event); taken once. */
+  "app.takeNotice": {
+    req: obj({}),
+    res: null as { message: string; done: boolean } | null,
+  },
   "app.exportCancel": { req: obj({}), res: null },
   "app.showExport": { req: obj({}), res: {} as { opened: boolean } },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
@@ -962,6 +967,12 @@ export const events = {
    * picks one window and remembers the day).
    */
   "app.backupsPill": obj({}),
+  /**
+   * Main has a pill for this window (the reinstall restore's result, UX
+   * §5.1): a nudge only, so a page not listening yet loses nothing; it
+   * takes the pill with `app.takeNotice` when it starts.
+   */
+  "app.notice": obj({}),
   /**
    * File › Export All… from this window: its progress, then its result
    * (UX §5.4 "determinate progress in the pill, then a summary").

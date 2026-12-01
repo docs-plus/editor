@@ -781,3 +781,84 @@ test("File › Export All… shows its progress in the window's pill, then a sum
     "Menu export.md",
   );
 });
+
+test("after a reinstall the sheet offers the backup, and Restore brings it back (UX §5.1)", async () => {
+  current = await launch();
+  const first = current;
+  await write(
+    await documentWindow(first),
+    "Reinstalled",
+    "Kept in the backup.",
+  );
+  const settings = await openStorage(first);
+  await settings.getByRole("button", { name: "Back up now" }).click();
+  await expect(settings.getByTestId("backup-status")).toHaveText(
+    /^Last backup: today, /,
+    { timeout: 30_000 },
+  );
+  await first.app.close();
+  // Uninstall and reinstall: the library goes, the backup folder stays.
+  rmSync(join(first.userData, "library"), { recursive: true, force: true });
+
+  current = await launch({ userData: first.userData });
+  const launched = current;
+  await launched.app.evaluate(({ dialog }) => {
+    const g = globalThis as { __sheets?: string[] };
+    g.__sheets = [];
+    dialog.showMessageBox = (async (...args: unknown[]) => {
+      const options = args.at(-1) as {
+        message: string;
+        detail: string;
+        buttons: string[];
+      };
+      g.__sheets?.push(
+        `${options.message} | ${options.detail} | ${options.buttons.join(" · ")}`,
+      );
+      return { response: 0, checkboxChecked: false };
+    }) as typeof dialog.showMessageBox;
+  });
+  // §5.1 "After reinstall restore": the library, not a new document.
+  const doc = await firstPage(launched.app);
+  await doc.getByRole("navigation", { name: "Files" }).waitFor({
+    timeout: 60_000,
+  });
+  await expect
+    .poll(() =>
+      launched.app.evaluate(
+        () => (globalThis as { __sheets?: string[] }).__sheets ?? [],
+      ),
+    )
+    .toEqual([
+      expect.stringMatching(
+        /^Restore your documents from the \d{1,2} [A-Z][a-z]{2} backup\? \| TinyDocy found 1 document in .*TinyDocy Backups\. \| Restore · Start Empty$/,
+      ),
+    ]);
+  // The pill says so (also spoken: the live region keeps the words).
+  await expect(
+    doc.getByRole("status").filter({
+      hasText: /^Restored 1 document from the \d{1,2} [A-Z][a-z]{2} backup\.$/,
+    }),
+  ).toHaveCount(1, { timeout: 30_000 });
+  await expect(
+    doc.getByRole("tree", { name: "Library" }).getByRole("treeitem", {
+      name: "Reinstalled",
+    }),
+  ).toBeVisible();
+  await shot(doc, "reinstall-restored-light");
+  await doc.evaluate(async () => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    await t.invoke("prefs.set", { appearance: "dark" });
+  });
+  await expect(doc.locator("html")).toHaveClass(/dark/);
+  await shot(doc, "reinstall-restored-dark");
+  await launched.app.evaluate(({ BrowserWindow }) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.setMinimumSize(300, 400);
+      window.setSize(390, 844);
+    }
+  });
+  await expect
+    .poll(() => doc.evaluate(() => window.innerWidth))
+    .toBeLessThanOrEqual(390);
+  await shot(doc, "reinstall-restored-dark-390");
+});

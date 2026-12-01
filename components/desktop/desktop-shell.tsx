@@ -60,7 +60,11 @@ import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { subscribeChoices } from "@/lib/remembered-choice";
 import { isMac } from "@/lib/shortcuts";
 
-import { BackupsHealth, useBackupsPill } from "./backups-health";
+import {
+  BackupsHealth,
+  useBackupsPill,
+  useMainNotices,
+} from "./backups-health";
 import { DesktopTitlebar } from "./desktop-titlebar";
 import { ExportPill } from "./export-pill";
 import type { ImportProblem } from "./file-actions";
@@ -226,7 +230,7 @@ export function DesktopShell(props: DesktopShellProps) {
    * what is on screen then.
    */
   const openDocument = useCallback(
-    async (id: string): Promise<OpenOutcome> => {
+    async (id: string, quiet = false): Promise<OpenOutcome> => {
       serial.current += 1;
       const mine = serial.current;
       // A document created a moment ago is written first (`index.create`
@@ -236,7 +240,8 @@ export function DesktopShell(props: DesktopShellProps) {
       if (!result.ok) {
         // `already_open`: main brought the window that has it forward.
         if (result.code === "already_open") return "already_open";
-        if (mine === serial.current) announce("Couldn't open that document.");
+        if (mine === serial.current && !quiet)
+          announce("Couldn't open that document.");
         return mine === serial.current ? "failed" : "superseded";
       }
       // The editor opens its own handle on the same session; this one
@@ -258,9 +263,11 @@ export function DesktopShell(props: DesktopShellProps) {
     let cancelled = false;
     void (async () => {
       const settled = () => cancelled || acted.current;
+      // Tried on their own, so one that is gone (deleted, or a reinstall's
+      // old id) falls back quietly instead of saying it couldn't open.
       for (const id of new Set([initialDocId, readLastDoc()])) {
         if (settled()) return;
-        if (id && (await openDocument(id)) === "opened") return;
+        if (id && (await openDocument(id, true)) === "opened") return;
       }
       await loaded.catch(() => undefined);
       if (settled()) return;
@@ -656,6 +663,7 @@ function ShellLayout({
   }, [platform, title]);
 
   useBackupsPill(chrome);
+  useMainNotices(chrome);
 
   useNativeMenu(chrome, {
     hasDoc: view.kind === "doc",

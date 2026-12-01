@@ -171,7 +171,9 @@ async function storeImage(
 export async function restoreFromBackup(
   paths: readonly string[],
   deps: RestoreDeps,
-): Promise<RestoreReport & { restoredPaths: string[] }> {
+): Promise<
+  RestoreReport & { restoredPaths: string[]; presentPaths: string[] }
+> {
   const report: RestoreReport = {
     restored: 0,
     existing: 0,
@@ -181,6 +183,8 @@ export async function restoreFromBackup(
   };
   /** Files imported, for the mirror to adopt (main only, never sent). */
   const restoredPaths: string[] = [];
+  /** Files whose document was already here (live or in the Trash). */
+  const presentPaths: string[] = [];
   let imagesMissing = 0;
   // One file at a time, however many were picked (nothing is held at once).
   for (const path of paths) {
@@ -207,10 +211,12 @@ export async function restoreFromBackup(
           : await deps.call("lineageStatus", { lineage: backup.lineage });
       if (here === "live") {
         report.existing += 1;
+        presentPaths.push(path);
         continue;
       }
       if (here === "trashed") {
         report.inTrash += 1;
+        presentPaths.push(path);
         continue;
       }
       const now = deps.now();
@@ -261,5 +267,5 @@ export async function restoreFromBackup(
     failed: report.failed.length,
     images_missing: imagesMissing,
   });
-  return { ...report, restoredPaths };
+  return { ...report, restoredPaths, presentPaths };
 }

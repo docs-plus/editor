@@ -88,6 +88,20 @@ export type BackupsDeps = {
 
 export type Backups = ReturnType<typeof createBackups>;
 
+/**
+ * Current backup files another library wrote in this folder (a reinstall,
+ * or a folder another computer also uses): what the reinstall sheet offers
+ * to restore (UX §5.1).
+ */
+export type ForeignBackups = {
+  /** The other library's id, for remembering "Start Empty". */
+  library: string;
+  /** When that library last brought the folder up to date, if known. */
+  at: number | null;
+  /** Its `.tinydoc` files still in the folder (absolute paths). */
+  files: string[];
+};
+
 /** One document's readable file (Show in Finder, UX §5.6). */
 export type DocBackup = {
   /** The `.md` (else the `.tinydoc`) in the backup folder, or null. */
@@ -294,6 +308,38 @@ export function createBackups(deps: BackupsDeps) {
       cancelTimer?.();
       cancelTimer = null;
       deps.stopRender();
+    },
+
+    /**
+     * Backups another library wrote here that this one hasn't adopted
+     * (UX §5.1 reinstall): read before this library's first pass claims
+     * the manifest, so their date is still the old library's. Null when
+     * there are none.
+     */
+    async foreignBackups(): Promise<ForeignBackups | null> {
+      while (running) await running.catch(() => undefined);
+      const libraryId = deps.libraryId();
+      if (libraryId === null) return null;
+      const folder = deps.folder();
+      const manifest = await readManifest(deps.fs, folder);
+      if (!manifest.found) return null;
+      const theirs = manifest.library !== libraryId;
+      const stems = [
+        ...(theirs ? [...manifest.docs.values()].map((e) => e.stem) : []),
+        ...manifest.others,
+      ];
+      const files: string[] = [];
+      for (const stem of stems) {
+        const path = childPath(folder, `${stem}.tinydoc`);
+        if ((await deps.fs.kind(path).catch(() => "missing")) === "other")
+          files.push(path);
+      }
+      if (files.length === 0) return null;
+      return {
+        library: (theirs ? manifest.library : null) ?? "others",
+        at: theirs ? manifest.at : null,
+        files,
+      };
     },
 
     /**

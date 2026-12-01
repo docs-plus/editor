@@ -34,6 +34,7 @@ import {
   defaultBackupFolder,
 } from "./backup/names";
 import { nodeBackupFs } from "./backup/node-backup-fs";
+import { offerReinstallRestore } from "./backup/reinstall";
 import { restoreFromBackup } from "./backup/restore";
 import {
   DEEP_LINK_PROBES,
@@ -45,7 +46,7 @@ import {
 import { diagnostics } from "./diagnostics";
 import { displayPath } from "./display-path";
 import { createDocHandlers, ownerOf } from "./doc-handlers";
-import { createFileOps } from "./file-ops";
+import { createFileOps, shortDate } from "./file-ops";
 import { electronFileOpsDeps } from "./file-ops-electron";
 import { createIndexFanout } from "./index-fanout";
 import { installIpc } from "./ipc";
@@ -198,6 +199,7 @@ function start(): void {
       handlers.closeWindow(windowId);
       files.forgetWindow(windowId);
       quit.forgetWindow(windowId);
+      pendingNotices.delete(windowId);
       if (quit.phase === "running")
         void storage
           .call("releaseOwner", { owner: ownerOf(windowId) })
@@ -408,6 +410,90 @@ function start(): void {
     if (started.started && target) followExport(target.id);
   };
 
+  /** Pills main keeps for a window until its page takes them (`app.takeNotice`). */
+  const pendingNotices = new Map<number, { message: string; done: boolean }>();
+
+  /**
+   * The first document window once its page has loaded: the reinstall
+   * sheet is attached to it, over the window's own skeleton.
+   */
+  const firstWindow = async (): Promise<BrowserWindow | null> => {
+    for (let i = 0; i < 100 && !windows.latest(); i += 1)
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    const window = windows.latest();
+    if (window?.webContents.isLoading())
+      await new Promise<void>((resolve) => {
+        window.webContents.once("did-finish-load", () => resolve());
+        setTimeout(resolve, 10_000);
+      });
+    return window;
+  };
+
+  /** The reinstall sheet (UX §5.1), over the first window. */
+  const offerRestore = () =>
+    offerReinstallRestore({
+      // Asked over the first window, once its page is there.
+      foreignBackups: async () => {
+        const found = await backups.foreignBackups();
+        if (found) await firstWindow();
+        return found;
+      },
+      adopt: (paths) => backups.adopt(paths),
+      call: storage.call,
+      restore: (paths) =>
+        restoreFromBackup(paths, {
+          fs: nodeFileOpsFs,
+          inspect: (name, bytes) => backupWorker.inspect(name, bytes),
+          call: storage.call,
+          now: () => Date.now(),
+          log: (event, fields) => diagnostics.log(event, fields),
+        }),
+      folder: () => displayPath(backupFolder().path),
+      declined: () => prefs.backupAdoptDeclined(),
+      decline: (library) => void prefs.setBackupAdoptDeclined(library),
+      ask: async (question) => {
+        const parent = await firstWindow();
+        const options: Electron.MessageBoxOptions = {
+          type: "question",
+          message: question.message,
+          detail: question.detail,
+          buttons: [question.restore, question.decline],
+          defaultId: 0,
+          cancelId: 1,
+        };
+        const { response } = parent
+          ? await dialog.showMessageBox(parent, options)
+          : await dialog.showMessageBox(options);
+        return response === 0;
+      },
+      partlyFailed: async (message, detail) => {
+        const parent = await firstWindow();
+        const options: Electron.MessageBoxOptions = {
+          type: "warning",
+          message,
+          detail,
+          buttons: ["Show Files", "OK"],
+          defaultId: 1,
+          cancelId: 1,
+        };
+        const { response } = parent
+          ? await dialog.showMessageBox(parent, options)
+          : await dialog.showMessageBox(options);
+        if (response !== 0) return;
+        diagnostics.log("folder_revealed");
+        if (!testHooks?.externalOpenLogOnly)
+          void shell.openPath(backupFolder().path);
+      },
+      notice: (message) => {
+        const window = windows.latest();
+        if (!window) return;
+        pendingNotices.set(window.id, { message, done: true });
+        window.webContents.send("app.notice", {});
+      },
+      day: (at) => shortDate(at),
+      log: (event, fields) => diagnostics.log(event, fields),
+    });
+
   /** Sends the export's progress to one window, 4 times a second, then its result. */
   const followExport = (windowId: number) => {
     const send = () => {
@@ -518,6 +604,11 @@ function start(): void {
     },
     log: (event, fields) => diagnostics.log(event, fields),
     onContentWrite: () => backups.noteChange(),
+    takeNotice: (windowId) => {
+      const notice = pendingNotices.get(windowId) ?? null;
+      pendingNotices.delete(windowId);
+      return notice;
+    },
     windowExport: {
       cancel: () => exportAll.cancel(),
       show: async () => {
@@ -737,6 +828,15 @@ function start(): void {
     const storageReady = storage.start();
     void storageReady
       .then(() => prefs.load())
+      // UX §5.1: offer another library's backups before this library's
+      // first pass claims the folder (its date is still theirs then).
+      .then(() => (libraryReadOnly ? false : offerRestore()))
+      .catch((error: unknown) => {
+        diagnostics.log("reinstall_failed", {
+          name: error instanceof Error ? error.name : "?",
+        });
+        return false;
+      })
       .then(() => backups.start())
       .catch(() => undefined);
     if (app.isPackaged && process.platform === "win32")

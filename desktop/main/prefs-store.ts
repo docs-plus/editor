@@ -114,6 +114,15 @@ export class PrefsStore {
     await this.setMain({ backupsPillDay: day });
   }
 
+  /** The other library whose backups the reinstall sheet shouldn't offer again. */
+  backupAdoptDeclined(): string | null {
+    return parseBackupFolder(this.stored, "backupAdoptDeclined");
+  }
+
+  async setBackupAdoptDeclined(library: string): Promise<void> {
+    await this.setMain({ backupAdoptDeclined: library });
+  }
+
   private async setMain(patch: MainPrefs): Promise<void> {
     this.stored = mergePrefs(this.stored, patch);
     if (!this.loaded) {

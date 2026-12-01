@@ -97,7 +97,9 @@ export function createSettingsServices(deps: {
   /** Restores the picked files (`backup/restore.ts`). */
   restore: (
     paths: readonly string[],
-  ) => Promise<RestoreReport & { restoredPaths: string[] }>;
+  ) => Promise<
+    RestoreReport & { restoredPaths: string[]; presentPaths: string[] }
+  >;
   exports: ExportAll;
   /** Main's native folder picker for Export all…; null when cancelled. */
   pickExportFolder: () => Promise<string | null>;
@@ -171,10 +173,11 @@ export function createSettingsServices(deps: {
         const { path } = deps.backupFolder();
         const paths = await deps.pickBackupFiles(path);
         if (!paths || paths.length === 0) return { picked: false };
-        const { restoredPaths, ...report } = await deps.restore(paths);
+        const { restoredPaths, presentPaths, ...report } =
+          await deps.restore(paths);
         // Files restored from the backup folder itself are adopted: their
         // old copies move to Deleted/ (no two current copies).
-        deps.backups.adopt(restoredPaths);
+        deps.backups.adopt([...restoredPaths, ...presentPaths]);
         return { picked: true, ...report };
       } finally {
         restoring = false;
