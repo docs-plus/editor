@@ -292,8 +292,14 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   four lines, comments part 3, the chips) on its own branch. Included:
  *   this branch's i18n follow-up (strings other tracks added in swept
  *   folders, moved into `t()`).
+ * - P2.10+ web Download with images (`feat/web-download-images`): +4 B,
+ *   no editor code. The Download chunk changed, so the editor group's
+ *   loader stub names its new hashed file (same 2,061 B raw, +3 B gz,
+ *   another minified parameter letter). Clean builds against
+ *   `feat/print-loads-images` at 2daaa09: +24,783 → +24,787 B.
+ *   10,859 + 4 = 10,863.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 10_859;
+export const EDITOR_CHUNK_LEDGER_BYTES = 10_863;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
