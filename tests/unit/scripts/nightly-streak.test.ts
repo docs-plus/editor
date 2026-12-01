@@ -641,6 +641,8 @@ const TEST_STEPS = [
   "Property test",
   // The firefox project on Gecko (test strategy Q7).
   "Run the firefox project",
+  // The web library's Copy to My documents across two origins (W9).
+  "Copy across origins",
   // CI's parallel unit tests checked against a serial run (unit-runs).
   "Unit tests (serial)",
   "Unit tests (as CI runs them)",
