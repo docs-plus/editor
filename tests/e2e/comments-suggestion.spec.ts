@@ -207,6 +207,8 @@ test.describe("suggested replacement", () => {
   }) => {
     await openWithComments(page);
     await selectText(page, "every document");
+    // Tiptap's focus() lands a frame later in React: the key needs the editor.
+    await expect(page.locator(".tiptap.ProseMirror")).toBeFocused();
     await page.keyboard.press("ControlOrMeta+b");
     await suggest(page, "every document", "each file", "Simpler.");
     await card(page, "Simpler.").getByText("Simpler.", { exact: true }).click();
