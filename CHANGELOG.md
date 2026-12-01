@@ -51,10 +51,12 @@ Editor chunk group: +1 B (the Download chunk's hash; ledger raised by
   code block or inline code, and the combobox attributes sit on the
   editor, which keeps focus.
 
-Editor chunk group: +88 B gz, the second trigger string in
-`slash-trigger.ts`, within LK3's 120 B ledger line (recorded; the menu is
-the desktop link host's lazy chunk). The web sandbox has no menu for it,
-so `[[` stays text there.
+Editor chunk group: +140 B gz, the second trigger string in
+`slash-trigger.ts` and its review fixes, 20 B over LK3's 120 B ledger line
+(recorded and added to the ledger; the menu is the desktop link host's
+lazy chunk). `slash-trigger` with `SlashMenuHost` measures 1,346 B gz
+(1,251 B on `main`, already over the 1,000 B rule). The web sandbox has no
+menu for it, so `[[` stays text there.
 
 **Deploy:** none.
 
