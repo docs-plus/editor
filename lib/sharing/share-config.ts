@@ -161,6 +161,11 @@ export const SHARE_ALERT_THRESHOLDS = {
   bans: parseEnvInt(process.env.SHARE_ALERT_BANS, 10, 0),
   reports: parseEnvInt(process.env.SHARE_ALERT_REPORTS, 1, 0),
   disk_low: parseEnvInt(process.env.SHARE_ALERT_DISK_LOW, 1, 0),
+  disk_check_failed: parseEnvInt(
+    process.env.SHARE_ALERT_DISK_CHECK_FAILED,
+    1,
+    0,
+  ),
 };
 
 /**

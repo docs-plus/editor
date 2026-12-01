@@ -1,6 +1,7 @@
 import { statfsSync } from "node:fs";
 
 import { logAbuseEvent } from "@/lib/security/abuse-log";
+import { createAbuseLogLimiter } from "@/lib/security/abuse-log-limiter";
 
 /**
  * Free space on the shared host's database volume (Gate 4 follow-up "Disk
@@ -28,6 +29,10 @@ export type DiskWatchOptions = {
   warnFreePercent: number;
   intervalMs: number;
   onWarn?: () => void;
+  /** A check failed (counted in the `disk_check_failed` alert). */
+  onCheckFailed?: () => void;
+  /** A failing check logs once per this window (`SHARE_ABUSE_LOG_WINDOW_SECONDS`). */
+  logWindowMs?: number;
   stat?: (dir: string) => DiskUsage;
 };
 
@@ -44,13 +49,18 @@ export function createDiskWatch(options: DiskWatchOptions): DiskWatch {
   let low = false;
   let warned = false;
   let timer: ReturnType<typeof setInterval> | null = null;
+  const failures = createAbuseLogLimiter({
+    windowMs: options.logWindowMs ?? 60 * 60 * 1000,
+    maxKeys: 1,
+  });
 
   function check(): DiskUsage | null {
     let usage: DiskUsage;
     try {
       usage = stat(options.dir);
     } catch (err) {
-      logAbuseEvent("share_disk_check_failed", {
+      options.onCheckFailed?.();
+      failures.log("share_disk_check_failed", "disk", {
         error: err instanceof Error ? err.message : "unknown_error",
       });
       return null;
