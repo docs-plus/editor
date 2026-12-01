@@ -118,6 +118,7 @@ const PANE_LABELS: Record<SettingsPane, string> = {
   page: "Page",
   writing: "Writing",
   storage: "Storage",
+  updates: "Updates",
   about: "About",
 };
 
