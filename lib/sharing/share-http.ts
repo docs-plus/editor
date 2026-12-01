@@ -380,10 +380,12 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
     payload: Record<string, unknown>,
     { global = false } = {},
   ) =>
-    abuseLog.log(event, global ? "global" : addressKeys(ip)[0], {
-      ip,
-      ...payload,
-    });
+    abuseLog.log(
+      event,
+      global ? "global" : addressKeys(ip)[0],
+      { ip, ...payload },
+      { shared: global },
+    );
 
   function respond(
     request: Request,

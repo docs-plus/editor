@@ -8,14 +8,29 @@ import { logAbuseEvent } from "@/lib/security/abuse-log";
  * seen yet share one `overflow` key, so the table never grows without
  * bound and a flood rotating keys still writes at most one line per window
  * per event.
+ *
+ * A key that several callers share (`overflow`, or one the caller marks
+ * `shared`, such as a server-wide limit) gets a summary line with only the
+ * key and the count: the first caller's address or origin would be
+ * misattributed to everyone counted after it.
  */
 export type AbuseLogLimiter = {
-  log(event: string, key: string, payload: Record<string, unknown>): boolean;
+  log(
+    event: string,
+    key: string,
+    payload: Record<string, unknown>,
+    options?: { shared?: boolean },
+  ): boolean;
   size(): number;
 };
 
+const OVERFLOW_KEY = "overflow";
+
 type Entry = {
   event: string;
+  key: string;
+  /** Counts refusals from more than one caller. */
+  shared: boolean;
   /** The logged line's payload, reused for the summary line. */
   payload: Record<string, unknown>;
   lastLoggedAt: number;
@@ -48,7 +63,7 @@ export function createAbuseLogLimiter({
       if (current - entry.lastSeenAt < windowMs) continue;
       if (entry.suppressed > 0) {
         write(entry.event, {
-          ...entry.payload,
+          ...(entry.shared ? { key: entry.key } : entry.payload),
           suppressed: entry.suppressed,
           summary: true,
         });
@@ -58,12 +73,16 @@ export function createAbuseLogLimiter({
   }
 
   return {
-    log(event, key, payload) {
+    log(event, key, payload, { shared = false } = {}) {
       const current = now();
       sweep(current);
       let id = `${event}\u0000${key}`;
+      let entryKey = key;
+      let entryShared = shared;
       if (!entries.has(id) && entries.size >= maxKeys) {
-        id = `${event}\u0000overflow`;
+        id = `${event}\u0000${OVERFLOW_KEY}`;
+        entryKey = OVERFLOW_KEY;
+        entryShared = true;
       }
       const entry = entries.get(id);
       if (entry && current - entry.lastLoggedAt < windowMs) {
@@ -77,6 +96,8 @@ export function createAbuseLogLimiter({
       });
       entries.set(id, {
         event,
+        key: entryKey,
+        shared: entryShared,
         payload,
         lastLoggedAt: current,
         lastSeenAt: current,
