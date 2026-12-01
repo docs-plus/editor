@@ -21,6 +21,7 @@ import {
   retriesOnItsOwn,
   retryDelayFor,
   retryDelayMs,
+  SYNC_STABLE_MS,
   type SyncEvent,
   type SyncState,
   syncStateFromRemote,
@@ -684,5 +685,45 @@ describe("comments_unresolved and comment_rate are transient (comments design §
     expect(
       retryDelayFor({ kind: "paused", reason: "busy", attempt: 9 }, mid),
     ).toBe(retryDelayMs(9, mid));
+  });
+});
+
+describe("comment retry count across other refusals and SYNC_STABLE (review)", () => {
+  const online: SyncState = { kind: "live", connection: "online", attempt: 0 };
+  const run = (state: SyncState, ...events: SyncEvent[]) =>
+    events.reduce(reduceSync, state);
+  const refused = (reason: string): SyncEvent => ({ type: "REFUSED", reason });
+  const resync: SyncEvent[] = [
+    { type: "BACKOFF_TICK" },
+    { type: "SYNCED", role: "edit" },
+  ];
+
+  test("alternating busy and comment refusals still reach the cap", () => {
+    let state: SyncState = online;
+    for (let tries = 1; tries <= COMMENT_RETRY_TRIES; tries++) {
+      state = run(state, refused("comment_rate"));
+      expect(state).toMatchObject({ reason: "comments_retry", attempt: tries });
+      // A busy refusal in between keeps the count.
+      state = run(state, ...resync, refused("rate_limited"));
+      expect(state).toMatchObject({ reason: "busy", commentTries: tries });
+      state = run(state, ...resync);
+    }
+    state = run(state, refused("comments_unresolved"));
+    expect(state).toMatchObject({
+      reason: "comments_retry",
+      attempt: COMMENT_RETRY_TRIES + 1,
+    });
+    expect(retriesOnItsOwn(state)).toBe(false);
+  });
+
+  test("without SYNC_STABLE the count only clears on Retry (P4.4b sends it)", () => {
+    // TODO(P4.4b): the driver sends SYNC_STABLE after SYNC_STABLE_MS synced.
+    expect(SYNC_STABLE_MS).toBe(30_000);
+    const after = run(online, refused("comments_unresolved"), ...resync);
+    // Many quiet syncs later, the count is still there…
+    const later = run(after, ...resync, ...resync);
+    expect(later).toMatchObject({ commentTries: 1 });
+    // …until the stable stretch is reported.
+    expect(run(later, { type: "SYNC_STABLE" })).toEqual(online);
   });
 });

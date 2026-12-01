@@ -12,6 +12,7 @@ import { checkEntry } from "@/lib/comments/entry-check";
 import { SERVER_LIMITS } from "@/lib/comments/limits";
 import { readThreads } from "@/lib/comments/threads";
 import {
+  COMMENT_VALUE_SWEEP_ORIGIN,
   type CommentsMode,
   checkCommentUpdate,
   findOrphanKeys,
@@ -19,6 +20,7 @@ import {
   parseCommentsMode,
   tallyComments,
   trackComments,
+  watchCommentValues,
 } from "@/lib/comments/validate";
 import {
   COMMENT_RATE,
@@ -988,5 +990,185 @@ describe("comments validator cost", () => {
     );
     expect(keystroke).toBeLessThan(budget(100));
     expect(reply).toBeLessThan(budget(500));
+  });
+});
+
+/**
+ * Review probe (fp.test.ts): element attributes are `ContentAny` map
+ * entries of the element, so honest edits on elements the server doesn't
+ * have yet looked like pending comment values. Items reached through a
+ * nesting hop are never a root's direct value: they pass, in every mode.
+ */
+describe("honest editor edits on elements the server lacks (§7.3)", () => {
+  /** The server has a title; the client adds an offline block first. */
+  function offlineBlock() {
+    const { server, client } = pair();
+    const fragment = client.getXmlFragment("default");
+    const offline = new Y.XmlElement("paragraph");
+    offline.insert(0, [new Y.XmlText("offline")]);
+    fragment.insert(1, [offline]);
+    // Everything after this is sent before the block reaches the server.
+    const sv = Y.encodeStateVector(client);
+    const since = (change: () => void) => {
+      client.transact(change);
+      return Y.encodeStateAsUpdate(client, sv);
+    };
+    return { server, client, fragment, offline, since };
+  }
+  const element = (name: string, attrs: Record<string, unknown> = {}) => {
+    const node = new Y.XmlElement(name);
+    for (const [key, value] of Object.entries(attrs))
+      node.setAttribute(key, value as string);
+    return node;
+  };
+
+  const edits: [
+    string,
+    (fragment: Y.XmlFragment, offline: Y.XmlElement) => void,
+  ][] = [
+    [
+      "a new heading after it (level, id)",
+      (fragment) => {
+        const heading = element("heading", { level: 2, id: "h-1" });
+        heading.insert(0, [new Y.XmlText("Next")]);
+        fragment.insert(2, [heading]);
+      },
+    ],
+    [
+      "an ordered list with a start",
+      (fragment) => {
+        const item = element("listItem");
+        item.insert(0, [element("paragraph", { textAlign: "left" })]);
+        const list = element("orderedList", { start: 3 });
+        list.insert(0, [item]);
+        fragment.insert(2, [list]);
+      },
+    ],
+    [
+      "a task item with checked",
+      (fragment) => {
+        const task = element("taskItem", { checked: true });
+        task.insert(0, [element("paragraph")]);
+        const list = element("taskList");
+        list.insert(0, [task]);
+        fragment.insert(2, [list]);
+      },
+    ],
+    [
+      "a table with colspan",
+      (fragment) => {
+        const cell = element("tableCell", { colspan: 2, rowspan: 1 });
+        cell.insert(0, [element("paragraph")]);
+        const row = element("tableRow");
+        row.insert(0, [cell]);
+        const table = element("table");
+        table.insert(0, [row]);
+        fragment.insert(2, [table]);
+      },
+    ],
+    [
+      "an image with src",
+      (fragment) =>
+        fragment.insert(2, [
+          element("image", { src: "https://example.com/a.png" }),
+        ]),
+    ],
+    [
+      "dir set on the offline block itself",
+      (_fragment, offline) => offline.setAttribute("dir", "rtl"),
+    ],
+    [
+      "text, marks and a split in the offline block",
+      (_fragment, offline) => {
+        const text = offline.get(0) as Y.XmlText;
+        text.insert(7, " more");
+        text.format(0, 3, { bold: true });
+      },
+    ],
+  ];
+
+  for (const [what, edit] of edits)
+    it(`passes ${what}, even with comments off`, () => {
+      const { server, fragment, offline, since } = offlineBlock();
+      const update = since(() => edit(fragment, offline));
+      for (const mode of ["off", "readonly", "on"] as const)
+        expect(verdict(update, server, mode)).toBe("ok");
+    });
+
+  it("still refuses changing an attribute the server hasn't received yet", () => {
+    // An overwrite encodes only its origin: with that origin unknown, it
+    // could as well be a comment value. The client retries (2 s, 4 s, …)
+    // and its next sync step 2 carries both; see hocus-comments.test.ts.
+    const { server, client } = pair();
+    const heading = new Y.XmlElement("heading");
+    heading.setAttribute("level", 2 as unknown as string);
+    client.getXmlFragment("default").insert(1, [heading]);
+    const lost = Y.encodeStateVector(client);
+    heading.setAttribute("level", 3 as unknown as string);
+    const change = Y.encodeStateAsUpdate(client, lost);
+    expect(verdict(change, server, "off")).toBe(
+      "comments_unresolved:unresolved",
+    );
+  });
+});
+
+/** Review probe: the sweep never touches what an honest client writes. */
+describe("the value sweep leaves client-shaped values alone", () => {
+  it("keeps a head, anchors, status and a message", () => {
+    const { server, client } = pair();
+    const swept: string[][] = [];
+    const stop = watchCommentValues(comments(server), (keys) =>
+      swept.push(keys),
+    );
+    writeThread(client);
+    comments(client).set(`s:${T1}`, { r: true, at: NOW, by: ALICE });
+    comments(client).set(`m:${T1}:${M1}`, message());
+    Y.applyUpdate(server, Y.encodeStateAsUpdate(client));
+    stop();
+    expect(swept).toEqual([]);
+    expect(comments(server).size).toBe(5);
+  });
+
+  it("sweeps a pending text value released over a head, and the counts follow", () => {
+    const server = new Y.Doc();
+    const map = comments(server);
+    const tally = tallyComments(map);
+    const stopTally = trackComments(map, tally);
+    const swept: string[][] = [];
+    const stopSweep = watchCommentValues(map, (keys) => swept.push(keys));
+    const origins: unknown[] = [];
+    server.on("update", (_update: Uint8Array, origin: unknown) =>
+      origins.push(origin),
+    );
+    const client = new Y.Doc();
+    const clientMap = comments(client);
+    clientMap.set(`t:${T1}`, head());
+    const headUpdate = Y.encodeStateAsUpdate(client);
+    const sv = Y.encodeStateVector(client);
+    client.transact((transaction) => {
+      const left = clientMap._map.get(`t:${T1}`) as Y.Item;
+      new Y.Item(
+        Y.createID(client.clientID, Y.getState(client.store, client.clientID)),
+        left,
+        left.lastId,
+        null,
+        null,
+        clientMap as unknown as Y.AbstractType<unknown>,
+        `t:${T1}`,
+        new Y.ContentString("evil"),
+      ).integrate(transaction, 0);
+    });
+    const textUpdate = Y.encodeStateAsUpdate(client, sv);
+    // Text is the editor's own content: it may wait pending.
+    expect(verdict(textUpdate, server)).toBe("ok");
+    Y.applyUpdate(server, textUpdate);
+    expect(verdict(headUpdate, server)).toBe("ok");
+    Y.applyUpdate(server, headUpdate);
+    stopSweep();
+    stopTally();
+    expect(map.has(`t:${T1}`)).toBe(false);
+    expect(swept).toEqual([[`t:${T1}`]]);
+    expect(origins).toEqual([null, COMMENT_VALUE_SWEEP_ORIGIN]);
+    expect(tally).toMatchObject({ threads: 0, messages: 0, bytes: 0 });
   });
 });

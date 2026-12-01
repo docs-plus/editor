@@ -153,12 +153,18 @@ Search logs for these JSON event names:
   `message_overwrite`, `comments_off` or a value check like `body`;
   `code` `comments_full` (4409) with the cap: `threads`, `messages`,
   `messagesPerThread` or `bytes`; or `code` `comments_unresolved` (4425):
-  the update held pending items that could land in `comments` unchecked).
-  Never logs comment text or names. `comments_full` can come from an honest
-  client (a week of offline comments), and so can an occasional
-  `comments_unresolved` (an edit racing its own offline comments; the
-  client retries a few times); the others only from a hostile, broken or
-  outdated one. A burst of `comments_unresolved` from one IP is an attack.
+  the update overwrote a value the server doesn't have, with content that
+  could land in `comments` unchecked). Never logs comment text or names.
+  `comments_full` can come from an honest client (a week of offline
+  comments). So can `comments_unresolved`, but only when a client
+  overwrites a value the server hasn't received yet: it edits a comment
+  made offline, or changes an attribute (heading level, alignment, `dir`)
+  of an element the server lacks, typically just after a resume or a
+  dropped update. Such a client is refused about once per edit, retries
+  at most five times in about 30 s and recovers. More than about six from
+  one connection in a minute, or `comments_unresolved` on a share nobody
+  edits offline, isn't that pattern and deserves a look. The other codes
+  only come from a hostile, broken or outdated client.
 - `comments_values_swept` (Hocus deleted `removed` comment values that
   weren't plain records: stored before the validator, or released by Yjs
   from pending into `comments`; the second only happens with forged

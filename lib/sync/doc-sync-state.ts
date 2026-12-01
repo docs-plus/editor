@@ -89,6 +89,11 @@ export type SyncState =
        * so nothing is persisted, and resuming goes back to Joining.
        */
       joining?: true;
+      /**
+       * `comments_retry` refusals carried through another pause (busy, …),
+       * so alternating refusals still reach {@link COMMENT_RETRY_TRIES}.
+       */
+      commentTries?: number;
     }
   /** `forkedEdits`: offline edits made before the role changed went to a Local copy. */
   | { kind: "view_only"; forkedEdits: boolean }
@@ -138,7 +143,12 @@ export type SyncEvent =
   | { type: "APP_RESTART" }
   | { type: "SHARE_AGAIN" }
   | { type: "SYNCED"; role: "edit" | "view" }
-  /** Synced and unrefused for a while (the driver's 30 s): clears `commentTries`. */
+  /**
+   * Synced and unrefused for {@link SYNC_STABLE_MS}: clears `commentTries`.
+   * TODO(P4.4b): the desktop sync driver must send it, as the web share
+   * session does with its own 30 s timer (`STABLE_SYNC_MS`). Until a driver
+   * does, `commentTries` clears only on the person's Retry.
+   */
   | { type: "SYNC_STABLE" }
   | { type: "SOCKET_DOWN" }
   | { type: "GRACE_ELAPSED" }
@@ -223,10 +233,14 @@ function refuse(
       : state.attempt + 1;
   const joining =
     state.kind === "joining" || (state.kind === "paused" && state.joining);
+  // Another refusal keeps the comment count it interrupts.
+  const carried =
+    refusal.reason === "comments_retry" ? 0 : commentTriesOf(state);
   return {
     kind: "paused",
     reason: refusal.reason,
     attempt,
+    ...(carried > 0 ? { commentTries: carried } : {}),
     ...(refusal.reason === "too_large" && event.size
       ? { size: event.size }
       : {}),
@@ -239,8 +253,10 @@ function commentTriesOf(
   state: Extract<SyncState, { kind: "joining" | "live" | "paused" }>,
 ): number {
   if (state.kind === "live") return state.commentTries ?? 0;
-  if (state.kind === "paused" && state.reason === "comments_retry")
-    return state.attempt;
+  if (state.kind === "paused")
+    return state.reason === "comments_retry"
+      ? state.attempt
+      : (state.commentTries ?? 0);
   return 0;
 }
 
@@ -340,7 +356,14 @@ export function reduceSync(state: SyncState, event: SyncEvent): SyncState {
               commentTries: state.attempt,
             };
       }
-      return { kind: "live", connection: "connecting", attempt: state.attempt };
+      return state.commentTries
+        ? {
+            kind: "live",
+            connection: "connecting",
+            attempt: state.attempt,
+            commentTries: state.commentTries,
+          }
+        : { kind: "live", connection: "connecting", attempt: state.attempt };
 
     case "view_only":
       switch (event.type) {
@@ -479,6 +502,12 @@ export function retryDelayMs(
   const jitter = 1 + RETRY_JITTER * (2 * random() - 1);
   return Math.round(base * jitter);
 }
+
+/**
+ * How long a document stays synced without a close before the driver
+ * sends `SYNC_STABLE` (the web share session's `STABLE_SYNC_MS`).
+ */
+export const SYNC_STABLE_MS = 30_000;
 
 /** Automatic retries of a `comments_retry` pause before it waits for Retry. */
 export const COMMENT_RETRY_TRIES = 5;

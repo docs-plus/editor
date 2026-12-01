@@ -18,8 +18,9 @@ import {
  *
  *   bun scripts/audit-doc-roots.ts <path/to/copy.sqlite> [--json] [--limit N]
  *
- * The path is required, never `DB_PATH`: audit a copy, never the live file: `sqlite3 db.sqlite ".backup audit.sqlite"`, or one of the
- * purge's `VACUUM INTO` backups in `backups/`. The copy is opened read-only
+ * The path is required, never `DB_PATH`: audit a copy, never the live
+ * file (`sqlite3 db.sqlite ".backup audit.sqlite"`, or one of the purge's
+ * `VACUUM INTO` backups in `backups/`). The copy is opened read-only
  * and `immutable` (no locks, no `-shm`, no WAL checkpoint, so even a plain
  * `cp` of a WAL-mode file opens) with `query_only`: the script never writes
  * and never creates a file. A file with a non-empty `-wal` beside it is
