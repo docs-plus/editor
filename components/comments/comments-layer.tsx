@@ -581,6 +581,7 @@ export function CommentsLayer({
             ? setPanelOpen(false)
             : openPanel(active ?? order[0] ?? null)
         }
+        onComment={hasSelection && canWrite ? startDraft : null}
       />
       {railShown && geometry && (
         <CommentsRail
