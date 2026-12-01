@@ -9,6 +9,19 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tests: performance trend reports (Q15)
+
+#### Added
+
+- Green pushes to `main` upload the perf specs' JSON reports
+  (`perf-reports-*`, kept 90 days); the page-engine and image-encoder perf
+  specs now write one too.
+- `.github/workflows/perf-trend.yml` (weekly, or by hand) and
+  `scripts/perf-trend.ts`: each perf metric's history in the job summary,
+  with drift flagged when the recent median is more than 15% above the
+  baseline, and one `perf-drift` issue opened or updated. Non-blocking:
+  nothing waits on it, and the report job holds a read-only token.
+
 ### Phones M27: tablets with a trackpad or hardware keyboard (dark)
 
 #### Added
