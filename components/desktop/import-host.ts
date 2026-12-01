@@ -13,7 +13,7 @@ import {
   type ImportLimits,
   type ManifestEntry,
 } from "@/lib/import/manifest";
-import { zipImportSource } from "@/lib/import/zip-source";
+import { ZIP_FILE_TOO_LARGE, zipImportSource } from "@/lib/import/zip-source";
 import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { LibraryIndex } from "@/lib/platform/document-index";
 
@@ -39,6 +39,7 @@ export function desktopImportSource(
     label: job.label,
     entries,
     total: job.total,
+    totalAtLeast: job.totalAtLeast,
     sourceApp: job.sourceApp,
     read: (index) => files.read(job.jobId, index),
   };
@@ -70,7 +71,7 @@ export async function openDesktopImportSource(
     entryKindOf(only.name) === "archive" &&
     only.refused === "too_large"
   )
-    throw new ZipError("too_large");
+    throw new ZipError("too_large", ZIP_FILE_TOO_LARGE);
   const zip = zipOfJob(job);
   if (!zip) return desktopImportSource(files, job);
   const bytes = await files.read(job.jobId, zip.index);

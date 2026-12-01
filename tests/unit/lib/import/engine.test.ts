@@ -169,6 +169,22 @@ describe("preflight", () => {
     ).toEqual({ reason: "nothing" });
   });
 
+  test("a folder walk that stopped at a bound is refused as more than the cap", async () => {
+    const src = {
+      ...source({ "a.md": "# A" }),
+      total: 10_000,
+      totalAtLeast: true,
+    };
+    expect(
+      (await preflightImport(src, target().target, desktop)).refused,
+    ).toEqual({
+      reason: "too_many_files",
+      count: 10_000,
+      max: 10_000,
+      atLeast: true,
+    });
+  });
+
   test("loose files, ten or fewer, skip the preflight sheet", async () => {
     const preflight = await preflightImport(
       source({ "a.md": "a", "b.md": "b" }, null),

@@ -52,6 +52,8 @@ export interface ImportSource {
   entries: readonly ManifestEntry[];
   /** Files the source has, when it listed only some (a folder past the cap). */
   total?: number;
+  /** `total` is only a lower bound: the listing stopped at a bound. */
+  totalAtLeast?: boolean;
   /** The app the files came from, for `import_sources` (`obsidian`). */
   sourceApp?: "file" | "obsidian";
   /** The entry's bytes. Rejects when it can't be read now. */
@@ -273,11 +275,13 @@ export async function preflightImport(
   };
   const { limits } = options;
   const listed = Math.max(source.total ?? 0, source.entries.length);
-  if (listed > limits.maxEntries) {
+  const atLeast = source.totalAtLeast === true;
+  if (listed > limits.maxEntries || (atLeast && listed >= limits.maxEntries)) {
     preflight.refused = {
       reason: "too_many_files",
       count: listed,
       max: limits.maxEntries,
+      ...(atLeast ? { atLeast } : {}),
     };
     return preflight;
   }

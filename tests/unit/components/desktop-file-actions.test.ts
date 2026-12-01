@@ -99,6 +99,7 @@ const JOB: ImportJob = {
   jobId: "0f8fad5b-d9cb-469f-a165-70867728950e",
   label: null,
   total: 4,
+  totalAtLeast: false,
   sourceApp: "file",
   files: [
     file(0, "notes.md", 15),

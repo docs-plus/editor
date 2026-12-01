@@ -130,7 +130,7 @@ function setup(
           close: async () => undefined,
         };
       },
-      readdir: async (path) => {
+      readdir: async (path, max) => {
         if (!isDir(path))
           throw Object.assign(new Error("ENOTDIR"), { code: "ENOTDIR" });
         const names = new Set(
@@ -138,7 +138,7 @@ function setup(
             .filter((name) => name.startsWith(`${path}/`))
             .map((name) => name.slice(path.length + 1).split("/")[0]),
         );
-        return [...names].map((name) => {
+        return [...names].slice(0, max).map((name) => {
           const full = `${path}/${name}`;
           const file = files[full];
           return {
@@ -279,6 +279,18 @@ describe("import jobs", () => {
     );
     expect(env.seen.find((c) => c.op === "importDoc")?.args).toMatchObject({
       input: { sourcePath: "Notes/b.md", sourceApp: "obsidian" },
+    });
+  });
+
+  test("a picked file's commit can't claim to be from a vault", async () => {
+    const env = setup();
+    const job = await pickJob(env);
+    await env.handlers["import.commit"](
+      A,
+      commitArgs(job.jobId, { sourceApp: "obsidian" }),
+    );
+    expect(env.seen.find((c) => c.op === "importDoc")?.args).toMatchObject({
+      input: { sourceApp: "file" },
     });
   });
 

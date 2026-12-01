@@ -556,6 +556,8 @@ export type ImportJob = {
   label: string | null;
   /** Files the choice holds; more than `files` when a folder is too large. */
   total: number;
+  /** The folder walk stopped at a bound: it holds at least `total`. */
+  totalAtLeast: boolean;
   /** `obsidian` when the chosen folder is a vault (`.obsidian/`). */
   sourceApp: "file" | "obsidian";
   files: ImportJobFile[];

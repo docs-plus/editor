@@ -95,8 +95,11 @@ export type FileOpsFs = {
   open(path: string): Promise<OpenedFile>;
   /** Writes to a temp file beside `path`, then renames it over `path`. */
   writeFileAtomic(path: string, data: Uint8Array): Promise<void>;
-  /** A folder's entries, typed without following links (IM2's walk). */
-  readdir(path: string): Promise<DirEntry[]>;
+  /**
+   * A folder's entries, typed without following links (IM2's walk), at
+   * most `max` of them: the folder is read no further.
+   */
+  readdir(path: string, max: number): Promise<DirEntry[]>;
 };
 
 export type BackupChoice = "current" | "copy" | "cancel";
@@ -175,6 +178,8 @@ type Job = {
   /** Files the chosen folders hold, when more than were listed. */
   total: number;
   sourceApp: "file" | "obsidian";
+  /** A walk stopped at a bound: `total` is a lower bound. */
+  totalAtLeast: boolean;
   createdAt: number;
   /** The last read or commit; the job expires `IMPORT_JOB_TTL_MS` after it. */
   usedAt: number;
@@ -234,6 +239,8 @@ export function createFileOps(deps: FileOpsDeps) {
   const jobs = new Map<string, Job>();
   /** Jobs from files opened with the app, until their window takes them. */
   const offered = new Map<number, ImportJob[]>();
+  /** Folder walks in progress, by window, so a closed window stops them. */
+  const walks = new Map<number, AbortController[]>();
   const exports = new Map<number, Map<string, string>>();
 
   const sweep = () => {
@@ -294,6 +301,10 @@ export function createFileOps(deps: FileOpsDeps) {
     let label: string | null = null;
     let total = 0;
     let sourceApp: Job["sourceApp"] = "file";
+    let totalAtLeast = false;
+    // A walk stops when its window closes (forgetWindow).
+    const walking = new AbortController();
+    walks.set(windowId, [...(walks.get(windowId) ?? []), walking]);
     for (const path of paths) {
       let isFolder = false;
       try {
@@ -313,18 +324,32 @@ export function createFileOps(deps: FileOpsDeps) {
       const alone = paths.length === 1;
       if (alone) label = name;
       const walk = await walkFolder(
-        { readdir: (dir) => deps.fs.readdir(dir), join: deps.joinPath },
+        {
+          readdir: (dir, max) => deps.fs.readdir(dir, max),
+          join: deps.joinPath,
+        },
         path,
-        { maxFiles: Math.max(0, MAX_IMPORT_FILES - picked.length) },
+        {
+          maxFiles: Math.max(0, MAX_IMPORT_FILES - picked.length),
+          signal: walking.signal,
+          now: deps.now,
+        },
       );
       if (walk.obsidian) sourceApp = "obsidian";
       total += walk.total;
+      // Stopped at a bound: too large to import at once, whatever it holds.
+      if (walk.stopped) totalAtLeast = true;
       for (const file of walk.files)
         picked.push({
           path: file.path,
           relPath: alone ? file.relPath : `${name}/${file.relPath}`,
         });
     }
+    walks.set(
+      windowId,
+      (walks.get(windowId) ?? []).filter((other) => other !== walking),
+    );
+    if (totalAtLeast) total = Math.max(total, MAX_IMPORT_FILES);
     const entries = await Promise.all(
       picked
         .slice(0, MAX_IMPORT_FILES)
@@ -335,6 +360,7 @@ export function createFileOps(deps: FileOpsDeps) {
       windowId,
       label,
       total,
+      totalAtLeast,
       sourceApp,
       createdAt: deps.now(),
       usedAt: deps.now(),
@@ -349,6 +375,7 @@ export function createFileOps(deps: FileOpsDeps) {
       jobId: job.id,
       label: job.label,
       total: job.total,
+      totalAtLeast: job.totalAtLeast,
       sourceApp: job.sourceApp,
       files: entries.map(
         (entry, index): ImportJobFile => ({
@@ -366,7 +393,7 @@ export function createFileOps(deps: FileOpsDeps) {
   /** Whether a path is a folder (a link to one is not). */
   const isDirectory = async (path: string): Promise<boolean> => {
     try {
-      await deps.fs.readdir(path);
+      await deps.fs.readdir(path, 1);
       return true;
     } catch {
       return false;
@@ -519,7 +546,9 @@ export function createFileOps(deps: FileOpsDeps) {
       const entry = entryOf(windowId, args.jobId, args.index);
       if (!job || !entry) return fail("forbidden");
       // A zip's documents commit one by one, each named by its path
-      // inside the zip; any other file commits once.
+      // inside the zip; any other file commits once. Main can't check that
+      // path (it never unzips, K6): it is only the label LK5 resolves and
+      // the claim key, never a place on disk.
       const archive = entryKindOf(entry.name) === "archive";
       const part = archive ? args.sourcePath : "";
       if (part === null || entry.committed.has(part)) return fail("forbidden");
@@ -529,10 +558,11 @@ export function createFileOps(deps: FileOpsDeps) {
       entry.committed.add(part);
       let kept = false;
       try {
+        // A zip's own vault is the renderer's word (main never opens a
+        // zip, K6); a walked folder's is main's own, and a picked file's
+        // is always "file".
         const sourceApp =
-          job.sourceApp === "file" && args.sourceApp === "obsidian"
-            ? "obsidian"
-            : job.sourceApp;
+          archive && args.sourceApp === "obsidian" ? "obsidian" : job.sourceApp;
         const result = await commitClaimed(windowId, args, entry, sourceApp);
         kept = result.ok && result.value.outcome !== "cancelled";
         return result;
@@ -624,6 +654,8 @@ export function createFileOps(deps: FileOpsDeps) {
 
     /** The window closed: its jobs and export tokens go. */
     forgetWindow(windowId: number): void {
+      for (const walking of walks.get(windowId) ?? []) walking.abort();
+      walks.delete(windowId);
       for (const [id, job] of jobs)
         if (job.windowId === windowId) jobs.delete(id);
       exports.delete(windowId);

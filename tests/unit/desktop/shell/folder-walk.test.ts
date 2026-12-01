@@ -2,11 +2,12 @@
  * The folder walk (IM2; onboarding §4.7): links never followed, dot
  * folders skipped, Obsidian detected, the file cap and the depth limit.
  */
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 
 import {
   type DirEntry,
   MAX_WALK_DEPTH,
+  type WalkFs,
   walkFolder,
 } from "@/desktop/main/folder-walk";
 
@@ -25,15 +26,17 @@ function fsOf(tree: Tree) {
     return typeof node === "string" ? null : node;
   };
   return {
-    readdir: async (path: string): Promise<DirEntry[]> => {
+    readdir: async (path: string, max: number): Promise<DirEntry[]> => {
       const node = at(path);
       if (!node) throw new Error("ENOTDIR");
-      return Object.entries(node).map(([name, child]) => ({
-        name,
-        isFile: typeof child === "string" && child !== "LINK",
-        isDirectory: typeof child !== "string",
-        isSymbolicLink: child === "LINK",
-      }));
+      return Object.entries(node)
+        .slice(0, max)
+        .map(([name, child]) => ({
+          name,
+          isFile: typeof child === "string" && child !== "LINK",
+          isDirectory: typeof child !== "string",
+          isSymbolicLink: child === "LINK",
+        }));
     },
     join: (...parts: string[]) => parts.join("/"),
   };
@@ -63,18 +66,92 @@ test("paths relative to the folder; links, dot folders and litter skipped", asyn
   expect(walk.total).toBe(3);
 });
 
-test("past the cap files are counted, not listed", async () => {
+test("past the file cap files are counted, not listed", async () => {
   const tree: Tree = {};
   for (let i = 0; i < 25; i += 1)
     tree[`${String(i).padStart(2, "0")}.md`] = "x";
   const walk = await walkFolder(fsOf(tree), "/r", { maxFiles: 10 });
   expect(walk.files).toHaveLength(10);
   expect(walk.total).toBe(25);
-  const stopped = await walkFolder(fsOf(tree), "/r", {
-    maxFiles: 10,
-    countLimit: 12,
+  expect(walk.stopped).toBe(false);
+});
+
+describe("bounded while it walks", () => {
+  /** A wide tree of empty folders, built only as the walk reads it. */
+  function emptyFolders(width: number): WalkFs & { reads: number } {
+    const fs = {
+      reads: 0,
+      readdir: async (_path: string, max: number): Promise<DirEntry[]> => {
+        fs.reads += 1;
+        return Array.from({ length: Math.min(width, max) }, (_, i) => ({
+          name: `d${i}`,
+          isFile: false,
+          isDirectory: true,
+          isSymbolicLink: false,
+        }));
+      },
+      join: (...parts: string[]) => parts.join("/"),
+    };
+    return fs;
+  }
+
+  test("a deep tree of empty folders stops at the folder bound", async () => {
+    const fs = emptyFolders(4);
+    const walk = await walkFolder(fs, "/r", {
+      maxFiles: 10,
+      limits: { maxFolders: 500 },
+    });
+    expect(walk.stopped).toBe(true);
+    expect(fs.reads).toBe(500);
+    expect(walk.files).toEqual([]);
   });
-  expect(stopped.total).toBe(12);
+
+  test("entries read are bounded, even inside one huge folder", async () => {
+    const fs = emptyFolders(1_000_000);
+    const walk = await walkFolder(fs, "/r", {
+      maxFiles: 10,
+      limits: { maxEntries: 1000 },
+    });
+    expect(walk.stopped).toBe(true);
+    expect(fs.reads).toBe(1);
+  });
+
+  test("time is bounded", async () => {
+    let clock = 0;
+    const fs = emptyFolders(3);
+    const slow: WalkFs = {
+      ...fs,
+      readdir: (path, max) => {
+        clock += 100;
+        return fs.readdir(path, max);
+      },
+    };
+    const walk = await walkFolder(slow, "/r", {
+      maxFiles: 10,
+      limits: { maxMs: 1000 },
+      now: () => clock,
+    });
+    expect(walk.stopped).toBe(true);
+    expect(clock).toBeLessThanOrEqual(1200);
+  });
+
+  test("an abort stops it (the window closed)", async () => {
+    const controller = new AbortController();
+    const fs = emptyFolders(3);
+    const walk = await walkFolder(
+      {
+        ...fs,
+        readdir: (path, max) => {
+          if (fs.reads === 5) controller.abort();
+          return fs.readdir(path, max);
+        },
+      },
+      "/r",
+      { maxFiles: 10, signal: controller.signal },
+    );
+    expect(walk.stopped).toBe(true);
+    expect(fs.reads).toBe(6);
+  });
 });
 
 test("folders deeper than the limit are not entered", async () => {
