@@ -27,9 +27,9 @@ import type { SurfaceProps } from "./types";
  * Without the engine it still opens, and E's rows run once it lands. It
  * renders once its CSS applies, so Safari never shows it unstyled.
  */
-// Every action's label shows here first: `actions` comes with it.
+// Every action's label and reason shows here.
 const importPalette = lazyWithMessages(
-  ["palette", "actions"],
+  ["palette", "actions", "reasons"],
   () => import("./palette/command-palette"),
 );
 const loadPalette = () =>

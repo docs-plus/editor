@@ -18,6 +18,12 @@ import { stylesApplied } from "@/lib/styles-applied";
 
 import { prefetchMenuBodies } from "./lazy-menu";
 
+/**
+ * Surfaces that list registry actions show their labels (`actions`) and
+ * why one is off (`reasons`) beside their own `menus` text.
+ */
+const ACTION_MENUS = ["menus", "actions", "reasons"];
+
 let colorPanelModule: typeof import("./color/color-panel") | undefined;
 
 /**
@@ -40,10 +46,11 @@ export const loadInsertStep = lazyWithMessages(
  * The identity dialog (`user-identity-button.tsx`), needed only after "Edit
  * identity" is clicked.
  */
-export const loadIdentityDialog = () =>
+export const loadIdentityDialog = lazyWithMessages("menus", () =>
   import("@/components/tiptap-ui/user-identity-dialog").then(
     (module) => module.UserIdentityDialog,
-  );
+  ),
+);
 
 /**
  * The desktop selection bubble, which carries the desktop status pill
@@ -51,7 +58,7 @@ export const loadIdentityDialog = () =>
  * the phone bar carries its own pill.
  */
 export const loadSelectionBubble = lazyWithMessages(
-  "menus",
+  ACTION_MENUS,
   () => import("./bubble/selection-bubble-view"),
 );
 export const DESKTOP_QUERY = "(min-width: 768px)";

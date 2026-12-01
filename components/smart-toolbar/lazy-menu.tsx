@@ -27,7 +27,11 @@ export const CheckIcon = Check;
  * browser is idle after the first server sync (`preloadSurfaces`), and at
  * the latest on the first open, which waits for it (`useMenuGate`).
  */
-const loadMenuBodies = lazyWithMessages("menus", () => import("./menu-bodies"));
+// Rows are registry actions: their labels and reasons come along.
+const loadMenuBodies = lazyWithMessages(
+  ["menus", "actions", "reasons"],
+  () => import("./menu-bodies"),
+);
 
 let loaded: MenuBodies | null = null;
 let loading: Promise<MenuBodies> | null = null;

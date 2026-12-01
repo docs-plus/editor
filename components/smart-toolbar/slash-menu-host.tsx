@@ -22,7 +22,8 @@ let loading: Promise<SlashMenuModule> | null = null;
  * at once; its templates join once the engine is in.)
  */
 const importSlashMenu = lazyWithMessages(
-  ["slash", "menus"],
+  // Its rows are registry actions, with their labels and reasons.
+  ["slash", "menus", "actions", "reasons"],
   () => import("./slash/slash-menu"),
 );
 const loadSlashMenu = () =>
