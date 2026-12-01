@@ -3,8 +3,8 @@
  * the document's JSON, so the desktop and web exports share them:
  *
  * - **Single document** (Markdown, HTML, print, Copy as Markdown):
- *   `stripDocLinks` keeps each `tinydocy:` link's text and drops the link;
- *   a `tinydocy:` URL means nothing outside the app.
+ *   `prepareForMarkdown` (`lib/headless/markdown-render.ts`) keeps each
+ *   document link's text, and makes `here#` links `#slug`.
  * - **Export all** (desktop Export All…, web W7): `relinkForExportAll`
  *   points each document link at the exported file, with a GitHub-style
  *   slug of the target heading (`#travel`, `-1`, `-2` for duplicates);
@@ -16,6 +16,7 @@ import type { JSONContent } from "@tiptap/core";
 
 import { parseDocLink } from "@/lib/links/doc-link";
 import { isOurScheme } from "@/lib/links/scheme";
+import { headingSlugs } from "@/lib/links/slugs";
 
 /** A heading as the outline or `doc_headings` has it. */
 export interface ExportHeading {
@@ -39,34 +40,7 @@ export interface ExportAllContext {
 
 const HYPERLINK = "hyperlink";
 
-/**
- * A GitHub-style slug: lower case, punctuation dropped (letters, numbers,
- * marks, "-" and "_" kept, in any script), spaces to "-".
- */
-export function slugify(text: string): string {
-  return text
-    .trim()
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, "")
-    .replace(/\s/g, "-");
-}
-
-/** Each heading's slug by `tocId`, duplicates numbered as GitHub does. */
-export function headingSlugs(
-  headings: readonly ExportHeading[],
-): Map<string, string> {
-  const seen = new Map<string, number>();
-  const slugs = new Map<string, string>();
-  for (const heading of headings) {
-    const base = slugify(heading.text);
-    const count = seen.get(base) ?? 0;
-    seen.set(base, count + 1);
-    if (heading.tocId && !slugs.has(heading.tocId)) {
-      slugs.set(heading.tocId, count === 0 ? base : `${base}-${count}`);
-    }
-  }
-  return slugs;
-}
+export { headingSlugs, slugify } from "@/lib/links/slugs";
 
 /** `to` relative to the folder `from` sits in, each segment URL-encoded. */
 export function relativePath(from: string, to: string): string {
@@ -80,9 +54,19 @@ export function relativePath(from: string, to: string): string {
   ) {
     common += 1;
   }
-  return [...fromDirs.slice(common).map(() => ".."), ...toParts.slice(common)]
-    .map((part) => (part === ".." ? part : encodeURIComponent(part)))
-    .join("/");
+  return (
+    [...fromDirs.slice(common).map(() => ".."), ...toParts.slice(common)]
+      // `(` and `)` too: Markdown ends a link destination at `)`.
+      .map((part) =>
+        part === ".."
+          ? part
+          : encodeURIComponent(part).replace(
+              /[()]/g,
+              (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+            ),
+      )
+      .join("/")
+  );
 }
 
 /**
@@ -120,11 +104,6 @@ function mapLinks(
     return next;
   });
   return changed ? { ...node, content } : node;
-}
-
-/** Single-document export: document links become their text. */
-export function stripDocLinks(doc: JSONContent): JSONContent {
-  return mapLinks(doc, (href) => (isOurScheme(href) ? null : undefined));
 }
 
 /** Export all: document links point at the exported files. */
