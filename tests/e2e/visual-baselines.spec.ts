@@ -26,9 +26,8 @@ import {
  * with `--update-snapshots=all` and uploads the PNGs as an artifact, which
  * the author commits into `visual-baselines.spec.ts-snapshots/` and names
  * in the PR. Only a checkout without that folder skips; with it, a missing
- * image fails. No baselines are committed yet, so it skips until the first
- * set is made by that workflow on main. A Playwright bump needs a baseline
- * refresh. See tests/TESTING.md.
+ * image fails. A Playwright bump needs a baseline refresh. See
+ * tests/TESTING.md.
  */
 
 const UPDATING = () =>
