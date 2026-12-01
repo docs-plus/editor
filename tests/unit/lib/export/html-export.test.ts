@@ -16,6 +16,7 @@ import {
   truncateUtf8,
 } from "@/lib/export/export-images";
 import { documentToHtml } from "@/lib/export/html-export";
+import { encodedTinydocSize, encodeTinydoc } from "@/lib/tinydoc/format";
 
 const HEX = "ab".repeat(32);
 
@@ -132,5 +133,36 @@ describe("export image names", () => {
     expect(imageDataUrl(new Uint8Array([1, 2, 3]), "image/png")).toBe(
       "data:image/png;base64,AQID",
     );
+  });
+});
+
+describe("encodedTinydocSize (P2.8+ cap)", () => {
+  test("is exactly the encoded file's length", () => {
+    const state = new Uint8Array(1234);
+    const assets = [
+      { hex: "a".repeat(64), mime: "image/png", bytes: new Uint8Array(300) },
+      { hex: "b".repeat(64), mime: "image/jpeg", bytes: new Uint8Array(42) },
+    ];
+    const lineage = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    const file = encodeTinydoc({
+      state,
+      lineage,
+      schema: 3,
+      savedAt: 1_700_000_000_000,
+      assets,
+    });
+    expect(
+      encodedTinydocSize({
+        stateBytes: state.byteLength,
+        lineage,
+        schema: 3,
+        savedAt: 1_700_000_000_000,
+        assets: assets.map(({ hex, mime, bytes }) => ({
+          hex,
+          mime,
+          size: bytes.byteLength,
+        })),
+      }),
+    ).toBe(file.byteLength);
   });
 });

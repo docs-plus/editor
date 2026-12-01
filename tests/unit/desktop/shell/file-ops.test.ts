@@ -846,6 +846,54 @@ describe("images in exports and imports (P2.8+)", () => {
     expect(env.written).toEqual({});
   });
 
+  test("a failed .md write removes the image folder it made", async () => {
+    const { bytes, hexes } = await images();
+    const env = setup({
+      assets: { [hexes[0]]: bytes[0] },
+      failOn: "/out/x.md",
+    });
+    const saved = await env.handlers["dialog.export"](A, {
+      name: "x",
+      format: "md",
+      data: encode(`![](asset:sha256-${hexes[0]})`),
+    });
+    expect(saved).toMatchObject({ ok: false, error: { code: "disk_full" } });
+    expect(env.dirs).toEqual(["/out/x-images"]);
+    expect(env.removed).toEqual(["/out/x-images"]);
+    expect(env.written).toEqual({});
+  });
+
+  test("a .tinydoc's cap counts the whole file, framing included", async () => {
+    const big = "c".repeat(64);
+    const limit = 64 * 1024 * 1024;
+    const data = encode(`asset:sha256-${big}`);
+    // State plus image is just under the cap; the header and length
+    // fields take the file over it, and import would refuse it.
+    const env = setup({ sizes: { [big]: limit - data.byteLength - 8 } });
+    const saved = await env.handlers["dialog.export"](A, {
+      name: "x",
+      format: "tinydoc",
+      data,
+      docId: DOC_ID,
+    });
+    expect(saved).toMatchObject({
+      ok: true,
+      value: { saved: false, tooLarge: { limit } },
+    });
+    const over = (saved as { value: { tooLarge: { bytes: number } } }).value
+      .tooLarge.bytes;
+    expect(over).toBeGreaterThan(limit);
+    // A web page of the same content is under its cap (no framing).
+    expect(
+      await env.handlers["dialog.export"](A, {
+        name: "x",
+        format: "html",
+        data,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(env.seen.filter((c) => c.op === "readAsset")).toHaveLength(1);
+  });
+
   test("a .tinydoc, web page or share over the cap is refused before anything is read", async () => {
     const big = "a".repeat(64);
     const bigger = "b".repeat(64);
@@ -855,17 +903,21 @@ describe("images in exports and imports (P2.8+)", () => {
     const data = encode(`asset:sha256-${big} asset:sha256-${bigger}`);
     const limit = 64 * 1024 * 1024;
     const bytes = data.byteLength + 70 * 1024 * 1024;
-    expect(
-      await env.handlers["dialog.export"](A, {
-        name: "x",
-        format: "tinydoc",
-        data,
-        docId: DOC_ID,
-      }),
-    ).toEqual({
-      ok: true,
-      value: { saved: false, tooLarge: { bytes, limit } },
+    const tinydoc = await env.handlers["dialog.export"](A, {
+      name: "x",
+      format: "tinydoc",
+      data,
+      docId: DOC_ID,
     });
+    expect(tinydoc).toMatchObject({
+      ok: true,
+      value: { saved: false, tooLarge: { limit } },
+    });
+    // The .tinydoc's size includes its framing (magic, lengths, header).
+    expect(
+      (tinydoc as { value: { tooLarge: { bytes: number } } }).value.tooLarge
+        .bytes,
+    ).toBeGreaterThan(bytes);
     expect(
       await env.handlers["dialog.export"](A, {
         name: "x",

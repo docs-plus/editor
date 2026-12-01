@@ -83,8 +83,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const encoder = new TextEncoder();
 
-export function encodeTinydoc(input: {
-  state: Uint8Array;
+type TinydocHeaderInput = {
   lineage: string | null;
   schema: number;
   savedAt?: number | null;
@@ -95,11 +94,14 @@ export function encodeTinydoc(input: {
    * §5.4), not in the file.
    */
   assets?: readonly TinydocAssetInput[] | "external";
-}): Uint8Array {
-  const external = input.assets === "external";
-  const assets: readonly TinydocAssetInput[] =
-    input.assets === "external" ? [] : (input.assets ?? []);
-  const header: TinydocHeader = {
+};
+
+/** The header a writer puts in the file (one place, so sizes agree). */
+function headerOf(
+  input: TinydocHeaderInput,
+  listed: readonly { hex: string; mime: string; size: number }[],
+): TinydocHeader {
+  return {
     v: TINYDOC_VERSION,
     minReader: TINYDOC_VERSION,
     enc: null,
@@ -107,14 +109,48 @@ export function encodeTinydoc(input: {
     yjs_encoding: YJS_ENCODING,
     schema: input.schema,
     savedAt: input.savedAt ?? null,
-    assets: external
-      ? "external"
-      : assets.map((asset) => ({
-          hash: tinydocAssetHash(asset.hex),
-          mime: asset.mime,
-          size: asset.bytes.byteLength,
-        })),
+    assets:
+      input.assets === "external"
+        ? "external"
+        : listed.map((asset) => ({
+            hash: tinydocAssetHash(asset.hex),
+            mime: asset.mime,
+            size: asset.size,
+          })),
   };
+}
+
+/**
+ * The whole file's size, framing included (magic, both length fields and
+ * the header JSON), before any image is read: what an import's cap
+ * checks. `assets` gives each image's digest, type and size.
+ */
+export function encodedTinydocSize(
+  input: Omit<TinydocHeaderInput, "assets"> & {
+    stateBytes: number;
+    assets: readonly { hex: string; mime: string; size: number }[];
+  },
+): number {
+  const { assets, stateBytes, ...rest } = input;
+  const json = encoder.encode(JSON.stringify(headerOf(rest, assets)));
+  let total = TINYDOC_MAGIC.length + 4 + json.byteLength + 4 + stateBytes;
+  for (const asset of assets) total += asset.size;
+  return total;
+}
+
+export function encodeTinydoc(
+  input: TinydocHeaderInput & { state: Uint8Array },
+): Uint8Array {
+  const assets: readonly TinydocAssetInput[] =
+    input.assets === "external" ? [] : (input.assets ?? []);
+  const header = headerOf(
+    input,
+    assets.map((asset) => ({
+      hex: asset.hex,
+      mime: asset.mime,
+      size: asset.bytes.byteLength,
+    })),
+  );
   const magic = encoder.encode(TINYDOC_MAGIC);
   const json = encoder.encode(JSON.stringify(header));
   let assetLength = 0;
