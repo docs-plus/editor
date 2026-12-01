@@ -229,35 +229,32 @@ const LENGTH_SQUARED_DIVISOR = 250;
 
 /**
  * The block pass with inline lexing stubbed out: marked's block tokens
- * (enough for the raw HTML check), handing `record` each inline run as
- * the pass finds it. marked queues most runs (`inline`) and some
- * tokenizers lex theirs at once (`inlineTokens`); both only record here,
- * so each run is recorded once, in order, and a `record` that throws
- * stops the pass there. The block tokenizers are linear
- * (`extensions/markdown-linear`), so this is one cheap pass.
+ * (enough for the raw HTML check) and, exactly, the inline runs it would
+ * tokenize (`inlineTokens`, whether a tokenizer calls it at once or marked
+ * drains its queue after the pass). `watch` sees each run marked queues
+ * (`inline`) while the pass is still running: the queue only grows, and a
+ * lazy continuation line only lengthens its last run, so what `watch` sees
+ * is a lower bound, and a `watch` that throws stops the pass there. The
+ * block tokenizers are linear (`extensions/markdown-linear`).
  */
-function lexRuns(
-  parser: MarkdownPasteParser,
-  text: string,
-  record: (run: string) => void,
-): MarkdownToken[] {
-  const lexer = new parser.instance.Lexer(parser.instance.defaults as never);
-  const stub = (src: string, tokens: unknown[] = []) => {
-    record(src);
-    return tokens;
-  };
-  lexer.inline = stub;
-  lexer.inlineTokens = stub;
-  return lexer.lex(text) as MarkdownToken[];
-}
-
-/** The block pass's tokens and, exactly, the inline runs it finds. */
 export function lexBlocks(
   parser: MarkdownPasteParser,
   text: string,
+  watch: (queued: string) => void = () => {},
 ): { tokens: MarkdownToken[]; runs: string[] } {
   const runs: string[] = [];
-  return { tokens: lexRuns(parser, text, (run) => runs.push(run)), runs };
+  const lexer = new parser.instance.Lexer(parser.instance.defaults as never);
+  const queue = lexer.inline.bind(lexer);
+  lexer.inline = (src, tokens) => {
+    const queued = queue(src, tokens);
+    watch(src);
+    return queued;
+  };
+  lexer.inlineTokens = (src, tokens = []) => {
+    runs.push(src);
+    return tokens;
+  };
+  return { tokens: lexer.lex(text) as MarkdownToken[], runs };
 }
 
 /**
@@ -498,7 +495,7 @@ export function parseMarkdownFragment(
  * empty one for `<img>`), where an HTML paste fits it to the caret.
  * Inline HTML keeps only its inline content and is fine.
  */
-function hasHtmlBlock(tokens: readonly MarkdownToken[]): boolean {
+export function hasHtmlBlock(tokens: readonly MarkdownToken[]): boolean {
   return tokens.some(
     (token) =>
       (token.type === "html" && token.block === true) ||
@@ -538,18 +535,26 @@ export function markdownPasteSlice(
     if (blanks > MARKDOWN_PASTE_MAX_RUNS) return null;
     if (maxNestingDepth(text) > MARKDOWN_PASTE_MAX_DEPTH) return null;
     if (tableCellWork(text) > MARKDOWN_PASTE_MAX_TABLE_CELLS) return null;
-    // Text that would keep the parser busy pastes as plain text instead,
-    // decided as the block pass finds each run: past either cap it stops
-    // there (the throw lands in the catch below), so 64 KiB of headings or
-    // list items is never read to its end.
-    let runs = blanks;
-    let cost = 0;
-    const tokens = lexRuns(parser, text, (run) => {
-      runs++;
-      cost += runCost(run);
-      if (runs > MARKDOWN_PASTE_MAX_RUNS || cost > MARKDOWN_PASTE_MAX_COST)
+    // Text that would keep the parser busy pastes as plain text instead.
+    // The queued runs are a lower bound, so the pass stops as soon as they
+    // cross a cap (the throw lands in the catch below): 64 KiB of headings
+    // is never read to its end. The exact check follows the pass.
+    let queued = blanks;
+    let queuedCost = 0;
+    const { tokens, runs } = lexBlocks(parser, text, (run) => {
+      queued++;
+      queuedCost += runCost(run);
+      if (
+        queued > MARKDOWN_PASTE_MAX_RUNS ||
+        queuedCost > MARKDOWN_PASTE_MAX_COST
+      )
         throw new Error("over the paste caps");
     });
+    if (
+      runs.length + blanks > MARKDOWN_PASTE_MAX_RUNS ||
+      runsCost(runs) > MARKDOWN_PASTE_MAX_COST
+    )
+      return null;
     if (hasHtmlBlock(tokens)) return null;
     const json = withAllowedMarks(schema, parser.parse(text));
     if (!hasMarkdownFormatting(json)) return null;
