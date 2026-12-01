@@ -22,6 +22,9 @@ since the previous tag.
   24 h). Images stay fetched with the share's token in `Authorization`
   only, verified by their hash and cached in IndexedDB with a cap, as
   P4.3+ built them. No CSP change: `img-src` already allows `blob:`.
+  When the share ends the retries stop, and cached images still show. An
+  image whose bytes fail the hash check now says "This image couldn't be
+  verified, so it isn't shown." (desktop too) instead of "not found".
 
 #### Fixed
 

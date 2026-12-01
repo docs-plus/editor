@@ -85,7 +85,10 @@ export const LIVE_IMAGE_COPY: Record<MissingReason, string> = {
     );
   },
   get invalid() {
-    return ASSET_IMAGE_COPY.missing;
+    return t(
+      "core.image.unverified",
+      "This image couldn't be verified, so it isn't shown.",
+    );
   },
   get unshared() {
     return ASSET_IMAGE_COPY.missing;

@@ -70,6 +70,7 @@
   "core.image.removed": "This image was removed by the server operator.",
   "core.image.shareEnded": "This image wasn't downloaded before sharing ended.",
   "core.image.unavailable": "This image can't be shown right now.",
+  "core.image.unverified": "This image couldn't be verified, so it isn't shown.",
   "core.insert.codeBlock": "Insert code block",
   "core.insert.divider": "Insert divider",
   "core.insert.embed": "Insert embed",
