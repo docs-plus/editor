@@ -48,6 +48,7 @@ import { LibrarySidebar } from "@/components/library/library-sidebar";
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import { announce } from "@/lib/announce";
 import { FileTextIcon } from "@/lib/icons";
+import type { ImportReport } from "@/lib/import/report";
 import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
 import { entryTitle } from "@/lib/library/tree-rows";
 import type { BacklinkSource } from "@/lib/platform/backlinks";
@@ -68,7 +69,6 @@ import { isMac } from "@/lib/shortcuts";
 import { DesktopLinkedFrom } from "./desktop-linked-from";
 import { DesktopTitlebar } from "./desktop-titlebar";
 import { DocPageFrame } from "./doc-page-frame";
-import type { ImportProblem } from "./file-actions";
 import {
   REMOTE_IMAGES_BANNER_COPY,
   RemoteImagesBanner,
@@ -134,13 +134,12 @@ export interface DesktopShellProps {
 type FileModules = [
   typeof import("./file-actions"),
   typeof import("./file-dialogs"),
-  typeof import("@/lib/import/convert-client"),
 ];
 
-type FileDialog =
-  | { kind: "problems"; problems: ImportProblem[]; total: number }
-  | { kind: "snapshots"; docId: string; title: string }
-  | null;
+type FileDialog = { kind: "snapshots"; docId: string; title: string } | null;
+
+/** An import waiting for, or in, the import flow (IM1). */
+type QueuedImport = { key: number; job: ImportJob; folderId: string | null };
 
 function readLastDoc(): string | null {
   try {
@@ -357,7 +356,6 @@ export function DesktopShell(props: DesktopShellProps) {
     fileModules.current ??= Promise.all([
       import("./file-actions"),
       import("./file-dialogs"),
-      import("@/lib/import/convert-client"),
     ]).then((modules) => {
       setDialogs(modules[1]);
       return modules;
@@ -365,33 +363,41 @@ export function DesktopShell(props: DesktopShellProps) {
     return fileModules.current;
   }, []);
 
+  // Imports (IM1): one at a time through the lazy import flow; a job that
+  // arrives meanwhile (Open With) waits its turn.
+  const [imports, setImports] = useState<QueuedImport[]>([]);
+  const [importFlow, setImportFlow] = useState<
+    typeof import("./desktop-import") | null
+  >(null);
+  const importKey = useRef(0);
   const runImport = useCallback(
     async (job: ImportJob, folderId: string | null) => {
       if (!files) return;
       acted.current = true;
-      const [actions, , convert] = await loadFileModules();
-      const converter = convert.createImportConverter();
-      const outcome = await actions
-        .runImportJob(files, job, folderId, converter)
-        .finally(() => converter.dispose());
-      if (outcome.problems.length > 0) {
-        setFileDialog({
-          kind: "problems",
-          problems: outcome.problems,
-          total: job.files.length,
-        });
-      } else {
-        const message = actions.importedMessage(outcome);
-        if (message) announce(message);
+      try {
+        setImportFlow(await import("./desktop-import"));
+      } catch {
+        announce("Couldn't import those files.");
+        return;
       }
+      importKey.current += 1;
+      const key = importKey.current;
+      setImports((queue) => [...queue, { key, job, folderId }]);
+    },
+    [files],
+  );
+  const onImportFinished = useCallback(
+    (report: ImportReport | null) => {
+      setImports((queue) => queue.slice(1));
+      if (!report) return;
       // One document (or the one you already had) opens in this window.
       const single =
-        outcome.imported.length + outcome.existing.length === 1
-          ? (outcome.imported[0]?.id ?? outcome.existing[0])
+        report.imported.length + report.existing.length === 1
+          ? (report.imported[0]?.id ?? report.existing[0])
           : null;
-      if (single) await openDocument(single);
+      if (single) void openDocument(single);
     },
-    [files, loadFileModules, openDocument],
+    [openDocument],
   );
 
   const fileActions = useMemo<LibraryFileActions | null>(() => {
@@ -557,11 +563,17 @@ export function DesktopShell(props: DesktopShellProps) {
             source={backlinks}
           />
         ) : null}
-        {dialogs && files && fileDialog?.kind === "problems" ? (
-          <dialogs.ImportProblemsDialog
-            problems={fileDialog.problems}
-            total={fileDialog.total}
-            onClose={() => setFileDialog(null)}
+        {importFlow && files && imports[0] ? (
+          <importFlow.DesktopImport
+            key={imports[0].key}
+            job={imports[0].job}
+            folderId={imports[0].folderId}
+            files={files}
+            index={index}
+            written={written}
+            openDocument={(id) => void openDocument(id)}
+            showFolder={(id) => onOpenPlace({ kind: "folder", id }, "current")}
+            onFinished={onImportFinished}
           />
         ) : null}
         {dialogs && files && fileDialog?.kind === "snapshots" ? (

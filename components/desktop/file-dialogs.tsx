@@ -3,7 +3,6 @@
 /**
  * The desktop file dialogs (P2.8b), in the same lazy chunk as
  * `file-actions.ts`:
- * - **Import problems** (UX §5.4 "Import, some failed" and "all failed").
  * - **Daily snapshots** (UX §5.5): the days TinyDocy kept a copy of the
  *   library, and a read-only preview of this document on the chosen day.
  *   "Restore This Version" joins it in P2.9b; the preview is a static
@@ -16,7 +15,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -24,73 +22,10 @@ import type { DesktopFiles } from "@/lib/platform/desktop-files";
 
 import {
   dayLabel,
-  type ImportProblem,
   loadSnapshotDays,
   renderPreview,
   type SnapshotDay,
 } from "./file-actions";
-
-export function ImportProblemsDialog({
-  problems,
-  total,
-  onClose,
-}: {
-  problems: readonly ImportProblem[];
-  /** Files in the import. */
-  total: number;
-  onClose: () => void;
-}) {
-  const single = total === 1 && problems.length === 1;
-  const title = single
-    ? `“${problems[0].name}” wasn't imported.`
-    : `${problems.length} of ${total} files weren't imported.`;
-  const copy = () => {
-    const text = problems.map((p) => `${p.name}: ${p.message}`).join("\n");
-    void navigator.clipboard?.writeText(text).catch(() => undefined);
-  };
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <DialogContent
-        className="lib-dialog dk-import-report"
-        showCloseButton={false}
-        data-testid="import-problems"
-      >
-        <DialogTitle>
-          <bdi dir="auto">{title}</bdi>
-        </DialogTitle>
-        {single ? (
-          <DialogDescription>{problems[0].message}</DialogDescription>
-        ) : (
-          <ul className="dk-import-problems">
-            {problems.map((problem) => (
-              <li key={problem.name}>
-                <bdi dir="auto" className="dk-import-name">
-                  {problem.name}
-                </bdi>
-                : {problem.message}
-              </li>
-            ))}
-          </ul>
-        )}
-        <DialogFooter className="lib-dialog-footer">
-          {single ? null : (
-            <Button variant="outline" onClick={copy}>
-              Copy List
-            </Button>
-          )}
-          <Button autoFocus onClick={onClose}>
-            OK
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
 
 function Preview({ day }: { day: SnapshotDay | null }) {
   const ref = useRef<HTMLDivElement>(null);

@@ -1,0 +1,261 @@
+/**
+ * The import engine in the packaged app (IM1; onboarding §5.1, §5.2):
+ * the preflight sheet for more than ten files, the report sheet (links
+ * between notes kept as text, an unsupported file, an oversized file, an
+ * image resolved inside the pick), duplicate skip on a second import, the
+ * single-file "imported before" sheet, and Cancel with Move Them to Trash.
+ * The native open dialog is stubbed from Playwright in main.
+ *
+ * `DESIGN_SHOTS=<dir>` copies each sheet's screenshots there, in light and
+ * dark, at desktop width and 390 px.
+ */
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  type ElectronApplication,
+  expect,
+  type Page,
+  test,
+} from "@playwright/test";
+
+import { firstPage, type Launched, launch, ROOT } from "./helpers";
+
+type Bridge = {
+  invoke(
+    channel: string,
+    args: unknown,
+  ): Promise<{ ok: boolean; value?: unknown; error?: { code: string } }>;
+};
+type SidebarRow = {
+  id: string;
+  title: string;
+  folderId: string | null;
+  trashedAt?: number | null;
+};
+
+const EDITOR = '.tiptap[contenteditable="true"]';
+const RESULTS = join(ROOT, "test-results-electron");
+
+/** A 1×1 PNG. */
+const PNG = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  ),
+  (c) => c.charCodeAt(0),
+);
+
+let current: Launched | null = null;
+test.afterEach(async () => {
+  const launched = current;
+  current = null;
+  if (!launched || launched.hasExited()) return;
+  await launched.app.close().catch(() => undefined);
+});
+
+async function save(page: Page, name: string): Promise<void> {
+  const path = join(RESULTS, `${name}.png`);
+  await page.screenshot({ path });
+  const design = process.env.DESIGN_SHOTS;
+  if (design) {
+    mkdirSync(design, { recursive: true });
+    copyFileSync(path, join(design, `${name}.png`));
+  }
+}
+
+/** Light and dark, at desktop width and at 390 px. */
+async function shots(page: Page, name: string): Promise<void> {
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await save(page, `${name}-${scheme}`);
+    await page.setViewportSize({ width: 390, height: 780 });
+    await save(page, `${name}-${scheme}-390`);
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 1280, height: 820 });
+}
+
+async function stored(page: Page): Promise<SidebarRow[]> {
+  return page.evaluate(async () => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    const answer = await t.invoke("index.sidebar", {});
+    if (!answer.ok) throw new Error(answer.error?.code);
+    return (answer.value as { docs: SidebarRow[] }).docs;
+  });
+}
+
+function stubOpen(app: ElectronApplication, paths: string[]) {
+  return app.evaluate(({ dialog }, picked) => {
+    dialog.showOpenDialog = (async () => ({
+      canceled: false,
+      filePaths: picked,
+    })) as typeof dialog.showOpenDialog;
+  }, paths);
+}
+
+const files = (page: Page) => page.getByRole("navigation", { name: "Files" });
+const importButton = (page: Page) =>
+  files(page).getByRole("button", { name: "Import…" });
+
+/** Twelve notes that link to each other, one using a picked image, and two files that won't import. */
+function vault() {
+  const dir = mkdtempSync(join(tmpdir(), "tinydocy-im1-"));
+  const notes: string[] = [];
+  for (let i = 1; i <= 12; i += 1) {
+    const name = `Note ${String(i).padStart(2, "0")}.md`;
+    const body =
+      i === 1
+        ? "---\ntitle: First note\ntags: [vault]\naliases: [one]\n---\n\nSee [[Note 02]] and ==this== part[^1].\n\n![](pic.png)\n\n> [!tip] Remember\n> Pack light.\n\n[^1]: A footnote.\n"
+        : `# Note ${i}\n\nBack to [[Note 01|the first]].\n`;
+    const path = join(dir, name);
+    writeFileSync(path, body);
+    notes.push(path);
+  }
+  const pic = join(dir, "pic.png");
+  writeFileSync(pic, PNG);
+  const huge = join(dir, "huge.md");
+  writeFileSync(huge, "x".repeat(2 * 1024 * 1024));
+  const pdf = join(dir, "report.pdf");
+  writeFileSync(pdf, "%PDF-1.4");
+  return { dir, notes, pic, huge, pdf };
+}
+
+test.beforeAll(() => mkdirSync(RESULTS, { recursive: true }));
+
+test("preflight, report, duplicate skip and the imported-before sheet", async () => {
+  current = await launch();
+  const { app } = current;
+  const page = await firstPage(app);
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await expect(files(page)).toBeVisible({ timeout: 60_000 });
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  const { notes, pic, huge, pdf } = vault();
+  const before = (await stored(page)).length;
+
+  // More than ten files: the preflight sheet first.
+  await stubOpen(app, [...notes, pic, huge, pdf]);
+  await importButton(page).click();
+  const preflight = page.getByTestId("import-preflight");
+  await expect(preflight).toBeVisible({ timeout: 20_000 });
+  await expect(preflight).toContainText("Import 15 files?");
+  await expect(preflight).toContainText("12 documents");
+  await expect(preflight).toContainText("1 image used by them");
+  await expect(preflight).toContainText("2 files will be skipped (MD, PDF)");
+  await shots(page, "import-preflight");
+  await preflight.getByRole("button", { name: "Import" }).click();
+
+  // Something changed or was skipped: the report sheet.
+  const report = page.getByTestId("import-report");
+  await expect(report).toBeVisible({ timeout: 30_000 });
+  await expect(report).toContainText("Imported 12 of 15 files.");
+  await expect(report).toContainText(
+    "12 links between notes were kept as text, like [[Note 02]].",
+  );
+  await expect(report).toContainText(
+    "1 property other than title, tags and dates wasn't imported.",
+  );
+  await expect(report).toContainText(
+    "report.pdf: this file type isn't supported.",
+  );
+  await expect(report).toContainText(
+    "huge.md: too large to import (2 MB; the limit is 1 MB).",
+  );
+  await shots(page, "import-report");
+  await report.getByRole("button", { name: "OK" }).click();
+  await expect.poll(async () => (await stored(page)).length).toBe(before + 12);
+  const first = (await stored(page)).find((d) => d.title === "First note");
+  expect(first).toBeTruthy();
+
+  // The first note: highlight, footnote, callout and the picked image.
+  await files(page).getByText("First note").first().click();
+  const editor = page.locator(EDITOR).first();
+  await expect(editor.locator("h1").first()).toHaveText("First note");
+  await expect(editor.locator("mark")).toHaveText("this");
+  await expect(editor.locator("sup")).toHaveText("1");
+  await expect(editor.locator("blockquote strong")).toHaveText("Tip: Remember");
+  await expect(editor).toContainText("[[Note 02]]");
+  await expect(editor.locator("img")).toHaveCount(1);
+  await expect(editor.locator("h2")).toHaveText("Notes");
+
+  // The same files again: found by their hashes and skipped.
+  await stubOpen(app, [...notes, pdf]);
+  await importButton(page).click();
+  await expect(preflight).toBeVisible({ timeout: 20_000 });
+  await expect(preflight).toContainText(
+    "12 of these were imported before. Import them again",
+  );
+  await preflight.getByRole("button", { name: "Import" }).click();
+  await expect(report).toBeVisible({ timeout: 30_000 });
+  await expect(report).toContainText(
+    "12 files were imported before, so they were skipped.",
+  );
+  await report.getByRole("button", { name: "OK" }).click();
+  expect((await stored(page)).length).toBe(before + 12);
+
+  // One file imported before: open it, or import it again.
+  await stubOpen(app, [notes[0]]);
+  await importButton(page).click();
+  const already = page.getByTestId("import-already");
+  await expect(already).toBeVisible({ timeout: 20_000 });
+  await expect(already).toContainText(
+    "“Note 01.md” was imported before, as “First note”",
+  );
+  await shots(page, "import-already");
+  await already.getByRole("button", { name: "Open It" }).click();
+  await expect(editor.locator("h1").first()).toHaveText("First note");
+  expect((await stored(page)).length).toBe(before + 12);
+});
+
+test("Cancel stops the import; Move Them to Trash and Undo", async () => {
+  current = await launch();
+  const { app } = current;
+  const page = await firstPage(app);
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await expect(files(page)).toBeVisible({ timeout: 60_000 });
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  const dir = mkdtempSync(join(tmpdir(), "tinydocy-im1-cancel-"));
+  const paths: string[] = [];
+  // Large enough that each one takes a moment in the worker.
+  const body = `# Long\n\n${"A paragraph of **ordinary** prose, with a [link](https://example.com).\n\n".repeat(400)}`;
+  for (let i = 0; i < 300; i += 1) {
+    const path = join(dir, `Doc ${i}.md`);
+    writeFileSync(path, body.replace("Long", `Long ${i}`));
+    paths.push(path);
+  }
+  const before = (await stored(page)).length;
+  await stubOpen(app, paths);
+  await importButton(page).click();
+  const preflight = page.getByTestId("import-preflight");
+  await expect(preflight).toBeVisible({ timeout: 60_000 });
+  await preflight.getByRole("button", { name: "Import" }).click();
+
+  const pill = page.getByTestId("import-progress");
+  await expect(pill).toBeVisible({ timeout: 20_000 });
+  await expect(pill.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuetext",
+    /^\d+ of 300$/,
+  );
+  await shots(page, "import-progress");
+  await pill.getByRole("button", { name: "Cancel" }).click();
+
+  const cancelled = page.getByTestId("import-cancelled");
+  await expect(cancelled).toBeVisible({ timeout: 30_000 });
+  await expect(cancelled).toContainText("Import stopped.");
+  await expect(cancelled).toContainText(/\d+ of 300 documents were imported\./);
+  await shots(page, "import-cancelled");
+  const imported = (await stored(page)).length - before;
+  expect(imported).toBeGreaterThan(0);
+  expect(imported).toBeLessThan(300);
+
+  await cancelled.getByRole("button", { name: "Move Them to Trash" }).click();
+  await expect(
+    page.getByText(/^Moved \d+ documents? to Trash\.$/).first(),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect.poll(async () => (await stored(page)).length).toBe(before);
+  await page.getByRole("button", { name: /^Undo: Moved/ }).click();
+  await expect
+    .poll(async () => (await stored(page)).length, { timeout: 15_000 })
+    .toBe(before + imported);
+});
