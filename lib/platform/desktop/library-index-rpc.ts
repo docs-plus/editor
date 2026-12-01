@@ -111,6 +111,7 @@ export type LibraryOp =
   | "searchTitles"
   | "searchHeadings"
   | "linkedFrom"
+  | "docHeadings"
   | "flush";
 
 export type LibraryCall = <K extends LibraryOp>(
@@ -523,6 +524,14 @@ export class RpcLibraryIndex implements LibraryIndex {
       documents: page.documents,
       capped: page.capped,
     };
+  }
+
+  /**
+   * One document's headings in order, from the derived table (the ⌘K
+   * picker's heading step for a closed document, LK2).
+   */
+  docHeadings(id: string) {
+    return this.call("docHeadings", { id });
   }
 
   // ── DocumentIndex ───────────────────────────────────────────────────

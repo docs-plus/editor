@@ -438,6 +438,42 @@ describe("derive.put (§4.3)", () => {
     expect(library.linkedFrom(target.linkKey).rows).toHaveLength(1);
   });
 
+  test("docHeadings lists one live document's headings in order (LK2)", () => {
+    const { id } = library.createDoc();
+    const headings: DerivedRows["headings"] = [
+      { ord: 0, toc_id: "h-title", level: 1, text: "Title" },
+      { ord: 1, toc_id: "h-b", level: 2, text: "Budget" },
+      { ord: 2, toc_id: "h-a", level: 3, text: "Approvals" },
+    ];
+    library.putDerived(id, write(id, "x"), { ...rows(), headings });
+    expect(library.docHeadings(id)).toEqual([
+      { tocId: "h-title", level: 1, text: "Title" },
+      { tocId: "h-b", level: 2, text: "Budget" },
+      { tocId: "h-a", level: 3, text: "Approvals" },
+    ]);
+    expect(library.docHeadings("missing")).toEqual([]);
+    library.trashDoc(id);
+    expect(library.docHeadings(id)).toEqual([]);
+  });
+
+  test("docHeadings of an Untitled document starts at its first section, and templates have none", () => {
+    // A blank title has no data-toc-id, so the derive pass stores no row.
+    const { id } = library.createDoc();
+    library.putDerived(id, write(id, "x"), {
+      ...rows(),
+      headings: [{ ord: 0, toc_id: "h-intro", level: 2, text: "Intro" }],
+    });
+    expect(library.docHeadings(id)).toEqual([
+      { tocId: "h-intro", level: 2, text: "Intro" },
+    ]);
+    const template = library.createDoc({ kind: "template", title: "Weekly" });
+    library.putDerived(template.id, write(template.id, "t"), {
+      ...rows(),
+      headings: [{ ord: 0, toc_id: "h-week", level: 1, text: "Weekly" }],
+    });
+    expect(library.docHeadings(template.id)).toEqual([]);
+  });
+
   test("a derive from an older state is stale and writes nothing; one from the future is refused", () => {
     const { id } = library.createDoc();
     const first = write(id, "a");

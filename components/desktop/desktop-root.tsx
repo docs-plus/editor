@@ -423,6 +423,7 @@ async function startPackaged(
     ),
     backlinks: index,
     versions: ipcVersions.createIpcVersions(bridge),
+    docHeadings: (id) => index.docHeadings(id),
     flush: () => session.flush(),
   };
 }

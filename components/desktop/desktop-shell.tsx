@@ -48,9 +48,15 @@ import { LibrarySidebar } from "@/components/library/library-sidebar";
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import { announce } from "@/lib/announce";
 import { FileTextIcon } from "@/lib/icons";
-import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
+import {
+  isBackKey,
+  isQuickOpenKey,
+  type OpenTarget,
+} from "@/lib/library/library-keys";
 import { entryTitle } from "@/lib/library/tree-rows";
 import type { BacklinkSource } from "@/lib/platform/backlinks";
+import { docHref } from "@/lib/links/doc-link";
+import type { PickerHeading } from "@/lib/links/link-picker-model";
 import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
@@ -66,6 +72,7 @@ import { subscribeChoices } from "@/lib/remembered-choice";
 import { isMac } from "@/lib/shortcuts";
 
 import { DesktopLinkedFrom } from "./desktop-linked-from";
+import type { DesktopLinks } from "./desktop-links";
 import { DesktopTitlebar } from "./desktop-titlebar";
 import { DocPageFrame } from "./doc-page-frame";
 import type { ImportProblem } from "./file-actions";
@@ -129,6 +136,11 @@ export interface DesktopShellProps {
   backlinks?: BacklinkSource;
   /** Version history (P4.8): each document's saved versions. */
   versions?: DocVersions;
+  /**
+   * One document's headings from storage (`index.docHeadings`), for the
+   * ⌘K picker's heading step on a closed document (LK2).
+   */
+  docHeadings?(docId: string): Promise<readonly PickerHeading[]>;
 }
 
 type FileModules = [
@@ -186,6 +198,44 @@ export function loadThrough(
   });
 }
 
+/**
+ * The link host for this window (LK2): one lazy chunk, created once per
+ * index. Undefined while it loads, null when it couldn't (documents then
+ * open without document links).
+ */
+function useDesktopLinks(
+  index: LibraryIndex,
+  docHeadings: DesktopShellProps["docHeadings"],
+  openDocument: (id: string) => Promise<OpenOutcome>,
+): DesktopLinks | null | undefined {
+  const [links, setLinks] = useState<DesktopLinks | null | undefined>();
+  const open = useRef(openDocument);
+  open.current = openDocument;
+  useEffect(() => {
+    let live = true;
+    let made: DesktopLinks | null = null;
+    import("./desktop-links").then(
+      ({ createDesktopLinks }) => {
+        if (!live) return;
+        made = createDesktopLinks({
+          index,
+          docHeadings,
+          open: async (id) => (await open.current(id)) === "opened",
+        });
+        setLinks(made);
+      },
+      () => {
+        if (live) setLinks(null);
+      },
+    );
+    return () => {
+      live = false;
+      made?.dispose();
+    };
+  }, [index, docHeadings]);
+  return links;
+}
+
 function useNarrow(): boolean {
   return useSyncExternalStore(
     (onChange) => {
@@ -224,6 +274,7 @@ export function DesktopShell(props: DesktopShellProps) {
     images,
     backlinks,
     versions,
+    docHeadings,
   } = props;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -293,6 +344,8 @@ export function DesktopShell(props: DesktopShellProps) {
     },
     [images],
   );
+
+  const links = useDesktopLinks(index, docHeadings, openDocument);
 
   // The first place: main's document, else the last one shown, else a
   // new document in an empty library, else Recent.
@@ -397,6 +450,15 @@ export function DesktopShell(props: DesktopShellProps) {
   const fileActions = useMemo<LibraryFileActions | null>(() => {
     if (!files) return null;
     return {
+      copyDocumentLink: (id) => {
+        const entry = index.snapshot().items.find((doc) => doc.id === id);
+        if (!entry?.linkKey) return;
+        void import("@/lib/links/copy-link").then(({ copyDocLink }) =>
+          copyDocLink(docHref(entry.linkKey as string), entryTitle(entry)).then(
+            (ok) => announce(ok ? "Link copied" : "Couldn't copy the link."),
+          ),
+        );
+      },
       importFiles: (folderId) => {
         void files
           .pickImport()
@@ -541,6 +603,7 @@ export function DesktopShell(props: DesktopShellProps) {
           view={view}
           images={images}
           loadImages={loadImages}
+          links={links}
           narrow={narrow}
           sidebarOpen={sidebarOpen}
           setSidebarOpen={setSidebarOpen}
@@ -725,6 +788,7 @@ function ShellLayout({
   view,
   images,
   loadImages,
+  links,
   narrow,
   sidebarOpen,
   setSidebarOpen,
@@ -735,6 +799,8 @@ function ShellLayout({
   view: DesktopView;
   images?: ImageStoreHost;
   loadImages: (id: string) => Promise<boolean>;
+  /** Undefined while the links chunk loads; null if it failed. */
+  links: DesktopLinks | null | undefined;
   narrow: boolean;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
@@ -794,6 +860,17 @@ function ShellLayout({
       } else if (isQuickOpenKey(event, mac)) {
         event.preventDefault();
         actions.openQuickOpen();
+      } else if (
+        links &&
+        !event.defaultPrevented &&
+        !(
+          event.target instanceof Element &&
+          event.target.closest("[role=dialog]")
+        ) &&
+        isBackKey(event, mac)
+      ) {
+        event.preventDefault();
+        void links.back();
       } else if (isNewDocumentKey(event, mac)) {
         event.preventDefault();
         actions.createDocumentHere();
@@ -806,7 +883,7 @@ function ShellLayout({
       stop();
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [actions, narrow, sidebarOpen, setSidebarOpen]);
+  }, [actions, links, narrow, sidebarOpen, setSidebarOpen]);
 
   // Linux keeps its native frame: the row appears only when narrow, as in
   // the dev bridge.
@@ -841,7 +918,12 @@ function ShellLayout({
           aria-label="Document"
           data-view={view.kind}
         >
-          <MainArea view={view} images={images} loadImages={loadImages} />
+          <MainArea
+            view={view}
+            images={images}
+            loadImages={loadImages}
+            links={links}
+          />
         </section>
       </div>
       {view.kind === "doc" ? null : (
@@ -857,10 +939,12 @@ function MainArea({
   view,
   images,
   loadImages,
+  links,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
   loadImages: (id: string) => Promise<boolean>;
+  links: DesktopLinks | null | undefined;
 }): ReactNode {
   const { snapshot } = useLibrary();
   if (view.kind === "place") {
@@ -874,6 +958,9 @@ function MainArea({
       </div>
     );
   }
+  // The editor mounts once the link host is known: a host arriving later
+  // would rebuild its extensions. The chunk is local, so this is a frame.
+  if (view.kind === "doc" && links === undefined) return null;
   if (view.kind === "doc") {
     // Trashed while open: still readable here, not editable (UX §5.3).
     const trashed =
@@ -905,6 +992,7 @@ function MainArea({
                 }
                 outlineOverlay={outlineOverlay}
                 images={images}
+                linkHost={links?.host}
               />
             )}
           </DocPageFrame>

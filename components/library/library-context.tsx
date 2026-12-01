@@ -85,6 +85,12 @@ export interface LibraryFileActions {
   openSnapshots?(id: string): void;
   /** Version History…: the document's saved versions (P4.8). */
   openVersions?(id: string): void;
+  /**
+   * Copy Link to Document (search-linking §4.2): offered only by a host
+   * whose editors follow document links (desktop today; the web library
+   * once it has a link host).
+   */
+  copyDocumentLink?(id: string): void;
 }
 
 export const RECENT_DESTINATIONS = 3;

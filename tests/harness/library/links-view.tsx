@@ -271,6 +271,17 @@ const TocHeading = Heading.extend({
   },
 });
 
+/** A document's top-level headings, as `index.docHeadings` lists them. */
+function headingsOf(doc: JSONContent | undefined) {
+  return (doc?.content ?? [])
+    .filter((node) => node.type === "heading")
+    .map((node) => ({
+      tocId: String(node.attrs?.["data-toc-id"] ?? ""),
+      level: Number(node.attrs?.level ?? 1),
+      text: (node.content ?? []).map((child) => child.text ?? "").join(""),
+    }));
+}
+
 /** The harness's `goToHeading`: the app's needs the fold and outline. */
 function goToHeading(editor: Editor, id: string): boolean {
   let at = -1;
@@ -322,6 +333,9 @@ function createLinksLibrary(): MemoryDocumentIndex {
   return index;
 }
 
+/** The one-time link hint, per page load (the app keeps it per device). */
+let hintShown = false;
+
 /** A key a purge left behind; no index records these yet. */
 const purged: ReadonlySet<string> = new Set([KEY.purged]);
 
@@ -368,6 +382,17 @@ export function LinksHarness() {
       openExternal: (href) => setExternal((list) => [...list, href]),
       announce: (message) => announce(message),
       onFollow: () => setFollows((n) => n + 1),
+      // The first document link's one-time hint (LK2), once per page.
+      hintSeen: () => hintShown,
+      markHintSeen: () => {
+        hintShown = true;
+      },
+      // The ⌘K picker's heading step (LK2): a closed document's headings,
+      // answered a moment later, as storage would.
+      loadHeadings: (id) =>
+        new Promise((resolve) =>
+          setTimeout(() => resolve(headingsOf(CONTENT[id])), 50),
+        ),
     }),
   );
 

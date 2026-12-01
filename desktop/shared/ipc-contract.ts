@@ -263,6 +263,8 @@ const libraryCalls = {
   "index.searchHeadings": { req: query, res: null as unknown },
   // LK4: Linked from, the documents linking to one link key.
   "index.linkedFrom": { req: obj({ linkKey: hex32 }), res: null as unknown },
+  // LK2: one document's headings for the ⌘K picker's heading step.
+  "index.docHeadings": { req: byId, res: null as unknown },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**
@@ -301,6 +303,7 @@ export const LIBRARY_CHANNELS = {
   searchHeadings: "index.searchHeadings",
   // LK4: Linked from.
   linkedFrom: "index.linkedFrom",
+  docHeadings: "index.docHeadings",
   flush: "doc.flush",
 } as const satisfies Record<string, CallChannel>;
 

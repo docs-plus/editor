@@ -319,6 +319,7 @@ const TEMPLATES: Record<LibraryChannel, () => Record<string, unknown>> = {
   "index.searchTitles": () => ({ query: "q4" }),
   "index.searchHeadings": () => ({ query: "q4" }),
   "index.linkedFrom": () => ({ linkKey: "0123456789abcdef0123456789abcdef" }),
+  "index.docHeadings": () => ({ id: "d-1" }),
 };
 
 /**
