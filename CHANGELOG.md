@@ -9,6 +9,36 @@ since the previous tag.
 
 ## [Unreleased]
 
+### P4.4d-2 images in live shared documents (desktop)
+
+#### Added
+
+- **Images in live documents on the desktop** (image store design §5),
+  behind the existing sharing flag (`TINYDOCY_SHARING=1`) and the
+  server's `HOCUS_ASSETS`:
+  - **Pre-check** in the share consent sheet: how many images go up and
+    their size; images over the server's limits (one image, the share's
+    count or bytes, or a server not taking images) disable Share with the
+    reason, and images missing on this computer go without ("Share
+    anyway"). Main enforces the same rule on Share.
+  - **Upload first**: a share uploads the images the server lacks before
+    the document, two at a time, with "Uploading images: 4 of 12" on the
+    share chip. Any refusal cancels the share and publishes nothing.
+  - **Reconciliation while live**: on every reconnect, and 2 s after a
+    local edit that adds an image, main asks the server which confirmed
+    images it lacks and uploads only those. A refusal leaves a notice on
+    the chip ("Some images are only on this computer…").
+  - **Joiners** fetch missing images through main with the share's token
+    (never in the renderer), verified and stored like any image, in
+    document order after each sync. A 404 retries at 2 s, 4 s … up to
+    5 min, at once on the server's `asset_available` or a reconnect, and
+    stops after 24 h. Placeholders say why an image isn't there yet (not
+    shared yet, not downloaded yet, removed by the operator, sharing
+    ended).
+- **Library format 4**: the `share_blobs` table (what the server has for
+  each share), one plain migration step after format 3, with rows going
+  with their share. The storage soak's synthetic steps move with it.
+
 ### P4.4d-1 share asset endpoints in Hocus
 
 #### Added

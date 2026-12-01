@@ -288,7 +288,8 @@ blobs(hash TEXT PRIMARY KEY, mime, size, width, height, created_at, origin)  -- 
 doc_blobs(doc_id, hash, kind, dropped_at, PRIMARY KEY (doc_id, hash, kind))  -- kind: provisional | current | version
 INDEX updates(doc_id, seq); INDEX docs(folder_id, trashed_at, opened_at); INDEX doc_blobs(hash)
 INDEX import_sources(source_hash)
--- Format 3 (P4.0, format-3.ts): remotes (secrets sealed by main), versions (pre-wipe is a kind); P4.4 adds share_blobs(share_id, hash, confirmed_at)
+-- Format 3 (P4.0, format-3.ts): remotes (secrets sealed by main), versions (pre-wipe is a kind)
+-- Format 4 (P4.4d, format-4.ts): share_blobs(share_id, hash, confirmed_at), WITHOUT ROWID; a trigger deletes a share's rows with its remotes row
 ```
 
 `tags`, `doc_tags` and `doc_view` are created by P2.6, so no later migration is needed. **v7 (one P2.6/W2 amendment):** `docs.link_key`, `docs.kind` and `import_sources` are created by P2.6 too. Every insert mints `link_key` (v8, S16: `NOT NULL`, never lazily, so two synced devices can't mint different keys later). Duplicate, New from Template and `.tinydoc` import always get a new `link_key`; only a backup zip or `library.json` restore keeps it (S8c). Search, backlinks and the ⌘K picker skip `kind='template'`. **To confirm:** the staff review listed `import_sources(doc_id, relative_path, source_app)`; the onboarding design keys duplicate skip (never cut, D30) on `source_hash`. Both are kept here, keyed by `doc_id` with an index on `source_hash`, until the owner confirms the shape. `blobs` and `doc_blobs` arrive with P2.6b (image store §3.2). Comments live in the Y.Doc's `comments` root, not in a table.
