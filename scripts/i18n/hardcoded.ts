@@ -35,6 +35,7 @@ import ts from "typescript";
  * listed here must stay clean; add a folder when its sweep is done.
  */
 export const MIGRATED_PATHS: readonly string[] = [
+  "components/analytics",
   "components/document-editor/comments-test-hooks.ts",
   "components/document-editor/continue-chip-loader.tsx",
   "components/document-editor/continue-chip.tsx",
@@ -54,7 +55,9 @@ export const MIGRATED_PATHS: readonly string[] = [
   "components/document-editor/use-document-editor-ui-state.ts",
   "components/document-editor/use-media-file-upload.ts",
   "components/document-editor/use-toolbar-focus-handoff.ts",
+  "components/editor-app",
   "components/find",
+  "components/pwa",
   "components/smart-toolbar/action-button.tsx",
   "components/smart-toolbar/bubble",
   "components/smart-toolbar/coarse-pointer.ts",
@@ -82,11 +85,17 @@ export const MIGRATED_PATHS: readonly string[] = [
   "components/smart-toolbar/status-pill.tsx",
   "components/smart-toolbar/type-icon.ts",
   "components/smart-toolbar/types.ts",
+  "components/tab-bar",
   "components/tiptap-node",
   "components/tiptap-ui",
+  "components/toc-sidebar",
+  "components/ui",
   "components/word-count",
   "extensions",
+  "hooks/use-synced-tabs.ts",
+  "lib/closed-tabs-api.ts",
   "lib/slash-menu",
+  "lib/tab-restore.ts",
 ];
 
 /** JSX attributes whose value people read or hear. */

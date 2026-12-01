@@ -9,6 +9,46 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Languages L2c: the tab strip, outline and shell notices in `t()`
+
+The fourth L2 step (languages design §9, L2c): the tab strip and Recently
+closed, the outline, the offline banner and notices, install and retry,
+the analytics consent and the shared dialog's Close now go through `t()`
+(`components/tab-bar`, `toc-sidebar`, `pwa`, `analytics`, `editor-app`,
+`ui`, and the tab messages in `hooks/use-synced-tabs.ts`,
+`lib/closed-tabs-api.ts` and `lib/tab-restore.ts`). Tab titles in the strip
+and in Recently closed are isolated in `<bdi>` (§4.6), as outline titles
+already were. English is unchanged (the English snapshot matches), and
+nothing visible changes on the site.
+
+#### Changed
+
+- **i18n:** new catalogs `tabs` (34), `pwa` (15) and `consent` (9); the
+  outline's text is in `core` (it renders from the editor chunk). dnd-kit's
+  drag instructions and "sortable" role description are one key family
+  (`core.dnd.*`) passed to dnd-kit only when a catalog translates them, so
+  English keeps dnd-kit's own text and whitespace. The tab strip and the
+  outline join the en-XA detector.
+- **Editor chunk:** −310 B gz on clean builds (+21,590 → +21,280 B); the
+  ledger is unchanged. The whole L2 sweep is +797 B gz on the editor chunk
+  group against `main`.
+- **First-load JS:** +920 B gz (324,226 → 325,146 B, the scripts the
+  prerendered `/` references): `t-core` joins the page shell, with the tab
+  strip, offline and install notices and consent messages. The whole L2
+  sweep is +1,224 B gz of first-load JS against `main` (323,922 B), of
+  which 304 B is #257's re-chunking (one more first-load file; no
+  pseudo-locale code or catalog ships).
+
+#### Still in English after L2
+
+Areas other tracks are changing now keep their text until their work
+lands: `components/library`, `settings`, `desktop` and `prefs` (Page width
+and the Page popover), the phone bar and `mobile-toolbar-content.tsx`, the
+comments UI, onboarding, `components/site-intro` and `site-page`, and
+public SEO copy (English by design, §11). Rich text that needs tags is
+marked `i18n-ignore` for L1b; `bun run i18n:hardcoded <path>` lists what
+is left in any folder.
+
 ### Web library: images stored in this browser (W11 wiring)
 
 #### Added

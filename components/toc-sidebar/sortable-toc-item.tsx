@@ -4,6 +4,8 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { memo, type RefObject } from "react";
 
+import { dndSortableAttributes } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import { ChevronRightIcon, GripVerticalIcon } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 
@@ -49,7 +51,11 @@ export const SortableTocItem = memo(function SortableTocItem({
     isOver,
     activeIndex,
     index,
-  } = useSortable({ id, disabled: row?.isTitle ?? false });
+  } = useSortable({
+    id,
+    disabled: row?.isTitle ?? false,
+    attributes: dndSortableAttributes(),
+  });
   if (!row) return null;
   const { item, idx, isTitle, isFoldable, isFolded, isDimmed, isPreviewMatch } =
     row;
@@ -88,7 +94,7 @@ export const SortableTocItem = memo(function SortableTocItem({
           {...listeners}
           role="button"
           tabIndex={0}
-          aria-label="Drag to reorder"
+          aria-label={t("core.toc.drag", "Drag to reorder")}
         >
           <GripVerticalIcon size={12} />
         </span>
@@ -104,7 +110,11 @@ export const SortableTocItem = memo(function SortableTocItem({
             e.stopPropagation();
             onToggleFold(item.id);
           }}
-          aria-label={isFolded ? "Expand section" : "Collapse section"}
+          aria-label={
+            isFolded
+              ? t("core.toc.expand", "Expand section")
+              : t("core.toc.collapse", "Collapse section")
+          }
         >
           <ChevronRightIcon className="toc-sidebar-fold-icon" />
         </button>

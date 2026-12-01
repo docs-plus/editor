@@ -24,6 +24,12 @@ const SWEPT: Record<string, readonly RegExp[]> = {
   "wide:list-0": [],
   "narrow:list-0": [],
   find: [],
+  // L2c. Tab titles are document content: the strings doc's "Doc", and the
+  // titles stored in the shared tab list ("Playground", a new tab's
+  // "Untitled"), which every visitor shares and so stay as written.
+  tabs: [/^(Doc|Playground|Untitled)$/],
+  // Outline items are the document's headings.
+  outline: [/^(Doc|Part)$/],
 };
 
 /**

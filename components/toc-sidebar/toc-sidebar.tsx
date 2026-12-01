@@ -45,6 +45,8 @@ import { computeSection, findAllSections } from "@/extensions/shared";
 import { announceLater } from "@/lib/announce-later";
 import { moveSection } from "@/lib/editor-utils";
 import { goToHeading } from "@/lib/heading-navigation";
+import { dndInstructions } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import { pressToDragSensor } from "@/lib/press-drag-sensor";
 import { cn } from "@/lib/utils";
 
@@ -149,7 +151,10 @@ const OutlineDnd = memo(function OutlineDnd({
     [],
   );
 
-  const accessibility = useMemo(() => ({ announcements }), [announcements]);
+  const accessibility = useMemo(
+    () => ({ announcements, screenReaderInstructions: dndInstructions() }),
+    [announcements],
+  );
   return (
     <DndContext
       sensors={sensors}
@@ -186,7 +191,8 @@ const OutlineDnd = memo(function OutlineDnd({
                 )}
               >
                 <span className="toc-sidebar-drag-ghost-badge">
-                  H{ghost.level}
+                  {/* The heading-level glyph (H1–H6) reads the same in every language. */}
+                  {`H${ghost.level}`}
                 </span>
                 <bdi className="toc-sidebar-drag-ghost-text">{ghost.text}</bdi>
               </div>
@@ -497,6 +503,7 @@ export function TocSidebar({
     [ghostText, displayLevel],
   );
 
+  // i18n-ignore: straight quotes; copy change needed (the drag announcements quote titles with ")
   const announcements: Announcements = useMemo(
     () => ({
       onDragStart({ active }) {
@@ -530,10 +537,16 @@ export function TocSidebar({
   );
 
   return (
-    <nav ref={listRef} className="toc-sidebar" aria-label="Document outline">
-      <div className="toc-sidebar-header">Outline</div>
+    <nav
+      ref={listRef}
+      className="toc-sidebar"
+      aria-label={t("core.toc.label", "Document outline")}
+    >
+      <div className="toc-sidebar-header">{t("core.toc.title", "Outline")}</div>
       {items.length === 0 ? (
-        <p className="toc-sidebar-empty">Add headings to see an outline</p>
+        <p className="toc-sidebar-empty">
+          {t("core.toc.empty", "Add headings to see an outline")}
+        </p>
       ) : (
         <OutlineDnd
           ids={sortableIds}

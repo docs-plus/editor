@@ -536,17 +536,26 @@ export async function registryActions(): Promise<
 /**
  * Messages a render boundary looks up by a computed key, falling back to
  * English that already ships as data, so the editor chunk carries no copy
- * of it: colour names (`core.colour.<token>`, the registry's `colorLabel`).
+ * of it: colour names (`core.colour.<token>`, the registry's `colorLabel`)
+ * and dnd-kit's drag instructions and role description (`core.dnd.*`).
  */
 export async function boundaryMessages(): Promise<Record<string, string>> {
   const { colorLabel } = await import("@/lib/editor-actions/surface-actions");
   const { HIGHLIGHT_TOKENS } = await import("@/lib/highlight-tokens");
-  return Object.fromEntries(
-    HIGHLIGHT_TOKENS.map((token) => [
-      `core.colour.${token}`,
-      colorLabel(token),
-    ]),
-  );
+  const { defaultScreenReaderInstructions } = await import("@dnd-kit/core");
+  return {
+    ...Object.fromEntries(
+      HIGHLIGHT_TOKENS.map((token) => [
+        `core.colour.${token}`,
+        colorLabel(token),
+      ]),
+    ),
+    // dnd-kit's own English (`dndInstructions`, `dndSortableAttributes`).
+    "core.dnd.help": defaultScreenReaderInstructions.draggable
+      .replace(/\s+/g, " ")
+      .trim(),
+    "core.dnd.sortable": "sortable",
+  };
 }
 
 /** Everything the extractor reads besides source files. */

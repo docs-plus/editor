@@ -29,6 +29,7 @@ import {
   subscribeUnsyncedChanges,
 } from "@/lib/collab-session";
 import { pseudoLocaleAsked } from "@/lib/i18n/pseudo-request";
+import { t } from "@/lib/i18n/t-core";
 
 /**
  * Dev and CI only (languages design §3.12): `?lang=en-XA` or `?lang=ar-XB`
@@ -180,7 +181,7 @@ export function EditorApp({ intro }: EditorAppProps) {
   }, [connection]);
 
   const handlePlaygroundRegenerate = useCallback(() => {
-    setPlaygroundRegenerateTrigger((t) => t + 1);
+    setPlaygroundRegenerateTrigger((count) => count + 1);
     trackEvent("playground_regenerate", {});
   }, []);
 
@@ -206,14 +207,18 @@ export function EditorApp({ intro }: EditorAppProps) {
             role="status"
             className="site-intro-offline site-intro-offline-muted"
           >
-            You&apos;re offline. TinyDocy opens your documents when you
-            reconnect.
+            {t(
+              "pwa.offline.intro",
+              "You're offline. TinyDocy opens your documents when you reconnect.",
+            )}
           </p>
         ) : (
           unreachable && (
             <p role="alert" className="site-intro-offline">
-              Can&apos;t reach the collaboration server. Check your connection
-              and reload.
+              {t(
+                "pwa.unreachable",
+                "Can't reach the collaboration server. Check your connection and reload.",
+              )}
             </p>
           )
         )}
