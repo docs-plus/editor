@@ -26,6 +26,10 @@ since the previous tag.
 
 #### Changed
 
+- **Quarantined** (`tests/quarantine.ts`, until 2026-12-16, #387): the
+  share view's schema-floor test (`share-view.spec.ts`, P4.6), which lost
+  ⌘B after Shift+Home on loaded runners twice, failing `main` and the
+  merge queue. It still runs in the non-gating `quarantine` job.
 - `tests/TESTING.md`: baselines come only from the runner image. A set
   made in the Playwright Docker image differed in every image (inline
   code's system monospace font), so containers can't refresh them.

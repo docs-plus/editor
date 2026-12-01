@@ -61,4 +61,12 @@ export const QUARANTINE: QuarantineEntry[] = [
     since: "2026-12-01",
     until: "2026-12-15",
   },
+  {
+    spec: "tests/e2e/share-view.spec.ts",
+    title:
+      "below the share's schema floor the newer web can't write the marks the floor doesn't know (P4.6)",
+    issue: "#387",
+    since: "2026-12-02",
+    until: "2026-12-16",
+  },
 ];
