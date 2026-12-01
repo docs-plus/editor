@@ -6,7 +6,8 @@
  * normalizer. Empty query: the 8 most recent. No match: a Create row and
  * the sentence that says what search looks at. Enter opens, ⌘Enter opens
  * in a new tab, ⌥⌘Enter (Shift+Enter off macOS) in a new window, Esc
- * closes and returns focus.
+ * closes and returns focus. On a phone it is a full-screen sheet with the
+ * field at the top, riding the keyboard (phones and tablets §4.5, M21).
  */
 import { useEffect, useId, useMemo, useState } from "react";
 
@@ -16,13 +17,13 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { FilePlusIcon, FileTextIcon } from "@/lib/icons";
 import { openTarget } from "@/lib/library/library-keys";
 import { type Range, searchDocuments } from "@/lib/library/quick-open-search";
 import { isMac } from "@/lib/shortcuts";
 
 import { useLibrary } from "./library-context";
+import { LibrarySurface } from "./library-surface";
 
 const CREATE = "\u0000create";
 /** "5 documents" is said once results settle, not per keystroke. */
@@ -49,7 +50,7 @@ export function Highlighted({
 }
 
 export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
-  const { snapshot, actions, index } = useLibrary();
+  const { snapshot, actions, index, phone } = useLibrary();
   const [query, setQuery] = useState("");
   const [value, setValue] = useState("");
   const [spoken, setSpoken] = useState("");
@@ -92,99 +93,96 @@ export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
 
   const mac = isMac();
   return (
-    <Dialog
-      open
-      onOpenChange={(next) => {
-        if (!next) onClose(false);
-      }}
+    <LibrarySurface
+      phone={phone}
+      kind="full"
+      title={phone ? "Search" : "Quick Open"}
+      titleHidden
+      className="lib-dialog lib-quick-open"
+      onClose={() => onClose(false)}
     >
-      <DialogContent
-        className="lib-dialog lib-quick-open"
-        showCloseButton={false}
+      <Command
+        shouldFilter={false}
+        loop
+        value={value}
+        onValueChange={setValue}
+        label="Quick Open"
+        onKeyDown={(event) => {
+          if (event.key !== "Enter") return;
+          const target = openTarget(event, mac);
+          if (target === "current") return;
+          event.preventDefault();
+          event.stopPropagation();
+          run(value, target);
+        }}
       >
-        <DialogTitle className="sr-only">Quick Open</DialogTitle>
-        <Command
-          shouldFilter={false}
-          loop
-          value={value}
-          onValueChange={setValue}
-          label="Quick Open"
-          onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
-            const target = openTarget(event, mac);
-            if (target === "current") return;
-            event.preventDefault();
-            event.stopPropagation();
-            run(value, target);
-          }}
-        >
-          <CommandInput
-            value={query}
-            onValueChange={setQuery}
-            placeholder="Search by title"
-            aria-describedby={statusId}
-          />
-          <CommandList className="lib-qo-list">
-            {results.map((result) => (
+        <CommandInput
+          value={query}
+          onValueChange={setQuery}
+          placeholder="Search by title"
+          enterKeyHint="search"
+          aria-describedby={statusId}
+        />
+        <CommandList className="lib-qo-list">
+          {results.map((result) => (
+            <CommandItem
+              key={result.id}
+              value={result.id}
+              onSelect={() => open(result.id, "current")}
+              className="lib-qo-row"
+            >
+              <FileTextIcon aria-hidden="true" />
+              <span className="lib-qo-title">
+                <bdi dir="auto">
+                  <Highlighted
+                    text={result.title}
+                    ranges={result.titleRanges}
+                  />
+                </bdi>
+              </span>
+              {/* The name reads "Q4 plan, in Library › Work › Q4". */}
+              <span className="sr-only">, in </span>
+              <span className="lib-qo-path">
+                {["Library", ...result.path].map((name, at) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: path segments repeat
+                  <span key={at}>
+                    {at > 0 ? " › " : ""}
+                    <bdi dir="auto">
+                      <Highlighted
+                        text={name}
+                        ranges={at > 0 ? (result.pathRanges[at - 1] ?? []) : []}
+                      />
+                    </bdi>
+                  </span>
+                ))}
+              </span>
+            </CommandItem>
+          ))}
+          {trimmed && results.length === 0 ? (
+            <>
               <CommandItem
-                key={result.id}
-                value={result.id}
-                onSelect={() => open(result.id, "current")}
+                value={CREATE}
+                onSelect={() => create("current")}
                 className="lib-qo-row"
               >
-                <FileTextIcon aria-hidden="true" />
+                <FilePlusIcon aria-hidden="true" />
                 <span className="lib-qo-title">
-                  <bdi dir="auto">
-                    <Highlighted
-                      text={result.title}
-                      ranges={result.titleRanges}
-                    />
-                  </bdi>
-                </span>
-                {/* The name reads "Q4 plan, in Library › Work › Q4". */}
-                <span className="sr-only">, in </span>
-                <span className="lib-qo-path">
-                  {["Library", ...result.path].map((name, at) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: path segments repeat
-                    <span key={at}>
-                      {at > 0 ? " › " : ""}
-                      <bdi dir="auto">
-                        <Highlighted
-                          text={name}
-                          ranges={
-                            at > 0 ? (result.pathRanges[at - 1] ?? []) : []
-                          }
-                        />
-                      </bdi>
-                    </span>
-                  ))}
+                  Create “<bdi dir="auto">{trimmed}</bdi>”
                 </span>
               </CommandItem>
-            ))}
-            {trimmed && results.length === 0 ? (
-              <>
-                <CommandItem
-                  value={CREATE}
-                  onSelect={() => create("current")}
-                  className="lib-qo-row"
-                >
-                  <FilePlusIcon aria-hidden="true" />
-                  <span className="lib-qo-title">
-                    Create “<bdi dir="auto">{trimmed}</bdi>”
-                  </span>
-                </CommandItem>
-                <p className="lib-qo-note">
-                  Search looks at titles, tags and folders, not inside
-                  documents.
-                </p>
-              </>
-            ) : null}
-            {!trimmed && libraryEmpty ? (
               <p className="lib-qo-note">
-                No documents yet. Type a title to create one.
+                Search looks at titles, tags and folders, not inside documents.
               </p>
-            ) : null}
-          </CommandList>
+            </>
+          ) : null}
+          {!trimmed && libraryEmpty ? (
+            <p className="lib-qo-note">
+              No documents yet. Type a title to create one.
+            </p>
+          ) : null}
+        </CommandList>
+        {/* Key hints: a phone has no keys to hint at. */}
+        {phone ? null : (
           <div className="lib-qo-foot" aria-hidden="true">
             <span>
               <kbd dir="ltr">↵</kbd> Open
@@ -199,11 +197,11 @@ export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
               <kbd dir="ltr">esc</kbd> Close
             </span>
           </div>
-        </Command>
-        <p id={statusId} className="sr-only" aria-live="polite">
-          {spoken}
-        </p>
-      </DialogContent>
-    </Dialog>
+        )}
+      </Command>
+      <p id={statusId} className="sr-only" aria-live="polite">
+        {spoken}
+      </p>
+    </LibrarySurface>
   );
 }

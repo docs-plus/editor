@@ -7,6 +7,7 @@ const BROWSER_SUITE_IGNORE = [
   "**/soak*.spec.ts",
   "**/yjs-soak/**",
   "**/pwa-offline.spec.ts",
+  "**/pwa-library.spec.ts",
   "**/desktop-seams.spec.ts",
   "**/local/**",
   "**/library-sidebar.spec.ts",
@@ -143,7 +144,7 @@ export default defineConfig({
     {
       // Needs a production build: `bun run build && PORT=3847 bun run start`.
       name: "pwa",
-      testMatch: ["**/pwa-offline.spec.ts"],
+      testMatch: ["**/pwa-offline.spec.ts", "**/pwa-library.spec.ts"],
       workers: 1,
       use: {
         browserName: "chromium",

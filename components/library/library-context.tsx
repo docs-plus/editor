@@ -70,6 +70,11 @@ export interface LibraryHostProps {
   activeDocumentId?: string | null;
   /** Import, Export and Daily Snapshots, where the host has files (desktop). */
   fileActions?: LibraryFileActions | null;
+  /**
+   * The host is on a phone (web library, phones and tablets §4.5, M21):
+   * row menus, Quick Open and Move to… open as sheets. Desktop never sets it.
+   */
+  phone?: boolean;
   children?: ReactNode;
 }
 
@@ -202,6 +207,8 @@ export interface LibraryContextValue {
   renamingTag: string | null;
   actions: LibraryActions;
   fileActions: LibraryFileActions | null;
+  /** Sheets instead of menus and dialogs (`LibraryHostProps.phone`). */
+  phone: boolean;
 }
 
 const LibraryContext = createContext<LibraryContextValue | null>(null);
@@ -250,6 +257,7 @@ export function LibraryProvider({
   onRenameDocument,
   activeDocumentId = null,
   fileActions = null,
+  phone = false,
   children,
 }: LibraryHostProps) {
   const subscribe = useCallback(
@@ -626,6 +634,7 @@ export function LibraryProvider({
       renamingTag,
       actions,
       fileActions,
+      phone,
     }),
     [
       index,
@@ -639,6 +648,7 @@ export function LibraryProvider({
       renamingTag,
       actions,
       fileActions,
+      phone,
     ],
   );
 

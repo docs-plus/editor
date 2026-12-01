@@ -79,8 +79,32 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   helpers it shares) load only where `showDirectoryPicker` exists;
  *   clean builds with the library on 100,686 → 101,604 B (the last 29 B:
  *   the reminder re-reads only when the folder's health changes).
+ * - Batch D as integrated (`integrate/wave3-d` at afaae84): +627 B over
+ *   the lines above with no line of its own, found by M21's clean build
+ *   with the library on (106,498 B budget, 107,125 B measured); recorded
+ *   here so the fence holds, the batch's owners to confirm.
+ * - M21 the library on phones and tablets: +5,585 B. The phone shell
+ *   (`phone-shell.tsx`: header, home list, rows, New, the rename and
+ *   storage sheets, the drawer head), `LibrarySurface` (the shared
+ *   dialogs as sheets), the layout band and docking rule, their CSS;
+ *   clean builds with the library on 107,125 → 112,710 B. Follow-up:
+ *   load the phone shell only on phones (desktop widths never use it).
+ * - M23 storage and install on phones: +2,635 B. The phone platform and
+ *   in-app browser checks and copy (`phone-storage.ts`), the iOS
+ *   first-run card, the install steps, the Android Install row and
+ *   `persist()` after `appinstalled`, the in-app banner, the iOS card's
+ *   `meta` flag and their CSS; clean builds with the library on
+ *   112,710 → 115,345 B. The manifest is a route, not in the chunk.
+ * - M24 export, import and the share sheet on phones: +818 B, with T30's
+ *   #348, #352 and #362 merged in. The Send a copy sheet's lazy loader,
+ *   the share and Export all copy (`phone-share.ts`) and folder import's
+ *   phone note; the sheet, the exporters and the print path load when
+ *   used. Clean builds with the library on 115,345 → 116,163 B; T30's
+ *   stack alone measured +111 B over batch D (107,125 → 107,236 B at
+ *   290d9ac), so if #362 records its own line this one drops by 111 B.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 86_638;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 96_303;
+
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
 

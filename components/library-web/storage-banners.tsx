@@ -8,6 +8,7 @@
  * (Export all and Import arrive with W7) isn't shown.
  */
 import { Button } from "@/components/ui/button";
+import { CANT_SAVE_PHONE_LINE } from "@/lib/platform/web/library/phone-storage";
 import {
   cantSaveCopy,
   MAIN_AREA_COPY,
@@ -15,6 +16,8 @@ import {
   type StateCopy,
   storageAlmostFullCopy,
 } from "@/lib/platform/web/library/storage-states";
+
+import { currentPhonePlatform } from "./phone-platform";
 
 export type BannerHandlers = Partial<Record<StateAction, () => void>>;
 
@@ -63,6 +66,8 @@ export function CantSaveBanner({
   handlers: BannerHandlers;
 }) {
   const copy = cantSaveCopy(code);
+  // Phones close background tabs without warning (§3.3, M23).
+  const phone = currentPhonePlatform() !== null;
   return (
     <div
       className="lw-problem lw-problem-banner"
@@ -70,6 +75,7 @@ export function CantSaveBanner({
       data-problem="cant_save"
     >
       <p>{copy.lines[0]}</p>
+      {phone ? <p>{CANT_SAVE_PHONE_LINE}</p> : null}
       <Actions copy={copy} handlers={handlers} />
     </div>
   );

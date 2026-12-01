@@ -7,6 +7,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import { encodeStateAsUpdate } from "yjs";
@@ -33,6 +34,7 @@ import {
 } from "@/lib/collab-session";
 import { pseudoLocaleAsked } from "@/lib/i18n/pseudo-request";
 import { t } from "@/lib/i18n/t-core";
+import { type SandboxCopy, setSandboxPlace } from "@/lib/library/sandbox-place";
 
 /**
  * Dev and CI only (languages design §3.12): `?lang=en-XA` or `?lang=ar-XB`
@@ -192,6 +194,33 @@ export function EditorApp({ intro }: EditorAppProps) {
     void loadDocumentEditor();
   }, []);
 
+  // W5's place, Public: the strip's chip, and on phones the Aa sheet's
+  // place row (M21), which reads it from `setSandboxPlace`.
+  const openTab = useRef({ activeTabId, tabs });
+  useEffect(() => {
+    openTab.current = { activeTabId, tabs };
+  }, [activeTabId, tabs]);
+  const getCopy = useCallback((): SandboxCopy | null => {
+    const { activeTabId: id, tabs: list } = openTab.current;
+    // The open tab's Y.Doc, held while encoding (§5.2 step 1).
+    const session = acquireCollabSession(id);
+    try {
+      return {
+        state: encodeStateAsUpdate(session.doc),
+        title: list.find((tab) => tab.id === id)?.title ?? "",
+      };
+    } finally {
+      releaseCollabSession(id);
+    }
+  }, []);
+  useEffect(
+    () =>
+      process.env.NEXT_PUBLIC_LIBRARY === "1"
+        ? setSandboxPlace({ getCopy })
+        : undefined,
+    [getCopy],
+  );
+
   useEffect(() => {
     if (ready) {
       trackEvent("editor_ready", {});
@@ -249,21 +278,7 @@ export function EditorApp({ intro }: EditorAppProps) {
         trailing={
           <>
             {process.env.NEXT_PUBLIC_LIBRARY === "1" ? (
-              <SandboxPlaceChip
-                getCopy={() => {
-                  // The open tab's Y.Doc, held while encoding (§5.2 step 1).
-                  const session = acquireCollabSession(activeTabId);
-                  try {
-                    return {
-                      state: encodeStateAsUpdate(session.doc),
-                      title:
-                        tabs.find((tab) => tab.id === activeTabId)?.title ?? "",
-                    };
-                  } finally {
-                    releaseCollabSession(activeTabId);
-                  }
-                }}
-              />
+              <SandboxPlaceChip getCopy={getCopy} />
             ) : null}
             {LazyPresence ? (
               <Suspense fallback={null}>

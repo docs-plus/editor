@@ -6,11 +6,21 @@
  * shows in the **This browser** chip's popover. The decisions and copy
  * are `storageCard()` (`lib/platform/web/library/storage-states.ts`);
  * this only renders them and runs **Keep my documents** (`persist()` from
- * a click, §2.7).
+ * a click, §2.7). On an iPhone or iPad its first line and actions are the
+ * phone copy (phones and tablets §3.3, M23), and on Android it can carry
+ * the Install row (§3.2).
  */
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import {
+  ANDROID_INSTALL_COPY,
+  iosBrowserName,
+  PERSISTED_AFTER_INSTALL,
+  PHONE_ACTION_LABELS,
+  type PhonePlatform,
+  phoneStorageCard,
+} from "@/lib/platform/web/library/phone-storage";
 import {
   detectEngine,
   readPersisted,
@@ -25,6 +35,7 @@ import {
 } from "@/lib/platform/web/library/storage-states";
 
 import type { BackupFolder } from "./backup-folder-ui";
+import { AndroidInstallRow } from "./phone-install";
 import { isStandalone } from "./standalone";
 
 export type StorageCardActions = {
@@ -41,12 +52,23 @@ export type StorageCardActions = {
   } | null;
   /** The backup folder (§6.3, W8); absent or unsupported, nothing shows. */
   folder?: BackupFolder;
+  /** Phones and tablets (M23); absent off a phone platform. */
+  phone?: {
+    platform: PhonePlatform;
+    /** [How to add to Home Screen] (iOS, iPadOS). */
+    onHowToInstall?: () => void;
+    /** Show the Install row (Android, a captured prompt, a document). */
+    install?: boolean;
+    /** `persist()` said yes after `appinstalled`. */
+    persistedAfterInstall?: boolean;
+  } | null;
 };
 
 const LABELS: Partial<Record<StateAction, string>> = {
   keep_my_documents: "Keep my documents",
   export_all: "Export all…",
   back_up_to_folder: "Back up to a folder…",
+  ...PHONE_ACTION_LABELS,
 };
 
 /** "Last backup at 14:02." (today) or "…on 2 Nov." */
@@ -101,6 +123,7 @@ export function StorageCard({
   onImport,
   reminder,
   folder,
+  phone,
 }: StorageCardActions) {
   const [persisted, setPersisted] = useState<boolean | null>(null);
   const [refused, setRefused] = useState(false);
@@ -120,15 +143,33 @@ export function StorageCard({
     };
   }, []);
 
-  const card = storageCard({
+  const standalone = isStandalone();
+  const webCard = storageCard({
     engine,
-    standalone: isStandalone(),
-    persisted: persisted === true,
+    standalone,
+    persisted: persisted === true || phone?.persistedAfterInstall === true,
     persistRefused: refused,
     usage,
     // Offered until one is connected; then the folder row says where.
     canPickFolder: folder?.supported === true && folder.status.kind === "none",
   });
+  // An iPhone or iPad says where exactly (§3.3); the usage lines stay.
+  const phoneCopy = phone
+    ? phoneStorageCard({
+        platform: phone.platform,
+        standalone,
+        browser: iosBrowserName(navigator.userAgent),
+      })
+    : null;
+  // After `appinstalled` the browser agreed: said once, in its words (§3.2).
+  const firstLine = phone?.persistedAfterInstall
+    ? PERSISTED_AFTER_INSTALL
+    : (phoneCopy?.lines[0] ?? webCard.lines[0]);
+  const card = {
+    ...webCard,
+    lines: [firstLine, ...webCard.lines.slice(1)],
+    actions: phoneCopy?.actions ?? webCard.actions,
+  };
 
   const keep = async () => {
     const granted = await requestPersistence(
@@ -145,6 +186,7 @@ export function StorageCard({
     // The reminder above offers it already.
     export_all: reminder ? undefined : onExportAll,
     back_up_to_folder: folder?.choose,
+    how_to_install: phone?.onHowToInstall,
   };
   const actions = card.actions.filter(
     (action) => run[action] && LABELS[action],
@@ -191,8 +233,20 @@ export function StorageCard({
           Where these documents are
         </h2>
         {card.lines.map((line) => (
-          <p key={line}>{line}</p>
+          <p
+            key={line}
+            data-problem={
+              line === PERSISTED_AFTER_INSTALL
+                ? "persisted_after_install"
+                : undefined
+            }
+          >
+            {line}
+          </p>
         ))}
+        {phone?.install ? (
+          <AndroidInstallRow copy={ANDROID_INSTALL_COPY} />
+        ) : null}
         {actions.length > 0 ? (
           <div className="lw-actions">
             {actions.map((action, i) => (

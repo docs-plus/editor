@@ -996,3 +996,155 @@ button.lib-colbtn:not(:disabled):hover {
     border-color: CanvasText;
   }
 }
+
+/* =====================
+     PHONE SHEETS (phones and tablets §4.5, §5.3, M21): the library's
+     dialogs and row menus as sheets on a phone (`LibrarySurface`). A
+     visible title, a 44 px close button, 48 px rows, 44 px targets.
+     ===================== */
+.lib-phone-sheet {
+  --lib-muted: color-mix(
+    in oklab,
+    var(--muted-foreground) 78%,
+    var(--foreground)
+  );
+  font-size: 15px;
+  padding-inline: var(--safe-area-left) var(--safe-area-right);
+  padding-block-end: var(--safe-area-bottom);
+}
+.lib-phone-sheet[data-phone-sheet="full"] {
+  --sheet-max-h: 100dvh;
+  top: 0;
+  padding-block-start: var(--safe-area-top);
+  border-top: 0;
+  border-radius: 0;
+}
+.lib-sheet-head {
+  min-height: 52px;
+  padding-block: 8px 4px;
+}
+.lib-sheet-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.lib-sheet-close {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-inline-end: -8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+}
+.lib-sheet-close:focus-visible,
+.lib-action:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.lib-sheet-close svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* A row's menu: one 48 px button per entry. */
+.lib-action-list {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 4px 8px 12px;
+}
+.lib-action {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding-inline: 12px;
+  border: 0;
+  border-radius: var(--radius-md, 8px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.lib-action:active {
+  background: var(--accent);
+}
+.lib-action[data-variant="destructive"] {
+  color: var(--destructive);
+}
+.lib-action-sep {
+  margin: 4px 12px;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+/* Quick Open full screen: the field at the top, the keyboard up. */
+.lib-quick-open[data-phone-sheet] {
+  top: 0;
+  max-width: none;
+  font-size: 15px;
+}
+.lib-quick-open[data-phone-sheet] [cmdk-root] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.lib-quick-open[data-phone-sheet] .lib-qo-list {
+  flex: 1;
+  max-height: none;
+  overflow-y: auto;
+}
+.lib-quick-open[data-phone-sheet] .lib-qo-row {
+  min-height: 48px;
+}
+.lib-quick-open[data-phone-sheet] [cmdk-input] {
+  min-height: 44px;
+}
+
+/* Move to… as a bottom sheet: the tree scrolls, the buttons stay. */
+.lib-move-dialog[data-phone-sheet] {
+  max-width: none;
+  gap: 8px;
+  font-size: 15px;
+}
+.lib-move-dialog[data-phone-sheet] > :not([data-slot="sheet-header"]) {
+  margin-inline: 16px;
+}
+.lib-move-dialog[data-phone-sheet] .lib-filter {
+  height: 44px;
+}
+.lib-move-dialog[data-phone-sheet] .lib-filter input {
+  align-self: stretch;
+  min-height: 44px;
+}
+.lib-move-dialog[data-phone-sheet] .lib-dest-tree {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+}
+.lib-move-dialog[data-phone-sheet] .lib-dest {
+  height: 48px;
+}
+.lib-move-dialog[data-phone-sheet] .lib-recent-dest-button {
+  min-height: 44px;
+}
+.lib-move-dialog[data-phone-sheet] .lib-dialog-footer {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-block: 0 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.lib-move-dialog[data-phone-sheet] .lib-dialog-footer button {
+  min-height: 44px;
+}

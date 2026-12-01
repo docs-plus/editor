@@ -10,6 +10,7 @@ import { readZipEntries } from "@/lib/archive/zip";
 import { sha256Hex } from "@/lib/assets/hash";
 import { IMPORT_MAX_BYTES } from "@/lib/doc-migrations/import-guard";
 import {
+  documentCopy,
   documentFile,
   documentFileWithImages,
   downloadedMessage,
@@ -406,6 +407,57 @@ describe("Download with images (P2.10+)", () => {
     expect(downloadedMessage("Trip.md", 2)).toBe(
       "Downloaded “Trip.md”. 2 images couldn't be found and aren't in the copy.",
     );
+  });
+
+  it("Send a copy's HTML inlines each stored image; a missing one keeps its ref (M24)", async () => {
+    const { editor: target, png, gone } = await libraryEditor();
+    const made = await documentCopy(target, "html");
+    if (!made || !("file" in made)) throw new Error("no file");
+    expect(made.file.name).toBe("Trip.html");
+    expect(made.missing).toBe(1);
+    const page = await made.file.blob.text();
+    const inlined = `data:image/png;base64,${Buffer.from(png).toString("base64")}`;
+    expect(page).toContain(inlined);
+    expect(page).toContain(`asset:sha256-${gone}`);
+    expect(page).not.toContain("<script");
+  });
+
+  it("Send a copy's .tinydoc and Markdown are Download's own files (M24)", async () => {
+    const { editor: target, png } = await libraryEditor();
+    const tinydoc = await documentCopy(target, "tinydoc");
+    if (!tinydoc || !("file" in tinydoc)) throw new Error("no file");
+    const decoded = decodeTinydoc(await bytesOf(tinydoc.file.blob));
+    expect(decoded.ok && decoded.file.header.assets.length).toBe(1);
+    const md = await documentCopy(target, "md");
+    if (!md || !("file" in md)) throw new Error("no file");
+    expect(md.file.name).toBe("Trip.zip");
+    expect(png.byteLength).toBeGreaterThan(0);
+    // The sandbox, with no store: the plain files, at once.
+    const plain = await documentCopy(openEditor(), "md");
+    expect(plain && "file" in plain && plain.file.name).toBe("Title.md");
+  });
+
+  it("Send a copy's .tinydoc with images leaves comments out (comments §6.4)", async () => {
+    const { editor: target, hex } = await libraryEditor();
+    if (!ydoc) throw new Error("no doc");
+    const note = "a private review note";
+    ydoc.getMap("comments").set(`t:${"A".repeat(22)}`, { q: note });
+    const made = await documentCopy(target, "tinydoc");
+    if (!made || !("file" in made)) throw new Error("no file");
+    const bytes = await bytesOf(made.file.blob);
+    expect(new TextDecoder().decode(bytes)).not.toContain(note);
+    const decoded = decodeTinydoc(bytes);
+    if (!decoded.ok) throw new Error(decoded.error);
+    // The image still goes along; only the comments stay behind.
+    const assets = decoded.file.header.assets;
+    expect(assets === "external" ? [] : assets.map((a) => a.hash)).toEqual([
+      `sha256-${hex}`,
+    ]);
+    const copy = new Y.Doc();
+    Y.applyUpdate(copy, decoded.file.state);
+    expect(copy.share.has("comments")).toBe(false);
+    expect(yDocToJSON(copy)).toEqual(yDocToJSON(ydoc));
+    copy.destroy();
   });
 
   it("the sandbox (no store) downloads at once, with no assets", async () => {

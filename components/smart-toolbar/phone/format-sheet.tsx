@@ -38,6 +38,8 @@ import { isMac } from "@/lib/shortcuts";
 // registry, keeping it out of the editor chunk (`core/blocks.ts`).
 import "@/lib/editor-actions/style-lift";
 
+import { PlaceRow } from "./place-row";
+
 /**
  * Style (spec §13.1): Text and H1–H3, More headings ▸ (H4–H6), then the
  * lists and Quote. The title's own reason ("Title is always H1.") locks
@@ -399,6 +401,9 @@ export function FormatSheetBody({
   useEffect(prefetchDownload, []);
   return (
     <div className="st-sheet-body">
+      {/* The sandbox's place on a phone (M21); the flag is read inline, so
+          a build without the library drops it. */}
+      {process.env.NEXT_PUBLIC_LIBRARY === "1" ? <PlaceRow /> : null}
       <StyleSection editor={editor} />
       {/* A pick keeps the sheet open: writers try colours (O4). */}
       <Section title="Colours">

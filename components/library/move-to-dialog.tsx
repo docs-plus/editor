@@ -5,17 +5,13 @@
  * and drop. A folder filter, the last three destinations first, then every
  * folder as an APG tree. Destinations that would be refused stay listed,
  * disabled, with the reason. Enter on a folder moves there. New Folder
- * makes one inside the selected folder.
+ * makes one inside the selected folder. On a phone it is a bottom sheet
+ * (phones and tablets §4.5, M21), the menus' answer to drag (PT-D5).
  */
 import { Fragment, useId, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { DialogFooter } from "@/components/ui/dialog";
 import {
   FolderIcon,
   FolderPlusIcon,
@@ -38,6 +34,7 @@ import type {
 import { normalizeSearchText } from "@/lib/search/normalize";
 
 import { useLibrary } from "./library-context";
+import { LibrarySurface } from "./library-surface";
 
 interface DestinationRow {
   /** Null is the Library root. */
@@ -87,7 +84,7 @@ export function MoveToDialog({
   items: readonly LibraryItemRef[];
   onClose: (moved: boolean) => void;
 }) {
-  const { index, snapshot, actions, recentDestinations } = useLibrary();
+  const { index, snapshot, actions, recentDestinations, phone } = useLibrary();
   const folders = useMemo(() => indexFolders(snapshot.folders), [snapshot]);
   const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<string | null | undefined>(
@@ -202,210 +199,202 @@ export function MoveToDialog({
   );
 
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose(false);
-      }}
+    <LibrarySurface
+      phone={phone}
+      title={<bdi dir="auto">{title}</bdi>}
+      className="lib-dialog lib-move-dialog"
+      // A phone keeps its keyboard down until the filter is tapped.
+      initialFocus={phone ? undefined : filterRef}
+      onClose={() => onClose(false)}
     >
-      <DialogContent
-        className="lib-dialog lib-move-dialog"
-        showCloseButton={false}
-        initialFocus={filterRef}
-      >
-        <DialogTitle>
-          <bdi dir="auto">{title}</bdi>
-        </DialogTitle>
-        <label className="lib-filter">
-          <SearchIcon aria-hidden="true" />
-          <input
-            ref={filterRef}
-            type="text"
-            value={filter}
-            placeholder="Filter folders"
-            aria-label="Filter folders"
-            aria-controls={treeId}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => setFilter(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                if (tabStop !== undefined) focusRow(tabStop);
-              }
-            }}
-          />
-        </label>
-        {recent.length > 0 && !filter ? (
-          <div
-            className="lib-recent-dest"
-            role="group"
-            aria-labelledby={recentId}
-          >
-            <p id={recentId} className="lib-section-label">
-              Recent destinations
-            </p>
-            {recent.map((id) => {
-              const refusal = refusals.get(id);
-              const path = folderPath(folders, id).map((f) => f.name);
-              return (
-                <Button
-                  key={id ?? "root"}
-                  variant="ghost"
-                  size="sm"
-                  className="lib-recent-dest-button"
-                  aria-disabled={refusal ? true : undefined}
-                  title={refusal?.long}
-                  onClick={() => moveTo(id)}
-                >
-                  {id ? (
-                    <FolderIcon aria-hidden="true" />
-                  ) : (
-                    <LibraryIcon aria-hidden="true" />
-                  )}
-                  <bdi dir="auto">{id ? path.join(" › ") : "Library"}</bdi>
-                </Button>
-              );
-            })}
-          </div>
-        ) : null}
-        <div
-          ref={treeRef}
-          id={treeId}
-          role="tree"
-          aria-label="Folders"
-          aria-describedby={focusedRefusal ? hintId : undefined}
-          className="lib-dest-tree"
+      <label className="lib-filter">
+        <SearchIcon aria-hidden="true" />
+        <input
+          ref={filterRef}
+          type="text"
+          value={filter}
+          placeholder="Filter folders"
+          aria-label="Filter folders"
+          aria-controls={treeId}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => setFilter(event.target.value)}
           onKeyDown={(event) => {
-            if ((event.target as HTMLElement).closest("input")) return;
-            const at = rows.findIndex((row) => row.id === tabStop);
-            const go = (to: number) => {
-              const row = rows[Math.min(Math.max(to, 0), rows.length - 1)];
-              if (row) focusRow(row.id);
-            };
-            switch (event.key) {
-              case "ArrowDown":
-                event.preventDefault();
-                go(at + 1);
-                break;
-              case "ArrowUp":
-                event.preventDefault();
-                go(at - 1);
-                break;
-              case "Home":
-                event.preventDefault();
-                go(0);
-                break;
-              case "End":
-                event.preventDefault();
-                go(rows.length - 1);
-                break;
-              case "Enter":
-                event.preventDefault();
-                if (tabStop !== undefined) moveTo(tabStop);
-                break;
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              if (tabStop !== undefined) focusRow(tabStop);
             }
           }}
+        />
+      </label>
+      {recent.length > 0 && !filter ? (
+        <div
+          className="lib-recent-dest"
+          role="group"
+          aria-labelledby={recentId}
         >
-          {rows.length === 0 ? (
-            <p className="lib-muted lib-dest-empty">No folders match.</p>
-          ) : null}
-          {rows.map((row) => {
-            const refusal = refusals.get(row.id);
-            const isNamingHere = naming && naming.parent === row.id;
+          <p id={recentId} className="lib-section-label">
+            Recent destinations
+          </p>
+          {recent.map((id) => {
+            const refusal = refusals.get(id);
+            const path = folderPath(folders, id).map((f) => f.name);
             return (
-              <Fragment key={row.id ?? "root"}>
-                {/* biome-ignore lint/a11y/useKeyWithClickEvents: the tree's onKeyDown handles keys */}
-                <div
-                  role="treeitem"
-                  aria-level={row.level}
-                  aria-selected={selected === row.id}
-                  aria-disabled={refusal ? true : undefined}
-                  tabIndex={row.id === tabStop ? 0 : -1}
-                  data-dest={row.id ?? ""}
-                  className="lib-dest"
-                  style={{ "--lib-level": row.level } as React.CSSProperties}
-                  title={refusal?.long}
-                  onClick={() => focusRow(row.id)}
-                  onDoubleClick={() => moveTo(row.id)}
-                  onFocus={() => setFocused(row.id)}
-                >
-                  {row.id ? (
-                    <FolderIcon aria-hidden="true" />
-                  ) : (
-                    <LibraryIcon aria-hidden="true" />
-                  )}
-                  <span className="lib-label">
-                    <bdi dir="auto">{row.name}</bdi>
-                  </span>
-                  {refusal?.short ? (
-                    <span className="lib-muted lib-dest-note">
-                      {refusal.short}
-                    </span>
-                  ) : null}
-                </div>
-                {isNamingHere ? (
-                  <div
-                    className="lib-dest lib-dest-new"
-                    style={
-                      { "--lib-level": row.level + 1 } as React.CSSProperties
-                    }
-                  >
-                    <FolderIcon aria-hidden="true" />
-                    <input
-                      autoFocus
-                      className="lib-rename-input"
-                      aria-label="New folder name"
-                      value={newName}
-                      maxLength={200}
-                      onFocus={(event) => event.target.select()}
-                      onChange={(event) => setNewName(event.target.value)}
-                      onKeyDown={(event) => {
-                        event.stopPropagation();
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          commitNewFolder();
-                        } else if (event.key === "Escape") {
-                          event.preventDefault();
-                          setNaming(null);
-                          focusRow(row.id);
-                        }
-                      }}
-                      onBlur={commitNewFolder}
-                    />
-                  </div>
-                ) : null}
-              </Fragment>
+              <Button
+                key={id ?? "root"}
+                variant="ghost"
+                size="sm"
+                className="lib-recent-dest-button"
+                aria-disabled={refusal ? true : undefined}
+                title={refusal?.long}
+                onClick={() => moveTo(id)}
+              >
+                {id ? (
+                  <FolderIcon aria-hidden="true" />
+                ) : (
+                  <LibraryIcon aria-hidden="true" />
+                )}
+                <bdi dir="auto">{id ? path.join(" › ") : "Library"}</bdi>
+              </Button>
             );
           })}
         </div>
-        <p id={hintId} className="lib-muted lib-dest-hint" aria-live="polite">
-          {focusedRefusal?.long ?? ""}
-        </p>
-        <DialogFooter className="lib-dialog-footer">
-          <Button
-            variant="outline"
-            className="lib-footer-start"
-            onClick={startNewFolder}
-            aria-disabled={newFolderAllowed ? undefined : true}
-            title={
-              newFolderAllowed ? undefined : moveRefusalMessage("too_deep")
-            }
-          >
-            <FolderPlusIcon aria-hidden="true" />
-            New Folder
-          </Button>
-          <Button variant="outline" onClick={() => onClose(false)}>
-            Cancel
-          </Button>
-          <Button
-            onClick={() => selected !== undefined && moveTo(selected)}
-            disabled={!canMove}
-          >
-            Move
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      ) : null}
+      <div
+        ref={treeRef}
+        id={treeId}
+        role="tree"
+        aria-label="Folders"
+        aria-describedby={focusedRefusal ? hintId : undefined}
+        className="lib-dest-tree"
+        onKeyDown={(event) => {
+          if ((event.target as HTMLElement).closest("input")) return;
+          const at = rows.findIndex((row) => row.id === tabStop);
+          const go = (to: number) => {
+            const row = rows[Math.min(Math.max(to, 0), rows.length - 1)];
+            if (row) focusRow(row.id);
+          };
+          switch (event.key) {
+            case "ArrowDown":
+              event.preventDefault();
+              go(at + 1);
+              break;
+            case "ArrowUp":
+              event.preventDefault();
+              go(at - 1);
+              break;
+            case "Home":
+              event.preventDefault();
+              go(0);
+              break;
+            case "End":
+              event.preventDefault();
+              go(rows.length - 1);
+              break;
+            case "Enter":
+              event.preventDefault();
+              if (tabStop !== undefined) moveTo(tabStop);
+              break;
+          }
+        }}
+      >
+        {rows.length === 0 ? (
+          <p className="lib-muted lib-dest-empty">No folders match.</p>
+        ) : null}
+        {rows.map((row) => {
+          const refusal = refusals.get(row.id);
+          const isNamingHere = naming && naming.parent === row.id;
+          return (
+            <Fragment key={row.id ?? "root"}>
+              {/* biome-ignore lint/a11y/useKeyWithClickEvents: the tree's onKeyDown handles keys */}
+              <div
+                role="treeitem"
+                aria-level={row.level}
+                aria-selected={selected === row.id}
+                aria-disabled={refusal ? true : undefined}
+                tabIndex={row.id === tabStop ? 0 : -1}
+                data-dest={row.id ?? ""}
+                className="lib-dest"
+                style={{ "--lib-level": row.level } as React.CSSProperties}
+                title={refusal?.long}
+                onClick={() => focusRow(row.id)}
+                onDoubleClick={() => moveTo(row.id)}
+                onFocus={() => setFocused(row.id)}
+              >
+                {row.id ? (
+                  <FolderIcon aria-hidden="true" />
+                ) : (
+                  <LibraryIcon aria-hidden="true" />
+                )}
+                <span className="lib-label">
+                  <bdi dir="auto">{row.name}</bdi>
+                </span>
+                {refusal?.short ? (
+                  <span className="lib-muted lib-dest-note">
+                    {refusal.short}
+                  </span>
+                ) : null}
+              </div>
+              {isNamingHere ? (
+                <div
+                  className="lib-dest lib-dest-new"
+                  style={
+                    { "--lib-level": row.level + 1 } as React.CSSProperties
+                  }
+                >
+                  <FolderIcon aria-hidden="true" />
+                  <input
+                    // biome-ignore lint/a11y/noAutofocus: inside the dialog (LibrarySurface), a field the person just asked for
+                    autoFocus
+                    className="lib-rename-input"
+                    aria-label="New folder name"
+                    value={newName}
+                    maxLength={200}
+                    onFocus={(event) => event.target.select()}
+                    onChange={(event) => setNewName(event.target.value)}
+                    onKeyDown={(event) => {
+                      event.stopPropagation();
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        commitNewFolder();
+                      } else if (event.key === "Escape") {
+                        event.preventDefault();
+                        setNaming(null);
+                        focusRow(row.id);
+                      }
+                    }}
+                    onBlur={commitNewFolder}
+                  />
+                </div>
+              ) : null}
+            </Fragment>
+          );
+        })}
+      </div>
+      <p id={hintId} className="lib-muted lib-dest-hint" aria-live="polite">
+        {focusedRefusal?.long ?? ""}
+      </p>
+      <DialogFooter className="lib-dialog-footer">
+        <Button
+          variant="outline"
+          className="lib-footer-start"
+          onClick={startNewFolder}
+          aria-disabled={newFolderAllowed ? undefined : true}
+          title={newFolderAllowed ? undefined : moveRefusalMessage("too_deep")}
+        >
+          <FolderPlusIcon aria-hidden="true" />
+          New Folder
+        </Button>
+        <Button variant="outline" onClick={() => onClose(false)}>
+          Cancel
+        </Button>
+        <Button
+          onClick={() => selected !== undefined && moveTo(selected)}
+          disabled={!canMove}
+        >
+          Move
+        </Button>
+      </DialogFooter>
+    </LibrarySurface>
   );
 }

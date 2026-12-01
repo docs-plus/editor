@@ -103,6 +103,12 @@ To turn the worker back on, revert the flag and the constant, then rebuild.
 
 - The manifest `id` is frozen at `"/"`. Changing it orphans every existing
   install.
+- My documents has its own manifest, `/library.webmanifest`
+  (`lib/pwa/library-manifest.ts`, phones and tablets §3.2), whose `id` is
+  frozen at `"/library"` for the same reason. The two must never share an
+  id: they install as two apps. It is served at a dotted path, so the
+  `LIBRARY_HOST` proxy never routes it, and its `start_url` and `scope`
+  follow the host (`/library`, or `/` on the library's own origin).
 - Deliberately omitted, so do not add them without revisiting the reason:
   - `shortcuts` and `launch_handler`: there are no per-document URLs, and
     focus-existing would break the "open it in two windows" demo;

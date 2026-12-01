@@ -11,6 +11,7 @@ import { DOC_SCHEMA } from "@/lib/doc-migrations";
 import { liveMarkdown } from "@/lib/download/live-markdown";
 import {
   exportImageFileName,
+  imageDataUrl,
   imageFolderName,
   relativeImageLink,
 } from "@/lib/export/export-images";
@@ -334,8 +335,76 @@ export async function documentFileWithImages(
   };
 }
 
+/** What Send a copy can make (phones and tablets §3.5, M24). */
+export type CopyKind = DownloadKind | "html";
+
+/**
+ * The open document as a page that opens anywhere: its own markup
+ * (`editor.getHTML()`, the editor's schema, as Markdown uses the editor's
+ * serializer) in P2.8+'s inert export page (`html-page.ts`, loaded here
+ * lazily and holding no schema, so this chunk never splits the editor's
+ * group), each stored image inlined as a data URL, which the page's own
+ * policy allows. Held to the Download cap in one pass; an image the
+ * store no longer has keeps its `asset:` ref and counts as missing.
+ */
+async function htmlFileWithImages(
+  editor: Editor,
+  refs: readonly string[],
+  scope: AssetScope | null,
+): Promise<ImagesDownload> {
+  const title = documentTitle(editor.state.doc);
+  const images = new Map<string, string>();
+  let missing = 0;
+  if (scope && refs.length > 0) {
+    // One pass, as the Download: each image read once, a running total
+    // kept, and the copy stops (keeping nothing) once it passes the cap.
+    let total = 0;
+    for (const hexId of refs) {
+      const image = await readImage(scope, hexId);
+      if (!image) {
+        missing += 1;
+        continue;
+      }
+      total += image.bytes.byteLength;
+      const stop = over(total);
+      if (stop) return stop;
+      images.set(
+        `asset:sha256-${hexId}`,
+        imageDataUrl(image.bytes, image.mime as AssetMime),
+      );
+    }
+  }
+  const { markupToHtmlPage } = await import("@/lib/export/html-page");
+  const page = markupToHtmlPage(editor.getHTML(), title, images);
+  return {
+    file: {
+      name: fileName(title, { extension: "html" }),
+      blob: new Blob([page], { type: "text/html" }),
+    },
+    missing,
+  };
+}
+
+/**
+ * The open document as `kind`, with its stored images where it has any:
+ * the one path Download and Send a copy share (M24). Null when the file
+ * can't be made; `tooLarge` past {@link MAX_DOWNLOAD_BYTES}.
+ */
+export async function documentCopy(
+  editor: Editor,
+  kind: CopyKind,
+): Promise<ImagesDownload | null> {
+  const scope = assetScope(editor);
+  const refs = scope ? imageRefs(editor) : [];
+  if (kind === "html") return htmlFileWithImages(editor, refs, scope);
+  if (scope && refs.length > 0)
+    return documentFileWithImages(editor, kind, refs, scope);
+  const file = documentFile(editor, kind);
+  return file ? { file, missing: 0 } : null;
+}
+
 /** Saves `file` through the browser's own download. */
-function save(file: DocumentFile): void {
+export function saveDocumentFile(file: DocumentFile): void {
   const url = URL.createObjectURL(file.blob);
   const link = document.createElement("a");
   link.href = url;
@@ -387,7 +456,7 @@ export function tooLargeMessage(title: string, size: TooLarge): string {
 }
 
 function saved(file: DocumentFile, missing: number): void {
-  save(file);
+  saveDocumentFile(file);
   announce(downloadedMessage(file.name, missing), { done: true });
 }
 
@@ -406,9 +475,8 @@ function failed(editor: Editor, kind: DownloadKind): false {
  */
 export function downloadDocument(editor: Editor, kind: DownloadKind): boolean {
   const scope = assetScope(editor);
-  const refs = scope ? imageRefs(editor) : [];
-  if (scope && refs.length > 0) {
-    void documentFileWithImages(editor, kind, refs, scope)
+  if (scope && imageRefs(editor).length > 0) {
+    void documentCopy(editor, kind)
       .then((made) => {
         if (!made) throw new Error("No file");
         if ("tooLarge" in made)
@@ -420,6 +488,8 @@ export function downloadDocument(editor: Editor, kind: DownloadKind): boolean {
       .catch(() => failed(editor, kind));
     return true;
   }
+  // No stored images: made and saved at once, inside the click (the
+  // sandbox), through the same path.
   let file: DocumentFile | null = null;
   try {
     file = documentFile(editor, kind);

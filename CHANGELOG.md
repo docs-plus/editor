@@ -9,6 +9,89 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Phones M24: export, import and the share sheet on phones (dark)
+
+#### Added
+
+- **Send a copy on a phone** (phones and tablets design §3.5, PT-D7, PR
+  M24), inside `NEXT_PUBLIC_LIBRARY` (off in production): a document's
+  Share button and ⋯ › Send a copy… offer a web page (HTML), Markdown, a
+  TinyDocy document and Print…. The files are the exports with images
+  that Download makes (P2.8+ and P2.10+): the web page inlines its
+  images, Markdown with images is a `.zip` with an images folder, the
+  TinyDocy document carries them. HTML is prepared first, then shared
+  through the phone's share sheet where the browser can share the file
+  (else downloaded); Markdown also shares as text or copies.
+- **Print a library document** prints the document only, across pages,
+  without the library's header, sidebar or pills, and waits for its
+  images first.
+- **Export all on a phone** says "Backup downloaded." and, on iPhone and
+  iPad, where to find it; the pill sits above the New button.
+- **Import on phones and tablets** hides Choose a folder… (no folder
+  picker there) and says how to bring a folder in.
+
+### Phones M23: storage and install on phones (dark)
+
+#### Added
+
+- **Install without nagging** (phones and tablets design §3.2, §3.3, §7,
+  PR M23), inside `NEXT_PUBLIC_LIBRARY` (off in production):
+  - **iPhone and iPad in Safari:** an empty library's first run offers
+    "Keep your documents safe on this iPhone" with [How to add to Home
+    Screen] (three steps with Safari's Share icon) and [Use in Safari for
+    now], which closes it for good. With documents, the steps say to
+    export first.
+  - **Android Chrome:** once the install prompt is available and the
+    library holds a document, the storage card has an Install row (and a
+    document's ⋯ has Install app). After installing, the library asks to
+    keep its storage again and says so when the browser agrees.
+  - **Another app's browser** (Instagram, Facebook, the Google app, …): a
+    banner says documents may not stay, with Copy link.
+- **My documents installs as its own app:** the library links its own
+  manifest (`/library.webmanifest`: "My documents", id `/library`, started
+  and scoped where the library is served), so Install and Add to Home
+  Screen never name or open the sandbox, whose id stays `/`.
+- **Chrome, Firefox and Edge on iOS** see their own name in the install
+  and storage copy instead of Safari's.
+- **Phone storage copy:** the storage card names Safari and the iPhone or
+  iPad, or "this app" in the Home Screen app (without the deletion
+  sentence until the M18 device check confirms it). Can't save adds "Stay
+  in this tab until it says Saved." on phones.
+
+### Phones M21: the web library on phones and tablets (dark)
+
+#### Added
+
+- **My documents on a phone** (phones and tablets design §4.2, §4.5,
+  §5.2, PR M21), inside `NEXT_PUBLIC_LIBRARY` (off in production): below
+  768 px the library is one thing at a time. The home is a list (Recent,
+  Pinned, then the Library's folders and documents) of 48 px rows, each
+  with a ⋯ that opens its menu as a sheet; ☰ opens the sidebar as a
+  drawer with a close button and a Storage row; 🔍 opens Quick Open full
+  screen; ⛁ opens the storage card as a sheet. A document gets ‹ Back,
+  its title (tap to rename) and ⋯. A floating **+ New** sits on the home
+  above the safe area. Move to… is a bottom sheet. Every control is at
+  least 44 px.
+- **Right to left:** the phone's Back, folder and All recent arrows point
+  the reading way. **Back gestures** close a document's Rename sheet for
+  good instead of leaving it over the next document.
+- **The sandbox's Public place on phones:** the tab strip is 38 px tall,
+  too short for a 44 px target, so on a phone the Public chip leaves the
+  strip and the Aa sheet opens with a **Public** row (what Public means,
+  Open My documents, Copy to My documents). Touch tablets keep the chip
+  with a 44 px hit area. Library builds only.
+- **Tablets dock the sidebar only beside a whole page card** (§4.3): the
+  window must fit the 260 px sidebar plus the card for the current text
+  size and width (884 px at Standard and 16 px), so iPad portrait gets
+  the drawer and landscape docks. The sidebar and header keep 44 px
+  targets on touch.
+
+#### Changed
+
+- The shared library dialogs (Quick Open, Move to…, the row menu) open
+  as sheets when the host says it is on a phone; desktop never does.
+  Editor chunk +0 B.
+
 ### Web library backup folder (W8), dark
 
 #### Added
