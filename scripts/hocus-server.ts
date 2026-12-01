@@ -1,3 +1,5 @@
+import { dirname, join } from "node:path";
+
 import { Hocuspocus, type onAuthenticatePayload } from "@hocuspocus/server";
 
 import { createSqlitePersistence } from "../lib/hocus-persistence";
@@ -47,9 +49,14 @@ import { createHocusHttpRoutes } from "../lib/security/hocus-http-routes";
 import { buildHocusServerExtensions } from "../lib/security/hocus-server-extensions";
 import { createWsGuardrails } from "../lib/security/ws-guardrails";
 import { createSocketGate } from "../lib/security/ws-socket-gate";
-import { HOCUS_DELETE_ROUTE, HOCUS_SHARES } from "../lib/sharing/share-config";
+import {
+  HOCUS_ASSETS,
+  HOCUS_DELETE_ROUTE,
+  HOCUS_SHARES,
+} from "../lib/sharing/share-config";
 import { isShareNamespace } from "../lib/sharing/share-name";
 import { createShareServer } from "../lib/sharing/share-server";
+import { getSqliteDbPath } from "../lib/sqlite-db-path";
 import { openSqlite } from "../lib/sqlite-open";
 import { migrateLegacyMarks } from "../lib/yjs-mark-migration";
 import packageJson from "../package.json";
@@ -134,6 +141,13 @@ const shares =
         mutationsPerMinute: HTTP_MUTATION_RATE_LIMIT_PER_MINUTE,
         // `hocuspocus` is assigned below, before any request can arrive.
         closeDocument: (name) => hocuspocus.closeConnections(name),
+        // Share assets (P4.4d-1), dark unless `HOCUS_ASSETS` is set.
+        assets: {
+          mode: HOCUS_ASSETS,
+          dir: join(dirname(getSqliteDbPath()), "assets"),
+          broadcast: (name, payload) =>
+            hocuspocus.documents.get(name)?.broadcastStateless(payload),
+        },
       });
 const isShareDocument = (name: string) =>
   shares !== null && isShareNamespace(name);

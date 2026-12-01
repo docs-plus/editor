@@ -1,4 +1,8 @@
 import { parseEnvInt } from "@/lib/security/guardrail-config";
+import {
+  SHARE_ASSET_DEFAULTS,
+  type ShareAssetsMode,
+} from "@/lib/sharing/share-assets-contract";
 
 /**
  * Share server settings (plan §6, P4.2a–d). Everything here is read by the
@@ -115,3 +119,76 @@ export const HOCUS_SHARE_ORIGINS = (process.env.HOCUS_SHARE_ORIGINS ?? "")
  * is used, so hashes then only match within one run.
  */
 export const SHARE_IP_HASH_KEY = process.env.SHARE_IP_HASH_KEY?.trim() ?? "";
+
+/**
+ * Share assets (P4.4d-1; image store design §4.5): `on`, `readonly` (GET
+ * only) or `off`. Lands dark: `off` unless set, and only with
+ * `HOCUS_SHARES` on. Reported in `/api/info.features.assets`.
+ */
+export function parseAssetsMode(raw: string | undefined): ShareAssetsMode {
+  const value = raw?.trim().toLowerCase();
+  return value === "on" || value === "readonly" ? value : "off";
+}
+
+export const HOCUS_ASSETS: ShareAssetsMode = parseAssetsMode(
+  process.env.HOCUS_ASSETS,
+);
+
+/** One asset's bytes. */
+export const MAX_ASSET_BYTES = parseEnvInt(
+  process.env.MAX_ASSET_BYTES,
+  SHARE_ASSET_DEFAULTS.maxAssetBytes,
+  1,
+);
+
+/** All of one share's assets (deduplicated bytes are charged in full). */
+export const MAX_SHARE_ASSET_BYTES = parseEnvInt(
+  process.env.MAX_SHARE_ASSET_BYTES,
+  SHARE_ASSET_DEFAULTS.maxShareAssetBytes,
+  1,
+);
+
+/** Assets linked to one share. */
+export const MAX_SHARE_ASSETS = parseEnvInt(
+  process.env.MAX_SHARE_ASSETS,
+  SHARE_ASSET_DEFAULTS.maxShareAssets,
+  1,
+);
+
+/** Distinct asset bytes on disk; new uploads past it are `asset_store_full`. */
+export const MAX_ASSET_STORE_BYTES = parseEnvInt(
+  process.env.MAX_ASSET_STORE_BYTES,
+  10 * 1024 ** 3,
+  1,
+);
+
+/** Asset bytes one address (IPv4, IPv6 /64) may upload per hour. */
+export const ASSET_UPLOAD_BYTES_PER_IP_HOUR = parseEnvInt(
+  process.env.ASSET_UPLOAD_BYTES_PER_IP_HOUR,
+  200 * 1024 ** 2,
+  1,
+);
+
+/** Uploads one address may have running at once (the desktop sends 2). */
+export const ASSET_UPLOADS_PER_IP_AT_ONCE = parseEnvInt(
+  process.env.ASSET_UPLOADS_PER_IP_AT_ONCE,
+  4,
+  1,
+);
+
+/** Asset bytes one address (IPv4, IPv6 /64) may download per hour. */
+export const ASSET_DOWNLOAD_BYTES_PER_IP_HOUR = parseEnvInt(
+  process.env.ASSET_DOWNLOAD_BYTES_PER_IP_HOUR,
+  1024 ** 3,
+  1,
+);
+
+/**
+ * Asset GETs per address per minute, apart from the share API's read limit
+ * and never feeding Hocuspocus Throttle bans (K4).
+ */
+export const ASSET_GETS_PER_IP_MINUTE = parseEnvInt(
+  process.env.ASSET_GETS_PER_IP_MINUTE,
+  600,
+  1,
+);

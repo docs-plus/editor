@@ -17,6 +17,11 @@ import {
 import { guardrailRefusal } from "@/lib/security/guardrail-refusal";
 import { withBusyRetry } from "@/lib/security/json-body";
 import { createFailedTokenLimiter } from "@/lib/sharing/failed-tokens";
+import { createShareAssets } from "@/lib/sharing/share-assets";
+import {
+  SHARE_ASSET_TYPES,
+  type ShareAssetsMode,
+} from "@/lib/sharing/share-assets-contract";
 import {
   authenticateShare,
   SHARE_BUSY,
@@ -24,7 +29,15 @@ import {
   type ShareAuthContext,
 } from "@/lib/sharing/share-auth";
 import {
+  ASSET_DOWNLOAD_BYTES_PER_IP_HOUR,
+  ASSET_GETS_PER_IP_MINUTE,
+  ASSET_UPLOAD_BYTES_PER_IP_HOUR,
+  ASSET_UPLOADS_PER_IP_AT_ONCE,
   HOCUS_SHARE_ORIGINS,
+  MAX_ASSET_BYTES,
+  MAX_ASSET_STORE_BYTES,
+  MAX_SHARE_ASSET_BYTES,
+  MAX_SHARE_ASSETS,
   MAX_TOTAL_SHARES,
   SHARE_CREATION_RATE_LIMIT_PER_HOUR,
   SHARE_EXPIRY_DAYS,
@@ -72,6 +85,16 @@ export type ShareServerOptions = {
   maxFrameBytes: number;
   mutationsPerMinute: number;
   closeDocument: (documentName: string) => void;
+  /**
+   * Share assets (P4.4d-1): `HOCUS_ASSETS`, the folder for their files
+   * (`dirname(DB_PATH)/assets`) and the stateless broadcast to a
+   * document's connections. Off or absent: the asset paths answer 404.
+   */
+  assets?: {
+    mode: ShareAssetsMode;
+    dir: string;
+    broadcast: (documentName: string, payload: string) => void;
+  };
   now?: () => number;
 };
 
@@ -145,6 +168,37 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
     yjsFormat: 1,
     features: { shares: mode },
   };
+  const assetsMode = options.assets?.mode ?? "off";
+  if (assetsMode !== "off") {
+    // Clients pre-check against these before they share (§4.5).
+    info.features.assets = assetsMode;
+    info.maxAssetBytes = MAX_ASSET_BYTES;
+    info.maxShareAssetBytes = MAX_SHARE_ASSET_BYTES;
+    info.maxShareAssets = MAX_SHARE_ASSETS;
+    info.assetTypes = [...SHARE_ASSET_TYPES];
+  }
+  const assets =
+    options.assets && assetsMode !== "off"
+      ? createShareAssets({
+          db,
+          auth,
+          sharesMode: mode,
+          mode: assetsMode,
+          dir: options.assets.dir,
+          broadcast: options.assets.broadcast,
+          now,
+          limits: {
+            maxAssetBytes: MAX_ASSET_BYTES,
+            maxShareAssetBytes: MAX_SHARE_ASSET_BYTES,
+            maxShareAssets: MAX_SHARE_ASSETS,
+            maxAssetStoreBytes: MAX_ASSET_STORE_BYTES,
+            uploadBytesPerIpHour: ASSET_UPLOAD_BYTES_PER_IP_HOUR,
+            uploadsPerIpAtOnce: ASSET_UPLOADS_PER_IP_AT_ONCE,
+            getsPerIpMinute: ASSET_GETS_PER_IP_MINUTE,
+            downloadBytesPerIpHour: ASSET_DOWNLOAD_BYTES_PER_IP_HOUR,
+          },
+        })
+      : null;
   const http = createShareHttp({
     auth,
     db,
@@ -153,6 +207,7 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
     info,
     closeDocument: options.closeDocument,
     ipHashKey: SHARE_IP_HASH_KEY,
+    assets,
     now,
     limits: {
       maxTotalShares: MAX_TOTAL_SHARES,

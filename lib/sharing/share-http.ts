@@ -9,6 +9,12 @@ import {
 } from "@/lib/security/rate-limit";
 import { addressKeys } from "@/lib/sharing/failed-tokens";
 import {
+  type AssetReplyKit,
+  isAssetHex,
+  type ShareAssets,
+} from "@/lib/sharing/share-assets";
+import type { ShareAssetInfo } from "@/lib/sharing/share-assets-contract";
+import {
   authenticateShare,
   SHARE_BUSY,
   type ShareAuthContext,
@@ -43,6 +49,7 @@ import { parseShareHash, readBearerToken } from "@/lib/sharing/share-token";
  * | `DELETE /api/shares/:id` | owner | stop sharing |
  * | `POST /api/shares/:id/reset` | owner | new share id from three new hashes |
  * | `POST /api/shares/:id/view-only` | owner | turn editing off for everyone |
+ * | `… /api/shares/:id/assets/…` | edit or view | share assets (`share-assets.ts`) |
  *
  * Bodies are JSON only (`application/json`, small caps, unknown keys
  * refused). Tokens travel only in `Authorization: Bearer`. Browsers may
@@ -59,7 +66,7 @@ const HOUR_MS = 60 * MINUTE_MS;
 const PREFLIGHT_MAX_AGE_S = 600;
 /** A refused `Origin` is attacker-chosen: only its start is logged. */
 const MAX_LOGGED_ORIGIN_CHARS = 200;
-const ALLOWED_METHODS = ["GET", "POST", "DELETE"];
+const ALLOWED_METHODS = ["GET", "POST", "PUT", "DELETE"];
 const ALLOWED_HEADERS = "authorization, content-type";
 
 /**
@@ -82,8 +89,8 @@ export type ServerInfo = {
   maxDocBytes: number;
   maxFrameBytes: number;
   yjsFormat: 1;
-  features: { shares: SharesMode };
-};
+  features: { shares: SharesMode } & Partial<ShareAssetInfo["features"]>;
+} & Partial<Omit<ShareAssetInfo, "features">>;
 
 export type ShareHttpLimits = {
   maxTotalShares: number;
@@ -111,6 +118,8 @@ export type ShareHttpOptions = {
   now?: () => number;
   /** Keys each HTTP limiter tracks; `RATE_LIMIT_MAX_KEYS` by default. */
   maxKeys?: number;
+  /** The asset endpoints (P4.4d-1); absent, their paths answer 404. */
+  assets?: ShareAssets | null;
 };
 
 export type ShareHttp = {
@@ -133,6 +142,9 @@ type Route =
   | { kind: "stop"; shareId: string }
   | { kind: "reset"; shareId: string }
   | { kind: "view-only"; shareId: string }
+  | { kind: "assets-missing"; shareId: string }
+  | { kind: "asset-put"; shareId: string; hex: string }
+  | { kind: "asset-get"; shareId: string; hex: string }
   | { kind: "not-found" }
   | { kind: "method"; allow: string };
 
@@ -150,9 +162,20 @@ function matchRoute(method: string, pathname: string): Route {
   const [shareId, action, ...rest] = pathname
     .slice(SHARES_PATH.length + 1)
     .split("/");
-  if (!shareId || !isShareId(shareId) || rest.length > 0) {
-    return { kind: "not-found" };
+  if (!shareId || !isShareId(shareId)) return { kind: "not-found" };
+  if (action === "assets" && rest.length === 1) {
+    const [name] = rest as [string];
+    if (name === "missing") {
+      return method === "POST"
+        ? { kind: "assets-missing", shareId }
+        : { kind: "method", allow: "POST" };
+    }
+    if (!isAssetHex(name)) return { kind: "not-found" };
+    if (method === "PUT") return { kind: "asset-put", shareId, hex: name };
+    if (method === "GET") return { kind: "asset-get", shareId, hex: name };
+    return { kind: "method", allow: "GET, PUT" };
   }
+  if (rest.length > 0) return { kind: "not-found" };
   if (action === undefined) {
     return method === "DELETE"
       ? { kind: "stop", shareId }
@@ -570,6 +593,75 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
     return respond(request, 201, { share_id: nextId });
   }
 
+  /** Headers every share response carries, for an asset's file body. */
+  function assetKit(request: Request): AssetReplyKit {
+    return {
+      json: (status, body, extra) => respond(request, status, body, extra),
+      headers(extra) {
+        const headers: Record<string, string> = {
+          "X-Content-Type-Options": "nosniff",
+          "X-Robots-Tag": "noindex, nofollow",
+          Vary: "Origin",
+          ...extra,
+        };
+        const origin = request.headers.get("origin");
+        if (origin && allowedOrigins.has(origin))
+          headers["Access-Control-Allow-Origin"] = origin;
+        return headers;
+      },
+    };
+  }
+
+  /**
+   * Asset routes have their own limits (`share-assets.ts`: upload bytes
+   * per hour, GETs per minute); `missing` counts as a mutation. Uploads
+   * and `missing` from a browser need an allowed `Origin`, like every
+   * other mutation.
+   */
+  async function assetRoute(
+    request: Request,
+    ip: string,
+    route: Extract<
+      Route,
+      { kind: "assets-missing" | "asset-put" | "asset-get" }
+    >,
+    assets: ShareAssets,
+  ): Promise<Response> {
+    if (route.kind !== "asset-get") {
+      if (route.kind === "assets-missing") {
+        const decision = mutations.check(ip);
+        if (!decision.allowed)
+          return throttled(request, decision, ip, "share_http_throttled");
+      }
+      const origin = request.headers.get("origin");
+      if (origin && !allowedOrigins.has(origin)) {
+        logAbuseEvent("share_origin_rejected", {
+          ip,
+          origin: origin.slice(0, MAX_LOGGED_ORIGIN_CHARS),
+        });
+        return error(request, 403, "origin_not_allowed");
+      }
+    }
+    const kit = assetKit(request);
+    try {
+      switch (route.kind) {
+        case "assets-missing":
+          return await assets.missing(request, ip, route.shareId, kit);
+        case "asset-put":
+          return await assets.put(request, ip, route.shareId, route.hex, kit);
+        case "asset-get":
+          return await assets.get(request, ip, route.shareId, route.hex, kit);
+      }
+    } catch (err) {
+      logAbuseEvent("share_http_failed", {
+        ip,
+        route: route.kind,
+        error: err instanceof Error ? err.message : "unknown_error",
+      });
+      return error(request, 500, "internal_error");
+    }
+  }
+
   return {
     async handle(request, ip) {
       if (request.method === "OPTIONS") return preflight(request);
@@ -582,6 +674,15 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
           { error: "method_not_allowed" },
           { Allow: route.allow },
         );
+      }
+
+      if (
+        route.kind === "asset-put" ||
+        route.kind === "asset-get" ||
+        route.kind === "assets-missing"
+      ) {
+        if (!options.assets) return error(request, 404, "not_found");
+        return await assetRoute(request, ip, route, options.assets);
       }
 
       const isRead = route.kind === "info" || route.kind === "status";
