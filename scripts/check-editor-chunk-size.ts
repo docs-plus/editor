@@ -147,6 +147,11 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   Tiptap external: 854 B on `main`, 983 B with LK3. With
  *   `SlashMenuHost`, measured in #268's review: 1,251 B on `main` (over
  *   the 1,000 B rule already) and 1,346 B with LK3.
+ * - LK5 single-document export (document links as text, `here#` links
+ *   as `#slug`): −1 B with no editor code; the editor's loader list names
+ *   the Download chunk, whose content hash changed (`markdown-render.ts`
+ *   reads `lib/links/scheme.ts` and `slugs.ts`; +20,623 → +20,622 B over
+ *   LK3, clean builds). No ledger change.
  * - Paste rule refactor (`replaySlice`): +3 B with no editor code; the
  *   editor's loader list names the lazy rule chunk, whose content hash
  *   changed (+19,882 → +19,885 B on main at c57b825, clean A/B builds).
