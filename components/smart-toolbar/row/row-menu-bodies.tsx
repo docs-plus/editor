@@ -388,13 +388,13 @@ function SettingsMenuItem({
             ({ openSettings }) => openSettings(null, menu),
             () =>
               announceLater(SETTINGS_LOAD_FAILED_TEXT, {
-                action: { label: "Retry", run: open },
+                action: { label: t("menus.retry", "Retry"), run: open },
               }),
           );
         open();
       }}
     >
-      Settings…
+      {t("menus.more.settings", "Settings…")}
     </DropdownMenuItem>
   );
 }
