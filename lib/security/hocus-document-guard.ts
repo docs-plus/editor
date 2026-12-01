@@ -707,9 +707,11 @@ export class DocumentGuard implements Extension {
     if (found === null || found.names.length > 0) {
       this.refuseSchema(requestHeaders, documentName, found?.names ?? null);
     }
-    if (found.overlap) this.refuseOverlap(requestHeaders, documentName);
+    // Roots before overlaps: a disallowed root is never honest, so with
+    // `on` it stops sync (`schema_rejected`) even when it also overlaps.
     if (found.roots === null || found.roots.length > 0)
       this.refuseRoots(requestHeaders, documentName, found.roots, mode);
+    if (found.overlap) this.refuseOverlap(requestHeaders, documentName);
     if (found.comments)
       this.checkComments(found.comments, {
         document,

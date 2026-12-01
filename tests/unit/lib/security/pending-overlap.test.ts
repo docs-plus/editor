@@ -324,6 +324,71 @@ describe("honest re-sends over collected clocks", () => {
   });
 });
 
+describe("an overlap that also writes a disallowed root", () => {
+  for (const [mode, reason] of [
+    ["on", "schema_rejected"],
+    ["log", "update_overlap"],
+  ] as const)
+    it(`closes with ${reason} when the allowlist is ${mode}`, async () => {
+      const restore = quiet();
+      try {
+        const server = new Y.Doc();
+        Y.applyUpdate(server, fuzzBase());
+        const guard = new DocumentGuard({
+          maxDocumentBytes: () => 1e9,
+          maxAwarenessStateBytes: 4096,
+          rootAllowlist: mode,
+        });
+        await guard.afterLoadDocument({
+          document: server,
+          documentName: FUZZ_DOCUMENT,
+        } as never);
+        const send = async (update: Uint8Array) => {
+          try {
+            await guard.beforeHandleMessage({
+              documentName: FUZZ_DOCUMENT,
+              update: syncFrame(FUZZ_DOCUMENT, update),
+              requestHeaders: new Headers(),
+              document: server,
+              connection: {},
+            } as never);
+          } catch (error) {
+            return (error as { reason?: string }).reason;
+          }
+          Y.applyUpdate(server, update);
+          return "ok";
+        };
+        // A pending struct, then the same clock at a root nobody allows.
+        expect(
+          await send(
+            pendingForever({
+              kind: "item",
+              parent: { client: NOBODY, clock: 3 },
+              content: { k: "string", s: "zz" },
+            }),
+          ),
+        ).toBe("ok");
+        const evil = encodeUpdate([
+          {
+            client: ATTACKER,
+            clock: 0,
+            structs: [
+              {
+                kind: "item",
+                parent: "evilroot",
+                parentSub: "k",
+                content: { k: "any", vals: [1] },
+              },
+            ],
+          },
+        ]);
+        expect(await send(evil)).toBe(reason);
+      } finally {
+        restore();
+      }
+    });
+});
+
 describe("honest re-sends that overlap", () => {
   it("pass while the server holds a client's update pending", async () => {
     const restore = quiet();

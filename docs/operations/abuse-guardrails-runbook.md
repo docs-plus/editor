@@ -161,7 +161,10 @@ Search logs for these JSON event names:
   pause. An honest client sees it only when its sync step 2 races a
   change to the same clocks, and recovers on the next try. Repeated lines
   from one IP are a client forging overlaps; Throttle bans it if it keeps
-  reconnecting.
+  reconnecting. The schema check and, with `HOCUS_ROOT_ALLOWLIST=on`, the
+  root check come first: an update that also names a disallowed node or
+  root closes with `schema_rejected` instead. Nothing of a refused update
+  is applied.
 - `document_store_dropped_pending` (a document's state wouldn't load with the
   structs Yjs held pending, so Hocus stored it without them and dropped them
   from the live document; honest edits are kept) and
