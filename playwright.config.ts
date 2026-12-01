@@ -160,6 +160,10 @@ export default defineConfig({
     // per-PR "Browsers" job, which is not a required check.
     ...(["webkit", "firefox"] as const).map((browserName) => ({
       name: `library-${browserName}`,
+      // Flake quarantine (#344): skip tests tagged @quarantine, as every
+      // gating project does; QUARANTINE_LIST=1 lifts it for the listing.
+      grepInvert:
+        process.env.QUARANTINE_LIST === "1" ? undefined : /@quarantine/,
       testMatch: [
         "**/library-sidebar.spec.ts",
         "**/library-links*.spec.ts",

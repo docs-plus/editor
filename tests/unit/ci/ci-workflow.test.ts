@@ -213,10 +213,14 @@ describe("CI workflow", () => {
     expect(runOf(job, "Run Playwright")).toContain(
       '--project="library-$BROWSER"',
     );
+    // Pull requests only: never the merge queue or main.
+    expect(job?.if).toBe(
+      "github.event_name == 'pull_request' && needs.changes.outputs.e2e == 'true'",
+    );
   });
 
   it("skips the browser suites only through the changes job", () => {
-    for (const name of ["e2e", "perf", "desktop", "browsers"]) {
+    for (const name of ["e2e", "perf", "desktop"]) {
       expect(needsOf(jobs[name])).toContain("changes");
       expect(jobs[name].if).toBe("needs.changes.outputs.e2e == 'true'");
     }

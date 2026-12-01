@@ -382,12 +382,13 @@ jobs:
 
   # The web library's specs on Safari's and Firefox's engines (test strategy
   # Q7): the `library-webkit` and `library-firefox` projects on the library
-  # harness, no Next.js or Hocus. Not a required check, and no gate waits on
-  # it; a red leg says a browser broke the library UI.
+  # harness, no Next.js or Hocus. Pull requests only (not the merge queue or
+  # main), to save runners. Not a required check, and no gate waits on it; a
+  # red leg says a browser broke the library UI.
   browsers:
     name: Browsers (${{ matrix.browser }})
     needs: changes
-    if: needs.changes.outputs.e2e == 'true'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
