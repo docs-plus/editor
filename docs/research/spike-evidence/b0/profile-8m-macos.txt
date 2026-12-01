@@ -1,0 +1,79 @@
+open 4842 ms {
+  settleMs: 6522.5,
+  longestTaskMs: 3663,
+}
+
+style recalcs over 20 ms on the first focused key: [ "3790 ms, 36438 elements" ]
+  1252  Inline CSS style declaration was mutated DIV class='toc-sidebar-item-row'
+  1251  Invalidation set invalidates self DIV class='toc-sidebar-item-row'
+  1251  Related style rule DIV class='toc-sidebar-item-row'
+     1  PseudoClass DIV class='tiptap ProseMirror document-editor hyperlink-click-scope ProseMirror-focused'
+     1  Node was inserted into tree H1 id='9c290e5f-2192-4426-8e2a-2c22378866b9' class='is-caret-block'
+     1  Invalidation set invalidates self H1 class='is-caret-block'
+     1  Related style rule H1 class='is-caret-block'
+     1  Invalidation set invalidates subtree DIV class='tiptap ProseMirror document-editor hyperlink-click-scope ProseMirror-focused'
+     1  Related style rule DIV class='tiptap ProseMirror document-editor hyperlink-click-scope ProseMirror-focused'
+
+self time per key (10 keys):
+  248 ms/key  (idle) :-1:-1
+  141 ms/key  forChild 2ax8hykmo9lco.js:0:155726
+  120 ms/key  (program) :-1:-1
+   45 ms/key  (anonymous) 1iev2bc-6c3ms.js:0:8143
+   24 ms/key  descAt 2ax8hykmo9lco.js:0:97459
+   23 ms/key  (garbage collector) :-1:-1
+   17 ms/key  iI 3r-okv0vpv6lc.js:0:96210
+   15 ms/key  (anonymous) 0tp88jix5kmji.js:86:53954
+   11 ms/key  (anonymous) 0tp88jix5kmji.js:86:53082
+    9 ms/key  id 0tp88jix5kmji.js:86:53363
+    8 ms/key  (anonymous) 3r-okv0vpv6lc.js:0:141946
+    8 ms/key  (anonymous) 3r-okv0vpv6lc.js:0:96249
+    7 ms/key  (anonymous) 0gv3707vni82i.js:0:32820
+    6 ms/key  ix 3r-okv0vpv6lc.js:0:93793
+    5 ms/key  (anonymous) 0gv3707vni82i.js:0:33278
+    4 ms/key  sA 0tp88jix5kmji.js:86:43398
+    4 ms/key  get nodeSize 2ax8hykmo9lco.js:0:13968
+    4 ms/key  sS 0tp88jix5kmji.js:86:42430
+    4 ms/key  (anonymous) 1iev2bc-6c3ms.js:0:8503
+    3 ms/key  ut 3r-okv0vpv6lc.js:0:104268
+
+inclusive time per key:
+  778 ms/key  (root) :-1:-1
+  248 ms/key  (idle) :-1:-1
+  153 ms/key  (anonymous) 2ax8hykmo9lco.js:0:166469
+  153 ms/key  (anonymous) 2ax8hykmo9lco.js:0:166449
+  153 ms/key  flush 2ax8hykmo9lco.js:0:161188
+  153 ms/key  observer 2ax8hykmo9lco.js:0:158793
+  152 ms/key  dispatchTransaction 3hznyks8is73o.js:70:8765
+  152 ms/key  ik.dispatch 2ax8hykmo9lco.js:0:187313
+  150 ms/key  updateStateInner 2ax8hykmo9lco.js:0:173938
+  150 ms/key  updateState 2ax8hykmo9lco.js:0:173881
+  149 ms/key  su 3r-okv0vpv6lc.js:0:124758
+  149 ms/key  sJ 3r-okv0vpv6lc.js:0:152401
+  149 ms/key  sK 3r-okv0vpv6lc.js:0:150289
+  149 ms/key  sG 3r-okv0vpv6lc.js:0:150704
+  149 ms/key  (anonymous) 3r-okv0vpv6lc.js:0:150247
+  146 ms/key  updateChildren 2ax8hykmo9lco.js:0:105397
+  146 ms/key  updateInner 2ax8hykmo9lco.js:0:109055
+  146 ms/key  update 2ax8hykmo9lco.js:0:108954
+  141 ms/key  forChild 2ax8hykmo9lco.js:0:155726
+  120 ms/key  (program) :-1:-1
+  116 ms/key  (anonymous) 2ax8hykmo9lco.js:0:105606
+   94 ms/key  sb 3r-okv0vpv6lc.js:0:130230
+   94 ms/key  (anonymous) 3r-okv0vpv6lc.js:0:130569
+   93 ms/key  sk 3r-okv0vpv6lc.js:0:130733
+   89 ms/key  ih 3r-okv0vpv6lc.js:0:84149
+   84 ms/key  U 1iev2bc-6c3ms.js:0:12197
+   84 ms/key  (anonymous) 1iev2bc-6c3ms.js:0:11921
+   81 ms/key  nodesBetween 2ax8hykmo9lco.js:0:14193
+   81 ms/key  descendants 2ax8hykmo9lco.js:0:14256
+   81 ms/key  nodesBetween 2ax8hykmo9lco.js:0:1790
+   80 ms/key  H 1iev2bc-6c3ms.js:0:8057
+   79 ms/key  (anonymous) 1iev2bc-6c3ms.js:0:8143
+   60 ms/key  o4 3r-okv0vpv6lc.js:0:74722
+   60 ms/key  oX 3r-okv0vpv6lc.js:0:73014
+   58 ms/key  (anonymous) 0tp88jix5kmji.js:86:53082
+   55 ms/key  (anonymous) 3r-okv0vpv6lc.js:0:141008
+   55 ms/key  sN 3r-okv0vpv6lc.js:0:140792
+   55 ms/key  ss 3r-okv0vpv6lc.js:0:127272
+   37 ms/key  up 3r-okv0vpv6lc.js:0:110066
+   37 ms/key  uf 3r-okv0vpv6lc.js:0:109579
