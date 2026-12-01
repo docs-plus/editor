@@ -727,6 +727,20 @@ describe("PUT …/assets/:hex", () => {
     ).toBe(201);
   });
 
+  it("a failed upload frees its slot: a broken tmp/ doesn't leak the uploads-at-once count", async () => {
+    const api = http({ limits: { uploadsPerIpAtOnce: 1 } });
+    const { shareId, secrets } = await newShare(api);
+    // tmp/ is a file: making the folder fails inside the upload.
+    writeFileSync(join(dir, "tmp"), "not a folder");
+    expect(
+      (await put(api, shareId, pngBytes(43, 43), secrets.authEdit)).status,
+    ).toBe(500);
+    rmSync(join(dir, "tmp"), { force: true });
+    expect(
+      (await put(api, shareId, pngBytes(43, 43), secrets.authEdit)).status,
+    ).toBe(201);
+  });
+
   it("clears tmp/ left over from a crash when it starts", () => {
     const leftover = join(dir, "tmp", "crashed-upload");
     mkdirSync(join(dir, "tmp"), { recursive: true });
