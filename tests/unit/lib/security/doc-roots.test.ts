@@ -230,14 +230,17 @@ describe("DocumentGuard root allowlist modes", () => {
     return encoding.toUint8Array(encoder);
   }
 
-  function setup(mode: "off" | "log" | "on" | undefined, clock = { now: 0 }) {
+  function setup(
+    mode: "off" | "log" | "on" | undefined,
+    clock = { now: 0 },
+    document = new Y.Doc(),
+  ) {
     const guard = new DocumentGuard({
       maxDocumentBytes: () => 1e9,
       maxAwarenessStateBytes: 4096,
       rootAllowlist: mode,
       now: () => clock.now,
     });
-    const document = new Y.Doc();
     const run = (name: string, update: Uint8Array) =>
       guard.beforeHandleMessage({
         documentName: name,
@@ -320,6 +323,56 @@ describe("DocumentGuard root allowlist modes", () => {
     expect(unload.events).toEqual([
       expect.objectContaining({ event: "ws_root_rejected", held: 1 }),
     ]);
+  });
+
+  /**
+   * A server copy whose struct store throws once the update's delete set is
+   * walked: the root check fails, the name check doesn't.
+   */
+  function failingRootCheck() {
+    const server = new Y.Doc();
+    server.getMap("legacy").set("k", 1);
+    const client = new Y.Doc();
+    Y.applyUpdate(client, Y.encodeStateAsUpdate(server));
+    const removal = updateOf(client, () => client.getMap("legacy").delete("k"));
+    const clients = server.store.clients;
+    const get = clients.get.bind(clients);
+    let armed = false;
+    clients.get = (client: number) => {
+      if (armed) throw new Error("forced");
+      return get(client);
+    };
+    return { server, removal, arm: () => (armed = true) };
+  }
+
+  it("log never refuses, even when the root check throws", async () => {
+    const { server, removal, arm } = failingRootCheck();
+    const { run } = setup("log", { now: 0 }, server);
+    arm();
+    const result = await logged(() => run("doc", removal));
+    expect(result.outcome).toBe("passed");
+    expect(result.events).toEqual([
+      expect.objectContaining({
+        event: "ws_root_rejected",
+        failed: true,
+        enforced: false,
+      }),
+    ]);
+    expect(
+      inspectUpdate(removal, {
+        document: server,
+        allowedRoots: allowedRootsFor("doc"),
+      }),
+    ).toEqual({ names: [], roots: null });
+  });
+
+  it("on fails closed when the root check throws", async () => {
+    const { server, removal, arm } = failingRootCheck();
+    const { run } = setup("on", { now: 0 }, server);
+    arm();
+    const result = await logged(() => run("doc", removal));
+    expect(result.outcome).toEqual(SCHEMA_REJECTED);
+    expect(result.events[0]).toMatchObject({ failed: true, enforced: true });
   });
 
   it("off: never checks roots", async () => {

@@ -367,8 +367,13 @@ function forEachDeletedRoot(
 export type UpdateInspection = {
   /** Node and mark names outside the schema (or `#text` in the fragment). */
   names: string[];
-  /** Roots outside `allowedRoots` that the update inserts into or deletes from. */
-  roots: string[];
+  /**
+   * Roots outside `allowedRoots` that the update inserts into or deletes
+   * from; null when the root check itself failed (it runs apart from the
+   * name check, so a failure there never refuses on its own: the caller
+   * decides by its mode).
+   */
+  roots: string[] | null;
 };
 
 export type InspectOptions = {
@@ -422,6 +427,16 @@ export function inspectUpdate(
     if (!allowedRoots?.has(root)) note(roots, root);
     return roots.length < limit;
   };
+  let rootsFailed = false;
+  /** The root half, apart from the names: a throw only marks it failed. */
+  const checkRoots = (check: () => void) => {
+    if (!allowedRoots || rootsFailed) return;
+    try {
+      check();
+    } catch {
+      rootsFailed = true;
+    }
+  };
   try {
     const { structs, ds } = Y.decodeUpdate(update);
     const items = structs.filter(
@@ -445,19 +460,25 @@ export function inspectUpdate(
       ) {
         note(names, markNameFromKey(content.key));
       }
-      const loose = isNonElementContent(item);
-      if (!loose && !allowedRoots) continue;
-      const { root, top } = placeOf(item);
-      if (loose && top && root === EDITOR_FRAGMENT_NAME)
-        note(names, ROOT_CONTENT_NAME);
-      if (allowedRoots && typeof root === "string") reportRoot(root);
+      // Names half: loose content placed directly in the editor fragment.
+      if (isNonElementContent(item)) {
+        const { root, top } = placeOf(item);
+        if (top && root === EDITOR_FRAGMENT_NAME)
+          note(names, ROOT_CONTENT_NAME);
+      }
+      checkRoots(() => {
+        const { root } = placeOf(item);
+        if (typeof root === "string") reportRoot(root);
+      });
     }
-    if (allowedRoots && document && roots.length < limit)
-      forEachDeletedRoot(ds, document, rootOfType, reportRoot);
+    if (document && roots.length < limit)
+      checkRoots(() =>
+        forEachDeletedRoot(ds, document, rootOfType, reportRoot),
+      );
   } catch {
     return null;
   }
-  return { names, roots };
+  return { names, roots: rootsFailed ? null : roots };
 }
 
 /**
@@ -669,7 +690,7 @@ export class DocumentGuard implements Extension {
     if (found === null || found.names.length > 0) {
       this.refuseSchema(requestHeaders, documentName, found?.names ?? null);
     }
-    if (found.roots.length > 0)
+    if (found.roots === null || found.roots.length > 0)
       this.refuseRoots(requestHeaders, documentName, found.roots, mode);
   }
 
@@ -682,13 +703,15 @@ export class DocumentGuard implements Extension {
   private refuseRoots(
     requestHeaders: beforeHandleMessagePayload["requestHeaders"],
     documentName: string,
-    roots: string[],
+    roots: string[] | null,
     mode: RootAllowlistMode,
   ): void {
+    // `roots: null`: the check failed. `on` fails closed; `log` never
+    // refuses, whatever happened.
     const fields = {
       ip: getPinnedClientIp(requestHeaders),
       kind: documentKindOf(documentName),
-      roots,
+      ...(roots === null ? { roots: [], failed: true } : { roots }),
     };
     if (mode !== "on") {
       this.rootLogs.record(documentName, { ...fields, enforced: false });
