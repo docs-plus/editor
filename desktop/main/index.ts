@@ -386,6 +386,19 @@ function start(): void {
    */
   const exportFromMenu = async (window: BrowserWindow | null) => {
     const target = window && windows.isOurs(window.id) ? window : null;
+    if (exportAll.status().running) {
+      // One export at a time: say so rather than do nothing.
+      const options: Electron.MessageBoxOptions = {
+        type: "info",
+        message: "An export is already running.",
+        detail:
+          "Its progress shows in the window or in Settings where it started.",
+        buttons: ["OK"],
+      };
+      if (target) await dialog.showMessageBox(target, options);
+      else await dialog.showMessageBox(options);
+      return;
+    }
     const started = await startExportAll({
       exports: exportAll,
       libraryDir: libraryDir(),
@@ -408,10 +421,19 @@ function start(): void {
     if (started.started && target) followExport(target.id);
   };
 
-  /** Sends the export's progress to one window, 4 times a second, then its result. */
+  /** The window File › Export All… started the running export from. */
+  let exportWindowId: number | null = null;
+
+  /**
+   * Sends this export's progress to one window, 4 times a second, then its
+   * result; stops when that export ends or another one starts.
+   */
   const followExport = (windowId: number) => {
+    const exportId = exportAll.status().id;
+    exportWindowId = windowId;
     const send = () => {
-      const state = exportAll.status();
+      const { id, ...state } = exportAll.status();
+      if (id !== exportId) return false;
       windows.get(windowId)?.webContents.send("app.exportProgress", {
         ...state,
         folder: state.folder === null ? null : displayPath(state.folder),
@@ -518,9 +540,13 @@ function start(): void {
     },
     log: (event, fields) => diagnostics.log(event, fields),
     onContentWrite: () => backups.noteChange(),
+    // Only the window the export was started from (File › Export All…).
     windowExport: {
-      cancel: () => exportAll.cancel(),
-      show: async () => {
+      cancel: (windowId) => {
+        if (windowId === exportWindowId) exportAll.cancel();
+      },
+      show: async (windowId) => {
+        if (windowId !== exportWindowId) return false;
         const { folder } = exportAll.status();
         if (!folder) return false;
         diagnostics.log("reveal", { target: "export_all" });
