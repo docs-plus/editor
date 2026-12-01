@@ -27,6 +27,7 @@ import { SortableTocItem } from "@/components/toc-sidebar/sortable-toc-item";
 import { computeSection, findAllSections } from "@/extensions/shared";
 import { moveSection } from "@/lib/editor-utils";
 import { goToHeading } from "@/lib/heading-navigation";
+import { dndInstructions } from "@/lib/i18n/registry-labels";
 import { t } from "@/lib/i18n/t-core";
 import { cn } from "@/lib/utils";
 
@@ -317,12 +318,7 @@ export function TocSidebar({
           onDragCancel={handleDragCancel}
           accessibility={{
             announcements,
-            screenReaderInstructions: {
-              draggable: t(
-                "core.toc.dragHelp",
-                "To pick up a draggable item, press the space bar. While dragging, use the arrow keys to move the item. Press space again to drop the item in its new position, or press escape to cancel.",
-              ),
-            },
+            screenReaderInstructions: dndInstructions(),
           }}
         >
           <SortableContext

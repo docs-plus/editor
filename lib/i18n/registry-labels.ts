@@ -51,3 +51,25 @@ export const optionLabel = (
 /** A disabled reason, looked up by its English text. */
 export const reasonText = (english: string): string =>
   lookup(`reason:${english}`) ?? english;
+
+/**
+ * dnd-kit's drag instructions, only when a catalog translates them
+ * (`core.dnd.help`); otherwise undefined, so dnd-kit's own English is used
+ * and the app ships no second copy. One key for every sortable list.
+ */
+export function dndInstructions(): { draggable: string } | undefined {
+  const draggable = lookup("core.dnd.help");
+  return draggable === undefined ? undefined : { draggable };
+}
+
+/**
+ * Sortable items' role description (`core.dnd.sortable`), as `useSortable`
+ * attributes, only when translated: an undefined value would override
+ * dnd-kit's own "sortable".
+ */
+export function dndSortableAttributes():
+  | { roleDescription: string }
+  | undefined {
+  const roleDescription = lookup("core.dnd.sortable");
+  return roleDescription === undefined ? undefined : { roleDescription };
+}

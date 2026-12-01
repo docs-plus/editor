@@ -5,6 +5,7 @@ import { CSS } from "@dnd-kit/utilities";
 import type { TableOfContentData } from "@tiptap/extension-table-of-contents";
 import { memo, type RefObject } from "react";
 
+import { dndSortableAttributes } from "@/lib/i18n/registry-labels";
 import { t } from "@/lib/i18n/t-core";
 import { ChevronRightIcon, GripVerticalIcon } from "@/lib/icons";
 import { cn } from "@/lib/utils";
@@ -54,7 +55,7 @@ export const SortableTocItem = memo(function SortableTocItem({
   } = useSortable({
     id: item.id,
     disabled: isTitle,
-    attributes: { roleDescription: t("core.toc.sortable", "sortable") },
+    attributes: dndSortableAttributes(),
   });
 
   const style = {

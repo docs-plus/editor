@@ -31,6 +31,10 @@ import { TabContent } from "@/components/tab-bar/tab-content";
 import type { RestorableTab } from "@/hooks/use-synced-tabs";
 import { matchTabBarShortcut } from "@/lib/app-shortcuts";
 import { PLAYGROUND_ID } from "@/lib/constants";
+import {
+  dndInstructions,
+  dndSortableAttributes,
+} from "@/lib/i18n/registry-labels";
 import { t } from "@/lib/i18n/t-core";
 import {
   CloseIcon,
@@ -163,7 +167,7 @@ function SortableTab({
     isDragging,
   } = useSortable({
     id: tab.id,
-    attributes: { roleDescription: t("tabs.sortable", "sortable") },
+    attributes: dndSortableAttributes(),
   });
   const title = tab.title || t("tabs.untitled", "Untitled");
 
@@ -309,14 +313,7 @@ export function TabBar({
         collisionDetection={closestCenter}
         modifiers={[restrictToHorizontalAxis]}
         onDragEnd={handleDragEnd}
-        accessibility={{
-          screenReaderInstructions: {
-            draggable: t(
-              "tabs.dragHelp",
-              "To pick up a draggable item, press the space bar. While dragging, use the arrow keys to move the item. Press space again to drop the item in its new position, or press escape to cancel.",
-            ),
-          },
-        }}
+        accessibility={{ screenReaderInstructions: dndInstructions() }}
       >
         <div className="tab-bar-tabs">
           {playgroundTab && (

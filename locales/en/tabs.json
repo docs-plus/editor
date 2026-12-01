@@ -16,7 +16,6 @@
   "tabs.closed.retention": "Closed tabs are kept for {days} days. Anyone using this sandbox can see and restore them.",
   "tabs.closedMany": "Closed {count} tabs",
   "tabs.closedOne": "Closed “{title}”",
-  "tabs.dragHelp": "To pick up a draggable item, press the space bar. While dragging, use the arrow keys to move the item. Press space again to drop the item in its new position, or press escape to cancel.",
   "tabs.limitReached": "Maximum tabs reached",
   "tabs.limitReachedMax": "Maximum tabs reached ({max})",
   "tabs.list": "Document tabs",
@@ -32,7 +31,6 @@
   "tabs.restore.fullOne": "Maximum tabs reached ({max}). Close a tab to restore “{title}”.",
   "tabs.restore.goneMany": "{count} tabs can no longer be restored.",
   "tabs.restore.goneOne": "“{title}” can no longer be restored.",
-  "tabs.sortable": "sortable",
   "tabs.undo": "Undo",
   "tabs.untitled": "Untitled"
 }
