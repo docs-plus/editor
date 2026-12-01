@@ -79,3 +79,40 @@ export function listShareComments(
     doc.destroy();
   }
 }
+
+export type DeleteCommentOutcome =
+  | { ok: true; removed: number }
+  | { ok: false; status: number; error: string };
+
+/**
+ * Asks the running Hocus to delete thread `tid` of a share, over its
+ * operator socket (`HOCUS_ADMIN_SOCKET`, `HOCUS_ADMIN_TOKEN`): the
+ * deletion must go through the server's document so open clients receive
+ * it; writing the database directly would be overwritten by the next store.
+ */
+export async function requestCommentDeletion(
+  shareId: string,
+  tid: string,
+  { socket, token }: { socket: string; token: string },
+): Promise<DeleteCommentOutcome> {
+  const response = await fetch(
+    `http://localhost/shares/${encodeURIComponent(shareId)}/comments/${encodeURIComponent(tid)}`,
+    {
+      method: "DELETE",
+      unix: socket,
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15_000),
+    },
+  );
+  const body = (await response.json().catch(() => ({}))) as {
+    kind?: string;
+    removed?: number;
+    error?: string;
+  };
+  if (response.ok) return { ok: true, removed: body.removed ?? 0 };
+  return {
+    ok: false,
+    status: response.status,
+    error: body.kind ?? body.error ?? "failed",
+  };
+}
