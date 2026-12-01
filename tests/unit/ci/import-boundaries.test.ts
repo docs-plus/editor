@@ -155,6 +155,8 @@ const LIB_ALLOWED = [
   // `filenames.ts`), and the text cleaner they use. Pure.
   /^lib\/filenames\.ts$/,
   /^lib\/clean-text\.ts$/,
+  // The app keymap (OB2): the menus' accelerators, pure data.
+  /^lib\/app-keymap\.ts$/,
 ];
 
 describe("desktop/storage", () => {

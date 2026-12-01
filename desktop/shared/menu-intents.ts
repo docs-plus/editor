@@ -49,6 +49,8 @@ export const MENU_INTENTS = [
   "doc.versions",
   // Document (OB1)
   "playground.reset",
+  // Help (OB2)
+  "shortcuts.open",
 ] as const;
 
 export type MenuIntent = (typeof MENU_INTENTS)[number];

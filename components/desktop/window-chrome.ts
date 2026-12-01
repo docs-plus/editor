@@ -13,6 +13,7 @@
  */
 import type { Editor, TiptapEditorHTMLElement } from "@tiptap/core";
 
+import { openShortcutSheet } from "@/components/shortcut-sheet/open-shortcut-sheet";
 import type {
   MenuIntent,
   MenuPageFont,
@@ -193,6 +194,9 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
       break;
     case "playground.reset":
       shell.resetPlayground?.();
+      break;
+    case "shortcuts.open":
+      openShortcutSheet();
       break;
   }
 }

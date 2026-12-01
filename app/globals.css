@@ -12,6 +12,7 @@
 @source not "../components/settings";
 @source not "../components/whats-new";
 @source not "../desktop/whats-new";
+@source not "../components/shortcut-sheet";
 @source not "../components/word-count";
 @source not "../tests/harness";
 

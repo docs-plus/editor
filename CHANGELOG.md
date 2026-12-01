@@ -9,6 +9,30 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Onboarding OB2: the keyboard shortcut sheet and one-time hints
+
+#### Added
+
+- **Keyboard shortcuts sheet** (onboarding design §2.2), on the sandbox
+  and the desktop app: ⌘/ (Ctrl+/ off macOS, by the physical key), the
+  palette's "Keyboard shortcuts" and, on desktop, Help › Keyboard
+  Shortcuts. Every row is generated: editor keys from the action
+  registry, app keys from the new `lib/app-keymap.ts` (the table the
+  desktop menus now read their accelerators from), and "Markdown you can
+  type" from the registry's Markdown hints. A filter folds case and
+  accents and announces the count; keys carry spoken labels ("Command
+  Shift 7"). A lazy chunk in plain CSS (`components/shortcut-sheet/`).
+- **One-time hints** (`lib/hints.ts`, §2.1): once per id, ever (the
+  `tinydocy-ui` slot `hints`, which Forget my choices keeps), at most one
+  per window per 10 minutes, never over a dialog or menu, and never in
+  the first minute after the welcome sheet. Desktop ⌘S now says
+  "TinyDocy saves as you type." once and does nothing else.
+
+Editor chunk group +6 B gz (the `hints` slot's name), inside OB2's 10 B
+ledger line; the sheet, its key listener and the hints load outside it.
+
+**Deploy:** none.
+
 ### Document links: `[[` (LK3)
 
 #### Added
