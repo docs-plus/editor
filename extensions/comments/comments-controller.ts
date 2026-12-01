@@ -72,6 +72,12 @@ export interface CommentsControllerOptions {
    * before attaching.
    */
   identity: () => CommentIdentity;
+  /**
+   * Skips the Yjs check after typing at or after a thread's range, where
+   * it can't find anything (`insertionKeepsAnchors`). Default true; tests
+   * turn it off to show the skip changes nothing.
+   */
+  skipTypingChecks?: boolean;
   /** Defaults to `requestAnimationFrame`; tests drive `flush()` instead. */
   schedule?: (run: () => void) => () => void;
   /** Defaults to `requestIdleCallback` (or a timeout). */
@@ -187,6 +193,7 @@ export function attachComments({
   canComment,
   canManageAll,
   identity,
+  skipTypingChecks = true,
   schedule = frame,
   idle = idleSlice,
   now = Date.now,
@@ -231,6 +238,44 @@ export function attachComments({
   let drawn: ReadonlySet<Id> | null = null;
 
   const binding = () => deps.syncBinding(editor.state);
+
+  /** Each thread's end anchor item, decoded once per anchor bytes. */
+  const endItems = new Map<
+    Id,
+    { bytes: Uint8Array; id: { client: number; clock: number } | null }
+  >();
+
+  /**
+   * The thread's end anchor sits on a live character, never redone: only
+   * then does typing after the range leave its anchors alone (see
+   * `insertionKeepsAnchors`). A deleted end (by this client or a
+   * collaborator) or a type-based one keeps the Yjs check.
+   */
+  function endIsLive(tid: Id): boolean {
+    const anchors = store.map.get(anchorKey(tid)) as Anchors | undefined;
+    if (!anchors) return false;
+    let end = endItems.get(tid);
+    if (end?.bytes !== anchors.e) {
+      let id: { client: number; clock: number } | null = null;
+      try {
+        id = deps.Y.decodeRelativePosition(anchors.e).item ?? null;
+      } catch {
+        id = null;
+      }
+      end = { bytes: anchors.e, id };
+      endItems.set(tid, end);
+    }
+    if (!end.id) return false;
+    try {
+      const item = deps.Y.getItem(doc.store, end.id) as unknown as {
+        deleted: boolean;
+        redone: unknown;
+      };
+      return !item.deleted && item.redone === null;
+    } catch {
+      return false;
+    }
+  }
 
   function queueReanchor() {
     if (reanchorQueued) return;
@@ -428,7 +473,7 @@ export function attachComments({
       // touching the comments map. Usually there is none.
       for (const tid of failingSince.keys()) toResolve.add(tid);
     } else {
-      tracker.local(transaction);
+      tracker.local(transaction, skipTypingChecks ? endIsLive : undefined);
       // The sync plugin has written Yjs by now (Tiptap emits `transaction`
       // after the view update). The re-anchor asks for a frame only when it
       // leaves threads to resolve, so typing schedules none.
@@ -599,6 +644,7 @@ export function attachComments({
       cancelIdle?.();
       if (detachTimer) clearTimeout(detachTimer);
       listeners.clear();
+      endItems.clear();
       if (!editor.isDestroyed) {
         editor.commands.setDecorationLayer?.(
           COMMENTS_LAYER,

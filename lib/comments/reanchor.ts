@@ -133,6 +133,11 @@ function plainInsertion(tr: Transaction): Insertion | null {
  * before or inside the range are checked as before: the anchor fuzz found
  * a history where one at the start, even with a different next character,
  * ended up inside the range.
+ *
+ * This holds only while the end anchor's character is live: when it was
+ * deleted (a tombstone, perhaps behind a formatting item), Yjs inserts
+ * before the tombstone and the `assoc −1` end resolves past the typed
+ * text (#330 review). The tracker's caller passes `endIsLive` for that.
  */
 export function insertionKeepsAnchors(
   typed: Insertion,
@@ -153,7 +158,7 @@ export interface RangeTracker {
    * may delete other (equal) characters than ProseMirror did, and an
    * anchor nearby drifts by a character.
    */
-  local(tr: Transaction): void;
+  local(tr: Transaction, endIsLive?: (tid: Id) => boolean): void;
   /** A remote change: maps every range; returns the threads to re-resolve. */
   remote(tr: Transaction): Set<Id>;
   /** The threads marked by `local` since the last call. */
@@ -187,7 +192,7 @@ export function createRangeTracker(deps: CommentsDeps): RangeTracker {
   return {
     ranges,
 
-    local(tr) {
+    local(tr, endIsLive) {
       if (!tr.docChanged || !ranges.size) return;
       const changed = deps.changedRanges([tr]);
       const top = isStructural(deps, tr);
@@ -196,10 +201,17 @@ export function createRangeTracker(deps: CommentsDeps): RangeTracker {
           from: blockStart(tr.doc, from, top),
           to: blockEnd(tr.doc, to, top),
         })) ?? null;
-      const typed = top ? null : plainInsertion(tr);
+      const typed = top || !endIsLive ? null : plainInsertion(tr);
       for (const tid of mapAll(tr, zones)) {
         const range = ranges.get(tid);
-        if (typed && range && insertionKeepsAnchors(typed, range)) continue;
+        if (
+          typed &&
+          range &&
+          insertionKeepsAnchors(typed, range) &&
+          endIsLive?.(tid)
+        ) {
+          continue;
+        }
         pending.add(tid);
       }
     },
