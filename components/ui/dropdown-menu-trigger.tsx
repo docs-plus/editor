@@ -1,6 +1,15 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type Ref,
+  type RefObject,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 // By file, not through `@base-ui/react/menu`: that entry is one `Menu`
 // namespace barrel, and Turbopack puts every part the app uses through it
@@ -30,6 +39,14 @@ function triggerOf(details: MenuRoot.ChangeEventDetails): Element | null {
   return target instanceof Element ? target : null;
 }
 
+/** The menu's trigger element, which its root reads the direction from. */
+const TriggerContext = createContext<RefObject<Element | null> | null>(null);
+
+function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
+  if (typeof ref === "function") ref(value);
+  else if (ref) ref.current = value;
+}
+
 /**
  * The parts of `dropdown-menu.tsx` a closed menu needs: the root and its
  * trigger. Eager code (the editor chunk) imports only these; the popup,
@@ -39,39 +56,51 @@ function triggerOf(details: MenuRoot.ChangeEventDetails): Element | null {
  * Base UI reads the direction from its own provider, never from the page:
  * without one every menu is left to right, so in a right-to-left page a
  * submenu opened to the right (its `inline-end` in LTR) and ← did not open
- * it. Each menu therefore sets the direction it opens in, read from its
- * trigger as it opens (or, opened from code, from the page), and its
- * submenus, chevrons and arrow keys follow.
+ * it. Each menu therefore sets the direction it opens in from its trigger,
+ * whether a press, a key or code opened it, and its submenus, chevrons and
+ * arrow keys follow.
  */
 function DropdownMenu({ onOpenChange, open, ...props }: MenuRoot.Props) {
   const [direction, setDirection] = useState<MenuDirection>("ltr");
-  // Set when Base UI asks to open (a trigger press, hover or key).
-  const asked = useRef(false);
-  // Opened from code (`open` with no request): the page's direction.
+  const trigger = useRef<Element | null>(null);
+  // A controlled menu opened from code (or after a wait, as `useMenuGate`
+  // does) reads its trigger when it opens; with none, the page.
   useLayoutEffect(() => {
-    if (!open) asked.current = false;
-    else if (!asked.current) setDirection(menuDirectionOf(null));
+    if (open) setDirection(menuDirectionOf(trigger.current));
   }, [open]);
   return (
-    <DirectionProvider direction={direction}>
-      <MenuRoot
-        data-slot="dropdown-menu"
-        open={open}
-        onOpenChange={(next, details) => {
-          if (next) {
-            asked.current = true;
-            setDirection(menuDirectionOf(triggerOf(details)));
-          }
-          onOpenChange?.(next, details);
-        }}
-        {...props}
-      />
-    </DirectionProvider>
+    <TriggerContext.Provider value={trigger}>
+      <DirectionProvider direction={direction}>
+        <MenuRoot
+          data-slot="dropdown-menu"
+          open={open}
+          onOpenChange={(next, details) => {
+            if (next) {
+              setDirection(
+                menuDirectionOf(triggerOf(details) ?? trigger.current),
+              );
+            }
+            onOpenChange?.(next, details);
+          }}
+          {...props}
+        />
+      </DirectionProvider>
+    </TriggerContext.Provider>
   );
 }
 
-function DropdownMenuTrigger({ ...props }: MenuTrigger.Props) {
-  return <MenuTrigger data-slot="dropdown-menu-trigger" {...props} />;
+function DropdownMenuTrigger({ ref, ...props }: MenuTrigger.Props) {
+  const trigger = useContext(TriggerContext);
+  const setRef = useCallback(
+    (element: HTMLElement | null) => {
+      if (trigger) trigger.current = element;
+      assignRef(ref, element);
+    },
+    [trigger, ref],
+  );
+  return (
+    <MenuTrigger data-slot="dropdown-menu-trigger" ref={setRef} {...props} />
+  );
 }
 
 export { DropdownMenu, DropdownMenuTrigger };
