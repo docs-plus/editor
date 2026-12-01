@@ -26,6 +26,25 @@
     display: none !important;
   }
 
+  /* My documents (web library, M24): its header, sidebar, banners, pills
+     and sheets go, and the open document flows like the sandbox's. A
+     document fills the content area through `.lw-doc` (`display:
+     contents`) and the page frame. */
+  body:has(.lw-shell) > :not(:has(.lw-shell)),
+  .lw-shell > :not(.lw-main),
+  .lw-main > :not(.lw-content),
+  .lw-content > :not(.lw-doc) {
+    display: none !important;
+  }
+
+  html :is(.lw-surface, .lw-shell, .lw-main, .lw-content) {
+    display: block;
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+    background: none;
+  }
+
   /* Let the document flow across pages instead of one clipped screen. */
   html
     :is(
