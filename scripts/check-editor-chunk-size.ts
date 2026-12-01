@@ -120,11 +120,12 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * the comment intents, ⌥⌘M and the lazy layer's loader), which the PR
  * that turns comments on records against the 420 B D23 line.
  *
- * P4.10 comments UI, part 3: +119 B (four `comment.` registry stubs
+ * P4.10 comments UI, part 3: +192 B (five `comment.` registry stubs
  * offered where comments are mounted: Comments, Next comment, Previous
- * comment, Hide Comments, with their `comments.panel`, `comments.step`
+ * comment, and Hide Comments or Show Comments by the pane's
+ * `data-comments-hidden`, with their `comments.panel`, `comments.step`
  * and `comments.hide` intents and catalog labels; clean builds +20,501 →
- * +20,620 B on the stacked branches over main at f3f33b1).
+ * +20,693 B on the stacked branches over main at f3f33b1).
  *
  * Spent so far, as measured in each PR (gzipped, against `main` then):
  * - LK1 `linkHost` pass-through: −3 B of its 60 B line (1e535b4 →
@@ -142,7 +143,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   editor's loader list names the lazy rule chunk, whose content hash
  *   changed (+19,882 → +19,885 B on main at c57b825, clean A/B builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 5_859;
+export const EDITOR_CHUNK_LEDGER_BYTES = 5_932;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

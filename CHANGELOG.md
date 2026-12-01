@@ -25,7 +25,7 @@ since the previous tag.
   no default key) and "Hide Comments" or, while hidden, "Show Comments",
   offered wherever comments are
   mounted, view links included (they read comments). Registry stubs in
-  the editor chunk: +119 B gz (ledger line recorded).
+  the editor chunk: +192 B gz (ledger line recorded).
 - **Copy rows:** e2e cases for the length count and limit, the client
   rate limit, "(edited)" and "Reply deleted", Detached with Re-attach to
   selection (disabled with "Select text, then re-attach." until there is
