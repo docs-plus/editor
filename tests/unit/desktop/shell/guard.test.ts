@@ -239,11 +239,11 @@ describe("contract", () => {
       g({ docId, record: { origin: "migration", update, schemaTo: 2 } }),
     ).toBe(true);
     expect(g({ docId, record: { origin: "restore", update } })).toBe(false);
-    expect(g({ docId, record: { origin: "remote", update } })).toBe(false);
+    expect(g({ docId, record: { origin: "remote", update } })).toBe(true);
     expect(g({ docId, record: { origin: "local", update, schemaTo: 2 } })).toBe(
       false,
     );
-    expect([...RENDERER_ORIGINS]).toEqual(["local", "migration"]);
+    expect([...RENDERER_ORIGINS]).toEqual(["local", "migration", "remote"]);
     for (const origin of RENDERER_ORIGINS)
       expect(UPDATE_ORIGINS_MIRROR).toContain(origin);
   });
@@ -318,7 +318,9 @@ const TEMPLATES: Record<LibraryChannel, () => Record<string, unknown>> = {
   "index.snippets": () => ({ ids: ["d-1", "d-2"] }),
   "index.searchTitles": () => ({ query: "q4" }),
   "index.searchHeadings": () => ({ query: "q4" }),
+  "index.linkPeek": () => ({ id: "d-1", tocId: "t-1" }),
   "index.linkedFrom": () => ({ linkKey: "0123456789abcdef0123456789abcdef" }),
+  "index.docHeadings": () => ({ id: "d-1" }),
 };
 
 /**

@@ -1,0 +1,137 @@
+/*
+ * The link card's phone sheet (search-linking §4.5a, Phone). The body is
+ * the card's (`lib/links/link-card.css`), one type step up; every action
+ * is a 44px row with its 18px icon, so the title and every label share one
+ * 46px column. No grip, no blur; a flat scrim. Loads with the sheet chunk.
+ */
+
+[data-slot="sheet-overlay"]:has(~ .doc-link-sheet) {
+  background: oklch(0 0 0 / 0.2);
+  backdrop-filter: none;
+}
+
+:root.dark [data-slot="sheet-overlay"]:has(~ .doc-link-sheet) {
+  background: oklch(0 0 0 / 0.5);
+}
+
+.doc-link-sheet {
+  border-top-left-radius: var(--radius-xl, calc(var(--radius) * 1.4));
+  border-top-right-radius: var(--radius-xl, calc(var(--radius) * 1.4));
+  padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  font-family: var(--font-sans, Inter), Inter, system-ui, sans-serif;
+}
+
+.doc-link-sheet:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.doc-link-sheet .doc-link-card-body {
+  padding: 16px 16px 12px;
+}
+
+.doc-link-sheet .doc-link-card-head {
+  grid-template-columns: 18px minmax(0, 1fr);
+  column-gap: 12px;
+}
+
+.doc-link-sheet .doc-link-card-icon {
+  margin-top: 3px;
+  color: var(--muted-foreground);
+}
+
+.doc-link-sheet .doc-link-card-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.doc-link-sheet .doc-link-card-title,
+.doc-link-sheet .doc-link-card-msg {
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.doc-link-sheet .doc-link-card-meta {
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.doc-link-sheet .doc-link-card-sub {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.doc-link-sheet .doc-link-card-snippet {
+  font-size: 15px;
+  line-height: 21px;
+}
+
+.doc-link-sheet-actions {
+  display: flex;
+  flex-direction: column;
+}
+
+/* One inset hairline between groups; none between rows. */
+.doc-link-sheet-group + .doc-link-sheet-group {
+  position: relative;
+}
+
+.doc-link-sheet-group + .doc-link-sheet-group::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  inset-inline: 46px 0;
+  height: 1px;
+  background: var(--border);
+}
+
+.doc-link-sheet-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  text-align: start;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.doc-link-sheet-row:active {
+  background: var(--accent);
+}
+
+.doc-link-sheet-row:focus {
+  outline: none;
+}
+
+.doc-link-sheet-row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.doc-link-sheet-icon {
+  display: flex;
+  flex: none;
+  color: var(--muted-foreground);
+}
+
+.doc-link-sheet .doc-link-sheet-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+/*
+ * Directional arrows mirror in a right-to-left sheet. An ancestor's `dir`,
+ * not `:dir()`: CSS builds lower `:dir()` to a list of `:lang()`s, which
+ * would mirror by language instead of direction.
+ */
+[dir="rtl"] .doc-link-sheet-row[data-directional] svg {
+  transform: scaleX(-1);
+}

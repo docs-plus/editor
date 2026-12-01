@@ -16,6 +16,7 @@ import {
   type MenuIntent,
   type MenuState,
 } from "@/desktop/shared/menu-intents";
+import { type AppKeyId, appKeyCombo, toAccelerator } from "@/lib/app-keymap";
 
 type Item = MenuItemConstructorOptions;
 
@@ -23,6 +24,7 @@ function build(
   platform: MenuPlatform,
   state: MenuState = {},
   updateReady = false,
+  sharing = false,
 ) {
   const sent: MenuIntent[] = [];
   const opened: string[] = [];
@@ -42,6 +44,7 @@ function build(
     checkForUpdates: () => opened.push("update.check"),
     restartToUpdate: () => opened.push("update.restart"),
     updateReady,
+    sharing,
   });
   return { template, sent, opened, windows: () => windows };
 }
@@ -64,12 +67,13 @@ const titles = (items: readonly Item[]) =>
   items.map((item) => item.label ?? item.role);
 
 describe("menu order (UX §2.4)", () => {
-  test("macOS: app menu, File, Edit, View, Window, Help", () => {
+  test("macOS: app menu, File, Edit, View, Document, Window, Help", () => {
     expect(titles(build("darwin").template)).toEqual([
       "appMenu",
       "File",
       "Edit",
       "View",
+      "Document",
       "windowMenu",
       "help",
     ]);
@@ -82,6 +86,7 @@ describe("menu order (UX §2.4)", () => {
         "File",
         "Edit",
         "View",
+        "Document",
         "Window",
         "help",
       ]);
@@ -113,6 +118,7 @@ describe("updates (P3.3, UX §2.4, §5.7)", () => {
       expect(help).toEqual([
         "help.open",
         "help.whatsNew",
+        "shortcuts.open",
         "separator",
         "help.report",
         "separator",
@@ -134,6 +140,64 @@ describe("updates (P3.3, UX §2.4, §5.7)", () => {
     const win = build("win32", {}, true);
     expect(byId(win.template, "update.restart")?.label).toBe(
       "Restart to update…",
+    );
+  });
+});
+
+describe("Document menu (OB1)", () => {
+  test.each(["darwin", "win32", "linux"] as const)(
+    "%s: Reset Playground… works only while the Playground is shown",
+    (platform) => {
+      const off = byId(build(platform).template, "playground.reset");
+      expect(off?.label).toBe("Reset Playground…");
+      expect(off?.enabled).toBe(false);
+      const on = build(platform, { playground: true });
+      const item = byId(on.template, "playground.reset");
+      expect(item?.enabled).toBe(true);
+      click(item);
+      expect(on.sent).toEqual(["playground.reset"]);
+    },
+  );
+});
+
+describe("one source for keys (OB2, lib/app-keymap.ts)", () => {
+  test.each(["darwin", "win32", "linux"] as const)(
+    "%s: every keymap entry with a menu item shows the keymap's key",
+    (platform) => {
+      const mac = platform === "darwin";
+      const { template } = build(platform);
+      const ids: Record<string, string> = {
+        "doc.new": "doc.new",
+        "window.new": "window.new",
+        quickOpen: "quickOpen",
+        import: "import",
+        "sidebar.toggle": "sidebar.toggle",
+        "text.larger": "text.larger",
+        "text.smaller": "text.smaller",
+        "text.reset": "text.reset",
+        "reading.toggle": "reading.toggle",
+        "settings.open": "settings.open",
+        "shortcuts.open": "shortcuts.open",
+      };
+      for (const [keyId, menuId] of Object.entries(ids)) {
+        const combo = appKeyCombo(keyId as AppKeyId, mac);
+        expect(byId(template, menuId)?.accelerator).toBe(
+          combo ? toAccelerator(combo) : undefined,
+        );
+      }
+    },
+  );
+
+  test("Help › Keyboard Shortcuts shows ⌘/ and sends its intent", () => {
+    const { template, sent } = build("darwin");
+    const item = byId(template, "shortcuts.open");
+    expect(item?.label).toBe("Keyboard Shortcuts");
+    expect(item?.accelerator).toBe("CmdOrCtrl+/");
+    expect(item?.registerAccelerator).toBe(false);
+    click(item);
+    expect(sent).toEqual(["shortcuts.open"]);
+    expect(byId(build("win32").template, "shortcuts.open")?.label).toBe(
+      "Keyboard shortcuts",
     );
   });
 });
@@ -314,6 +378,25 @@ describe("state (app.menuState)", () => {
   });
 });
 
+describe("File › Open Link… (P4.5)", () => {
+  test("shows only while live sharing is on, after Import", () => {
+    for (const platform of ["darwin", "win32", "linux"] as const) {
+      expect(byId(build(platform).template, "openLink")).toBeUndefined();
+      const file = build(platform, {}, false, true).template.find(
+        (item) => item.label === "File",
+      );
+      const ids = ((file?.submenu ?? []) as Item[]).map((item) => item.id);
+      expect(ids.indexOf("openLink")).toBe(ids.indexOf("import") + 1);
+    }
+  });
+
+  test("sends its intent; the window runs it", () => {
+    const menu = build("linux", {}, false, true);
+    click(byId(menu.template, "openLink"));
+    expect(menu.sent).toEqual(["openLink"]);
+  });
+});
+
 describe("items main runs itself", () => {
   test("New Window, Help, What's New and Report open without an intent", () => {
     const menu = build("darwin");
@@ -326,7 +409,7 @@ describe("items main runs itself", () => {
     expect(menu.sent).toEqual([]);
   });
 
-  test("Help lists Help, What's New, then Report a Problem (P3.4)", () => {
+  test("Help lists Help, What's New, Keyboard Shortcuts, then Report a Problem (P3.4, OB2)", () => {
     for (const platform of ["darwin", "win32", "linux"] as const) {
       const help = build(platform).template.find(
         (item) => item.role === "help",
@@ -334,9 +417,10 @@ describe("items main runs itself", () => {
       const ids = ((help?.submenu ?? []) as Item[]).map(
         (item) => item.id ?? "-",
       );
-      expect(ids.slice(0, 4)).toEqual([
+      expect(ids.slice(0, 5)).toEqual([
         "help.open",
         "help.whatsNew",
+        "shortcuts.open",
         "-",
         "help.report",
       ]);
@@ -347,7 +431,12 @@ describe("items main runs itself", () => {
   });
 
   test("every intent the menu sends is in the contract", () => {
-    const menu = build("darwin", { hasDoc: true, canImport: true });
+    const menu = build(
+      "darwin",
+      { hasDoc: true, canImport: true },
+      false,
+      true,
+    );
     for (const item of flatten(menu.template)) click(item);
     for (const intent of menu.sent) expect(MENU_INTENTS).toContain(intent);
     expect(new Set(menu.sent)).toEqual(new Set(MENU_INTENTS));
@@ -393,5 +482,33 @@ describe("File › Version History… (P4.8)", () => {
     expect(
       byId(build("win32", { hasDoc: true }).template, "doc.versions")?.label,
     ).toBe("Version history…");
+  });
+});
+
+describe("File › Export All… (UX §5.4)", () => {
+  test("is there when main offers it, and asks main", () => {
+    let exports = 0;
+    const template = buildMenuTemplate({
+      platform: "darwin",
+      state: {},
+      send: () => undefined,
+      newWindow: () => undefined,
+      openHelp: () => undefined,
+      openWhatsNew: () => undefined,
+      reportProblem: () => undefined,
+      showAbout: () => undefined,
+      openSettings: () => undefined,
+      checkForUpdates: () => undefined,
+      restartToUpdate: () => undefined,
+      updateReady: false,
+      exportAll: () => {
+        exports += 1;
+      },
+    });
+    const item = byId(template, "export.all");
+    expect(item?.label).toBe("Export All…");
+    click(item);
+    expect(exports).toBe(1);
+    expect(byId(build("darwin").template, "export.all")).toBeUndefined();
   });
 });

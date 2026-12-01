@@ -6,11 +6,7 @@ import { describe, expect, test } from "bun:test";
 
 import * as Y from "yjs";
 
-import {
-  describeDoc,
-  setTitleText,
-  titleText,
-} from "@/lib/platform/desktop/doc-title";
+import { describeDoc, setTitleText, titleText } from "@/lib/platform/doc-title";
 
 function heading(text: string, marks?: Record<string, object>): Y.XmlElement {
   const node = new Y.XmlElement("heading");

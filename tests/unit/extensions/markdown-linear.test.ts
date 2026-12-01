@@ -63,6 +63,15 @@ const SAMPLES = [
   `Link https://a.b/${".".repeat(40)} then more`,
   `Link https://a.b/c${"?!".repeat(30)}`,
   "Mail a@b.co, and (https://x.y/(z)).",
+  // Closing parentheses: marked trims them one a pass, but keeps `(…)`.
+  `Go https://a.b/c${")".repeat(40)} now`,
+  `(see https://a.b/(x)${")".repeat(40)}`,
+  `(https://a.b/(x${".".repeat(40)})${")".repeat(40)})`,
+  `https://a.b/(x)y${")".repeat(40)}`,
+  `https://a.b/((x${")".repeat(40)}`,
+  `https://a.b/(x${"?!)".repeat(20)}`,
+  `https://a.b/(x${".".repeat(31)})${")".repeat(2)}`,
+  `https://a.b/c&amp;${")".repeat(40)}`,
 ];
 
 const corpus = [
@@ -252,5 +261,19 @@ describe("the URL trim", () => {
     const json = linear.parse(text);
     expect(performance.now() - started).toBeLessThan(budget(500));
     expect(JSON.stringify(json)).toContain('"href":"https://a.b/c"');
+  });
+
+  it("drops a long run of closing parentheses in one step", () => {
+    // marked's trim takes one `)` a pass: 60,000 took 773 ms here (20 ms
+    // in one step), and 15,000 took 55 ms in Chromium.
+    for (const [text, href] of [
+      [`Go http://a.b/a${")".repeat(60_000)}`, "http://a.b/a"],
+      [`Go http://a.b/(a${".".repeat(30_000)})${")".repeat(30_000)}`, null],
+    ] as const) {
+      const started = performance.now();
+      const json = JSON.stringify(linear.parse(text));
+      expect(performance.now() - started).toBeLessThan(budget(100));
+      if (href) expect(json).toContain(`"href":"${href}"`);
+    }
   });
 });

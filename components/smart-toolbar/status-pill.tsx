@@ -17,6 +17,7 @@ import {
   type Notice,
   subscribeNotice,
 } from "@/lib/announce";
+import { t } from "@/lib/i18n/t-core";
 import { CheckIcon, InfoIcon } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 
@@ -235,7 +236,10 @@ function Pill({
           type="button"
           variant="ghost"
           size="xs"
-          aria-label={`${action.label}: ${notice.text}`}
+          aria-label={t("core.pill.action", "{action}: {text}", {
+            action: action.label,
+            text: notice.text,
+          })}
           // A click keeps focus (and the selection) in the editor.
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {

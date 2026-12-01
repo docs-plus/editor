@@ -17,7 +17,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { colorLabel } from "@/lib/editor-actions/surface-actions";
+import { actionLabel } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import { BanIcon, CheckIcon } from "@/lib/icons";
 import type { RecentColor } from "@/lib/remembered-choice";
 import { cn } from "@/lib/utils";
@@ -35,13 +36,13 @@ import {
 import {
   applySwatch,
   type ColorState,
-  LOW_CONTRAST,
+  lowContrast,
   lowContrastNote,
   markPointed,
   swatchTitle,
   useColorState,
 } from "./color-state";
-import { type Swatch, swatchName, swatchStyle } from "./swatch";
+import { colourName, type Swatch, swatchName, swatchStyle } from "./swatch";
 import { type SwatchPreview, useSwatchPreview } from "./swatch-preview";
 
 /**
@@ -77,18 +78,38 @@ const MORE: Record<Kind, Swatch[]> = {
   text: swatchesOf("text", MORE_TEXT_COLORS),
   highlight: swatchesOf("highlight", MORE_HIGHLIGHTS),
 };
+/** Each column's words, read at render (getters: never at import). */
 const COPY = {
-  text: { label: "Text", more: "More colours", none: "Default" },
-  highlight: {
-    label: "Highlight",
-    more: "More highlights",
-    none: "No highlight",
+  text: {
+    get label() {
+      return t("colour.rows.text", "Text");
+    },
+    get more() {
+      return t("colour.rows.moreText", "More colours");
+    },
+    get none() {
+      return t("colour.rows.defaultText", "Default");
+    },
   },
-} as const;
+  highlight: {
+    get label() {
+      return actionLabel({ id: "color.highlight.apply", label: "Highlight" });
+    },
+    get more() {
+      return t("colour.rows.moreHighlight", "More highlights");
+    },
+    get none() {
+      return actionLabel({
+        id: "color.highlight.unset",
+        label: "No highlight",
+      });
+    },
+  },
+};
 
 /** The visible row name ("Teal"); the accessible name is `swatchName`. */
 const rowLabel = (swatch: Swatch) =>
-  swatch.token ? colorLabel(swatch.token) : COPY[swatch.kind].none;
+  swatch.token ? colourName(swatch.token) : COPY[swatch.kind].none;
 
 const isRtl = (el: Element) => getComputedStyle(el).direction === "rtl";
 
@@ -158,7 +179,10 @@ function Chip({ swatch, low }: { swatch: Swatch; low: boolean }) {
       data-low-contrast={low ? "" : undefined}
       style={swatchStyle(swatch)}
     >
-      {swatch.token === null ? <BanIcon /> : "A"}
+      {
+        // i18n-ignore: a glyph that samples the colour
+        swatch.token === null ? <BanIcon /> : "A"
+      }
     </span>
   );
 }
@@ -498,7 +522,7 @@ export function ColorRows({
     <div
       ref={panelRef}
       role="menu"
-      aria-label="Colours"
+      aria-label={t("colour.colours", "Colours")}
       className="st-color-panel st-color-rows"
       data-roving-group=""
       onKeyDown={onKeyDown}
@@ -522,7 +546,7 @@ export function ColorRows({
             </span>
           ) : null,
         )}
-        <span id={`${idPrefix}-low`}>{LOW_CONTRAST}</span>
+        <span id={`${idPrefix}-low`}>{lowContrast()}</span>
       </span>
       {recentRow.length > 0 ? (
         <div
@@ -531,7 +555,7 @@ export function ColorRows({
           className="st-color-recent"
         >
           <span id={`${idPrefix}-recent`} className="st-color-row-label">
-            Recent
+            {t("colour.recent", "Recent")}
           </span>
           <div className="st-color-recent-chips">
             {recentRow.map((swatch, index) => (
@@ -564,7 +588,7 @@ export function ColorRows({
             <span id={`${idPrefix}-${kind}`} className="st-color-row-label">
               {COPY[kind].label}
               {state.current[kind] === undefined ? (
-                <span aria-hidden="true" title="Mixed">
+                <span aria-hidden="true" title={t("colour.mixed", "Mixed")}>
                   {" –"}
                 </span>
               ) : null}

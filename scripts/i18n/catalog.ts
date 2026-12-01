@@ -67,6 +67,8 @@ export const LOCALES_DIR = "locales";
 export const SOURCE_LOCALE_DIR = "en";
 export const PSEUDO_DIR = "pseudo";
 export const NOTES_SUFFIX = ".notes.json";
+/** The generated loader map, `locales/loaders.ts`. */
+export const LOADERS_FILE = "loaders.ts";
 
 export type SourceCatalog = Record<string, string>;
 export interface TranslatedEntry {

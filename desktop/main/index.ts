@@ -19,15 +19,39 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 
-import { app, BrowserWindow, nativeTheme } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  nativeTheme,
+  net,
+  safeStorage,
+  shell,
+} from "electron";
 
 import { MAX_ASSET_BYTES } from "@/lib/assets/limits";
 
-import { DEEP_LINK_SCHEME, DOWNLOAD_PAGE_URL } from "../shared/app-identity";
+import {
+  DEEP_LINK_SCHEME,
+  DEFAULT_SHARE_HOST,
+  DOWNLOAD_PAGE_URL,
+} from "../shared/app-identity";
+import { SHARE_CLIENT_SCHEMA } from "../shared/limits";
 import { StorageClient } from "../storage/client";
 import { ASSETS_DIR } from "../storage/engine/assets";
 import { createAppFocus } from "./app-focus";
 import { installAppProtocol, registerAppScheme } from "./app-protocol";
+import { BackupWorkerClient } from "./backup/backup-worker-client";
+import { createBackups } from "./backup/backups";
+import { createExportAll } from "./backup/export-all";
+import {
+  DEFAULT_BACKUP_FOLDER_NAME,
+  defaultBackupFolder,
+} from "./backup/names";
+import { nodeBackupFs } from "./backup/node-backup-fs";
+import { offerReinstallRestore } from "./backup/reinstall";
+import { restoreFromBackup } from "./backup/restore";
+import { createAskConsent } from "./consent-window";
 import {
   DEEP_LINK_PROBES,
   DEEP_LINK_WINDOW_MS,
@@ -36,14 +60,17 @@ import {
   openDocFromLink,
 } from "./deep-link-open";
 import { diagnostics } from "./diagnostics";
+import { displayPath } from "./display-path";
 import { createDocHandlers, ownerOf } from "./doc-handlers";
-import { createFileOps } from "./file-ops";
+import { createFileOps, shortDate } from "./file-ops";
 import { electronFileOpsDeps } from "./file-ops-electron";
 import { createIndexFanout } from "./index-fanout";
 import { installIpc } from "./ipc";
+import { fromDeepLink } from "./join-link";
 import { type LaunchIntent, parseLaunchArgs, userArgs } from "./launch-args";
 import { AppMenu } from "./menu";
 import { menuTarget } from "./menu-target";
+import { nodeFileOpsFs } from "./node-file-ops-fs";
 import { PopupGuard } from "./popup-guard";
 import { PrefsStore } from "./prefs-store";
 import { QuitCoordinator } from "./quit-coordinator";
@@ -51,12 +78,16 @@ import { FixedWindowLimiter } from "./rate-limit";
 import { OpenDocRegistry } from "./registry";
 import { fetchImageBytes, REMOTE_IMAGE_TIMEOUT_MS } from "./remote-image-net";
 import { limitFetches, RemoteImageGrants } from "./remote-image-route";
+import { createSealer } from "./secret-sealer";
 import { hardenSession, openExternally } from "./session-hardening";
-import { createSettingsServices } from "./settings-services";
+import { createSettingsServices, startExportAll } from "./settings-services";
 import { SettingsWindow } from "./settings-window";
+import { resolveShareEndpoint } from "./share-endpoint";
+import { ConsentBroker, createShareHandlers } from "./share-handlers";
+import { createShareService } from "./share-service";
 import { installSpellcheckGuard } from "./spellcheck";
 import { StorageSupervisor } from "./storage-supervisor";
-import { testHooks } from "./test-hooks";
+import { testHooks, testSafeStorage } from "./test-hooks";
 import type { UpdateController } from "./updater/update-controller";
 import { createUpdates } from "./updater/updater-electron";
 import { WhatsNewWindow } from "./whats-new-window";
@@ -79,8 +110,39 @@ function libraryDir(): string {
   return join(app.getPath("userData"), "library");
 }
 
+/**
+ * The readable backups' default folder: `~/TinyDocy Backups` (plan §3.2).
+ * A test userData keeps it inside, so a spec never writes to the home
+ * folder.
+ */
+function defaultBackupDir(): string {
+  return testHooks?.userData
+    ? join(testHooks.userData, DEFAULT_BACKUP_FOLDER_NAME)
+    : defaultBackupFolder(app.getPath("home"));
+}
+
+/** A local day as `YYYY-MM-DD` (the pill's once-a-day key). */
+function localDay(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 /** Set by the build (`desktop/build/build.ts`) from the renderer's build env. */
 const SYNC_URL = process.env.TINYDOCY_SYNC_URL ?? "ws://127.0.0.1:1234";
+/**
+ * Live sharing (P4.4a) lands dark: off unless `TINYDOCY_SHARING=1`, until
+ * the upload (P4.4b, d) completes the flow.
+ */
+const SHARING_FLAG = process.env.TINYDOCY_SHARING === "1";
+/**
+ * The server and link host sharing uses, as one pair (#333 review): with
+ * none, Share and Join stay off even with the flag on.
+ */
+const SHARE_ENDPOINT = resolveShareEndpoint(SYNC_URL, {
+  testBuild: testHooks !== null,
+  testLinkHost: testHooks?.shareLinkHost,
+});
+const SHARING = SHARING_FLAG && SHARE_ENDPOINT !== null;
 const RUNTIME_STYLE_HASHES: string[] = JSON.parse(
   process.env.TINYDOCY_RUNTIME_STYLE_HASHES ?? "[]",
 );
@@ -118,6 +180,8 @@ function start(): void {
   const remoteImageGrants = new RemoteImageGrants();
   /** The library opened read-only (too new, or a lock it can't write). */
   let libraryReadOnly = false;
+  /** The open library's `meta.library_id` (whose backups the folder lists). */
+  let libraryId: string | null = null;
   let ready = false;
   const pending: Array<{ args: string[]; cwd: string }> = [];
 
@@ -138,6 +202,7 @@ function start(): void {
         events,
       ).then((client) => {
         libraryReadOnly = Boolean(client.status.readOnly);
+        libraryId = client.status.libraryId;
         diagnostics.log("storage_started", {
           readyMs: Math.round(client.timings.readyMs),
           readOnly: client.status.readOnly ?? "no",
@@ -145,7 +210,10 @@ function start(): void {
         return client;
       }),
     log: (event, fields) => diagnostics.log(event, fields),
-    onIndexChanged: (rev, changes) => indexFanout.changed(rev, changes),
+    onIndexChanged: (rev, changes) => {
+      indexFanout.changed(rev, changes);
+      backups.noteChange();
+    },
   });
 
   const quit = new QuitCoordinator({
@@ -173,10 +241,13 @@ function start(): void {
     onClosed: (windowId) => {
       menu.forget(windowId);
       popupGuard.forget(windowId);
-      registry.releaseWindow(windowId);
+      const released = registry.releaseWindow(windowId);
       handlers.closeWindow(windowId);
+      // A share it was uploading is stopped, never left half-published.
+      void sharing.handlers.closeWindow(released).catch(() => undefined);
       files.forgetWindow(windowId);
       quit.forgetWindow(windowId);
+      pendingNotices.delete(windowId);
       if (quit.phase === "running")
         void storage
           .call("releaseOwner", { owner: ownerOf(windowId) })
@@ -199,6 +270,8 @@ function start(): void {
       const released = resetWindow(windowId, windowReset);
       if (released.length > 0)
         diagnostics.log("navigation_released", { count: released.length });
+      // A reload mid-upload stops the share it was making.
+      void sharing.handlers.closeWindow(released).catch(() => undefined);
     },
     onRendererGone: (window: BrowserWindow) => {
       // Architecture §6.2: the documents go to Closing. In-flight appends
@@ -273,6 +346,73 @@ function start(): void {
     log: (event) => diagnostics.log(event),
   });
 
+  // The readable backup folder (the mirror): Markdown in its own thread.
+  const backupWorker = new BackupWorkerClient(
+    join(appPath, "backup-worker.cjs"),
+  );
+  const backupFolder = () => {
+    const chosen = prefs.backupFolder();
+    return chosen
+      ? { path: chosen, isDefault: false }
+      : { path: defaultBackupDir(), isDefault: true };
+  };
+  const backups = createBackups({
+    call: storage.call,
+    fs: nodeBackupFs,
+    render: (input) => backupWorker.render(input),
+    stopRender: () => backupWorker.stop(),
+    folder: () => backupFolder().path,
+    isDefaultFolder: () => backupFolder().isDefault,
+    libraryId: () => libraryId,
+    readyFolder: () => prefs.backupFolderReady(),
+    onProblemChange: () => void announceBackupHealth(),
+    markReady: (folder) => void prefs.setBackupFolderReady(folder),
+    now: () => Date.now(),
+    log: (event, fields) => diagnostics.log(event, fields),
+  });
+
+  /** App health `backups_failing` (plan §5.5): what document windows show. */
+  const backupHealth = async () => {
+    const status = await backups.status();
+    return status.problem
+      ? {
+          folder: displayPath(status.folder),
+          lastBackup: status.lastBackup,
+          problem: status.problem,
+        }
+      : null;
+  };
+  /**
+   * Tells every document window, and shows the pill in one of them, once
+   * a day (the day is kept in main's prefs, so a restart doesn't repeat it).
+   */
+  const announceBackupHealth = async () => {
+    const health = await backupHealth().catch(() => null);
+    for (const id of windows.ids())
+      windows.get(id)?.webContents.send("app.backupHealthChanged", { health });
+    if (!health) return;
+    const today = localDay(new Date());
+    if (prefs.backupsPillDay() === today) return;
+    const window = windows.latest();
+    if (!window) return;
+    window.webContents.send("app.backupsPill", {});
+    void prefs.setBackupsPillDay(today);
+    diagnostics.log("backups_pill", { problem: health.problem });
+  };
+
+  // Export all…: its own Markdown thread, so a cancel never stops the mirror.
+  const exportWorker = new BackupWorkerClient(
+    join(appPath, "backup-worker.cjs"),
+  );
+  const exportAll = createExportAll({
+    call: storage.call,
+    fs: nodeBackupFs,
+    render: (input) => exportWorker.render(input),
+    stopRender: () => exportWorker.stop(),
+    now: () => Date.now(),
+    log: (event, fields) => diagnostics.log(event, fields),
+  });
+
   const popupGuard = new PopupGuard();
   const menu = new AppMenu({
     // Never a document behind a focused Settings window (#216 review).
@@ -293,7 +433,181 @@ function start(): void {
     },
     updateReady: () => updates?.ready() ?? false,
     openWhatsNew: () => whatsNewWindow.open(),
+    sharing: SHARING,
+    exportAll: (window) => void exportFromMenu(window),
   });
+
+  /** Export all's folder picker (UX §5.4), over `parent` when there is one. */
+  const pickExportFolder = async (parent: BrowserWindow | null) => {
+    const options: Electron.OpenDialogOptions = {
+      title: "Export All",
+      buttonLabel: "Export",
+      defaultPath: app.getPath("desktop"),
+      properties: ["openDirectory", "createDirectory"],
+    };
+    const result =
+      parent && !parent.isDestroyed()
+        ? await dialog.showOpenDialog(parent, options)
+        : await dialog.showOpenDialog(options);
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  };
+
+  /**
+   * File › Export All… (UX §5.4): the picker over the window the menu acts
+   * on, then progress to that window's pill until the export ends.
+   */
+  const exportFromMenu = async (window: BrowserWindow | null) => {
+    const target = window && windows.isOurs(window.id) ? window : null;
+    if (exportAll.status().running) {
+      // One export at a time: say so rather than do nothing.
+      const options: Electron.MessageBoxOptions = {
+        type: "info",
+        message: "An export is already running.",
+        detail:
+          "Its progress shows in the window or in Settings where it started.",
+        buttons: ["OK"],
+      };
+      if (target) await dialog.showMessageBox(target, options);
+      else await dialog.showMessageBox(options);
+      return;
+    }
+    const started = await startExportAll({
+      exports: exportAll,
+      libraryDir: libraryDir(),
+      pick: () => pickExportFolder(target),
+      log: (event) => diagnostics.log(event),
+    });
+    if (started.problem) {
+      const options: Electron.MessageBoxOptions = {
+        type: "info",
+        message:
+          started.problem === "library"
+            ? "Choose a folder outside TinyDocy's library."
+            : "Choose a folder inside another folder, not the top of a disk.",
+        buttons: ["OK"],
+      };
+      if (target) await dialog.showMessageBox(target, options);
+      else await dialog.showMessageBox(options);
+      return;
+    }
+    if (started.started && target) followExport(target.id);
+  };
+
+  /** Pills main keeps for a window until its page takes them (`app.takeNotice`). */
+  const pendingNotices = new Map<number, { message: string; done: boolean }>();
+
+  /**
+   * The first document window once its page has loaded: the reinstall
+   * sheet is attached to it, over the window's own skeleton.
+   */
+  const firstWindow = async (): Promise<BrowserWindow | null> => {
+    for (let i = 0; i < 100 && !windows.latest(); i += 1)
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    const window = windows.latest();
+    if (window?.webContents.isLoading())
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          window.webContents.off("did-finish-load", done);
+          resolve();
+        };
+        const timer = setTimeout(done, 10_000);
+        window.webContents.once("did-finish-load", done);
+      });
+    return window;
+  };
+
+  /** The reinstall sheet (UX §5.1), over the first window. */
+  const offerRestore = () =>
+    offerReinstallRestore({
+      // Asked over the first window, once its page is there.
+      foreignBackups: async (declined) => {
+        const found = await backups.foreignBackups(declined);
+        if (found) await firstWindow();
+        return found;
+      },
+      adopt: (paths) => backups.adopt(paths),
+      call: storage.call,
+      restore: (paths) =>
+        backups.exclusiveRestore(() =>
+          restoreFromBackup(paths, {
+            fs: nodeFileOpsFs,
+            inspect: (name, bytes) => backupWorker.inspect(name, bytes),
+            call: storage.call,
+            now: () => Date.now(),
+            log: (event, fields) => diagnostics.log(event, fields),
+          }),
+        ),
+      folder: () => displayPath(backupFolder().path),
+      declined: () => prefs.backupAdoptDeclined(),
+      decline: (libraries) => void prefs.addBackupAdoptDeclined(libraries),
+      ask: async (question) => {
+        const parent = await firstWindow();
+        const options: Electron.MessageBoxOptions = {
+          type: "question",
+          message: question.message,
+          detail: question.detail,
+          buttons: [question.restore, question.decline],
+          defaultId: 0,
+          cancelId: 1,
+        };
+        const { response } = parent
+          ? await dialog.showMessageBox(parent, options)
+          : await dialog.showMessageBox(options);
+        return response === 0;
+      },
+      partlyFailed: async (message, detail) => {
+        const parent = await firstWindow();
+        const options: Electron.MessageBoxOptions = {
+          type: "warning",
+          message,
+          detail,
+          buttons: ["Show Files", "OK"],
+          defaultId: 1,
+          cancelId: 1,
+        };
+        const { response } = parent
+          ? await dialog.showMessageBox(parent, options)
+          : await dialog.showMessageBox(options);
+        if (response !== 0) return;
+        diagnostics.log("folder_revealed");
+        if (!testHooks?.externalOpenLogOnly)
+          void shell.openPath(backupFolder().path);
+      },
+      notice: (message) => {
+        const window = windows.latest();
+        if (!window) return;
+        pendingNotices.set(window.id, { message, done: true });
+        window.webContents.send("app.notice", {});
+      },
+      day: (at) => shortDate(at),
+      log: (event, fields) => diagnostics.log(event, fields),
+    });
+
+  /** The window File › Export All… started the running export from. */
+  let exportWindowId: number | null = null;
+
+  /**
+   * Sends this export's progress to one window, 4 times a second, then its
+   * result; stops when that export ends or another one starts.
+   */
+  const followExport = (windowId: number) => {
+    const exportId = exportAll.status().id;
+    exportWindowId = windowId;
+    const send = () => {
+      const { id, ...state } = exportAll.status();
+      if (id !== exportId) return false;
+      windows.get(windowId)?.webContents.send("app.exportProgress", {
+        ...state,
+        folder: state.folder === null ? null : displayPath(state.folder),
+      });
+      return state.running;
+    };
+    send();
+    const timer = setInterval(() => {
+      if (!send() || !windows.get(windowId)) clearInterval(timer);
+    }, 250);
+  };
 
   const files = createFileOps(
     electronFileOpsDeps(
@@ -305,10 +619,70 @@ function start(): void {
       (windowId) => windows.get(windowId) ?? undefined,
     ),
   );
+  // Sharing (P4.4a): owner calls through `net.fetch`, secrets sealed with
+  // `safeStorage`, consent in a modal window main owns.
+  const sealer = createSealer(
+    (testHooks?.testSecrets && testSafeStorage) || safeStorage,
+    process.platform,
+  );
+  const shareService = createShareService({
+    fetch: (url, init) => net.fetch(url, init),
+    call: storage.call,
+    sealer,
+    // Unused while sharing is off (no complete pair): every call is refused.
+    server: SHARE_ENDPOINT?.server ?? SYNC_URL,
+    linkHost: SHARE_ENDPOINT?.linkHost ?? DEFAULT_SHARE_HOST,
+    schema: SHARE_CLIENT_SCHEMA,
+    log: (event, fields) => diagnostics.log(event, fields),
+  });
+  const consent = new ConsentBroker();
+  const sharing = {
+    consent,
+    handlers: createShareHandlers({
+      registry,
+      call: storage.call,
+      service: shareService,
+      enabled: SHARING,
+      protection: () => sealer.protection(),
+      askConsent: createAskConsent({
+        appPath,
+        broker: consent,
+        parentOf: (windowId) => windows.get(windowId) ?? null,
+        forget: (windowId) => handlers.forgetWindow(windowId),
+      }),
+      askPrompt: async (windowId, prompt) => {
+        const parent = windows.get(windowId);
+        const options = {
+          type: "question" as const,
+          message: prompt.message,
+          detail: prompt.detail,
+          buttons: prompt.buttons,
+          defaultId: prompt.defaultId ?? prompt.buttons.length - 1,
+          cancelId: prompt.buttons.length - 1,
+          noLink: true,
+        };
+        const answer = parent
+          ? await dialog.showMessageBox(parent, options)
+          : await dialog.showMessageBox(options);
+        return answer.response;
+      },
+      notifyStopped: (docId) => {
+        const holder = registry.holder(docId);
+        if (holder !== undefined)
+          windows.get(holder)?.webContents.send("share.stopped", { docId });
+      },
+      log: (event, fields) => diagnostics.log(event, fields),
+    }),
+  };
+
   const handlers = createDocHandlers({
     registry,
     remoteImages: remoteImageGrants,
     exemptAuthority: testHooks?.remoteImagesAllowHost,
+    sharing,
+    shareHost: SHARE_ENDPOINT?.linkHost,
+    beforeLibrary: (windowId, channel, args) =>
+      sharing.handlers.beforeLibrary(windowId, channel, args),
     files,
     call: storage.call,
     focusWindow: (windowId) => windows.focus(windowId),
@@ -329,6 +703,49 @@ function start(): void {
       openSettings: (pane) => settingsWindow.open(pane),
       openWhatsNew: () => whatsNewWindow.open(),
       log: (event) => diagnostics.log(event),
+      backups,
+      backupFolder,
+      setBackupFolder: (path) =>
+        prefs.setBackupFolder(path === defaultBackupDir() ? null : path),
+      pickFolder: async (current) => {
+        const options: Electron.OpenDialogOptions = {
+          title: "Choose a Backup Folder",
+          buttonLabel: "Choose",
+          defaultPath: current,
+          properties: ["openDirectory", "createDirectory"],
+        };
+        const parent = settingsWindow.get();
+        const result =
+          parent && !parent.isDestroyed()
+            ? await dialog.showOpenDialog(parent, options)
+            : await dialog.showOpenDialog(options);
+        return result.canceled ? null : (result.filePaths[0] ?? null);
+      },
+      pickBackupFiles: async (folder) => {
+        const options: Electron.OpenDialogOptions = {
+          title: "Restore from Backup",
+          buttonLabel: "Restore",
+          defaultPath: folder,
+          properties: ["openFile", "multiSelections"],
+          filters: [{ name: "TinyDocy backup", extensions: ["tinydoc"] }],
+        };
+        const parent = settingsWindow.get();
+        const result =
+          parent && !parent.isDestroyed()
+            ? await dialog.showOpenDialog(parent, options)
+            : await dialog.showOpenDialog(options);
+        return result.canceled ? null : result.filePaths;
+      },
+      exports: exportAll,
+      pickExportFolder: () => pickExportFolder(settingsWindow.get()),
+      restore: (paths) =>
+        restoreFromBackup(paths, {
+          fs: nodeFileOpsFs,
+          inspect: (name, bytes) => backupWorker.inspect(name, bytes),
+          call: storage.call,
+          now: () => Date.now(),
+          log: (event, fields) => diagnostics.log(event, fields),
+        }),
     }),
     updates: {
       status: () => requireUpdates().status(),
@@ -369,6 +786,59 @@ function start(): void {
       return outcome === "opened" || outcome === "focused";
     },
     log: (event, fields) => diagnostics.log(event, fields),
+    onContentWrite: () => backups.noteChange(),
+    onboardingOff: testHooks?.onboardingOff === true,
+    appVersion: () => app.getVersion(),
+    ...(testHooks?.notesVersions
+      ? { notesVersions: () => testHooks?.notesVersions ?? [] }
+      : {}),
+    takeNotice: (windowId) => {
+      const notice = pendingNotices.get(windowId) ?? null;
+      pendingNotices.delete(windowId);
+      return notice;
+    },
+    // Only the window the export was started from (File › Export All…).
+    windowExport: {
+      cancel: (windowId) => {
+        if (windowId === exportWindowId) exportAll.cancel();
+      },
+      show: async (windowId) => {
+        if (windowId !== exportWindowId) return false;
+        const { folder } = exportAll.status();
+        if (!folder) return false;
+        diagnostics.log("reveal", { target: "export_all" });
+        if (!testHooks?.externalOpenLogOnly) shell.showItemInFolder(folder);
+        return true;
+      },
+    },
+    backupHealth,
+    revealBackup: async (windowId, docId) => {
+      const found = await backups.mirrorDoc(docId);
+      if (found.gone) return "gone";
+      if (found.path) {
+        diagnostics.log("reveal", { target: "backup" });
+        if (!testHooks?.externalOpenLogOnly) shell.showItemInFolder(found.path);
+        return "shown";
+      }
+      // No file, but the folder is fine (one file failed): a plain pill.
+      if (!found.problem) return "failed";
+      // UX §5.6 "Backups failing": a sheet over the window.
+      const window = windows.get(windowId);
+      const options: Electron.MessageBoxOptions = {
+        type: "info",
+        message: `“${found.title || "Untitled"}” has no backup file yet.`,
+        detail: "Backups aren't being written right now.",
+        buttons: ["Open Settings", "OK"],
+        defaultId: 1,
+        cancelId: 1,
+      };
+      const { response } =
+        window && !window.isDestroyed()
+          ? await dialog.showMessageBox(window, options)
+          : await dialog.showMessageBox(options);
+      if (response === 0) settingsWindow.open("storage");
+      return "no_file";
+    },
     appFocused: isAppFocused,
     showDocument: (windowId, docId) => windows.setDoc(windowId, docId),
     sendRenameRequest: (windowId, request) => {
@@ -457,6 +927,15 @@ function start(): void {
         windows.focus(window.id);
         await files.offer(window.id, [intent.path]);
         window.webContents.send("import.requested", {});
+      } else if (intent.kind === "openShare" && SHARING) {
+        // Join (P4.5): confirm, check the link, record it, then open it.
+        const window = windows.latest() ?? windows.create(null);
+        windows.focus(window.id);
+        const joined = await sharing.handlers.join(
+          window.id,
+          fromDeepLink(intent.link),
+        );
+        if (joined.ok) await openDoc(joined.value.docId);
       } else focusOrCreate();
     }
   };
@@ -481,7 +960,11 @@ function start(): void {
       pending.push({ args, cwd });
       return { accepted: 0, routed: Promise.resolve() };
     }
-    const { intents, refused } = parseLaunchArgs(args, { cwd, isFile });
+    const { intents, refused } = parseLaunchArgs(args, {
+      cwd,
+      isFile,
+      shareHost: SHARE_ENDPOINT?.linkHost,
+    });
     if (refused > 0) diagnostics.log("argv_refused", { count: refused });
     diagnostics.log("argv_accepted", { count: intents.length });
     return {
@@ -518,6 +1001,8 @@ function start(): void {
     // Main owns quitting: hold it until every window flushed (or 3 s) and
     // the worker checkpointed (or 2 s). Re-entrant calls are ignored.
     event.preventDefault();
+    backups.stop();
+    exportAll.cancel();
     void quit.quit();
   });
 
@@ -541,6 +1026,9 @@ function start(): void {
 
   app.whenReady().then(async () => {
     diagnostics.log("app_ready");
+    // The flag is on but sharing has no server and link host to pair.
+    if (SHARING_FLAG && !SHARE_ENDPOINT)
+      diagnostics.log("share_endpoint_missing");
     installAppProtocol({
       rendererDir: join(appPath, "renderer"),
       assetsDir: join(libraryDir(), ASSETS_DIR),
@@ -571,6 +1059,7 @@ function start(): void {
     installIpc(handlers, {
       windows,
       isSettings: (windowId) => settingsWindow.isOurs(windowId),
+      isConsent: (windowId) => consent.isConsentWindow(windowId),
     });
     updates = createUpdates({
       prefs: () => prefs.get().updates,
@@ -589,10 +1078,29 @@ function start(): void {
     // Checks start once the channel preference is known.
     void storageReady
       .then(() => prefs.load())
+      // UX §5.1: offer another library's backups before this library's
+      // first pass claims the folder (its date is still theirs then).
+      .then(() => (libraryReadOnly ? false : offerRestore()))
+      .catch((error: unknown) => {
+        diagnostics.log("reinstall_failed", {
+          name: error instanceof Error ? error.name : "?",
+        });
+        return false;
+      })
+      .then(() => backups.start())
       .catch(() => undefined)
       .then(() => {
         if (!testHooks?.updateManualOnly) updates?.start();
       });
+    // A share left pending by a quit or crash is never published (plan
+    // §5.4): stop it on the server and forget it.
+    if (SHARING)
+      void storageReady
+        .then(() => shareService.recoverPending())
+        .then((count) => {
+          if (count > 0) diagnostics.log("share_pending_recovered", { count });
+        })
+        .catch(() => diagnostics.log("share_pending_recovery_failed"));
     if (app.isPackaged && process.platform === "win32")
       // `"…\TinyDocy.exe" -- "%1"`: the link is always last and after
       // `--`, so it can never be read as a switch (SEC-001).

@@ -30,6 +30,7 @@ import {
 import type { OpenTarget } from "@/lib/library/library-keys";
 import { compareManual } from "@/lib/library/list-rows";
 import type { LibraryPlace } from "@/lib/library/list-view";
+import { restoreTrashedItems } from "@/lib/library/restore-trashed";
 import {
   entryTitle,
   itemKey,
@@ -85,6 +86,18 @@ export interface LibraryFileActions {
   openSnapshots?(id: string): void;
   /** Version History…: the document's saved versions (P4.8). */
   openVersions?(id: string): void;
+  /**
+   * Copy Link to Document (search-linking §4.2): offered only by a host
+   * whose editors follow document links (desktop today; the web library
+   * once it has a link host).
+   */
+  copyDocumentLink?(id: string): void;
+  /**
+   * Show in Finder for a document (UX §5.6): its readable backup file.
+   * `label` is the OS's own name for it (Show in Finder / File Explorer /
+   * Files).
+   */
+  revealBackup?: { label: string; run(id: string): void };
 }
 
 export const RECENT_DESTINATIONS = 3;
@@ -567,49 +580,7 @@ export function LibraryProvider({
         );
       },
       restoreTrashed(items) {
-        const docs = items.filter((item) => item.kind === "doc");
-        const folders = items.filter((item) => item.kind === "folder");
-        void (async () => {
-          const docResults =
-            docs.length > 0
-              ? ((await index.restore(
-                  docs.map((doc) => ({ id: doc.id, title: doc.title })),
-                )) ?? {})
-              : {};
-          const folderResults = await Promise.all(
-            folders.map((folder) => index.restoreFolder(folder.id)),
-          );
-          const restoredDocs = docs.filter(
-            (doc) => docResults[doc.id] === "restored",
-          );
-          const restoredFolders = folders.filter(
-            (_, at) =>
-              folderResults[at] === "restored" ||
-              folderResults[at] === "restored_to_root",
-          );
-          const count = restoredDocs.length + restoredFolders.length;
-          if (count === 0) {
-            announce("Couldn't restore that. It may have been deleted.");
-            return;
-          }
-          if (count > 1) {
-            announce(`Restored ${count} items.`);
-          } else if (restoredDocs.length === 1) {
-            const doc = restoredDocs[0];
-            const home = now().items.find((entry) => entry.id === doc.id);
-            const where = folderName(home?.folderId ?? null);
-            announce(`Restored ${quote(entryTitle(doc))} to ${where}.`);
-          } else {
-            const folder = restoredFolders[0];
-            const toRoot =
-              folderResults[folders.indexOf(folder)] === "restored_to_root";
-            announce(
-              toRoot
-                ? `Restored ${quote(folder.name)} to Library because its folder was deleted.`
-                : `Restored ${quote(folder.name)} to ${folderName(folder.parentId)}.`,
-            );
-          }
-        })();
+        void restoreTrashedItems(index, items).then(announce);
       },
       toggleTags(open) {
         setTagsOpen((current) => open ?? !current);

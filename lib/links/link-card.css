@@ -355,8 +355,12 @@
   }
 }
 
-/* Directional arrows mirror in a right-to-left card. */
-.doc-link-card:dir(rtl) .doc-link-card-btn.is-primary svg,
-.doc-link-card:dir(rtl) .doc-link-card-item.is-directional svg {
+/*
+ * Directional arrows mirror in a right-to-left card. An ancestor's `dir`,
+ * not `:dir()`: CSS builds lower `:dir()` to a list of `:lang()`s, which
+ * would mirror by language instead of direction.
+ */
+[dir="rtl"] .doc-link-card .doc-link-card-btn.is-primary svg,
+[dir="rtl"] .doc-link-card .doc-link-card-item.is-directional svg {
   transform: scaleX(-1);
 }

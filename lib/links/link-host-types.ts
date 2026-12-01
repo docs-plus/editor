@@ -8,10 +8,17 @@
  * 60 B line is the editor's pass-through, nothing more).
  */
 import type { HyperlinkOptions } from "@docs.plus/extension-hyperlink";
+import type { AnyExtension } from "@tiptap/core";
 
 export type LinkHost = Partial<
   Pick<
     HyperlinkOptions,
     "isAllowedUri" | "navigate" | "linkIcon" | "popovers" | "hovercard"
   >
->;
+> & {
+  /**
+   * Extensions only library documents have (`docChip`, §4.2a C3), added
+   * after the editor's own; never Hyperlink options.
+   */
+  readonly extensions?: readonly AnyExtension[];
+};

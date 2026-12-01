@@ -1,0 +1,19 @@
+{
+  "find.close": "Close find",
+  "find.closeKey": "Close ({shortcut})",
+  "find.label": "Find in document",
+  "find.matchCase": "Match case",
+  "find.next": "Next match",
+  "find.nextKey": "Next match ({shortcut})",
+  "find.noResults": "No results",
+  "find.placeholder": "Find",
+  "find.position": "{current} of {total}",
+  "find.previous": "Previous match",
+  "find.previousKey": "Previous match ({shortcut})",
+  "find.replace": "Replace",
+  "find.replaceAll": "Replace all",
+  "find.replaceWith": "Replace with",
+  "find.replaced": "Replaced {count}",
+  "find.tooLarge": "Too large to replace",
+  "find.wholeWord": "Whole word"
+}

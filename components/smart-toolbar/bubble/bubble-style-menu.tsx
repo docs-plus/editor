@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dropdown-menu-trigger";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { editorActions } from "@/lib/editor-actions";
+import { t } from "@/lib/i18n/t-core";
 import { ChevronDownIcon } from "@/lib/icons";
 
 import { clearOfSelection } from "../color/clear-of-selection";
@@ -22,7 +23,8 @@ import {
 import { TypeIcon } from "../type-icon";
 import type { BubblePlacement } from "./bubble-rules";
 import {
-  STYLE_FACE_NAMES,
+  faceName,
+  faceWord,
   STYLE_FACES,
   type StyleFace,
   useStyleFace,
@@ -72,7 +74,7 @@ function widestFaceWord(host: HTMLElement): number {
   host.append(probe);
   let widest = 0;
   for (const face of STYLE_FACES) {
-    probe.textContent = face;
+    probe.textContent = faceWord(face);
     // `offsetWidth`, not the client rect: the panel scales in on show.
     widest = Math.max(widest, probe.offsetWidth);
   }
@@ -176,7 +178,9 @@ export function BubbleStyleMenu({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const wordWidth = useFaceWordWidth(wordRef);
   const face = useStyleFace(editor);
-  const name = STYLE_FACE_NAMES[face];
+  const name = faceName(face);
+  const word = faceWord(face);
+  const turnInto = t("menus.bubble.turnInto", "Turn into");
   const iconOnly = wordWidth !== null && wordWidth + FACE_CHROME > FACE_MAX;
   return (
     <DirectionProvider direction={direction}>
@@ -187,7 +191,7 @@ export function BubbleStyleMenu({
             <ToolbarButton
               type="button"
               aria-haspopup="menu"
-              tooltip="Turn into"
+              tooltip={turnInto}
               size="sm"
               className="st-bubble-style"
               data-face={face}
@@ -197,7 +201,7 @@ export function BubbleStyleMenu({
             />
           }
         >
-          <span className="sr-only">Turn into </span>
+          <span className="sr-only">{`${turnInto} `}</span>
           {iconOnly ? <FaceIcon face={face} /> : null}
           <span
             ref={wordRef}
@@ -205,16 +209,16 @@ export function BubbleStyleMenu({
             hidden={iconOnly}
             style={wordWidth === null ? undefined : { width: wordWidth }}
           >
-            {face}
+            {word}
           </span>
-          {iconOnly || name !== face ? (
+          {iconOnly || name !== word ? (
             <span className="sr-only">{name}</span>
           ) : null}
           <ChevronDownIcon className="size-3 opacity-60" aria-hidden="true" />
         </DropdownMenuTrigger>
         <Content
           finalFocus={menu.finalFocus}
-          label="Turn into"
+          label={turnInto}
           side={placement}
           // With no room away from the text Base UI flips the menu toward
           // it: then it goes past the selection's lines, never over them,

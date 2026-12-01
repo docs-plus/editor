@@ -191,6 +191,8 @@ function InlineDocRow({
 }
 
 export interface LibrarySidebarProps {
+  /** The landmark's name: "Files" on desktop, "My documents" on the web. */
+  label?: string;
   /** Rows the host adds under Search, such as the Playground. */
   header?: ReactNode;
   /** The list shown in the main area, for `aria-current`. */
@@ -200,6 +202,7 @@ export interface LibrarySidebarProps {
 }
 
 export function LibrarySidebar({
+  label = "Files",
   header,
   currentPlace = null,
   footer,
@@ -222,7 +225,7 @@ export function LibrarySidebar({
   return (
     <nav
       className="lib-sidebar"
-      aria-label="Files"
+      aria-label={label}
       data-region=""
       onBlur={(event) => {
         // Focus left the sidebar: new documents go to the root again.
