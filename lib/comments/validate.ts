@@ -430,7 +430,7 @@ export function collectCommentChanges(
     (struct): struct is Y.Item => struct instanceof Y.Item,
   );
   const rootOfType = createTypeRootLookup();
-  const placeOf = createRootResolver(items, document, rootOfType);
+  const placeOf = createRootResolver(structs, document, rootOfType);
   const changes = emptyCommentChanges();
   for (const item of items) noteCommentItem(changes, item, placeOf(item));
   forEachNewlyDeleted(ds, document, rootOfType, (item, root) => {

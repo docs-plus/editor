@@ -1172,3 +1172,148 @@ describe("the value sweep leaves client-shaped values alone", () => {
     expect(tally).toMatchObject({ threads: 0, messages: 0, bytes: 0 });
   });
 });
+
+/**
+ * Review probes (forge, forge2, gap): the resolver used the update's own
+ * copy of a struct Yjs never integrates (a duplicate below the server's
+ * state, or one after a clock gap that stays pending and can be replaced),
+ * so a fake parent chain hid a real `comments` origin.
+ */
+describe("forged structs a hop must not trust (§7.3)", () => {
+  const A = 1001;
+  const B = 2002;
+  const Z = 3003;
+
+  /** The server holds a valid head at A:0. */
+  function headServer(): Y.Doc {
+    const doc = new Y.Doc();
+    doc.clientID = A;
+    comments(doc).set(`t:${T1}`, head());
+    return doc;
+  }
+
+  /** B overwrites the head (origin A:0, no parent encoded). */
+  function overwrite(server: Y.Doc, value: unknown): Uint8Array {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(server));
+    doc.clientID = B;
+    return updateOf(doc, () => comments(doc).set(`t:${T1}`, value as never));
+  }
+
+  /** A forged A:0 nested in Z:0, which the server lacks. */
+  function forgedA0(): Uint8Array {
+    const doc = new Y.Doc();
+    doc.clientID = Z;
+    const nested = new Y.Map<unknown>();
+    doc.getMap("anything").set("k", nested);
+    doc.clientID = A;
+    nested.set("x", "y");
+    const z = new Y.Doc();
+    z.clientID = Z;
+    z.getMap("anything").set("k", 1);
+    return Y.encodeStateAsUpdate(doc, Y.encodeStateVector(z));
+  }
+
+  const values: [string, () => unknown, string][] = [
+    [
+      "a 200 KB record",
+      () => ({ evil: "x".repeat(200_000) }),
+      "schema_rejected:",
+    ],
+    ["a Y.Text", () => new Y.Text("hi"), "schema_rejected:content_type"],
+    [
+      "another author's head",
+      () => head({ au: { ...ALICE, id: "E".repeat(22) } }),
+      "schema_rejected:head_overwrite",
+    ],
+  ];
+
+  for (const [what, make, refused] of values)
+    it(`resolves a duplicate below the server's state from the server: ${what}`, () => {
+      const server = headServer();
+      const attack = Y.mergeUpdates([forgedA0(), overwrite(server, make())]);
+      expect(verdict(attack, server, "on").startsWith(refused)).toBe(true);
+      // The other modes refuse it too (some earlier, by their own rule).
+      for (const mode of ["readonly", "off"] as const)
+        expect(verdict(attack, server, mode)).toStartWith("schema_rejected:");
+    });
+
+  it("never counts a duplicate struct as a write", () => {
+    const server = headServer();
+    // A different A:0 under the same key: Yjs keeps the server's own.
+    const forged = new Y.Doc();
+    forged.clientID = A;
+    const update = updateOf(forged, () =>
+      comments(forged).set(`t:${T1}`, new Y.Text("forged")),
+    );
+    expect(verdict(update, server)).toBe("ok");
+    Y.applyUpdate(server, update);
+    expect(comments(server).get(`t:${T1}`)).toEqual(head());
+  });
+
+  it("refuses an origin hop through a struct after a clock gap", () => {
+    const server = new Y.Doc();
+    server.getXmlFragment("default").insert(0, [new Y.XmlElement("heading")]);
+    // The honest client A: five structs of typing, then a head at A:5.
+    const honest = new Y.Doc();
+    Y.applyUpdate(honest, Y.encodeStateAsUpdate(server));
+    honest.clientID = A;
+    const before = Y.encodeStateVector(honest);
+    const paragraph = new Y.XmlElement("paragraph");
+    const text = new Y.XmlText();
+    honest.getXmlFragment("default").insert(1, [paragraph]);
+    paragraph.insert(0, [text]);
+    text.insert(0, "abc");
+    comments(honest).set(`t:${T1}`, head());
+    const headClock = (comments(honest)._map.get(`t:${T1}`) as Y.Item).id.clock;
+    const honestUpdate = Y.encodeStateAsUpdate(honest, before);
+    // B overwrites that head, origin A:5…
+    const writer = new Y.Doc();
+    Y.applyUpdate(writer, Y.encodeStateAsUpdate(honest));
+    writer.clientID = B;
+    const overwriteUpdate = updateOf(writer, () =>
+      comments(writer).set(`t:${T1}`, new Y.Text("x")),
+    );
+    // …sent with a forged A:5 (nested in Z:0) ahead of A's real structs.
+    const forged = new Y.Doc();
+    forged.clientID = Z;
+    const nested = new Y.Map<unknown>();
+    forged.getMap("anything").set("k", nested);
+    forged.clientID = A;
+    for (let index = 0; index <= headClock; index++)
+      nested.set(`x${index}`, index);
+    const encoder = encoding.createEncoder();
+    encoding.writeVarUint(encoder, 2);
+    for (const [client, clock] of [
+      [Z, 1],
+      [A, headClock],
+    ]) {
+      encoding.writeVarUint(encoder, client);
+      encoding.writeVarUint(encoder, clock);
+    }
+    const forgedA = Y.diffUpdate(
+      Y.encodeStateAsUpdate(forged),
+      encoding.toUint8Array(encoder),
+    );
+    const attack = Y.mergeUpdates([forgedA, overwriteUpdate]);
+    for (const mode of ["on", "readonly", "off"] as const)
+      expect(verdict(attack, server, mode)).toBe(
+        "comments_unresolved:unresolved",
+      );
+    // The honest update alone is a valid head.
+    expect(verdict(honestUpdate, server)).toBe("ok");
+  });
+
+  it("still passes an attribute on a new block after an unsynced one (parent hop)", () => {
+    const { server, client } = pair();
+    const fragment = client.getXmlFragment("default");
+    fragment.insert(1, [new Y.XmlElement("paragraph")]);
+    // The block above never reached the server: what follows has a gap.
+    const lost = Y.encodeStateVector(client);
+    const next = new Y.XmlElement("paragraph");
+    next.setAttribute("textAlign", "left");
+    fragment.insert(2, [next]);
+    const update = Y.encodeStateAsUpdate(client, lost);
+    expect(verdict(update, server, "off")).toBe("ok");
+  });
+});
