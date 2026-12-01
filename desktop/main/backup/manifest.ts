@@ -13,6 +13,8 @@
 import { assetHexOf, isSafeName } from "./names";
 
 const HEX64 = /^[0-9a-f]{64}$/;
+/** A library id (`meta.library_id`), as the manifest records it. */
+const LIBRARY_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const encoder = new TextEncoder();
 /** A string's size in UTF-8 (what the file and the read cap count). */
 const utf8Bytes = (text: string) => encoder.encode(text).byteLength;
@@ -77,7 +79,7 @@ export type MirrorManifest = {
    * Stems written for another library, never moved or deleted by this
    * one (until a restore adopts them, `adoptStems`).
    */
-  others: Set<string>;
+  others: Map<string, string>;
   /**
    * Image files in `assets/` this library wrote (hex → file name): the
    * only ones its cleanup may delete (image store §5.4 "Backup asset GC").
@@ -110,7 +112,7 @@ export function emptyManifest(): MirrorManifest {
     at: null,
     docs: new Map(),
     deleted: new Map(),
-    others: new Set(),
+    others: new Map(),
     assets: new Map(),
     otherAssets: new Set(),
     docRefs: new Map(),
@@ -168,9 +170,17 @@ export function parseManifest(text: string | null): MirrorManifest {
   }
   for (const [stem, at] of Object.entries(recordOf(root.deleted)))
     if (isMirrorStem(stem) && isTime(at)) manifest.deleted.set(stem, at);
-  if (Array.isArray(root.others))
+  // stem → the library that wrote it ("" when not known: an older build).
+  if (Array.isArray(root.others)) {
     for (const stem of root.others)
-      if (isMirrorStem(stem)) manifest.others.add(stem);
+      if (isMirrorStem(stem)) manifest.others.set(stem, "");
+  } else
+    for (const [stem, origin] of Object.entries(recordOf(root.others)))
+      if (isMirrorStem(stem))
+        manifest.others.set(
+          stem,
+          typeof origin === "string" && LIBRARY_ID.test(origin) ? origin : "",
+        );
   // Stored as hex → extension (the file is `<hex>.<ext>`).
   for (const [hex, ext] of Object.entries(recordOf(root.assets))) {
     const name = `${hex}.${String(ext)}`;
@@ -215,7 +225,7 @@ function manifestJson(manifest: MirrorManifest): string {
     at: manifest.at,
     docs: Object.fromEntries(manifest.docs),
     deleted: Object.fromEntries(manifest.deleted),
-    others: [...manifest.others],
+    others: Object.fromEntries(manifest.others),
     gcAt: manifest.gcAt,
     imageTracking: tracking,
     ...(tracking
@@ -305,7 +315,10 @@ export function claimManifest(
   libraryId: string,
 ): boolean {
   if (manifest.library === libraryId) return false;
-  for (const entry of manifest.docs.values()) manifest.others.add(entry.stem);
+  // Stamped with the library that wrote them, so a reinstall's answer to
+  // "restore these?" sticks after this library claims the folder.
+  for (const entry of manifest.docs.values())
+    manifest.others.set(entry.stem, manifest.library ?? "");
   // Images the old library wrote are never this one's to delete.
   for (const hex of manifest.assets.keys()) manifest.otherAssets.add(hex);
   manifest.assets.clear();

@@ -137,6 +137,8 @@ export type DocHandlerDeps = {
   appFocused?: () => boolean;
   /** The clock of the library budget (tests pass their own). */
   now?: () => number;
+  /** A pill main kept for a window (`app.takeNotice`), taken once. */
+  takeNotice?: (windowId: number) => { message: string; done: boolean } | null;
   /** File › Export All… from a document window: Cancel and Show in Finder. */
   windowExport?: {
     cancel: (windowId: number) => void;
@@ -830,6 +832,10 @@ function createRawHandlers(
               outcome: (await deps.revealBackup?.(windowId, docId)) ?? "gone",
             }))
           : fail("library_unavailable"),
+    ),
+
+    "app.takeNotice": typed("app.takeNotice", async (windowId) =>
+      ok(deps.takeNotice?.(windowId) ?? null),
     ),
 
     "app.exportCancel": typed("app.exportCancel", async (windowId) => {

@@ -335,6 +335,57 @@ export function lineageStatus(
   return Number(row.trashed) === 0 ? "live" : "trashed";
 }
 
+/** Every document of a lineage, live or in the Trash. */
+export function lineageIds(db: SqliteDriver, lineage: string): string[] {
+  requireUuid(lineage, "lineage");
+  return db
+    .prepare("SELECT id FROM docs WHERE lineage = ?")
+    .all(lineage)
+    .map((row) => String(row.id));
+}
+
+/** Outline anchors an import gives headings that have none: not content. */
+const ANCHOR_ATTRS = new Set(["id", "data-toc-id"]);
+
+/** A node's content as text: names, attributes (sorted, no anchors), text and marks. */
+function contentOf(node: Y.XmlElement | Y.XmlFragment | Y.XmlText): string {
+  if (node instanceof Y.XmlText) return JSON.stringify(node.toDelta());
+  const children = node
+    .toArray()
+    .map((child) =>
+      child instanceof Y.XmlHook ? "" : contentOf(child as Y.XmlElement),
+    )
+    .join("");
+  if (!(node instanceof Y.XmlElement)) return children;
+  const attrs = Object.entries(node.getAttributes())
+    .filter(([key]) => !ANCHOR_ATTRS.has(key))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `<${node.nodeName}${JSON.stringify(attrs)}>${children}</>`;
+}
+
+/**
+ * Whether two states have the same content. Not the same history: a
+ * restore imports a file as a fresh document, so its copy never shares the
+ * file's Yjs ids (nor, for a heading that had none, its outline anchor).
+ * An unreadable state matches nothing.
+ */
+export function sameContent(a: Uint8Array, b: Uint8Array): boolean {
+  const read = (state: Uint8Array) => {
+    const doc = new Y.Doc();
+    try {
+      Y.applyUpdate(doc, state);
+      return contentOf(doc.getXmlFragment("default"));
+    } finally {
+      doc.destroy();
+    }
+  };
+  try {
+    return read(a) === read(b);
+  } catch {
+    return false;
+  }
+}
+
 /** What a `.tinydoc` export's header carries for a document (S8). */
 export function docIdentity(
   db: SqliteDriver,

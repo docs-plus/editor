@@ -305,13 +305,14 @@ export async function runMirror(
     // Files a restore brought back: their documents are written under new
     // stems, so the old files go to `Deleted/` (a restore never leaves two
     // current copies of one document in the folder).
+    const origins = new Map(manifest.others);
     for (const stem of adoptStems(manifest, adopt)) {
       try {
         await moveToDeleted(fs, folder, stem);
         manifest.deleted.set(stem, deps.now());
       } catch (error) {
         if (folderProblemOf(error) === "unsafe") throw error;
-        manifest.others.add(stem);
+        manifest.others.set(stem, origins.get(stem) ?? "");
         failed += 1;
       }
       unsaved += 1;
@@ -328,7 +329,11 @@ export async function runMirror(
     const owners = new Map<string, string>();
     for (const [id, entry] of manifest.docs)
       owners.set(nameKey(entry.stem), id);
-    for (const stem of manifest.others) owners.set(nameKey(stem), "");
+    // Another library's stems are never this one's. This library's own
+    // former stems (a shared folder another computer claimed meanwhile)
+    // are taken back by the documents that write them again.
+    for (const [stem, origin] of manifest.others)
+      if (origin !== deps.libraryId) owners.set(nameKey(stem), "");
     const stemFor = (title: string, id: string) => {
       const short = mirrorStem(title, id);
       const owner = owners.get(nameKey(short));
@@ -431,6 +436,10 @@ export async function runMirror(
           if (folderProblemOf(error) === "unsafe") throw error;
           failed += 1;
         }
+      if (manifest.others.get(stem) === deps.libraryId) {
+        manifest.others.delete(stem);
+        unsaved += 1;
+      }
       manifest.docs.set(id, {
         stem,
         modifiedAt: doc.modifiedAt,

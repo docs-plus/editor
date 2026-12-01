@@ -89,6 +89,20 @@ export type BackupsDeps = {
 
 export type Backups = ReturnType<typeof createBackups>;
 
+/**
+ * Current backup files another library wrote in this folder (a reinstall,
+ * or a folder another computer also uses): what the reinstall sheet offers
+ * to restore (UX §5.1).
+ */
+export type ForeignBackups = {
+  /** The other libraries' ids, for remembering "Start Empty" / "Not Now". */
+  libraries: string[];
+  /** When that library last brought the folder up to date, if known. */
+  at: number | null;
+  /** Its `.tinydoc` files still in the folder (absolute paths). */
+  files: string[];
+};
+
 /** One document's readable file (Show in Finder, UX §5.6). */
 export type DocBackup = {
   /** The `.md` (else the `.tinydoc`) in the backup folder, or null. */
@@ -135,6 +149,8 @@ export function createBackups(deps: BackupsDeps) {
   let releaseRequested = false;
   /** Restores reading from the folder now: passes move nothing meanwhile. */
   let movesPaused = 0;
+  /** A restore (Settings or the reinstall sheet) is running. */
+  let restoring = false;
   /** A pause began at some point during the running pass. */
   let pausedDuring = false;
   /** Stems in the folder a restore just brought back (adopted next pass). */
@@ -324,6 +340,55 @@ export function createBackups(deps: BackupsDeps) {
     },
 
     /**
+     * Backups another library wrote here that this one hasn't adopted
+     * (UX §5.1 reinstall): read before this library's first pass claims
+     * the manifest, so their date is still the old library's. Null when
+     * there are none.
+     */
+    async foreignBackups(
+      declined: readonly string[] = [],
+    ): Promise<ForeignBackups | null> {
+      while (running) await running.catch(() => undefined);
+      const libraryId = deps.libraryId();
+      if (libraryId === null) return null;
+      const folder = deps.folder();
+      const manifest = await readManifest(deps.fs, folder);
+      if (!manifest.found) return null;
+      const theirs = manifest.library !== libraryId;
+      // Each stem with the library that wrote it ("unknown" for an older
+      // build's record). This library's own and declined ones are left out.
+      const candidates: Array<[string, string]> = [
+        ...(theirs
+          ? [...manifest.docs.values()].map((entry): [string, string] => [
+              entry.stem,
+              manifest.library ?? "unknown",
+            ])
+          : []),
+        ...[...manifest.others].map(([stem, origin]): [string, string] => [
+          stem,
+          origin || "unknown",
+        ]),
+      ].filter(
+        ([, origin]) => origin !== libraryId && !declined.includes(origin),
+      );
+      const files: string[] = [];
+      const libraries = new Set<string>();
+      for (const [stem, origin] of candidates) {
+        const path = childPath(folder, `${stem}.tinydoc`);
+        if ((await deps.fs.kind(path).catch(() => "missing")) !== "other")
+          continue;
+        files.push(path);
+        libraries.add(origin);
+      }
+      if (files.length === 0) return null;
+      return {
+        libraries: [...libraries],
+        at: theirs ? manifest.at : null,
+        files,
+      };
+    },
+
+    /**
      * Show in Finder for one document (UX §5.6): its readable file, after
      * mirroring that one document now if it has none yet ("no mirror
      * yet"). Runs between passes, never beside one. `path` is the `.md`
@@ -399,6 +464,29 @@ export function createBackups(deps: BackupsDeps) {
         return await work();
       } finally {
         movesPaused -= 1;
+      }
+    },
+
+    /** A restore is running (Settings refuses a second one before its picker). */
+    restoreBusy(): boolean {
+      return restoring;
+    },
+
+    /**
+     * One restore at a time, whichever starts it (Settings or the
+     * reinstall sheet), with file moves paused while it reads. Refused
+     * (`rate_limited`) while another runs.
+     */
+    async exclusiveRestore<T>(work: () => Promise<T>): Promise<T> {
+      if (restoring)
+        throw Object.assign(new Error("a restore is running"), {
+          code: "rate_limited",
+        });
+      restoring = true;
+      try {
+        return await this.withMovesPaused(work);
+      } finally {
+        restoring = false;
       }
     },
 

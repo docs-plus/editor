@@ -98,13 +98,14 @@ export function createSettingsServices(deps: {
   /** Restores the picked files (`backup/restore.ts`). */
   restore: (
     paths: readonly string[],
-  ) => Promise<RestoreReport & { restoredPaths: string[] }>;
+  ) => Promise<
+    RestoreReport & { restoredPaths: string[]; presentPaths: string[] }
+  >;
   exports: ExportAll;
   /** Main's native folder picker for Export all…; null when cancelled. */
   pickExportFolder: () => Promise<string | null>;
 }): SettingsDeps {
   const { call } = deps;
-  let restoring = false;
   return {
     getPrefs: () => deps.prefs.get(),
     setPrefs: (patch) => deps.prefs.set(patch),
@@ -165,26 +166,23 @@ export function createSettingsServices(deps: {
       return { changed: picked !== current.path, problem: null };
     },
     restoreFromBackup: async () => {
-      // One at a time: a second request while one runs is refused.
-      if (restoring)
+      // One restore at a time, Settings' or the reinstall sheet's.
+      if (deps.backups.restoreBusy())
         throw Object.assign(new Error("busy"), { code: "rate_limited" });
-      restoring = true;
-      try {
-        // Paused from before the picker opens until the restore ends, so no
-        // pass moves a file the person is about to pick.
-        return await deps.backups.withMovesPaused(async () => {
-          const { path } = deps.backupFolder();
-          const paths = await deps.pickBackupFiles(path);
-          if (!paths || paths.length === 0) return { picked: false } as const;
-          const { restoredPaths, ...report } = await deps.restore(paths);
-          // Files restored from the backup folder itself are adopted: their
-          // old copies move to Deleted/ (no two current copies).
-          deps.backups.adopt(restoredPaths);
-          return { picked: true as const, ...report };
-        });
-      } finally {
-        restoring = false;
-      }
+      // Paused from before the picker opens until the restore ends, so no
+      // pass moves a file the person is about to pick.
+      return await deps.backups.exclusiveRestore(async () => {
+        const { path } = deps.backupFolder();
+        const paths = await deps.pickBackupFiles(path);
+        if (!paths || paths.length === 0) return { picked: false } as const;
+        const { restoredPaths, presentPaths, ...report } =
+          await deps.restore(paths);
+        // Files restored from the backup folder itself are adopted: their
+        // old copies move to Deleted/ (no two current copies). A file already
+        // here is adopted only when the library has everything in it.
+        deps.backups.adopt([...restoredPaths, ...presentPaths]);
+        return { picked: true as const, ...report };
+      });
     },
     exportAll: () =>
       startExportAll({

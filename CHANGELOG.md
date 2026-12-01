@@ -9,6 +9,30 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: the reinstall restore sheet
+
+#### Added
+
+- **Reinstall restore (desktop, UX §5.1):** when a new or emptied
+  library finds another library's backups in the backup folder, a sheet
+  asks "Restore your documents from the 12 Nov backup?" [Restore]
+  [Start Empty]; a library with documents is asked whether to add the
+  other library's documents [Restore] [Not Now]. Restore uses Restore
+  from backup's pipeline, adopts the restored files and those whose
+  document the library already has with the same content (old copies
+  move to `Deleted/`; a different copy, such as a newer one from another
+  computer, stays) and says "Restored 214 documents from the 12 Nov backup."
+  in a pill, or which files couldn't be read in a sheet with Show Files.
+  The answer is remembered for that other library.
+
+#### Fixed
+
+- A desktop window whose remembered document is gone (deleted, or an
+  old id after a reinstall) now falls back to Recent quietly instead of
+  saying "Couldn't open that document."
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
 ### Web library backups UI: Export all and reminders (W7), dark
 
 #### Added

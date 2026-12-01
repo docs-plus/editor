@@ -63,6 +63,14 @@ export function useBackupsPill(chrome: WindowChrome | null | undefined): void {
   );
 }
 
+/** Pills main asks for (the reinstall restore's result, UX §5.1). */
+export function useMainNotices(chrome: WindowChrome | null | undefined): void {
+  useEffect(
+    () => chrome?.onNotice?.((message, done) => announce(message, { done })),
+    [chrome],
+  );
+}
+
 /** The ⚠ in the sidebar footer, with its popover. */
 export function BackupsHealth({
   chrome,

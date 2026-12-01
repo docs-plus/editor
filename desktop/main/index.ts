@@ -49,6 +49,7 @@ import {
   defaultBackupFolder,
 } from "./backup/names";
 import { nodeBackupFs } from "./backup/node-backup-fs";
+import { offerReinstallRestore } from "./backup/reinstall";
 import { restoreFromBackup } from "./backup/restore";
 import { createAskConsent } from "./consent-window";
 import {
@@ -61,7 +62,7 @@ import {
 import { diagnostics } from "./diagnostics";
 import { displayPath } from "./display-path";
 import { createDocHandlers, ownerOf } from "./doc-handlers";
-import { createFileOps } from "./file-ops";
+import { createFileOps, shortDate } from "./file-ops";
 import { electronFileOpsDeps } from "./file-ops-electron";
 import { createIndexFanout } from "./index-fanout";
 import { installIpc } from "./ipc";
@@ -246,6 +247,7 @@ function start(): void {
       void sharing.handlers.closeWindow(released).catch(() => undefined);
       files.forgetWindow(windowId);
       quit.forgetWindow(windowId);
+      pendingNotices.delete(windowId);
       if (quit.phase === "running")
         void storage
           .call("releaseOwner", { owner: ownerOf(windowId) })
@@ -491,6 +493,97 @@ function start(): void {
     if (started.started && target) followExport(target.id);
   };
 
+  /** Pills main keeps for a window until its page takes them (`app.takeNotice`). */
+  const pendingNotices = new Map<number, { message: string; done: boolean }>();
+
+  /**
+   * The first document window once its page has loaded: the reinstall
+   * sheet is attached to it, over the window's own skeleton.
+   */
+  const firstWindow = async (): Promise<BrowserWindow | null> => {
+    for (let i = 0; i < 100 && !windows.latest(); i += 1)
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    const window = windows.latest();
+    if (window?.webContents.isLoading())
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          window.webContents.off("did-finish-load", done);
+          resolve();
+        };
+        const timer = setTimeout(done, 10_000);
+        window.webContents.once("did-finish-load", done);
+      });
+    return window;
+  };
+
+  /** The reinstall sheet (UX §5.1), over the first window. */
+  const offerRestore = () =>
+    offerReinstallRestore({
+      // Asked over the first window, once its page is there.
+      foreignBackups: async (declined) => {
+        const found = await backups.foreignBackups(declined);
+        if (found) await firstWindow();
+        return found;
+      },
+      adopt: (paths) => backups.adopt(paths),
+      call: storage.call,
+      restore: (paths) =>
+        backups.exclusiveRestore(() =>
+          restoreFromBackup(paths, {
+            fs: nodeFileOpsFs,
+            inspect: (name, bytes) => backupWorker.inspect(name, bytes),
+            call: storage.call,
+            now: () => Date.now(),
+            log: (event, fields) => diagnostics.log(event, fields),
+          }),
+        ),
+      folder: () => displayPath(backupFolder().path),
+      declined: () => prefs.backupAdoptDeclined(),
+      decline: (libraries) => void prefs.addBackupAdoptDeclined(libraries),
+      ask: async (question) => {
+        const parent = await firstWindow();
+        const options: Electron.MessageBoxOptions = {
+          type: "question",
+          message: question.message,
+          detail: question.detail,
+          buttons: [question.restore, question.decline],
+          defaultId: 0,
+          cancelId: 1,
+        };
+        const { response } = parent
+          ? await dialog.showMessageBox(parent, options)
+          : await dialog.showMessageBox(options);
+        return response === 0;
+      },
+      partlyFailed: async (message, detail) => {
+        const parent = await firstWindow();
+        const options: Electron.MessageBoxOptions = {
+          type: "warning",
+          message,
+          detail,
+          buttons: ["Show Files", "OK"],
+          defaultId: 1,
+          cancelId: 1,
+        };
+        const { response } = parent
+          ? await dialog.showMessageBox(parent, options)
+          : await dialog.showMessageBox(options);
+        if (response !== 0) return;
+        diagnostics.log("folder_revealed");
+        if (!testHooks?.externalOpenLogOnly)
+          void shell.openPath(backupFolder().path);
+      },
+      notice: (message) => {
+        const window = windows.latest();
+        if (!window) return;
+        pendingNotices.set(window.id, { message, done: true });
+        window.webContents.send("app.notice", {});
+      },
+      day: (at) => shortDate(at),
+      log: (event, fields) => diagnostics.log(event, fields),
+    });
+
   /** The window File › Export All… started the running export from. */
   let exportWindowId: number | null = null;
 
@@ -699,6 +792,11 @@ function start(): void {
     ...(testHooks?.notesVersions
       ? { notesVersions: () => testHooks?.notesVersions ?? [] }
       : {}),
+    takeNotice: (windowId) => {
+      const notice = pendingNotices.get(windowId) ?? null;
+      pendingNotices.delete(windowId);
+      return notice;
+    },
     // Only the window the export was started from (File › Export All…).
     windowExport: {
       cancel: (windowId) => {
@@ -980,6 +1078,15 @@ function start(): void {
     // Checks start once the channel preference is known.
     void storageReady
       .then(() => prefs.load())
+      // UX §5.1: offer another library's backups before this library's
+      // first pass claims the folder (its date is still theirs then).
+      .then(() => (libraryReadOnly ? false : offerRestore()))
+      .catch((error: unknown) => {
+        diagnostics.log("reinstall_failed", {
+          name: error instanceof Error ? error.name : "?",
+        });
+        return false;
+      })
       .then(() => backups.start())
       .catch(() => undefined)
       .then(() => {

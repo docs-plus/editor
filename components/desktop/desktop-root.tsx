@@ -72,6 +72,18 @@ export function bridgeChrome(bridge: TinydocyBridge): WindowChrome {
     },
     onBackupsPill: (listener) => bridge.on("app.backupsPill", () => listener()),
     onExportProgress: (listener) => bridge.on("app.exportProgress", listener),
+    onNotice: (listener) => {
+      // Take what main kept now (the page may have started after the
+      // nudge), and again on each nudge.
+      const take = () => {
+        void bridge.invoke("app.takeNotice", {}).then((result) => {
+          if (result.ok && result.value)
+            listener(result.value.message, result.value.done);
+        });
+      };
+      take();
+      return bridge.on("app.notice", take);
+    },
     cancelExport: () => {
       void bridge.invoke("app.exportCancel", {});
     },

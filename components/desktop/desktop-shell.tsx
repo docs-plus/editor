@@ -75,7 +75,11 @@ import { subscribeChoices } from "@/lib/remembered-choice";
 import { isMac } from "@/lib/shortcuts";
 import { TEMPLATE_EVENT } from "@/lib/templates/events";
 
-import { BackupsHealth, useBackupsPill } from "./backups-health";
+import {
+  BackupsHealth,
+  useBackupsPill,
+  useMainNotices,
+} from "./backups-health";
 import { DesktopLinkedFrom } from "./desktop-linked-from";
 import type { DesktopLinks } from "./desktop-links";
 import { DesktopTitlebar } from "./desktop-titlebar";
@@ -370,7 +374,7 @@ export function DesktopShell(props: DesktopShellProps) {
    * what is on screen then.
    */
   const openDocument = useCallback(
-    async (id: string): Promise<OpenOutcome> => {
+    async (id: string, quiet = false): Promise<OpenOutcome> => {
       serial.current += 1;
       const mine = serial.current;
       // A document created a moment ago is written first (`index.create`
@@ -380,7 +384,9 @@ export function DesktopShell(props: DesktopShellProps) {
       if (!result.ok) {
         // `already_open`: main brought the window that has it forward.
         if (result.code === "already_open") return "already_open";
-        if (mine === serial.current) announce("Couldn't open that document.");
+        // Quiet only for one that is gone; any other failure is said.
+        if (mine === serial.current && !(quiet && result.code === "not_found"))
+          announce("Couldn't open that document.");
         return mine === serial.current ? "failed" : "superseded";
       }
       const imagesBlocked =
@@ -468,9 +474,11 @@ export function DesktopShell(props: DesktopShellProps) {
     void (async () => {
       const settled = () => cancelled || acted.current;
       if (onboarding?.firstRun && (await openPlayground(settled))) return;
+      // Tried on their own, so one that is gone (deleted, or a reinstall's
+      // old id) falls back quietly instead of saying it couldn't open.
       for (const id of new Set([initialDocId, readLastDoc()])) {
         if (settled()) return;
-        if (id && (await openDocument(id)) === "opened") return;
+        if (id && (await openDocument(id, true)) === "opened") return;
       }
       await loaded.catch(() => undefined);
       if (settled()) return;
@@ -1321,6 +1329,7 @@ function ShellLayout({
   }, [platform, title]);
 
   useBackupsPill(chrome);
+  useMainNotices(chrome);
 
   useNativeMenu(chrome, {
     hasDoc: view.kind === "doc",

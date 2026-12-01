@@ -13,10 +13,12 @@
 import {
   DEFAULT_PREFS,
   type DesktopPrefs,
+  MAX_DECLINED_LIBRARIES,
   type MainPrefs,
   mergePrefs,
   type PrefsPatch,
   parseBackupFolder,
+  parseDeclinedLibraries,
   parsePrefs,
 } from "../shared/prefs-contract";
 
@@ -112,6 +114,19 @@ export class PrefsStore {
 
   async setBackupsPillDay(day: string): Promise<void> {
     await this.setMain({ backupsPillDay: day });
+  }
+
+  /** The other libraries the reinstall sheet already offered. */
+  backupAdoptDeclined(): string[] {
+    return parseDeclinedLibraries(this.stored);
+  }
+
+  /** Adds `libraries` to that list (the oldest drop off past the cap). */
+  async addBackupAdoptDeclined(libraries: readonly string[]): Promise<void> {
+    const merged = [
+      ...new Set([...this.backupAdoptDeclined(), ...libraries]),
+    ].slice(-MAX_DECLINED_LIBRARIES);
+    await this.setMain({ backupAdoptDeclined: merged });
   }
 
   private async setMain(patch: MainPrefs): Promise<void> {
