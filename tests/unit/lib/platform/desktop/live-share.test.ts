@@ -233,6 +233,34 @@ describe("openLive", () => {
   });
 });
 
+describe("openLive for a join (P4.5)", () => {
+  test("a joined document without content starts Joining and goes live on its first sync", async () => {
+    const { deps, target, attached } = setup({
+      "share.state": {
+        ok: true,
+        value: {
+          shareId: "x",
+          role: "view",
+          owner: false,
+          status: "joining",
+          statusReason: null,
+        },
+      },
+      "share.connection": { ok: true, value: CONNECTION },
+    });
+    const seen: string[] = [];
+    const driver = await openLive(deps, target, (state) =>
+      seen.push(state.kind),
+    );
+    expect(driver?.getState().kind).toBe("joining");
+    await tick();
+    attached[0]?.onSignal({ type: "SYNCED", role: "view" });
+    expect(driver?.getState()).toMatchObject({ kind: "view_only" });
+    expect(seen).toContain("view_only");
+    driver?.stop();
+  });
+});
+
 describe("closeSignal", () => {
   test("only the server's own reasons and 1009 are refusals", () => {
     expect(closeSignal({ code: 4000, reason: "sharing_stopped" })).toEqual({

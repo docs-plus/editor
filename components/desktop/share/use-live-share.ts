@@ -156,6 +156,12 @@ export function useLiveShare(
         }
         if (value.kind === "live" && value.connection === "online")
           edits.clear();
+        // A join's first sync: the document may be seeded now (P4.5).
+        if (
+          previous.kind === "joining" &&
+          (value.kind === "live" || value.kind === "view_only")
+        )
+          session.markSynced?.(docId);
         previous = value;
         // View-only refuses edits in the editor too (#323 review).
         session.setReadOnly?.(

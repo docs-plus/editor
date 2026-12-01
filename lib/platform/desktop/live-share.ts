@@ -31,7 +31,11 @@ import type {
 } from "@/desktop/shared/ipc-contract";
 import { isRemoteOrigin } from "@/lib/platform/local-session";
 import type { SyncAttachment } from "@/lib/platform/sync-attachment";
-import { type SyncState, syncStateFromRemote } from "@/lib/sync/doc-sync-state";
+import {
+  JOINING,
+  type SyncState,
+  syncStateFromRemote,
+} from "@/lib/sync/doc-sync-state";
 import { type DriverClock, SyncDriver } from "@/lib/sync/sync-driver";
 
 /** How long the first upload may take before the share is given up. */
@@ -167,10 +171,14 @@ export async function openLive(
     return null;
   const row = stored.value;
   return new SyncDriver({
-    initial: syncStateFromRemote({
-      status: row.status,
-      statusReason: row.statusReason,
-    }),
+    // A join that hasn't received content starts as Joining (P4.5).
+    initial:
+      row.status === "joining"
+        ? JOINING
+        : syncStateFromRemote({
+            status: row.status,
+            statusReason: row.statusReason,
+          }),
     clock: deps.clock,
     random: deps.random,
     onState,

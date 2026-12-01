@@ -88,6 +88,11 @@ export type LocalSessionOptions = {
    * §3.4): never from the live document, which may be ahead of storage. A
    * failure is ignored; the next stored state tries again.
    */
+  /**
+   * (Live, P4.5) Whether a document is a join that hasn't received content:
+   * it opens ready but not authoritative until `markSynced`.
+   */
+  awaitsFirstSync?: (docId: string) => Promise<boolean>;
   onStoredState?: (
     docId: string,
     doc: Y.Doc,
@@ -131,6 +136,8 @@ type Entry = {
   /** `load` succeeded, so `close` must give the document back to the store. */
   held: boolean;
   closed: boolean;
+  /** `markSynced` came (P4.5), maybe before hydrate finished. */
+  synced: boolean;
 };
 
 /** A session being flushed and closed after its release delay. */
@@ -258,7 +265,20 @@ export function createLocalSession(options: LocalSessionOptions): DocSession {
         return;
       }
     }
-    setState(entry, { ready: true, authoritative: true, readOnlyReason });
+    // (Live) A joined document with no content yet syncs before it may be
+    // seeded: an empty title of our own would land beside the server's.
+    let awaiting = false;
+    try {
+      awaiting = (await options.awaitsFirstSync?.(entry.docId)) === true;
+    } catch {
+      awaiting = false;
+    }
+    if (entry.closed) return;
+    setState(entry, {
+      ready: true,
+      authoritative: !awaiting || entry.synced,
+      readOnlyReason,
+    });
   }
 
   /**
@@ -349,6 +369,7 @@ export function createLocalSession(options: LocalSessionOptions): DocSession {
       compacting: null,
       held: false,
       closed: false,
+      synced: false,
     };
     doc.on("update", (update: Uint8Array, origin: unknown) =>
       onUpdate(entry, update, origin),
@@ -385,6 +406,14 @@ export function createLocalSession(options: LocalSessionOptions): DocSession {
   }
 
   return {
+    markSynced(docId) {
+      const entry = entries.get(docId);
+      if (!entry) return;
+      // Early (a fast first sync): hydrate reads the flag when it finishes.
+      entry.synced = true;
+      if (!entry.state.authoritative && entry.state.ready)
+        setState(entry, { authoritative: true });
+    },
     setReadOnly(docId, reason) {
       const entry = entries.get(docId);
       if (!entry) return;
