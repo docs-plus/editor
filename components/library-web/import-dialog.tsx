@@ -26,6 +26,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { announce } from "@/lib/announce";
+import { MAX_ARCHIVE_PATH_DEPTH, ZIP_IMPORT_LIMITS } from "@/lib/archive/zip";
 import { createImportConverter } from "@/lib/import/convert-client";
 import { restoreVersion } from "@/lib/import/restore-version";
 import { IdbBlobStore } from "@/lib/platform/web/library/idb-blob-store";
@@ -59,6 +60,10 @@ export const PROBLEM_TEXT: Record<ImportProblem["reason"], string> = {
 };
 
 /** Proposed copy (not in §6.4): owner to confirm. */
+export const KEEP_FAILED_TEXT =
+  "Couldn’t keep a separate copy. Your documents are unchanged; try again.";
+
+/** Proposed copy (not in §6.4): owner to confirm. */
 export const RESTORE_CONFIRM_TEXT = (title: string) =>
   `Replace the text of “${title}” with this backup? You can undo it.`;
 
@@ -68,6 +73,44 @@ type Phase =
   | { kind: "summary"; report: ImportReport; details: boolean }
   | { kind: "match"; matches: LineageMatch[]; confirm: boolean };
 
+/** At most this many files are taken from a dropped folder tree. */
+const MAX_DROPPED_FILES = ZIP_IMPORT_LIMITS.maxEntries;
+
+/**
+ * The files under dropped entries, with their paths relative to the
+ * drop (`Backups/Documents/a.tinydoc`), as a picked folder gives them.
+ * Bounded in count and depth; unreadable entries are skipped.
+ */
+export async function filesOfEntries(
+  entries: readonly FileSystemEntry[],
+): Promise<ImportFile[]> {
+  const out: ImportFile[] = [];
+  const walk = async (entry: FileSystemEntry, depth: number) => {
+    if (out.length >= MAX_DROPPED_FILES || depth > MAX_ARCHIVE_PATH_DEPTH)
+      return;
+    if (entry.isFile) {
+      const file = await new Promise<File | null>((resolve) =>
+        (entry as FileSystemFileEntry).file(resolve, () => resolve(null)),
+      );
+      if (file)
+        out.push({ path: entry.fullPath.replace(/^\/+/, ""), blob: file });
+      return;
+    }
+    if (!entry.isDirectory) return;
+    const reader = (entry as FileSystemDirectoryEntry).createReader();
+    for (;;) {
+      // `readEntries` hands out a batch at a time until it returns none.
+      const batch = await new Promise<FileSystemEntry[]>((resolve) =>
+        reader.readEntries(resolve, () => resolve([])),
+      );
+      if (batch.length === 0) return;
+      for (const child of batch) await walk(child, depth + 1);
+    }
+  };
+  for (const entry of entries) await walk(entry, 0);
+  return out;
+}
+
 export function filesOf(list: FileList | readonly File[]): ImportFile[] {
   return [...list].map((file) => ({
     path: file.webkitRelativePath || file.name,
@@ -75,30 +118,63 @@ export function filesOf(list: FileList | readonly File[]): ImportFile[] {
   }));
 }
 
-/** Waits for the editor of `docId` to bind, then applies the backup. */
+export type RestoreOutcome =
+  | "restored"
+  /** Another tab edits it: this tab's copy would be thrown away. */
+  | "elsewhere"
+  /** The editor didn't open in time (or the document is read-only here). */
+  | "not_open"
+  | "failed";
+
+/** What each outcome tells the person (proposed copy, owner to confirm). */
+export const RESTORE_TEXT: Record<RestoreOutcome, string> = {
+  restored: "Restored this version. Undo takes it back.",
+  elsewhere:
+    "This document is being edited in another tab. Restore this version there, or choose Edit here first.",
+  not_open:
+    "Couldn’t restore this version: the document didn’t open for editing here.",
+  failed: "Couldn’t restore this version.",
+};
+
+/**
+ * Applies the backup to the open document, only where it counts: this
+ * tab is its writer (or every tab writes, without Web Locks) and its
+ * editor is bound, so the restore is saved and is one step the editor's
+ * undo (which tracks `ySyncPluginKey`) takes back. Waits up to 10 s for
+ * the editor; otherwise changes nothing and says why.
+ */
 async function restoreWhenOpen(
   session: WebDocSession,
   docId: string,
   state: Uint8Array,
-): Promise<boolean> {
+): Promise<RestoreOutcome> {
   const handle = session.open(docId);
   try {
-    // The editor's undo manager tracks `ySyncPluginKey`: wait until the
-    // editor shows, so the restore is one step it can take back.
+    const selector = `.lw-doc[data-document-id="${CSS.escape(docId)}"] .ProseMirror`;
     for (let tries = 0; tries < 100; tries++) {
-      const ready = handle.getState().ready;
-      const bound = document.querySelector(
-        `.lw-doc[data-document-id="${docId}"] .ProseMirror`,
-      );
-      if (ready && bound) break;
+      const role = session.lease(docId)?.getState().role;
+      if (role === "mirror") return "elsewhere";
+      const bound = document.querySelector(selector);
+      const { ready, readOnlyReason } = handle.getState();
+      if (ready && bound && readOnlyReason === null && role !== "pending")
+        break;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    if (!handle.getState().ready) return false;
+    const role = session.lease(docId)?.getState().role;
+    if (role === "mirror") return "elsewhere";
+    const { ready, readOnlyReason } = handle.getState();
+    if (
+      !ready ||
+      readOnlyReason !== null ||
+      (role !== "writer" && role !== "solo") ||
+      !document.querySelector(selector)
+    )
+      return "not_open";
     restoreVersion(handle.doc, state, ySyncPluginKey);
     await handle.flush();
-    return true;
+    return "restored";
   } catch {
-    return false;
+    return "failed";
   } finally {
     handle.release();
   }
@@ -108,6 +184,7 @@ export function ImportDialog({
   db,
   session,
   initialFiles,
+  initialEntries,
   onOpenDocument,
   onClose,
 }: {
@@ -115,10 +192,13 @@ export function ImportDialog({
   session: WebDocSession;
   /** Files dropped on the library: the import starts at once. */
   initialFiles?: ImportFile[] | null;
+  /** Dropped files and folders (`webkitGetAsEntry`), walked here. */
+  initialEntries?: FileSystemEntry[] | null;
   onOpenDocument: (id: string) => void;
   onClose: () => void;
 }) {
   const [phase, setPhase] = useState<Phase>({ kind: "choose" });
+  const [keeping, setKeeping] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const filesInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
@@ -170,7 +250,9 @@ export function ImportDialog({
 
   useEffect(() => {
     if (initialFiles?.length) void run(initialFiles);
-  }, [initialFiles, run]);
+    else if (initialEntries?.length)
+      void filesOfEntries(initialEntries).then(run);
+  }, [initialFiles, initialEntries, run]);
 
   const nextMatch = (matches: LineageMatch[]) => {
     const rest = matches.slice(1);
@@ -320,12 +402,7 @@ export function ImportDialog({
                       const { id } = match.existing;
                       onOpenDocument(id);
                       void restoreWhenOpen(session, id, match.file.state).then(
-                        (done) =>
-                          announce(
-                            done
-                              ? "Restored this version. Undo takes it back."
-                              : "Couldn’t restore this version.",
-                          ),
+                        (outcome) => announce(RESTORE_TEXT[outcome]),
                       );
                       nextMatch(phase.matches);
                     }}
@@ -351,13 +428,18 @@ export function ImportDialog({
                     {LINEAGE_ACTIONS.restore}
                   </Button>
                   <Button
-                    onClick={() =>
-                      void keepAsSeparateCopy(db, match).then((id) => {
-                        announce("Kept as a separate copy.");
-                        if (phase.matches.length === 1) onOpenDocument(id);
-                        nextMatch(phase.matches);
-                      })
-                    }
+                    disabled={keeping}
+                    onClick={() => {
+                      setKeeping(true);
+                      keepAsSeparateCopy(db, match)
+                        .then((id) => {
+                          announce("Kept as a separate copy.");
+                          if (phase.matches.length === 1) onOpenDocument(id);
+                          nextMatch(phase.matches);
+                        })
+                        .catch(() => announce(KEEP_FAILED_TEXT))
+                        .finally(() => setKeeping(false));
+                    }}
                   >
                     {LINEAGE_ACTIONS.keepCopy}
                   </Button>

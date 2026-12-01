@@ -229,4 +229,63 @@ test.describe("library import", () => {
     await dialog(page).getByRole("button", { name: "Done" }).click();
     await expect(row(page, "Dropped notes")).toBeVisible();
   });
+
+  test("a link or text dropped on My documents is ignored", async ({
+    page,
+  }) => {
+    await openLibrary(page);
+    await expect(page.getByRole("button", { name: "Import…" })).toBeVisible();
+    const data = await page.evaluateHandle(() => {
+      const transfer = new DataTransfer();
+      transfer.setData("text/uri-list", "https://example.com/");
+      transfer.setData("text/plain", "https://example.com/");
+      return transfer;
+    });
+    await page
+      .locator(".lw-shell")
+      .dispatchEvent("drop", { dataTransfer: data });
+    await page.waitForTimeout(500);
+    await expect(dialog(page)).toHaveCount(0);
+  });
+
+  test("Restore this version from a read-only mirror tab changes nothing and says why", async ({
+    context,
+  }) => {
+    const writer = await context.newPage();
+    await openLibrary(writer);
+    await newDocument(writer, "Q4 plan", "First draft.");
+    const zip = await exportAll(writer);
+    let tinydoc: Uint8Array | null = null;
+    for await (const entry of readZipEntries(zip))
+      if (entry.path.endsWith(".tinydoc")) tinydoc = entry.data;
+    await editor(writer).locator("p").last().click();
+    await writer.keyboard.press("End");
+    await writer.keyboard.type(" Later edit.");
+    await expect(editor(writer)).toContainText("Later edit.");
+
+    // A second tab on the same document is a read-only mirror.
+    const mirror = await context.newPage();
+    await openLibrary(mirror);
+    await importFiles(mirror, [
+      {
+        name: "Q4 plan.tinydoc",
+        mimeType: "application/octet-stream",
+        buffer: Buffer.from(tinydoc as Uint8Array),
+      },
+    ]);
+    await dialog(mirror).getByRole("button", { name: "Next" }).click();
+    await dialog(mirror)
+      .getByRole("button", { name: "Restore this version…" })
+      .click();
+    await dialog(mirror)
+      .getByRole("button", { name: "Restore", exact: true })
+      .click();
+    await expect(
+      mirror.getByText("This document is being edited in another tab.", {
+        exact: false,
+      }),
+    ).toBeAttached({ timeout: 30_000 });
+    // The writer's text is untouched.
+    await expect(editor(writer)).toContainText("Later edit.");
+  });
 });

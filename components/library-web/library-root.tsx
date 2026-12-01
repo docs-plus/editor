@@ -502,22 +502,41 @@ function Shell({
   // Import (§6.4): open with the picker, or with dropped files.
   const [importing, setImporting] = useState<{
     files: { path: string; blob: Blob }[] | null;
+    entries?: FileSystemEntry[] | null;
   } | null>(null);
-  // Files dropped on My documents are imported (§6.4); a drop the editor
-  // took (an image into a document) is left alone.
+  // Nothing comes in while the library is read-only, deleted or closed.
+  const canImport = !readOnly && !libraryClosed;
+  const importable = useRef(canImport);
+  importable.current = canImport;
+  // Files and folders dropped on My documents are imported (§6.4); a
+  // drop the editor took (an image into a document), or a link or text
+  // dropped, is left alone.
   const shellRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const shell = shellRef.current;
     if (!shell) return;
     const onDragOver = (event: DragEvent) => {
-      if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+      if (importable.current && event.dataTransfer?.types.includes("Files"))
+        event.preventDefault();
     };
     const onDrop = (event: DragEvent) => {
-      const files = event.dataTransfer?.files;
-      if (event.defaultPrevented || !files || files.length === 0) return;
+      const transfer = event.dataTransfer;
+      if (event.defaultPrevented || !transfer || !importable.current) return;
+      const items = [...transfer.items].filter((item) => item.kind === "file");
+      if (items.length === 0) return;
       event.preventDefault();
+      // Entries can be read only during the drop: folders are walked
+      // later, in the import dialog's chunk.
+      const entries = items.map((item) => item.webkitGetAsEntry?.() ?? null);
+      if (entries.every((entry) => entry !== null)) {
+        setImporting({ files: null, entries: entries as FileSystemEntry[] });
+        return;
+      }
       setImporting({
-        files: [...files].map((file) => ({ path: file.name, blob: file })),
+        files: [...transfer.files].map((file) => ({
+          path: file.name,
+          blob: file,
+        })),
       });
     };
     shell.addEventListener("dragover", onDragOver);
@@ -663,10 +682,14 @@ function Shell({
                   setCardOpen(false);
                   setDeleteOpen(true);
                 }}
-                onImport={() => {
-                  setCardOpen(false);
-                  setImporting({ files: null });
-                }}
+                onImport={
+                  canImport
+                    ? () => {
+                        setCardOpen(false);
+                        setImporting({ files: null });
+                      }
+                    : undefined
+                }
                 reminder={
                   reminder.card
                     ? {
@@ -704,7 +727,9 @@ function Shell({
             readOnly={readOnly}
             onHome={onHome}
             storage={storage}
-            onImport={() => setImporting({ files: null })}
+            onImport={
+              canImport ? () => setImporting({ files: null }) : undefined
+            }
           />
         </section>
       </div>
@@ -714,6 +739,7 @@ function Shell({
           db={library.db}
           session={library.session}
           initialFiles={importing.files}
+          initialEntries={importing.entries ?? null}
           onOpenDocument={(id) => actions.open(id)}
           onClose={() => {
             setImporting(null);
@@ -770,7 +796,8 @@ function MainArea({
   readOnly: boolean;
   onHome: () => void;
   storage: StorageHealth;
-  onImport: () => void;
+  /** Absent while the library is read-only, deleted or closed. */
+  onImport?: () => void;
 }): ReactNode {
   const { snapshot, actions } = useLibrary();
   if (!snapshot.ready) return null;
@@ -833,7 +860,7 @@ function FirstRun({
   onImport,
 }: {
   onCreate: () => void;
-  onImport: () => void;
+  onImport?: () => void;
 }) {
   return (
     <section className="lw-first-run" aria-labelledby="lw-first-run-title">
@@ -847,9 +874,11 @@ function FirstRun({
       </p>
       <div className="lw-actions">
         <Button onClick={onCreate}>New document</Button>
-        <Button variant="outline" onClick={onImport}>
-          Import…
-        </Button>
+        {onImport ? (
+          <Button variant="outline" onClick={onImport}>
+            Import…
+          </Button>
+        ) : null}
       </div>
       <p>
         {/* A full page load: the sandbox is another place (§5.1). */}
