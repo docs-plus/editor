@@ -155,6 +155,17 @@ if ! pm2 startOrRestart ecosystem.config.cjs --only editor-purge --update-env; t
   exit 10
 fi
 
+# The operator socket's post-deploy check (share takedown runbook §3a),
+# only when its token file exists. Its result is for this log: it never
+# fails the deploy.
+admin_token_file="${HOCUS_ADMIN_TOKEN_FILE:-$APP_DIR/secrets/hocus-admin-token}"
+if [ -f "$admin_token_file" ]; then
+  log "Checking the Hocus operator socket"
+  HOCUS_ADMIN_SOCKET="${HOCUS_ADMIN_SOCKET:-$APP_DIR/run/hocus-admin.sock}" \
+    HOCUS_ADMIN_TOKEN_FILE="$admin_token_file" \
+    bun scripts/share-admin.ts ping || true
+fi
+
 log "Deployed $(git log -1 --format='%h %s')"
 pm2 logs editor-hocus --lines 5 --nostream || true
 }

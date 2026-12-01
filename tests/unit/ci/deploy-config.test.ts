@@ -214,3 +214,20 @@ describe("ecosystem.config.cjs runs on the host's Node 14 (PM2's CLI)", () => {
     ).not.toThrow();
   });
 });
+
+describe("scripts/deploy.sh operator socket check", () => {
+  it("pings Hocus's socket after the restart, only with a token file, never failing", () => {
+    const ping = deployScript.indexOf(
+      "bun scripts/share-admin.ts ping || true",
+    );
+    expect(ping).toBeGreaterThan(
+      deployScript.indexOf("--only editor-hocus --update-env"),
+    );
+    const guard = deployScript.lastIndexOf(
+      'if [ -f "$admin_token_file" ]',
+      ping,
+    );
+    expect(guard).toBeGreaterThan(-1);
+    expect(deployScript.indexOf("fi", ping)).toBeGreaterThan(ping);
+  });
+});
