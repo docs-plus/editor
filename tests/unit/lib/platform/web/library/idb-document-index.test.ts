@@ -405,4 +405,23 @@ describe("IdbDocumentIndex: web rules", () => {
     maintenance?.release();
     index.destroy();
   });
+
+  it("never reports a purge whose write failed", async () => {
+    const db = await library();
+    const purged: string[] = [];
+    const index = await IdbDocumentIndex.open({
+      library: db,
+      channel: null,
+      onPurged: (ids) => purged.push(...ids),
+    });
+    const entry = index.create({ title: "Kept" });
+    await index.trash([entry?.id ?? ""]);
+    await index.settled();
+    db.close();
+    index.purgeTrash();
+    await index.settled();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(purged).toEqual([]);
+    index.destroy();
+  });
 });

@@ -977,10 +977,13 @@ export class IdbDocumentIndex implements LibraryIndex {
     }
     for (const id of dropFolders) this.folders.delete(id);
     this.order = this.order.filter((id) => this.docs.has(id));
-    this.commit({ dropDocs, dropFolders });
-    if (dropDocs.length > 0 && this.options.onPurged) {
-      const purged = this.options.onPurged;
-      void this.writes.then(() => purged(dropDocs));
+    const stored = this.commit({ dropDocs, dropFolders });
+    const onPurged = this.options.onPurged;
+    // Only once the rows are really gone: a failed purge reloads them.
+    if (dropDocs.length > 0 && onPurged) {
+      void stored.then((ok) => {
+        if (ok) onPurged(dropDocs);
+      });
     }
   }
 
@@ -1063,24 +1066,33 @@ export class IdbDocumentIndex implements LibraryIndex {
     this.commit({ docs: new Map([[id, patch]]), relaxed });
   }
 
-  /** Publishes the change now and stores it next, in order. */
-  private commit(change: Change): void {
+  /**
+   * Publishes the change now and stores it next, in order. Resolves true
+   * once stored, false when the write failed (the rows are then re-read).
+   */
+  private commit(change: Change): Promise<boolean> {
     for (const [id, patch] of change.docs ?? []) this.applyDoc(id, patch);
     this.publish("change");
     this.pending++;
-    this.writes = this.writes
+    const stored = this.writes
       .then(() => this.write(change))
       .then(
-        () => this.announce(),
+        () => {
+          this.announce();
+          return true;
+        },
         (error: unknown) => {
           this.options.onError?.(error);
           // Show what is stored, not what failed to be.
           this.reload();
+          return false;
         },
       )
       .finally(() => {
         this.pending--;
       });
+    this.writes = stored.then(() => {});
+    return stored;
   }
 
   private announce(): void {
