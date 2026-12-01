@@ -42,6 +42,10 @@ const RTL_LETTER =
  * Persian one, pasted `dir` values, and the alignment a block shows.
  */
 export function textDir(text: string): TextDirection | null {
-  const letter = /\p{L}/u.exec(text)?.[0];
+  const letter = firstLetter(text);
   return letter ? (RTL_LETTER.test(letter) ? "rtl" : "ltr") : null;
 }
+
+/** A text's first letter (what decides its direction), or null. */
+export const firstLetter = (text: string): string | null =>
+  /\p{L}/u.exec(text)?.[0] ?? null;

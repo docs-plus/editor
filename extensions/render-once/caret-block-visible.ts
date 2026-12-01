@@ -4,11 +4,11 @@ import {
   type EditorState,
   Plugin,
   PluginKey,
-  Selection,
   type Transaction,
 } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
+import { readEarlier } from "@/extensions/block-direction/read-earlier";
 import { textDir } from "@/lib/i18n/dir";
 
 /** Class on the top-level block(s) holding the selection's ends. */
@@ -59,20 +59,11 @@ function rtlCaretStart(state: EditorState): number {
   const block = $from.parent;
   // `dir` is undefined where blocks have none (code), set when stored.
   if (!empty || block.content.size || block.attrs.dir !== null) return -1;
-  // At most 20 text blocks back: a long run of empty lines is not worth a
-  // walk on every caret move.
-  for (let $pos = $from, left = 20; left--; ) {
-    const previous = Selection.findFrom(
-      state.doc.resolve($pos.before()),
-      -1,
-      true,
-    );
-    if (!previous) return -1;
-    $pos = previous.$from;
-    const dir = $pos.parent.attrs.dir ?? textDir($pos.parent.textContent);
-    if (dir) return dir === "rtl" ? $from.before() : -1;
-  }
-  return -1;
+  const dir = readEarlier(
+    $from,
+    (earlier) => earlier.attrs.dir ?? textDir(earlier.textContent),
+  );
+  return dir === "rtl" ? $from.before() : -1;
 }
 
 function build(state: EditorState): CaretBlockState {

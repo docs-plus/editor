@@ -27,6 +27,7 @@ import {
   rebuildIntoNewFile,
   resetDerivedChunk,
 } from "@/desktop/storage/engine/repair";
+import { FORMAT_VERSION } from "@/desktop/storage/engine/schema";
 import {
   createClock,
   createTempDir,
@@ -536,7 +537,7 @@ describe("rebuild into a new file", () => {
     const rebuilt = openRebuilt(target);
     try {
       expect(rebuilt.status.readOnly).toBeNull();
-      expect(rebuilt.status.formatVersion).toBe(2);
+      expect(rebuilt.status.formatVersion).toBe(FORMAT_VERSION);
       expect(rebuilt.status.libraryId).toBe(libraryId);
       for (const id of ids)
         expect(rebuilt.stateOf(id)).toEqual(states.get(id) as Uint8Array);

@@ -14,6 +14,17 @@
  * - `TINYDOCY_HIDDEN=1`: never show a window (local runs on a desktop).
  * - `TINYDOCY_RATE_WINDOW_MS`: the window of time of "Open in New Window"'s
  *   budget, so a spec can count opens without racing the clock.
+ * - `TINYDOCY_REMOTE_IMAGES_ALLOW_HOST=<host:port>`: remote images may be
+ *   fetched from that one authority (the spec's local image server), which
+ *   the address checks would refuse; any other host is checked as usual.
+ * - `TINYDOCY_UPDATE_TEST_FEED`: the update feed a spec serves (P3.3);
+ *   without it a test build never checks for updates.
+ * - `TINYDOCY_UPDATE_TEST_KEY`: the Linux manifest key that feed signs with.
+ * - `TINYDOCY_UPDATE_MANUAL_ONLY=1`: no automatic update checks; only the
+ *   ones a spec asks for, so it can count requests without racing a timer.
+ * - `TINYDOCY_UPDATE_TEST_PUBLISHER` / `TINYDOCY_UPDATE_TEST_MAC_TEAM_ID`:
+ *   a Windows publisher or an Apple Team ID, so a spec runs as a signed
+ *   Windows or macOS build (in-app mode).
  */
 declare const __TINYDOCY_TEST_HOOKS__: boolean | undefined;
 
@@ -24,6 +35,12 @@ export type TestHooks = {
   quitAfterReady: boolean;
   hidden: boolean;
   rateWindowMs: number | undefined;
+  remoteImagesAllowHost: string | undefined;
+  updateTestFeed: string | undefined;
+  updateTestKey: string | undefined;
+  updateManualOnly: boolean;
+  updateTestPublisher: string | undefined;
+  updateTestMacTeamId: string | undefined;
 };
 
 export const testHooks: TestHooks | null =
@@ -38,6 +55,15 @@ export const testHooks: TestHooks | null =
           Number(process.env.TINYDOCY_RATE_WINDOW_MS) > 0
             ? Number(process.env.TINYDOCY_RATE_WINDOW_MS)
             : undefined,
+        remoteImagesAllowHost:
+          process.env.TINYDOCY_REMOTE_IMAGES_ALLOW_HOST || undefined,
+        updateTestFeed: process.env.TINYDOCY_UPDATE_TEST_FEED || undefined,
+        updateTestKey: process.env.TINYDOCY_UPDATE_TEST_KEY || undefined,
+        updateManualOnly: process.env.TINYDOCY_UPDATE_MANUAL_ONLY === "1",
+        updateTestPublisher:
+          process.env.TINYDOCY_UPDATE_TEST_PUBLISHER || undefined,
+        updateTestMacTeamId:
+          process.env.TINYDOCY_UPDATE_TEST_MAC_TEAM_ID || undefined,
       }
     : null;
 

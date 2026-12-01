@@ -45,6 +45,20 @@
   }
 }
 
+// Touch organise (M22; compiled out without its flag): a long-press
+// reorders, so it shows no callout.
+@if $touch-organise {
+  .tab-bar-tab-wrapper {
+    -webkit-touch-callout: none;
+  }
+
+  // A finger's press-then-drag on the handle is a drag, never a scroll
+  // (pointer events; the rest of the tab still scrolls the strip).
+  .tab-bar-tab-drag-handle {
+    touch-action: none;
+  }
+}
+
 .tab-bar-tab-drag-handle {
   display: flex;
   align-items: center;

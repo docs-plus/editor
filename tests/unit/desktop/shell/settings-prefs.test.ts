@@ -165,7 +165,8 @@ describe("Settings channels", () => {
     expect(calls["backup.showSnapshots"].req({})).toBe(true);
     expect(calls["backup.showSnapshots"].req({ path: "/" })).toBe(false);
     expect(calls["settings.open"].req({ pane: "page" })).toBe(true);
-    expect(calls["settings.open"].req({ pane: "updates" })).toBe(false);
+    expect(calls["settings.open"].req({ pane: "updates" })).toBe(true);
+    expect(calls["settings.open"].req({ pane: "network" })).toBe(false);
   });
 
   test("events carry whole, valid preferences", () => {
@@ -201,6 +202,15 @@ describe("Settings channels", () => {
       "backup.now",
       "backup.showSnapshots",
       "app.about",
+      "update.status",
+      "update.check",
+      "update.download",
+      "update.openDownloadPage",
+      "app.whatsNew",
+      // Settings › Page "Reset them" (preferences §5.8).
+      "view.widthCount",
+      "view.resetWidths",
+      "view.undoResetWidths",
     ];
     for (const channel of CALL_CHANNELS)
       expect(channelAllowed("document", channel)).toBe(
@@ -226,7 +236,7 @@ describe("Settings channels", () => {
       ...base,
       settings: {
         getPrefs: () => DEFAULT_PREFS,
-        setPrefs: async (patch) => ({ ...DEFAULT_PREFS, ...patch }),
+        setPrefs: async (patch) => parsePrefs(mergePrefs(null, patch)),
         openSettings: (pane) => opened.push(pane),
         backupStatus: async () => {
           throw Object.assign(new Error("x"), { code: "library_read_only" });
@@ -240,6 +250,7 @@ describe("Settings channels", () => {
           node: "n",
           formatVersion: 2,
         }),
+        openWhatsNew: () => opened.push("whatsNew"),
       },
     }).handlers;
     expect(await handlers["prefs.set"](1, { zoom: 110 })).toEqual({
@@ -252,6 +263,14 @@ describe("Settings channels", () => {
       value: null,
     });
     expect(opened).toEqual(["page"]);
+    expect(await handlers["app.whatsNew"](1, {})).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(await handlers["app.whatsNew"](1, { extra: 1 })).toMatchObject({
+      ok: false,
+    });
+    expect(opened).toEqual(["page", "whatsNew"]);
     expect(await handlers["backup.status"](1, {})).toMatchObject({
       ok: false,
       error: { code: "library_read_only" },

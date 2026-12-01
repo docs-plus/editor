@@ -10,8 +10,8 @@ import {
   type DragStartEvent,
   KeyboardSensor,
   PointerSensor,
-  useSensor,
-  useSensors,
+  type SensorDescriptor,
+  type SensorOptions,
 } from "@dnd-kit/core";
 import {
   SortableContext,
@@ -25,13 +25,25 @@ import { createPortal } from "react-dom";
 
 import { SortableTocItem } from "@/components/toc-sidebar/sortable-toc-item";
 import { computeSection, findAllSections } from "@/extensions/shared";
+import { announceLater } from "@/lib/announce-later";
 import { moveSection } from "@/lib/editor-utils";
 import { goToHeading } from "@/lib/heading-navigation";
+import { pressToDragSensor } from "@/lib/press-drag-sensor";
 import { cn } from "@/lib/utils";
+
+import { sectionStep } from "./section-step";
 
 import "./toc-sidebar.scss";
 
 const LEVEL_STEP_PX = 30;
+
+/**
+ * Touch organise (phones and tablets §5.4, M22; `NEXT_PUBLIC_TOUCH_ORGANISE`,
+ * dark by default): each row gets a ⋯ menu, and a finger drags a row only
+ * after a 250 ms press within 5 px, so a swipe scrolls the outline. Read
+ * inline, so a build without it drops the code.
+ */
+const TOUCH_ORGANISE = process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1";
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -152,11 +164,69 @@ export function TocSidebar({
 
   const sortableIds = useMemo(() => visible.map((item) => item.id), [visible]);
 
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    }),
+  // Touch organise picks the activation per gesture: a finger drags after
+  // a press (`pressToDragSensor`), a mouse after 5 px. Chosen at build
+  // time, so a build without the flag keeps the plain `PointerSensor`.
+  const sensors = useMemo<SensorDescriptor<SensorOptions>[]>(
+    () => [
+      {
+        sensor: TOUCH_ORGANISE ? pressToDragSensor() : PointerSensor,
+        options: { activationConstraint: { distance: 5 } },
+      },
+      {
+        sensor: KeyboardSensor,
+        options: { coordinateGetter: sortableKeyboardCoordinates },
+      },
+    ],
+    [],
+  );
+
+  // A moved row is re-rendered in its new place once the outline rebuilds
+  // (up to 250 ms later), and moving a focused node drops its focus: put
+  // it back on the row's ⋯, so repeated moves stay quick (§5.4).
+  const refocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (!TOUCH_ORGANISE) return;
+    const id = refocus.current;
+    // Once: the first rebuild after the move, never a later one (it would
+    // pull focus back from wherever the writer went since).
+    refocus.current = null;
+    if (!id) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    listRef.current
+      ?.querySelector<HTMLElement>(
+        `[data-toc-id="${CSS.escape(id)}"] .toc-sidebar-row-menu`,
+      )
+      ?.focus({ preventScroll: true });
+  }, [visible]);
+
+  const rowMenu = useMemo(
+    () =>
+      TOUCH_ORGANISE
+        ? {
+            // Read-only (a deleted document, reading mode): no moves.
+            canMove: (id: string) => {
+              const doc = editor?.isEditable ? editor.state.doc : null;
+              return {
+                up: Boolean(doc && sectionStep(doc, id, "up")),
+                down: Boolean(doc && sectionStep(doc, id, "down")),
+              };
+            },
+            onMove: (id: string, direction: "up" | "down", title: string) => {
+              if (!editor?.isEditable) return;
+              const step = sectionStep(editor.state.doc, id, direction);
+              if (!step) return;
+              moveSection(editor.view, step.from, step.to, step.target);
+              refocus.current = id;
+              announceLater(
+                `Moved “${title}” ${direction === "up" ? "above" : "below"} “${step.past}”.`,
+                { done: true },
+              );
+            },
+          }
+        : undefined,
+    [editor],
   );
 
   const handleDragStart = useCallback(
@@ -329,6 +399,7 @@ export function TocSidebar({
                   activeRef={activeRef}
                   onToggleFold={onToggleFold}
                   onClick={handleClick}
+                  rowMenu={rowMenu}
                 />
               ))}
             </div>

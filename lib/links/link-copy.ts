@@ -52,6 +52,8 @@ export const LINK_COPY = {
   invalid: "This link isn't valid.",
   unknownForm: "This link needs a newer version of TinyDocy.",
   headingRemoved: "The section this link pointed to was removed.",
+  /** A card's edit found its link gone (edited away while it was open). */
+  linkGone: "That link is no longer in the document.",
   /** After a follow (§8): one announcement per follow. */
   opened: (title: string, heading?: string | null): string =>
     heading ? `Opened ${title}, at ${heading}.` : `Opened ${title}.`,

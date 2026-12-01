@@ -13,6 +13,16 @@ export const SETTINGS_LIMITS: Readonly<Record<string, [number, number]>> = {
   "backup.now": [3, 60_000],
   "backup.showSnapshots": [3, 10_000],
   "app.about": [5, 1_000],
+  // The update feed (P3.3): each check or download reaches the feed host.
+  "update.status": [10, 1_000],
+  "update.check": [6, 60_000],
+  "update.download": [3, 60_000],
+  "update.restart": [3, 10_000],
+  "update.openDownloadPage": [3, 10_000],
+  // Opens (or brings forward) one window.
+  "app.whatsNew": [3, 10_000],
+  "identity.get": [10, 1_000],
+  "identity.set": [20, 1_000],
 };
 
 export class SettingsLimits {

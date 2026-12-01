@@ -21,6 +21,7 @@ import type {
 } from "@docs.plus/extension-hypermultimedia";
 
 import type { parseAssetRef } from "@/lib/assets/asset-ref";
+import { isRemoteImagePath } from "@/lib/assets/remote-image";
 
 import { type AltTextDeps, openAltTextPopover } from "./alt-text-popover";
 
@@ -48,8 +49,13 @@ const EXTENSIONS: Record<string, string> = {
 export function isOnDeviceUrl(url: string): boolean {
   if (!url.trim()) return false;
   try {
-    const { protocol, origin } = new URL(url.trim(), window.location.href);
-    return ON_DEVICE.has(protocol) || origin === window.location.origin;
+    const { protocol, origin, pathname } = new URL(
+      url.trim(),
+      window.location.href,
+    );
+    if (ON_DEVICE.has(protocol)) return true;
+    // Main's remote image route fetches off the device.
+    return origin === window.location.origin && !isRemoteImagePath(pathname);
   } catch {
     return false;
   }

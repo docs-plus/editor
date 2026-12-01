@@ -40,7 +40,7 @@ import "@/extensions/shared/heading-node.scss";
 import "@/components/tiptap-node/paragraph-node/paragraph-node.scss";
 import "@/components/tiptap-node/table-node/table-node.scss";
 
-import type { JSONContent } from "@tiptap/core";
+import type { AnyExtension, JSONContent } from "@tiptap/core";
 
 import {
   buildDocumentEditorExtensions,
@@ -75,6 +75,7 @@ import { useToolbarDensity } from "@/hooks/use-toolbar-density";
 import { useYjsDocument } from "@/hooks/use-yjs-document";
 import { SCROLL_CLEARANCE } from "@/lib/editor-scroll-clearance";
 import type { LinkHost } from "@/lib/links/link-host-types";
+import { PROSE_TYPING_ATTRIBUTES } from "@/lib/prose-typing";
 import { createSchemaGuard, type SchemaGuardState } from "@/lib/schema-guard";
 import { stylesApplied } from "@/lib/styles-applied";
 import { setTheme } from "@/lib/theme";
@@ -127,6 +128,12 @@ interface DocumentEditorProps {
    * editor never imports it: it reads `collab-session` (architecture §3.3).
    */
   statusChip?: ReactNode;
+  /**
+   * Host extensions (the `/s/` view's `SchemaFloor`, P4.3/P4.6). Keep one
+   * array for the editor's life: a new one rebuilds the extensions. The
+   * web sandbox and local documents pass none.
+   */
+  extensions?: readonly AnyExtension[];
 }
 
 type DocumentEditorContentProps = DocumentEditorProps & {
@@ -170,8 +177,8 @@ function DocumentOutline({
 const EDITOR_PROPS = {
   attributes: {
     autocomplete: "off",
-    autocorrect: "off",
-    autocapitalize: "off",
+    // Phone keyboards (M19): autocorrect and capitalisation, per build.
+    ...PROSE_TYPING_ATTRIBUTES,
     "aria-label": "Main content area, start typing to enter text.",
     class: "document-editor",
   },
@@ -197,6 +204,7 @@ function DocumentEditorContent({
   readOnly,
   linkHost,
   images,
+  extensions: hostExtensions,
   outlineOverlay = false,
   statusChip,
   rejectedReason,
@@ -267,8 +275,18 @@ function DocumentEditorContent({
         onInvalidContent: schemaGuard.onInvalidContent,
         linkHost,
         images,
+        hostExtensions,
       }),
-    [documentId, ydoc, awareness, tocStore, schemaGuard, linkHost, images],
+    [
+      documentId,
+      ydoc,
+      awareness,
+      tocStore,
+      schemaGuard,
+      linkHost,
+      images,
+      hostExtensions,
+    ],
   );
 
   const editor = useEditor({
@@ -447,31 +465,36 @@ function DocumentEditorContent({
         <FilterBar {...headingFilter} />
 
         <div className="editor-with-toc">
-          {outlineOpen && !isMobile && (
-            <OutlinePanel mode={outlineView.mode} onClose={outlineView.close}>
-              <DocumentOutline
-                tocStore={tocStore}
-                editor={editor}
-                foldedIds={foldedIds}
-                onToggleFold={handleToggleFold}
-                onNavigate={
-                  outlineView.mode === "overlay"
-                    ? closeOutlineOnPick
-                    : undefined
-                }
-                filteredIds={
-                  headingFilter.hasActiveFilters
-                    ? filterState.matchedSectionIds
-                    : undefined
-                }
-                previewMatchIds={
-                  headingFilter.query.trim().length > 0
-                    ? filterState.matchedSectionIds
-                    : undefined
-                }
-              />
-            </OutlinePanel>
-          )}
+          {outlineOpen &&
+            (!isMobile ||
+              // Touch organise (M22): phones get the overlay too, from the
+              // Aa sheet; read inline so a build without it drops this.
+              (process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1" &&
+                outlineView.mode === "overlay")) && (
+              <OutlinePanel mode={outlineView.mode} onClose={outlineView.close}>
+                <DocumentOutline
+                  tocStore={tocStore}
+                  editor={editor}
+                  foldedIds={foldedIds}
+                  onToggleFold={handleToggleFold}
+                  onNavigate={
+                    outlineView.mode === "overlay"
+                      ? closeOutlineOnPick
+                      : undefined
+                  }
+                  filteredIds={
+                    headingFilter.hasActiveFilters
+                      ? filterState.matchedSectionIds
+                      : undefined
+                  }
+                  previewMatchIds={
+                    headingFilter.query.trim().length > 0
+                      ? filterState.matchedSectionIds
+                      : undefined
+                  }
+                />
+              </OutlinePanel>
+            )}
           <EditorContent
             editor={editor}
             role="region"

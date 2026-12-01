@@ -27,9 +27,11 @@ import "@/components/prefs/page-text-styles";
 
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { announce } from "@/lib/announce";
+import { createIpcDocWidthStore } from "@/lib/platform/desktop/ipc-doc-width";
 import type { DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
 import { type DocStore, isDocStoreError } from "@/lib/platform/doc-store";
+import { installDocWidthStore, refreshDocWidths } from "@/lib/prefs/doc-width";
 
 import { installAppearanceSync } from "./appearance-sync";
 import {
@@ -191,6 +193,24 @@ export function answerRenameRequests(
   });
 }
 
+/**
+ * An update finished downloading (P3.3, UX §5.7): main tells the window in
+ * front once per launch, and it shows the pill with [Restart Now]. Never
+ * an automatic restart. Returns the unsubscribe.
+ */
+export function showUpdateReady(bridge: TinydocyBridge): () => void {
+  return bridge.on("update.ready", ({ version }) => {
+    announce(`TinyDocy ${version} is ready. It installs when you restart.`, {
+      action: {
+        label: "Restart Now",
+        run: () => {
+          void bridge.invoke("update.restart", {}).catch(() => undefined);
+        },
+      },
+    });
+  });
+}
+
 /** Queue events after which this window's queue won't run again. */
 const QUEUE_ENDED = new Set(["halted", "refused"]);
 
@@ -332,6 +352,7 @@ async function startPackaged(
     ipcBlobs,
     refs,
     desktopImages,
+    ipcVersions,
   ] = await Promise.all([
     import("@/lib/platform/desktop/ipc-doc-store"),
     import("@/lib/platform/local-session"),
@@ -342,6 +363,7 @@ async function startPackaged(
     import("@/lib/platform/desktop/ipc-blob-store"),
     import("@/lib/assets/asset-recount"),
     import("./desktop-images"),
+    import("@/lib/platform/desktop/ipc-versions"),
   ]);
   const hello = await bridge.invoke("app.hello", { build: bridge.build });
   if (!hello.ok) throw new Error(hello.error.code);
@@ -355,6 +377,7 @@ async function startPackaged(
   });
   const renameHere = renameThroughSession(session, title.setTitleText);
   const offRename = answerRenameRequests(bridge, renameHere);
+  const offUpdateReady = showUpdateReady(bridge);
   const index = new rpc.RpcLibraryIndex({
     call: ipcLibrary.createIpcLibraryCall(bridge),
     renameTitle: renameAcrossWindows(bridge, renameHere),
@@ -374,6 +397,7 @@ async function startPackaged(
     offChanged();
     offFlush();
     offRename();
+    offUpdateReady();
     stopDerive();
     index.destroy();
   });
@@ -393,7 +417,12 @@ async function startPackaged(
         .invoke("app.showDocument", { docId: id })
         .catch(() => undefined);
     },
-    images: desktopImages.createDesktopImages(blobs),
+    images: desktopImages.createDesktopImages(
+      blobs,
+      desktopImages.createDesktopRemoteImages(bridge.invoke.bind(bridge)),
+    ),
+    backlinks: index,
+    versions: ipcVersions.createIpcVersions(bridge),
     flush: () => session.flush(),
   };
 }
@@ -448,11 +477,22 @@ export function DesktopRoot() {
       const unroute = installLinkRouter(bridge);
       // Appearance is main's (Settings › General); this page follows it.
       const unsync = installAppearanceSync(bridge);
+      // A document's own page width lives in `doc_view` (preferences §5.8).
+      const uninstallWidths = installDocWidthStore(
+        createIpcDocWidthStore(bridge),
+      );
+      // Settings › Page "Reset them" (or its Undo) changed them all.
+      const offWidths = bridge.on("view.widthsChanged", refreshDocWidths);
+      const unwidths = () => {
+        offWidths();
+        uninstallWidths();
+      };
       let stop = () => {};
       close = () => {
         stop();
         unroute();
         unsync();
+        unwidths();
       };
       startPackaged(bridge, (off) => {
         stop = off;

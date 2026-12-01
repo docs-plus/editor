@@ -17,6 +17,10 @@ import "@fontsource-variable/jetbrains-mono/wght.css";
 import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 import "@fontsource-variable/atkinson-hyperlegible-next/wght.css";
 import "@fontsource-variable/atkinson-hyperlegible-next/wght-italic.css";
+// Their Arabic-script and Hebrew fallbacks (Vazirmatn, Noto Naskh Arabic,
+// Noto Sans and Serif Hebrew): only those subsets, fetched when such text
+// renders.
+import "@/styles/_page-script-fonts.scss";
 
 /**
  * Safari can apply a lazy stylesheet a moment after its import resolved:

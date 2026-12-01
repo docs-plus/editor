@@ -945,3 +945,28 @@ button.lib-colbtn:not(:disabled):hover {
     outline: 2px solid Highlight;
   }
 }
+
+/* The Updated marker (P4.8): someone else changed the document since you
+   last opened it. A dot; the word is for screen readers. */
+.lib-updated {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  margin-inline-start: 6px;
+}
+
+.lib-updated-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--primary);
+}
+
+.lib-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

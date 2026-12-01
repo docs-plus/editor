@@ -174,6 +174,7 @@ function itemsOf(action: AnyAction, ctx: Ctx): PaletteItem[] {
       shortcut: undefined,
       swatch: swatchOf(action, option.value),
       bundle: option.bundle,
+      ...(option.current ? { current: true as const } : {}),
     }));
   }
   const value =
@@ -182,7 +183,8 @@ function itemsOf(action: AnyAction, ctx: Ctx): PaletteItem[] {
       : null;
   const inLabel = value && action.id === VALUE_IN_LABEL;
   const current =
-    CURRENT_GROUPS.has(action.group) && action.isActive?.(ctx) === true;
+    (CURRENT_GROUPS.has(action.group) || action.marksCurrent === true) &&
+    action.isActive?.(ctx) === true;
   return [
     {
       ...base,

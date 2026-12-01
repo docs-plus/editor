@@ -21,7 +21,9 @@ import { join } from "node:path";
 
 import { app, BrowserWindow, nativeTheme } from "electron";
 
-import { DEEP_LINK_SCHEME } from "../shared/app-identity";
+import { MAX_ASSET_BYTES } from "@/lib/assets/limits";
+
+import { DEEP_LINK_SCHEME, DOWNLOAD_PAGE_URL } from "../shared/app-identity";
 import { StorageClient } from "../storage/client";
 import { ASSETS_DIR } from "../storage/engine/assets";
 import { createAppFocus } from "./app-focus";
@@ -47,12 +49,17 @@ import { PrefsStore } from "./prefs-store";
 import { QuitCoordinator } from "./quit-coordinator";
 import { FixedWindowLimiter } from "./rate-limit";
 import { OpenDocRegistry } from "./registry";
+import { fetchImageBytes, REMOTE_IMAGE_TIMEOUT_MS } from "./remote-image-net";
+import { limitFetches, RemoteImageGrants } from "./remote-image-route";
 import { hardenSession, openExternally } from "./session-hardening";
 import { createSettingsServices } from "./settings-services";
 import { SettingsWindow } from "./settings-window";
 import { installSpellcheckGuard } from "./spellcheck";
 import { StorageSupervisor } from "./storage-supervisor";
 import { testHooks } from "./test-hooks";
+import type { UpdateController } from "./updater/update-controller";
+import { createUpdates } from "./updater/updater-electron";
+import { WhatsNewWindow } from "./whats-new-window";
 import { resetWindow, type WindowResetDeps } from "./window-reset";
 import { hidden, WindowManager } from "./windows";
 
@@ -107,6 +114,8 @@ function start(): void {
 
   const appPath = app.getAppPath();
   const registry = new OpenDocRegistry();
+  /** Remote images each window loaded one at a time (OF2 follow-up). */
+  const remoteImageGrants = new RemoteImageGrants();
   /** The library opened read-only (too new, or a lock it can't write). */
   let libraryReadOnly = false;
   let ready = false;
@@ -147,7 +156,11 @@ function start(): void {
       window.webContents.send("app.flushRequested", { requestId, reason });
     },
     shutdownStorage: (ms) => storage.shutdown(ms),
-    exit: (code) => app.exit(code),
+    exit: (code) => {
+      // `app.exit` skips electron-updater's own install-on-quit (P3.3).
+      updates?.beforeExit();
+      app.exit(code);
+    },
     now: () => performance.now(),
     setTimer: (ms, run) => {
       const timer = setTimeout(run, ms);
@@ -230,17 +243,27 @@ function start(): void {
     onNewDocument: (windowId) => handlers.forgetWindow(windowId),
     onClosed: (windowId) => handlers.forgetWindow(windowId),
   });
+  /** The update feed (P3.3), created on `ready`. */
+  let updates: UpdateController | null = null;
+  const openUpdatesPane = () => settingsWindow.open("updates");
+  // Help › What's New (P3.4): the bundled release notes, no preload.
+  const whatsNewWindow = new WhatsNewWindow({
+    zoomFactor: () => windows.zoomFactor(),
+  });
   const prefs = new PrefsStore({
     read: () => storage.call("readPrefs", {}),
     write: async (json) => {
       await storage.call("writePrefs", { json });
     },
-    apply: (next) => {
+    apply: (next, previous) => {
+      if (previous) updates?.prefsChanged(previous.updates, next.updates);
       nativeTheme.themeSource = next.appearance;
       const factor = next.zoom / 100;
       windows.setZoomFactor(factor);
       settingsWindow.setZoomFactor(factor);
       settingsWindow.setBackground(nativeTheme.shouldUseDarkColors);
+      whatsNewWindow.setZoomFactor(factor);
+      whatsNewWindow.setBackground(nativeTheme.shouldUseDarkColors);
     },
     broadcast: (next) => {
       for (const id of windows.ids())
@@ -261,6 +284,15 @@ function start(): void {
       ),
     newWindow: () => windows.create(null),
     openSettings: () => settingsWindow.open(),
+    checkForUpdates: () => {
+      openUpdatesPane();
+      void updates?.check();
+    },
+    restartToUpdate: () => {
+      updates?.restart();
+    },
+    updateReady: () => updates?.ready() ?? false,
+    openWhatsNew: () => whatsNewWindow.open(),
   });
 
   const files = createFileOps(
@@ -275,6 +307,8 @@ function start(): void {
   );
   const handlers = createDocHandlers({
     registry,
+    remoteImages: remoteImageGrants,
+    exemptAuthority: testHooks?.remoteImagesAllowHost,
     files,
     call: storage.call,
     focusWindow: (windowId) => windows.focus(windowId),
@@ -293,8 +327,30 @@ function start(): void {
       readOnly: () => libraryReadOnly || storage.state === "degraded",
       prefs,
       openSettings: (pane) => settingsWindow.open(pane),
+      openWhatsNew: () => whatsNewWindow.open(),
       log: (event) => diagnostics.log(event),
     }),
+    updates: {
+      status: () => requireUpdates().status(),
+      check: () => void requireUpdates().check(),
+      download: () => void requireUpdates().download(),
+      restart: () => requireUpdates().restart(),
+      openDownloadPage: (windowId) => {
+        const contents =
+          settingsWindow.get()?.id === windowId
+            ? settingsWindow.get()?.webContents
+            : windows.get(windowId)?.webContents;
+        // The IPC sender check already proved the top app frame sent it.
+        return contents
+          ? openExternally(contents.id, DOWNLOAD_PAGE_URL, true)
+          : false;
+      },
+    },
+    // Settings › Page reset the documents' own widths (preferences §5.8).
+    docWidthsChanged: () => {
+      for (const id of windows.ids())
+        windows.get(id)?.webContents.send("view.widthsChanged", {});
+    },
     popupMenu: (windowId, x, y) => {
       const window = windows.get(windowId);
       // The page sends CSS px; the menu pops in window points (zoom).
@@ -322,6 +378,12 @@ function start(): void {
       return true;
     },
   });
+
+  /** Update calls arrive only after `ready`, which created the controller. */
+  const requireUpdates = (): UpdateController => {
+    if (!updates) throw new Error("updates not started");
+    return updates;
+  };
 
   const focusOrCreate = () => {
     const window = windows.latest();
@@ -484,6 +546,25 @@ function start(): void {
       assetsDir: join(libraryDir(), ASSETS_DIR),
       syncUrl: SYNC_URL,
       runtimeStyleHashes: RUNTIME_STYLE_HASHES,
+      remoteImages: {
+        holds: (docId, windowId) => registry.holds(docId, windowId),
+        grants: remoteImageGrants,
+        consent: (docId) => storage.call("remoteImages", { docId }),
+        fetch: limitFetches((src) =>
+          fetchImageBytes(src, {
+            maxBytes: MAX_ASSET_BYTES,
+            timeoutMs: REMOTE_IMAGE_TIMEOUT_MS,
+            exemptAuthority: testHooks?.remoteImagesAllowHost,
+          }),
+        ),
+        exemptAuthority: testHooks?.remoteImagesAllowHost,
+        windowOf: (webContentsId) =>
+          windows
+            .ids()
+            .find((id) => windows.get(id)?.webContents.id === webContentsId) ??
+          null,
+        log: (event, fields) => diagnostics.log(event, fields),
+      },
     });
     hardenSession();
     menu.install();
@@ -491,8 +572,27 @@ function start(): void {
       windows,
       isSettings: (windowId) => settingsWindow.isOurs(windowId),
     });
+    updates = createUpdates({
+      prefs: () => prefs.get().updates,
+      broadcast: (status) => {
+        settingsWindow.get()?.webContents.send("update.changed", status);
+        menu.refresh();
+      },
+      onReady: (version) => {
+        // One pill per launch, in the window in front (UX §5.7).
+        const window = windows.latest();
+        window?.webContents.send("update.ready", { version });
+      },
+      quit: () => app.quit(),
+    });
     const storageReady = storage.start();
-    void storageReady.then(() => prefs.load());
+    // Checks start once the channel preference is known.
+    void storageReady
+      .then(() => prefs.load())
+      .catch(() => undefined)
+      .then(() => {
+        if (!testHooks?.updateManualOnly) updates?.start();
+      });
     if (app.isPackaged && process.platform === "win32")
       // `"…\TinyDocy.exe" -- "%1"`: the link is always last and after
       // `--`, so it can never be read as a switch (SEC-001).

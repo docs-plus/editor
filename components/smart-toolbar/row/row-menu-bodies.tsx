@@ -24,7 +24,13 @@ import { editorActions } from "@/lib/editor-actions";
 // keeping the block-move engine out of the editor chunk.
 import { prefetchDownload } from "@/lib/editor-actions/document-actions-body";
 import { runAction } from "@/lib/editor-actions/registry";
-import { FileDownIcon, SquareCheckIcon, SquareIcon } from "@/lib/icons";
+import {
+  FileDownIcon,
+  HistoryIcon,
+  SquareCheckIcon,
+  SquareIcon,
+} from "@/lib/icons";
+import { VERSION_HISTORY_EVENT } from "@/lib/platform/doc-versions";
 import {
   PAGE_LOAD_FAILED,
   WIDTH_LABELS,
@@ -220,7 +226,8 @@ const loadPageControls = () =>
 
 /**
  * View › Page width ▸ (bubble design §9.1, preferences design §4.5): the
- * app-wide width in the sandbox, at once (§2.1 row 7). In `classic` no
+ * app-wide width in the sandbox, this document's on a library host, at
+ * once (§2.1 rows 7, 8). In `classic` no
  * width is checked; a pick leaves it for Default, with Undo on the pill.
  * Read when the submenu opens, like Appearance.
  */
@@ -235,7 +242,7 @@ function PageWidthMenu() {
       onOpenChange={(open) => {
         if (!open) return;
         loadPageControls().then(
-          ({ currentPageWidth }) => setValue(currentPageWidth()),
+          ({ shownPageWidth }) => setValue(shownPageWidth()),
           () => undefined,
         );
       }}
@@ -250,7 +257,7 @@ function PageWidthMenu() {
             const width = next as PageWidth;
             setValue(width);
             loadPageControls().then(
-              ({ choosePageKnob }) => choosePageKnob("width", width),
+              ({ choosePageWidth }) => choosePageWidth(width),
               () => announceLater(PAGE_LOAD_FAILED),
             );
           }}
@@ -408,6 +415,26 @@ function MenuGroup({
 const hasAction = (id: string) => editorActions.has(id);
 
 /**
+ * Version History… (P4.8), desktop only: folded away on the web. The
+ * desktop shell opens the dialog for the document on screen.
+ */
+function VersionHistoryMenuItem({ onPicked }: { onPicked: () => void }) {
+  return (
+    <DropdownMenuItem
+      className="pe-8"
+      data-action-id="document.versionHistory"
+      onClick={() => {
+        onPicked();
+        window.dispatchEvent(new Event(VERSION_HISTORY_EVENT));
+      }}
+    >
+      <HistoryIcon aria-hidden="true" />
+      <span dir="auto">Version History…</span>
+    </DropdownMenuItem>
+  );
+}
+
+/**
  * Touch tablets whose row has no room for Redo (owner decision 2026-11-22,
  * option b): the same query as the rule in `app/globals.css` that hides it
  * from the row, so Redo is in exactly one place. Read when the menu opens
@@ -479,6 +506,9 @@ export function OverflowMenuItems({
         {plain("document.wordCount")}
         <DownloadMenu editor={editor} onPicked={onPicked} />
         {plain("document.print")}
+        {process.env.NEXT_PUBLIC_APP_TARGET === "desktop" ? (
+          <VersionHistoryMenuItem onPicked={onPicked} />
+        ) : null}
       </MenuGroup>
       {hasAction("palette.open") ? (
         <>

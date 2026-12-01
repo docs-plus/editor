@@ -13,7 +13,11 @@ import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import {
   DEFAULT_PREFS,
   type DesktopPrefs,
+  mergePrefs,
+  type PrefsPatch,
+  parsePrefs,
 } from "@/desktop/shared/prefs-contract";
+import type { UpdateStatus } from "@/desktop/shared/update-contract";
 import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
 
 (
@@ -37,7 +41,10 @@ function fakeBridge(initial: Partial<DesktopPrefs> = {}) {
       calls.push([channel, args]);
       if (channel === "prefs.get") return { ok: true, value: prefs };
       if (channel === "prefs.set") {
-        prefs = { ...prefs, ...(args as Partial<DesktopPrefs>) };
+        // As main merges a patch (`updates` one level deep).
+        prefs = parsePrefs(
+          mergePrefs(JSON.stringify(prefs), args as PrefsPatch),
+        );
         emit("prefs.changed", prefs);
         return { ok: true, value: prefs };
       }
@@ -124,12 +131,14 @@ describe("Settings window", () => {
       "Page",
       "Writing",
       "Storage",
+      "Updates",
       "About",
     ]);
     expect(tabs.map((node) => node.getAttribute("tabindex"))).toEqual([
       "-1",
       "-1",
       "0",
+      "-1",
       "-1",
       "-1",
     ]);
@@ -261,6 +270,193 @@ describe("Storage › Back up now (#216 review)", () => {
     expect(
       container.querySelector(".st-status")?.getAttribute("aria-live"),
     ).toBeNull();
+  });
+});
+
+describe("Updates (P3.3, UX §5.7, preferences rows 22–23)", () => {
+  const baseStatus: UpdateStatus = {
+    mode: "in-app",
+    phase: "up-to-date",
+    version: "1.3.2",
+    available: null,
+    percent: null,
+    // Today, so "Checked today at …" holds whatever day the suite runs.
+    checkedAt: new Date(new Date().setHours(9, 14, 0, 0)).getTime(),
+    channel: "stable",
+    channelChosen: false,
+    failed: null,
+    refusal: null,
+    archNote: null,
+  };
+
+  function updatesBridge(status: UpdateStatus) {
+    const fake = fakeBridge({ settingsPane: "updates" });
+    const invoke = fake.bridge.invoke.bind(fake.bridge);
+    (fake.bridge as { invoke: unknown }).invoke = async (
+      channel: string,
+      args: unknown,
+    ) => {
+      if (channel === "update.status" || channel === "update.check") {
+        fake.calls.push([channel, args]);
+        return { ok: true, value: status };
+      }
+      if (channel === "update.restart") {
+        fake.calls.push([channel, args]);
+        return { ok: true, value: { restarting: true } };
+      }
+      return invoke(channel as never, args as never);
+    };
+    return fake;
+  }
+
+  it("shows the two preferences, the status and its one action", async () => {
+    const fake = updatesBridge(baseStatus);
+    const container = await renderSettings(fake.bridge);
+    expect(document.title).toBe("Updates");
+    const toggle = container.querySelector('[role="switch"]');
+    expect(toggle?.getAttribute("aria-checked")).toBe("true");
+    const radios = [...container.querySelectorAll('[role="radio"]')];
+    expect(radios.map((node) => node.getAttribute("aria-checked"))).toEqual([
+      "true",
+      "false",
+    ]);
+    expect(container.querySelector(".st-status")?.textContent).toMatch(
+      /^TinyDocy 1\.3\.2 is up to date\. Checked today at /,
+    );
+    expect(container.textContent).toContain(
+      "Checking for updates sends only the app version",
+    );
+    const check = [...container.querySelectorAll("button")].find(
+      (node) => node.textContent === "Check Now",
+    ) as HTMLButtonElement;
+    await act(async () => {
+      check.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(fake.calls.some(([channel]) => channel === "update.check")).toBe(
+      true,
+    );
+  });
+
+  it("choosing a channel stores it; the switch writes updates.auto", async () => {
+    const fake = updatesBridge(baseStatus);
+    const container = await renderSettings(fake.bridge);
+    const beta = container.querySelectorAll<HTMLElement>('[role="radio"]')[1];
+    await act(async () => {
+      beta.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(fake.calls).toContainEqual([
+      "prefs.set",
+      { updates: { channel: "beta" } },
+    ]);
+    const toggle = container.querySelector<HTMLElement>('[role="switch"]');
+    await act(async () => {
+      toggle?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(fake.calls).toContainEqual([
+      "prefs.set",
+      { updates: { auto: false } },
+    ]);
+  });
+
+  it("follows update.changed: downloading, then Restart Now", async () => {
+    const fake = updatesBridge(baseStatus);
+    const container = await renderSettings(fake.bridge);
+    await act(async () => {
+      fake.emit("update.changed", {
+        ...baseStatus,
+        phase: "downloading",
+        available: "1.4.0",
+        percent: 45,
+      });
+    });
+    expect(container.querySelector(".st-status")?.textContent).toBe(
+      "Downloading TinyDocy 1.4.0… 45%",
+    );
+    expect(container.querySelector("progress")?.getAttribute("value")).toBe(
+      "45",
+    );
+    await act(async () => {
+      fake.emit("update.changed", {
+        ...baseStatus,
+        phase: "downloaded",
+        available: "1.4.0",
+      });
+    });
+    const restart = [...container.querySelectorAll("button")].find(
+      (node) => node.textContent === "Restart Now",
+    ) as HTMLButtonElement;
+    await act(async () => {
+      restart.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(fake.calls.some(([channel]) => channel === "update.restart")).toBe(
+      true,
+    );
+  });
+
+  it("status lines (UX §5.7)", async () => {
+    const { statusLine, archLine } = await import(
+      "@/components/settings/panes/updates-pane"
+    );
+    const now = new Date(2026, 10, 30, 12);
+    const line = (patch: Partial<UpdateStatus>) =>
+      statusLine({ ...baseStatus, ...patch }, now);
+    expect(line({ phase: "idle", checkedAt: null })).toEqual({
+      text: "TinyDocy 1.3.2.",
+      action: "check",
+    });
+    expect(line({ phase: "checking" }).text).toBe("Checking for updates…");
+    expect(line({ phase: "available", available: "1.4.0" })).toEqual({
+      text: "TinyDocy 1.4.0 is available.",
+      action: "download",
+    });
+    expect(
+      line({ mode: "manual", phase: "available", available: "1.4.0" }),
+    ).toEqual({
+      text: "TinyDocy 1.4.0 is available. Download it from the website to update.",
+      action: "openDownloadPage",
+    });
+    expect(line({ phase: "downloaded", available: "1.4.0" })).toEqual({
+      text: "TinyDocy 1.4.0 is ready. It installs when you restart.",
+      action: "restart",
+    });
+    expect(line({ phase: "error", failed: "download" })).toEqual({
+      text: "Couldn't download the update. TinyDocy will try again later, or you can download it from the website.",
+      action: "download",
+      fallback: true,
+    });
+    // #240 review: a check that keeps failing always has a way out.
+    expect(line({ phase: "error", failed: "check" })).toEqual({
+      text: "Couldn't check for updates. TinyDocy will try again later, or you can download the latest version from the website.",
+      action: "check",
+      fallback: true,
+    });
+    expect(
+      line({ phase: "error", failed: "check", refusal: "clock" }).hint,
+    ).toBe(
+      "If this keeps happening, check that your computer's date and time are right.",
+    );
+    expect(
+      line({ phase: "error", failed: "check", refusal: "manifest" }).hint,
+    ).toBeUndefined();
+    expect(line({ mode: "off", phase: "idle" })).toEqual({
+      text: "TinyDocy 1.3.2. This copy doesn't check for updates.",
+      action: null,
+    });
+    expect(archLine(baseStatus)).toBeNull();
+    expect(archLine({ ...baseStatus, archNote: "rosetta" })?.download).toBe(
+      false,
+    );
+    expect(
+      archLine({ ...baseStatus, mode: "manual", archNote: "rosetta" })
+        ?.download,
+    ).toBe(true);
+    expect(
+      archLine({ ...baseStatus, archNote: "windows-arm" })?.text,
+    ).toContain("Arm version");
   });
 });
 

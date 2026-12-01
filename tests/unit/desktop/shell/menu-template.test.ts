@@ -19,7 +19,11 @@ import {
 
 type Item = MenuItemConstructorOptions;
 
-function build(platform: MenuPlatform, state: MenuState = {}) {
+function build(
+  platform: MenuPlatform,
+  state: MenuState = {},
+  updateReady = false,
+) {
   const sent: MenuIntent[] = [];
   const opened: string[] = [];
   let windows = 0;
@@ -30,9 +34,14 @@ function build(platform: MenuPlatform, state: MenuState = {}) {
     newWindow: () => {
       windows += 1;
     },
-    openHelp: (page) => opened.push(page),
+    openHelp: () => opened.push("help"),
+    openWhatsNew: () => opened.push("whatsNew"),
+    reportProblem: () => opened.push("report"),
     showAbout: () => opened.push("about"),
     openSettings: () => opened.push("settings"),
+    checkForUpdates: () => opened.push("update.check"),
+    restartToUpdate: () => opened.push("update.restart"),
+    updateReady,
   });
   return { template, sent, opened, windows: () => windows };
 }
@@ -80,6 +89,52 @@ describe("menu order (UX §2.4)", () => {
       expect(file.some((item) => item.role === "quit")).toBe(true);
       expect(byId(template, "help.about")).toBeDefined();
     }
+  });
+});
+
+describe("updates (P3.3, UX §2.4, §5.7)", () => {
+  test("macOS: Check for Updates… follows About in the app menu", () => {
+    const { template, opened } = build("darwin");
+    const appMenu = (template[0].submenu as Item[]).map(
+      (item) => item.id ?? item.role ?? item.type,
+    );
+    expect(appMenu.slice(0, 3)).toEqual(["about", "update.check", "separator"]);
+    expect(byId(template, "update.restart")).toBeUndefined();
+    click(byId(template, "update.check"));
+    expect(opened).toEqual(["update.check"]);
+  });
+
+  test("Windows and Linux: Help › Check for updates…, before About", () => {
+    for (const platform of ["win32", "linux"] as const) {
+      const { template } = build(platform);
+      const help = (template[template.length - 1].submenu as Item[]).map(
+        (item) => item.id ?? item.type,
+      );
+      expect(help).toEqual([
+        "help.open",
+        "help.whatsNew",
+        "separator",
+        "help.report",
+        "separator",
+        "update.check",
+        "separator",
+        "help.about",
+      ]);
+      expect(byId(template, "update.check")?.label).toBe("Check for updates…");
+    }
+  });
+
+  test("Restart to Update… appears once an update is ready", () => {
+    const mac = build("darwin", {}, true);
+    expect(byId(mac.template, "update.restart")?.label).toBe(
+      "Restart to Update…",
+    );
+    click(byId(mac.template, "update.restart"));
+    expect(mac.opened).toEqual(["update.restart"]);
+    const win = build("win32", {}, true);
+    expect(byId(win.template, "update.restart")?.label).toBe(
+      "Restart to update…",
+    );
   });
 });
 
@@ -260,14 +315,35 @@ describe("state (app.menuState)", () => {
 });
 
 describe("items main runs itself", () => {
-  test("New Window, Help and Report open without an intent", () => {
+  test("New Window, Help, What's New and Report open without an intent", () => {
     const menu = build("darwin");
     click(byId(menu.template, "window.new"));
     click(byId(menu.template, "help.open"));
+    click(byId(menu.template, "help.whatsNew"));
     click(byId(menu.template, "help.report"));
     expect(menu.windows()).toBe(1);
-    expect(menu.opened).toEqual(["help", "report"]);
+    expect(menu.opened).toEqual(["help", "whatsNew", "report"]);
     expect(menu.sent).toEqual([]);
+  });
+
+  test("Help lists Help, What's New, then Report a Problem (P3.4)", () => {
+    for (const platform of ["darwin", "win32", "linux"] as const) {
+      const help = build(platform).template.find(
+        (item) => item.role === "help",
+      );
+      const ids = ((help?.submenu ?? []) as Item[]).map(
+        (item) => item.id ?? "-",
+      );
+      expect(ids.slice(0, 4)).toEqual([
+        "help.open",
+        "help.whatsNew",
+        "-",
+        "help.report",
+      ]);
+    }
+    const mac = byId(build("darwin").template, "help.whatsNew");
+    const win = byId(build("win32").template, "help.whatsNew");
+    expect([mac?.label, win?.label]).toEqual(["What's New", "What's new"]);
   });
 
   test("every intent the menu sends is in the contract", () => {
@@ -302,5 +378,20 @@ describe("contract guards", () => {
     expect(events["app.menuIntent"]({ intent: "text.larger" })).toBe(true);
     expect(events["app.menuIntent"]({ intent: "app.quit" })).toBe(false);
     expect(events["app.windowState"]({ fullScreen: true })).toBe(true);
+  });
+});
+
+describe("File › Version History… (P4.8)", () => {
+  test("sends its intent, only with a document, in each OS's case", () => {
+    const mac = build("darwin", { hasDoc: true });
+    const item = byId(mac.template, "doc.versions");
+    expect(item?.label).toBe("Version History…");
+    expect(item?.enabled).toBe(true);
+    click(item);
+    expect(mac.sent).toEqual(["doc.versions"]);
+    expect(byId(build("darwin").template, "doc.versions")?.enabled).toBe(false);
+    expect(
+      byId(build("win32", { hasDoc: true }).template, "doc.versions")?.label,
+    ).toBe("Version history…");
   });
 });

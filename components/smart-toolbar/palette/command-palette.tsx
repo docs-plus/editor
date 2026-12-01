@@ -28,7 +28,9 @@ import {
   ariaKeyShortcuts,
   formatKeyCombo,
 } from "@/lib/editor-actions/key-combo";
+import { loadPrefsActions } from "@/lib/editor-actions/prefs-actions";
 import { runAction } from "@/lib/editor-actions/registry";
+import type { AnyAction } from "@/lib/editor-actions/types";
 import {
   formatsSaveAction,
   getV11Engine,
@@ -52,6 +54,8 @@ import type { PaletteMode } from "./palette-store";
 import "@/lib/editor-actions/style-lift";
 // Installs Block and Document's checks and runs (P2.12) in the registry.
 import "@/lib/editor-actions/document-actions-body";
+// The page and view preferences (preferences design §4.5) come from
+// `prefs-actions.ts` (`usePrefsActions`), listed after the registry's.
 
 export interface CommandPaletteProps {
   editor: Editor;
@@ -150,13 +154,42 @@ function useEngineReady(): boolean {
 }
 
 /**
+ * The page and view preferences (`prefs-actions.ts`). Their store is the
+ * one `PageFrame` loads on idle, so they are usually there at once; until
+ * then (or offline) the palette lists the registry's actions alone.
+ */
+let loadedPrefs: readonly AnyAction[] = [];
+function usePrefsActions(): readonly AnyAction[] {
+  const [actions, setActions] = useState(loadedPrefs);
+  useEffect(() => {
+    if (actions.length > 0) return;
+    let live = true;
+    loadPrefsActions().then(
+      (loaded) => {
+        loadedPrefs = loaded;
+        if (live) setActions(loaded);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [actions]);
+  return actions;
+}
+
+/**
  * The rows for this open. `engineReady` is only a revision: when a late
  * engine lands, E's "still loading" rows are read again as real ones.
  */
-function readSections(editor: Editor, _engineReady: boolean) {
+function readSections(
+  editor: Editor,
+  _engineReady: boolean,
+  prefs: readonly AnyAction[],
+) {
   return buildPaletteSections({
     ctx: computeContext(editor),
-    actions: editorActions.list(),
+    actions: [...editorActions.list(), ...prefs],
     recentKeys: readPaletteRecent(),
   });
 }
@@ -255,9 +288,10 @@ export function CommandPalette({
   const [notice, setNotice] = useState("");
   const mac = useMemo(() => isMac(), []);
   const engineReady = useEngineReady();
+  const prefs = usePrefsActions();
   const sections = useMemo(
-    () => readSections(editor, engineReady),
-    [editor, engineReady],
+    () => readSections(editor, engineReady, prefs),
+    [editor, engineReady, prefs],
   );
   // cmdk highlights its first item on open; make that one Enter can run.
   const firstRunnable = useMemo(
@@ -291,7 +325,9 @@ export function CommandPalette({
       setView("save-format");
       return;
     }
-    const action = editorActions.get(item.actionId);
+    const action =
+      editorActions.get(item.actionId) ??
+      prefs.find(({ id }) => id === item.actionId);
     close();
     if (!action || editor.isDestroyed) return;
     if (runAction(editor, action, item.arg)) {

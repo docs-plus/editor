@@ -216,6 +216,9 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     env: &e2e-env
+      # The /s/ share view (P4.3) is dark in production; e2e builds it
+      # (`share-view.spec.ts` spawns its own Hocus with HOCUS_SHARES=on).
+      NEXT_PUBLIC_SHARES: "1"
       # Same raised limits as playwright.config.ts: three workers open many
       # sockets and documents from one IP.
       DOC_CREATION_RATE_LIMIT: "2000"

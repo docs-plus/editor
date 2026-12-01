@@ -1,0 +1,9 @@
+# Blank issues stay open; the forms add structure where it pays.
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/docs-plus/editor/blob/main/SECURITY.md
+    about: Privately, never in a public issue.
+  - name: Desktop app feedback without a GitHub account
+    url: https://github.com/docs-plus/editor/blob/main/docs/operations/desktop-beta-program.md#feedback-without-accounts
+    about: In the app, Help › Report a Problem… › Email.

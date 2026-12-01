@@ -45,23 +45,34 @@ import {
 } from "@/components/library/library-context";
 import { LibraryList, placeTitle } from "@/components/library/library-list";
 import { LibrarySidebar } from "@/components/library/library-sidebar";
-import { PageFrame } from "@/components/prefs/page-frame";
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import { announce } from "@/lib/announce";
 import { FileTextIcon } from "@/lib/icons";
 import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
 import { entryTitle } from "@/lib/library/tree-rows";
+import type { BacklinkSource } from "@/lib/platform/backlinks";
 import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
+import {
+  type DocVersions,
+  VERSION_HISTORY_EVENT,
+} from "@/lib/platform/doc-versions";
 import type { LibraryIndex } from "@/lib/platform/document-index";
+import { subscribeDocWidths } from "@/lib/prefs/doc-width";
 import { subscribePrefs } from "@/lib/prefs/store-web";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { subscribeChoices } from "@/lib/remembered-choice";
 import { isMac } from "@/lib/shortcuts";
 
+import { DesktopLinkedFrom } from "./desktop-linked-from";
 import { DesktopTitlebar } from "./desktop-titlebar";
+import { DocPageFrame } from "./doc-page-frame";
 import type { ImportProblem } from "./file-actions";
+import {
+  REMOTE_IMAGES_BANNER_COPY,
+  RemoteImagesBanner,
+} from "./remote-images-banner";
 import type { OpenOutcome } from "./restore-version";
 import {
   installSettingsKey,
@@ -79,7 +90,15 @@ const NARROW = 720;
 const LAST_DOC_KEY = "tinydocy-desktop-default-doc";
 
 export type DesktopView =
-  | { kind: "doc"; id: string }
+  | {
+      kind: "doc";
+      id: string;
+      /**
+       * The document has remote images waiting for consent: the banner
+       * shows with it (decided at open, never inserted later).
+       */
+      imagesBlocked?: boolean;
+    }
   | { kind: "place"; place: LibraryPlace; focus: boolean }
   | { kind: "none" };
 
@@ -106,6 +125,10 @@ export interface DesktopShellProps {
   showDocument?(id: string | null): void;
   /** The library's image store (P2.6b): `asset:` images and stored uploads. */
   images?: ImageStoreHost;
+  /** Linked from's rows (LK4): the library's derived `links`. */
+  backlinks?: BacklinkSource;
+  /** Version history (P4.8): each document's saved versions. */
+  versions?: DocVersions;
 }
 
 type FileModules = [
@@ -199,6 +222,8 @@ export function DesktopShell(props: DesktopShellProps) {
     files,
     showDocument,
     images,
+    backlinks,
+    versions,
   } = props;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -234,6 +259,10 @@ export function DesktopShell(props: DesktopShellProps) {
         if (mine === serial.current) announce("Couldn't open that document.");
         return mine === serial.current ? "failed" : "superseded";
       }
+      const imagesBlocked =
+        (await images?.remoteImages
+          ?.blocked(id, result.handle.doc)
+          .catch(() => false)) ?? false;
       // The editor opens its own handle on the same session; this one
       // goes once it has (release waits a second before closing).
       requestAnimationFrame(() => result.handle.release());
@@ -241,10 +270,28 @@ export function DesktopShell(props: DesktopShellProps) {
       writeLastDoc(id);
       shownDoc.current = id;
       showDocument?.(id);
-      setView({ kind: "doc", id });
+      setView({ kind: "doc", id, imagesBlocked });
       return "opened";
     },
-    [session, written, showDocument],
+    [session, written, showDocument, images],
+  );
+
+  /** The banner's Load Images: the consent is saved, the banner goes. */
+  const loadImages = useCallback(
+    async (id: string): Promise<boolean> => {
+      const saved = (await images?.remoteImages?.allowAll(id)) ?? false;
+      if (!saved) {
+        announce(REMOTE_IMAGES_BANNER_COPY.failed);
+        return false;
+      }
+      setView((current) =>
+        current.kind === "doc" && current.id === id
+          ? { ...current, imagesBlocked: false }
+          : current,
+      );
+      return true;
+    },
+    [images],
   );
 
   // The first place: main's document, else the last one shown, else a
@@ -417,6 +464,34 @@ export function DesktopShell(props: DesktopShellProps) {
     };
   }, [files, index, loadFileModules, runImport, session]);
 
+  // Version history (P4.8): its own lazy chunk and dialog.
+  const [historyDialog, setHistoryDialog] = useState<{
+    docId: string;
+    title: string;
+  } | null>(null);
+  const [history, setHistory] = useState<
+    typeof import("./version-history") | null
+  >(null);
+  const libraryFileActions = useMemo<LibraryFileActions | null>(() => {
+    if (!versions) return fileActions;
+    return {
+      ...fileActions,
+      openVersions: (id) => {
+        void import("./version-history").then(
+          (module) => {
+            setHistory(module);
+            const entry = index.snapshot().items.find((doc) => doc.id === id);
+            setHistoryDialog({
+              docId: id,
+              title: entry ? entryTitle(entry) : "",
+            });
+          },
+          () => announce("Couldn't open the version history. Try again."),
+        );
+      },
+    };
+  }, [fileActions, index, versions]);
+
   // Files opened with the app (Open With, argv): main keeps them as jobs
   // until this window takes them, at start and on each nudge.
   useEffect(() => {
@@ -460,11 +535,12 @@ export function DesktopShell(props: DesktopShellProps) {
         onOpenDocument={onOpenDocument}
         onOpenPlace={onOpenPlace}
         activeDocumentId={view.kind === "doc" ? view.id : null}
-        fileActions={fileActions}
+        fileActions={libraryFileActions}
       >
         <ShellLayout
           view={view}
           images={images}
+          loadImages={loadImages}
           narrow={narrow}
           sidebarOpen={sidebarOpen}
           setSidebarOpen={setSidebarOpen}
@@ -472,6 +548,15 @@ export function DesktopShell(props: DesktopShellProps) {
           setSidebarHidden={setSidebarHidden}
           chrome={chrome}
         />
+        {/* Portals into the document's page card, after the last block. */}
+        {view.kind === "doc" && backlinks ? (
+          <DesktopLinkedFrom
+            key={view.id}
+            docId={view.id}
+            index={index}
+            source={backlinks}
+          />
+        ) : null}
         {dialogs && files && fileDialog?.kind === "problems" ? (
           <dialogs.ImportProblemsDialog
             problems={fileDialog.problems}
@@ -496,6 +581,42 @@ export function DesktopShell(props: DesktopShellProps) {
                   json,
                   open: openDocument,
                   isCurrent: () => shownDoc.current === docId,
+                }),
+              );
+            }}
+          />
+        ) : null}
+        {history && versions && historyDialog ? (
+          <history.VersionHistoryDialog
+            versions={versions}
+            docId={historyDialog.docId}
+            title={historyDialog.title}
+            beforeSave={() => session.flush()}
+            onClose={() => setHistoryDialog(null)}
+            onRestore={(version, json) => {
+              const { docId, title } = historyDialog;
+              acted.current = true;
+              void import("./restore-version").then(({ restoreVersion }) =>
+                restoreVersion({
+                  docId,
+                  title,
+                  date: "",
+                  json,
+                  message: history.restoredVersionMessage(title, version),
+                  open: openDocument,
+                  isCurrent: () => shownDoc.current === docId,
+                  // The text as it is now becomes an automatic version
+                  // first, so the restore can be undone after this session.
+                  beforeApply: async () => {
+                    try {
+                      await session.flush();
+                      await versions.save(docId, null);
+                      return true;
+                    } catch {
+                      announce(history.VERSION_COPY.keepFailed);
+                      return false;
+                    }
+                  },
                 }),
               );
             }}
@@ -534,6 +655,7 @@ function useNativeMenu(
     quickOpen(): void;
     importFiles(): void;
     toggleSidebar(): void;
+    versionHistory(): void;
   },
 ): void {
   const latest = useRef(shell);
@@ -547,6 +669,7 @@ function useNativeMenu(
         quickOpen: () => latest.current.quickOpen(),
         importFiles: () => latest.current.importFiles(),
         toggleSidebar: () => latest.current.toggleSidebar(),
+        versionHistory: () => latest.current.versionHistory(),
       }),
     );
   }, [chrome]);
@@ -569,6 +692,8 @@ function useNativeMenu(
     report();
     const offPrefs = subscribePrefs(report);
     const offChoices = subscribeChoices(report);
+    // This document's own width (Page Width ▸ checks it).
+    const offWidths = subscribeDocWidths(report);
     // Reading mode is an attribute on <html> (`lib/prefs/reading-mode`).
     const observer = new MutationObserver(report);
     observer.observe(document.documentElement, {
@@ -578,6 +703,7 @@ function useNativeMenu(
     return () => {
       offPrefs();
       offChoices();
+      offWidths();
       observer.disconnect();
     };
   }, [chrome, hasDoc, sidebarShown, canImport]);
@@ -598,6 +724,7 @@ function useNativeMenu(
 function ShellLayout({
   view,
   images,
+  loadImages,
   narrow,
   sidebarOpen,
   setSidebarOpen,
@@ -607,6 +734,7 @@ function ShellLayout({
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
+  loadImages: (id: string) => Promise<boolean>;
   narrow: boolean;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
@@ -622,6 +750,10 @@ function ShellLayout({
   }, [narrow, sidebarOpen, sidebarHidden, setSidebarOpen, setSidebarHidden]);
   const title = useViewTitle(view);
   const platform = chrome?.platform ?? null;
+  /** File › and ⋯ › Version History… for the document on screen (P4.8). */
+  const versionHistory = useCallback(() => {
+    if (view.kind === "doc") fileActions?.openVersions?.(view.id);
+  }, [view, fileActions]);
 
   useEffect(() => {
     if (platform) document.title = windowTitle(title, platform);
@@ -641,7 +773,15 @@ function ShellLayout({
           : null,
       ),
     toggleSidebar,
+    versionHistory,
   });
+
+  // The document's ⋯ › Version History… (a window event from the menu chunk).
+  useEffect(() => {
+    window.addEventListener(VERSION_HISTORY_EVENT, versionHistory);
+    return () =>
+      window.removeEventListener(VERSION_HISTORY_EVENT, versionHistory);
+  }, [versionHistory]);
 
   useEffect(() => {
     const stop = trackRegionFocus(document.body);
@@ -701,7 +841,7 @@ function ShellLayout({
           aria-label="Document"
           data-view={view.kind}
         >
-          <MainArea view={view} images={images} />
+          <MainArea view={view} images={images} loadImages={loadImages} />
         </section>
       </div>
       {view.kind === "doc" ? null : (
@@ -716,9 +856,11 @@ function ShellLayout({
 function MainArea({
   view,
   images,
+  loadImages,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
+  loadImages: (id: string) => Promise<boolean>;
 }): ReactNode {
   const { snapshot } = useLibrary();
   if (view.kind === "place") {
@@ -746,10 +888,13 @@ function MainArea({
               : "This document is in Trash. Restore it to keep editing."}
           </p>
         ) : null}
+        {view.imagesBlocked ? (
+          <RemoteImagesBanner onLoad={() => loadImages(view.id)} />
+        ) : null}
         {/* Binds the editor to its document for Restore This Version
             (`restore-version.ts`); `display: contents` keeps the layout. */}
         <div className="dk-doc" data-document-id={view.id}>
-          <PageFrame>
+          <DocPageFrame docId={view.id}>
             {({ readOnly, outlineOverlay }) => (
               <DocumentEditor
                 key={view.id}
@@ -759,7 +904,7 @@ function MainArea({
                 images={images}
               />
             )}
-          </PageFrame>
+          </DocPageFrame>
         </div>
       </>
     );

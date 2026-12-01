@@ -158,6 +158,14 @@ export function itemMenuEntries(
       run: () => open(item.id),
     });
   }
+  if (files?.openVersions) {
+    const open = files.openVersions;
+    fileEntries.push({
+      id: "versions",
+      label: "Version History…",
+      run: () => open(item.id),
+    });
+  }
   if (fileEntries.length > 0) entries.push(null, ...fileEntries);
   entries.push(null, trash);
   return entries;
@@ -176,6 +184,7 @@ function anchorFor(anchor: MenuAnchor) {
 const MOVES_FOCUS = new Set([
   "open",
   "snapshots",
+  "versions",
   "rename",
   "move-to",
   "new-doc",

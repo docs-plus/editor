@@ -60,6 +60,7 @@ export default defineConfig({
         "**/editor-leak.spec.ts",
         "**/image-metadata.spec.ts",
         "**/image-asset-encoder.spec.ts",
+        "**/image-store-idb.spec.ts",
       ],
       testIgnore: ["**/toolbar-perf.spec.ts"],
       use: {

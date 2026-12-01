@@ -309,6 +309,16 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     ["www.", (n) => `**b** ${"www.a ".repeat(n)}`],
     ["http://", (n) => `**b** ${"http://a ".repeat(n)}`],
     ["heading", (n) => `**b**\n\n# ${"*a ".repeat(n)}`],
+    // One run of 8,000 characters (length squared alone: 0.26 million),
+    // over the cap only through what its delimiters are charged.
+    [
+      "_, then a plain tail",
+      (n) => `**b** ${"_a ".repeat(n / 20)}${"word ".repeat(n / 20)}`,
+    ],
+    [
+      "<, then a plain tail",
+      (n) => `**b** ${"<a ".repeat(n / 20)}${"word ".repeat(n / 20)}`,
+    ],
   ];
 
   it.each(SHAPES)(
@@ -370,6 +380,40 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     expect(
       markdownParseCost(parser(), list.replaceAll("- ", "")),
     ).toBeGreaterThan(MARKDOWN_PASTE_MAX_COST);
+  });
+
+  it("charges a delimiter the rest of its run, a paired one all of it", () => {
+    const plain = "word ".repeat(2_000);
+    const lengthSquared = (n: number) => n ** 2 / 250;
+    const charge = (text: string) =>
+      markdownParseCost(parser(), text) - lengthSquared(text.length);
+    // `<` scans from where it is: ahead of the plain text, all of it…
+    const angles = "<a ".repeat(100);
+    expect(charge(angles + plain)).toBeGreaterThan(100 * plain.length);
+    // …after it, only what follows.
+    expect(charge(plain + angles)).toBeLessThan(100 * angles.length);
+    // A matched `*` pair re-lexes what it holds, so `*` costs the whole
+    // run wherever it is.
+    const stars = "*a ".repeat(100);
+    expect(charge(plain + stars)).toBe(charge(stars + plain));
+    expect(charge(plain + stars)).toBe(100 * (plain.length + stars.length));
+  });
+
+  it("keeps long paragraphs with code spans (the specs' shape)", () => {
+    // About 1,350 characters and a delimiter every 40 or so a paragraph, as
+    // in the architecture spec's longest table cells. Charged per whole run,
+    // 20 of them came to just over a million, over the cap.
+    const paragraph =
+      "Each document keeps its tags in one table, so the sidebar reads `doc_tags` once and never scans the whole library again. "
+        .repeat(11)
+        .trim();
+    const text = Array.from({ length: 20 }, () => paragraph).join("\n\n");
+    expect(markdownParseCost(parser(), text)).toBeLessThan(
+      MARKDOWN_PASTE_MAX_COST * 0.8,
+    );
+    expect(
+      markdownPasteSlice(parser(), editor.schema, text, MODEL),
+    ).not.toBeNull();
   });
 
   it(`declines more than ${MARKDOWN_PASTE_MAX_RUNS} runs`, () => {

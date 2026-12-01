@@ -38,12 +38,21 @@ export type MenuDeps = {
   send: (intent: MenuIntent) => void;
   /** Opens a window on Recent (UX §2.6: never an "Untitled" document). */
   newWindow: () => void;
-  /** Opens TinyDocy's help or issue page in the system browser. */
-  openHelp: (page: "help" | "report") => void;
+  /** Opens TinyDocy's help page in the system browser. */
+  openHelp: () => void;
+  /** Help › What's New: the bundled release notes (P3.4). */
+  openWhatsNew: () => void;
+  /** Help › Report a Problem…: the email-or-GitHub dialog (P3.4). */
+  reportProblem: () => void;
   /** Windows and Linux "About TinyDocy" (macOS uses the role). */
   showAbout: () => void;
   /** Opens Settings (P2.9b), or brings it forward. */
   openSettings: () => void;
+  /** Check for Updates… (P3.3): Settings › Updates, and a check. */
+  checkForUpdates: () => void;
+  /** Restart to Update… (P3.3, UX §5.7), shown once an update is ready. */
+  restartToUpdate: () => void;
+  updateReady: boolean;
 };
 
 const WIDTH_LABELS: Record<MenuPageWidth, string> = {
@@ -100,10 +109,29 @@ export function buildMenuTemplate(
     click: () => deps.openSettings(),
   };
 
+  // P3.3 (UX §2.4, §5.7): the app menu on macOS, Help elsewhere.
+  const updateItems: MenuItemConstructorOptions[] = [
+    {
+      label: mac ? "Check for Updates…" : "Check for updates…",
+      id: "update.check",
+      click: () => deps.checkForUpdates(),
+    },
+    ...(deps.updateReady
+      ? [
+          {
+            label: mac ? "Restart to Update…" : "Restart to update…",
+            id: "update.restart",
+            click: () => deps.restartToUpdate(),
+          },
+        ]
+      : []),
+  ];
+
   const appMenu: MenuItemConstructorOptions = {
     role: "appMenu",
     submenu: [
       { role: "about" },
+      ...updateItems,
       separator,
       settings,
       separator,
@@ -140,6 +168,11 @@ export function buildMenuTemplate(
       item("Import…", "import", {
         ...macOnly("Alt+Cmd+O"),
         enabled: state.canImport === true,
+      }),
+      separator,
+      // P4.8: the document on screen's versions.
+      item(mac ? "Version History…" : "Version history…", "doc.versions", {
+        enabled: hasDoc,
       }),
       separator,
       // One document per window until tabs arrive, so ⌘W closes the
@@ -311,17 +344,25 @@ export function buildMenuTemplate(
       {
         label: mac ? "TinyDocy Help" : "TinyDocy help",
         id: "help.open",
-        click: () => deps.openHelp("help"),
+        click: () => deps.openHelp(),
         ...(mac ? {} : { accelerator: "F1" }),
       },
       {
+        label: mac ? "What's New" : "What's new",
+        id: "help.whatsNew",
+        click: () => deps.openWhatsNew(),
+      },
+      separator,
+      {
         label: mac ? "Report a Problem…" : "Report a problem…",
         id: "help.report",
-        click: () => deps.openHelp("report"),
+        click: () => deps.reportProblem(),
       },
       ...(mac
         ? []
         : [
+            separator,
+            ...updateItems,
             separator,
             {
               label: "About TinyDocy",

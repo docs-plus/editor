@@ -127,7 +127,9 @@ export class StorageSupervisor {
   /** The quit flush's last step. Idempotent. */
   async shutdown(timeoutMs = 2000): Promise<"clean" | "terminated" | "none"> {
     if (this.state === "closed") return "none";
-    // A worker still opening is waited for, within the same budget.
+    // A worker still opening is waited for, within the same budget: the
+    // wait and the close share `timeoutMs` (#223).
+    const started = this.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
       this.ready,
@@ -139,6 +141,7 @@ export class StorageSupervisor {
     this.state = "closed";
     const client = this.client;
     this.client = null;
-    return client ? client.shutdown(timeoutMs) : "none";
+    const remaining = Math.max(0, timeoutMs - (this.now() - started));
+    return client ? client.shutdown(remaining) : "none";
   }
 }

@@ -57,6 +57,7 @@ import {
   findTagByName,
   MAX_TAGS_PER_DOC,
 } from "@/lib/library/tag-rules";
+import type { Backlink, BacklinkPage } from "@/lib/platform/backlinks";
 import type {
   DocumentEntry,
   DocumentIndexEventType,
@@ -109,6 +110,7 @@ export type LibraryOp =
   | "snippets"
   | "searchTitles"
   | "searchHeadings"
+  | "linkedFrom"
   | "flush";
 
 export type LibraryCall = <K extends LibraryOp>(
@@ -130,6 +132,26 @@ export async function fetchLibraryLoad(
   const trash = await call("trashList", {});
   const placeViews = await call("placeViews", {});
   return { sidebar, trash, placeViews };
+}
+
+type BacklinkRow = StorageOps["linkedFrom"]["result"]["rows"][number];
+
+const textOf = (value: unknown): string =>
+  typeof value === "string" ? value : "";
+
+/** An engine `backlinks` row as the port's `Backlink`. */
+export function toBacklink(row: BacklinkRow): Backlink {
+  const record = row as Record<string, unknown>;
+  const tocId = textOf(record.src_toc_id);
+  const heading = record.src_heading;
+  return {
+    srcDocId: textOf(record.src_doc_id),
+    srcTitle: textOf(record.src_title),
+    srcTocId: tocId || null,
+    srcHeading: typeof heading === "string" ? heading : null,
+    text: textOf(record.text),
+    context: textOf(record.context),
+  };
 }
 
 export interface RpcLibraryIndexOptions {
@@ -241,6 +263,9 @@ function toEntry(row: LibraryLoad["sidebar"]["docs"][number]): DocumentEntry {
     ...(row.folderId === null ? {} : { folderId: row.folderId }),
     ...(row.pinned && row.pinKey !== null ? { pinKey: row.pinKey } : {}),
     ...(row.openedAt === null ? {} : { openedAt: row.openedAt }),
+    ...(row.remoteChangedAt === null
+      ? {}
+      : { remoteChangedAt: row.remoteChangedAt }),
     ...(row.sortKey ? { sortKey: row.sortKey } : {}),
     ...(row.tagIds.length > 0 ? { tagIds: [...row.tagIds] } : {}),
   };
@@ -485,6 +510,19 @@ export class RpcLibraryIndex implements LibraryIndex {
   /** Cross-document heading matches, Quick Open's second group (§5.2). */
   searchHeadings(query: string) {
     return this.call("searchHeadings", { query });
+  }
+
+  /**
+   * The documents linking to `linkKey` (Linked from, LK4): the derived
+   * `links` rows with each source's title and section heading.
+   */
+  async backlinks(linkKey: string): Promise<BacklinkPage> {
+    const page = await this.call("linkedFrom", { linkKey });
+    return {
+      links: page.rows.map(toBacklink),
+      documents: page.documents,
+      capped: page.capped,
+    };
   }
 
   // ── DocumentIndex ───────────────────────────────────────────────────

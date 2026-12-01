@@ -14,8 +14,7 @@ $crinkle-height-peek: 62px;
   overflow: hidden;
   height: $crinkle-height;
   user-select: none;
-  margin-left: -3rem;
-  margin-right: -3rem;
+  margin-inline: -3rem;
   box-shadow:
     inset 0 0.5px 0 rgba(0, 0, 0, 0.06),
     inset 0 -0.5px 0 rgba(0, 0, 0, 0.06);
@@ -105,8 +104,7 @@ $crinkle-height-peek: 62px;
 
 @media screen and (max-width: 480px) {
   .heading-fold-crinkle {
-    margin-left: -1.5rem;
-    margin-right: -1.5rem;
+    margin-inline: -1.5rem;
   }
 }
 

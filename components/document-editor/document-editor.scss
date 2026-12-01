@@ -275,3 +275,14 @@ $highlight-tokens: "gray", "brown", "red", "orange", "yellow", "green", "teal",
     color: inherit;
   }
 }
+
+// Phones and tablets §5.4 (M22, touch organise; compiled out without its
+// flag): section drag in the editor is mouse only, so its handle never
+// shows for a finger, whose tap the browser follows with a `mousemove`.
+@if $touch-organise {
+  @media (pointer: coarse) {
+    .heading-drag-wrapper {
+      display: none;
+    }
+  }
+}

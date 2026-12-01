@@ -32,11 +32,10 @@ export const HOCUS_DELETE_ROUTE =
   process.env.HOCUS_DELETE_ROUTE?.trim().toLowerCase() === "on";
 
 /**
- * Lowest client schema a share connection or create may use: `CLIENT_SCHEMA`
- * 3 knows asset refs (plan §6 "Schema floor for shares"). Fixed from day one,
- * so it is a constant, not a setting.
+ * Lowest client schema a share connection or create may use (defined in
+ * `share-schema`, shared with the `/s/` view).
  */
-export const SHARE_SCHEMA_FLOOR = 3;
+export { SHARE_SCHEMA_FLOOR } from "@/lib/sharing/share-schema";
 
 /** Live shares across the server, separate from `MAX_TOTAL_DOCUMENTS`. */
 export const MAX_TOTAL_SHARES = parseEnvInt(

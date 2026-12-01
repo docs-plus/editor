@@ -106,6 +106,66 @@ describe("Restore This Version", () => {
     );
   });
 
+  it("version history: runs beforeApply first, and stops when it says no", async () => {
+    const editor = mountEditor("doc-a");
+    const order: string[] = [];
+    const refused = await restoreVersion({
+      docId: "doc-a",
+      title: "Q4 plan",
+      date: "",
+      json,
+      message: "Restored “Q4 plan” to “Draft”.",
+      open: async () => "opened",
+      waitMs: 50,
+      beforeApply: async () => {
+        order.push("before");
+        return false;
+      },
+    });
+    expect(refused).toBe(false);
+    expect(editor.calls).toEqual([]);
+    const ok = await restoreVersion({
+      docId: "doc-a",
+      title: "Q4 plan",
+      date: "",
+      json,
+      message: "Restored “Q4 plan” to “Draft”.",
+      open: async () => "opened",
+      waitMs: 50,
+      beforeApply: async () => {
+        order.push(`before ${editor.calls.length}`);
+        return true;
+      },
+    });
+    expect(ok).toBe(true);
+    expect(order).toEqual(["before", "before 0"]);
+    expect(editor.calls).toHaveLength(1);
+    expect(getNotice()?.text).toBe("Restored “Q4 plan” to “Draft”.");
+  });
+
+  it("version history: restores nothing when the person left during beforeApply", async () => {
+    const editor = mountEditor("doc-a");
+    let here = true;
+    const ok = await restoreVersion({
+      docId: "doc-a",
+      title: "Q4 plan",
+      date: "",
+      json,
+      open: async () => "opened",
+      waitMs: 50,
+      isCurrent: () => here,
+      beforeApply: async () => {
+        here = false;
+        return true;
+      },
+    });
+    expect(ok).toBe(false);
+    expect(editor.calls).toEqual([]);
+    expect(getNotice()?.text).toBe(
+      "You left “Q4 plan”, so nothing was restored.",
+    );
+  });
+
   it("gives up waiting when no editor of that document appears", async () => {
     expect(await waitForEditor("doc-a", 30)).toBeNull();
   });

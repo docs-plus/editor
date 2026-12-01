@@ -15,14 +15,24 @@
  *    electron-builder reads, the bundles, `renderer/` copied from `out/`,
  *    and the `.bdic` files in `dictionaries/` (Linux spellcheck, #100; size
  *    and SHA-256 checked first). Their licence notices ship outside the
- *    asar instead (`licenses.ts`). A renderer exported on Windows (`__next.*` directories, #103)
- *    or one that fails the export checks is refused.
+ *    asar instead (`licenses.ts`). A renderer still in the Windows segment
+ *    layout (`__next.*` directories, #103; `bun run build:desktop` flattens
+ *    it) or one that fails the export checks is refused.
  *
  * Build-time values (inlined with `define`):
  * - `__TINYDOCY_IPC_BUILD__`: the git SHA (`GITHUB_SHA`, else `git rev-parse`).
  * - `TINYDOCY_SYNC_URL`: the default sync server for `connect-src`; the
  *   same `NEXT_PUBLIC_HOCUS_URL` the renderer was exported with.
  * - `TINYDOCY_RUNTIME_STYLE_HASHES`: Tiptap's injected stylesheet.
+ * - `TINYDOCY_UPDATE_FEED_URL` and `TINYDOCY_UPDATE_PUBLIC_KEY` (P3.3):
+ *   the update feed (`https:`, never GitHub; default
+ *   `DEFAULT_UPDATE_FEED_URL`) and the Ed25519 key Linux manifests are
+ *   checked with (base64, optional: without it Linux shows "Download
+ *   update"). A test build gets neither: it checks only a test's own feed.
+ * - `TINYDOCY_FEEDBACK_EMAIL`: the feedback alias Report a Problem mails
+ *   (D31), release builds only; test builds read it at launch. Empty (the
+ *   default until the owner creates it) offers GitHub only; anything that
+ *   isn't a plain address fails the build.
  */
 import {
   cpSync,
@@ -41,6 +51,7 @@ import {
   DICTIONARIES_SOURCE,
   DICTIONARIES_STAGED,
 } from "../main/dictionaries";
+import { feedbackAddress } from "../main/report-problem";
 import {
   dictionaryProblems,
   symlinksUnder,
@@ -48,6 +59,7 @@ import {
 } from "./bundle-checks";
 import { type Flavor, validateSyncUrl } from "./sync-url";
 import { tiptapStyleText } from "./tiptap-style";
+import { updateFeedDefines } from "./update-feed";
 
 const ROOT = join(import.meta.dir, "../..");
 const OUT = join(ROOT, "out");
@@ -71,6 +83,14 @@ const flavorArg = process.argv.indexOf("--flavor");
 const FLAVOR: Flavor =
   flavorArg > 0 && process.argv[flavorArg + 1] === "test" ? "test" : "release";
 
+const FEEDBACK_EMAIL_RAW = process.env.TINYDOCY_FEEDBACK_EMAIL?.trim() ?? "";
+if (FEEDBACK_EMAIL_RAW && !feedbackAddress(FEEDBACK_EMAIL_RAW))
+  throw new Error("TINYDOCY_FEEDBACK_EMAIL must be a plain address");
+if (FLAVOR === "release" && !FEEDBACK_EMAIL_RAW)
+  console.warn(
+    "No TINYDOCY_FEEDBACK_EMAIL: Report a Problem offers GitHub only.",
+  );
+
 const define = {
   __TINYDOCY_IPC_BUILD__: JSON.stringify(gitSha()),
   __TINYDOCY_TEST_HOOKS__: FLAVOR === "test" ? "true" : "false",
@@ -80,9 +100,16 @@ const define = {
       FLAVOR,
     ),
   ),
+  ...(FLAVOR === "release"
+    ? {
+        "process.env.TINYDOCY_FEEDBACK_EMAIL":
+          JSON.stringify(FEEDBACK_EMAIL_RAW),
+      }
+    : {}),
   "process.env.TINYDOCY_RUNTIME_STYLE_HASHES": JSON.stringify(
     JSON.stringify([sha256Source(tiptapStyleText(ROOT))]),
   ),
+  ...updateFeedDefines(FLAVOR, process.env),
 };
 
 async function bundle(entry: string, name: string): Promise<string> {

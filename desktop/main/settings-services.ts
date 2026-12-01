@@ -27,6 +27,7 @@ export function createSettingsServices(deps: {
   readOnly: () => boolean;
   prefs: PrefsStore;
   openSettings: (pane: SettingsPane | undefined) => void;
+  openWhatsNew: () => void;
   log: (event: string) => void;
 }): SettingsDeps {
   const { call } = deps;
@@ -34,6 +35,7 @@ export function createSettingsServices(deps: {
     getPrefs: () => deps.prefs.get(),
     setPrefs: (patch) => deps.prefs.set(patch),
     openSettings: deps.openSettings,
+    openWhatsNew: deps.openWhatsNew,
     backupStatus: async () => {
       const [stats, copies] = await Promise.all([
         call("stats", {}),

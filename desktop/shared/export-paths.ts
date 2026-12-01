@@ -8,8 +8,10 @@
  * - `/` → `index.html`, `/about` → `about.html` (a page has a `.html` file
  *   and a same-named directory of segment payloads).
  * - RSC payloads are served as they were exported: `about.txt`,
- *   `about/__next.about.__PAGE__.txt`. Never renamed (#103: no Windows
- *   layout mapping).
+ *   `about/__next.about.__PAGE__.txt`. Never renamed here: a Windows
+ *   build's nested `__next.about/__PAGE__.txt` is moved to the flat name at
+ *   build time (`flattenSegmentLayout`, #103), so this handler maps no
+ *   layout.
  * - Extension-less files get a type from `EXTENSIONLESS_TYPES`; others are
  *   refused, so nothing is served without a known type (`nosniff`).
  * - Paths that decode to `..`, a backslash, a NUL or an empty segment are

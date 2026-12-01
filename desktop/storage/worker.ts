@@ -16,10 +16,15 @@
  * the durability soak knows what committed before it kills the process.
  */
 import { writeSync } from "node:fs";
-import { rm } from "node:fs/promises";
 import { parentPort, Worker, workerData } from "node:worker_threads";
 
-import type { CopyWorkerStop } from "./copy-worker";
+import {
+  createCopyProgress,
+  readCopyStep,
+  removeUntil,
+  stopCopyThread,
+} from "./copy-stop";
+import type { CopyWorkerData } from "./copy-worker";
 import { openNodeSqlite } from "./drivers/node-sqlite";
 import type { DailyCopyJob } from "./engine/daily-copy";
 import { toEnvelope } from "./engine/errors";
@@ -29,6 +34,7 @@ import {
   dispatch,
   type Result,
   type StorageMessage,
+  type StorageOps,
   type StorageRequest,
   type StorageWorkerOptions,
   transferablesOf,
@@ -89,14 +95,23 @@ function announceChanges(open: Library) {
   if (changed) post({ type: "index_changed", ...changed });
 }
 
+/** Set once quit starts stopping the copy: `stopCopyThread` owns its delete. */
+let stopping = false;
+
 /** The daily copy running in its own thread, if any (decision 5). */
-let copy: { job: DailyCopyJob; thread: Worker } | null = null;
+let copy: { job: DailyCopyJob; thread: Worker; progress: Int32Array } | null =
+  null;
 
 function startCopy(open: Library, job: DailyCopyJob, copyWorkerPath: string) {
+  const progress = createCopyProgress();
   const thread = new Worker(copyWorkerPath, {
-    workerData: { source: job.source, partial: job.partial },
+    workerData: {
+      source: job.source,
+      partial: job.partial,
+      progress,
+    } satisfies CopyWorkerData,
   });
-  copy = { job, thread };
+  copy = { job, thread, progress };
   const settle = (reason: string | null, ms?: number) => {
     if (copy?.thread !== thread) return;
     copy = null;
@@ -118,74 +133,12 @@ function startCopy(open: Library, job: DailyCopyJob, copyWorkerPath: string) {
   );
   thread.once("exit", (code) => settle(`daily_copy_failed: exit ${code}`));
   // A failed copy closed its files before answering; a crashed one may not
-  // have, so the engine's own delete can miss on Windows. Retry it.
+  // have, so the engine's own delete can miss on Windows. Retry it (quit
+  // deletes its own partial, in `stopCopyThread`).
   thread.once("exit", () => {
-    if (copy?.thread !== thread) void removePartial(job.partial);
+    if (!stopping && copy?.thread !== thread)
+      void removeUntil(job.partial, performance.now() + 420);
   });
-}
-
-/**
- * Deletes a partial copy, retrying while Windows still reports it busy
- * (a handle closing, Defender or the indexer scanning a fresh file). At
- * most about 420 ms; whatever is left, the next open's sweep removes.
- */
-async function removePartial(partial: string): Promise<boolean> {
-  try {
-    await rm(partial, { force: true, maxRetries: 6, retryDelay: 20 });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Resolves with what ended the copy thread, or "timed_out" after `ms`. */
-function settleWithin(
-  thread: Worker,
-  ms: number,
-): Promise<"answered" | "exited" | "timed_out"> {
-  return new Promise((resolve) => {
-    const done = (outcome: "answered" | "exited" | "timed_out") => {
-      clearTimeout(guard); // a pending timer would keep this thread alive
-      thread.off("message", onMessage);
-      thread.off("exit", onExit);
-      resolve(outcome);
-    };
-    const onMessage = () => done("answered");
-    const onExit = () => done("exited");
-    const guard = setTimeout(() => done("timed_out"), ms);
-    thread.once("message", onMessage);
-    thread.once("exit", onExit);
-  });
-}
-
-/**
- * Stops a running copy for quit (decision 5), within about 1.2 s of the 2 s
- * shutdown budget:
- * 1. ask the thread to stop: at its next yield it rolls back and closes its
- *    connection, so no handle holds the partial file (Windows won't delete
- *    an open file), then answers and exits (measured in ms);
- * 2. if it hasn't answered within 500 ms, `terminate()` it (300 ms guard);
- * 3. delete the partial file, retrying while Windows reports it busy.
- * The previous copies are never touched; the next open sweeps any partial
- * still left.
- */
-async function stopCopy() {
-  const running = copy;
-  if (!running) return;
-  copy = null;
-  const started = performance.now();
-  running.thread.postMessage({ type: "stop" } satisfies CopyWorkerStop);
-  let outcome: string = await settleWithin(running.thread, 500);
-  if (outcome === "timed_out") {
-    const exited = settleWithin(running.thread, 300);
-    void running.thread.terminate();
-    outcome = `terminated_${await exited}`;
-  }
-  const removed = await removePartial(running.job.partial);
-  if (options.trace)
-    line(
-      `COPY_STOPPED ${outcome} ${Math.round(performance.now() - started)} ${removed ? "removed" : "left"}`,
-    );
 }
 
 let idleTimer: ReturnType<typeof setInterval> | null = null;
@@ -255,14 +208,37 @@ function backupNow(open: Library): Result<{ started: boolean }> {
 
 /**
  * The quit flush's last step. Every request sent before it has committed:
- * the writer never waited on the daily copy. Stop the copy, then
- * checkpoint, clear `unclean_exit`, close and release the lock.
+ * the writer never waited on the daily copy. Stop the copy (phase 1, at
+ * most 400 ms), then checkpoint, clear `unclean_exit`, close, release the
+ * lock and reply, so main has a closed library even while a stuck copy
+ * thread still holds its partial file; then delete that file (phase 2,
+ * bounded) before exiting (#223).
  */
 async function shutDown(open: Library, request: StorageRequest) {
   if (idleTimer) clearInterval(idleTimer);
-  await stopCopy();
+  stopping = true;
+  const running = copy;
+  copy = null;
+  const { deadlineAt } = request.args as StorageOps["shutdown"]["args"];
+  const stop = running
+    ? await stopCopyThread(running.thread, running.job.partial, {
+        step: () => readCopyStep(running.progress),
+        // Main's deadline, moved onto this thread's clock.
+        releaseBy:
+          deadlineAt === undefined
+            ? undefined
+            : performance.now() + (deadlineAt - Date.now()),
+      })
+    : null;
   const result = dispatch(open, request);
   library = null;
   post({ type: "reply", id: request.id, result });
+  if (stop) {
+    const stopped = await stop.released;
+    if (options.trace)
+      line(
+        `COPY_STOPPED ${stopped.outcome} ${stopped.ms} ${stopped.removed ? "removed" : "left"} ${stopped.step}`,
+      );
+  }
   port.close();
 }

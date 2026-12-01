@@ -100,3 +100,38 @@ describe("unfoldAncestors", () => {
     expect(folded()).toEqual(["a"]);
   });
 });
+
+describe("fold animation end", () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 450));
+  const setComposing = (on: boolean) => {
+    // `view.composing` reads the input state ProseMirror keeps per view.
+    (
+      editor.view as unknown as { input: { composing: boolean } }
+    ).input.composing = on;
+  };
+
+  // Phones §5.8 (M19): nothing of ours dispatches into an IME composition.
+  it("waits for a composition to end before it dispatches", async () => {
+    editor.view.dispatch(
+      editor.state.tr.setMeta(headingFoldPluginKey, {
+        type: "toggle",
+        id: "a",
+      }),
+    );
+    expect(animating()).toBe(1);
+    setComposing(true);
+    const ends: unknown[] = [];
+    editor.on("transaction", ({ transaction }) => {
+      const meta = transaction.getMeta(headingFoldPluginKey);
+      if (meta?.type === "endAnimation") ends.push(meta);
+    });
+    await settle();
+    expect(ends).toHaveLength(0);
+    expect(animating()).toBe(1);
+    setComposing(false);
+    await settle();
+    expect(ends).toHaveLength(1);
+    expect(animating()).toBe(0);
+    expect(folded()).toEqual(["a"]);
+  });
+});

@@ -191,6 +191,73 @@
   transform: translateX(-14px);
 }
 
+/* Your name (P4.0): a text field, then the eight caret swatches. */
+.st-identity {
+  display: grid;
+  gap: 8px;
+}
+.st-input {
+  width: 100%;
+  max-width: 280px;
+  height: 28px;
+  padding-inline: 8px;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  user-select: text;
+}
+.st-input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.st-input[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+.st-error {
+  margin: 0;
+  color: var(--destructive);
+  font-size: 12px;
+}
+.st-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.st-swatches-label {
+  margin-inline-start: 4px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.st-swatch {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  /* The swatch's colour comes in as `color`. */
+  background: currentColor;
+}
+.st-swatch input {
+  appearance: none;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border-radius: 999px;
+  cursor: default;
+}
+.st-swatch input:checked {
+  box-shadow:
+    0 0 0 2px var(--background),
+    0 0 0 4px var(--foreground);
+}
+.st-swatch input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 4px;
+}
+
 /* RadioGroup. */
 .st-radios {
   display: flex;
@@ -306,4 +373,42 @@
   .st-spinner {
     animation: none;
   }
+}
+
+/* Settings › Updates (P3.3): the download bar and the x64-on-Arm note. */
+.st-progress {
+  appearance: none;
+  width: 100%;
+  max-width: 320px;
+  height: 6px;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--muted);
+}
+.st-progress::-webkit-progress-bar {
+  background: var(--muted);
+}
+.st-progress::-webkit-progress-value {
+  background: var(--primary);
+  border-radius: 999px;
+}
+.st-arch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.st-arch-text {
+  flex: 1 1 240px;
+}
+
+/* Settings › Page: documents with their own width (preferences §4.6). */
+.st-doc-widths {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-block-start: -4px;
 }

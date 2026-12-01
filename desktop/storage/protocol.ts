@@ -28,6 +28,12 @@ import type {
   IndexChange,
   SidebarSnapshot,
 } from "./engine/library-index";
+import type {
+  PutRemoteInput,
+  RemoteStatus,
+  SecretKind,
+} from "./engine/remotes";
+import type { SaveVersionInput } from "./engine/versions";
 
 /** The result of a `Library` method, as a reply carries it. */
 type Out<K extends keyof Library> = Library[K] extends (
@@ -125,6 +131,8 @@ export type StorageOps = {
    */
   nextDerive: { args: { skip: string[] }; result: Out<"nextDerive"> };
   backlinks: { args: { linkKey: string }; result: Out<"backlinks"> };
+  /** Linked from (LK4): capped rows, the document count, `capped`. */
+  linkedFrom: { args: { linkKey: string }; result: Out<"linkedFrom"> };
   trashDoc: { args: { id: string }; result: number };
   restoreDoc: {
     args: { id: string };
@@ -143,6 +151,19 @@ export type StorageOps = {
   // Settings (P2.9b): main's preferences and Back up now.
   readPrefs: { args: None; result: string | null };
   writePrefs: { args: { json: string }; result: null };
+  // Per-document view (P2.9c-2): main has validated the width.
+  docWidth: { args: { docId: string }; result: Out<"docWidth"> };
+  setDocWidth: {
+    args: { docId: string; width: Parameters<Library["setDocWidth"]>[1] };
+    result: null;
+  };
+  // Settings › Page's "Reset them" and its Undo (main keeps the rows).
+  docWidthCount: { args: None; result: number };
+  clearDocWidths: { args: None; result: Out<"clearDocWidths"> };
+  restoreDocWidths: {
+    args: { rows: Parameters<Library["restoreDocWidths"]>[0] };
+    result: number;
+  };
   /** Starts today's copy now in the copy thread; `started` false if one runs. */
   backupNow: { args: None; result: { started: boolean } };
   // Single-file import (P2.8b).
@@ -152,8 +173,12 @@ export type StorageOps = {
   };
   findLineage: { args: { lineage: string }; result: Out<"findLineage"> };
   docIdentity: { args: { docId: string }; result: Out<"docIdentity"> };
-  /** The quit flush's last step: checkpoint, clear `unclean_exit`, close. */
-  shutdown: { args: Record<string, never>; result: null };
+  /**
+   * The quit flush's last step: checkpoint, clear `unclean_exit`, close.
+   * `deadlineAt` (`Date.now()` time) is when main stops waiting for the
+   * worker to exit; a stopped copy's cleanup never runs past it (#223).
+   */
+  shutdown: { args: { deadlineAt?: number }; result: null };
   // Images (P2.6b): main has checked the window holds `docId`.
   putAsset: {
     args: { owner: string; input: PutAssetInput };
@@ -173,6 +198,36 @@ export type StorageOps = {
     args: { now?: number; graceMs?: number };
     result: { deleted: number; bytes: number; orphans: number };
   };
+  // A document's "Load images" consent (OF2 follow-up, `doc_view`).
+  remoteImages: { args: { docId: string }; result: boolean };
+  setRemoteImages: { args: { docId: string; on: boolean }; result: null };
+  // Live (P4.0, format 3). Main validates every request; secrets arrive and
+  // leave sealed (`SecretStore`), and only main ever asks for them.
+  readIdentity: { args: None; result: string | null };
+  writeIdentity: { args: { json: string }; result: null };
+  putRemote: { args: PutRemoteInput; result: Out<"putRemote"> };
+  getRemote: { args: { docId: string }; result: Out<"getRemote"> };
+  findRemote: {
+    args: { server: string; shareId: string };
+    result: Out<"findRemote">;
+  };
+  listRemotes: { args: None; result: Out<"listRemotes"> };
+  setRemoteStatus: {
+    args: { docId: string; status: RemoteStatus; statusReason: string | null };
+    result: Out<"setRemoteStatus">;
+  };
+  remoteSecrets: { args: { docId: string }; result: Out<"remoteSecrets"> };
+  setRemoteSecret: {
+    args: { docId: string; kind: SecretKind; sealed: Uint8Array | null };
+    result: null;
+  };
+  deleteRemote: { args: { docId: string }; result: boolean };
+  saveVersion: {
+    args: { docId: string; input: SaveVersionInput };
+    result: Out<"saveVersion">;
+  };
+  listVersions: { args: { docId: string }; result: Out<"listVersions"> };
+  readVersion: { args: { docId: string; id: number }; result: Uint8Array };
 };
 
 export type StorageOp = keyof StorageOps;
@@ -316,6 +371,8 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.nextDerive(request.args.skip);
     case "backlinks":
       return library.backlinks(request.args.linkKey);
+    case "linkedFrom":
+      return library.linkedFrom(request.args.linkKey);
     case "trashDoc":
       return library.trashDoc(request.args.id);
     case "restoreDoc":
@@ -340,6 +397,16 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.readPrefs();
     case "writePrefs":
       return library.writePrefs(request.args.json);
+    case "docWidth":
+      return library.docWidth(request.args.docId);
+    case "setDocWidth":
+      return library.setDocWidth(request.args.docId, request.args.width);
+    case "docWidthCount":
+      return library.docWidthCount();
+    case "clearDocWidths":
+      return library.clearDocWidths();
+    case "restoreDocWidths":
+      return library.restoreDocWidths(request.args.rows);
     case "backupNow":
       // The worker runs it in its copy thread (`worker.ts`); a host with no
       // copy thread (the dev storage host) has no backups to take.
@@ -373,6 +440,45 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.readAsset(request.args.hex);
     case "gcAssets":
       return library.gcAssets(request.args.now, request.args.graceMs);
+    case "remoteImages":
+      return library.remoteImages(request.args.docId);
+    case "setRemoteImages":
+      library.setRemoteImages(request.args.docId, request.args.on);
+      return null;
+    case "readIdentity":
+      return library.readIdentity();
+    case "writeIdentity":
+      return library.writeIdentity(request.args.json);
+    case "putRemote":
+      return library.putRemote(request.args);
+    case "getRemote":
+      return library.getRemote(request.args.docId);
+    case "findRemote":
+      return library.findRemote(request.args.server, request.args.shareId);
+    case "listRemotes":
+      return library.listRemotes();
+    case "setRemoteStatus":
+      return library.setRemoteStatus(
+        request.args.docId,
+        request.args.status,
+        request.args.statusReason,
+      );
+    case "remoteSecrets":
+      return library.remoteSecrets(request.args.docId);
+    case "setRemoteSecret":
+      return library.setRemoteSecret(
+        request.args.docId,
+        request.args.kind,
+        request.args.sealed,
+      );
+    case "deleteRemote":
+      return library.deleteRemote(request.args.docId);
+    case "saveVersion":
+      return library.saveVersion(request.args.docId, request.args.input);
+    case "listVersions":
+      return library.listVersions(request.args.docId);
+    case "readVersion":
+      return library.readVersion(request.args.docId, request.args.id);
   }
 }
 

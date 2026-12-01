@@ -21,6 +21,7 @@ import type {
   FormatStep,
   StepContext,
 } from "@/desktop/storage/engine/migrations";
+import { FORMAT_VERSION } from "@/desktop/storage/engine/schema";
 import { writeFormat1Library } from "@/tests/helpers/format-1-library";
 import {
   createClock,
@@ -189,7 +190,7 @@ test("a folder trashed in format 1 gets a group and is purged after 30 days", as
   raw.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   raw.close();
   const library = openLib();
-  expect(library.status.formatVersion).toBe(2);
+  expect(library.status.formatVersion).toBe(FORMAT_VERSION);
   const before = library.trashList().items.filter((i) => i.kind === "folder");
   expect(before).toHaveLength(1);
   clock.advance(TRASH_RETENTION_MS + IDLE_MS);
@@ -227,7 +228,10 @@ test("a step that throws midway rolls back, restores foreign keys, and retries o
   ).toBeNull();
   raw.close();
   const library = openLib();
-  expect(library.status).toMatchObject({ formatVersion: 2, readOnly: null });
+  expect(library.status).toMatchObject({
+    formatVersion: FORMAT_VERSION,
+    readOnly: null,
+  });
 });
 
 describe("the engine's own statements use their indexes (§3.5)", () => {

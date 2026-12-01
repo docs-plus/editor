@@ -7,6 +7,7 @@ import { PHASE_PRODUCTION_BUILD } from "next/constants";
 
 import { GA_MEASUREMENT_ID } from "./lib/analytics-config";
 import { buildContentSecurityPolicy } from "./lib/security/content-security-policy";
+import { hocusHttpOrigin } from "./lib/sharing/hocus-http-origin";
 
 function resolveBuildId(): string {
   const fromEnv = process.env.NEXT_PUBLIC_BUILD_ID?.trim();
@@ -51,6 +52,21 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_APP_TARGET: process.env.NEXT_PUBLIC_APP_TARGET ?? "web",
     // Same for Find (P2.11): a build with `0` drops the key listener.
     NEXT_PUBLIC_FIND: process.env.NEXT_PUBLIC_FIND ?? "",
+    // The desktop product pages (/releases; brand design B6): off until
+    // Gate 5, read by both targets (the About pane's "All releases").
+    NEXT_PUBLIC_PRODUCT_PAGES: process.env.NEXT_PUBLIC_PRODUCT_PAGES ?? "",
+    // Phone keyboards (M19, `lib/prose-typing.ts`): `off`, `caps` or `on`.
+    NEXT_PUBLIC_PROSE_AUTOCORRECT:
+      process.env.NEXT_PUBLIC_PROSE_AUTOCORRECT ?? "off",
+    // Presence (P4.7) in the sandbox: off unless `1` (lands dark), and
+    // defined so a build without it drops the loader.
+    NEXT_PUBLIC_PRESENCE: process.env.NEXT_PUBLIC_PRESENCE ?? "",
+    // Touch organise (M22): the outline on phones, its row ⋯ menus and
+    // long-press drag on touch. `1` turns it on; dark by default.
+    NEXT_PUBLIC_TOUCH_ORGANISE: process.env.NEXT_PUBLIC_TOUCH_ORGANISE ?? "",
+    // Tablets (M27, `lib/input-modality.ts`): `1` turns on tooltips for a
+    // trackpad and shortcut glyphs after a hardware key press on touch.
+    NEXT_PUBLIC_TABLET_INPUT: process.env.NEXT_PUBLIC_TABLET_INPUT ?? "",
     // "dev" only for a desktop-target `next dev` over the dev storage host
     // (the `local` project); defined so release builds drop that branch.
     NEXT_PUBLIC_DESKTOP_BRIDGE: process.env.NEXT_PUBLIC_DESKTOP_BRIDGE ?? "",
@@ -72,6 +88,12 @@ const nextConfig: NextConfig = {
   // Next 16.4+ rewrites AGENTS.md when it detects a coding agent; that file
   // holds curated repo conventions, so keep it hand-maintained.
   agentRules: false,
+  // Build-time switches for Sass (CSS can't be tree-shaken by an env
+  // check): `@if $touch-organise { … }` compiles touch organise's rules
+  // (M22) out of a build without `NEXT_PUBLIC_TOUCH_ORGANISE=1`.
+  sassOptions: {
+    additionalData: `$touch-organise: ${process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1"};`,
+  },
   poweredByHeader: false,
   // cmdk's unused `Command.Dialog` would carry Radix Dialog into the
   // palette chunk (contract A7: palette plus cmdk within 20 KB gz).
@@ -84,6 +106,39 @@ const nextConfig: NextConfig = {
   // its own CSP (P2.5).
   ...(isDesktop ? {} : { headers: webHeaders }),
 };
+
+const hocusUrl =
+  process.env.NEXT_PUBLIC_HOCUS_URL?.trim() || "ws://127.0.0.1:1234";
+
+/**
+ * `/s/[id]` (P4.3), only while `NEXT_PUBLIC_SHARES=1`: no referrer (the
+ * path holds the share id), never indexed or cached, no analytics hosts,
+ * and `connect-src` adds the Hocus HTTP origin for `/api/info` and images.
+ * Listed after `/:path*`, so these keys win.
+ */
+function shareHeaders() {
+  if (process.env.NEXT_PUBLIC_SHARES?.trim() !== "1") return [];
+  const httpOrigin = hocusHttpOrigin(hocusUrl);
+  return [
+    {
+      source: "/s/:path*",
+      headers: [
+        { key: "Referrer-Policy", value: "no-referrer" },
+        { key: "X-Robots-Tag", value: "noindex, nofollow" },
+        { key: "Cache-Control", value: "no-store" },
+        {
+          key: "Content-Security-Policy",
+          value: buildContentSecurityPolicy({
+            nodeEnv: process.env.NODE_ENV,
+            hocusUrl,
+            gaMeasurementId: null,
+            connectOrigins: httpOrigin ? [httpOrigin] : [],
+          }),
+        },
+      ],
+    },
+  ];
+}
 
 async function webHeaders() {
   return [
@@ -104,14 +159,13 @@ async function webHeaders() {
           key: "Content-Security-Policy",
           value: buildContentSecurityPolicy({
             nodeEnv: process.env.NODE_ENV,
-            hocusUrl:
-              process.env.NEXT_PUBLIC_HOCUS_URL?.trim() ||
-              "ws://127.0.0.1:1234",
+            hocusUrl,
             gaMeasurementId: GA_MEASUREMENT_ID,
           }),
         },
       ],
     },
+    ...shareHeaders(),
   ];
 }
 
