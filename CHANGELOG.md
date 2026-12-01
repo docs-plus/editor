@@ -9,6 +9,32 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Phones M21: the web library on phones and tablets (dark)
+
+#### Added
+
+- **My documents on a phone** (phones and tablets design §4.2, §4.5,
+  §5.2, PR M21), inside `NEXT_PUBLIC_LIBRARY` (off in production): below
+  768 px the library is one thing at a time. The home is a list (Recent,
+  Pinned, then the Library's folders and documents) of 48 px rows, each
+  with a ⋯ that opens its menu as a sheet; ☰ opens the sidebar as a
+  drawer with a close button and a Storage row; 🔍 opens Quick Open full
+  screen; ⛁ opens the storage card as a sheet. A document gets ‹ Back,
+  its title (tap to rename) and ⋯. A floating **+ New** sits on the home
+  above the safe area. Move to… is a bottom sheet. Every control is at
+  least 44 px.
+- **Tablets dock the sidebar only beside a whole page card** (§4.3): the
+  window must fit the 260 px sidebar plus the card for the current text
+  size and width (884 px at Standard and 16 px), so iPad portrait gets
+  the drawer and landscape docks. The sidebar and header keep 44 px
+  targets on touch.
+
+#### Changed
+
+- The shared library dialogs (Quick Open, Move to…, the row menu) open
+  as sheets when the host says it is on a phone; desktop never does.
+  Editor chunk +0 B.
+
 ### Phones M28: the mobile test ring
 
 #### Added
