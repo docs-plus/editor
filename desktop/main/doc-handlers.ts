@@ -572,6 +572,9 @@ function createRawHandlers(
     "shell.reveal": typed("shell.reveal", async (windowId, args) =>
       files ? files.reveal(windowId, args) : fail("forbidden"),
     ),
+    "share.file": typed("share.file", async (windowId, args) =>
+      files ? files.share(windowId, args) : fail("forbidden"),
+    ),
 
     // Images (P2.6b): the guard capped size and type; the worker sniffs and
     // rehashes before anything is written. A put and a recount are content

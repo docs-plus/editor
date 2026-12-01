@@ -10,23 +10,40 @@
  *   commits the fresh state. Main and the storage worker re-check it.
  * - **Export** encodes from the open document through ProseMirror JSON
  *   into a fresh Y.Doc (SEC-001: never `stateOf`, so deleted text and
- *   other roots stay behind); main adds the `.tinydoc` header.
+ *   other roots stay behind); main adds the `.tinydoc` header. Images
+ *   (P2.8+) keep their `asset:` refs: main reads the bytes from the
+ *   library and writes them into the file, beside a Markdown file or as
+ *   data URLs in HTML. Only inline `data:` images travel from here.
  * - **Daily snapshots** read one document from each day's copy, read-only.
  */
 import type { JSONContent } from "@tiptap/core";
 import { DOMSerializer } from "@tiptap/pm/model";
 import * as Y from "yjs";
 
+import { formatAssetRef } from "@/lib/assets/asset-ref";
+import { sha256Hex } from "@/lib/assets/hash";
+import {
+  decodeDataUrl,
+  isInlineRasterImage,
+} from "@/lib/assets/inline-image-migration";
+import { MAX_ASSET_BYTES } from "@/lib/assets/limits";
+import { checkImageBytes } from "@/lib/assets/sniff";
+import { documentToHtml } from "@/lib/export/html-export";
 import {
   getHeadlessSchema,
   jsonToYDoc,
   yDocToJSON,
 } from "@/lib/headless/headless-schema";
-import { exportMarkdown } from "@/lib/headless/markdown-export";
+import {
+  exportMarkdown,
+  exportMarkdownBody,
+} from "@/lib/headless/markdown-export";
+import { t } from "@/lib/i18n/t-core";
 import type { Converter, ConvertFailure } from "@/lib/import/convert-client";
 import { importKindOf, maxBytesFor } from "@/lib/import/single-file";
 import type {
   DesktopFiles,
+  ExportRequest,
   ImportJob,
   ImportJobFile,
 } from "@/lib/platform/desktop-files";
@@ -177,15 +194,70 @@ export type ExportMeta = {
   modifiedAt: number | null;
 };
 
+export type ExportFormat = ExportRequest["format"];
+
+/** Inline images a Markdown export sends (`MAX_EXPORT_IMAGES`). */
+const MAX_INLINE_IMAGES = 500;
+
+/**
+ * A Markdown export's inline (`data:`) images (image store §5.4: "written
+ * out as files too"): each stored type under the asset cap becomes its
+ * `asset:` ref, and its bytes go along for main to write beside the file.
+ * Anything else stays inline.
+ */
+async function liftInlineImages(json: JSONContent) {
+  const images = new Map<string, Uint8Array>();
+  const byUrl = new Map<string, string | null>();
+  const lift = async (src: string): Promise<string | null> => {
+    if (images.size >= MAX_INLINE_IMAGES) return null;
+    const blob = decodeDataUrl(src);
+    if (!blob || blob.size > MAX_ASSET_BYTES) return null;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    if (!checkImageBytes(bytes).ok) return null;
+    const hex = await sha256Hex(bytes);
+    images.set(hex, bytes);
+    return formatAssetRef(hex);
+  };
+  const visit = async (node: JSONContent): Promise<JSONContent> => {
+    let next = node;
+    const src = node.attrs?.src;
+    if (node.type === "image" && isInlineRasterImage(src)) {
+      if (!byUrl.has(src)) byUrl.set(src, await lift(src));
+      const ref = byUrl.get(src);
+      if (ref) next = { ...node, attrs: { ...node.attrs, src: ref } };
+    }
+    if (next.content)
+      next = { ...next, content: await Promise.all(next.content.map(visit)) };
+    return next;
+  };
+  const lifted = await visit(json);
+  return {
+    json: lifted,
+    images: [...images].map(([hex, bytes]) => ({ hex, bytes })),
+  };
+}
+
 /** The bytes and name `dialog.export` takes for a document. */
-export function exportRequest(
+export async function exportRequest(
   docId: string,
   doc: Y.Doc,
-  format: "md" | "tinydoc",
+  format: ExportFormat,
   meta: ExportMeta,
-) {
-  if (format === "md") {
-    const markdown = exportMarkdown(doc, {
+): Promise<ExportRequest> {
+  if (format === "tinydoc")
+    return { name: meta.title, format, data: freshState(doc), docId };
+  const json = yDocToJSON(doc);
+  if (format === "html") {
+    return {
+      name: meta.title,
+      format,
+      data: new TextEncoder().encode(documentToHtml(json, meta.title)),
+    };
+  }
+  const lifted = await liftInlineImages(json);
+  const fresh = jsonToYDoc(lifted.json);
+  try {
+    const markdown = exportMarkdown(fresh, {
       tags: meta.tags,
       createdAt: meta.createdAt,
       modifiedAt: meta.modifiedAt,
@@ -194,9 +266,77 @@ export function exportRequest(
       name: meta.title,
       format,
       data: new TextEncoder().encode(markdown),
-    } as const;
+      ...(lifted.images.length > 0 ? { images: lifted.images } : {}),
+    };
+  } finally {
+    fresh.destroy();
   }
-  return { name: meta.title, format, data: freshState(doc), docId } as const;
+}
+
+/** Copy as Markdown (details spec E7): the body, `asset:` refs kept. */
+export async function copyMarkdown(doc: Y.Doc): Promise<void> {
+  const { body } = exportMarkdownBody(doc);
+  await navigator.clipboard.writeText(body ? `${body}\n` : "");
+}
+
+/** The sentence a copy adds for images the library no longer has. */
+function missingNote(missingImages: number): string {
+  if (missingImages === 0) return "";
+  return missingImages === 1
+    ? t(
+        "menus.export.missingOne",
+        "One image couldn't be found and isn't in the copy.",
+      )
+    : t(
+        "menus.export.missingMany",
+        "{count} images couldn't be found and aren't in the copy.",
+        { count: missingImages },
+      );
+}
+
+/** The pill after an export; it names images the library no longer has. */
+export function exportedMessage(name: string, missingImages: number): string {
+  const done = t("menus.export.done", "Exported “{name}”.", { name });
+  const note = missingNote(missingImages);
+  return note ? `${done} ${note}` : done;
+}
+
+/** The pill after Share… opened, when images were left out; else null. */
+export function sharedMessage(missingImages: number): string | null {
+  return missingNote(missingImages) || null;
+}
+
+/** The pill after Copy as Markdown. */
+export const copiedMessage = () =>
+  t("menus.export.copied", "Copied as Markdown.");
+
+/** The pill when Share… couldn't open. */
+export const shareFailedMessage = (title: string) =>
+  t("menus.export.shareFailed", "Couldn't share “{title}”.", { title });
+
+/** "82.4 MB": megabytes with one decimal, as the pill shows sizes. */
+function megabytesOf(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, "")} MB`;
+}
+
+/**
+ * The pill when a `.tinydoc`, web page or Share… would be over the import
+ * cap with its images: how large, how much over, and what still works.
+ */
+export function tooLargeMessage(
+  title: string,
+  { bytes, limit }: { bytes: number; limit: number },
+): string {
+  return t(
+    "menus.export.tooLarge",
+    "“{title}” is too large to copy with its images: {size}, {over} over the {limit} limit. Export it as Markdown, or remove some images.",
+    {
+      title,
+      size: megabytesOf(bytes),
+      over: megabytesOf(bytes - limit),
+      limit: megabytesOf(limit),
+    },
+  );
 }
 
 export type SnapshotDay = {

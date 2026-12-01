@@ -9,8 +9,13 @@
  * "TINYDOC2"  (8 bytes, ASCII)
  * u32 header length, then the header as UTF-8 JSON
  * u32 state length, then the Yjs state (one update)
- * the asset bytes, concatenated in header order (none until P2.6b+)
+ * the asset bytes, concatenated in header order
  * ```
+ *
+ * Each header asset is `{ hash: "sha256-<64 hex>", mime, size }` (P2.8+):
+ * the bytes an `asset:sha256-<hex>` image in the state refers to. A reader
+ * verifies every one (`lib/tinydoc/assets.ts`) and drops a mismatch, which
+ * then shows as a missing image.
  *
  * The header carries `v: 2`, `minReader: 2` and `enc: null`. A reader
  * ignores keys it doesn't know and refuses a higher `minReader` or a
@@ -32,6 +37,16 @@ export const MAX_STATE_BYTES = 64 * 1024 * 1024;
 
 export type TinydocAsset = { hash: string; mime: string; size: number };
 
+/** One image a writer puts in the file: its digest, type and bytes. */
+export type TinydocAssetInput = {
+  hex: string;
+  mime: string;
+  bytes: Uint8Array;
+};
+
+/** The header's `hash` for a SHA-256 digest (the ref's algorithm form). */
+export const tinydocAssetHash = (hex: string): string => `sha256-${hex}`;
+
 export type TinydocHeader = {
   v: number;
   minReader: number;
@@ -48,7 +63,7 @@ export type TinydocHeader = {
 export type TinydocFile = {
   header: TinydocHeader;
   state: Uint8Array;
-  /** Asset bytes the header lists. Empty until the image store (P2.6b+). */
+  /** The asset bytes the header lists, concatenated in header order. */
   assetBytes: Uint8Array;
 };
 
@@ -74,11 +89,16 @@ export function encodeTinydoc(input: {
   schema: number;
   savedAt?: number | null;
   /**
-   * `"external"` for a file in a backup or export folder: its images are
-   * the `assets/` files beside it (image store §5.4), not in the file.
+   * The images, in the order given (document order keeps the file
+   * deterministic, P2.8+); or `"external"` for a file in a backup or export
+   * folder: its images are the `assets/` files beside it (image store
+   * §5.4), not in the file.
    */
-  assets?: "external";
+  assets?: readonly TinydocAssetInput[] | "external";
 }): Uint8Array {
+  const external = input.assets === "external";
+  const assets: readonly TinydocAssetInput[] =
+    input.assets === "external" ? [] : (input.assets ?? []);
   const header: TinydocHeader = {
     v: TINYDOC_VERSION,
     minReader: TINYDOC_VERSION,
@@ -87,12 +107,20 @@ export function encodeTinydoc(input: {
     yjs_encoding: YJS_ENCODING,
     schema: input.schema,
     savedAt: input.savedAt ?? null,
-    assets: input.assets ?? [],
+    assets: external
+      ? "external"
+      : assets.map((asset) => ({
+          hash: tinydocAssetHash(asset.hex),
+          mime: asset.mime,
+          size: asset.bytes.byteLength,
+        })),
   };
   const magic = encoder.encode(TINYDOC_MAGIC);
   const json = encoder.encode(JSON.stringify(header));
+  let assetLength = 0;
+  for (const asset of assets) assetLength += asset.bytes.byteLength;
   const out = new Uint8Array(
-    magic.length + 4 + json.length + 4 + input.state.length,
+    magic.length + 4 + json.length + 4 + input.state.length + assetLength,
   );
   const view = new DataView(out.buffer);
   let at = 0;
@@ -105,6 +133,11 @@ export function encodeTinydoc(input: {
   view.setUint32(at, input.state.length, true);
   at += 4;
   out.set(input.state, at);
+  at += input.state.length;
+  for (const asset of assets) {
+    out.set(asset.bytes, at);
+    at += asset.bytes.byteLength;
+  }
   return out;
 }
 

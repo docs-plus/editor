@@ -11,7 +11,10 @@ import * as Y from "yjs";
 import type { ImportDocInput } from "@/desktop/storage/engine/docs-copy";
 import type { Library } from "@/desktop/storage/engine/library";
 import { dispatch } from "@/desktop/storage/protocol";
+import { sha256Hex } from "@/lib/assets/hash";
 import { jsonToYDoc } from "@/lib/headless/headless-schema";
+import { connOf } from "@/tests/helpers/engine-blob-store";
+import { ascii, buildPng, pngChunk } from "@/tests/helpers/image-bytes";
 import {
   createClock,
   createTempDir,
@@ -148,5 +151,56 @@ describe("importDoc", () => {
       }),
     ).toMatchObject({ ok: false, error: { code: "corrupt" } });
     expect(library.sidebar().docs.length).toBe(before);
+  });
+});
+
+describe("importDoc with a .tinydoc's images (P2.8+)", () => {
+  test("stores each verified image with an import row, and skips a bad one", async () => {
+    const good = buildPng([pngChunk("tEXt", ascii("k\0good"))]);
+    const other = buildPng([pngChunk("tEXt", ascii("k\0other"))]);
+    const hex = await sha256Hex(good);
+    const wrong = await sha256Hex(other);
+    const created = library.importDoc(input(), state("A"), [
+      { hex, mime: "image/png", bytes: good },
+      // Bytes that don't hash to the digest: left out, the import goes on.
+      { hex: wrong, mime: "image/png", bytes: good },
+    ]);
+    expect(library.readAsset(hex)?.bytes).toEqual(good);
+    expect(library.readAsset(wrong)).toBeNull();
+    const db = connOf(library);
+    expect(db.prepare("SELECT hash, origin FROM blobs").all()).toEqual([
+      { hash: hex, origin: "import" },
+    ]);
+    expect(
+      db.prepare("SELECT doc_id, hash, kind FROM doc_blobs").all(),
+    ).toEqual([{ doc_id: created.id, hash: hex, kind: "provisional" }]);
+  });
+
+  test("through dispatch, the images arrive with the state", async () => {
+    const good = buildPng([]);
+    const hex = await sha256Hex(good);
+    dispatch(library, {
+      id: 1,
+      op: "importDoc",
+      args: {
+        input: input(),
+        state: state("B"),
+        images: [{ hex, mime: "image/png", bytes: good }],
+      },
+    });
+    expect(library.hasAssets([hex])).toEqual([hex]);
+  });
+});
+
+describe("assetSizes (P2.8+ export cap)", () => {
+  test("gives each stored image's size from its row, without reading it", async () => {
+    const png = buildPng([pngChunk("tEXt", ascii("k\0sized"))]);
+    const hex = await sha256Hex(png);
+    library.importDoc(input(), state("C"), [
+      { hex, mime: "image/png", bytes: png },
+    ]);
+    expect(library.assetSizes([hex, "0".repeat(64), "not-hex"])).toEqual([
+      { hex, size: png.byteLength },
+    ]);
   });
 });

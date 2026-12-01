@@ -49,6 +49,7 @@ export {
   FolderInput as FolderInputIcon,
   FolderOpen as FolderOpenIcon,
   FolderPlus as FolderPlusIcon,
+  Globe as GlobeIcon,
   GripVertical as GripVerticalIcon,
   Heading as HeadingIcon,
   Heading1 as HeadingOneIcon,

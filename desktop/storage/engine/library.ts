@@ -704,14 +704,22 @@ export class Library {
   /**
    * A single file's import (P2.8b): the import guard, then a new document
    * with its content, tags and `import_sources` row in one transaction.
+   * A `.tinydoc`'s images (P2.8+) are verified and made durable first, and
+   * their rows join that transaction, so no reference precedes its bytes.
    */
-  importDoc(input: docsCopy.ImportDocInput, state: Uint8Array) {
+  importDoc(
+    input: docsCopy.ImportDocInput,
+    state: Uint8Array,
+    images: readonly assets.ImportAssetInput[] = [],
+  ) {
     this.assertWritable();
-    const created = docsCopy.importDoc(
-      this.conn,
-      input,
-      state,
-      this.host.now(),
+    const now = this.host.now();
+    const prepared =
+      images.length > 0
+        ? assets.prepareImportAssets(this.host, this.assetsRoot, images, now)
+        : null;
+    const created = docsCopy.importDoc(this.conn, input, state, now, (id) =>
+      prepared?.rows(this.conn, id),
     );
     this.wrote();
     this.changed("doc", created.id);
@@ -1008,6 +1016,11 @@ export class Library {
   /** Which of `hexes` are stored with their bytes, in the order given. */
   hasAssets(hexes: readonly string[]): string[] {
     return assets.hasAssets(this.conn, this.host, this.assetsRoot, hexes);
+  }
+
+  /** Each stored size of `hexes` (an export's total, before any read). */
+  assetSizes(hexes: readonly string[]): { hex: string; size: number }[] {
+    return assets.assetSizes(this.conn, hexes);
   }
 
   /** One asset's bytes and type (tests, export later), or null. */

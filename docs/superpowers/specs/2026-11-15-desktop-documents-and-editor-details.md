@@ -436,7 +436,7 @@ What ships when:
 
 | Section | What it does | Release |
 |---|---|---|
-| **Send a copy** | Export Markdown, HTML or TinyDocy document. Print or save as PDF. Copy as Markdown. The macOS Share menu (Mail, Messages, AirDrop). Note in the menu: "A copy won't get your later changes." Images travel with the copy (image store §5.4). Comments are stripped by default; "Include comments" is offered for TinyDocy documents only (comments C7). | **Local release.** The Share button exists from the start, with this section only. |
+| **Send a copy** | Export Markdown, HTML or TinyDocy document. Print or save as PDF. Copy as Markdown. The macOS Share menu (Mail, Messages, AirDrop). Note in the menu: "A copy won't get your later changes." Images travel with the copy (image store §5.4). Comments are stripped by default; "Include comments" is offered for TinyDocy documents only (comments C7). *As built (P2.8+):* ⋯ › Send a Copy ▸ (the phone bar's Text format sheet in a narrow window) and the library's item menu; Share… shares the document as a web page (`.html`, images inline) from a temp folder kept an hour. No Share button yet: Invite to edit (Live) adds it. | **Local release.** The Share button exists from the start, with this section only. |
 | **Invite to edit** | Makes the document live (§8.2) | Live release |
 
 - Windows Share is deferred; it needs a native add-on in the signed app.

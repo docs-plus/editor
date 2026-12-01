@@ -11,7 +11,7 @@
  */
 import { checkImport } from "@/lib/doc-migrations/import-guard";
 
-import type { PutAssetInput } from "./engine/assets";
+import type { ImportAssetInput, PutAssetInput } from "./engine/assets";
 import type { AppendInput, LoadedContent } from "./engine/content";
 import type { DerivedRows } from "./engine/derive";
 import type { ImportDocInput } from "./engine/docs-copy";
@@ -174,7 +174,12 @@ export type StorageOps = {
   backupNow: { args: None; result: { started: boolean } };
   // Single-file import (P2.8b).
   importDoc: {
-    args: { input: ImportDocInput; state: Uint8Array };
+    /** `images`: a `.tinydoc`'s assets main verified (P2.8+); checked again. */
+    args: {
+      input: ImportDocInput;
+      state: Uint8Array;
+      images?: ImportAssetInput[];
+    };
     result: Out<"importDoc">;
   };
   findLineage: { args: { lineage: string }; result: Out<"findLineage"> };
@@ -211,6 +216,11 @@ export type StorageOps = {
   recountAssets: {
     args: { docId: string; owner: string; hexes: string[] };
     result: null;
+  };
+  /** Stored sizes, for an export's total before it reads (P2.8+). */
+  assetSizes: {
+    args: { hexes: string[] };
+    result: { hex: string; size: number }[];
   };
   /** Tests and the dev host; the worker collects on its own idle passes. */
   readAsset: {
@@ -450,7 +460,11 @@ function run(library: Library, request: StorageRequest): unknown {
       // and only node, mark and root names this build knows.
       const verdict = checkImport(request.args.state);
       if (!verdict.ok) throw new StorageError(verdict.code, verdict.code);
-      return library.importDoc(request.args.input, request.args.state);
+      return library.importDoc(
+        request.args.input,
+        request.args.state,
+        request.args.images,
+      );
     }
     case "findLineage":
       return library.findLineage(request.args.lineage);
@@ -476,6 +490,8 @@ function run(library: Library, request: StorageRequest): unknown {
       return null;
     case "readAsset":
       return library.readAsset(request.args.hex);
+    case "assetSizes":
+      return library.assetSizes(request.args.hexes);
     case "gcAssets":
       return library.gcAssets(request.args.now, request.args.graceMs);
     case "remoteImages":

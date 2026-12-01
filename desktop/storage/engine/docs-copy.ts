@@ -234,6 +234,8 @@ export function importDoc(
   input: ImportDocInput,
   state: Uint8Array,
   now: number,
+  /** Inside the transaction, once the row exists: the import's image rows. */
+  withDoc?: (id: string) => void,
 ): { id: string; linkKey: string; lineage: string; rev: number } {
   if (state.byteLength === 0)
     throw new StorageError("invalid_argument", "empty state");
@@ -293,6 +295,7 @@ export function importDoc(
     db.prepare(
       "INSERT INTO import_sources (doc_id, relative_path, source_app, imported_at) VALUES (?, ?, 'file', ?)",
     ).run(id, input.sourceName?.slice(0, 255) ?? null, now);
+    withDoc?.(id);
   });
   return { id, linkKey, lineage, rev };
 }

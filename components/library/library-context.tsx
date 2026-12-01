@@ -86,7 +86,12 @@ export interface LibraryHostProps {
 export interface LibraryFileActions {
   /** Import… into a folder (null: the Library root). */
   importFiles?(folderId: string | null): void;
-  exportDocument?(id: string, format: "md" | "tinydoc"): void;
+  /** Export as Markdown (with an image folder), HTML or `.tinydoc` (P2.8+). */
+  exportDocument?(id: string, format: "md" | "tinydoc" | "html"): void;
+  /** Copy as Markdown (details spec E7): the body, `asset:` refs kept. */
+  copyMarkdown?(id: string): void;
+  /** The macOS Share menu with the document as a web page (§8.1). */
+  shareDocument?(id: string): void;
   /** Daily Snapshots…: a read-only look at the document's daily copies. */
   openSnapshots?(id: string): void;
   /** Version History…: the document's saved versions (P4.8). */
