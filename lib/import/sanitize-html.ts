@@ -195,9 +195,21 @@ export function htmlToBlocks(html: string): JSONContent[] {
     mark.after(HIGHLIGHT_CLOSE);
     mark.replaceWith(...mark.childNodes);
   }
-  const slice = PMDOMParser.fromSchema(getHeadlessSchema()).parseSlice(
-    container,
-  );
+  unwrapRepeatedMarks(container);
+  // Tiptap reads each cell's width from its table's `<colgroup>` with a
+  // query over the whole table (quadratic: a 512 KiB table took 4.5 s).
+  // The sanitiser keeps no colgroup and no width, so a marker width skips
+  // the query and `clearWidths` drops it again.
+  const cells = container.querySelectorAll("td, th");
+  for (const cell of cells) cell.setAttribute("colwidth", "0");
+  // A typed top that takes any block and no marks: with an untyped one,
+  // ProseMirror asks the whole schema where each open mark may apply, for
+  // every block below it (`markMayApply`, most of the parse time when
+  // formatting wraps blocks).
+  const schema = getHeadlessSchema();
+  const slice = PMDOMParser.fromSchema(schema).parseSlice(container, {
+    topNode: schema.nodes.blockquote.create(),
+  });
   const blocks: JSONContent[] = [];
   let run: JSONContent[] = [];
   const flush = () => {
@@ -213,5 +225,65 @@ export function htmlToBlocks(html: string): JSONContent[] {
     }
   });
   flush();
+  if (cells.length > 0) for (const block of blocks) clearWidths(block);
   return blocks;
+}
+
+/** The mark each allowed formatting element stands for. */
+const MARK_OF: Record<string, string> = {
+  B: "bold",
+  STRONG: "bold",
+  I: "italic",
+  EM: "italic",
+  U: "underline",
+  S: "strike",
+  STRIKE: "strike",
+  DEL: "strike",
+  CODE: "code",
+  SUB: "sub",
+  SUP: "sup",
+};
+
+/**
+ * A formatting element inside another of the same mark adds nothing, but
+ * the schema parse pays for every open one on each node below it (64
+ * nested `<b>` over 10,000 paragraphs took 290 ms). Unwrapping them keeps
+ * formatting at most one deep per mark. One pass, no recursion.
+ */
+function unwrapRepeatedMarks(root: DocumentFragment): void {
+  const open = new Map<string, number>();
+  const repeated: Element[] = [];
+  const stack: Array<{ el: Element; leaving: boolean }> = [];
+  for (
+    let child = root.lastElementChild;
+    child;
+    child = child.previousElementSibling
+  )
+    stack.push({ el: child, leaving: false });
+  while (stack.length > 0) {
+    const { el, leaving } = stack.pop() as { el: Element; leaving: boolean };
+    const mark = MARK_OF[el.tagName];
+    if (leaving) {
+      if (mark) open.set(mark, (open.get(mark) ?? 1) - 1);
+      continue;
+    }
+    if (mark) {
+      if ((open.get(mark) ?? 0) > 0) repeated.push(el);
+      open.set(mark, (open.get(mark) ?? 0) + 1);
+    }
+    stack.push({ el, leaving: true });
+    for (
+      let child = el.lastElementChild;
+      child;
+      child = child.previousElementSibling
+    )
+      stack.push({ el: child, leaving: false });
+  }
+  for (const el of repeated) el.replaceWith(...el.childNodes);
+}
+
+/** Table cells get no width from import (see the marker above). */
+function clearWidths(node: JSONContent): void {
+  if (node.attrs && "colwidth" in node.attrs) node.attrs.colwidth = null;
+  for (const child of node.content ?? []) clearWidths(child);
 }

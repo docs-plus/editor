@@ -147,6 +147,52 @@ test("kept: formatting, web links, text-align and code languages; iframes become
   expect(text).toContain("mailto:a@b.example");
   expect(text).toContain('"highlight"');
   expect(text).toContain('"bold"');
+  // Cells get no width; formatting nested in itself and formatting around
+  // blocks keep their marks; inline content at the top becomes a paragraph.
+  expect(text).toContain('"colwidth":null');
+  expect(text).not.toContain('"colwidth":[');
+  const nested = JSON.parse(
+    await run(
+      "blocks",
+      "<b><p>one</p><p><b><i><b>two</b></i></b></p></b>loose <i>text</i><li>item</li>",
+    ),
+    // Without the schema's default attributes.
+    (key, value) => (key === "attrs" ? undefined : value),
+  );
+  expect(nested).toEqual([
+    {
+      type: "paragraph",
+      content: [{ type: "text", text: "one", marks: [{ type: "bold" }] }],
+    },
+    {
+      type: "paragraph",
+      content: [
+        {
+          type: "text",
+          text: "two",
+          marks: [{ type: "bold" }, { type: "italic" }],
+        },
+      ],
+    },
+    {
+      type: "paragraph",
+      content: [
+        { type: "text", text: "loose " },
+        { type: "text", text: "text", marks: [{ type: "italic" }] },
+      ],
+    },
+    {
+      type: "bulletList",
+      content: [
+        {
+          type: "listItem",
+          content: [
+            { type: "paragraph", content: [{ type: "text", text: "item" }] },
+          ],
+        },
+      ],
+    },
+  ]);
 });
 
 test("the HTML cap's worth of fragment parses in one measured task", async ({
