@@ -146,8 +146,11 @@ bun scripts/share-admin.ts block-asset <hex> --reason "report 12"
   0600) as evidence and deletes it from the serving path. **If the copy
   fails** (full disk, permissions), the command says so and exits 1: the
   file stays on disk but is never served; fix the folder and run the same
-  `block-asset` again to finish. A crash at any point leaves the hash
-  blocked.
+  `block-asset` again to finish. **If `block-asset` failed to copy, re-run
+  it before `end`.** (`end` never deletes a blocked file, so the evidence
+  waits for the re-run either way.) A crash at any point leaves the hash
+  blocked. A re-run that finds neither the file nor a copy in
+  `quarantine/blocked/` warns and exits 1: nothing of the image is kept.
   Every share that had the image keeps its link, so its readers get `410`
   and see "This image was removed by the server operator."; new uploads of
   the same bytes get `451` and count in the `blocked_hash_hits` alert.

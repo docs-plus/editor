@@ -27,7 +27,8 @@ since the previous tag.
   the blocklist under the same lock, so a block that lands mid-upload
   answers 451 and the file never comes back. `block-asset` commits the
   block before it copies and deletes the file, so a failed copy or a crash
-  leaves the hash blocked (a re-run finishes); it keeps an evidence copy in
+  leaves the hash blocked (a re-run finishes, and `end` never deletes a
+  blocked file meanwhile; a re-run that finds no file and no copy warns); it keeps an evidence copy in
   `quarantine/blocked/`, and blocked bytes no longer count toward
   `MAX_ASSET_STORE_BYTES`. `restore` rebuilds a blocked image's swept row
   from that copy (still 410) and gives relinked rows a fresh sweep grace.
