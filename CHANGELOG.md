@@ -9,6 +9,26 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web library IM4: Import on the import engine (dark)
+
+#### Changed
+
+- **The web library's Import uses the import engine** (onboarding design
+  §4.6, PR IM4), so it does what desktop's does: preflight, duplicate
+  skip by file hash ("Import them again"), and one new folder per folder
+  or zip with its structure. It also gets footnotes, highlights,
+  callouts, links between notes kept as text, inline tags, sanitised raw
+  HTML, images found inside the import, Word `.docx` and the report.
+  - Web limits: 500 MB per import and per zip.
+  - A backup with `library.json` still restores through W7's path, with
+    its folders, tags, pins and views. `.tinydoc` lineage matches and a
+    loose `.tinydoc`'s images from `assets/` work as before.
+- **Dropped folders**: `collectDroppedFiles` reads `FileSystemEntry`
+  trees with paths like `webkitdirectory`'s. It stops one past 10,000
+  files and never reads dot folders.
+- The library is still dark (W4/W5 add its route and UI). This changes
+  no code the public site loads.
+
 ### Desktop IM2: folders, zips and Obsidian vaults
 
 #### Added
