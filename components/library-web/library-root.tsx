@@ -58,6 +58,7 @@ import {
   recountStoredStates,
   withPendingRefs,
 } from "@/lib/assets/asset-recount";
+import { pseudoLocaleAsked } from "@/lib/i18n/pseudo-request";
 import { ExternalLinkIcon, PanelLeftIcon } from "@/lib/icons";
 import {
   RECEIVE_WINDOW_NAME,
@@ -128,6 +129,17 @@ import {
   useStorageHealth,
 } from "./storage-health-ui";
 import { useLibraryLayout } from "./use-library-layout";
+
+/**
+ * Dev and CI only (languages design §3.12), as the sandbox does:
+ * `?lang=en-XA` or `?lang=ar-XB` applies a pseudo-locale (`<html lang
+ * dir>`) before the library renders. The flag is inlined, so a build
+ * without it drops the import.
+ */
+const pseudoLocale: Promise<unknown> | null =
+  process.env.NEXT_PUBLIC_PSEUDO_LOCALES === "1" && pseudoLocaleAsked()
+    ? import("@/lib/i18n/pseudo-boot").then((boot) => boot.bootPseudoLocale())
+    : null;
 
 const DocumentEditor = dynamic(
   () =>
@@ -466,6 +478,16 @@ export function LibraryRoot() {
   const { library, problem, setProblem, blocked, storage, closeLibrary } =
     useLibraryConnection();
   const [view, setView] = useState<View>({ kind: "home" });
+  const [localeReady, setLocaleReady] = useState(pseudoLocale === null);
+  useEffect(() => {
+    let live = true;
+    void pseudoLocale?.then(() => {
+      if (live) setLocaleReady(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
   const { phone, docked } = useLibraryLayout();
   const narrow = !docked;
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -594,7 +616,7 @@ export function LibraryRoot() {
   if (problem === "library_unavailable") {
     return <LibraryProblem kind="library_unavailable" />;
   }
-  if (!library) return null;
+  if (!library || !localeReady) return null;
 
   return (
     <LibraryProvider

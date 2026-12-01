@@ -132,7 +132,7 @@ export function PhoneHeader({
           aria-label="Back"
           onClick={onBack}
         >
-          <ChevronLeftIcon aria-hidden="true" />
+          <ChevronLeftIcon aria-hidden="true" className="lwp-flip" />
         </button>
       )}
       {onRename ? (
@@ -234,7 +234,10 @@ function RowView({
         </bdi>
         <span className="lwp-meta">
           {row.kind === "folder" ? (
-            <ChevronRightIcon aria-hidden="true" className="lwp-chevron" />
+            <ChevronRightIcon
+              aria-hidden="true"
+              className="lwp-chevron lwp-flip"
+            />
           ) : pinned ? (
             <PinIcon aria-label="Pinned" />
           ) : (
@@ -312,7 +315,7 @@ export function PhoneHome({ top }: { top?: ReactNode }) {
               >
                 <span className="lwp-label">All recent</span>
                 <span className="lwp-meta">
-                  <ChevronRightIcon aria-hidden="true" />
+                  <ChevronRightIcon aria-hidden="true" className="lwp-flip" />
                 </span>
               </button>
             </li>

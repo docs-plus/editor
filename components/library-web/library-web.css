@@ -686,3 +686,9 @@
     height: 44px;
   }
 }
+
+/* Arrows point the way the reading goes: mirrored right to left, as the
+   tree's chevrons are (`library.css`). */
+[dir="rtl"] .lwp-flip {
+  transform: scaleX(-1);
+}
