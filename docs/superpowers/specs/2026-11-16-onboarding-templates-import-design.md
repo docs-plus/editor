@@ -645,6 +645,12 @@ Numbering avoids P1.x–P4.x, W1–W13, F1–F5, A0, A1, U1, S-A1/2 and the soak
 | **IM3** | **Word `.docx`** through mammoth in the worker, its sanitiser path, comments counting, the lazy chunk and its measured size. **Cut first.** | SE + DE | IM1 | S–M: 2.5 d, 2 rounds | The `.docx` fixture passes; `externalFileAccess` stays off (test); a crafted slow file is killed at 20 s. |
 | **IM4** | **Web library adoption:** the same engine in the library's Import (`webkitdirectory`, drag and drop of folders, web limits), templates and import in W5's UI, the web Help pages. **Design review** (web screenshots at 1440, 820 and 375 px). | DE + UX | IM1, IM2, W5, W7 | S: 1.5 d, 1–2 rounds | The web e2e cases in §5.4 pass on `chromium` and `webkit`. |
 
+**IM1 as built (Dec 2026).** `lib/import/engine.ts` (source and target ports, preflight, run), `manifest.ts`, `markdown-prepass.ts`, `html-handoff.ts` (worker) and `sanitize-html.ts` (renderer), `finish.ts`, `report.ts` (every §5.2 string); the shared sheets are `components/import/`. Where it differs from the rows above:
+- **Images** referenced by a note are run through the image pipeline and stored **inline** (a raster data URL) in the committed state; the desktop library moves them to the image store when the document first opens (`inline-image-migration.ts`), because `asset.put` needs a document the window holds. A follow-up can add an import-scoped asset put.
+- **Commits** go one document at a time (each its own transaction, the folder written first), not in batches of 25; cancel is checked between documents.
+- **`import.pick`** is P2.8b's `dialog.import`; `import.findSources` is new. Duplicate skip hashes each document in the preflight (renderer, SHA-256) and main stores the hash with the commit.
+- The import's folder (and each subfolder) is created when its first document lands, so a cancel before any commit leaves no empty folder.
+
 **Totals:** about **25.5 agent-days** in 9 PRs, **6 design reviews** (OB1, OB2, OB4, TM1, IM1, IM4), and **2 SE security reviews** (IM1, IM2).
 
 ### 6.2 Order

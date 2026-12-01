@@ -9,6 +9,34 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop IM1: the import engine
+
+#### Added
+
+- **Multi-file import on desktop** (onboarding design §4–§5, PR IM1).
+  File › Import… now runs one engine in `lib/import/` that the web
+  library can share:
+  - **Preflight** for more than ten files: what will be imported, the
+    images the notes use, what will be skipped, and the files imported
+    before (found by the SHA-256 of their bytes, skipped unless "Import
+    them again" is checked).
+  - **Conversion** stays in the killable import worker (20 s per file,
+    the same size caps). New: footnotes become a superscript number and
+    a Notes section, `==highlights==` the highlight mark, Obsidian
+    callouts a quote with a bold title, inline `#tags` library tags.
+    `[[wikilinks]]` and links to other notes stay as text and are
+    counted for LK5. Raw HTML inside Markdown is sanitised (DOMPurify
+    allowlist) and parsed on the renderer instead of staying as text.
+  - **Images** a note references are found inside the import only,
+    through the image pipeline; a missing one becomes "Image not found".
+  - **Progress and Cancel**: a sticky pill with a progress bar. Cancel
+    keeps what was imported and offers Move Them to Trash (with Undo).
+  - **The report sheet** lists what changed and what wasn't imported,
+    with Copy Report. A single file imported before asks Open It or
+    Import Again.
+- `import.findSources` (desktop IPC), and `import.commit` records the
+  file's path and hash in `import_sources`.
+
 ### Phones M27: tablets with a trackpad or hardware keyboard (dark)
 
 #### Added
