@@ -9,6 +9,44 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web library backups: the zip archive module (W7), dark
+
+#### Added
+
+- **Archive module** (`lib/archive/`): zip writing and reading for the web
+  library's Export all and Import, on `fflate` (new dependency, loaded
+  only when an export or import starts).
+  - **Writing:** each file is handed to the sink before the next one, so
+    memory stays near the largest document. The writer refuses anything
+    the reader would refuse: unsafe or colliding names, more entries or
+    bytes than the import limits, and archives past 4 GiB (no ZIP64).
+  - **Reading** treats a zip as hostile and parses its structure from the
+    central directory itself; fflate only inflates raw DEFLATE (its
+    streaming reader could loop forever on a forged ZIP64 header).
+    - Before anything is inflated: entry count, sizes, the inflation
+      ratio, overlapping entries, ZIP64, encryption and compression
+      methods are checked. Names must be safe relative paths (no `..`,
+      absolute or drive paths, backslashes, C0/C1 controls or bidi
+      overrides) and may not collide by case or Unicode normalisation.
+    - Each entry inflates 1 KiB at a time (at most about 1 MiB out per
+      step), with its CRC-32 computed as the bytes arrive. The directory
+      is read 1,000 entries at a time, and the page gets its thread back
+      every 8 ms throughout. Each entry must match its declared size and
+      CRC-32 exactly: one byte more stops it, so memory is bounded by one
+      entry.
+    - Names without the UTF-8 flag are read as UTF-8 when they are valid
+      UTF-8 (as macOS writes them), else as CP437.
+    - Local headers must agree with the directory, so a smuggled header
+      is never read. Directories and macOS litter are skipped without
+      being inflated.
+  - `backup-layout.ts` names the files: `library.json`,
+    `Documents/<folders>/<title>-<id>` `.tinydoc` and `.md`, `Trash/`, and
+    `assets/<hex>.<ext>`.
+
+Nothing imports it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`).
+Editor chunk +0 B.
+
+**Deploy:** none (one new dependency, installed from the lockfile).
 ### Presence for shared documents (P4.7), landing dark
 
 #### Added
