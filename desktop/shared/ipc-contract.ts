@@ -635,6 +635,17 @@ const BACKUP_PROBLEMS = [
 const healthCalls = {
   /** The backups' health now (a window asks once, then follows the event). */
   "app.backupHealth": { req: obj({}), res: null as BackupHealth | null },
+  /**
+   * Show in Finder for a document (UX §5.6): main reveals its readable
+   * backup file, mirroring it first when it has none yet. `no_file`: there
+   * is none and backups are failing (main showed the sheet); `failed`:
+   * the folder is fine but this file couldn't be written; `gone`: no such
+   * document. Main finds the path itself; none crosses IPC.
+   */
+  "backup.revealDoc": {
+    req: obj({ docId: uuid }),
+    res: {} as { outcome: "shown" | "no_file" | "failed" | "gone" },
+  },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**

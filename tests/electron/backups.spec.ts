@@ -580,3 +580,111 @@ test("failing backups show a footer ⚠ with a popover, and the pill once a day"
   );
   expect(pills).toHaveLength(1);
 });
+
+/** The id of the stored document with this title. */
+async function docIdOf(page: Page, title: string): Promise<string> {
+  return page.evaluate(async (wanted) => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    const answer = await t.invoke("index.sidebar", {});
+    const docs = (answer.value as { docs: { id: string; title: string }[] })
+      .docs;
+    return docs.find((doc) => doc.title === wanted)?.id ?? "";
+  }, title);
+}
+
+async function showInFinder(page: Page, id: string) {
+  await page
+    .getByRole("tree", { name: "Library" })
+    .locator(`[role="treeitem"][data-key="doc:${id}"] .lib-row`)
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: /^Show in / }).click();
+}
+
+test("Show in Finder reveals a document's backup, making it first; failing backups get the sheet", async () => {
+  current = await launch();
+  const launched = current;
+  const doc = await documentWindow(launched);
+  await write(doc, "Reveal me", "No backup pass has run yet.");
+  const id = await docIdOf(doc, "Reveal me");
+  const folder = join(launched.userData, "TinyDocy Backups");
+  expect(backupFiles(folder)).toEqual([]);
+  // No mirror yet: main writes this one document, then reveals it.
+  await showInFinder(doc, id);
+  await expect
+    .poll(async () =>
+      (await diagnostics(launched.app)).some(
+        (event) => event.event === "reveal" && event.target === "backup",
+      ),
+    )
+    .toBe(true);
+  expect(backupFiles(folder).filter((name) => name.endsWith(".md"))).toEqual([
+    `Reveal me-${id.slice(0, 8)}.md`,
+  ]);
+
+  // Screenshots of the row menu: light, dark, and a phone-width window.
+  const rowMenu = async (name: string) => {
+    await doc
+      .getByRole("tree", { name: "Library" })
+      .locator(`[role="treeitem"][data-key="doc:${id}"] .lib-row`)
+      .click({ button: "right" });
+    await expect(
+      doc.getByRole("menuitem", { name: /^Show in / }),
+    ).toBeVisible();
+    await shot(doc, name);
+    await doc.keyboard.press("Escape");
+  };
+  await rowMenu("reveal-menu-light");
+  const settings = await openStorage(launched);
+  await settings.getByRole("tab", { name: "General" }).click();
+  await settings.getByRole("radio", { name: "Dark" }).click();
+  await rowMenu("reveal-menu-dark");
+  await launched.app.evaluate(({ BrowserWindow }) => {
+    for (const window of BrowserWindow.getAllWindows())
+      if (!window.webContents.getURL().includes("/settings")) {
+        window.setMinimumSize(300, 400);
+        window.setSize(390, 844);
+      }
+  });
+  await expect
+    .poll(() => doc.evaluate(() => window.innerWidth))
+    .toBeLessThanOrEqual(390);
+  await doc.getByRole("button", { name: "Show sidebar" }).click();
+  await rowMenu("reveal-menu-dark-390");
+  await doc.getByRole("button", { name: "Hide sidebar" }).click();
+  await launched.app.evaluate(({ BrowserWindow }) => {
+    for (const window of BrowserWindow.getAllWindows())
+      if (!window.webContents.getURL().includes("/settings"))
+        window.setSize(1280, 820);
+  });
+  await settings.getByRole("radio", { name: "Light" }).click();
+  await settings.getByRole("tab", { name: "Storage" }).click();
+
+  // A chosen folder that went away, and a document that has no file yet.
+  const chosen = mkdtempSync(join(tmpdir(), "tinydocy-reveal-"));
+  await stubFolder(launched.app, chosen);
+  await settings.getByRole("button", { name: "Change…" }).click();
+  await expect(settings.getByTestId("backup-status")).toHaveText(
+    /^Last backup: today, /,
+    { timeout: 30_000 },
+  );
+  rmSync(chosen, { recursive: true, force: true });
+  await launched.app.evaluate(({ dialog }) => {
+    const g = globalThis as { __sheets?: string[] };
+    g.__sheets = [];
+    dialog.showMessageBox = (async (...args: unknown[]) => {
+      const options = args.at(-1) as { message: string; detail: string };
+      g.__sheets?.push(`${options.message} ${options.detail}`);
+      return { response: 1, checkboxChecked: false };
+    }) as typeof dialog.showMessageBox;
+  });
+  await showInFinder(doc, id);
+  await expect
+    .poll(() =>
+      launched.app.evaluate(
+        () => (globalThis as { __sheets?: string[] }).__sheets ?? [],
+      ),
+    )
+    .toEqual([
+      "“Reveal me” has no backup file yet. Backups aren't being written right now.",
+    ]);
+});

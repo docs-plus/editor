@@ -81,6 +81,7 @@ import type { DesktopLinks } from "./desktop-links";
 import { DesktopTitlebar } from "./desktop-titlebar";
 import { DocPageFrame } from "./doc-page-frame";
 import type { ImportProblem } from "./file-actions";
+import { revealLabel } from "./file-words";
 import {
   REMOTE_IMAGES_BANNER_COPY,
   RemoteImagesBanner,
@@ -103,6 +104,8 @@ const NARROW = 720;
 
 /** localStorage: the document this install showed last (a new window reopens it). */
 const LAST_DOC_KEY = "tinydocy-desktop-default-doc";
+/** Show in Finder says "Preparing the backup file…" after this long (UX §5.6). */
+const PREPARING_AFTER_MS = 400;
 
 export type DesktopView =
   | {
@@ -633,6 +636,33 @@ export function DesktopShell(props: DesktopShellProps) {
           }
         })();
       },
+      ...(files.revealBackup
+        ? {
+            revealBackup: {
+              label: revealLabel(),
+              run: (id: string) => {
+                const reveal = files.revealBackup;
+                if (!reveal) return;
+                // "Preparing the backup file…" only when it takes a while.
+                const slow = window.setTimeout(
+                  () => announce("Preparing the backup file…"),
+                  PREPARING_AFTER_MS,
+                );
+                void reveal(id)
+                  .then((outcome) => {
+                    if (outcome === "gone")
+                      announce("That document isn't in your library.");
+                    if (outcome === "failed")
+                      announce(
+                        "The backup file couldn't be made. TinyDocy tries again soon.",
+                      );
+                  })
+                  .catch(() => announce("The backup file couldn't be shown."))
+                  .finally(() => window.clearTimeout(slow));
+              },
+            },
+          }
+        : {}),
       openSnapshots: (id) => {
         void loadFileModules().then(() => {
           const entry = index.snapshot().items.find((doc) => doc.id === id);

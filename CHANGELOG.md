@@ -9,6 +9,20 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: Show in Finder for a document
+
+#### Added
+
+- **Show in Finder (desktop, UX §5.6):** a library row's menu reveals
+  the document's readable backup file (`.md`) in the backup folder, with
+  the OS's own label. A document with no file yet is mirrored on its own
+  first ("Preparing the backup file…" after 400 ms); with backups
+  failing, a sheet says "“Q4 plan” has no backup file yet." with Open
+  Settings. New IPC: `backup.revealDoc` (document id only; main finds
+  the path).
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
 ### P4.5 join a shared document on desktop
 
 #### Added

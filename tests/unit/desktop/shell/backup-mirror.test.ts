@@ -959,6 +959,113 @@ describe("createBackups", () => {
     expect(changes).toEqual(["missing", null]);
   });
 
+  test("Show in Finder: one document is mirrored on demand, then found (UX §5.6)", async () => {
+    const id = importDoc("Fresh");
+    importDoc("Other");
+    const backups = backupsFor(backupDir);
+    // No mirror yet: only this document is written, nothing else moves.
+    const first = await backups.mirrorDoc(id);
+    const stem = mirrorStem("Fresh", id);
+    expect(first).toEqual({
+      path: join(backupDir, `${stem}.md`),
+      title: "Fresh",
+      gone: false,
+      problem: null,
+    });
+    expect(files()).toEqual([`${stem}.md`, `${stem}.tinydoc`]);
+    // "Last backup" didn't move for a one-document pass.
+    expect((await backups.status()).lastBackup).toBeNull();
+    // Already there: found without a pass.
+    expect((await backups.mirrorDoc(id)).path).toBe(first.path);
+    expect(
+      await backups.mirrorDoc("0f8fad5b-d9cb-469f-a165-000000000000"),
+    ).toMatchObject({ gone: true, path: null });
+  });
+
+  test("Show in Finder with a failing folder: no file, and the problem is reported", async () => {
+    const id = importDoc("Doc");
+    const backups = backupsFor(join(temp.dir, "Unplugged"));
+    expect(await backups.mirrorDoc(id)).toEqual({
+      path: null,
+      title: "Doc",
+      gone: false,
+      problem: "missing",
+    });
+    expect((await backups.status()).problem).toBe("missing");
+  });
+
+  test("Show in Finder rewrites files deleted by hand; one file failing is not a folder problem (#297 review)", async () => {
+    const id = importDoc("Gone by hand");
+    const stem = mirrorStem("Gone by hand", id);
+    const backups = backupsFor(backupDir);
+    await backups.runNow();
+    rmSync(join(backupDir, `${stem}.md`));
+    rmSync(join(backupDir, `${stem}.tinydoc`));
+    // The manifest still lists them: they are written again.
+    expect(await backups.mirrorDoc(id)).toMatchObject({
+      path: join(backupDir, `${stem}.md`),
+      problem: null,
+    });
+    // Its write fails but the folder is fine: no path, and no problem.
+    rmSync(join(backupDir, `${stem}.md`));
+    rmSync(join(backupDir, `${stem}.tinydoc`));
+    const refusing = backupsFor(backupDir, false, {
+      ...nodeBackupFs,
+      writeAtomic: async (path, data) => {
+        if (path.includes(stem))
+          throw Object.assign(new Error("locked"), { code: "EPERM" });
+        return nodeBackupFs.writeAtomic(path, data);
+      },
+    });
+    expect(await refusing.mirrorDoc(id)).toMatchObject({
+      path: null,
+      problem: null,
+    });
+    expect((await refusing.status()).problem).toBeNull();
+  });
+
+  test("Show in Finder waits for a running pass, never beside it", async () => {
+    importDoc("A");
+    const id = importDoc("B");
+    let release: () => void = () => undefined;
+    let held = true;
+    const backups = createBackups({
+      call,
+      fs: nodeBackupFs,
+      render: async () => {
+        if (held)
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        return { markdown: "# md\n", hexes: [] };
+      },
+      stopRender: () => undefined,
+      folder: () => backupDir,
+      isDefaultFolder: () => false,
+      libraryId: () => "lib-a",
+      readyFolder: () => null,
+      markReady: () => undefined,
+      now: () => clock.now,
+      log: () => undefined,
+      setTimer: () => () => undefined,
+    });
+    const pass = backups.runNow();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    let revealed = false;
+    const shown = backups.mirrorDoc(id).then((found) => {
+      revealed = true;
+      return found;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(revealed).toBe(false);
+    held = false;
+    release();
+    await pass;
+    expect((await shown).path).toBe(
+      join(backupDir, `${mirrorStem("B", id)}.md`),
+    );
+  });
+
   test("while a restore reads the folder, no pass moves or releases files (#245 recheck)", async () => {
     const ids = ["A", "B", "C"].map((title) => importDoc(title));
     const backups = backupsFor(backupDir);

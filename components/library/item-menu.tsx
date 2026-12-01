@@ -160,6 +160,14 @@ export function itemMenuEntries(
       },
     );
   }
+  if (files?.revealBackup) {
+    const reveal = files.revealBackup;
+    fileEntries.push({
+      id: "reveal-backup",
+      label: reveal.label,
+      run: () => reveal.run(item.id),
+    });
+  }
   if (files?.openSnapshots) {
     const open = files.openSnapshots;
     fileEntries.push({

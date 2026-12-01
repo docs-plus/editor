@@ -110,6 +110,16 @@ export type MirrorOptions = {
   /** Move every held document's files to `Deleted/` now (Settings' action). */
   releaseHeld?: boolean;
   /**
+   * `docs` is only part of the library (Show in Finder for one document):
+   * nothing is treated as deleted, and "Last backup" doesn't move.
+   */
+  partial?: boolean;
+  /**
+   * Documents written even when the manifest says their files are current
+   * (Show in Finder found them missing: deleted by hand, or a failed write).
+   */
+  rewrite?: readonly string[];
+  /**
    * Move, hold or purge nothing (a restore is reading files from the
    * folder): documents are still written, and gone ones are looked at again
    * next pass.
@@ -260,6 +270,8 @@ export async function runMirror(
     releaseHeld = false,
     holdMoves = false,
     adopt = [],
+    partial = false,
+    rewrite = [],
   }: MirrorOptions = {},
 ): Promise<MirrorResult> {
   const { fs } = deps;
@@ -336,7 +348,8 @@ export async function runMirror(
         entry &&
         entry.modifiedAt === doc.modifiedAt &&
         entry.stem === stem &&
-        entry.md !== false
+        entry.md !== false &&
+        !rewrite.includes(id)
       )
         continue;
       if (!force && deps.now() - doc.modifiedAt < MIRROR_SETTLE_MS) {
@@ -412,7 +425,7 @@ export async function runMirror(
     // Read now, not at the start: a restore may have begun while this
     // pass rendered documents.
     const movesHeld = typeof holdMoves === "function" ? holdMoves() : holdMoves;
-    if (!deps.stopped() && !movesHeld) {
+    if (!deps.stopped() && !partial && !movesHeld) {
       // Deleted forever: the files move to `Deleted/` for 30 days. The
       // brake looks only at documents that went missing since the last
       // pass: when too many went at once (or the library is empty) they
@@ -484,6 +497,7 @@ export async function runMirror(
     // (Back up now) or is the folder's first, so an unchanged library
     // doesn't rewrite a synced folder every few minutes.
     if (
+      !partial &&
       pending === 0 &&
       failed === 0 &&
       (unsaved > 0 || force || manifest.at === null)

@@ -26,6 +26,7 @@ import {
   nativeTheme,
   net,
   safeStorage,
+  shell,
 } from "electron";
 
 import { MAX_ASSET_BYTES } from "@/lib/assets/limits";
@@ -630,6 +631,33 @@ function start(): void {
       ? { notesVersions: () => testHooks?.notesVersions ?? [] }
       : {}),
     backupHealth,
+    revealBackup: async (windowId, docId) => {
+      const found = await backups.mirrorDoc(docId);
+      if (found.gone) return "gone";
+      if (found.path) {
+        diagnostics.log("reveal", { target: "backup" });
+        if (!testHooks?.externalOpenLogOnly) shell.showItemInFolder(found.path);
+        return "shown";
+      }
+      // No file, but the folder is fine (one file failed): a plain pill.
+      if (!found.problem) return "failed";
+      // UX §5.6 "Backups failing": a sheet over the window.
+      const window = windows.get(windowId);
+      const options: Electron.MessageBoxOptions = {
+        type: "info",
+        message: `“${found.title || "Untitled"}” has no backup file yet.`,
+        detail: "Backups aren't being written right now.",
+        buttons: ["Open Settings", "OK"],
+        defaultId: 1,
+        cancelId: 1,
+      };
+      const { response } =
+        window && !window.isDestroyed()
+          ? await dialog.showMessageBox(window, options)
+          : await dialog.showMessageBox(options);
+      if (response === 0) settingsWindow.open("storage");
+      return "no_file";
+    },
     appFocused: isAppFocused,
     showDocument: (windowId, docId) => windows.setDoc(windowId, docId),
     sendRenameRequest: (windowId, request) => {

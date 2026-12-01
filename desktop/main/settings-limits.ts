@@ -40,6 +40,8 @@ export const SETTINGS_LIMITS: Readonly<Record<string, [number, number]>> = {
   // The What's New pill (OB3): it records a version, or opens one window.
   "onboarding.whatsNewShown": [3, 10_000],
   "onboarding.openWhatsNew": [3, 10_000],
+  // Show in Finder for a document: a pass for one document and a reveal.
+  "backup.revealDoc": [5, 10_000],
 };
 
 export class SettingsLimits {
