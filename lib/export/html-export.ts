@@ -4,9 +4,12 @@
  * schema's own `toDOM` (the same serializer the snapshot preview uses, no
  * `innerHTML`), then made inert for a page that leaves the app:
  *
- * - a Content-Security-Policy `<meta>` allows no script, no fetch and no
- *   frames; images may be `data:` (main writes each stored image as one)
- *   or `https:`, styles only the inline sheet;
+ * - a Content-Security-Policy `<meta>` allows no script, no fetch, no
+ *   frames and no image from anywhere but the page itself (`data:`: main
+ *   writes each stored image as one), so opening the page makes no request
+ *   at all; styles are only the inline sheet;
+ * - a remote (`https:`) image becomes a link to it, its alt text (else its
+ *   address) as the text, as embeds do;
  * - links keep only a web or mail `href` (`isWebLink`), and open nothing
  *   in the page itself;
  * - embeds (video, audio, frames) become a plain link to their address;
@@ -23,7 +26,7 @@ import { getHeadlessSchema } from "@/lib/headless/headless-schema";
 import { isWebLink } from "@/lib/web-link";
 
 const CSP =
-  "default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
+  "default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
 
 /** A readable page in light and dark, and on paper. */
 const STYLE = `
@@ -47,6 +50,15 @@ function escapeHtml(text: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+/** A remote image as a link to it: no request when the page opens. */
+function remoteImageLink(img: Element, src: string, doc: Document): Element {
+  const link = doc.createElement("a");
+  link.setAttribute("href", src.trim());
+  link.setAttribute("rel", "noopener noreferrer");
+  link.textContent = img.getAttribute("alt")?.trim() || src.trim();
+  return link;
 }
 
 /** Leaves only what a static page needs, in place. */
@@ -84,7 +96,11 @@ function makeInert(root: Element | DocumentFragment, doc: Document): void {
     }
     if (element.tagName === "IMG") {
       const src = element.getAttribute("src") ?? "";
-      if (!/^(asset:|data:image\/(png|jpeg|gif|webp)[;,]|https:)/i.test(src))
+      if (/^\s*https:/i.test(src)) {
+        element.replaceWith(remoteImageLink(element, src, doc));
+        continue;
+      }
+      if (!/^(asset:|data:image\/(png|jpeg|gif|webp)[;,])/i.test(src))
         element.removeAttribute("src");
     }
   }

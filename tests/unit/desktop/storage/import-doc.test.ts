@@ -191,3 +191,16 @@ describe("importDoc with a .tinydoc's images (P2.8+)", () => {
     expect(library.hasAssets([hex])).toEqual([hex]);
   });
 });
+
+describe("assetSizes (P2.8+ export cap)", () => {
+  test("gives each stored image's size from its row, without reading it", async () => {
+    const png = buildPng([pngChunk("tEXt", ascii("k\0sized"))]);
+    const hex = await sha256Hex(png);
+    library.importDoc(input(), state("C"), [
+      { hex, mime: "image/png", bytes: png },
+    ]);
+    expect(library.assetSizes([hex, "0".repeat(64), "not-hex"])).toEqual([
+      { hex, size: png.byteLength },
+    ]);
+  });
+});

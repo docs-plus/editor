@@ -79,19 +79,28 @@ export async function loadImagesForPrint(
   return settled && !root.querySelector(PENDING);
 }
 
+let inFlight: Promise<void> | null = null;
+
 /**
  * The app's print: images first, then the OS print dialog. A pill appears
- * when the wait is long enough to notice.
+ * when the wait is long enough to notice. One print at a time: a second
+ * request while one is loading images or showing the dialog (another ⌘P,
+ * a menu item) joins it instead of opening a second dialog.
  */
-export async function printWithImages(): Promise<void> {
-  const notice = setTimeout(
-    () => announce("Loading images to print…"),
-    NOTICE_AFTER_MS,
-  );
-  try {
-    await loadImagesForPrint();
-  } finally {
-    clearTimeout(notice);
-  }
-  window.print();
+export function printWithImages(): Promise<void> {
+  inFlight ??= (async () => {
+    const notice = setTimeout(
+      () => announce("Loading images to print…"),
+      NOTICE_AFTER_MS,
+    );
+    try {
+      await loadImagesForPrint();
+    } finally {
+      clearTimeout(notice);
+    }
+    window.print();
+  })().finally(() => {
+    inFlight = null;
+  });
+  return inFlight;
 }

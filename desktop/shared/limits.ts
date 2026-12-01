@@ -86,6 +86,13 @@ export const MAX_IMPORT_TAGS = 20;
 export const MAX_EXPORT_BYTES = 64 * 1024 * 1024;
 /** Inline images a Markdown export sends with its text (P2.8+). */
 export const MAX_EXPORT_IMAGES = 500;
+/**
+ * A single-file export with its images (`.tinydoc`, Web Page, Share…):
+ * the document state plus every image, at most the import cap, so every
+ * export can be imported again (P2.8+). Markdown writes images as files
+ * one at a time and has no total cap.
+ */
+export const MAX_EXPORT_TOTAL_BYTES = MAX_IMPORT_STATE_BYTES;
 /** Link rows and heading rows per document in `derive.put` (offline revision §4.3). */
 export const MAX_DERIVED_ROWS = 5000;
 /** A derived heading or link text, and a `data-toc-id` (§4.3 step 2). */

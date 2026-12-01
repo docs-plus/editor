@@ -217,6 +217,11 @@ export type StorageOps = {
     args: { docId: string; owner: string; hexes: string[] };
     result: null;
   };
+  /** Stored sizes, for an export's total before it reads (P2.8+). */
+  assetSizes: {
+    args: { hexes: string[] };
+    result: { hex: string; size: number }[];
+  };
   /** Tests and the dev host; the worker collects on its own idle passes. */
   readAsset: {
     args: { hex: string };
@@ -485,6 +490,8 @@ function run(library: Library, request: StorageRequest): unknown {
       return null;
     case "readAsset":
       return library.readAsset(request.args.hex);
+    case "assetSizes":
+      return library.assetSizes(request.args.hexes);
     case "gcAssets":
       return library.gcAssets(request.args.now, request.args.graceMs);
     case "remoteImages":

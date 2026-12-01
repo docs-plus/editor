@@ -325,6 +325,26 @@ export function hasAssets(
   });
 }
 
+/**
+ * The stored size of each of `hexes` that has a `blobs` row, in the order
+ * given; a hash with no row is left out. An export sums these before it
+ * reads any bytes (P2.8+), so a document too large to export is refused
+ * without loading its images.
+ */
+export function assetSizes(
+  db: SqliteDriver,
+  hexes: readonly string[],
+): { hex: string; size: number }[] {
+  const sizeOf = db.prepare("SELECT size FROM blobs WHERE hash = ?");
+  const out: { hex: string; size: number }[] = [];
+  for (const hex of hexes) {
+    if (!HEX.test(hex)) continue;
+    const row = sizeOf.get(hex);
+    if (row) out.push({ hex, size: Number(row.size) });
+  }
+  return out;
+}
+
 /** A stored asset's bytes and type, or null when missing. */
 export function readAsset(
   db: SqliteDriver,

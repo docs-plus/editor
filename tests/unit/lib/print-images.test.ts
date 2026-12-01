@@ -44,7 +44,16 @@ function editorWith(count: number) {
     decodeAll: () => {
       for (const resolve of decoded.splice(0)) resolve();
     },
+    /** `decode()` calls waiting to be resolved. */
+    pending: () => decoded.length,
   };
+}
+
+/** Polls `check` every 5 ms, up to 2 s. */
+async function until(check: () => boolean): Promise<void> {
+  for (let waited = 0; !check() && waited < 2000; waited += 5)
+    await new Promise((r) => setTimeout(r, 5));
+  expect(check()).toBe(true);
 }
 
 describe("print loads every image first", () => {
@@ -97,6 +106,63 @@ describe("print loads every image first", () => {
       performance.now() + 150,
     );
     expect(settled).toBe(false);
+  });
+});
+
+describe("one print at a time", () => {
+  it("a second print while one loads images joins it: one dialog", async () => {
+    const { decodeAll } = editorWith(1);
+    let printed = 0;
+    window.print = () => {
+      printed += 1;
+    };
+    const first = printWithImages();
+    const second = printWithImages();
+    expect(second).toBe(first);
+    decodeAll();
+    await Promise.all([first, second]);
+    expect(printed).toBe(1);
+    // Once it is done, the next print is a new one.
+    const third = printWithImages();
+    expect(third).not.toBe(first);
+    decodeAll();
+    await third;
+    expect(printed).toBe(2);
+  });
+
+  it("a double ⌘P, or a held one, opens one dialog", async () => {
+    const { decodeAll, pending } = editorWith(1);
+    let printed = 0;
+    window.print = () => {
+      printed += 1;
+    };
+    const stop = watchPrintImages({ key: true });
+    try {
+      const key = (repeat: boolean) => {
+        const event = new KeyboardEvent("keydown", {
+          key: "p",
+          metaKey: true,
+          ctrlKey: true,
+          repeat,
+          cancelable: true,
+        });
+        window.dispatchEvent(event);
+        return event;
+      };
+      key(false);
+      key(false);
+      expect(key(true).defaultPrevented).toBe(true);
+      // The chunk loads and the wait starts: one image decode is pending.
+      await until(() => pending() > 0);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(pending()).toBe(1);
+      decodeAll();
+      await until(() => printed > 0);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(printed).toBe(1);
+    } finally {
+      stop();
+    }
   });
 });
 
