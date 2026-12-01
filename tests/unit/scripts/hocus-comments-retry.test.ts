@@ -174,7 +174,7 @@ describe("comments_unresolved for an honest client (§7.3)", () => {
     "an edit made while it waits costs one more refusal, never a loop",
     async () => {
       const { states, text, level } = await loseHeadingThenEdit(true);
-      expect(retries(states)).toBeLessThanOrEqual(2);
+      expect([1, 2]).toContain(retries(states));
       expect(states.at(-1)).toBe("live");
       expect(text).toContain(`<heading level="${level}">lost</heading>`);
     },
