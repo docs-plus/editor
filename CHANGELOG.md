@@ -17,10 +17,23 @@ since the previous tag.
   shared with the agreement tests): every struct a share's update adds to
   the `comments` root must be one plain value under a model key (read
   from the origin chain for an overwrite) that passes the per-entry
-  check; heads are immutable and a message overwrite keeps its author and
-  time; values whose key isn't known yet fail closed. Refusals close with
-  `schema_rejected` (4422), never repair, and log `ws_comment_rejected`
-  without content.
+  check, as a plain record with its own fields only (a `__proto__`
+  value is refused); heads are immutable and a message overwrite keeps its
+  author and time. Refusals close with `schema_rejected` (4422), never
+  repair, and log `ws_comment_rejected` without content.
+- **Pending values fail closed:** in a share, an item whose root isn't
+  known yet (Yjs would hold it pending and integrate it unchecked once its
+  origin arrived) is refused with `comments_unresolved` (4425) unless it is
+  editor content (text, marks, elements, deletions), in every mode. A
+  backstop deletes any `comments` value that isn't one plain record, at
+  load and whenever one lands (`comments_values_swept`).
+- **Clients treat `comments_unresolved` and `comment_rate` as transient:**
+  desktop pauses as `comments_retry` and the web `/s/` view as
+  `retrying`, retrying 2 s doubling to 30 s at most five times (counted
+  across syncs, cleared after a stable stretch), then wait for Retry.
+- **Cost** (unit benchmark, each frame checked then applied, as Hocus
+  does): in a share with 300 threads, about 4–5 µs per keystroke and
+  7–9 µs per reply through the whole guard.
 - **Caps** on net live keys after the update (320 threads, 120 messages
   per thread, 3,200 messages, 384 KiB), from per-document counters kept
   by the map's own change events; over a cap closes with
