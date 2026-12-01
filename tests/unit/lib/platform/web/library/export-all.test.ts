@@ -147,6 +147,7 @@ describe("exportAll", () => {
       // The fixture's image rows carry metadata only.
       imagesMissing: fixture.blobs.length,
       fromLastSave: 0,
+      recorded: true,
     });
     expect(progress.at(-1)).toBe(fixture.docs.length);
 
@@ -364,6 +365,23 @@ describe("exportAll edge cases (review round 1)", () => {
   });
 });
 
+describe("a backup the library can't record", () => {
+  it("keeps the saved zip and says so, never as a failed export", async () => {
+    const { library } = await setup();
+    const out = sink();
+    // Storage fills up once the zip is out: the record transaction aborts.
+    const run = library.run.bind(library);
+    library.run = ((stores, mode, durability, body) =>
+      mode === "readwrite" && stores.includes(STORES.meta)
+        ? Promise.reject(new DOMException("full", "QuotaExceededError"))
+        : run(stores, mode, durability, body)) as typeof library.run;
+    const result = await exportAll({ library, sink: out });
+    expect(result.recorded).toBe(false);
+    expect(out.chunks.length).toBeGreaterThan(0);
+    expect(exportDoneText(result)).toContain("couldn’t note the backup");
+  });
+});
+
 describe("readStoredState", () => {
   it("merges the snapshot and updates, and is null for nothing stored", async () => {
     const { library } = await setup();
@@ -386,6 +404,7 @@ describe("export copy", () => {
       "Exporting 120 of 120…",
     );
     const base = {
+      recorded: true,
       markdownFailed: 0,
       purged: 0,
       images: 0,
