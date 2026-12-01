@@ -544,11 +544,12 @@ test.describe("pointer", () => {
     browserName,
   }) => {
     // Linux WebKit: the drop on Pinned lands, the drop on Trash never does
-    // (5 of 5 runs). A follow-up looks at the Trash target in WebKit; the
-    // test still runs on Chromium and Firefox.
+    // (5 of 5 runs); maybe a real Safari bug. Tracked in
+    // https://github.com/docs-plus/editor/issues/374. The test still runs
+    // on Chromium and Firefox.
     test.fixme(
       browserName === "webkit",
-      "WebKit: the drag onto Trash never drops (Q7 follow-up)",
+      "WebKit: the drag onto Trash never drops (#374)",
     );
     const pinned = page
       .getByRole("navigation", { name: "Files" })
