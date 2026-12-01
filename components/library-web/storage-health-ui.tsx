@@ -60,6 +60,11 @@ export type StorageHealth = {
   checkMarker: (sentinel: string | null) => void;
   /** "Start empty": this library is the one the marker names from now on. */
   startEmpty: () => void;
+  /**
+   * The library holds `count` documents: from the first one on, the
+   * marker names this library, and a "removed" notice is over.
+   */
+  noteDocuments: (count: number) => void;
 };
 
 export function useStorageHealth(): StorageHealth {
@@ -108,13 +113,17 @@ export function useStorageHealth(): StorageHealth {
       },
       checkMarker: (value: string | null) => {
         sentinel.current = value;
-        const store = localStore();
-        if (libraryWasCleared(readEvictionMarker(store), value)) {
-          // Kept until the person chooses: a backup can still come back.
+        // Kept until the person chooses, or documents arrive: a backup can
+        // still come back. The marker itself is written only once this
+        // library holds a document (`noteDocuments`, §3.4): a library
+        // opened and never used leaves no marker to misread later.
+        if (libraryWasCleared(readEvictionMarker(localStore()), value))
           setRemoved(true);
-        } else if (value) {
-          writeEvictionMarker(store, value);
-        }
+      },
+      noteDocuments: (count: number) => {
+        if (count === 0 || !sentinel.current) return;
+        writeEvictionMarker(localStore(), sentinel.current);
+        setRemoved(false);
       },
       startEmpty: () => {
         if (sentinel.current)

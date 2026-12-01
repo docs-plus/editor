@@ -113,4 +113,16 @@ test.describe("library storage", () => {
     await expect(sidebar(page)).toBeVisible({ timeout: 30_000 });
     await expect(removed).toHaveCount(0);
   });
+
+  test("a library is marked only once it holds a document", async ({
+    page,
+  }) => {
+    await openLibrary(page);
+    const marker = () =>
+      page.evaluate(() => localStorage.getItem("tinydocy-library-id"));
+    // Opened and never used: a later cleared browser reads as a first run.
+    expect(await marker()).toBeNull();
+    await newDocument(page, "Kept");
+    await expect.poll(marker).not.toBeNull();
+  });
 });

@@ -18,7 +18,8 @@ export type ProblemKind =
   | "library_too_new"
   | "not_in_browser"
   | "doc_unreadable"
-  | "library_deleted";
+  | "library_deleted"
+  | "delete_failed";
 
 /** §9's copy for each state. */
 export const PROBLEM_COPY: Record<ProblemKind, string> = {
@@ -36,6 +37,9 @@ export const PROBLEM_COPY: Record<ProblemKind, string> = {
     "This document can’t be opened from this browser’s storage right now. Reload to try again; your other documents are unaffected.",
   // Proposed copy (W6, #283), owner to confirm.
   library_deleted: DELETE_ELSEWHERE_COPY.deletedElsewhere.lines[0],
+  // Proposed copy (W6), owner to confirm.
+  delete_failed:
+    "Couldn’t delete the library. Your documents are still in this browser: reload to keep working.",
 };
 
 const reload = () => location.reload();
@@ -52,7 +56,10 @@ export function LibraryProblem({
     kind !== "library_unavailable" &&
     kind !== "not_in_browser" &&
     kind !== "doc_unreadable";
-  const alert = kind === "library_reload" || kind === "library_deleted";
+  const alert =
+    kind === "library_reload" ||
+    kind === "library_deleted" ||
+    kind === "delete_failed";
   return (
     <div
       className={banner ? "lw-problem lw-problem-banner" : "lw-problem"}
@@ -63,7 +70,8 @@ export function LibraryProblem({
       {kind === "library_reload" ||
       kind === "library_too_new" ||
       kind === "doc_unreadable" ||
-      kind === "library_deleted" ? (
+      kind === "library_deleted" ||
+      kind === "delete_failed" ? (
         <Button size="sm" variant="outline" onClick={reload}>
           Reload
         </Button>

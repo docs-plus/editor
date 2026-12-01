@@ -22,14 +22,7 @@ import {
   storageCard,
 } from "@/lib/platform/web/library/storage-states";
 
-/** Installed (Home Screen, Dock): Safari's 7-day cap doesn't apply there. */
-export function isStandalone(): boolean {
-  return (
-    window.matchMedia?.("(display-mode: standalone)").matches === true ||
-    window.matchMedia?.("(display-mode: window-controls-overlay)").matches ===
-      true
-  );
-}
+import { isStandalone } from "./standalone";
 
 export type StorageCardActions = {
   /** Absent until the host can export (W7). */

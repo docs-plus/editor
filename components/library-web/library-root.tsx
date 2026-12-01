@@ -65,6 +65,7 @@ import {
   type LibraryEvent,
   openLibraryDb,
 } from "@/lib/platform/web/library/library-db";
+import { detectEngine } from "@/lib/platform/web/library/storage-health";
 import {
   createWebDocSession,
   type WebDocSession,
@@ -74,6 +75,7 @@ import { isMac } from "@/lib/shortcuts";
 
 import { BrowserChip } from "./browser-chip";
 import { LibraryProblem, type ProblemKind } from "./library-problem";
+import { isStandalone } from "./standalone";
 import {
   deleteThisLibrary,
   type StorageHealth,
@@ -90,6 +92,11 @@ const DocumentEditor = dynamic(
 );
 
 /** W6's storage card, banners and delete dialog load when first shown. */
+const InstalledSafariEmpty = dynamic(
+  () =>
+    import("./storage-banners").then((module) => module.InstalledSafariEmpty),
+  { ssr: false },
+);
 const LibraryRemoved = dynamic(
   () => import("./storage-banners").then((module) => module.LibraryRemoved),
   { ssr: false },
@@ -306,7 +313,7 @@ function useLibraryConnection() {
     };
   }, [onHealth, noteGrowth, checkMarker]);
 
-  return { library, problem, blocked, storage, closeLibrary };
+  return { library, problem, setProblem, blocked, storage, closeLibrary };
 }
 
 function useNarrow(): boolean {
@@ -321,7 +328,7 @@ function useNarrow(): boolean {
 }
 
 export function LibraryRoot() {
-  const { library, problem, blocked, storage, closeLibrary } =
+  const { library, problem, setProblem, blocked, storage, closeLibrary } =
     useLibraryConnection();
   const [view, setView] = useState<View>({ kind: "home" });
   const narrow = useNarrow();
@@ -399,23 +406,31 @@ export function LibraryRoot() {
             {blocked ? <LibraryProblem kind="library_upgrade_blocked" /> : null}
             {problem === "library_reload" ||
             problem === "library_too_new" ||
-            problem === "library_deleted" ? (
+            problem === "library_deleted" ||
+            problem === "delete_failed" ? (
               <LibraryProblem kind={problem} />
             ) : null}
-            <StorageNotices
-              storage={storage}
-              session={library.session}
-              index={library.index}
-              onOpenTrash={() =>
-                show({ kind: "place", place: { kind: "trash" } })
-              }
-            />
+            {/* Nothing to save into once the library is gone or closed. */}
+            {problem === "library_deleted" ||
+            problem === "delete_failed" ? null : (
+              <StorageNotices
+                storage={storage}
+                session={library.session}
+                index={library.index}
+                onOpenTrash={() =>
+                  show({ kind: "place", place: { kind: "trash" } })
+                }
+              />
+            )}
           </>
         }
         storage={storage}
-        onDeleteLibrary={(onBlocked) =>
-          deleteThisLibrary(closeLibrary, onBlocked)
-        }
+        onDeleteLibrary={async (onBlocked) => {
+          const result = await deleteThisLibrary(closeLibrary, onBlocked);
+          // The library is closed by now: nothing may look editable.
+          if (result === "failed") setProblem("delete_failed");
+          return result;
+        }}
         readOnly={problem !== null}
       />
     </LibraryProvider>
@@ -472,6 +487,10 @@ function Shell({
 }) {
   const { actions, snapshot } = useLibrary();
   const [deleteOpen, setDeleteOpen] = useState(false);
+  // From the first document on, the eviction marker names this library.
+  const held = snapshot.items.length + snapshot.trashCount;
+  const { noteDocuments } = storage;
+  useEffect(() => noteDocuments(held), [noteDocuments, held]);
 
   useEffect(() => {
     const stop = trackRegionFocus(document.body);
@@ -567,6 +586,7 @@ function Shell({
             {open ? entryTitle(open) : place ? placeTitle(place, snapshot) : ""}
           </span>
           <BrowserChip
+            warning={storage.failing ? "Can’t save" : undefined}
             card={<StorageCard onDeleteLibrary={() => setDeleteOpen(true)} />}
           />
         </header>
@@ -591,7 +611,16 @@ function Shell({
       {deleteOpen ? (
         <DeleteLibraryDialog
           open={deleteOpen}
-          onOpenChange={setDeleteOpen}
+          onOpenChange={(open) => {
+            setDeleteOpen(open);
+            // Back where the dialog came from (the card has closed).
+            if (!open)
+              requestAnimationFrame(() =>
+                document
+                  .querySelector<HTMLElement>('[data-testid="browser-chip"]')
+                  ?.focus(),
+              );
+          }}
           documentCount={snapshot.items.length + snapshot.trashCount}
           onDelete={onDeleteLibrary}
         />
@@ -644,6 +673,10 @@ function MainArea({
     // The browser cleared a library this one held (W6, §3.4).
     if (storage.removed) {
       return <LibraryRemoved handlers={{ start_empty: storage.startEmpty }} />;
+    }
+    // The installed Safari app has its own library (§9).
+    if (detectEngine(navigator.userAgent) === "webkit" && isStandalone()) {
+      return <InstalledSafariEmpty handlers={{}} />;
     }
     return <FirstRun onCreate={() => actions.createDocumentHere()} />;
   }

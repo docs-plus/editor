@@ -333,3 +333,9 @@
   outline: 2px solid var(--focus-ring, currentColor);
   outline-offset: 2px;
 }
+
+/* W6: the chip's ⚠ while saving fails (it has a text label for readers). */
+.lw-chip-warning {
+  display: inline-flex;
+  color: var(--destructive);
+}
