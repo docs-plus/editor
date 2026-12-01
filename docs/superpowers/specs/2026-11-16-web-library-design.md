@@ -764,6 +764,8 @@ Documents/<folder path>/<clean title>-<short id>.md        (front matter: tags, 
 
 **Nightly:** a `library-soak` that runs 30 minutes of random typing in 3 tabs with random handoffs, reloads, crashes and compactions. The reference state is checked after every reload.
 
+**As built (W12, 2026-12-01):** `tests/e2e/library-soak.spec.ts` (Playwright project `library-soak`, nightly job "Web library soak", 30 minutes, seeded from the run id; `LIBRARY_SOAK_SEED` replays) runs three tabs on the harness `/lease` page. Each step types a word where this browser writes, asks Edit here in a mirror, reloads a tab, or kills one (closed with no unload handlers, half the time right after it typed, so a mirror must rescue the word), then waits 1.5 s and checks that every open tab holds every word typed so far; at the end storage must too. Compaction happens as typing piles up rows. The library harness specs also run on Gecko (`library-firefox`, nightly at 03:41, informational with the firefox job until a green week; `INFORMATIONAL_JOBS` in `scripts/nightly-streak.ts`). First local run: 66 of 67 pass; the sidebar's axe check fails in the light theme on Firefox.
+
 ---
 
 ## 11. PRs

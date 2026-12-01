@@ -9,6 +9,19 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web library: nightly soak and Firefox run (W12)
+
+#### Added
+
+- **Nightly:** a 30-minute web library soak, with three tabs on one
+  document, random typing, Edit here, reloads and abrupt tab kills,
+  checking after every step that no tab and, at the end, no stored row
+  lost a word (seeded; a failure prints the seed). The library harness
+  specs also run on Firefox once a night, informational until they have
+  a green week.
+
+**Deploy:** none.
+
 ### Web library: Copy to My documents (W9)
 
 #### Added
