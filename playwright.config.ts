@@ -155,6 +155,38 @@ export default defineConfig({
         baseURL: process.env.LIBRARY_BASE_URL ?? "http://127.0.0.1:3871",
       },
     },
+    // The library UI on Safari's and Firefox's engines (test strategy Q7):
+    // the same specs and harness as `library`. CI runs them in the
+    // per-PR "Browsers" job, which is not a required check.
+    ...(["webkit", "firefox"] as const).map((browserName) => ({
+      name: `library-${browserName}`,
+      testMatch: [
+        "**/library-sidebar.spec.ts",
+        "**/library-links*.spec.ts",
+        "**/library-lists*.spec.ts",
+      ],
+      use: {
+        browserName,
+        viewport: { width: 1280, height: 800 },
+        baseURL: process.env.LIBRARY_BASE_URL ?? "http://127.0.0.1:3871",
+        ...(browserName === "firefox"
+          ? {
+              launchOptions: {
+                firefoxUserPrefs: { "general.autoScroll": false },
+              },
+            }
+          : {}),
+        // Playwright's WebKit sends a Mac user agent on every OS, so off a
+        // Mac the app would take ⌘ shortcuts while `ControlOrMeta` presses
+        // Ctrl. Off a Mac it says what it is, as GNOME Web does.
+        ...(browserName === "webkit" && process.platform !== "darwin"
+          ? {
+              userAgent:
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+            }
+          : {}),
+      },
+    })),
     {
       name: "soak",
       testMatch: ["**/soak.spec.ts", "**/soak-collab.spec.ts"],

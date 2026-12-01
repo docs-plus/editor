@@ -197,8 +197,26 @@ describe("CI workflow", () => {
     expect(verdict?.if).toBe("always()");
   });
 
+  it("runs the library specs on WebKit and Firefox in a job no gate waits on (Q7)", () => {
+    const job = jobs.browsers;
+    expect(job?.name).toStartWith("Browsers (");
+    expect(job?.name).toContain("matrix.browser");
+    expect((job?.strategy?.matrix as { browser?: string[] })?.browser).toEqual([
+      "webkit",
+      "firefox",
+    ]);
+    expect(job?.strategy?.["fail-fast"]).toBe(false);
+    for (const browser of ["webkit", "firefox"])
+      expect(REQUIRED_CHECKS).not.toContain(`Browsers (${browser})`);
+    for (const other of Object.values(jobs))
+      expect(needsOf(other)).not.toContain("browsers");
+    expect(runOf(job, "Run Playwright")).toContain(
+      '--project="library-$BROWSER"',
+    );
+  });
+
   it("skips the browser suites only through the changes job", () => {
-    for (const name of ["e2e", "perf", "desktop"]) {
+    for (const name of ["e2e", "perf", "desktop", "browsers"]) {
       expect(needsOf(jobs[name])).toContain("changes");
       expect(jobs[name].if).toBe("needs.changes.outputs.e2e == 'true'");
     }
