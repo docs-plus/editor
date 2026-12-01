@@ -5,6 +5,10 @@
  * "My documents" link: the two places are labelled as different places
  * (W-D6). Rendered only while `NEXT_PUBLIC_LIBRARY` is on; the tab bar
  * checks the flag inline, so a build without the library leaves this out.
+ *
+ * On a phone (a coarse pointer below 768 px) the 38 px strip can't give it
+ * a 44 px target, so it moves to the top of the Aa sheet (M21,
+ * `PlaceRow`); a touch tablet keeps it here with a 44 px hit area.
  */
 import {
   Popover,
@@ -14,17 +18,11 @@ import {
 import { t } from "@/lib/i18n/t-core";
 import { ChevronDownIcon, UsersIcon } from "@/lib/icons";
 import {
-  libraryReceiveUrl,
-  RECEIVE_WINDOW_NAME,
-} from "@/lib/library/copy-protocol";
+  copyToLibrary,
+  PUBLIC_CHIP_COPY,
+  type SandboxCopy,
+} from "@/lib/library/sandbox-place";
 import { LIBRARY_PATH } from "@/lib/library/surface";
-import { SITE_URL } from "@/lib/site-config";
-
-/** §5.1's popover copy. */
-export const PUBLIC_CHIP_COPY = `Everyone who visits ${new URL(SITE_URL).host} can see, edit and delete the documents here. For private documents, use My documents.`;
-
-/** The open sandbox document, for "Copy to My documents" (§5.2). */
-export type SandboxCopy = { state: Uint8Array; title: string };
 
 export function SandboxPlaceChip({
   getCopy,
@@ -32,21 +30,13 @@ export function SandboxPlaceChip({
   /** Encodes the open document now; null when none is open. */
   getCopy?: () => SandboxCopy | null;
 }) {
-  const copyToLibrary = () => {
-    const copy = getCopy?.();
-    if (!copy) return;
-    // Opened from the click itself, or the browser blocks it; the name,
-    // not the URL, tells the library to expect one copy.
-    const target = window.open(libraryReceiveUrl(), RECEIVE_WINDOW_NAME);
-    void import("@/lib/library/copy-to-library").then(({ copyToMyDocuments }) =>
-      copyToMyDocuments(target, copy),
-    );
-  };
   return (
-    <div className="flex shrink-0 items-center gap-1 px-1">
+    // Phones: the Aa sheet's place row instead (M21).
+    <div className="flex shrink-0 items-center gap-1 px-1 max-md:pointer-coarse:hidden">
       <Popover>
         <PopoverTrigger
-          className="inline-flex h-7 items-center gap-1 rounded-full border border-border px-2.5 text-xs text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+          // A touch tablet: a 44 px hit area around the 28 px chip (§5.3).
+          className="relative inline-flex h-7 items-center gap-1 rounded-full border border-border px-2.5 text-xs text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:top-1/2 pointer-coarse:before:h-11 pointer-coarse:before:-translate-y-1/2 pointer-coarse:before:content-['']"
           data-testid="public-chip"
         >
           <UsersIcon aria-hidden="true" className="size-3.5" />
@@ -66,7 +56,7 @@ export function SandboxPlaceChip({
             {getCopy ? (
               <button
                 type="button"
-                onClick={copyToLibrary}
+                onClick={() => copyToLibrary(getCopy)}
                 className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-accent"
               >
                 {t("tabs.place.copy", "Copy to My documents")}

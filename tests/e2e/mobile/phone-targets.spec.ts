@@ -34,10 +34,6 @@ const KNOWN_SMALL: Record<string, readonly RegExp[]> = {
     /^New tab/,
     /^Close all tabs$/,
     /^Recently closed$/,
-    // W5's Public place chip (28 px, library builds only): the strip is
-    // 38 px tall, so it can't reach 44 px here; M21 (the library on
-    // phones) moves it out of the strip on phones and removes this line.
-    /^Public$/,
   ],
   // The identity chip (20 px tall), Discord and GitHub (28 px) and the
   // Privacy link (16 px tall).
@@ -53,13 +49,10 @@ const KNOWN_SMALL: Record<string, readonly RegExp[]> = {
  * Small controls only some platforms show, so their absence proves
  * nothing, by region: the status strip's Install button (iOS gets the Add
  * to Home Screen hint; Chromium only once `beforeinstallprompt` fires),
- * 28 px, and the tab strip's Public chip (library builds only).
+ * 28 px.
  */
 const PLATFORM_SMALL: Record<string, readonly RegExp[]> = {
   [STATUS_STRIP]: [/^Install TinyDocy$/],
-  // W5's Public chip (28 px tall) shows only with `NEXT_PUBLIC_LIBRARY=1`,
-  // as CI runs; a follow-up with the rest of the tab strip.
-  [TAB_STRIP]: [/^Public$/],
 };
 
 async function openDoc(page: Page) {
@@ -123,4 +116,43 @@ test("the Insert sheet", async ({ page }) => {
   const sheet = page.getByRole("dialog", { name: /Insert/ });
   await expect(sheet).toBeVisible();
   await audit(page, '[role="dialog"]');
+});
+
+test("the sandbox's Public place: in the Aa sheet on phones, 44 px on tablets (M21)", async ({
+  page,
+}) => {
+  await openDoc(page);
+  // W5's place exists only in library builds (CI runs them).
+  const chip = page.getByTestId("public-chip");
+  test.skip((await chip.count()) === 0, "this build has the library off");
+  // The 38 px strip can't give it 44 px: hidden there on a phone.
+  await expect(chip).toBeHidden();
+  await page
+    .locator("[data-mobile-bar]")
+    .getByRole("button", { name: "Text format" })
+    .tap();
+  const sheet = page.getByRole("dialog", { name: "Text format" });
+  const place = sheet.getByTestId("public-place");
+  await expect(place).toBeVisible();
+  await expect(place).toHaveAttribute("aria-expanded", "false");
+  await place.tap();
+  await expect(place).toHaveAttribute("aria-expanded", "true");
+  await expect(sheet).toContainText(
+    "can see, edit and delete the documents here",
+  );
+  await expect(
+    sheet.getByRole("link", { name: "Open My documents" }),
+  ).toHaveAttribute("href", "/library");
+  await expect(
+    sheet.getByRole("button", { name: "Copy to My documents" }),
+  ).toBeVisible();
+  await audit(page, '[role="dialog"]');
+
+  // A touch tablet has no Aa sheet: the chip stays in the strip, with a
+  // 44 px hit area around it.
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await expect(chip).toBeVisible();
+  const small = await smallTargets(page, TAB_STRIP);
+  expect(small.filter((t) => t.name === "Public")).toEqual([]);
 });
