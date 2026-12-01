@@ -10,7 +10,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
-// espree is ESLint's parser, installed with it.
 import * as espree from "espree";
 import { parse } from "yaml";
 
