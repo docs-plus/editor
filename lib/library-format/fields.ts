@@ -87,7 +87,9 @@ export const PLATFORM_ONLY_FIELDS = {
     snapshots: ["rev"],
   },
   desktop: {
-    docs: ["mirrored_at"],
+    // P4.8: when a collaborator last changed a shared document (this
+    // device's Updated mark), never part of a backup.
+    docs: ["mirrored_at", "remote_changed_at"],
   },
 } as const;
 
@@ -118,4 +120,7 @@ export const CONTENT_STORES = {
   snapshots: "*",
   md: "*",
   remotes: "*",
+  // P4.8 saved versions: document content, like `snapshots`; a backup
+  // carries each document's current state only.
+  versions: "*",
 } as const;
