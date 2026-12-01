@@ -29,6 +29,7 @@ export const TEST_HOOK_MARKERS = [
   "TINYDOCY_ONBOARDING",
   "TINYDOCY_TEST_SECRETS",
   "test-sealed:",
+  "TINYDOCY_NOTES_VERSIONS_TEST",
   "__tinydocyDiagnostics",
 ] as const;
 

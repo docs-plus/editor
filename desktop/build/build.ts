@@ -38,6 +38,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -52,6 +53,7 @@ import {
   DICTIONARIES_STAGED,
 } from "../main/dictionaries";
 import { feedbackAddress } from "../main/report-problem";
+import { notesVersionsIn } from "../main/whats-new-pill";
 import {
   dictionaryProblems,
   symlinksUnder,
@@ -110,6 +112,13 @@ const define = {
     JSON.stringify([sha256Source(tiptapStyleText(ROOT))]),
   ),
   ...updateFeedDefines(FLAVOR, process.env),
+  // OB3: the versions with bundled notes (`desktop/whats-new/<v>.md`); the
+  // What's New pill shows only for one of them.
+  "process.env.TINYDOCY_NOTES_VERSIONS": JSON.stringify(
+    JSON.stringify(
+      notesVersionsIn(readdirSync(join(ROOT, "desktop", "whats-new"))),
+    ),
+  ),
 };
 
 async function bundle(entry: string, name: string): Promise<string> {

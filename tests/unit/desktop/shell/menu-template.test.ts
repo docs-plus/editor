@@ -387,7 +387,7 @@ describe("items main runs itself", () => {
     expect(menu.sent).toEqual([]);
   });
 
-  test("Help lists Help, What's New, then Report a Problem (P3.4)", () => {
+  test("Help lists Help, What's New, Keyboard Shortcuts, then Report a Problem (P3.4, OB2)", () => {
     for (const platform of ["darwin", "win32", "linux"] as const) {
       const help = build(platform).template.find(
         (item) => item.role === "help",
@@ -395,9 +395,10 @@ describe("items main runs itself", () => {
       const ids = ((help?.submenu ?? []) as Item[]).map(
         (item) => item.id ?? "-",
       );
-      expect(ids.slice(0, 4)).toEqual([
+      expect(ids.slice(0, 5)).toEqual([
         "help.open",
         "help.whatsNew",
+        "shortcuts.open",
         "-",
         "help.report",
       ]);

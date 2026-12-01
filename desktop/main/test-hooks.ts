@@ -30,6 +30,8 @@
  * - `TINYDOCY_TEST_SECRETS=1`: share secrets sealed by {@link testSafeStorage}
  *   instead of `safeStorage`, whose first use on an unsigned macOS build
  *   asks for Keychain access (a dialog a hidden run can't answer).
+ * - `TINYDOCY_NOTES_VERSIONS_TEST`: a JSON list of versions to treat as
+ *   having bundled notes, for the What's New pill (OB3).
  */
 declare const __TINYDOCY_TEST_HOOKS__: boolean | undefined;
 
@@ -48,6 +50,7 @@ export type TestHooks = {
   updateTestMacTeamId: string | undefined;
   onboardingOff: boolean;
   testSecrets: boolean;
+  notesVersions: string[] | undefined;
 };
 
 export const testHooks: TestHooks | null =
@@ -72,6 +75,9 @@ export const testHooks: TestHooks | null =
         updateTestMacTeamId:
           process.env.TINYDOCY_UPDATE_TEST_MAC_TEAM_ID || undefined,
         onboardingOff: process.env.TINYDOCY_ONBOARDING === "off",
+        notesVersions: process.env.TINYDOCY_NOTES_VERSIONS_TEST
+          ? (JSON.parse(process.env.TINYDOCY_NOTES_VERSIONS_TEST) as string[])
+          : undefined,
         testSecrets: process.env.TINYDOCY_TEST_SECRETS === "1",
       }
     : null;

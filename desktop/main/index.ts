@@ -551,6 +551,10 @@ function start(): void {
     log: (event, fields) => diagnostics.log(event, fields),
     onContentWrite: () => backups.noteChange(),
     onboardingOff: testHooks?.onboardingOff === true,
+    appVersion: () => app.getVersion(),
+    ...(testHooks?.notesVersions
+      ? { notesVersions: () => testHooks?.notesVersions ?? [] }
+      : {}),
     appFocused: isAppFocused,
     showDocument: (windowId, docId) => windows.setDoc(windowId, docId),
     sendRenameRequest: (windowId, request) => {

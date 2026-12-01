@@ -931,10 +931,19 @@ const onboardingCalls = {
    */
   "onboarding.state": {
     req: obj({}),
-    res: {} as { firstRun: boolean; playgroundId: string | null },
+    res: {} as {
+      firstRun: boolean;
+      playgroundId: string | null;
+      /** The release the What's New pill names ("1.4"), or null (OB3). */
+      whatsNew: string | null;
+    },
   },
   /** The welcome sheet was answered (either button, or Esc). */
   "onboarding.done": { req: obj({}), res: null },
+  /** The What's New pill showed: this version is seen (OB3). */
+  "onboarding.whatsNewShown": { req: obj({}), res: null },
+  /** The pill's [What's New]: opens Help › What's New (OB3). */
+  "onboarding.openWhatsNew": { req: obj({}), res: null },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /** What a document window connects a live document with (P4.4a). */

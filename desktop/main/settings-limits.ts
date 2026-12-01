@@ -37,6 +37,9 @@ export const SETTINGS_LIMITS: Readonly<Record<string, [number, number]>> = {
   // asks once at start and once when the welcome sheet is answered.
   "onboarding.state": [5, 10_000],
   "onboarding.done": [5, 10_000],
+  // The What's New pill (OB3): it records a version, or opens one window.
+  "onboarding.whatsNewShown": [3, 10_000],
+  "onboarding.openWhatsNew": [3, 10_000],
 };
 
 export class SettingsLimits {

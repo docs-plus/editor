@@ -360,6 +360,11 @@ export function buildMenuTemplate(
         click: () => deps.openHelp(),
         ...(mac ? {} : { accelerator: "F1" }),
       },
+      {
+        label: mac ? "What's New" : "What's new",
+        id: "help.whatsNew",
+        click: () => deps.openWhatsNew(),
+      },
       // ⌘/ (OB2): the page binds it by the physical key, so the menu only
       // shows it.
       item(
@@ -370,11 +375,6 @@ export function buildMenuTemplate(
           registerAccelerator: false,
         },
       ),
-      {
-        label: mac ? "What's New" : "What's new",
-        id: "help.whatsNew",
-        click: () => deps.openWhatsNew(),
-      },
       separator,
       {
         label: mac ? "Report a Problem…" : "Report a problem…",

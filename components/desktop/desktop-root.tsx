@@ -372,7 +372,7 @@ async function startPackaged(
   const started = await bridge.invoke("onboarding.state", {}).catch(() => null);
   const onboardingState = started?.ok
     ? started.value
-    : { firstRun: false, playgroundId: null };
+    : { firstRun: false, playgroundId: null, whatsNew: null };
   // Images this window stores stay current until a stored state names them.
   const blobs = refs.withPendingRefs(ipcBlobs.createIpcBlobStore(bridge));
   const session = local.createLocalSession({
@@ -435,6 +435,16 @@ async function startPackaged(
       ...onboardingState,
       done: () => {
         void bridge.invoke("onboarding.done", {}).catch(() => undefined);
+      },
+      whatsNewShown: () => {
+        void bridge
+          .invoke("onboarding.whatsNewShown", {})
+          .catch(() => undefined);
+      },
+      openWhatsNew: () => {
+        void bridge
+          .invoke("onboarding.openWhatsNew", {})
+          .catch(() => undefined);
       },
       openStorageSettings: () => {
         void bridge

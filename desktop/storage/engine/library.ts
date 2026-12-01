@@ -1409,6 +1409,8 @@ export class Library {
   onboarding(ensurePlayground: boolean): {
     playgroundId: string | null;
     firstRunDone: boolean;
+    /** `meta('last_seen_version')` (OB3), main's to compare. */
+    lastSeenVersion: string | null;
   } {
     const db = this.conn;
     let playgroundId = readMeta(db, "playground_id");
@@ -1438,7 +1440,24 @@ export class Library {
       this.wrote();
       playgroundId = created.id;
     }
-    return { playgroundId, firstRunDone };
+    return {
+      playgroundId,
+      firstRunDone,
+      lastSeenVersion: readMeta(db, "last_seen_version"),
+    };
+  }
+
+  /** `meta('last_seen_version')`: the What's New pill showed for it (OB3). */
+  setLastSeenVersion(version: string): null {
+    this.assertWritable();
+    if (
+      typeof version !== "string" ||
+      version.length === 0 ||
+      version.length > 64
+    )
+      throw new StorageError("invalid_argument", "bad version");
+    writeMeta(this.conn, "last_seen_version", version);
+    return null;
   }
 
   /** `meta('first_run_done')`: the welcome sheet was answered (§1.1). */

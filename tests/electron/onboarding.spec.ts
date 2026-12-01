@@ -9,6 +9,7 @@
  * `test-results-electron/` (`onboarding-*.png`); `DESIGN_SHOTS=<dir>` also
  * copies them there.
  */
+import { Database } from "bun:sqlite";
 import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -241,4 +242,72 @@ test("⌘/ and Help › Keyboard Shortcuts open the sheet; ⌘S says it saves as
     });
   });
   await expect(sheet).toBeVisible();
+});
+
+test("What's New: one pill after a minor upgrade, never after a first run (OB3)", async () => {
+  const userData = newUserData();
+  current = await launch({ userData, env: ON });
+  let page = await firstPage(current.app);
+  await expect(sheet(page)).toBeVisible({ timeout: 60_000 });
+  await sheet(page).getByRole("button", { name: "Start Writing" }).click();
+  await expect(sheet(page)).toBeHidden();
+  const version = await current.app.evaluate(({ app }) => app.getVersion());
+  await current.app.close();
+
+  // The library remembers this version: fake the one before (a minor below).
+  const [major, minor] = version.split(".").map(Number);
+  const older = minor > 0 ? `${major}.${minor - 1}.0` : `${major - 1}.9.0`;
+  const library = new Database(join(userData, "library", "library.sqlite"));
+  expect(
+    library
+      .query("SELECT value FROM meta WHERE key = 'last_seen_version'")
+      .get(),
+  ).toEqual({ value: version });
+  library.run("UPDATE meta SET value = ? WHERE key = 'last_seen_version'", [
+    older,
+  ]);
+  library.close();
+
+  // This version has notes bundled (the build lists `desktop/whats-new/`).
+  current = await launch({
+    userData,
+    env: { ...ON, TINYDOCY_NOTES_VERSIONS_TEST: JSON.stringify([version]) },
+  });
+  page = await firstPage(current.app);
+  await setSize(current, 1280, 820);
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  const pill = pillText(page, `TinyDocy is updated to ${major}.${minor}.`);
+  await expect(pill).toBeVisible({ timeout: 20_000 });
+  // The pill stays 5 s. (Below 720 px the editor's pills sit above the
+  // phone bar, which shows only while editing: no narrow shot.)
+  await shot(page, "onboarding-whats-new-pill-light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await shot(page, "onboarding-whats-new-pill-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  // It never takes focus.
+  await expect(page.locator(EDITOR).first()).not.toBeFocused();
+  const opened = current.app.waitForEvent("window", {
+    predicate: (window) => window.url().includes("/whats-new"),
+  });
+  await page.getByRole("button", { name: "What's New" }).click();
+  expect((await opened).url()).toContain("/whats-new");
+  // A trip through a list and back never shows it again (#285 review).
+  await page
+    .getByRole("navigation", { name: "Files" })
+    .getByRole("button", { name: "Recent", exact: true })
+    .click();
+  await page
+    .getByRole("navigation", { name: "Files" })
+    .getByRole("button", { name: "Playground", exact: true })
+    .click();
+  await page.locator(EDITOR).first().waitFor();
+  await page.waitForTimeout(12_000);
+  await expect(pill).toHaveCount(0);
+  await current.app.close();
+
+  const after = new Database(join(userData, "library", "library.sqlite"));
+  expect(
+    after.query("SELECT value FROM meta WHERE key = 'last_seen_version'").get(),
+  ).toEqual({ value: version });
+  after.close();
 });

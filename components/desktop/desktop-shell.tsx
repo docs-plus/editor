@@ -161,6 +161,12 @@ export interface DesktopOnboarding {
   done(): void;
   /** The sheet's Change… (backups live in Settings › Storage). */
   openStorageSettings(): void;
+  /** The release the What's New pill names ("1.4"), or null (OB3). */
+  whatsNew?: string | null;
+  /** The pill showed: main records this version as seen. */
+  whatsNewShown?(): void;
+  /** The pill's What's New: Help › What's New. */
+  openWhatsNew?(): void;
 }
 
 type OnboardingModules = [
@@ -676,6 +682,37 @@ export function DesktopShell(props: DesktopShellProps) {
   useEffect(() => {
     if (showingList) showDocument?.(null);
   }, [showingList, showDocument]);
+
+  // What's New (OB3): once per window, 10 s after its first document is on
+  // screen and never while the welcome sheet is up; a later trip through a
+  // list never shows it again (`whatsNewOnce`).
+  const whatsNew = onboarding?.whatsNew ?? null;
+  const showingDoc = view.kind === "doc";
+  const [pillReady, setPillReady] = useState(false);
+  const whatsNewPill = useRef<ReturnType<
+    typeof import("./whats-new-pill")["whatsNewOnce"]
+  > | null>(null);
+  useEffect(() => {
+    if (!whatsNew || !onboarding) return;
+    let disposed = false;
+    void import("./whats-new-pill").then(({ whatsNewOnce }) => {
+      if (disposed) return;
+      whatsNewPill.current = whatsNewOnce({
+        release: whatsNew,
+        open: () => onboarding.openWhatsNew?.(),
+        onShown: () => onboarding.whatsNewShown?.(),
+      });
+      setPillReady(true);
+    });
+    return () => {
+      disposed = true;
+      whatsNewPill.current?.dispose();
+      whatsNewPill.current = null;
+    };
+  }, [whatsNew, onboarding]);
+  useEffect(() => {
+    if (pillReady && showingDoc && !welcome) whatsNewPill.current?.arm();
+  }, [pillReady, showingDoc, welcome]);
 
   const finishWelcome = useCallback(() => {
     setWelcome(false);
