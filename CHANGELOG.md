@@ -9,6 +9,25 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tests: flake quarantine (Q6) and the testing guide's new layers (Q17)
+
+#### Added
+
+- **`@quarantine`** (test strategy §1.7): a test tagged
+  `{ tag: "@quarantine" }` with an entry in `tests/quarantine.ts` (issue,
+  since, until) leaves every gating Playwright project (`grepInvert` on
+  each, and the Electron config) and runs only in the new `quarantine`
+  project. CI runs it in "Playwright quarantine (non-gating)", which never
+  fails and lists each test with its issue, its expiry and this run's
+  outcome in the job summary; with nothing quarantined it stops after
+  counting. Not a required check; the required check names are unchanged.
+- `tests/unit/ci/quarantine.test.ts` enforces the policy: every tag has an
+  entry and every entry its tag, at most 5 tests for at most 14 days, and
+  nothing on the never-quarantine list (unit, property and refusal tests,
+  the durability soaks T1–T24, the e2e soaks, the Electron quit, offline
+  and hardening specs).
+- `tests/TESTING.md`: Playwright projects, rings and the flake policy.
+
 ### Phones M27: tablets with a trackpad or hardware keyboard (dark)
 
 #### Added

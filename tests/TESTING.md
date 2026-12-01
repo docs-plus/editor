@@ -788,7 +788,8 @@ Each client gets a unique identity token (`load-client-{i}-{docId}`).
   `continue-on-error`. It measures transaction time, so a slow shared runner
   can miss its threshold without the code being wrong.
 - **Retries:** a test that passes on retry is listed as "flaky" in the
-  Playwright summary; treat that as a bug to fix, not a pass.
+  Playwright summary; treat that as a bug to fix, not a pass (see "Flake
+  policy" below).
 - **On failure:** each failing test is annotated at its file and line, the
   merged HTML report is uploaded as `playwright-report`, and each failed
   job's `test-results/` and dev-server log as `e2e-results-shard-N` or
@@ -912,6 +913,71 @@ finished `success`; a label no job carries yet reports the gate as not
 running. A new step in a gating workflow must be classified as setup
 (`SETUP_STEPS` in the script) or test (`TEST_STEPS` in its unit test), or
 the test fails.
+
+## Projects, rings and the flake policy
+
+Test and release strategy §1.6–§2.1 (Q6, Q17).
+
+### Playwright projects
+
+| Project | Config | What it runs | Where it gates |
+|---|---|---|---|
+| `chromium` | `playwright.config.ts` | every spec in `tests/e2e` but the ones below | PR, required ("Playwright (Chromium)", 4 shards) |
+| `library` | same | the library UI on its Bun harness (`library-sidebar`, `library-links*`, `library-lists*`) | PR, required, sharded with `chromium` |
+| `perf` | same | the typing budget and the feature budgets, one worker | PR, required (two jobs) |
+| `desktop`, `local` | same | the desktop static export; the desktop renderer over the dev bridge | PR, "Desktop renderer (export and local)", not required |
+| `quarantine` | same | only tests tagged `@quarantine` | PR, "Playwright quarantine (non-gating)", never fails |
+| `firefox` | same | the chromium suite on Gecko, no phone specs | nightly 03:41, informational until a green week |
+| `webkit` | same | the core editing list on Safari's engine | by hand (nightly once Q4 lands) |
+| `pwa` | same | offline and the service worker, on a production build | nightly |
+| `soak`, `yjs-soak` | same | long single- and multi-user soaks | nightly |
+| `electron` | `playwright.electron.config.ts` | the packaged app | "Desktop shell (gate)", required |
+
+Every project but `quarantine` has `grepInvert: /@quarantine/`, so a
+quarantined test runs nowhere else.
+
+### Rings
+
+| Ring | Runs | Budget |
+|---|---|---|
+| PR (required) | "Lint, typecheck, unit tests, build"; "Playwright (Chromium)" (chromium + library shards, perf); "Desktop shell (gate)" | 30 min wall clock, jobs in parallel |
+| PR (not required) | "Desktop renderer (export and local)"; "Playwright quarantine (non-gating)" | same run |
+| Nightly (`nightly.yml`, 03:41 and 08:00 UTC) | `pwa`, soaks, load harness, schema soaks, `unit-runs`, storage soaks T1–T8, `firefox` (informational) | each job ≤ 60 min |
+| Pre-release | signed artifacts on 3 OSes, N-1 → N update, ZAP, the manual list | about 3 owner-hours |
+
+The nightly streak (above) decides the gates; it counts only gating
+nightly jobs.
+
+### Flake policy
+
+1. **Retries.** PR Playwright keeps `--retries=1`, `electron` 1. Soaks,
+   durability T-cases and property tests get 0: a failure there is
+   evidence.
+2. **A retried pass is a bug.** Open an issue labelled `flaky` the same day,
+   with the trace and the seed.
+3. **2 working days** to fix it, or to quarantine it:
+   - tag the test or its describe: `test("title", { tag: "@quarantine" }, …)`
+     or `test.describe("title", { tag: "@quarantine" }, …)`;
+   - add an entry to `tests/quarantine.ts` (`spec`, `title`, `issue`,
+     `since`, `until`).
+   It then leaves every gating project and runs only in the non-gating
+   `quarantine` project and CI job, whose job summary lists each entry with
+   its issue, its expiry (days left, or **EXPIRED** with a warning
+   annotation) and this run's outcome. Run it locally with
+   `CI= bun playwright test --project=quarantine`; an Electron spec with
+   `-c playwright.electron.config.ts --grep @quarantine --grep-invert '^$'`.
+4. **At most 5 tests, at most 14 days each.** Then the test is fixed or
+   deleted; a deletion goes in the CHANGELOG entry.
+5. **Never quarantined:** unit, property, contract, refusal-matrix and
+   IPC-fuzz tests (`tests/unit/`), the durability soaks T1–T24
+   (`tests/load/`, any title naming one), the e2e soaks, and the Electron
+   quit, offline and hardening specs. A flake there may be data loss.
+6. **"Fixed"** means 30 consecutive passes under `--repeat-each=30` on the
+   runner type where it flaked, with the output attached to the PR.
+
+`tests/unit/ci/quarantine.test.ts` enforces 3–5: every tag has an entry and
+every entry its tag, the limits, the never-quarantine list, and the
+`grepInvert` on every gating project.
 
 ## Key Conventions
 
