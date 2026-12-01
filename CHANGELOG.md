@@ -122,6 +122,7 @@ since the previous tag.
 
 None while `HOCUS_SHARES` is off (production). The `share_reports` table
 is created only when sharing is on.
+
 ### Comments on phones and tablets (M26)
 
 #### Added
