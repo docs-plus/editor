@@ -58,6 +58,7 @@ import {
 import { createNodeHost } from "@/desktop/storage/node-host";
 import {
   STEP_ROWS,
+  T5_FIRST,
   T5_STEPS,
   T5_TARGET,
 } from "@/desktop/storage-harness/format-steps";
@@ -508,7 +509,7 @@ async function caseT5(kills: number): Promise<CaseResult> {
     await runHarness(["--mode=migrate", `--dir=${dir}`], (line, kill) => {
       if (line === "READY") setTimeout(kill, delay);
     });
-    // As an app at format 1 sees it: a newer library opens read-only.
+    // As an app at the real format sees it: a newer library opens read-only.
     const probe = openEngine(dir);
     const version = probe.status.formatVersion;
     probe.shutdown();
@@ -543,7 +544,7 @@ async function caseT5(kills: number): Promise<CaseResult> {
   return {
     name: "T5",
     pass: failures.length === 0,
-    summary: `${kills} kills during a 3-step migration (${Math.round(fullMs)} ms); stopped at v2–v5: ${JSON.stringify(reached)}; each step all-or-nothing, every resume reached v${T5_TARGET}`,
+    summary: `${kills} kills during a 3-step migration (${Math.round(fullMs)} ms); stopped at v${T5_FIRST - 1}–v${T5_TARGET}: ${JSON.stringify(reached)}; each step all-or-nothing, every resume reached v${T5_TARGET}`,
     details: { kills, fullMs, reached },
     failures,
   };
