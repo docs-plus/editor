@@ -1210,7 +1210,7 @@ export class Library {
     return remotes.getRemote(this.conn, docId);
   }
 
-  findRemote(server: string, shareId: string): string | null {
+  findRemote(server: string, shareId: string) {
     return remotes.findRemote(this.conn, server, shareId);
   }
 

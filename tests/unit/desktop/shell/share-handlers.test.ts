@@ -277,6 +277,11 @@ describe("share.join (P4.5)", () => {
   function joinSetup(
     options: {
       existing?: string | null;
+      held?:
+        | { kind: "mismatch" }
+        | { kind: "held"; docId: string; trashed: boolean };
+      /** Resolves the service join when the test says so. */
+      gate?: Promise<void>;
       answer?: number;
       joined?:
         | { ok: true; value: { docId: string } }
@@ -290,10 +295,16 @@ describe("share.join (P4.5)", () => {
     const prompts: { message: string; detail?: string; buttons: string[] }[] =
       [];
     const joins: unknown[] = [];
+    const restored: string[] = [];
     const service = {
-      findShare: async () => options.existing ?? null,
+      heldShare: async () =>
+        options.held ??
+        (options.existing
+          ? { kind: "held", docId: options.existing, trashed: false }
+          : { kind: "none" }),
       join: async (link: unknown) => {
         joins.push(link);
+        await options.gate;
         return (
           options.joined ?? {
             ok: true,
@@ -302,10 +313,14 @@ describe("share.join (P4.5)", () => {
         );
       },
     } as unknown as ShareServiceMain;
-    const call = async (op: string) => {
+    const call = async (op: string, args?: unknown) => {
       if (op === "getRemote") return options.remote ?? null;
       if (op === "shareSize")
         return { title: "", docBytes: options.docBytes ?? 0, imageBytes: 0 };
+      if (op === "restoreDoc") {
+        restored.push((args as { id: string }).id);
+        return { rev: 2, folderId: null };
+      }
       throw new Error(`unexpected ${op}`);
     };
     const handlers = createShareHandlers({
@@ -321,7 +336,7 @@ describe("share.join (P4.5)", () => {
       },
       now: () => 0,
     });
-    return { handlers, prompts, joins };
+    return { handlers, prompts, joins, restored };
   }
 
   test("asks before joining, then answers the new document", async () => {
@@ -352,6 +367,48 @@ describe("share.join (P4.5)", () => {
     });
     expect(prompts).toEqual([]);
     expect(joins).toEqual([]);
+  });
+
+  test("a share already here but in Trash is put back and opened", async () => {
+    const { handlers, prompts, restored } = joinSetup({
+      held: { kind: "held", docId: DOC, trashed: true },
+    });
+    expect(await handlers.join(WINDOW, target)).toEqual({
+      ok: true,
+      value: { docId: DOC },
+    });
+    expect(restored).toEqual([DOC]);
+    expect(prompts).toEqual([]);
+  });
+
+  test("a link whose secret isn't the stored one is refused with words", async () => {
+    const { handlers, prompts, joins } = joinSetup({
+      held: { kind: "mismatch" },
+    });
+    expect(await handlers.join(WINDOW, target)).toMatchObject({
+      ok: false,
+      error: { code: "invalid_argument" },
+    });
+    expect(prompts.map((p) => p.detail)).toEqual([
+      "It doesn't match the live document you already have. Ask for a new link.",
+    ]);
+    expect(joins).toEqual([]);
+  });
+
+  test("a second join of the same share while the first runs asks once and opens the same document", async () => {
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const { handlers, prompts, joins } = joinSetup({ gate });
+    const first = handlers.join(WINDOW, target);
+    const second = handlers.join(WINDOW, target);
+    await Promise.resolve();
+    open();
+    expect(await first).toEqual({ ok: true, value: { docId: "new-doc" } });
+    expect(await second).toEqual({ ok: true, value: { docId: "new-doc" } });
+    expect(prompts).toHaveLength(1);
+    expect(joins).toHaveLength(1);
   });
 
   test("a refused link says why and joins nothing", async () => {

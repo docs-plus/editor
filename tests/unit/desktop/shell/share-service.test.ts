@@ -688,7 +688,63 @@ describe("joining a shared document (P4.5)", () => {
     expect(
       await offline.join({ shareId, role: "edit", secret: secretOf(e) }),
     ).toEqual({ ok: true, value: { docId: ownerDoc, existing: true } });
-    expect(await offline.findShare(shareId)).toBe(ownerDoc);
+    expect(
+      await offline.heldShare({
+        shareId,
+        role: "view",
+        secret: secretOf(viewFrom(e)),
+      }),
+    ).toEqual({ kind: "held", docId: ownerDoc, trashed: false });
+    library.trashDoc(ownerDoc);
+    expect(
+      await offline.heldShare({ shareId, role: "edit", secret: secretOf(e) }),
+    ).toEqual({ kind: "held", docId: ownerDoc, trashed: true });
+  });
+
+  test("a link with the share's id but another secret is not this share's link (#333 review)", async () => {
+    const { shareId } = await shared();
+    const other = new Uint8Array(16).fill(9);
+    const shares = service();
+    expect(
+      await shares.heldShare({
+        shareId,
+        role: "edit",
+        secret: secretOf(other),
+      }),
+    ).toEqual({ kind: "mismatch" });
+    expect(
+      await shares.heldShare({
+        shareId,
+        role: "view",
+        secret: secretOf(viewFrom(other)),
+      }),
+    ).toEqual({ kind: "mismatch" });
+    expect(
+      await shares.join({ shareId, role: "edit", secret: secretOf(other) }),
+    ).toEqual({ ok: false, code: "forbidden" });
+  });
+
+  test("an edit link to a share joined view-only opens the view-only copy", async () => {
+    const { ownerDoc, shareId, e } = await shared();
+    library.deleteRemote(ownerDoc);
+    const viewer = await service().join({
+      shareId,
+      role: "view",
+      secret: secretOf(viewFrom(e)),
+    });
+    if (!viewer.ok) throw new Error(viewer.code);
+    // It keeps no edit secret; the edit link's derived view secret matches.
+    expect(
+      await service().join({ shareId, role: "edit", secret: secretOf(e) }),
+    ).toEqual({
+      ok: true,
+      value: { docId: viewer.value.docId, existing: true },
+    });
+    expect(library.getRemote(viewer.value.docId)).toMatchObject({
+      role: "view",
+      status: "view_only",
+    });
+    expect(library.remoteSecrets(viewer.value.docId)?.edit ?? null).toBeNull();
   });
 
   test("an ended, uncommitted or unknown share, or a wrong secret, creates nothing", async () => {

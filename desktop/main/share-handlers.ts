@@ -196,6 +196,59 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
     if (left.ok) deps.notifyStopped?.(docId);
   };
 
+  /** One join per share at a time (#333 review). */
+  const joining = new Map<string, Promise<IpcResult<{ docId: string }>>>();
+
+  async function joinOnce(
+    windowId: number,
+    target: Extract<JoinTarget, { kind: "join" }>,
+  ): Promise<IpcResult<{ docId: string }>> {
+    return settle(async () => {
+      // Already here (joined or shared before): open it, even offline,
+      // and out of Trash. A link whose secret isn't the stored one is not
+      // this share's link.
+      const held = await deps.service.heldShare(target);
+      if (held.kind === "mismatch") {
+        await deps.askPrompt?.(windowId, {
+          message: "TinyDocy can't open this link.",
+          detail:
+            "It doesn't match the live document you already have. Ask for a new link.",
+          buttons: ["OK"],
+        });
+        return fail("invalid_argument");
+      }
+      if (held.kind === "held") {
+        if (held.trashed) await deps.call("restoreDoc", { id: held.docId });
+        return ok({ docId: held.docId });
+      }
+      const choice = await deps.askPrompt?.(windowId, {
+        message: "Join this live document?",
+        detail:
+          target.role === "edit"
+            ? "Anyone with the link can edit it, and your changes sync to everyone who has it. Names aren't verified. A copy is kept on this computer."
+            : "You can read it as it changes. Ask for an edit link to make changes. A copy is kept on this computer.",
+        buttons: ["Join", "Cancel"],
+        defaultId: 0,
+      });
+      if (choice !== 0) return fail("cancelled");
+      const joined = await deps.service.join(target);
+      if (!joined.ok) {
+        await deps.askPrompt?.(windowId, {
+          message: "TinyDocy couldn't join this document.",
+          detail:
+            joined.code === "not_found" || joined.code === "sharing_stopped"
+              ? "This live document doesn't exist anymore. Ask for a new link."
+              : joined.code === "offline" || joined.code === "captive"
+                ? "Connect to the internet, then open the link again."
+                : "Try opening the link again in a moment.",
+          buttons: ["OK"],
+        });
+        return fail(joined.code);
+      }
+      return ok({ docId: joined.value.docId });
+    });
+  }
+
   async function decide(
     windowId: number,
     channel: string,
@@ -549,36 +602,17 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
         });
         return fail("invalid_argument");
       }
-      return settle(async () => {
-        // Already here (joined or shared before): open it, even offline.
-        const existing = await deps.service.findShare(target.shareId);
-        if (existing) return ok({ docId: existing });
-        const choice = await deps.askPrompt?.(windowId, {
-          message: "Join this live document?",
-          detail:
-            target.role === "edit"
-              ? "Anyone with the link can edit it, and your changes sync to everyone who has it. Names aren't verified. A copy is kept on this computer."
-              : "You can read it as it changes. Ask for an edit link to make changes. A copy is kept on this computer.",
-          buttons: ["Join", "Cancel"],
-          defaultId: 0,
-        });
-        if (choice !== 0) return fail("cancelled");
-        const joined = await deps.service.join(target);
-        if (!joined.ok) {
-          await deps.askPrompt?.(windowId, {
-            message: "TinyDocy couldn't join this document.",
-            detail:
-              joined.code === "not_found" || joined.code === "sharing_stopped"
-                ? "This live document doesn't exist anymore. Ask for a new link."
-                : joined.code === "offline" || joined.code === "captive"
-                  ? "Connect to the internet, then open the link again."
-                  : "Try opening the link again in a moment.",
-            buttons: ["OK"],
-          });
-          return fail(joined.code);
-        }
-        return ok({ docId: joined.value.docId });
-      });
+      // The same share asked twice while the first is running (a double
+      // click, a link opened twice): one question, one document.
+      const running = joining.get(target.shareId);
+      if (running) return running;
+      const work = joinOnce(windowId, target);
+      joining.set(target.shareId, work);
+      try {
+        return await work;
+      } finally {
+        joining.delete(target.shareId);
+      }
     },
 
     /**

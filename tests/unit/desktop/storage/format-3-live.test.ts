@@ -129,7 +129,16 @@ describe("remotes", () => {
       modifiedAt: clock.now,
     });
     expect(JSON.stringify(library.getRemote(id))).not.toContain("secret");
-    expect(library.findRemote(SERVER, SHARE)).toBe(id);
+    expect(library.findRemote(SERVER, SHARE)).toEqual({
+      docId: id,
+      trashed: false,
+    });
+    library.trashDoc(id);
+    expect(library.findRemote(SERVER, SHARE)).toEqual({
+      docId: id,
+      trashed: true,
+    });
+    library.restoreDoc(id);
     expect(
       library.findRemote(SERVER, "1b0c5f0e-6a4b-4c1d-9e2f-3a4b5c6d7e8f"),
     ).toBeNull();
