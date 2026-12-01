@@ -5,6 +5,8 @@ import path from "node:path";
 
 import { parse } from "yaml";
 
+import { PROJECTS } from "../../../scripts/e2e-shards";
+
 // The CI workflow's shape that branch protection, the merge queue and the
 // Deploy workflow depend on (docs/operations/deploy-runbook.md).
 
@@ -101,6 +103,11 @@ describe("CI workflow", () => {
     const run = runOf(e2e, "Run Playwright");
     expect(run).toContain("--project=chromium");
     expect(run).toContain("--project=library");
+    // The shard plan lists PROJECTS' files and the run selects the same
+    // projects, exactly: one without the other would silently drop specs
+    // (the phone ring, M28, rides in these shards).
+    const flags = [...run.matchAll(/--project=(\S+)/g)].map((m) => m[1]);
+    expect(flags.sort()).toEqual([...PROJECTS].sort());
     expect(run).toContain('"$SHARD_ARGS"');
     expect(run).toContain("--retries=1");
     expect(run).toContain("blob");

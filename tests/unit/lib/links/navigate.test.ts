@@ -118,6 +118,16 @@ describe("createLinkNavigator (search-linking §4.3)", () => {
     });
   });
 
+  it("opens a new tab when asked exactly (the card's Open in New Tab)", () => {
+    const { deps, navigate } = setup();
+    navigate(docHref(KEY), { newTab: true, exact: true });
+    expect(deps.openDocument).toHaveBeenCalledWith("doc-a", {
+      newTab: true,
+      tocId: null,
+      title: "Q4 budget",
+    });
+  });
+
   it("opens a trashed document (the editor shows the In Trash banner)", () => {
     const { deps, navigate } = setup();
     navigate(docHref(TRASHED_KEY), { newTab: false });

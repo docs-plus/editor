@@ -66,6 +66,39 @@ export function findAssetRefs(text: string): AssetHex[] {
   return [...seen];
 }
 
+const REF_BYTES = new TextEncoder().encode(`${ASSET_REF_PREFIX}sha256-`);
+
+function isHexByte(byte: number): boolean {
+  return (byte >= 0x30 && byte <= 0x39) || (byte >= 0x61 && byte <= 0x66);
+}
+
+/**
+ * Adds each `asset:sha256-<64 hex>` digest named in encoded Yjs bytes (a
+ * stored snapshot or update, which keeps strings as UTF-8) to `into`,
+ * without decoding them. GC's defence in depth on desktop and the web: a
+ * hash stored content still names is never collected, whatever its rows
+ * say. Errs towards keeping: 64 hex digits followed by more still count.
+ */
+export function collectAssetRefsInBytes(
+  data: Uint8Array,
+  into: Set<AssetHex>,
+): void {
+  const first = REF_BYTES[0];
+  for (let i = data.indexOf(first); i !== -1; i = data.indexOf(first, i + 1)) {
+    let match = true;
+    for (let j = 1; j < REF_BYTES.length && match; j++)
+      match = data[i + j] === REF_BYTES[j];
+    if (!match) continue;
+    const start = i + REF_BYTES.length;
+    if (start + 64 > data.length) continue;
+    let hex = "";
+    for (let j = start; j < start + 64 && isHexByte(data[j]); j++) {
+      hex += String.fromCharCode(data[j]);
+    }
+    if (hex.length === 64) into.add(hex);
+  }
+}
+
 /**
  * Replaces each `asset:sha256-<hex>` whose digest is in `map` with the
  * mapped string (an export's relative image path, spec §5.4). Refs not in

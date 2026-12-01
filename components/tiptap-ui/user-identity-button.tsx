@@ -26,6 +26,7 @@ import {
   trackEvent,
 } from "@/lib/analytics";
 import { DISCORD_INVITE_URL, GITHUB_REPO_URL } from "@/lib/constants";
+import { t } from "@/lib/i18n/t-core";
 import { DiscordIcon, GithubIcon, PencilIcon } from "@/lib/icons";
 import {
   CARET_COLORS,
@@ -223,7 +224,9 @@ export function UserIdentityButton() {
               "hover:bg-foreground/5 active:bg-foreground/10",
               "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
             )}
-            aria-label={`Edit identity: ${identity.name}`}
+            aria-label={t("core.identity.edit", "Edit identity: {name}", {
+              name: identity.name,
+            })}
           >
             <span
               className="size-2.5 rounded-full shrink-0 ring-1 ring-foreground/10"
@@ -246,16 +249,19 @@ export function UserIdentityButton() {
           <InstallAppButton />
           <CommunityIconLink
             href={DISCORD_INVITE_URL}
-            ariaLabel="Discord community"
-            tooltip="Join the Discord community"
+            ariaLabel={t("core.community.discord", "Discord community")}
+            tooltip={t(
+              "core.community.discordTip",
+              "Join the Discord community",
+            )}
             analyticsTarget="discord"
           >
             <DiscordIcon />
           </CommunityIconLink>
           <CommunityIconLink
             href={GITHUB_REPO_URL}
-            ariaLabel="Source on GitHub"
-            tooltip="View source on GitHub"
+            ariaLabel={t("core.community.github", "Source on GitHub")}
+            tooltip={t("core.community.githubTip", "View source on GitHub")}
             analyticsTarget="github"
           >
             <GithubIcon />

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { trackEvent } from "@/lib/analytics";
 import { MAX_TABS_PER_CLIENT, PLAYGROUND_ID } from "@/lib/constants";
+import { t } from "@/lib/i18n/t-core";
 import type {
   DocumentIndex,
   DocumentIndexListener,
@@ -112,7 +113,11 @@ export function useSyncedTabs(): UseSyncedTabsReturn {
     activeTabIdRef.current = activeTabId;
   }, [activeTabId]);
 
-  const createTabLimitMessage = `Maximum tabs reached (${MAX_TABS_PER_CLIENT})`;
+  const createTabLimitMessage = t(
+    "tabs.limitReachedMax",
+    "Maximum tabs reached ({max})",
+    { max: MAX_TABS_PER_CLIENT },
+  );
 
   const createTab = useCallback(() => {
     const index = indexRef.current;
@@ -155,7 +160,7 @@ export function useSyncedTabs(): UseSyncedTabsReturn {
       if (!index || id === PLAYGROUND_ID) return;
       const current = index.snapshot().items;
       if (current.length <= 1) return;
-      const idx = current.findIndex((t) => t.id === id);
+      const idx = current.findIndex((tab) => tab.id === id);
       if (idx < 0) return;
 
       closingRef.current = true;
@@ -163,7 +168,7 @@ export function useSyncedTabs(): UseSyncedTabsReturn {
         closingRef.current = false;
       });
       if (trashed.length === 0) {
-        alert("Could not close tab");
+        alert(t("tabs.closeFailed", "Could not close tab"));
         return;
       }
 
@@ -184,27 +189,30 @@ export function useSyncedTabs(): UseSyncedTabsReturn {
     const index = indexRef.current;
     if (!index) return;
     const current = index.snapshot().items;
-    const userTabs = current.filter((t) => t.id !== PLAYGROUND_ID);
+    const userTabs = current.filter((tab) => tab.id !== PLAYGROUND_ID);
     if (userTabs.length === 0) return;
 
+    const count = userTabs.length;
     const confirmed = window.confirm(
-      `Close all ${userTabs.length} tab${userTabs.length === 1 ? "" : "s"}?`,
+      count === 1
+        ? t("tabs.closeAllConfirmOne", "Close all {count} tab?", { count })
+        : t("tabs.closeAllConfirmMany", "Close all {count} tabs?", { count }),
     );
     if (!confirmed) return;
 
     closingRef.current = true;
     const { trashed, failed } = await index
-      .trash(userTabs.map((t) => t.id))
+      .trash(userTabs.map((tab) => tab.id))
       .finally(() => {
         closingRef.current = false;
       });
 
     if (failed.length > 0) {
       const titles = current
-        .filter((t) => failed.includes(t.id))
-        .map((t) => t.title || "Untitled")
+        .filter((tab) => failed.includes(tab.id))
+        .map((tab) => tab.title || t("tabs.untitled", "Untitled"))
         .join(", ");
-      alert(`Could not close: ${titles}`);
+      alert(t("tabs.closeFailedList", "Could not close: {titles}", { titles }));
     }
     if (trashed.length > 0) {
       trackEvent("tab_close_all", { closed_count: trashed.length });

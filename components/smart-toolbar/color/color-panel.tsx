@@ -14,6 +14,8 @@ import {
 import { announce } from "@/lib/announce";
 import { editorActions } from "@/lib/editor-actions";
 import { runAction } from "@/lib/editor-actions/registry";
+import { actionLabel } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import { BanIcon, CheckIcon } from "@/lib/icons";
 import type { RecentColor } from "@/lib/remembered-choice";
 import { HIGHLIGHT_TOKENS, TEXT_COLOR_TOKENS } from "@/lib/text-style-tokens";
@@ -24,7 +26,7 @@ import { ColorRows } from "./color-rows";
 import {
   applySwatch,
   type ColorState,
-  LOW_CONTRAST,
+  lowContrast,
   lowContrastNote,
   markPointed,
   swatchTitle,
@@ -71,7 +73,7 @@ function announcePick(editor: Editor, swatch: Swatch): void {
   announce(swatchName(swatch), {
     done: true,
     action: {
-      label: "Undo",
+      label: actionLabel({ id: "history.undo", label: "Undo" }),
       run: () => {
         const undo = editorActions.get("history.undo");
         if (undo) runAction(editor, undo);
@@ -150,6 +152,7 @@ function toLines(rows: readonly Row[], columns: number): Line[] {
 }
 
 interface Row {
+  id: "recent" | "text" | "highlight";
   label: string;
   swatches: Swatch[];
 }
@@ -164,17 +167,21 @@ const HIGHLIGHT_ROW: Swatch[] = [
 ];
 
 /** The caption's words for one kind; undefined is a mixed selection. */
-const MIXED = { text: "mixed text colours", highlight: "mixed highlights" };
-
 function captionName(kind: Swatch["kind"], token: string | null | undefined) {
-  if (token === undefined) return MIXED[kind];
+  if (token === undefined) {
+    return kind === "text"
+      ? t("colour.caption.mixedText", "mixed text colours")
+      : t("colour.caption.mixedHighlight", "mixed highlights");
+  }
   return swatchName({ kind, token } as Swatch);
 }
 
 /** "Current: Red text, No highlight" (phone, spec §7.3). */
 function currentCaption({ current }: ColorState): string {
-  const text = captionName("text", current.text);
-  return `Current: ${text}, ${captionName("highlight", current.highlight)}`;
+  return t("colour.caption.current", "Current: {text}, {highlight}", {
+    text: captionName("text", current.text),
+    highlight: captionName("highlight", current.highlight),
+  });
 }
 
 function SwatchGrid({
@@ -191,9 +198,25 @@ function SwatchGrid({
     recent.map((entry) => ({ ...entry }) as Swatch),
   );
   const rows: Row[] = [
-    ...(recentRow.length > 0 ? [{ label: "Recent", swatches: recentRow }] : []),
-    { label: "Text colour", swatches: TEXT_ROW },
-    { label: "Highlight", swatches: HIGHLIGHT_ROW },
+    ...(recentRow.length > 0
+      ? [
+          {
+            id: "recent" as const,
+            label: t("colour.recent", "Recent"),
+            swatches: recentRow,
+          },
+        ]
+      : []),
+    {
+      id: "text",
+      label: actionLabel({ id: "color.text.apply", label: "Text colour" }),
+      swatches: TEXT_ROW,
+    },
+    {
+      id: "highlight",
+      label: actionLabel({ id: "color.highlight.apply", label: "Highlight" }),
+      swatches: HIGHLIGHT_ROW,
+    },
   ];
 
   const [columns] = useState(() =>
@@ -202,7 +225,7 @@ function SwatchGrid({
   const anyLow = state.anyLow;
 
   const firstRow = rows.findIndex(
-    (row) => row.label === (focusKind === "text" ? "Text colour" : "Highlight"),
+    (row) => row.id === (focusKind === "text" ? "text" : "highlight"),
   );
   const [active, setActive] = useState(() => {
     const row = rows[firstRow];
@@ -302,12 +325,12 @@ function SwatchGrid({
             <span id={`${idPrefix}-${kind}-reason`}>{reasons[kind]}</span>
           ) : null}
           {kind === "highlight" ? (
-            <span id={`${idPrefix}-${kind}-low`}>{LOW_CONTRAST}</span>
+            <span id={`${idPrefix}-${kind}-low`}>{lowContrast()}</span>
           ) : null}
         </span>
       ))}
       {rows.map((row, rowIndex) => (
-        <div key={row.label} className="st-color-row">
+        <div key={row.id} className="st-color-row">
           <span
             className="st-color-row-label"
             id={`${idPrefix}-row-${rowIndex}`}
@@ -385,7 +408,7 @@ function SwatchGrid({
                     <BanIcon aria-hidden="true" />
                   ) : swatch.kind === "text" ? (
                     <span aria-hidden="true" className="st-swatch-glyph">
-                      A
+                      {/* i18n-ignore: a glyph that samples the colour */}A
                     </span>
                   ) : null}
                   {pressed ? (
@@ -395,7 +418,7 @@ function SwatchGrid({
               );
             })}
           </div>
-          {row.label === "Highlight" && anyLow ? (
+          {row.id === "highlight" && anyLow ? (
             <p className="w-0 min-w-full text-xs text-muted-foreground">
               {lowContrastNote(state.current.text)}
             </p>

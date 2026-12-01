@@ -268,7 +268,9 @@ test.describe("Page popover", () => {
     const paragraph = page.locator(".tiptap p").first();
     await expect
       .poll(() => paragraph.evaluate((p) => getComputedStyle(p).fontFamily))
-      .toMatch(/^"Source Serif 4 Variable"/);
+      .toMatch(
+        /^"Noto Naskh Arabic Variable", "Noto Serif Hebrew Variable", "Source Serif 4 Variable"/,
+      );
     await expect
       .poll(() => fonts.some((url) => /source-serif/.test(url)))
       .toBe(true);

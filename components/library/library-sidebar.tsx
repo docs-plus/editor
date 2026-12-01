@@ -37,6 +37,7 @@ import {
   openTarget,
 } from "@/lib/library/library-keys";
 import { entryTitle, pinnedEntries } from "@/lib/library/tree-rows";
+import { isUpdated } from "@/lib/library/updated";
 import type { DocumentEntry } from "@/lib/platform/document-index";
 import { isMac } from "@/lib/shortcuts";
 
@@ -48,6 +49,7 @@ import {
 } from "./library-dnd";
 import { LibraryTree } from "./library-tree";
 import { TagsSection } from "./tags-section";
+import { UpdatedMark } from "./updated-mark";
 
 export const SIDEBAR_RECENT = 5;
 
@@ -182,12 +184,15 @@ function InlineDocRow({
         <span className="lib-label">
           <bdi dir="auto">{title}</bdi>
         </span>
+        {isUpdated(doc, activeDocumentId) ? <UpdatedMark /> : null}
       </button>
     </li>
   );
 }
 
 export interface LibrarySidebarProps {
+  /** The landmark's name: "Files" on desktop, "My documents" on the web. */
+  label?: string;
   /** Rows the host adds under Search, such as the Playground. */
   header?: ReactNode;
   /** The list shown in the main area, for `aria-current`. */
@@ -197,6 +202,7 @@ export interface LibrarySidebarProps {
 }
 
 export function LibrarySidebar({
+  label = "Files",
   header,
   currentPlace = null,
   footer,
@@ -219,7 +225,7 @@ export function LibrarySidebar({
   return (
     <nav
       className="lib-sidebar"
-      aria-label="Files"
+      aria-label={label}
       data-region=""
       onBlur={(event) => {
         // Focus left the sidebar: new documents go to the root again.

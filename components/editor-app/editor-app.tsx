@@ -1,7 +1,15 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
+import { encodeStateAsUpdate } from "yjs";
 
 import {
   AppSkeleton,
@@ -11,14 +19,59 @@ import {
 import { FindLoader } from "@/components/find/find-loader";
 import { PageFrame } from "@/components/prefs/page-frame";
 import { OfflineBanner } from "@/components/pwa/offline-banner";
+import { ShortcutSheetLoader } from "@/components/shortcut-sheet/shortcut-sheet-loader";
 import { TabBar } from "@/components/tab-bar";
+import { SandboxPlaceChip } from "@/components/tab-bar/sandbox-place-chip";
 import { useConnectionState } from "@/hooks/use-connection-state";
 import { useSyncedTabs } from "@/hooks/use-synced-tabs";
 import { trackEvent } from "@/lib/analytics";
 import {
+  acquireCollabSession,
   hasUnsyncedCollabChanges,
+  releaseCollabSession,
   subscribeUnsyncedChanges,
 } from "@/lib/collab-session";
+import { pseudoLocaleAsked } from "@/lib/i18n/pseudo-request";
+import { t } from "@/lib/i18n/t-core";
+
+/**
+ * Dev and CI only (languages design §3.12): `?lang=en-XA` or `?lang=ar-XB`
+ * applies a pseudo-locale before the shell renders; a page that didn't ask
+ * loads nothing. The flag is checked inline so a production build, where
+ * it is never set, drops the import.
+ */
+const pseudoLocale: Promise<unknown> | null =
+  process.env.NEXT_PUBLIC_PSEUDO_LOCALES === "1" &&
+  typeof window !== "undefined" &&
+  pseudoLocaleAsked()
+    ? import("@/lib/i18n/pseudo-boot").then((boot) => boot.bootPseudoLocale())
+    : null;
+
+/** True once the requested pseudo-locale is applied. */
+function usePseudoLocaleApplied(): boolean {
+  // The same on the server and the client's first render: the shell shows
+  // the skeleton until the tabs sync anyway.
+  const [ready, setReady] = useState(pseudoLocale === null);
+  useEffect(() => {
+    let live = true;
+    void pseudoLocale?.then(() => {
+      if (live) setReady(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return ready;
+}
+
+/**
+ * Whether the shell may render. The flag is inlined, so a production
+ * build keeps only `() => true` and drops the hook above.
+ */
+const usePseudoLocaleReady: () => boolean =
+  process.env.NEXT_PUBLIC_PSEUDO_LOCALES === "1"
+    ? usePseudoLocaleApplied
+    : () => true;
 
 /** How long the intro waits for the collab server before showing a notice. */
 const UNREACHABLE_AFTER_MS = 10_000;
@@ -83,9 +136,26 @@ interface EditorAppProps {
   intro: ReactNode;
 }
 
+/**
+ * Presence (P4.7) lands dark, outside the editor chunk. The `import()` sits
+ * inside inline `process.env` checks, so a production build without
+ * `NEXT_PUBLIC_PRESENCE=1` drops the import and its chunk entirely (a
+ * static import would keep them in the module graph). In development the
+ * mount loads only for a test that asks (`window.__TINYDOCY_PRESENCE`).
+ */
+const LazyPresence =
+  process.env.NEXT_PUBLIC_PRESENCE === "1" ||
+  process.env.NODE_ENV !== "production"
+    ? lazy(() =>
+        import("@/components/presence/presence-mount").then((module) => ({
+          default: module.PresenceMount,
+        })),
+      )
+    : null;
+
 export function EditorApp({ intro }: EditorAppProps) {
   const {
-    ready,
+    ready: tabsReady,
     tabs,
     activeTabId,
     canCreateTab,
@@ -98,6 +168,7 @@ export function EditorApp({ intro }: EditorAppProps) {
     switchTab,
     updateTabTitle,
   } = useSyncedTabs();
+  const ready = usePseudoLocaleReady() && tabsReady;
 
   const [playgroundRegenerateTrigger, setPlaygroundRegenerateTrigger] =
     useState(0);
@@ -113,7 +184,7 @@ export function EditorApp({ intro }: EditorAppProps) {
   }, [connection]);
 
   const handlePlaygroundRegenerate = useCallback(() => {
-    setPlaygroundRegenerateTrigger((t) => t + 1);
+    setPlaygroundRegenerateTrigger((count) => count + 1);
     trackEvent("playground_regenerate", {});
   }, []);
 
@@ -139,14 +210,18 @@ export function EditorApp({ intro }: EditorAppProps) {
             role="status"
             className="site-intro-offline site-intro-offline-muted"
           >
-            You&apos;re offline. TinyDocy opens your documents when you
-            reconnect.
+            {t(
+              "pwa.offline.intro",
+              "You're offline. TinyDocy opens your documents when you reconnect.",
+            )}
           </p>
         ) : (
           unreachable && (
             <p role="alert" className="site-intro-offline">
-              Can&apos;t reach the collaboration server. Check your connection
-              and reload.
+              {t(
+                "pwa.unreachable",
+                "Can't reach the collaboration server. Check your connection and reload.",
+              )}
             </p>
           )
         )}
@@ -169,6 +244,34 @@ export function EditorApp({ intro }: EditorAppProps) {
         onRestore={restoreTabs}
         onReorder={reorderTab}
         onPlaygroundRegenerate={handlePlaygroundRegenerate}
+        // W5: the Public chip and My documents, only with the library on.
+        // The flag is checked inline, so a build without it drops both.
+        trailing={
+          <>
+            {process.env.NEXT_PUBLIC_LIBRARY === "1" ? (
+              <SandboxPlaceChip
+                getCopy={() => {
+                  // The open tab's Y.Doc, held while encoding (§5.2 step 1).
+                  const session = acquireCollabSession(activeTabId);
+                  try {
+                    return {
+                      state: encodeStateAsUpdate(session.doc),
+                      title:
+                        tabs.find((tab) => tab.id === activeTabId)?.title ?? "",
+                    };
+                  } finally {
+                    releaseCollabSession(activeTabId);
+                  }
+                }}
+              />
+            ) : null}
+            {LazyPresence ? (
+              <Suspense fallback={null}>
+                <LazyPresence />
+              </Suspense>
+            ) : null}
+          </>
+        }
       />
       {offline && !bannerDismissed && (
         <OfflineBanner onDismiss={() => setBannerDismissed(true)} />
@@ -182,6 +285,7 @@ export function EditorApp({ intro }: EditorAppProps) {
             playgroundRegenerateTrigger={playgroundRegenerateTrigger}
             onPlaygroundRegenerate={handlePlaygroundRegenerate}
             readOnly={readOnly}
+            readOnlyReason={readOnly ? "reading" : null}
             outlineOverlay={outlineOverlay}
           />
         )}
@@ -190,6 +294,7 @@ export function EditorApp({ intro }: EditorAppProps) {
           check is `FIND_ENABLED` inlined here, so a build with Find off
           leaves the loader out (an imported constant would not). */}
       {process.env.NEXT_PUBLIC_FIND !== "0" ? <FindLoader /> : null}
+      <ShortcutSheetLoader target="web" />
     </div>
   );
 }

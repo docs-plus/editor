@@ -18,6 +18,8 @@ import {
   formatsSaveAction,
   runWithEngine,
 } from "@/lib/editor-actions/v11-actions";
+import { actionLabel } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 
 import { openPalette } from "../palette/palette-store";
 import { DescribedItem } from "./described-item";
@@ -52,11 +54,14 @@ export function StyleFormats({
   const saved = useSavedFormats();
   const apply = useEActionReason(formatsApplyAction, editor);
   const save = useEActionReason(formatsSaveAction, editor);
+  const remove = t("menus.formats.remove", "Remove a format");
   return (
     <>
       <DropdownMenuSeparator />
       <DropdownMenuGroup>
-        <DropdownMenuLabel>Your formats</DropdownMenuLabel>
+        <DropdownMenuLabel>
+          {t("menus.formats.yours", "Your formats")}
+        </DropdownMenuLabel>
         {saved.map((format) => (
           <DescribedItem
             key={format.id}
@@ -77,15 +82,15 @@ export function StyleFormats({
           />
         ))}
         <DescribedItem
-          label={formatsSaveAction.label}
+          label={actionLabel(formatsSaveAction)}
           description={save}
           disabled={save !== undefined}
           onClick={() => openPalette(editor, "save-format")}
         />
         {saved.length > 0 ? (
           <DropdownMenuSub defaultOpen={removing}>
-            <DropdownMenuSubTrigger>Remove a format</DropdownMenuSubTrigger>
-            <DropdownMenuSubContent aria-label="Remove a format">
+            <DropdownMenuSubTrigger>{remove}</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent aria-label={remove}>
               {saved.map((format, index) => (
                 <DropdownMenuItem
                   key={format.id}

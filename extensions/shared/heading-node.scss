@@ -83,4 +83,32 @@
     font-size: var(--hd-size, calc(10 * var(--hd-unit, 1em) / 12));
     margin-top: 1em;
   }
+
+  // Top-level headings take the document's common sizes from the editor
+  // root (HeadingScale's `--hd-l1`…`--hd-l6`); a heading whose section sizes
+  // it differently carries its own `--hd-size`. Nested headings keep the
+  // fixed sizes above.
+  > h1 {
+    font-size: var(--hd-size, var(--hd-l1, calc(20 * var(--hd-unit, 1em) / 12)));
+  }
+
+  > h2 {
+    font-size: var(--hd-size, var(--hd-l2, calc(16 * var(--hd-unit, 1em) / 12)));
+  }
+
+  > h3 {
+    font-size: var(--hd-size, var(--hd-l3, calc(14 * var(--hd-unit, 1em) / 12)));
+  }
+
+  > h4 {
+    font-size: var(--hd-size, var(--hd-l4, calc(12 * var(--hd-unit, 1em) / 12)));
+  }
+
+  > h5 {
+    font-size: var(--hd-size, var(--hd-l5, calc(11 * var(--hd-unit, 1em) / 12)));
+  }
+
+  > h6 {
+    font-size: var(--hd-size, var(--hd-l6, calc(10 * var(--hd-unit, 1em) / 12)));
+  }
 }

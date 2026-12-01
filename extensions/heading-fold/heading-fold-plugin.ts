@@ -19,8 +19,8 @@ interface HeadingFoldState {
 }
 
 export interface HeadingFoldPluginOptions {
-  /** The `localStorage` key that holds this document's folds. */
-  storageKey: string;
+  /** The `localStorage` key that holds this document's folds; null: memory only. */
+  storageKey: string | null;
   initialFoldedIds: Set<string>;
   onFoldChange?: (foldedIds: Set<string>) => void;
 }
@@ -467,6 +467,8 @@ export function createHeadingFoldPlugin(
         if (pendingTimers.has(id)) clearTimeout(pendingTimers.get(id));
         const timer = setTimeout(() => {
           if (destroyed) return;
+          // Never dispatch into an IME composition (phones §5.8): retry.
+          if (view.composing) return scheduleEnd(view, id);
           pendingTimers.delete(id);
           const { tr } = view.state;
           tr.setMeta(headingFoldPluginKey, {
@@ -523,7 +525,7 @@ export function createHeadingFoldPlugin(
 
           if (foldChanged) {
             options.onFoldChange?.(foldedIds);
-            if (!currentState.skipPersist) {
+            if (!currentState.skipPersist && options.storageKey) {
               saveFoldedIds(options.storageKey, foldedIds);
             }
             prevFoldedIds = new Set(foldedIds);

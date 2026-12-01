@@ -11,6 +11,17 @@
 //
 // `classic`'s rules are today's rules, moved here unchanged.
 
+// The Arabic-script and Hebrew faces (`_page-script-fonts.scss`, §5.13
+// "Script fallbacks") lead each new style's stack. Their ranges hold no
+// Latin (nor the space), so Latin text and the line's strut still take the
+// page font, and a face downloads only when its script renders. Listed
+// after the page font they would never show on macOS or Windows: Arial,
+// Times New Roman and `next/font`'s Inter fallback (local Arial) carry
+// their own Arabic and Hebrew, so every font choice would look the same
+// for Persian again (languages design §5.1).
+$sans-scripts: '"Vazirmatn Variable", "Noto Sans Hebrew Variable"';
+$serif-scripts: '"Noto Naskh Arabic Variable", "Noto Serif Hebrew Variable"';
+
 // `lib/prefs/page-metrics.ts` and `_page.scss` hold the same table.
 $measures: (
   narrow: 30,
@@ -73,7 +84,8 @@ $spacings: (
      VARIABLES: the Default style, then the spacing knob
      ===================== */
 :root {
-  --page-font: Arial, "Liberation Sans", Arimo, sans-serif;
+  --page-font:
+    #{$sans-scripts}, Arial, "Liberation Sans", Arimo, sans-serif;
   @include spacing(normal);
 }
 
@@ -137,23 +149,23 @@ $spacings: (
 
 :root[data-page-font="serif"] {
   --page-font:
-    "Source Serif 4 Variable", "Source Serif 4 Fallback",
+    #{$serif-scripts}, "Source Serif 4 Variable", "Source Serif 4 Fallback",
     "Source Serif 4 Fallback Times", Georgia, "Times New Roman", serif;
 }
 :root[data-page-font="mono"] {
   --page-font:
-    "JetBrains Mono Variable", "JetBrains Mono Fallback", ui-monospace, Menlo,
-    Consolas, monospace;
+    #{$sans-scripts}, "JetBrains Mono Variable", "JetBrains Mono Fallback",
+    ui-monospace, Menlo, Consolas, monospace;
 }
 :root[data-page-font="legible"] {
   --page-font:
-    "Atkinson Hyperlegible Next Variable", "Atkinson Hyperlegible Fallback",
-    Verdana, sans-serif;
+    #{$sans-scripts}, "Atkinson Hyperlegible Next Variable",
+    "Atkinson Hyperlegible Fallback", Verdana, sans-serif;
 }
 // Sans is Inter, which `next/font` names in `--font-sans` on <body>: the
 // variable is set there, where that name resolves.
 :root[data-page-font="sans"] body {
-  --page-font: var(--font-sans), Inter, system-ui, sans-serif;
+  --page-font: #{$sans-scripts}, var(--font-sans), Inter, system-ui, sans-serif;
 }
 
 // Letter spacing (row 11, Q3): Wider is WCAG 1.4.12's letter and word

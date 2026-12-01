@@ -1,4 +1,4 @@
-import { defineConfig } from "@playwright/test";
+import { defineConfig, devices } from "@playwright/test";
 
 // Everything the chromium and firefox projects run: all specs but the soak,
 // perf, production-build, desktop, local and library-harness ones, which have
@@ -12,11 +12,16 @@ const BROWSER_SUITE_IGNORE = [
   "**/library-sidebar.spec.ts",
   "**/library-links*.spec.ts",
   "**/library-lists*.spec.ts",
+  "**/library-lease*.spec.ts",
+  "**/library-soak*.spec.ts",
   "**/performance.spec.ts",
   "**/toolbar-perf.spec.ts",
   "**/find-perf.spec.ts",
   "**/page-engine-perf.spec.ts",
   "**/image-asset-encoder-perf.spec.ts",
+  // Phones and tablets M28: their own projects, at a device's size.
+  "**/mobile/**",
+  "**/mobile-perf/**",
 ];
 
 export default defineConfig({
@@ -60,6 +65,7 @@ export default defineConfig({
         "**/editor-leak.spec.ts",
         "**/image-metadata.spec.ts",
         "**/image-asset-encoder.spec.ts",
+        "**/image-store-idb.spec.ts",
       ],
       testIgnore: ["**/toolbar-perf.spec.ts"],
       use: {
@@ -86,6 +92,30 @@ export default defineConfig({
         launchOptions: { firefoxUserPrefs: { "general.autoScroll": false } },
       },
     },
+    // Phones and tablets §9.2 (M28): the phone specs at a real device's
+    // size, touch and user agent. `mobile` runs on every PR (in the
+    // chromium shards); `mobile-webkit` and `mobile-perf` run nightly.
+    {
+      name: "mobile",
+      testMatch: ["**/mobile/*.spec.ts"],
+      use: { ...devices["Pixel 7"] },
+    },
+    {
+      name: "mobile-webkit",
+      testMatch: ["**/mobile/*.spec.ts"],
+      use: { ...devices["iPhone 15"] },
+    },
+    {
+      // A production build (`next start`), as phones get it: 4× CPU and a
+      // Fast 4G network, budgets from §6.2 with 1.5× slack.
+      name: "mobile-perf",
+      testMatch: ["**/mobile-perf/*.spec.ts"],
+      workers: 1,
+      use: {
+        ...devices["Pixel 7"],
+        baseURL: process.env.MOBILE_PERF_BASE_URL ?? "http://localhost:3847",
+      },
+    },
     {
       // The typing budget compares timings, so it runs alone: after the
       // chromium suite (when both are selected), on one worker. Run it by
@@ -94,6 +124,7 @@ export default defineConfig({
       testMatch: [
         "**/performance.spec.ts",
         "**/toolbar-perf.spec.ts",
+        "**/comments-perf.spec.ts",
         "**/find-perf.spec.ts",
         "**/page-engine-perf.spec.ts",
 
@@ -147,10 +178,38 @@ export default defineConfig({
         "**/library-sidebar.spec.ts",
         "**/library-links*.spec.ts",
         "**/library-lists*.spec.ts",
+        "**/library-lease*.spec.ts",
       ],
       use: {
         browserName: "chromium",
         viewport: { width: 1280, height: 800 },
+        baseURL: process.env.LIBRARY_BASE_URL ?? "http://127.0.0.1:3871",
+      },
+    },
+    {
+      // The library harness specs on Gecko (W12): nightly, informational
+      // until it has a green week, like the firefox project.
+      name: "library-firefox",
+      testMatch: [
+        "**/library-sidebar.spec.ts",
+        "**/library-links*.spec.ts",
+        "**/library-lists*.spec.ts",
+        "**/library-lease*.spec.ts",
+      ],
+      use: {
+        browserName: "firefox",
+        viewport: { width: 1280, height: 800 },
+        baseURL: process.env.LIBRARY_BASE_URL ?? "http://127.0.0.1:3871",
+      },
+    },
+    {
+      // Three tabs on one library document for LIBRARY_SOAK_MS (W12).
+      name: "library-soak",
+      testMatch: ["**/library-soak.spec.ts"],
+      workers: 1,
+      use: {
+        browserName: "chromium",
+        viewport: { width: 1000, height: 700 },
         baseURL: process.env.LIBRARY_BASE_URL ?? "http://127.0.0.1:3871",
       },
     },

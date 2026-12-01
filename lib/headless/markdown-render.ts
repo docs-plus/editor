@@ -22,6 +22,9 @@ import type {
 import type { MarkdownManager } from "@tiptap/markdown";
 import type { Node as PMNode } from "@tiptap/pm/model";
 
+import { isOurScheme } from "@/lib/links/scheme";
+import { headingSlugs } from "@/lib/links/slugs";
+
 import { documentTitle } from "./document-text";
 import { writeFrontMatter } from "./front-matter";
 
@@ -233,12 +236,74 @@ export function escapeHighlightSyntax(target: MarkdownManager): void {
 /** Nodes Markdown leaves out (docs/design/2026-11-22-markdown-mapping.md). */
 const DROPPED_NODES = new Set(["imageUpload"]);
 
+/** A `here#` link's heading id (`tinydocy:here#<id>`), else null. */
+const HERE_LINK = /^tinydocy:here#([0-9a-f-]{36})$/;
+
 /**
- * The document as Markdown writes it: dropped nodes removed, and ordered
- * lists numbered with digits. Letter and roman markers (`c.`) are
- * ambiguous in Markdown: `c` reads back as the roman numeral 100.
+ * Document links in a single-document export (search-linking §4.7): a
+ * `here#` link becomes `#slug` of its heading in this document (GitHub's
+ * slug, as Markdown viewers anchor headings); any other `tinydocy:` link
+ * means nothing outside the app, so it keeps its text and drops the link.
+ * Export all relinks to files first (`lib/links/export-links.ts`).
  */
-export function prepareForMarkdown(node: JSONContent): JSONContent {
+function withDocLinksOut(
+  node: JSONContent,
+  slugs: ReadonlyMap<string, string>,
+): JSONContent {
+  if (!node.marks?.some((mark) => isOurDocLink(mark))) return node;
+  const marks: NonNullable<JSONContent["marks"]> = [];
+  for (const mark of node.marks) {
+    if (!isOurDocLink(mark)) {
+      marks.push(mark);
+      continue;
+    }
+    const id = HERE_LINK.exec(String(mark.attrs?.href))?.[1];
+    const slug = id ? slugs.get(id) : undefined;
+    if (slug)
+      marks.push({ ...mark, attrs: { ...mark.attrs, href: `#${slug}` } });
+  }
+  const { marks: _old, ...rest } = node;
+  return marks.length > 0 ? { ...rest, marks } : rest;
+}
+
+function isOurDocLink(
+  mark: NonNullable<JSONContent["marks"]>[number],
+): boolean {
+  return (
+    mark.type === "hyperlink" &&
+    typeof mark.attrs?.href === "string" &&
+    isOurScheme(mark.attrs.href)
+  );
+}
+
+const textOf = (node: JSONContent): string =>
+  node.text ?? (node.content ?? []).map(textOf).join("");
+
+/** The document's top-level headings' slugs, by `data-toc-id`. */
+function documentSlugs(doc: JSONContent): Map<string, string> {
+  return headingSlugs(
+    (doc.content ?? [])
+      .filter((block) => block.type === "heading")
+      .map((block) => ({
+        tocId: String(block.attrs?.["data-toc-id"] ?? ""),
+        text: textOf(block),
+      })),
+  );
+}
+
+/**
+ * The document as Markdown writes it: dropped nodes removed, document
+ * links as their text (`here#` links as `#slug`), and ordered lists numbered with digits. Letter and
+ * roman markers (`c.`) are ambiguous in Markdown: `c` reads back as the
+ * roman numeral 100.
+ */
+export function prepareForMarkdown(
+  node: JSONContent,
+  slugs: ReadonlyMap<string, string> = node.type === "doc"
+    ? documentSlugs(node)
+    : new Map(),
+): JSONContent {
+  if (node.type === "text") return withDocLinksOut(node, slugs);
   const prepared =
     node.type === "orderedList"
       ? { ...node, attrs: { ...node.attrs, type: null } }
@@ -248,7 +313,7 @@ export function prepareForMarkdown(node: JSONContent): JSONContent {
     ...prepared,
     content: prepared.content
       .filter((child) => !DROPPED_NODES.has(child.type ?? ""))
-      .map(prepareForMarkdown),
+      .map((child) => prepareForMarkdown(child, slugs)),
   };
 }
 
@@ -258,6 +323,38 @@ export interface MarkdownExportMeta {
   /** Epoch milliseconds or a Date; left out when unknown. */
   createdAt?: number | Date | null;
   modifiedAt?: number | Date | null;
+}
+
+/**
+ * A document's Markdown body, without front matter. The editor keeps an
+ * empty paragraph after a final list or table (the trailing node); it
+ * would only add blank lines at the end. Only newlines go: `trimEnd()`
+ * would also take content such as a trailing no-break or ideographic
+ * space.
+ */
+export function markdownBody(
+  doc: PMNode,
+  serialize: (json: JSONContent) => string,
+): string {
+  return serialize(prepareForMarkdown(doc.toJSON() as JSONContent)).replace(
+    /\n+$/,
+    "",
+  );
+}
+
+/** Front matter (title, tags, created and modified dates), then `body`. */
+export function withFrontMatter(
+  title: string,
+  meta: MarkdownExportMeta,
+  body: string,
+): string {
+  const frontMatter = writeFrontMatter({
+    title,
+    tags: meta.tags,
+    createdAt: meta.createdAt,
+    modifiedAt: meta.modifiedAt,
+  });
+  return body ? `${frontMatter}\n${body}\n` : frontMatter;
 }
 
 /**
@@ -271,18 +368,9 @@ export function markdownFile(
   meta: MarkdownExportMeta,
   serialize: (json: JSONContent) => string,
 ): string {
-  const frontMatter = writeFrontMatter({
-    title: documentTitle(doc),
-    tags: meta.tags,
-    createdAt: meta.createdAt,
-    modifiedAt: meta.modifiedAt,
-  });
-  // The editor keeps an empty paragraph after a final list or table
-  // (the trailing node); it would only add blank lines at the end. Only
-  // newlines go: `trimEnd()` would also take content such as a trailing
-  // no-break or ideographic space.
-  const body = serialize(
-    prepareForMarkdown(doc.toJSON() as JSONContent),
-  ).replace(/\n+$/, "");
-  return body ? `${frontMatter}\n${body}\n` : frontMatter;
+  return withFrontMatter(
+    documentTitle(doc),
+    meta,
+    markdownBody(doc, serialize),
+  );
 }

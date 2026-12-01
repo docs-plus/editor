@@ -70,6 +70,15 @@ describe("continue store", () => {
     expect(readContinueEntry("doc-a", NOW)).toEqual({ id: "id-1", at: NOW });
   });
 
+  it("never stores a place in a shared document (P4.3: /s/ stores nothing)", () => {
+    writeContinueEntry(
+      "share:7f3a2c1e-9b4d-4e8f-a1b2-c3d4e5f6a7b8",
+      "id-1",
+      NOW,
+    );
+    expect(raw()).toBeNull();
+  });
+
   it("round-trips a heading id per document", () => {
     writeContinueEntry("doc-a", "id-1", NOW);
     writeContinueEntry("doc-b", "id-2", NOW);

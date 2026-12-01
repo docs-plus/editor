@@ -103,8 +103,14 @@ test("View › Text Size, Page Width and Reading Mode reach the page", async () 
   await clickMenu(launched, "text.reset");
   await expect(html).not.toHaveAttribute("data-text-size", /.+/);
 
+  // Page Width ▸ is this document's (preferences §4.5): its frame, never
+  // the app-wide attribute.
   await clickMenu(launched, "page.width.wide");
-  await expect(html).toHaveAttribute("data-page-width", "wide");
+  await expect(page.locator(".page-frame")).toHaveAttribute(
+    "data-doc-width",
+    "wide",
+  );
+  await expect(html).not.toHaveAttribute("data-page-width", "wide");
   await expect
     .poll(async () => (await menuItem(launched, "page.width.wide"))?.checked)
     .toBe(true);

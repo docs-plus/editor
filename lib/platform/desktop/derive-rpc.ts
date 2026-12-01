@@ -13,7 +13,8 @@
  * waits for the next `wake()`. `rate_limited` (main's derive budget) is
  * waited out and retried here.
  *
- * Until P2.5b's direct port, every call crosses main (`client.ts` path).
+ * Every call crosses main (`client.ts` path). A direct port to the storage
+ * worker was measured and not built (P2.5b, `docs/research/2026-11-30-p2-5b-storage-port.md`).
  */
 import type { IpcResult, TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { DeriveCallError } from "@/lib/links/derive-queue";

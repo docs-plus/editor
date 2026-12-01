@@ -40,7 +40,7 @@ import "@/extensions/shared/heading-node.scss";
 import "@/components/tiptap-node/paragraph-node/paragraph-node.scss";
 import "@/components/tiptap-node/table-node/table-node.scss";
 
-import type { JSONContent } from "@tiptap/core";
+import type { AnyExtension, JSONContent } from "@tiptap/core";
 
 import {
   buildDocumentEditorExtensions,
@@ -50,6 +50,7 @@ import {
   SkeletonDocument,
   SkeletonEditorBody,
 } from "@/components/app-skeleton";
+import type { DocumentComments } from "@/components/document-editor/comments-mount";
 import { ContinueChipLoader } from "@/components/document-editor/continue-chip-loader";
 import { DocumentNotice } from "@/components/document-editor/document-notice";
 import { EditorSurfaces } from "@/components/smart-toolbar/editor-surfaces";
@@ -74,7 +75,9 @@ import { useIsBreakpoint } from "@/hooks/use-is-breakpoint";
 import { useToolbarDensity } from "@/hooks/use-toolbar-density";
 import { useYjsDocument } from "@/hooks/use-yjs-document";
 import { SCROLL_CLEARANCE } from "@/lib/editor-scroll-clearance";
+import { t } from "@/lib/i18n/t-core";
 import type { LinkHost } from "@/lib/links/link-host-types";
+import { PROSE_TYPING_ATTRIBUTES } from "@/lib/prose-typing";
 import { createSchemaGuard, type SchemaGuardState } from "@/lib/schema-guard";
 import { stylesApplied } from "@/lib/styles-applied";
 import { setTheme } from "@/lib/theme";
@@ -106,6 +109,12 @@ interface DocumentEditorProps {
    */
   readOnly?: boolean;
   /**
+   * Why `readOnly` is set: `"reading"` (reading mode) still allows
+   * comments (comments design §6.2); any other reason, or none, blocks
+   * them, so a host never makes a trashed document commentable by accident.
+   */
+  readOnlyReason?: string | null;
+  /**
    * Document links (search-linking §4.1), from `createLinkHost`. Keep one
    * object for the editor's life: a new one rebuilds the extensions.
    */
@@ -127,6 +136,18 @@ interface DocumentEditorProps {
    * editor never imports it: it reads `collab-session` (architecture §3.3).
    */
   statusChip?: ReactNode;
+  /**
+   * Host extensions (the `/s/` view's `SchemaFloor`, P4.3/P4.6). Keep one
+   * array for the editor's life: a new one rebuilds the extensions. The
+   * web sandbox and local documents pass none.
+   */
+  extensions?: readonly AnyExtension[];
+  /**
+   * Comments for a document that takes them (comments design §6.3): a
+   * Local or library document, or a live share. Mounted only in a build
+   * with `NEXT_PUBLIC_COMMENTS=on`; keep one object for the editor's life.
+   */
+  comments?: DocumentComments;
 }
 
 type DocumentEditorContentProps = DocumentEditorProps & {
@@ -143,6 +164,35 @@ type DocumentEditorContentProps = DocumentEditorProps & {
 };
 
 const getServerGuardState = (): SchemaGuardState => "ok";
+
+/**
+ * Comments (P4.10) in a build that has them: `NEXT_PUBLIC_COMMENTS=on`, or
+ * dev for the test hook. The condition is constant at build time, so a
+ * build without comments (the web sandbox) never bundles the mount: an
+ * unused static import would keep `mountComments` in the editor chunk.
+ */
+const CommentsMount: typeof import("./comments-mount").CommentsMount | null =
+  process.env.NEXT_PUBLIC_COMMENTS === "on" ||
+  process.env.NODE_ENV !== "production"
+    ? // eslint-disable-next-line @typescript-eslint/no-require-imports -- a static import can't be dropped by a build-time constant
+      require("./comments-mount").CommentsMount
+    : null;
+
+/**
+ * The comments to mount: the host's, or in dev the test hook's
+ * (`window.__COMMENTS_TEST`), a Local document on the sandbox's editor.
+ */
+function commentsFor(comments?: DocumentComments): DocumentComments | null {
+  if (process.env.NODE_ENV !== "production" && window.__COMMENTS_TEST) {
+    return {
+      lineage: "00000000-0000-4000-8000-000000000000",
+      kind: "local",
+      role: window.__COMMENTS_TEST === "view" ? "view" : "owner",
+      feature: "on",
+    };
+  }
+  return comments ?? null;
+}
 
 /**
  * The phone bar and its Aa sheet are one lazy chunk (contract A9): only
@@ -170,9 +220,16 @@ function DocumentOutline({
 const EDITOR_PROPS = {
   attributes: {
     autocomplete: "off",
-    autocorrect: "off",
-    autocapitalize: "off",
-    "aria-label": "Main content area, start typing to enter text.",
+    // Phone keyboards (M19): autocorrect and capitalisation, per build.
+    ...PROSE_TYPING_ATTRIBUTES,
+    // A getter: Tiptap spreads these when it creates the view, after the
+    // locale is set. This English is `check-editor-chunk-size`'s marker.
+    get "aria-label"() {
+      return t(
+        "core.editor.area",
+        "Main content area, start typing to enter text.",
+      );
+    },
     class: "document-editor",
   },
   // ProseMirror ignores CSS scroll-padding when it scrolls the caret, so keep
@@ -197,10 +254,13 @@ function DocumentEditorContent({
   readOnly,
   linkHost,
   images,
+  extensions: hostExtensions,
   outlineOverlay = false,
   statusChip,
   rejectedReason,
   serverSynced,
+  comments,
+  readOnlyReason,
 }: DocumentEditorContentProps) {
   const isMobile = useIsBreakpoint();
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -267,8 +327,18 @@ function DocumentEditorContent({
         onInvalidContent: schemaGuard.onInvalidContent,
         linkHost,
         images,
+        hostExtensions,
       }),
-    [documentId, ydoc, awareness, tocStore, schemaGuard, linkHost, images],
+    [
+      documentId,
+      ydoc,
+      awareness,
+      tocStore,
+      schemaGuard,
+      linkHost,
+      images,
+      hostExtensions,
+    ],
   );
 
   const editor = useEditor({
@@ -404,6 +474,9 @@ function DocumentEditorContent({
 
   const toolbarOff = useToolbarOffForTests();
   const density = useToolbarDensity();
+  const [mountedComments] = useState(() =>
+    CommentsMount ? commentsFor(comments) : null,
+  );
 
   return (
     <main className="document-editor-wrapper" data-nosnippet>
@@ -447,35 +520,40 @@ function DocumentEditorContent({
         <FilterBar {...headingFilter} />
 
         <div className="editor-with-toc">
-          {outlineOpen && !isMobile && (
-            <OutlinePanel mode={outlineView.mode} onClose={outlineView.close}>
-              <DocumentOutline
-                tocStore={tocStore}
-                editor={editor}
-                foldedIds={foldedIds}
-                onToggleFold={handleToggleFold}
-                onNavigate={
-                  outlineView.mode === "overlay"
-                    ? closeOutlineOnPick
-                    : undefined
-                }
-                filteredIds={
-                  headingFilter.hasActiveFilters
-                    ? filterState.matchedSectionIds
-                    : undefined
-                }
-                previewMatchIds={
-                  headingFilter.query.trim().length > 0
-                    ? filterState.matchedSectionIds
-                    : undefined
-                }
-              />
-            </OutlinePanel>
-          )}
+          {outlineOpen &&
+            (!isMobile ||
+              // Touch organise (M22): phones get the overlay too, from the
+              // Aa sheet; read inline so a build without it drops this.
+              (process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1" &&
+                outlineView.mode === "overlay")) && (
+              <OutlinePanel mode={outlineView.mode} onClose={outlineView.close}>
+                <DocumentOutline
+                  tocStore={tocStore}
+                  editor={editor}
+                  foldedIds={foldedIds}
+                  onToggleFold={handleToggleFold}
+                  onNavigate={
+                    outlineView.mode === "overlay"
+                      ? closeOutlineOnPick
+                      : undefined
+                  }
+                  filteredIds={
+                    headingFilter.hasActiveFilters
+                      ? filterState.matchedSectionIds
+                      : undefined
+                  }
+                  previewMatchIds={
+                    headingFilter.query.trim().length > 0
+                      ? filterState.matchedSectionIds
+                      : undefined
+                  }
+                />
+              </OutlinePanel>
+            )}
           <EditorContent
             editor={editor}
             role="region"
-            aria-label="Document editor"
+            aria-label={t("core.editor.label", "Document editor")}
             className="document-editor-content"
             // The editor opens editable from the device copy before the
             // server answers; this marks the first real server sync.
@@ -484,18 +562,30 @@ function DocumentEditorContent({
           {headingFilter.hasActiveFilters &&
             filterState.matchedSectionIds.size === 0 && (
               <div className="flex flex-col items-center justify-center gap-3 py-12 px-4 text-muted-foreground text-sm text-center">
-                <p className="m-0">No sections match your filter.</p>
+                <p className="m-0">
+                  {t("core.filter.none", "No sections match your filter.")}
+                </p>
                 <button
                   type="button"
                   className="px-3 py-1.5 border border-border rounded-md bg-transparent text-foreground text-[0.8125rem] cursor-pointer transition-colors hover:bg-muted"
                   onClick={headingFilter.clearAllFilters}
                 >
-                  Clear filters
+                  {t("core.filter.clear", "Clear filters")}
                 </button>
               </div>
             )}
         </div>
 
+        {CommentsMount && editor && mountedComments && (
+          <CommentsMount
+            editor={editor}
+            ydoc={ydoc}
+            comments={mountedComments}
+            readOnlyReason={
+              reason ?? (readOnly ? (readOnlyReason ?? "read-only") : null)
+            }
+          />
+        )}
         {reason && <DocumentNotice reason={reason} />}
         {/* Spec M15, lazy on idle (the contract's continue amendment). */}
         {!toolbarOff && editor && (

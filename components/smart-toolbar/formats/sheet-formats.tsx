@@ -18,6 +18,8 @@ import {
   formatsSaveAction,
   runWithEngine,
 } from "@/lib/editor-actions/v11-actions";
+import { actionLabel } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import { TrashIcon, Undo2Icon } from "@/lib/icons";
 import { lastRemovedFormat, type SavedFormat } from "@/lib/saved-formats";
 
@@ -154,7 +156,11 @@ function SheetRestore({
         }}
       >
         <Undo2Icon aria-hidden="true" />
-        <span className="min-w-0 truncate">Restore ‘{format.name}’</span>
+        <span className="min-w-0 truncate">
+          {t("menus.formats.restore", "Restore ‘{name}’", {
+            name: format.name,
+          })}
+        </span>
       </ToolbarButton>
       <SheetReason id={reasonId} text={reason} />
     </div>
@@ -201,6 +207,7 @@ export function SheetFormats({
   const saveReasonId = useId();
   const applyReason = saved.length > 0 ? apply : undefined;
   const removed = restorable(saved);
+  const remove = t("menus.formats.remove", "Remove a format");
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const focusAfter = useRef<FocusAfter | null>(null);
@@ -258,7 +265,9 @@ export function SheetFormats({
             openPalette(editor, "save-format");
           }}
         >
-          <span className="min-w-0 truncate">{formatsSaveAction.label}</span>
+          <span className="min-w-0 truncate">
+            {actionLabel(formatsSaveAction)}
+          </span>
         </ToolbarButton>
         <SheetReason id={saveReasonId} text={save} />
       </div>
@@ -273,14 +282,14 @@ export function SheetFormats({
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => setRemoving(!removing)}
         >
-          <span className="min-w-0 truncate">Remove a format</span>
+          <span className="min-w-0 truncate">{remove}</span>
         </ToolbarButton>
       ) : null}
       {removing && saved.length > 0 ? (
         <ul
           ref={listRef}
           id={removeId}
-          aria-label="Remove a format"
+          aria-label={remove}
           className="st-sheet-list st-sheet-wide ps-3"
         >
           {saved.map((format, index) => (
@@ -290,7 +299,9 @@ export function SheetFormats({
                 type="button"
                 data-surface="phone"
                 size="sm"
-                aria-label={`Remove ${format.name}`}
+                aria-label={t("menus.formats.removeOne", "Remove {name}", {
+                  name: format.name,
+                })}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={(event) => {
                   keepFocus(event, { removedAt: index });

@@ -3,7 +3,7 @@
  * the window that hosts it (`derive-worker-host.ts`). The worker can't
  * reach storage: it asks the host for `nextDerive` and `putDerived`, and
  * the host forwards them (desktop: main, which authorises each `putDerived`
- * against the batch it handed out, SEC-003; after P2.5b, a direct port).
+ * against the batch it handed out, SEC-003).
  *
  * Both sides take any `postMessage` endpoint, so tests drive them over a
  * `MessageChannel`.

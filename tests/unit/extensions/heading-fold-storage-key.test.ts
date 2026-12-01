@@ -78,9 +78,42 @@ describe("HeadingFold storageKeyPrefix", () => {
     expect(localStorage.getItem("app-folds-doc")).toBeNull();
     expect(localStorage.getItem("heading-folds-doc")).toBeNull();
   });
+
+  it("null keeps folds in memory and never touches localStorage", () => {
+    localStorage.setItem("heading-folds-doc", '["a"]');
+    editor = editorWithFold(
+      HeadingFold.configure({ documentId: "doc", storageKeyPrefix: null }),
+    );
+    expect(folded(editor)).toEqual([]);
+    fold(editor, ["a"]);
+    expect(folded(editor)).toEqual(["a"]);
+    expect(localStorage.length).toBe(1);
+    expect(localStorage.getItem("heading-folds-doc")).toBe('["a"]');
+  });
 });
 
 describe("TinyDocy's fold storage key", () => {
+  const foldOptions = (documentId: string) => {
+    const ydoc = new Y.Doc();
+    const extensions = buildDocumentEditorExtensions({
+      documentId,
+      ydoc,
+      awareness: new Awareness(ydoc),
+      getProvider: () => null,
+      canWrite: () => true,
+      onFoldChange() {},
+      onFilterChange() {},
+      onTocUpdate() {},
+    }) as Extension[];
+    return extensions.find((ext) => ext.name === "headingFold")?.options;
+  };
+
+  it("is null for a live share: /s/ stores no folds (P4.3)", () => {
+    expect(
+      foldOptions("share:7f3a2c1e-9b4d-4e8f-a1b2-c3d4e5f6a7b8"),
+    ).toMatchObject({ storageKeyPrefix: null });
+  });
+
   it("stays `tinydocy-folds-<documentId>`, so stored folds keep loading", () => {
     const ydoc = new Y.Doc();
     const extensions = buildDocumentEditorExtensions({

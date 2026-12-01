@@ -5,11 +5,7 @@
  * or `main` when the text has inline HTML: a worker has no `DOMParser`, so
  * only the main thread parses `<u>` or `<sup>` the way the editor does.
  */
-import { Fragment, Slice } from "@tiptap/pm/model";
-
-import { getHeadlessSchema } from "@/lib/headless/headless-schema";
-import { getMarkdownManager } from "@/lib/headless/markdown";
-import { markdownPasteSlice } from "@/lib/markdown/parse";
+import { decidePaste } from "@/lib/markdown/paste-decision";
 import type {
   PasteWorkerReply,
   PasteWorkerRequest,
@@ -23,33 +19,10 @@ const scope = globalThis as unknown as {
   ): void;
 };
 
-type Token = { type: string; tokens?: Token[]; items?: Token[] };
-
-function hasHtml(tokens: readonly Token[]): boolean {
-  return tokens.some(
-    (token) =>
-      token.type === "html" ||
-      hasHtml(token.tokens ?? []) ||
-      hasHtml(token.items ?? []),
-  );
-}
-
-function decide(text: string): PasteWorkerReply["result"] {
-  const manager = getMarkdownManager();
-  const slice = markdownPasteSlice(manager, getHeadlessSchema(), text, {
-    Fragment,
-    Slice,
-  });
-  if (!slice) return null;
-  // The guard above has bounded the parse, so this full lex is cheap.
-  if (hasHtml(manager.instance.lexer(text) as Token[])) return "main";
-  return slice.toJSON();
-}
-
 scope.addEventListener("message", ({ data }) => {
   let result: PasteWorkerReply["result"];
   try {
-    result = decide(data.text);
+    result = decidePaste(data.text);
   } catch {
     result = null;
   }

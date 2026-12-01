@@ -361,9 +361,10 @@ export function createBubbleController(
     hide();
   };
 
-  // `setEditable` emits `update` and no transaction.
+  // `setEditable` emits `update` and no transaction. Read-only keeps only
+  // the comment-only bubble (reading mode with comments, spec §7.2).
   const onUpdate = () => {
-    if (editor.isEditable) return;
+    if (editor.isEditable || host.shouldShow()) return;
     hide();
   };
 

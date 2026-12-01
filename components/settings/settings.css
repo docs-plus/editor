@@ -101,6 +101,45 @@
 .st-status {
   color: var(--foreground);
   font-size: 13px;
+  /* A path in the line (the export folder) breaks rather than overflow. */
+  overflow-wrap: anywhere;
+}
+.st-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.st-progress {
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--muted);
+  overflow: hidden;
+  appearance: none;
+}
+.st-progress::-webkit-progress-bar {
+  background: var(--muted);
+}
+.st-progress::-webkit-progress-value {
+  background: var(--primary);
+  transition: width 0.2s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .st-progress::-webkit-progress-value {
+    transition: none;
+  }
+}
+.st-grow {
+  flex: 1 1 14em;
+  min-width: min(14em, 100%);
+}
+.st-error {
+  margin: 0;
+  color: var(--destructive);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .st-version {
@@ -124,8 +163,9 @@
 }
 
 .st-path {
-  flex: 1;
-  min-width: 0;
+  /* Its own line once the buttons would squeeze it (a narrow window). */
+  flex: 1 1 14em;
+  min-width: min(14em, 100%);
   overflow-wrap: anywhere;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 12px;
@@ -364,6 +404,12 @@
   border-radius: 999px;
   animation: st-spin 0.8s linear infinite;
 }
+/* Inside a status line it is inline, before the words. */
+.st-status .st-spinner {
+  display: inline-block;
+  margin-inline-end: 8px;
+  vertical-align: -1px;
+}
 @keyframes st-spin {
   to {
     transform: rotate(360deg);
@@ -372,5 +418,111 @@
 @media (prefers-reduced-motion: reduce) {
   .st-spinner {
     animation: none;
+  }
+}
+
+/* Settings › Updates (P3.3): the download bar and the x64-on-Arm note. */
+.st-progress {
+  appearance: none;
+  width: 100%;
+  max-width: 320px;
+  height: 6px;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--muted);
+}
+.st-progress::-webkit-progress-bar {
+  background: var(--muted);
+}
+.st-progress::-webkit-progress-value {
+  background: var(--primary);
+  border-radius: 999px;
+}
+.st-arch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.st-arch-text {
+  flex: 1 1 240px;
+}
+
+/* Settings › Page: documents with their own width (preferences §4.6). */
+.st-doc-widths {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-block-start: -4px;
+}
+
+/* Chip colour (search-linking §4.2a C10): swatches are mini chips. */
+.st-chip-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.st-chip-color {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 56px;
+  min-block-size: 48px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.st-chip-color-radio {
+  display: inline-flex;
+  padding: 2px;
+  border: 2px solid transparent;
+  border-radius: calc(var(--radius-sm, 0.27rem) + 4px);
+  background: none;
+  cursor: pointer;
+}
+
+.st-chip-color-radio[data-checked] {
+  border-color: var(--foreground);
+}
+
+.st-chip-color-radio:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--ring));
+  outline-offset: 2px;
+}
+
+.st-chip-color:has([data-checked]) .st-chip-color-name {
+  font-weight: 600;
+}
+
+.st-chip-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 32px;
+  block-size: 24px;
+  border: 1px solid var(--doc-chip-border);
+  border-radius: var(--radius-sm, 0.27rem);
+  background: var(--doc-chip-bg);
+  color: var(--doc-chip-icon);
+}
+
+.st-chip-swatch svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+@media (max-width: 30rem) {
+  .st-chip-colors {
+    flex-direction: column;
+  }
+
+  .st-chip-color {
+    flex-direction: row;
+    min-block-size: 44px;
   }
 }

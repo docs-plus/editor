@@ -12,6 +12,9 @@ import { Popover, PopoverContent } from "@/components/ui/popover";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { editorActions } from "@/lib/editor-actions";
 import { onUiIntent } from "@/lib/editor-actions/ui-intents";
+import { templateMermaidAction } from "@/lib/editor-actions/v11-actions";
+import { actionLabel } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import { ChevronDownIcon, PlusIcon } from "@/lib/icons";
 import {
   INSERT_KIND_CHOICE,
@@ -35,16 +38,40 @@ import "./smart-toolbar.scss";
 const InsertStep = lazySurface(
   () => loadInsertStep().then((module) => module.InsertStep),
   undefined,
-  ({ step }) => (step === "table" ? "the table picker" : "the embed form"),
+  ({ step }) =>
+    step === "table"
+      ? t("core.load.tablePicker", "the table picker")
+      : t("core.load.embedForm", "the embed form"),
 );
 
 /** The menu's popup and items are in the menu chunk (`insert-menu-body.tsx`). */
 const InsertMenuContent = menuBody((bodies) => bodies.InsertMenuContent);
 
-const STEP_LABEL: Record<Step, string> = {
-  table: "Insert table",
-  embed: "Embed media",
-};
+const stepLabel = (step: Step) =>
+  step === "table"
+    ? t("core.insert.table", "Insert table")
+    : t("core.insert.embedMedia", "Embed media");
+
+/** The M10 face's name ("Insert quote"); its visible text is the label. */
+function faceLabel(id: string): string {
+  switch (id) {
+    case "insert.image":
+      return t("core.insert.image", "Insert image");
+    case "insert.embed":
+      return t("core.insert.embed", "Insert embed");
+    case "insert.table":
+      return t("core.insert.table", "Insert table");
+    case "insert.quote":
+      return t("core.insert.quote", "Insert quote");
+    case "insert.codeBlock":
+      return t("core.insert.codeBlock", "Insert code block");
+    case "insert.mermaid":
+      // The registry's own name for inserting the last used template.
+      return actionLabel(templateMermaidAction);
+    default:
+      return t("core.insert.divider", "Insert divider");
+  }
+}
 
 /**
  * M10: the face's registry id, or null with nothing remembered (the face
@@ -112,6 +139,7 @@ export function InsertMenu({ editor: providedEditor }: SurfaceProps) {
   }, [editor]);
 
   if (!editor) return null;
+  const insert = t("core.insert.insert", "Insert");
 
   return (
     <>
@@ -123,7 +151,7 @@ export function InsertMenu({ editor: providedEditor }: SurfaceProps) {
             id={faceId}
             editor={editor}
             showLabel
-            label={`Insert ${editorActions.get(faceId)?.label.toLowerCase()}`}
+            label={faceLabel(faceId)}
           />
         </span>
       ) : null}
@@ -138,8 +166,8 @@ export function InsertMenu({ editor: providedEditor }: SurfaceProps) {
                 "st-insert-trigger",
                 faceId && "st-insert-trigger--split",
               )}
-              aria-label="Insert"
-              tooltip="Insert"
+              aria-label={insert}
+              tooltip={insert}
               onMouseDown={(event) => event.preventDefault()}
               onPointerEnter={preloadSurfaces}
               onFocus={preloadSurfaces}
@@ -147,7 +175,7 @@ export function InsertMenu({ editor: providedEditor }: SurfaceProps) {
           }
         >
           <PlusIcon className="st-insert-plus" aria-hidden="true" />
-          <span className="st-insert-label">Insert</span>
+          <span className="st-insert-label">{insert}</span>
           <ChevronDownIcon aria-hidden="true" />
         </DropdownMenuTrigger>
         <InsertMenuContent editor={editor} />
@@ -165,7 +193,7 @@ export function InsertMenu({ editor: providedEditor }: SurfaceProps) {
         <PopoverContent
           ref={stepPopupRef}
           anchor={triggerRef}
-          aria-label={step ? STEP_LABEL[step] : undefined}
+          aria-label={step ? stepLabel(step) : undefined}
           align="start"
           className={step === "embed" ? "w-80" : undefined}
           finalFocus={stepFinalFocus}

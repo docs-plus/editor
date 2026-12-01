@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import {
+  CHIP_COLORS,
   cardWidthPx,
   effectivePage,
   outlineDockMinPx,
@@ -146,7 +147,22 @@ describe("one validator for every store", () => {
       spellcheck: false,
       smartQuotes: true,
       rememberPlace: true,
+      chipColor: "blue",
     });
+  });
+
+  it("reads the chip colour (C10): one of six, anything else Blue", () => {
+    for (const color of CHIP_COLORS) {
+      expect(parsePrefs({ chipColor: color }).chipColor).toBe(color);
+    }
+    for (const bad of ["purple", "Blue", 1, null, undefined]) {
+      expect(parsePrefs({ chipColor: bad }).chipColor).toBe("blue");
+    }
+    const base = parsePrefs({});
+    expect(prefsAttributes(base)["data-chip-color"]).toBeUndefined();
+    expect(
+      prefsAttributes({ ...base, chipColor: "teal" })["data-chip-color"],
+    ).toBe("teal");
   });
 
   it("reads a newer version's known fields instead of dropping them", () => {

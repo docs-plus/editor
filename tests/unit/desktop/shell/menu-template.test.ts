@@ -16,10 +16,16 @@ import {
   type MenuIntent,
   type MenuState,
 } from "@/desktop/shared/menu-intents";
+import { type AppKeyId, appKeyCombo, toAccelerator } from "@/lib/app-keymap";
 
 type Item = MenuItemConstructorOptions;
 
-function build(platform: MenuPlatform, state: MenuState = {}, sharing = false) {
+function build(
+  platform: MenuPlatform,
+  state: MenuState = {},
+  updateReady = false,
+  sharing = false,
+) {
   const sent: MenuIntent[] = [];
   const opened: string[] = [];
   let windows = 0;
@@ -30,9 +36,14 @@ function build(platform: MenuPlatform, state: MenuState = {}, sharing = false) {
     newWindow: () => {
       windows += 1;
     },
-    openHelp: (page) => opened.push(page),
+    openHelp: () => opened.push("help"),
+    openWhatsNew: () => opened.push("whatsNew"),
+    reportProblem: () => opened.push("report"),
     showAbout: () => opened.push("about"),
     openSettings: () => opened.push("settings"),
+    checkForUpdates: () => opened.push("update.check"),
+    restartToUpdate: () => opened.push("update.restart"),
+    updateReady,
     sharing,
   });
   return { template, sent, opened, windows: () => windows };
@@ -56,12 +67,13 @@ const titles = (items: readonly Item[]) =>
   items.map((item) => item.label ?? item.role);
 
 describe("menu order (UX §2.4)", () => {
-  test("macOS: app menu, File, Edit, View, Window, Help", () => {
+  test("macOS: app menu, File, Edit, View, Document, Window, Help", () => {
     expect(titles(build("darwin").template)).toEqual([
       "appMenu",
       "File",
       "Edit",
       "View",
+      "Document",
       "windowMenu",
       "help",
     ]);
@@ -74,6 +86,7 @@ describe("menu order (UX §2.4)", () => {
         "File",
         "Edit",
         "View",
+        "Document",
         "Window",
         "help",
       ]);
@@ -81,6 +94,111 @@ describe("menu order (UX §2.4)", () => {
       expect(file.some((item) => item.role === "quit")).toBe(true);
       expect(byId(template, "help.about")).toBeDefined();
     }
+  });
+});
+
+describe("updates (P3.3, UX §2.4, §5.7)", () => {
+  test("macOS: Check for Updates… follows About in the app menu", () => {
+    const { template, opened } = build("darwin");
+    const appMenu = (template[0].submenu as Item[]).map(
+      (item) => item.id ?? item.role ?? item.type,
+    );
+    expect(appMenu.slice(0, 3)).toEqual(["about", "update.check", "separator"]);
+    expect(byId(template, "update.restart")).toBeUndefined();
+    click(byId(template, "update.check"));
+    expect(opened).toEqual(["update.check"]);
+  });
+
+  test("Windows and Linux: Help › Check for updates…, before About", () => {
+    for (const platform of ["win32", "linux"] as const) {
+      const { template } = build(platform);
+      const help = (template[template.length - 1].submenu as Item[]).map(
+        (item) => item.id ?? item.type,
+      );
+      expect(help).toEqual([
+        "help.open",
+        "help.whatsNew",
+        "shortcuts.open",
+        "separator",
+        "help.report",
+        "separator",
+        "update.check",
+        "separator",
+        "help.about",
+      ]);
+      expect(byId(template, "update.check")?.label).toBe("Check for updates…");
+    }
+  });
+
+  test("Restart to Update… appears once an update is ready", () => {
+    const mac = build("darwin", {}, true);
+    expect(byId(mac.template, "update.restart")?.label).toBe(
+      "Restart to Update…",
+    );
+    click(byId(mac.template, "update.restart"));
+    expect(mac.opened).toEqual(["update.restart"]);
+    const win = build("win32", {}, true);
+    expect(byId(win.template, "update.restart")?.label).toBe(
+      "Restart to update…",
+    );
+  });
+});
+
+describe("Document menu (OB1)", () => {
+  test.each(["darwin", "win32", "linux"] as const)(
+    "%s: Reset Playground… works only while the Playground is shown",
+    (platform) => {
+      const off = byId(build(platform).template, "playground.reset");
+      expect(off?.label).toBe("Reset Playground…");
+      expect(off?.enabled).toBe(false);
+      const on = build(platform, { playground: true });
+      const item = byId(on.template, "playground.reset");
+      expect(item?.enabled).toBe(true);
+      click(item);
+      expect(on.sent).toEqual(["playground.reset"]);
+    },
+  );
+});
+
+describe("one source for keys (OB2, lib/app-keymap.ts)", () => {
+  test.each(["darwin", "win32", "linux"] as const)(
+    "%s: every keymap entry with a menu item shows the keymap's key",
+    (platform) => {
+      const mac = platform === "darwin";
+      const { template } = build(platform);
+      const ids: Record<string, string> = {
+        "doc.new": "doc.new",
+        "window.new": "window.new",
+        quickOpen: "quickOpen",
+        import: "import",
+        "sidebar.toggle": "sidebar.toggle",
+        "text.larger": "text.larger",
+        "text.smaller": "text.smaller",
+        "text.reset": "text.reset",
+        "reading.toggle": "reading.toggle",
+        "settings.open": "settings.open",
+        "shortcuts.open": "shortcuts.open",
+      };
+      for (const [keyId, menuId] of Object.entries(ids)) {
+        const combo = appKeyCombo(keyId as AppKeyId, mac);
+        expect(byId(template, menuId)?.accelerator).toBe(
+          combo ? toAccelerator(combo) : undefined,
+        );
+      }
+    },
+  );
+
+  test("Help › Keyboard Shortcuts shows ⌘/ and sends its intent", () => {
+    const { template, sent } = build("darwin");
+    const item = byId(template, "shortcuts.open");
+    expect(item?.label).toBe("Keyboard Shortcuts");
+    expect(item?.accelerator).toBe("CmdOrCtrl+/");
+    expect(item?.registerAccelerator).toBe(false);
+    click(item);
+    expect(sent).toEqual(["shortcuts.open"]);
+    expect(byId(build("win32").template, "shortcuts.open")?.label).toBe(
+      "Keyboard shortcuts",
+    );
   });
 });
 
@@ -264,7 +382,7 @@ describe("File › Open Link… (P4.5)", () => {
   test("shows only while live sharing is on, after Import", () => {
     for (const platform of ["darwin", "win32", "linux"] as const) {
       expect(byId(build(platform).template, "openLink")).toBeUndefined();
-      const file = build(platform, {}, true).template.find(
+      const file = build(platform, {}, false, true).template.find(
         (item) => item.label === "File",
       );
       const ids = ((file?.submenu ?? []) as Item[]).map((item) => item.id);
@@ -273,25 +391,52 @@ describe("File › Open Link… (P4.5)", () => {
   });
 
   test("sends its intent; the window runs it", () => {
-    const menu = build("linux", {}, true);
+    const menu = build("linux", {}, false, true);
     click(byId(menu.template, "openLink"));
     expect(menu.sent).toEqual(["openLink"]);
   });
 });
 
 describe("items main runs itself", () => {
-  test("New Window, Help and Report open without an intent", () => {
+  test("New Window, Help, What's New and Report open without an intent", () => {
     const menu = build("darwin");
     click(byId(menu.template, "window.new"));
     click(byId(menu.template, "help.open"));
+    click(byId(menu.template, "help.whatsNew"));
     click(byId(menu.template, "help.report"));
     expect(menu.windows()).toBe(1);
-    expect(menu.opened).toEqual(["help", "report"]);
+    expect(menu.opened).toEqual(["help", "whatsNew", "report"]);
     expect(menu.sent).toEqual([]);
   });
 
+  test("Help lists Help, What's New, Keyboard Shortcuts, then Report a Problem (P3.4, OB2)", () => {
+    for (const platform of ["darwin", "win32", "linux"] as const) {
+      const help = build(platform).template.find(
+        (item) => item.role === "help",
+      );
+      const ids = ((help?.submenu ?? []) as Item[]).map(
+        (item) => item.id ?? "-",
+      );
+      expect(ids.slice(0, 5)).toEqual([
+        "help.open",
+        "help.whatsNew",
+        "shortcuts.open",
+        "-",
+        "help.report",
+      ]);
+    }
+    const mac = byId(build("darwin").template, "help.whatsNew");
+    const win = byId(build("win32").template, "help.whatsNew");
+    expect([mac?.label, win?.label]).toEqual(["What's New", "What's new"]);
+  });
+
   test("every intent the menu sends is in the contract", () => {
-    const menu = build("darwin", { hasDoc: true, canImport: true }, true);
+    const menu = build(
+      "darwin",
+      { hasDoc: true, canImport: true },
+      false,
+      true,
+    );
     for (const item of flatten(menu.template)) click(item);
     for (const intent of menu.sent) expect(MENU_INTENTS).toContain(intent);
     expect(new Set(menu.sent)).toEqual(new Set(MENU_INTENTS));
@@ -322,5 +467,48 @@ describe("contract guards", () => {
     expect(events["app.menuIntent"]({ intent: "text.larger" })).toBe(true);
     expect(events["app.menuIntent"]({ intent: "app.quit" })).toBe(false);
     expect(events["app.windowState"]({ fullScreen: true })).toBe(true);
+  });
+});
+
+describe("File › Version History… (P4.8)", () => {
+  test("sends its intent, only with a document, in each OS's case", () => {
+    const mac = build("darwin", { hasDoc: true });
+    const item = byId(mac.template, "doc.versions");
+    expect(item?.label).toBe("Version History…");
+    expect(item?.enabled).toBe(true);
+    click(item);
+    expect(mac.sent).toEqual(["doc.versions"]);
+    expect(byId(build("darwin").template, "doc.versions")?.enabled).toBe(false);
+    expect(
+      byId(build("win32", { hasDoc: true }).template, "doc.versions")?.label,
+    ).toBe("Version history…");
+  });
+});
+
+describe("File › Export All… (UX §5.4)", () => {
+  test("is there when main offers it, and asks main", () => {
+    let exports = 0;
+    const template = buildMenuTemplate({
+      platform: "darwin",
+      state: {},
+      send: () => undefined,
+      newWindow: () => undefined,
+      openHelp: () => undefined,
+      openWhatsNew: () => undefined,
+      reportProblem: () => undefined,
+      showAbout: () => undefined,
+      openSettings: () => undefined,
+      checkForUpdates: () => undefined,
+      restartToUpdate: () => undefined,
+      updateReady: false,
+      exportAll: () => {
+        exports += 1;
+      },
+    });
+    const item = byId(template, "export.all");
+    expect(item?.label).toBe("Export All…");
+    click(item);
+    expect(exports).toBe(1);
+    expect(byId(build("darwin").template, "export.all")).toBeUndefined();
   });
 });

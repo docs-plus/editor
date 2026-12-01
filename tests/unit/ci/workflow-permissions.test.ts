@@ -7,14 +7,20 @@ import { parse } from "yaml";
 type Permissions = string | Record<string, string> | undefined;
 
 interface Step {
+  name?: string;
   uses?: string;
   run?: string;
+  env?: Record<string, unknown>;
   with?: Record<string, unknown>;
 }
 
 interface Job {
   if?: string;
+  environment?: string | { name: string; url?: string };
   permissions?: Permissions;
+  secrets?: unknown;
+  container?: unknown;
+  services?: unknown;
   steps?: Step[];
   uses?: string;
 }
@@ -22,6 +28,8 @@ interface Job {
 interface Workflow {
   on?: Record<string, unknown> | string | string[];
   permissions?: Permissions;
+  env?: Record<string, unknown>;
+  defaults?: unknown;
   jobs: Record<string, Job>;
 }
 
@@ -99,6 +107,321 @@ describe.each(WORKFLOW_FILES)("workflow %s", (file) => {
     for (const ref of actionRefs(source)) {
       expect(isPinned(ref), ref).toBe(true);
     }
+  });
+});
+
+// A job that holds secrets (plan §7 "Supply chain", P3.1): it names an
+// environment, so the secrets live behind that environment's protection
+// rules, and it installs nothing, so no package, toolchain or image runs next
+// to them. The job token (secrets.GITHUB_TOKEN) is governed by `permissions`,
+// not this rule. Any other mention of the secrets context counts:
+// `secrets.X`, `secrets['X']` and `toJSON(secrets)`, anywhere before the
+// expression's closing `}}` (an expression may hold a lone `}`, as in
+// `fromJSON('{"a":1}').a || secrets.X`).
+const SECRET_REF = /\$\{\{(?:(?!\}\})[\s\S])*\bsecrets\b(?!\.GITHUB_TOKEN\b)/;
+
+/**
+ * The only actions a job with secrets or an environment may use. An
+ * allowlist: every other action (a local `./.github/actions/*`,
+ * `docker://`, a cache restore, any other signing action) brings code or
+ * state from outside the job and needs a decision here. Never a `setup-*`,
+ * cache or package action.
+ */
+const SECRET_JOB_ACTIONS = [
+  "actions/download-artifact@",
+  "actions/upload-artifact@",
+  // P3.2, Windows signing in release-desktop.yml's `sign` job: Azure
+  // Artifact Signing over OIDC, so no Windows secret is stored. azure/login
+  // only exchanges the job's OIDC token for an Azure CLI session; it
+  // installs nothing. Signing itself is the runner's signtool with
+  // Microsoft's client DLL, fetched by hash before the login. Not
+  // azure/artifact-signing-action: it installs a PowerShell module and
+  // NuGet tools at run time, after the login.
+  "azure/login@",
+] as const;
+
+/** Shell commands that download or install code, by name. */
+const INSTALLS: readonly [string, RegExp][] = [
+  ["bun install", /\bbun\s+(install|i|add|a|update|x)\b/],
+  ["bunx", /\bbunx\b/],
+  ["node package manager", /\b(npm|npx|pnpm|pnpx|yarn|corepack)\b/],
+  ["pip", /\b(pip3?|pipx)\s+install\b/],
+  ["gem, cargo or go install", /\b(gem|cargo|go)\s+install\b/],
+  [
+    "system package manager",
+    /\b(apt|apt-get|yum|dnf|apk|brew|choco|winget|scoop)\b[^\n|;&]*\binstall\b/,
+  ],
+  ["dotnet tool install", /\bdotnet\s+tool\s+install\b/],
+  ["nuget install", /\bnuget\s+install\b/],
+  ["PowerShell install", /\bInstall-(Module|Package|Script|PSResource)\b/i],
+  [
+    "piped download",
+    /\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]*\|\s*(sudo\s+)?(sh|bash|zsh|iex|Invoke-Expression)\b/i,
+  ],
+];
+
+/**
+ * Fetching a file is allowed at most once per job, and only in a step that
+ * checks it against a pinned SHA-256: a 64-hex value in the step's env,
+ * compared with Get-FileHash, sha256sum or shasum. That's the Windows
+ * signing client in release-desktop.yml, fetched before any credential.
+ */
+const DOWNLOADS =
+  /\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer|DownloadFile)\b/i;
+const isPinnedDownload = (step: Step) =>
+  Object.values(step.env ?? {}).some((value) =>
+    /^[0-9a-f]{64}$/.test(String(value)),
+  ) && /\b(Get-FileHash|sha256sum|shasum -a 256)\b/.test(step.run ?? "");
+
+/** Whether a job reads repository or environment secrets. */
+const usesSecrets = (job: Job) =>
+  job.secrets !== undefined || SECRET_REF.test(JSON.stringify(job));
+
+/** Why a job breaks the secrets rule; empty when it keeps it. */
+const secretJobProblems = (job: Job): string[] => {
+  const secrets = usesSecrets(job);
+  if (!secrets && job.environment === undefined) return [];
+  const problems: string[] = [];
+  if (secrets && job.environment === undefined) {
+    problems.push("uses secrets without naming an environment");
+  }
+  if (job.uses !== undefined) {
+    problems.push("hands its secrets to a reusable workflow");
+  }
+  if (job.container !== undefined) problems.push("runs in a container");
+  if (job.services !== undefined) problems.push("starts service containers");
+  const downloads = (job.steps ?? []).filter((step) =>
+    DOWNLOADS.test(step.run ?? ""),
+  );
+  if (downloads.length > 1) {
+    problems.push(`downloads in ${downloads.length} steps, not one`);
+  }
+  for (const step of downloads) {
+    if (!isPinnedDownload(step)) {
+      problems.push(
+        `downloads without a pinned SHA-256: ${step.name ?? "a step"}`,
+      );
+    }
+  }
+  for (const step of job.steps ?? []) {
+    for (const [name, pattern] of INSTALLS) {
+      if (pattern.test(step.run ?? "")) problems.push(`installs: ${name}`);
+    }
+    if (
+      step.uses !== undefined &&
+      !SECRET_JOB_ACTIONS.some((prefix) => step.uses?.startsWith(prefix))
+    ) {
+      problems.push(`uses an action outside the allowlist: ${step.uses}`);
+    }
+  }
+  return problems;
+};
+
+/**
+ * Why a workflow's own `env` or `defaults` break the rule: they reach every
+ * job, including the ones that install dependencies, so they never hold a
+ * secret. Secrets belong in the step or job of the one job that needs them.
+ */
+const workflowSecretProblems = (workflow: Workflow): string[] =>
+  (["env", "defaults"] as const)
+    .filter((key) => SECRET_REF.test(JSON.stringify(workflow[key] ?? {})))
+    .map((key) => `workflow-level ${key} uses secrets`);
+
+describe.each(WORKFLOW_FILES)("secrets in workflow %s", (file) => {
+  const { workflow } = readWorkflow(file);
+
+  it("keeps secrets out of the workflow-level env and defaults", () => {
+    expect(workflowSecretProblems(workflow)).toEqual([]);
+  });
+
+  it("names an environment and installs nothing in every job with secrets", () => {
+    for (const [name, job] of Object.entries(workflow.jobs)) {
+      expect(secretJobProblems(job), name).toEqual([]);
+    }
+  });
+});
+
+it("finds the jobs that hold secrets", () => {
+  const holders = WORKFLOW_FILES.flatMap((file) =>
+    Object.entries(readWorkflow(file).workflow.jobs)
+      .filter(([, job]) => usesSecrets(job))
+      .map(([name]) => `${file} → ${name}`),
+  );
+  expect(holders).toEqual(
+    expect.arrayContaining([
+      "deploy.yml → deploy",
+      "release-desktop.yml → sign-mac",
+    ]),
+  );
+});
+
+describe("secretJobProblems", () => {
+  const SECRET = "$" + "{{ secrets.APPLE_CERTIFICATE_P12 }}";
+  const SHA = "0c5077e51419868618aeaa5fe8019c62421857d6";
+  const signing = (steps: Step[]): Job => ({
+    environment: "desktop-release",
+    steps: [{ run: "sign", with: { key: SECRET } }, ...steps],
+  });
+
+  it("fails a job that uses secrets and installs dependencies", () => {
+    expect(
+      secretJobProblems(signing([{ run: "bun install --frozen-lockfile" }])),
+    ).toEqual(["installs: bun install"]);
+  });
+
+  it("fails a job that uses secrets without an environment", () => {
+    expect(secretJobProblems({ steps: [{ run: `echo ${SECRET}` }] })).toEqual([
+      "uses secrets without naming an environment",
+    ]);
+  });
+
+  it.each([
+    ["$" + "{{ secrets['APPLE_CERTIFICATE_P12'] }}"],
+    ["$" + "{{ toJSON(secrets) }}"],
+    ["$" + "{{ secrets.GITHUB_TOKEN && secrets.OTHER }}"],
+    ["$" + "{{ fromJSON('{\"a\":1}').a || secrets.OTHER }}"],
+  ])("counts %s as using secrets", (expression) => {
+    expect(
+      secretJobProblems({ steps: [{ run: "x", with: { v: expression } }] }),
+    ).toEqual(["uses secrets without naming an environment"]);
+  });
+
+  it.each([
+    ["bun install", "bun install"],
+    ["bun i", "bun install"],
+    ["bun add jsign", "bun install"],
+    ["bunx electron-builder", "bunx"],
+    ["npx notarize", "node package manager"],
+    ["corepack enable", "node package manager"],
+    ["pip install x", "pip"],
+    ["pipx install x", "pip"],
+    ["cargo install x", "gem, cargo or go install"],
+    ["brew install jsign", "system package manager"],
+    ["sudo apt-get -y install osslsigncode", "system package manager"],
+    ["winget install x", "system package manager"],
+    ["dotnet tool install --global AzureSignTool", "dotnet tool install"],
+    ["nuget install Microsoft.Windows.SDK.BuildTools", "nuget install"],
+    ["Install-Module -Name TrustedSigning", "PowerShell install"],
+    ["curl -fsSL https://example.com/i.sh | sh", "piped download"],
+    ["wget -qO- https://example.com/i.sh | sudo bash", "piped download"],
+    ["iwr https://example.com/i.ps1 | iex", "piped download"],
+  ])("fails the shell install %s", (run, name) => {
+    const problems = secretJobProblems(signing([{ run }]));
+    expect(problems).toContain(`installs: ${name}`);
+    // A piped download is also an unpinned download; nothing else is.
+    expect(
+      problems.filter((problem) => problem !== `installs: ${name}`),
+    ).toEqual(
+      name === "piped download"
+        ? ["downloads without a pinned SHA-256: a step"]
+        : [],
+    );
+  });
+
+  it.each([
+    `azure/trusted-signing-action@${SHA}`,
+    `apple-actions/import-codesign-certs@${SHA}`,
+    `oven-sh/setup-bun@${SHA}`,
+    `actions/setup-node@${SHA}`,
+    `actions/cache@${SHA}`,
+    `actions/checkout@${SHA}`,
+    "./.github/actions/sign",
+    "docker://alpine:3.20",
+  ])("fails the action %s", (uses) => {
+    expect(secretJobProblems(signing([{ uses }]))).toEqual([
+      `uses an action outside the allowlist: ${uses}`,
+    ]);
+  });
+
+  const PINNED = {
+    name: "Fetch the signing client",
+    env: { CLIENT_SHA256: "a".repeat(64) },
+    run: "Invoke-WebRequest -Uri $url -OutFile $zip\n$hash = (Get-FileHash -Algorithm SHA256 $zip).Hash",
+  };
+
+  it("passes one download checked against a pinned SHA-256", () => {
+    expect(secretJobProblems(signing([PINNED]))).toEqual([]);
+  });
+
+  it.each([
+    ["Invoke-WebRequest -Uri https://example.com/x.zip -OutFile x.zip"],
+    ["curl -fsSLo tool.zip https://example.com/tool.zip"],
+    ["Start-BitsTransfer -Source https://example.com/x -Destination x"],
+  ])("fails an unpinned download: %s", (run) => {
+    expect(secretJobProblems(signing([{ name: "Fetch", run }]))).toEqual([
+      "downloads without a pinned SHA-256: Fetch",
+    ]);
+  });
+
+  it("fails a pinned value that nothing checks", () => {
+    expect(
+      secretJobProblems(
+        signing([
+          { ...PINNED, run: "Invoke-WebRequest -Uri $url -OutFile $zip" },
+        ]),
+      ),
+    ).toEqual(["downloads without a pinned SHA-256: Fetch the signing client"]);
+  });
+
+  it("fails a second download, even a pinned one", () => {
+    expect(secretJobProblems(signing([PINNED, PINNED]))).toEqual([
+      "downloads in 2 steps, not one",
+    ]);
+  });
+
+  it("passes azure/login, and only that Azure action", () => {
+    expect(
+      secretJobProblems(signing([{ uses: `azure/login@${SHA}` }])),
+    ).toEqual([]);
+    const action = `azure/artifact-signing-action@${SHA}`;
+    expect(secretJobProblems(signing([{ uses: action }]))).toEqual([
+      `uses an action outside the allowlist: ${action}`,
+    ]);
+  });
+
+  it("fails containers and service containers", () => {
+    expect(secretJobProblems({ ...signing([]), container: "node:24" })).toEqual(
+      ["runs in a container"],
+    );
+    expect(
+      secretJobProblems({ ...signing([]), services: { redis: {} } }),
+    ).toEqual(["starts service containers"]);
+  });
+
+  it("fails secrets handed to a reusable workflow", () => {
+    expect(
+      secretJobProblems({
+        environment: "production",
+        uses: "./.github/workflows/x.yml",
+        secrets: "inherit",
+      }),
+    ).toEqual(["hands its secrets to a reusable workflow"]);
+  });
+
+  it("passes a signing job that only downloads, signs and uploads", () => {
+    expect(
+      secretJobProblems(
+        signing([
+          { uses: `actions/download-artifact@${SHA}` },
+          { run: 'codesign --sign "$IDENTITY" files/*.dmg' },
+          { run: "xcrun notarytool submit files/x.dmg --wait" },
+          { uses: `actions/upload-artifact@${SHA}` },
+        ]),
+      ),
+    ).toEqual([]);
+  });
+
+  it("ignores the job token and jobs without secrets", () => {
+    expect(
+      secretJobProblems({
+        steps: [
+          {
+            run: "bun install",
+            with: { token: "$" + "{{ secrets.GITHUB_TOKEN }}" },
+          },
+        ],
+      }),
+    ).toEqual([]);
   });
 });
 
@@ -344,4 +667,38 @@ it("accepts local reusable workflows and nothing unpinned", () => {
   expect(isPinned("actions/checkout@v7")).toBe(false);
   expect(isPinned("./.github/actions/setup")).toBe(false);
   expect(isPinned("docs-plus/editor/.github/workflows/x.yml@main")).toBe(false);
+});
+
+describe("workflowSecretProblems", () => {
+  const SECRET = "$" + "{{ secrets.APPLE_CERTIFICATE_P12 }}";
+
+  it("fails a secret in the workflow-level env, which every job inherits", () => {
+    expect(
+      workflowSecretProblems({
+        env: { APPLE_CERTIFICATE_P12: SECRET },
+        jobs: {},
+      }),
+    ).toEqual(["workflow-level env uses secrets"]);
+  });
+
+  it("fails a secret in the workflow-level defaults", () => {
+    expect(
+      workflowSecretProblems({
+        defaults: { run: { "working-directory": SECRET } },
+        jobs: {},
+      }),
+    ).toEqual(["workflow-level defaults uses secrets"]);
+  });
+
+  it("passes plain values and the job token", () => {
+    expect(
+      workflowSecretProblems({
+        env: {
+          NEXT_PUBLIC_HOCUS_URL: "wss://ws.tiny.docs.plus",
+          GH_TOKEN: "$" + "{{ secrets.GITHUB_TOKEN }}",
+        },
+        jobs: {},
+      }),
+    ).toEqual([]);
+  });
 });

@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
 
-import { SITE_INDEXABLE, SITE_URL } from "@/lib/site-config";
+import { PRODUCT_PAGES, SITE_INDEXABLE, SITE_URL } from "@/lib/site-config";
 
 const PAGES: ReadonlyArray<{
   path: string;
@@ -13,11 +13,19 @@ const PAGES: ReadonlyArray<{
   { path: "/licenses", changeFrequency: "yearly", priority: 0.1 },
 ];
 
+/** Behind `NEXT_PUBLIC_PRODUCT_PAGES` (brand design §4.6). */
+const PRODUCT: typeof PAGES = [
+  { path: "/download", changeFrequency: "weekly", priority: 0.9 },
+  { path: "/releases", changeFrequency: "weekly", priority: 0.5 },
+];
+
 export default function sitemap(): MetadataRoute.Sitemap {
   if (!SITE_INDEXABLE) return [];
-  return PAGES.map(({ path, changeFrequency, priority }) => ({
-    url: `${SITE_URL}${path === "/" ? "" : path}`,
-    changeFrequency,
-    priority,
-  }));
+  return [...PAGES, ...(PRODUCT_PAGES ? PRODUCT : [])].map(
+    ({ path, changeFrequency, priority }) => ({
+      url: `${SITE_URL}${path === "/" ? "" : path}`,
+      changeFrequency,
+      priority,
+    }),
+  );
 }

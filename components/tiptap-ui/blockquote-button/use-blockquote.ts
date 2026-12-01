@@ -3,7 +3,6 @@
 import type { Editor } from "@tiptap/react";
 import { useCallback } from "react";
 
-// --- Hooks ---
 import { useTiptapEditor } from "@/hooks/use-tiptap-editor";
 // --- UI Utils ---
 import {
@@ -14,6 +13,8 @@ import {
   selectionWithinConvertibleTypes,
   shouldShowEditorButton,
 } from "@/lib/editor-utils";
+// --- Hooks ---
+import { t } from "@/lib/i18n/t-core";
 // --- Icons ---
 import { BlockquoteIcon } from "@/lib/icons";
 
@@ -170,7 +171,7 @@ export function useBlockquote(config?: UseBlockquoteConfig) {
     isActive,
     handleToggle,
     canToggle,
-    label: "Blockquote",
+    label: t("menus.blockquote", "Blockquote"),
     shortcutKeys: BLOCKQUOTE_SHORTCUT_KEY,
     Icon: BlockquoteIcon,
   };
