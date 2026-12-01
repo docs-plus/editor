@@ -9,6 +9,24 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Search SR1: operators, chips and search states
+
+#### Added
+
+- **Search operators** (search-linking §3.3, `lib/search/query.ts`):
+  `tag:finance`, `tag:"two words"`, `in:Drafts`, `in:"Work/Q4"` and
+  `in:trash` in Quick Open and the list filter. Unknown operators are
+  plain words, and the parser never throws (a 50,000-string property
+  test).
+- **Quick Open:** operators become removable chips; `tag:` and `in:`
+  autocomplete tag names, folder paths and Trash; Backspace at the start
+  removes the last chip. Words now match tag names too, and the row says
+  "tagged finance". Operators alone list documents newest-modified first.
+  A trashed document shows ("In Trash") when nothing else matches or
+  with `in:trash`. With an operator, a miss offers no Create row.
+- **List filter:** the same operators narrow the list (the Trash too). No
+  results reads "No documents match “…”." with a Clear Filter button.
+
 ### Heading filter: ⌘⇧F on every keyboard layout
 
 #### Fixed

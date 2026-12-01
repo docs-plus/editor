@@ -479,6 +479,11 @@
 .lib-qo-list {
   padding: 4px;
 }
+/* Search operators as chips under the field (search-linking §3.6). */
+.lib-chips.lib-qo-chips {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
 .lib-qo-row {
   min-height: 34px;
 }
