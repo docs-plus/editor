@@ -22,6 +22,7 @@ import type * as Y from "yjs";
 import { openLinkSheet } from "@/components/links/link-sheet";
 import { announce } from "@/lib/announce";
 import { goToHeading } from "@/lib/heading-navigation";
+import { restoreTrashedItems } from "@/lib/library/restore-trashed";
 import { hereLinksOut } from "@/lib/links/copy-link";
 import { createIconRefresher } from "@/lib/links/icon-refresh";
 import type { PeekLink } from "@/lib/links/link-details";
@@ -181,9 +182,14 @@ export function createDesktopLinks(options: DesktopLinksOptions): DesktopLinks {
     // LK4: the card's details for closed documents, its Restore, and the
     // phone sheet on a long-press.
     peek: options.peek,
+    // The Trash list's Restore, and its announcement.
     restore: (docId) => {
-      const entry = index.snapshot().trashed?.find((doc) => doc.id === docId);
-      void index.restore([{ id: docId, title: entry?.title ?? "" }]);
+      const snapshot = index.snapshot();
+      const title =
+        snapshot.trashed?.find((doc) => doc.id === docId)?.title ?? "";
+      void restoreTrashedItems(index, [
+        { kind: "doc", id: docId, title, trashedAt: 0, folderId: null },
+      ]).then((message) => announce(message));
     },
     openSheet: openLinkSheet,
     // Smart chips render in every library document; inserting them waits
