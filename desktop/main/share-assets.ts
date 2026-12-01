@@ -449,13 +449,20 @@ export function createShareAssets(deps: ShareAssetsDeps) {
       lacking,
       UPLOADS_AT_ONCE,
       async (hex) => {
-        const stored = await deps.call("readAsset", { hex });
-        if (!stored) {
-          report.missingLocal += 1;
-          return;
-        }
-        const response = await uploadSlot(() =>
-          sendRetrying(base + shareAssetPath(shareId, hex), {
+        // Inside the slot: waiting lanes hold no bytes, and a share that
+        // went meanwhile (Cancel, Stop sharing) sends nothing more. A 429's
+        // wait keeps its slot on purpose: the server's limit is per
+        // address, so other documents' uploads must wait too.
+        const response = await uploadSlot(async () => {
+          const current = await deps.call("getRemote", { docId });
+          if (
+            current?.shareId !== shareId ||
+            (current.status !== "pending" && current.status !== "live")
+          )
+            return "gone" as const;
+          const stored = await deps.call("readAsset", { hex });
+          if (!stored) return "missing" as const;
+          return sendRetrying(base + shareAssetPath(shareId, hex), {
             method: "PUT",
             headers: {
               authorization: `Bearer ${token}`,
@@ -463,8 +470,16 @@ export function createShareAssets(deps: ShareAssetsDeps) {
             },
             // The worker's reply owns a plain ArrayBuffer (never shared).
             body: stored.bytes as Uint8Array<ArrayBuffer>,
-          }),
-        );
+          });
+        });
+        if (response === "gone") {
+          report.refused ??= "sharing_stopped";
+          return;
+        }
+        if (response === "missing") {
+          report.missingLocal += 1;
+          return;
+        }
         if (response === "offline") {
           report.refused ??= "offline";
           return;
