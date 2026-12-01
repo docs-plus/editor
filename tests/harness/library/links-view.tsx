@@ -113,7 +113,8 @@ const CONTENT: Record<string, JSONContent> = {
         content: [
           { type: "text", text: "Chips: " },
           chip(docHref(KEY.budget), "Old budget title"),
-          { type: "text", text: " " },
+          // Punctuation right after: converting in place keeps it there.
+          { type: "text", text: ", " },
           chip(docHref(KEY.old), "Old plan"),
           { type: "text", text: " " },
           chip(docHref(KEY.stranger), "Someone else's"),
