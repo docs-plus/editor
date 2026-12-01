@@ -398,6 +398,11 @@ async function readEnd(
     if (view.getUint32(at, true) !== SIG_END) continue;
     // The comment must run exactly to the end of the file.
     if (at + 22 + view.getUint16(at + 20, true) !== bytes.length) continue;
+    // Another end record inside the comment: readers that take the last
+    // signature (JSZip) would see a different archive than this one.
+    for (let later = at + 4; later + 4 <= bytes.length; later++)
+      if (view.getUint32(later, true) === SIG_END)
+        throw new ZipError("corrupt", "a second end record");
     if (at >= 20 && view.getUint32(at - 20, true) === SIG_END64_LOCATOR)
       throw new ZipError("unsupported", "ZIP64");
     const disk = view.getUint16(at + 4, true);
@@ -495,6 +500,10 @@ async function readDirectory(
     )
       throw new ZipError("bomb", path);
   }
+  // The directory is exactly its entries: readers that keep reading while
+  // signatures match would otherwise find more (JSZip does).
+  if (at !== bytes.length)
+    throw new ZipError("corrupt", "central directory has extra bytes");
   return { entries, dirOffset: end.dirOffset };
 }
 
