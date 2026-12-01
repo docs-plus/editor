@@ -52,6 +52,7 @@ every count (counts only: no share ids, addresses or contacts).
 | Failed share tokens | `SHARE_ALERT_FAILED_TOKENS` | 300 |
 | Throttle bans (all sockets) | `SHARE_ALERT_BANS` | 10 |
 | Reports on live shares | `SHARE_ALERT_REPORTS` | 1 |
+| Disk checks below `SHARE_DISK_WARN_FREE_PERCENT` (10%) free | `SHARE_ALERT_DISK_LOW` | 1 |
 
 `0` turns an alert off. Each alert is one log line
 `{"type":"alert","over":[…],"counts":{…}}` in the Hocus log, and is also

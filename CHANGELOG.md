@@ -9,6 +9,33 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Sharing: Gate 4 hardening (dark)
+
+#### Changed
+
+- **Soft per-IP cap on share connections:** an attach holds a slot of
+  `SHARE_WS_CONNECTIONS_PER_IP` from its first check, so concurrent
+  attaches can no longer overshoot it; a slot whose attempt never finishes
+  is freed after `SHARE_WS_PENDING_SECONDS` (15).
+- **One abuse line per refusal episode:** refused share HTTP requests
+  (429, refused origins, errors) log once per address and event per
+  `SHARE_ABUSE_LOG_WINDOW_SECONDS` (60), with a count of the rest.
+- **Disk watch:** below `SHARE_DISK_MIN_FREE_BYTES` (1 GiB) free on the
+  database volume, new shares answer `503 shares_full`; below
+  `SHARE_DISK_WARN_FREE_PERCENT` (10%) the hourly alert fires
+  (`SHARE_ALERT_DISK_LOW`). Checked every `SHARE_DISK_CHECK_SECONDS` (60).
+- **Throttle allowance for shares:** with sharing on, share documents get
+  their own Throttle (`SHARE_THROTTLE_MAX_ATTEMPTS` 120 per
+  `SHARE_THROTTLE_WINDOW_SECONDS` 60, `SHARE_THROTTLE_BAN_MINUTES` 5), so
+  20 readers behind one address reconnecting after a restart aren't
+  banned, and a share ban never reaches the sandbox. Ban log lines now
+  carry `scope` (`sandbox` or `shares`).
+
+#### Deploy
+
+None while `HOCUS_SHARES` is off (production); nothing changes for the
+sandbox Throttle then.
+
 ### Sharing P4.2e: abuse reports, `share-admin`, alerts (dark)
 
 #### Added
