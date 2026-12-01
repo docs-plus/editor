@@ -31,7 +31,7 @@ import "./linked-from.css";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { ChevronDownIcon, ChevronRightIcon, FileTextIcon } from "@/lib/icons";
-import { REVEAL_LINKED_FROM } from "@/lib/links/linked-from-events";
+import { REVEAL_LINKED_FROM } from "@/lib/linked-from-events";
 import type {
   Backlink,
   BacklinkPage,

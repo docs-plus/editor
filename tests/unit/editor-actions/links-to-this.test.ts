@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import type { Editor } from "@tiptap/core";
 
 import { computeContext } from "@/lib/editor-context/snapshot";
-import { REVEAL_LINKED_FROM } from "@/lib/links/linked-from-events";
+import { REVEAL_LINKED_FROM } from "@/lib/linked-from-events";
 import { createTestEditor } from "@/tests/helpers/create-test-editor";
 import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
 

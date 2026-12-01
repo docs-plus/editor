@@ -4,7 +4,9 @@
  * expand, scroll into view and focus its first row. A window event, so
  * those lazy surfaces import nothing of the section (or of the library),
  * and a page without the section (the web sandbox) simply has no listener.
- * Dependency-free.
+ * Dependency-free, and outside `lib/links/`: the word count is reached from
+ * the editor's modules, which may load nothing of `lib/links`
+ * (`tests/unit/lib/import-boundaries.test.ts`).
  */
 export const REVEAL_LINKED_FROM = "tinydocy:reveal-linked-from";
 

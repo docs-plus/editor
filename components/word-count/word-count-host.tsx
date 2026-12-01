@@ -15,10 +15,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import {
-  linkedFromCount,
-  revealLinkedFrom,
-} from "@/lib/links/linked-from-events";
+import { linkedFromCount, revealLinkedFrom } from "@/lib/linked-from-events";
 import { whenGone } from "@/lib/when-gone";
 import { countWords, type TextCount } from "@/lib/word-count";
 
