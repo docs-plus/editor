@@ -210,6 +210,112 @@ test("names from awareness are cleaned (F2) and shown as text; a self-set viewer
   }
 });
 
+test("phones: one avatar and a count open the People sheet; Go to closes it (M26)", async ({
+  browser,
+}) => {
+  const docId = `presence-phone-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const a = await open(
+    browser,
+    docId,
+    "a",
+    { name: "Ana", color: "#E57373" },
+    "light",
+    390,
+  );
+  const b = await open(browser, docId, "b", { name: "Bea", color: "#64B5F6" });
+  const c = await open(browser, docId, "c", { name: "Cy", color: "#81C784" });
+  try {
+    await b.page.evaluate(() => {
+      const editor = window.__tiptap_editor;
+      if (!editor) throw new Error("no editor");
+      const paragraphs = Array.from(
+        { length: 80 },
+        (_, i) => `<p>Paragraph ${i + 1} of a long document.</p>`,
+      ).join("");
+      editor.chain().focus("end").insertContent(paragraphs).run();
+      editor.commands.focus("end");
+    });
+    const row = a.page.locator(".presence-row");
+    await expect(row).toHaveAttribute("aria-label", /^2 other people here/, {
+      timeout: 15_000,
+    });
+    // Collapsed: one avatar and "+1", a 44 px target.
+    await expect(row.locator(".presence-avatar")).toHaveCount(1);
+    await expect(row.locator(".presence-more")).toHaveText("+1");
+    const box = await row.boundingBox();
+    expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+    await row.click();
+    const sheet = a.page.locator(".presence-sheet");
+    await expect(sheet).toBeVisible();
+    await expect(a.page.locator(".presence-popover")).toHaveCount(0);
+    await expect(sheet).toContainText("Names aren't verified.");
+    await expect(sheet.locator(".presence-name")).toHaveText([
+      "Ana (you)",
+      "Bea",
+      "Cy",
+    ]);
+    const go = sheet.getByRole("button", { name: "Go to Bea" });
+    const goBox = await go.boundingBox();
+    expect(goBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+    await expect(a.page.locator(".tiptap p").nth(79)).toContainText(
+      "Paragraph 80",
+      { timeout: 15_000 },
+    );
+    const caret = a.page
+      .locator(".collaboration-carets__caret")
+      .filter({ hasText: "Bea" });
+    const inView = () =>
+      caret.evaluate((node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= window.innerHeight;
+      });
+    // Bea's caret starts off-screen, so Go to has somewhere to go.
+    expect(await inView()).toBe(false);
+    await go.click();
+    await expect(sheet).toHaveCount(0);
+    await expect.poll(inView, { timeout: 5_000 }).toBe(true);
+
+    // Never reopens by itself (#370 review): open the sheet, then cross the
+    // phone boundary and come back, and let everyone leave and someone
+    // join; the sheet stays shut and the page stays usable.
+    await row.click();
+    await expect(sheet).toBeVisible();
+    await expect(row).toHaveAttribute("aria-expanded", "true");
+    await a.page.setViewportSize({ width: 1280, height: 800 });
+    await expect(sheet).toHaveCount(0);
+    await expect(a.page.locator(".presence-popover")).toHaveCount(0);
+    await a.page.setViewportSize({ width: 390, height: 800 });
+    await expect(sheet).toHaveCount(0);
+    await row.click();
+    await expect(sheet).toBeVisible();
+    await b.context.close();
+    await c.context.close();
+    await expect(a.page.locator(".presence-row")).toHaveCount(0, {
+      timeout: 40_000,
+    });
+    const d = await open(browser, docId, "d", {
+      name: "Dee",
+      color: "#BA68C8",
+    });
+    await expect(a.page.locator(".presence-row")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(sheet).toHaveCount(0);
+    expect(
+      await a.page.evaluate(
+        () => (document.querySelector(".app-shell") as HTMLElement)?.inert,
+      ),
+    ).toBe(false);
+    await d.context.close();
+  } finally {
+    await a.context.close();
+    await b.context.close().catch(() => undefined);
+    await c.context.close().catch(() => undefined);
+  }
+});
+
 test("design screenshots: light, dark, 1280 and 390 px", async ({
   browser,
 }) => {
@@ -247,7 +353,10 @@ test("design screenshots: light, dark, 1280 and 390 px", async ({
           path: join(dir, `presence-row-${scheme}-${width}.png`),
         });
         await a.page.locator(".presence-row").click();
-        await expect(a.page.locator(".presence-popover")).toBeVisible();
+        // Phones (M26) get the People sheet instead of the popover.
+        await expect(
+          a.page.locator(width < 768 ? ".presence-sheet" : ".presence-popover"),
+        ).toBeVisible();
         await a.page.waitForTimeout(300);
         await a.page.screenshot({
           path: join(dir, `presence-people-${scheme}-${width}.png`),
