@@ -50,8 +50,8 @@ export const SHARE_ADMIN_USAGE = `Usage: bun scripts/share-admin.ts <command>
 export function terminalSafe(text: string): string {
   return text.replace(
     // biome-ignore lint/suspicious/noControlCharactersInRegex: replacing them is the point
-    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g,
-    "�",
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+    "\ufffd",
   );
 }
 
