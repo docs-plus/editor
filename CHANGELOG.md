@@ -89,6 +89,39 @@ Traefik route to Next, and `LIBRARY_HOST=my.tiny.docs.plus` both in
   in one tab only. Nothing in the web app imports it yet
   (`NEXT_PUBLIC_LIBRARY` stays off); the web build is unchanged.
 
+### Web library storage honesty: states and copy (W6), dark
+
+#### Added
+
+- **Storage states** (`lib/platform/web/library/storage-states.ts`):
+  which web library §9 state shows, with its exact copy and actions,
+  decided from plain inputs so the components only render.
+  - **Main area:** turned off, unavailable, removed by the browser (the
+    eviction marker names a library that is gone), the installed Safari
+    app's empty library, first run, or documents.
+  - **Storage card:** persistent, not persistent, refused after Keep my
+    documents, or a Safari tab, whose 7-day cap applies whatever
+    `persisted()` says. It adds "About 12 MB used.", the private-window
+    line, and "Back up to a folder" only where the browser can pick one.
+  - **Banners and dialogs:** Can't save (with its reason), Storage almost
+    full (with what is left), the reminder card ("You changed 4 documents
+    since your last backup on 2 Nov."), the backup-folder states, and the
+    Delete my library dialog with its 2-second delay.
+  - `countChangedSince`, and `deleteLibrary` in its own file
+    (`delete-library.ts`). The eviction marker is cleared first, so a
+    half-finished delete reads as a fresh start, and it is put back if
+    the delete fails. The kill-switch guard test now scans the app's
+    code: only `delete-library.ts` may delete the library database, and
+    only the §6.5 dialog may import it.
+  - Other tabs: a delete reaches them as `versionchange` with no new
+    version. They now close at once without draining into the deleted
+    library, and report `library_deleted` instead of "updated in another
+    tab". Proposed §9 copy for that state and for a delete waiting on
+    other tabs is marked for the owner.
+
+Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
+the card, banners and pages are W5/W6 components. Editor chunk +0 B.
+
 **Deploy:** none.
 
 ### Tiptap 3.35.1, with the patches carried over

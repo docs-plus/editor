@@ -177,6 +177,10 @@ happy-dom has no IndexedDB, so the web library's tests use `fake-indexeddb` thro
 - **Index** (`idb-document-index.test.ts`, W5): the shared `LibraryIndex` contract with durability (settle, then a second index over the same database), plus the web rules: the index never writes a document's content columns, another tab's announced write reloads it, and new documents store an empty title. `browser-chip.test.ts` pins the chip's copy choice (Safari tabs always warned).
 - **Not covered by `fake-indexeddb`:** `durability: "strict"`, the `[docId, Infinity]` key range, `onblocked` and `onversionchange` timing and real quota aborts are only modelled. No test runs the library in a real browser.
 
+### Web library storage states (`storage-states.test.ts`, W6)
+
+The §9 decisions and copy: main-area state order (off, unavailable, documents, removed by the browser via the eviction marker, installed Safari app, first run), the storage card's four variants (persistent, not persistent, refused, Safari tab whatever `persisted()` says; the installed app is not a tab), usage rounding and the folder action only where a folder can be picked, Can't save reasons, Storage almost full, the reminder card, the folder states and the delete dialog. On fake-indexeddb: documents changed since a time, and Delete my library (`delete-library.ts`) removing the database and its marker while another tab closes at once and hears `library_deleted` (its close hooks never run), with the marker put back when the delete fails or throws. `library-flag.test.ts` scans the app's code (`app`, `components`, `hooks`, `extensions`, `lib`, `scripts`, `desktop`): nothing but `delete-library.ts` deletes the library database, and only the §6.5 dialog may import it.
+
 ### Desktop image store (`tests/unit/desktop/storage/`, P2.6b)
 
 The engine's `assets/` files and `blobs`/`doc_blobs` rows on `bun:sqlite` with real files (image store spec §3.2, §3.4):
