@@ -7,8 +7,8 @@ import {
   ALLOWED_ROOTS,
   allowedRootsFor,
   documentKindOf,
+  parseRootAllowlistMode,
 } from "@/lib/security/doc-roots";
-import { parseRootAllowlistMode } from "@/lib/security/guardrail-config";
 import {
   DocumentGuard,
   inspectUpdate,

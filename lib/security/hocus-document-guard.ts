@@ -18,14 +18,17 @@ import {
 import { logAbuseEvent } from "@/lib/security/abuse-log";
 import { getPinnedClientIp } from "@/lib/security/client-ip";
 import { isTabsDocumentId } from "@/lib/security/doc-id-validator";
-import { allowedRootsFor, documentKindOf } from "@/lib/security/doc-roots";
+import {
+  allowedRootsFor,
+  documentKindOf,
+  type RootAllowlistMode,
+} from "@/lib/security/doc-roots";
 import {
   isNonElementContent,
   type RootSweep,
   sweepEditorRoot,
   watchEditorRoot,
 } from "@/lib/security/editor-root-sweep";
-import type { RootAllowlistMode } from "@/lib/security/guardrail-config";
 import {
   decodeFrameHeader,
   HOCUS_SYNC_MESSAGE_TYPES,

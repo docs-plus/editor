@@ -5,8 +5,9 @@
  * other root. Stored documents keep stray roots they already hold: only new
  * writes are refused.
  *
- * Pure (no env reads beyond the isolated-tabs switch), so the audit script
- * (`scripts/audit-doc-roots.ts`) reports against the same table.
+ * The audit script (`scripts/audit-doc-roots.ts`) reports against the same
+ * table. Server only: `guardrail-config` reaches the client through
+ * `lib/constants.ts`, so the mode's env read lives here.
  */
 import { COMMENTS_ROOT } from "@/lib/comments/model";
 import {
@@ -48,3 +49,24 @@ export function allowedRootsFor(
 ): ReadonlySet<string> {
   return ALLOWED_ROOTS[documentKindOf(name, allowIsolatedTabs)];
 }
+
+/**
+ * `HOCUS_ROOT_ALLOWLIST` (comments design §7.1, P4.2f-1): `log` (the
+ * default) logs updates that write to a root their document kind doesn't
+ * allow (`ws_root_rejected`, `enforced: false`) and applies them; `on`
+ * refuses them with `schema_rejected`; `off` skips the check. Stays `log`
+ * until the operator has run `bun scripts/audit-doc-roots.ts` against a copy
+ * of the production database.
+ */
+export type RootAllowlistMode = "off" | "log" | "on";
+
+export function parseRootAllowlistMode(
+  value: string | undefined,
+): RootAllowlistMode {
+  const raw = value?.trim().toLowerCase();
+  return raw === "on" || raw === "off" ? raw : "log";
+}
+
+export const HOCUS_ROOT_ALLOWLIST = parseRootAllowlistMode(
+  process.env.HOCUS_ROOT_ALLOWLIST,
+);

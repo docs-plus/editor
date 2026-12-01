@@ -24,6 +24,7 @@ import {
   isSystemDocumentId,
   isValidWsDocumentName,
 } from "../lib/security/doc-id-validator";
+import { HOCUS_ROOT_ALLOWLIST } from "../lib/security/doc-roots";
 import { BROADCAST_FLUSH_OPTIONS } from "../lib/security/editor-root-sweep";
 import {
   HOCUS_ALLOW_ISOLATED_TABS_DOCS,
@@ -33,7 +34,6 @@ import {
   HOCUS_HOST,
   HOCUS_MAX_PAYLOAD_BYTES,
   HOCUS_MIN_CLIENT_SCHEMA,
-  HOCUS_ROOT_ALLOWLIST,
   HTTP_MUTATION_RATE_LIMIT_PER_MINUTE,
   MAX_AWARENESS_STATE_BYTES,
   MAX_DOC_SIZE_BYTES,
