@@ -25,9 +25,12 @@ since the previous tag.
   images whose bytes match their hash, and a blocked one as removed (410).
 - **Blocks hold against uploads in flight:** linking an upload re-checks
   the blocklist under the same lock, so a block that lands mid-upload
-  answers 451 and the file never comes back. `block-asset` keeps an
-  evidence copy in `quarantine/blocked/`, and blocked bytes no longer count
-  toward `MAX_ASSET_STORE_BYTES`.
+  answers 451 and the file never comes back. `block-asset` commits the
+  block before it copies and deletes the file, so a failed copy or a crash
+  leaves the hash blocked (a re-run finishes); it keeps an evidence copy in
+  `quarantine/blocked/`, and blocked bytes no longer count toward
+  `MAX_ASSET_STORE_BYTES`. `restore` rebuilds a blocked image's swept row
+  from that copy (still 410) and gives relinked rows a fresh sweep grace.
 - These alerts replace P4.4d-1b's separate asset alert counts (#338): the
   same three counts, through the share alerts and their webhook.
 - **Alerts** for image bytes uploaded (`SHARE_ALERT_ASSET_BYTES`, 1 GiB/h),

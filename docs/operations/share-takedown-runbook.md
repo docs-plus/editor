@@ -139,11 +139,15 @@ bun scripts/share-admin.ts block-asset <hex> --reason "report 12"
 - **Whether and how the operator may look at reported images is a legal
   question (image store Q3).** `--out` writes the files (folder 0700,
   files 0600) only when asked; follow the legal advice before opening them.
-- `block-asset` adds the hash to the blocklist, copies the file to
+- `block-asset` first commits the hash to the blocklist. From that moment
+  no share serves it (`410`) and no upload can put it back, even one still
+  streaming (`451` when it tries to link). Then it copies the file to
   `<dirname DB_PATH>/quarantine/blocked/<hex>.<ext>` (folder 0700, file
-  0600) as evidence, and deletes it from the serving path, all in one
-  transaction: an upload of the same bytes that is still streaming is
-  refused (`451`) when it tries to link, and never puts the file back.
+  0600) as evidence and deletes it from the serving path. **If the copy
+  fails** (full disk, permissions), the command says so and exits 1: the
+  file stays on disk but is never served; fix the folder and run the same
+  `block-asset` again to finish. A crash at any point leaves the hash
+  blocked.
   Every share that had the image keeps its link, so its readers get `410`
   and see "This image was removed by the server operator."; new uploads of
   the same bytes get `451` and count in the `blocked_hash_hits` alert.
@@ -153,13 +157,17 @@ bun scripts/share-admin.ts block-asset <hex> --reason "report 12"
   asset sweep only walks `assets/`, never `quarantine/`. The reason is one
   line (no newlines or tabs) of at most 200 characters: a report number,
   not the content. Log line: `share_asset_blocked_by_operator` with the
-  hash prefix and the number of shares.
+  hash prefix, the number of shares and `evidence_copy_failed`.
 - **The blocklist matches exact bytes only.** Any re-encode of the image
   gets past it; perceptual matching (PhotoDNA, Safer) needs vetted access
   and is part of the Gate 4 legal advice.
 - A blocked image no longer counts toward `MAX_ASSET_STORE_BYTES`: its
-  bytes are gone. Its row and links stay for good (the sweep keeps them,
-  since they are linked), so its readers keep getting `410`.
+  bytes are gone. While a share links it, its row stays and that share's
+  readers keep getting `410`. Once no live share links it (its shares
+  ended), the asset sweep may drop the row; `restore` then rebuilds it from
+  a verified copy (the share's quarantine copy or
+  `quarantine/blocked/`), without the file, so a restored share still
+  shows the image as removed (`410`).
 
 ## 5. Export evidence
 
