@@ -46,7 +46,11 @@ import {
   type RenameAnswer,
   type RenameRequest,
 } from "./rename-forwarding";
-import type { ConsentBroker, ShareHandlers } from "./share-handlers";
+import {
+  type ConsentBroker,
+  PROMPTED_LIBRARY_CHANNELS,
+  type ShareHandlers,
+} from "./share-handlers";
 import { REFUSED, TIMED_OUT, WindowWork, type WorkMeter } from "./window-work";
 
 /**
@@ -325,8 +329,13 @@ function createRawHandlers(
     (Object.keys(LIBRARY_OPS) as LibraryChannel[]).map((channel) => [
       channel,
       typed(channel, async (windowId, args) => {
-        const refused = await deps.beforeLibrary?.(windowId, channel, args);
-        if (refused) return refused;
+        // Only Trash and Delete may wait on a prompt. Any other call must
+        // not yield first, or a later call (a reset page's doc.open) could
+        // take its place in the window's queue.
+        if (deps.beforeLibrary && PROMPTED_LIBRARY_CHANNELS.has(channel)) {
+          const refused = await deps.beforeLibrary(windowId, channel, args);
+          if (refused) return refused;
+        }
         return budgeted(windowId, libraryCost(args), (meter) =>
           forward(() => call(LIBRARY_OPS[channel], args as never, meter)),
         );

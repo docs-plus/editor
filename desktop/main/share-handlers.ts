@@ -137,6 +137,17 @@ const fromShare = <T, U>(
 /** How long one Trash prompt's answer holds for the same request (its retries). */
 export const ANSWER_TTL_MS = 60_000;
 
+/**
+ * The library calls `beforeLibrary` may ask about (Trash and Delete). Every
+ * other call skips it and queues at once, in the order it arrived.
+ */
+export const PROMPTED_LIBRARY_CHANNELS: ReadonlySet<string> = new Set([
+  "index.trashDoc",
+  "index.purgeDoc",
+  "index.trashFolder",
+  "index.purgeFolder",
+]);
+
 export function createShareHandlers(deps: ShareHandlerDeps) {
   const log = deps.log ?? (() => {});
   const limiter = new FixedWindowLimiter(
