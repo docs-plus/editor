@@ -297,11 +297,13 @@ export async function documentFileWithImages(
 export type CopyKind = DownloadKind | "html";
 
 /**
- * The open document as a page that opens anywhere (P2.8+'s HTML export,
- * `documentToHtml`), each stored image inlined as a data URL, which the
- * page's own policy allows. Measured against the Download cap first; an
- * image the store no longer has keeps its `asset:` ref and counts as
- * missing.
+ * The open document as a page that opens anywhere: its own markup
+ * (`editor.getHTML()`, the editor's schema, as Markdown uses the editor's
+ * serializer) in P2.8+'s inert export page (`html-page.ts`, loaded here
+ * lazily and holding no schema, so this chunk never splits the editor's
+ * group), each stored image inlined as a data URL, which the page's own
+ * policy allows. Measured against the Download cap first; an image the
+ * store no longer has keeps its `asset:` ref and counts as missing.
  */
 async function htmlFileWithImages(
   editor: Editor,
@@ -309,7 +311,7 @@ async function htmlFileWithImages(
   scope: AssetScope | null,
 ): Promise<ImagesDownload> {
   const title = documentTitle(editor.state.doc);
-  const links = new Map<string, string>();
+  const images = new Map<string, string>();
   let missing = 0;
   if (scope && refs.length > 0) {
     const bytes = await measureImages(refs, scope);
@@ -318,13 +320,15 @@ async function htmlFileWithImages(
     for (const hexId of refs) {
       const image = await readImage(scope, hexId);
       if (image)
-        links.set(hexId, imageDataUrl(image.bytes, image.mime as AssetMime));
+        images.set(
+          `asset:sha256-${hexId}`,
+          imageDataUrl(image.bytes, image.mime as AssetMime),
+        );
       else missing += 1;
     }
   }
-  const { documentToHtml } = await import("@/lib/export/html-export");
-  const doc = links.size > 0 ? withImageLinks(editor, links) : editor.state.doc;
-  const page = documentToHtml(doc.toJSON() as JSONContent, title);
+  const { markupToHtmlPage } = await import("@/lib/export/html-page");
+  const page = markupToHtmlPage(editor.getHTML(), title, images);
   return {
     file: {
       name: fileName(title, { extension: "html" }),
@@ -426,9 +430,8 @@ function failed(editor: Editor, kind: DownloadKind): false {
  */
 export function downloadDocument(editor: Editor, kind: DownloadKind): boolean {
   const scope = assetScope(editor);
-  const refs = scope ? imageRefs(editor) : [];
-  if (scope && refs.length > 0) {
-    void documentFileWithImages(editor, kind, refs, scope)
+  if (scope && imageRefs(editor).length > 0) {
+    void documentCopy(editor, kind)
       .then((made) => {
         if (!made) throw new Error("No file");
         if ("tooLarge" in made)
@@ -440,6 +443,8 @@ export function downloadDocument(editor: Editor, kind: DownloadKind): boolean {
       .catch(() => failed(editor, kind));
     return true;
   }
+  // No stored images: made and saved at once, inside the click (the
+  // sandbox), through the same path.
   let file: DocumentFile | null = null;
   try {
     file = documentFile(editor, kind);
