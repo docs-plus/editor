@@ -6,14 +6,22 @@
  * The sandbox registers itself while it is mounted; the library never
  * does, so the Aa sheet shows the row only in the sandbox.
  */
+
+import { t } from "@/lib/i18n/t-core";
 import {
   libraryReceiveUrl,
   RECEIVE_WINDOW_NAME,
 } from "@/lib/library/copy-protocol";
 import { SITE_URL } from "@/lib/site-config";
 
-/** §5.1's popover copy. */
-export const PUBLIC_CHIP_COPY = `Everyone who visits ${new URL(SITE_URL).host} can see, edit and delete the documents here. For private documents, use My documents.`;
+/** §5.1's popover copy, in the interface language. */
+export function publicChipCopy(): string {
+  return t(
+    "tabs.place.explain",
+    "Everyone who visits {host} can see, edit and delete the documents here. For private documents, use My documents.",
+    { host: new URL(SITE_URL).host },
+  );
+}
 
 /** The open sandbox document, for "Copy to My documents" (§5.2). */
 export type SandboxCopy = { state: Uint8Array; title: string };

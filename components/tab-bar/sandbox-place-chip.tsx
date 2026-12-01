@@ -19,7 +19,7 @@ import { t } from "@/lib/i18n/t-core";
 import { ChevronDownIcon, UsersIcon } from "@/lib/icons";
 import {
   copyToLibrary,
-  PUBLIC_CHIP_COPY,
+  publicChipCopy,
   type SandboxCopy,
 } from "@/lib/library/sandbox-place";
 import { LIBRARY_PATH } from "@/lib/library/surface";
@@ -44,7 +44,7 @@ export function SandboxPlaceChip({
           <ChevronDownIcon aria-hidden="true" className="size-3 opacity-60" />
         </PopoverTrigger>
         <PopoverContent align="end" className="max-w-xs leading-snug">
-          <p>{PUBLIC_CHIP_COPY}</p>
+          <p>{publicChipCopy()}</p>
           {/* A full page load: the library is another place (§5.1). */}
           <div className="flex flex-wrap gap-2">
             <a
