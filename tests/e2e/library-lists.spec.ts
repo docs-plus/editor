@@ -240,6 +240,11 @@ test.describe("list views (P2.7b)", () => {
     await expect(
       page.getByText("No documents match “tag:travel”."),
     ).toBeVisible();
+    // Said once settled, politely; the empty state itself is not live.
+    await expect(
+      page.locator('.lib-list-head .sr-only[aria-live="polite"]'),
+    ).toHaveText("No documents match.");
+    await expect(page.locator('.lib-empty[role="status"]')).toHaveCount(0);
     await page.getByRole("button", { name: "Clear Filter" }).click();
     await expect(filter).toHaveValue("");
     await expect(filter).toBeFocused();

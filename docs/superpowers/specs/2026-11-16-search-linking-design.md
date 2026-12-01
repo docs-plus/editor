@@ -1153,7 +1153,7 @@ Grouped by source document. The `here#` count is excluded.
   - cmdk listbox, as UX §4.3. A row matched by a tag or folder has the accessible name "Q4 budget, tagged finance" or "Q4 budget, in Work › Q4".
   - Matches use `<mark>` plus bold, never colour alone (UX §8.5).
   - When results settle, a polite live region says "5 documents". It is not announced per keystroke.
-  - Operator chips are buttons with `aria-haspopup="listbox"` (organize review §739). *(As built in SR1: each chip is a list item with a "Remove filter tag:finance" button, the list filter's tag chip pattern; changing a chip in place, which `aria-haspopup` would announce, is not built. Owner decision.)*
+  - Operator chips are buttons with `aria-haspopup="listbox"` (organize review §739). *(As built in SR1: each chip is a list item with a "Remove filter tag:finance" button, the list filter's tag chip pattern; changing a chip in place, which `aria-haspopup` would announce, is not built. Pending owner decision.)*
   - Titles are `<bdi dir="auto">`.
 - **Document links in the editor.**
   - For a link that opens (resolves, `here#`) the icon has `aria-hidden`. For the other states it is `role="img"` with the §4.6 label ("In Trash", "Not available", "Not a valid link", "Needs a newer version") as its `aria-label`, so the state starts the link's accessible name and a screen reader says more than "link".
