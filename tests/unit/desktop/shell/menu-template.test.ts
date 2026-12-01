@@ -484,3 +484,31 @@ describe("File › Version History… (P4.8)", () => {
     ).toBe("Version history…");
   });
 });
+
+describe("File › Export All… (UX §5.4)", () => {
+  test("is there when main offers it, and asks main", () => {
+    let exports = 0;
+    const template = buildMenuTemplate({
+      platform: "darwin",
+      state: {},
+      send: () => undefined,
+      newWindow: () => undefined,
+      openHelp: () => undefined,
+      openWhatsNew: () => undefined,
+      reportProblem: () => undefined,
+      showAbout: () => undefined,
+      openSettings: () => undefined,
+      checkForUpdates: () => undefined,
+      restartToUpdate: () => undefined,
+      updateReady: false,
+      exportAll: () => {
+        exports += 1;
+      },
+    });
+    const item = byId(template, "export.all");
+    expect(item?.label).toBe("Export All…");
+    click(item);
+    expect(exports).toBe(1);
+    expect(byId(build("darwin").template, "export.all")).toBeUndefined();
+  });
+});

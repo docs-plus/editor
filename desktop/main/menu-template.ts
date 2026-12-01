@@ -57,6 +57,8 @@ export type MenuDeps = {
   updateReady: boolean;
   /** Live sharing is on in this build (P4.5): File › Open Link… shows. */
   sharing?: boolean;
+  /** File › Export All… (UX §5.4): main's picker over the focused window. */
+  exportAll?: () => void;
 };
 
 const WIDTH_LABELS: Record<MenuPageWidth, string> = {
@@ -179,6 +181,15 @@ export function buildMenuTemplate(
         enabled: state.canImport === true,
       }),
       ...(deps.sharing ? [item("Open Link…", "openLink")] : []),
+      ...(deps.exportAll
+        ? [
+            {
+              label: mac ? "Export All…" : "Export all…",
+              id: "export.all",
+              click: () => deps.exportAll?.(),
+            },
+          ]
+        : []),
       separator,
       // P4.8: the document on screen's versions.
       item(mac ? "Version History…" : "Version history…", "doc.versions", {

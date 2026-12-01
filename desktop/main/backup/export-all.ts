@@ -30,6 +30,8 @@ import { childPath, exportFolderName, exportStem } from "./names";
 export type ExportOutcome = "done" | "cancelled" | "failed";
 
 export type ExportState = {
+  /** Which export this is (a new one each start), so a follower can stop. */
+  id: number;
   running: boolean;
   done: number;
   total: number;
@@ -71,6 +73,7 @@ export type ExportAll = ReturnType<typeof createExportAll>;
 
 export function createExportAll(deps: ExportAllDeps) {
   let state: ExportState = {
+    id: 0,
     running: false,
     done: 0,
     total: 0,
@@ -212,7 +215,14 @@ export function createExportAll(deps: ExportAllDeps) {
     start(parent: string): boolean {
       if (state.running) return false;
       cancelled = false;
-      state = { running: true, done: 0, total: 0, folder: null, result: null };
+      state = {
+        id: state.id + 1,
+        running: true,
+        done: 0,
+        total: 0,
+        folder: null,
+        result: null,
+      };
       void run(parent);
       return true;
     },

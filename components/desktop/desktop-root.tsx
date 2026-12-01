@@ -71,6 +71,13 @@ export function bridgeChrome(bridge: TinydocyBridge): WindowChrome {
       };
     },
     onBackupsPill: (listener) => bridge.on("app.backupsPill", () => listener()),
+    onExportProgress: (listener) => bridge.on("app.exportProgress", listener),
+    cancelExport: () => {
+      void bridge.invoke("app.exportCancel", {});
+    },
+    showExport: () => {
+      void bridge.invoke("app.showExport", {});
+    },
     popupMenu: (x, y) => {
       void bridge.invoke("app.popupMenu", {
         x: Math.max(0, x),

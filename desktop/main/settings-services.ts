@@ -28,6 +28,33 @@ import type { PrefsStore } from "./prefs-store";
 /** The daily snapshots' folder inside the library (`DAILY_DIR`). */
 const SNAPSHOTS_DIR = "daily";
 
+/**
+ * Export all… from Settings or File › Export All… (UX §5.4): main's own
+ * folder picker, the same refusals as the backup folder (the library, a
+ * folder around it, a disk root), then the export in the background.
+ */
+export async function startExportAll(deps: {
+  exports: ExportAll;
+  libraryDir: string;
+  pick: () => Promise<string | null>;
+  log: (event: string) => void;
+}): Promise<{ started: boolean; problem: "library" | "root" | null }> {
+  if (deps.exports.status().running) return { started: false, problem: null };
+  const parent = await deps.pick();
+  if (parent === null) return { started: false, problem: null };
+  const problem =
+    backupFolderProblem(realPath(parent), realPath(deps.libraryDir)) ??
+    backupFolderProblem(parent, deps.libraryDir);
+  if (problem) {
+    deps.log("export_folder_refused");
+    return {
+      started: false,
+      problem: problem === "library" ? "library" : "root",
+    };
+  }
+  return { started: deps.exports.start(parent), problem: null };
+}
+
 /** A path's real path, or the path itself when it can't be resolved. */
 function realPath(path: string): string {
   try {
@@ -159,23 +186,13 @@ export function createSettingsServices(deps: {
         restoring = false;
       }
     },
-    exportAll: async () => {
-      if (deps.exports.status().running)
-        return { started: false, problem: null };
-      const parent = await deps.pickExportFolder();
-      if (parent === null) return { started: false, problem: null };
-      const problem =
-        backupFolderProblem(realPath(parent), realPath(deps.libraryDir())) ??
-        backupFolderProblem(parent, deps.libraryDir());
-      if (problem) {
-        deps.log("export_folder_refused");
-        return {
-          started: false,
-          problem: problem === "library" ? "library" : "root",
-        };
-      }
-      return { started: deps.exports.start(parent), problem: null };
-    },
+    exportAll: () =>
+      startExportAll({
+        exports: deps.exports,
+        libraryDir: deps.libraryDir(),
+        pick: deps.pickExportFolder,
+        log: deps.log,
+      }),
     exportStatus: () => {
       const state = deps.exports.status();
       return {

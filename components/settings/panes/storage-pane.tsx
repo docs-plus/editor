@@ -15,6 +15,8 @@ import {
   BACKUP_PROBLEM_REASONS,
   backupTime,
   dayLabel,
+  documents,
+  exportLine,
   revealLabel,
 } from "@/components/desktop/file-words";
 import { Button } from "@/components/ui/button";
@@ -95,8 +97,6 @@ const FAILURE_WORDS: Record<RestoreFailure, string> = {
   too_large: "too large",
 };
 
-const documents = (n: number) => `${n} document${n === 1 ? "" : "s"}`;
-
 /**
  * What Restore from backup… did (UX §5.1's reinstall copy). Never the
  * words of a single document's Restore This Version (UX §5.5).
@@ -153,34 +153,6 @@ export function heldNote(held: number): string | null {
       ? "1 document is gone from the library, but its backup files were kept in place"
       : `${held} documents are gone from the library, but their backup files were kept in place`;
   return `${files} because many went at once. TinyDocy moves them to Deleted after a day if nothing else goes missing.`;
-}
-
-/** Export all's progress or result line (UX §5.4). */
-export function exportLine(status: ExportStatus): string | null {
-  if (status.running)
-    return status.total === 0
-      ? "Preparing the export…"
-      : `Exporting ${status.done} of ${status.total}…`;
-  const result = status.result;
-  if (!result) return null;
-  const where = status.folder ?? "the folder you chose";
-  if (result.outcome === "failed")
-    return `Couldn't export to ${where}. Reason: ${BACKUP_PROBLEM_REASONS[result.problem ?? "unavailable"]}`;
-  if (result.outcome === "cancelled")
-    return `Export stopped. ${result.exported} of ${documents(result.total)} were exported to ${where}.`;
-  const markdown =
-    result.markdownFailed > 0
-      ? ` ${documents(result.markdownFailed)} couldn't be written as Markdown; ${result.markdownFailed === 1 ? "its .tinydoc file is" : "their .tinydoc files are"} there.`
-      : "";
-  const failed =
-    result.failed > 0
-      ? ` ${documents(result.failed)} couldn't be written at all.`
-      : "";
-  const skipped =
-    result.skipped > 0
-      ? ` ${documents(result.skipped)} ${result.skipped === 1 ? "was" : "were"} deleted while exporting.`
-      : "";
-  return `Exported ${documents(result.exported)} to ${where}.${markdown}${failed}${skipped}`;
 }
 
 /** Polls a running export at this interval (determinate progress). */

@@ -688,3 +688,113 @@ test("Show in Finder reveals a document's backup, making it first; failing backu
       "“Reveal me” has no backup file yet. Backups aren't being written right now.",
     ]);
 });
+
+test("File › Export All… shows its progress in the window's pill, then a summary", async () => {
+  current = await launch();
+  const launched = current;
+  const doc = await documentWindow(launched);
+  await write(doc, "Menu export", "From the File menu.");
+  await createDocs(doc, 600);
+  const parent = mkdtempSync(join(tmpdir(), "tinydocy-menu-export-"));
+  const exportFromMenu = async () => {
+    await stubFolder(launched.app, parent);
+    await launched.app.evaluate(({ Menu }) => {
+      Menu.getApplicationMenu()?.getMenuItemById("export.all")?.click();
+    });
+  };
+
+  // A long export: the pill shows determinate progress and Cancel.
+  await exportFromMenu();
+  const pill = doc.locator("[data-export-pill]");
+  await expect(pill).toBeVisible({ timeout: 10_000 });
+  await expect(pill).toContainText(/Exporting \d+ of 601…/);
+  // A second File › Export All… meanwhile says one is running.
+  await launched.app.evaluate(({ dialog, Menu }) => {
+    const g = globalThis as { __running?: string[] };
+    g.__running = [];
+    dialog.showMessageBox = (async (...args: unknown[]) => {
+      g.__running?.push((args.at(-1) as { message: string }).message);
+      return { response: 0, checkboxChecked: false };
+    }) as typeof dialog.showMessageBox;
+    Menu.getApplicationMenu()?.getMenuItemById("export.all")?.click();
+  });
+  await expect
+    .poll(() =>
+      launched.app.evaluate(
+        () => (globalThis as { __running?: string[] }).__running ?? [],
+      ),
+    )
+    .toEqual(["An export is already running."]);
+  await expect(
+    pill.getByRole("progressbar", { name: "Export all" }),
+  ).toBeVisible();
+  await expect(doc.locator("[data-status-pill]")).toHaveCount(0);
+  await shot(doc, "export-pill-light");
+  await doc.evaluate(async () => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    await t.invoke("prefs.set", { appearance: "dark" });
+  });
+  await expect(doc.locator("html")).toHaveClass(/dark/);
+  await shot(doc, "export-pill-dark");
+  await launched.app.evaluate(({ BrowserWindow }) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.setMinimumSize(300, 400);
+      window.setSize(390, 844);
+    }
+  });
+  await expect
+    .poll(() => doc.evaluate(() => window.innerWidth))
+    .toBeLessThanOrEqual(390);
+  await shot(doc, "export-pill-dark-390");
+  await launched.app.evaluate(({ BrowserWindow }) => {
+    for (const window of BrowserWindow.getAllWindows())
+      window.setSize(1280, 820);
+  });
+  await doc.evaluate(async () => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    await t.invoke("prefs.set", { appearance: "light" });
+  });
+  await pill.getByRole("button", { name: "Cancel export" }).click();
+  await expect(pill).toBeHidden({ timeout: 30_000 });
+  await expect(
+    doc
+      .locator("[data-status-pill]")
+      .getByText(/^Export stopped\. \d+ of 601 documents were exported to /),
+  ).toBeVisible();
+
+  // Trash all but one, so the next export finishes at once.
+  await doc.evaluate(async () => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    const answer = await t.invoke("index.sidebar", {});
+    const docs = (answer.value as { docs: { id: string; title: string }[] })
+      .docs;
+    for (const entry of docs)
+      if (entry.title !== "Menu export")
+        for (;;) {
+          const trashed = await t.invoke("index.trashDoc", { id: entry.id });
+          if (trashed.ok || trashed.error?.code !== "rate_limited") break;
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+  });
+  await exportFromMenu();
+  const summary = doc
+    .locator("[data-status-pill]")
+    .getByText(/^Exported 1 document to .*\(2\)\.$/);
+  await expect(summary).toBeVisible({ timeout: 30_000 });
+  await shot(doc, "export-pill-summary-light");
+  await doc
+    .locator("[data-status-pill]")
+    .getByRole("button", { name: /^Show in / })
+    .click();
+  await expect
+    .poll(async () =>
+      (await diagnostics(launched.app)).some(
+        (event) => event.event === "reveal" && event.target === "export_all",
+      ),
+    )
+    .toBe(true);
+  const second = readdirSync(parent).find((name) => name.endsWith("(2)"));
+  expect(readdirSync(join(parent, second as string))).toContain(
+    "Menu export.md",
+  );
+});

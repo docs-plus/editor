@@ -79,7 +79,7 @@ import { fetchImageBytes, REMOTE_IMAGE_TIMEOUT_MS } from "./remote-image-net";
 import { limitFetches, RemoteImageGrants } from "./remote-image-route";
 import { createSealer } from "./secret-sealer";
 import { hardenSession, openExternally } from "./session-hardening";
-import { createSettingsServices } from "./settings-services";
+import { createSettingsServices, startExportAll } from "./settings-services";
 import { SettingsWindow } from "./settings-window";
 import { resolveShareEndpoint } from "./share-endpoint";
 import { ConsentBroker, createShareHandlers } from "./share-handlers";
@@ -432,7 +432,89 @@ function start(): void {
     updateReady: () => updates?.ready() ?? false,
     openWhatsNew: () => whatsNewWindow.open(),
     sharing: SHARING,
+    exportAll: (window) => void exportFromMenu(window),
   });
+
+  /** Export all's folder picker (UX §5.4), over `parent` when there is one. */
+  const pickExportFolder = async (parent: BrowserWindow | null) => {
+    const options: Electron.OpenDialogOptions = {
+      title: "Export All",
+      buttonLabel: "Export",
+      defaultPath: app.getPath("desktop"),
+      properties: ["openDirectory", "createDirectory"],
+    };
+    const result =
+      parent && !parent.isDestroyed()
+        ? await dialog.showOpenDialog(parent, options)
+        : await dialog.showOpenDialog(options);
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  };
+
+  /**
+   * File › Export All… (UX §5.4): the picker over the window the menu acts
+   * on, then progress to that window's pill until the export ends.
+   */
+  const exportFromMenu = async (window: BrowserWindow | null) => {
+    const target = window && windows.isOurs(window.id) ? window : null;
+    if (exportAll.status().running) {
+      // One export at a time: say so rather than do nothing.
+      const options: Electron.MessageBoxOptions = {
+        type: "info",
+        message: "An export is already running.",
+        detail:
+          "Its progress shows in the window or in Settings where it started.",
+        buttons: ["OK"],
+      };
+      if (target) await dialog.showMessageBox(target, options);
+      else await dialog.showMessageBox(options);
+      return;
+    }
+    const started = await startExportAll({
+      exports: exportAll,
+      libraryDir: libraryDir(),
+      pick: () => pickExportFolder(target),
+      log: (event) => diagnostics.log(event),
+    });
+    if (started.problem) {
+      const options: Electron.MessageBoxOptions = {
+        type: "info",
+        message:
+          started.problem === "library"
+            ? "Choose a folder outside TinyDocy's library."
+            : "Choose a folder inside another folder, not the top of a disk.",
+        buttons: ["OK"],
+      };
+      if (target) await dialog.showMessageBox(target, options);
+      else await dialog.showMessageBox(options);
+      return;
+    }
+    if (started.started && target) followExport(target.id);
+  };
+
+  /** The window File › Export All… started the running export from. */
+  let exportWindowId: number | null = null;
+
+  /**
+   * Sends this export's progress to one window, 4 times a second, then its
+   * result; stops when that export ends or another one starts.
+   */
+  const followExport = (windowId: number) => {
+    const exportId = exportAll.status().id;
+    exportWindowId = windowId;
+    const send = () => {
+      const { id, ...state } = exportAll.status();
+      if (id !== exportId) return false;
+      windows.get(windowId)?.webContents.send("app.exportProgress", {
+        ...state,
+        folder: state.folder === null ? null : displayPath(state.folder),
+      });
+      return state.running;
+    };
+    send();
+    const timer = setInterval(() => {
+      if (!send() || !windows.get(windowId)) clearInterval(timer);
+    }, 250);
+  };
 
   const files = createFileOps(
     electronFileOpsDeps(
@@ -562,20 +644,7 @@ function start(): void {
         return result.canceled ? null : result.filePaths;
       },
       exports: exportAll,
-      pickExportFolder: async () => {
-        const options: Electron.OpenDialogOptions = {
-          title: "Export All",
-          buttonLabel: "Export",
-          defaultPath: app.getPath("desktop"),
-          properties: ["openDirectory", "createDirectory"],
-        };
-        const parent = settingsWindow.get();
-        const result =
-          parent && !parent.isDestroyed()
-            ? await dialog.showOpenDialog(parent, options)
-            : await dialog.showOpenDialog(options);
-        return result.canceled ? null : (result.filePaths[0] ?? null);
-      },
+      pickExportFolder: () => pickExportFolder(settingsWindow.get()),
       restore: (paths) =>
         restoreFromBackup(paths, {
           fs: nodeFileOpsFs,
@@ -630,6 +699,20 @@ function start(): void {
     ...(testHooks?.notesVersions
       ? { notesVersions: () => testHooks?.notesVersions ?? [] }
       : {}),
+    // Only the window the export was started from (File › Export All…).
+    windowExport: {
+      cancel: (windowId) => {
+        if (windowId === exportWindowId) exportAll.cancel();
+      },
+      show: async (windowId) => {
+        if (windowId !== exportWindowId) return false;
+        const { folder } = exportAll.status();
+        if (!folder) return false;
+        diagnostics.log("reveal", { target: "export_all" });
+        if (!testHooks?.externalOpenLogOnly) shell.showItemInFolder(folder);
+        return true;
+      },
+    },
     backupHealth,
     revealBackup: async (windowId, docId) => {
       const found = await backups.mirrorDoc(docId);

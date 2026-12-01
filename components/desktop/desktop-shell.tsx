@@ -80,6 +80,7 @@ import { DesktopLinkedFrom } from "./desktop-linked-from";
 import type { DesktopLinks } from "./desktop-links";
 import { DesktopTitlebar } from "./desktop-titlebar";
 import { DocPageFrame } from "./doc-page-frame";
+import { ExportPill } from "./export-pill";
 import type { ImportProblem } from "./file-actions";
 import { revealLabel } from "./file-words";
 import {
@@ -1469,6 +1470,7 @@ function ShellLayout({
         // same pill here (Undo after a move or a trash).
         <StatusPill placement="shell" />
       )}
+      <ExportPill chrome={chrome} />
     </div>
   );
 }

@@ -14,7 +14,7 @@
 import type { Editor, TiptapEditorHTMLElement } from "@tiptap/core";
 
 import { openShortcutSheet } from "@/components/shortcut-sheet/open-shortcut-sheet";
-import type { BackupHealth } from "@/desktop/shared/ipc-contract";
+import type { BackupHealth, ExportStatus } from "@/desktop/shared/ipc-contract";
 import type {
   MenuIntent,
   MenuPageFont,
@@ -60,6 +60,12 @@ export interface WindowChrome {
   onBackupHealth?(listener: (health: BackupHealth | null) => void): () => void;
   /** Main picked this window for the once-a-day "Backups aren't being written" pill. */
   onBackupsPill?(listener: () => void): () => void;
+  /** File › Export All… from this window: its progress, then its result. */
+  onExportProgress?(listener: (status: ExportStatus) => void): () => void;
+  /** Stops this window's Export All between documents. */
+  cancelExport?(): void;
+  /** Shows the finished export's folder in the file manager. */
+  showExport?(): void;
   /** Windows: pops the application menu at a point in the window. */
   popupMenu(x: number, y: number): void;
 }
