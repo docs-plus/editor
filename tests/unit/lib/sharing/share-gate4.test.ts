@@ -49,6 +49,10 @@ describe("parseEnvInt", () => {
     expect(parseEnvInt("1e3", 7, 0)).toBe(7);
     expect(parseEnvInt("12.5", 7, 0)).toBe(7);
     expect(parseEnvInt("-1", 7, 0)).toBe(7);
+    // Too large to hold exactly: refused and logged, never rounded.
+    warnings.length = 0;
+    expect(parseEnvInt("99999999999999999999", 7, 0)).toBe(7);
+    expect(JSON.parse(warnings[0])).toMatchObject({ event: "env_int_invalid" });
     expect(parseEnvInt(undefined, 7, 0)).toBe(7);
     spy.mockRestore();
   });
@@ -230,6 +234,35 @@ describe("abuse log limiter", () => {
     // The new address got its own line, not `overflow`.
     expect(lines.at(-1)).toEqual(["x", { ip: "10.0.1.1" }]);
     expect(limiter.size()).toBe(1);
+  });
+
+  it("never puts one caller's address on a shared key's summary", () => {
+    let now = 0;
+    const lines: [string, Record<string, unknown>][] = [];
+    const limiter = createAbuseLogLimiter({
+      windowMs: 60_000,
+      maxKeys: 1,
+      now: () => now,
+      write: (event, payload) => lines.push([event, payload]),
+    });
+    limiter.log(
+      "g",
+      "global",
+      { ip: "10.0.0.1", origin: "a" },
+      { shared: true },
+    );
+    limiter.log("g", "global", { ip: "10.0.0.2" }, { shared: true });
+    // The table is full: these two share `overflow`.
+    limiter.log("o", "10.0.0.3", { ip: "10.0.0.3" });
+    limiter.log("o", "10.0.0.4", { ip: "10.0.0.4" });
+    now = 61_000;
+    lines.length = 0;
+    limiter.log("z", "10.0.0.9", { ip: "10.0.0.9" });
+    const summaries = lines.filter(([, payload]) => payload.summary);
+    expect(summaries).toEqual([
+      ["g", { key: "global", suppressed: 1, summary: true }],
+      ["o", { key: "overflow", suppressed: 1, summary: true }],
+    ]);
   });
 
   it("folds keys past maxKeys into one overflow key", () => {
