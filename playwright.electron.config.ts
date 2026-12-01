@@ -15,9 +15,13 @@ import { QUARANTINE_TAG } from "./tests/quarantine";
  */
 export default defineConfig({
   testDir: "tests/electron",
-  // Flake quarantine (tests/TESTING.md): run a quarantined Electron spec by
-  // hand with `--grep @quarantine --grep-invert '^$'`.
-  grepInvert: new RegExp(QUARANTINE_TAG),
+  // Flake quarantine (tests/TESTING.md): Electron specs can't be
+  // quarantined (no job runs them), but the tag is still skipped here.
+  // `QUARANTINE_LIST=1` lifts it, for the policy test's listing.
+  grepInvert:
+    process.env.QUARANTINE_LIST === "1"
+      ? undefined
+      : new RegExp(QUARANTINE_TAG),
   timeout: 120_000,
   workers: 1,
   fullyParallel: false,

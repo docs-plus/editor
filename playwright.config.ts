@@ -24,6 +24,14 @@ const BROWSER_SUITE_IGNORE = [
 // Flake quarantine (tests/TESTING.md, "Flake policy"): every project but
 // `quarantine` skips tests tagged @quarantine; only that one runs them.
 const QUARANTINED = new RegExp(QUARANTINE_TAG);
+/**
+ * `QUARANTINE_LIST=1` lifts the filter from every project, so
+ * `--list --grep @quarantine` finds every quarantined test (the policy
+ * test does). A CLI `--grep-invert` can't: a project's own grepInvert
+ * still applies.
+ */
+const GATE_FILTER =
+  process.env.QUARANTINE_LIST === "1" ? undefined : QUARANTINED;
 
 export default defineConfig({
   testDir: "tests/e2e",
@@ -40,7 +48,7 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      grepInvert: QUARANTINED,
+      grepInvert: GATE_FILTER,
       testMatch: ["**/*.spec.ts"],
       testIgnore: BROWSER_SUITE_IGNORE,
       use: {
@@ -54,7 +62,7 @@ export default defineConfig({
       // surfaces; tests that drive Chromium's DevTools protocol (heap and
       // listener counts, raw touch events, CPU throttling) skip here.
       name: "webkit",
-      grepInvert: QUARANTINED,
+      grepInvert: GATE_FILTER,
       testMatch: [
         "**/toolbar*.spec.ts",
         "**/selection-bubble.spec.ts",
@@ -82,7 +90,7 @@ export default defineConfig({
       // DevTools protocol or need forced colours or clipboard permissions
       // skip here, each with its reason.
       name: "firefox",
-      grepInvert: QUARANTINED,
+      grepInvert: GATE_FILTER,
       testMatch: ["**/*.spec.ts"],
       // The phone bar's specs emulate a phone (`isMobile`, a meta viewport),
       // which Playwright's Firefox cannot: phones run on Chromium and WebKit.
@@ -101,7 +109,7 @@ export default defineConfig({
       // chromium suite (when both are selected), on one worker. Run it by
       // itself with `--project=perf --no-deps`.
       name: "perf",
-      grepInvert: QUARANTINED,
+      grepInvert: GATE_FILTER,
       testMatch: [
         "**/performance.spec.ts",
         "**/toolbar-perf.spec.ts",
@@ -120,7 +128,7 @@ export default defineConfig({
     {
       // Needs a production build: `bun run build && PORT=3847 bun run start`.
       name: "pwa",
-      grepInvert: QUARANTINED,
+      grepInvert: GATE_FILTER,
       testMatch: ["**/pwa-offline.spec.ts"],
       workers: 1,
       use: {
@@ -133,7 +141,7 @@ export default defineConfig({
       // Needs a desktop-flag production build (NEXT_PUBLIC_APP_TARGET=desktop);
       // see the spec's header.
       name: "desktop",
-      grepInvert: QUARANTINED,
+      grepInvert: GATE_FILTER,
       testMatch: ["**/desktop-seams.spec.ts"],
       use: {
         browserName: "chromium",
@@ -145,7 +153,7 @@ export default defineConfig({
       // The desktop renderer over the dev bridge, no Hocus (architecture
       // §11): needs a desktop-target dev server; see tests/TESTING.md.
       name: "local",
-      grepInvert: QUARANTINED,
+      grepInvert: GATE_FILTER,
       testMatch: ["**/local/*.spec.ts"],
       use: {
         browserName: "chromium",
@@ -157,7 +165,7 @@ export default defineConfig({
       // The shared library UI (components/library) on its Bun harness, with
       // no Next.js or Hocus: `bun tests/harness/library/serve.ts` first.
       name: "library",
-      grepInvert: QUARANTINED,
+      grepInvert: GATE_FILTER,
       testMatch: [
         "**/library-sidebar.spec.ts",
         "**/library-links*.spec.ts",
@@ -183,14 +191,14 @@ export default defineConfig({
     },
     {
       name: "soak",
-      grepInvert: QUARANTINED,
+      grepInvert: GATE_FILTER,
       testMatch: ["**/soak.spec.ts", "**/soak-collab.spec.ts"],
       use: { browserName: "chromium" },
       timeout: 2_400_000,
     },
     {
       name: "yjs-soak",
-      grepInvert: QUARANTINED,
+      grepInvert: GATE_FILTER,
       testMatch: ["**/yjs-soak/**"],
       use: { browserName: "chromium" },
       timeout: 900_000,

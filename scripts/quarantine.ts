@@ -74,20 +74,33 @@ const ISSUE = /^(#\d+|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+)$/;
 const neverQuarantined = (spec: string) =>
   NEVER_QUARANTINE.paths.some((prefix) => spec.startsWith(prefix));
 
+/** One test Playwright lists for `--grep @quarantine` (tag or title). */
+export type TaggedTest = {
+  /** The spec file, from the repository root. */
+  spec: string;
+  /** Its describe titles, outermost first, then its own title. */
+  titles: string[];
+};
+
+const covers = (entry: QuarantineEntry, test: TaggedTest) =>
+  entry.spec === test.spec && test.titles.includes(entry.title);
+
 /**
  * What breaks the quarantine rules (tests/TESTING.md, "Flake policy"), or
- * nothing. `source(path)` reads a spec file (null if missing); `tagged`
- * lists the spec files that contain the tag.
+ * nothing. `tagged` is every test Playwright selects for `@quarantine`
+ * (by tag, by the constant or by its title), across every config;
+ * `runsInQuarantine(spec)` says whether the `quarantine` project runs that
+ * spec (one it can't run would run nowhere once quarantined).
  */
 export function quarantineProblems(
   entries: readonly QuarantineEntry[],
-  source: (path: string) => string | null,
-  tagged: readonly string[],
+  tagged: readonly TaggedTest[],
+  runsInQuarantine: (spec: string) => boolean,
 ): string[] {
   const problems: string[] = [];
-  if (entries.length > MAX_QUARANTINED)
+  if (tagged.length > MAX_QUARANTINED)
     problems.push(
-      `${entries.length} tests quarantined; at most ${MAX_QUARANTINED}.`,
+      `${tagged.length} tests quarantined; at most ${MAX_QUARANTINED}.`,
     );
   for (const entry of entries) {
     const name = `${entry.spec} "${entry.title}"`;
@@ -107,23 +120,27 @@ export function quarantineProblems(
       NEVER_QUARANTINE.title.test(entry.title)
     )
       problems.push(`${name}: on the never-quarantine list.`);
-    const text = source(entry.spec);
-    if (text === null) problems.push(`${name}: no such spec file.`);
-    else {
-      if (!text.includes(QUARANTINE_TAG))
-        problems.push(`${name}: the spec doesn't tag it ${QUARANTINE_TAG}.`);
-      if (!text.includes(entry.title))
-        problems.push(`${name}: no test or describe has this title.`);
-    }
-  }
-  for (const spec of tagged) {
-    if (neverQuarantined(spec))
+    if (!tagged.some((test) => covers(entry, test)))
       problems.push(
-        `${spec}: tagged ${QUARANTINE_TAG} but on the never-quarantine list.`,
+        `${name}: no test with this title is tagged ${QUARANTINE_TAG}.`,
       );
-    else if (!entries.some((entry) => entry.spec === spec))
+  }
+  for (const test of tagged) {
+    const name = `${test.spec} "${test.titles.join(" > ")}"`;
+    if (
+      neverQuarantined(test.spec) ||
+      test.titles.some((title) => NEVER_QUARANTINE.title.test(title))
+    )
       problems.push(
-        `${spec}: tagged ${QUARANTINE_TAG} without an entry in tests/quarantine.ts.`,
+        `${name}: tagged ${QUARANTINE_TAG} but on the never-quarantine list.`,
+      );
+    else if (!runsInQuarantine(test.spec))
+      problems.push(
+        `${name}: tagged ${QUARANTINE_TAG}, but the quarantine project doesn't run this spec, so it would run nowhere. Fix it or mark it fixme instead.`,
+      );
+    else if (!entries.some((entry) => covers(entry, test)))
+      problems.push(
+        `${name}: tagged ${QUARANTINE_TAG} without an entry in tests/quarantine.ts.`,
       );
   }
   return problems;
