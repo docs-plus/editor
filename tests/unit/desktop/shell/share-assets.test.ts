@@ -37,6 +37,8 @@ const SERVER = "wss://ws.share.test";
 const SHARE = "0b0c5f0e-6a4b-4c1d-9e2f-3a4b5c6d7e8f";
 const EDIT = "edit-token";
 const VIEW = "view-token";
+const SHARE_B = "1c1d6f1f-7b5c-4d2e-8f30-4b5c6d7e8f90";
+const EDIT_B = "edit-token-b";
 
 let temp: ReturnType<typeof createTempDir>;
 let library: Library;
@@ -53,6 +55,7 @@ beforeEach(() => {
     new Map([
       [EDIT, { shareId: SHARE, role: "edit" as const }],
       [VIEW, { shareId: SHARE, role: "view" as const }],
+      [EDIT_B, { shareId: SHARE_B, role: "edit" as const }],
     ]),
   );
   docId = library.createDoc().id;
@@ -60,6 +63,7 @@ beforeEach(() => {
   progress = [];
   inFlight = 0;
   peak = 0;
+  sleeps = [];
 });
 afterEach(() => {
   library.shutdown();
@@ -92,37 +96,49 @@ function share(status: "pending" | "live" | "view_only" | "ended" = "live") {
   });
 }
 
-function assets(role: "edit" | "view" = "edit", offline = false) {
+let sleeps: number[] = [];
+
+function assets(
+  role: "edit" | "view" = "edit",
+  offline = false,
+  shares: Record<string, { shareId: string; token: string }> = {},
+) {
   return createShareAssets({
     fetch: async (url, init) => {
       if (offline) throw new TypeError("net::ERR_INTERNET_DISCONNECTED");
-      inFlight += 1;
-      peak = Math.max(peak, inFlight);
+      const put = init.method === "PUT";
+      if (put) {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+      }
       try {
-        await new Promise((resolve) => setTimeout(resolve, 1));
+        await new Promise((resolve) => setTimeout(resolve, 2));
         return await server.handle(new Request(url, init));
       } finally {
-        inFlight -= 1;
+        if (put) inFlight -= 1;
       }
     },
     call,
-    connection: async () => ({
+    connection: async (doc) => ({
       ok: true as const,
       value: {
         server: SERVER,
-        documentName: `share:${SHARE}`,
+        documentName: `share:${shares[doc]?.shareId ?? SHARE}`,
         role,
-        token: role === "edit" ? EDIT : VIEW,
+        token: shares[doc]?.token ?? (role === "edit" ? EDIT : VIEW),
       } satisfies ShareConnection,
     }),
     onProgress: (_doc, done, total) => progress.push([done, total]),
+    sleep: async (ms) => {
+      sleeps.push(ms);
+    },
   });
 }
 
-async function storeImage(n: number): Promise<string> {
+async function storeImage(n: number, doc = docId): Promise<string> {
   const bytes = contractImage(n);
   return library.putAsset(TEST_OWNER, {
-    docId,
+    docId: doc,
     bytes,
     mime: "image/png",
     hex: await sha256Hex(bytes),
@@ -133,7 +149,7 @@ async function storeImage(n: number): Promise<string> {
 describe("upload", () => {
   test("uploads what the share lacks, two at a time, with progress", async () => {
     share("pending");
-    const hexes = await Promise.all([1, 2, 3, 4, 5].map(storeImage));
+    const hexes = await Promise.all([1, 2, 3, 4, 5].map((n) => storeImage(n)));
     // Someone else already linked one.
     server.seed(SHARE, hexes[0] as string, contractImage(1));
     const report = await assets().upload(docId, hexes);
@@ -165,7 +181,7 @@ describe("upload", () => {
 
   test("a full share stops at the quota and says which", async () => {
     share("pending");
-    const hexes = await Promise.all([1, 2, 3].map(storeImage));
+    const hexes = await Promise.all([1, 2, 3].map((n) => storeImage(n)));
     server.maxShareAssets = 1;
     const report = await assets().upload(docId, hexes);
     expect(report.refused).toBe("asset_quota");
@@ -198,7 +214,7 @@ describe("upload", () => {
 
   test("runs one upload per document at a time", async () => {
     share();
-    const hexes = await Promise.all([1, 2].map(storeImage));
+    const hexes = await Promise.all([1, 2].map((n) => storeImage(n)));
     const shares = assets();
     const [a, b] = await Promise.all([
       shares.upload(docId, hexes),
@@ -206,6 +222,78 @@ describe("upload", () => {
     ]);
     expect(a.uploaded + b.uploaded).toBe(2);
     expect(server.log.filter((line) => line.startsWith("PUT"))).toHaveLength(2);
+  });
+});
+
+describe("review fixes (#343)", () => {
+  test("a recheck uploads again an image the server dropped; an edit's reconcile trusts share_blobs", async () => {
+    share();
+    const hex = await storeImage(11);
+    expect((await assets().upload(docId, [hex])).uploaded).toBe(1);
+    // The server's sweep drops it; undo brought the image back.
+    server.forget(SHARE, hex);
+    expect((await assets().upload(docId, [hex])).total).toBe(0);
+    expect(server.linked(SHARE)).toEqual([]);
+    expect(
+      await assets().upload(docId, [hex], { recheck: true }),
+    ).toMatchObject({ total: 1, uploaded: 1, refused: null });
+    expect(server.linked(SHARE)).toEqual([hex]);
+  });
+
+  test("uploads share two slots across every document", async () => {
+    share();
+    const other = library.createDoc().id;
+    holdDoc(library, other);
+    library.putRemote({
+      docId: other,
+      server: SERVER,
+      shareId: SHARE_B,
+      role: "edit",
+      status: "live",
+      statusReason: null,
+      secrets: {
+        edit: new Uint8Array(8),
+        view: null,
+        owner: new Uint8Array(8),
+      },
+    });
+    const mine = await Promise.all([1, 2, 3, 4].map((n) => storeImage(n)));
+    const theirs = await Promise.all(
+      [5, 6, 7, 8].map((n) => storeImage(n, other)),
+    );
+    const shared = assets("edit", false, {
+      [other]: { shareId: SHARE_B, token: EDIT_B },
+    });
+    const [a, b] = await Promise.all([
+      shared.upload(docId, mine),
+      shared.upload(other, theirs),
+    ]);
+    expect(a.uploaded + b.uploaded).toBe(8);
+    expect(peak).toBe(UPLOADS_AT_ONCE);
+  });
+
+  test("a 429 waits for retryAfter and tries again, three times in all", async () => {
+    share("pending");
+    const hex = await storeImage(12);
+    server.throttleNext = 2;
+    expect(await assets().upload(docId, [hex])).toMatchObject({
+      uploaded: 1,
+      refused: null,
+    });
+    expect(sleeps).toEqual([1_000, 1_000]);
+    const next = await storeImage(13);
+    server.throttleNext = 10;
+    expect((await assets().upload(docId, [next])).refused).toBe("rate_limited");
+  });
+
+  test("only the document's own images are uploaded", async () => {
+    share();
+    const elsewhere = library.createDoc().id;
+    holdDoc(library, elsewhere);
+    const theirs = await storeImage(14, elsewhere);
+    const report = await assets().upload(docId, [theirs]);
+    expect(report).toMatchObject({ total: 0, missingLocal: 1 });
+    expect(server.linked(SHARE)).toEqual([]);
   });
 });
 

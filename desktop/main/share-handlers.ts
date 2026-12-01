@@ -676,7 +676,11 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
       const assets = deps.assets;
       if (!assets) return fail("shares_off");
       return settle(async () =>
-        ok(await assets.upload(args.docId, args.hexes)),
+        ok(
+          await assets.upload(args.docId, args.hexes, {
+            recheck: args.recheck === true,
+          }),
+        ),
       );
     },
 

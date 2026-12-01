@@ -46,7 +46,15 @@ import type { SafeFields } from "./diagnostics";
 import type { StorageCall } from "./doc-handlers";
 import type { ShareConnection } from "./share-service";
 
+/**
+ * Uploads in flight across every document (#343 review): the server allows
+ * a few per address, and several shares or a NAT must never trip it.
+ */
 export const UPLOADS_AT_ONCE = 2;
+/** Tries of one request the server answered 429 (`rate_limited`, `busy`). */
+export const RATE_LIMIT_TRIES = 3;
+/** The longest `retryAfter` waited before trying again. */
+export const MAX_RETRY_WAIT_MS = 30_000;
 export const DOWNLOADS_AT_ONCE = 2;
 /** One asset request (2 MiB on a slow link), then it counts as offline. */
 export const ASSET_REQUEST_TIMEOUT_MS = 60_000;
@@ -109,6 +117,7 @@ export type ShareAssetsDeps = {
   connection: (docId: string) => Promise<ShareResult<ShareConnection>>;
   onProgress?: (docId: string, done: number, total: number) => void;
   log?: (event: string, fields?: SafeFields) => void;
+  sleep?: (ms: number) => Promise<void>;
 };
 
 const chunks = <T>(list: readonly T[], size: number): T[][] => {
@@ -209,8 +218,44 @@ export function assetLimitsOf(info: Record<string, unknown>): AssetLimits {
   };
 }
 
+/** A counting semaphore: `run` waits for one of `size` slots. */
+function slots(size: number) {
+  let free = size;
+  const queue: (() => void)[] = [];
+  return async <T>(run: () => Promise<T>): Promise<T> => {
+    if (free > 0) free -= 1;
+    else await new Promise<void>((resolve) => queue.push(resolve));
+    try {
+      return await run();
+    } finally {
+      const next = queue.shift();
+      if (next) next();
+      else free += 1;
+    }
+  };
+}
+
+/** How long a 429 asks to wait, in ms (`Retry-After`, else the body's). */
+async function retryAfterMs(response: Response): Promise<number> {
+  let seconds = Number(response.headers.get("retry-after"));
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    try {
+      const body = (await response.clone().json()) as { retryAfter?: unknown };
+      seconds = Number(body.retryAfter);
+    } catch {
+      seconds = 1;
+    }
+  }
+  if (!Number.isFinite(seconds) || seconds <= 0) seconds = 1;
+  return Math.min(seconds * 1000, MAX_RETRY_WAIT_MS);
+}
+
 export function createShareAssets(deps: ShareAssetsDeps) {
   const log = deps.log ?? (() => {});
+  const sleep =
+    deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+  /** Every document's uploads share these slots. */
+  const uploadSlot = slots(UPLOADS_AT_ONCE);
   /** One upload run per document; later calls wait their turn. */
   const runs = new Map<string, Promise<unknown>>();
   /** One GET per document and hash, shared by every caller. */
@@ -232,6 +277,29 @@ export function createShareAssets(deps: ShareAssetsDeps) {
       });
     } catch {
       return "offline";
+    }
+  }
+
+  /**
+   * `send`, tried again after the server's `retryAfter` when it answers 429
+   * (a per-address limit or a busy database), {@link RATE_LIMIT_TRIES}
+   * times in all; the last answer is returned as it came.
+   */
+  async function sendRetrying(
+    url: string,
+    init: RequestInit,
+  ): Promise<Response | "offline"> {
+    for (let attempt = 1; ; attempt++) {
+      const response = await send(url, init);
+      if (
+        response === "offline" ||
+        response.status !== 429 ||
+        attempt >= RATE_LIMIT_TRIES
+      )
+        return response;
+      const wait = await retryAfterMs(response);
+      await response.body?.cancel().catch(() => undefined);
+      await sleep(wait);
     }
   }
 
@@ -289,6 +357,7 @@ export function createShareAssets(deps: ShareAssetsDeps) {
   async function uploadNow(
     docId: string,
     hexes: readonly string[],
+    recheck: boolean,
   ): Promise<UploadReport> {
     const report: UploadReport = {
       total: 0,
@@ -308,29 +377,45 @@ export function createShareAssets(deps: ShareAssetsDeps) {
     const { token } = connection.value;
     const base = httpOf(connection.value.server);
     const { shareId } = row;
-    const unique = [...new Set(hexes)];
-    const confirmed = await confirmedOf(shareId, unique);
+    // Only this document's own images (its doc_blobs rows).
+    const own = new Set<string>();
+    for (const batch of chunks([...new Set(hexes)], BATCH))
+      for (const hex of await deps.call("docBlobHashes", {
+        docId,
+        hashes: batch,
+      }))
+        own.add(hex);
+    const unique = [...own];
+    // A recheck (every sync) asks the server about every image: its sweep
+    // may have dropped one this device confirmed, and undo brought it back.
+    const confirmed = recheck
+      ? new Set<string>()
+      : await confirmedOf(shareId, unique);
     const todo = unique.filter((hex) => !confirmed.has(hex));
+    report.missingLocal = new Set(hexes).size - unique.length;
     if (todo.length === 0) return report;
     const present = new Set<string>();
     for (const batch of chunks(todo, BATCH))
       for (const hex of await deps.call("hasAssets", { hexes: batch }))
         present.add(hex);
-    report.missingLocal = todo.length - present.size;
+    report.missingLocal += todo.length - present.size;
     const ask = todo.filter((hex) => present.has(hex));
     if (ask.length === 0) return report;
 
     // Which of them the server lacks for this share.
     const lacking: string[] = [];
     for (const batch of chunks(ask, BATCH)) {
-      const response = await send(base + shareAssetsMissingPath(shareId), {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${token}`,
-          "content-type": "application/json",
+      const response = await sendRetrying(
+        base + shareAssetsMissingPath(shareId),
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ hashes: batch }),
         },
-        body: JSON.stringify({ hashes: batch }),
-      });
+      );
       if (response === "offline") return { ...report, refused: "offline" };
       if (!response.ok)
         return {
@@ -369,15 +454,17 @@ export function createShareAssets(deps: ShareAssetsDeps) {
           report.missingLocal += 1;
           return;
         }
-        const response = await send(base + shareAssetPath(shareId, hex), {
-          method: "PUT",
-          headers: {
-            authorization: `Bearer ${token}`,
-            "content-type": stored.mime,
-          },
-          // The worker's reply owns a plain ArrayBuffer (never shared).
-          body: stored.bytes as Uint8Array<ArrayBuffer>,
-        });
+        const response = await uploadSlot(() =>
+          sendRetrying(base + shareAssetPath(shareId, hex), {
+            method: "PUT",
+            headers: {
+              authorization: `Bearer ${token}`,
+              "content-type": stored.mime,
+            },
+            // The worker's reply owns a plain ArrayBuffer (never shared).
+            body: stored.bytes as Uint8Array<ArrayBuffer>,
+          }),
+        );
         if (response === "offline") {
           report.refused ??= "offline";
           return;
@@ -400,16 +487,19 @@ export function createShareAssets(deps: ShareAssetsDeps) {
 
   /**
    * Uploads what the share lacks of `hexes` (the document's full
-   * referenced set). Runs one at a time per document.
+   * referenced set). Runs one at a time per document. `recheck` asks the
+   * server about every image, confirmed or not (each sync); without it,
+   * images `share_blobs` confirms are skipped (an edit's reconcile).
    */
   function upload(
     docId: string,
     hexes: readonly string[],
+    options: { recheck?: boolean } = {},
   ): Promise<UploadReport> {
     const previous = runs.get(docId) ?? Promise.resolve();
     const run = previous
       .catch(() => undefined)
-      .then(() => uploadNow(docId, hexes));
+      .then(() => uploadNow(docId, hexes, options.recheck === true));
     runs.set(docId, run);
     void run.finally(() => {
       if (runs.get(docId) === run) runs.delete(docId);
@@ -424,7 +514,7 @@ export function createShareAssets(deps: ShareAssetsDeps) {
     token: string,
     hex: string,
   ): Promise<DownloadOutcome> {
-    const response = await send(base + shareAssetPath(shareId, hex), {
+    const response = await sendRetrying(base + shareAssetPath(shareId, hex), {
       method: "GET",
       headers: { authorization: `Bearer ${token}` },
     });

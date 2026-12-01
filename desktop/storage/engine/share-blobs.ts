@@ -92,6 +92,24 @@ export function forgetShareBlobs(
   });
 }
 
+/**
+ * Which of `hashes` the document has a `doc_blobs` row for, of any kind or
+ * state: main uploads only a document's own images (#343 review), beside
+ * the holder check. A row stays until GC, so undo bringing an image back
+ * still finds one.
+ */
+export function docBlobHashes(
+  db: SqliteDriver,
+  docId: string,
+  hashes: readonly string[],
+): string[] {
+  checkHashes(hashes);
+  const find = db.prepare(
+    "SELECT 1 FROM doc_blobs WHERE doc_id = ? AND hash = ? LIMIT 1",
+  );
+  return hashes.filter((hash) => find.get(docId, hash) != null);
+}
+
 /** Every row of a share id no `remotes` row holds any more (a reset). */
 export function dropShareBlobs(db: SqliteDriver, shareId: string): void {
   if (hasShare(db, shareId)) return;

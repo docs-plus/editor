@@ -805,7 +805,12 @@ const shareCalls = {
    * with its token and sends `share.assetProgress`; an edit share only.
    */
   "share.syncAssets": {
-    req: obj({ docId: uuid, hexes: arr(hex64, MAX_ASSET_HASHES) }),
+    req: obj({
+      docId: uuid,
+      hexes: arr(hex64, MAX_ASSET_HASHES),
+      /** Ask the server about every image, confirmed or not (each sync). */
+      recheck: opt(bool),
+    }),
     res: {} as ShareAssetUploadValue,
   },
   /**

@@ -30,6 +30,10 @@ export type FakeAssetServer = {
   /** Ended shares and their reason (410). */
   ended: Map<string, ShareAssetErrorCode>;
   blocked: Set<string>;
+  /** Unlinks `hex` from `shareId`, as the server's sweep does. */
+  forget(shareId: string, hex: string): void;
+  /** The next this many requests answer 429 `rate_limited`, `retryAfter: 1`. */
+  throttleNext: number;
 };
 
 const sha256 = (bytes: Uint8Array) =>
@@ -77,6 +81,10 @@ export function createFakeAssetServer(
     ended: new Map(),
     blocked: new Set(),
     linked: (shareId) => [...linksOf(shareId)],
+    forget(shareId, hex) {
+      linksOf(shareId).delete(hex);
+    },
+    throttleNext: 0,
     seed(shareId, hex, bytes) {
       files.set(hex, bytes);
       linksOf(shareId).add(hex);
@@ -86,6 +94,10 @@ export function createFakeAssetServer(
       const match = PATH.exec(url.pathname);
       log.push(`${request.method} ${url.pathname}`);
       if (!match) return refuse("not_found");
+      if (server.throttleNext > 0) {
+        server.throttleNext -= 1;
+        return json(429, { error: "rate_limited", retryAfter: 1 });
+      }
       const [, shareId = "", tail = ""] = match;
       const auth = request.headers.get("authorization") ?? "";
       const grant = tokens.get(auth.replace(/^Bearer /, ""));

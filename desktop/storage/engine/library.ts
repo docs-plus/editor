@@ -1231,6 +1231,11 @@ export class Library {
     return shareBlobs.forgetShareBlobs(this.conn, shareId, hashes);
   }
 
+  /** Which of `hashes` the document has `doc_blobs` rows for. */
+  docBlobHashes(docId: string, hashes: readonly string[]): string[] {
+    return shareBlobs.docBlobHashes(this.conn, docId, hashes);
+  }
+
   /** Each present image's stored size, for the share pre-check. */
   assetSizes(hexes: readonly string[]): { hex: string; size: number }[] {
     return shareBlobs.assetSizes(this.conn, this.hasAssets(hexes));

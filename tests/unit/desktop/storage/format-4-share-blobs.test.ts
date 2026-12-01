@@ -187,6 +187,29 @@ describe("asset sizes and joiner downloads", () => {
     ]);
   });
 
+  test("docBlobHashes names only the document's own images, dropped or not", async () => {
+    const doc = library.createDoc();
+    holdDoc(library, doc.id);
+    const hex = (
+      await (async () => {
+        const bytes = contractImage(9);
+        return library.putAsset(TEST_OWNER, {
+          docId: doc.id,
+          bytes,
+          mime: "image/png",
+          hex: await sha256Hex(bytes),
+          origin: "insert",
+        });
+      })()
+    ).hex;
+    const other = library.createDoc();
+    expect(library.docBlobHashes(doc.id, [hex, H1])).toEqual([hex]);
+    expect(library.docBlobHashes(other.id, [hex])).toEqual([]);
+    // Dropped by a recount (undo can bring it back): still its own.
+    library.recountAssets(doc.id, TEST_OWNER, []);
+    expect(library.docBlobHashes(doc.id, [hex])).toEqual([hex]);
+  });
+
   test("a joiner's download is stored as fetched with its share's row", async () => {
     const doc = library.createDoc();
     share(doc.id);

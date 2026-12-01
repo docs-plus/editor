@@ -220,6 +220,10 @@ export type StorageOps = {
     args: { shareId: string; hashes: string[] };
     result: number;
   };
+  docBlobHashes: {
+    args: { docId: string; hashes: string[] };
+    result: string[];
+  };
   assetSizes: {
     args: { hexes: string[] };
     result: { hex: string; size: number }[];
@@ -482,6 +486,8 @@ function run(library: Library, request: StorageRequest): unknown {
         request.args.shareId,
         request.args.hashes,
       );
+    case "docBlobHashes":
+      return library.docBlobHashes(request.args.docId, request.args.hashes);
     case "assetSizes":
       return library.assetSizes(request.args.hexes);
     case "putSharedAsset":
