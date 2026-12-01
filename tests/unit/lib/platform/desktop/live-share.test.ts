@@ -11,12 +11,14 @@ import * as Y from "yjs";
 
 import { closeSignal } from "@/lib/platform/desktop/hocus-sync-attachment";
 import {
+  leftJoining,
   openLive,
   resetShare,
   startShare,
   UPLOAD_TIMEOUT_MS,
 } from "@/lib/platform/desktop/live-share";
 import type { SyncSignal } from "@/lib/platform/sync-attachment";
+import { LOCAL, type SyncState } from "@/lib/sync/doc-sync-state";
 
 type ProviderModule = typeof import("@hocuspocus/provider");
 // Earlier files in the process may leave the provider mocked; the
@@ -257,6 +259,61 @@ describe("openLive for a join (P4.5)", () => {
     attached[0]?.onSignal({ type: "SYNCED", role: "view" });
     expect(driver?.getState()).toMatchObject({ kind: "view_only" });
     expect(seen).toContain("view_only");
+    driver?.stop();
+  });
+});
+
+describe("leaving Joining (#333 review)", () => {
+  const joining: SyncState = {
+    kind: "joining",
+    connection: "connecting",
+    attempt: 0,
+  };
+  test("a first sync, a cancelled join or a stop all end it; a pause before the sync doesn't", () => {
+    expect(
+      leftJoining(joining, { kind: "live", connection: "online", attempt: 0 }),
+    ).toBe(true);
+    expect(
+      leftJoining(joining, { kind: "view_only", forkedEdits: false }),
+    ).toBe(true);
+    // JOIN_CANCELLED, Keep as Local or the share stopped during the sync.
+    expect(leftJoining(joining, LOCAL)).toBe(true);
+    const pausedEarly = {
+      kind: "paused",
+      reason: "offline",
+      joining: true,
+    } as unknown as SyncState;
+    expect(leftJoining(joining, pausedEarly)).toBe(false);
+    expect(leftJoining(pausedEarly, LOCAL)).toBe(true);
+    expect(
+      leftJoining({ kind: "live", connection: "online", attempt: 0 }, LOCAL),
+    ).toBe(false);
+  });
+
+  test("Cancel join while Joining reaches Local through the driver", async () => {
+    const { deps, target } = setup({
+      "share.state": {
+        ok: true,
+        value: {
+          shareId: "x",
+          role: "edit",
+          owner: false,
+          status: "joining",
+          statusReason: null,
+        },
+      },
+      "share.connection": { ok: true, value: CONNECTION },
+    });
+    const seen: SyncState[] = [];
+    const driver = await openLive(deps, target, (state) => seen.push(state));
+    driver?.dispatch({ type: "JOIN_CANCELLED" });
+    expect(driver?.getState()).toEqual(LOCAL);
+    expect(
+      leftJoining(
+        { kind: "joining", connection: "connecting", attempt: 0 },
+        seen.at(-1) as SyncState,
+      ),
+    ).toBe(true);
     driver?.stop();
   });
 });

@@ -243,6 +243,24 @@ export function trackOfflineEdits(
   };
 }
 
+/** Still waiting for a join's first sync (Joining, or paused before it). */
+function isJoining(state: SyncState): boolean {
+  return (
+    state.kind === "joining" ||
+    (state.kind === "paused" && state.joining === true)
+  );
+}
+
+/**
+ * A join's first sync is over (P4.5, #333 review): it synced, or the
+ * document stopped being a share (Cancel join, Keep as Local, the share
+ * ended). Either way the document may be seeded now, so the window marks
+ * it synced and it never stays unseedable.
+ */
+export function leftJoining(previous: SyncState, next: SyncState): boolean {
+  return isJoining(previous) && !isJoining(next);
+}
+
 /**
  * Whether a state change must fork the offline edits into a Local copy
  * (architecture §6.1 "Downgrade … while edits are unsynced"): the share

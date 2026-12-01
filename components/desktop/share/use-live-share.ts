@@ -156,12 +156,8 @@ export function useLiveShare(
         }
         if (value.kind === "live" && value.connection === "online")
           edits.clear();
-        // A join's first sync: the document may be seeded now (P4.5).
-        if (
-          previous.kind === "joining" &&
-          (value.kind === "live" || value.kind === "view_only")
-        )
-          session.markSynced?.(docId);
+        // A join's first sync is over: the document may be seeded now.
+        if (flow.leftJoining(previous, value)) session.markSynced?.(docId);
         previous = value;
         // View-only refuses edits in the editor too (#323 review).
         session.setReadOnly?.(
@@ -215,6 +211,8 @@ export function useLiveShare(
     const offStopped = bridge.on("share.stopped", (payload) => {
       if (payload.docId !== docId || generation.current !== mine) return;
       stopDriver();
+      // No longer a share: a join that never synced may be seeded now.
+      session.markSynced?.(docId);
       setState(LOCAL);
       void goLive(mine);
     });
@@ -231,7 +229,7 @@ export function useLiveShare(
       upload.current = null;
       stopDriver();
     };
-  }, [bridge, docId, goLive, stopDriver]);
+  }, [bridge, docId, goLive, session, stopDriver]);
 
   const share = useCallback(async () => {
     if (!bridge || !docId) return;
@@ -358,8 +356,9 @@ export function useLiveShare(
       await goLive(mine);
       return;
     }
+    session.markSynced?.(docId);
     setState(LOCAL);
-  }, [bridge, docId, goLive, quiesce]);
+  }, [bridge, docId, goLive, quiesce, session]);
 
   return {
     enabled,
