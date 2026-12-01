@@ -110,11 +110,12 @@ const fail = (failure: ImportFailure): ConvertResult => ({
 
 /** Images may be https or an inline raster data URL; never SVG. */
 const ALLOWED_IMAGE_DATA = /^data:image\/(png|jpeg|gif|webp);base64,/i;
-
 /**
- * An image may also be a stored image's `asset:sha256-<hex>` ref (P2.8+):
- * a `.tinydoc` brings its bytes (main stores the verified ones), and a ref
- * without them shows as a missing image.
+ * Images may also be an image store ref (`asset:sha256-<hex>`): a backup's
+ * `.tinydoc` names its images that way, and a self-contained `.tinydoc`
+ * brings their bytes (P2.8+: main stores the verified ones). The ref
+ * resolves only to bytes stored in this library (or shows as missing),
+ * never to the network.
  */
 function allowedMediaSrc(src: string, type: string): boolean {
   if (/^\s*https:/i.test(src)) return true;

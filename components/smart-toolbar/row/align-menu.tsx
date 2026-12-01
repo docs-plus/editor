@@ -5,6 +5,8 @@ import type { Editor } from "@tiptap/react";
 import { useActionView } from "@/hooks/use-editor-context";
 import { editorActions } from "@/lib/editor-actions";
 import { READ_ONLY_REASON } from "@/lib/editor-actions/types";
+import { actionLabel } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 
 import { menuBody } from "../lazy-menu";
 import { ToolbarMenu, useMenuFocus, useSurfaceEditor } from "./action-menu";
@@ -28,17 +30,18 @@ export function AlignMenu({ editor: provided }: { editor?: Editor | null }) {
   const Icon = action.icon;
   const readOnly =
     view.enabled !== true && view.enabled.reason === READ_ONLY_REASON;
+  const alignment = t("core.row.alignment", "Alignment");
   return (
     <ToolbarMenu
-      label={action.label}
-      tooltip="Alignment"
+      label={actionLabel(action)}
+      tooltip={alignment}
       readOnly={readOnly}
       icon={Icon && <Icon aria-hidden="true" />}
       showLabel={false}
       open={menu.open}
       onOpenChange={menu.onOpenChange}
       finalFocus={menu.finalFocus}
-      contentLabel="Alignment"
+      contentLabel={alignment}
     >
       <AlignMenuItems
         editor={editor}

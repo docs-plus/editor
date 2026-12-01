@@ -10,6 +10,7 @@ export type BlockDirection = "up" | "down";
 export type BlockAvailability = true | { reason: string };
 
 export const BLOCK_MOVE_REASONS = {
+  // i18n-ignore: registry reasons, translated at render (reasonText)
   title: "The title stays first.",
   titleDuplicate: "The title can't be duplicated.",
   first: "Already the first block.",

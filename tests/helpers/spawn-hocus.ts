@@ -211,3 +211,17 @@ export async function spawnHocus(
   }
   throw new Error("hocus-server: no free port after retries");
 }
+
+/**
+ * {@link spawnHocus} on a fixed port: the desktop app's sync server is
+ * baked in at build time (`NEXT_PUBLIC_HOCUS_URL`), so its Electron specs
+ * need the server on that exact port (`E2E_HOCUS_PORT`).
+ */
+export async function spawnHocusAt(
+  port: number,
+  env: Record<string, string> = {},
+): Promise<SpawnedHocus> {
+  const server = await startOnce(port, env);
+  if (!server) throw new Error(`hocus-server: port ${port} is taken`);
+  return server;
+}

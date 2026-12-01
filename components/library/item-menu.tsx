@@ -15,6 +15,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuShortcut,
 } from "@/components/ui/dropdown-menu";
+import { t } from "@/lib/i18n/t-core";
 import { pinnedEntries } from "@/lib/library/tree-rows";
 import type {
   LibraryIndexSnapshot,
@@ -134,6 +135,16 @@ export function itemMenuEntries(
       });
     }
   }
+  // Copy Link to Document (search-linking §4.2): pasted into another
+  // document it becomes a link to this one. Only hosts with links offer it.
+  if (doc?.linkKey && files?.copyDocumentLink) {
+    const copy = files.copyDocumentLink;
+    entries.push(null, {
+      id: "copy-link",
+      label: "Copy Link to Document",
+      run: () => copy(item.id),
+    });
+  }
   const fileEntries: ItemMenuEntry[] = [];
   if (files?.exportDocument) {
     const exportAs = files.exportDocument;
@@ -145,7 +156,7 @@ export function itemMenuEntries(
       },
       {
         id: "export-html",
-        label: "Export as Web Page…",
+        label: t("menus.library.exportHtml", "Export as Web Page…"),
         run: () => exportAs(item.id, "html"),
       },
       {
@@ -159,7 +170,7 @@ export function itemMenuEntries(
     const copy = files.copyMarkdown;
     fileEntries.push({
       id: "copy-markdown",
-      label: "Copy as Markdown",
+      label: t("menus.library.copyMarkdown", "Copy as Markdown"),
       run: () => copy(item.id),
     });
   }
@@ -167,8 +178,16 @@ export function itemMenuEntries(
     const share = files.shareDocument;
     fileEntries.push({
       id: "share",
-      label: "Share…",
+      label: t("menus.library.share", "Share…"),
       run: () => share(item.id),
+    });
+  }
+  if (files?.revealBackup) {
+    const reveal = files.revealBackup;
+    fileEntries.push({
+      id: "reveal-backup",
+      label: reveal.label,
+      run: () => reveal.run(item.id),
     });
   }
   if (files?.openSnapshots) {

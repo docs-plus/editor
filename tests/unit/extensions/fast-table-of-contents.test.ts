@@ -56,6 +56,69 @@ describe("collectTocItems", () => {
   });
 });
 
+describe("collectTocItems: heading elements (spike B0, LD1)", () => {
+  const docOf = (...content: object[]) => ({ type: "doc", content });
+
+  it("resolves each top-level heading to the element nodeDOM returns, without nodeDOM", () => {
+    const blocks: object[] = [heading(1, "Title", "t")];
+    for (let i = 0; i < 200; i++)
+      blocks.push(heading(2, `Section ${i}`, `s${i}`), {
+        type: "paragraph",
+        content: [{ type: "text", text: `Body ${i}` }],
+      });
+    editor = createTestEditor({ content: docOf(...blocks) });
+    const { view } = editor;
+    const expected = new Map<number, Node | null>();
+    view.state.doc.forEach((node, pos) => {
+      if (node.type.name === "heading") expected.set(pos, view.nodeDOM(pos));
+    });
+    const nodeDOM = vi.spyOn(view, "nodeDOM");
+    const items = collectTocItems(editor, { anchorTypes: ["heading"] });
+    expect(items).toHaveLength(201);
+    expect(nodeDOM).not.toHaveBeenCalled();
+    for (const item of items)
+      expect(item.dom as Node).toBe(expected.get(item.pos) as Node);
+    nodeDOM.mockRestore();
+  });
+
+  it("falls back to nodeDOM for a repeated id and for a nested heading", () => {
+    editor = fastTocEditor(
+      docOf(heading(1, "Title", "t"), heading(2, "First", "same"), {
+        type: "blockquote",
+        content: [heading(3, "Nested", "nested")],
+      }),
+    );
+    const { view } = editor;
+    // A repeated id, as during IME composition (the id plugin skips it).
+    const dupPos =
+      view.state.doc.child(0).nodeSize + view.state.doc.child(1).nodeSize;
+    view.dispatch(
+      view.state.tr
+        .insert(
+          dupPos,
+          view.state.schema.nodeFromJSON(heading(2, "Second", "same")),
+        )
+        .setMeta("composition", true),
+    );
+    const items = collectTocItems(editor, { anchorTypes: ["heading"] });
+    expect(items.map((item) => [item.textContent, item.id])).toEqual([
+      ["Title", "t"],
+      ["First", "same"],
+      ["Second", "same"],
+      ["Nested", "nested"],
+    ]);
+    const byText = new Map(items.map((item) => [item.textContent, item]));
+    for (const text of ["First", "Second", "Nested"]) {
+      const item = byText.get(text);
+      expect(item?.dom).toBeInstanceOf(HTMLElement);
+      expect(item?.dom as Node | undefined).toBe(
+        view.nodeDOM(item?.pos ?? -1) as Node,
+      );
+    }
+    expect(byText.get("First")?.dom).not.toBe(byText.get("Second")?.dom);
+  });
+});
+
 describe("applyActiveState", () => {
   const fakeItems = (tops: number[]) =>
     tops.map((offsetTop, index) => ({

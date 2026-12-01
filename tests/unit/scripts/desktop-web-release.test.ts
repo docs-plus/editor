@@ -241,3 +241,28 @@ describe("desktop-web-release", () => {
     expect(() => checkBaseUrl("https://user:pw@feed.example/")).toThrow();
   });
 });
+
+describe("signing (OB4)", () => {
+  it("a record keeps who signed, and starts unsigned", () => {
+    const previous = parsePrevious(
+      JSON.stringify({
+        notice: null,
+        requirements: { macos: "13", windows: "10", linuxTested: [] },
+        signing: { mac: "Developer ID Application: X (T1)", windows: null },
+      }),
+    );
+    expect(previous.signing).toEqual({
+      mac: "Developer ID Application: X (T1)",
+      windows: null,
+    });
+    expect(() =>
+      parsePrevious(
+        JSON.stringify({
+          notice: null,
+          requirements: { macos: "13", windows: "10", linuxTested: [] },
+          signing: { mac: 3, windows: null },
+        }),
+      ),
+    ).toThrow("signing");
+  });
+});

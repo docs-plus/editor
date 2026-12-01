@@ -38,6 +38,7 @@ import {
   exportMarkdown,
   exportMarkdownBody,
 } from "@/lib/headless/markdown-export";
+import { t } from "@/lib/i18n/t-core";
 import type { Converter, ConvertFailure } from "@/lib/import/convert-client";
 import { importKindOf, maxBytesFor } from "@/lib/import/single-file";
 import type {
@@ -274,27 +275,44 @@ export async function exportRequest(
 
 /** Copy as Markdown (details spec E7): the body, `asset:` refs kept. */
 export async function copyMarkdown(doc: Y.Doc): Promise<void> {
-  await navigator.clipboard.writeText(exportMarkdownBody(doc));
+  const { body } = exportMarkdownBody(doc);
+  await navigator.clipboard.writeText(body ? `${body}\n` : "");
 }
 
 /** The sentence a copy adds for images the library no longer has. */
 function missingNote(missingImages: number): string {
   if (missingImages === 0) return "";
   return missingImages === 1
-    ? " One image couldn't be found and isn't in the copy."
-    : ` ${missingImages} images couldn't be found and aren't in the copy.`;
+    ? t(
+        "menus.export.missingOne",
+        "One image couldn't be found and isn't in the copy.",
+      )
+    : t(
+        "menus.export.missingMany",
+        "{count} images couldn't be found and aren't in the copy.",
+        { count: missingImages },
+      );
 }
 
 /** The pill after an export; it names images the library no longer has. */
 export function exportedMessage(name: string, missingImages: number): string {
-  return `Exported “${name}”.${missingNote(missingImages)}`;
+  const done = t("menus.export.done", "Exported “{name}”.", { name });
+  const note = missingNote(missingImages);
+  return note ? `${done} ${note}` : done;
 }
 
 /** The pill after Share… opened, when images were left out; else null. */
 export function sharedMessage(missingImages: number): string | null {
-  const note = missingNote(missingImages).trim();
-  return note || null;
+  return missingNote(missingImages) || null;
 }
+
+/** The pill after Copy as Markdown. */
+export const copiedMessage = () =>
+  t("menus.export.copied", "Copied as Markdown.");
+
+/** The pill when Share… couldn't open. */
+export const shareFailedMessage = (title: string) =>
+  t("menus.export.shareFailed", "Couldn't share “{title}”.", { title });
 
 /** "82.4 MB": megabytes with one decimal, as the pill shows sizes. */
 function megabytesOf(bytes: number): string {
@@ -309,7 +327,16 @@ export function tooLargeMessage(
   title: string,
   { bytes, limit }: { bytes: number; limit: number },
 ): string {
-  return `“${title}” is too large to copy with its images: ${megabytesOf(bytes)}, ${megabytesOf(bytes - limit)} over the ${megabytesOf(limit)} limit. Export it as Markdown, or remove some images.`;
+  return t(
+    "menus.export.tooLarge",
+    "“{title}” is too large to copy with its images: {size}, {over} over the {limit} limit. Export it as Markdown, or remove some images.",
+    {
+      title,
+      size: megabytesOf(bytes),
+      over: megabytesOf(bytes - limit),
+      limit: megabytesOf(limit),
+    },
+  );
 }
 
 export type SnapshotDay = {

@@ -7,7 +7,8 @@ export default function robots(): MetadataRoute.Robots {
     return { rules: { userAgent: "*", disallow: "/" } };
   }
   return {
-    rules: { userAgent: "*", allow: "/", disallow: "/api/" },
+    // My documents is never indexed (web library §5.5).
+    rules: { userAgent: "*", allow: "/", disallow: ["/api/", "/library"] },
     sitemap: `${SITE_URL}/sitemap.xml`,
   };
 }

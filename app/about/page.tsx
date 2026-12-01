@@ -5,6 +5,8 @@ import { SiteJsonLd } from "@/components/site-intro";
 import { SitePage } from "@/components/site-page";
 import {
   PARENT_ORG,
+  PRIVATE_OPTIONS,
+  PRODUCT_PAGES,
   REPO_URL,
   SANDBOX_NOTICE,
   SITE_ANSWER,
@@ -38,7 +40,10 @@ const FAQ: ReadonlyArray<{ question: string; answer: string }> = [
   },
   {
     question: "Are my documents private?",
-    answer: `No. ${SANDBOX_NOTICE}`,
+    // OB4: the private options, once the desktop app is public.
+    answer: PRODUCT_PAGES
+      ? `No. ${SANDBOX_NOTICE} ${PRIVATE_OPTIONS}`
+      : `No. ${SANDBOX_NOTICE}`,
   },
   {
     question: "Can I self-host TinyDocy?",

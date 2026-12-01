@@ -50,8 +50,8 @@ describe("Embed dialog by build target (#99)", () => {
   });
 
   it("web: lists and embeds X (unchanged)", async () => {
-    const { MEDIA_EMBED_HINT, resolveMediaType } = await load();
-    expect(MEDIA_EMBED_HINT).toBe(
+    const { mediaEmbedHint, resolveMediaType } = await load();
+    expect(mediaEmbedHint()).toBe(
       "Image, video or audio file, YouTube, Vimeo, Loom, SoundCloud, Spotify or X",
     );
     expect(resolveMediaType(POST)).toBe("x");
@@ -59,11 +59,11 @@ describe("Embed dialog by build target (#99)", () => {
 
   it("desktop: neither lists nor embeds X; other providers still embed", async () => {
     process.env.NEXT_PUBLIC_APP_TARGET = "desktop";
-    const { MEDIA_EMBED_HINT, resolveMediaType } = await load();
-    expect(MEDIA_EMBED_HINT).toBe(
+    const { mediaEmbedHint, resolveMediaType } = await load();
+    expect(mediaEmbedHint()).toBe(
       "Image, video or audio file, YouTube, Vimeo, Loom, SoundCloud or Spotify",
     );
-    expect(MEDIA_EMBED_HINT).not.toMatch(/\bX\b/);
+    expect(mediaEmbedHint()).not.toMatch(/\bX\b/);
     expect(resolveMediaType(POST)).toBeNull();
     expect(resolveMediaType("https://twitter.com/jack/status/20")).toBeNull();
     expect(resolveMediaType("https://youtu.be/dQw4w9WgXcQ")).toBe("youtube");

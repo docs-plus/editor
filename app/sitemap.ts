@@ -15,6 +15,7 @@ const PAGES: ReadonlyArray<{
 
 /** Behind `NEXT_PUBLIC_PRODUCT_PAGES` (brand design §4.6). */
 const PRODUCT: typeof PAGES = [
+  { path: "/download", changeFrequency: "weekly", priority: 0.9 },
   { path: "/releases", changeFrequency: "weekly", priority: 0.5 },
 ];
 

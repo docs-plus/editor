@@ -13,12 +13,9 @@ import {
   hasUnsyncedCollabChanges,
   subscribeUnsyncedChanges,
 } from "@/lib/collab-session";
+import { t } from "@/lib/i18n/t-core";
 import { CloudOffIcon } from "@/lib/icons";
 import { cn } from "@/lib/utils";
-
-const OFFLINE_ANNOUNCEMENT =
-  "You're offline. Keep this tab open: your edits sync when you reconnect.";
-const ONLINE_ANNOUNCEMENT = "Back online. Your edits are syncing.";
 
 const noSubscription = () => () => {};
 const noUnsyncedChanges = () => false;
@@ -47,8 +44,18 @@ function useConnectionAnnouncement(state: ConnectionState): string {
     const before = previous.current;
     if (state === "connecting" || state === before) return;
     previous.current = state;
-    if (state === "offline") setMessage(OFFLINE_ANNOUNCEMENT);
-    else if (before === "offline") setMessage(ONLINE_ANNOUNCEMENT);
+    if (state === "offline") {
+      setMessage(
+        t(
+          "core.status.offlineNews",
+          "You're offline. Keep this tab open: your edits sync when you reconnect.",
+        ),
+      );
+    } else if (before === "offline") {
+      setMessage(
+        t("core.status.onlineNews", "Back online. Your edits are syncing."),
+      );
+    }
   }, [state]);
   return message;
 }
@@ -58,14 +65,24 @@ function connectionLabel(
   count: number,
   unsynced: boolean,
 ): ReactNode {
-  if (state === "online")
-    return `${count} user${count === 1 ? "" : "s"} online`;
-  if (state === "connecting") return "Reconnecting…";
-  if (!unsynced) return "Offline";
+  if (state === "online") {
+    return count === 1
+      ? t("core.status.user", "{count} user online", { count })
+      : t("core.status.users", "{count} users online", { count });
+  }
+  if (state === "connecting") {
+    return t("core.status.reconnecting", "Reconnecting…");
+  }
+  const offline = t("core.status.offline", "Offline");
+  if (!unsynced) return offline;
   // Phones: the strip has no room, and the offline banner says it.
   return (
     <>
-      Offline<span className="max-sm:hidden"> · edits not synced yet</span>
+      {offline}
+      <span className="max-sm:hidden">
+        {" "}
+        · {t("core.status.unsynced", "edits not synced yet")}
+      </span>
     </>
   );
 }

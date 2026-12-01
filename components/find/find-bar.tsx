@@ -25,6 +25,7 @@ import {
   FIND_CURRENT_HIGHLIGHT,
   FIND_HIGHLIGHT,
 } from "@/extensions/find/find-painter";
+import { t } from "@/lib/i18n/t-core";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -144,22 +145,27 @@ function barPosition(editor: Editor): CSSProperties {
 const formatCount = (n: number) => n.toLocaleString();
 
 /** Shown when Replace all would grow the document past its limit. */
-const TOO_LARGE_NOTICE = "Too large to replace";
+const tooLargeNotice = () => t("find.tooLarge", "Too large to replace");
 
 function replaceAllNotice(result: ReplaceAllResult): string {
-  if ("refused" in result) return TOO_LARGE_NOTICE;
+  if ("refused" in result) return tooLargeNotice();
   return result.replaced === 0
     ? ""
-    : `Replaced ${formatCount(result.replaced)}`;
+    : t("find.replaced", "Replaced {count}", {
+        count: formatCount(result.replaced),
+      });
 }
 
 function countLabel(snapshot: FindSnapshot): string {
   if (!snapshot.query) return "";
-  if (snapshot.total === 0) return "No results";
+  if (snapshot.total === 0) return t("find.noResults", "No results");
   const total = `${formatCount(snapshot.total)}${snapshot.capped ? "+" : ""}`;
   return snapshot.current < 0
     ? total
-    : `${formatCount(snapshot.current + 1)} of ${total}`;
+    : t("find.position", "{current} of {total}", {
+        current: formatCount(snapshot.current + 1),
+        total,
+      });
 }
 
 /**
@@ -350,7 +356,7 @@ export function FindBar({ editor, request, memory, onClose }: FindBarProps) {
   return createPortal(
     <div
       role="search"
-      aria-label="Find in document"
+      aria-label={t("find.label", "Find in document")}
       data-find-bar=""
       onKeyDown={onBarKeyDown}
       className="fixed z-50 flex flex-col gap-1 rounded-lg border border-border bg-background p-1 text-foreground shadow-md md:w-[25rem]"
@@ -362,9 +368,9 @@ export function FindBar({ editor, request, memory, onClose }: FindBarProps) {
           <Button
             variant="ghost"
             size="icon-xs"
-            aria-label="Replace"
+            aria-label={t("find.replace", "Replace")}
             aria-expanded={replaceOpen}
-            title="Replace"
+            title={t("find.replace", "Replace")}
             onClick={() => setShowReplace((open) => !open)}
           >
             {replaceOpen ? <ChevronDownIcon /> : <ChevronRightIcon />}
@@ -377,8 +383,8 @@ export function FindBar({ editor, request, memory, onClose }: FindBarProps) {
           spellCheck={false}
           autoComplete="off"
           className="h-7 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 text-[0.8125rem] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
-          placeholder="Find"
-          aria-label="Find in document"
+          placeholder={t("find.placeholder", "Find")}
+          aria-label={t("find.label", "Find in document")}
           value={query}
           onChange={(event) => {
             navigated.current = true;
@@ -399,7 +405,7 @@ export function FindBar({ editor, request, memory, onClose }: FindBarProps) {
           role="status"
           className={cn(
             "min-w-[4.5rem] shrink-0 px-1 text-right text-[0.6875rem] tabular-nums whitespace-nowrap",
-            notice === TOO_LARGE_NOTICE ||
+            notice === tooLargeNotice() ||
               (snapshot.query && snapshot.total === 0 && !notice)
               ? "text-destructive"
               : "text-muted-foreground",
@@ -410,9 +416,9 @@ export function FindBar({ editor, request, memory, onClose }: FindBarProps) {
         <Button
           variant="ghost"
           size="icon-xs"
-          aria-label="Match case"
+          aria-label={t("find.matchCase", "Match case")}
           aria-pressed={caseSensitive}
-          title="Match case"
+          title={t("find.matchCase", "Match case")}
           onClick={() => {
             navigated.current = true;
             setCaseSensitive((on) => !on);
@@ -423,9 +429,9 @@ export function FindBar({ editor, request, memory, onClose }: FindBarProps) {
         <Button
           variant="ghost"
           size="icon-xs"
-          aria-label="Whole word"
+          aria-label={t("find.wholeWord", "Whole word")}
           aria-pressed={wholeWord}
-          title="Whole word"
+          title={t("find.wholeWord", "Whole word")}
           onClick={() => {
             navigated.current = true;
             setWholeWord((on) => !on);
@@ -436,8 +442,10 @@ export function FindBar({ editor, request, memory, onClose }: FindBarProps) {
         <Button
           variant="ghost"
           size="icon-xs"
-          aria-label="Previous match"
-          title={`Previous match (${previousKey})`}
+          aria-label={t("find.previous", "Previous match")}
+          title={t("find.previousKey", "Previous match ({shortcut})", {
+            shortcut: previousKey,
+          })}
           disabled={snapshot.total === 0}
           onClick={() => step(-1)}
         >
@@ -446,8 +454,10 @@ export function FindBar({ editor, request, memory, onClose }: FindBarProps) {
         <Button
           variant="ghost"
           size="icon-xs"
-          aria-label="Next match"
-          title={`Next match (${nextKey})`}
+          aria-label={t("find.next", "Next match")}
+          title={t("find.nextKey", "Next match ({shortcut})", {
+            shortcut: nextKey,
+          })}
           disabled={snapshot.total === 0}
           onClick={() => step(1)}
         >
@@ -456,8 +466,8 @@ export function FindBar({ editor, request, memory, onClose }: FindBarProps) {
         <Button
           variant="ghost"
           size="icon-xs"
-          aria-label="Close find"
-          title="Close (Esc)"
+          aria-label={t("find.close", "Close find")}
+          title={t("find.closeKey", "Close ({shortcut})", { shortcut: "Esc" })}
           onClick={close}
         >
           <CloseIcon />
@@ -472,8 +482,8 @@ export function FindBar({ editor, request, memory, onClose }: FindBarProps) {
             spellCheck={false}
             autoComplete="off"
             className="h-7 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 text-[0.8125rem] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
-            placeholder="Replace with"
-            aria-label="Replace with"
+            placeholder={t("find.replaceWith", "Replace with")}
+            aria-label={t("find.replaceWith", "Replace with")}
             maxLength={MAX_REPLACEMENT_LENGTH}
             value={replacement}
             onChange={(event) => setReplacement(event.target.value)}
@@ -485,7 +495,7 @@ export function FindBar({ editor, request, memory, onClose }: FindBarProps) {
             disabled={snapshot.total === 0}
             onClick={replaceOne}
           >
-            Replace
+            {t("find.replace", "Replace")}
           </Button>
           <Button
             variant="outline"
@@ -493,7 +503,7 @@ export function FindBar({ editor, request, memory, onClose }: FindBarProps) {
             disabled={snapshot.total === 0}
             onClick={replaceAll}
           >
-            Replace all
+            {t("find.replaceAll", "Replace all")}
           </Button>
         </div>
       ) : null}

@@ -237,3 +237,32 @@ export function searchHeadings(
       text: String(row.text),
     }));
 }
+
+/** At most this many headings of one document (the ⌘K heading step). */
+export const DOC_HEADINGS_LIMIT = 500;
+
+/**
+ * One live, non-template document's headings in document order, from the
+ * derived `doc_headings` table: the ⌘K picker's heading step for a closed
+ * document (search-linking §4.2, Q10 as superseded by format 2), with no
+ * document load. Empty for a trashed, template or unknown id, and for a
+ * document the derive queue hasn't read yet.
+ */
+export function docHeadings(
+  db: SqliteDriver,
+  docId: string,
+): { tocId: string; level: number; text: string }[] {
+  return db
+    .prepare(
+      `SELECT h.toc_id, h.level, h.text FROM doc_headings h
+       JOIN docs d ON d.id = h.doc_id
+       WHERE h.doc_id = ? AND d.trashed_at IS NULL AND d.kind = 'doc'
+       ORDER BY h.ord LIMIT ?`,
+    )
+    .all(docId, DOC_HEADINGS_LIMIT)
+    .map((row) => ({
+      tocId: String(row.toc_id),
+      level: Number(row.level),
+      text: String(row.text),
+    }));
+}
