@@ -18,6 +18,7 @@ import * as Y from "yjs";
 import {
   type AdminActions,
   createAdminHandler,
+  MAX_TOKEN_FILE_BYTES,
   privateDirProblem,
   readAdminToken,
   startAdminListener,
@@ -241,6 +242,16 @@ describe("startAdminListener", () => {
     const socket = path.join(tempDir(), "a.sock");
     expect((await start(socket, { tokenFile: link })).result).toBeNull();
     expect((await start(socket, { tokenFile: fifo })).result).toBeNull();
+  });
+
+  it("refuses a token file larger than it reads, never truncating it", () => {
+    const file = tokenFile(TOKEN + "x".repeat(MAX_TOKEN_FILE_BYTES));
+    expect(() => readAdminToken(file)).toThrow(
+      `larger than ${MAX_TOKEN_FILE_BYTES} bytes`,
+    );
+    // At the limit it is still read whole.
+    const exact = tokenFile("t".repeat(MAX_TOKEN_FILE_BYTES - 1));
+    expect(readAdminToken(exact)).toHaveLength(MAX_TOKEN_FILE_BYTES - 1);
   });
 
   it("refuses a token file in a directory others can write to", () => {

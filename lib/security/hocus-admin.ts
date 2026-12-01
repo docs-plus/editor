@@ -180,7 +180,7 @@ export function socketPathProblem(socketPath: string): string | null {
 }
 
 /** Longest token file read: a token is a few dozen characters. */
-const MAX_TOKEN_FILE_BYTES = 4096;
+export const MAX_TOKEN_FILE_BYTES = 4096;
 
 /** No token file at the path: the socket is off, not misconfigured. */
 export class AdminTokenMissing extends Error {}
@@ -226,6 +226,10 @@ export function readAdminToken(tokenFile: string, uid = currentUid()): string {
     if (stats.mode & GROUP_OTHER_ANY)
       throw new AdminRefusal(
         `token file ${shown} is readable by group or others (mode ${(stats.mode & 0o777).toString(8)}; use 0600)`,
+      );
+    if (stats.size > MAX_TOKEN_FILE_BYTES)
+      throw new AdminRefusal(
+        `token file ${shown} is larger than ${MAX_TOKEN_FILE_BYTES} bytes`,
       );
     const dir = privateDirProblem(path.dirname(file), uid);
     if (dir) throw new AdminRefusal(`token file's directory: ${dir}`);
