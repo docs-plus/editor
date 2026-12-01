@@ -66,6 +66,15 @@ async function waitFor(condition: () => boolean, what: string) {
 }
 
 /** A short socket path: macOS caps Unix socket paths near 104 bytes. */
+/** The operator token in a 0600 file, in its own private directory. */
+function tokenFile(token = TOKEN): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "htok-"));
+  dirs.push(dir);
+  const file = path.join(dir, "token");
+  writeFileSync(file, token, { mode: 0o600 });
+  return file;
+}
+
 function socketPath(): string {
   const dir = mkdtempSync(path.join(tmpdir(), "hadm-"));
   dirs.push(dir);
@@ -154,7 +163,7 @@ async function shareAdmin(args: string[], env: Record<string, string>) {
     env: {
       ...process.env,
       HOCUS_ADMIN_SOCKET: "",
-      HOCUS_ADMIN_TOKEN: "",
+      HOCUS_ADMIN_TOKEN_FILE: "",
       ...env,
     },
     stdout: "pipe",
@@ -182,7 +191,7 @@ describe("share-admin delete-comment through Hocus", () => {
       const socket = socketPath();
       const server = await start({
         HOCUS_ADMIN_SOCKET: socket,
-        HOCUS_ADMIN_TOKEN: TOKEN,
+        HOCUS_ADMIN_TOKEN_FILE: tokenFile(),
       });
       await waitFor(() => existsSync(socket), "admin socket");
       expect(statSync(socket).mode & 0o777).toBe(0o600);
@@ -196,7 +205,7 @@ describe("share-admin delete-comment through Hocus", () => {
       // A wrong token is refused and logged; nothing changes.
       const wrong = await shareAdmin(["delete-comment", shareId, GONE], {
         HOCUS_ADMIN_SOCKET: socket,
-        HOCUS_ADMIN_TOKEN: `${TOKEN}x`,
+        HOCUS_ADMIN_TOKEN_FILE: tokenFile(`${TOKEN}x`),
       });
       expect(wrong.code).toBe(1);
       expect(wrong.err).toContain("401");
@@ -204,7 +213,7 @@ describe("share-admin delete-comment through Hocus", () => {
 
       const done = await shareAdmin(["delete-comment", shareId, GONE], {
         HOCUS_ADMIN_SOCKET: socket,
-        HOCUS_ADMIN_TOKEN: TOKEN,
+        HOCUS_ADMIN_TOKEN_FILE: tokenFile(),
       });
       expect(done.err).toBe("");
       expect(done.code).toBe(0);
@@ -223,7 +232,7 @@ describe("share-admin delete-comment through Hocus", () => {
 
       const again = await shareAdmin(["delete-comment", shareId, GONE], {
         HOCUS_ADMIN_SOCKET: socket,
-        HOCUS_ADMIN_TOKEN: TOKEN,
+        HOCUS_ADMIN_TOKEN_FILE: tokenFile(),
       });
       expect(again.code).toBe(1);
       expect(again.err).toContain("missing-thread");
@@ -247,7 +256,7 @@ describe("share-admin delete-comment through Hocus", () => {
       const socket = socketPath();
       const server = await start({
         HOCUS_ADMIN_SOCKET: socket,
-        HOCUS_ADMIN_TOKEN: TOKEN,
+        HOCUS_ADMIN_TOKEN_FILE: tokenFile(),
       });
       await waitFor(() => existsSync(socket), "admin socket");
       const { shareId, name, secrets } = await createShare(server);
@@ -261,7 +270,7 @@ describe("share-admin delete-comment through Hocus", () => {
       );
       const done = await shareAdmin(["delete-comment", shareId, GONE], {
         HOCUS_ADMIN_SOCKET: socket,
-        HOCUS_ADMIN_TOKEN: TOKEN,
+        HOCUS_ADMIN_TOKEN_FILE: tokenFile(),
       });
       expect(done.code).toBe(0);
       expect(storedKeys(server.dbPath, name).sort()).toEqual(
@@ -344,11 +353,14 @@ describe("share-admin delete-comment through Hocus", () => {
       const socket = socketPath();
       const server = await start({
         HOCUS_ADMIN_SOCKET: socket,
-        HOCUS_ADMIN_TOKEN: TOKEN,
+        HOCUS_ADMIN_TOKEN_FILE: tokenFile(),
       });
       await waitFor(() => existsSync(socket), "admin socket");
       const { shareId } = await createShare(server);
-      const env = { HOCUS_ADMIN_SOCKET: socket, HOCUS_ADMIN_TOKEN: TOKEN };
+      const env = {
+        HOCUS_ADMIN_SOCKET: socket,
+        HOCUS_ADMIN_TOKEN_FILE: tokenFile(),
+      };
       const extra = await shareAdmin(
         ["delete-comment", shareId, GONE, "--force"],
         env,
@@ -373,7 +385,7 @@ describe("share-admin delete-comment through Hocus", () => {
       const server = await spawnHocus({
         DB_PATH: createTempDbPath(),
         HOCUS_ADMIN_SOCKET: socket,
-        HOCUS_ADMIN_TOKEN: TOKEN,
+        HOCUS_ADMIN_TOKEN_FILE: tokenFile(),
       });
       servers.push(server);
       await waitFor(
@@ -424,7 +436,7 @@ describe("share-admin delete-comment through Hocus", () => {
         const socket = socketPath();
         const server = await start({
           HOCUS_ADMIN_SOCKET: socket,
-          HOCUS_ADMIN_TOKEN: TOKEN,
+          HOCUS_ADMIN_TOKEN_FILE: tokenFile(),
           HOCUS_REDIS: "1",
           HOCUS_REDIS_PORT: String(port),
         });
@@ -436,7 +448,7 @@ describe("share-admin delete-comment through Hocus", () => {
         const reader = await attach(server, name, secrets.authView);
         const done = await shareAdmin(["delete-comment", shareId, GONE], {
           HOCUS_ADMIN_SOCKET: socket,
-          HOCUS_ADMIN_TOKEN: TOKEN,
+          HOCUS_ADMIN_TOKEN_FILE: tokenFile(),
         });
         expect(done.code).toBe(0);
         await waitFor(

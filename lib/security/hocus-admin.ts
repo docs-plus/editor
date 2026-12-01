@@ -5,9 +5,11 @@
  *
  * It starts only when `HOCUS_ADMIN_SOCKET` (an absolute path in a private
  * directory: owned by this user, no group or other write, created 0700
- * when missing) and a token of at least 32 characters are set: from an
- * owner-only file (`HOCUS_ADMIN_TOKEN_FILE`, mode 0600 or stricter, so it
- * never sits in PM2's environment) or `HOCUS_ADMIN_TOKEN`. The socket is
+ * when missing) and `HOCUS_ADMIN_TOKEN_FILE` are set and the token file
+ * exists: a regular file owned by this user, mode 0600 or stricter, in a
+ * private directory, holding at least 32 characters. The file is the only
+ * source of the token, so it never sits in an environment. A missing
+ * token file means off (deleting it turns the socket off). The socket is
  * created owner-only (0600); every request needs `Authorization: Bearer
  * <token>` and is logged (`hocus_admin_request`), never with the token.
  * Any setup problem is logged and refused: Hocus keeps serving without it.
@@ -21,9 +23,13 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
+  constants,
+  fstatSync,
   lstatSync,
   mkdirSync,
-  readFileSync,
+  openSync,
+  readSync,
   type Stats,
   unlinkSync,
 } from "node:fs";
@@ -173,45 +179,74 @@ export function socketPathProblem(socketPath: string): string | null {
   return null;
 }
 
+/** Longest token file read: a token is a few dozen characters. */
+const MAX_TOKEN_FILE_BYTES = 4096;
+
+/** No token file at the path: the socket is off, not misconfigured. */
+export class AdminTokenMissing extends Error {}
+
 /**
- * The operator token: from `tokenFile` (a regular file owned by this user,
- * no group or other bits) or else `token`. Throws why when neither gives
- * one of at least {@link MIN_ADMIN_TOKEN_LENGTH} characters.
+ * The operator token from `tokenFile`, read without a check-then-use race:
+ * opened `O_NOFOLLOW | O_NONBLOCK` (a symlink fails, a FIFO can't block
+ * the event loop), then the descriptor itself is checked (a regular file
+ * owned by `uid`, no group or other bits) and read. Its directory must be
+ * private too. Throws {@link AdminTokenMissing} when there is no file, and
+ * a refusal for anything else that is wrong.
  */
-export function readAdminToken(
-  { token, tokenFile }: { token?: string; tokenFile?: string },
-  uid = currentUid(),
-): string {
-  let value = token?.trim() ?? "";
-  const file = tokenFile?.trim();
-  if (file) {
-    const stats = lstatOrNull(file);
-    if (!stats)
-      throw new AdminRefusal(
-        `token file ${JSON.stringify(file)} does not exist`,
-      );
+export function readAdminToken(tokenFile: string, uid = currentUid()): string {
+  const file = tokenFile.trim();
+  const shown = JSON.stringify(file);
+  if (!path.isAbsolute(file))
+    throw new AdminRefusal(`token file ${shown} must be an absolute path`);
+  let fd: number;
+  try {
+    fd = openSync(
+      file,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT")
+      throw new AdminTokenMissing(`no token file at ${shown}`);
+    if (code === "ELOOP")
+      throw new AdminRefusal(`token file ${shown} is a symlink`);
+    throw new AdminRefusal(
+      `cannot open token file ${shown}: ${(error as Error).message}`,
+    );
+  }
+  let value: string;
+  try {
+    const stats = fstatSync(fd);
     if (!stats.isFile())
-      throw new AdminRefusal(
-        `token file ${JSON.stringify(file)} is not a regular file`,
-      );
+      throw new AdminRefusal(`token file ${shown} is not a regular file`);
     if (stats.uid !== uid)
       throw new AdminRefusal(
-        `token file ${JSON.stringify(file)} is owned by uid ${stats.uid}, not ${uid}`,
+        `token file ${shown} is owned by uid ${stats.uid}, not ${uid}`,
       );
     if (stats.mode & GROUP_OTHER_ANY)
       throw new AdminRefusal(
-        `token file ${JSON.stringify(file)} is readable by group or others (mode ${(stats.mode & 0o777).toString(8)}; use 0600)`,
+        `token file ${shown} is readable by group or others (mode ${(stats.mode & 0o777).toString(8)}; use 0600)`,
       );
-    value = readFileSync(file, "utf8").trim();
+    const dir = privateDirProblem(path.dirname(file), uid);
+    if (dir) throw new AdminRefusal(`token file's directory: ${dir}`);
+    const buffer = Buffer.alloc(MAX_TOKEN_FILE_BYTES);
+    const read = readSync(fd, buffer, 0, buffer.length, 0);
+    value = buffer.subarray(0, read).toString("utf8").trim();
+  } finally {
+    closeSync(fd);
   }
   if (value.length < MIN_ADMIN_TOKEN_LENGTH)
     throw new AdminRefusal(
-      `the token (HOCUS_ADMIN_TOKEN_FILE or HOCUS_ADMIN_TOKEN) must be at least ${MIN_ADMIN_TOKEN_LENGTH} characters`,
+      `the token in ${shown} must be at least ${MIN_ADMIN_TOKEN_LENGTH} characters`,
     );
   return value;
 }
 
-/** Whether something accepts connections on the socket at `socketPath`. */
+/**
+ * Whether something accepts connections on the socket at `socketPath`.
+ * Only a refused connection proves it stale; any other failure is a
+ * refusal to touch it.
+ */
 async function socketIsLive(socketPath: string): Promise<boolean> {
   try {
     const socket = await Bun.connect({
@@ -220,12 +255,21 @@ async function socketIsLive(socketPath: string): Promise<boolean> {
     });
     socket.end();
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ECONNREFUSED") return false;
+    throw new AdminRefusal(
+      `cannot tell whether ${JSON.stringify(socketPath)} is in use (${code ?? String(error)})`,
+    );
   }
 }
 
-/** The socket's private directory, created 0700 when it is missing. */
+/**
+ * The socket's private directory, created 0700 when it is missing. Only
+ * this directory is checked, not its parents: it is the one that decides
+ * who can replace the socket, and its parent is the app checkout, owned by
+ * the same user Hocus runs as.
+ */
 function ensurePrivateDir(dir: string): void {
   if (!lstatOrNull(dir)) {
     try {
@@ -261,7 +305,6 @@ async function clearStaleSocket(socketPath: string): Promise<void> {
 
 export type AdminListenerConfig = {
   socketPath?: string;
-  token?: string;
   tokenFile?: string;
 };
 
@@ -271,14 +314,16 @@ export type AdminListenerConfig = {
  * PM2 never crash-loops on a misconfigured socket).
  */
 export async function startAdminListener(
-  { socketPath, token, tokenFile }: AdminListenerConfig,
+  { socketPath, tokenFile }: AdminListenerConfig,
   actions: AdminActions,
 ): Promise<AdminListener | null> {
   const target = socketPath?.trim();
   if (!target) return null;
   let server: ReturnType<typeof Bun.serve> | undefined;
   try {
-    const secret = readAdminToken({ token, tokenFile });
+    if (!tokenFile?.trim())
+      throw new AdminRefusal("HOCUS_ADMIN_TOKEN_FILE is not set");
+    const secret = readAdminToken(tokenFile);
     const shape = socketPathProblem(target);
     if (shape) throw new AdminRefusal(shape);
     ensurePrivateDir(path.dirname(target));
@@ -296,6 +341,11 @@ export async function startAdminListener(
     chmodSync(target, 0o600);
   } catch (error) {
     server?.stop(true);
+    // Deleting the token file is how the socket is turned off.
+    if (error instanceof AdminTokenMissing) {
+      console.log(`[hocus] admin socket off: ${error.message}`);
+      return null;
+    }
     console.error(
       `[hocus] admin socket refused: ${error instanceof Error ? error.message : String(error)}`,
     );

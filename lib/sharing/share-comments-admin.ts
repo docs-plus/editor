@@ -96,22 +96,20 @@ export type AdminConnection = { socket: string; token: string };
 
 /**
  * The operator socket's settings from the environment, the same ones Hocus
- * runs with: `HOCUS_ADMIN_SOCKET` and the token from `HOCUS_ADMIN_TOKEN_FILE`
- * (checked owner-only) or `HOCUS_ADMIN_TOKEN`. Throws why when unusable.
+ * runs with: `HOCUS_ADMIN_SOCKET` and the token read from
+ * `HOCUS_ADMIN_TOKEN_FILE` (owner-only, no symlinks; the only source of the
+ * token). Throws why when unusable.
  */
 export function adminConnectionFromEnv(
   env: Record<string, string | undefined>,
 ): AdminConnection {
   const socket = env.HOCUS_ADMIN_SOCKET?.trim();
-  if (!socket)
+  const tokenFile = env.HOCUS_ADMIN_TOKEN_FILE?.trim();
+  if (!socket || !tokenFile)
     throw new Error(
-      "needs HOCUS_ADMIN_SOCKET and HOCUS_ADMIN_TOKEN_FILE (or HOCUS_ADMIN_TOKEN), the same values Hocus runs with",
+      "needs HOCUS_ADMIN_SOCKET and HOCUS_ADMIN_TOKEN_FILE, the same values Hocus runs with",
     );
-  const token = readAdminToken({
-    token: env.HOCUS_ADMIN_TOKEN,
-    tokenFile: env.HOCUS_ADMIN_TOKEN_FILE,
-  });
-  return { socket, token };
+  return { socket, token: readAdminToken(tokenFile) };
 }
 
 /**

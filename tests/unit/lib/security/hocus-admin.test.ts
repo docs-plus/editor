@@ -163,30 +163,93 @@ describe("startAdminListener", () => {
   afterEach(() => {
     for (const listener of listeners.splice(0)) listener.stop();
   });
-  const start = async (socketPath: string, config = {}) => {
+  /** A 0600 token file in its own private directory. */
+  const tokenFile = (token = TOKEN) => {
+    const file = path.join(tempDir(), "token");
+    writeFileSync(file, `${token}\n`, { mode: 0o600 });
+    return file;
+  };
+  const start = async (
+    socketPath: string,
+    config: { tokenFile?: string } = {},
+  ) => {
     const outcome = await quietly(() =>
-      startAdminListener({ socketPath, token: TOKEN, ...config }, actions),
+      startAdminListener(
+        { socketPath, tokenFile: tokenFile(), ...config },
+        actions,
+      ),
     );
     if (outcome.result) listeners.push(outcome.result);
     return outcome;
   };
 
   it("stays off without a socket path", async () => {
-    expect(await startAdminListener({ token: TOKEN }, actions)).toBeNull();
     expect(
-      await startAdminListener({ socketPath: "  ", token: TOKEN }, actions),
+      await startAdminListener({ tokenFile: tokenFile() }, actions),
+    ).toBeNull();
+    expect(
+      await startAdminListener(
+        { socketPath: "  ", tokenFile: tokenFile() },
+        actions,
+      ),
     ).toBeNull();
   });
 
-  it("refuses without a long enough token", async () => {
+  it("is off, without a refusal, when the token file is missing", async () => {
     const socket = path.join(tempDir(), "a.sock");
-    for (const token of [undefined, "short"]) {
-      const { result, refusal } = await quietly(() =>
-        startAdminListener({ socketPath: socket, token }, actions),
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const listener = await startAdminListener(
+        { socketPath: socket, tokenFile: path.join(tempDir(), "none") },
+        actions,
       );
-      expect(result).toBeNull();
-      expect(refusal).toContain("at least 32 characters");
+      expect(listener).toBeNull();
+      expect(error).not.toHaveBeenCalled();
+      expect(String(log.mock.calls[0]?.[0])).toContain(
+        "admin socket off: no token file",
+      );
+    } finally {
+      log.mockRestore();
+      error.mockRestore();
     }
+  });
+
+  it("refuses without a token file setting or with a short token", async () => {
+    const socket = path.join(tempDir(), "a.sock");
+    const unset = await quietly(() =>
+      startAdminListener({ socketPath: socket }, actions),
+    );
+    expect(unset.result).toBeNull();
+    expect(unset.refusal).toContain("HOCUS_ADMIN_TOKEN_FILE is not set");
+    const short = await start(socket, { tokenFile: tokenFile("short") });
+    expect(short.result).toBeNull();
+    expect(short.refusal).toContain("at least 32 characters");
+  });
+
+  it("reads the token file without following a symlink or blocking on a FIFO", async () => {
+    const real = tokenFile();
+    const link = path.join(tempDir(), "token");
+    symlinkSync(real, link);
+    expect(() => readAdminToken(link)).toThrow("is a symlink");
+    const fifoDir = tempDir();
+    const fifo = path.join(fifoDir, "token");
+    expect(Bun.spawnSync(["mkfifo", "-m", "600", fifo]).exitCode).toBe(0);
+    const started = Date.now();
+    expect(() => readAdminToken(fifo)).toThrow("is not a regular file");
+    expect(Date.now() - started < 1000).toBe(true);
+    const socket = path.join(tempDir(), "a.sock");
+    expect((await start(socket, { tokenFile: link })).result).toBeNull();
+    expect((await start(socket, { tokenFile: fifo })).result).toBeNull();
+  });
+
+  it("refuses a token file in a directory others can write to", () => {
+    const file = tokenFile();
+    chmodSync(path.dirname(file), 0o770);
+    expect(() => readAdminToken(file)).toThrow("writable by group or others");
+    chmodSync(path.dirname(file), 0o700);
+    expect(readAdminToken(file)).toBe(TOKEN);
+    expect(() => readAdminToken("relative/token")).toThrow("absolute path");
   });
 
   it("refuses relative, abstract and too-long paths without touching the disk", async () => {
@@ -264,23 +327,28 @@ describe("startAdminListener", () => {
     gone.stop(true);
     renameSync(`${stalePath}.tmp`, stalePath);
     expect(lstatSync(stalePath).isSocket()).toBe(true);
+    // A socket it can't connect to for another reason (here no write
+    // permission: EACCES) is neither live nor proven stale: left alone.
+    chmodSync(stalePath, 0o000);
+    const unknown = await start(stalePath);
+    expect(unknown.result).toBeNull();
+    expect(unknown.refusal).toContain("cannot tell whether");
+    expect(lstatSync(stalePath).isSocket()).toBe(true);
+    chmodSync(stalePath, 0o600);
     const replaced = await start(stalePath);
     expect(replaced.result).not.toBeNull();
   });
 
   it("listens on an owner-only Unix socket with the token from an owner-only file", async () => {
     const dir = tempDir();
-    const tokenFile = path.join(dir, "token");
-    writeFileSync(tokenFile, `${TOKEN}\n`, { mode: 0o644 });
-    const loose = await start(path.join(dir, "a.sock"), {
-      token: undefined,
-      tokenFile,
-    });
+    const file = path.join(dir, "token");
+    writeFileSync(file, `${TOKEN}\n`, { mode: 0o644 });
+    const loose = await start(path.join(dir, "a.sock"), { tokenFile: file });
     expect(loose.result).toBeNull();
     expect(loose.refusal).toContain("use 0600");
-    chmodSync(tokenFile, 0o600);
+    chmodSync(file, 0o600);
     const socket = path.join(dir, "a.sock");
-    const { result } = await start(socket, { token: undefined, tokenFile });
+    const { result } = await start(socket, { tokenFile: file });
     expect(result).not.toBeNull();
     expect(statSync(socket).mode & 0o777).toBe(0o600);
     const warn = spyOn(console, "warn").mockImplementation(() => {});
@@ -294,9 +362,9 @@ describe("startAdminListener", () => {
     } finally {
       warn.mockRestore();
     }
-    expect(readAdminToken({ tokenFile })).toBe(TOKEN);
-    expect(() => readAdminToken({ tokenFile: path.join(dir, "none") })).toThrow(
-      "does not exist",
+    expect(readAdminToken(file)).toBe(TOKEN);
+    expect(() => readAdminToken(path.join(dir, "none"))).toThrow(
+      "no token file",
     );
   });
 });

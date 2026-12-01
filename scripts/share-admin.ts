@@ -54,7 +54,7 @@ export const SHARE_ADMIN_USAGE = `Usage: bun scripts/share-admin.ts <command>
   delete-comment <share-id> <thread-id>       delete one thread through the running Hocus
   ping                                        check Hocus answers on its operator socket
                                               (both need HOCUS_ADMIN_SOCKET and
-                                              HOCUS_ADMIN_TOKEN_FILE or HOCUS_ADMIN_TOKEN)
+                                              HOCUS_ADMIN_TOKEN_FILE)
 `;
 
 /**

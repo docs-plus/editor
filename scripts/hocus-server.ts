@@ -386,7 +386,6 @@ console.log(`Hocuspocus listening on ws://${server.hostname}:${server.port}`);
  */
 const adminConfig = {
   socketPath: process.env.HOCUS_ADMIN_SOCKET,
-  token: process.env.HOCUS_ADMIN_TOKEN,
   tokenFile: process.env.HOCUS_ADMIN_TOKEN_FILE,
 };
 const adminListener = shares
