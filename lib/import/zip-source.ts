@@ -41,6 +41,9 @@ export function zipLimitsFor(limits: ImportLimits): ZipLimits {
   };
 }
 
+/** A `ZipError("too_large")` message: the zip file, not what it inflates to. */
+export const ZIP_FILE_TOO_LARGE = "zip file over the cap";
+
 /** The refusal sheet for a zip the reader refused. */
 export function zipRefusal(
   error: unknown,
@@ -54,6 +57,9 @@ export function zipRefusal(
       max: limits.maxEntries,
       atLeast: true,
     };
+  // The zip file itself over the cap (desktop: one IPC reply).
+  if (error instanceof ZipError && error.message === ZIP_FILE_TOO_LARGE)
+    return { reason: "too_large", max: limits.maxArchiveBytes };
   if (code === "too_large" || code === "entry_too_large" || code === "bomb")
     return { reason: "too_large", max: limits.maxTotalBytes };
   return { reason: "damaged" };

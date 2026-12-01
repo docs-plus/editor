@@ -48,9 +48,22 @@ export type ImportLimits = {
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
 
+/**
+ * A zip chosen on desktop crosses from main to the window as one IPC
+ * reply, and Chromium caps an IPC message near 256 MiB, so a zip is at
+ * most 200 MiB there until `import.read` serves byte ranges (onboarding
+ * §4.5 planned 1 GiB; review of #367). The web reads a picked zip
+ * directly and keeps 500 MiB.
+ */
+export const MAX_DESKTOP_ARCHIVE_BYTES = 200 * MiB;
+
 /** Onboarding §4.5: 10,000 entries; 2 GiB on desktop, 500 MiB on the web. */
 export const IMPORT_LIMITS = {
-  desktop: { maxEntries: 10_000, maxTotalBytes: 2 * GiB, maxArchiveBytes: GiB },
+  desktop: {
+    maxEntries: 10_000,
+    maxTotalBytes: 2 * GiB,
+    maxArchiveBytes: MAX_DESKTOP_ARCHIVE_BYTES,
+  },
   web: {
     maxEntries: 10_000,
     maxTotalBytes: 500 * MiB,
@@ -72,8 +85,8 @@ export const MAX_BYTES_BY_KIND: Record<
   tinydoc: 64 * MiB,
   docx: 50 * MiB,
   image: 20 * MiB,
-  // §4.5: a zip is held once as bytes (desktop; the web caps it lower).
-  archive: 1 * GiB,
+  // A zip is held once as bytes; on desktop it crosses one IPC reply.
+  archive: MAX_DESKTOP_ARCHIVE_BYTES,
 };
 
 /**

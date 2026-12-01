@@ -9,6 +9,8 @@
  * `DESIGN_SHOTS=<dir>` copies each sheet's screenshots there, in light and
  * dark, at desktop width and 390 px.
  */
+
+import { randomBytes } from "node:crypto";
 import {
   copyFileSync,
   mkdirSync,
@@ -396,4 +398,51 @@ test("an Obsidian vault folder, a zip, and a zip bomb (IM2)", async () => {
   await shots(page, "import-zip-refused");
   await refused.getByRole("button", { name: "OK" }).click();
   expect((await stored(page)).length).toBe(before);
+});
+
+test("a zip near the 200 MiB cap crosses to the window; one over it is refused (IM2)", async () => {
+  test.setTimeout(240_000);
+  current = await launch();
+  const { app } = current;
+  const page = await firstPage(app);
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await expect(files(page)).toBeVisible({ timeout: 60_000 });
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  const base = mkdtempSync(join(tmpdir(), "tinydocy-im2-cap-"));
+  const MiB = 1024 * 1024;
+  // Random bytes don't compress: the zip is about as large as they are,
+  // in pieces under the 64 MiB entry cap.
+  const zipOf = (size: number) => {
+    const entries: Parameters<typeof zipSync>[0] = {
+      "Big/note.md": strToU8("# Big note\n\nInside a large zip.\n"),
+    };
+    for (let left = size, i = 0; left > 0; left -= 60 * MiB, i += 1)
+      entries[`Big/blob${i}.bin`] = [
+        new Uint8Array(randomBytes(Math.min(left, 60 * MiB))),
+        { level: 0 },
+      ];
+    return zipSync(entries);
+  };
+
+  const near = join(base, "Big.zip");
+  writeFileSync(near, zipOf(190 * MiB));
+  await stubOpen(app, [near]);
+  await importButton(page).click();
+  const preflight = page.getByTestId("import-preflight");
+  await expect(preflight).toBeVisible({ timeout: 120_000 });
+  await preflight.getByRole("button", { name: "Import" }).click();
+  const report = page.getByTestId("import-report");
+  await expect(report).toBeVisible({ timeout: 60_000 });
+  await expect(report).toContainText("Imported 1 of 5 files into “Big”.");
+  await report.getByRole("button", { name: "OK" }).click();
+  expect((await stored(page)).map((d) => d.title)).toContain("Big note");
+
+  const over = join(base, "Huge.zip");
+  writeFileSync(over, zipOf(201 * MiB));
+  await stubOpen(app, [over]);
+  await importButton(page).click();
+  const refused = page.getByTestId("import-refused");
+  await expect(refused).toBeVisible({ timeout: 60_000 });
+  await expect(refused).toContainText("“Huge.zip” is too large to import.");
+  await expect(refused).toContainText("It holds more than 200 MB.");
 });

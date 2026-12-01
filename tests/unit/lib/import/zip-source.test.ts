@@ -17,7 +17,11 @@ import {
   runImport,
 } from "@/lib/import/engine";
 import { IMPORT_LIMITS } from "@/lib/import/manifest";
-import { zipImportSource, zipRefusal } from "@/lib/import/zip-source";
+import {
+  ZIP_FILE_TOO_LARGE,
+  zipImportSource,
+  zipRefusal,
+} from "@/lib/import/zip-source";
 
 const desktop = IMPORT_LIMITS.desktop;
 
@@ -150,6 +154,12 @@ describe("refused before anything is committed", () => {
     expect(await refusal(good.subarray(0, good.length - 10))).toEqual({
       reason: "damaged",
     });
+  });
+
+  test("the zip file itself over the cap says the cap", () => {
+    expect(
+      zipRefusal(new ZipError("too_large", ZIP_FILE_TOO_LARGE), desktop),
+    ).toEqual({ reason: "too_large", max: 200 * 1024 * 1024 });
   });
 
   test("too many entries", async () => {
