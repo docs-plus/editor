@@ -9,6 +9,25 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Phones M28: the mobile test ring
+
+#### Added
+
+- **Playwright projects** (phones and tablets design §9.2, PR M28):
+  - `mobile` (Pixel 7) runs on every PR, in the chromium shards.
+  - `mobile-webkit` (iPhone 15) runs nightly, informational until it has
+    a green week.
+  - `mobile-perf` (Pixel 7 at 4× CPU and Fast 4G, its own nightly job on
+    a production build, informational until it has a green week) checks
+    the §6.2 cold-load and Aa sheet budgets with 1.5× slack.
+- **Phone target-size audit:** every visible control on the editor page,
+  the Aa sheet and the Insert sheet is at least 44 px. The sandbox's tab
+  strip and status strip controls are listed as known follow-ups.
+- **`tests/e2e/helpers/touch.ts`:** `waitForScrollRest` and
+  `smallTargets`, for every touch spec.
+- **`docs/operations/phone-release-checklist.md`:** the real-device pass
+  for Gate 5 and stable promotions.
+
 ### P4.4a desktop share service and consent window
 
 #### Added

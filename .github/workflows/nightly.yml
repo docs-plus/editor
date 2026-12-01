@@ -264,6 +264,126 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # Phone budgets (phones and tablets §6.2, M28) on a production build: a
+  # Pixel 7 at 4× CPU and Fast 4G, median of five runs, 1.5× slack. The
+  # budgets were first measured on an M-series Mac, so this job is
+  # informational (nightly-streak's INFORMATIONAL_JOBS) until it has a
+  # green week on these runners.
+  mobile-perf:
+    name: Mobile perf (production build)
+    if: github.event_name != 'schedule' || github.event.schedule == '41 3 * * *'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .tool-versions
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Install Chromium
+        run: bun playwright install --with-deps chromium
+
+      - name: Production build
+        run: bun run build
+
+      - name: Start servers
+        run: |
+          PORT=3847 bun run start > "$RUNNER_TEMP/next.log" 2>&1 &
+          make dev-hocus > "$RUNNER_TEMP/hocus.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl -s -o /dev/null http://127.0.0.1:1234 &&
+              curl -sf -o /dev/null http://localhost:3847/; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::servers did not start"
+          exit 1
+
+      - name: Run the mobile-perf project
+        run: >-
+          MOBILE_PERF_BASE_URL=http://localhost:3847 CI=
+          bun playwright test --project=mobile-perf --trace retain-on-failure
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-mobile-perf
+          path: |
+            test-results/
+            ${{ runner.temp }}/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The phone specs on WebKit's iPhone emulation (phones and tablets §9.2,
+  # M28). WebKit isn't Safari: it catches engine regressions, nothing more.
+  # Informational until it has a green week (nightly-streak's
+  # INFORMATIONAL_JOBS), as the firefox job was.
+  mobile-webkit:
+    name: Mobile WebKit (iPhone 15)
+    if: github.event_name != 'schedule' || github.event.schedule == '41 3 * * *'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .tool-versions
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Install WebKit
+        run: bun playwright install --with-deps webkit
+
+      - name: Start dev servers
+        run: |
+          make dev > "$RUNNER_TEMP/dev.log" 2>&1 &
+          for _ in $(seq 1 120); do
+            if curl -s -o /dev/null http://127.0.0.1:1234 &&
+              curl -sf -o /dev/null http://localhost:3000/; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf -o /dev/null --max-time 120 http://localhost:3000/
+
+      - name: Run the mobile-webkit project
+        run: >-
+          CI= bun playwright test --project=mobile-webkit --retries=1
+          --trace retain-on-failure
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-mobile-webkit
+          path: |
+            test-results/
+            ${{ runner.temp }}/dev.log
+          if-no-files-found: ignore
+          retention-days: 7
+
   load:
     name: Yjs load harness
     runs-on: ubuntu-latest

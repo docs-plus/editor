@@ -531,6 +531,14 @@ Phone-specific states only; everything else uses the web library §9 and plan §
 
 `serviceWorkers: "block"` holds for `mobile` and `mobile-webkit` (test strategy §1.2).
 
+**As built (M28):**
+- **Projects** (`playwright.config.ts`): `mobile` (`devices["Pixel 7"]`) and `mobile-webkit` (`devices["iPhone 15"]`) run `tests/e2e/mobile/*.spec.ts`; `mobile-perf` runs `tests/e2e/mobile-perf/*.spec.ts` against `MOBILE_PERF_BASE_URL`. `mobile` is in the PR shards (`--project=mobile`, `scripts/e2e-shards.ts`), so it runs on every PR. `mobile-webkit` is a nightly job, informational until a green week (as Q7's firefox was). `mobile-perf` is its own nightly job on a production build, also informational until a green week (its budgets were first measured on a Mac). A unit test ties the shard step's `--project` flags to `scripts/e2e-shards.ts`'s `PROJECTS`.
+- **What they run today:** the 44 px target audit (`mobile/phone-targets.spec.ts`: the editor page, the Aa sheet, the Insert sheet) and the §6.2 cold-load and Aa sheet budgets (`mobile-perf/phone-load.spec.ts`). The audit's known exceptions are the sandbox's tab strip (tabs 33 px tall, their 18 px close, three 36 × 37 strip buttons) and status strip (identity chip 20 px tall, Discord and GitHub 28 px, Privacy 16 px), plus the iOS install hint (28 px); each is a follow-up.
+- **Not yet:** the library, drawer, Move to…, comment sheet, handoff page, Send a copy and install specs wait for their features (M21, M23–M26). The warm load, library home and 4× CPU typing p95 budgets are also still to come.
+- **Helpers:** `tests/e2e/helpers/touch.ts` holds `waitForScrollRest` (extracted from `continue-chip.spec.ts`, which now uses it) and `smallTargets`, the target-size audit.
+- **Checklist:** the §9.4 list is [`docs/operations/phone-release-checklist.md`](../../operations/phone-release-checklist.md). The P3.1 release runbook links it when it lands.
+- **Help › "Using TinyDocy on a phone":** not built. The web app has no Help surface yet (P3.4, support and docs).
+
 **Rule for every touch spec:** after a touch pan or a scroll, wait until the page is at rest (scroll position unchanged across two frames) before tapping. Linux Chromium treats a tap on a coasting page as stopping the scroll, not as a click, as phones do; the continue-chip spec hit exactly this (§1). M28 extracts that wait from `continue-chip.spec.ts` into `tests/e2e/helpers/` and the new specs use it.
 
 ### 9.3 Real devices

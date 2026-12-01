@@ -278,6 +278,22 @@ What Firefox does differently, and how the specs handle it:
 - **Autoscroll.** A middle-click over text starts Gecko's autoscroll (Playwright's build turns it on), and the next click only ends it, so a spec that middle-clicks a link would lose its following click. The project sets `general.autoScroll: false`.
 - **Computed styles serialize differently** (`font-family` without quotes, fractional heights), so `page-classic-styles.spec.ts`, whose snapshot is Chromium's, runs on chromium only.
 
+### Phones and tablets (`mobile`, `mobile-webkit`, `mobile-perf`)
+
+The phones and tablets design (§9, PR M28) adds three Playwright projects. Emulation proves layout, taps, coarse-pointer CSS and target sizes; the on-screen keyboard, IME, selection handles, the share sheet and jetsam need the real devices in the [phone release checklist](../docs/operations/phone-release-checklist.md).
+
+| Project | Device | Specs | When |
+|---|---|---|---|
+| `mobile` | `devices["Pixel 7"]` (Chromium) | `tests/e2e/mobile/*.spec.ts` | Every PR, in the chromium shards (`--project=mobile`, `scripts/e2e-shards.ts` `PROJECTS`) |
+| `mobile-webkit` | `devices["iPhone 15"]` (WebKit) | the same files | Nightly 03:41, job "Mobile WebKit (iPhone 15)": informational until a green week (`INFORMATIONAL_JOBS`) |
+| `mobile-perf` | `devices["Pixel 7"]`, 4× CPU, Fast 4G | `tests/e2e/mobile-perf/*.spec.ts` | Nightly 03:41, job "Mobile perf (production build)" on its own production build (`MOBILE_PERF_BASE_URL`): informational until a green week, since the budgets were first measured on a Mac |
+
+- `mobile/phone-targets.spec.ts`: the 44 px target audit (§5.3) of the editor page (tab strip, status strip, phone bar), the Aa sheet and the Insert sheet. Today's small controls (the sandbox's tab strip and status strip) are listed by region and name in `KNOWN_SMALL` as follow-ups (a pattern exempts only its own region; the rest of the page has no exceptions; the `.tiptap` content and any node-view chrome in it are out of scope): a new small control fails, and so does fixing a listed one until its line goes. `PLATFORM_SMALL` holds controls only some platforms show (the iOS install hint).
+- `mobile-perf/phone-load.spec.ts`: §6.2's budgets with 1.5× slack, median of five cold runs: skeleton LCP ≤ 3.75 s, first editable document ≤ 6 s, the Aa sheet's first frame after a tap (chunk fetched) ≤ 150 ms. On an M-series Mac: 2.35 s, 2.28 s and 90 ms. The warm load, the library home and the typing p95 at 4× CPU are not measured yet.
+- **Helpers** (`tests/e2e/helpers/touch.ts`): `waitForScrollRest(scroller)`. After a touch pan, wait until the page is at rest before tapping: Linux Chromium treats a tap on a coasting page as stopping the scroll, not a click, as phones do. `smallTargets(page, scope)` is the target-size audit, leaving out the document's own content.
+- Phone specs outside these projects set their own viewport and touch (`mobile-bar*.spec.ts`, `continue-chip.spec.ts`) and keep running in `chromium`.
+- Run them against your own servers: `CI= bun playwright test --project=mobile` (and `--project=mobile-webkit` after `bun playwright install webkit`); `mobile-perf` needs `bun run build` and `bun run start` (`MOBILE_PERF_BASE_URL=http://localhost:<port>`).
+
 ### Feature Tests
 
 | Test | Validates |

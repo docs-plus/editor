@@ -1,4 +1,4 @@
-import { defineConfig } from "@playwright/test";
+import { defineConfig, devices } from "@playwright/test";
 
 // Everything the chromium and firefox projects run: all specs but the soak,
 // perf, production-build, desktop, local and library-harness ones, which have
@@ -18,6 +18,9 @@ const BROWSER_SUITE_IGNORE = [
   "**/find-perf.spec.ts",
   "**/page-engine-perf.spec.ts",
   "**/image-asset-encoder-perf.spec.ts",
+  // Phones and tablets M28: their own projects, at a device's size.
+  "**/mobile/**",
+  "**/mobile-perf/**",
 ];
 
 export default defineConfig({
@@ -86,6 +89,30 @@ export default defineConfig({
         // build turns it on), and the next click only ends it. Specs that
         // middle-click links test our handler, not autoscroll.
         launchOptions: { firefoxUserPrefs: { "general.autoScroll": false } },
+      },
+    },
+    // Phones and tablets §9.2 (M28): the phone specs at a real device's
+    // size, touch and user agent. `mobile` runs on every PR (in the
+    // chromium shards); `mobile-webkit` and `mobile-perf` run nightly.
+    {
+      name: "mobile",
+      testMatch: ["**/mobile/*.spec.ts"],
+      use: { ...devices["Pixel 7"] },
+    },
+    {
+      name: "mobile-webkit",
+      testMatch: ["**/mobile/*.spec.ts"],
+      use: { ...devices["iPhone 15"] },
+    },
+    {
+      // A production build (`next start`), as phones get it: 4× CPU and a
+      // Fast 4G network, budgets from §6.2 with 1.5× slack.
+      name: "mobile-perf",
+      testMatch: ["**/mobile-perf/*.spec.ts"],
+      workers: 1,
+      use: {
+        ...devices["Pixel 7"],
+        baseURL: process.env.MOBILE_PERF_BASE_URL ?? "http://localhost:3847",
       },
     },
     {
