@@ -297,7 +297,9 @@ W2 is unmerged, so these changes go straight into its version 1, and `LIBRARY_DB
 - **`doc_blobs` uses snake_case:** `doc_id`, `dropped_at`, keyPath `["doc_id", "hash", "kind"]`. Today it is `["docId", "hash", "kind"]`, the only camelCase store. This amends image store §3.3, so that `library.json` (LJ1) maps every store one to one.
 - **Platform-only fields, listed in one place** (`lib/library-format/fields.ts`, LJ1):
   - web only: `exported_at`, `md_at`, `updates.writer`, `snapshots.rev`;
-  - desktop only: `mirrored_at`.
+  - desktop only: `mirrored_at`, and format 3's `remote_changed_at` (the Updated marker's clock, P4.8).
+
+  Desktop's saved `versions` (format 3) are a content store, like `snapshots`, so `library.json` never carries them either.
 
   `library.json` never carries them.
 - **Version rule:** `LIBRARY_DB_VERSION` bumps only when stores or indexes change. `format_version` bumps when row shapes change. Before any step that rewrites rows, a forced copy goes to `tinydocy-library.pre-v<n>` (the web twin of `VACUUM INTO`).
