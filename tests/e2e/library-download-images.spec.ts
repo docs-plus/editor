@@ -2,14 +2,18 @@
  * Web Download with images (P2.10+; image store spec §5.4): a web library
  * document's pasted image travels in its Download. The `.tinydoc` carries
  * the stored bytes as a `TINYDOC2` asset (the desktop import keeps them,
- * `tests/unit/lib/document-download.test.ts`), and the `.md` carries the
- * image as a data URL. Needs a dev server with `NEXT_PUBLIC_LIBRARY=1`.
+ * `tests/unit/lib/document-download.test.ts`), and Markdown downloads as a
+ * `.zip` holding `Trip.md` and `Trip-images/1-<hex8>.png` (the desktop
+ * export's layout). Needs a dev server with `NEXT_PUBLIC_LIBRARY=1`. Run on
+ * WebKit too: the file is saved after the images are read, outside the
+ * click, and Safari must still save it.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { expect, type Page, test } from "@playwright/test";
 
+import { readZipEntries } from "@/lib/archive/zip";
 import { decodeTinydoc } from "@/lib/tinydoc/format";
 
 const sidebar = (page: Page) =>
@@ -42,13 +46,19 @@ async function pasteImage(page: Page): Promise<void> {
   });
 }
 
-async function download(page: Page, item: string): Promise<Buffer> {
+async function download(
+  page: Page,
+  item: string,
+): Promise<{ name: string; bytes: Buffer }> {
   const started = page.waitForEvent("download");
   await page.getByRole("button", { name: "More formatting" }).click();
   await page.getByRole("menuitem", { name: "Download" }).click();
   await page.getByRole("menuitem", { name: item }).click();
   const file = await started;
-  return readFileSync(await file.path());
+  return {
+    name: file.suggestedFilename(),
+    bytes: readFileSync(await file.path()),
+  };
 }
 
 test("a library document downloads with its image, as .tinydoc and .md", async ({
@@ -81,7 +91,8 @@ test("a library document downloads with its image, as .tinydoc and .md", async (
   expect(hex).toBeTruthy();
 
   const tinydoc = await download(page, "TinyDocy document (.tinydoc)");
-  const decoded = decodeTinydoc(new Uint8Array(tinydoc));
+  expect(tinydoc.name).toBe("Trip.tinydoc");
+  const decoded = decodeTinydoc(new Uint8Array(tinydoc.bytes));
   if (!decoded.ok) throw new Error(decoded.error);
   const assets = decoded.file.header.assets;
   if (assets === "external") throw new Error("external");
@@ -96,9 +107,18 @@ test("a library document downloads with its image, as .tinydoc and .md", async (
     createHash("sha256").update(decoded.file.assetBytes).digest("hex"),
   ).toBe(hex);
 
-  const markdown = (await download(page, "Markdown (.md)")).toString("utf8");
-  expect(markdown).toContain(
-    `](data:image/png;base64,${Buffer.from(decoded.file.assetBytes).toString("base64")})`,
+  const zipped = await download(page, "Markdown (.md)");
+  expect(zipped.name).toBe("Trip.zip");
+  const entries = new Map<string, Uint8Array>();
+  for await (const entry of readZipEntries(new Uint8Array(zipped.bytes)))
+    entries.set(entry.path, entry.data);
+  const image = `Trip-images/1-${hex?.slice(0, 8)}.png`;
+  expect([...entries.keys()].sort()).toEqual([image, "Trip.md"]);
+  expect(Buffer.from(entries.get(image) ?? [])).toEqual(
+    Buffer.from(decoded.file.assetBytes),
   );
+  const markdown = new TextDecoder().decode(entries.get("Trip.md"));
+  expect(markdown).toContain(`](${image})`);
   expect(markdown).not.toContain("asset:");
+  expect(markdown).not.toContain("data:");
 });
