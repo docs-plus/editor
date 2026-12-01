@@ -168,16 +168,18 @@ export function createSettingsServices(deps: {
         throw Object.assign(new Error("busy"), { code: "rate_limited" });
       restoring = true;
       try {
-        const { path } = deps.backupFolder();
-        const paths = await deps.pickBackupFiles(path);
-        if (!paths || paths.length === 0) return { picked: false };
-        const { restoredPaths, ...report } = await deps.backups.withMovesPaused(
-          () => deps.restore(paths),
-        );
-        // Files restored from the backup folder itself are adopted: their
-        // old copies move to Deleted/ (no two current copies).
-        deps.backups.adopt(restoredPaths);
-        return { picked: true, ...report };
+        // Paused from before the picker opens until the restore ends, so no
+        // pass moves a file the person is about to pick.
+        return await deps.backups.withMovesPaused(async () => {
+          const { path } = deps.backupFolder();
+          const paths = await deps.pickBackupFiles(path);
+          if (!paths || paths.length === 0) return { picked: false } as const;
+          const { restoredPaths, ...report } = await deps.restore(paths);
+          // Files restored from the backup folder itself are adopted: their
+          // old copies move to Deleted/ (no two current copies).
+          deps.backups.adopt(restoredPaths);
+          return { picked: true as const, ...report };
+        });
       } finally {
         restoring = false;
       }
