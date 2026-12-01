@@ -323,14 +323,25 @@ describe("editor chunk boundary (P2.12)", () => {
     expect([...packages]).toEqual(["yjs"]);
     expect([...files].sort()).toEqual([
       "lib/announce.ts",
+      // P2.10+ images: the lazy asset modules (never in the editor group,
+      // `LAZY_ASSET_MODULES` below), their limits and the export's data
+      // URL helper; measured +0 B on the editor chunk group.
+      "lib/assets/hash.ts",
+      "lib/assets/limits.ts",
+      "lib/assets/sniff.ts",
       "lib/clean-text.ts",
       "lib/doc-migrations/index.ts",
       "lib/document-download.ts",
       "lib/download/live-markdown.ts",
+      "lib/export/export-images.ts",
       "lib/filenames.ts",
       "lib/headless/document-text.ts",
       "lib/headless/front-matter.ts",
       "lib/headless/markdown-render.ts",
+      // The pills' messages (P2.10+), as Find and Word count read them:
+      // the eager lookup the editor chunk already holds.
+      "lib/i18n/dir.ts",
+      "lib/i18n/t-core.ts",
       // Dependency-free: tells a document link to drop (LK5).
       "lib/links/scheme.ts",
       "lib/links/slugs.ts",

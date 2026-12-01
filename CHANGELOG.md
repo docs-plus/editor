@@ -78,6 +78,27 @@ since the previous tag.
   as sheets when the host says it is on a phone; desktop never does.
   Editor chunk +0 B.
 
+### P2.10+: web Download includes images
+
+#### Added
+
+- **A web library document's Download carries its images** (image store
+  spec §5.4). The `.tinydoc` holds each stored image as a `TINYDOC2`
+  asset, read from the browser's image store and checked (type and
+  digest), so it imports into the desktop app with the same bytes.
+  Markdown with images downloads as a `.zip` holding `<name>.md` and
+  `<name>-images/<n>-<hex8>.<ext>`, the desktop export's layout; without
+  images it is still a plain `.md`. A Download is at most 64 MiB with its
+  images (measured before anything is kept, then read one image at a
+  time); over it, the pill says how large it is and how far over. Images
+  the store no longer has are named in the pill. The public sandbox has
+  no image store: its Download is unchanged and still saved inside the
+  click. The pills, and the item menu's new entries, are translatable.
+- **Tests:** the Download of a library document with a stored image
+  imports into an empty desktop library with identical bytes (unit), and
+  `library-download-images.spec.ts` downloads both formats from
+  `/library` with a pasted image, on Chromium and WebKit.
+
 ### P2.9b+: printing waits for images (web and desktop)
 
 #### Changed

@@ -67,6 +67,9 @@ export default defineConfig({
         "**/image-metadata.spec.ts",
         "**/image-asset-encoder.spec.ts",
         "**/image-store-idb.spec.ts",
+        // A library Download with images is saved after an async read
+        // (P2.10+): Safari must still save it.
+        "**/library-download-images.spec.ts",
       ],
       testIgnore: ["**/toolbar-perf.spec.ts"],
       use: {
