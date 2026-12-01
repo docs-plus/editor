@@ -44,8 +44,18 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   and origin checks, and the consent dialog; the import converter
  *   loads when a copy arrives (clean builds with the library on: 96,743
  *   → 98,125 B).
+ * - W5 after its line (feat/w5-library-ui at 4002f68, its review
+ *   fixes): +18 B, measured 96,743 → 96,761 B; recorded by W6, which
+ *   found it (T14 to confirm).
+ * - W6 storage UI: +1,349 B. The storage-health hook (saving failures,
+ *   the eviction marker, the estimate), `library_deleted` handling and
+ *   its banner copy, and the lazy loaders of the storage card, the
+ *   banners and the Delete my library dialog, whose own chunks load only
+ *   when shown; clean builds with the library on 96,761 → 98,110 B
+ *   against feat/w5-library-ui at 4002f68 (which itself measured
+ *   96,761 B, 18 B over W5's line).
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 81_358;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 82_725;
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
 

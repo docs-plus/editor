@@ -36,6 +36,7 @@ import {
 
 import { SkeletonDocument } from "@/components/app-skeleton";
 import type { ImageStoreHost } from "@/components/document-editor/image-store-host";
+import type { DeleteLibraryResult } from "@/components/library/delete-library-dialog";
 import { LeaseBanner } from "@/components/library/lease-banner";
 import {
   type LibraryPlace,
@@ -80,6 +81,7 @@ import {
   receiveCopy,
   storeCopy,
 } from "@/lib/platform/web/library/receive-copy";
+import { detectEngine } from "@/lib/platform/web/library/storage-health";
 import {
   createWebDocSession,
   type WebDocSession,
@@ -94,6 +96,13 @@ import { isMac } from "@/lib/shortcuts";
 import { BrowserChip } from "./browser-chip";
 import { CopyDialog } from "./copy-dialog";
 import { LibraryProblem, type ProblemKind } from "./library-problem";
+import { isStandalone } from "./standalone";
+import {
+  deleteThisLibrary,
+  type StorageHealth,
+  StorageNotices,
+  useStorageHealth,
+} from "./storage-health-ui";
 
 const DocumentEditor = dynamic(
   () =>
@@ -101,6 +110,28 @@ const DocumentEditor = dynamic(
       (module) => module.DocumentEditor,
     ),
   { ssr: false, loading: () => <SkeletonDocument /> },
+);
+
+/** W6's storage card, banners and delete dialog load when first shown. */
+const InstalledSafariEmpty = dynamic(
+  () =>
+    import("./storage-banners").then((module) => module.InstalledSafariEmpty),
+  { ssr: false },
+);
+const LibraryRemoved = dynamic(
+  () => import("./storage-banners").then((module) => module.LibraryRemoved),
+  { ssr: false },
+);
+const StorageCard = dynamic(
+  () => import("./storage-card").then((module) => module.StorageCard),
+  { ssr: false },
+);
+const DeleteLibraryDialog = dynamic(
+  () =>
+    import("@/components/library/delete-library-dialog").then(
+      (module) => module.DeleteLibraryDialog,
+    ),
+  { ssr: false },
 );
 
 /** Below this width the sidebar is an overlay (UX §4.5). */
@@ -236,16 +267,28 @@ function useLibraryConnection() {
   const [library, setLibrary] = useState<Library | null>(null);
   const [problem, setProblem] = useState<ProblemKind | null>(null);
   const [blocked, setBlocked] = useState(false);
+  const storage = useStorageHealth();
+  const { onHealth, noteGrowth, checkMarker } = storage;
+  const [closeLibrary, setCloseLibrary] = useState<() => Promise<void>>(
+    () => async () => {},
+  );
 
   useEffect(() => {
     let cancelled = false;
     let close = () => {};
+    // Another tab deleted the library: drop the queued edits (they'd only
+    // fail against the deleted database) and disarm `beforeunload` (W6).
+    let drop = () => {};
     const onEvent = (event: LibraryEvent) => {
       if (cancelled) return;
       if (event === "library_upgrade_blocked") setBlocked(true);
       else if (event === "library_upgrade_unblocked") setBlocked(false);
       else if (event === "library_reload") setProblem("library_reload");
       else if (event === "library_too_new") setProblem("library_too_new");
+      else if (event === "library_deleted") {
+        drop();
+        setProblem("library_deleted");
+      }
     };
     openLibraryDb({ onEvent })
       .then(async (db) => {
@@ -258,6 +301,7 @@ function useLibraryConnection() {
           // re-reads the library.
           append: (id, record) =>
             idb.append(id, record).then((seq) => {
+              noteGrowth(record.update.byteLength);
               index?.noteContentChange({
                 id,
                 title: record.title,
@@ -280,7 +324,9 @@ function useLibraryConnection() {
           describe: describeDoc,
           setTitle: setTitleText,
           onStoredState: recountStoredStates(blobs),
+          onHealth,
         });
+        checkMarker(db.evictionSentinel);
         index = await IdbDocumentIndex.open({
           library: db,
           renameTitle: (id, title) => {
@@ -318,22 +364,25 @@ function useLibraryConnection() {
         };
         window.addEventListener("pageshow", onShow);
         document.addEventListener("visibilitychange", onVisible);
-        close = () => {
+        const shutdown = async () => {
           cancelGc();
           window.removeEventListener("pageshow", onShow);
           document.removeEventListener("visibilitychange", onVisible);
           shell.dispose();
           unhook();
           opened.destroy();
-          void session.dispose().finally(() => {
-            void idb.dispose();
-            db.close();
-          });
+          await session.dispose().catch(() => {});
+          await idb.dispose();
+          db.close();
+        };
+        close = () => void shutdown();
+        drop = () => {
+          shell.dispose();
+          void session.dispose().catch(() => {});
         };
         if (cancelled) close();
         else {
           setLibrary({ db, session, index: opened, images: null, store });
-          // With the editor's chunk, which needs the same media kit.
           // With the editor's chunk, which needs the same media kit; a
           // failed load is retried once, then asks for a reload.
           loadImagesHost()
@@ -351,6 +400,8 @@ function useLibraryConnection() {
                 );
               },
             );
+          // Delete my library (§6.5) closes everything first.
+          setCloseLibrary(() => shutdown);
         }
       })
       .catch(() => {
@@ -360,9 +411,9 @@ function useLibraryConnection() {
       cancelled = true;
       close();
     };
-  }, []);
+  }, [onHealth, noteGrowth, checkMarker]);
 
-  return { library, problem, blocked };
+  return { library, problem, setProblem, blocked, storage, closeLibrary };
 }
 
 function useNarrow(): boolean {
@@ -377,7 +428,8 @@ function useNarrow(): boolean {
 }
 
 export function LibraryRoot() {
-  const { library, problem, blocked } = useLibraryConnection();
+  const { library, problem, setProblem, blocked, storage, closeLibrary } =
+    useLibraryConnection();
   const [view, setView] = useState<View>({ kind: "home" });
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -520,11 +572,33 @@ export function LibraryRoot() {
         notices={
           <>
             {blocked ? <LibraryProblem kind="library_upgrade_blocked" /> : null}
-            {problem === "library_reload" || problem === "library_too_new" ? (
+            {problem === "library_reload" ||
+            problem === "library_too_new" ||
+            problem === "library_deleted" ||
+            problem === "delete_failed" ? (
               <LibraryProblem kind={problem} />
             ) : null}
+            {/* Nothing to save into once the library is gone or closed. */}
+            {problem === "library_deleted" ||
+            problem === "delete_failed" ? null : (
+              <StorageNotices
+                storage={storage}
+                session={library.session}
+                index={library.index}
+                onOpenTrash={() =>
+                  show({ kind: "place", place: { kind: "trash" } })
+                }
+              />
+            )}
           </>
         }
+        storage={storage}
+        onDeleteLibrary={async (onBlocked) => {
+          const result = await deleteThisLibrary(closeLibrary, onBlocked);
+          // The library is closed by now: nothing may look editable.
+          if (result === "failed") setProblem("delete_failed");
+          return result;
+        }}
         readOnly={problem !== null}
       />
     </LibraryProvider>
@@ -565,6 +639,8 @@ function Shell({
   onHome,
   notices,
   readOnly,
+  storage,
+  onDeleteLibrary,
 }: {
   library: Library;
   view: View;
@@ -574,8 +650,15 @@ function Shell({
   onHome: () => void;
   notices: ReactNode;
   readOnly: boolean;
+  storage: StorageHealth;
+  onDeleteLibrary: (onBlocked: () => void) => Promise<DeleteLibraryResult>;
 }) {
   const { actions, snapshot } = useLibrary();
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  // From the first document on, the eviction marker names this library.
+  const held = snapshot.items.length + snapshot.trashCount;
+  const { noteDocuments } = storage;
+  useEffect(() => noteDocuments(held), [noteDocuments, held]);
 
   useEffect(() => {
     const stop = trackRegionFocus(document.body);
@@ -670,7 +753,10 @@ function Shell({
           <span className="lw-bar-title" dir="auto">
             {open ? entryTitle(open) : place ? placeTitle(place, snapshot) : ""}
           </span>
-          <BrowserChip />
+          <BrowserChip
+            warning={storage.failing ? "Can’t save" : undefined}
+            card={<StorageCard onDeleteLibrary={() => setDeleteOpen(true)} />}
+          />
         </header>
         {notices}
         <section
@@ -685,10 +771,28 @@ function Shell({
             place={place}
             readOnly={readOnly}
             onHome={onHome}
+            storage={storage}
           />
         </section>
       </div>
       {view.kind === "doc" ? null : <StatusPill placement="shell" />}
+      {deleteOpen ? (
+        <DeleteLibraryDialog
+          open={deleteOpen}
+          onOpenChange={(open) => {
+            setDeleteOpen(open);
+            // Back where the dialog came from (the card has closed).
+            if (!open)
+              requestAnimationFrame(() =>
+                document
+                  .querySelector<HTMLElement>('[data-testid="browser-chip"]')
+                  ?.focus(),
+              );
+          }}
+          documentCount={snapshot.items.length + snapshot.trashCount}
+          onDelete={onDeleteLibrary}
+        />
+      ) : null}
     </div>
   );
 }
@@ -699,12 +803,14 @@ function MainArea({
   place,
   readOnly,
   onHome,
+  storage,
 }: {
   library: Library;
   view: View;
   place: LibraryPlace | null;
   readOnly: boolean;
   onHome: () => void;
+  storage: StorageHealth;
 }): ReactNode {
   const { snapshot, actions } = useLibrary();
   if (!snapshot.ready) return null;
@@ -733,6 +839,14 @@ function MainArea({
     snapshot.items.length === 0 &&
     snapshot.trashCount === 0
   ) {
+    // The browser cleared a library this one held (W6, §3.4).
+    if (storage.removed) {
+      return <LibraryRemoved handlers={{ start_empty: storage.startEmpty }} />;
+    }
+    // The installed Safari app has its own library (§9).
+    if (detectEngine(navigator.userAgent) === "webkit" && isStandalone()) {
+      return <InstalledSafariEmpty handlers={{}} />;
+    }
     return <FirstRun onCreate={() => actions.createDocumentHere()} />;
   }
   if (!place) return null;

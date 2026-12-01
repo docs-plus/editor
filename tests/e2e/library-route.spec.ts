@@ -182,11 +182,10 @@ test.describe("library UI (W5)", () => {
     const sandbox = sidebar(page).getByRole("link", { name: /Public sandbox/ });
     await expect(sandbox).toHaveAttribute("href", "/");
     await page.getByTestId("browser-chip").click();
-    await expect(
-      page.getByText("Stored only in this browser on this device.", {
-        exact: false,
-      }),
-    ).toBeVisible();
+    // The chip opens the storage card (W6): §9's copy for this browser.
+    await expect(page.locator(".lw-storage-card")).toContainText(
+      "Where these documents are",
+    );
   });
 
   test("folders and Trash persist across a reload", async ({ page }) => {

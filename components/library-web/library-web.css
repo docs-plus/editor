@@ -307,3 +307,35 @@
     border: 1px solid CanvasText;
   }
 }
+
+/* W6: the storage card in the This browser popover, and its delete link. */
+.lw-storage-card {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.lw-storage-card p {
+  margin: 0;
+}
+
+.lw-link-danger {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--destructive);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.lw-link-danger:focus-visible {
+  outline: 2px solid var(--focus-ring, currentColor);
+  outline-offset: 2px;
+}
+
+/* W6: the chip's ⚠ while saving fails (it has a text label for readers). */
+.lw-chip-warning {
+  display: inline-flex;
+  color: var(--destructive);
+}

@@ -224,6 +224,11 @@ On fake-indexeddb, with the real converter (`convertImportFile`):
 
 `restore-version.test.ts`: Restore this version is one forward edit that leaves other shared types alone and that one undo takes back, and a backup this schema can't read changes nothing. `single-file.test.ts` adds the converter's `asset:sha256-…` image rule.
 
+### Web library storage UI (W6)
+
+- **Components** (`tests/unit/components/library-storage-ui.test.tsx`): the Delete my library dialog (disabled for 2 s, then deletes; the waiting-on-other-tabs and failure states; Export all only when the host can export), the storage card (best effort, Keep my documents refused, a Safari tab whatever `persisted()` says, the delete entry), the storage-health hook (Can't save while any document's saves fail; the eviction marker read, kept until Start empty, recorded for a library that wasn't cleared), and the library-deleted alert.
+- **e2e** (`tests/e2e/library-storage.spec.ts`, `chromium`, `NEXT_PUBLIC_LIBRARY=1`): the storage card's copy; Delete my library across two tabs (the dialog's delay, this tab reloads empty, the other tab shows the alert); a library the browser cleared, until Start empty and after a reload.
+
 ### Desktop image store (`tests/unit/desktop/storage/`, P2.6b)
 
 The engine's `assets/` files and `blobs`/`doc_blobs` rows on `bun:sqlite` with real files (image store spec §3.2, §3.4):
