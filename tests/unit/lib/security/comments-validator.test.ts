@@ -2185,7 +2185,8 @@ describe("sixth review: integrability, throws, undo and no-ops (§7.3)", () => {
 /**
  * Seventh review: a struct pending forever, cut by `mergeUpdates` at encode
  * time, landed at another person's key for fresh clients (and in the
- * store) while the live document stayed clean.
+ * store) while the live document stayed clean; and the backstop reverted
+ * a resolve the validator had accepted at the bytes cap.
  */
 describe("seventh review: pending overlap and caps after apply (§7.3)", () => {
   const ATTACKER = 500002;
@@ -2305,4 +2306,90 @@ describe("seventh review: pending overlap and caps after apply (§7.3)", () => {
             done();
           }
         });
+
+  /** Threads of near-cap messages, then a filler to `room` bytes. */
+  function nearBytesCap(doc: Y.Doc) {
+    const map = comments(doc);
+    const tid = (index: number) => String(index).padStart(22, "T");
+    for (let index = 0; ; index++) {
+      if (tallyComments(map).bytes > SERVER_LIMITS.bytes - 2300) break;
+      map.set(`t:${tid(index)}`, head());
+      map.set(`a:${tid(index)}`, anchors(doc));
+      map.set(
+        `m:${tid(index)}:${tid(index)}`,
+        message({ b: "x".repeat(1900) }),
+      );
+    }
+    const room = SERVER_LIMITS.bytes - tallyComments(map).bytes;
+    map.set(
+      `m:${tid(0)}:${"F".repeat(22)}`,
+      message({ b: "f".repeat(room - 120) }),
+    );
+    return tid;
+  }
+
+  it("keeps a resolve and a re-anchor at the bytes cap", async () => {
+    let tid = (index: number) => String(index);
+    const { server, send, tally, repairs, done } = await loaded("on", (doc) => {
+      tid = nearBytesCap(doc);
+    });
+    try {
+      const client = new Y.Doc();
+      Y.applyUpdate(client, Y.encodeStateAsUpdate(server));
+      const resolve = updateOf(client, () =>
+        comments(client).set(`s:${tid(1)}`, { r: true, at: NOW, by: ALICE }),
+      );
+      expect(await send(resolve)).toBe("applied");
+      const reanchor = updateOf(client, () =>
+        comments(client).set(`a:${tid(2)}`, anchors(client)),
+      );
+      expect(await send(reanchor)).toBe("applied");
+      expect(comments(server).has(`s:${tid(1)}`)).toBe(true);
+      expect(repairs()).toEqual([]);
+      // Past the cap now: a message that grows is refused, as before.
+      const grow = updateOf(client, () =>
+        comments(client).set(
+          `m:${tid(0)}:${tid(0)}`,
+          message({ b: "x".repeat(1950), ed: NOW }),
+        ),
+      );
+      expect(await send(grow)).toBe("refused comments_full");
+      expect(tally()).toEqual(tallyComments(comments(server)));
+    } finally {
+      done();
+    }
+  });
+
+  it("still reverts heads and messages that grew past a cap after apply", async () => {
+    let tid = (index: number) => String(index);
+    const { server, tally, repairs, done } = await loaded("on", (doc) => {
+      tid = nearBytesCap(doc);
+    });
+    try {
+      const writer = new Y.Doc();
+      Y.applyUpdate(writer, Y.encodeStateAsUpdate(server));
+      // Applied without the pre-check: one transaction growing a message,
+      // adding a thread, and resolving another.
+      Y.applyUpdate(
+        server,
+        updateOf(writer, () => {
+          comments(writer).set(
+            `m:${tid(0)}:${tid(0)}`,
+            message({ b: "x".repeat(1999), ed: NOW }),
+          );
+          comments(writer).set(`t:${"N".repeat(22)}`, head());
+          comments(writer).set(`s:${tid(1)}`, { r: true, at: NOW, by: ALICE });
+        }),
+      );
+      expect(comments(server).get(`m:${tid(0)}:${tid(0)}`)).toEqual(
+        message({ b: "x".repeat(1900) }),
+      );
+      expect(comments(server).has(`t:${"N".repeat(22)}`)).toBe(false);
+      expect(comments(server).has(`s:${tid(1)}`)).toBe(true);
+      expect(repairs().at(-1)).toMatchObject({ reasons: { over_cap: 2 } });
+      expect(tally()).toEqual(tallyComments(comments(server)));
+    } finally {
+      done();
+    }
+  });
 });

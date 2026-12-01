@@ -322,11 +322,16 @@ export function watchCommentValues(
       repairs.push({ key, restore: previous, reason });
     }
     // Over a cap after it all (a value that slipped past the validator's
-    // count): this transaction's own additions and edits go back too.
-    if (options.tally && overCaps(options.tally, limits))
-      for (const key of kept)
+    // count): what this transaction grew there goes back, as the validator
+    // would have refused it. Anchors and status never count, so a resolve
+    // or re-anchor at the cap stays.
+    const capped = options.tally
+      ? capGrowth(map, kept, accepted, options.tally, limits)
+      : null;
+    for (const key of kept)
+      if (capped?.has(key))
         repairs.push({ key, restore: accepted.get(key), reason: "over_cap" });
-    else for (const key of kept) accepted.set(key, liveValue(map, key));
+      else accepted.set(key, liveValue(map, key));
     if (repairs.length === 0) return;
     map.doc?.transact(() => {
       for (const { key, restore } of repairs)
@@ -348,6 +353,41 @@ export function watchCommentValues(
   };
   map.observe(observer);
   return () => map.unobserve(observer);
+}
+
+/**
+ * Of `keys` (changed values the backstop let stand), those that grew a
+ * count now past its cap, as {@link countVerdict} decides: a new head past
+ * the thread cap, a new message past the message caps, a head or message
+ * that grew while the bytes are past theirs. `accepted` holds the values
+ * before the change.
+ */
+function capGrowth(
+  map: Y.Map<unknown>,
+  keys: readonly string[],
+  accepted: ReadonlyMap<string, unknown>,
+  tally: CommentTally,
+  limits: CommentLimits,
+): Set<string> {
+  const grew = new Set<string>();
+  if (!overCaps(tally, limits)) return grew;
+  for (const key of keys) {
+    const parsed = parseKey(key);
+    if (parsed?.kind !== "t" && parsed?.kind !== "m") continue;
+    const before = accepted.get(key);
+    const after = liveValue(map, key);
+    const added = before === undefined;
+    const overCount =
+      parsed.kind === "t"
+        ? tally.threads > limits.threads
+        : tally.messages > limits.messages ||
+          (tally.perThread.get(parsed.tid) ?? 0) > limits.messagesPerThread;
+    const bytesGrew =
+      tally.bytes > limits.bytes &&
+      entryBytes(key, after) > (added ? 0 : entryBytes(key, before));
+    if ((added && overCount) || bytesGrew) grew.add(key);
+  }
+  return grew;
 }
 
 /** Live counts of a comments map, per thread too. */
