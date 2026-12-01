@@ -896,16 +896,6 @@ Traefik, make sure `dirname(DB_PATH)/assets` is on a disk with room for
 `MAX_ASSET_STORE_BYTES`, and back the folder up with `db.sqlite`
 (`rsync --ignore-existing` plus `VACUUM INTO`).
 
-### Comments typing gate on in CI (P4.10)
-
-#### Changed
-
-- **CI:** the comments typing case (`tests/e2e/comments-perf.spec.ts`:
-  typing p95 with 300 threads within 5% of none, 500 headings) runs by
-  default in the `perf` project, so CI's "features" perf leg gates on
-  it; `PERF_COMMENTS=0` skips it locally. Lands after the heading-size
-  fix (#324), with which it measured 0.957–1.082 locally.
-
 ### Security: refuse updates that reference their own client's future clocks
 
 #### Fixed
