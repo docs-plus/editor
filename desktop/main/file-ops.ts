@@ -34,7 +34,11 @@ import {
   relativeImageLink,
 } from "@/lib/export/export-images";
 import { readTinydocAssets } from "@/lib/tinydoc/assets";
-import { decodeTinydoc, encodeTinydoc } from "@/lib/tinydoc/format";
+import {
+  decodeTinydoc,
+  encodedTinydocSize,
+  encodeTinydoc,
+} from "@/lib/tinydoc/format";
 
 import type { IpcResult } from "../shared/errors";
 import { fail, ok } from "../shared/errors";
@@ -121,6 +125,9 @@ type ImagePlan = {
   /** The document's bytes plus every image's. */
   bytes: number;
 };
+
+/** The longest stored type's name: a `.tinydoc` size estimate's upper bound. */
+const LONGEST_MIME = "image/jpeg";
 
 /** `<name>-images`, then `-2` … up to this before an export gives up. */
 const MAX_FOLDER_TRIES = 100;
@@ -560,10 +567,34 @@ export function createFileOps(deps: FileOpsDeps) {
   };
 
   /** Over the cap: how large, against what. */
-  const tooLarge = (plan: ImagePlan): ExportTooLarge | null =>
-    plan.bytes > MAX_EXPORT_TOTAL_BYTES
-      ? { bytes: plan.bytes, limit: MAX_EXPORT_TOTAL_BYTES }
+  const tooLarge = (bytes: number): ExportTooLarge | null =>
+    bytes > MAX_EXPORT_TOTAL_BYTES
+      ? { bytes, limit: MAX_EXPORT_TOTAL_BYTES }
       : null;
+
+  /**
+   * A `.tinydoc`'s whole size before any image is read, framing included,
+   * as the import's cap counts it. The planned images' types aren't known
+   * until they are read, so each counts as the longest stored type's name
+   * (`image/jpeg`): the estimate is never under the file.
+   */
+  const tinydocSize = (
+    plan: ImagePlan,
+    state: Uint8Array,
+    identity: { lineage: string; schema: number },
+  ): number =>
+    encodedTinydocSize({
+      stateBytes: state.byteLength,
+      ...identity,
+      savedAt: deps.now(),
+      assets: plan.refs
+        .filter((hex) => plan.stored.has(hex))
+        .map((hex) => ({
+          hex,
+          mime: LONGEST_MIME,
+          size: plan.stored.get(hex) ?? 0,
+        })),
+    });
 
   /**
    * A Markdown export's images beside `path`, read and written one at a
@@ -575,7 +606,12 @@ export function createFileOps(deps: FileOpsDeps) {
   const writeImageFolder = async (
     path: string,
     plan: ImagePlan,
-  ): Promise<{ links: Map<string, string>; missing: number }> => {
+  ): Promise<{
+    links: Map<string, string>;
+    missing: number;
+    /** The folder it made, or null when no image was written. */
+    dir: string | null;
+  }> => {
     const links = new Map<string, string>();
     let missing = 0;
     let folder: { name: string; dir: string } | null = null;
@@ -603,7 +639,7 @@ export function createFileOps(deps: FileOpsDeps) {
       if (folder) await deps.fs.removeDir(folder.dir).catch(() => undefined);
       throw error;
     }
-    return { links, missing };
+    return { links, missing, dir: folder?.dir ?? null };
   };
 
   /** A fresh image folder next to `path`: the first free suffixed name. */
@@ -703,7 +739,10 @@ export function createFileOps(deps: FileOpsDeps) {
       const planned = await planImages(data, images ?? []);
       if (!planned.ok) return planned;
       const plan = planned.value;
-      const over = format === "md" ? null : tooLarge(plan);
+      const over =
+        format === "md"
+          ? null
+          : tooLarge(identity ? tinydocSize(plan, data, identity) : plan.bytes);
       if (over) {
         deps.log("export_too_large", { format, bytes: over.bytes });
         return ok({ saved: false, tooLarge: over });
@@ -714,11 +753,14 @@ export function createFileOps(deps: FileOpsDeps) {
       let bytes = data;
       let written = 0;
       let missing = 0;
+      // The image folder this export made: removed if the `.md` fails.
+      let madeDir: string | null = null;
       try {
         if (format === "md") {
           // Images first, one at a time; the `.md` last, so a failure
           // leaves no file pointing at a folder that isn't there.
           const folder = await writeImageFolder(path, plan);
+          madeDir = folder.dir;
           written = folder.links.size;
           missing = folder.missing;
           bytes = rewriteText(data, folder.links);
@@ -739,6 +781,7 @@ export function createFileOps(deps: FileOpsDeps) {
         }
         await deps.fs.writeFileAtomic(path, bytes);
       } catch (error) {
+        if (madeDir) await deps.fs.removeDir(madeDir).catch(() => undefined);
         const code = (error as { code?: unknown } | null)?.code;
         deps.log("export_failed", { code: String(code ?? "?").slice(0, 16) });
         return fail(code === "ENOSPC" ? "disk_full" : "io_error");
@@ -772,7 +815,7 @@ export function createFileOps(deps: FileOpsDeps) {
     ): Promise<IpcResult<CallResult<"share.file">>> {
       const planned = await planImages(data, []);
       if (!planned.ok) return planned;
-      const over = tooLarge(planned.value);
+      const over = tooLarge(planned.value.bytes);
       if (over) return ok({ shown: false, missingImages: 0, tooLarge: over });
       const path = await deps.shareTempPath(safeExportName(name, "html"));
       if (!path) return ok({ shown: false, missingImages: 0 });
