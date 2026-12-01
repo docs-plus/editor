@@ -15,7 +15,7 @@ import {
   RETRY_FIRST_MS,
   RETRY_MAX_MS,
   withLiveAssets,
-} from "@/lib/platform/desktop/live-assets";
+} from "@/lib/assets/live-assets";
 import { createRpcBlobStore } from "@/lib/platform/desktop/rpc-blob-store";
 
 const DOC = "doc-1";

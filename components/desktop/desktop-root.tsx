@@ -398,7 +398,7 @@ async function startPackaged(
     import("@/lib/platform/desktop/ipc-blob-store"),
     import("@/lib/assets/asset-recount"),
     import("./desktop-images"),
-    import("@/lib/platform/desktop/live-assets"),
+    import("@/lib/assets/live-assets"),
     import("@/lib/platform/desktop/ipc-versions"),
   ]);
   const hello = await bridge.invoke("app.hello", { build: bridge.build });

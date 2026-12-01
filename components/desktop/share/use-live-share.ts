@@ -22,7 +22,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
-import type { LiveAssets } from "@/lib/platform/desktop/live-assets";
+import type { LiveAssets } from "@/lib/assets/live-assets";
 import type { LiveShareDeps } from "@/lib/platform/desktop/live-share";
 import type { DocSession } from "@/lib/platform/doc-session";
 import { LOCAL, type SyncState } from "@/lib/sync/doc-sync-state";

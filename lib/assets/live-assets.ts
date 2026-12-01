@@ -1,8 +1,9 @@
 /**
- * A live document's images, the window's half (P4.4d; image store spec
- * §5.3): images a joiner doesn't have are fetched by main
- * (`share.fetchAssets`, with the share's token, never here), and retried
- * until they arrive or there is nothing left to wait for.
+ * A live document's missing images, retried (P4.4d; image store spec
+ * §5.3) until they arrive or there is nothing left to wait for. Shared by
+ * the desktop joiner, whose `fetch` asks main (`share.fetchAssets`, with
+ * the share's token, never in the window), and the web `/s/` view, whose
+ * `fetch` downloads and verifies in the browser (`share-image-retries.ts`).
  *
  * - **Only live documents ask** ({@link LiveAssets.attach}): a Local
  *   document's missing image stays "not found on this computer" without a
@@ -332,4 +333,23 @@ export function withLiveAssets(
     missingReason: (hex) => live.reasonOf(hex),
     watchMissing: (hex, listener) => live.watch(hex, listener),
   };
+}
+
+const HEX = /^[0-9a-f]{64}$/;
+
+/**
+ * The image hash of a server's `asset_available` message (P4.4d, contract
+ * `ShareAssetAvailableMessage`), or null for anything else.
+ */
+export function assetAvailableHex(payload: string): AssetHex | null {
+  try {
+    const message = JSON.parse(payload) as { t?: unknown; h?: unknown };
+    return message.t === "asset_available" &&
+      typeof message.h === "string" &&
+      HEX.test(message.h)
+      ? (message.h as AssetHex)
+      : null;
+  } catch {
+    return null;
+  }
 }
