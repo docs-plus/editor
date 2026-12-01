@@ -271,13 +271,48 @@ test("phones: one avatar and a count open the People sheet; Go to closes it (M26
         const rect = node.getBoundingClientRect();
         return rect.top >= 0 && rect.bottom <= window.innerHeight;
       });
+    // Bea's caret starts off-screen, so Go to has somewhere to go.
+    expect(await inView()).toBe(false);
     await go.click();
     await expect(sheet).toHaveCount(0);
     await expect.poll(inView, { timeout: 5_000 }).toBe(true);
-  } finally {
-    await a.context.close();
+
+    // Never reopens by itself (#370 review): open the sheet, then cross the
+    // phone boundary and come back, and let everyone leave and someone
+    // join; the sheet stays shut and the page stays usable.
+    await row.click();
+    await expect(sheet).toBeVisible();
+    await expect(row).toHaveAttribute("aria-expanded", "true");
+    await a.page.setViewportSize({ width: 1280, height: 800 });
+    await expect(sheet).toHaveCount(0);
+    await expect(a.page.locator(".presence-popover")).toHaveCount(0);
+    await a.page.setViewportSize({ width: 390, height: 800 });
+    await expect(sheet).toHaveCount(0);
+    await row.click();
+    await expect(sheet).toBeVisible();
     await b.context.close();
     await c.context.close();
+    await expect(a.page.locator(".presence-row")).toHaveCount(0, {
+      timeout: 40_000,
+    });
+    const d = await open(browser, docId, "d", {
+      name: "Dee",
+      color: "#BA68C8",
+    });
+    await expect(a.page.locator(".presence-row")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(sheet).toHaveCount(0);
+    expect(
+      await a.page.evaluate(
+        () => (document.querySelector(".app-shell") as HTMLElement)?.inert,
+      ),
+    ).toBe(false);
+    await d.context.close();
+  } finally {
+    await a.context.close();
+    await b.context.close().catch(() => undefined);
+    await c.context.close().catch(() => undefined);
   }
 });
 

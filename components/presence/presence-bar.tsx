@@ -17,7 +17,13 @@
 import "./presence.css";
 
 import type { Editor } from "@tiptap/core";
-import { type ReactNode, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import {
   Popover,
@@ -31,8 +37,10 @@ import {
   Sheet,
   SheetClose,
   SheetContent,
+  SheetDescription,
   SheetHeader,
   SheetTitle,
+  SheetTrigger,
 } from "@/components/ui/sheet";
 import { announce } from "@/lib/announce";
 import { EyeIcon } from "@/lib/icons";
@@ -141,6 +149,23 @@ function PeopleList({
 }
 
 /**
+ * While the sheet is open the page behind it is inert (the sheet is
+ * portalled to `body`), as the phone bar's sheets do: Tab and screen
+ * readers stay in it.
+ */
+function usePageInert(editor: Editor | null, open: boolean) {
+  useEffect(() => {
+    if (!open || !editor || editor.isDestroyed) return;
+    const dom = editor.view.dom as HTMLElement;
+    const page = dom.closest<HTMLElement>(".app-shell") ?? dom;
+    page.inert = true;
+    return () => {
+      page.inert = false;
+    };
+  }, [editor, open]);
+}
+
+/**
  * Phones: one avatar and the count of everyone else, opening the People
  * sheet. The sheet holds no field, so it doesn't ride the keyboard.
  */
@@ -150,23 +175,29 @@ function PhonePeople({
   open,
   setOpen,
   list,
+  editor,
 }: {
   presence: PresenceSnapshot;
   total: number;
   open: boolean;
   setOpen: (open: boolean) => void;
   list: ReactNode;
+  editor: Editor | null;
 }) {
+  usePageInert(editor, open);
   const first = presence.people[0];
   const others = total - 1;
   return (
-    <>
-      <button
-        type="button"
-        className="presence-row presence-row--phone"
-        aria-label={`${rowLabel(presence)}. Show people`}
-        aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
+    <Sheet open={open} onOpenChange={setOpen}>
+      {/* The trigger carries aria-expanded and aria-haspopup. */}
+      <SheetTrigger
+        render={
+          <button
+            type="button"
+            className="presence-row presence-row--phone"
+            aria-label={`${rowLabel(presence)}. Show people`}
+          />
+        }
       >
         {first ? (
           <Avatar name={first.name} color={first.color} viewer={first.viewer} />
@@ -176,20 +207,20 @@ function PhonePeople({
             +{others}
           </span>
         ) : null}
-      </button>
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent keyboard={false} className="presence-sheet">
-          <SheetHeader>
-            <SheetTitle className="presence-sheet-title">People</SheetTitle>
-            <SheetClose className="presence-sheet-done">Done</SheetClose>
-          </SheetHeader>
-          <div className="presence-sheet-body">
-            <p className="presence-note">Names aren&apos;t verified.</p>
-            {list}
-          </div>
-        </SheetContent>
-      </Sheet>
-    </>
+      </SheetTrigger>
+      <SheetContent keyboard={false} className="presence-sheet">
+        <SheetHeader>
+          <SheetTitle className="presence-sheet-title">People</SheetTitle>
+          <SheetClose className="presence-sheet-done">Done</SheetClose>
+        </SheetHeader>
+        <div className="presence-sheet-body">
+          <SheetDescription className="presence-note">
+            Names aren&apos;t verified.
+          </SheetDescription>
+          {list}
+        </div>
+      </SheetContent>
+    </Sheet>
   );
 }
 
@@ -210,10 +241,18 @@ export function PresenceBar({
     store.getSnapshot,
     store.getSnapshot,
   );
-  const [open, setOpen] = useState(false);
   const phone = usePhone();
+  const surface = phone ? "sheet" : "popover";
+  // Open on one surface. Never reopens by itself (#370 review): the list
+  // closes when everyone leaves (the bar renders nothing) or the window
+  // crosses the phone boundary, so the next joiner can't pop a modal
+  // sheet open and take focus.
+  const [openOn, setOpenOn] = useState<typeof surface | null>(null);
   const { shown, overflow } = avatarRow(presence);
   const total = presence.people.length + presence.more;
+  if (openOn && (openOn !== surface || total === 0)) setOpenOn(null);
+  const open = openOn === surface;
+  const setOpen = (next: boolean) => setOpenOn(next ? surface : null);
 
   if (total === 0 && !presence.readOnly) return null;
 
@@ -246,6 +285,7 @@ export function PresenceBar({
           open={open}
           setOpen={setOpen}
           list={list}
+          editor={editor}
         />
       ) : null}
       {total > 0 && !phone ? (
