@@ -94,30 +94,37 @@ const HeadlessInlineCode = InlineCode.extend(
   MARKDOWN_RENDER_OVERRIDES.inlineCode,
 );
 
-/**
- * The editor's upload placeholder without its React node view. It exists
- * only while an image uploads, but a document saved meanwhile holds it, so
- * the schema must know it. Markdown drops it.
- */
 /** A scheme (`https:`, `mailto:`) or a protocol-relative `//host`. */
 const ABSOLUTE_HREF = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 
 /**
- * Markdown import keeps a relative link as it was written (search-linking
- * §4.9): `[t](Other.md)` stays the text `[t](Other.md)` for Link Imported
- * Notes to resolve, instead of the package's bare-domain promotion to
- * `https://Other.md`. Links with a scheme parse as before.
+ * Markdown import only (`buildHeadlessSchemaExtensions({ importing:
+ * true })`): a relative link stays the text it was written as
+ * (search-linking §4.9), `[t](Other.md)`, for Link Imported Notes to
+ * resolve, instead of the package's bare-domain promotion to
+ * `https://Other.md` (or a dropped link, for `./Other.md`). A reference
+ * link is written inline, so its target is kept. Links with a scheme parse
+ * as before. Paste never uses this: it keeps the package's behaviour.
  */
-const HeadlessHyperlink = Hyperlink.extend({
+const ImportHyperlink = Hyperlink.extend({
   parseMarkdown(token, helpers) {
     const href = String(token.href ?? "").trim();
-    if (href && !ABSOLUTE_HREF.test(href) && token.raw) {
-      return { type: "text", text: token.raw };
+    if (href && !ABSOLUTE_HREF.test(href)) {
+      const title = token.title ? ` "${String(token.title)}"` : "";
+      return {
+        type: "text",
+        text: `[${String(token.text ?? "")}](${href}${title})`,
+      };
     }
     return this.parent?.(token, helpers) ?? [];
   },
 });
 
+/**
+ * The editor's upload placeholder without its React node view. It exists
+ * only while an image uploads, but a document saved meanwhile holds it, so
+ * the schema must know it. Markdown drops it.
+ */
 const HeadlessImageUpload = Node.create({
   name: "imageUpload",
   group: "block",
@@ -170,7 +177,12 @@ const HeadlessSubscript = Subscript.extend(MARKDOWN_RENDER_OVERRIDES.subscript);
  * editor's, so mark ranks (and Markdown mark nesting) match too. The
  * headless schema test compares the result with the editor's schema.
  */
-export function buildHeadlessSchemaExtensions(): AnyExtension[] {
+export function buildHeadlessSchemaExtensions({
+  importing = false,
+}: {
+  /** Markdown import: relative links are kept as written (§4.9). */
+  importing?: boolean;
+} = {}): AnyExtension[] {
   return [
     StarterKit.configure({
       document: false,
@@ -191,7 +203,7 @@ export function buildHeadlessSchemaExtensions(): AnyExtension[] {
     LinearUnderline,
     HeadlessParagraph,
     HeadlessHeading,
-    HeadlessHyperlink.configure({
+    (importing ? ImportHyperlink : Hyperlink).configure({
       HTMLAttributes: {
         target: null,
         rel: "noopener noreferrer nofollow ugc",

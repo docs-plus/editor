@@ -13,13 +13,15 @@ since the previous tag.
 
 #### Fixed
 
-- **Import:** a relative Markdown link (`[t](Other.md)`, `[t](../Home.md)`,
-  `[t](#section)`) no longer becomes a web link to `https://Other.md`: the
-  Hyperlink package's bare-domain promotion runs only for pasted and typed
-  links now, and the importer keeps such a link as the text it was
-  (`[t](Other.md)`), as search-linking §4.9 asks, so Link Imported Notes
-  (LK5) can resolve it. Links with a scheme (`https:`, `mailto:`) import
-  as before, and unsafe schemes are still blanked.
+- **Import:** a relative Markdown link (`[t](Other.md)`, `[t](./Other.md)`,
+  `[t](../Home.md)`, `[t](#section)`) no longer becomes a web link to
+  `https://Other.md` or loses its target: the importer keeps such a link
+  as the text it was written as, as search-linking §4.9 asks, so Link
+  Imported Notes (LK5) can resolve it. A reference link (`[t][ref]` with
+  `[ref]: Other.md`) is written inline, keeping its target. Links with a
+  scheme (`https:`, `mailto:`) import as before, unsafe schemes are still
+  blanked, and pasting Markdown is unchanged (import has its own parser
+  configuration).
 
 **Deploy:** none (desktop import only).
 
