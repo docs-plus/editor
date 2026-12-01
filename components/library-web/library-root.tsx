@@ -694,6 +694,20 @@ function SandboxLink() {
   );
 }
 
+/**
+ * An open flag scoped to one view: closed as soon as the view changes (a
+ * Back gesture), and never reopened by coming back to it.
+ */
+function useViewSheet(viewKey: string): [boolean, (open: boolean) => void] {
+  const [openFor, setOpenFor] = useState<string | null>(null);
+  useEffect(() => setOpenFor(null), [viewKey]);
+  const setOpen = useCallback(
+    (open: boolean) => setOpenFor(open ? viewKey : null),
+    [viewKey],
+  );
+  return [openFor === viewKey, setOpen];
+}
+
 function Shell({
   library,
   view,
@@ -858,7 +872,15 @@ function Shell({
       : place
         ? placeTitle(place, snapshot)
         : "";
-  const [renaming, setRenaming] = useState(false);
+  // Sheets that belong to one view: a Back gesture (popstate) changes the
+  // view under them, and they must not reappear on the next one.
+  const viewKey =
+    view.kind === "doc"
+      ? `doc:${view.id}`
+      : view.kind === "place"
+        ? listPlaceKey(view.place)
+        : view.kind;
+  const [renaming, setRenaming] = useViewSheet(viewKey);
   const storageCard = (
     <StorageCard
       onExportAll={() => {
