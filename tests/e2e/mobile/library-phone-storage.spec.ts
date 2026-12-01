@@ -9,6 +9,14 @@
  */
 import { expect, type Page, test } from "@playwright/test";
 
+import { smallTargets } from "../helpers/touch";
+
+/** No control under 44 px inside `scope` (§5.3). */
+async function auditTargets(page: Page, scope: string): Promise<void> {
+  const small = await smallTargets(page, scope);
+  expect(small.map((t) => `${t.name} ${t.width}×${t.height}`)).toEqual([]);
+}
+
 const IPHONE =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1";
 const ANDROID =
@@ -80,6 +88,7 @@ test.describe("iPhone in a Safari tab", () => {
     await expect(choice(page)).toContainText(
       "Do this first: the Home Screen app starts with its own empty library.",
     );
+    await auditTargets(page, '[data-problem="ios_first_run"]');
     // [How to add…]: three steps with Safari's Share icon, then Done.
     await choice(page)
       .getByRole("button", { name: "How to add to Home Screen" })
@@ -91,6 +100,7 @@ test.describe("iPhone in a Safari tab", () => {
     );
     // An empty library has nothing to export first.
     await expect(sheet(page).getByRole("note")).toHaveCount(0);
+    await auditTargets(page, '[data-slot="sheet-content"]');
     await sheet(page).getByRole("button", { name: "Done" }).click();
     await expect(sheet(page)).toHaveCount(0);
     await expect(choice(page)).toBeVisible();
@@ -202,6 +212,7 @@ test.describe("Android Chrome", () => {
     await expect(row).toContainText(
       "Install My documents to open it like an app. Your documents stay in this browser either way.",
     );
+    await auditTargets(page, '[data-problem="android_install"]');
     await row.getByRole("button", { name: "Install" }).click();
     await expect
       .poll(() =>
@@ -243,7 +254,12 @@ test.describe("another app's browser", () => {
       /You're in another app's browser\. Documents saved here may not stay\. Open this page in Safari to keep them\./,
       { timeout: 30_000 },
     );
-    await expect(banner).toHaveAttribute("role", "status");
+    // The words are the live status; its buttons aren't inside one.
+    await expect(banner).not.toHaveAttribute("role", "status");
+    await expect(banner.getByRole("status")).toHaveText(
+      /another app's browser/,
+    );
+    await auditTargets(page, '[data-problem="in_app_browser"]');
     await banner.getByRole("button", { name: "Copy link" }).click();
     const copied = await page.evaluate(
       () => (window as unknown as { __copied: string[] }).__copied,
@@ -281,5 +297,31 @@ test.describe("Can't save on a phone", () => {
     await expect(banner).toContainText(
       "Stay in this tab until it says Saved. Phones can close background tabs without warning.",
     );
+  });
+});
+
+test.describe("Chrome on an iPhone", () => {
+  test.use({
+    userAgent: IPHONE.replace(
+      "Version/26.0 Mobile/15E148 Safari/604.1",
+      "CriOS/140.0.0.0 Mobile/15E148 Safari/604.1",
+    ),
+  });
+
+  test("names Chrome, not Safari", async ({ page }) => {
+    await openLibrary(page);
+    await expect(choice(page)).toContainText(
+      "Chrome can delete documents stored in a tab",
+    );
+    await expect(choice(page)).not.toContainText("Safari");
+    await choice(page)
+      .getByRole("button", { name: "How to add to Home Screen" })
+      .click();
+    await expect(sheet(page)).toContainText("in Chrome’s toolbar.");
+    await sheet(page).getByRole("button", { name: "Done" }).click();
+    await choice(page)
+      .getByRole("button", { name: "Use in Chrome for now" })
+      .click();
+    await expect(choice(page)).toHaveCount(0);
   });
 });

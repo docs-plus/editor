@@ -58,6 +58,7 @@ import {
   recountStoredStates,
   withPendingRefs,
 } from "@/lib/assets/asset-recount";
+import { pseudoLocaleAsked } from "@/lib/i18n/pseudo-request";
 import { ExternalLinkIcon, PanelLeftIcon, ShareIcon } from "@/lib/icons";
 import {
   RECEIVE_WINDOW_NAME,
@@ -146,6 +147,17 @@ import {
   useStorageHealth,
 } from "./storage-health-ui";
 import { useLibraryLayout } from "./use-library-layout";
+
+/**
+ * Dev and CI only (languages design §3.12), as the sandbox does:
+ * `?lang=en-XA` or `?lang=ar-XB` applies a pseudo-locale (`<html lang
+ * dir>`) before the library renders. The flag is inlined, so a build
+ * without it drops the import.
+ */
+const pseudoLocale: Promise<unknown> | null =
+  process.env.NEXT_PUBLIC_PSEUDO_LOCALES === "1" && pseudoLocaleAsked()
+    ? import("@/lib/i18n/pseudo-boot").then((boot) => boot.bootPseudoLocale())
+    : null;
 
 const DocumentEditor = dynamic(
   () =>
@@ -490,6 +502,16 @@ export function LibraryRoot() {
   const { library, problem, setProblem, blocked, storage, closeLibrary } =
     useLibraryConnection();
   const [view, setView] = useState<View>({ kind: "home" });
+  const [localeReady, setLocaleReady] = useState(pseudoLocale === null);
+  useEffect(() => {
+    let live = true;
+    void pseudoLocale?.then(() => {
+      if (live) setLocaleReady(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
   const { phone, docked } = useLibraryLayout();
   const narrow = !docked;
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -618,7 +640,7 @@ export function LibraryRoot() {
   if (problem === "library_unavailable") {
     return <LibraryProblem kind="library_unavailable" />;
   }
-  if (!library) return null;
+  if (!library || !localeReady) return null;
 
   return (
     <LibraryProvider
@@ -694,6 +716,20 @@ function SandboxLink() {
       <span className="lw-muted">Everyone can see and edit these</span>
     </a>
   );
+}
+
+/**
+ * An open flag scoped to one view: closed as soon as the view changes (a
+ * Back gesture), and never reopened by coming back to it.
+ */
+function useViewSheet(viewKey: string): [boolean, (open: boolean) => void] {
+  const [openFor, setOpenFor] = useState<string | null>(null);
+  useEffect(() => setOpenFor(null), [viewKey]);
+  const setOpen = useCallback(
+    (open: boolean) => setOpenFor(open ? viewKey : null),
+    [viewKey],
+  );
+  return [openFor === viewKey, setOpen];
 }
 
 function Shell({
@@ -860,13 +896,23 @@ function Shell({
       : place
         ? placeTitle(place, snapshot)
         : "";
-  const [renaming, setRenaming] = useState(false);
+  // Sheets that belong to one view: a Back gesture (popstate) changes the
+  // view under them, and they must not reappear on the next one.
+  const viewKey =
+    view.kind === "doc"
+      ? `doc:${view.id}`
+      : view.kind === "place"
+        ? listPlaceKey(view.place)
+        : view.kind;
+  const [renaming, setRenaming] = useViewSheet(viewKey);
   // Storage and install on phones (M23): the platform gates OS
   // capabilities and copy only, never layout (PT-D2).
   const [platform] = useState(currentPhonePlatform);
   const [engine] = useState(() => detectEngine(navigator.userAgent));
-  const [installOpen, setInstallOpen] = useState(false);
-  const [sendOpen, setSendOpen] = useState(false);
+  const [installOpen, setInstallOpen] = useViewSheet(viewKey);
+  // Send a copy belongs to its document (M24 review): a Back gesture
+  // closes it for good, as Rename.
+  const [sendOpen, setSendOpen] = useViewSheet(viewKey);
   const promptAvailable = useInstallPrompt();
   const persistedAfterInstall = useAppInstalledPersist(engine);
   const canInstall = showAndroidInstall({

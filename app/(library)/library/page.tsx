@@ -4,6 +4,10 @@ import { LibraryEntry } from "@/components/library-web/library-entry";
 import { LibrarySkeleton } from "@/components/library-web/library-skeleton";
 import { LIBRARY_PATH, LIBRARY_SURFACE_ID } from "@/lib/library/surface";
 import { LIBRARY_OFF_MESSAGE } from "@/lib/platform/web/library/library-flag";
+import {
+  LIBRARY_APP_NAME,
+  LIBRARY_MANIFEST_PATH,
+} from "@/lib/pwa/library-manifest";
 
 /**
  * My documents (web library §5, W4): the personal library stored in this
@@ -17,6 +21,9 @@ export const metadata: Metadata = {
   description: "Documents stored in this browser.",
   alternates: { canonical: LIBRARY_PATH },
   robots: { index: false, follow: false },
+  // The library installs as its own app (M23), never as the sandbox.
+  manifest: LIBRARY_MANIFEST_PATH,
+  appleWebApp: { title: LIBRARY_APP_NAME },
   openGraph: null,
   twitter: null,
 };

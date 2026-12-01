@@ -49,11 +49,28 @@ test("a Safari tab gets the install-first card, the installed app doesn't", asyn
   await expect(page.locator('[data-problem="ios_first_run"]')).toHaveCount(0);
 });
 
-test("the manifest installs as a standalone app", async ({ request }) => {
-  const response = await request.get("/manifest.webmanifest");
+test("My documents installs as its own app, not the sandbox", async ({
+  page,
+  request,
+}) => {
+  await openLibrary(page);
+  const href = await page
+    .locator('link[rel="manifest"]')
+    .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+  // One manifest, the library's.
+  expect(href).toEqual(["/library.webmanifest"]);
+  const response = await request.get("/library.webmanifest");
   expect(response.ok()).toBe(true);
   const manifest = await response.json();
+  expect(manifest.name).toBe("My documents");
+  expect(manifest.id).toBe("/library");
+  expect(manifest.start_url).toBe("/library");
+  expect(manifest.scope).toBe("/library");
   expect(manifest.display).toBe("standalone");
   // No orientation lock (phones and tablets §8).
   expect(manifest.orientation).toBeUndefined();
+  // The sandbox's install identity stays frozen at "/".
+  const sandbox = await (await request.get("/manifest.webmanifest")).json();
+  expect(sandbox.id).toBe("/");
+  expect(sandbox.name).not.toBe("My documents");
 });

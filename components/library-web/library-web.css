@@ -687,7 +687,8 @@
   }
 }
 
-/* =====================
+/* ==============
+
      STORAGE AND INSTALL ON PHONES (phones and tablets §3.2, §3.3, §7,
      M23): the iOS first-run choice card, the install steps, the Android
      Install row and the in-app browser banner.
@@ -790,7 +791,8 @@
   margin-block-start: 24px;
 }
 
-/* =====================
+/* ==============
+
      SEND A COPY ON PHONES (phones and tablets §3.5, §7, M24): one row per
      kind, its state line and its 44 px actions.
      ===================== */
@@ -840,4 +842,10 @@
 
 .lw-shell[data-phone] .lw-export-pill button {
   min-height: 44px;
+}
+
+/* Arrows point the way the reading goes: mirrored right to left, as the
+   tree's chevrons are (`library.css`). */
+[dir="rtl"] .lwp-flip {
+  transform: scaleX(-1);
 }
