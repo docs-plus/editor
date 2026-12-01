@@ -116,8 +116,9 @@ function useLineage(
           }
         });
     };
-    // Also on each state change: a document that becomes ready, or a
-    // retry the backoff would otherwise wait for.
+    // Also on each state change, for a document that becomes ready later;
+    // a retry already waiting keeps its backoff (state changes never
+    // skip it).
     const off = handle.subscribe(ask);
     ask();
     return () => {
