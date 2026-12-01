@@ -46,7 +46,7 @@ afterEach(() => {
   fixture = null;
 });
 
-function setup(canComment = true, server?: Y.Doc) {
+function setup(canComment = true, server?: Y.Doc, skipTypingChecks = true) {
   fixture = createCollabEditor({
     server,
     extensions: [
@@ -60,6 +60,7 @@ function setup(canComment = true, server?: Y.Doc) {
     deps: COMMENTS_DEPS,
     canComment: () => canComment,
     identity: () => IDENTITY,
+    skipTypingChecks,
     // Frames run when the test flushes; idle slices run at once.
     schedule: () => () => {},
     idle: (run) => {
@@ -624,11 +625,228 @@ describe("comments controller: the UI's tints (P4.10)", () => {
     expect(highlighted(f)).toEqual(["hello", "world"]);
   });
 
+  it("draws only the threads in its window, plus the active one", () => {
+    const { fixture: f, controller: ctl } = setup();
+    f.editor.commands.setTextSelection({ from: 8, to: 13 });
+    const hello = ctl.createFromSelection("Hello");
+    const world = comment(ctl, f);
+    if (!hello.ok) throw new Error(hello.reason);
+    ctl.setWindow(new Set([world]));
+    expect(highlighted(f)).toEqual(["world"]);
+    // The active thread is drawn wherever it is.
+    ctl.setActive(hello.tid);
+    expect(highlighted(f)).toEqual(["hello", "world"]);
+    ctl.setActive(null);
+    // A thread made while windowed shows at once.
+    f.editor.commands.setTextSelection({ from: 1, to: 6 });
+    const title = ctl.createFromSelection("Title");
+    expect(title.ok).toBe(true);
+    expect(highlighted(f)).toEqual(["Title", "world"]);
+    // `null` draws every thread again; the same window redraws nothing.
+    ctl.setWindow(null);
+    expect(highlighted(f)).toEqual(["Title", "hello", "world"]);
+    let draws = 0;
+    f.editor.on("transaction", ({ transaction }) => {
+      if (transaction.getMeta("decorationLayer")) draws++;
+    });
+    ctl.setWindow(new Set([world]));
+    ctl.setWindow(new Set([world]));
+    expect(draws).toBe(1);
+  });
+
   it("knows the selection's comment range and this browser's author id", () => {
     const { fixture: f, controller: ctl } = setup();
     f.editor.commands.setTextSelection({ from: 13, to: 19 });
     // Trimmed of the leading space.
     expect(ctl.selectionRange()).toEqual(WORLD);
     expect(ctl.authorId()).toBe(IDENTITY.id);
+  });
+});
+
+describe("comments controller: typing skips the Yjs check only where it can (P4.10 perf)", () => {
+  /** The thread's tracked range and its Yjs resolution, as text offsets. */
+  function agreement(
+    f: CollabEditorFixture,
+    ctl: CommentsController,
+    tid: string,
+  ) {
+    const tracked = ctl.getSnapshot().ranges.get(tid);
+    const anchors = ctl.store.map.get(anchorKey(tid)) as Anchors;
+    const binding = COMMENTS_DEPS.syncBinding(f.editor.state);
+    const resolved = binding && resolveAnchors(COMMENTS_DEPS, binding, anchors);
+    return { tracked, resolved };
+  }
+
+  /** A seeded generator, so a failure replays. */
+  function lcg(seed: number) {
+    let state = seed;
+    return () => {
+      state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return state / 2_147_483_648;
+    };
+  }
+
+  it("changes nothing: random typing, deletes and bold give the same ranges and anchors with and without the skip", () => {
+    /** One seeded history; returns each step's tracked and resolved ranges. */
+    function history(seed: number, skip: boolean) {
+      const { fixture: f, controller: ctl } = setup(true, undefined, skip);
+      // "hello world" becomes "aaabbbaaabbb": runs on both sides of the range.
+      f.editor.commands.insertContentAt({ from: 8, to: 19 }, "aaabbbaaabbb");
+      ctl.flush();
+      // The thread is on the middle "aaa" (text 6..9).
+      f.editor.commands.setTextSelection({ from: 14, to: 17 });
+      const made = ctl.createFromSelection("Runs");
+      if (!made.ok) throw new Error(made.reason);
+      const random = lcg(seed);
+      const steps: unknown[] = [];
+      /** Where the last delete was: typing often follows there (#330 review). */
+      let deletedAt: number | null = null;
+      for (let step = 0; step < 80; step++) {
+        const size = f.editor.state.doc.child(1).content.size;
+        const roll = random();
+        const pick = random();
+        const span = random();
+        const char = random() < 0.5 ? "a" : "b";
+        if (roll < 0.15 && size > 2) {
+          // Delete one or two characters (a range's last one included).
+          const from = 8 + Math.floor(pick * (size - 1));
+          f.editor.commands.deleteRange({
+            from,
+            to: Math.min(8 + size, from + 1 + Math.floor(span * 2)),
+          });
+          deletedAt = from;
+        } else if (roll < 0.4 && size > 2) {
+          // Bold or unbold a span: format items between characters.
+          const from = 8 + Math.floor(pick * (size - 1));
+          f.editor.commands.setTextSelection({
+            from,
+            to: Math.min(8 + size, from + 1 + Math.floor(span * 3)),
+          });
+          f.editor.commands.toggleBold();
+          deletedAt = null;
+        } else {
+          const at =
+            deletedAt !== null && span < 0.5
+              ? deletedAt
+              : 8 + Math.floor(pick * (size + 1));
+          f.editor.commands.insertContentAt(at, char);
+          deletedAt = null;
+        }
+        ctl.flush();
+        steps.push(agreement(f, ctl, made.tid));
+      }
+      ctl.destroy();
+      controller = null;
+      f.destroy();
+      fixture = null;
+      return steps;
+    }
+    for (let seed = 1; seed <= 150; seed++) {
+      const checked = history(seed, false);
+      const skipped = history(seed, true);
+      for (let step = 0; step < checked.length; step++) {
+        expect({ seed, step, ...(skipped[step] as object) }).toEqual({
+          seed,
+          step,
+          ...(checked[step] as object),
+        });
+      }
+    }
+  });
+
+  it("skips only insertions at or after the range's end", async () => {
+    const { insertionKeepsAnchors } = await import("@/lib/comments/reanchor");
+    const range = { from: 10, to: 15 };
+    const typed = (at: number, text: string) => ({
+      at,
+      end: at + text.length,
+      text,
+      splitsPair: false,
+    });
+    // At or after the end: safe, even in a run of equal characters.
+    expect(insertionKeepsAnchors(typed(15, "x"), range)).toBe(true);
+    expect(insertionKeepsAnchors(typed(20, "a"), range)).toBe(true);
+    // Before the start (the fuzz found one that landed inside) or inside:
+    // checked.
+    expect(insertionKeepsAnchors(typed(5, "x"), range)).toBe(false);
+    expect(insertionKeepsAnchors(typed(10, "x"), range)).toBe(false);
+    expect(insertionKeepsAnchors(typed(12, "x"), range)).toBe(false);
+    // Next to a lone high surrogate: checked.
+    expect(
+      insertionKeepsAnchors({ ...typed(20, "x"), splitsPair: true }, range),
+    ).toBe(false);
+  });
+
+  for (const variant of ["bold-before-last", "bold-last", "plain"]) {
+    it(`typing at the end after its last character was deleted (${variant}, #330 review)`, () => {
+      const { fixture: f, controller: ctl } = setup();
+      f.editor.commands.insertContentAt(19, " end");
+      ctl.flush();
+      if (variant === "bold-before-last") {
+        f.editor.commands.setTextSelection({ from: 14, to: 18 });
+        f.editor.commands.toggleBold();
+      } else if (variant === "bold-last") {
+        f.editor.commands.setTextSelection({ from: 18, to: 19 });
+        f.editor.commands.toggleBold();
+      }
+      ctl.flush();
+      const tid = comment(ctl, f);
+      expect(rangeText(ctl, tid, f)).toBe("world");
+      // The end anchor's "d" becomes a tombstone, then "Z" is typed there.
+      f.editor.commands.deleteRange({ from: 18, to: 19 });
+      ctl.flush();
+      f.editor.commands.insertContentAt(18, "Z");
+      ctl.flush();
+      const { tracked, resolved } = agreement(f, ctl, tid);
+      expect(resolved).toEqual(tracked ?? null);
+      expect(rangeText(ctl, tid, f)).toBe("worl");
+    });
+  }
+
+  it("typing where a whole range was deleted keeps tracked and Yjs equal", () => {
+    for (const bold of [false, true]) {
+      const { fixture: f, controller: ctl } = setup();
+      f.editor.commands.insertContentAt(19, " end");
+      if (bold) {
+        f.editor.commands.setTextSelection({ from: 12, to: 14 });
+        f.editor.commands.toggleBold();
+      }
+      ctl.flush();
+      const tid = comment(ctl, f);
+      f.editor.commands.deleteRange({ from: 14, to: 19 });
+      ctl.flush();
+      f.editor.commands.insertContentAt(14, "Z");
+      ctl.flush();
+      const { tracked, resolved } = agreement(f, ctl, tid);
+      // Fully deleted: no range on either side, or the same one.
+      expect(resolved ?? null).toEqual(tracked ?? null);
+      ctl.destroy();
+      controller = null;
+      f.destroy();
+      fixture = null;
+    }
+  });
+
+  it("still re-resolves after a collaborator's edit and after undo", () => {
+    const { fixture: f, controller: ctl } = setup();
+    const tid = comment(ctl, f);
+    f.remote((fragment) => {
+      const text = (fragment.get(1) as Y.XmlElement).get(0) as Y.XmlText;
+      text.insert(0, "remote ");
+    });
+    ctl.flush();
+    expect(rangeText(ctl, tid, f)).toBe("world");
+    // Typing after the range, then deleting the range and undoing it.
+    f.editor.commands.insertContentAt(
+      f.editor.state.doc.child(1).nodeSize + 6,
+      "!",
+    );
+    ctl.flush();
+    const { tracked } = agreement(f, ctl, tid);
+    f.editor.commands.deleteRange(tracked ?? WORLD);
+    ctl.flush();
+    f.editor.commands.undo();
+    ctl.flush();
+    expect(rangeText(ctl, tid, f)).toBe("world");
   });
 });

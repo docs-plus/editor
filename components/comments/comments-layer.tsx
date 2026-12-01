@@ -76,6 +76,11 @@ export interface CommentsLayerProps {
 
 /** Threads placed beyond the viewport on each side (§8: one screen). */
 const NEAR_THREADS = 12;
+/**
+ * Highlights drawn beyond the viewport on each side: a scroll redraws the
+ * window in its next frame, so a couple are enough.
+ */
+const HIGHLIGHT_MARGIN = 2;
 const PILL_MS = 8_000;
 const NOTICE_MS = 4_000;
 
@@ -413,10 +418,22 @@ export function CommentsLayer({
       let last = order.findIndex(
         (tid) => (ranges.get(tid)?.from ?? 0) > window.to,
       );
+      // Past every thread: none is near, so none is drawn.
+      if (first < 0) controller.setWindow(new Set());
       if (first >= 0) {
         if (last < 0) last = order.length;
         const lo = Math.max(0, first - NEAR_THREADS);
         const hi = Math.min(order.length, last + NEAR_THREADS);
+        // Highlights only near the viewport (`setWindow`): every highlight
+        // costs each keystroke a scan in ProseMirror's view update.
+        controller.setWindow(
+          new Set(
+            order.slice(
+              Math.max(0, first - HIGHLIGHT_MARGIN),
+              Math.min(order.length, last + HIGHLIGHT_MARGIN),
+            ),
+          ),
+        );
         for (let at = lo; at < hi; at++) {
           const tid = order[at];
           const range = ranges.get(tid);
@@ -479,6 +496,8 @@ export function CommentsLayer({
     wrapper?.setAttribute("data-comments", "on");
     return () => {
       wrapper?.removeAttribute("data-comments");
+      // The core alone draws every thread again.
+      controller.setWindow(null);
       controller.setActive(null);
       controller.setDraft(null);
     };

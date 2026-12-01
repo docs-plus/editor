@@ -9,6 +9,37 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Comments: highlights only near the viewport (P4.10 typing gate)
+
+#### Changed
+
+- **Typing with many comments costs less (dark):** the comments layer
+  draws highlights only for the threads near the viewport (visible plus
+  two on each side), the active thread and the draft, and moves that
+  window on scroll. ProseMirror's `DecorationSet.forChild` scans the
+  decorated top-level blocks once per top-level block on every view
+  update, so 300 highlights added about 10% to a keystroke's dispatch in
+  a 500-heading document; with the window the dispatch costs the same
+  as with none (in-page A/B, CPU ×4: 5.6 → 5.5 ms median against 5.5 ms
+  without threads).
+- **Typing after a comment skips its Yjs check:** after a keystroke at
+  or after a thread's range in the same paragraph, the thread is no
+  longer resolved from Yjs (the sync plugin's common-prefix diff puts a
+  plain insertion no earlier than ProseMirror does, and deletes
+  nothing), while the range's end anchor sits on a live character: a
+  deleted end (a tombstone behind a format item) keeps the check, which
+  repairs it. Insertions before or inside a range are checked as before;
+  the review's repro, a seeded A/B property (the skip changes no range or
+  resolution across typing, deletes and bold), the anchor fuzz and the
+  50,000-case stress fuzz (unchanged residuals) hold the rule.
+- **The comments typing case** gets a second look (extra rounds) when
+  its first rounds are close, as `performance.spec.ts` does. It stays
+  opt-in (`PERF_COMMENTS=1`): with the heading-size fix (#324) merged
+  locally it measured 1.007, 1.034, 1.082, 1.065 and 0.957 in five runs,
+  not yet within 5% in every run (see the PR).
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
 ### Web library storage honesty UI (W6), dark
 
 #### Added

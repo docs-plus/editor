@@ -13,7 +13,7 @@ import { type ArmP95, pairedRatio, runTrial } from "./helpers/typing-trial";
  * (`window.__COMMENTS_TEST`), so it needs `next dev`, like the rest of
  * the `perf` project. Its own spec, so CI can run it in the `features`
  * perf leg beside the typing budget's; skipped unless `PERF_COMMENTS=1`
- * until the gate is turned on.
+ * until it passes in every run (with #324: 0.957–1.082 over five runs).
  *
  * 500 headings by default, not §8's 1,000: a 1,000-heading document
  * (about 2.4 MB) is over the 2 MiB document cap every Hocus runs with, so
@@ -21,6 +21,14 @@ import { type ArmP95, pairedRatio, runTrial } from "./helpers/typing-trial";
  */
 const PERF_SHAPE = parsePerfShape(process.env.PERF_SHAPE);
 const PERF_ROUNDS = Number(process.env.PERF_COMMENTS_ROUNDS ?? 5);
+/**
+ * Rounds added when the first ones look over budget, as in
+ * `performance.spec.ts`: a clean run that drew a noisy sample gets a
+ * second look, and a real regression stays over with twice the samples.
+ */
+const PERF_EXTRA_ROUNDS = Number(
+  process.env.PERF_COMMENTS_EXTRA_ROUNDS ?? PERF_ROUNDS,
+);
 const PERF_COMMENTS_HEADINGS = Number(
   process.env.PERF_COMMENTS_HEADINGS ?? 500,
 );
@@ -52,10 +60,18 @@ test.describe("typing latency with comments", () => {
       });
     for (const arm of ["off", "on"] as const) await trial(arm);
     const p95: ArmP95 = { off: [], on: [] };
-    for (let round = 0; round < PERF_ROUNDS; round++) {
-      const order =
-        round % 2 === 0 ? (["off", "on"] as const) : (["on", "off"] as const);
-      for (const arm of order) p95[arm].push(await trial(arm));
+    const rounds = async (count: number) => {
+      for (let round = 0; round < count; round++) {
+        const order =
+          p95.on.length % 2 === 0
+            ? (["off", "on"] as const)
+            : (["on", "off"] as const);
+        for (const arm of order) p95[arm].push(await trial(arm));
+      }
+    };
+    await rounds(PERF_ROUNDS);
+    if (pairedRatio(p95) > 1 + PERF_COMMENTS_MAX_REGRESSION) {
+      await rounds(PERF_EXTRA_ROUNDS);
     }
     const ratio = pairedRatio(p95);
     console.log(

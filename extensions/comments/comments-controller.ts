@@ -81,6 +81,12 @@ export interface CommentsControllerOptions {
    * before attaching.
    */
   identity: () => CommentIdentity;
+  /**
+   * Skips the Yjs check after typing at or after a thread's range, where
+   * it can't find anything (`insertionKeepsAnchors`). Default true; tests
+   * turn it off to show the skip changes nothing.
+   */
+  skipTypingChecks?: boolean;
   /** Defaults to `requestAnimationFrame`; tests drive `flush()` instead. */
   schedule?: (run: () => void) => () => void;
   /** Defaults to `requestIdleCallback` (or a timeout). */
@@ -159,6 +165,15 @@ export interface CommentsController {
    * the next one after `after` among them (⌥-click cycles).
    */
   threadAt(pos: number, after?: Id | null): Id | null;
+  /**
+   * Draws highlights only for these threads (the active one and the draft
+   * always), or for every thread with `null` (the default). ProseMirror's
+   * `DecorationSet.forChild` scans the decorated top-level blocks once for
+   * every top-level block on each view update, so 300 highlights cost
+   * about 10% of a keystroke in a large document; the UI keeps the set to
+   * the threads near the viewport and moves it on scroll.
+   */
+  setWindow(tids: ReadonlySet<Id> | null): void;
   /** Hide Comments (§11.2): draws no highlight while hidden. */
   setHidden(hidden: boolean): void;
   /** This browser's author id in this document ("own" messages, §6.1). */
@@ -171,6 +186,16 @@ export interface CommentsController {
   flush(): void;
   destroy(): void;
 }
+
+const sameIds = (
+  a: ReadonlySet<Id> | null,
+  b: ReadonlySet<Id> | null,
+): boolean => {
+  if (a === b) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const id of a) if (!b.has(id)) return false;
+  return true;
+};
 
 function frame(run: () => void): () => void {
   const id = requestAnimationFrame(run);
@@ -196,6 +221,7 @@ export function attachComments({
   canComment,
   canManageAll,
   identity,
+  skipTypingChecks = true,
   schedule = frame,
   idle = idleSlice,
   now = Date.now,
@@ -238,8 +264,48 @@ export function attachComments({
   let hidden = false;
   /** The active card shows a suggestion: its Apply follows the text. */
   let suggestionTouched = false;
+  /** The threads drawn (`setWindow`); `null` draws every thread. */
+  let drawn: ReadonlySet<Id> | null = null;
 
   const binding = () => deps.syncBinding(editor.state);
+
+  /** Each thread's end anchor item, decoded once per anchor bytes. */
+  const endItems = new Map<
+    Id,
+    { bytes: Uint8Array; id: { client: number; clock: number } | null }
+  >();
+
+  /**
+   * The thread's end anchor sits on a live character, never redone: only
+   * then does typing after the range leave its anchors alone (see
+   * `insertionKeepsAnchors`). A deleted end (by this client or a
+   * collaborator) or a type-based one keeps the Yjs check.
+   */
+  function endIsLive(tid: Id): boolean {
+    const anchors = store.map.get(anchorKey(tid)) as Anchors | undefined;
+    if (!anchors) return false;
+    let end = endItems.get(tid);
+    if (end?.bytes !== anchors.e) {
+      let id: { client: number; clock: number } | null = null;
+      try {
+        id = deps.Y.decodeRelativePosition(anchors.e).item ?? null;
+      } catch {
+        id = null;
+      }
+      end = { bytes: anchors.e, id };
+      endItems.set(tid, end);
+    }
+    if (!end.id) return false;
+    try {
+      const item = deps.Y.getItem(doc.store, end.id) as unknown as {
+        deleted: boolean;
+        redone: unknown;
+      };
+      return !item.deleted && item.redone === null;
+    } catch {
+      return false;
+    }
+  }
 
   function queueReanchor() {
     if (reanchorQueued) return;
@@ -265,6 +331,7 @@ export function attachComments({
     if (!hidden) {
       for (const [tid, { from, to }] of tracker.ranges) {
         if (detached.has(tid) || !isOpen(tid) || to > size) continue;
+        if (drawn && !drawn.has(tid) && tid !== active) continue;
         decorations.push(
           deps.inlineDecoration(from, to, {
             class:
@@ -441,7 +508,7 @@ export function attachComments({
       // touching the comments map. Usually there is none.
       for (const tid of failingSince.keys()) toResolve.add(tid);
     } else {
-      tracker.local(transaction);
+      tracker.local(transaction, skipTypingChecks ? endIsLive : undefined);
       // The sync plugin has written Yjs by now (Tiptap emits `transaction`
       // after the view update). The re-anchor asks for a frame only when it
       // leaves threads to resolve, so typing schedules none.
@@ -508,6 +575,7 @@ export function attachComments({
       });
       if (result.ok) {
         tracker.ranges.set(result.tid, range);
+        if (drawn) drawn = new Set([...drawn, result.tid]);
         draft = null;
         draftAnchors = null;
         draw();
@@ -612,6 +680,12 @@ export function attachComments({
 
     authorId: () => identity().id,
 
+    setWindow(tids) {
+      if (sameIds(drawn, tids)) return;
+      drawn = tids;
+      draw();
+    },
+
     setHidden(next) {
       if (next === hidden) return;
       hidden = next;
@@ -632,6 +706,7 @@ export function attachComments({
       const result = store.setAnchors(tid, anchors, "reattach");
       if (result.ok) {
         tracker.ranges.set(tid, range);
+        if (drawn) drawn = new Set([...drawn, tid]);
         failingSince.delete(tid);
         detached.delete(tid);
         draw();
@@ -671,6 +746,7 @@ export function attachComments({
       cancelIdle?.();
       if (detachTimer) clearTimeout(detachTimer);
       listeners.clear();
+      endItems.clear();
       if (!editor.isDestroyed) {
         editor.commands.setDecorationLayer?.(
           COMMENTS_LAYER,
