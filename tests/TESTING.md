@@ -745,7 +745,8 @@ jobs). They need no browser and no Next.js: start Hocuspocus first
 `HOCUS_ALLOW_ISOLATED_TABS_DOCS=1`), then run the script. With
 `SOAK_HOCUS_LOG` pointing at the server's log, each also fails on any
 `ws_unknown_schema_name`, `ws_update_too_large`, `document_store_rejected`,
-`ws_throttle_ban` or `editor_root_swept` line written during the run.
+`ws_throttle_ban`, `editor_root_swept`, `document_store_refused_unloadable` or
+`document_store_dropped_pending` line written during the run.
 
 ```bash
 make dev-hocus > hocus.log 2>&1 &

@@ -9,6 +9,43 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Security: refuse updates that reference their own client's future clocks
+
+#### Fixed
+
+- **One 24-byte update could brick any document** (the Playground, tab
+  lists, regular documents and shares). It re-sent a client's last struct
+  with an unknown right origin, then added a struct whose origin was the
+  same client's future clock. Yjs held both pending and stored them, and
+  every reload and every fresh client's first sync then threw.
+- **The guard** now refuses, with `schema_rejected`, any item whose
+  origin, right origin or parent points at its own client's clock at or
+  after its own. No honest client writes one.
+- **Persistence** (defence in depth) never stores a state that wouldn't
+  load:
+  - It stores the state without Yjs's pending structs instead, if that
+    loads. The poison lives only there, so honest edits made after it are
+    kept. It also drops them from the live document and logs
+    `document_store_dropped_pending`.
+  - Otherwise it keeps the previously stored state and logs
+    `document_store_refused_unloadable`.
+  - Each is logged at most once per document per hour.
+  - **Cost, measured:** about 40–60 ms per store at the 2 MiB cap for the
+    worst shape (alternating single-character edits by two clients),
+    about 20 ms for a typical struct-heavy document, under 1 ms for bulk
+    text. Stores are debounced.
+- **`scripts/audit-document-loads.ts`** (read-only, takes a database
+  path): lists stored documents whose state no longer loads.
+- **The nightly soaks** now fail on either new log event.
+
+#### Deploy
+
+- Security fix, no configuration. After the deploy, run
+  `bun scripts/audit-document-loads.ts` against a copy of the production
+  database (`sqlite3 db.sqlite ".backup /tmp/audit.sqlite"`) and against
+  the latest backup in `backups/`. Restore any document it lists from an
+  older backup (the daily `VACUUM INTO` copies).
+
 ### Dependencies: cross-spawn and fflate security updates
 
 - **`cross-spawn` 7.1.2** (was 7.0.6, through ESLint, the shadcn CLI and

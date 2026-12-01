@@ -112,10 +112,20 @@ Search logs for these JSON event names:
 - `ws_awareness_foreign_client`: an awareness state naming a client id another connection owns was dropped (someone trying to overwrite another person's presence, P4.7). Logged once per document per minute, with `held` counting the drops since the last line. Removals of such ids are dropped silently: ordinary clients send them when another person's computer sleeps.
 - `ws_unknown_schema_name` (an update or frame named a node or mark outside
   `lib/schema-names.ts`, put non-element content at the top of a document
-  (`#text`), or could not be decoded, with `names: []`; that document's
+  (`#text`), referenced its own client's future clock (`#forward-reference`,
+  only a forged update does that), or could not be decoded, with `names: []`; that document's
   connection is closed with `4422` `schema_rejected`, while the socket and its
   other documents stay open). Alert at more than a handful per hour or any
   multi-IP burst after a deploy; see the [schema rollout runbook](schema-rollout-runbook.md).
+- `document_store_dropped_pending` (a document's state wouldn't load with the
+  structs Yjs held pending, so Hocus stored it without them and dropped them
+  from the live document; honest edits are kept) and
+  `document_store_refused_unloadable` (even that wouldn't load; the previous
+  stored state stays). Each is logged at most once per document per hour.
+  Only a forged update gets a document there, so treat either as an incident:
+  - find the document's `ws_unknown_schema_name` lines;
+  - run `bun scripts/audit-document-loads.ts` on a copy of the database;
+  - restore anything it lists from `backups/`.
 - `tabs_doc_repaired` (malformed entries removed from a shared tab list; repeated
   events point to a client writing bad data)
 - `editor_root_swept` (Hocus deleted content that is not an element from the
