@@ -234,6 +234,10 @@ The §9 decisions and copy: main-area state order (off, unavailable, documents, 
 - **Components** (`tests/unit/components/library-backup-ui.test.tsx`): the export pill (progress as a `progressbar` with Cancel, done as a status, failed as an alert, nothing when idle), the reminder hook on fake-indexeddb (due with the card's copy, hidden by a snooze, quiet for an unchanged library), and the first-run nudge (once at 3 documents, one of two tabs).
 - **e2e** (`tests/e2e/library-backup.spec.ts`, `chromium`, `NEXT_PUBLIC_LIBRARY=1`): Export all from the storage card downloads `TinyDocy backup <date>.zip`, read back with the hostile-zip reader (`library.json` first, the document's `.tinydoc` and `.md`); the reminder pill on a month-old library opens the card, and Remind me in a week hides it; the nudge waits for a list view, opens once and not again after a reload.
 
+### Web library Import UI (W7)
+
+`tests/e2e/library-import.spec.ts` (`chromium`, `NEXT_PUBLIC_LIBRARY=1`): a Markdown file imported from the first run opens with its text; an Export all zip from one browser restores into a fresh one; a backup `.tinydoc` of a document that changed since gets the lineage dialog, where Keep as separate copy adds a second document and Restore this version brings the backup's text back until one undo takes it away again; a zip with a traversal entry is refused whole, and Show details names it.
+
 ### Desktop image store (`tests/unit/desktop/storage/`, P2.6b)
 
 The engine's `assets/` files and `blobs`/`doc_blobs` rows on `bun:sqlite` with real files (image store spec §3.2, §3.4):
