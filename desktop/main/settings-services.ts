@@ -174,7 +174,7 @@ export function createSettingsServices(deps: {
         const paths = await deps.pickBackupFiles(path);
         if (!paths || paths.length === 0) return { picked: false };
         const { restoredPaths, presentPaths, ...report } =
-          await deps.restore(paths);
+          await deps.backups.withMovesPaused(() => deps.restore(paths));
         // Files restored from the backup folder itself are adopted: their
         // old copies move to Deleted/ (no two current copies).
         deps.backups.adopt([...restoredPaths, ...presentPaths]);

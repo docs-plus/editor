@@ -708,6 +708,23 @@ test("File › Export All… shows its progress in the window's pill, then a sum
   const pill = doc.locator("[data-export-pill]");
   await expect(pill).toBeVisible({ timeout: 10_000 });
   await expect(pill).toContainText(/Exporting \d+ of 601…/);
+  // A second File › Export All… meanwhile says one is running.
+  await launched.app.evaluate(({ dialog, Menu }) => {
+    const g = globalThis as { __running?: string[] };
+    g.__running = [];
+    dialog.showMessageBox = (async (...args: unknown[]) => {
+      g.__running?.push((args.at(-1) as { message: string }).message);
+      return { response: 0, checkboxChecked: false };
+    }) as typeof dialog.showMessageBox;
+    Menu.getApplicationMenu()?.getMenuItemById("export.all")?.click();
+  });
+  await expect
+    .poll(() =>
+      launched.app.evaluate(
+        () => (globalThis as { __running?: string[] }).__running ?? [],
+      ),
+    )
+    .toEqual(["An export is already running."]);
   await expect(
     pill.getByRole("progressbar", { name: "Export all" }),
   ).toBeVisible();

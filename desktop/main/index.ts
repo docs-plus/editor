@@ -388,6 +388,19 @@ function start(): void {
    */
   const exportFromMenu = async (window: BrowserWindow | null) => {
     const target = window && windows.isOurs(window.id) ? window : null;
+    if (exportAll.status().running) {
+      // One export at a time: say so rather than do nothing.
+      const options: Electron.MessageBoxOptions = {
+        type: "info",
+        message: "An export is already running.",
+        detail:
+          "Its progress shows in the window or in Settings where it started.",
+        buttons: ["OK"],
+      };
+      if (target) await dialog.showMessageBox(target, options);
+      else await dialog.showMessageBox(options);
+      return;
+    }
     const started = await startExportAll({
       exports: exportAll,
       libraryDir: libraryDir(),
@@ -494,10 +507,19 @@ function start(): void {
       log: (event, fields) => diagnostics.log(event, fields),
     });
 
-  /** Sends the export's progress to one window, 4 times a second, then its result. */
+  /** The window File › Export All… started the running export from. */
+  let exportWindowId: number | null = null;
+
+  /**
+   * Sends this export's progress to one window, 4 times a second, then its
+   * result; stops when that export ends or another one starts.
+   */
   const followExport = (windowId: number) => {
+    const exportId = exportAll.status().id;
+    exportWindowId = windowId;
     const send = () => {
-      const state = exportAll.status();
+      const { id, ...state } = exportAll.status();
+      if (id !== exportId) return false;
       windows.get(windowId)?.webContents.send("app.exportProgress", {
         ...state,
         folder: state.folder === null ? null : displayPath(state.folder),
@@ -609,9 +631,13 @@ function start(): void {
       pendingNotices.delete(windowId);
       return notice;
     },
+    // Only the window the export was started from (File › Export All…).
     windowExport: {
-      cancel: () => exportAll.cancel(),
-      show: async () => {
+      cancel: (windowId) => {
+        if (windowId === exportWindowId) exportAll.cancel();
+      },
+      show: async (windowId) => {
+        if (windowId !== exportWindowId) return false;
         const { folder } = exportAll.status();
         if (!folder) return false;
         diagnostics.log("reveal", { target: "export_all" });
@@ -628,6 +654,8 @@ function start(): void {
         if (!testHooks?.externalOpenLogOnly) shell.showItemInFolder(found.path);
         return "shown";
       }
+      // No file, but the folder is fine (one file failed): a plain pill.
+      if (!found.problem) return "failed";
       // UX §5.6 "Backups failing": a sheet over the window.
       const window = windows.get(windowId);
       const options: Electron.MessageBoxOptions = {

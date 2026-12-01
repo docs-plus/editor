@@ -103,12 +103,15 @@ export type DocHandlerDeps = {
   /** A pill main kept for a window (`app.takeNotice`), taken once. */
   takeNotice?: (windowId: number) => { message: string; done: boolean } | null;
   /** File › Export All… from a document window: Cancel and Show in Finder. */
-  windowExport?: { cancel: () => void; show: () => Promise<boolean> };
+  windowExport?: {
+    cancel: (windowId: number) => void;
+    show: (windowId: number) => Promise<boolean>;
+  };
   /** Show in Finder for a document's readable backup (UX §5.6). */
   revealBackup?: (
     windowId: number,
     docId: string,
-  ) => Promise<"shown" | "no_file" | "gone">;
+  ) => Promise<"shown" | "no_file" | "failed" | "gone">;
   /** The backups' app health (`app.backupHealth`); absent: always fine. */
   backupHealth?: () => Promise<BackupHealth | null>;
   /** A document's content is being written (the backup folder's next pass looks). */
@@ -554,14 +557,14 @@ function createRawHandlers(
       ok(deps.takeNotice?.(windowId) ?? null),
     ),
 
-    "app.exportCancel": typed("app.exportCancel", async () => {
-      deps.windowExport?.cancel();
+    "app.exportCancel": typed("app.exportCancel", async (windowId) => {
+      deps.windowExport?.cancel(windowId);
       return ok(null);
     }),
 
-    "app.showExport": typed("app.showExport", async () =>
+    "app.showExport": typed("app.showExport", async (windowId) =>
       forward(async () => ({
-        opened: (await deps.windowExport?.show()) ?? false,
+        opened: (await deps.windowExport?.show(windowId)) ?? false,
       })),
     ),
 

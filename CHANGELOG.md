@@ -202,7 +202,8 @@ since the previous tag.
   library's backups. A pass that finds many documents newly gone at once
   (more than 10 and over 20%, or an empty library) holds their files in
   place and says so in Settings; they move to `Deleted/` after three
-  passes with nothing more missing (never while the library is empty),
+  passes and a day with nothing more missing (never while the library
+  is empty),
   or at once with **Move to Deleted**. A document that comes back is
   current again. Files a restore brings back from the folder are adopted:
   their old copies move to `Deleted/`, so the folder never holds two
