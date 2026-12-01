@@ -8,7 +8,6 @@ import {
   type DocumentKind,
   documentKindOf,
 } from "../lib/security/doc-roots";
-import { getSqliteDbPath } from "../lib/sqlite-db-path";
 
 /**
  * Read-only audit of the roots stored documents hold (comments design §7.1,
@@ -17,10 +16,9 @@ import { getSqliteDbPath } from "../lib/sqlite-db-path";
  * a document's kind doesn't allow, so a root real documents use would lock
  * them. Stray roots stay in stored documents; only new writes are refused.
  *
- *   bun scripts/audit-doc-roots.ts [path/to/db.sqlite] [--json] [--limit N]
+ *   bun scripts/audit-doc-roots.ts <path/to/copy.sqlite> [--json] [--limit N]
  *
- * The path defaults to `DB_PATH` (else `./db.sqlite`). Audit a copy, never
- * the live file: `sqlite3 db.sqlite ".backup audit.sqlite"`, or one of the
+ * The path is required, never `DB_PATH`: audit a copy, never the live file: `sqlite3 db.sqlite ".backup audit.sqlite"`, or one of the
  * purge's `VACUUM INTO` backups in `backups/`. The copy is opened read-only
  * and `immutable` (no locks, no `-shm`, no WAL checkpoint, so even a plain
  * `cp` of a WAL-mode file opens) with `query_only`: the script never writes
@@ -173,12 +171,16 @@ export function formatAudit(path: string, audit: RootAudit): string {
   return lines.join("\n");
 }
 
-function parseArgs(argv: string[]): {
-  path: string;
+export const AUDIT_USAGE =
+  "Usage: bun scripts/audit-doc-roots.ts <path/to/copy.sqlite> [--json] [--limit N]";
+
+/** The CLI's arguments; the database path is required (never `DB_PATH`). */
+export function parseAuditArgs(argv: string[]): {
+  path: string | null;
   json: boolean;
   limit: number;
 } {
-  let path = getSqliteDbPath();
+  let path: string | null = null;
   let json = false;
   let limit = 20;
   for (let index = 0; index < argv.length; index++) {
@@ -218,7 +220,15 @@ export function openAuditDatabase(path: string): Database {
 }
 
 function runCli(): void {
-  const { path, json, limit } = parseArgs(process.argv.slice(2));
+  const { path, json, limit } = parseAuditArgs(process.argv.slice(2));
+  if (!path) {
+    console.error(AUDIT_USAGE);
+    console.error(
+      'Audit a copy, never the live database: sqlite3 db.sqlite ".backup audit.sqlite"',
+    );
+    process.exitCode = 1;
+    return;
+  }
   let db: Database | undefined;
   try {
     db = openAuditDatabase(path);
