@@ -43,8 +43,10 @@ since the previous tag.
 
 - **Desktop:** a live document now stores the updates it receives from
   the server (the IPC guard refused the `remote` origin, so a reopened
-  document lost them); main accepts `remote` only for a document with a
-  share.
+  document lost them). `remote` is an advisory label that authorises
+  nothing: once the share is gone, main stores such a batch as `local`,
+  so edits are never stuck behind it. Stop sharing and Keep as Local stop
+  syncing and save before the share is removed.
 - **Desktop:** only Trash and Delete wait for the sharing prompts; other
   library calls queue in the order they arrive again, so a reloaded
   page's `doc.open` never overtakes an earlier call.

@@ -392,14 +392,18 @@ function createRawHandlers(
     "doc.append": typed("doc.append", async (windowId, { docId, record }) => {
       const refused = requireHolder(docId, windowId);
       if (refused) return refused;
-      // Server updates belong only to a document that has a share.
-      if (
+      // `remote` is an advisory label (SEC-011): it authorises nothing.
+      // Once the share is gone (stopped, left, kept as Local) a batch the
+      // provider queued earlier is still the person's content: it is
+      // stored as `local`, never refused, so later edits are not stuck
+      // behind it.
+      const stored =
         record.origin === "remote" &&
         (await call("getRemote", { docId }).catch(() => null)) === null
-      )
-        return fail("forbidden");
+          ? { ...record, origin: "local" as const }
+          : record;
       return forward(() =>
-        call("append", { docId, owner: ownerOf(windowId), record }),
+        call("append", { docId, owner: ownerOf(windowId), record: stored }),
       );
     }),
 

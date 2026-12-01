@@ -92,6 +92,24 @@ export function useLiveShare(
     driver.current = null;
   }, []);
 
+  /**
+   * Before the share row goes (Stop sharing, Keep as Local): no more
+   * server updates, and what arrived is saved while it still counts as
+   * theirs (#323 review).
+   */
+  const quiesce = useCallback(async () => {
+    if (!docId) return;
+    stopDriver();
+    const handle = session.open(docId);
+    try {
+      await handle.flush();
+    } catch {
+      // Saving reports its own health; stopping goes on.
+    } finally {
+      handle.release();
+    }
+  }, [docId, session, stopDriver]);
+
   /** Runs the driver over the stored share, if the document has one. */
   const goLive = useCallback(
     async (mine: number) => {
@@ -265,6 +283,8 @@ export function useLiveShare(
       const mine = generation.current;
       setNotice(null);
       if (action === "stop") {
+        await quiesce();
+        if (generation.current !== mine) return;
         const stopped = await bridge.invoke("share.stop", { docId });
         if (generation.current !== mine) return;
         if (!stopped.ok) {
@@ -273,9 +293,10 @@ export function useLiveShare(
               ? "Connect to stop sharing. Nobody can reach your copy here, but the link still works for others."
               : "Couldn't stop sharing. Try again.",
           );
+          // Still shared: sync again.
+          await goLive(mine);
           return;
         }
-        stopDriver();
         setState(LOCAL);
         setLinks([]);
         return;
@@ -317,17 +338,22 @@ export function useLiveShare(
         if (generation.current === mine) await goLive(mine);
       }
     },
-    [bridge, docId, goLive, session, stopDriver],
+    [bridge, docId, goLive, quiesce, session, stopDriver],
   );
 
   const keepAsLocal = useCallback(async () => {
     if (!bridge || !docId) return;
     const mine = generation.current;
+    await quiesce();
+    if (generation.current !== mine) return;
     const result = await bridge.invoke("share.stopSyncing", { docId });
-    if (generation.current !== mine || !result.ok) return;
-    stopDriver();
+    if (generation.current !== mine) return;
+    if (!result.ok) {
+      await goLive(mine);
+      return;
+    }
     setState(LOCAL);
-  }, [bridge, docId, stopDriver]);
+  }, [bridge, docId, goLive, quiesce]);
 
   return {
     enabled,

@@ -103,7 +103,8 @@ const appendRecordShape = obj({
 });
 
 /**
- * One renderer append: an origin the renderer produces (SEC-011), and a
+ * One renderer append: an origin the renderer produces (SEC-011; an
+ * advisory label that authorises nothing, `doc-origins.ts`), and a
  * `schemaTo` only on a migration batch, the only kind `local-session`
  * gives one (`batcher.push("migration", …, schemaTo)`).
  */
