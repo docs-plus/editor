@@ -22,10 +22,18 @@ since the previous tag.
   a 500-heading document; with the window the dispatch costs the same
   as with none (in-page A/B, CPU ×4: 5.6 → 5.5 ms median against 5.5 ms
   without threads).
+- **Typing after a comment skips its Yjs check:** after a keystroke at
+  or after a thread's range in the same paragraph, the thread is no
+  longer resolved from Yjs (the sync plugin's common-prefix diff puts a
+  plain insertion no earlier than ProseMirror does, and deletes
+  nothing). Insertions before or inside a range are checked as before;
+  a seeded property test over runs of equal characters, the anchor fuzz
+  and the 50,000-case stress fuzz (unchanged residuals) hold the rule.
 - **The comments typing case** gets a second look (extra rounds) when
   its first rounds are close, as `performance.spec.ts` does. It stays
-  opt-in (`PERF_COMMENTS=1`): it measures 1.045–1.065 locally, still
-  over the 5% gate (see the PR).
+  opt-in (`PERF_COMMENTS=1`): with the heading-size fix (#324) merged
+  locally it measured 1.007, 1.034, 1.082, 1.065 and 0.957 in five runs,
+  not yet within 5% in every run (see the PR).
 
 **Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
 
