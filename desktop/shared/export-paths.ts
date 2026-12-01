@@ -12,8 +12,9 @@
  *   build's nested `__next.about/__PAGE__.txt` is moved to the flat name at
  *   build time (`flattenSegmentLayout`, #103), so this handler maps no
  *   layout.
- * - Extension-less files get a type from `EXTENSIONLESS_TYPES`; others are
- *   refused, so nothing is served without a known type (`nosniff`).
+ * - Only files with a known extension are served, so nothing goes out
+ *   without a type (`nosniff`). The export has no extension-less files
+ *   (the browser-tab icon is `icon.svg`).
  * - Paths that decode to `..`, a backslash, a NUL or an empty segment are
  *   refused before any lookup.
  */
@@ -38,11 +39,6 @@ const TYPES: Record<string, string> = {
   wasm: "application/wasm",
 };
 
-/** Metadata images Next writes without an extension. */
-export const EXTENSIONLESS_TYPES: Record<string, string> = {
-  icon: "image/png",
-};
-
 function extensionOf(file: string): string | null {
   const name = file.slice(file.lastIndexOf("/") + 1);
   const dot = name.lastIndexOf(".");
@@ -51,8 +47,7 @@ function extensionOf(file: string): string | null {
 
 function typeOf(file: string): string | null {
   const ext = extensionOf(file);
-  if (ext !== null) return TYPES[ext] ?? null;
-  return EXTENSIONLESS_TYPES[file] ?? null;
+  return ext === null ? null : (TYPES[ext] ?? null);
 }
 
 /**

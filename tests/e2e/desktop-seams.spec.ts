@@ -60,7 +60,7 @@ test.describe("desktop build", () => {
     expect(icon.headers()["content-type"]).toBe("image/x-icon");
     expect(
       paths.filter((path) =>
-        /^\/(manifest\.webmanifest|opengraph-image|apple-icon|icon$|sitemap|robots|api\/|privacy|offline)/.test(
+        /^\/(manifest\.webmanifest|opengraph-image|apple-icon|sitemap|robots|api\/|privacy|offline)/.test(
           path,
         ),
       ),
