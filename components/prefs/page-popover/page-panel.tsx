@@ -53,7 +53,6 @@ import {
   TEXT_SIZES,
 } from "@/lib/prefs/schema";
 import { getPrefs, subscribePrefs } from "@/lib/prefs/store-web";
-import { SETTINGS_LOAD_FAILED } from "@/lib/prefs/web-settings-panes";
 import { closingSurface } from "@/lib/when-gone";
 
 import { PageSwitch, Segmented } from "./controls";
@@ -77,19 +76,39 @@ type SettingsOpener = {
 };
 
 /**
- * "Page settings…" (§4.3): the desktop app opens Settings › Page; the web
- * closes this surface (`onLeave`) and opens the Settings dialog (W13) on
- * Page, which hands focus back to where this surface returned it.
+ * The web Settings dialog (W13), dark: dropped without the flag. Its check
+ * and copy are inline: importing `lib/prefs/web-settings-panes` here would
+ * share it with the palette's chunk and split both.
+ */
+const SETTINGS_LOAD_FAILED =
+  "Settings couldn't open. Check your connection and try again.";
+const webSettingsOn = () =>
+  process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
+  (process.env.NODE_ENV !== "production" &&
+    window.__TINYDOCY_WEB_SETTINGS === true);
+const loadWebSettings =
+  process.env.NEXT_PUBLIC_APP_TARGET !== "desktop" &&
+  (process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
+    process.env.NODE_ENV !== "production")
+    ? () => import("@/components/settings/web/settings-host")
+    : null;
+
+/**
+ * "Page settings…" (§4.3): the desktop app opens Settings › Page. With the
+ * web Settings dialog on (`NEXT_PUBLIC_WEB_SETTINGS`), the web closes this
+ * surface (`onLeave`) and opens the dialog on Page, which hands focus back
+ * to where this surface returned it; off, the web has no link.
  */
 function pageSettingsOpener(onLeave?: () => void): (() => void) | null {
   const bridge = (window as { tinydocy?: SettingsOpener }).tinydocy;
   if (bridge)
     return () => void bridge.invoke("settings.open", { pane: "page" });
-  if (process.env.NEXT_PUBLIC_APP_TARGET === "desktop") return null;
+  const load = loadWebSettings;
+  if (!load || !webSettingsOn()) return null;
   return () => {
     const closing = closingSurface();
     onLeave?.();
-    import("@/components/settings/web/settings-host").then(
+    load().then(
       ({ openSettings }) => openSettings("page", closing),
       () => announce(SETTINGS_LOAD_FAILED),
     );

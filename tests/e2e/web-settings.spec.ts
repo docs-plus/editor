@@ -4,7 +4,8 @@ import {
   expectNoSeriousA11yViolations,
   GECKO_ROLE_CRASH,
 } from "./helpers/a11y";
-import { EditorPage } from "./helpers/editor-page";
+import { EditorPage, typeInNewParagraphAtEnd } from "./helpers/editor-page";
+import { storedCopies } from "./helpers/offline-store";
 
 /*
  * The web Settings dialog (W13, preferences design §4.2): ⋯ › Settings…,
@@ -12,6 +13,9 @@ import { EditorPage } from "./helpers/editor-page";
  * with a vertical tablist from 640 px, a full-height sheet with a pane
  * list below. Every control applies at once through the stores the rest of
  * the page already reads.
+ *
+ * The dialog lands dark (`NEXT_PUBLIC_WEB_SETTINGS`): `open()` sets
+ * `window.__TINYDOCY_WEB_SETTINGS`, which `next dev` honours.
  *
  * `EditorPage.goto` seeds `tinydocy-tabs`, which marks a returning browser
  * (`classic`); tests that want a new visitor seed the `new` look marker.
@@ -25,10 +29,13 @@ const PHONE = { width: 390, height: 844 };
 async function open(
   page: Page,
   look: "new" | "classic",
-  { dark = false }: { dark?: boolean } = {},
+  { dark = false, docId }: { dark?: boolean; docId?: string } = {},
 ) {
   await page.addInitScript(
     ({ look, dark }) => {
+      // The dialog is dark (NEXT_PUBLIC_WEB_SETTINGS); `next dev` turns it
+      // on for a test that asks.
+      window.__TINYDOCY_WEB_SETTINGS = true;
       if (sessionStorage.getItem("seeded")) return;
       sessionStorage.setItem("seeded", "1");
       localStorage.setItem("tinydocy-look", look);
@@ -37,7 +44,7 @@ async function open(
     { look, dark },
   );
   const editor = new EditorPage(page);
-  await editor.goto();
+  await editor.goto(docId);
   await editor.waitForSync();
   // Next's dev indicator sits over the bar's first cells on phones.
   await page.addStyleTag({
@@ -201,14 +208,47 @@ test.describe("web Settings dialog", () => {
     await expect(html(page)).toHaveAttribute("data-page-style", "classic");
   });
 
-  test("Privacy: deleting offline copies asks first", async ({ page }) => {
-    await open(page, "new");
+  test("Privacy: deleting offline copies asks first and keeps the open document", async ({
+    page,
+  }) => {
+    const docId = `settings-offline-${Date.now()}`;
+    await open(page, "new", { docId });
+    await typeInNewParagraphAtEnd(page, "kept-marker");
+    await expect
+      .poll(() => storedCopies(page), { timeout: 10_000 })
+      .toContain(docId);
+    // A copy of a document that isn't open here: it goes.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const req = indexedDB.open("tinydocy-offline");
+          req.onsuccess = () => {
+            const tx = req.result.transaction("docs", "readwrite");
+            const store = tx.objectStore("docs");
+            const get = store.getAll();
+            get.onsuccess = () => {
+              const [any] = get.result as { key: string; name: string }[];
+              store.put({
+                ...any,
+                key: any.key.replace(any.name, "not-open-doc"),
+                name: "not-open-doc",
+              });
+            };
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          };
+        }),
+    );
+    expect(await storedCopies(page)).toContain("not-open-doc");
+
     const dialog = await openFromMore(page);
     await dialog.getByRole("tab", { name: "Privacy" }).click();
     await dialog
       .getByRole("button", { name: "Delete offline copies…" })
       .click();
-    await expect(dialog.getByText(/edits that haven't/)).toBeVisible();
+    await expect(
+      dialog.getByText(/changes not yet saved to the server, are kept/),
+    ).toBeVisible();
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await dialog
       .getByRole("button", { name: "Delete offline copies…" })
@@ -219,6 +259,9 @@ test.describe("web Settings dialog", () => {
     await expect(
       dialog.getByText("Offline copies deleted from this browser."),
     ).toBeVisible();
+    const left = await storedCopies(page);
+    expect(left).toContain(docId);
+    expect(left).not.toContain("not-open-doc");
     await expect(
       dialog.getByRole("link", { name: /Privacy policy/ }),
     ).toHaveAttribute("href", "/privacy");
@@ -277,6 +320,24 @@ test.describe("web Settings dialog", () => {
       }
     });
   }
+});
+
+test("off by default: no Settings… in ⋯ and no Page settings…", async ({
+  page,
+}) => {
+  const editor = new EditorPage(page);
+  await editor.goto();
+  await editor.waitForSync();
+  await more(page).click();
+  const menu = page.getByRole("menu", { name: "More formatting" });
+  await expect(menu.getByRole("menuitem", { name: "Page…" })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "Settings…" })).toHaveCount(
+    0,
+  );
+  await menu.getByRole("menuitem", { name: "Page…" }).click();
+  const popover = page.getByRole("dialog", { name: "Page" });
+  await expect(popover).toBeVisible();
+  await expect(popover.getByText("Page settings…")).toHaveCount(0);
 });
 
 test.describe("phone: the Settings sheet", () => {

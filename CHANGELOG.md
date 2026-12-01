@@ -9,10 +9,15 @@ since the previous tag.
 
 ## [Unreleased]
 
-### W13: the web Settings dialog
+### W13: the web Settings dialog (dark)
 
 #### Added
 
+- **`NEXT_PUBLIC_WEB_SETTINGS`** (build time, off by default): `1` turns
+  on the dialog below. Off, there is no ⋯ › Settings…, no palette entry
+  and no "Page settings…" on the web, and the build leaves the dialog's
+  chunk out. In `next dev`, a test turns it on with
+  `window.__TINYDOCY_WEB_SETTINGS`.
 - **Settings on the web** (preferences design §4.2): ⋯ › View ›
   Settings…, the palette ("Settings: General / Page / Writing / Privacy")
   and the Page popover's "Page settings…" open one dialog, a lazy chunk
@@ -29,7 +34,9 @@ since the previous tag.
   - **Privacy:** Share anonymous usage statistics (the same consent as
     the banner and /privacy; off and locked under Global Privacy Control
     or Do Not Track; a plain line where analytics isn't configured),
-    Delete offline copies… (asks first), and the privacy policy.
+    Delete offline copies… (asks first; documents open here and ones with
+    changes not yet saved to the server keep their copy), and the privacy
+    policy.
   - About, Privacy and Licences in the footer; the last pane used is
     remembered in `tinydocy-ui` (`settingsPane`, kept by Forget); under
     `NEXT_PUBLIC_REMEMBER_CHOICES=0` every pane says settings reset on
@@ -38,9 +45,20 @@ since the previous tag.
 
 #### Fixed
 
+- **Delete offline copies** (/privacy and Settings › Privacy) no longer
+  deletes the copy of a document this tab has open or holds unsynced
+  edits for (`LocalDocStore.clearExcept`, the set `prune` never touches);
+  /privacy has none open, and a document open in another tab writes its
+  copy again on its next save.
 - The Settings window's caret swatches use their own class
   (`st-caret-swatch`), so the colour panel's `.st-swatch` styles no longer
   reach them when both are loaded.
+
+#### Deploy
+
+- Nothing to do now: the dialog ships dark. Set `NEXT_PUBLIC_WEB_SETTINGS=1`
+  in `.env.production` (a build-time value, so rebuild and deploy) after
+  the W13 design review.
 
 ### Phones M27: tablets with a trackpad or hardware keyboard (dark)
 

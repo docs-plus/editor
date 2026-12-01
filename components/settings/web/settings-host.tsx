@@ -29,7 +29,7 @@ import {
 } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
-import { PrivacyLink } from "@/components/site-page/privacy-link";
+import { NewTabPrivacyLink } from "@/components/site-page/privacy-link";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -169,10 +169,10 @@ function Footer() {
   return (
     <nav aria-label="About TinyDocy" className="wst-footer">
       {link("/about", "About")}
-      <PrivacyLink newTab className="wst-link">
+      <NewTabPrivacyLink className="wst-link">
         Privacy
         {newTab}
-      </PrivacyLink>
+      </NewTabPrivacyLink>
       {link("/licenses", "Licences")}
     </nav>
   );

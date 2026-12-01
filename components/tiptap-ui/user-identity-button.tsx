@@ -162,6 +162,34 @@ function useTrackPeakPeers(count: number, connected: boolean): void {
   }, [connected, count]);
 }
 
+/**
+ * Settings › General (W13) saved a new identity: show it and tell
+ * collaborators. Dark with the dialog: a production build without
+ * NEXT_PUBLIC_WEB_SETTINGS=1 drops this component and its listener.
+ */
+const IdentitySync =
+  process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
+  process.env.NODE_ENV !== "production"
+    ? function IdentitySync({
+        editor,
+        onChange,
+      }: {
+        editor: IdentityBroadcaster | null | undefined;
+        onChange: (identity: UserIdentity) => void;
+      }) {
+        useEffect(() => {
+          const sync = () => {
+            const next = getUserIdentity();
+            onChange(next);
+            editor?.commands.updateUser(next);
+          };
+          window.addEventListener(IDENTITY_CHANGE_EVENT, sync);
+          return () => window.removeEventListener(IDENTITY_CHANGE_EVENT, sync);
+        }, [editor, onChange]);
+        return null;
+      }
+    : null;
+
 export function UserIdentityButton() {
   const { editor } = useCurrentEditor();
   const [identity, setIdentity] = useState<UserIdentity | null>(null);
@@ -178,17 +206,6 @@ export function UserIdentityButton() {
   useEffect(() => {
     setIdentity(getUserIdentity());
   }, []);
-
-  // Settings › General saved a new identity: show it, tell collaborators.
-  useEffect(() => {
-    const sync = () => {
-      const next = getUserIdentity();
-      setIdentity(next);
-      editor?.commands.updateUser(next);
-    };
-    window.addEventListener(IDENTITY_CHANGE_EVENT, sync);
-    return () => window.removeEventListener(IDENTITY_CHANGE_EVENT, sync);
-  }, [editor]);
 
   if (!identity) return null;
 
@@ -276,15 +293,33 @@ export function UserIdentityButton() {
         </div>
       </div>
 
-      {openings > 0 && (
-        <LazyIdentityDialog
-          key={openings}
-          open={dialogOpen}
-          onOpenChange={setDialogOpen}
-          currentUser={identity}
-          colors={CARET_COLORS}
-          onSave={handleSave}
-        />
+      {/* W13 dark: `IdentitySync` is null, and this folds to the second
+          branch, the dialog alone, exactly as before the dialog existed. */}
+      {IdentitySync ? (
+        <>
+          <IdentitySync editor={editor} onChange={setIdentity} />
+          {openings > 0 && (
+            <LazyIdentityDialog
+              key={openings}
+              open={dialogOpen}
+              onOpenChange={setDialogOpen}
+              currentUser={identity}
+              colors={CARET_COLORS}
+              onSave={handleSave}
+            />
+          )}
+        </>
+      ) : (
+        openings > 0 && (
+          <LazyIdentityDialog
+            key={openings}
+            open={dialogOpen}
+            onOpenChange={setDialogOpen}
+            currentUser={identity}
+            colors={CARET_COLORS}
+            onSave={handleSave}
+          />
+        )
       )}
     </>
   );

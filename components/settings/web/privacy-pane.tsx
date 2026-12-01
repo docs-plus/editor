@@ -10,7 +10,7 @@
  */
 import { useEffect, useState } from "react";
 
-import { PrivacyLink } from "@/components/site-page/privacy-link";
+import { NewTabPrivacyLink } from "@/components/site-page/privacy-link";
 import { Button } from "@/components/ui/button";
 import {
   ANALYTICS_CONSENT_EVENT,
@@ -164,11 +164,11 @@ export function PrivacyPane() {
       <UsageStatsRow />
       <OfflineCopiesRow />
       <p className="st-hint">
-        <PrivacyLink newTab className="wst-link">
+        <NewTabPrivacyLink className="wst-link">
           Privacy policy
           <span aria-hidden="true"> ↗</span>
           <span className="sr-only"> (opens in a new tab)</span>
-        </PrivacyLink>
+        </NewTabPrivacyLink>
       </p>
     </>
   );

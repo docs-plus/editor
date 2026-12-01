@@ -28,6 +28,7 @@ import {
   SETTINGS_LOAD_FAILED,
   WEB_PANE_LABELS,
   WEB_SETTINGS_PANES,
+  webSettingsOn,
 } from "@/lib/prefs/web-settings-panes";
 import {
   readThemePreference,
@@ -382,13 +383,21 @@ function build(prefs: PrefsApi): readonly AnyAction[] {
 
   /**
    * Settings and its panes: the desktop Settings window through main, the
-   * web dialog (W13) from its lazy chunk once the palette has closed.
+   * web dialog (W13) from its lazy chunk once the palette has closed. The
+   * web dialog lands dark (`NEXT_PUBLIC_WEB_SETTINGS`): a production build
+   * without it drops the import.
    */
+  const loadWebSettings =
+    process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
+    process.env.NODE_ENV !== "production"
+      ? () => import("@/components/settings/web/settings-host")
+      : null;
   const settings = prefAction({
     id: "prefs.settings",
     label: "Settings",
     keywords: ["preferences", "options"],
-    offered: () => !DESKTOP || bridge() !== null,
+    offered: () =>
+      DESKTOP ? bridge() !== null : loadWebSettings !== null && webSettingsOn(),
     options: () =>
       DESKTOP
         ? SETTINGS_PANES.map((pane) => ({
@@ -401,9 +410,10 @@ function build(prefs: PrefsApi): readonly AnyAction[] {
           })),
     run: (pane) => {
       if (!DESKTOP) {
-        if (!isWebSettingsPane(pane)) return false;
+        if (!loadWebSettings || !webSettingsOn() || !isWebSettingsPane(pane))
+          return false;
         const closing = closingSurface();
-        import("@/components/settings/web/settings-host").then(
+        loadWebSettings().then(
           ({ openSettings }) => openSettings(pane, closing),
           () => announce(SETTINGS_LOAD_FAILED),
         );

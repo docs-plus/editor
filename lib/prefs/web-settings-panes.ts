@@ -26,3 +26,26 @@ export const isWebSettingsPane = (value: unknown): value is WebSettingsPane =>
 /** Said when the dialog's chunk can't be fetched (offline, first open). */
 export const SETTINGS_LOAD_FAILED =
   "Settings couldn't open. Check your connection and try again.";
+
+declare global {
+  interface Window {
+    /** Development only: an e2e test turns the dialog on (`next dev`). */
+    __TINYDOCY_WEB_SETTINGS?: boolean;
+  }
+}
+
+/**
+ * The web Settings dialog lands dark (W13): on with
+ * `NEXT_PUBLIC_WEB_SETTINGS=1`, or in development when a test set
+ * `window.__TINYDOCY_WEB_SETTINGS`. Each entry point also guards its
+ * `import()` with the inline `process.env` check, so a production build
+ * without the flag drops the entry and the dialog's chunk.
+ */
+export function webSettingsOn(): boolean {
+  return (
+    process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
+    (process.env.NODE_ENV !== "production" &&
+      typeof window !== "undefined" &&
+      window.__TINYDOCY_WEB_SETTINGS === true)
+  );
+}

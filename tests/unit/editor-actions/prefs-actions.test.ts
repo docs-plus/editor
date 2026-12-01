@@ -46,6 +46,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  delete window.__TINYDOCY_WEB_SETTINGS;
   editor?.destroy();
   editor = undefined;
   localStorage.clear();
@@ -193,7 +194,15 @@ describe("prefs actions", () => {
     expect(html.classList.contains("dark")).toBe(false);
   });
 
-  it("offer the web Settings dialog's panes (W13)", async () => {
+  it("offer no web Settings while W13 is dark", async () => {
+    const { byId } = await load();
+    const ctx = computeContext(editor as Editor);
+    expect(byId("prefs.settings").offered?.(ctx)).toBe(false);
+    expect(byId("prefs.settings").run(editor as Editor, "general")).toBe(false);
+  });
+
+  it("offer the web Settings dialog's panes with it on (W13)", async () => {
+    window.__TINYDOCY_WEB_SETTINGS = true;
     const { byId } = await load();
     const ctx = computeContext(editor as Editor);
     const settings = byId("prefs.settings");

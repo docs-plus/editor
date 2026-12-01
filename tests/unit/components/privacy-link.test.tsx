@@ -60,7 +60,10 @@ describe("PrivacyLink", () => {
     ];
     for (const file of linkers) {
       const source = readFileSync(file, "utf8");
-      expect({ file, uses: source.includes("<PrivacyLink") }).toEqual({
+      expect({
+        file,
+        uses: /<(?:NewTab)?PrivacyLink/.test(source),
+      }).toEqual({
         file,
         uses: true,
       });

@@ -37,7 +37,6 @@ import {
   WIDTH_ORDER,
 } from "@/lib/prefs/page-copy";
 import type { PageWidth } from "@/lib/prefs/schema";
-import { SETTINGS_LOAD_FAILED } from "@/lib/prefs/web-settings-panes";
 import {
   readThemePreference,
   setTheme,
@@ -317,18 +316,42 @@ function PageMenuItem({ editor }: { editor: Editor }) {
   );
 }
 
-/** The web Settings dialog's lazy chunk (W13), fetched as ⋯ opens. */
-const loadSettings = () => import("@/components/settings/web/settings-host");
+/**
+ * The web Settings dialog's lazy chunk (W13), fetched as ⋯ opens. Dark: a
+ * production build without `NEXT_PUBLIC_WEB_SETTINGS=1` drops it.
+ */
+const loadSettings =
+  process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
+  process.env.NODE_ENV !== "production"
+    ? () => import("@/components/settings/web/settings-host")
+    : null;
+
+/**
+ * `webSettingsOn()` inline: importing `lib/prefs/web-settings-panes` here
+ * would make it a chunk shared with the palette's, splitting both.
+ */
+/** `SETTINGS_LOAD_FAILED`, for the same reason. */
+const SETTINGS_LOAD_FAILED_TEXT =
+  "Settings couldn't open. Check your connection and try again.";
+
+const settingsOn = () =>
+  process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
+  (process.env.NODE_ENV !== "production" &&
+    window.__TINYDOCY_WEB_SETTINGS === true);
 
 /**
  * Settings… (preferences design §4.2, §4.5), web only: the desktop app has
  * its own Settings window. The dialog opens once this menu has closed and
  * handed focus back to ⋯, and returns it there.
  */
-function SettingsMenuItem() {
+function SettingsMenuItem({
+  load,
+}: {
+  load: () => Promise<typeof import("@/components/settings/web/settings-host")>;
+}) {
   useEffect(() => {
-    loadSettings().catch(() => undefined);
-  }, []);
+    load().catch(() => undefined);
+  }, [load]);
   return (
     <DropdownMenuItem
       inset
@@ -337,10 +360,10 @@ function SettingsMenuItem() {
       onClick={(event) => {
         const menu = event.currentTarget.closest('[role="menu"]');
         const open = () =>
-          loadSettings().then(
+          load().then(
             ({ openSettings }) => openSettings(null, menu),
             () =>
-              announceLater(SETTINGS_LOAD_FAILED, {
+              announceLater(SETTINGS_LOAD_FAILED_TEXT, {
                 action: { label: "Retry", run: open },
               }),
           );
@@ -537,9 +560,11 @@ export function OverflowMenuItems({
         <PageMenuItem editor={editor} />
         <DensityMenuItem editor={editor} />
         <AppearanceMenu />
-        {process.env.NEXT_PUBLIC_APP_TARGET === "desktop" ? null : (
-          <SettingsMenuItem />
-        )}
+        {process.env.NEXT_PUBLIC_APP_TARGET !== "desktop" &&
+        loadSettings &&
+        settingsOn() ? (
+          <SettingsMenuItem load={loadSettings} />
+        ) : null}
       </MenuGroup>
       <DropdownMenuSeparator />
       <MenuGroup label="Document">
