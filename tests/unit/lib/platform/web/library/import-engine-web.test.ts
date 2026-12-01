@@ -234,11 +234,12 @@ describe("dropped folders", () => {
         return { readEntries: (ok) => ok([]) };
       },
     };
-    const files = await collectDroppedFiles([
+    const { files, stopped } = await collectDroppedFiles([
       entry("Vault", [entry("a.md"), entry("Notes", [entry("b.md")]), git]),
       entry("loose.md"),
       null,
     ]);
+    expect(stopped).toBe(false);
     expect(files.map((f) => f.path).sort()).toEqual([
       "Vault/Notes/b.md",
       "Vault/a.md",
@@ -261,14 +262,68 @@ describe("dropped folders", () => {
         },
       }),
     };
-    const files = await collectDroppedFiles([huge], 250);
+    const { files, stopped } = await collectDroppedFiles([huge], 250, 10);
+    expect(stopped).toBe(true);
     expect(files).toHaveLength(250);
-    expect(handed).toBeLessThanOrEqual(300);
+    expect(handed).toBeLessThanOrEqual(400);
   });
 
-  it("stops one past the limit, so the preflight can refuse", async () => {
-    const many = Array.from({ length: 30 }, (_, i) => entry(`${i}.md`));
-    const files = await collectDroppedFiles([entry("Big", many)], 11);
-    expect(files).toHaveLength(11);
+  it("files waiting in other folders count: 200 folders under a limit of 250 read a few hundred entries, not 60,000", async () => {
+    let read = 0;
+    const counted = (name: string, children: DropEntry[]): DropEntry => ({
+      name,
+      isFile: false,
+      isDirectory: true,
+      createReader: () => {
+        let given = false;
+        return {
+          readEntries: (ok) => {
+            const batch = given ? [] : children;
+            read += batch.length;
+            given = true;
+            ok(batch);
+          },
+        };
+      },
+    });
+    const folders = Array.from({ length: 200 }, (_, f) =>
+      counted(
+        `f${f}`,
+        Array.from({ length: 300 }, (_, i) => entry(`${i}.md`)),
+      ),
+    );
+    const { files, stopped } = await collectDroppedFiles(
+      [counted("Vault", folders)],
+      250,
+      1000,
+    );
+    expect(stopped).toBe(true);
+    expect(files).toHaveLength(250);
+    expect(read).toBeLessThanOrEqual(200 + 300);
+  });
+
+  it("too many folders stop the walk too", async () => {
+    const empty = Array.from({ length: 50 }, (_, i) => entry(`d${i}`, []));
+    const { stopped } = await collectDroppedFiles(
+      [entry("Many", empty)],
+      1000,
+      20,
+    );
+    expect(stopped).toBe(true);
+  });
+
+  it("a stopped drop is refused as too many files, whatever it holds", async () => {
+    const { db, blobs } = await library();
+    const report = await importIntoLibrary({
+      library: db,
+      blobs,
+      files: [file("Big/a.md", "# A")],
+      stopped: true,
+      ...engineDeps,
+    });
+    expect(report.imported).toBe(0);
+    expect(report.failed).toEqual([
+      { path: "files", reason: "too_many_files" },
+    ]);
   });
 });

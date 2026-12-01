@@ -132,6 +132,11 @@ export type ImportOptions = {
   folderId?: string | null;
   /** "Import them again": files imported before aren't skipped. */
   reimport?: boolean;
+  /**
+   * The files came from a drop that stopped at a bound
+   * (`collectDroppedFiles`): the preflight refuses them as too many.
+   */
+  stopped?: boolean;
   /** The renderer's sanitiser for HTML in Markdown and Word files. */
   htmlToBlocks: FinishDeps["htmlToBlocks"];
   /** The image pipeline for images the notes use (a stored `src`). */
@@ -192,6 +197,7 @@ function stripSharedTop(paths: readonly string[]): (path: string) => string {
 function filesSource(
   files: readonly ImportFile[],
   problems: ImportProblem[],
+  stopped = false,
 ): Source {
   const paths = files.map((file) => file.path);
   const strip = stripSharedTop(paths);
@@ -225,6 +231,14 @@ function filesSource(
       return {
         label: folder,
         entries,
+        // A drop that stopped at a bound is refused as too many files,
+        // whatever it holds (as the desktop walk).
+        ...(stopped
+          ? {
+              total: Math.max(entries.length, IMPORT_LIMITS.web.maxEntries),
+              totalAtLeast: true,
+            }
+          : {}),
         sourceApp: entries.some((entry) => entry.path.startsWith(".obsidian/"))
           ? "obsidian"
           : "file",
@@ -1045,7 +1059,9 @@ export async function importIntoLibrary(
   const others = options.files.filter((file) => !/\.zip$/i.test(file.path));
   const sources = [
     ...zips.map(zipSource),
-    ...(others.length > 0 ? [filesSource(others, report.failed)] : []),
+    ...(others.length > 0 || options.stopped
+      ? [filesSource(others, report.failed, options.stopped)]
+      : []),
   ];
   for (const source of sources) {
     if (options.signal?.aborted) throw Object.assign(abortError(), { report });
