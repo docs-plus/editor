@@ -27,6 +27,10 @@ export const SETTINGS_LIMITS: Readonly<Record<string, [number, number]>> = {
   "backup.chooseFolder": [3, 10_000],
   "backup.showFolder": [3, 10_000],
   "backup.releaseHeld": [3, 10_000],
+  // Onboarding (OB1): each call reads or writes the library's meta; a page
+  // asks once at start and once when the welcome sheet is answered.
+  "onboarding.state": [5, 10_000],
+  "onboarding.done": [5, 10_000],
 };
 
 export class SettingsLimits {

@@ -323,6 +323,17 @@ export function buildMenuTemplate(
     ],
   };
 
+  // Document (OB1; UX §2.4): Reset Playground… while it is shown. Later
+  // PRs add Save as Template… here.
+  const documentMenu: MenuItemConstructorOptions = {
+    label: "Document",
+    submenu: [
+      item("Reset Playground…", "playground.reset", {
+        enabled: state.playground === true,
+      }),
+    ],
+  };
+
   const windowMenu: MenuItemConstructorOptions = mac
     ? {
         role: "windowMenu",
@@ -378,6 +389,7 @@ export function buildMenuTemplate(
     fileMenu,
     editMenu,
     viewMenu,
+    documentMenu,
     windowMenu,
     helpMenu,
   ];

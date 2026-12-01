@@ -64,6 +64,8 @@ export interface ShellIntents {
   toggleSidebar(): void;
   /** File › Version History… for the document on screen (P4.8). */
   versionHistory?(): void;
+  /** Document › Reset Playground… (OB1): asks first. */
+  resetPlayground?(): void;
 }
 
 /** The document's editor, found as Find finds it (no editor-chunk import). */
@@ -189,6 +191,9 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
     case "reading.toggle":
       setReadingMode(!isReadingMode());
       break;
+    case "playground.reset":
+      shell.resetPlayground?.();
+      break;
   }
 }
 
@@ -198,6 +203,8 @@ export interface ShellMenuState {
   sidebar: boolean;
   /** File › Import… works in this window. */
   canImport?: boolean;
+  /** The window shows the Playground (Document › Reset Playground…). */
+  playground?: boolean;
 }
 
 /** What the menu shows for this window now. */
@@ -209,6 +216,7 @@ export function menuStateOf(shell: ShellMenuState): MenuState {
     hasSidebar: true,
     sidebar: shell.sidebar,
     canImport: shell.canImport === true,
+    playground: shell.playground === true,
     outline: readChoice(OUTLINE_OPEN_CHOICE).last,
     simpleToolbar: readChoice(TOOLBAR_DENSITY_CHOICE).last === "simple",
     readingMode: isReadingMode(),

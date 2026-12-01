@@ -25,6 +25,8 @@
  * - `TINYDOCY_UPDATE_TEST_PUBLISHER` / `TINYDOCY_UPDATE_TEST_MAC_TEAM_ID`:
  *   a Windows publisher or an Apple Team ID, so a spec runs as a signed
  *   Windows or macOS build (in-app mode).
+ * - `TINYDOCY_ONBOARDING=off`: no Playground and no welcome sheet (OB1),
+ *   so specs about other things start in an empty library as before.
  */
 declare const __TINYDOCY_TEST_HOOKS__: boolean | undefined;
 
@@ -41,6 +43,7 @@ export type TestHooks = {
   updateManualOnly: boolean;
   updateTestPublisher: string | undefined;
   updateTestMacTeamId: string | undefined;
+  onboardingOff: boolean;
 };
 
 export const testHooks: TestHooks | null =
@@ -64,6 +67,7 @@ export const testHooks: TestHooks | null =
           process.env.TINYDOCY_UPDATE_TEST_PUBLISHER || undefined,
         updateTestMacTeamId:
           process.env.TINYDOCY_UPDATE_TEST_MAC_TEAM_ID || undefined,
+        onboardingOff: process.env.TINYDOCY_ONBOARDING === "off",
       }
     : null;
 

@@ -436,6 +436,7 @@ function start(): void {
     },
     log: (event, fields) => diagnostics.log(event, fields),
     onContentWrite: () => backups.noteChange(),
+    onboardingOff: testHooks?.onboardingOff === true,
     appFocused: isAppFocused,
     showDocument: (windowId, docId) => windows.setDoc(windowId, docId),
     sendRenameRequest: (windowId, request) => {

@@ -367,6 +367,12 @@ async function startPackaged(
   ]);
   const hello = await bridge.invoke("app.hello", { build: bridge.build });
   if (!hello.ok) throw new Error(hello.error.code);
+  // The Playground's row and the first run (OB1). Without an answer the
+  // window opens as before: no Playground, no welcome sheet.
+  const started = await bridge.invoke("onboarding.state", {}).catch(() => null);
+  const onboardingState = started?.ok
+    ? started.value
+    : { firstRun: false, playgroundId: null };
   // Images this window stores stay current until a stored state names them.
   const blobs = refs.withPendingRefs(ipcBlobs.createIpcBlobStore(bridge));
   const session = local.createLocalSession({
@@ -424,6 +430,17 @@ async function startPackaged(
     backlinks: index,
     versions: ipcVersions.createIpcVersions(bridge),
     docHeadings: (id) => index.docHeadings(id),
+    onboarding: {
+      ...onboardingState,
+      done: () => {
+        void bridge.invoke("onboarding.done", {}).catch(() => undefined);
+      },
+      openStorageSettings: () => {
+        void bridge
+          .invoke("settings.open", { pane: "storage" })
+          .catch(() => undefined);
+      },
+    },
     flush: () => session.flush(),
   };
 }

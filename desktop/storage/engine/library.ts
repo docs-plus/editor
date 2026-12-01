@@ -81,6 +81,12 @@ export const LIBRARY_FILE = "library.sqlite";
 export const IDLE_MS = 30_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * The Playground row's title until its content says otherwise: the
+ * teaching document's title (`PLAYGROUND_TITLE`, playground-teaching.ts).
+ */
+export const PLAYGROUND_ROW_TITLE = "Welcome to TinyDocy";
+
 /** `meta('prefs')` is a few hundred bytes; this caps a hostile write. */
 export const MAX_PREFS_CHARS = 16 * 1024;
 /** `meta('identity')`: a name of 32 graphemes and a colour, as JSON. */
@@ -1370,6 +1376,60 @@ export class Library {
 
   readVersion(docId: string, id: number): Uint8Array {
     return versions.readVersion(this.conn, docId, id);
+  }
+
+  // ── Onboarding (OB1) ──────────────────────────────────────────────────
+
+  /**
+   * The Playground's document and whether the first run is over
+   * (onboarding design §1.1, §1.3). With `ensurePlayground`, a writable
+   * library gets the Playground's row the first time (or again if its row
+   * is gone): an ordinary document whose id `meta('playground_id')` keeps,
+   * left out of the sidebar's lists. Its content is the renderer's to
+   * write (`buildTeachingPlayground`). A library that already has
+   * documents counts as past its first run, so an upgrade never shows the
+   * welcome sheet.
+   */
+  onboarding(ensurePlayground: boolean): {
+    playgroundId: string | null;
+    firstRunDone: boolean;
+  } {
+    const db = this.conn;
+    let playgroundId = readMeta(db, "playground_id");
+    const live =
+      playgroundId !== null &&
+      scalar(
+        db,
+        "SELECT 1 FROM docs WHERE id = ? AND trashed_at IS NULL",
+        playgroundId,
+      ) === 1;
+    if (!live) playgroundId = null;
+    const others = Number(
+      scalar(
+        db,
+        "SELECT COUNT(*) FROM docs WHERE id IS NOT ?",
+        playgroundId ?? "",
+      ) ?? 0,
+    );
+    const firstRunDone = readMeta(db, "first_run_done") === "1" || others > 0;
+    if (!playgroundId && ensurePlayground && !this.status.readOnly) {
+      const created = index.createDoc(
+        db,
+        { title: PLAYGROUND_ROW_TITLE },
+        this.host.now(),
+      );
+      writeMeta(db, "playground_id", created.id);
+      this.wrote();
+      playgroundId = created.id;
+    }
+    return { playgroundId, firstRunDone };
+  }
+
+  /** `meta('first_run_done')`: the welcome sheet was answered (§1.1). */
+  setFirstRunDone(): null {
+    this.assertWritable();
+    writeMeta(this.conn, "first_run_done", "1");
+    return null;
   }
 
   /** Forces today's daily copy now, ignoring idle (diagnostics, tests). */

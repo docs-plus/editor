@@ -19,9 +19,10 @@
  * the native menu's intents and state, the window title, and ⌘ / Ctrl +
  * wheel for Text size (`window-chrome.ts`).
  *
- * No Playground row yet: the desktop Playground is OB1's fixed teaching
- * document (onboarding design §1.3, UX §4.5), not the sandbox's generator,
- * whose remote images would break the offline rule.
+ * The Playground (OB1, onboarding design §1.3): a fixed teaching document
+ * in its own sidebar row, never in the library's lists, filled the first
+ * time it opens empty (`playground.ts`). The first run opens it behind the
+ * welcome sheet (§1.1).
  */
 import "./desktop-shell.css";
 
@@ -47,16 +48,16 @@ import { LibraryList, placeTitle } from "@/components/library/library-list";
 import { LibrarySidebar } from "@/components/library/library-sidebar";
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import { announce } from "@/lib/announce";
-import { FileTextIcon } from "@/lib/icons";
+import { FileTextIcon, FlaskConicalIcon } from "@/lib/icons";
 import {
   isBackKey,
   isQuickOpenKey,
   type OpenTarget,
 } from "@/lib/library/library-keys";
 import { entryTitle } from "@/lib/library/tree-rows";
-import type { BacklinkSource } from "@/lib/platform/backlinks";
 import { docHref } from "@/lib/links/doc-link";
 import type { PickerHeading } from "@/lib/links/link-picker-model";
+import type { BacklinkSource } from "@/lib/platform/backlinks";
 import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
@@ -141,6 +142,32 @@ export interface DesktopShellProps {
    * ⌘K picker's heading step on a closed document (LK2).
    */
   docHeadings?(docId: string): Promise<readonly PickerHeading[]>;
+  /** The Playground and the first run (OB1); absent: neither. */
+  onboarding?: DesktopOnboarding;
+}
+
+export interface DesktopOnboarding {
+  /** Show the welcome sheet (§1.1) over the Playground. */
+  firstRun: boolean;
+  /** The Playground's document; null when the library can't be written. */
+  playgroundId: string | null;
+  /** The welcome sheet was answered (`meta('first_run_done')`). */
+  done(): void;
+  /** The sheet's Change… (backups live in Settings › Storage). */
+  openStorageSettings(): void;
+}
+
+type OnboardingModules = [
+  typeof import("./onboarding-dialogs"),
+  typeof import("./playground"),
+];
+
+/** The teaching document's key glyphs follow the OS. */
+function teachingPlatform(
+  chrome: WindowChrome | null,
+): "darwin" | "win32" | "linux" {
+  if (chrome) return chrome.platform;
+  return isMac() ? "darwin" : "linux";
 }
 
 type FileModules = [
@@ -275,7 +302,9 @@ export function DesktopShell(props: DesktopShellProps) {
     backlinks,
     versions,
     docHeadings,
+    onboarding,
   } = props;
+  const playgroundId = onboarding?.playgroundId ?? null;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   /** Wide windows: the person hid the sidebar (the title bar's ▤, ⌃⌘S). */
@@ -347,12 +376,54 @@ export function DesktopShell(props: DesktopShellProps) {
 
   const links = useDesktopLinks(index, docHeadings, openDocument);
 
-  // The first place: main's document, else the last one shown, else a
-  // new document in an empty library, else Recent.
+  // The Playground's chunk (the teaching document, the dialogs) loads
+  // only in a window that has a Playground.
+  const [onboardingUi, setOnboardingUi] = useState<OnboardingModules[0] | null>(
+    null,
+  );
+  const onboardingModules = useRef<Promise<OnboardingModules> | null>(null);
+  const loadOnboarding = useCallback(() => {
+    onboardingModules.current ??= Promise.all([
+      import("./onboarding-dialogs"),
+      import("./playground"),
+    ]).then((modules) => {
+      setOnboardingUi(modules[0]);
+      return modules;
+    });
+    return onboardingModules.current;
+  }, []);
+  const playgroundHost = useMemo(
+    () => ({ platform: teachingPlatform(chrome), images }),
+    [chrome, images],
+  );
+  const [welcome, setWelcome] = useState(onboarding?.firstRun === true);
+  const [resetAsked, setResetAsked] = useState(false);
+
+  /**
+   * Fills an empty Playground, then opens it (false if it can't, or if
+   * `stale` says the person moved on while it was being filled).
+   */
+  const openPlayground = useCallback(
+    async (stale: () => boolean = () => false): Promise<boolean> => {
+      if (!playgroundId) return false;
+      const [, playground] = await loadOnboarding();
+      await playground
+        .seedPlayground(session, playgroundId, playgroundHost)
+        .catch(() => false);
+      if (stale()) return false;
+      return (await openDocument(playgroundId)) === "opened";
+    },
+    [loadOnboarding, openDocument, playgroundHost, playgroundId, session],
+  );
+
+  // The first place: the Playground on the first run; else main's
+  // document, else the last one shown, else the Playground when the
+  // library is empty (a new document when there is none), else Recent.
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       const settled = () => cancelled || acted.current;
+      if (onboarding?.firstRun && (await openPlayground(settled))) return;
       for (const id of new Set([initialDocId, readLastDoc()])) {
         if (settled()) return;
         if (id && (await openDocument(id)) === "opened") return;
@@ -361,6 +432,8 @@ export function DesktopShell(props: DesktopShellProps) {
       if (settled()) return;
       const library = index.snapshot();
       if (library.ready && library.items.length === 0) {
+        if (await openPlayground(settled)) return;
+        if (settled()) return;
         const entry = index.create({ title: "" });
         if (entry) {
           await openDocument(entry.id);
@@ -376,7 +449,14 @@ export function DesktopShell(props: DesktopShellProps) {
     return () => {
       cancelled = true;
     };
-  }, [initialDocId, index, loaded, openDocument]);
+  }, [
+    initialDocId,
+    index,
+    loaded,
+    openDocument,
+    onboarding?.firstRun,
+    openPlayground,
+  ]);
 
   const onOpenDocument = useCallback(
     (id: string, target: OpenTarget) => {
@@ -577,6 +657,78 @@ export function DesktopShell(props: DesktopShellProps) {
     if (showingList) showDocument?.(null);
   }, [showingList, showDocument]);
 
+  const finishWelcome = useCallback(() => {
+    setWelcome(false);
+    onboarding?.done();
+  }, [onboarding]);
+
+  // Start Writing (§1.2): "Untitled" at the Library root, caret in its
+  // empty title. The Playground stays in its sidebar row.
+  const startWriting = useCallback(() => {
+    finishWelcome();
+    acted.current = true;
+    const entry = index.create({ title: "" });
+    if (!entry) return;
+    void openDocument(entry.id).then(async (opened) => {
+      if (opened !== "opened") return;
+      const { waitForEditor } = await import("./restore-version");
+      const editor = await waitForEditor(
+        entry.id,
+        5_000,
+        () => shownDoc.current === entry.id,
+      );
+      // Position 1 is inside the title heading, the document's first node.
+      if (editor && editor !== "moved")
+        editor.chain().focus().setTextSelection(1).run();
+    });
+  }, [finishWelcome, index, openDocument]);
+
+  // Explore the Playground (§1.2): the caret at the start of its first
+  // section.
+  const explorePlayground = useCallback(() => {
+    finishWelcome();
+    if (!playgroundId) return;
+    void import("./restore-version").then(async ({ waitForEditor }) => {
+      const editor = await waitForEditor(
+        playgroundId,
+        5_000,
+        () => shownDoc.current === playgroundId,
+      );
+      if (!editor || editor === "moved") return;
+      let at: number | null = null;
+      editor.state.doc.forEach((node, offset) => {
+        if (
+          at === null &&
+          node.type.name === "heading" &&
+          node.attrs.level === 2
+        )
+          at = offset + 1;
+      });
+      editor
+        .chain()
+        .focus()
+        .setTextSelection(at ?? 1)
+        .run();
+    });
+  }, [finishWelcome, playgroundId]);
+
+  const resetPlayground = useCallback(() => {
+    if (!playgroundId) return;
+    acted.current = true;
+    void loadOnboarding().then(([, playground]) =>
+      playground.resetPlayground({
+        id: playgroundId,
+        host: playgroundHost,
+        open: openDocument,
+        isCurrent: () => shownDoc.current === playgroundId,
+      }),
+    );
+  }, [loadOnboarding, openDocument, playgroundHost, playgroundId]);
+
+  const askReset = useCallback(() => {
+    void loadOnboarding().then(() => setResetAsked(true));
+  }, [loadOnboarding]);
+
   const onOpenPlace = useCallback(
     (place: LibraryPlace, _target: OpenTarget) => {
       acted.current = true;
@@ -610,6 +762,13 @@ export function DesktopShell(props: DesktopShellProps) {
           sidebarHidden={sidebarHidden}
           setSidebarHidden={setSidebarHidden}
           chrome={chrome}
+          playgroundId={playgroundId}
+          openPlayground={() => {
+            acted.current = true;
+            if (narrow) setSidebarOpen(false);
+            void openPlayground();
+          }}
+          resetPlayground={askReset}
         />
         {/* Portals into the document's page card, after the last block. */}
         {view.kind === "doc" && backlinks ? (
@@ -618,6 +777,24 @@ export function DesktopShell(props: DesktopShellProps) {
             docId={view.id}
             index={index}
             source={backlinks}
+          />
+        ) : null}
+        {/* Over the Playground, once it is on screen (§1.1). */}
+        {onboardingUi &&
+        welcome &&
+        view.kind === "doc" &&
+        view.id === playgroundId ? (
+          <onboardingUi.WelcomeSheet
+            platform={playgroundHost.platform}
+            onStartWriting={startWriting}
+            onExplore={explorePlayground}
+            onChangeBackups={() => onboarding?.openStorageSettings()}
+          />
+        ) : null}
+        {onboardingUi && resetAsked ? (
+          <onboardingUi.ResetPlaygroundDialog
+            onReset={resetPlayground}
+            onClose={() => setResetAsked(false)}
           />
         ) : null}
         {dialogs && files && fileDialog?.kind === "problems" ? (
@@ -691,9 +868,10 @@ export function DesktopShell(props: DesktopShellProps) {
 }
 
 /** The window's title: the document's, or the list's. */
-function useViewTitle(view: DesktopView): string {
+function useViewTitle(view: DesktopView, playgroundId: string | null): string {
   const { snapshot } = useLibrary();
   if (view.kind === "place") return placeTitle(view.place, snapshot);
+  if (view.kind === "doc" && view.id === playgroundId) return "Playground";
   if (view.kind === "doc") {
     const entry =
       snapshot.items.find((doc) => doc.id === view.id) ??
@@ -714,7 +892,10 @@ function useNativeMenu(
     sidebarShown: boolean;
     /** File › Import… works here (P2.8b's file actions exist). */
     canImport: boolean;
+    /** The window shows the Playground (Document › Reset Playground…). */
+    playground: boolean;
     newDocument(): void;
+    resetPlayground(): void;
     quickOpen(): void;
     importFiles(): void;
     toggleSidebar(): void;
@@ -733,11 +914,12 @@ function useNativeMenu(
         importFiles: () => latest.current.importFiles(),
         toggleSidebar: () => latest.current.toggleSidebar(),
         versionHistory: () => latest.current.versionHistory(),
+        resetPlayground: () => latest.current.resetPlayground(),
       }),
     );
   }, [chrome]);
 
-  const { hasDoc, sidebarShown, canImport } = shell;
+  const { hasDoc, sidebarShown, canImport, playground } = shell;
   useEffect(() => {
     if (!chrome) return;
     let sent = "";
@@ -746,6 +928,7 @@ function useNativeMenu(
         hasDoc,
         sidebar: sidebarShown,
         canImport,
+        playground,
       });
       const json = JSON.stringify(state);
       if (json === sent) return;
@@ -769,7 +952,7 @@ function useNativeMenu(
       offWidths();
       observer.disconnect();
     };
-  }, [chrome, hasDoc, sidebarShown, canImport]);
+  }, [chrome, hasDoc, sidebarShown, canImport, playground]);
 
   useEffect(() => (chrome ? installWheelTextSize() : undefined), [chrome]);
   useEffect(
@@ -795,6 +978,9 @@ function ShellLayout({
   sidebarHidden,
   setSidebarHidden,
   chrome,
+  playgroundId,
+  openPlayground,
+  resetPlayground,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
@@ -807,6 +993,9 @@ function ShellLayout({
   sidebarHidden: boolean;
   setSidebarHidden: (hidden: boolean) => void;
   chrome: WindowChrome | null;
+  playgroundId: string | null;
+  openPlayground: () => void;
+  resetPlayground: () => void;
 }) {
   const { actions, fileActions } = useLibrary();
   const showSidebar = narrow ? sidebarOpen : !sidebarHidden;
@@ -814,7 +1003,8 @@ function ShellLayout({
     if (narrow) setSidebarOpen(!sidebarOpen);
     else setSidebarHidden(!sidebarHidden);
   }, [narrow, sidebarOpen, sidebarHidden, setSidebarOpen, setSidebarHidden]);
-  const title = useViewTitle(view);
+  const title = useViewTitle(view, playgroundId);
+  const showingPlayground = view.kind === "doc" && view.id === playgroundId;
   const platform = chrome?.platform ?? null;
   /** File › and ⋯ › Version History… for the document on screen (P4.8). */
   const versionHistory = useCallback(() => {
@@ -829,7 +1019,9 @@ function ShellLayout({
     hasDoc: view.kind === "doc",
     sidebarShown: showSidebar,
     canImport: fileActions?.importFiles !== undefined,
+    playground: showingPlayground,
     newDocument: () => actions.createDocumentHere(),
+    resetPlayground,
     quickOpen: () => actions.openQuickOpen(),
     // Into the folder on screen, else the library's top level (P2.8b).
     importFiles: () =>
@@ -908,6 +1100,14 @@ function ShellLayout({
           <div className="dk-sidebar" data-overlay={narrow ? "" : undefined}>
             <LibrarySidebar
               currentPlace={view.kind === "place" ? view.place : null}
+              header={
+                playgroundId ? (
+                  <PlaygroundRow
+                    current={showingPlayground}
+                    onOpen={openPlayground}
+                  />
+                ) : undefined
+              }
             />
           </div>
         ) : null}
@@ -923,6 +1123,7 @@ function ShellLayout({
             images={images}
             loadImages={loadImages}
             links={links}
+            playgroundId={playgroundId}
           />
         </section>
       </div>
@@ -935,16 +1136,39 @@ function ShellLayout({
   );
 }
 
+/** The Playground's sidebar row (UX §4.5), under Search. */
+function PlaygroundRow({
+  current,
+  onOpen,
+}: {
+  current: boolean;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="lib-item"
+      aria-current={current ? "page" : undefined}
+      onClick={onOpen}
+    >
+      <FlaskConicalIcon aria-hidden="true" />
+      <span className="lib-label">Playground</span>
+    </button>
+  );
+}
+
 function MainArea({
   view,
   images,
   loadImages,
   links,
+  playgroundId,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
   loadImages: (id: string) => Promise<boolean>;
   links: DesktopLinks | null | undefined;
+  playgroundId: string | null;
 }): ReactNode {
   const { snapshot } = useLibrary();
   if (view.kind === "place") {
@@ -963,8 +1187,11 @@ function MainArea({
   if (view.kind === "doc" && links === undefined) return null;
   if (view.kind === "doc") {
     // Trashed while open: still readable here, not editable (UX §5.3).
+    // The Playground is never in the library's lists, nor in the Trash.
     const trashed =
-      snapshot.ready && !snapshot.items.some((doc) => doc.id === view.id);
+      snapshot.ready &&
+      view.id !== playgroundId &&
+      !snapshot.items.some((doc) => doc.id === view.id);
     const entry = snapshot.trashed?.find((doc) => doc.id === view.id);
     return (
       <>

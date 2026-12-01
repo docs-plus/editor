@@ -180,6 +180,12 @@ export type StorageOps = {
    * worker to exit; a stopped copy's cleanup never runs past it (#223).
    */
   shutdown: { args: { deadlineAt?: number }; result: null };
+  // Onboarding (OB1): the Playground's row and the first-run flag.
+  onboarding: {
+    args: { ensurePlayground: boolean };
+    result: Out<"onboarding">;
+  };
+  setFirstRunDone: { args: None; result: null };
   // Images (P2.6b): main has checked the window holds `docId`.
   putAsset: {
     args: { owner: string; input: PutAssetInput };
@@ -482,6 +488,10 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.listVersions(request.args.docId);
     case "readVersion":
       return library.readVersion(request.args.docId, request.args.id);
+    case "onboarding":
+      return library.onboarding(request.args.ensurePlayground === true);
+    case "setFirstRunDone":
+      return library.setFirstRunDone();
   }
 }
 
