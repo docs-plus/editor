@@ -363,6 +363,8 @@ Today the server already:
 - **Reject, never repair.** Nothing deletes an honest collaborator's comment after it is applied.
 - **The one load-time cleanup:** orphaned `a:`, `s:` and `m:` keys whose `t:` head is gone are deleted in `afterLoadDocument`, before any client connects. This mirrors `sweepEditorRoot` at load.
 
+> **Built in P4.2f-2 (2026-12-01):** `lib/comments/validate.ts` (struct half, on top of `entry-check.ts`) with the resolver in `lib/security/update-roots.ts` returning `{ root, top, key }`; the Hocus guard collects comment changes in the same decode as names and roots (a share keystroke through the guard costs about 5 µs). Differences from the text above: an overwrite is checked against the server's **live** value for the key (restoring a deleted key passes); comment values whose key isn't known yet fail closed as `unresolved` (a refused resume race recovers on the next sync step 2, which carries both items); `off` also lets a message's delete marker through, since it is a delete; anchors and status never count toward the byte cap's growth test, so a re-anchor or a resolve is never refused by a cap; the rate refusal closes with `4429` `comment_rate`. `share-admin comments` is built; `delete-comment`, Report's `thread_id` in the UI and the client reading `features.comments` are not.
+
 ### 7.4 Rate limits
 
 - Counted per connection, in `beforeHandleMessage`, on **live update frames** (`SYNC_UPDATE`) only:

@@ -67,6 +67,13 @@ This runbook covers operational handling for TinyDocy demo abuse guardrails:
   allowlist per kind, with up to 20 document names (`--limit N`, `--json`):
   those documents keep the roots, but writes to them would be refused, so
   read a few before switching to `on`.
+- `HOCUS_COMMENTS=off` (`on`, `readonly` or `off`; comments design §7.3–§7.7):
+  the comments validator for shares (`lib/comments/validate.ts`). `off` refuses
+  every comment write except deletes; `readonly` refuses new threads, replies
+  and edits; `on` accepts writes that pass the validator and the caps (320
+  threads, 120 messages per thread, 3,200 messages, 384 KiB of live comment
+  values per share). `HOCUS_COMMENT_THREADS_PER_MINUTE=10` and
+  `HOCUS_COMMENT_MESSAGES_PER_MINUTE=40` rate each connection's live writes.
 - `RETENTION_DAYS=30` (idle documents are deleted and tombstoned)
 - `TOMBSTONE_RETENTION_DAYS=90`: how long a deleted or expired document name stays
   blocked. It must outlive any offline copy a browser may still hold; otherwise that
@@ -141,6 +148,19 @@ Search logs for these JSON event names:
   is applied and the line is logged once per document per minute, `held`
   counting the rest. Before switching to `on`, any `enforced: false` line from
   an ordinary client means a root the allowlist is missing.
+- `ws_comment_rejected` (a share's update broke the comments validator;
+  `code` `schema_rejected` (4422) with a `reason` such as `head_overwrite`,
+  `message_overwrite`, `unresolved`, `comments_off` or a value check like
+  `body`, or `code` `comments_full` (4409) with the cap: `threads`,
+  `messages`, `messagesPerThread` or `bytes`). Never logs comment text or
+  names. `comments_full` can come from an honest client (a week of offline
+  comments); the others only from a hostile, broken or outdated one.
+- `ws_comment_rate` (a connection passed `HOCUS_COMMENT_THREADS_PER_MINUTE`
+  or `HOCUS_COMMENT_MESSAGES_PER_MINUTE`; `over` names which; closed with
+  `4429` `comment_rate`). A connection's first sync step 2 is exempt, so
+  offline comments never trip it; honest clients stop at 6 and 20.
+- `comments_orphans_removed` (Hocus deleted `removed` anchor, status and
+  message keys whose thread head was gone when it loaded a share).
 - `tabs_doc_repaired` (malformed entries removed from a shared tab list; repeated
   events point to a client writing bad data)
 - `editor_root_swept` (Hocus deleted content that is not an element from the

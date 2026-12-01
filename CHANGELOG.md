@@ -9,6 +9,33 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Comments P4.2f-2: server comments validator (dark)
+
+#### Added
+
+- **Comments validator** (comments design §7.3, `lib/comments/validate.ts`,
+  shared with the agreement tests): every struct a share's update adds to
+  the `comments` root must be one plain value under a model key (read
+  from the origin chain for an overwrite) that passes the per-entry
+  check; heads are immutable and a message overwrite keeps its author and
+  time; values whose key isn't known yet fail closed. Refusals close with
+  `schema_rejected` (4422), never repair, and log `ws_comment_rejected`
+  without content.
+- **Caps** on net live keys after the update (320 threads, 120 messages
+  per thread, 3,200 messages, 384 KiB), from per-document counters kept
+  by the map's own change events; over a cap closes with
+  `comments_full` (4409). Deletes, re-anchors and resolves never hit a cap.
+- **Rates** per connection on live updates: `HOCUS_COMMENT_THREADS_PER_MINUTE`
+  (10) and `HOCUS_COMMENT_MESSAGES_PER_MINUTE` (40), closing with
+  `comment_rate` (4429) and logging `ws_comment_rate`. A connection's first
+  sync step 2 (its offline work) is exempt.
+- **Load-time orphan cleanup:** anchors, status and messages whose head
+  is gone are deleted when Hocus loads a share (`comments_orphans_removed`).
+- **`HOCUS_COMMENTS`** (`on`, `readonly`, `off`; default `off`), reported
+  in `/api/info.features.comments`.
+- **`share-admin comments <share-id> [--json]`**: threads with authors,
+  times and the first 80 characters of each message, terminal-safe.
+
 ### Comments P4.2f-1: root allowlist per document kind (log only)
 
 #### Added
