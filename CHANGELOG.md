@@ -24,7 +24,8 @@ since the previous tag.
     file access off.
   - mammoth's HTML (at most 2 M characters) goes through the import
     sanitiser on the renderer. Word's images travel beside it as bytes
-    and go through the image pipeline.
+    and go through the image pipeline: each distinct image once, at most
+    200 reads and 32 MB of image bytes per document.
   - The zip reader now refuses a second end record inside the archive
     comment and a central directory with bytes past its entries.
   - mammoth is a lazy chunk the worker loads only for a `.docx`: 378 KB,
