@@ -8,6 +8,7 @@ import {
   type RateLimitDecision,
 } from "@/lib/security/rate-limit";
 import { addressKeys } from "@/lib/sharing/failed-tokens";
+import type { ShareAlertMetric } from "@/lib/sharing/share-alerts";
 import {
   authenticateShare,
   SHARE_BUSY,
@@ -21,9 +22,19 @@ import {
   shareDocumentName,
 } from "@/lib/sharing/share-name";
 import {
+  isShareReportReason,
+  parseReportContact,
+  parseReportThreadId,
+} from "@/lib/sharing/share-report-reasons";
+import {
+  countOpenReports,
+  insertShareReport,
+} from "@/lib/sharing/share-reports";
+import {
   countActiveShares,
   createShareRow,
   endShare,
+  getShare,
   isHashInUseError,
   resetShare,
   SHARE_END_REASONS,
@@ -43,6 +54,7 @@ import { parseShareHash, readBearerToken } from "@/lib/sharing/share-token";
  * | `DELETE /api/shares/:id` | owner | stop sharing |
  * | `POST /api/shares/:id/reset` | owner | new share id from three new hashes |
  * | `POST /api/shares/:id/view-only` | owner | turn editing off for everyone |
+ * | `POST /api/shares/:id/report` | none (rate-limited) | abuse report (P4.2e) |
  *
  * Bodies are JSON only (`application/json`, small caps, unknown keys
  * refused). Tokens travel only in `Authorization: Bearer`. Browsers may
@@ -95,6 +107,10 @@ export type ShareHttpLimits = {
   /** Lowest and highest client schema a share may be created with. */
   minSchema: number;
   maxSchema: number;
+  /** Abuse reports per address per hour, per hour overall, and open per share. */
+  reportsPerHourPerIp: number;
+  reportsPerHour: number;
+  reportsPerShare: number;
 };
 
 export type ShareHttpOptions = {
@@ -111,6 +127,8 @@ export type ShareHttpOptions = {
   now?: () => number;
   /** Keys each HTTP limiter tracks; `RATE_LIMIT_MAX_KEYS` by default. */
   maxKeys?: number;
+  /** Counts events for the hourly operator alerts (`share-alerts`). */
+  onMetric?: (metric: ShareAlertMetric) => void;
 };
 
 export type ShareHttp = {
@@ -133,6 +151,7 @@ type Route =
   | { kind: "stop"; shareId: string }
   | { kind: "reset"; shareId: string }
   | { kind: "view-only"; shareId: string }
+  | { kind: "report"; shareId: string }
   | { kind: "not-found" }
   | { kind: "method"; allow: string };
 
@@ -158,7 +177,7 @@ function matchRoute(method: string, pathname: string): Route {
       ? { kind: "stop", shareId }
       : { kind: "method", allow: "DELETE" };
   }
-  const post = (kind: "reset" | "view-only"): Route =>
+  const post = (kind: "reset" | "view-only" | "report"): Route =>
     method === "POST" ? { kind, shareId } : { kind: "method", allow: "POST" };
   if (action === "status") {
     return method === "GET"
@@ -167,6 +186,7 @@ function matchRoute(method: string, pathname: string): Route {
   }
   if (action === "reset") return post("reset");
   if (action === "view-only") return post("view-only");
+  if (action === "report") return post("report");
   return { kind: "not-found" };
 }
 
@@ -185,6 +205,13 @@ const CREATE_KEYS = [
   "schema",
 ];
 const RESET_KEYS = ["edit_hash", "view_hash", "owner_hash", "schema"];
+const REPORT_KEYS = ["reason", "contact", "thread_id"];
+const MAX_REPORT_BODY_BYTES = 1024;
+
+/** Every key is one of `keys` (a report's optional fields may be absent). */
+function hasOnlyKeys(body: Record<string, unknown>, keys: string[]): boolean {
+  return Object.keys(body).every((key) => keys.includes(key));
+}
 
 function hasExactKeys(body: Record<string, unknown>, keys: string[]): boolean {
   const present = Object.keys(body);
@@ -311,6 +338,13 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
     windowMs: HOUR_MS,
     now,
   });
+  const reportsPerIp = addressLimiter(limits.reportsPerHourPerIp, HOUR_MS);
+  const reportsGlobal = createSlidingWindowLimiter({
+    limit: limits.reportsPerHour,
+    windowMs: HOUR_MS,
+    now,
+  });
+  const metric = (name: ShareAlertMetric) => options.onMetric?.(name);
 
   function respond(
     request: Request,
@@ -458,6 +492,7 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
       return true;
     });
     if (created === HASH_IN_USE) return error(request, 409, HASH_IN_USE);
+    metric("shares_created");
     console.info(
       JSON.stringify({
         type: "share",
@@ -570,6 +605,65 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
     return respond(request, 201, { share_id: nextId });
   }
 
+  /**
+   * An abuse report (plan §6 "Abuse reporting"). Needs no token: the share
+   * id is in the `/s/` path, and a reader whose link lost its fragment must
+   * still be able to report. Every well-formed report answers the same
+   * `202`, whether the share exists, ended or is over its per-share cap,
+   * so the endpoint is no existence oracle; only reports on a live share
+   * are stored.
+   */
+  async function report(
+    request: Request,
+    ip: string,
+    shareId: string,
+  ): Promise<Response> {
+    if (!isJsonRequest(request)) return error(request, 415, "json_required");
+    const body = asObject(await readJsonBody(request, MAX_REPORT_BODY_BYTES));
+    if (!body || !hasOnlyKeys(body, REPORT_KEYS)) {
+      return error(request, 400, "invalid_body");
+    }
+    const reason = body.reason;
+    const contact = parseReportContact(body.contact);
+    const threadId = parseReportThreadId(body.thread_id);
+    if (
+      !isShareReportReason(reason) ||
+      contact === undefined ||
+      threadId === undefined
+    ) {
+      return error(request, 400, "invalid_body");
+    }
+    const perIp = reportsPerIp.check(ip);
+    if (!perIp.allowed) {
+      return throttled(request, perIp, ip, "share_report_throttled");
+    }
+    const global = reportsGlobal.check("global");
+    if (!global.allowed) {
+      return throttled(request, global, ip, "share_report_global_throttled");
+    }
+    const stored = withBusyRetry(() => {
+      const share = getShare(db, shareId);
+      if (!share || share.status === "ended") return "not_live" as const;
+      if (countOpenReports(db, shareId) >= limits.reportsPerShare) {
+        return "over_cap" as const;
+      }
+      insertShareReport(db, { shareId, reason, threadId, contact }, now());
+      return "stored" as const;
+    });
+    if (stored !== "not_live") metric("reports");
+    // Share id and reason only: the contact never reaches a log line.
+    console.info(
+      JSON.stringify({
+        type: "share",
+        event: "share_report",
+        share_id: shareId,
+        reason,
+        outcome: stored,
+      }),
+    );
+    return respond(request, 202, { received: true });
+  }
+
   return {
     async handle(request, ip) {
       if (request.method === "OPTIONS") return preflight(request);
@@ -628,6 +722,8 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
             return viewOnly(request, ip, route.shareId);
           case "reset":
             return await reset(request, ip, route.shareId);
+          case "report":
+            return await report(request, ip, route.shareId);
         }
       } catch (err) {
         logAbuseEvent("share_http_failed", {
