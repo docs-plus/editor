@@ -156,6 +156,9 @@ const LIB_ALLOWED = [
   // The `.tinydoc` codec (P2.8b): main wraps exports, backups write it.
   // Its asset reader verifies an import's images (P2.8+).
   /^lib\/tinydoc\/(format|assets)\.ts$/,
+  // IM1: import kinds and per-file caps (pure tables) and the short date
+  // the backup sheet and the import report share. Never the engine.
+  /^lib\/import\/(manifest|dates)\.ts$/,
   // Export image names, links and data URLs, pure (P2.8+).
   /^lib\/export\/export-images\.ts$/,
   // `library.json` v1 (LJ1), pure, and the folder depth its reader checks.

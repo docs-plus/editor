@@ -193,6 +193,8 @@ async function importBack(
     modifiedAt: null,
     savedAt: converted.file.savedAt,
     folderId: null,
+    sourcePath: null,
+    sourceHash: null,
   });
   if (!committed.ok || !committed.value.id) throw new Error("not imported");
   const doc = new Y.Doc();

@@ -157,10 +157,12 @@ test("import, export with Show in Finder, and opening a backup you have", async 
   // A mixed pick: the text file imports, the Word file is reported.
   await stubOpen(app, [txt, docx]);
   await files(page).getByRole("button", { name: "Import…" }).click();
-  const report = page.getByTestId("import-problems");
+  const report = page.getByTestId("import-report");
   await expect(report).toBeVisible({ timeout: 15_000 });
-  await expect(report).toContainText("1 of 2 files weren't imported.");
-  await expect(report).toContainText("report.docx");
+  await expect(report).toContainText("Imported 1 of 2 files.");
+  await expect(report).toContainText(
+    "report.docx: Word files can't be imported yet.",
+  );
   await shot(page, "files-import-report");
   await report.getByRole("button", { name: "OK" }).click();
   await expect
@@ -263,10 +265,10 @@ test("a file that makes the Markdown parser crawl is stopped; the window stays r
     expect(Date.now() - before).toBeLessThan(1_000);
     await page.waitForTimeout(500);
   }
-  const report = page.getByTestId("import-problems");
+  const report = page.getByTestId("import-report");
   await expect(report).toBeVisible({ timeout: 40_000 });
   await expect(report).toContainText("“evil.md” wasn't imported.");
-  await expect(report).toContainText("This file took too long to convert.");
+  await expect(report).toContainText("evil.md: took too long to convert.");
   expect(Date.now() - started).toBeLessThan(35_000);
 });
 
@@ -432,7 +434,7 @@ test("design screenshots", async () => {
   const { md, docx } = fixtures();
   await stubOpen(theApp, [md, docx]);
   await files(page).getByRole("button", { name: "Import…" }).click();
-  await expect(page.getByTestId("import-problems")).toBeVisible({
+  await expect(page.getByTestId("import-report")).toBeVisible({
     timeout: 15_000,
   });
   await variants("files-import-report");

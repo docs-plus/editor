@@ -40,6 +40,44 @@ describe("the import worker", () => {
     doc.destroy();
   });
 
+  test("an engine draft (IM1): JSON with the HTML handed over, never parsed here", async () => {
+    converter = createConverter({ createWorker: spawn });
+    const result = await converter.convertDocument(
+      "a.md",
+      enc("# Trip\n\n==hl== [[Note]]\n\n<div>raw</div>\n"),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.draft.title).toBe("Trip");
+    expect(result.draft.html).toEqual(["<div>raw</div>\n"]);
+    expect(result.draft.notes.noteLinks).toBe(1);
+  });
+
+  test("the last step (finished JSON to a state) runs in the worker", async () => {
+    converter = createConverter({ createWorker: spawn });
+    const result = await converter.encodeDocument(
+      {
+        type: "doc",
+        content: [
+          {
+            type: "heading",
+            attrs: { level: 1 },
+            content: [{ type: "text", text: "T" }],
+          },
+          { type: "paragraph", content: [{ type: "text", text: "body" }] },
+        ],
+      },
+      "",
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.doc.title).toBe("T");
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, result.doc.state);
+    expect(doc.getXmlFragment("default").toString()).toContain("body");
+    doc.destroy();
+  });
+
   test("the bytes are transferred to the worker, not copied", async () => {
     converter = createConverter({ createWorker: spawn });
     const bytes = enc("# Moved");

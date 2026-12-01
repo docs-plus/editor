@@ -4,10 +4,8 @@
  * the first Import, Export or Daily Snapshots, so the Markdown parser and
  * the headless schema never load with the window.
  *
- * - **Import** reads each file of a job from main, converts it here
- *   (`lib/import`, the renderer-thread fallback of onboarding §4.6 with
- *   the 5 MiB text cap; IM1 moves Markdown into its killable worker), and
- *   commits the fresh state. Main and the storage worker re-check it.
+ * - **Import** runs the import engine (`desktop-import.tsx`, IM1): the
+ *   killable worker converts, main and the storage worker re-check.
  * - **Export** encodes from the open document through ProseMirror JSON
  *   into a fresh Y.Doc (SEC-001: never `stateOf`, so deleted text and
  *   other roots stay behind); main adds the `.tinydoc` header. Images
@@ -39,143 +37,9 @@ import {
   exportMarkdownBody,
 } from "@/lib/headless/markdown-export";
 import { t } from "@/lib/i18n/t-core";
-import type { Converter, ConvertFailure } from "@/lib/import/convert-client";
-import { importKindOf, maxBytesFor } from "@/lib/import/single-file";
-import type {
-  DesktopFiles,
-  ExportRequest,
-  ImportJob,
-  ImportJobFile,
-} from "@/lib/platform/desktop-files";
+import type { DesktopFiles, ExportRequest } from "@/lib/platform/desktop-files";
 
 export { dayLabel, revealLabel } from "./file-words";
-
-export type ImportReason = ConvertFailure;
-
-export type ImportProblem = { name: string; message: string };
-
-export type ImportOutcome = {
-  /** New documents, in file order. */
-  imported: { id: string; name: string }[];
-  /** "Open Current" on a backup of a document you have. */
-  existing: string[];
-  problems: ImportProblem[];
-};
-
-function megabytes(bytes: number): string {
-  return `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
-}
-
-/** UX §5.4's per-file reasons. */
-export function problemMessage(
-  file: Pick<ImportJobFile, "name" | "size">,
-  reason: ImportReason,
-): string {
-  switch (reason) {
-    case "unsupported":
-      return "This file type isn't supported. Use .md, .txt or .tinydoc.";
-    case "too_large": {
-      const kind = importKindOf(file.name);
-      const limit = kind ? megabytes(maxBytesFor(kind)) : "";
-      return `Too large to import (${megabytes(file.size)}; the limit is ${limit}).`;
-    }
-    case "too_slow":
-      return "This file took too long to convert.";
-    case "too_new":
-      return "Made with a newer TinyDocy. Update to import it.";
-    case "corrupt":
-      return importKindOf(file.name) === "tinydoc"
-        ? "This file is damaged or isn't a TinyDocy document."
-        : "This file couldn't be read as text.";
-    default:
-      return "This file couldn't be read.";
-  }
-}
-
-function reasonOfCode(code: unknown): ImportReason {
-  switch (code) {
-    case "import_too_large":
-    case "document_too_large":
-      return "too_large";
-    case "unknown_schema":
-      return "too_new";
-    case "corrupt":
-      return "corrupt";
-    default:
-      return "unreadable";
-  }
-}
-
-/**
- * Imports every file of `job` into `folderId` (null: the Library root),
- * one at a time. Each file converts in the import worker (`converter`),
- * which is killed after 20 s, never on this thread. Never throws for one
- * file: each problem is collected.
- */
-export async function runImportJob(
-  files: DesktopFiles,
-  job: ImportJob,
-  folderId: string | null,
-  converter: Converter,
-): Promise<ImportOutcome> {
-  const outcome: ImportOutcome = { imported: [], existing: [], problems: [] };
-  for (const file of job.files) {
-    if (file.refused) {
-      outcome.problems.push({
-        name: file.name,
-        message: problemMessage(file, file.refused),
-      });
-      continue;
-    }
-    try {
-      const bytes = await files.read(job.jobId, file.index);
-      // The bytes move to the import worker; keep only their size.
-      const size = bytes.byteLength;
-      const converted = await converter.convert(file.name, bytes);
-      if (!converted.ok) {
-        outcome.problems.push({
-          name: file.name,
-          message: problemMessage({ name: file.name, size }, converted.failure),
-        });
-        continue;
-      }
-      const doc = converted.file;
-      const result = await files.commit(job.jobId, file.index, {
-        title: doc.title.slice(0, 200),
-        state: doc.state,
-        schema: doc.schema,
-        lineage: doc.lineage,
-        tags: doc.tags,
-        createdAt: doc.createdAt,
-        modifiedAt: doc.modifiedAt,
-        savedAt: doc.savedAt,
-        folderId,
-      });
-      if (result.outcome === "imported" && result.id)
-        outcome.imported.push({ id: result.id, name: file.name });
-      else if (result.outcome === "existing" && result.id)
-        outcome.existing.push(result.id);
-    } catch (error) {
-      outcome.problems.push({
-        name: file.name,
-        message: problemMessage(
-          file,
-          reasonOfCode((error as { code?: unknown } | null)?.code),
-        ),
-      });
-    }
-  }
-  return outcome;
-}
-
-/** The pill after an import with no problems (UX §5.4). */
-export function importedMessage(outcome: ImportOutcome): string | null {
-  const count = outcome.imported.length;
-  if (count === 0) return null;
-  if (count === 1)
-    return `Imported “${outcome.imported[0].name}”. The original file isn't changed.`;
-  return `Imported ${count} documents. The original files aren't changed.`;
-}
 
 /**
  * A document's content as a fresh state: its ProseMirror reading only, so

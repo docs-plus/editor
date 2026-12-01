@@ -196,6 +196,11 @@ export type StorageOps = {
     args: { lineage: string; state: Uint8Array };
     result: Out<"lineageMatches">;
   };
+  // Multi-file import (IM1): duplicate skip by file hash.
+  findImportSources: {
+    args: { hashes: string[] };
+    result: Out<"findImportSources">;
+  };
   docIdentity: { args: { docId: string }; result: Out<"docIdentity"> };
   /**
    * The quit flush's last step: checkpoint, clear `unclean_exit`, close.
@@ -498,6 +503,8 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.lineageStatus(request.args.lineage);
     case "lineageMatches":
       return library.lineageMatches(request.args.lineage, request.args.state);
+    case "findImportSources":
+      return library.findImportSources(request.args.hashes);
     case "docIdentity":
       return library.docIdentity(request.args.docId);
     case "shutdown":

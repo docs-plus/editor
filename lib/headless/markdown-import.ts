@@ -27,6 +27,11 @@ const KEPT_PROPERTIES = new Set([
 export interface MarkdownImportOptions {
   /** The source file's name, the title of last resort. */
   fileName?: string;
+  /**
+   * Rewrites the body (the text after the front matter) before it is
+   * parsed: the import engine's pre-pass (`lib/import/markdown-prepass.ts`).
+   */
+  transformBody?: (body: string) => string;
 }
 
 export interface MarkdownImport {
@@ -156,7 +161,8 @@ export function importMarkdown(
   options: MarkdownImportOptions = {},
 ): MarkdownImport {
   const { data, body, rejected } = readFrontMatter(text);
-  const parsed = liftBlocks(parseImportedMarkdownBody(body));
+  const source = options.transformBody ? options.transformBody(body) : body;
+  const parsed = liftBlocks(parseImportedMarkdownBody(source));
   const blocks = parsed.content ?? [];
 
   const frontTitle = stringValue(data.get("title"));

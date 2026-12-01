@@ -32,6 +32,7 @@ import {
 } from "@/desktop/shared/limits";
 import { sha256Hex } from "@/lib/assets/hash";
 import { imageDataUrl } from "@/lib/export/export-images";
+import { entryKindOf, MAX_BYTES_BY_KIND } from "@/lib/import/manifest";
 import { IMPORT_EXTENSIONS as LIB_IMPORT_EXTENSIONS } from "@/lib/import/single-file";
 import { readTinydocAssets } from "@/lib/tinydoc/assets";
 import { decodeTinydoc, encodeTinydoc } from "@/lib/tinydoc/format";
@@ -109,6 +110,10 @@ function setup(
       return ["2026-11-20", "2026-11-22", "2026-11-21"];
     if (op === "readDailyCopy") return new Uint8Array([1, 2, 3]);
     if (op === "docIdentity") return { lineage: LINEAGE, schema: 0 };
+    if (op === "findImportSources")
+      return [
+        { hash: "a".repeat(64), docId: DOC_ID, title: "Notes", importedAt: 1 },
+      ];
     throw Object.assign(new Error("nope"), { code: "not_found" });
   }) as StorageCall;
   const stat = (path: string): FileStat => {
@@ -223,6 +228,8 @@ const commitArgs = (jobId: string, over: Record<string, unknown> = {}) => ({
   modifiedAt: null,
   savedAt: null,
   folderId: null,
+  sourcePath: null,
+  sourceHash: null,
   ...over,
 });
 
@@ -240,7 +247,7 @@ describe("import jobs", () => {
     const env = setup({
       files: {
         "/docs/notes.md": { bytes: new Uint8Array(10) },
-        "/docs/report.docx": { bytes: new Uint8Array(10) },
+        "/docs/report.pages": { bytes: new Uint8Array(10) },
         "/docs/big.md": {
           bytes: new Uint8Array(MAX_IMPORT_MARKDOWN_BYTES + 1),
         },
@@ -250,7 +257,7 @@ describe("import jobs", () => {
     const job = await pickJob(env);
     expect(job.files.map((f) => [f.name, f.refused])).toEqual([
       ["notes.md", null],
-      ["report.docx", "unsupported"],
+      ["report.pages", "unsupported"],
       ["big.md", "too_large"],
       ["link.md", "unreadable"],
     ]);
@@ -342,6 +349,19 @@ describe("import jobs", () => {
     expect(env.seen.filter((c) => c.op === "importDoc")).toHaveLength(1);
   });
 
+  test("findSources asks storage for the hashes and answers its rows", async () => {
+    const env = setup();
+    expect(
+      await env.handlers["import.findSources"](A, { hashes: ["a".repeat(64)] }),
+    ).toEqual({
+      ok: true,
+      value: [
+        { hash: "a".repeat(64), docId: DOC_ID, title: "Notes", importedAt: 1 },
+      ],
+    });
+    expect(calls["import.findSources"].req({ hashes: ["nothex"] })).toBe(false);
+  });
+
   test("a file commits once, as a new document from its file name", async () => {
     const env = setup();
     const { jobId } = await pickJob(env);
@@ -351,11 +371,39 @@ describe("import jobs", () => {
     });
     const imported = env.seen.find((c) => c.op === "importDoc");
     expect(imported?.args).toMatchObject({
-      input: { title: "Notes", sourceName: "notes.md", lineage: null },
+      input: {
+        title: "Notes",
+        sourceName: "notes.md",
+        sourcePath: "notes.md",
+        sourceHash: null,
+        sourceApp: "file",
+        lineage: null,
+      },
     });
     expect(
       await env.handlers["import.commit"](A, commitArgs(jobId)),
     ).toMatchObject({ ok: false, error: { code: "forbidden" } });
+  });
+
+  test("a job lives on while it is used: each read restarts its time", async () => {
+    const env = setup({
+      files: {
+        "/docs/a.md": { bytes: new TextEncoder().encode("# A") },
+        "/docs/b.md": { bytes: new TextEncoder().encode("# B") },
+      },
+    });
+    const { jobId } = await pickJob(env);
+    const read = (index: number) =>
+      env.handlers["import.read"](A, { jobId, index });
+    env.advance(IMPORT_JOB_TTL_MS - 1000);
+    expect(await read(0)).toMatchObject({ ok: true });
+    env.advance(IMPORT_JOB_TTL_MS - 1000);
+    expect(await read(1)).toMatchObject({ ok: true });
+    env.advance(IMPORT_JOB_TTL_MS + 1);
+    expect(await read(0)).toMatchObject({
+      ok: false,
+      error: { code: "forbidden" },
+    });
   });
 
   test("a job expires", async () => {
@@ -661,7 +709,12 @@ describe("guards", () => {
     expect(guard(good)).toBe(true);
     expect(guard({ ...good, path: "/etc/passwd" })).toBe(false);
     expect(guard({ ...good, lineage: "x" })).toBe(false);
-    expect(guard({ ...good, index: 100 })).toBe(false);
+    expect(guard({ ...good, index: 10_000 })).toBe(false);
+    expect(guard({ ...good, sourceHash: "../x" })).toBe(false);
+    expect(guard({ ...good, sourcePath: "x".repeat(1025) })).toBe(false);
+    expect(
+      guard({ ...good, sourcePath: "Notes/a.md", sourceHash: "a".repeat(64) }),
+    ).toBe(true);
     expect(guard({ ...good, tags: Array(21).fill("t") })).toBe(false);
     expect(
       guard({ ...good, state: new Uint8Array(MAX_IMPORT_STATE_BYTES + 1) }),
@@ -693,10 +746,13 @@ describe("guards", () => {
 });
 
 describe("helpers", () => {
-  test("main's extension list matches lib/import's", () => {
-    expect<string[]>([...IMPORT_EXTENSIONS].sort()).toEqual(
-      [...LIB_IMPORT_EXTENSIONS].sort(),
-    );
+  test("main's extensions are importable kinds, with lib/import's caps", () => {
+    for (const ext of LIB_IMPORT_EXTENSIONS)
+      expect<string[]>([...IMPORT_EXTENSIONS]).toContain(ext);
+    for (const ext of IMPORT_EXTENSIONS)
+      expect(importCapFor(`a.${ext}`)).toBe(
+        MAX_BYTES_BY_KIND[entryKindOf(`a.${ext}`) as "image"],
+      );
     expect(importCapFor("a.tinydoc")).toBe(MAX_IMPORT_STATE_BYTES);
     expect(importCapFor("a.MD")).toBe(MAX_IMPORT_MARKDOWN_BYTES);
     expect(importCapFor("a.txt")).toBe(MAX_IMPORT_TEXT_BYTES);

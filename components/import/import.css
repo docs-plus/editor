@@ -1,0 +1,109 @@
+/*
+ * The import sheets and progress pill (IM1). Loaded with the import chunk
+ * only, so neither the editor nor the web first load grows.
+ */
+.imp-sheet {
+  max-width: min(520px, calc(100% - 2rem));
+}
+.imp-list {
+  margin: 0;
+  padding-inline-start: 1.25em;
+  list-style: disc;
+  line-height: 1.5;
+}
+.imp-report {
+  display: grid;
+  gap: 6px;
+  max-height: 45vh;
+  overflow-y: auto;
+  user-select: text;
+}
+.imp-report p {
+  margin: 0;
+}
+.imp-again {
+  display: grid;
+  gap: 4px;
+}
+.imp-again label {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.imp-again input {
+  margin-block-start: 3px;
+}
+.imp-again p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.imp-pill {
+  position: fixed;
+  z-index: 50;
+  inset-block-end: 16px;
+  inset-inline: 0;
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: min(32rem, calc(100vw - 32px));
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 8px);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  font-size: 13px;
+  box-shadow:
+    0 4px 6px -1px rgb(0 0 0 / 0.1),
+    0 2px 4px -2px rgb(0 0 0 / 0.1);
+}
+.imp-pill-text {
+  /* Steady while the count changes, so Cancel doesn't move. */
+  min-width: min(14em, 40vw);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.imp-bar {
+  flex: none;
+  width: min(96px, 18vw);
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--muted);
+}
+.imp-bar-fill {
+  height: 100%;
+  background: var(--primary);
+  transition: width 150ms linear;
+}
+@media (prefers-reduced-motion: reduce) {
+  .imp-bar-fill {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .imp-pill {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+  .imp-bar {
+    border: 1px solid CanvasText;
+  }
+  .imp-bar-fill {
+    background: Highlight;
+  }
+}
+
+/* Desktop: centred on the main area, like the shell's status pill. */
+body:has(.dk-sidebar:not([data-overlay])) .imp-pill {
+  inset-inline-start: var(--dk-sidebar-width);
+  max-width: min(32rem, calc(100vw - var(--dk-sidebar-width) - 32px));
+}
+body:has(.dk-sidebar[data-overlay]) .imp-pill {
+  inset-block-end: 64px;
+}
