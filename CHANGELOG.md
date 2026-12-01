@@ -53,9 +53,10 @@ since the previous tag.
   check. Stored documents keep stray roots; only new writes are refused.
 - **`scripts/audit-doc-roots.ts`**: a read-only audit of the roots stored
   documents hold, per kind, listing the documents outside the allowlist
-  (exit 2) or confirming none are (exit 0). It opens the database
-  read-only and `immutable`, never writes, and refuses a file whose `-wal`
-  holds unmerged pages.
+  (exit 2) or confirming none are (exit 0). It takes the path of a copy
+  (required: it never falls back to `DB_PATH`), opens it read-only and
+  `immutable`, never writes, and refuses a file whose `-wal` holds
+  unmerged pages.
 
 #### Deploy
 

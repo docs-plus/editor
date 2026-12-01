@@ -18,6 +18,7 @@ import {
   auditDocumentRoots,
   formatAudit,
   openAuditDatabase,
+  parseAuditArgs,
 } from "@/scripts/audit-doc-roots";
 
 const SHARE = "share:0b0e0f6a-8c1d-4e2f-9a3b-4c5d6e7f8a9b";
@@ -217,6 +218,28 @@ describe("auditDocumentRoots (comments design §7.1)", () => {
       for (const suffix of ["", "-wal", "-shm"])
         rmSync(`${livePath}${suffix}`, { force: true });
     }
+  });
+
+  it("the CLI needs a path and never falls back to DB_PATH", async () => {
+    const run = Bun.spawn(["bun", "scripts/audit-doc-roots.ts", "--json"], {
+      env: { ...process.env, DB_PATH: dbPath },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [code, out, err] = await Promise.all([
+      run.exited,
+      new Response(run.stdout).text(),
+      new Response(run.stderr).text(),
+    ]);
+    expect(code).toBe(1);
+    expect(out).toBe("");
+    expect(err).toContain("Usage: bun scripts/audit-doc-roots.ts <path");
+    expect(parseAuditArgs(["--limit", "5", "copy.sqlite"])).toEqual({
+      path: "copy.sqlite",
+      json: false,
+      limit: 5,
+    });
+    expect(parseAuditArgs(["--json"]).path).toBeNull();
   });
 
   it("the CLI exits 1 without creating a missing database", async () => {
