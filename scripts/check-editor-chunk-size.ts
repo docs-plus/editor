@@ -7,8 +7,10 @@
  * The editor is a `next/dynamic` import (`components/editor-app`). Turbopack
  * emits a loader that fetches the editor's chunk group with
  * `Promise.all([...chunk paths])`; this script finds the chunk holding the
- * editor (by a string only `document-editor.tsx` contains), then the loader
- * array that lists it, and sums every file in that group, gzipped. Lazy
+ * editor (by a string only `document-editor.tsx` contains), then the
+ * sandbox's loader array that lists it (searched in the home page's entry
+ * chunks only, so another route's loader is never picked; it throws rather
+ * than guess), and sums every file in that group, gzipped. Lazy
  * chunks the editor loads later (colour popover, Mermaid, lowlight) are
  * not in the group and do not count.
  *
@@ -30,7 +32,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * The D23 editor-chunk ledger (desktop details spec §1 rule 5): every line
  * the desktop, library and v1 feature work may add to this chunk, each
  * measured in its PR. While D41's conditional 80 B undo line is
- * unconfirmed the total is 5,722 B (1,580 B, plus P2.1c's 275 B sandbox
+ * unconfirmed the total is 9,421 B (1,580 B, plus P2.1c's 275 B sandbox
  * DocSession line, K14, #134's 198 B status-chip boundary line,
  * P2.12's 152 B Markdown paste hook and the bubble and quick insert
  * work's 26 B, owner-approved 2026-11-22, P2.9c-2's 11 B page
@@ -40,9 +42,16 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * inline-image watch, P2.12's 238 B surfaces, P2.10's 69 B Download,
  * #219's 490 B paste rule budget, #217's 1,028 B linear Markdown
  * tokenizers and #221's 14 B paste worker), the Tiptap 3.35.1 bump's
- * 602 B (#225) and the paste rule refactor's 3 B (#226); if spike M18
- * confirms it, this becomes 5,802 B with no further approval. P4.10's
- * 420 B line (in the details spec) is added by its own PR.
+ * 602 B (#225), the paste rule refactor's 3 B (#226), « » by script's
+ * 218 B, the RTL heading grip's 6 B, M19's 21 B over its line, the
+ * P4.3 share view's 2,105 B, P4.6's 421 B, P4.7's 6 B and M22's touch
+ * organise 922 B, then wave 3 batch D's measured 1,438 B (its PRs'
+ * lines below sum to 3,143 B; see the `integrate/wave3-d` reconciliation
+ * line) for 10,859 B; if spike M18 confirms it, this becomes 10,939 B
+ * with no further approval. P4.10's
+ * 420 B line (in the details spec) is spent by the PR that turns comments
+ * on (`NEXT_PUBLIC_COMMENTS=on`): a build without the flag drops the
+ * mount, so P4.10 itself adds only its 18 B line below.
  *
  * Lines (gz): P2.2 no-provider + `WriteGate` + decoration host 300 (294
  * measured), P2.1c sandbox `DocSession` 275, #134 status-chip boundary
@@ -109,6 +118,22 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * no TinyDocy change; clean builds 397,770 → 398,372 B on main at
  * c57b825, +19,882 → +20,484 B).
  *
+ * P4.10 comments UI, part 1: +18 B (`DocumentEditor`'s `comments` and
+ * `readOnlyReason` props and the `useState` that keeps the first; the mount itself is a `require`
+ * behind a build-time constant, so a build without
+ * `NEXT_PUBLIC_COMMENTS=on` never bundles it; clean builds +20,483 →
+ * +20,501 B on main at f3f33b1). With the flag on the editor group
+ * measured +21,642 B (+1,159 B over the dark build: `mountComments`,
+ * the comment intents, ⌥⌘M and the lazy layer's loader), which the PR
+ * that turns comments on records against the 420 B D23 line.
+ *
+ * P4.10 comments UI, part 3: +192 B (five `comment.` registry stubs
+ * offered where comments are mounted: Comments, Next comment, Previous
+ * comment, and Hide Comments or Show Comments by the pane's
+ * `data-comments-hidden`, with their `comments.panel`, `comments.step`
+ * and `comments.hide` intents and catalog labels; clean builds +20,501 →
+ * +20,693 B on the stacked branches over main at f3f33b1).
+ *
  * Spent so far, as measured in each PR (gzipped, against `main` then):
  * - LK1 `linkHost` pass-through: −3 B of its 60 B line (1e535b4 →
  *   +16,527 B; LK1 → +16,524 B; `DocumentEditor` spreads its props).
@@ -121,11 +146,154 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   (with Q7's 34 B) + 837 = 3,127 on #220's own branch.
  * - The status pill's placement map and `shell` placement (#212, desktop
  *   library gaps): +1 B (+16,662 B → +16,663 B, clean A/B builds).
+ * - LK2 smart chips (C3): 17 B of LK1's 60 B line (14 B net with LK1's
+ *   −3 B): only the `linkHost.extensions` destructure and spread are
+ *   eager; the node, view, card and CSS are the host's chunk (+20,622 →
+ *   +20,639 B over LK5, clean builds).
+ * - LK2 chips 2 (inserting chips, C8's `DOC_SCHEMA` step): +0 B
+ *   (+20,639 → +20,639 B over chips 1, clean builds; earlier, over an
+ *   older base, the Download chunk's hash cost 2 B). No ledger change.
+ * - LK2 chips 3 (C10 chip colour): +8 B, the `chipColor` slot in
+ *   `remembered-choice`'s `CHOICE_SLOTS`, which the editor chunk carries
+ *   (+20,639 → +20,647 B over chips 2, clean builds). Raised the ledger
+ *   by 8 B.
+ * - LK3 `[[` link trigger: 140 B against its 120 B line (the second
+ *   trigger string and `kind` in `slash-trigger.ts`, plus #268's review
+ *   fixes: the remote-step `from`, the inline-code check on the first "[",
+ *   reopening "/" from a closed "[[" query; its menu is the link host's
+ *   lazy chunk; +20,483 → +20,623 B over #256, clean builds). The 20 B
+ *   over the line is added here (byte budgets don't block features,
+ *   owner 2026-11-22). `slash-trigger.ts` alone, minified and gzipped with
+ *   Tiptap external: 854 B on `main`, 983 B with LK3. With
+ *   `SlashMenuHost`, measured in #268's review: 1,251 B on `main` (over
+ *   the 1,000 B rule already) and 1,346 B with LK3.
+ * - LK5 single-document export (document links as text, `here#` links
+ *   as `#slug`): −1 B with no editor code; the editor's loader list names
+ *   the Download chunk, whose content hash changed (`markdown-render.ts`
+ *   reads `lib/links/scheme.ts` and `slugs.ts`; +20,623 → +20,622 B over
+ *   LK3, clean builds). No ledger change.
  * - Paste rule refactor (`replaySlice`): +3 B with no editor code; the
  *   editor's loader list names the lazy rule chunk, whose content hash
  *   changed (+19,882 → +19,885 B on main at c57b825, clean A/B builds).
+ * - « » by script in the smart-quotes gate (P2.13 follow-up, languages
+ *   design §6.5): +218 B against its ≈60 B estimate, added here (byte
+ *   budgets don't block features, owner 2026-11-22): the Arabic-script
+ *   test, the closing mark that matches the open one, the empty-block
+ *   walk shared with the caret rule, and Typography's `"` rule builders
+ *   no longer inlined (+20,483 → +20,701 B on main at f3f33b1, clean
+ *   A/B builds).
+ * - The heading drag grip on the start side of right-to-left headings
+ *   (P2.13 follow-up): +6 B, one `direction` read per hover frame and
+ *   the fold widget's logical margins (+20,701 → +20,707 B over « » by
+ *   script, clean A/B builds).
+ * - M19 phone keyboards: 61 B against its 40 B line with
+ *   `NEXT_PUBLIC_PROSE_AUTOCORRECT=on` (the root's `sentences`, the code
+ *   opt-out attributes on inline code and code blocks, and the fold
+ *   animation's composition check), +11 B with the flag off as it ships
+ *   (clean builds on main at f3f33b1: +20,483 → +20,494 B off, +20,544 B
+ *   on). The 21 B over the line is added here, so turning the flag on
+ *   never trips the fence. D41's 80 B undo line stays unspent until M18.
+ * - P4.3 web share view: +2,105 B (main f3f33b1 398,371 → 400,476 B,
+ *   clean builds). 129 B keeps a share's folds in memory (`HeadingFold`'s
+ *   `storageKeyPrefix: null` and the share-name check); 174 B is the
+ *   toolbar floor (`Action.minSchema`, the
+ *   `Ctx.schemaFloor` gate in `availability()`, the `SchemaFloor`
+ *   extension; main plus those files alone measured 398,545 B); the other
+ *   1,802 B is Turbopack's chunking: `/s/` loads the editor from a second
+ *   lazy root (the same `sandbox-document-editor` module, which saved
+ *   616 B over a module of its own), so the shared code splits into more,
+ *   smaller chunks. No sandbox code runs differently.
+ * - P4.6 schema skew: +421 B (400,476 → 400,897 B over the P4.3 branch,
+ *   clean builds): `minSchema` on the colour and size actions with the
+ *   name registry they read, and the `extensions` prop that lets the `/s/`
+ *   view pass its `SchemaFloor` (whose guard plugin lives in the share
+ *   chunk, not the editor's).
+ * - P4.7 presence: +6 B, the collaboration caret configured with the
+ *   identity (`user: getUserIdentity()`), which fixes unnamed carets;
+ *   presence itself mounts outside the editor chunk and a build without
+ *   `NEXT_PUBLIC_PRESENCE=1` drops it (398,371 → 398,377 B gz on main at
+ *   f3f33b1, clean builds).
+ * - M22 touch organise (phones and tablets §5.2–§5.4): 922 B with
+ *   `NEXT_PUBLIC_TOUCH_ORGANISE=1` (the outline row ⋯ trigger and its
+ *   move, the per-gesture pointer sensor, the phone outline's close button
+ *   and its CSS, about 360 B of it), +51 B with the flag off as it ships
+ *   (the rest is compiled out: inline flag reads and `$touch-organise` in
+ *   Sass). Clean builds on main at f3f33b1: +20,483 → +20,534 B off,
+ *   +21,405 B on. The 922 B are added here, so turning the flag on never
+ *   trips the fence.
+ * - Web library Export all (#270): +1 B with no editor code; the editor's
+ *   loader list names the lazy headless Markdown chunk, whose content hash
+ *   changed when `markdownFile` became `markdownBody` plus
+ *   `withFrontMatter` (+20,483 → +20,484 B against main at f3f33b1,
+ *   clean builds).
+ * - Bubble P5, the comment icon: +13 B in the dark web build (+20,499 →
+ *   +20,512 B against `feat/comments-rail-and-panel`, clean A/B builds):
+ *   a static named import under the `NEXT_PUBLIC_COMMENTS` constant drops
+ *   the icon but keeps its two module imports. With comments on, the icon
+ *   is +141 B (399,537 → 399,678 B), spent with P4.10's line when comments
+ *   turn on; a `require` of the icon barrel there kept every icon
+ *   (+6,136 B), so never `require` it.
+ * - LD1 heading sizes (HeadingScale on the editor root, exceptions only):
+ *   +275 B (398,371 → 398,646 B on main at f3f33b1, clean builds).
+ * - LD1 first-key restyle (`has-floats` root class, CaretBlockVisible):
+ *   +135 B (398,371 → 398,506 B on main at f3f33b1, clean builds).
+ * - LD1 outline lookup (one pass over the editor's children):
+ *   +85 B (398,371 → 398,456 B on main at f3f33b1, clean builds).
+ * - LD1 outline rows (per-id row store, memoized dnd-kit tree):
+ *   +658 B (398,371 → 399,029 B on main at f3f33b1, clean builds).
+ *
+ * W4 library route: +24 B (the heading filter keeps `history.state`,
+ * where the library keeps its open document, and `DocumentNotice` leaves
+ * `open_elsewhere` to the lease banner; clean builds with the library off,
+ * as production builds: 398,371 → 398,395 B on main at f3f33b1). With
+ * `NEXT_PUBLIC_LIBRARY=1` the library becomes the editor's second
+ * importer and the group grows about 680 B more (the sandbox wrapper
+ * moves into a file of its own); the PR that turns the flag on in
+ * production records that line.
+ * - LK4 Links to This Document: +14 B with no editor code. The action's
+ *   id and label are desktop-only (an inline `NEXT_PUBLIC_APP_TARGET`
+ *   check), so the web build drops them; the editor's loader list names
+ *   the lazy menu, word count and action-body chunks, whose content hashes
+ *   changed (398,371 → 398,385 B on `feat/lk4-links-to-this`, +20,483 →
+ *   +20,497 B).
+ * - L2a toolbar strings (languages L2): 2,038 B, of which L1a's 400 B
+ *   line pays for `t-core`, the registry lookups (`actionLabel`,
+ *   `reasonText`, `optionLabel`, `registeredLabel`) and their render
+ *   sites, and 1,638 B over the line is added here: 62 `core` messages
+ *   (key and English at each call; where the English already ships as
+ *   registry data the boundary reads it instead) and the getters that
+ *   translate the row's tables at render. About 650 B of it is a Turbopack
+ *   chunk boundary: a shared chunk joins the group here and leaves it
+ *   again with L2b (−931 B there), so the whole sweep is +797 B. Clean
+ *   builds +20,483 B (feat/l2-foundation) → +22,521 B (feat/l2-toolbar).
+ *   5,722 + 1,638 = 7,360.
+ * - canMapDecorations refuses whole top-level block deletes: +3 B
+ *   (398,646 → 398,649 B on #310, clean builds).
+ * - URL parenthesis trim (`fix/markdown-paste-url-parens`): +50 B, the
+ *   linear URL trim in `extensions/markdown-linear` counting `)` and
+ *   keeping a `(…)` group whole (+20,484 → +20,534 B on
+ *   `fix/markdown-paste-blank-lines` at 216e16d, clean A/B builds).
+ * - TM1 templates: +9 B, the `recentTemplates` slot's name in the eager
+ *   `CHOICE_SLOTS` (+20,489 → +20,498 B over OB2, clean builds); the
+ *   templates themselves load with the desktop shell. 5,722 + 9 = 5,731.
+ * - L2b editor strings (languages L2): −931 B, so no line: the shell's,
+ *   continue chip's, status strip's and image states' `core` messages add
+ *   bytes, and the shared chunk that joined the group with L2a leaves it
+ *   again. Clean builds +22,521 → +21,590 B (feat/l2-editor).
+ * - integrate/wave3-d reconciliation: −1,705 B. Batch D's lines above,
+ *   each measured on its own branch against `f3f33b1`, sum to 3,143 B
+ *   (9,421 → 12,564 B), but the merged batch measures +1,438 B over
+ *   `main` at f741112 (clean builds: +23,335 → +24,773 B, 401,223 →
+ *   402,661 B gz), so the ledger takes 9,421 + 1,438 = 10,859 B. Of the
+ *   difference, 841 B is L2: the sweep nets +797 B once L2b's −931 B
+ *   chunk-boundary give-back lands, against L2a's 1,638 B line. The other
+ *   864 B is lines that don't add up when stacked: each PR's A/B counted
+ *   the same Turbopack chunk boundaries and renamed loader entries (LD1's
+ *   four lines, comments part 3, the chips) on its own branch. Included:
+ *   this branch's i18n follow-up (strings other tracks added in swept
+ *   folders, moved into `t()`).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 5_722;
+export const EDITOR_CHUNK_LEDGER_BYTES = 10_859;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
@@ -137,6 +305,8 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
 const EDITOR_MARKER = "Main content area, start typing to enter text.";
 const LOADER_ARRAY = /Promise\.all\(\[([^\]]*)\]/g;
 const CHUNK_PATH = /"(static\/chunks\/[^"]+)"/g;
+/** The home route's key in a client reference manifest. */
+const HOME_ENTRY = /"\[project\]\/app\/page":\[([^\]]*)\]/;
 
 export interface EditorChunkReport {
   files: string[];
@@ -146,7 +316,43 @@ export interface EditorChunkReport {
 const gzipSize = (path: string) =>
   Bun.gzipSync(new Uint8Array(readFileSync(path))).byteLength;
 
-/** Measures the editor chunk group of a `next build` output directory. */
+/**
+ * The home page's entry chunks, from its client reference manifest
+ * (`entryJSFiles`): the sandbox's editor loader is among them. Other routes
+ * that load the editor (the `/s/` share view, P4.3) have loaders of their
+ * own, whose groups aren't the sandbox's first load. Throws when the
+ * manifest or the home entry is missing: the check fails closed.
+ */
+export function homeEntryChunks(nextDir: string): Set<string> {
+  const path = join(
+    nextDir,
+    "server",
+    "app",
+    "page_client-reference-manifest.js",
+  );
+  let manifest: string;
+  try {
+    manifest = readFileSync(path, "utf8");
+  } catch {
+    throw new Error(`No client reference manifest at ${path}.`);
+  }
+  const start = manifest.indexOf('"entryJSFiles"');
+  const list =
+    start === -1 ? undefined : HOME_ENTRY.exec(manifest.slice(start))?.[1];
+  if (!list) throw new Error(`No home page entry chunks in ${path}.`);
+  return new Set(
+    [...list.matchAll(CHUNK_PATH)].map((match) =>
+      match[1].slice("static/chunks/".length),
+    ),
+  );
+}
+
+/**
+ * Measures the sandbox's editor chunk group of a `next build` output
+ * directory: the loader in the home page's entry chunks that lists the
+ * editor's chunk. Throws when no such loader exists, or when two disagree,
+ * so a changed build layout can never measure the wrong group and pass.
+ */
 export function measureEditorChunk(nextDir: string): EditorChunkReport {
   const chunksDir = join(nextDir, "static", "chunks");
   const scripts = readdirSync(chunksDir).filter((name) => name.endsWith(".js"));
@@ -159,13 +365,22 @@ export function measureEditorChunk(nextDir: string): EditorChunkReport {
   if (!editor) throw new Error(`No chunk contains "${EDITOR_MARKER}".`);
 
   const editorPath = `static/chunks/${editor}`;
-  let group = [editorPath];
-  for (const source of sources.values()) {
-    for (const [, list] of source.matchAll(LOADER_ARRAY)) {
+  const groups = new Set<string>();
+  for (const name of homeEntryChunks(nextDir)) {
+    for (const [, list] of (sources.get(name) ?? "").matchAll(LOADER_ARRAY)) {
       const paths = [...list.matchAll(CHUNK_PATH)].map((match) => match[1]);
-      if (paths.includes(editorPath)) group = paths;
+      if (paths.includes(editorPath)) groups.add(JSON.stringify(paths));
     }
   }
+  if (groups.size === 0)
+    throw new Error(
+      `No loader in the home page's entry chunks lists ${editorPath}.`,
+    );
+  if (groups.size > 1)
+    throw new Error(
+      `${groups.size} different loaders in the home page list ${editorPath}.`,
+    );
+  const group = JSON.parse([...groups][0]) as string[];
   const gzipBytes = group.reduce(
     (total, path) => total + gzipSize(join(nextDir, path)),
     0,

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
 
 import type { Editor, Extension, JSONContent } from "@tiptap/core";
 import { Markdown } from "@tiptap/markdown";
@@ -7,15 +8,21 @@ import { TextSelection } from "@tiptap/pm/state";
 import { Marked, type marked } from "marked";
 
 import {
+  hasHtmlBlock,
   hasMarkdownFormatting,
   hasMarkdownSyntax,
   lexBlocks,
   MARKDOWN_PASTE_MAX_CHARS,
   MARKDOWN_PASTE_MAX_COST,
+  MARKDOWN_PASTE_MAX_DEPTH,
   MARKDOWN_PASTE_MAX_RUNS,
+  MARKDOWN_PASTE_MAX_TABLE_CELLS,
+  MARKDOWN_PASTE_TAG_COST,
   markdownParseCost,
   markdownPasteSlice,
+  maxNestingDepth,
   parseMarkdownFragment,
+  tableCellWork,
 } from "@/lib/markdown/parse";
 
 /** What the rule builds slices with (injected, see `MarkdownModel`). */
@@ -309,6 +316,32 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     ["www.", (n) => `**b** ${"www.a ".repeat(n)}`],
     ["http://", (n) => `**b** ${"http://a ".repeat(n)}`],
     ["heading", (n) => `**b**\n\n# ${"*a ".repeat(n)}`],
+    // One run of 8,000 characters (length squared alone: 0.26 million),
+    // over the cap only through what its delimiters are charged.
+    [
+      "_, then a plain tail",
+      (n) => `**b** ${"_a ".repeat(n / 20)}${"word ".repeat(n / 20)}`,
+    ],
+    [
+      "[, then a plain tail",
+      (n) => `**b** ${"[a ".repeat(n / 20)}${"word ".repeat(n / 20)}`,
+    ],
+    // Inline HTML: each tag is a DOMParser and a ProseMirror parse, on
+    // the main thread (145 ms in Chromium here before tags were charged).
+    [
+      "inline HTML tags in 3,900 list items (under the runs cap)",
+      () => `**b**\n\n${"- <b><b><b><b>\n".repeat(3_900)}`,
+    ],
+    // Comments and declarations are HTML tokens too (177–227 ms here).
+    [
+      "HTML comments in 3,300 list items",
+      () => `<u>x</u>\n\n${"- x<!--><!--><!-->\n".repeat(3_300)}`,
+    ],
+    // Over the cap only through its local part's charge.
+    [
+      "an 8,000-character email local part",
+      (n) => `**b** ${"a.".repeat(n / 5)}@`,
+    ],
   ];
 
   it.each(SHAPES)(
@@ -329,6 +362,82 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
       expect(parsed).toBe(false);
     },
   );
+
+  // Short paragraphs, quotes and loose list items: each brings a blank
+  // line, and past the runs cap the blank lines alone decline the text,
+  // before the block pass (about 80 ms on 64 KiB of `"a\n\n"`).
+  it.each(["a\n\n", "> a\n\n", "- a\n\n", "a@b.c\n\n", "\n"])(
+    `declines over ${MARKDOWN_PASTE_MAX_RUNS} blank lines of %p before the block pass`,
+    (unit) => {
+      const { instance } = parser();
+      let lexers = 0;
+      class CountingLexer extends instance.Lexer {
+        constructor(options: never) {
+          super(options);
+          lexers++;
+        }
+      }
+      const counting = {
+        parse: (text: string) => parser().parse(text),
+        instance: { ...instance, Lexer: CountingLexer },
+      };
+      const text = `**b**\n\n${unit.repeat(MARKDOWN_PASTE_MAX_CHARS)}`.slice(
+        0,
+        MARKDOWN_PASTE_MAX_CHARS - 1,
+      );
+      expect(
+        markdownPasteSlice(counting, editor.schema, text, MODEL),
+      ).toBeNull();
+      expect(lexers).toBe(0);
+      // Under the cap, the same wrapper does run the block pass.
+      expect(
+        markdownPasteSlice(counting, editor.schema, "**b**\n\na", MODEL),
+      ).not.toBeNull();
+      expect(lexers).toBe(1);
+    },
+  );
+
+  // Past either cap the block pass stops at the run that crosses it,
+  // instead of reading 64 KiB of headings or costly paragraphs to the end.
+  it.each([
+    ["the runs cap", "# a\n"],
+    ["the cost cap", `${"*a ".repeat(300)}\n\n`],
+  ])("stops the block pass at %s", (_cap, unit) => {
+    const { instance } = parser();
+    /** The top-level block tokens, as the pass builds them. */
+    const seen: { blocks: unknown[] | null } = { blocks: null };
+    class WatchingLexer extends instance.Lexer {
+      constructor(options: never) {
+        super(options);
+        const original = this.blockTokens.bind(this) as unknown as (
+          src: string,
+          tokens?: unknown[],
+          clipped?: boolean,
+        ) => unknown[];
+        const watch = (
+          src: string,
+          tokens: unknown[] = [],
+          clipped = false,
+        ) => {
+          seen.blocks ??= tokens;
+          return original(src, tokens, clipped);
+        };
+        this.blockTokens = watch as unknown as typeof this.blockTokens;
+      }
+    }
+    const watching = {
+      parse: (text: string) => parser().parse(text),
+      instance: { ...instance, Lexer: WatchingLexer },
+    };
+    const text = `**b**\n\n${unit.repeat(MARKDOWN_PASTE_MAX_CHARS)}`.slice(
+      0,
+      MARKDOWN_PASTE_MAX_CHARS - 1,
+    );
+    const total = text.split(unit).length - 1;
+    expect(markdownPasteSlice(watching, editor.schema, text, MODEL)).toBeNull();
+    expect(seen.blocks?.length).toBeGreaterThan(0);
+    expect(seen.blocks?.length).toBeLessThan(total / 2);
+  });
 
   it("keeps a formatted README of tens of KB as Markdown", () => {
     const readme = (
@@ -372,6 +481,68 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     ).toBeGreaterThan(MARKDOWN_PASTE_MAX_COST);
   });
 
+  it("charges a delimiter the rest of its run, a paired one all of it", () => {
+    const plain = "word ".repeat(2_000);
+    const lengthSquared = (n: number) => n ** 2 / 250;
+    const charge = (text: string) =>
+      markdownParseCost(parser(), text) - lengthSquared(text.length);
+    // `[` scans from where it is: ahead of the plain text, all of it…
+    const brackets = "[a ".repeat(100);
+    expect(charge(brackets + plain)).toBeGreaterThan(100 * plain.length);
+    // …after it, only what follows.
+    expect(charge(plain + brackets)).toBeLessThan(100 * brackets.length);
+    // A matched `*` pair re-lexes what it holds, so `*` costs the whole
+    // run wherever it is.
+    const stars = "*a ".repeat(100);
+    expect(charge(plain + stars)).toBe(charge(stars + plain));
+    expect(charge(plain + stars)).toBe(100 * (plain.length + stars.length));
+  });
+
+  it("charges an email local part ending in @ at every character", () => {
+    const local = "a.".repeat(1_000);
+    const plain = markdownParseCost(parser(), `${local} x`);
+    // Read again from each of its 2,000 characters, to the run's end.
+    expect(markdownParseCost(parser(), `${local}@x`) - plain).toBeGreaterThan(
+      (2_000 * 2_000) / 10,
+    );
+    // Without an `@` after it, it is read once: no charge of its own.
+    expect(plain).toBeLessThan((2_002 * 2_002) / 250 + 1);
+    // Ended by any other character, the run before an `@` is a new one.
+    expect(markdownParseCost(parser(), `${local} x@x`) - plain).toBeLessThan(
+      100,
+    );
+  });
+
+  it("charges each inline HTML tag, and a bare < nothing of its own", () => {
+    const tags = markdownParseCost(parser(), "a <u>b</u> <br> c");
+    expect(tags).toBeGreaterThanOrEqual(3 * MARKDOWN_PASTE_TAG_COST);
+    expect(tags).toBeLessThan(4 * MARKDOWN_PASTE_TAG_COST);
+    expect(markdownParseCost(parser(), "a < b, 1 <2 and c>d")).toBeLessThan(
+      MARKDOWN_PASTE_TAG_COST,
+    );
+    // Comments, declarations and processing instructions too.
+    expect(
+      markdownParseCost(parser(), "a <!--> b <!a > c <?x?> d"),
+    ).toBeGreaterThanOrEqual(3 * MARKDOWN_PASTE_TAG_COST);
+  });
+
+  it("keeps long paragraphs with code spans (the specs' shape)", () => {
+    // About 1,350 characters and a delimiter every 40 or so a paragraph, as
+    // in the architecture spec's longest table cells. Charged per whole run,
+    // 20 of them came to just over a million, over the cap.
+    const paragraph =
+      "Each document keeps its tags in one table, so the sidebar reads `doc_tags` once and never scans the whole library again. "
+        .repeat(11)
+        .trim();
+    const text = Array.from({ length: 20 }, () => paragraph).join("\n\n");
+    expect(markdownParseCost(parser(), text)).toBeLessThan(
+      MARKDOWN_PASTE_MAX_COST * 0.8,
+    );
+    expect(
+      markdownPasteSlice(parser(), editor.schema, text, MODEL),
+    ).not.toBeNull();
+  });
+
   it(`declines more than ${MARKDOWN_PASTE_MAX_RUNS} runs`, () => {
     const many = "a\n\n".repeat(MARKDOWN_PASTE_MAX_RUNS + 1);
     expect(
@@ -393,6 +564,108 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
         marks.push(...node.marks.map((m) => m.type.name));
     });
     expect(marks).toEqual(["inlineCode"]);
+  });
+});
+
+describe("markdownPasteSlice stops early but decides exactly", () => {
+  /**
+   * The rule as written, with a full block pass and no early stop: the
+   * early stop may only end the pass sooner, never change a decision.
+   */
+  function reference(pasted: string): boolean {
+    const text = pasted.replace(/\r\n?/g, "\n");
+    if (pasted.length > MARKDOWN_PASTE_MAX_CHARS || !hasMarkdownSyntax(text))
+      return false;
+    if (
+      maxNestingDepth(text) > MARKDOWN_PASTE_MAX_DEPTH ||
+      tableCellWork(text) > MARKDOWN_PASTE_MAX_TABLE_CELLS
+    )
+      return false;
+    const { tokens, runs } = lexBlocks(parser(), text);
+    const blanks = text.match(/\n[ \t]*(?=\n)/g)?.length ?? 0;
+    if (
+      runs.length + blanks > MARKDOWN_PASTE_MAX_RUNS ||
+      markdownParseCost(parser(), text) > MARKDOWN_PASTE_MAX_COST ||
+      hasHtmlBlock(tokens)
+    )
+      return false;
+    try {
+      const fragment = parseMarkdownFragment(
+        parser(),
+        editor.schema,
+        text,
+        MODEL,
+      );
+      return (
+        fragment.size > 0 &&
+        hasMarkdownFormatting({ type: "doc", content: fragment.toJSON() })
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  const converts = (text: string) =>
+    markdownPasteSlice(parser(), editor.schema, text, MODEL) !== null;
+
+  // marked appends a lazy continuation line to the last queued run.
+  it.each([
+    "> a **b**\nlazy",
+    "- a **b**\n  b\nlazy",
+    "**x**\n\n- a\ntext - a\n",
+  ])("converts lazy continuation lines (%p)", (text) => {
+    expect(converts(text)).toBe(true);
+  });
+
+  it("decides every Markdown file in the repository as the rule does", () => {
+    const files = new TextDecoder()
+      .decode(Bun.spawnSync(["git", "ls-files", "*.md"]).stdout)
+      .split("\n")
+      .filter(Boolean);
+    expect(files.length).toBeGreaterThan(50);
+    const differ = files.filter((file) => {
+      const text = readFileSync(file, "utf8").slice(
+        0,
+        MARKDOWN_PASTE_MAX_CHARS - 1,
+      );
+      return converts(text) !== reference(text);
+    });
+    expect(differ).toEqual([]);
+  });
+
+  it("decides seeded block mixes as the rule does", () => {
+    const pieces = [
+      "a",
+      "**b**",
+      " ",
+      "\n",
+      "\n\n",
+      "> ",
+      "- ",
+      "  ",
+      "1. ",
+      "# ",
+      "| a |",
+      "|---|",
+      "```",
+      "text - a",
+      "*a ",
+      "<b>",
+    ];
+    let seed = 0x5eed305;
+    const next = () => {
+      seed = (seed * 1_103_515_245 + 12_345) >>> 0;
+      return seed / 4_294_967_296;
+    };
+    const differ: string[] = [];
+    for (let i = 0; i < 300; i++) {
+      let text = "**b**\n";
+      const length = 20 + Math.floor(next() * 2_000);
+      while (text.length < length)
+        text += pieces[Math.floor(next() * pieces.length)];
+      if (converts(text) !== reference(text)) differ.push(text);
+    }
+    expect(differ).toEqual([]);
   });
 });
 

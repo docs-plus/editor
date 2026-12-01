@@ -16,15 +16,22 @@
 import {
   app,
   type BrowserWindow,
+  dialog,
   Menu,
   type MenuItemConstructorOptions,
   shell,
 } from "electron";
 
-import { HELP_URL, REPORT_URL } from "../shared/app-identity";
+import { HELP_URL } from "../shared/app-identity";
 import type { MenuIntent, MenuState } from "../shared/menu-intents";
 import { diagnostics } from "./diagnostics";
 import { buildMenuTemplate } from "./menu-template";
+import {
+  FEEDBACK_EMAIL,
+  reportChoice,
+  reportDialog,
+  reportTarget,
+} from "./report-problem";
 import { testHooks } from "./test-hooks";
 import { chromePlatform } from "./window-chrome";
 
@@ -35,8 +42,16 @@ export type AppMenuDeps = {
   newWindow: () => void;
   /** Opens Settings, or brings it forward (⌘,). */
   openSettings: () => void;
+  /** The update feed's items (P3.3). */
+  checkForUpdates: () => void;
+  restartToUpdate: () => void;
+  updateReady: () => boolean;
+  /** Help › What's New: the bundled release notes. */
+  openWhatsNew: () => void;
   /** Live sharing is on (P4.5): File › Open Link… shows. */
   sharing?: boolean;
+  /** File › Export All…, over the window the menu acts on. */
+  exportAll?: (window: BrowserWindow | null) => void;
 };
 
 /** At most one menu rebuild per this many ms from `app.menuState`. */
@@ -46,6 +61,7 @@ export class AppMenu {
   private readonly states = new Map<number, string>();
   private shownFor: number | null = null;
   private shownState = "";
+  private shownReady = false;
   private menu: Menu | null = null;
 
   constructor(private readonly deps: AppMenuDeps) {}
@@ -81,6 +97,11 @@ export class AppMenu {
     this.states.delete(windowId);
   }
 
+  /** Something the menu shows outside a window changed (an update is ready). */
+  refresh(): void {
+    this.rebuild();
+  }
+
   /** The Windows ≡ button (and Alt, F10): the whole menu, under the button. */
   popup(window: BrowserWindow, x: number, y: number): void {
     this.rebuild();
@@ -100,13 +121,68 @@ export class AppMenu {
     window.webContents.send("app.menuIntent", { intent });
   }
 
+  /**
+   * Help › Report a Problem… (P3.4): the native dialog, then the mail app
+   * or the issue form. Only versions go out, never document content.
+   */
+  private reporting = false;
+
+  private async reportProblem(): Promise<void> {
+    // One dialog at a time: a second click (or a stuck key) while it shows
+    // does nothing (#239 review).
+    if (this.reporting) {
+      diagnostics.log("report_already_open");
+      return;
+    }
+    this.reporting = true;
+    const options = reportDialog(FEEDBACK_EMAIL !== null);
+    const parent = this.deps.focusedWindow();
+    const box = {
+      type: "none" as const,
+      title: "Report a Problem",
+      message: options.message,
+      detail: options.detail,
+      buttons: options.buttons,
+      defaultId: options.defaultId,
+      cancelId: options.cancelId,
+      noLink: true,
+    };
+    try {
+      const { response } =
+        parent && !parent.isDestroyed()
+          ? await dialog.showMessageBox(parent, box)
+          : await dialog.showMessageBox(box);
+      const choice = reportChoice(options, response);
+      diagnostics.log("report_choice", { choice });
+      const url = reportTarget(choice, FEEDBACK_EMAIL, {
+        version: app.getVersion(),
+        platform: process.platform,
+        osVersion: process.getSystemVersion(),
+        arch: process.arch,
+      });
+      if (url) openFromMain(url);
+    } catch {
+      diagnostics.log("report_failed");
+    } finally {
+      this.reporting = false;
+    }
+  }
+
   private rebuild(): void {
     const focused = this.deps.focusedWindow();
     const id = focused?.id ?? null;
     const json = id === null ? "" : (this.states.get(id) ?? "");
-    if (this.menu && id === this.shownFor && json === this.shownState) return;
+    const ready = this.deps.updateReady();
+    if (
+      this.menu &&
+      id === this.shownFor &&
+      json === this.shownState &&
+      ready === this.shownReady
+    )
+      return;
     this.shownFor = id;
     this.shownState = json;
+    this.shownReady = ready;
     const template: MenuItemConstructorOptions[] = buildMenuTemplate({
       platform: chromePlatform,
       state: json ? (JSON.parse(json) as MenuState) : {},
@@ -114,16 +190,33 @@ export class AppMenu {
       newWindow: () => this.deps.newWindow(),
       openSettings: () => this.deps.openSettings(),
       sharing: this.deps.sharing,
-      openHelp: (page) => {
+      ...(this.deps.exportAll
+        ? { exportAll: () => this.deps.exportAll?.(this.deps.focusedWindow()) }
+        : {}),
+      openHelp: () => {
         diagnostics.log("help_opened");
-        if (testHooks?.externalOpenLogOnly) return;
-        void shell
-          .openExternal(page === "help" ? HELP_URL : REPORT_URL)
-          .catch(() => diagnostics.log("external_open_failed"));
+        openFromMain(HELP_URL);
       },
+      openWhatsNew: () => this.deps.openWhatsNew(),
+      reportProblem: () => void this.reportProblem(),
       showAbout: () => app.showAboutPanel(),
+      checkForUpdates: () => this.deps.checkForUpdates(),
+      restartToUpdate: () => this.deps.restartToUpdate(),
+      updateReady: ready,
     });
     this.menu = Menu.buildFromTemplate(template);
     Menu.setApplicationMenu(this.menu);
   }
+}
+
+/**
+ * A fixed URL main itself chose (Help, the issue form, the feedback
+ * `mailto:`): no page asked, so the renderer's link gate doesn't apply.
+ * Test builds may log instead of opening (`TINYDOCY_EXTERNAL_OPEN=log`).
+ */
+function openFromMain(url: string): void {
+  if (testHooks?.externalOpenLogOnly) return;
+  void shell
+    .openExternal(url)
+    .catch(() => diagnostics.log("external_open_failed"));
 }

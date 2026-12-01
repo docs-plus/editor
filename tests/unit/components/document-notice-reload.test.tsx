@@ -94,4 +94,9 @@ describe("DocumentNotice Reload", () => {
     expect(container.textContent).toContain("over the size limit");
     expect(container.querySelector("button")).toBeNull();
   });
+
+  it("leaves open_elsewhere to the library's lease banner", () => {
+    const container = render(<DocumentNotice reason="open_elsewhere" />);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
 });

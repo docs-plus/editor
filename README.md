@@ -39,6 +39,7 @@ documents, so don't type anything private.
 - [Deploying](#deploying)
 - [Development](#development)
 - [Documentation](#documentation)
+- [Desktop app](#desktop-app)
 - [Community](#community)
 
 ## Features
@@ -166,12 +167,22 @@ building; setting them at runtime has no effect.
 | `NEXT_PUBLIC_PRIVACY_CONTROLLER`, `NEXT_PUBLIC_PRIVACY_EMAIL` | unset | Data controller and contact on `/privacy`. Set both before enabling analytics. |
 | `NEXT_PUBLIC_SERVICE_WORKER` | on | `0` unregisters the worker and deletes its caches. See the [service worker runbook](docs/operations/service-worker-runbook.md). |
 | `NEXT_PUBLIC_OFFLINE_CACHE` | on | `0` turns off offline document copies and deletes stored ones. |
-| `NEXT_PUBLIC_LIBRARY` | off | `1` turns on My documents, the personal library stored in this browser (in development: nothing uses it yet). `0` later hides it again and never deletes what is stored. See the web library design, §2.8. |
+| `NEXT_PUBLIC_LIBRARY` | off | `1` turns on My documents at `/library` (folders, tags, Trash and Quick Open, as on desktop), plus a Public chip and a My documents link in the sandbox's tab bar: the personal library stored in this browser, with no socket, no analytics and its own strict CSP (inline scripts by hash, computed after `next build` into `.next/library-csp.json`). Off, `/library` says the library is turned off and never touches storage; nothing links to it yet. `0` later hides it again and never deletes what is stored. See the web library design, §2.8 and §5.5. |
+| `NEXT_PUBLIC_LIBRARY_ORIGIN` | from `LIBRARY_HOST` | My documents' origin as the sandbox sees it ("Copy to My documents" opens it and sends only to it): `https://` + `LIBRARY_HOST` at build, or set directly for a local cross-origin test. Empty: the library shares this site's origin. |
+| `LIBRARY_ALLOW_SHARED_ORIGIN` | unset | `1` lets a production build turn on My documents without `LIBRARY_HOST`, on the sandbox's origin. For local and test builds only: there the sandbox's scripts could read the library. |
+| `LIBRARY_HOST` | unset | The library's own origin (for example `my.tiny.docs.plus`, owner decision D11), read by the server at runtime: that host serves only My documents at `/`, sends every other page back to the sandbox, and the sandbox's `/library` redirects there. Needs DNS, a certificate and a Traefik route first. Unset, the library is `/library` on the sandbox origin. |
+| `NEXT_PUBLIC_SHARES` | off | `1` turns on the `/s/[id]` share page: the click-to-open handoff and the single-document view of a live share (P4.3). The Hocus server must also run with `HOCUS_SHARES` on and list this site's origin in `HOCUS_SHARE_ORIGINS`. Off, `/s/` is a 404. |
 | `NEXT_PUBLIC_ACTION_PREVIEW` | on | `0` turns off colour previews: pointing at or arrowing to a swatch no longer shows it on the selection. |
+| `NEXT_PUBLIC_PSEUDO_LOCALES` | off | `1` (development and CI only; `make dev` sets it) lets `?lang=en-XA` (accented, longer, in ⟦ ⟧) or `?lang=ar-XB` (right to left) show the interface in a pseudo-locale, to find hard-coded strings and mirroring bugs; `?lang=en` goes back. Never set it for a production build. Languages design §3.12. |
 | `NEXT_PUBLIC_FIND` | on | `0` turns off Find and replace: ⌘F / Ctrl+F opens the browser's own find bar again, and the key listener is left out of the build. |
+| `NEXT_PUBLIC_PROSE_AUTOCORRECT` | `off` | Phone keyboards in the editor (phones and tablets design §5.7, M19). `on`: prose gets the keyboard's autocorrect and capital letters at the start of sentences; `caps`: capitals only, autocorrect stays off. Either way code blocks and inline code are never corrected, capitalised or spellchecked. `off` keeps both off, as before. Build time; the desktop build ignores it. Turn it on after the M18 device checks pass. |
+| `NEXT_PUBLIC_TOUCH_ORGANISE` | off | `1` turns on touch organise (phones and tablets design §5.2–§5.4, M22): phones get the outline from the Aa sheet as a left sheet, every outline row gets a ⋯ menu (Fold, Move up, Move down), a finger reorders outline rows and tabs only after a 250 ms press (so a swipe scrolls), touch targets in the outline grow to 44 px, and the editor's section drag handle never shows for a finger. Build time. |
+| `NEXT_PUBLIC_TABLET_INPUT` | off | `1` turns on tablet input (phones and tablets design §5.10, M27): on a touch-first device, a trackpad or mouse hover shows tooltips (a finger still never does), and shortcut glyphs appear in menus after the first key press with ⌘, Ctrl or Alt on a hardware keyboard. Build time; the listener lives in the app shell, not the editor chunk. |
 | `NEXT_PUBLIC_REMEMBER_CHOICES` | on | `0` stops the toolbar remembering choices (last colours, recent colours, list type, table size, Simplified toolbar) and the "Continue where you left off" place: it shows the defaults and writes nothing, and the Simplified toolbar item is disabled with the reason. Choices stay in this browser (`tinydocy-choices`, `tinydocy-ui`, `tinydocy-continue`) and never reach the document, the server, URLs or analytics. |
+| `NEXT_PUBLIC_DOC_CHIPS` | off | `1` lets smart chips (document links drawn as their target's current title) be inserted: the ⌘K picker's Insert as, a pasted lone document link, Turn into Chip. Desktop and the web library only; the sandbox has no chips. Off still renders chips already in a document. See search-linking §4.2a. |
 | `NEXT_PUBLIC_COMMENTS` | off | `on` lets comments be written where a document takes them (a desktop Local document, a web library document or a live share; never the web sandbox or the Playground). Dark until the comments UI (P4.10): nothing on the web mounts comments yet, so `on` changes nothing visible today. The first comment write keeps a random secret in this browser (`tinydocy-author`) that never leaves it; each comment stores an author id derived from it per document (HMAC with the document's lineage), so anyone who can open the document sees that id but can't tie it to your comments in other documents. Neither goes into awareness, URLs or analytics. |
-| `NEXT_PUBLIC_APP_TARGET` | `web` | `desktop` for the desktop app's build: Subscript moves to ⌘⇧, so ⌘, can open Settings; Privacy links to the website's page in a new window; X posts render as a link card with no X script, and the Embed dialog leaves X out; embeds (YouTube, Vimeo, Loom, SoundCloud, Spotify) wait for a Load click and remote images, video and audio show a placeholder, so opening a document makes no request; the service worker never registers; Google Analytics is compiled out, even with `NEXT_PUBLIC_GA_MEASUREMENT_ID` set. `bun run build:desktop` sets it and writes the static export to `out/`; its routes are only the `*.desktop.tsx` files, so the API, `/privacy`, `/offline`, `llms.txt`, the sitemap, robots, manifest and social images stay out. See arch §3.1 in the desktop architecture spec. |
+| `NEXT_PUBLIC_PRODUCT_PAGES` | off | `1` publishes the desktop app's product pages: `/releases` (the release notes from `desktop/whats-new/`, newest first) and its Atom feed `/releases/feed.xml`, adds them to the sitemap, and shows "All releases" in the desktop app's Settings › About; it also adds the desktop app (`SoftwareApplication`) to the JSON-LD and a "for your computer" section to `llms.txt`, from the product copy in `lib/site-config.ts`. Off, the pages answer 404 and none of that appears. Dark until Gate 5 (brand design §4). |
+| `NEXT_PUBLIC_APP_TARGET` | `web` | `desktop` for the desktop app's build: Subscript moves to ⌘⇧, so ⌘, can open Settings; Privacy links to the website's page in a new window; X posts render as a link card with no X script, and the Embed dialog leaves X out; embeds (YouTube, Vimeo, Loom, SoundCloud, Spotify) wait for a Load click and remote images, video and audio show a placeholder, so opening a document makes no request (a remote image loads, through the app, after Load or the document's "Load Images" consent); the service worker never registers; Google Analytics is compiled out, even with `NEXT_PUBLIC_GA_MEASUREMENT_ID` set. `bun run build:desktop` sets it and writes the static export to `out/`; its routes are only the `*.desktop.tsx` files, so the API, `/privacy`, `/offline`, `llms.txt`, the sitemap, robots, manifest and social images stay out. See arch §3.1 in the desktop architecture spec. |
 | `NEXT_PUBLIC_DESKTOP_BRIDGE` | unset | `dev` only for a desktop-target `next dev` whose storage is `bun desktop/dev/storage-host.ts` over a loopback socket (the `local` Playwright project). Never in a release build: the export fails if the bridge is in it. |
 | `NEXT_PUBLIC_BUILD_ID` | short git commit, else package version | Build identifier the client sends as `build=` on the socket URL; shows up in the server's per-minute `client_schema` log line. |
 | `NEXT_PUBLIC_MAX_EMBED_IMAGE_BYTES` | 262144 | Images are downscaled in the browser to this size before embedding. |
@@ -285,7 +296,14 @@ load layers twice a day (03:41 and 08:00 UTC).
 **Releases:** tag `main` with `vX.Y.Z` and push the tag;
 `.github/workflows/release.yml` publishes the GitHub release, listing the pull
 requests merged since the previous tag and linking to
-[CHANGELOG.md](CHANGELOG.md).
+[CHANGELOG.md](CHANGELOG.md). Desktop releases use their own
+`desktop-vX.Y.Z[-beta.N]` tags: `.github/workflows/release-desktop.yml`
+builds the installers on three OSes in a job with no secrets, signs them in
+the owner-approved `desktop-release` environment (macOS notarized,
+Windows through Azure Artifact Signing; unsigned until the owner sets the
+signing credentials, see `docs/operations/desktop-signing-runbook.md`),
+and attests build provenance and an
+SBOM. A manual run is an unsigned dry run.
 
 The `@docs.plus/extension-*` packages are refreshed daily (04:17 UTC) by
 `.github/workflows/docs-plus-extensions.yml`. It opens a pull request after a
@@ -307,10 +325,24 @@ version it blocks.
 | [Service worker runbook](docs/operations/service-worker-runbook.md) | Caching rules, kill switch, deployment checks. |
 | [Deploy runbook](docs/operations/deploy-runbook.md) | The Deploy workflow, its one-time SSH setup, and rollback. |
 | [Analytics runbook](docs/operations/analytics-runbook.md) | GA4 setup, privacy settings, event list. |
+| [Desktop update feed runbook](docs/operations/desktop-update-feed.md) | The desktop app's update feed host, channels, Linux manifest signing, staged rollout and halt. |
+| [Desktop release runbook](docs/operations/desktop-release-runbook.md) | Desktop versions, cadence, the release checklist, staged rollout, halt, hotfixes, security releases, key compromise, renewals. |
+| [Desktop beta program](docs/operations/desktop-beta-program.md) | The 10 testers: onboarding, weekly tasks and check-ins, feedback without accounts, severity and replies. |
+| [SECURITY.md](SECURITY.md) | How to report a vulnerability privately. |
+| [Press kit](brand/press/README.md) | The desktop app's blurb, name rules, facts, screenshots, and the [claims table](brand/press/claims.md) that maps each public claim to its test. |
 | [tests/TESTING.md](tests/TESTING.md) | Test layers and how to run them. |
 | [AGENTS.md](AGENTS.md) | Repository conventions and project facts. |
 | [docs/plans](docs/plans), [docs/brainstorms](docs/brainstorms) | Design history of the editor features. |
 | [Phase 2 status](docs/superpowers/plans/2026-11-22-phase-2-status.md), [docs/superpowers/specs](docs/superpowers/specs) | Where the desktop and local-first work stands, and its design specs. |
+
+## Desktop app
+
+A desktop app for private, local documents (macOS, Windows and Linux) is in
+a private beta with a small group of testers; there is no public download
+yet. A download page with checksums comes with the public beta. Testers
+report problems from Help › Report a Problem… in the app, by email or GitHub
+([beta program](docs/operations/desktop-beta-program.md)); security problems
+go to [SECURITY.md](SECURITY.md).
 
 ## Community
 

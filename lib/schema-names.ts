@@ -41,6 +41,15 @@ export const SCHEMA_NODE_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Nodes only library documents hold: the smart chip (search-linking §4.2a),
+ * from the library host's schema (`tests/fixtures/schema-snapshot-host.json`).
+ * Local imports accept them (`import-guard.ts`); the sandbox's Hocus never
+ * does, so a hostile update can't freeze `playground` with one. Shares get
+ * them through the share schema floor (P4.2).
+ */
+export const LIBRARY_NODE_NAMES: ReadonlySet<string> = new Set(["docChip"]);
+
+/**
  * Every mark the editor schema can write, plus legacy marks. New marks are
  * added with the server half of the release that ships them, deployed
  * before its clients: allowing a name earlier lets anyone freeze documents
@@ -63,10 +72,40 @@ export const SCHEMA_MARK_NAMES: ReadonlySet<string> = new Set([
   ...LEGACY_MARK_NAMES,
 ]);
 
-export function isAllowedNodeName(name: string): boolean {
-  return SCHEMA_NODE_NAMES.has(name);
+/**
+ * The client schema (`CLIENT_SCHEMA`) that first knows each node or mark
+ * name; a name not listed is known since 1. A live share keeps to the
+ * names its schema floor knows (plan §6 "Schema floor for shares", P4.6),
+ * so a collaborator on an older build never meets one it can't read and
+ * never freezes. A new name is listed here with the `CLIENT_SCHEMA` bump
+ * that ships it.
+ */
+export const SCHEMA_NAME_SINCE: Readonly<Record<string, number>> = {
+  // The smart toolbar's marks (release N+1, spec §3.1).
+  fontSize: 2,
+  textColor: 2,
+};
+
+/** Whether a client at `schema` knows the node or mark `name`. */
+export function isKnownAt(name: string, schema: number): boolean {
+  return (SCHEMA_NAME_SINCE[name] ?? 1) <= schema;
 }
 
-export function isAllowedMarkKey(key: string): boolean {
-  return SCHEMA_MARK_NAMES.has(markNameFromKey(key));
+/**
+ * `floor`: a share's schema floor; names the floor doesn't know are
+ * refused too. Without it, every name the schema knows is allowed.
+ */
+export function isAllowedNodeName(
+  name: string,
+  floor = Number.POSITIVE_INFINITY,
+): boolean {
+  return SCHEMA_NODE_NAMES.has(name) && isKnownAt(name, floor);
+}
+
+export function isAllowedMarkKey(
+  key: string,
+  floor = Number.POSITIVE_INFINITY,
+): boolean {
+  const name = markNameFromKey(key);
+  return SCHEMA_MARK_NAMES.has(name) && isKnownAt(name, floor);
 }

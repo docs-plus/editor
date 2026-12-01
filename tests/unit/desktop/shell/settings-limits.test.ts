@@ -15,6 +15,7 @@ describe("who may call", () => {
       "backup.now",
       "backup.showSnapshots",
       "app.about",
+      "app.whatsNew",
     ]) {
       expect(senderMayCall("settings", channel, {})).toBe(true);
       expect(senderMayCall("document", channel, {})).toBe(false);
@@ -67,5 +68,26 @@ describe("SettingsLimits", () => {
     const limits = new SettingsLimits(() => 0);
     for (let i = 0; i < 100; i++)
       expect(limits.allow(1, "doc.append")).toBe(true);
+  });
+});
+
+describe("onboarding channels (OB1 review)", () => {
+  test("are rate-limited per window", () => {
+    let now = 0;
+    const limits = new SettingsLimits(() => now);
+    for (const [channel, limit] of [
+      ["onboarding.state", 5],
+      ["onboarding.done", 5],
+      ["onboarding.whatsNewShown", 3],
+      ["onboarding.openWhatsNew", 3],
+    ] as const) {
+      for (let i = 0; i < limit; i++)
+        expect(limits.allow(1, channel)).toBe(true);
+      expect(limits.allow(1, channel)).toBe(false);
+      // Another window has its own budget.
+      expect(limits.allow(2, channel)).toBe(true);
+    }
+    now += 10_001;
+    expect(limits.allow(1, "onboarding.state")).toBe(true);
   });
 });

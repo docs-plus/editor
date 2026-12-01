@@ -38,6 +38,7 @@ import {
   TABLE_SIZE_CHOICE,
   TEXT_COLOR_CHOICE,
 } from "@/lib/remembered-choice";
+import { SCHEMA_NAME_SINCE } from "@/lib/schema-names";
 import {
   FONT_SIZE_LADDER,
   FONT_SIZE_MARK,
@@ -238,6 +239,7 @@ const canHighlight = (ctx: Ctx) =>
 
 const textColorApply = defineAction<TextColorToken>({
   id: "color.text.apply",
+  minSchema: SCHEMA_NAME_SINCE.textColor,
   label: "Text colour",
   group: "color",
   contexts: TEXT_KINDS,
@@ -375,6 +377,7 @@ function stepSize(editor: Editor, delta: 1 | -1): boolean {
 
 const sizeIncrease = defineAction({
   id: "size.increase",
+  minSchema: SCHEMA_NAME_SINCE.fontSize,
   label: "Increase font size",
   group: "size",
   contexts: TEXT_KINDS,
@@ -393,6 +396,7 @@ const sizeIncrease = defineAction({
 
 const sizeDecrease = defineAction({
   id: "size.decrease",
+  minSchema: SCHEMA_NAME_SINCE.fontSize,
   label: "Decrease font size",
   group: "size",
   contexts: TEXT_KINDS,
@@ -419,6 +423,7 @@ const sizeOptions: readonly ActionOption<FontSizeStep>[] = FONT_SIZE_LADDER.map(
 
 const sizeSet = defineAction<FontSizeStep>({
   id: "size.set",
+  minSchema: SCHEMA_NAME_SINCE.fontSize,
   label: "Font size",
   group: "size",
   contexts: TEXT_KINDS,

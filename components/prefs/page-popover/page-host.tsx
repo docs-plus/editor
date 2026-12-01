@@ -20,8 +20,12 @@ import { whenGone } from "@/lib/when-gone";
 
 import { PagePanel, useReadingMode } from "./page-panel";
 
-// ⋯ › Page width reads and writes through this chunk too.
-export { choosePageKnob, currentPageWidth } from "@/lib/prefs/page-choices";
+// ⋯ › Page width reads and writes through this chunk too: this
+// document's width on a library host, else the default.
+export {
+  choosePageWidth,
+  shownPageWidth,
+} from "@/lib/prefs/page-choices";
 
 /*
  * The Page popover's lazy chunk (preferences design §4.3, §5.14): ⋯ › Page…

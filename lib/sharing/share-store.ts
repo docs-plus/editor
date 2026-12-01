@@ -6,6 +6,10 @@ import {
   dropShareAssets,
 } from "@/lib/sharing/share-asset-store";
 import { shareDocumentName } from "@/lib/sharing/share-name";
+import {
+  SHARE_END_REASONS,
+  type ShareEndReason,
+} from "@/lib/sharing/share-reasons";
 
 /**
  * The `shares` table (plan §6, P4.2a). Created only when `HOCUS_SHARES` is
@@ -18,14 +22,8 @@ import { shareDocumentName } from "@/lib/sharing/share-name";
  * back"): it is the share's tombstone and holds the reason, while
  * `document_tombstones` keeps blocking the name in the existing paths.
  */
-export const SHARE_END_REASONS = [
-  "sharing_stopped",
-  "link_reset",
-  "expired",
-  "removed",
-] as const;
-
-export type ShareEndReason = (typeof SHARE_END_REASONS)[number];
+// Defined in `share-reasons` (shared with the clients); re-exported here.
+export { SHARE_END_REASONS, type ShareEndReason };
 
 export type ShareStatus = "pending" | "committed" | "ended";
 

@@ -1,13 +1,23 @@
-import { HyperMultimediaKit as BaseHyperMultimediaKit } from "@docs.plus/extension-hypermultimedia";
+import {
+  HyperMultimediaKit as BaseHyperMultimediaKit,
+  type HyperMultimediaKitOptions as BaseKitOptions,
+} from "@docs.plus/extension-hypermultimedia";
 import type { Node, NodeViewRenderer } from "@tiptap/core";
 import type { Plugin } from "@tiptap/pm/state";
 
 import {
   REMOTE_MEDIA_NODES,
+  type RemoteImageAccessGetter,
   RemoteMediaLoad,
   withoutRemoteDownload,
   withRemoteGate,
 } from "./remote-media-gate";
+
+export type {
+  RemoteImageAccess,
+  RemoteImageAccessGetter,
+} from "./remote-media-gate";
+
 import { createXLinkCardView } from "./x-link-card";
 
 /**
@@ -95,18 +105,33 @@ const MediaKit = BaseHyperMultimediaKit.extend({
  * `HyperMultimediaKit` for the editor. On desktop a document opens without
  * reaching the network: embeds and remote media wait for a Load click (the
  * plugin holds what was loaded), and Download never fetches a remote src.
- * The web build gets `MediaKit` itself.
+ * `remoteImages` (desktop documents) lets remote images load once the user
+ * agrees. The web build gets `MediaKit` itself.
  */
 export const HyperMultimediaKit =
   process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
-    ? MediaKit.extend({
+    ? MediaKit.extend<
+        BaseKitOptions & { remoteImages: RemoteImageAccessGetter | null }
+      >({
+        addOptions() {
+          return {
+            ...(this.parent?.() as BaseKitOptions),
+            remoteImages: null,
+          };
+        },
         addStorage() {
           const storage = this.parent?.() ?? {};
           storage.mediaActions = withoutRemoteDownload(storage.mediaActions);
           return storage;
         },
         addExtensions() {
-          return [...(this.parent?.() ?? []), RemoteMediaLoad];
+          // Read on each use: the getter follows the open document.
+          const images: RemoteImageAccessGetter = () =>
+            this.options.remoteImages?.() ?? null;
+          return [
+            ...(this.parent?.() ?? []),
+            RemoteMediaLoad.configure({ images }),
+          ];
         },
       })
     : MediaKit;

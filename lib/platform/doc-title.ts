@@ -1,5 +1,5 @@
 /**
- * The title and snippet a desktop document gives the library, and the one
+ * The title and snippet a library document (desktop or web) gives the index, and the one
  * way the library renames it (details spec §2.3, offline data-model
  * revision §4.2 G4): the first heading is the only title. Pure Yjs on the
  * editor's fragment, so it works on an open document (y-tiptap shows the

@@ -73,6 +73,11 @@ export function encodeTinydoc(input: {
   lineage: string | null;
   schema: number;
   savedAt?: number | null;
+  /**
+   * `"external"` for a file in a backup or export folder: its images are
+   * the `assets/` files beside it (image store §5.4), not in the file.
+   */
+  assets?: "external";
 }): Uint8Array {
   const header: TinydocHeader = {
     v: TINYDOC_VERSION,
@@ -82,7 +87,7 @@ export function encodeTinydoc(input: {
     yjs_encoding: YJS_ENCODING,
     schema: input.schema,
     savedAt: input.savedAt ?? null,
-    assets: [],
+    assets: input.assets ?? [],
   };
   const magic = encoder.encode(TINYDOC_MAGIC);
   const json = encoder.encode(JSON.stringify(header));

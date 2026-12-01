@@ -26,15 +26,30 @@ import type { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { NoticeOptions } from "@/lib/announce";
 import type { parseAssetRef } from "@/lib/assets/asset-ref";
 import { type AssetScope, assetResolver } from "@/lib/assets/asset-resolver";
+import { t } from "@/lib/i18n/t-core";
 
+/** Getters: each is read when shown, in the interface language. */
 export const ASSET_IMAGE_COPY = {
-  loading: "Loading image",
-  missing: "Image not found on this computer.",
-  newer: "This image needs a newer version of TinyDocy.",
+  get loading() {
+    return t("core.image.loading", "Loading image");
+  },
+  get missing() {
+    return t("core.image.missing", "Image not found on this computer.");
+  },
+  get newer() {
+    return t(
+      "core.image.newer",
+      "This image needs a newer version of TinyDocy.",
+    );
+  },
   /** The view's own chunk could not load (offline before first use). */
-  unavailable: "This image can't be shown right now.",
-  pasteRefused: "Library images can't be pasted here.",
-} as const;
+  get unavailable() {
+    return t("core.image.unavailable", "This image can't be shown right now.");
+  },
+  get pasteRefused() {
+    return t("core.image.pasteRefused", "Library images can't be pasted here.");
+  },
+};
 
 /**
  * The public sandbox dropped pasted `asset:` images (no asset scope, I7):
@@ -196,7 +211,13 @@ function stateView(
   /** Shows `copy` (and the alt text) to sighted and screen-reader users. */
   const show = (copy: string, error: boolean) => {
     const alt = node.attrs.alt as string | null;
-    dom.setAttribute("aria-label", alt ? `${alt}: ${copy}` : copy);
+    dom.setAttribute(
+      "aria-label",
+      alt
+        ? t("core.image.altState", "{alt}: {state}", { alt, state: copy })
+        : copy,
+    );
+
     if (error) shell.controller.markError(copy);
   };
   show(ASSET_IMAGE_COPY.loading, false);

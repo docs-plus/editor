@@ -210,6 +210,105 @@ test.describe("one listener set (leak spec)", () => {
   });
 });
 
+test.describe("the slash menu on the store (M20a, leak spec)", () => {
+  test.skip(({ browserName }) => browserName !== "chromium", "CDP only");
+
+  type Counts = { resize: number; scroll: number; focusout: number };
+
+  async function listenerCounts(cdp: CDPSession): Promise<Counts> {
+    const count = async (expression: string, types: string[]) => {
+      const { result } = await cdp.send("Runtime.evaluate", {
+        expression,
+        objectGroup: "slash-inset",
+      });
+      const { listeners } = await cdp.send("DOMDebugger.getEventListeners", {
+        objectId: result.objectId as string,
+      });
+      return types.map(
+        (type) => listeners.filter((listener) => listener.type === type).length,
+      );
+    };
+    const [resize, scroll] = await count("window.visualViewport", [
+      "resize",
+      "scroll",
+    ]);
+    const [focusout] = await count("document", ["focusout"]);
+    await cdp.send("Runtime.releaseObjectGroup", {
+      objectGroup: "slash-inset",
+    });
+    return { resize, scroll, focusout };
+  }
+
+  const plusStore = (base: Counts): Counts => ({
+    resize: base.resize + 1,
+    scroll: base.scroll + 1,
+    focusout: base.focusout + 1,
+  });
+
+  const menu = (page: Page) => page.locator("[data-slash-menu]");
+
+  /** "/" at the start of a new last paragraph, then a query. */
+  async function openSlash(page: Page) {
+    await page.evaluate(() => {
+      const editor = window.__tiptap_editor;
+      if (!editor) throw new Error("editor missing");
+      editor
+        .chain()
+        .focus()
+        .insertContentAt(editor.state.doc.content.size, { type: "paragraph" })
+        .setTextSelection(editor.state.doc.content.size + 1)
+        .run();
+    });
+    await page.keyboard.type("/");
+    await expect(menu(page)).toBeVisible();
+    await page.keyboard.type("he");
+    await expect(menu(page)).toBeVisible();
+  }
+
+  test("adds no listener of its own beside the phone bar's", async ({
+    page,
+  }) => {
+    await openDoc(page);
+    const cdp = await page.context().newCDPSession(page);
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await expect(bar(page)).toBeHidden();
+    await expect.poll(() => htmlVar(page, "--keyboard-inset")).toBe("");
+    const base = await listenerCounts(cdp);
+
+    // Wide: the menu alone holds the store, for as long as it is open,
+    // and never writes the page-wide variables (a restyle of the page).
+    await openSlash(page);
+    await expect.poll(() => listenerCounts(cdp)).toEqual(plusStore(base));
+    expect(await htmlVar(page, "--keyboard-inset")).toBe("");
+    await page.keyboard.press("Escape");
+    await expect(menu(page)).toBeHidden();
+    await expect.poll(() => listenerCounts(cdp)).toEqual(base);
+    expect(await htmlVar(page, "--keyboard-inset")).toBe("");
+
+    // Phone: it shares the bar's set.
+    await page.setViewportSize(PHONE);
+    await expect(bar(page)).toBeVisible();
+    await expect.poll(() => listenerCounts(cdp)).toEqual(plusStore(base));
+    await openSlash(page);
+    expect(await listenerCounts(cdp)).toEqual(plusStore(base));
+    await page.keyboard.press("Escape");
+    await expect(menu(page)).toBeHidden();
+    expect(await listenerCounts(cdp)).toEqual(plusStore(base));
+  });
+
+  test("re-places the list when the keyboard opens", async ({ page }) => {
+    await openDoc(page);
+    await openSlash(page);
+    await showKeyboard(page, KEYBOARD);
+    await expect
+      .poll(async () => {
+        const box = await menu(page).boundingBox();
+        return box ? box.y + box.height : 0;
+      })
+      .toBeLessThanOrEqual(PHONE.height - KEYBOARD);
+  });
+});
+
 /** Long paragraphs, so a narrower page wraps them onto many more lines. */
 async function fillAndPlaceCaret(page: Page, paragraphs: number, at: number) {
   await page.evaluate(

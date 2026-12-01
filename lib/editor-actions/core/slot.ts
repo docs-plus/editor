@@ -71,7 +71,7 @@ function sectionIndex(ctx: Ctx): readonly SectionEntry[] {
   return ctx.docMemo("sections", () => sectionsOf(ctx.state.doc));
 }
 
-function sectionsOf(doc: PMNode): SectionEntry[] {
+export function sectionsOf(doc: PMNode): SectionEntry[] {
   const entries: SectionEntry[] = [];
   doc.forEach((node, pos, index) => {
     if (index === 0 || node.type.name !== "heading") return;
@@ -85,7 +85,7 @@ function sectionsOf(doc: PMNode): SectionEntry[] {
   return entries;
 }
 
-interface MovePlan {
+export interface MovePlan {
   from: number;
   to: number;
   target: number;
@@ -97,7 +97,7 @@ interface MovePlan {
  * section's end must be exactly L. The title never moves and is never a
  * target.
  */
-function planMove(
+export function planMove(
   doc: PMNode,
   sections: readonly SectionEntry[],
   at: number,

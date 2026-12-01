@@ -9,9 +9,11 @@ import { type CSSProperties, memo, type ReactNode } from "react";
 
 import { FileTextIcon, FolderIcon } from "@/lib/icons";
 import type { ListRow, Range } from "@/lib/library/list-rows";
+import { isUpdated } from "@/lib/library/updated";
 import type { LibraryItemRef } from "@/lib/platform/document-index";
 
 import { type RenameExit, RenameField } from "./rename-field";
+import { UpdatedMark } from "./updated-mark";
 
 /** Bold for matched text (never colour alone, UX §8.5). */
 export function Highlighted({
@@ -167,6 +169,7 @@ export const ListRowView = memo(function ListRowView({
         <bdi dir="auto">
           <Highlighted text={row.title} ranges={row.titleRanges} />
         </bdi>
+        {isUpdated(row.entry) ? <UpdatedMark /> : null}
       </span>
     );
 

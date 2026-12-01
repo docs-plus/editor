@@ -29,6 +29,8 @@ import {
   HOCUS_SYNC_MESSAGE_TYPES,
 } from "@/lib/security/hocus-frame";
 import { repairTabsArray } from "@/lib/security/tabs-doc-repair";
+import { isShareNamespace } from "@/lib/sharing/share-name";
+import { SHARE_SCHEMA_FLOOR } from "@/lib/sharing/share-schema";
 import { EDITOR_FRAGMENT_NAME } from "@/lib/yjs-mark-migration";
 
 /** Close code for an update that would push a document past its cap. */
@@ -242,11 +244,15 @@ function createRootResolver(
  * Known gap: element attribute keys and marks on inline atom nodes are not
  * checked. y-prosemirror stores no marks on elements, and Tiptap drops
  * unknown attributes.
+ *
+ * `floor`: a live share's schema floor (P4.6): names it doesn't know are
+ * reported too, so a newer client can't write what an older one can't read.
  */
 export function findDisallowedSchemaNames(
   update: Uint8Array,
   limit = 3,
   document?: Y.Doc,
+  floor?: number,
 ): string[] | null {
   const found: string[] = [];
   // A format run emits a start and an end item with the same key.
@@ -265,12 +271,12 @@ export function findDisallowedSchemaNames(
       if (content instanceof Y.ContentType) {
         if (
           content.type instanceof Y.XmlElement &&
-          !isAllowedNodeName(content.type.nodeName)
+          !isAllowedNodeName(content.type.nodeName, floor)
         )
           report(content.type.nodeName);
       } else if (
         content instanceof Y.ContentFormat &&
-        !isAllowedMarkKey(content.key)
+        !isAllowedMarkKey(content.key, floor)
       ) {
         report(markNameFromKey(content.key));
       }
@@ -323,6 +329,32 @@ function logHeldSweeps(documentName: string, window: SweepLogWindow): void {
 }
 
 /**
+ * Does another connection own `clientId` on `document`? An id is owned by
+ * the connection that announced it (Hocuspocus's per-connection client
+ * sets), but only while the document still holds a state for it: once the
+ * server's awareness times a silent client out, or its connection leaves,
+ * the id is free, so a reconnect whose old connection is still half-open
+ * isn't frozen until that connection is closed. A silent user's id can
+ * then be claimed by someone else, who would only show under it until the
+ * owner speaks again; ids are random 32-bit numbers, so a real client
+ * never collides with one by chance.
+ */
+function ownedElsewhere(
+  document: beforeHandleAwarenessPayload["document"],
+  own: unknown,
+  clientId: number,
+): boolean {
+  if (!document.awareness.getStates().has(clientId)) return false;
+  for (const connection of document.getConnections())
+    if (connection !== own && document.getClients(connection).has(clientId))
+      return true;
+  return false;
+}
+
+/** Dropped foreign states for one document, logged once per window. */
+type ForeignLogWindow = { since: number; dropped: number };
+
+/**
  * Enforces document size while updates arrive, not only at save time.
  *
  * The estimate is the last known encoded size plus every update applied
@@ -341,6 +373,7 @@ export class DocumentGuard implements Extension {
     ReturnType<typeof setTimeout>
   >();
   private readonly sweepLogs = new Map<string, SweepLogWindow>();
+  private readonly foreignLogs = new Map<string, ForeignLogWindow>();
 
   constructor(private readonly options: DocumentGuardOptions) {}
 
@@ -386,7 +419,16 @@ export class DocumentGuard implements Extension {
     if (payload.byteLength <= EMPTY_UPDATE_BYTES) return;
     // Size first: arithmetic, and a delete-only update decodes to no structs.
     this.refuseOverCap(payload, update, document, documentName, requestHeaders);
-    const names = findDisallowedSchemaNames(payload, undefined, document);
+    // Share documents keep to the share floor's names (plan §6, P4.6).
+    const floor = isShareNamespace(documentName)
+      ? SHARE_SCHEMA_FLOOR
+      : undefined;
+    const names = findDisallowedSchemaNames(
+      payload,
+      undefined,
+      document,
+      floor,
+    );
     if (names === null || names.length > 0) {
       this.refuseSchema(requestHeaders, documentName, names);
     }
@@ -440,11 +482,42 @@ export class DocumentGuard implements Extension {
       this.scheduleTabsRepair(documentName, document);
   }
 
+  /**
+   * Awareness is relayed for any client id a connection names, so without
+   * this a client could overwrite another person's presence (their name,
+   * their caret) or mark itself a viewer (P4.7 review).
+   * - A state naming a client id another connection owns
+   *   ({@link ownedElsewhere}) is dropped and logged, at most once per
+   *   document per window (`ws_awareness_foreign_client`).
+   * - A removal of such an id is dropped silently: ordinary clients send
+   *   them, removing peers they timed out (y-protocols' check interval),
+   *   whenever someone's computer sleeps. Only the owner's own removal, or
+   *   its connection leaving, removes a state.
+   * - `viewer` is the server's: share documents set it per connection
+   *   (`share-server.ts`); everywhere else nobody is a viewer, so it is
+   *   deleted.
+   */
   async beforeHandleAwareness({
     states,
+    removedClients,
     documentName,
     requestHeaders,
+    document,
+    connection,
   }: beforeHandleAwarenessPayload): Promise<void> {
+    if (connection) {
+      for (const clientId of removedClients)
+        if (ownedElsewhere(document, connection, clientId))
+          removedClients.delete(clientId);
+      for (const clientId of states.keys()) {
+        if (!ownedElsewhere(document, connection, clientId)) continue;
+        states.delete(clientId);
+        this.logForeignState(documentName, requestHeaders);
+      }
+    }
+    if (!isShareNamespace(documentName))
+      for (const state of states.values())
+        if (state && typeof state === "object") delete state.viewer;
     for (const [clientId, state] of states) {
       const bytes = JSON.stringify(state ?? null).length;
       if (bytes <= this.options.maxAwarenessStateBytes) continue;
@@ -463,6 +536,7 @@ export class DocumentGuard implements Extension {
     const sweepLog = this.sweepLogs.get(documentName);
     if (sweepLog) logHeldSweeps(documentName, sweepLog);
     this.sweepLogs.delete(documentName);
+    this.flushForeignLog(documentName);
     this.sizes.delete(documentName);
     clearTimeout(this.repairTimers.get(documentName));
     this.repairTimers.delete(documentName);
@@ -475,6 +549,40 @@ export class DocumentGuard implements Extension {
       logHeldSweeps(documentName, sweepLog);
     }
     this.sweepLogs.clear();
+    for (const documentName of [...this.foreignLogs.keys()])
+      this.flushForeignLog(documentName);
+  }
+
+  /**
+   * Logs the first dropped foreign state of a document per window and
+   * counts the rest (logged as `held` when the next window opens or the
+   * document unloads), so a looping client can't flood the log. Keyed by
+   * document only, as the sweep log is.
+   */
+  private logForeignState(documentName: string, requestHeaders: Headers): void {
+    const now = (this.options.now ?? Date.now)();
+    const windowMs = this.options.sweepLogWindowMs ?? SWEEP_LOG_WINDOW_MS;
+    const current = this.foreignLogs.get(documentName);
+    if (current && now - current.since < windowMs) {
+      current.dropped += 1;
+      return;
+    }
+    logAbuseEvent("ws_awareness_foreign_client", {
+      ip: getPinnedClientIp(requestHeaders),
+      documentName,
+      held: current?.dropped ?? 0,
+    });
+    this.foreignLogs.set(documentName, { since: now, dropped: 0 });
+  }
+
+  private flushForeignLog(documentName: string): void {
+    const current = this.foreignLogs.get(documentName);
+    this.foreignLogs.delete(documentName);
+    if (current && current.dropped > 0)
+      logAbuseEvent("ws_awareness_foreign_client", {
+        documentName,
+        held: current.dropped,
+      });
   }
 
   /**

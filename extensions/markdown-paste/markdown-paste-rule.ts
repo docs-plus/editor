@@ -41,6 +41,23 @@ const pending = new WeakMap<EditorView, string>();
 /** What the replayed paste of a text inserts. */
 const replays = new WeakMap<EditorView, Replay>();
 
+/**
+ * Resolves once `view` has no IME composition: the replay never dispatches
+ * into one (phones and tablets §5.8), so an answer that lands while the
+ * writer composes waits for the composition to end, mapped as usual.
+ */
+export function afterComposition(view: EditorView): Promise<void> {
+  if (!view.composing) return Promise.resolve();
+  return new Promise((resolve) => {
+    view.dom.addEventListener(
+      "compositionend",
+      // ProseMirror finishes the composition just after the event.
+      () => setTimeout(() => void afterComposition(view).then(resolve), 30),
+      { once: true },
+    );
+  });
+}
+
 let converter: PasteConverter | null = null;
 const getConverter = () => {
   converter ??= createAppPasteConverter();
@@ -148,6 +165,7 @@ export const markdownPasteRule = {
 
     void getConverter()
       .convert(text)
+      .then((result) => afterComposition(view).then(() => result))
       .then((result) => {
         editor.off("transaction", track);
         // Read-only since (a deleted document, reading mode): drop it;

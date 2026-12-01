@@ -2,6 +2,8 @@ import type { Editor } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 
+import { isShareNamespace } from "@/lib/sharing/share-name";
+
 /**
  * "Continue where you left off" (spec M15), lazy chunk only. Remembers,
  * per document and on this device only, the section the writer's caret was
@@ -167,7 +169,8 @@ export function writeContinueEntry(
   id: string,
   now = Date.now(),
 ): void {
-  if (!enabled()) return;
+  // The `/s/` view stores nothing about a share on this device (P4.3).
+  if (!enabled() || isShareNamespace(documentName)) return;
   const entries = load(now);
   entries.set(documentName, { id, at: now });
   save(entries);

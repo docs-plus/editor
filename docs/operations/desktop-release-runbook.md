@@ -1,0 +1,371 @@
+# Desktop Release Runbook
+
+How a TinyDocy desktop build goes from `main` to testers and users: cadence,
+the release checklist, staged rollout, halt, rollback, hotfixes, security
+releases, key compromise and renewals. The beta program (testers, feedback,
+triage) is in [desktop-beta-program.md](desktop-beta-program.md).
+
+Design background: the [test and release strategy](../superpowers/specs/2026-11-16-test-release-strategy.md)
+§4–§5 (this runbook is its Q13) and the [desktop plan](../superpowers/specs/2026-11-15-desktop-local-first-design.md)
+Phase 3 (P3.1–P3.5).
+
+**Status (2026-11-30).** Written to the state after the current integration
+batch. Steps that need a part that isn't built name it:
+
+| Part | PR | State |
+|---|---|---|
+| Release workflow (`release-desktop.yml`: the tag sets the version, the `desktop-release` environment, provenance and SBOM attestations) | P3.1, #230 | in this batch; the `desktop-v*` tag ruleset is the owner's repository setting |
+| `SHA256SUMS` beside the release files | B3, #234 | in this batch |
+| Signing and notarization | P3.2 | not built: builds are unsigned (Gate 2 only), and testers accept the Gatekeeper and SmartScreen steps |
+| Update feed (`stable` and `beta`, `stagingPercentage`, halt, the macOS `zip` target, install on quit) | P3.3, #240 | in this batch; until it ships, testers install each build from a direct link |
+| Crash reporter (`crashReporter.start({ uploadToServer: false })`) | strategy §4.6 | **planned, not scheduled:** nothing starts it, so the app writes no minidumps |
+| Release notes script and the bundled What's New | P3.4 (Q14), #239 | in this batch |
+| `nightly-desktop.yml` (the durability set on 3 OSes) | Q4 | Use `desktop-shell.yml` and `desktop-storage-soak.yml` by `workflow_dispatch` for the hotfix evidence set. |
+
+**Exit criterion (plan P3.4):** this runbook has been followed once on a beta.
+Record that run in [Dry runs](#dry-runs) at the end.
+
+## Roles and names
+
+| Role | Who | Does |
+|---|---|---|
+| Release manager (O) | **OWNER: fill in name** | Approves the release job, edits the feed, signs off the checklist, halts. |
+| QA (prepares) | **OWNER: fill in name, or "owner"** | Opens the `desktop-release` issue, attaches the evidence. |
+| Release-check volunteers | **OWNER: fill in tester IDs (one Windows, one Linux)** | The real-machine install and N-1 → N update on machines the owner doesn't have. |
+| Backup release manager (K15) | **OWNER: fill in name, or "none"** | Can halt the feed if the owner is away. Needs feed-host access, nothing else. |
+
+Names go here, not tester names: testers are only ever their IDs (T01–T10).
+
+## Versions and tags
+
+| Line | Tag | Released by |
+|---|---|---|
+| Web | `vX.Y.Z` | `release.yml` (GitHub Release with generated notes) |
+| Desktop | `desktop-vX.Y.Z[-beta.N]` | `release-desktop.yml` (P3.1) → the feed host |
+
+| Gate | Desktop version | Channel | Who |
+|---|---|---|---|
+| Gate 2 | `0.1.0-internal.N`, unsigned, not on the feed | none | owner and up to 2 technical testers |
+| Gate 3 | `0.2.0-beta.1` onward | `beta` | the 10 testers |
+| Gate 5 | `1.0.0-beta.1` onward | `beta` (the download page says "Beta") | public |
+| Stable v1.0 | `1.0.0` | `stable` opens | public |
+
+- **semver:** minor for features, patch for fixes, major only when a release
+  drops a supported OS or a library format reader.
+- **`format_version`, `DOC_SCHEMA` and `CLIENT_SCHEMA` are not the app
+  version.** Every release note states them.
+- **Tag hygiene.** `release.yml` triggers on `v*`; `desktop-v…` doesn't start
+  with `v`, so a desktop tag never publishes a web release. A unit test pins
+  both directions (Q12, with P3.1). A tag ruleset limits `desktop-v*` to the
+  owner.
+- A desktop GitHub Release, if one is made for notes, uses `--latest=false`
+  so the repository page keeps pointing at the web release. Update files are
+  never attached to a GitHub Release: the app reads only the feed host.
+
+## Cadence
+
+| Period | Cadence | Content |
+|---|---|---|
+| Gate 3 → Gate 5 | **Beta weekly**: cut Monday from `main` if the train rule holds, out Tuesday | Everything merged. Testers get the week's focus task with it. |
+| After Gate 5 | **Beta weekly, stable every 4 weeks**: promote the beta that spent 7 or more days at 100% with no S0 or S1 | Upgrade Electron at least every second major (K13). A release with an Electron major gets a full extra beta week. |
+| Any time | Hotfix and security releases | See [Hotfix](#hotfix) and [Security releases](#security-releases-within-7-days). |
+
+**Train rule** (a weekly beta ships when all hold):
+
+- CI is green on the commit.
+- The durability set (T1–T8 and T16–T18; T9–T15 and T19 once they exist)
+  passed on the last 2 nights.
+- There is no open S0.
+
+The 7-day nightly streak is for gates only (`scripts/nightly-streak.ts`,
+strategy §1.6). If the train rule fails, the train waits; the scope doesn't
+change.
+
+## The release, step by step
+
+1. **Open the release issue** from the `desktop-release` template (New issue
+   › Desktop release checklist). Title: `Desktop <version>`. Every later
+   step ticks a box there.
+2. **Release-prep PR** to `main` (branch `release/desktop-<version>`):
+   - Run `bun scripts/desktop-release-notes.ts --version <version>`. It
+     collects the `Desktop:` lines merged since the last `desktop-v*` tag
+     into `desktop/whats-new/<version>.md`.
+   - Edit that file: at most 6 bullets in user voice, plus the format and
+     schema line. Security fixes say "Security" and name no exploit detail
+     before 100%.
+   - Add `## Desktop <version>` under `## [Unreleased]` in `CHANGELOG.md`,
+     pointing at the notes file.
+   - Don't bump `version` in `package.json`. **The tag is the source of
+     truth:** the release job builds with
+     `-c.extraMetadata.version=<version>` from `desktop-v<version>` (#230).
+   - Merge it through the queue like any PR.
+3. **Tag** the merged commit on `main`:
+   `git tag -a desktop-v<version> -m "TinyDocy <version>" <sha> && git push origin desktop-v<version>`.
+4. **Approve the release job** in the `desktop-release` environment (P3.1).
+   Check that it is green: provenance, SBOM, signature and notarization
+   verified, and the bundle check found no dev-bridge or test-hook marker.
+   Spot-check one file as in [Verifying a release file](#verifying-a-release-file).
+5. **Install it yourself** (owner's Mac) from the feed's direct link, and run
+   Check for Updates from the previous build (N-1 → N).
+6. **Release-check volunteers** do the same on Windows and Linux, and tick
+   the real-machine row.
+7. **Start the rollout** by editing the feed ([Staged rollout](#staged-rollout)).
+8. **Tell the testers:** a one-line note to the beta list with the version
+   and the week's focus task.
+9. **Close the issue** when the rollout reaches 100%, with a link to the
+   notes file.
+
+The checklist in the template is the strategy's §4.4 plus §5.3; keep the two
+in step when either changes.
+
+### Verifying a release file
+
+The release job writes `SHA256SUMS` (hex SHA-256, one line per file) beside
+the installers (#234) and attests each file's build provenance (#230).
+Testers get the sums by email with the download links (strategy §5.8).
+
+```sh
+# The file matches the published sum (macOS: shasum -a 256 -c):
+sha256sum -c SHA256SUMS --ignore-missing
+# The file was built by our release workflow from that tag:
+gh attestation verify <file> --repo docs-plus/editor \
+  --signer-workflow docs-plus/editor/.github/workflows/release-desktop.yml \
+  --source-ref refs/tags/desktop-v<version>
+```
+
+## Staged rollout
+
+electron-updater (in the installed app, #240) reads `stagingPercentage`
+(0–100) from each OS's manifest on the feed (`latest.yml`,
+`latest-mac.yml`, `latest-linux.yml`, and the `beta*.yml` files);
+electron-builder only writes the manifests. It is edited on the feed host,
+not rebuilt.
+
+| Channel | Schedule |
+|---|---|
+| `beta` | 100% after the owner's own install and update check. With 10 testers percentages mean nothing. From `1.0.0-beta.1` (public beta), use the stable schedule. |
+| `stable` | Day 0: 10% → day 2: 30% → day 4: 60% → day 7: 100%. Each step needs no new S0 or S1 since the last one and a checked Report-a-Problem inbox. |
+
+Each step is one edit per manifest; note the time in the release issue.
+
+## Halt
+
+Do all three the same day a plausible S0 arrives, or when an update itself
+fails for more than one person.
+
+1. **Set `stagingPercentage: 0`** in every affected OS's manifest on the
+   feed. Never a small percentage: a manual Check for Updates may bypass
+   staging unless the value is exactly 0 (unverified report, to be confirmed
+   in P3.3). New downloads stop within 5 minutes (P3.3 exit criterion).
+   **A halt stops new downloads only:** an app that already downloaded the
+   update still installs it when it quits (install on quit, #240). Ship the
+   fix as a higher version; that reaches those installs too.
+2. **Post a note** on the download page (from Gate 5) or email the testers
+   (before it): "Hold off on updating; your documents are safe."
+3. **Open an incident issue** (S0 or S1) linking the release issue.
+
+Rehearse the halt on the beta channel once per gate and tick it in that
+gate's release issue.
+
+## Rollback means roll forward
+
+The app never downgrades (`allowDowngrade = false`, set by P3.3 right before
+every update check). A bad release is replaced by a higher version:
+
+1. Halt (above).
+2. Fix forward through the [hotfix](#hotfix) path, or revert the bad change
+   on `main` and ship that as the next patch.
+3. Never take a version off the feed in place of a newer one: an installed
+   N stays on N until N+1 arrives.
+
+## Hotfix
+
+1. Fix PR to `main` with a regression test that fails on `main` first.
+2. If `main` holds unreleased work that isn't ready, cut
+   `desktop-release/X.Y` at the bad tag and cherry-pick the fix there. CI
+   runs on PRs into that branch.
+3. Tag `desktop-vX.Y.(Z+1)` and roll it out on the stable schedule,
+   compressed to 0 → 50 → 100% within 24 hours when the fix is small and
+   the halt is in effect.
+
+**Hotfix evidence set** (replaces the streak, which counts only `main`):
+
+- CI green on the exact commit.
+- One `workflow_dispatch` run of `nightly-desktop.yml` on that commit
+  (durability and `electron` on 3 OSes), green. Until Q4 lands:
+  `desktop-shell.yml` and `desktop-storage-soak.yml` by `workflow_dispatch`.
+- The real-machine install and N-1 → N update from the checklist.
+- The waiver recorded in the release issue.
+- **No waiver for a release that changes `format_version`:** that needs the
+  full streak.
+
+## `format_version` bumps ship in two steps
+
+A newer library is read-only in an older app (T6), so a bad bump can't be
+rolled back by shipping older code.
+
+1. **Release N** ships the reader for the new format and the migration, both
+   dormant.
+2. **Release N+1** turns the writer on, only after N spent 14 days at 100% on
+   stable. It runs `VACUUM INTO` before migrating (D-A6); T5 and T6 cover
+   that exact pair in the nightly.
+3. If N+1 is bad, N+2 fixes forward. The pre-migration copy stays available
+   through Restore from a daily snapshot.
+
+A bump never shares a release with an Electron major. The server-side
+schema floors (`HOCUS_MIN_CLIENT_SCHEMA`, `CLIENT_SCHEMA` for shares) follow
+the [schema rollout runbook](schema-rollout-runbook.md#desktop-builds).
+
+## Security releases within 7 days
+
+The clock starts when an advisory or report arrives (`SECURITY.md`, an
+Electron security release, a dependency CVE, or our own finding) and ends at
+100% on stable.
+
+1. **Day 0:** triage within 1 working day. Open a private security advisory
+   on GitHub (or a private issue note) for our own bugs; link the upstream
+   advisory for Electron and dependencies.
+2. **Electron fixes need the `minimumReleaseAge` override** (below), because
+   a fix release is younger than the 3-day supply-chain hold.
+3. **Ship to beta** the same day the hotfix evidence set is green. **Ship to
+   stable** on a compressed schedule: 25% → 100% within 48 hours.
+4. **Disclose** after 100%, in the CHANGELOG and the release notes
+   ("Security: …", naming the advisory).
+
+### The `minimumReleaseAge` override
+
+Every `bunfig.toml` (the root, `desktop/build/`, `desktop/smoke/`,
+`desktop/storage-harness/`) holds `minimumReleaseAge = 259200` (3 days), so
+`bun add` and `bun update` never resolve a version younger than that. An
+Electron security release is too young by definition. The override is a
+per-package exception, never a lower age:
+
+1. In the fix PR, add the exception to the `[install]` section of each
+   `bunfig.toml` whose `package.json` pins `electron` (the root,
+   `desktop/smoke/`, `desktop/storage-harness/`), with a comment naming the
+   advisory and the expiry date (3 days after the fix version was
+   published):
+
+   ```toml
+   [install]
+   minimumReleaseAge = 259200
+   # Security override: GHSA-<id> (Electron 45.3.3). Expires 2026-12-05;
+   # remove it in a follow-up PR on or after that date.
+   minimumReleaseAgeExcludes = ["electron"]
+   ```
+
+2. Pin the exact fixed version (`"electron": "45.3.3"`) in each of those
+   `package.json` files and in `electronVersion` of
+   `desktop/build/electron-builder.yml` (`electron-pins.test.ts` requires one
+   version everywhere), then run `bun install` in each folder so its
+   `bun.lock` records it.
+3. Name the advisory in the PR body and the CHANGELOG entry.
+4. **A follow-up PR removes every exception** on or after the expiry date.
+   Put it on the release issue's checklist so it isn't forgotten.
+
+`tests/unit/ci/release-hygiene.test.ts` refuses an exception without a real
+advisory id (the `GHSA-<id>` placeholder above fails it, as does
+`GHSA-xxxx-xxxx-xxxx`) and an `Expires YYYY-MM-DD` comment directly above
+it. It doesn't fail on a date in the past: that would turn `main` red for
+every unrelated PR, so the removal is a row in the release issue instead.
+
+## Windows Defender and SmartScreen false positives
+
+A new signed build can be flagged by Microsoft Defender (a detection name such
+as `Trojan:Win32/Wacatac`) or warned about by SmartScreen ("Windows protected
+your PC") until it builds reputation.
+
+**SmartScreen warning, no detection.** Expected for a new OV-signed build or
+a new version; it fades as installs build reputation. The install help page
+tells users to choose More info › Run anyway. Don't submit anything unless it
+persists for a week.
+
+**Defender detection** (the installer is quarantined or deleted):
+
+1. Confirm the file is ours: compare its SHA-256 with the release's
+   `SHA256SUMS` (#234), check its provenance with `gh attestation verify`
+   ([Verifying a release file](#verifying-a-release-file)), and check the
+   signature (`Get-AuthenticodeSignature
+   .\tinydocy-<version>-setup.exe` shows our publisher name and `Valid`).
+2. Halt the Windows manifest if more than one person is blocked.
+3. Submit it at the Microsoft Security Intelligence portal,
+   <https://www.microsoft.com/wdsi/filesubmission>:
+   - Sign in as **Software developer** (a Microsoft account; the owner's).
+   - Product: **Microsoft Defender Antivirus** (Windows 11).
+   - Upload the installer from the release artifacts (not a tester's copy).
+   - Detection: **Incorrectly detected as malware/malicious**, and paste the
+     detection name from the tester's Protection history.
+   - Notes: "Open-source Electron app, signed by <publisher>, release
+     desktop-v<version>, SHA-256 <sum>, built by GitHub Actions with
+     provenance at <attestation link>."
+4. Record the submission ID in the release issue. Microsoft usually answers
+   within a few days; when it reports the definition update, ask the tester
+   to update Defender (Windows Security › Virus & threat protection ›
+   Protection updates) and reinstall.
+5. If it repeats on every release, check the installer with other engines
+   (upload the hash, not the file, to a multi-engine scanner) and raise it
+   with the signing provider.
+
+## Key and credential compromise
+
+Treat any suspicion as real. The order matters: stop distribution first.
+
+1. **Halt** every manifest on the feed (`stagingPercentage: 0`).
+2. **Revoke** what leaked:
+   - Apple Developer ID certificate: revoke in the Apple Developer account
+     (Certificates, IDs & Profiles) and ask Apple Developer Support to
+     revoke notarization tickets for builds signed after the leak.
+   - Windows: Azure Artifact Signing, rotate the identity validation and
+     remove the federated credential; an OV certificate, ask the CA to
+     revoke it with the compromise date.
+   - Feed-host credentials and the GitHub `desktop-release` environment
+     secrets: rotate, and review the environment's deployment history.
+3. **Audit:** compare every manifest and artifact on the feed with the
+   release job's `SHA256SUMS` (#234) and its provenance attestations
+   (`gh attestation verify`, [above](#verifying-a-release-file)); delete
+   anything that doesn't match.
+4. **Re-sign and ship** a new patch version with the new identity. On
+   Windows a new certificate restarts SmartScreen reputation; say so in
+   the notes.
+5. **Tell users** in the release notes and, before Gate 5, by email:
+   what happened, which versions are affected, and what to do.
+6. Write it up in the incident issue within 7 days.
+
+## Renewals
+
+| What | Renews | Lead time | Who | Where it's tracked |
+|---|---|---|---|---|
+| Apple Developer Program membership | yearly | 30 days | **OWNER: fill in** | **OWNER: fill in date** |
+| Developer ID Application certificate | 5 years | 60 days | **OWNER: fill in** | **OWNER: fill in date** |
+| Windows signing (Azure Artifact Signing identity validation, or an OV certificate) | per provider (OV: 1–3 years) | 60 days | **OWNER: fill in** | **OWNER: fill in date** |
+| Feed host domain and TLS | yearly (TLS: automatic, check it) | 30 days | **OWNER: fill in** | **OWNER: fill in date** |
+| Feedback alias (D31) | with the mail domain | 30 days | **OWNER: fill in** | **OWNER: fill in date** |
+| `desktop-release` environment reviewers | when a reviewer changes | none | owner | repository settings |
+
+A lapsed certificate stops releases, not installed apps: builds signed while
+it was valid keep running. Put each date in a calendar with the lead time.
+
+## Crash triage
+
+- **Planned, not built:** nothing calls `crashReporter` yet, so the app
+  writes no minidumps; the operating system's own crash reporting follows
+  the person's system settings. When it ships (strategy §4.6),
+  `crashReporter.start({ uploadToServer: false })` writes minidumps to
+  `app.getPath('crashDumps')`, and a tester attaches one to an email only
+  after a second consent.
+- **Symbolicate** with `bunx --bun electron-minidump <dump>`, which fetches
+  Electron's symbols from `symbols.electronjs.org`. The app ships no native
+  modules of its own (`node:sqlite` is part of Electron). If one is ever
+  added, keep `dump_syms` output for every shipped version beside the
+  release artifacts.
+- **JavaScript errors** come from the diagnostics log codes. The release
+  issue records the `IPC_BUILD` SHA, so a log maps to its commit.
+
+## Dry runs
+
+The plan's P3.4 exit criterion: this runbook was followed once on a beta.
+Add a row per rehearsal.
+
+| Date | Version | Steps followed | What changed in this runbook |
+|---|---|---|---|
+| | | | |

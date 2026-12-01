@@ -119,11 +119,24 @@ test("never-opened documents get titles, headings and Linked from", async () => 
       query: "camp",
     });
     if (!answer.ok) throw new Error(answer.error?.code);
-    return answer.value as { docId: string; text: string }[];
+    return answer.value as { docId: string; tocId: string; text: string }[];
   });
   expect(headings.map((h) => h.text).sort()).toEqual(
     Array.from({ length: TRIPS }, (_, i) => `Camp ${i + 1} checklist`),
   );
+  // The link card names a closed document's heading from the same rows
+  // (Q10), with no document load.
+  const camp = headings.find((h) => h.text === "Camp 2 checklist");
+  const peek = await page.evaluate(async (target) => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    const answer = await t.invoke("index.linkPeek", {
+      id: target?.docId,
+      tocId: target?.tocId,
+    });
+    if (!answer.ok) throw new Error(answer.error?.code);
+    return answer.value;
+  }, camp);
+  expect(peek).toMatchObject({ heading: "Camp 2 checklist" });
   // Quick Open finds a document by the title the queue derived.
   await page.keyboard.press("ControlOrMeta+o");
   await expect(page.getByRole("combobox")).toBeFocused();
@@ -153,6 +166,78 @@ test("never-opened documents get titles, headings and Linked from", async () => 
     ),
   ).toHaveLength(1);
   await expect(tree.getByRole("treeitem", { name: "Forged" })).toHaveCount(0);
+
+  // Linked from in the guide's page card (LK4), from the queue's rows: the
+  // guide was never opened, and neither was any trip log. A row opens its
+  // source at the section the link sits in.
+  await page.keyboard.press("ControlOrMeta+o");
+  await expect(page.getByRole("combobox")).toBeFocused();
+  await page.keyboard.type("field guide");
+  await expect(
+    page.getByRole("option", { name: /^Field guide/ }),
+  ).toBeVisible();
+  await page.keyboard.press("Enter");
+  const linkedFrom = page.getByRole("region", { name: /^Linked from/ });
+  await expect(linkedFrom).toHaveAccessibleName(
+    `Linked from ${TRIPS} documents`,
+    { timeout: 30_000 },
+  );
+  // Inside the page card, after the document's last block.
+  expect(
+    await page.evaluate(() => {
+      const card = document.querySelector(".document-editor-content");
+      const kids = [...(card?.children ?? [])];
+      const editor = kids.findIndex((kid) => kid.matches(".ProseMirror"));
+      const section = kids.findIndex((kid) => kid.matches(".linked-from"));
+      return editor >= 0 && section === kids.length - 1 && editor < section;
+    }),
+  ).toBe(true);
+  const toggle = linkedFrom.getByRole("button", { name: /^Linked from/ });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+  // ⋯ › Word count names the count and links to the section; following
+  // it expands the section and focuses its first row (LK4).
+  const more = page
+    .locator('[role="toolbar"][data-variant="fixed"]')
+    .getByRole("button", { name: "More formatting" });
+  const moreMenu = page.getByRole("menu", { name: "More formatting" });
+  await more.click();
+  await moreMenu.getByRole("menuitem", { name: "Word count" }).click();
+  const wordCount = page.getByRole("dialog", { name: "Word count" });
+  const countLink = wordCount.getByRole("link", {
+    name: `Linked from ${TRIPS} documents`,
+  });
+  await countLink.click();
+  await expect(wordCount).toHaveCount(0);
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(linkedFrom.locator(".linked-from-row").first()).toBeFocused();
+
+  // ⋯ › Links to This Document does the same from a collapsed section.
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await page.locator(".dk-doc .ProseMirror").first().focus();
+  await more.click();
+  await moreMenu
+    .getByRole("menuitem", { name: "Links to This Document" })
+    .click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(linkedFrom.locator(".linked-from-row").first()).toBeFocused();
+
+  const row = linkedFrom.getByRole("link", { name: /Trip log 2/ });
+  await expect(row).toContainText("Camp 2 checklist");
+  await row.click();
+  await expect(
+    page.locator(`.dk-doc[data-document-id="${ids[2]}"]`),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const node = window.getSelection()?.anchorNode ?? null;
+        const el = node instanceof Element ? node : node?.parentElement;
+        return el?.closest("h2")?.textContent ?? null;
+      }),
+    )
+    .toBe("Camp 2 checklist");
 
   await current.app.close();
   await current.exited;

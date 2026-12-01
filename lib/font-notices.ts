@@ -22,6 +22,27 @@ export const FONT_NOTICES = [
     pkg: "@fontsource-variable/atkinson-hyperlegible-next",
     file: "LICENSE.atkinson-hyperlegible-next",
   },
+  // The Arabic-script and Hebrew fallbacks (§5.13 "Script fallbacks").
+  {
+    name: "Vazirmatn",
+    pkg: "@fontsource-variable/vazirmatn",
+    file: "LICENSE.vazirmatn",
+  },
+  {
+    name: "Noto Naskh Arabic",
+    pkg: "@fontsource-variable/noto-naskh-arabic",
+    file: "LICENSE.noto-naskh-arabic",
+  },
+  {
+    name: "Noto Sans Hebrew",
+    pkg: "@fontsource-variable/noto-sans-hebrew",
+    file: "LICENSE.noto-sans-hebrew",
+  },
+  {
+    name: "Noto Serif Hebrew",
+    pkg: "@fontsource-variable/noto-serif-hebrew",
+    file: "LICENSE.noto-serif-hebrew",
+  },
 ] as const;
 
 /** Where the notices live in the repo. */

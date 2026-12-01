@@ -66,4 +66,18 @@ describe("buildContentSecurityPolicy", () => {
     });
     expect(directive(csp, "script-src")).toContain("'unsafe-eval'");
   });
+
+  it("adds the share view's Hocus HTTP origin to connect-src only when asked (P4.3)", () => {
+    const csp = buildContentSecurityPolicy({
+      ...base,
+      gaMeasurementId: null,
+      connectOrigins: ["https://ws.example.test"],
+    });
+    expect(directive(csp, "connect-src")).toEqual([
+      "'self'",
+      "wss://ws.example.test",
+      "https://publish.x.com",
+      "https://ws.example.test",
+    ]);
+  });
 });

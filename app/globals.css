@@ -2,12 +2,18 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-/* The library UI (desktop and the web library), the lazy Page popover and
-   the desktop Settings window style themselves in plain CSS, and the
-   library harness is test code: none of them adds utilities here. */
+/* The library UI (desktop and the web library), the lazy Page popover, the
+   desktop Settings and What's New windows style themselves in plain CSS,
+   and the library harness and release notes aren't app code: none of them
+   adds utilities here. */
+@source not "../components/download";
 @source not "../components/library";
+@source not "../components/library-web";
 @source not "../components/prefs/page-popover";
 @source not "../components/settings";
+@source not "../components/whats-new";
+@source not "../desktop/whats-new";
+@source not "../components/shortcut-sheet";
 @source not "../components/word-count";
 @source not "../tests/harness";
 
@@ -183,14 +189,18 @@ button[aria-pressed="mixed"]::after {
 
 /* Touch: menu items are 44px tall (spec §6.7); fine pointers keep 28px.
    No tooltips (the status pill replaces them) and no shortcut glyphs at
-   any width, phones and touch tablets alike (design pass §6). */
+   any width, phones and touch tablets alike (design pass §6), except for
+   the input that can use them (phones and tablets §5.10, M27, with
+   NEXT_PUBLIC_TABLET_INPUT=1; `lib/input-modality.ts`): tooltips while
+   the last pointer was a mouse or trackpad, glyphs once a hardware
+   keyboard has pressed ⌘, Ctrl or Alt. */
 @media (pointer: coarse) {
   [role="menu"] [role^="menuitem"] {
     min-height: 44px;
   }
 
-  [data-slot="tooltip-content"],
-  [data-slot="dropdown-menu-shortcut"] {
+  :root:not([data-pointer="mouse"]) [data-slot="tooltip-content"],
+  :root:not([data-hardware-keyboard]) [data-slot="dropdown-menu-shortcut"] {
     display: none;
   }
 }
