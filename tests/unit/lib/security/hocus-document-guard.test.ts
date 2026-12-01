@@ -143,6 +143,19 @@ describe("findDisallowedSchemaNames (B2)", () => {
     expect(findDisallowedSchemaNames(craft([], ["zzz"]))).toEqual(["zzz"]);
   });
 
+  it("refuses, in a share, names its schema floor doesn't know (P4.6)", () => {
+    const marks = craft(["paragraph"], ["textColor", "fontSize--abcd1234"]);
+    expect(findDisallowedSchemaNames(marks, 3, undefined, 1)).toEqual([
+      "textColor",
+      "fontSize",
+    ]);
+    expect(findDisallowedSchemaNames(marks, 3, undefined, 2)).toEqual([]);
+    // The floor never lets in a name the schema doesn't know.
+    expect(
+      findDisallowedSchemaNames(craft([], ["zzz"]), 3, undefined, 99),
+    ).toEqual(["zzz"]);
+  });
+
   describe("content directly in the editor fragment (I4)", () => {
     /** A server document holding a title, and a client synced to it. */
     function serverAndClient() {
@@ -342,6 +355,27 @@ describe("findDisallowedSchemaNames (B2)", () => {
       const logged = warn.mock.calls.map(String).join();
       expect(logged).toContain("ws_unknown_schema_name");
       expect(logged).not.toContain("ws_guardrail_rejected");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("holds share documents to the share floor, which knows today's names (P4.6)", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const guard = new DocumentGuard({
+        maxDocumentBytes: () => 1e9,
+        maxAwarenessStateBytes: 4096,
+      });
+      const share = "share:7f3a2c1e-9b4d-4e8f-a1b2-c3d4e5f6a7b8";
+      await expect(
+        guard.beforeHandleMessage(
+          payloadFor(share, craft(["paragraph"], ["textColor", "fontSize"])),
+        ),
+      ).resolves.toBeUndefined();
+      await expect(
+        guard.beforeHandleMessage(payloadFor(share, craft(["zzz"], []))),
+      ).rejects.toEqual(SCHEMA_REJECTED);
     } finally {
       warn.mockRestore();
     }

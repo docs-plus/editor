@@ -29,6 +29,8 @@ import {
   HOCUS_SYNC_MESSAGE_TYPES,
 } from "@/lib/security/hocus-frame";
 import { repairTabsArray } from "@/lib/security/tabs-doc-repair";
+import { isShareNamespace } from "@/lib/sharing/share-name";
+import { SHARE_SCHEMA_FLOOR } from "@/lib/sharing/share-schema";
 import { EDITOR_FRAGMENT_NAME } from "@/lib/yjs-mark-migration";
 
 /** Close code for an update that would push a document past its cap. */
@@ -242,11 +244,15 @@ function createRootResolver(
  * Known gap: element attribute keys and marks on inline atom nodes are not
  * checked. y-prosemirror stores no marks on elements, and Tiptap drops
  * unknown attributes.
+ *
+ * `floor`: a live share's schema floor (P4.6): names it doesn't know are
+ * reported too, so a newer client can't write what an older one can't read.
  */
 export function findDisallowedSchemaNames(
   update: Uint8Array,
   limit = 3,
   document?: Y.Doc,
+  floor?: number,
 ): string[] | null {
   const found: string[] = [];
   // A format run emits a start and an end item with the same key.
@@ -265,12 +271,12 @@ export function findDisallowedSchemaNames(
       if (content instanceof Y.ContentType) {
         if (
           content.type instanceof Y.XmlElement &&
-          !isAllowedNodeName(content.type.nodeName)
+          !isAllowedNodeName(content.type.nodeName, floor)
         )
           report(content.type.nodeName);
       } else if (
         content instanceof Y.ContentFormat &&
-        !isAllowedMarkKey(content.key)
+        !isAllowedMarkKey(content.key, floor)
       ) {
         report(markNameFromKey(content.key));
       }
@@ -386,7 +392,16 @@ export class DocumentGuard implements Extension {
     if (payload.byteLength <= EMPTY_UPDATE_BYTES) return;
     // Size first: arithmetic, and a delete-only update decodes to no structs.
     this.refuseOverCap(payload, update, document, documentName, requestHeaders);
-    const names = findDisallowedSchemaNames(payload, undefined, document);
+    // Share documents keep to the share floor's names (plan §6, P4.6).
+    const floor = isShareNamespace(documentName)
+      ? SHARE_SCHEMA_FLOOR
+      : undefined;
+    const names = findDisallowedSchemaNames(
+      payload,
+      undefined,
+      document,
+      floor,
+    );
     if (names === null || names.length > 0) {
       this.refuseSchema(requestHeaders, documentName, names);
     }

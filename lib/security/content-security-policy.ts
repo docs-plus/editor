@@ -28,6 +28,8 @@ interface ContentSecurityPolicyOptions {
   hocusUrl: string;
   /** Adds the GA4 hosts only when analytics is configured. */
   gaMeasurementId: string | null;
+  /** More `connect-src` origins (the `/s/` view's Hocus HTTP origin, P4.3). */
+  connectOrigins?: readonly string[];
 }
 
 /**
@@ -38,6 +40,7 @@ export function buildContentSecurityPolicy({
   nodeEnv,
   hocusUrl,
   gaMeasurementId,
+  connectOrigins = [],
 }: ContentSecurityPolicyOptions): string {
   const scriptSources = [
     "'self'",
@@ -52,6 +55,7 @@ export function buildContentSecurityPolicy({
     "'self'",
     hocusUrl,
     X_OEMBED_HOST,
+    ...connectOrigins,
     ...(gaMeasurementId ? GA_CONNECT_HOSTS : []),
   ];
 

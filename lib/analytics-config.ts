@@ -40,3 +40,11 @@ export const GA_MEASUREMENT_ID =
         process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID,
         process.env.NODE_ENV,
       );
+
+/**
+ * Paths that never load or report analytics: `/s/` share pages (P4.3; plan
+ * §5.4 "sends no analytics"), whose path holds a share id.
+ */
+export function isAnalyticsExcludedPath(pathname: string | null): boolean {
+  return pathname === "/s" || (pathname?.startsWith("/s/") ?? false);
+}

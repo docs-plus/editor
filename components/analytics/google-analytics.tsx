@@ -16,7 +16,10 @@ import {
   saveConsent,
   trackPageView,
 } from "@/lib/analytics";
-import { GA_MEASUREMENT_ID } from "@/lib/analytics-config";
+import {
+  GA_MEASUREMENT_ID,
+  isAnalyticsExcludedPath,
+} from "@/lib/analytics-config";
 
 type TagState = "idle" | "ask" | "loaded";
 
@@ -104,7 +107,13 @@ function GoogleAnalyticsTag() {
  * the literal check also drops the tag and the consent prompt from the
  * bundle (the layout's import keeps this client module in it).
  */
+/** No tag, consent prompt or page view on excluded paths (`/s/`, P4.3). */
+function GoogleAnalyticsOutsideShares() {
+  const pathname = usePathname();
+  return isAnalyticsExcludedPath(pathname) ? null : <GoogleAnalyticsTag />;
+}
+
 export const GoogleAnalytics =
   process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
     ? () => null
-    : GoogleAnalyticsTag;
+    : GoogleAnalyticsOutsideShares;

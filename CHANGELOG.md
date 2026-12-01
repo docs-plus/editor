@@ -9,6 +9,54 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Live shares keep to their schema floor (P4.6)
+
+#### Added
+
+- **Sharing:** a live share stays readable by its oldest allowed client.
+  `lib/schema-names.ts` records the client schema that first knows each
+  node and mark (`textColor` and `fontSize` since 2). Hocus refuses names
+  above the share floor in share documents, and the `/s/` view keeps its
+  editor inside the floor: actions above it are off, a paste drops marks
+  the floor doesn't know, and any other local change that would add one
+  is filtered (changes from Yjs always pass). Today's floor knows every
+  name, so nothing changes yet; this is what keeps an older desktop from
+  freezing when a newer web build ships a new mark.
+
+### Web share view `/s/[id]`, dark (P4.3, P4.3+)
+
+#### Added
+
+- **Sharing (dark):** the `/s/[id]` page for live shares, behind
+  `NEXT_PUBLIC_SHARES=1` (off in production, where `/s/` stays a 404).
+  The page loads nothing until the reader clicks: it shows a generic card
+  ("A live document on TinyDocy"), reads the link's secret once into
+  memory and strips it from the address bar and history. **Continue in
+  browser** derives the join token in the page (WebCrypto HKDF, S1) and
+  opens the one document over its own socket, never touching
+  `global-tabs` or storing the document; **Open in TinyDocy** hands the
+  link to the desktop app (hidden on iOS, iPadOS and Android; Copy link on
+  iOS in Safari). The view follows the share server's contract
+  (`share_unavailable` and `busy` retry with backoff, `view_only` reads
+  read-only, an ended share says why and turns read-only; a close the
+  server would repeat, `document_too_large` or `schema_rejected`, stops
+  syncing instead of reconnecting), disables toolbar actions above the
+  share's schema floor, and draws `asset:` images fetched with the token,
+  verified by hash and cached in IndexedDB (P4.3+; dropped after 14 days
+  unused, at most 200 images or 64 MiB, deleted by Delete offline copies
+  and by `NEXT_PUBLIC_OFFLINE_CACHE=0`). `/s/` sends
+  `Referrer-Policy: no-referrer`, `noindex` and `no-store`, loads no
+  analytics and stores no continue position or folds. Report
+  opens an email to the privacy contact until the report endpoint
+  (P4.2e) ships.
+
+#### Deploy
+
+- None while dark. To turn it on: build with `NEXT_PUBLIC_SHARES=1`, run
+  Hocus with `HOCUS_SHARES=on`, add the site's origin
+  (`https://tiny.docs.plus`) to `HOCUS_SHARE_ORIGINS` (the page reads
+  `/api/info` and images across origins), and route
+  `ws.tiny.docs.plus/api/*` to Hocus.
 ### Desktop: Version History… in the File and ⋯ menus
 
 #### Added

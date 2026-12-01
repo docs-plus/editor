@@ -958,3 +958,13 @@ macOS run
 Strip author names, e-mail addresses and `<xml>` metadata before committing.
 Biome skips this folder.
 
+## Sharing: the web `/s/` view (P4.3)
+
+Unit (`bun test`): `tests/unit/lib/sharing/share-web-tokens.test.ts` (WebCrypto HKDF against the frozen S1c vectors), `handoff.test.ts` (Open in app and Copy link per platform, the fragment strip, the deep link desktop main accepts), `server-info-client.test.ts`, `tests/unit/platform/share-doc-session.test.ts` (the server's client contract: `share_unavailable` and `busy` retry with backoff, `view_only` rejoins read-only, end reasons and `client_outdated` stop, a server close rejoins, `document_too_large` and `schema_rejected` stop for good, and the backoff resets only after 30 s synced), `tests/unit/lib/platform/web/share-blob-store.test.ts` (P4.3+ images: token in a header, SHA-256 verified, IndexedDB cache with expiry, an LRU cap by count and bytes and deletion, 404/410/offline, a streamed size cap, two requests at once), `tests/unit/editor-actions/schema-floor.test.ts` (the toolbar floor) and `tests/unit/components/share/share-copy.test.ts`.
+
+E2E: `tests/e2e/share-view.spec.ts` spawns its own Hocus with `HOCUS_SHARES=on` and `HOCUS_SHARE_ORIGINS` set to the app's origin, creates shares the way a client does (secrets in the test, hashes to the server), and needs a `next dev` started with `NEXT_PUBLIC_SHARES=1` (CI's e2e env sets it). It checks: a link preview gets the generic card with `no-referrer`, `noindex` and `no-store`, and no secret; before the click nothing connects and the fragment leaves the address bar and Next's router (a `router.refresh()` doesn't write it back; a reload says to use the link again); open, click, edit, and a second browser sees the edit, with tokens never in a URL and no `global-tabs` frame; a view link is read-only; stopping the share tells the reader and the document turns read-only; an edit link on a view-only share still reads.
+
+### Schema skew in a share (P4.6)
+
+`tests/unit/extensions/schema-floor-skew.test.ts` puts a newer editor (it knows `textColor` and `fontSize`) at share floor 1 and an older editor (it doesn't) on one Y.Doc: the toolbar turns colour and size off, and commands, stored marks and pastes write neither mark (a paste keeps its text), so the older editor never freezes; bold still syncs both ways, and a change from Yjs is never filtered. The control without a floor, which freezes the older editor, is `text-style-safety.test.ts`. `tests/unit/lib/schema-names-floor.test.ts` checks the name registry, and `hocus-document-guard.test.ts` the server refusing names above a share's floor. In `share-view.spec.ts`, a page whose `/api/info` reports floor 1 can't set a text colour by toolbar or command, and bold still works.
+

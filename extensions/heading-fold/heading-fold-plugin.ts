@@ -19,8 +19,8 @@ interface HeadingFoldState {
 }
 
 export interface HeadingFoldPluginOptions {
-  /** The `localStorage` key that holds this document's folds. */
-  storageKey: string;
+  /** The `localStorage` key that holds this document's folds; null: memory only. */
+  storageKey: string | null;
   initialFoldedIds: Set<string>;
   onFoldChange?: (foldedIds: Set<string>) => void;
 }
@@ -525,7 +525,7 @@ export function createHeadingFoldPlugin(
 
           if (foldChanged) {
             options.onFoldChange?.(foldedIds);
-            if (!currentState.skipPersist) {
+            if (!currentState.skipPersist && options.storageKey) {
               saveFoldedIds(options.storageKey, foldedIds);
             }
             prevFoldedIds = new Set(foldedIds);
