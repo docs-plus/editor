@@ -9,6 +9,39 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Smart chips: inserting them (LK2 part 2, chips 2 of 3)
+
+#### Added
+
+- **Insert as** (search-linking §4.2a, C4): with `NEXT_PUBLIC_DOC_CHIPS=1`,
+  the ⌘K picker's footer offers "Insert as: Chip | Link text" (Chip with
+  no selection, Link text over one; ⇧↵ inserts the other). Chip is
+  refused, with its reason shown, in the title, for a web address and for
+  a heading in another document. A chip is followed by a space in the same
+  undo step.
+- **Paste** (C5): a lone document link pasted with a collapsed selection
+  becomes a chip in two undo steps, so the first ⌘Z leaves a plain link;
+  the pill offers [Keep as Link]. Pasting over a selection keeps a link.
+- **Turn into Chip / Turn into Link** on a document link's or a chip's
+  card, and **Backspace or Delete** beside a chip removes it in one press;
+  each is announced ("Changed to chip: …", "Deleted link to …").
+- **Document schema 1** (C8): a no-op migration step marks documents that
+  may hold chips, so an older build opens them read-only (`doc_too_new`)
+  instead of losing chips it can't read.
+
+#### Fixed
+
+- The ⌘K picker's ⇥ no longer also moves focus to the popover's next
+  control.
+
+`NEXT_PUBLIC_DOC_CHIPS` defaults to off: nothing inserts a chip until it is
+`1` (desktop and the web library only; the sandbox has no chips).
+Editor chunk group: +2 B (the Download chunk's hash; ledger raised by
+2 B).
+
+**Deploy:** none. Older desktop builds open documents this build has
+opened read-only (schema 1).
+
 ### Smart chips: the node, its view and its card (LK2 part 2, chips 1 of 3)
 
 #### Added
