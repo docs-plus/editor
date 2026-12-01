@@ -522,7 +522,8 @@ describe("CORS and CSRF", () => {
     const rejected = logs.filter((line) =>
       line.includes("share_origin_rejected"),
     );
-    expect(rejected).toHaveLength(2);
+    // One line per address per window (Gate 4: one abuse line per episode).
+    expect(rejected).toHaveLength(1);
     for (const line of rejected) expect(line.length).toBeLessThan(400);
   });
 

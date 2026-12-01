@@ -248,6 +248,12 @@ export const SHARE_ALERT_THRESHOLDS = {
   failed_tokens: parseEnvInt(process.env.SHARE_ALERT_FAILED_TOKENS, 300, 0),
   bans: parseEnvInt(process.env.SHARE_ALERT_BANS, 10, 0),
   reports: parseEnvInt(process.env.SHARE_ALERT_REPORTS, 1, 0),
+  disk_low: parseEnvInt(process.env.SHARE_ALERT_DISK_LOW, 1, 0),
+  disk_check_failed: parseEnvInt(
+    process.env.SHARE_ALERT_DISK_CHECK_FAILED,
+    1,
+    0,
+  ),
 };
 
 /**
@@ -264,5 +270,75 @@ export const SHARE_ALERT_WEBHOOK_URL =
 export const SHARE_ENDED_POLL_SECONDS = parseEnvInt(
   process.env.SHARE_ENDED_POLL_SECONDS,
   10,
+  1,
+);
+
+/**
+ * Gate 4 hardening. A share connection holds a slot of
+ * `SHARE_WS_CONNECTIONS_PER_IP` from its first check until it is counted
+ * as connected or refused; a slot whose attempt never finishes is freed
+ * after this many seconds (soft cap).
+ */
+export const SHARE_WS_PENDING_SECONDS = parseEnvInt(
+  process.env.SHARE_WS_PENDING_SECONDS,
+  15,
+  1,
+);
+
+/**
+ * Refused share HTTP requests (429, refused origins) write one abuse line
+ * per address and event per this many seconds; the next line counts the
+ * ones left out.
+ */
+export const SHARE_ABUSE_LOG_WINDOW_SECONDS = parseEnvInt(
+  process.env.SHARE_ABUSE_LOG_WINDOW_SECONDS,
+  60,
+  1,
+);
+
+/**
+ * Throttle for share documents, apart from the sandbox's
+ * `HOCUS_THROTTLE_*`: connection attempts per IP per window before a ban.
+ * Twenty readers behind one address reconnecting after a restart (plus
+ * the busy ones retrying) must stay under it.
+ */
+export const SHARE_THROTTLE_MAX_ATTEMPTS = parseEnvInt(
+  process.env.SHARE_THROTTLE_MAX_ATTEMPTS,
+  120,
+  1,
+);
+
+export const SHARE_THROTTLE_WINDOW_SECONDS = parseEnvInt(
+  process.env.SHARE_THROTTLE_WINDOW_SECONDS,
+  60,
+  1,
+);
+
+export const SHARE_THROTTLE_BAN_MINUTES = parseEnvInt(
+  process.env.SHARE_THROTTLE_BAN_MINUTES,
+  5,
+  1,
+);
+
+/**
+ * Disk watch on the database's volume. Below `SHARE_DISK_MIN_FREE_BYTES`
+ * free, new shares are refused (`503 shares_full`; existing shares keep
+ * working); below `SHARE_DISK_WARN_FREE_PERCENT` the hourly alert fires.
+ */
+export const SHARE_DISK_MIN_FREE_BYTES = parseEnvInt(
+  process.env.SHARE_DISK_MIN_FREE_BYTES,
+  1024 * 1024 * 1024,
+  0,
+);
+
+export const SHARE_DISK_WARN_FREE_PERCENT = parseEnvInt(
+  process.env.SHARE_DISK_WARN_FREE_PERCENT,
+  10,
+  0,
+);
+
+export const SHARE_DISK_CHECK_SECONDS = parseEnvInt(
+  process.env.SHARE_DISK_CHECK_SECONDS,
+  60,
   1,
 );

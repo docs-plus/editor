@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { createHmac, randomBytes } from "node:crypto";
 
-import { logAbuseEvent } from "@/lib/security/abuse-log";
+import { createAbuseLogLimiter } from "@/lib/security/abuse-log-limiter";
 import { readJsonBody, withBusyRetry } from "@/lib/security/json-body";
 import {
   createSlidingWindowLimiter,
@@ -148,6 +148,10 @@ export type ShareHttpOptions = {
   assets?: ShareAssets | null;
   /** Counts events for the hourly operator alerts (`share-alerts`). */
   onMetric?: (metric: ShareAlertMetric) => void;
+  /** True while the disk watch says the volume is low: new shares are refused. */
+  isDiskLow?: () => boolean;
+  /** Refused requests log one line per address and event per window (60 s). */
+  abuseLogWindowMs?: number;
 };
 
 export type ShareHttp = {
@@ -384,6 +388,27 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
     now,
   });
   const metric = (name: ShareAlertMetric) => options.onMetric?.(name);
+  const abuseLog = createAbuseLogLimiter({
+    windowMs: options.abuseLogWindowMs ?? MINUTE_MS,
+    maxKeys: options.maxKeys,
+    now,
+  });
+  /**
+   * One line per address (IPv4 or /64) and event per window; a server-wide
+   * limit (`global`) gets one line per window whoever hits it.
+   */
+  const logRefusal = (
+    event: string,
+    ip: string,
+    payload: Record<string, unknown>,
+    { global = false } = {},
+  ) =>
+    abuseLog.log(
+      event,
+      global ? "global" : addressKeys(ip)[0],
+      { ip, ...payload },
+      { shared: global },
+    );
 
   function respond(
     request: Request,
@@ -431,8 +456,14 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
     decision: { retryAfterSeconds: number },
     ip: string,
     event: string,
+    { global = false } = {},
   ): Response {
-    logAbuseEvent(event, { ip, retry_after_s: decision.retryAfterSeconds });
+    logRefusal(
+      event,
+      ip,
+      { retry_after_s: decision.retryAfterSeconds },
+      { global },
+    );
     return respond(
       request,
       429,
@@ -470,8 +501,14 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
     { ownerCall = false } = {},
   ): Response | null {
     const at = now();
+    // A reset replaces its share (and deletes its document), so it takes
+    // no new space: only creates wait for the disk.
+    if (!ownerCall && options.isDiskLow?.()) {
+      logRefusal("share_create_refused", ip, { reason: "disk_low" });
+      return error(request, 503, "shares_full");
+    }
     if (countActiveShares(db, at, limits.expiryMs) >= limits.maxTotalShares) {
-      logAbuseEvent("share_create_refused", { ip, reason: "shares_full" });
+      logRefusal("share_create_refused", ip, { reason: "shares_full" });
       return error(request, 503, "shares_full");
     }
     const perIp = creationsPerIp.check(ip, { prefix48: !ownerCall });
@@ -480,7 +517,9 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
     }
     const global = creations.check("global");
     if (!global.allowed) {
-      return throttled(request, global, ip, "share_create_global_throttled");
+      return throttled(request, global, ip, "share_create_global_throttled", {
+        global: true,
+      });
     }
     return null;
   }
@@ -747,7 +786,9 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
     }
     const global = reportsGlobal.check("global");
     if (!global.allowed) {
-      return throttled(request, global, ip, "share_report_global_throttled");
+      return throttled(request, global, ip, "share_report_global_throttled", {
+        global: true,
+      });
     }
     const stored = withBusyRetry(() => {
       const share = getShare(db, shareId);
@@ -817,8 +858,7 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
       if (!isRead) {
         const origin = request.headers.get("origin");
         if (origin && !allowedOrigins.has(origin)) {
-          logAbuseEvent("share_origin_rejected", {
-            ip,
+          logRefusal("share_origin_rejected", ip, {
             origin: origin.slice(0, MAX_LOGGED_ORIGIN_CHARS),
           });
           return error(request, 403, "origin_not_allowed");
@@ -843,8 +883,7 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
             return await report(request, ip, route.shareId);
         }
       } catch (err) {
-        logAbuseEvent("share_http_failed", {
-          ip,
+        logRefusal("share_http_failed", ip, {
           route: route.kind,
           error: err instanceof Error ? err.message : "unknown_error",
         });

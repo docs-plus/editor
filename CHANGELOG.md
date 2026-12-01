@@ -9,6 +9,51 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Sharing: Gate 4 hardening (dark)
+
+#### Changed
+
+- **Soft per-IP cap on share connections:** an attach holds a slot of
+  `SHARE_WS_CONNECTIONS_PER_IP` from its first check, so concurrent
+  attaches can no longer overshoot it; a slot whose attempt never finishes
+  is freed after `SHARE_WS_PENDING_SECONDS` (15).
+- **One abuse line per refusal episode:** refused share HTTP requests
+  (429, refused origins, errors) log once per address and event per
+  `SHARE_ABUSE_LOG_WINDOW_SECONDS` (60), with a count of the rest.
+- **Disk watch:** below `SHARE_DISK_MIN_FREE_BYTES` (1 GiB) free on the
+  database volume, new shares answer `503 shares_full`; below
+  `SHARE_DISK_WARN_FREE_PERCENT` (10%) the hourly alert fires
+  (`SHARE_ALERT_DISK_LOW`). Checked every `SHARE_DISK_CHECK_SECONDS` (60).
+- **Throttle allowance for shares:** with sharing on, share documents get
+  their own Throttle (`SHARE_THROTTLE_MAX_ATTEMPTS` 120 per
+  `SHARE_THROTTLE_WINDOW_SECONDS` 60, `SHARE_THROTTLE_BAN_MINUTES` 5), so
+  20 readers behind one address reconnecting after a restart aren't
+  banned, and a share ban never reaches the sandbox. Ban log lines now
+  carry `scope` (`sandbox` or `shares`).
+
+- **Abuse lines are bounded:** a key quiet for a whole window is
+  forgotten after one summary line (`summary: true`, `suppressed`; for a
+  shared key such as `global` or `overflow`, only `key`, never a caller's
+  address), so
+  addresses that stop never fill the table and push new ones into
+  `overflow`.
+- **Share connection slots** count per IPv4 address and per IPv6 /64.
+- **Numeric env values must be plain digits** (every `parseEnvInt` limit,
+  sandbox ones too): `1G` used to read as 1; now it logs
+  `env_int_invalid` and keeps the default, as does a value too large to
+  hold exactly. A failing disk check logs once
+  per window and counts in `SHARE_ALERT_DISK_CHECK_FAILED`.
+
+#### Deploy
+
+None while `HOCUS_SHARES` is off (production); nothing changes for the
+sandbox Throttle then. The production env (`ecosystem.config.cjs`) uses
+plain digits, so the stricter number parsing changes nothing there. **After
+the first deploy, search the PM2 logs for `env_int_invalid`**
+(`bunx pm2@6.0.14 logs --nostream --lines 2000 | grep env_int_invalid`): a
+`.env*` file on the host that the repo can't see may hold a value such as
+`1G`, which now falls back to its default instead of being cut to 1.
+
 ### Sharing P4.2e: abuse reports, `share-admin`, alerts (dark)
 
 #### Added
