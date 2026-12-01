@@ -394,6 +394,11 @@ async function startPackaged(
     describe: title.describeDoc,
     // References follow each stored state, at open and compaction (§3.4).
     onStoredState: refs.recountStoredStates(blobs),
+    // A joined document syncs before it may be seeded (P4.5).
+    awaitsFirstSync: async (docId) => {
+      const state = await bridge.invoke("share.state", { docId });
+      return state.ok && state.value?.status === "joining";
+    },
   });
   const renameHere = renameThroughSession(session, title.setTitleText);
   const offRename = answerRenameRequests(bridge, renameHere);

@@ -36,6 +36,7 @@ import type {
 import type { SafeFields } from "./diagnostics";
 import { errorCodeOf, type StorageCall } from "./doc-handlers";
 import { parseIdentityJson, validIdentity } from "./identity-handlers";
+import type { JoinTarget } from "./join-link";
 import { FixedWindowLimiter } from "./rate-limit";
 import type { OpenDocRegistry } from "./registry";
 import type { ShareServiceMain } from "./share-service";
@@ -194,6 +195,59 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
     const left = await deps.service.stopSyncingHere(docId);
     if (left.ok) deps.notifyStopped?.(docId);
   };
+
+  /** One join per share at a time (#333 review). */
+  const joining = new Map<string, Promise<IpcResult<{ docId: string }>>>();
+
+  async function joinOnce(
+    windowId: number,
+    target: Extract<JoinTarget, { kind: "join" }>,
+  ): Promise<IpcResult<{ docId: string }>> {
+    return settle(async () => {
+      // Already here (joined or shared before): open it, even offline,
+      // and out of Trash. A link whose secret isn't the stored one is not
+      // this share's link.
+      const held = await deps.service.heldShare(target);
+      if (held.kind === "mismatch") {
+        await deps.askPrompt?.(windowId, {
+          message: "TinyDocy can't open this link.",
+          detail:
+            "It doesn't match the live document you already have. Ask for a new link.",
+          buttons: ["OK"],
+        });
+        return fail("invalid_argument");
+      }
+      if (held.kind === "held") {
+        if (held.trashed) await deps.call("restoreDoc", { id: held.docId });
+        return ok({ docId: held.docId });
+      }
+      const choice = await deps.askPrompt?.(windowId, {
+        message: "Join this live document?",
+        detail:
+          target.role === "edit"
+            ? "Anyone with the link can edit it, and your changes sync to everyone who has it. Names aren't verified. A copy is kept on this computer."
+            : "You can read it as it changes. Ask for an edit link to make changes. A copy is kept on this computer.",
+        buttons: ["Join", "Cancel"],
+        defaultId: 0,
+      });
+      if (choice !== 0) return fail("cancelled");
+      const joined = await deps.service.join(target);
+      if (!joined.ok) {
+        await deps.askPrompt?.(windowId, {
+          message: "TinyDocy couldn't join this document.",
+          detail:
+            joined.code === "not_found" || joined.code === "sharing_stopped"
+              ? "This live document doesn't exist anymore. Ask for a new link."
+              : joined.code === "offline" || joined.code === "captive"
+                ? "Connect to the internet, then open the link again."
+                : "Try opening the link again in a moment.",
+          buttons: ["OK"],
+        });
+        return fail(joined.code);
+      }
+      return ok({ docId: joined.value.docId });
+    });
+  }
 
   async function decide(
     windowId: number,
@@ -430,17 +484,19 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
 
     state: byDoc(async (docId): Promise<IpcResult<ShareStateValue>> => {
       const row = await deps.call("getRemote", { docId });
-      return ok(
-        row
-          ? {
-              shareId: row.shareId,
-              role: row.role,
-              owner: row.owner,
-              status: row.status,
-              statusReason: row.statusReason,
-            }
-          : null,
-      );
+      if (!row) return ok(null);
+      // Joined but never received content: it syncs before it may seed.
+      const joining =
+        !row.owner &&
+        (row.status === "live" || row.status === "view_only") &&
+        (await deps.call("shareSize", { docId })).docBytes === 0;
+      return ok({
+        shareId: row.shareId,
+        role: row.role,
+        owner: row.owner,
+        status: joining ? "joining" : row.status,
+        statusReason: row.statusReason,
+      });
     }),
 
     links: byDoc(async (docId) =>
@@ -522,6 +578,41 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
         until: (deps.now?.() ?? Date.now()) + ANSWER_TTL_MS,
       });
       return result;
+    },
+
+    /**
+     * Join (P4.5; plan §5.4): a link from outside (`tinydocy://`) or Open
+     * Link…. A document this library already has opens at once. Otherwise
+     * the person confirms in a native dialog first, then main checks the
+     * link against the server and records it. A refused link (another
+     * server, a newer build, a truncated one, a share that ended) is
+     * explained in the same dialog; nothing is created.
+     */
+    async join(
+      windowId: number,
+      target: JoinTarget,
+    ): Promise<IpcResult<{ docId: string }>> {
+      if (!deps.enabled) return fail("shares_off");
+      if (limiter.take(windowId) !== "ok") return fail("rate_limited");
+      if (target.kind === "refused") {
+        await deps.askPrompt?.(windowId, {
+          message: "TinyDocy can't open this link.",
+          detail: target.message,
+          buttons: ["OK"],
+        });
+        return fail("invalid_argument");
+      }
+      // The same share asked twice while the first is running (a double
+      // click, a link opened twice): one question, one document.
+      const running = joining.get(target.shareId);
+      if (running) return running;
+      const work = joinOnce(windowId, target);
+      joining.set(target.shareId, work);
+      try {
+        return await work;
+      } finally {
+        joining.delete(target.shareId);
+      }
     },
 
     /**

@@ -9,6 +9,39 @@ since the previous tag.
 
 ## [Unreleased]
 
+### P4.5 join a shared document on desktop
+
+#### Added
+
+- **Desktop sharing** (still off unless main runs with `TINYDOCY_SHARING=1`).
+  - **Join** (plan §5.4): a `tinydocy://open?…` link from the OS, or a
+    share link (`https://tiny.docs.plus/s/<id>#e=…`) or deep link pasted
+    into **File › Open Link…**. Main parses it (only this build's server,
+    a whole link, a known fragment), asks "Join this live document?" in
+    a native dialog, checks the share with the server using a token
+    derived from the link's secret, seals the secret, and opens a new
+    document that syncs. A view link, or a share made view-only, joins
+    view-only. A link to a share this library already holds opens that
+    document without asking, offline too, and out of Trash; its secret
+    must match the stored one. The same share asked twice at once asks
+    once and opens one document. Refused links and failed joins are
+    explained in the same dialog; nothing is created.
+  - **One server and link host** (`desktop/main/share-endpoint.ts`):
+    sharing and joining use a known pair (`wss://ws.tiny.docs.plus` with
+    `tiny.docs.plus`); with any other sync server they stay off, so a
+    link's token never goes elsewhere. Test builds may pair a local `ws:`
+    server through `TINYDOCY_SHARE_LINK_HOST`.
+  - A joined document starts as **Joining** and is never seeded with a
+    title of its own before its first sync; once it stops joining for any
+    reason (synced, cancelled, kept as Local, stopped) it may be.
+- **Tests:** the link parser, the service join against the real share
+  API (secrets sealed, never logged or sent), the handler flow
+  (confirm, Cancel, already here, refusals, rate limit), the first-sync
+  gate in `local-session`, the File menu item, and an Electron spec
+  joining from Open Link… and from `tinydocy://`.
+
+**Deploy:** none (desktop only, off by default).
+
 ### Comments: highlights only near the viewport (P4.10 typing gate)
 
 #### Changed

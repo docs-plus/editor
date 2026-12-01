@@ -32,6 +32,8 @@
  *   asks for Keychain access (a dialog a hidden run can't answer).
  * - `TINYDOCY_NOTES_VERSIONS_TEST`: a JSON list of versions to treat as
  *   having bundled notes, for the What's New pill (OB3).
+ * - `TINYDOCY_SHARE_LINK_HOST`: the link host paired with a local sync
+ *   server, so sharing can run against it (`share-endpoint.ts`).
  */
 declare const __TINYDOCY_TEST_HOOKS__: boolean | undefined;
 
@@ -51,6 +53,7 @@ export type TestHooks = {
   onboardingOff: boolean;
   testSecrets: boolean;
   notesVersions: string[] | undefined;
+  shareLinkHost: string | undefined;
 };
 
 export const testHooks: TestHooks | null =
@@ -79,6 +82,7 @@ export const testHooks: TestHooks | null =
           ? (JSON.parse(process.env.TINYDOCY_NOTES_VERSIONS_TEST) as string[])
           : undefined,
         testSecrets: process.env.TINYDOCY_TEST_SECRETS === "1",
+        shareLinkHost: process.env.TINYDOCY_SHARE_LINK_HOST || undefined,
       }
     : null;
 

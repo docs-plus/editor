@@ -31,7 +31,11 @@ import type {
 } from "@/desktop/shared/ipc-contract";
 import { isRemoteOrigin } from "@/lib/platform/local-session";
 import type { SyncAttachment } from "@/lib/platform/sync-attachment";
-import { type SyncState, syncStateFromRemote } from "@/lib/sync/doc-sync-state";
+import {
+  JOINING,
+  type SyncState,
+  syncStateFromRemote,
+} from "@/lib/sync/doc-sync-state";
 import { type DriverClock, SyncDriver } from "@/lib/sync/sync-driver";
 
 /** How long the first upload may take before the share is given up. */
@@ -167,10 +171,14 @@ export async function openLive(
     return null;
   const row = stored.value;
   return new SyncDriver({
-    initial: syncStateFromRemote({
-      status: row.status,
-      statusReason: row.statusReason,
-    }),
+    // A join that hasn't received content starts as Joining (P4.5).
+    initial:
+      row.status === "joining"
+        ? JOINING
+        : syncStateFromRemote({
+            status: row.status,
+            statusReason: row.statusReason,
+          }),
     clock: deps.clock,
     random: deps.random,
     onState,
@@ -233,6 +241,24 @@ export function trackOfflineEdits(
     },
     stop: () => doc.off("update", onUpdate),
   };
+}
+
+/** Still waiting for a join's first sync (Joining, or paused before it). */
+function isJoining(state: SyncState): boolean {
+  return (
+    state.kind === "joining" ||
+    (state.kind === "paused" && state.joining === true)
+  );
+}
+
+/**
+ * A join's first sync is over (P4.5, #333 review): it synced, or the
+ * document stopped being a share (Cancel join, Keep as Local, the share
+ * ended). Either way the document may be seeded now, so the window marks
+ * it synced and it never stays unseedable.
+ */
+export function leftJoining(previous: SyncState, next: SyncState): boolean {
+  return isJoining(previous) && !isJoining(next);
 }
 
 /**

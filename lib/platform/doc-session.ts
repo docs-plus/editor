@@ -123,4 +123,6 @@ export interface DocSession {
    * itself (a newer schema) always wins over this one.
    */
   setReadOnly?(docId: string, reason: "view_only" | null): void;
+  /** (Live, P4.5) A joined document's first sync arrived: it may be seeded. */
+  markSynced?(docId: string): void;
 }

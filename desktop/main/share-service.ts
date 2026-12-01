@@ -30,6 +30,8 @@
  *
  * Electron-free: `fetch`, storage, the sealer and the clock are injected.
  */
+import { timingSafeEqual } from "node:crypto";
+
 import type {
   ShareErrorCode,
   ShareLink,
@@ -37,7 +39,7 @@ import type {
   ShareResult,
   ShareServerInfo,
 } from "@/lib/platform/share-service";
-import { formatLinkFragment } from "@/lib/sharing/link";
+import { formatLinkFragment, isLinkSecret } from "@/lib/sharing/link";
 import { isShareId, shareDocumentName } from "@/lib/sharing/share-name";
 
 import type { SafeFields } from "./diagnostics";
@@ -610,9 +612,125 @@ export function createShareService(deps: ShareServiceDeps) {
     return ok(null);
   }
 
+  /**
+   * Join (P4.5; plan §5.4 "Joining"): a share this library already has
+   * opens that document; otherwise the link's token is checked against
+   * the share's status, then a new document records it with the link's
+   * own secret only, sealed (an edit link keeps `e`, a view link only
+   * `v`). It syncs from the server on first open (`joining`). Never a
+   * pending or ended share.
+   */
+  async function join(link: {
+    shareId: string;
+    role: "edit" | "view";
+    secret: string;
+  }): Promise<ShareResult<{ docId: string; existing: boolean }>> {
+    if (!isShareId(link.shareId) || !isLinkSecret(link.role, link.secret))
+      return fail("not_found");
+    const held = await heldShare(link);
+    if (held.kind === "mismatch") return fail("forbidden");
+    if (held.kind === "held") return ok({ docId: held.docId, existing: true });
+    const key = `join:${link.shareId}`;
+    if (busy.has(key)) return fail("forbidden");
+    busy.add(key);
+    try {
+      const secret = new Uint8Array(Buffer.from(link.secret, "base64url"));
+      const token =
+        link.role === "edit" ? authEditFrom(secret) : authViewFrom(secret);
+      const status = await request(
+        "GET",
+        `/api/shares/${link.shareId}/status`,
+        { token },
+      );
+      if (!status.ok) return status;
+      if (status.value.status === "ended") return fail("sharing_stopped");
+      if (status.value.status !== "committed") return fail("not_found");
+      const sealed = deps.sealer.seal(secret);
+      const created = await deps.call("createDoc", {});
+      try {
+        await deps.call("putRemote", {
+          docId: created.id,
+          server: deps.server,
+          shareId: link.shareId,
+          role: link.role,
+          status:
+            link.role === "view" || status.value.view_only === true
+              ? "view_only"
+              : "live",
+          statusReason: null,
+          secrets:
+            link.role === "edit"
+              ? { edit: sealed, view: null, owner: null }
+              : { edit: null, view: sealed, owner: null },
+        });
+      } catch {
+        // Not recorded: the empty document goes too.
+        await deps.call("trashDoc", { id: created.id }).catch(() => 0);
+        await deps.call("purgeDoc", { id: created.id }).catch(() => 0);
+        return fail("server_error");
+      }
+      log("share_joined");
+      return ok({ docId: created.id, existing: false });
+    } finally {
+      busy.delete(key);
+    }
+  }
+
+  /**
+   * Whether this library already holds the link's share (#333 review). It
+   * counts only if the link's secret is the one stored for it: an edit
+   * link matches the stored edit secret, or the view secret a view-only
+   * join keeps; a view link matches the stored view secret, or the one
+   * the edit secret derives. Compared in constant time.
+   */
+  async function heldShare(link: {
+    shareId: string;
+    role: "edit" | "view";
+    secret: string;
+  }): Promise<
+    | { kind: "none" }
+    | { kind: "mismatch" }
+    | { kind: "held"; docId: string; trashed: boolean }
+  > {
+    if (!isShareId(link.shareId) || !isLinkSecret(link.role, link.secret))
+      return { kind: "none" };
+    const found = await deps.call("findRemote", {
+      server: deps.server,
+      shareId: link.shareId,
+    });
+    if (!found) return { kind: "none" };
+    let stored: Awaited<ReturnType<typeof storedKeys>>;
+    try {
+      stored = await storedKeys(found.docId);
+    } catch {
+      // Sealed secrets that can't be opened here prove nothing.
+      return { kind: "mismatch" };
+    }
+    const given = new Uint8Array(Buffer.from(link.secret, "base64url"));
+    const same = (stored: Uint8Array | null, value: Uint8Array) =>
+      stored !== null &&
+      stored.length === value.length &&
+      timingSafeEqual(stored, value);
+    const e = stored?.e ?? null;
+    const view = stored?.view ?? (e ? viewFrom(e) : null);
+    // An edit link: the stored edit secret, or (a view-only join keeps no
+    // edit secret) the view secret it derives.
+    const ok =
+      link.role === "edit"
+        ? e
+          ? same(e, given)
+          : same(view, viewFrom(given))
+        : same(view, given);
+    return ok
+      ? { kind: "held", docId: found.docId, trashed: found.trashed }
+      : { kind: "mismatch" };
+  }
+
   return {
+    heldShare,
     info,
     begin,
+    join,
     commit,
     cancel,
     recoverPending,

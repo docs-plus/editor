@@ -187,16 +187,25 @@ export function getRemote(db: SqliteDriver, docId: string): RemoteRow | null {
   return row ? toRow(row) : null;
 }
 
-/** The document holding a share, for "joining a document you already have". */
+/**
+ * The document holding a share, for "joining a document you already have",
+ * and whether it is in Trash (a join puts it back, #333 review).
+ */
 export function findRemote(
   db: SqliteDriver,
   server: string,
   shareId: string,
-): string | null {
+): { docId: string; trashed: boolean } | null {
   const row = db
-    .prepare("SELECT doc_id FROM remotes WHERE server = ? AND share_id = ?")
+    .prepare(
+      `SELECT r.doc_id AS doc_id, d.trashed_at AS trashed_at
+         FROM remotes r JOIN docs d ON d.id = r.doc_id
+        WHERE r.server = ? AND r.share_id = ?`,
+    )
     .get(server, shareId);
-  return row ? String(row.doc_id) : null;
+  return row
+    ? { docId: String(row.doc_id), trashed: row.trashed_at !== null }
+    : null;
 }
 
 /** Every remote, without secrets (the sidebar's Live marker, `is:live`). */

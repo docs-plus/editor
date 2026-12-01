@@ -64,6 +64,7 @@ import { createFileOps } from "./file-ops";
 import { electronFileOpsDeps } from "./file-ops-electron";
 import { createIndexFanout } from "./index-fanout";
 import { installIpc } from "./ipc";
+import { fromDeepLink } from "./join-link";
 import { type LaunchIntent, parseLaunchArgs, userArgs } from "./launch-args";
 import { AppMenu } from "./menu";
 import { menuTarget } from "./menu-target";
@@ -79,6 +80,7 @@ import { createSealer } from "./secret-sealer";
 import { hardenSession, openExternally } from "./session-hardening";
 import { createSettingsServices } from "./settings-services";
 import { SettingsWindow } from "./settings-window";
+import { resolveShareEndpoint } from "./share-endpoint";
 import { ConsentBroker, createShareHandlers } from "./share-handlers";
 import { createShareService } from "./share-service";
 import { installSpellcheckGuard } from "./spellcheck";
@@ -129,7 +131,16 @@ const SYNC_URL = process.env.TINYDOCY_SYNC_URL ?? "ws://127.0.0.1:1234";
  * Live sharing (P4.4a) lands dark: off unless `TINYDOCY_SHARING=1`, until
  * the upload (P4.4b, d) completes the flow.
  */
-const SHARING = process.env.TINYDOCY_SHARING === "1";
+const SHARING_FLAG = process.env.TINYDOCY_SHARING === "1";
+/**
+ * The server and link host sharing uses, as one pair (#333 review): with
+ * none, Share and Join stay off even with the flag on.
+ */
+const SHARE_ENDPOINT = resolveShareEndpoint(SYNC_URL, {
+  testBuild: testHooks !== null,
+  testLinkHost: testHooks?.shareLinkHost,
+});
+const SHARING = SHARING_FLAG && SHARE_ENDPOINT !== null;
 const RUNTIME_STYLE_HASHES: string[] = JSON.parse(
   process.env.TINYDOCY_RUNTIME_STYLE_HASHES ?? "[]",
 );
@@ -419,6 +430,7 @@ function start(): void {
     },
     updateReady: () => updates?.ready() ?? false,
     openWhatsNew: () => whatsNewWindow.open(),
+    sharing: SHARING,
   });
 
   const files = createFileOps(
@@ -441,8 +453,9 @@ function start(): void {
     fetch: (url, init) => net.fetch(url, init),
     call: storage.call,
     sealer,
-    server: SYNC_URL,
-    linkHost: DEFAULT_SHARE_HOST,
+    // Unused while sharing is off (no complete pair): every call is refused.
+    server: SHARE_ENDPOINT?.server ?? SYNC_URL,
+    linkHost: SHARE_ENDPOINT?.linkHost ?? DEFAULT_SHARE_HOST,
     schema: SHARE_CLIENT_SCHEMA,
     log: (event, fields) => diagnostics.log(event, fields),
   });
@@ -491,6 +504,7 @@ function start(): void {
     remoteImages: remoteImageGrants,
     exemptAuthority: testHooks?.remoteImagesAllowHost,
     sharing,
+    shareHost: SHARE_ENDPOINT?.linkHost,
     beforeLibrary: (windowId, channel, args) =>
       sharing.handlers.beforeLibrary(windowId, channel, args),
     files,
@@ -704,6 +718,15 @@ function start(): void {
         windows.focus(window.id);
         await files.offer(window.id, [intent.path]);
         window.webContents.send("import.requested", {});
+      } else if (intent.kind === "openShare" && SHARING) {
+        // Join (P4.5): confirm, check the link, record it, then open it.
+        const window = windows.latest() ?? windows.create(null);
+        windows.focus(window.id);
+        const joined = await sharing.handlers.join(
+          window.id,
+          fromDeepLink(intent.link),
+        );
+        if (joined.ok) await openDoc(joined.value.docId);
       } else focusOrCreate();
     }
   };
@@ -728,7 +751,11 @@ function start(): void {
       pending.push({ args, cwd });
       return { accepted: 0, routed: Promise.resolve() };
     }
-    const { intents, refused } = parseLaunchArgs(args, { cwd, isFile });
+    const { intents, refused } = parseLaunchArgs(args, {
+      cwd,
+      isFile,
+      shareHost: SHARE_ENDPOINT?.linkHost,
+    });
     if (refused > 0) diagnostics.log("argv_refused", { count: refused });
     diagnostics.log("argv_accepted", { count: intents.length });
     return {
@@ -790,6 +817,9 @@ function start(): void {
 
   app.whenReady().then(async () => {
     diagnostics.log("app_ready");
+    // The flag is on but sharing has no server and link host to pair.
+    if (SHARING_FLAG && !SHARE_ENDPOINT)
+      diagnostics.log("share_endpoint_missing");
     installAppProtocol({
       rendererDir: join(appPath, "renderer"),
       assetsDir: join(libraryDir(), ASSETS_DIR),

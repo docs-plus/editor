@@ -36,7 +36,12 @@ import {
 
 const EDITOR = '.tiptap[contenteditable="true"]';
 const RESULTS = join(ROOT, "test-results-electron");
-const SHARING = { TINYDOCY_SHARING: "1", TINYDOCY_TEST_SECRETS: "1" };
+const SHARING = {
+  TINYDOCY_SHARING: "1",
+  TINYDOCY_TEST_SECRETS: "1",
+  // Pairs the local test server with the link host (share-endpoint.ts).
+  TINYDOCY_SHARE_LINK_HOST: "tiny.docs.plus",
+};
 
 type Result = { ok: boolean; value?: unknown; error?: { code: string } };
 
@@ -137,6 +142,23 @@ test("sharing is off unless main runs with TINYDOCY_SHARING=1", async () => {
     ok: false,
     error: { code: "shares_off" },
   });
+});
+
+test("the flag alone doesn't turn sharing on: no paired server and link host, no Share or Join", async () => {
+  current = await launch({
+    userData: newUserData(),
+    env: { TINYDOCY_SHARING: "1", TINYDOCY_TEST_SECRETS: "1" },
+  });
+  const { page, docId } = await titledDocument(current, "Unpaired");
+  for (const [channel, args] of [
+    ["share.info", {}],
+    ["share.start", { docId }],
+    ["share.join", { url: `https://tiny.docs.plus/s/${docId}#e=x` }],
+  ] as const)
+    expect(await invoke(page, channel, args)).toMatchObject({
+      ok: false,
+      error: { code: "shares_off" },
+    });
 });
 
 test("Cancel publishes nothing; Share asks for a name, moves it and creates a pending share", async () => {

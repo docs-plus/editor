@@ -31,6 +31,7 @@ function shell() {
       newDocument: () => calls.push("new"),
       quickOpen: () => calls.push("quickOpen"),
       importFiles: () => calls.push("import"),
+      openLink: () => calls.push("openLink"),
       toggleSidebar: () => calls.push("sidebar"),
     },
   };
@@ -66,7 +67,14 @@ describe("menu intents", () => {
     chrome.runMenuIntent("quickOpen", intents);
     chrome.runMenuIntent("sidebar.toggle", intents);
     chrome.runMenuIntent("import", intents);
-    expect(calls).toEqual(["new", "quickOpen", "sidebar", "import"]);
+    chrome.runMenuIntent("openLink", intents);
+    expect(calls).toEqual([
+      "new",
+      "quickOpen",
+      "sidebar",
+      "import",
+      "openLink",
+    ]);
   });
 
   it("View › Font sets the font through the page write path", async () => {

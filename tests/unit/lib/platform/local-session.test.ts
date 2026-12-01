@@ -131,6 +131,68 @@ describe("local-session open", () => {
     expect(handle.doc.getText("t").toString()).toBe("stored");
   });
 
+  it("a joined document awaiting its first sync opens ready, not authoritative, until markSynced (P4.5)", async () => {
+    library.createDoc(DOC, 0);
+    const asked: string[] = [];
+    const { session } = makeSession({
+      awaitsFirstSync: async (docId) => {
+        asked.push(docId);
+        return true;
+      },
+    });
+    const handle = session.open(DOC);
+    await settle();
+    expect(asked).toEqual([DOC]);
+    // Editable (edits are kept), but nothing may seed the empty document.
+    expect(handle.getState()).toMatchObject({
+      ready: true,
+      authoritative: false,
+    });
+    session.markSynced?.(DOC);
+    expect(handle.getState()).toMatchObject({
+      ready: true,
+      authoritative: true,
+    });
+    // Unknown or closed documents are ignored.
+    session.markSynced?.("other");
+  });
+
+  it("a failing first-sync check opens as usual", async () => {
+    library.createDoc(DOC, 0);
+    const { session } = makeSession({
+      awaitsFirstSync: async () => {
+        throw new Error("bridge gone");
+      },
+    });
+    const handle = session.open(DOC);
+    await settle();
+    expect(handle.getState()).toMatchObject({
+      ready: true,
+      authoritative: true,
+    });
+  });
+
+  it("markSynced before hydrate finishes counts once it is ready", async () => {
+    library.createDoc(DOC, 0);
+    let answer: (value: boolean) => void = () => undefined;
+    const { session } = makeSession({
+      awaitsFirstSync: () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    const handle = session.open(DOC);
+    await settle();
+    session.markSynced?.(DOC);
+    expect(handle.getState().ready).toBe(false);
+    answer(true);
+    await settle();
+    expect(handle.getState()).toMatchObject({
+      ready: true,
+      authoritative: true,
+    });
+  });
+
   it("keeps the same state object until something changes", async () => {
     const { session } = makeSession();
     const handle = session.open(DOC);

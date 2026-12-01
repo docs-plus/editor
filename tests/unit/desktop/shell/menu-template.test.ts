@@ -24,6 +24,7 @@ function build(
   platform: MenuPlatform,
   state: MenuState = {},
   updateReady = false,
+  sharing = false,
 ) {
   const sent: MenuIntent[] = [];
   const opened: string[] = [];
@@ -43,6 +44,7 @@ function build(
     checkForUpdates: () => opened.push("update.check"),
     restartToUpdate: () => opened.push("update.restart"),
     updateReady,
+    sharing,
   });
   return { template, sent, opened, windows: () => windows };
 }
@@ -116,6 +118,7 @@ describe("updates (P3.3, UX §2.4, §5.7)", () => {
       expect(help).toEqual([
         "help.open",
         "help.whatsNew",
+        "shortcuts.open",
         "separator",
         "help.report",
         "separator",
@@ -375,6 +378,25 @@ describe("state (app.menuState)", () => {
   });
 });
 
+describe("File › Open Link… (P4.5)", () => {
+  test("shows only while live sharing is on, after Import", () => {
+    for (const platform of ["darwin", "win32", "linux"] as const) {
+      expect(byId(build(platform).template, "openLink")).toBeUndefined();
+      const file = build(platform, {}, false, true).template.find(
+        (item) => item.label === "File",
+      );
+      const ids = ((file?.submenu ?? []) as Item[]).map((item) => item.id);
+      expect(ids.indexOf("openLink")).toBe(ids.indexOf("import") + 1);
+    }
+  });
+
+  test("sends its intent; the window runs it", () => {
+    const menu = build("linux", {}, false, true);
+    click(byId(menu.template, "openLink"));
+    expect(menu.sent).toEqual(["openLink"]);
+  });
+});
+
 describe("items main runs itself", () => {
   test("New Window, Help, What's New and Report open without an intent", () => {
     const menu = build("darwin");
@@ -409,7 +431,12 @@ describe("items main runs itself", () => {
   });
 
   test("every intent the menu sends is in the contract", () => {
-    const menu = build("darwin", { hasDoc: true, canImport: true });
+    const menu = build(
+      "darwin",
+      { hasDoc: true, canImport: true },
+      false,
+      true,
+    );
     for (const item of flatten(menu.template)) click(item);
     for (const intent of menu.sent) expect(MENU_INTENTS).toContain(intent);
     expect(new Set(menu.sent)).toEqual(new Set(MENU_INTENTS));

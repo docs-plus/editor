@@ -55,6 +55,8 @@ export type MenuDeps = {
   /** Restart to Update… (P3.3, UX §5.7), shown once an update is ready. */
   restartToUpdate: () => void;
   updateReady: boolean;
+  /** Live sharing is on in this build (P4.5): File › Open Link… shows. */
+  sharing?: boolean;
 };
 
 const WIDTH_LABELS: Record<MenuPageWidth, string> = {
@@ -176,6 +178,7 @@ export function buildMenuTemplate(
         ...key("import"),
         enabled: state.canImport === true,
       }),
+      ...(deps.sharing ? [item("Open Link…", "openLink")] : []),
       separator,
       // P4.8: the document on screen's versions.
       item(mac ? "Version History…" : "Version history…", "doc.versions", {

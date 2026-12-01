@@ -990,7 +990,15 @@ export type ShareStateValue = {
   shareId: string;
   role: "edit" | "view";
   owner: boolean;
-  status: "pending" | "live" | "paused" | "view_only" | "ended" | "removed";
+  /** `joining`: joined, but no content arrived yet (it may not seed). */
+  status:
+    | "pending"
+    | "joining"
+    | "live"
+    | "paused"
+    | "view_only"
+    | "ended"
+    | "removed";
   statusReason: string | null;
 } | null;
 
@@ -1060,6 +1068,15 @@ const shareCalls = {
   "share.viewOnly": { req: shareDoc, res: null },
   "share.stop": { req: shareDoc, res: null },
   "share.stopSyncing": { req: shareDoc, res: null },
+  /**
+   * Open Link… (P4.5): a pasted share link or `tinydocy://` link. Main
+   * parses it, confirms with the person, joins, and answers the document
+   * to open (an existing one for a share the library already has).
+   */
+  "share.join": {
+    req: obj({ url: str(MAX_LINK_LENGTH) }),
+    res: {} as { docId: string },
+  },
   /**
    * Fork on downgrade (P4.4c): the document's offline edits, which a
    * view-only share won't take, become a Local copy. Answers its id.
