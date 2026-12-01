@@ -29,6 +29,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -57,10 +58,7 @@ import type { DocStore } from "@/lib/platform/doc-store";
 import { describeDoc, setTitleText } from "@/lib/platform/doc-title";
 import { BrowserShell } from "@/lib/platform/web/library/browser-shell";
 import { IdbDocStore } from "@/lib/platform/web/library/idb-doc-store";
-import {
-  IdbDocumentIndex,
-  LIBRARY_CHANNEL,
-} from "@/lib/platform/web/library/idb-document-index";
+import { IdbDocumentIndex } from "@/lib/platform/web/library/idb-document-index";
 import {
   type LibraryDb,
   type LibraryEvent,
@@ -181,28 +179,20 @@ function useLibraryConnection() {
     openLibraryDb({ onEvent })
       .then(async (db) => {
         const idb = new IdbDocStore({ library: db });
-        // Tells every tab's index (this one's too) that a title or
-        // snippet changed: appends are the store's, not the index's.
-        const notify =
-          typeof BroadcastChannel === "function"
-            ? new BroadcastChannel(LIBRARY_CHANNEL)
-            : null;
         let index: IdbDocumentIndex | null = null;
         const store: DocStore = {
           load: (id) => idb.load(id),
+          // The index patches the entry from the append and tells the other
+          // tabs only when a title or snippet moved (§2.2): typing never
+          // re-reads the library.
           append: (id, record) =>
             idb.append(id, record).then((seq) => {
-              const listed = index
-                ?.snapshot()
-                .items.find((entry) => entry.id === id);
-              const title = record.title?.trim() ? record.title : "Untitled";
-              const changed =
-                listed &&
-                ((record.title !== undefined && listed.title !== title) ||
-                  (record.snippet !== undefined &&
-                    (listed.snippet ?? "") !== record.snippet));
-              if (changed)
-                notify?.postMessage({ type: "index-changed", from: "store" });
+              index?.noteContentChange({
+                id,
+                title: record.title,
+                snippet: record.snippet,
+                modifiedAt: Date.now(),
+              });
               return seq;
             }),
           compact: (id, state, upTo) => idb.compact(id, state, upTo),
@@ -216,9 +206,14 @@ function useLibraryConnection() {
         });
         index = await IdbDocumentIndex.open({
           library: db,
-          renameTitle: (id, title) => void session.rename(id, title),
+          renameTitle: (id, title) => {
+            session.rename(id, title).catch(() => {
+              announce("Couldn’t rename this document. Try again.");
+              opened.reload();
+            });
+          },
         });
-        const opened = index;
+        const opened: IdbDocumentIndex = index;
         // Batches still queued are written before another tab's upgrade
         // closes this connection (§2.2 As built).
         const unhook = db.addCloseHook(async () => {
@@ -246,7 +241,6 @@ function useLibraryConnection() {
           document.removeEventListener("visibilitychange", onVisible);
           shell.dispose();
           unhook();
-          notify?.close();
           opened.destroy();
           void session.dispose().finally(() => {
             void idb.dispose();
@@ -325,7 +319,10 @@ export function LibraryRoot() {
 
   const onOpenPlace = useCallback(
     (place: LibraryPlace, target: OpenTarget) => {
-      if (target === "current") show({ kind: "place", place });
+      // A list has no tab of its own (its place never reaches a URL):
+      // ⌘-click opens it here.
+      void target;
+      show({ kind: "place", place });
     },
     [show],
   );
@@ -437,6 +434,19 @@ function Shell({
   }, [library.index, openedId]);
 
   const showSidebar = !narrow || sidebarOpen;
+  const overlay = narrow && sidebarOpen;
+  const sideRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  // The overlay takes focus when it opens and gives it back to its toggle
+  // when it closes (UX §4.5); the page behind it is inert meanwhile.
+  useEffect(() => {
+    if (!overlay) return;
+    sideRef.current
+      ?.querySelector<HTMLElement>("input, button, [tabindex='0']")
+      ?.focus();
+    const toggle = toggleRef.current;
+    return () => toggle?.focus();
+  }, [overlay]);
   const place: LibraryPlace | null =
     view.kind === "place"
       ? view.place
@@ -451,7 +461,11 @@ function Shell({
   return (
     <div className="lw-shell" data-narrow={narrow ? "" : undefined}>
       {showSidebar ? (
-        <div className="lw-side" data-overlay={narrow ? "" : undefined}>
+        <div
+          ref={sideRef}
+          className="lw-side"
+          data-overlay={narrow ? "" : undefined}
+        >
           <LibrarySidebar
             label="My documents"
             currentPlace={place}
@@ -460,11 +474,20 @@ function Shell({
           />
         </div>
       ) : null}
-      <div className="lw-main">
+      {overlay ? (
+        // Outside the overlay: a click closes it.
+        <div
+          className="lw-scrim"
+          aria-hidden="true"
+          onClick={() => setSidebarOpen(false)}
+        />
+      ) : null}
+      <div className="lw-main" inert={overlay}>
         <header className="lw-bar">
           {narrow ? (
             <button
               type="button"
+              ref={toggleRef}
               className="lw-toggle"
               aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
               aria-expanded={sidebarOpen}

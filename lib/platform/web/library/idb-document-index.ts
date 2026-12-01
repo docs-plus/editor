@@ -57,6 +57,7 @@ import type {
 } from "@/lib/platform/document-index";
 import { normalizeSearchText } from "@/lib/search/normalize";
 
+import { MAX_SNIPPET_LENGTH, MAX_TITLE_LENGTH } from "./idb-doc-store";
 import type { LibraryDb } from "./library-db";
 import { bumpRev, mintLinkKey } from "./library-docs";
 import {
@@ -68,6 +69,51 @@ import {
   STORES,
   staleFlag,
 } from "./library-schema";
+import {
+  docLockName,
+  type HeldLock,
+  type LocksLike,
+  tryLock,
+  withMaintenance,
+} from "./web-lease";
+
+/** Every store a purged document has rows in. */
+const PURGED_STORES = [
+  STORES.docs,
+  STORES.snapshots,
+  STORES.updates,
+  STORES.docTags,
+  STORES.docView,
+  STORES.md,
+  STORES.links,
+  STORES.headings,
+  STORES.docBlobs,
+  STORES.importSources,
+  STORES.remotes,
+] as const;
+
+/**
+ * What one append changed in a document's row, as `IdbDocStore` stored it
+ * (§2.2 "An append bumps meta.rev only when the title or snippet
+ * changes"): sent to the other tabs as `{ changes }`.
+ */
+export type ContentChange = {
+  id: string;
+  title?: string;
+  snippet?: string;
+  modifiedAt: number;
+};
+
+function isContentChange(value: unknown): value is ContentChange {
+  const change = value as Partial<ContentChange> | null;
+  return (
+    !!change &&
+    typeof change.id === "string" &&
+    typeof change.modifiedAt === "number" &&
+    (change.title === undefined || typeof change.title === "string") &&
+    (change.snippet === undefined || typeof change.snippet === "string")
+  );
+}
 
 /** The channel every tab's index writes are announced on (§4.1). */
 export const LIBRARY_CHANNEL = "tinydocy-library";
@@ -257,6 +303,11 @@ export type IdbDocumentIndexOptions = {
         onmessage: ((event: { data: unknown }) => void) | null;
       })
     | null;
+  /**
+   * Documents purged from the Trash, once their rows are gone: the image
+   * store drops their references (image store spec §3.4).
+   */
+  onPurged?: (ids: readonly string[]) => void;
   /** A write failed: the index reloads the rows; the host may say so. */
   onError?: (error: unknown) => void;
   now?: () => number;
@@ -275,6 +326,10 @@ export class IdbDocumentIndex implements LibraryIndex {
   private tags = new Map<string, TagRow>();
   private docTags = new Map<string, Set<string>>();
   private listViews: Record<string, Partial<ListViewPrefs>> = {};
+  private readonly entryCache = new WeakMap<
+    DocRow,
+    { tags: Set<string> | undefined; entry: DocumentEntry }
+  >();
   /** Listed documents, in list order (`move`); not stored. */
   private order: string[] = [];
   private current: LibraryIndexSnapshot = {
@@ -318,9 +373,16 @@ export class IdbDocumentIndex implements LibraryIndex {
         : options.channel;
     if (this.channel) {
       this.channel.onmessage = (event) => {
-        const data = event.data as { type?: unknown; from?: unknown } | null;
-        if (data?.type === "index-changed" && data.from !== this.instance)
-          this.reload();
+        const data = event.data as {
+          type?: unknown;
+          from?: unknown;
+          changes?: unknown;
+        } | null;
+        if (!data || data.from === this.instance) return;
+        if (data.type === "index-changed") this.reload();
+        // A writer's append: patch the entries, never re-read the library.
+        else if (data.type === "content-changed" && Array.isArray(data.changes))
+          this.applyContent(data.changes.filter(isContentChange));
       };
     }
     if (options.rows) this.adopt(options.rows, "load");
@@ -363,6 +425,63 @@ export class IdbDocumentIndex implements LibraryIndex {
           this.pendingReload = false;
         },
       );
+  }
+
+  /**
+   * Patches a listed document from an append this tab's store just made
+   * (title and snippet as stored), and sends the change to the other tabs
+   * when the title or snippet moved. Typing never re-reads the library.
+   */
+  noteContentChange(change: ContentChange): void {
+    const stored: ContentChange = {
+      id: change.id,
+      modifiedAt: change.modifiedAt,
+      ...(change.title !== undefined
+        ? { title: change.title.slice(0, MAX_TITLE_LENGTH) }
+        : {}),
+      ...(change.snippet !== undefined
+        ? { snippet: change.snippet.slice(0, MAX_SNIPPET_LENGTH) }
+        : {}),
+    };
+    if (!this.applyContent([stored])) return;
+    try {
+      this.channel?.postMessage({
+        type: "content-changed",
+        from: this.instance,
+        changes: [stored],
+      });
+    } catch {
+      // Other tabs catch up on visibility.
+    }
+  }
+
+  /**
+   * Applies content changes to the rows in memory. Publishes, and returns
+   * true, only when a title or snippet changed; a modified time alone is
+   * kept quietly and shows with the next change (§2.2, accepted lag).
+   */
+  private applyContent(changes: readonly ContentChange[]): boolean {
+    if (this.destroyed) return false;
+    let changed = false;
+    for (const change of changes) {
+      const row = this.docs.get(change.id);
+      if (!row) continue;
+      const title = change.title ?? row.title;
+      const snippet = change.snippet ?? row.snippet;
+      const modified = Math.max(row.modified_at, change.modifiedAt);
+      const moved = title !== row.title || snippet !== row.snippet;
+      if (!moved && modified === row.modified_at) continue;
+      this.docs.set(change.id, {
+        ...row,
+        title,
+        title_key: moved ? normalizeSearchText(title) : row.title_key,
+        snippet,
+        modified_at: modified,
+      });
+      if (moved) changed = true;
+    }
+    if (changed) this.publish("change");
+    return changed;
   }
 
   /** Resolves once every write accepted so far is stored. */
@@ -795,20 +914,62 @@ export class IdbDocumentIndex implements LibraryIndex {
   }
 
   /**
-   * Deletes everything in the Trash for good: documents with their content,
-   * and trashed folders. The caller holds the maintenance lock and skips
-   * documents open anywhere (§4.1); `ids` limits it to those documents.
+   * Empties the Trash for good (§4.1): as this browser's maintenance tab,
+   * and only documents no tab has open (each one's lock is free). Skipped
+   * documents stay in the Trash, and so do trashed folders while any are
+   * skipped. Without Web Locks there is no maintenance tab: only a person
+   * empties the Trash (`locks` null purges everything, §4.3).
    */
-  purgeTrash(ids?: ReadonlySet<string>): void {
+  async emptyTrash(
+    locks: LocksLike | null,
+  ): Promise<{ purged: string[]; skipped: string[] }> {
+    const candidates = [...this.docs.values()]
+      .filter((row) => !isLive(row))
+      .map((row) => row.id);
+    if (!this.writable()) return { purged: [], skipped: candidates };
+    if (!locks) {
+      this.purgeTrash();
+      await this.settled();
+      return { purged: candidates, skipped: [] };
+    }
+    const run = await withMaintenance(locks, async () => {
+      const held: HeldLock[] = [];
+      const purged: string[] = [];
+      const skipped: string[] = [];
+      try {
+        for (const id of candidates) {
+          const lock = await tryLock(locks, docLockName(id));
+          if (lock) {
+            held.push(lock);
+            purged.push(id);
+          } else skipped.push(id);
+        }
+        this.purgeTrash(new Set(purged), skipped.length === 0);
+        await this.settled();
+      } finally {
+        for (const lock of held) lock.release();
+      }
+      return { purged, skipped };
+    });
+    return run.ran ? run.value : { purged: [], skipped: candidates };
+  }
+
+  /**
+   * Deletes from the Trash for good: documents with every row they own,
+   * and trashed folders. `emptyTrash` is the safe entry point (locks);
+   * `ids` limits it to those documents, and `folders` (default: when no
+   * `ids`) takes the trashed folders too.
+   */
+  purgeTrash(ids?: ReadonlySet<string>, folders = ids === undefined): void {
     if (!this.writable()) return;
     const dropDocs = [...this.docs.values()]
       .filter((row) => !isLive(row) && (!ids || ids.has(row.id)))
       .map((row) => row.id);
-    const dropFolders = ids
-      ? []
-      : [...this.folders.values()]
+    const dropFolders = folders
+      ? [...this.folders.values()]
           .filter((row) => !isLive(row))
-          .map((row) => row.id);
+          .map((row) => row.id)
+      : [];
     if (dropDocs.length === 0 && dropFolders.length === 0) return;
     for (const id of dropDocs) {
       this.docs.delete(id);
@@ -817,6 +978,10 @@ export class IdbDocumentIndex implements LibraryIndex {
     for (const id of dropFolders) this.folders.delete(id);
     this.order = this.order.filter((id) => this.docs.has(id));
     this.commit({ dropDocs, dropFolders });
+    if (dropDocs.length > 0 && this.options.onPurged) {
+      const purged = this.options.onPurged;
+      void this.writes.then(() => purged(dropDocs));
+    }
   }
 
   destroy(): void {
@@ -933,15 +1098,7 @@ export class IdbDocumentIndex implements LibraryIndex {
     if (change.folders?.length || change.dropFolders?.length)
       stores.add(STORES.folders);
     if (change.dropDocs?.length) {
-      for (const store of [
-        STORES.docs,
-        STORES.snapshots,
-        STORES.updates,
-        STORES.docTags,
-        STORES.docView,
-        STORES.md,
-      ])
-        stores.add(store);
+      for (const store of PURGED_STORES) stores.add(store);
     }
     if (change.tags?.length || change.dropTags?.length) stores.add(STORES.tags);
     if (change.addDocTags?.length || change.dropDocTags?.length)
@@ -1000,11 +1157,14 @@ export class IdbDocumentIndex implements LibraryIndex {
             const store = tx.objectStore(STORES.updates);
             for (const key of rows.result) store.delete(key);
           });
-          const tagged = tx.objectStore(STORES.docTags);
-          const links = tagged.getAllKeys(library.docTagRange(id));
-          links.onsuccess = guard(() => {
-            for (const key of links.result) tagged.delete(key);
-          });
+          // Every row a document owns goes with it (`[doc_id, …]` keys).
+          const owned = library.docKeysRange(id);
+          tx.objectStore(STORES.docTags).delete(owned);
+          tx.objectStore(STORES.links).delete(owned);
+          tx.objectStore(STORES.headings).delete(owned);
+          tx.objectStore(STORES.docBlobs).delete(owned);
+          tx.objectStore(STORES.importSources).delete(id);
+          tx.objectStore(STORES.remotes).delete(id);
         }
         bumpRev(tx);
       },
@@ -1038,6 +1198,20 @@ export class IdbDocumentIndex implements LibraryIndex {
 
   private entry(row: DocRow): DocumentEntry {
     const tagIds = this.docTags.get(row.id);
+    // Rows and tag sets are replaced, never changed: an unchanged pair
+    // keeps its entry, so publishing after one edit stays cheap and lists
+    // keep their row objects.
+    const cached = this.entryCache.get(row);
+    if (cached && cached.tags === tagIds) return cached.entry;
+    const entry = this.buildEntry(row, tagIds);
+    this.entryCache.set(row, { tags: tagIds, entry });
+    return entry;
+  }
+
+  private buildEntry(
+    row: DocRow,
+    tagIds: Set<string> | undefined,
+  ): DocumentEntry {
     return {
       id: row.id,
       title: row.title || UNTITLED,

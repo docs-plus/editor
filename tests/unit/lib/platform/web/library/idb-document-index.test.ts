@@ -22,7 +22,13 @@ import {
   NO_KEY,
   STORES,
 } from "@/lib/platform/web/library/library-schema";
+import {
+  docLockName,
+  MAINTENANCE_LOCK,
+  tryLock,
+} from "@/lib/platform/web/library/web-lease";
 import { createFakeBrowser } from "@/tests/helpers/fake-idb";
+import { FakeLocks } from "@/tests/helpers/web-lease-fakes";
 import {
   describeLibraryIndexContract,
   type LibraryContractOptions,
@@ -216,6 +222,187 @@ describe("IdbDocumentIndex: web rules", () => {
     const rows = await readLibraryRows(db);
     expect(rows.docs[0]?.title).toBe("");
     expect(rows.docs[0]?.opened_at).not.toBeNull();
+    index.destroy();
+  });
+
+  it("patches entries from an append and tells other tabs, without re-reading", async () => {
+    const db = await library();
+    const hub = new Set<IndexChannel>();
+    const channel = (): IndexChannel => {
+      const self: IndexChannel = {
+        onmessage: null,
+        postMessage: (data) => {
+          for (const other of hub)
+            if (other !== self)
+              queueMicrotask(() => other.onmessage?.({ data }));
+        },
+        close: () => hub.delete(self),
+      };
+      hub.add(self);
+      return self;
+    };
+    const writer = await IdbDocumentIndex.open({
+      library: db,
+      channel: channel(),
+    });
+    const entry = writer.create({ title: "" });
+    await writer.settled();
+    const other = await IdbDocumentIndex.open({
+      library: db,
+      channel: channel(),
+    });
+    // A deleted row would show if `other` re-read the library.
+    await db.run<void>([STORES.docs], "readwrite", "strict", (tx) => {
+      tx.objectStore(STORES.docs).delete(entry?.id ?? "");
+    });
+    const before = writer.snapshot().rev;
+    writer.noteContentChange({
+      id: entry?.id ?? "",
+      title: "Typed title",
+      snippet: "Typed body",
+      modifiedAt: 5,
+    });
+    expect(writer.snapshot().rev).toBe(before + 1);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const seen = other.snapshot().items.find((doc) => doc.id === entry?.id);
+    expect(seen?.title).toBe("Typed title");
+    expect(seen?.snippet).toBe("Typed body");
+
+    // The same title and snippet again: nothing to publish or send.
+    const rev = writer.snapshot().rev;
+    writer.noteContentChange({
+      id: entry?.id ?? "",
+      title: "Typed title",
+      snippet: "Typed body",
+      modifiedAt: 6,
+    });
+    expect(writer.snapshot().rev).toBe(rev);
+    writer.destroy();
+    other.destroy();
+  });
+
+  it("purges every row a document owns", async () => {
+    const db = await library();
+    const index = await IdbDocumentIndex.open({ library: db, channel: null });
+    const entry = index.create({ title: "Gone" });
+    const id = entry?.id ?? "";
+    await index.settled();
+    await db.run<void>(
+      [
+        STORES.links,
+        STORES.headings,
+        STORES.docBlobs,
+        STORES.importSources,
+        STORES.remotes,
+        STORES.md,
+        STORES.docView,
+      ],
+      "readwrite",
+      "strict",
+      (tx) => {
+        tx.objectStore(STORES.links).put({
+          src_doc_id: id,
+          ord: 0,
+          src_toc_id: "",
+          target_key: "k",
+          target_toc_id: "",
+          text: "",
+          context: "",
+        });
+        tx.objectStore(STORES.headings).put({
+          doc_id: id,
+          ord: 0,
+          toc_id: "t",
+          level: 1,
+          text: "x",
+          text_key: "x",
+        });
+        tx.objectStore(STORES.docBlobs).put({
+          doc_id: id,
+          hash: "ab",
+          kind: "current",
+          dropped_at: null,
+        });
+        tx.objectStore(STORES.importSources).put({
+          doc_id: id,
+          source_hash: "s",
+        });
+        tx.objectStore(STORES.remotes).put({ doc_id: id, share_id: "x" });
+        tx.objectStore(STORES.md).put({ doc_id: id, md: "", at: 1 });
+        tx.objectStore(STORES.docView).put({ doc_id: id, width: "wide" });
+      },
+    );
+    await index.trash([id]);
+    await index.emptyTrash(null);
+    const counts = await db.run<number[]>(
+      [
+        STORES.docs,
+        STORES.links,
+        STORES.headings,
+        STORES.docBlobs,
+        STORES.importSources,
+        STORES.remotes,
+        STORES.md,
+        STORES.docView,
+        STORES.docTags,
+      ],
+      "readonly",
+      null,
+      (tx, { done }) => {
+        const names = [
+          STORES.docs,
+          STORES.links,
+          STORES.headings,
+          STORES.docBlobs,
+          STORES.importSources,
+          STORES.remotes,
+          STORES.md,
+          STORES.docView,
+          STORES.docTags,
+        ];
+        const results: number[] = [];
+        names.forEach((name, at) => {
+          const request = tx.objectStore(name).count();
+          request.onsuccess = () => {
+            results[at] = request.result;
+            if (results.filter((n) => n !== undefined).length === names.length)
+              done(results);
+          };
+        });
+      },
+    );
+    expect(counts).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    index.destroy();
+  });
+
+  it("empties the Trash as the maintenance tab and skips documents open anywhere", async () => {
+    const db = await library();
+    const locks = new FakeLocks();
+    const purged: string[] = [];
+    const index = await IdbDocumentIndex.open({
+      library: db,
+      channel: null,
+      onPurged: (ids) => purged.push(...ids),
+    });
+    const open = index.create({ title: "Open" });
+    const closed = index.create({ title: "Closed" });
+    await index.trash([open?.id ?? "", closed?.id ?? ""]);
+    // Another tab holds "Open".
+    const held = await tryLock(locks, docLockName(open?.id ?? ""));
+    const result = await index.emptyTrash(locks);
+    expect(result).toEqual({
+      purged: [closed?.id ?? ""],
+      skipped: [open?.id ?? ""],
+    });
+    expect(index.snapshot().trashCount).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(purged).toEqual([closed?.id ?? ""]);
+
+    // Another tab is the maintenance tab: nothing runs here.
+    const maintenance = await tryLock(locks, MAINTENANCE_LOCK);
+    held?.release();
+    expect((await index.emptyTrash(locks)).purged).toEqual([]);
+    maintenance?.release();
     index.destroy();
   });
 });
