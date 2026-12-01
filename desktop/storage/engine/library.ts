@@ -27,6 +27,7 @@
  * after a worker restart); main's own content writes (purge, and P2.8's
  * import-into and restore) refuse an open document with `document_open`.
  */
+import { countThreadsInState } from "@/lib/comments/copies";
 import { DERIVE_VERSION } from "@/lib/links/derive-version";
 
 import * as assets from "./assets";
@@ -680,9 +681,14 @@ export class Library {
     return rev;
   }
 
-  duplicateDoc(id: string) {
+  duplicateDoc(id: string, options?: { keepComments?: boolean }) {
     this.assertWritable();
-    const created = docsCopy.duplicateDoc(this.conn, id, this.host.now());
+    const created = docsCopy.duplicateDoc(
+      this.conn,
+      id,
+      this.host.now(),
+      options,
+    );
     this.wrote();
     this.changed("doc", created.id);
     return created;
@@ -1348,8 +1354,10 @@ export class Library {
     return remotes.sharesInFolder(this.conn, folderId);
   }
 
+  /** The consent window's facts, with its comment count (comments §6.4). */
   shareSize(docId: string) {
-    return remotes.shareSize(this.conn, docId);
+    const size = remotes.shareSize(this.conn, docId);
+    return { ...size, comments: countThreadsInState(this.stateOf(docId)) };
   }
 
   // ── Share images (P4.4d, format 4) ─────────────────────────────────────

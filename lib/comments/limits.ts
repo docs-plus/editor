@@ -48,6 +48,14 @@ export const SERVER_LIMITS: CommentLimits = {
 /** Honest-client rates per minute; the server's are 10 and 40 (§7.4). */
 export const CLIENT_RATES = { threads: 6, messages: 20 } as const;
 
+/**
+ * The server's per-connection rates per minute on live updates (§7.4,
+ * `HOCUS_COMMENT_THREADS_PER_MINUTE` and `…_MESSAGES_PER_MINUTE` defaults;
+ * `/api/info` doesn't report them). One update past them is refused as
+ * `comment_rate`, which pauses the share.
+ */
+export const SERVER_RATES = { threads: 10, messages: 40 } as const;
+
 /** The earliest claimed time either side accepts: 2026-01-01T00:00:00Z. */
 export const EARLIEST_TIME = Date.UTC(2026, 0, 1);
 /** How far past the clock a claimed time may run. */

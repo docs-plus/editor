@@ -1,6 +1,12 @@
 "use client";
 
-import { type CSSProperties, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -52,6 +58,10 @@ export interface CardContext {
   focusEditor(): void;
   /** Reports a reply's text, kept if the thread is deleted meanwhile. */
   replyChanged(tid: Id, body: string): void;
+  /** Threads with the New dot (§11.9, desktop only); none elsewhere. */
+  fresh?: ReadonlySet<Id>;
+  /** Watches a New card, seen after a second on screen. */
+  watchNew?(node: HTMLElement, tid: Id): () => void;
 }
 
 export interface ThreadCardProps {
@@ -336,16 +346,30 @@ export function ThreadCard({
   };
 
   const selectionEmpty = !ctx.hasSelection;
+  const isNew = ctx.fresh?.has(tid) ?? false;
+  const node = useRef<HTMLElement | null>(null);
+  const setNode = useCallback(
+    (element: HTMLElement | null) => {
+      node.current = element;
+      ref?.(element);
+    },
+    [ref],
+  );
+  const { watchNew } = ctx;
+  useEffect(() => {
+    if (isNew && node.current && watchNew) return watchNew(node.current, tid);
+  }, [isNew, tid, watchNew]);
 
   return (
     <article
-      ref={ref}
+      ref={setNode}
       className="cm-card"
       data-comment-card={tid}
       data-variant={variant}
       data-active={active || undefined}
       data-resolved={resolved || undefined}
-      aria-label={label}
+      data-new={isNew || undefined}
+      aria-label={isNew ? `${COMMENT_COPY.newThread}: ${label}` : label}
       tabIndex={-1}
       style={style}
       onFocus={(event) => {
@@ -397,6 +421,7 @@ export function ThreadCard({
         }
       }}
     >
+      {isNew && <span className="cm-new" aria-hidden="true" />}
       {readOnly ? (
         <p className="cm-muted">{COMMENT_COPY.newerThread}</p>
       ) : (

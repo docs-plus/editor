@@ -9,6 +9,106 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Restore with deleted comments (P4.11, C8)
+
+#### Added
+
+- **"Also bring back deleted comments (4)"** in Version History (dark,
+  with comments): shown only when the chosen version has comments the
+  document lacks now, off by default. Ticked, Restore This Version also
+  sets those comment keys again. It only adds: a key that exists now (an
+  edit, a "Reply deleted" marker, a newer resolve) is never overwritten,
+  only entries that pass the validator's per-entry check come back, no
+  reply comes back without its thread, and nothing comes back past the
+  comment caps (the pill says so). Only where the person may comment.
+- **Who and how many:** a thread someone else wrote comes back only for
+  the sharer or a Local document's owner (as for delete), so a restore
+  can't undo a moderation delete or a takedown; the dialog says how many
+  of those stay deleted. On a live share at most the server's
+  per-minute numbers come back (10 threads, 40 comments, newest first;
+  a longer thread comes back with its newest comments), so a restore
+  alone stays within them; comments posted in the same minute still
+  count, so the share may pause briefly on `comment_rate` and recover.
+- **One undoable step:** the comments come back in the restore's own
+  undo step, so ⌘Z and the pill's Undo take back the text and the
+  comments together.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
+### Comments on phones and tablets (M26)
+
+#### Added
+
+- **💬 Comment on phones (dark):** where the document takes comments
+  (`canComment()`), the selection cells' 🖌 Paint format cell becomes
+  💬 Comment, which opens the draft in the bottom sheet. Paint format
+  moves to the Aa sheet's new Selection section. The sandbox keeps 🖌.
+  While Paint format is armed the brush keeps its cell, so arm, select
+  and apply stay three taps; and the cell goes back to 🖌 as soon as a
+  share turns view-only.
+- **Touch tablets:** with a selection, the row's comment count button
+  becomes "💬 Comment" and opens a draft for that range; with none it
+  is the count, as on desktop. On touch both are 44 px targets.
+- **The comment sheet rides the keyboard:** on phones the sheet sits
+  on `--keyboard-inset` and fits the visual viewport, so the reply
+  field stays above the keyboard.
+
+#### Fixed
+
+- **The comment count stays off the phone bar:** it went into whichever
+  toolbar the page had, so on phones with threads it sat in the docked
+  bar. It is the row's only; phones open comments from a highlight, the
+  💬 cell or ⋯.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
+### Comments in shares and copies (P4.11)
+
+#### Added
+
+- **Comments on desktop documents (dark):** the desktop window mounts
+  comments on a Local document (the owner's) and on a live one by its
+  share: the sharer manages every thread, an edit link comments, and a
+  view link reads them only ("You can read this document and its
+  comments. Ask for an edit link to comment."). A share turned
+  view-only is read-only for its sharer too, and so is a shared
+  document while sharing is off. Comments mount only once the share's
+  state is known (never as Local while it loads) and follow it while
+  the document is open. The author id is keyed by the document's
+  lineage, which the new `doc.lineage` channel answers (with the stored
+  share) only to the window holding the document, retried with backoff.
+- **The New dot (desktop only, comments §11.9):** a thread with a
+  message by someone else that this device hasn't seen gets a dot (and
+  "New:" in its name) until its card has been on screen for a second or
+  the thread is opened; a later reply makes it New again. The record (the
+  state vector when the document was left, and the threads still New)
+  stays on this device (`tinydocy-seen`, the latest 30 documents for 14 days, as Continue
+  keeps them; one key per document), never
+  in the document. The web has no dot.
+- **Send a copy › TinyDocy document** asks "Include comments (12)" when
+  the document has threads; unticked (the default) the copy has no
+  `comments` root and none of their text.
+- **Going live:** the consent window says "Everyone with the link will
+  see this document and its 12 comments." when it has any.
+- **Paused (comments full):** the chip's Show Comments opens the
+  Comments panel; Retry was already there.
+
+#### Changed
+
+- **Duplicate leaves comments out** (comments C7): the copy is the
+  document's text alone, cloned into a fresh state, so its bytes hold
+  no comment. A view-only share's fork of its offline edits keeps them,
+  so the edits keep their discussion. The fork has a new lineage, so
+  this device's author id there is new: as the fork's owner you can
+  still resolve or delete any thread, but can't edit your earlier
+  messages in it.
+- **Web Download (`.tinydoc`) leaves comments out**, as a copy does.
+- **Version restore** is pinned by a test to leave comments alone: it
+  writes no comment key, and a thread on text the version still has
+  stays attached.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
 ### Comments P4.2f-1: root allowlist per document kind (log only)
 
 #### Added

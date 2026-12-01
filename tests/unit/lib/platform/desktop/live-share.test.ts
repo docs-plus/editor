@@ -577,6 +577,7 @@ describe("images (P4.4d)", () => {
       },
       { docId: DOC, doc, awareness: new Awareness(doc) },
       (state) => states.push(state),
+      undefined,
       {
         onSynced: (role) => synced.push(role),
         onAssetAvailable: (hex) => available.push(hex),

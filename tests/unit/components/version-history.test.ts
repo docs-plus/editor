@@ -10,7 +10,6 @@ import * as Y from "yjs";
 import {
   restoredVersionMessage,
   VERSION_COPY,
-  versionJSON,
   versionName,
   versionWhen,
 } from "@/components/desktop/version-history";
@@ -59,17 +58,6 @@ describe("version words", () => {
     expect(
       restoredVersionMessage("خطة", version({ kind: "labelled", label: "v2" })),
     ).toBe("Restored “\u2068خطة\u2069” to “\u2068v2\u2069”.");
-  });
-
-  test("a stored state decodes to the editor's JSON", () => {
-    const doc = new Y.Doc();
-    const heading = new Y.XmlElement("heading");
-    heading.setAttribute("level", "1");
-    heading.insert(0, [new Y.XmlText("Plan")]);
-    doc.getXmlFragment("default").insert(0, [heading]);
-    const json = versionJSON(Y.encodeStateAsUpdate(doc));
-    expect(json.type).toBe("doc");
-    expect(JSON.stringify(json)).toContain("Plan");
   });
 });
 

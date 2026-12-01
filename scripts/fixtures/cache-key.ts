@@ -42,6 +42,7 @@ export const FIXTURE_SOURCES: readonly string[] = [
   "lib/assets/limits.ts",
   "lib/assets/asset-ref.ts",
   "lib/clean-text.ts",
+  "lib/comments/copies.ts",
   "bun.lock",
 ];
 

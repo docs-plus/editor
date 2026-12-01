@@ -13,6 +13,7 @@ import type * as Y from "yjs";
 import { COMMENTS_DEPS } from "@/extensions/comments/comments-deps";
 import type { MountedComments } from "@/extensions/comments/comments-loader";
 import { type CommentRange, createAnchorPair } from "@/lib/comments/anchors";
+import { COMMENTS_ROOT } from "@/lib/comments/model";
 import { quoteOf } from "@/lib/comments/selection";
 import { createCommentStore } from "@/lib/comments/store";
 
@@ -58,11 +59,19 @@ export function installCommentsTestHooks(
   doc: Y.Doc,
   mounted: MountedComments,
 ): () => void {
+  let localWrites = 0;
+  const comments = doc.getMap(COMMENTS_ROOT);
+  const countLocal = (_event: unknown, transaction: Y.Transaction) => {
+    if (transaction.local) localWrites++;
+  };
+  comments.observe(countLocal);
   window.__comments = {
     ready: async () => (await mounted.controller()) !== null,
     seed: (count) => seedThreads(editor, doc, count),
+    localCommentWrites: () => localWrites,
   };
   return () => {
+    comments.unobserve(countLocal);
     delete window.__comments;
   };
 }

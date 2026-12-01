@@ -42,6 +42,12 @@ export type LiveShare = {
   enabled: boolean;
   /** The server has sharing off: Share is disabled with the reason. */
   serverOff: boolean;
+  /**
+   * The document's share state is known: `share.info` answered and, for a
+   * shared document, the driver runs with its role (or main has sharing
+   * off). Until then `state` is a placeholder, never "this is Local".
+   */
+  resolved: boolean;
   state: SyncState;
   /** This device shared it: Copy link and Manage sharing apply. */
   owner: boolean;
@@ -60,6 +66,11 @@ export type LiveShare = {
   keepAsLocal(): void;
   clearNotice(): void;
 };
+
+/** Waits before reading the share again: 0.5 s, doubling, at most 30 s. */
+export function shareRetryMs(attempt: number): number {
+  return Math.min(30_000, 500 * 2 ** attempt);
+}
 
 export const SERVER_OFF_REASON =
   "Sharing is turned off on the server right now. You can still send a copy.";
@@ -93,6 +104,7 @@ export function useLiveShare(
 ): LiveShare {
   const [enabled, setEnabled] = useState(false);
   const [serverOff, setServerOff] = useState(false);
+  const [resolved, setResolved] = useState(false);
   const [state, setState] = useState<SyncState>(LOCAL);
   const [owner, setOwner] = useState(false);
   const [links, setLinks] = useState<{ role: string; url: string }[]>([]);
@@ -129,67 +141,103 @@ export function useLiveShare(
     }
   }, [docId, session, stopDriver]);
 
+  /**
+   * Reads the share again after a failed read or open (`rate_limited`,
+   * a busy worker): unresolved meanwhile, never Local (#355 review).
+   */
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retries = useRef(0);
+  const goLiveRef = useRef<(mine: number) => Promise<void>>(async () => {});
+  const retryLater = useCallback((mine: number) => {
+    if (retryTimer.current) clearTimeout(retryTimer.current);
+    const wait = shareRetryMs(retries.current++);
+    retryTimer.current = setTimeout(() => {
+      retryTimer.current = null;
+      if (generation.current === mine) void goLiveRef.current(mine);
+    }, wait);
+  }, []);
+
   /** Runs the driver over the stored share, if the document has one. */
   const goLive = useCallback(
     async (mine: number) => {
       if (!bridge || !docId) return;
+      // One goLive at a time: a pending retry never runs beside a
+      // share.stopped, share() or manage() one (#355 re-review).
+      if (retryTimer.current) clearTimeout(retryTimer.current);
+      retryTimer.current = null;
       stopDriver();
-      const deps = await liveDeps(bridge);
-      if (generation.current !== mine) return;
-      const stored = await bridge.invoke("share.state", { docId });
-      if (generation.current !== mine) return;
-      setOwner(stored.ok && stored.value?.owner === true);
-      const handle = session.open(docId);
-      const live = { docId, doc: handle.doc, awareness: handle.awareness };
-      const flow = await import("@/lib/platform/desktop/live-share");
-      let previous: SyncState = LOCAL;
-      let current: SyncDriver | null = null;
-      // Edits made while not online: the ones a view-only share won't take.
-      const edits = flow.trackOfflineEdits(live.doc, () => {
-        const now = current?.getState();
-        return now?.kind === "live" && now.connection === "online";
-      });
-      /** Uploads what the share lacks of this document's images. */
-      const reconcile = async (recheck: boolean) => {
-        const refused = await flow.syncLiveAssets(deps.invoke, live, {
-          recheck,
-        });
+      /** What to give back if this run fails before a driver owns it. */
+      const undo: (() => void)[] = [];
+      const giveBack = () => {
+        for (const step of undo.reverse()) step();
+        undo.length = 0;
+      };
+      try {
+        const deps = await liveDeps(bridge);
         if (generation.current !== mine) return;
-        setProgress(null);
-        const message = flow.imageRefusalNotice(refused);
-        if (message) {
-          imageNotice.current = message;
-          setNotice(message);
-        } else if (refused === null && imageNotice.current) {
-          // Everything went up after all: the earlier warning is over.
-          const stale = imageNotice.current;
-          imageNotice.current = null;
-          setNotice((current) => (current === stale ? null : current));
+        const stored = await bridge.invoke("share.state", { docId });
+        if (generation.current !== mine) return;
+        // Unknown, not Local: unresolved (comments stay unmounted), retried.
+        if (!stored.ok) return retryLater(mine);
+        const row = stored.value;
+        setOwner(row?.owner === true);
+        // Local only when this read says so: no share, or one still being made.
+        if (row === null || row.status === "pending") {
+          retries.current = 0;
+          setResolved(true);
+          return;
         }
-      };
-      let imageTimer: ReturnType<typeof setTimeout> | null = null;
-      // A local edit that adds an image: reconcile 2 s later (spec §5.2).
-      const onUpdate = (update: Uint8Array, origin: unknown) => {
-        if (!flow.isLocalEdit(origin) || !flow.mayAddImage(update)) return;
-        if (imageTimer) clearTimeout(imageTimer);
-        imageTimer = setTimeout(() => {
-          imageTimer = null;
+        const handle = session.open(docId);
+        undo.push(() => handle.release());
+        const live = { docId, doc: handle.doc, awareness: handle.awareness };
+        const flow = await import("@/lib/platform/desktop/live-share");
+        let previous: SyncState = LOCAL;
+        let current: SyncDriver | null = null;
+        // Edits made while not online: the ones a view-only share won't take.
+        const edits = flow.trackOfflineEdits(live.doc, () => {
           const now = current?.getState();
-          if (now?.kind === "live" && now.connection === "online")
-            void reconcile(false);
-        }, IMAGE_SYNC_DEBOUNCE_MS);
-      };
-      live.doc.on("update", onUpdate);
-      liveAssets?.attach(docId);
-      const stopImages = () => {
-        live.doc.off("update", onUpdate);
-        if (imageTimer) clearTimeout(imageTimer);
-        liveAssets?.detach(docId);
-      };
-      const next = await flow.openLive(
-        deps,
-        live,
-        (value) => {
+          return now?.kind === "live" && now.connection === "online";
+        });
+        undo.push(() => edits.stop());
+        /** Uploads what the share lacks of this document's images. */
+        const reconcile = async (recheck: boolean) => {
+          const refused = await flow.syncLiveAssets(deps.invoke, live, {
+            recheck,
+          });
+          if (generation.current !== mine) return;
+          setProgress(null);
+          const message = flow.imageRefusalNotice(refused);
+          if (message) {
+            imageNotice.current = message;
+            setNotice(message);
+          } else if (refused === null && imageNotice.current) {
+            // Everything went up after all: the earlier warning is over.
+            const stale = imageNotice.current;
+            imageNotice.current = null;
+            setNotice((current) => (current === stale ? null : current));
+          }
+        };
+        let imageTimer: ReturnType<typeof setTimeout> | null = null;
+        // A local edit that adds an image: reconcile 2 s later (spec §5.2).
+        const onUpdate = (update: Uint8Array, origin: unknown) => {
+          if (!flow.isLocalEdit(origin) || !flow.mayAddImage(update)) return;
+          if (imageTimer) clearTimeout(imageTimer);
+          imageTimer = setTimeout(() => {
+            imageTimer = null;
+            const now = current?.getState();
+            if (now?.kind === "live" && now.connection === "online")
+              void reconcile(false);
+          }, IMAGE_SYNC_DEBOUNCE_MS);
+        };
+        live.doc.on("update", onUpdate);
+        liveAssets?.attach(docId);
+        const stopImages = () => {
+          live.doc.off("update", onUpdate);
+          if (imageTimer) clearTimeout(imageTimer);
+          liveAssets?.detach(docId);
+        };
+        undo.push(stopImages);
+        const onState = (value: SyncState) => {
           if (generation.current !== mine) return;
           if (flow.shouldFork(previous, value, edits.dirty())) {
             // Fork on downgrade (architecture §6.1): save first, then copy;
@@ -224,49 +272,67 @@ export function useLiveShare(
             value.kind === "view_only" ? "view_only" : null,
           );
           setState(value);
-        },
-        {
-          // Each sync: upload what the share lacks (an editor), then fetch
-          // what this computer lacks, in document order (spec §5.2, §5.3).
-          onSynced: (role) => {
-            if (generation.current !== mine) return;
-            if (role === "edit") void reconcile(true);
-            liveAssets?.reconnected(docId);
-            liveAssets?.prefetch(docId, flow.collectAssetRefs(live.doc));
-          },
-          onAssetAvailable: (hex) => liveAssets?.available(hex),
-        },
-      );
-      if (!next || generation.current !== mine) {
-        next?.stop();
-        edits.stop();
-        stopImages();
-        handle.release();
-        return;
+        };
+        // This read's row: a second read that failed would look Local.
+        let next: SyncDriver | null = null;
+        try {
+          next = await flow.openLive(deps, live, onState, row, {
+            // Each sync: upload what the share lacks (an editor), then fetch
+            // what this computer lacks, in document order (spec §5.2, §5.3).
+            onSynced: (role) => {
+              if (generation.current !== mine) return;
+              if (role === "edit") void reconcile(true);
+              liveAssets?.reconnected(docId);
+              liveAssets?.prefetch(docId, flow.collectAssetRefs(live.doc));
+            },
+            onAssetAvailable: (hex) => liveAssets?.available(hex),
+          });
+        } catch {
+          next = null;
+        }
+        if (!next || generation.current !== mine) {
+          next?.stop();
+          giveBack();
+          // A share whose driver didn't open: unresolved, tried again.
+          if (generation.current === mine) retryLater(mine);
+          return;
+        }
+        // The driver owns the handle and the edit tracking from here.
+        undo.length = 0;
+        retries.current = 0;
+        current = next;
+        previous = next.getState();
+        session.setReadOnly?.(
+          docId,
+          previous.kind === "view_only" ? "view_only" : null,
+        );
+        const stop = next.stop.bind(next);
+        next.stop = () => {
+          stop();
+          edits.stop();
+          stopImages();
+          session.setReadOnly?.(docId, null);
+          handle.release();
+        };
+        driver.current = next;
+        setState(next.getState());
+        setResolved(true);
+      } catch {
+        // A chunk that didn't load, or a bridge call that threw: nothing
+        // is held, and the share is read again (unresolved meanwhile).
+        giveBack();
+        if (generation.current === mine) retryLater(mine);
       }
-      current = next;
-      previous = next.getState();
-      session.setReadOnly?.(
-        docId,
-        previous.kind === "view_only" ? "view_only" : null,
-      );
-      const stop = next.stop.bind(next);
-      next.stop = () => {
-        stop();
-        edits.stop();
-        stopImages();
-        session.setReadOnly?.(docId, null);
-        handle.release();
-      };
-      driver.current = next;
-      setState(next.getState());
     },
-    [bridge, docId, liveAssets, session, stopDriver],
+    [bridge, docId, liveAssets, session, stopDriver, retryLater],
   );
+  goLiveRef.current = goLive;
 
   useEffect(() => {
     const mine = ++generation.current;
     setEnabled(false);
+    setResolved(false);
+    retries.current = 0;
     setForkId(null);
     setState(LOCAL);
     setLinks([]);
@@ -279,7 +345,10 @@ export function useLiveShare(
       const on = info.ok || info.error.code !== "shares_off";
       setEnabled(on);
       setServerOff(info.ok && !info.value.shares);
+      // A goLive that throws leaves it unresolved: comments stay unmounted
+      // rather than open with the wrong role.
       if (on) void goLive(mine);
+      else setResolved(true);
     });
     // Stopped or left elsewhere (a Trash prompt): re-read the share.
     const offStopped = bridge.on("share.stopped", (payload) => {
@@ -287,6 +356,7 @@ export function useLiveShare(
       stopDriver();
       // No longer a share: a join that never synced may be seeded now.
       session.markSynced?.(docId);
+      setResolved(false);
       setState(LOCAL);
       void goLive(mine);
     });
@@ -305,6 +375,8 @@ export function useLiveShare(
     window.addEventListener("offline", offline);
     return () => {
       generation.current++;
+      if (retryTimer.current) clearTimeout(retryTimer.current);
+      retryTimer.current = null;
       offStopped();
       offProgress();
       window.removeEventListener("online", online);
@@ -452,6 +524,7 @@ export function useLiveShare(
   return {
     enabled,
     serverOff,
+    resolved,
     state,
     owner,
     links,

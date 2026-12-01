@@ -1056,6 +1056,8 @@ export type ConsentDetails = {
   docBytes: number;
   imageBytes: number;
   maxDocBytes: number;
+  /** Open and resolved threads, which go live with it (comments §6.4). */
+  comments: number;
   /** No `meta('identity')` yet: the window asks for a name. */
   needsName: boolean;
   /** The name the window starts from (this computer's own, until moved). */
@@ -1266,6 +1268,20 @@ export const calls = {
   "doc.close": { req: docId, res: null },
   /** Resolves after every request this window sent before it is durable. */
   "doc.flush": { req: obj({}), res: null },
+  /**
+   * The document's frozen lineage, which keys this device's comment author
+   * id in it (comments §6.1, SEC-002), and its stored share, if any: the
+   * comment role while the live state loads or sharing is off in main
+   * (`view` for a view link or a share turned view-only). Only the window
+   * holding it.
+   */
+  "doc.lineage": {
+    req: docId,
+    res: {} as {
+      lineage: string;
+      share: { role: "edit" | "view"; owner: boolean } | null;
+    },
+  },
   /**
    * Opens an `https` link in the system browser (N2). Main accepts it from
    * the app's top frame only and rate-limits it; `window.open` itself is

@@ -2,6 +2,7 @@ import type { Editor } from "@tiptap/core";
 import * as Y from "yjs";
 
 import { announce } from "@/lib/announce";
+import { COMMENTS_ROOT_NAME, documentOnlyState } from "@/lib/comments/copies";
 import { DOC_SCHEMA } from "@/lib/doc-migrations";
 import { liveMarkdown } from "@/lib/download/live-markdown";
 import { fileName } from "@/lib/filenames";
@@ -60,7 +61,8 @@ export function newLineage(): string {
 /**
  * The file for `kind`, named from the title by the shared filename rule
  * (`lib/filenames.ts`). The `.tinydoc` is the shared `TINYDOC2` codec
- * (`lib/tinydoc/format.ts`, seam S8) around the whole Yjs state, with a
+ * (`lib/tinydoc/format.ts`, seam S8) around the Yjs state (without
+ * comments, which a copy leaves out: comments §6.4), with a
  * new lineage (the sandbox has none; an import is a copy, web library
  * §5.2). The `.md` is P2.8a's Markdown export with its front matter.
  */
@@ -82,7 +84,10 @@ export function documentFile(
   if (!ydoc) return null;
   const bytes = encodeTinydoc({
     lineage: newLineage(),
-    state: Y.encodeStateAsUpdate(ydoc),
+    // A copy leaves its comments out (comments §6.4).
+    state: ydoc.share.has(COMMENTS_ROOT_NAME)
+      ? documentOnlyState(ydoc)
+      : Y.encodeStateAsUpdate(ydoc),
     schema: DOC_SCHEMA,
     // As the desktop export writes it.
     savedAt: Date.now(),

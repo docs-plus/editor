@@ -36,6 +36,7 @@ import {
   useSyncExternalStore,
 } from "react";
 
+import type { DocumentComments } from "@/components/document-editor/comments-mount";
 import { DocumentEditor } from "@/components/document-editor/document-editor";
 import type { ImageStoreHost } from "@/components/document-editor/image-store-host";
 import {
@@ -51,6 +52,8 @@ import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { announce } from "@/lib/announce";
 import type { LiveAssets } from "@/lib/assets/live-assets";
+import { authorIdFor } from "@/lib/comments/author-id";
+import { emitUiIntent } from "@/lib/editor-actions/ui-intents";
 import { FileTextIcon, FlaskConicalIcon } from "@/lib/icons";
 import {
   isBackKey,
@@ -96,7 +99,9 @@ import {
 import type { OpenOutcome } from "./restore-version";
 import type { OpenLinkDialog as OpenLinkDialogType } from "./share/open-link-dialog";
 import { ShareControl } from "./share/share-control";
+import { useDocComments } from "./share/use-doc-comments";
 import { useLiveShare } from "./share/use-live-share";
+import type { CommentsNow } from "./version-history";
 import {
   installSettingsKey,
   installWheelTextSize,
@@ -219,6 +224,13 @@ type FileModules = [
 type FileDialog =
   | { kind: "problems"; problems: ImportProblem[]; total: number }
   | { kind: "snapshots"; docId: string; title: string }
+  | {
+      kind: "export-comments";
+      title: string;
+      threads: number;
+      /** `true`: with comments; `false`: without; `null`: cancelled. */
+      answer: (include: boolean | null) => void;
+    }
   | null;
 
 function readLastDoc(): string | null {
@@ -623,6 +635,23 @@ export function DesktopShell(props: DesktopShellProps) {
             return;
           }
           try {
+            // Send a copy strips comments unless asked (comments §6.4).
+            const threads =
+              format === "tinydoc"
+                ? actions.countThreads(opened.handle.doc)
+                : 0;
+            const includeComments =
+              threads > 0
+                ? await new Promise<boolean | null>((answer) =>
+                    setFileDialog({
+                      kind: "export-comments",
+                      title,
+                      threads,
+                      answer,
+                    }),
+                  )
+                : false;
+            if (includeComments === null) return;
             const tagNames = new Map(
               library.tags.map((tag) => [tag.id, tag.name]),
             );
@@ -638,6 +667,7 @@ export function DesktopShell(props: DesktopShellProps) {
                 createdAt: entry?.createdAt ?? null,
                 modifiedAt: entry?.modifiedAt ?? null,
               },
+              { includeComments },
             );
             const saved = await files.exportFile(request);
             if (saved.saved) {
@@ -1079,6 +1109,16 @@ export function DesktopShell(props: DesktopShellProps) {
             onClose={() => setFileDialog(null)}
           />
         ) : null}
+        {dialogs && files && fileDialog?.kind === "export-comments" ? (
+          <dialogs.ExportCommentsDialog
+            title={fileDialog.title}
+            threads={fileDialog.threads}
+            onAnswer={(include) => {
+              fileDialog.answer(include);
+              setFileDialog(null);
+            }}
+          />
+        ) : null}
         {dialogs && files && fileDialog?.kind === "snapshots" ? (
           <dialogs.SnapshotsDialog
             files={files}
@@ -1107,8 +1147,9 @@ export function DesktopShell(props: DesktopShellProps) {
             docId={historyDialog.docId}
             title={historyDialog.title}
             beforeSave={() => session.flush()}
+            commentsNow={(docId) => commentsNow(session, bridge, docId)}
             onClose={() => setHistoryDialog(null)}
-            onRestore={(version, json) => {
+            onRestore={(version, json, comments) => {
               const { docId, title } = historyDialog;
               acted.current = true;
               void import("./restore-version").then(({ restoreVersion }) =>
@@ -1117,6 +1158,7 @@ export function DesktopShell(props: DesktopShellProps) {
                   title,
                   date: "",
                   json,
+                  comments,
                   message: history.restoredVersionMessage(title, version),
                   open: openDocument,
                   isCurrent: () => shownDoc.current === docId,
@@ -1140,6 +1182,60 @@ export function DesktopShell(props: DesktopShellProps) {
       </LibraryProvider>
     </DocSessionProvider>
   );
+}
+
+/**
+ * The document's comments as they are now, for Version History's "Also
+ * bring back deleted comments" (C8), and who is asking: this device's
+ * author id, whether it manages every thread (the sharer, or a Local
+ * document's owner) and whether the document is a live share. Read from
+ * this window's open copy (opened briefly if it isn't on screen), or null
+ * when it can't be.
+ */
+async function commentsNow(
+  session: DocSession,
+  bridge: TinydocyBridge | undefined,
+  docId: string,
+): Promise<CommentsNow | null> {
+  if (!bridge) return null;
+  const handle = session.open(docId);
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const ready = await new Promise<boolean>((resolve) => {
+      const check = () => {
+        const state = handle.getState();
+        if (state.error) resolve(false);
+        else if (state.ready) resolve(true);
+        else return false;
+        return true;
+      };
+      if (check()) return;
+      const off = handle.subscribe(() => {
+        if (check()) off();
+      });
+      timer = setTimeout(() => {
+        off();
+        resolve(false);
+      }, 10_000);
+    });
+    if (!ready) return null;
+    // The window holds it now, so main answers its lineage and share.
+    const identity = await bridge.invoke("doc.lineage", { docId });
+    if (!identity.ok) return null;
+    const { share } = identity.value;
+    const { doc } = handle;
+    return {
+      comments: doc.share.has("comments")
+        ? new Map(doc.getMap("comments").entries())
+        : new Map(),
+      myId: await authorIdFor(identity.value.lineage),
+      manageAll: share === null || share.owner,
+      live: share !== null,
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+    handle.release();
+  }
 }
 
 /** The window's title: the document's, or the list's. */
@@ -1321,6 +1417,22 @@ function ShellLayout({
     (id) => actions.open(id),
     liveAssets,
   );
+  const comments = useDocComments(
+    bridge,
+    session,
+    view.kind === "doc" ? view.id : null,
+    live,
+  );
+  // The chip's Show Comments (Paused, `comments_full`): the panel opens on
+  // the document this window shows.
+  const showComments = useCallback(() => {
+    if (view.kind !== "doc") return;
+    const docId = view.id;
+    void import("./restore-version").then(({ editorOf }) => {
+      const editor = editorOf(docId);
+      if (editor) emitUiIntent(editor, { type: "comments.panel" });
+    });
+  }, [view]);
   const showingTemplate = view.kind === "doc" && templateIds.has(view.id);
   const platform = chrome?.platform ?? null;
   /** File › and ⋯ › Version History… for the document on screen (P4.8). */
@@ -1438,7 +1550,13 @@ function ShellLayout({
           title={platform === null || platform === "linux" ? "" : title}
           sidebarShown={showSidebar}
           onToggleSidebar={toggleSidebar}
-          trailing={<ShareControl live={live} title={title} />}
+          trailing={
+            <ShareControl
+              live={live}
+              title={title}
+              onShowComments={showComments}
+            />
+          }
         />
       ) : null}
       {OpenLink && bridge ? (
@@ -1450,7 +1568,11 @@ function ShellLayout({
       ) : null}
       {!titlebar && live.enabled ? (
         <div className="dk-share-floating">
-          <ShareControl live={live} title={title} />
+          <ShareControl
+            live={live}
+            title={title}
+            onShowComments={showComments}
+          />
         </div>
       ) : null}
       <div className="dk-body">
@@ -1484,6 +1606,7 @@ function ShellLayout({
             links={links}
             playgroundId={playgroundId}
             templateIds={templateIds}
+            comments={comments}
           />
         </section>
       </div>
@@ -1526,6 +1649,7 @@ function MainArea({
   links,
   playgroundId,
   templateIds,
+  comments,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
@@ -1533,6 +1657,8 @@ function MainArea({
   links: DesktopLinks | null | undefined;
   playgroundId: string | null;
   templateIds: ReadonlySet<string>;
+  /** Its comments, once its lineage is known (`useDocComments`). */
+  comments?: DocumentComments;
 }): ReactNode {
   const { snapshot } = useLibrary();
   if (view.kind === "place") {
@@ -1594,6 +1720,7 @@ function MainArea({
                 outlineOverlay={outlineOverlay}
                 images={images}
                 linkHost={links?.host}
+                comments={comments}
               />
             )}
           </DocPageFrame>

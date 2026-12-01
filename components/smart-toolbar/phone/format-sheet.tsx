@@ -8,7 +8,9 @@ import { ActionButton } from "@/components/smart-toolbar/action-button";
 import { ColorPanel } from "@/components/smart-toolbar/color/color-panel";
 import { useSlotTarget } from "@/components/smart-toolbar/context-slot/use-slot-target";
 import { FontSizeStepper } from "@/components/smart-toolbar/font-size-stepper";
+import { PaintFormatButton } from "@/components/smart-toolbar/formats/paint-format-button";
 import { SheetFormats } from "@/components/smart-toolbar/formats/sheet-formats";
+import { useCommentOffered } from "@/components/smart-toolbar/phone-selection-cells";
 import { useActionView } from "@/hooks/use-editor-context";
 import { announceLater } from "@/lib/announce-later";
 import { CODE_LANGUAGES } from "@/lib/code-language";
@@ -296,6 +298,28 @@ function SlotSection({
 }
 
 /**
+ * Where the selection cells' 🖌 went (phones design §5.5, M26): in a
+ * document that takes comments, 💬 Comment has its cell, so Paint format
+ * is here. Arming it closes the sheet, so the next tap paints.
+ */
+function SelectionSection({
+  editor,
+  onClose,
+}: {
+  editor: Editor;
+  onClose: () => void;
+}) {
+  if (!useCommentOffered(editor)) return null;
+  return (
+    <Section title="Selection">
+      <div className="st-sheet-grid" onClickCapture={onClose}>
+        <PaintFormatButton editor={editor} phone />
+      </div>
+    </Section>
+  );
+}
+
+/**
  * Page (preferences design §4.3): the Page panel (text size, spacing,
  * reading mode) as a sheet of its own, from the Page popover's lazy chunk.
  * It opens once this sheet has closed and handed focus back to Aa, and
@@ -375,6 +399,7 @@ export function FormatSheetBody({
         />
       </Section>
       <SlotSection editor={editor} onClose={onClose} />
+      <SelectionSection editor={editor} onClose={onClose} />
       <Section title="Your formats">
         <SheetFormats editor={editor} onClose={onClose} removing={removing} />
       </Section>

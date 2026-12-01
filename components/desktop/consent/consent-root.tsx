@@ -79,6 +79,11 @@ export function imageLines(images: ConsentImages | null): {
   };
 }
 
+/** Comments go live with the document (comments §6.4, §11.10). */
+export function consentCommentsLine(count: number): string {
+  return `Everyone with the link will see this document and its ${count} ${count === 1 ? "comment" : "comments"}.`;
+}
+
 const NAME_ERRORS = {
   empty: "Enter a name.",
   too_long: "Use 32 characters or fewer.",
@@ -164,6 +169,9 @@ export function ConsentRoot() {
           A copy goes to the server, and its operator can read it. The server
           deletes it after 30 days without edits.
         </li>
+        {details.comments > 0 ? (
+          <li>{consentCommentsLine(details.comments)}</li>
+        ) : null}
         <li>Your copy stays here.</li>
         {details.protection === "plain_text" ? (
           <li className="cs-warn">

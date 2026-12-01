@@ -111,6 +111,9 @@ describe("desktop/storage/engine", () => {
     "lib/library-format/validate.ts",
     "lib/library-format/write.ts",
     "lib/library/folder-rules.ts",
+    // Duplicate leaves comments out and the consent window counts them
+    // (comments §6.4): Yjs only, no DOM.
+    "lib/comments/copies.ts",
   ];
 
   test("stays inside desktop/storage/engine, but for the pure key functions", () => {
@@ -130,6 +133,8 @@ const LIB_ALLOWED = [
   /^lib\/doc-migrations\//,
   /^lib\/prefs\/schema\.ts$/,
   /^lib\/comments\/validate\.ts$/,
+  // Comments left out of a Duplicate and counted for consent (Yjs only).
+  /^lib\/comments\/copies\.ts$/,
   /^lib\/assets\//,
   // Pure name lists the import guard checks against (amended in §3.3).
   /^lib\/schema-names\.ts$/,

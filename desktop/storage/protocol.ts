@@ -98,7 +98,10 @@ export type StorageOps = {
   trashFolder: { args: ById; result: Out<"trashFolder"> };
   restoreFolder: { args: ById; result: Out<"restoreFolder"> };
   purgeFolder: { args: ById; result: Out<"purgeFolder"> };
-  duplicateDoc: { args: ById; result: Out<"duplicateDoc"> };
+  duplicateDoc: {
+    args: ById & { keepComments?: boolean };
+    result: Out<"duplicateDoc">;
+  };
   markOpened: { args: ById; result: number };
   renameTag: { args: { id: string; name: string }; result: Out<"renameTag"> };
   mergeTags: {
@@ -385,7 +388,9 @@ function run(library: Library, request: StorageRequest): unknown {
     case "purgeFolder":
       return library.purgeFolder(request.args.id);
     case "duplicateDoc":
-      return library.duplicateDoc(request.args.id);
+      return library.duplicateDoc(request.args.id, {
+        keepComments: request.args.keepComments === true,
+      });
     case "markOpened":
       return library.markOpened(request.args.id);
     case "renameTag":
