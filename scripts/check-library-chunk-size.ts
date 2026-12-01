@@ -113,6 +113,10 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   119,697 B (−6 B, loader-name churn). The web Import dialog's new
  *   sanitiser and image step (IM4) load in its lazy chunk. No PR in the
  *   batch records a line; the ledger stays 98,562 B.
+ * - integrate/wave4-f2 reconciliation: +0 B. Clean builds with the
+ *   library on: base `integrate/wave4-f1` at 056e507 and batch F part 2
+ *   (#349, #354, #376, #381's click fix) both measure 119,697 B. No PR
+ *   in the batch records a line; the ledger stays 98,562 B.
  */
 export const LIBRARY_CHUNK_LEDGER_BYTES = 98_562;
 
