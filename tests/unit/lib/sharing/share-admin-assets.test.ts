@@ -138,7 +138,11 @@ describe("share-admin assets", () => {
     const { shareId } = seedShare(db);
     const hex = addAsset(shareId, pngBytes(8, 8, 16, 24));
     const preserveDir = quarantineDir(baseDir, shareId);
-    takeDownShare(db, shareId, { preserveDir, assetsDir });
+    takeDownShare(db, shareId, {
+      quarantineDir: preserveDir,
+      preserve: true,
+      assetsDir,
+    });
     expect(existsSync(assetFilePath(assetsDir, hex))).toBe(false);
     writeFileSync(
       path.join(preserveDir, "assets", `${hex}.png`),
@@ -196,7 +200,11 @@ describe("share-admin assets", () => {
     const bytes = pngBytes(8, 8, 16, 29);
     const hex = addAsset(shareId, bytes);
     const preserveDir = quarantineDir(baseDir, shareId);
-    takeDownShare(db, shareId, { preserveDir, assetsDir });
+    takeDownShare(db, shareId, {
+      quarantineDir: preserveDir,
+      preserve: true,
+      assetsDir,
+    });
     const manifest = path.join(preserveDir, "assets.json");
     const probe = { hash: hex, mime: "constructor", size: -5, uploaded_at: 1 };
     writeFileSync(manifest, JSON.stringify({ not: "an array" }));
