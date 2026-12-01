@@ -933,6 +933,26 @@ describe("createBackups", () => {
     ]);
   });
 
+  test("while a restore reads the folder, no pass moves or releases files (#245 recheck)", async () => {
+    const ids = ["A", "B", "C"].map((title) => importDoc(title));
+    const backups = backupsFor(backupDir);
+    await backups.runNow();
+    for (const id of ids) {
+      library.trashDoc(id);
+      library.purgeDoc(id);
+    }
+    expect(await backups.runNow()).toMatchObject({ heldBack: 3 });
+    const before = files();
+    await backups.withMovesPaused(async () => {
+      // Move to Deleted, or any pass, while restoring: nothing moves.
+      expect(await backups.releaseHeld()).toMatchObject({ moved: 0 });
+      expect(await backups.runNow()).toMatchObject({ moved: 0 });
+      expect(files()).toEqual(before);
+    });
+    // The request still stands: the next pass does it.
+    expect(await backups.runNow()).toMatchObject({ moved: 3, heldBack: 0 });
+  });
+
   test("passes asked for while one runs coalesce into one more", async () => {
     importDoc("Doc");
     let lists = 0;

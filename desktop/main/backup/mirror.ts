@@ -110,6 +110,12 @@ export type MirrorOptions = {
   /** Move every held document's files to `Deleted/` now (Settings' action). */
   releaseHeld?: boolean;
   /**
+   * Move, hold or purge nothing (a restore is reading files from the
+   * folder): documents are still written, and gone ones are looked at again
+   * next pass.
+   */
+  holdMoves?: boolean;
+  /**
    * Stems a restore just brought back into this library: their files move
    * to `Deleted/` (the restored documents are written under new stems).
    */
@@ -252,6 +258,7 @@ export async function runMirror(
     sweep = true,
     requireManifest = false,
     releaseHeld = false,
+    holdMoves = false,
     adopt = [],
   }: MirrorOptions = {},
 ): Promise<MirrorResult> {
