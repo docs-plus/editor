@@ -269,7 +269,9 @@ function runnableFirst(items: PaletteItem[]): PaletteItem[] {
 export const SHORTCUT_SHEET_ITEM: PaletteItem = {
   key: "shortcuts.open",
   actionId: "shortcuts.open",
-  label: "Keyboard shortcuts",
+  get label() {
+    return t("palette.item.shortcuts", "Keyboard shortcuts");
+  },
   keywords: ["keys", "hotkeys", "help", "keyboard"],
   shortcut: "Mod-/",
 };
@@ -279,13 +281,17 @@ export const TEMPLATE_ITEMS: readonly PaletteItem[] = [
   {
     key: "template.new",
     actionId: "template.new",
-    label: "New from template…",
+    get label() {
+      return t("palette.item.templateNew", "New from template…");
+    },
     keywords: ["template", "meeting", "journal", "weekly", "plan"],
   },
   {
     key: "template.save",
     actionId: "template.save",
-    label: "Save as template…",
+    get label() {
+      return t("palette.item.templateSave", "Save as template…");
+    },
     keywords: ["template"],
   },
 ];

@@ -11,6 +11,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { t } from "@/lib/i18n/t-core";
 import { ChevronDownIcon, UsersIcon } from "@/lib/icons";
 import {
   libraryReceiveUrl,
@@ -49,7 +50,7 @@ export function SandboxPlaceChip({
           data-testid="public-chip"
         >
           <UsersIcon aria-hidden="true" className="size-3.5" />
-          Public
+          {t("tabs.place.public", "Public")}
           <ChevronDownIcon aria-hidden="true" className="size-3 opacity-60" />
         </PopoverTrigger>
         <PopoverContent align="end" className="max-w-xs leading-snug">
@@ -60,7 +61,7 @@ export function SandboxPlaceChip({
               href={LIBRARY_PATH}
               className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-accent"
             >
-              Open My documents
+              {t("tabs.place.openLibrary", "Open My documents")}
             </a>
             {getCopy ? (
               <button
@@ -68,7 +69,7 @@ export function SandboxPlaceChip({
                 onClick={copyToLibrary}
                 className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-accent"
               >
-                Copy to My documents
+                {t("tabs.place.copy", "Copy to My documents")}
               </button>
             ) : null}
           </div>
@@ -78,7 +79,7 @@ export function SandboxPlaceChip({
         href={LIBRARY_PATH}
         className="whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground max-sm:hidden"
       >
-        My documents
+        {t("tabs.place.library", "My documents")}
       </a>
     </div>
   );

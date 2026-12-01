@@ -176,7 +176,7 @@ export function OutlinePanel({ mode, onClose, children }: OutlinePanelProps) {
           <button
             type="button"
             className="outline-panel-close"
-            aria-label="Close outline"
+            aria-label={t("core.toc.close", "Close outline")}
             onClick={close}
           >
             <PanelLeftCloseIcon aria-hidden="true" />

@@ -558,7 +558,7 @@ function BubbleView({ editor, scrollTarget }: SelectionBubbleViewProps) {
       // Reading mode with comments (spec §7.2, P5): 💬 alone, same rules.
       <Toolbar
         variant="floating"
-        aria-label="Comment"
+        aria-label={t("menus.bubble.comment", "Comment")}
         className="st-bubble-panel"
         data-comment-only=""
         onEscape={onEscape}

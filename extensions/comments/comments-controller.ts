@@ -565,6 +565,7 @@ export function attachComments({
       // i18n-ignore: a result code, not text
       if (!anchors) return { ok: false, reason: "empty" };
       if (suggestion !== undefined && !suggestableText(pmDoc, range).ok) {
+        // i18n-ignore: a result code, not text
         return { ok: false, reason: "empty" };
       }
       const result = store.create({
@@ -603,14 +604,18 @@ export function attachComments({
       // rule as the server's entry check is ever written into the text.
       const sg = suggestionOf(head);
       if (!sg || !range || detached.has(tid)) {
+        // i18n-ignore: a result code, not text
         return { ok: false, reason: "missing" };
       }
       if (!canComment() || !editor.isEditable) {
+        // i18n-ignore: a result code, not text
         return { ok: false, reason: "not-allowed" };
       }
       // Resolved already (applied here or elsewhere, or by hand).
+      // i18n-ignore: a result code, not text
       if (!isOpen(tid)) return { ok: false, reason: "resolved" };
       if (!viewSuggestion(editor.state.doc, range, head as ThreadHead).fresh) {
+        // i18n-ignore: a result code, not text
         return { ok: false, reason: "stale" };
       }
       const blocked = store.writable(tid);
@@ -622,6 +627,7 @@ export function attachComments({
       manager?.stopCapturing();
       // `WriteGate` drops a local change it refuses: nothing was applied.
       if (editor.state.doc === before) {
+        // i18n-ignore: a result code, not text
         return { ok: false, reason: "not-allowed" };
       }
       const step = manager?.undoStack.at(-1);

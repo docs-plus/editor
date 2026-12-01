@@ -15,7 +15,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { t } from "@/lib/i18n/t-core";
+import { t } from "@/lib/i18n/format";
 import { linkedFromCount, revealLinkedFrom } from "@/lib/linked-from-events";
 import { whenGone } from "@/lib/when-gone";
 import { countWords, type TextCount } from "@/lib/word-count";
@@ -185,8 +185,11 @@ function WordCountPanel({ counts }: { counts: Counts }) {
           className="word-count-linked-from"
           onClick={() => update({ open: false, reveal: true })}
         >
-          Linked from {number.format(counts.linkedFrom)}{" "}
-          {counts.linkedFrom === 1 ? "document" : "documents"}
+          {t(
+            "menus.wordCount.linkedFrom",
+            "Linked from {count, plural, one {# document} other {# documents}}",
+            { count: counts.linkedFrom },
+          )}
         </button>
       ) : null}
     </div>

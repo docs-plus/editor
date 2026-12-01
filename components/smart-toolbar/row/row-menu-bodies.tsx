@@ -440,7 +440,9 @@ function VersionHistoryMenuItem({ onPicked }: { onPicked: () => void }) {
       }}
     >
       <HistoryIcon aria-hidden="true" />
-      <span dir="auto">Version History…</span>
+      <span dir="auto">
+        {t("menus.more.versionHistory", "Version History…")}
+      </span>
     </DropdownMenuItem>
   );
 }
