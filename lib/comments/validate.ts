@@ -541,6 +541,13 @@ export function validateCommentChanges(
   // The value each key holds after the update (the largest, when one
   // update writes a key twice), or null when the update leaves it deleted.
   const after = new Map<string, unknown>();
+  /**
+   * Message keys any write of this update sets to a new non-marker value:
+   * what the rate counts. Not read from `after`, which keeps the largest
+   * write per key: a big delete marker written before the real message
+   * would hide it from the rate.
+   */
+  const rated = new Set<string>();
   for (const { item, placement } of changes.writes) {
     if (!placement.top) return refuse("nested");
     const { key } = placement;
@@ -576,6 +583,8 @@ export function validateCommentChanges(
       )
         return refuse("message_overwrite");
     }
+    if (parsed.kind === "m" && !unchanged && !isDeleteMarker(value))
+      rated.add(key);
     // Counted live even if the update's own delete set removes it: if Yjs
     // throws partway through the update, its delete set never applies.
     const kept = after.get(key);
@@ -584,7 +593,7 @@ export function validateCommentChanges(
   }
   for (const key of changes.deletedKeys)
     if (!after.has(key)) after.set(key, null);
-  return countVerdict(after, map, tally, limits);
+  return countVerdict(after, rated, map, tally, limits);
 }
 
 /**
@@ -595,10 +604,12 @@ export function validateCommentChanges(
  *
  * `after`: per touched key, the value it holds after the update, or `null`
  * when the update leaves it deleted (a map key shows its newest item, so a
- * deleted newest item hides the key).
+ * deleted newest item hides the key). `rated`: the message keys the rate
+ * counts as new or edited messages.
  */
 function countVerdict(
   after: Map<string, unknown>,
+  rated: ReadonlySet<string>,
   map: Y.Map<unknown>,
   tally: CommentTally,
   limits: CommentLimits,
@@ -628,8 +639,7 @@ function countVerdict(
       messages += delta;
       if (delta !== 0)
         perThread.set(parsed.tid, (perThread.get(parsed.tid) ?? 0) + delta);
-      if (nowLive && !isDeleteMarker(next) && !sameValue(before, next))
-        newMessages += 1;
+      if (rated.has(key)) newMessages += 1;
     } else continue;
     if (change > 0) grown += change;
   }

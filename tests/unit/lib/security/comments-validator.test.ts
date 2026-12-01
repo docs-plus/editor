@@ -2395,3 +2395,24 @@ describe("seventh review: pending overlap and caps after apply (§7.3)", () => {
     }
   });
 });
+
+describe("seventh review follow-ups: rate and net caps (§7.3, §7.4)", () => {
+  it("counts a message for the rate even behind a bigger delete marker", () => {
+    const { server } = pair((doc) => {
+      comments(doc).set(`t:${T1}`, head());
+    });
+    // Without garbage collection the overwritten marker stays in the update.
+    const client = new Y.Doc({ gc: false });
+    Y.applyUpdate(client, Y.encodeStateAsUpdate(server));
+    const big = { ...ALICE, n: "Z".repeat(40) };
+    const update = updateOf(client, () => {
+      for (let index = 0; index < 25; index++) {
+        const key = `m:${T1}:${String(index).padStart(22, "x")}`;
+        comments(client).set(key, { au: big, c: NOW, del: true });
+        comments(client).set(key, message({ b: `spam ${index}` }));
+      }
+    });
+    const result = checkCommentUpdate(update, server, { now: NOW });
+    expect(result).toMatchObject({ ok: true, newMessages: 25 });
+  });
+});
