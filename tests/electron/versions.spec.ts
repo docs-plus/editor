@@ -193,6 +193,90 @@ test("save a named version, preview it, restore it as one undoable step", async 
   ]);
 });
 
+test("restore brings back deleted comments when asked, undone in one step (C8)", async () => {
+  // Needs a renderer exported with NEXT_PUBLIC_COMMENTS=on (comments are
+  // dark): E2E_COMMENTS=on says the build has them.
+  test.skip(process.env.E2E_COMMENTS !== "on", "needs a comments build");
+  current = await launch();
+  const launched = current;
+  const page = await firstPage(launched.app);
+  const editor = page.locator(EDITOR).first();
+  await editor.waitFor({ timeout: 60_000 });
+  await page.locator(`${EDITOR} h1`).first().click();
+  await page.keyboard.type("Reviewed");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("A sentence worth a note.");
+  const docId = await expect
+    .poll(() => docIdOf(page, "Reviewed").catch(() => ""), { timeout: 15_000 })
+    .not.toBe("")
+    .then(() => docIdOf(page, "Reviewed"));
+
+  // A comment on "worth", by ⌥⌘M (Ctrl+Alt+M isn't bound off macOS).
+  test.skip(process.platform !== "darwin", "⌥⌘M is macOS only");
+  await page
+    .locator("p", { hasText: "worth" })
+    .first()
+    .evaluate((p) => {
+      const text = p.firstChild as Text;
+      const at = text.data.indexOf("worth");
+      const range = document.createRange();
+      range.setStart(text, at);
+      range.setEnd(text, at + 5);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    });
+  await page.keyboard.press("Meta+Alt+KeyM");
+  const field = page.getByRole("textbox", { name: "Add a comment…" });
+  await field.fill("Keep this note");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const thread = page
+    .locator("[data-comment-card]")
+    .filter({ hasText: "Keep this note" })
+    .first();
+  await expect(thread).toBeVisible();
+
+  // A named version with the comment, then the comment deleted.
+  let dialog = await openHistory(page, docId);
+  await dialog.getByRole("button", { name: "Save Version…" }).click();
+  await dialog.getByRole("textbox", { name: "Version name" }).fill("Noted");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("option", { name: /Noted/ })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await thread.getByText("Keep this note", { exact: true }).click();
+  await thread.locator("[data-comment-delete]").click();
+  await page
+    .getByRole("dialog", { name: "Delete this comment?" })
+    .getByRole("button", { name: "Delete" })
+    .click();
+  await expect(page.locator("[data-comment-card]")).toHaveCount(0);
+  // The panel may cover the text: type with the keyboard.
+  await page.keyboard.press("Escape");
+  await editor.focus();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type(" Later.");
+
+  // The option, with its count, off by default.
+  dialog = await openHistory(page, docId);
+  const option = dialog.getByRole("checkbox", {
+    name: "Also bring back deleted comments (1)",
+  });
+  await expect(option).not.toBeChecked();
+  await variants(launched, page, "versions-bring-back-comments");
+  await option.check();
+  await dialog.getByRole("button", { name: "Restore This Version" }).click();
+  await expect(editor).not.toContainText("Later.");
+  await expect(page.locator(".comment-range")).toHaveText("worth");
+
+  // One step: Undo takes back the text and the comment together.
+  await page
+    .locator("[data-status-pill]")
+    .getByRole("button", { name: "Undo" })
+    .click();
+  await expect(editor).toContainText("Later.");
+  await expect(page.locator(".comment-range")).toHaveCount(0);
+});
+
 test("a document someone else changed shows Updated until it is opened", async () => {
   const userData = newUserData();
   // The library exists after a first start.
