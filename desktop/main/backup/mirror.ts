@@ -390,6 +390,9 @@ export async function runMirror(
           pending += 1;
           continue;
         }
+        // The thread failed on this document: the `.tinydoc` is still
+        // written, with the images its last good render linked.
+        rendered = { markdown: null, hexes: manifest.docRefs.get(id) ?? [] };
       }
       if (rendered.markdown === null) markdownFailed += 1;
       assets ??= await readAssetIndex(fs, folder);
