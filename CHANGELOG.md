@@ -751,8 +751,11 @@ Editor chunk +0 B.
 - **"/" menu** (phones and tablets design §4.6, PR M20a): the menu no
   longer adds a `visualViewport` listener of its own; it follows the
   keyboard and rotations through the page's one measurement
-  (`lib/keyboard-inset.ts`), held once per open. Placement is
-  unchanged. No editor-chunk change (the menu is a lazy chunk).
+  (`lib/keyboard-inset.ts`), held once per open, without the page-wide
+  CSS variables: the store now writes `--keyboard-inset` and
+  `--visual-viewport-height` only while something styles with them, so
+  opening "/" on a desktop never restyles the page (about 80 ms per write
+  in a 1,000-heading document). Placement is unchanged.
 
 ### Phones M19: writing on phone keyboards (dark)
 

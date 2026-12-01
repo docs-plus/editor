@@ -449,8 +449,10 @@ export function SlashMenu({ editor, state, announce }: SlashMenuProps) {
   const keyboardChange = useRef(noop);
   useLayoutEffect(() => {
     const changed = () => keyboardChange.current();
-    const stopInset = subscribeKeyboardInset(changed);
-    const stopWidth = onViewportWidthChange(changed);
+    // Without the CSS variables: writing them on <html> restyles the whole
+    // page, and nothing in the menu styles with them.
+    const stopInset = subscribeKeyboardInset(changed, { vars: false });
+    const stopWidth = onViewportWidthChange(changed, { vars: false });
     return () => {
       stopInset();
       stopWidth();
@@ -516,7 +518,13 @@ export function SlashMenu({ editor, state, announce }: SlashMenuProps) {
       follow = true;
       schedule();
     };
-    keyboardChange.current = viewportChange;
+    // The store tells us from its own once-per-frame task, so place now
+    // rather than a frame later.
+    keyboardChange.current = () => {
+      follow = true;
+      cancelAnimationFrame(frame);
+      update();
+    };
     update();
     let watching = 0;
     const watch = () => {
