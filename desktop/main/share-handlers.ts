@@ -631,7 +631,11 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
         // Only a share that turned view-only has edits to keep apart.
         const row = await deps.call("getRemote", { docId: args.docId });
         if (row?.status !== "view_only") return fail("forbidden");
-        // The fork is this person's own work: their comments go with it.
+        // The fork keeps the comments, so the discussion of the offline
+        // edits it saves stays with them. The copy has a new lineage, so
+        // this device's author id there is new: as its owner you still
+        // resolve or delete any thread, but can't edit your own earlier
+        // messages (comments §6.1, SEC-002).
         const copy = await deps.call("duplicateDoc", {
           id: args.docId,
           keepComments: true,
