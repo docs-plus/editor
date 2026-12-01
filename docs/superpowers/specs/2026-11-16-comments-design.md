@@ -21,7 +21,7 @@
 > - **Hide Comments (part 2)** is per window in `sessionStorage` `tinydocy-window` (`{ v: 1, hideComments }`), as the preferences design's C14 decided, not in `tinydocy-ui` as §11.2 says. Its toggle is in the panel header and the `comments.hide` intent; the View menu item waits for desktop's View menu wiring. **The count button** is added by the lazy layer before the row's Theme group and never collapses into ⋯ ("Comments (5)" in ⋯ is a follow-up); phones have no row, so no count.
 > - **The draft card's tint, the active thread and Hide Comments** are the controller's own `comments` layer (`setDraft`, `setActive`, `setHidden`), so they map with the highlights and add no plugin.
 
-- **Status:** Draft for owner review (2026-11-16). P4.9 (comments core) is built. P4.10 (the UI) is in progress, dark behind `NEXT_PUBLIC_COMMENTS`: part 1 (draft card, highlights, rail, markers, the panel) part 2 (Open and Resolved tabs, sort, the count button, Hide Comments, the reading-mode exception) and part 3 (the keyboard, the palette's Comments, Next and Previous comment and Hide Comments, the copy rows' e2e; the typing gate is not yet on in CI) are built; see the P4.10 note below. Not yet: a host that mounts comments, the `yjs-soak` variant, the RTL rail mirroring and the folded-section placement.
+- **Status:** Draft for owner review (2026-11-16). P4.9 (comments core) is built. P4.10 (the UI) is in progress, dark behind `NEXT_PUBLIC_COMMENTS`: part 1 (draft card, highlights, rail, markers, the panel) part 2 (Open and Resolved tabs, sort, the count button, Hide Comments, the reading-mode exception) and part 3 (the keyboard, the palette's Comments, Next and Previous comment and Hide Comments, the copy rows' e2e; the typing gate is not yet on in CI) are built; see the P4.10 note below. P4.11 (first part) is built: the desktop window mounts comments by the share's role, the New dot (its `seen_sv` kept on the device until P4.0), the consent count, Show Comments on Paused (`comments_full`), Send a copy's "Include comments", and Duplicate and web Download without comments. Not yet: the web `/s/` host, "Also bring back deleted comments" in the restore sheet, the import guard (it needs P4.2f-2's `validate.ts`), the `yjs-soak` variant, the RTL rail mirroring and the folded-section placement.
 - **Why now:** the owner decided **D9 = comments ship with live sharing**, in the single combined release (**D6 = one release**). This document is the complete design for that.
 - **Decides:**
   - the comments data model and anchoring
@@ -308,7 +308,7 @@ The lazy chunk keeps `ranges: Map<tid, {from, to}>`, the current highlight range
 
 | Path | Comments | How |
 |---|---|---|
-| Duplicate | **Left out** (decided) | A throwaway Y.Doc in the **renderer** gets the `default` children copied with `XmlElement.clone()` (verified, §3). The result goes to the worker as a state, like a `.tinydoc` import. The worker never parses Yjs, so the clone isn't done there. No `comments` root and no comment bytes. |
+| Duplicate | **Left out** (decided) | A throwaway Y.Doc gets the `default` children copied with `XmlElement.clone()` (verified, §3; `lib/comments/copies.ts`). *(P4.11: the storage worker already decodes Yjs for its merged state, so the clone runs there, inside `duplicateDoc`; a view-only share's fork of its offline edits keeps comments.)* No `comments` root and no comment bytes. |
 | Send a copy › TinyDocy document | **Stripped by default.** The checkbox "Include comments (12)" appears only when there are threads. | Unchecked: the same clone as Duplicate. Checked: the full state. |
 | Send a copy › Markdown, HTML, PDF, print, Copy as Markdown | Never | The print stylesheet hides highlights. "Export with comments as footnotes" is later work. |
 | Daily backups (`.tinydoc` mirror) and daily library copies | Kept | They are your own document |
@@ -586,7 +586,7 @@ Nothing comment-related goes into awareness: no drafts and no typing state. P4.2
 
 - **No notifications.** No mentions: "@" stays plain text.
 - Comments by others set the existing **Updated** marker (P4.8), because the comments root changes the state vector the marker compares against.
-- **Desktop only:** inside the document, a thread with a message whose Yjs item isn't covered by the stored `seen_sv` (P4.0), and whose author id isn't yours, gets a **New** dot. "New" is cleared when the thread is shown on screen for 1 s or opened. The web `/s/` view has no `seen_sv` and shows no New dot.
+- **Desktop only:** inside the document, a thread with a message whose Yjs item isn't covered by the stored `seen_sv` (P4.0), and whose author id isn't yours, gets a **New** dot. *(P4.11: until P4.0 moves it to `meta`, the record lives on the device in `tinydocy-seen`, with the threads still New when the document was left, so leaving never marks them read; deleted-reply markers are never New.)* "New" is cleared when the thread is shown on screen for 1 s or opened. The web `/s/` view has no `seen_sv` and shows no New dot.
 - **Presence (P4.7):**
   - Comment authors use the same name and colour as their caret.
   - The People list is unchanged.

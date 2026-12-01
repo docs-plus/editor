@@ -9,6 +9,47 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Comments in shares and copies (P4.11)
+
+#### Added
+
+- **Comments on desktop documents (dark):** the desktop window mounts
+  comments on a Local document (the owner's) and on a live one by its
+  share: the sharer manages every thread, an edit link comments, and a
+  view link reads them only ("You can read this document and its
+  comments. Ask for an edit link to comment."). A share turned
+  view-only is read-only for its sharer too. The role follows the share
+  while the document is open. The author id is keyed by the document's
+  lineage, which the new `doc.lineage` channel answers only to the
+  window holding the document.
+- **The New dot (desktop only, comments §11.9):** a thread with a
+  message by someone else that this device hasn't seen gets a dot (and
+  "New:" in its name) until its card has been on screen for a second or
+  the thread is opened; a later reply makes it New again. The record (the
+  state vector when the document was left, and the threads still New)
+  stays on this device (`tinydocy-seen`, the latest 100 documents), never
+  in the document. The web has no dot.
+- **Send a copy › TinyDocy document** asks "Include comments (12)" when
+  the document has threads; unticked (the default) the copy has no
+  `comments` root and none of their text.
+- **Going live:** the consent window says "Everyone with the link will
+  see this document and its 12 comments." when it has any.
+- **Paused (comments full):** the chip's Show Comments opens the
+  Comments panel; Retry was already there.
+
+#### Changed
+
+- **Duplicate leaves comments out** (comments C7): the copy is the
+  document's text alone, cloned into a fresh state, so its bytes hold
+  no comment. A view-only share's fork of its offline edits keeps them
+  (it is the same person's work).
+- **Web Download (`.tinydoc`) leaves comments out**, as a copy does.
+- **Version restore** is pinned by a test to leave comments alone: it
+  writes no comment key, and a thread on text the version still has
+  stays attached.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
 ### Comments: highlights only near the viewport (P4.10 typing gate)
 
 #### Changed
