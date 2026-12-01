@@ -94,7 +94,9 @@ module.exports = {
       max_memory_restart: "256M",
     },
     {
-      // Deletes documents idle for RETENTION_DAYS and expired tombstones.
+      // Deletes documents idle for RETENTION_DAYS and expired tombstones,
+      // then share asset files no share references any more (after
+      // ASSET_UNREFERENCED_GRACE_HOURS; nothing to do while shares are off).
       name: "editor-purge",
       cwd: __dirname,
       script: "bun",

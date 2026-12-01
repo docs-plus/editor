@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,6 +17,7 @@ import {
   upsertDocumentActivity,
 } from "@/lib/security/activity-store";
 import { closeDocumentSoftly } from "@/lib/security/closed-documents";
+import { bootstrapSharesTable } from "@/lib/sharing/share-store";
 import {
   backupDatabase,
   consumeDeployMarker,
@@ -459,6 +461,53 @@ describe("purge-retention CLI", () => {
     expect(namesIn(path.join(dir, "backups", FIRST_BACKUP_NAME))).toContain(
       STALE,
     );
+  });
+
+  /** An unlinked share asset two days old, as Hocus would have left it. */
+  const withOldAsset = (dbPath: string) => {
+    const target = new Database(dbPath);
+    bootstrapSharesTable(target);
+    const hex = "ab".repeat(32);
+    const twoDaysAgo = Date.now() - 2 * DAY;
+    target
+      .prepare(
+        "INSERT INTO assets (hash, mime, size, width, height, first_seen_at) VALUES (?, 'image/png', 3, 1, 1, ?)",
+      )
+      .run(hex, twoDaysAgo);
+    target.close();
+    const file = path.join(dir, "assets", "ab", hex);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "png");
+    utimesSync(file, twoDaysAgo / 1000, twoDaysAgo / 1000);
+    return file;
+  };
+
+  it("a dry run counts share assets it would sweep and deletes none (P4.4d-1b)", () => {
+    const dbPath = setup();
+    const file = withOldAsset(dbPath);
+
+    const { stderr } = run(dbPath, "dry-run");
+
+    const entry = JSON.parse(stderr.trim().split("\n").at(-1) ?? "{}");
+    expect(entry.assetSweep).toMatchObject({ unlinkedAssets: 1 });
+    expect(existsSync(file)).toBe(true);
+  });
+
+  it("sweeps unlinked share assets after the purge when PURGE_MODE is on", () => {
+    const dbPath = setup();
+    const file = withOldAsset(dbPath);
+
+    const result = run(dbPath, "on");
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toContain("share_asset_sweep_completed");
+    expect(existsSync(file)).toBe(false);
+    // The backup taken first still has the row.
+    const backup = new Database(path.join(dir, "backups", FIRST_BACKUP_NAME));
+    expect(backup.query("SELECT COUNT(*) AS n FROM assets").get()).toEqual({
+      n: 1,
+    });
+    backup.close();
   });
 
   // scripts/deploy.sh writes the marker just before PM2 registers the app.

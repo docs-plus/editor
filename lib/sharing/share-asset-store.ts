@@ -240,3 +240,30 @@ export function blockAsset(
     "INSERT OR IGNORE INTO blocked_assets (hash, reason, created_at) VALUES (?, ?, ?)",
   ).run(hash, reason, nowMs);
 }
+
+/**
+ * Deletes an asset no share links (the sweep, P4.4d-1b): inside one
+ * immediate transaction it re-checks that no link exists and that
+ * `stillStale` holds, then drops the row and calls `removeFile`. A link
+ * being made holds the same lock and puts the file back if it is missing
+ * (`linkAsset`'s `place`), so the two can't interleave. False when the
+ * asset was linked or refreshed meanwhile.
+ */
+export function deleteUnlinkedAsset(
+  db: Database,
+  hash: string,
+  stillStale: () => boolean,
+  removeFile: () => void,
+): boolean {
+  return db
+    .transaction((): boolean => {
+      const linked =
+        db.query("SELECT 1 FROM share_assets WHERE hash = ?").get(hash) !==
+        null;
+      if (linked || !stillStale()) return false;
+      db.prepare("DELETE FROM assets WHERE hash = ?").run(hash);
+      removeFile();
+      return true;
+    })
+    .immediate();
+}

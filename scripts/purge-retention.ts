@@ -27,6 +27,11 @@ import {
   RETENTION_DAYS,
   TOMBSTONE_RETENTION_DAYS,
 } from "../lib/security/guardrail-config";
+import {
+  type AssetSweepReport,
+  sweepShareAssets,
+} from "../lib/sharing/share-asset-sweep";
+import { ASSET_UNREFERENCED_GRACE_HOURS } from "../lib/sharing/share-config";
 import { getSqliteDbPath } from "../lib/sqlite-db-path";
 import { isSqliteBusyError, openSqlite } from "../lib/sqlite-open";
 
@@ -35,7 +40,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * `PURGE_MODE`: `off` does nothing; `dry-run` (the default) logs what a
  * purge would delete and changes nothing; `on` backs the database up, then
- * purges. PM2 runs this daily (editor-purge in ecosystem.config.cjs); a run
+ * purges, then sweeps share assets no share references any more. PM2 runs this daily (editor-purge in ecosystem.config.cjs); a run
  * started by a deploy exits at once (see DEPLOY_MARKER_NAME).
  */
 export type PurgeMode = "off" | "dry-run" | "on";
@@ -224,6 +229,38 @@ export function backupDatabase(
   return file;
 }
 
+/**
+ * The share asset sweep (P4.4d-1b) over `dirname(dbPath)/assets`:
+ * `apply: false` (dry-run) only counts. Does nothing where shares never
+ * ran (no asset tables).
+ */
+export function runAssetSweep(
+  db: Database,
+  dbPath: string,
+  { apply, nowMs = Date.now() }: { apply: boolean; nowMs?: number },
+): AssetSweepReport {
+  return sweepShareAssets(db, {
+    dir: path.join(path.dirname(path.resolve(dbPath)), "assets"),
+    nowMs,
+    graceMs: ASSET_UNREFERENCED_GRACE_HOURS * 60 * 60 * 1000,
+    apply,
+  });
+}
+
+function sweepAssets(db: Database): void {
+  try {
+    logAbuseEvent("share_asset_sweep_completed", {
+      ...runAssetSweep(db, getSqliteDbPath(), { apply: true }),
+    });
+  } catch (error) {
+    // Documents are purged already; the next day's run sweeps again.
+    logAbuseEvent("share_asset_sweep_failed", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    process.exitCode = 1;
+  }
+}
+
 function purgeWithBusyRetry(db: Database): void {
   try {
     const result = runRetentionPurge(db);
@@ -262,6 +299,8 @@ function runCli(): void {
         closedRetentionDays: CLOSED_RETENTION_DAYS,
         tombstoneRetentionDays: TOMBSTONE_RETENTION_DAYS,
         ...previewRetentionPurge(db),
+        // What the share asset sweep would remove; it changes nothing.
+        assetSweep: runAssetSweep(db, getSqliteDbPath(), { apply: false }),
       });
       return;
     }
@@ -278,6 +317,7 @@ function runCli(): void {
     }
     logAbuseEvent("retention_purge_backup_written", { backup });
     purgeWithBusyRetry(db);
+    sweepAssets(db);
   } finally {
     db.close();
   }
