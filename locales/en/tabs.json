@@ -26,6 +26,7 @@
   "tabs.place.library": "My documents",
   "tabs.place.openLibrary": "Open My documents",
   "tabs.place.public": "Public",
+  "tabs.place.summary": "Everyone can see and edit",
   "tabs.playground": "Playground",
   "tabs.recentlyClosed": "Recently closed",
   "tabs.regenerate": "Regenerate content",
