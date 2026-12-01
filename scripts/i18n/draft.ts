@@ -39,11 +39,7 @@ import {
   type TranslatedEntry,
 } from "@/scripts/i18n/catalog";
 import { messageProblems, placeholderProblem } from "@/scripts/i18n/check";
-import {
-  extractionInputs,
-  extractMessages,
-  loadersSource,
-} from "@/scripts/i18n/extract";
+import { loadersSource } from "@/scripts/i18n/extract";
 
 /** Work files, one per language; ignored by git. */
 export const DRAFTS_DIR = ".i18n-drafts";
@@ -266,11 +262,7 @@ if (import.meta.main) {
     }
     const { written, skipped, empty } = applyDraft(root, draft);
     // A new language needs its loaders.
-    const extraction = extractMessages(root, await extractionInputs());
-    writeFileSync(
-      join(root, LOCALES_DIR, LOADERS_FILE),
-      loadersSource(root, extraction),
-    );
+    writeFileSync(join(root, LOCALES_DIR, LOADERS_FILE), loadersSource(root));
     const count = [...written.values()].reduce((n, keys) => n + keys.length, 0);
     console.log(
       `locales/${locale}: wrote ${count} (${

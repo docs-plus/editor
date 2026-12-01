@@ -10,14 +10,14 @@
  * it, the catalogs or the formatter. It sets `<html lang dir>` itself:
  * the boot script does that for real languages from L1b on.
  */
-import { dirOf, SOURCE_LOCALE } from "@/lib/i18n/dir";
+import { dirOf } from "@/lib/i18n/dir";
 import { isPseudoLocale, pseudoMessage } from "@/lib/i18n/pseudo";
 import {
   PSEUDO_LANG_PARAM,
   PSEUDO_SESSION_KEY,
 } from "@/lib/i18n/pseudo-request";
 import { addMessages, setUiLocale } from "@/lib/i18n/t-core";
-import { CATALOG_LOADERS } from "@/locales/loaders";
+import { SOURCE_LOADERS } from "@/locales/source-loaders";
 
 /**
  * The pseudo-locale a page asks for: the `lang` parameter when present
@@ -51,7 +51,7 @@ export async function pseudoCatalog(
 ): Promise<Record<string, string>> {
   if (!isPseudoLocale(locale)) return {};
   const modules = await Promise.all(
-    Object.values(CATALOG_LOADERS[SOURCE_LOCALE] ?? {}).map((load) => load()),
+    Object.values(SOURCE_LOADERS).map((load) => load()),
   );
   const messages: Record<string, string> = {};
   for (const { default: catalog } of modules) {
