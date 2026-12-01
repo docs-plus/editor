@@ -158,6 +158,57 @@ export type StoredCheckOptions = {
 };
 
 /**
+ * Why `HOCUS_COMMENTS` forbids writing `value` under a key of `kind`, or
+ * null. `readonly` refuses new heads and messages and message edits
+ * (resolve, re-anchor and delete markers pass); `off` refuses every write
+ * except a message's delete marker. Deleting a key is always allowed.
+ */
+export function modeProblem(
+  kind: "t" | "a" | "s" | "m",
+  value: unknown,
+  mode: CommentsMode,
+): string | null {
+  const marker = kind === "m" && isDeleteMarker(value);
+  if (mode === "off" && !marker) return "comments_off";
+  if (mode === "readonly" && (kind === "t" || (kind === "m" && !marker)))
+    return "comments_readonly";
+  return null;
+}
+
+/** Structural equality of plain comment values (records, arrays, bytes). */
+export function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a instanceof Uint8Array && b instanceof Uint8Array)
+    return a.length === b.length && a.every((byte, index) => byte === b[index]);
+  if (Array.isArray(a) && Array.isArray(b))
+    return (
+      a.length === b.length &&
+      a.every((item, index) => sameValue(item, b[index]))
+    );
+  if (isPlainRecord(a) && isPlainRecord(b)) {
+    const keys = Object.keys(a);
+    return (
+      keys.length === Object.keys(b).length &&
+      keys.every((key) => Object.hasOwn(b, key) && sameValue(a[key], b[key]))
+    );
+  }
+  return false;
+}
+
+/** Whether live counts are past a cap. */
+export function overCaps(tally: CommentTally, limits: CommentLimits): boolean {
+  if (
+    tally.threads > limits.threads ||
+    tally.messages > limits.messages ||
+    tally.bytes > limits.bytes
+  )
+    return true;
+  for (const count of tally.perThread.values())
+    if (count > limits.messagesPerThread) return true;
+  return false;
+}
+
+/**
  * Why the value `map` now holds at `key` must not stay, or null. The same
  * rules as the validator, read from the map after Yjs applied the update
  * rather than predicted from it: one plain record that passes the entry
@@ -175,7 +226,8 @@ export function storedValueProblem(
   if (value === undefined) return null;
   const reason = checkEntry(key, value, { limits, now });
   if (reason) return reason;
-  if (previous === undefined) return null;
+  // The same value again (Undo after a delete) is no overwrite.
+  if (previous === undefined || sameValue(previous, value)) return null;
   const kind = parseKey(key)?.kind;
   if (kind === "t") return "head_overwrite";
   if (
@@ -221,10 +273,18 @@ export type CommentRepair = {
 export function watchCommentValues(
   map: Y.Map<unknown>,
   onRepair: (repair: CommentRepair) => void,
-  options: { now?: () => number; limits?: CommentLimits } = {},
+  options: {
+    now?: () => number;
+    limits?: CommentLimits;
+    /** `HOCUS_COMMENTS`, enforced as stored too (default `on`). */
+    mode?: () => CommentsMode;
+    /** Live counts kept by `trackComments` (observing first): caps. */
+    tally?: CommentTally;
+  } = {},
 ): () => void {
   const clock = options.now ?? Date.now;
   const limits = options.limits ?? SERVER_LIMITS;
+  const modeOf = options.mode ?? (() => "on" as const);
   /** The last value accepted per key (valid at attach, or since). */
   const accepted = new Map<string, unknown>();
   for (const key of map._map.keys())
@@ -236,6 +296,9 @@ export function watchCommentValues(
     const repairing = event.transaction.origin === COMMENT_VALUE_SWEEP_ORIGIN;
     const check = { now: clock(), limits };
     const repairs: { key: string; restore: unknown; reason: string }[] = [];
+    const mode = modeOf();
+    /** Keys this transaction changed and the backstop let stand. */
+    const kept: string[] = [];
     for (const key of event.keysChanged) {
       const value = liveValue(map, key);
       if (repairing || (value === undefined && holdsPlainValue(map, key))) {
@@ -245,13 +308,24 @@ export function watchCommentValues(
         continue;
       }
       const previous = accepted.get(key);
-      const reason = storedValueProblem(map, key, previous, check);
+      // Unchanged (a losing concurrent write, a re-send): nothing to do.
+      if (previous !== undefined && sameValue(previous, value)) continue;
+      const kind = parseKey(key)?.kind;
+      const reason =
+        storedValueProblem(map, key, previous, check) ??
+        (kind ? modeProblem(kind, value, mode) : null);
       if (!reason) {
-        accepted.set(key, value);
+        kept.push(key);
         continue;
       }
       repairs.push({ key, restore: previous, reason });
     }
+    // Over a cap after it all (a value that slipped past the validator's
+    // count): this transaction's own additions and edits go back too.
+    if (options.tally && overCaps(options.tally, limits))
+      for (const key of kept)
+        repairs.push({ key, restore: accepted.get(key), reason: "over_cap" });
+    else for (const key of kept) accepted.set(key, liveValue(map, key));
     if (repairs.length === 0) return;
     map.doc?.transact(() => {
       for (const { key, restore } of repairs)
@@ -378,8 +452,6 @@ export type ValidateContext = {
   map: Y.Map<unknown>;
   /** Its live counts (`tallyComments`, kept by `trackComments`). */
   tally: CommentTally;
-  /** The update's delete set: values it deletes in the same update don't count. */
-  ds: UpdateDeleteSet;
   mode: CommentsMode;
   now: number;
   limits?: CommentLimits;
@@ -416,7 +488,7 @@ const refuse = (reason: string): CommentVerdict => ({
 /** Why `changes` must be refused, or what they add, for the rate limits. */
 export function validateCommentChanges(
   changes: CommentChanges,
-  { map, tally, ds, mode, now, limits = SERVER_LIMITS }: ValidateContext,
+  { map, tally, mode, now, limits = SERVER_LIMITS }: ValidateContext,
 ): CommentVerdict {
   if (changes.forged > 0) return refuse("forged_overlap");
   if (changes.unresolvedValues > 0) return UNRESOLVED;
@@ -440,15 +512,16 @@ export function validateCommentChanges(
     const value = content.arr[0];
     const reason = checkEntry(key, value, { limits, now });
     if (reason) return refuse(reason);
-    const marker = parsed.kind === "m" && isDeleteMarker(value);
-    if (mode === "off" && !marker) return refuse("comments_off");
-    if (
-      mode === "readonly" &&
-      (parsed.kind === "t" || (parsed.kind === "m" && !marker))
-    )
-      return refuse("comments_readonly");
     const previous = liveValue(map, key);
-    if (previous !== undefined) {
+    // Writing back the same value changes nothing, whatever the mode: an
+    // offline delete, then Undo, reaches the server as one sync step 2
+    // that deletes the live head and sets it again, exactly as it was.
+    const unchanged = previous !== undefined && sameValue(previous, value);
+    if (!unchanged) {
+      const forbidden = modeProblem(parsed.kind, value, mode);
+      if (forbidden) return refuse(forbidden);
+    }
+    if (previous !== undefined && !unchanged) {
       if (parsed.kind === "t") return refuse("head_overwrite");
       if (
         parsed.kind === "m" &&
@@ -457,10 +530,8 @@ export function validateCommentChanges(
       )
         return refuse("message_overwrite");
     }
-    if (Y.isDeleted(ds, item.id)) {
-      if (!after.has(key)) after.set(key, null);
-      continue;
-    }
+    // Counted live even if the update's own delete set removes it: if Yjs
+    // throws partway through the update, its delete set never applies.
     const kept = after.get(key);
     if (kept == null || entryBytes(key, value) > entryBytes(key, kept))
       after.set(key, value);
@@ -511,7 +582,8 @@ function countVerdict(
       messages += delta;
       if (delta !== 0)
         perThread.set(parsed.tid, (perThread.get(parsed.tid) ?? 0) + delta);
-      if (nowLive && !isDeleteMarker(next)) newMessages += 1;
+      if (nowLive && !isDeleteMarker(next) && !sameValue(before, next))
+        newMessages += 1;
     } else continue;
     if (change > 0) grown += change;
   }
@@ -578,7 +650,6 @@ export function checkCommentUpdate(
   return validateCommentChanges(collected.changes, {
     map,
     tally: tallyComments(map),
-    ds: collected.ds,
     mode: options.mode ?? "on",
     now: options.now,
     limits: options.limits,

@@ -642,7 +642,7 @@ export class DocumentGuard implements Extension {
           restored,
           reasons,
         }),
-      { now },
+      { now, mode: () => this.commentsMode, tally },
     );
     this.commentTallies.set(documentName, {
       tally,
@@ -694,7 +694,7 @@ export class DocumentGuard implements Extension {
     if (found.roots === null || found.roots.length > 0)
       this.refuseRoots(requestHeaders, documentName, found.roots, mode);
     if (found.comments)
-      this.checkComments(found.comments, found.ds, {
+      this.checkComments(found.comments, {
         document,
         documentName,
         requestHeaders,
@@ -710,7 +710,6 @@ export class DocumentGuard implements Extension {
    */
   private checkComments(
     changes: CommentChanges,
-    ds: UpdateDeleteSet,
     {
       document,
       documentName,
@@ -739,7 +738,6 @@ export class DocumentGuard implements Extension {
     const verdict = validateCommentChanges(changes, {
       map,
       tally,
-      ds,
       mode: this.commentsMode,
       now,
     });
