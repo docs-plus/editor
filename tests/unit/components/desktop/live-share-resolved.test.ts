@@ -121,6 +121,45 @@ describe("useLiveShare: resolved", () => {
     expect(seen.current?.resolved).toBe(false);
   });
 
+  test("a view-only share whose second read would fail is never Local (#355 review)", async () => {
+    // The probe: the first share.state is a view-only row, any later read
+    // is rate limited. One read now decides both.
+    let reads = 0;
+    const { seen } = harness({
+      "share.info": () => ok({ shares: true }),
+      "share.state": () =>
+        ++reads === 1
+          ? ok({
+              shareId: "s",
+              role: "view",
+              owner: false,
+              status: "view_only",
+              statusReason: null,
+            })
+          : refused("rate_limited"),
+    });
+    await settle();
+    expect(seen.current?.state.kind).toBe("view_only");
+    expect(seen.current?.resolved).toBe(true);
+    expect(seen.current?.owner).toBe(false);
+  });
+
+  test("a failed read is retried, unresolved until it answers", async () => {
+    let reads = 0;
+    const { seen } = harness({
+      "share.info": () => ok({ shares: true }),
+      "share.state": () => (++reads === 1 ? refused("rate_limited") : ok(null)),
+    });
+    await settle();
+    expect(seen.current?.resolved).toBe(false);
+    // The first retry waits 0.5 s.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+    await settle();
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(seen.current?.resolved).toBe(true);
+    expect(seen.current?.state.kind).toBe("local");
+  });
+
   test("share.stopped unresolves until the share is read again", async () => {
     let state: Answer = ok(null);
     const { seen, listeners } = harness({
