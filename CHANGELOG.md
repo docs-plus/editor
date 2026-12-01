@@ -9,6 +9,23 @@ since the previous tag.
 
 ## [Unreleased]
 
+### P2.9b+: printing waits for images (web and desktop)
+
+#### Changed
+
+- **Print loads every image first** (image store spec §5.4, details spec
+  E6). Print…, Send a Copy › Print or Save as PDF and, on a document
+  page on the web, ⌘P / Ctrl+P turn lazy images eager, wait for image
+  views still resolving (`asset:` images whose bytes are on their way),
+  and decode every image before the print dialog opens, for at most 10 s.
+  A pill says "Loading images to print…" when the wait is noticeable;
+  an image that never arrives prints as its placeholder. The browser's
+  own File › Print starts the loads it can't wait for. The listener is in
+  the page shell (`lib/print-key.ts`), not the editor chunk.
+- **Tests:** `print-images.spec.ts` prints a document whose last image is
+  far down and served slowly, from ⌘P and from Print…; the `electron`
+  export spec prints from Send a Copy.
+
 ### P2.8+: images in exports, and Send a Copy (desktop)
 
 #### Added
