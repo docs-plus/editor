@@ -519,9 +519,24 @@ function createRawHandlers(
     "doc.lineage": typed("doc.lineage", async (windowId, { docId }) => {
       const refused = requireHolder(docId, windowId);
       if (refused) return refused;
-      return forward(async () => ({
-        lineage: (await call("docIdentity", { docId })).lineage,
-      }));
+      return forward(async () => {
+        const [identity, remote] = await Promise.all([
+          call("docIdentity", { docId }),
+          call("getRemote", { docId }),
+        ]);
+        return {
+          lineage: identity.lineage,
+          share: remote
+            ? {
+                role:
+                  remote.role === "view" || remote.status === "view_only"
+                    ? ("view" as const)
+                    : ("edit" as const),
+                owner: remote.owner,
+              }
+            : null,
+        };
+      });
     }),
 
     "app.menuState": typed("app.menuState", async (windowId, state) => {

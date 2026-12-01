@@ -30,6 +30,12 @@ export type LiveShare = {
   enabled: boolean;
   /** The server has sharing off: Share is disabled with the reason. */
   serverOff: boolean;
+  /**
+   * The document's share state is known: `share.info` answered and, for a
+   * shared document, the driver runs with its role (or main has sharing
+   * off). Until then `state` is a placeholder, never "this is Local".
+   */
+  resolved: boolean;
   state: SyncState;
   /** This device shared it: Copy link and Manage sharing apply. */
   owner: boolean;
@@ -77,6 +83,7 @@ export function useLiveShare(
 ): LiveShare {
   const [enabled, setEnabled] = useState(false);
   const [serverOff, setServerOff] = useState(false);
+  const [resolved, setResolved] = useState(false);
   const [state, setState] = useState<SyncState>(LOCAL);
   const [owner, setOwner] = useState(false);
   const [links, setLinks] = useState<{ role: string; url: string }[]>([]);
@@ -119,7 +126,9 @@ export function useLiveShare(
       if (generation.current !== mine) return;
       const stored = await bridge.invoke("share.state", { docId });
       if (generation.current !== mine) return;
-      setOwner(stored.ok && stored.value?.owner === true);
+      // Unknown, not Local: stays unresolved (comments stay unmounted).
+      if (!stored.ok) return;
+      setOwner(stored.value?.owner === true);
       const handle = session.open(docId);
       const live = { docId, doc: handle.doc, awareness: handle.awareness };
       const flow = await import("@/lib/platform/desktop/live-share");
@@ -170,6 +179,8 @@ export function useLiveShare(
         next?.stop();
         edits.stop();
         handle.release();
+        // No share to run (none stored, or one still pending): Local.
+        if (generation.current === mine) setResolved(true);
         return;
       }
       current = next;
@@ -187,6 +198,7 @@ export function useLiveShare(
       };
       driver.current = next;
       setState(next.getState());
+      setResolved(true);
     },
     [bridge, docId, session, stopDriver],
   );
@@ -194,6 +206,7 @@ export function useLiveShare(
   useEffect(() => {
     const mine = ++generation.current;
     setEnabled(false);
+    setResolved(false);
     setForkId(null);
     setState(LOCAL);
     setLinks([]);
@@ -205,7 +218,10 @@ export function useLiveShare(
       const on = info.ok || info.error.code !== "shares_off";
       setEnabled(on);
       setServerOff(info.ok && !info.value.shares);
+      // A goLive that throws leaves it unresolved: comments stay unmounted
+      // rather than open with the wrong role.
       if (on) void goLive(mine);
+      else setResolved(true);
     });
     // Stopped or left elsewhere (a Trash prompt): re-read the share.
     const offStopped = bridge.on("share.stopped", (payload) => {
@@ -213,6 +229,7 @@ export function useLiveShare(
       stopDriver();
       // No longer a share: a join that never synced may be seeded now.
       session.markSynced?.(docId);
+      setResolved(false);
       setState(LOCAL);
       void goLive(mine);
     });
@@ -363,6 +380,7 @@ export function useLiveShare(
   return {
     enabled,
     serverOff,
+    resolved,
     state,
     owner,
     links,
