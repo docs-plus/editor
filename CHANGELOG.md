@@ -9,6 +9,25 @@ since the previous tag.
 
 ## [Unreleased]
 
+### P4.4d-3 images in the web share view
+
+#### Added
+
+- **Images in the `/s/` share view retry like the desktop joiner's**
+  (image store design §5.3), dark behind `NEXT_PUBLIC_SHARES` and the
+  server's `HOCUS_ASSETS`: an image nobody has uploaded yet shows a quiet
+  "This image hasn't been shared yet" label and appears by itself once
+  its bytes arrive (the server's `asset_available`, a reconnect, or the
+  retry: 2 s up to 5 min, all waiting images together, never after
+  24 h). Images stay fetched with the share's token in `Authorization`
+  only, verified by their hash and cached in IndexedDB with a cap, as
+  P4.3+ built them. No CSP change: `img-src` already allows `blob:`.
+
+#### Fixed
+
+- A view-only share no longer shows "New changes to this document can't
+  be saved." in the editor: its bar already says View only.
+
 ### P4.4d-2 images in live shared documents (desktop)
 
 #### Added
