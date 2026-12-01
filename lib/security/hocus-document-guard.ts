@@ -49,6 +49,7 @@ import {
   HOCUS_SYNC_MESSAGE_TYPES,
 } from "@/lib/security/hocus-frame";
 import { repairTabsArray } from "@/lib/security/tabs-doc-repair";
+import { hasConflictingOverlap } from "@/lib/security/update-overlap";
 import {
   createRootResolver,
   createTypeRootLookup,
@@ -212,8 +213,6 @@ export function addsNoItems(update: Uint8Array, document: Y.Doc): boolean {
   }
 }
 
-/** Reported for a partly duplicate struct with another parent or key. */
-const OVERLAP_NAME = "#overlap";
 /**
  * Reported for an item that references its own client's clock at or after
  * its own: an origin, right origin or parent written later than the item.
@@ -231,6 +230,14 @@ export function referencesOwnFuture(item: Y.Item): boolean {
     id instanceof Y.ID && id.client === client && id.clock >= clock;
   return later(item.origin) || later(item.rightOrigin) || later(item.parent);
 }
+
+/**
+ * Reported for an update rewriting clocks the server already holds,
+ * integrated or pending, with another placement or content
+ * ({@link hasConflictingOverlap}), and for a partly duplicate struct the
+ * root resolver finds placed apart from the server struct it continues.
+ */
+const OVERLAP_NAME = "#overlap";
 
 /** Reported for content stored directly in the editor fragment. */
 const ROOT_CONTENT_NAME = "#text";
@@ -322,6 +329,8 @@ export function inspectUpdate(
     // Yjs keeps one block per client: never check structs it would drop.
     if (hasRepeatedClientBlock(update, decoded.structs)) return null;
     ds = decoded.ds;
+    if (document && hasConflictingOverlap(decoded.structs, document))
+      note(names, OVERLAP_NAME);
     const items = decoded.structs.filter(
       (struct): struct is Y.Item => struct instanceof Y.Item,
     );
