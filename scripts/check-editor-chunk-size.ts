@@ -32,7 +32,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * The D23 editor-chunk ledger (desktop details spec §1 rule 5): every line
  * the desktop, library and v1 feature work may add to this chunk, each
  * measured in its PR. While D41's conditional 80 B undo line is
- * unconfirmed the total is 9,567 B (1,580 B, plus P2.1c's 275 B sandbox
+ * unconfirmed the total is 11,417 B (1,580 B, plus P2.1c's 275 B sandbox
  * DocSession line, K14, #134's 198 B status-chip boundary line,
  * P2.12's 152 B Markdown paste hook and the bubble and quick insert
  * work's 26 B, owner-approved 2026-11-22, P2.9c-2's 11 B page
@@ -47,8 +47,9 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * P4.3 share view's 2,105 B, P4.6's 421 B, P4.7's 6 B and M22's touch
  * organise 922 B, then wave 3 batch D's measured 1,438 B (its PRs'
  * lines below sum to 3,143 B; see the `integrate/wave3-d` reconciliation
- * line), then P4.4d-3's 11 B view-only notice, for 10,870 B; if spike
- * M18 confirms it, this becomes 10,950 B
+ * line), then wave 4 batch E's measured 558 B (its PRs' lines below sum
+ * to 490 B; see the `integrate/wave4-e` reconciliation line), for
+ * 11,417 B; if spike M18 confirms it, this becomes 11,497 B
  * with no further approval. P4.10's
  * 420 B line (in the details spec) is spent by the PR that turns comments
  * on (`NEXT_PUBLIC_COMMENTS=on`): a build without the flag drops the
@@ -340,8 +341,16 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   `EDITOR_MARKER` too, so the editor chunk is the largest one with it.
  *   Clean builds on feat/l2-chrome at 81c08bc: +21,280 → +21,368 B.
  *   7,360 + 88 = 7,448.
+ * - integrate/wave4-e reconciliation: +68 B. Batch E's lines above
+ *   (P4.4d-3 11, W13 10, M24 34, submenu chevrons 1, ⌘⇧F 145, RTL
+ *   submenus 201, L1a `lazyWithMessages` 88), each measured on its own
+ *   branch, sum to 490 B (10,859 → 11,349 B), but the merged batch
+ *   measures +558 B over `main` at b070217 (clean builds, no flags:
+ *   +24,773 → +25,331 B, 402,661 → 403,219 B gz), so the ledger takes
+ *   10,859 + 558 = 11,417 B, this branch's integration fixes included.
+ *   P2.10+ and #375 add no line (loader-name churn only).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 11_349;
+export const EDITOR_CHUNK_LEDGER_BYTES = 11_417;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

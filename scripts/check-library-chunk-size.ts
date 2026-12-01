@@ -67,10 +67,6 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   import dialog (the import, the converter worker, the zip reader and
  *   Restore this version load when it opens); clean builds with the
  *   library on 100,320 → 100,739 B.
- * - W7 after its line (feat/w7-backup-ui at 3cdd69d, its later merges of
- *   W6 and the import, and the Export all / Delete race fix): +366 B,
- *   measured 100,320 → 100,686 B; recorded by W8, which found it (T14 to
- *   confirm).
  * - W8 backup folder: +918 B. The folder hook (`backup-folder-ui.tsx`:
  *   mirror on open, every 5 minutes and when hidden; Back up to a folder…
  *   and Reconnect, which start the picker or `requestPermission` in the
@@ -102,8 +98,18 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   used. Clean builds with the library on 115,345 → 116,163 B; T30's
  *   stack alone measured +111 B over batch D (107,125 → 107,236 B at
  *   290d9ac), so if #362 records its own line this one drops by 111 B.
+ * - integrate/wave4-e reconciliation: +2,625 B. Clean builds with the
+ *   library on: `main` at b070217 measures 107,125 B (the batch D line
+ *   above) and the merged batch 119,706 B, +12,581 B. Batch E's lines
+ *   (W8 918, M21 5,585, M23 2,635, M24 818) sum to 9,956 B, each measured
+ *   on its own stack; the rest is batch E's PRs that recorded no library
+ *   line (SR1's operators and chips in Quick Open, the comments and
+ *   presence work on phones, web Settings) and chunk boundaries the
+ *   stacks counted apart. W8's "W7 after its line" (+366 B) is dropped:
+ *   batch D's measured 627 B above already holds it. So the ledger takes
+ *   85,354 + 627 + 9,956 + 2,625 = 98,562 B (budget = the measurement).
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 96_303;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 98_562;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
