@@ -65,7 +65,6 @@ async function waitFor(condition: () => boolean, what: string) {
   }
 }
 
-/** A short socket path: macOS caps Unix socket paths near 104 bytes. */
 /** The operator token in a 0600 file, in its own private directory. */
 function tokenFile(token = TOKEN): string {
   const dir = mkdtempSync(path.join(tmpdir(), "htok-"));
@@ -75,6 +74,7 @@ function tokenFile(token = TOKEN): string {
   return file;
 }
 
+/** A short socket path: macOS caps Unix socket paths near 104 bytes. */
 function socketPath(): string {
   const dir = mkdtempSync(path.join(tmpdir(), "hadm-"));
   dirs.push(dir);

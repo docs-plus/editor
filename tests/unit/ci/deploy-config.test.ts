@@ -227,6 +227,9 @@ describe("scripts/deploy.sh operator socket check", () => {
       ping,
     );
     expect(guard).toBeGreaterThan(-1);
-    expect(deployScript.indexOf("fi", ping)).toBeGreaterThan(ping);
+    // The ping is the guarded block's last command, and it never fails.
+    expect(deployScript).toContain(
+      "bun scripts/share-admin.ts ping || true\nfi",
+    );
   });
 });
