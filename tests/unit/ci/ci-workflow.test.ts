@@ -204,8 +204,34 @@ describe("CI workflow", () => {
     expect(verdict?.if).toBe("always()");
   });
 
+  it("runs quarantined tests in their own job that can never gate (Q6)", () => {
+    const job = jobs.quarantine;
+    expect(job?.name).toBe("Playwright quarantine (non-gating)");
+    expect(REQUIRED_CHECKS).not.toContain(job?.name);
+    // The required gate never waits on it.
+    for (const other of Object.values(jobs))
+      expect(needsOf(other)).not.toContain("quarantine");
+    // Only the quarantine project, no retries, and the run can't fail it.
+    const run = runOf(job, "Run quarantined tests");
+    expect(run).toContain("--project=quarantine");
+    expect(run).toContain("--retries=0");
+    expect(run).toMatch(/\|\|/);
+    expect(
+      job.steps?.find((step) => step.name === "Quarantine summary")?.if,
+    ).toBe("always()");
+    // Nothing installs or starts while nothing is quarantined.
+    for (const step of job.steps ?? [])
+      if (
+        step.run &&
+        !["Count quarantined tests", "Quarantine summary"].includes(
+          step.name ?? "",
+        )
+      )
+        expect(step.if).toBe("steps.count.outputs.count != '0'");
+  });
+
   it("skips the browser suites only through the changes job", () => {
-    for (const name of ["e2e", "perf", "desktop"]) {
+    for (const name of ["e2e", "perf", "desktop", "quarantine"]) {
       expect(needsOf(jobs[name])).toContain("changes");
       expect(jobs[name].if).toBe("needs.changes.outputs.e2e == 'true'");
     }
