@@ -432,7 +432,11 @@ describe("images (P4.4d)", () => {
     await tick();
     expect(channels()).toEqual(["share.start", "share.syncAssets"]);
     expect(calls[0]?.args).toMatchObject({ hexes: [HEX_A, HEX_B] });
-    expect(calls[1]?.args).toEqual({ docId: DOC, hexes: [HEX_A, HEX_B] });
+    expect(calls[1]?.args).toEqual({
+      docId: DOC,
+      hexes: [HEX_A, HEX_B],
+      recheck: true,
+    });
     attached[0]?.onSignal({ type: "SYNCED", role: "edit" });
     expect(await outcome).toEqual({ kind: "live", shareId: "abc" });
   });
@@ -462,6 +466,47 @@ describe("images (P4.4d)", () => {
       "share.cancel",
     ]);
     expect(shareFailedNotice("asset_quota")).toContain("over the server");
+  });
+
+  test("Cancel during the image upload cancels at once, before it ends (#343 review)", async () => {
+    let finishUpload: (value: unknown) => void = () => {};
+    const { deps, target, attached, channels } = setup({
+      "share.start": STARTED,
+    });
+    const invoke = deps.invoke as (c: string, a: unknown) => Promise<unknown>;
+    deps.invoke = (async (channel: string, args: unknown) => {
+      if (channel === "share.syncAssets") {
+        await invoke(channel, args);
+        return new Promise((resolve) => {
+          finishUpload = resolve;
+        });
+      }
+      return invoke(channel, args);
+    }) as never;
+    addImage(target.doc, HEX_A);
+    const abort = new AbortController();
+    const outcome = startShare(deps, target, { signal: abort.signal });
+    await tick();
+    expect(channels()).toEqual(["share.start", "share.syncAssets"]);
+    abort.abort();
+    // Main is told at once; its in-flight PUTs then answer 410.
+    expect(channels()).toEqual([
+      "share.start",
+      "share.syncAssets",
+      "share.cancel",
+    ]);
+    finishUpload({
+      ok: true,
+      value: {
+        total: 3,
+        uploaded: 1,
+        missingLocal: 0,
+        refused: "sharing_stopped",
+      },
+    });
+    expect(await outcome).toEqual({ kind: "failed", code: "cancelled" });
+    expect(attached).toEqual([]);
+    expect(channels().filter((c) => c === "share.cancel")).toHaveLength(1);
   });
 
   test("a document without images asks main for no upload", async () => {

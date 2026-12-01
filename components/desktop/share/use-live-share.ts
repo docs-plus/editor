@@ -99,6 +99,8 @@ export function useLiveShare(
   const [notice, setNotice] = useState<string | null>(null);
   const [forkId, setForkId] = useState<string | null>(null);
   const [progress, setProgress] = useState<ImageProgress | null>(null);
+  /** The image refusal notice showing, so a later success can clear it. */
+  const imageNotice = useRef<string | null>(null);
   const driver = useRef<SyncDriver | null>(null);
   const upload = useRef<AbortController | null>(null);
   /** Moves on with every document change: late answers check it. */
@@ -148,12 +150,22 @@ export function useLiveShare(
         return now?.kind === "live" && now.connection === "online";
       });
       /** Uploads what the share lacks of this document's images. */
-      const reconcile = async () => {
-        const refused = await flow.syncLiveAssets(deps.invoke, live);
+      const reconcile = async (recheck: boolean) => {
+        const refused = await flow.syncLiveAssets(deps.invoke, live, {
+          recheck,
+        });
         if (generation.current !== mine) return;
         setProgress(null);
         const message = flow.imageRefusalNotice(refused);
-        if (message) setNotice(message);
+        if (message) {
+          imageNotice.current = message;
+          setNotice(message);
+        } else if (refused === null && imageNotice.current) {
+          // Everything went up after all: the earlier warning is over.
+          const stale = imageNotice.current;
+          imageNotice.current = null;
+          setNotice((current) => (current === stale ? null : current));
+        }
       };
       let imageTimer: ReturnType<typeof setTimeout> | null = null;
       // A local edit that adds an image: reconcile 2 s later (spec §5.2).
@@ -164,7 +176,7 @@ export function useLiveShare(
           imageTimer = null;
           const now = current?.getState();
           if (now?.kind === "live" && now.connection === "online")
-            void reconcile();
+            void reconcile(false);
         }, IMAGE_SYNC_DEBOUNCE_MS);
       };
       live.doc.on("update", onUpdate);
@@ -218,7 +230,7 @@ export function useLiveShare(
           // what this computer lacks, in document order (spec §5.2, §5.3).
           onSynced: (role) => {
             if (generation.current !== mine) return;
-            if (role === "edit") void reconcile();
+            if (role === "edit") void reconcile(true);
             liveAssets?.reconnected(docId);
             liveAssets?.prefetch(docId, flow.collectAssetRefs(live.doc));
           },

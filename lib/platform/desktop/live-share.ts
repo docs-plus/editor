@@ -123,13 +123,31 @@ async function uploadAndCommit(
   // Images before the document: when the link appears, they are there.
   const hexes = collectAssetRefs(target.doc);
   if (hexes.length > 0) {
-    const uploaded = await deps.invoke("share.syncAssets", {
-      docId: target.docId,
-      hexes,
-    });
+    if (signal?.aborted) return cancel("cancelled");
+    // Cancel during the upload stops the share at once (#343 review): main
+    // ends the pending share, so its PUTs in flight answer 410 and the run
+    // stops instead of uploading the rest first.
+    let cancelling: Promise<unknown> | null = null;
+    const onAbort = () => {
+      cancelling ??= deps.invoke("share.cancel", { docId: target.docId });
+    };
+    signal?.addEventListener("abort", onAbort);
+    let uploaded: IpcResult<CallResult<"share.syncAssets">>;
+    try {
+      uploaded = await deps.invoke("share.syncAssets", {
+        docId: target.docId,
+        hexes,
+        recheck: true,
+      });
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
+    if (cancelling) {
+      await cancelling;
+      return { kind: "failed", code: "cancelled" };
+    }
     if (!uploaded.ok) return cancel(uploaded.error.code);
     if (uploaded.value.refused) return cancel(uploaded.value.refused);
-    if (signal?.aborted) return cancel("cancelled");
   }
 
   const synced = await new Promise<string | null>((resolve) => {
@@ -340,12 +358,15 @@ export function assetAvailableHex(payload: string): AssetHex | null {
 export async function syncLiveAssets(
   invoke: LiveShareDeps["invoke"],
   target: { docId: string; doc: Y.Doc },
+  /** Each sync: ask the server about every image, not just unconfirmed ones. */
+  options: { recheck?: boolean } = {},
 ): Promise<string | null> {
   const hexes = collectAssetRefs(target.doc);
   if (hexes.length === 0) return null;
   const result = await invoke("share.syncAssets", {
     docId: target.docId,
     hexes,
+    recheck: options.recheck === true,
   });
   if (!result.ok) return result.error.code;
   return result.value.refused;
@@ -362,6 +383,8 @@ export function imageRefusalNotice(code: string | null): string | null {
     return "Some images are only on this computer. The server isn't taking new images right now.";
   if (code === "asset_refused")
     return "An image is only on this computer. The server didn't accept it.";
+  if (code === "rate_limited")
+    return "Some images haven't been shared yet: the server is busy. TinyDocy tries again when it reconnects.";
   return null;
 }
 
@@ -373,6 +396,8 @@ export function shareFailedNotice(code: string): string | null {
     return "The server isn't taking images right now. Nothing was published.";
   if (code === "asset_refused")
     return "The server didn't accept one of this document's images. Nothing was published.";
+  if (code === "rate_limited")
+    return "The server is busy. Nothing was published. Try sharing again in a minute.";
   return null;
 }
 
