@@ -22,8 +22,9 @@ since the previous tag.
   removed once `library.json` no longer lists them (a rename that only
   changes capitals removes the old name first, as macOS and Windows match
   names); images are written once; a run with nothing new writes nothing.
-  Import matches `library.json`'s files by `nameKey` (case-insensitive),
-  since a folder there keeps the case it was made with. The handle lives in the library's `meta`; a
+  Import matches `library.json`'s files by exact path, then by `nameKey`
+  (case-insensitive) when only one listed file has that key, since a
+  folder there keeps the case it was made with. The handle lives in the library's `meta`; a
   lost grant shows **Reconnect** (and "Reconnect backups" on the This
   browser chip); a folder holding another library's backups, or files
   that aren't ours, is refused. A healthy folder turns the backup
