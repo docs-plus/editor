@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { SHARE_REPORT_REASONS } from "@/lib/sharing/share-report-reasons";
 import { PRIVACY_CONTACT } from "@/lib/site-config";
@@ -65,6 +65,13 @@ export function ShareReportLink({
   const [Dialog, setDialog] = useState<ShareReportDialogComponent | null>(null);
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
+  const fallbackLink = useRef<HTMLAnchorElement>(null);
+
+  // The button the reader just pressed is gone: keep keyboard and screen
+  // reader focus on what replaced it.
+  useEffect(() => {
+    if (failed) fallbackLink.current?.focus();
+  }, [failed]);
 
   function openReport() {
     setOpen(true);
@@ -77,6 +84,7 @@ export function ShareReportLink({
   if (failed) {
     return (
       <a
+        ref={fallbackLink}
         className="share-report"
         {...shareReportFallbackProps(shareId, PRIVACY_CONTACT.email)}
       >
