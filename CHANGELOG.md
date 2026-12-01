@@ -9,6 +9,266 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web library Import UI (W7), dark
+
+#### Added
+
+- **Import…** in the first run, in the storage card and, as "Import a
+  backup…", in Library removed. You can choose files (`.tinydoc`, `.md`,
+  `.txt`, a backup zip) or a folder, or drop files on My documents. A
+  dialog shows the import with [Cancel], then the summary ("Imported 118
+  documents. 2 files couldn't be read." [Show details], with each file's
+  reason).
+- **Lineage dialog:** each backup of a document already here gets "This
+  is a backup of "Q4 plan" from 12 Nov." with [Open current], [Restore
+  this version…] (confirmed, then one forward edit in the open document
+  that a single undo takes back) and [Keep as separate copy].
+- The import, the converter worker, the zip reader and Restore this
+  version load when the dialog opens. Library chunk +419 B gz (ledger
+  line).
+
+**Deploy:** none.
+
+### Web library backups UI: Export all and reminders (W7), dark
+
+#### Added
+
+- **Export all…** in the storage card, the Can't save and Storage almost
+  full banners, the Delete my library dialog and the reminder card. It
+  saves `TinyDocy backup <date>.zip` through the browser's save picker
+  where there is one, else a download, with a progress pill ("Exporting
+  34 of 120…" [Cancel], a `progressbar` with text) and the done message.
+  A library too big for one file says so before anything is written.
+- **"Back up your documents"** in the sidebar footer when a backup is
+  due (§6.2). It opens the storage card, led by "You changed 4 documents
+  since your last backup on 2 Nov." with [Export all…], [Remind me in a
+  week] and, when offered, [Don't remind me again]. It is announced
+  politely once per session.
+- **First-run nudge:** the storage card opens once by itself when the
+  library first holds 3 documents, on the next list view, never while
+  a document is being written; one tab claims it.
+- The export, the zip writer, `fflate` and the reminder rules load when
+  used. Library chunk +2,174 B gz, plus 36 B from the merged W7 modules
+  (ledger lines); the sandbox doesn't load any of it.
+
+**Deploy:** none.
+
+### Web library storage honesty UI (W6), dark
+
+#### Added
+
+- **Storage card:** the This browser chip now opens the §9 storage card:
+  what this browser promises (persistent, not persistent, refused after
+  Keep my documents, or a Safari tab), how much is used, the
+  private-window line, **Keep my documents** (`persist()` from a click),
+  and **Delete my library from this browser…**.
+- **Delete my library** (§6.5): a dialog that names how many documents
+  go, keeps [Delete everything] disabled for 2 seconds (announced), and
+  says when another tab holds the library open. It closes this tab's
+  library, deletes it with its eviction marker, and reloads empty.
+- **Deleted in another tab:** the other tabs close their connection
+  without saving into the deleted library, drop their queued edits,
+  disarm `beforeunload`, and show an alert with [Reload] (proposed copy).
+- **Banners:** Can't save (`role="alert"`, with Empty Trash and Try
+  again) while a document's saves fail, and Storage almost full (with
+  Open Trash). A library the browser cleared (the eviction marker, now
+  recorded at open) shows "Your browser removed the documents stored
+  here." with [Start empty].
+- The card, banners and dialog load only when shown. Library chunk
+  +1,349 B gz (ledger line); editor chunk unchanged.
+
+Export all… and Import a backup… join these surfaces with W7. Dark:
+`NEXT_PUBLIC_LIBRARY=0`.
+
+**Deploy:** none.
+
+### Web library: the My documents UI (W5)
+
+#### Added
+
+- **Web library (dark):** My documents now uses the same library UI as
+  desktop, stored in this browser: the files sidebar with search,
+  Recent, Pinned, folders, tags and Trash, list views with sort, group
+  and filter, Move to…, tag rename and merge, and Quick Open (⌘O /
+  Ctrl+O). The sidebar is headed "My documents · Stored in this
+  browser" and links to the public sandbox; the header has the **This
+  browser** chip, which says what this browser promises about the
+  documents (Safari tabs always get the 7-day warning). Renaming in the
+  sidebar edits the document's title heading, in this tab, through the
+  tab that edits it, or headless. The index is `IdbDocumentIndex`, on
+  the same contract suite as desktop's.
+- **Sandbox (with `NEXT_PUBLIC_LIBRARY=1` only):** the tab bar ends with
+  a **Public** chip ("Everyone who visits tiny.docs.plus can see, edit
+  and delete the documents here…") and a My documents link. A build
+  without the flag leaves both out.
+
+#### Changed
+
+- **Library chunk** (builds with the library on): +75,599 B gz, the
+  shared library UI (ledger line). The editor chunk group is unchanged,
+  and a build with the library off ships none of it.
+
+**Deploy:** none.
+
+### Web library: the My documents route (W4)
+
+#### Added
+
+- **Web library (dark):** `/library`, My documents, behind
+  `NEXT_PUBLIC_LIBRARY` (off in production, so the page only says the
+  library is turned off). With the flag on it opens the library stored
+  in this browser with a basic document list, the editor, and the
+  writer lease across tabs; the open document lives in `history.state`,
+  never in the URL. It opens no socket, loads no analytics, is never
+  indexed, opens offline after one visit, and has its own strict CSP:
+  inline scripts by hash (computed after `next build`), no third-party
+  script host, `connect-src 'self'` and no referrer. `LIBRARY_HOST`
+  gives the library its own origin once DNS exists.
+- **CI:** the e2e dev server runs with the library on. The library's
+  size fence (`scripts/check-library-chunk-size.ts`) measures a build
+  with the library on, so it runs by hand for now; CI's production build
+  has the library off, and the step there only reports that. A
+  production build with the library on and no `LIBRARY_HOST` fails: the
+  library never ships on the sandbox's origin.
+
+#### Changed
+
+- **Editor:** the heading filter keeps `history.state` when it updates
+  the URL, and the read-only notice leaves "open in another tab" to the
+  library's banner. Editor chunk group +24 B gz (ledger line recorded);
+  a build with the library off ships none of it.
+
+**Deploy:** none. `bun run build` now also writes `.next/library-csp.json`;
+`scripts/deploy.sh` already moves it with `.next`. Later, for the
+library's own origin: DNS and a certificate for `my.tiny.docs.plus`, a
+Traefik route to Next, and `LIBRARY_HOST=my.tiny.docs.plus` both in
+`.env.production` (the build refuses the flag without it) and in
+`ecosystem.config.cjs` (the server routes by it).
+
+### Web library: one writer tab per document (W3)
+
+#### Added
+
+- **Web library (dark):** the writer lease across tabs (web library §4).
+  A Web Lock per document picks the tab that edits; other tabs on the
+  same document are live, read-only mirrors over BroadcastChannel, with
+  **Edit here** (the writer saves and hands over), **Edit here anyway**
+  after 3 s without an answer (steals the lock; the old tab's queued
+  edits are still saved), automatic promotion of a visible mirror when
+  the writer closes or crashes (its unsaved last second is rescued from
+  the mirror's copy), lock release on `pagehide` so pages stay
+  bfcache-eligible, and a fallback without Web Locks where every tab
+  writes. The maintenance lock runs Trash purge and backup-folder work
+  in one tab only. Nothing in the web app imports it yet
+  (`NEXT_PUBLIC_LIBRARY` stays off); the web build is unchanged.
+
+### Web library: Import (W7), dark
+
+#### Added
+
+- **Import** (`lib/platform/web/library/import-library.ts`): what the
+  person picks or drops into the web library, whether `.tinydoc`, `.md`,
+  `.txt`, a backup zip or a folder. A backup's `library.json` restores its
+  folders, tags, pins and views. Into an empty library every id and
+  lineage is kept; into a non-empty one lineage is kept, and an id or
+  `link_key` is minted only when it is taken. A folder whose name is
+  taken gets " (2)", and tags merge by name. Loose files become new
+  documents. An `.md` beside a `.tinydoc` of the same name (an export
+  pair) is skipped. Images come from the backup's `assets/` through the
+  image store, which re-checks each one, so a swapped file is dropped.
+  Everything is untrusted: zips go through the capped reader, every
+  path must be a safe relative path, every document goes through the
+  import converter, and an image file is stored only when its bytes
+  hash to its name. A zip is read whole before anything is written, so
+  a damaged entry anywhere refuses it instead of leaving a half-restored
+  library. A backup from a newer TinyDocy is reported and skipped. A
+  view from another library's backup never turns remote images on.
+  Each document is written with its content, tags, view and import
+  source in one transaction, and after a cancel the documents already
+  imported still get their images. Summary copy: "Imported 118 documents. 2 files couldn't be
+  read."
+- **Lineage dialog logic:** a `.tinydoc` of a document already here is
+  not imported but returned for the dialog ("This is a backup of "Q4
+  plan" from 12 Nov." [Open current] [Restore this version…] [Keep as
+  separate copy]). `keepAsSeparateCopy` imports it with a new lineage.
+  `restoreVersion` (`lib/import/restore-version.ts`) makes the open
+  document the backup's content as one forward edit that one undo takes
+  back.
+
+#### Changed
+
+- **Import converter:** an image whose source is an image store ref
+  (`asset:sha256-<hex>`) is kept instead of dropped, so restored backups
+  keep their images on the web and on desktop. The ref only resolves to
+  bytes stored in the library.
+
+Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
+the Import… entry, drop target and dialogs are W5/W6's. Editor chunk +0 B.
+
+**Deploy:** none.
+
+### Web library: Export all (W7), dark
+
+#### Added
+
+- **Export all** (`lib/platform/web/library/export-all.ts`): the whole
+  web library as one zip, `TinyDocy backup <date>.zip`. It holds
+  `library.json` first (LJ1); each document, Trash included, as a
+  `.tinydoc` (images `"external"`) and a `.md` with front matter; and
+  each image once in `assets/`. Documents are read straight from
+  storage, so no editor mounts and no tab's lease is taken. The Markdown
+  body comes from the new `md` cache when it is fresh, else from the
+  headless serializer, and the front matter (tags, dates) always comes
+  from the library at export time, so a tag change without an edit is
+  never missed. A document whose Markdown fails still gets its
+  `.tinydoc`; one deleted for good while the export runs is left out
+  and counted. A library too big for one archive the import could read
+  back is refused before anything is written. Files stream to the sink one at a time: a picked file
+  where the browser has a save picker (Chromium), else a download.
+  Cancel aborts the file and records nothing. Success records
+  `last_full_export_at` (the reminder clock) and each document's
+  `exported_at`. Copy: "Exporting 34 of 120…" and "Exported 120
+  documents." (with the "exported from their last save" sentence only
+  when it applies).
+- **`md` cache** (`md-cache.ts`): each document's title and Markdown
+  body with the `modified_at` they reflect, for the editing tab to write
+  on idle and on release. The headless renderer now exposes the body
+  and the front matter separately (`markdownBody`, `withFrontMatter`).
+
+#### Changed
+
+- **`library.json` web reader:** image rows are read one at a time and
+  only their metadata is kept, now that a `blobs` row also holds the
+  image's bytes (W11).
+
+Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
+the menu items, the storage card and the progress pill are W5/W6's.
+Editor chunk +0 B.
+
+**Deploy:** none.
+
+### `library.json` v1, the shared library archive index (LJ1)
+
+#### Added
+
+- **Library format:** `lib/library-format/` defines `library.json`
+  version 1, the index that Export all, Restore from backup and the
+  backup mirror (desktop) and the web library's Export all and Import
+  will read and write. It carries every user-intent column: folders with
+  their list choices and Trash, documents with pins (`pin_key`), Trash,
+  templates, views and import sources, tags by name with their colours,
+  and the image rows. A pure, canonical writer gives the same bytes on
+  both platforms. A strict reader treats the file as untrusted (32 MiB
+  and per-list caps, every value and reference checked, archive paths
+  that can't leave the archive), ignores keys it doesn't know, never
+  takes derived or platform-only columns, and refuses a newer `format`
+  as "made with a newer TinyDocy". Each platform reads its rows with one
+  call (`readLibraryTables` on desktop, `readWebLibraryStores` on the
+  web). Nothing calls it yet; no user-visible change.
+- **Tests:** a desktop → web → desktop identity round trip through
+  real SQLite and IndexedDB is byte-equal, and a coverage test fails
+  when a new column is in no `library.json` list.
+
 ### Phones M27: tablets with a trackpad or hardware keyboard (dark)
 
 #### Added

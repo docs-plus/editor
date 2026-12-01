@@ -113,6 +113,7 @@ export {
   Type as TypeIcon,
   Underline as UnderlineIcon,
   Undo2 as Undo2Icon,
+  Users as UsersIcon,
   WholeWord as WholeWordIcon,
   Workflow as MermaidIcon,
   X as CloseIcon,

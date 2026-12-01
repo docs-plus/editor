@@ -19,6 +19,7 @@ import { FindLoader } from "@/components/find/find-loader";
 import { PageFrame } from "@/components/prefs/page-frame";
 import { OfflineBanner } from "@/components/pwa/offline-banner";
 import { TabBar } from "@/components/tab-bar";
+import { SandboxPlaceChip } from "@/components/tab-bar/sandbox-place-chip";
 import { useConnectionState } from "@/hooks/use-connection-state";
 import { useSyncedTabs } from "@/hooks/use-synced-tabs";
 import { trackEvent } from "@/lib/analytics";
@@ -193,11 +194,21 @@ export function EditorApp({ intro }: EditorAppProps) {
         onRestore={restoreTabs}
         onReorder={reorderTab}
         onPlaygroundRegenerate={handlePlaygroundRegenerate}
+        // P4.7 presence, then W5's Public chip and My documents (library
+        // only). Both flags are checked inline, so a build without them
+        // drops their code.
         trailing={
-          LazyPresence ? (
-            <Suspense fallback={null}>
-              <LazyPresence />
-            </Suspense>
+          LazyPresence || process.env.NEXT_PUBLIC_LIBRARY === "1" ? (
+            <>
+              {process.env.NEXT_PUBLIC_LIBRARY === "1" ? (
+                <SandboxPlaceChip />
+              ) : null}
+              {LazyPresence ? (
+                <Suspense fallback={null}>
+                  <LazyPresence />
+                </Suspense>
+              ) : null}
+            </>
           ) : undefined
         }
       />

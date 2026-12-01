@@ -419,12 +419,17 @@ describe("image store import boundaries", () => {
   }
 });
 
-// The web library lands dark (web library §2.8): nothing the web app builds
-// may import it, statically or through `import()` (a lazy chunk still
-// ships), from any folder, by alias or relative path. W4 removes this when
-// it adds the route.
-describe("web library lands dark", () => {
+// The web library stays on its route (web library §2.8, §7.3): only the
+// library page and its components may import the storage, lease and shell
+// adapters, statically or through `import()` (a lazy chunk still ships),
+// from any folder, by alias or relative path. The sandbox never does.
+describe("web library stays on its route", () => {
   const LIBRARY_DIR = "lib/platform/web/library/";
+  const LIBRARY_ROUTE = [
+    "app/(library)/",
+    "components/library-web/",
+    "components/library/",
+  ];
   const WEB_APP_DIRS = [
     "app",
     "components",
@@ -446,11 +451,15 @@ describe("web library lands dark", () => {
       .map((name) => path.join(dir, name));
   }
 
-  it("is imported by nothing in the web app or its scripts", () => {
+  it("is imported only by the library route", () => {
     const files = [
       ...WEB_APP_DIRS.flatMap(sourceFiles),
       ...WEB_APP_FILES,
-    ].filter((file) => !file.startsWith(LIBRARY_DIR));
+    ].filter(
+      (file) =>
+        !file.startsWith(LIBRARY_DIR) &&
+        !LIBRARY_ROUTE.some((dir) => file.startsWith(dir)),
+    );
     expect(files.length).toBeGreaterThan(100);
     const importers: string[] = [];
     for (const file of files) {

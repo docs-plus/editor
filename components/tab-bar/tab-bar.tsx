@@ -67,7 +67,8 @@ interface TabBarProps {
   /** Restores tabs picked from Recently closed. */
   onRestore: (tabs: readonly RestorableTab[]) => void;
   onPlaygroundRegenerate?: () => void;
-  /** At the row's end: the presence avatar row (P4.7), when it's on. */
+  /** After the tab actions: the Public chip and My documents (W5), then the
+   * presence avatar row (P4.7), when each is on. */
   trailing?: ReactNode;
 }
 

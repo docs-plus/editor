@@ -7,6 +7,7 @@
    and the library harness and release notes aren't app code: none of them
    adds utilities here. */
 @source not "../components/library";
+@source not "../components/library-web";
 @source not "../components/prefs/page-popover";
 @source not "../components/settings";
 @source not "../components/whats-new";
