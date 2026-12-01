@@ -45,6 +45,7 @@ export const SERVER_CLOSE_REASONS: ReadonlySet<string> = new Set([
   "rate_limited",
   "share_unavailable",
   "comments_full",
+  "update_overlap",
   "sharing_stopped",
   "link_reset",
   "expired",

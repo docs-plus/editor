@@ -130,6 +130,8 @@ describe("the 24-byte brick (forward references to the item's own client)", () =
         ).rejects.toEqual(SCHEMA_REJECTED);
         expect(JSON.parse(String(warn.mock.calls.at(-1)?.[0]))).toMatchObject({
           event: "ws_unknown_schema_name",
+          // Its first struct also re-sends an integrated clock elsewhere
+          // (an overlap): the schema refusal comes first and stops sync.
           names: ["#forward-reference"],
         });
       } finally {

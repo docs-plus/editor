@@ -149,6 +149,70 @@ since the previous tag.
 - `import.findSources` (desktop IPC), and `import.commit` records the
   file's path and hash in `import_sources`.
 
+### Security: refuse updates that overlap pending structs
+
+#### Fixed
+
+- **Two updates could put content where neither was checked, for fresh
+  clients only.**
+  - Update A wrote a new client's clocks 0–1 under a parent nobody sends,
+    so Yjs held it pending forever.
+  - Update B wrote that client's clock 0 somewhere else: the editor
+    fragment, or another person's map key.
+  - The live document stayed clean, but `encodeStateAsUpdate` (every
+    fresh client's sync step 2, and every store) merges the pending
+    structs. That merge cut A after B's clock and dropped A's parent, so
+    the rest of A landed where B was.
+  - In the editor fragment that is loose text, which y-tiptap can't
+    convert, so new visitors couldn't open the document. The same works
+    the other way round (B first, then A).
+- **The guard** now refuses a struct that rewrites clocks the server
+  already holds for its client, integrated or pending, with another
+  placement or (pending) other content. Over a collected (GC) clock, only
+  a full repeat whose every referenced id is held passes (Yjs skips it).
+  - **A new close, `update_overlap` (4423), retryable** (unlike
+    `schema_rejected`, which stops sync): every client rejoins after 2 s
+    doubling to 30 s, at most five times in a row (counted across syncs
+    until 30 s synced without one), then pauses. The sandbox and library
+    show a notice with Reload; the `/s/` view shows Paused with Retry;
+    desktop pauses as `transient` with Try now, then Retry.
+  - Honest clients hit it only when their sync step 2, diffed against an
+    older state vector, races a change to the same clocks (a
+    collaborator's delete collected what they typed). The retry diffs
+    against the server's new state, so they recover in one reconnect; a
+    client that keeps sending an overlap runs out of tries. A schema
+    violation in the same update still closes with `schema_rejected`.
+  - Re-sends that repeat the same item chain pass outright: a reconnect
+    while the server holds the update pending, a live update racing sync
+    step 2, merged offline updates, clients resyncing after a restart
+    that lost updates, content deleted since included.
+  - **Cost:** one state lookup per struct. The pending structs are
+    decoded only while some are held, once per change.
+- **`scripts/audit-document-loads.ts`** also converts every editor
+  document to ProseMirror, as the editor would, and lists those that
+  throw (`unopenable`) with their loose top-level items. Hocus's load
+  sweep already deletes those when the document next loads; restore
+  anything else it lists from an older backup.
+- **Tests:** both orders, the map key, the collected clock, honest
+  re-sends with real `Y.Doc` clients (a restart that lost an update, a
+  sync race, sync step 2 racing a delete in both orders, two clients
+  resyncing after a restart, a re-send past collected clocks that
+  recovers on its retry), the clients' retries and their cap (sandbox,
+  share view, desktop reducer), and a fuzz in which a fresh client loading
+  `encodeStateAsUpdate(live)` must match the live document over 1,500
+  random update sequences.
+
+#### Deploy
+
+- Security fix, no configuration. After the deploy, run
+  `bun scripts/audit-document-loads.ts` against a copy of the production
+  database (`sqlite3 db.sqlite ".backup /tmp/audit.sqlite"`) and against
+  the latest backup in `backups/`.
+  - Documents listed as `doesn't open` with only loose top-level items
+    repair themselves at their next load.
+  - Restore any other listed document from an older backup (the daily
+    `VACUUM INTO` copies).
+
 ### Dependencies: ws and tar security updates
 
 - **`ws` 8.23.0** (was 8.22.2, through `happy-dom` in unit tests only):
