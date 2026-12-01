@@ -23,13 +23,21 @@ nothing visible changes on the site.
 
 #### Changed
 
-- **i18n:** new catalogs `tabs` (36), `pwa` (15) and `consent` (9); the
-  outline's text is in `core` (it renders from the editor chunk), and the
-  outline and tab strip pass dnd-kit's drag instructions and role
-  description through `t()`. The tab strip and the outline join the en-XA
-  detector.
-- **Editor chunk:** −61 B gz on clean builds (+23,148 → +23,087 B); the
-  ledger is unchanged.
+- **i18n:** new catalogs `tabs` (34), `pwa` (15) and `consent` (9); the
+  outline's text is in `core` (it renders from the editor chunk). dnd-kit's
+  drag instructions and "sortable" role description are one key family
+  (`core.dnd.*`) passed to dnd-kit only when a catalog translates them, so
+  English keeps dnd-kit's own text and whitespace. The tab strip and the
+  outline join the en-XA detector.
+- **Editor chunk:** −310 B gz on clean builds (+21,590 → +21,280 B); the
+  ledger is unchanged. The whole L2 sweep is +797 B gz on the editor chunk
+  group against `main`.
+- **First-load JS:** +920 B gz (324,226 → 325,146 B, the scripts the
+  prerendered `/` references): `t-core` joins the page shell, with the tab
+  strip, offline and install notices and consent messages. The whole L2
+  sweep is +1,224 B gz of first-load JS against `main` (323,922 B), of
+  which 304 B is #257's re-chunking (one more first-load file; no
+  pseudo-locale code or catalog ships).
 
 #### Still in English after L2
 
