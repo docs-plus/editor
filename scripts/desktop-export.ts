@@ -7,7 +7,14 @@
  * every plain web page, route handler and metadata file is invisible to it.
  * This check proves that on the output.
  */
-import { readdirSync, readFileSync } from "node:fs";
+import {
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+} from "node:fs";
 import { join, relative } from "node:path";
 
 import { GA_CONNECT_HOSTS, parseMeasurementId } from "../lib/analytics-config";
@@ -43,6 +50,94 @@ function walk(dir: string, visit: (path: string) => void): void {
   }
 }
 
+/** A segment-prefetch name: `__next.<segment>…`. */
+const SEGMENT_PREFIX = "__next.";
+
+export type SegmentLayoutFix = {
+  /** `[from, to]`, relative to `out/` with `/` separators. */
+  moved: Array<[string, string]>;
+  problems: string[];
+};
+
+/**
+ * Moves the Windows segment-prefetch layout into the flat one (#103).
+ *
+ * Next 16.4 `output: "export"` joins a segment payload's path with the OS
+ * separator where it means a dot: macOS and Linux write
+ * `out/about/__next.about.__PAGE__.txt`, Windows writes
+ * `out/about/__next.about/__PAGE__.txt`. The client asks for the dotted
+ * name, so a Windows-built renderer's segment prefetches 404. Every file
+ * under a `__next.<x>/` directory moves to `__next.<x>.<path with dots>`
+ * in that directory's parent, so the export is byte-for-byte the layout
+ * the other OSes write, and the protocol handler keeps serving files only
+ * under the names they were exported with (`export-paths.ts`).
+ *
+ * Only plain files move, each within its own parent, and each emptied
+ * `__next.*` directory is removed. A symlink (in a segment directory or at
+ * the target name), a name already taken by different bytes, a directory
+ * left non-empty or a move the OS refuses (a transient Windows `EPERM` or
+ * `EBUSY`) is a problem line, which fails the build. On macOS and Linux
+ * nothing moves.
+ */
+export function flattenSegmentLayout(outDir: string): SegmentLayoutFix {
+  const fix: SegmentLayoutFix = { moved: [], problems: [] };
+  const rel = (path: string) => relative(outDir, path).split(/[\\/]/).join("/");
+
+  /** Moves every file under `nested` to `<parent>/<name>.<parts…>`. */
+  const flatten = (parent: string, nested: string, parts: string[]) => {
+    for (const entry of readdirSync(nested, { withFileTypes: true })) {
+      const from = join(nested, entry.name);
+      const name = [...parts, entry.name];
+      if (entry.isSymbolicLink()) {
+        fix.problems.push(`symlink in a segment directory: ${rel(from)}`);
+      } else if (entry.isDirectory()) {
+        flatten(parent, from, name);
+      } else if (entry.isFile()) {
+        const to = join(parent, name.join("."));
+        try {
+          const taken = lstatSync(to, { throwIfNoEntry: false });
+          if (!taken) {
+            renameSync(from, to);
+            fix.moved.push([rel(from), rel(to)]);
+          } else if (taken.isSymbolicLink()) {
+            fix.problems.push(`symlink at a segment payload name: ${rel(to)}`);
+          } else if (
+            taken.isFile() &&
+            readFileSync(to).equals(readFileSync(from))
+          ) {
+            rmSync(from);
+            fix.moved.push([rel(from), rel(to)]);
+          } else {
+            fix.problems.push(
+              `segment payload in both layouts, differing: ${rel(to)}`,
+            );
+          }
+        } catch (error) {
+          const code = (error as { code?: string }).code ?? String(error);
+          fix.problems.push(`could not move ${rel(from)} (${code})`);
+        }
+      }
+    }
+    try {
+      rmdirSync(nested);
+    } catch {
+      fix.problems.push(`segment directory not emptied: ${rel(nested)}`);
+    }
+  };
+
+  const visit = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const path = join(dir, entry.name);
+      if (entry.name.startsWith(SEGMENT_PREFIX))
+        flatten(dir, path, [entry.name]);
+      else visit(path);
+    }
+  };
+  visit(outDir);
+  return fix;
+}
+
 /**
  * Problems with an exported `out/`, empty when it is a valid desktop
  * renderer: no web-only route, no web metadata tag in any page, no dev
@@ -70,7 +165,7 @@ export function checkDesktopExport(
   walk(outDir, (path) => {
     const rel = relative(outDir, path);
     const name = rel.split(/[\\/]/).at(-1) ?? "";
-    if (name.startsWith("__next.") && !name.endsWith(".txt")) {
+    if (name.startsWith(SEGMENT_PREFIX) && !name.endsWith(".txt")) {
       problems.push(`nested segment directory (Windows layout): ${rel}`);
     }
     if (!/\.(html|js|txt|css)$/.test(rel)) return;

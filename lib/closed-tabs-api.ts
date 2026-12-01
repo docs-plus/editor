@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n/t-core";
 import type { RestoreResult } from "@/lib/platform/document-index";
 import type { ClosedDocument } from "@/lib/security/closed-documents";
 import { getGlobalTabsDoc } from "@/lib/tabs-doc-name";
@@ -62,8 +63,15 @@ const DAY_MS = 24 * HOUR_MS;
 /** "just now", "5 min ago", "3 h ago", "2 d ago". */
 export function formatClosedAgo(closedAt: number, nowMs: number): string {
   const elapsed = Math.max(0, nowMs - closedAt);
-  if (elapsed < MINUTE_MS) return "just now";
-  if (elapsed < HOUR_MS) return `${Math.floor(elapsed / MINUTE_MS)} min ago`;
-  if (elapsed < DAY_MS) return `${Math.floor(elapsed / HOUR_MS)} h ago`;
-  return `${Math.floor(elapsed / DAY_MS)} d ago`;
+  if (elapsed < MINUTE_MS) return t("tabs.ago.now", "just now");
+  if (elapsed < HOUR_MS) {
+    const count = Math.floor(elapsed / MINUTE_MS);
+    return t("tabs.ago.minutes", "{count} min ago", { count });
+  }
+  if (elapsed < DAY_MS) {
+    const count = Math.floor(elapsed / HOUR_MS);
+    return t("tabs.ago.hours", "{count} h ago", { count });
+  }
+  const count = Math.floor(elapsed / DAY_MS);
+  return t("tabs.ago.days", "{count} d ago", { count });
 }

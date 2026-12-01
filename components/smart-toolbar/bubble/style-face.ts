@@ -3,8 +3,9 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import type { EditorState } from "@tiptap/pm/state";
 import { useSyncExternalStore } from "react";
 
-import { TEXT_STYLE_LABELS } from "@/lib/editor-actions/core/blocks";
 import { getEditorContextStore } from "@/lib/editor-context/store";
+import { actionLabel } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 
 /**
  * The Style ▾ face (spec §7.1, §7.2): the selection's block type as one
@@ -40,24 +41,38 @@ export const STYLE_FACES: readonly StyleFace[] = [
   "Mixed",
 ];
 
+/** The face's visible word, in the interface language ("H2" stays). */
+export function faceWord(face: StyleFace): string {
+  switch (face) {
+    case "Text":
+      return actionLabel({ id: "style.paragraph", label: "Text" });
+    case "Title":
+      return t("menus.face.title", "Title");
+    case "List":
+      return t("menus.face.list", "List");
+    case "Quote":
+      return t("menus.face.quote", "Quote");
+    case "Code":
+      return t("menus.face.code", "Code");
+    case "Mixed":
+      return t("menus.face.mixed", "Mixed");
+    default:
+      return face;
+  }
+}
+
 /**
  * The face's accessible name, where the word alone is short ("H2"): the
- * registry's own labels (BQ11, one source), plus "Code block".
+ * words of the registry's labels (BQ11: "Heading 2"), plus "Code block".
  */
-export const STYLE_FACE_NAMES: Readonly<Record<StyleFace, string>> = {
-  Text: TEXT_STYLE_LABELS.paragraph,
-  H1: TEXT_STYLE_LABELS["heading-1"],
-  H2: TEXT_STYLE_LABELS["heading-2"],
-  H3: TEXT_STYLE_LABELS["heading-3"],
-  H4: TEXT_STYLE_LABELS["heading-4"],
-  H5: TEXT_STYLE_LABELS["heading-5"],
-  H6: TEXT_STYLE_LABELS["heading-6"],
-  Title: TEXT_STYLE_LABELS.title,
-  List: "List",
-  Quote: "Quote",
-  Code: "Code block",
-  Mixed: TEXT_STYLE_LABELS.mixed,
-};
+export function faceName(face: StyleFace): string {
+  if (face === "Code")
+    return actionLabel({ id: "insert.codeBlock", label: "Code block" });
+  if (face.length === 2 && face.startsWith("H")) {
+    return t("menus.face.heading", "Heading {level}", { level: face[1] });
+  }
+  return faceWord(face);
+}
 
 const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
 

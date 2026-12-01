@@ -21,7 +21,8 @@
  *   strips controls and hashes them itself.
  * - **Budget:** derive calls run one at a time per window on their own
  *   share of the storage worker (`DERIVE_BUDGET_*`, `window-work.ts`): a
- *   load can be 8 MiB, and a flood would starve every window's saves.
+ *   load is a whole document (up to the 32 MiB cap), and a flood would
+ *   starve every window's saves.
  *   Over budget answers `rate_limited`, which the renderer waits out.
  * - **`derive_failed`:** §4.3 step 2 marks a document whose rows fail the
  *   shape check in the repair report. That report has no per-document

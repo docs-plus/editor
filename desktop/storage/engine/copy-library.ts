@@ -22,11 +22,32 @@
  *
  * The result keeps every row, but isn't compacted the way `VACUUM INTO`'s
  * is: free pages of the library are simply not copied, so sizes stay close.
+ *
+ * Stopping (#223): every native call between two yields is one a quit may
+ * have to sit out, so the copy yields after every batch and between every
+ * step of the tail (each index, each table's count, the foreign-key check,
+ * `integrity_check`, `COMMIT`), and reports the step it is in through
+ * `onStep`, so a stop that isn't answered says what it waited on.
  */
 import type { OpenSqlite, SqliteDriver } from "./driver";
 import { StorageError } from "./errors";
 import { TABLES_V4 } from "./format-4";
 import { scalar } from "./sql";
+
+/** What the copy is doing; one native call at a time within a step. */
+export const COPY_STEPS = [
+  "idle",
+  "open",
+  "schema",
+  "rows",
+  "indexes",
+  "verify",
+  "foreign_keys",
+  "integrity",
+  "commit",
+  "done",
+] as const;
+export type CopyStep = (typeof COPY_STEPS)[number];
 
 export type CopyOptions = {
   /** At most this many rows per batch; the copy yields after each one. */
@@ -34,11 +55,15 @@ export type CopyOptions = {
   /**
    * At most about this many bytes per batch (a single larger row is its own
    * batch). One batch is one native statement that `terminate()` can't
-   * interrupt, so this bounds how long a quit waits: 4 MiB is a few ms.
+   * interrupt, so this bounds how long a quit waits: 1 MiB is about a
+   * millisecond on a fast disk and stays well under the stop budget on a
+   * loaded Windows runner whose writes crawl (#223).
    */
   batchBytes?: number;
   /** Lets the event loop run (and `terminate()` land) between batches. */
   yieldNow: () => Promise<void>;
+  /** Called as each step starts, before its first native call. */
+  onStep?: (step: CopyStep) => void;
   /** Tests only: tamper with the copy before it is verified. */
   beforeVerify?: (dest: SqliteDriver) => void;
 };
@@ -160,11 +185,13 @@ export async function copyLibraryBatched(
   partial: string,
   {
     batchRows = 256,
-    batchBytes = 4 * 1024 * 1024,
+    batchBytes = 1024 * 1024,
     yieldNow,
+    onStep,
     beforeVerify,
   }: CopyOptions,
 ): Promise<CopyReport> {
+  onStep?.("open");
   const dest = openSqlite(partial, { readOnly: false });
   let attached = false;
   let open = false;
@@ -178,6 +205,7 @@ export async function copyLibraryBatched(
     attached = true;
     dest.exec("BEGIN");
     open = true;
+    onStep?.("schema");
     // The first read pins the library's snapshot for the whole copy.
     const objects = dest
       .prepare(
@@ -195,6 +223,8 @@ export async function copyLibraryBatched(
       dest.exec(`PRAGMA main.${pragma} = ${Math.trunc(value)}`);
     }
     const report: CopyReport = { tables: tables.length, rows: 0, batches: 0 };
+    await yieldNow();
+    onStep?.("rows");
     for (const table of tables) {
       const keyed = /\bWITHOUT\s+ROWID\b/i.test(table.sql);
       report.batches += await (keyed ? copyKeyedTable : copyRowidTable)(
@@ -211,15 +241,20 @@ export async function copyLibraryBatched(
         "INSERT INTO main.sqlite_sequence (name, seq) SELECT name, seq FROM lib.sqlite_sequence",
       );
     }
+    onStep?.("indexes");
     for (const object of objects)
-      if (object.type !== "table" && !object.name.startsWith("sqlite_"))
+      if (object.type !== "table" && !object.name.startsWith("sqlite_")) {
         dest.exec(object.sql);
+        await yieldNow();
+      }
     beforeVerify?.(dest);
+    onStep?.("verify");
     for (const table of tables) {
       const copied = count(dest, "main", table.name);
       if (copied !== count(dest, "lib", table.name))
         throw new StorageError("corrupt", `copy of ${table.name} is short`);
       report.rows += copied;
+      await yieldNow();
     }
     if (
       hasSequence &&
@@ -227,22 +262,28 @@ export async function copyLibraryBatched(
         count(dest, "lib", "sqlite_sequence")
     )
       throw new StorageError("corrupt", "copy of sqlite_sequence is short");
+    onStep?.("foreign_keys");
     const violations = dest.prepare("PRAGMA main.foreign_key_check").all();
     if (violations.length > 0)
       throw new StorageError(
         "corrupt",
         `copy failed foreign_key_check: ${JSON.stringify(violations.slice(0, 3))}`,
       );
+    await yieldNow();
+    onStep?.("integrity");
     const check = String(scalar(dest, "PRAGMA main.integrity_check"));
     if (check !== "ok")
       throw new StorageError(
         "corrupt",
         `copy failed integrity_check: ${check}`,
       );
+    await yieldNow();
+    onStep?.("commit");
     dest.exec("COMMIT");
     open = false;
     // Every connection that writes runs with foreign keys on (§3.4).
     dest.exec("PRAGMA foreign_keys = ON");
+    onStep?.("done");
     return report;
   } finally {
     try {

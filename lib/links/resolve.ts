@@ -41,6 +41,8 @@ export type LinkStateName = LinkState["state"];
 
 /** The parts of a `LibraryIndexSnapshot` links read. */
 export interface LinkIndexSnapshot {
+  /** False while the index is still loading (`DocumentIndexSnapshot`). */
+  readonly ready?: boolean;
   readonly items: readonly DocumentEntry[];
   readonly folders?: readonly FolderEntry[];
   readonly trashed?: readonly DocumentEntry[];

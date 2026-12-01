@@ -1,0 +1,263 @@
+// `/download` (brand design §4.2, OB4). Plain SCSS on the site tokens, in
+// the page's own chunk: this folder is outside Tailwind's sources.
+
+.dl-page {
+  section {
+    margin-top: 2.5rem;
+  }
+
+  code {
+    font-size: 0.875em;
+    overflow-wrap: anywhere;
+  }
+}
+
+.dl-notice {
+  margin: 0 0 1.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-inline-start: 4px solid var(--foreground);
+  border-radius: 8px;
+  background: var(--muted);
+}
+
+.dl-hero {
+  text-align: center;
+
+  h1 {
+    font-size: 2.5rem;
+    line-height: 1.2;
+
+    @media (max-width: 40rem) {
+      font-size: 2rem;
+      line-height: 1.25;
+    }
+  }
+}
+
+.dl-lockup {
+  margin: 0 0 1rem;
+  font-size: 1.25rem;
+}
+
+.dl-wordmark {
+  font-weight: 700;
+}
+
+.dl-by {
+  color: var(--muted-foreground);
+  font-size: 0.75em;
+}
+
+.dl-sub {
+  max-width: 34rem;
+  margin: 0 auto 1.5rem;
+  color: var(--muted-foreground);
+}
+
+.dl-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem 1rem;
+}
+
+.dl-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 7.5rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--background);
+  color: var(--foreground);
+  font-weight: 600;
+  text-decoration: none;
+
+  &:hover {
+    background: var(--muted);
+  }
+}
+
+.dl-button-primary {
+  border-color: transparent;
+  background: var(--primary);
+  color: var(--primary-foreground);
+
+  &:hover {
+    background: color-mix(in oklab, var(--primary) 88%, var(--foreground));
+  }
+}
+
+.dl-button,
+.dl-other,
+.dl-copy,
+.dl-page summary,
+.dl-page a {
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring, var(--ring));
+    outline-offset: 2px;
+  }
+}
+
+.dl-other {
+  display: inline-block;
+  min-height: 1.5rem;
+  color: var(--foreground);
+  text-underline-offset: 3px;
+}
+
+.dl-phone-note {
+  max-width: 30rem;
+  margin: 0;
+}
+
+.dl-meta,
+.dl-soon {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.25rem 0.875rem;
+  margin-top: 1rem;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+
+  a {
+    color: var(--foreground);
+  }
+}
+
+.dl-soon {
+  display: block;
+  font-size: 1rem;
+}
+
+.dl-badge {
+  padding: 0 0.5rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.dl-proof {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 1rem;
+
+  > div {
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+
+  h3 {
+    margin-top: 0;
+  }
+
+  p {
+    margin: 0;
+  }
+}
+
+.dl-table-wrap {
+  overflow-x: auto;
+}
+
+.dl-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+
+  th,
+  td {
+    padding: 0.625rem 0.5rem;
+    border-bottom: 1px solid var(--border);
+    text-align: start;
+    vertical-align: top;
+  }
+
+  thead th {
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+
+  tbody th {
+    font-weight: 600;
+  }
+}
+
+.dl-files tbody th {
+  min-width: 11rem;
+}
+
+.dl-files td:nth-child(2) {
+  white-space: nowrap;
+}
+
+.dl-note {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  font-weight: 400;
+
+  // File names keep full contrast at their small size.
+  code {
+    color: var(--foreground);
+  }
+}
+
+.dl-sha {
+  display: block;
+  max-width: 18rem;
+  margin-bottom: 0.25rem;
+  font-size: 0.75rem;
+  word-break: break-all;
+}
+
+.dl-copy {
+  min-width: 3.5rem;
+  min-height: 1.75rem;
+  padding: 0 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--muted);
+  }
+
+  &[data-copied] {
+    font-weight: 600;
+  }
+}
+
+.dl-page details {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+
+  summary {
+    min-height: 1.5rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  p {
+    margin: 0.5rem 0 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .dl-button-primary {
+    border: 2px solid ButtonText;
+  }
+}

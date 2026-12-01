@@ -175,6 +175,24 @@ describe("Markdown paste hook", () => {
     expect(formattedBlocks(e)).toEqual(["heading", "bulletList"]);
   });
 
+  // Phones §5.8 (M19): an answer that lands mid-composition waits for it.
+  it("waits for an IME composition to end before it pastes", async () => {
+    const { paste, editor: e } = await setup();
+    await paste.loadMarkdownPaste();
+    await warm();
+    const input = (e.view as unknown as { input: { composing: boolean } })
+      .input;
+    pastePlainText(e, MARKDOWN);
+    // The writer starts composing before the worker answers.
+    input.composing = true;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(formattedBlocks(e)).toEqual([]);
+    input.composing = false;
+    e.view.dom.dispatchEvent(new Event("compositionend"));
+    await waitFor(() => formattedBlocks(e).length > 0);
+    expect(formattedBlocks(e)).toEqual(["heading", "bulletList"]);
+  });
+
   it("pastes plain text when the worker's slice doesn't fit the schema", async () => {
     const { paste, editor: e } = await setup();
     await paste.loadMarkdownPaste();

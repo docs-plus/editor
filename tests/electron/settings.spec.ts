@@ -167,6 +167,22 @@ test("Page and Writing change every document window at once", async () => {
   await expect(html).toHaveAttribute("data-text-size", "18");
   await shot(settings, "settings-page-light");
 
+  // Chip colour (search-linking §4.2a C10): one Tab stop; the arrows move
+  // and apply it; no attribute means Blue, the default.
+  const chipColours = settings.getByRole("radiogroup", { name: "Chip colour" });
+  await expect(chipColours.getByRole("radio")).toHaveCount(6);
+  await expect(
+    chipColours.getByRole("radio", { name: "Blue (default)" }),
+  ).toBeChecked();
+  await expect(html).not.toHaveAttribute("data-chip-color", /./);
+  await chipColours.getByRole("radio", { name: "Teal" }).click();
+  await expect(html).toHaveAttribute("data-chip-color", "teal");
+  await chipColours.getByRole("radio", { name: "Teal" }).press("ArrowLeft");
+  await expect(html).toHaveAttribute("data-chip-color", "rose");
+  await chipColours.getByRole("radio", { name: "Blue (default)" }).click();
+  await expect(html).not.toHaveAttribute("data-chip-color", /./);
+  await shot(settings, "settings-page-chip-colour-light");
+
   await settings.getByRole("tab", { name: "Writing" }).click();
   const spelling = settings.getByRole("switch", {
     name: "Check spelling while typing",
@@ -186,11 +202,11 @@ test("Storage: Back up now takes today's snapshot", async () => {
   await documentWindow(launched);
   const settings = await openSettings(launched);
   await settings.getByRole("tab", { name: "Storage" }).click();
-  await expect(settings.locator(".st-status")).toHaveText(
+  await expect(settings.getByTestId("snapshot-status")).toHaveText(
     /No daily snapshots yet|kept/,
   );
   await settings.getByRole("button", { name: "Back up now" }).click();
-  await expect(settings.locator(".st-status")).toHaveText(
+  await expect(settings.getByTestId("snapshot-status")).toHaveText(
     /1 kept · last taken today\./,
     { timeout: 20_000 },
   );

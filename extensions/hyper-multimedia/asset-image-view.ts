@@ -26,30 +26,70 @@ import type { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { NoticeOptions } from "@/lib/announce";
 import type { parseAssetRef } from "@/lib/assets/asset-ref";
 import { type AssetScope, assetResolver } from "@/lib/assets/asset-resolver";
+import { t } from "@/lib/i18n/t-core";
 import type { MissingReason } from "@/lib/platform/blob-store";
 
+/** Getters: each is read when shown, in the interface language. */
 export const ASSET_IMAGE_COPY = {
-  loading: "Loading image",
-  missing: "Image not found on this computer.",
-  newer: "This image needs a newer version of TinyDocy.",
+  get loading() {
+    return t("core.image.loading", "Loading image");
+  },
+  get missing() {
+    return t("core.image.missing", "Image not found on this computer.");
+  },
+  get newer() {
+    return t(
+      "core.image.newer",
+      "This image needs a newer version of TinyDocy.",
+    );
+  },
   /** The view's own chunk could not load (offline before first use). */
-  unavailable: "This image can't be shown right now.",
-  pasteRefused: "Library images can't be pasted here.",
-} as const;
+  get unavailable() {
+    return t("core.image.unavailable", "This image can't be shown right now.");
+  },
+  get pasteRefused() {
+    return t("core.image.pasteRefused", "Library images can't be pasted here.");
+  },
+};
 
 /**
  * A live document's image that isn't here yet (P4.4d; spec §7), by the
  * reason the store gives; anything else reads as missing.
  */
 export const LIVE_IMAGE_COPY: Record<MissingReason, string> = {
-  pending: ASSET_IMAGE_COPY.loading,
-  not_uploaded:
-    "This image hasn't been shared yet. It appears when the person who added it is back online.",
-  offline: "Image not downloaded yet. It will appear when you're back online.",
-  removed: "This image was removed by the server operator.",
-  ended: "This image wasn't downloaded before sharing ended.",
-  invalid: ASSET_IMAGE_COPY.missing,
-  unshared: ASSET_IMAGE_COPY.missing,
+  get pending() {
+    return ASSET_IMAGE_COPY.loading;
+  },
+  get not_uploaded() {
+    return t(
+      "core.image.notShared",
+      "This image hasn't been shared yet. It appears when the person who added it is back online.",
+    );
+  },
+  get offline() {
+    return t(
+      "core.image.notDownloaded",
+      "Image not downloaded yet. It will appear when you're back online.",
+    );
+  },
+  get removed() {
+    return t(
+      "core.image.removed",
+      "This image was removed by the server operator.",
+    );
+  },
+  get ended() {
+    return t(
+      "core.image.shareEnded",
+      "This image wasn't downloaded before sharing ended.",
+    );
+  },
+  get invalid() {
+    return ASSET_IMAGE_COPY.missing;
+  },
+  get unshared() {
+    return ASSET_IMAGE_COPY.missing;
+  },
 };
 
 /** The placeholder copy for a missing image, live or not. */
@@ -231,7 +271,12 @@ function stateView(
   /** Shows `copy` (and the alt text) to sighted and screen-reader users. */
   const show = (copy: string, tone: PlaceholderTone) => {
     const alt = node.attrs.alt as string | null;
-    dom.setAttribute("aria-label", alt ? `${alt}: ${copy}` : copy);
+    dom.setAttribute(
+      "aria-label",
+      alt
+        ? t("core.image.altState", "{alt}: {state}", { alt, state: copy })
+        : copy,
+    );
     dom.dataset.assetState = tone;
     // The kit's message slot shows the copy; a passing state takes the
     // page's muted text colour instead of the error red.

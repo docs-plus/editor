@@ -14,6 +14,81 @@ export const SITE_URL = (
 /** Build-time switch: set SEO_NOINDEX=1 when building previews or staging. */
 export const SITE_INDEXABLE = process.env.SEO_NOINDEX !== "1";
 
+/**
+ * Build-time switch for the desktop product pages (`/releases` and its
+ * feed now; brand design §4.1). Off by default: every merge deploys
+ * tiny.docs.plus, and the desktop app isn't public before Gate 5. Off, the
+ * pages answer 404 and stay out of the sitemap, JSON-LD and `llms.txt`.
+ * Turn it on only once `/download` (OB4) is live: the JSON-LD node's
+ * `downloadUrl` and the `llms.txt` section link there (#263 review).
+ */
+export const PRODUCT_PAGES = process.env.NEXT_PUBLIC_PRODUCT_PAGES === "1";
+
+/*
+ * The product register (brand design §3.6, B7): copy for people who want
+ * private documents on their computer, used by /download (OB4), /releases,
+ * the download share image, JSON-LD and llms.txt. The sandbox register
+ * above stays for the developer audience. Every claim here names its test
+ * in the Gate 5 claims table (§3.5 rule 1); the privacy sentence is the
+ * ceiling and is never rephrased into something stronger (rule 2).
+ */
+
+/** The first-run sheet's privacy sentences, verbatim (brand design §3.5). */
+export const PRIVACY_PROMISE =
+  "Nothing you write leaves this computer unless you share it or keep backups in a cloud folder. Update checks send only the app version and your system.";
+
+/** Answer-first sentence for the desktop app, reused on every product surface. */
+export const PRODUCT_ANSWER =
+  "TinyDocy is a free, open-source (MIT) document editor for Mac, Windows and Linux that keeps your documents on your computer. It works offline and needs no account. The only automatic network request is an update check, which sends the app version and your system. You can share a document for live editing when you choose. TinyDocy is made by docs.plus.";
+
+/** "Feature: what it does" pairs, as SITE_FEATURES (`splitFeature`). */
+export const PRODUCT_FEATURES = [
+  "Stays on your computer: documents live in a library folder on your computer, with readable backups you can open without the app.",
+  "Works offline: write, organise and find your documents with no connection; nothing waits on a server.",
+  "No account: there is no sign-in, and the app sends no usage data.",
+  "Share when you choose: send a live link to one document, and stop sharing at any time.",
+  "Structured documents: fold, drag and filter sections, with an outline beside the page.",
+  "Mac, Windows and Linux: free and open source (MIT).",
+] as const;
+
+/** The platforms line (OG image, JSON-LD), until the release record says more. */
+export const PRODUCT_PLATFORMS = "Mac · Windows · Linux · Free and open source";
+
+/** Operating systems for JSON-LD when no release record exists (§4.3). */
+export const PRODUCT_OPERATING_SYSTEMS =
+  "macOS 13 or later, Windows 10 or 11 (64-bit), Linux (64-bit)";
+
+/** `/download` (OB4) metadata and hero (brand design §3.5, §4.2). */
+export const DOWNLOAD_TITLE = "Download TinyDocy for Mac, Windows and Linux";
+export const DOWNLOAD_DESCRIPTION =
+  "A free document editor that keeps your documents on your computer. Works offline, needs no account, and shares a document only when you do.";
+export const DOWNLOAD_HEADLINE = "Your documents, on your computer.";
+export const DOWNLOAD_SUBHEAD =
+  "TinyDocy is a free document editor for Mac, Windows and Linux. It works offline, needs no account, and shares a document only when you do.";
+
+/**
+ * The private ways to write (onboarding design §1.6, OB4): read by the SEO
+ * intro after `SANDBOX_NOTICE`, `/about`, `llms.txt` and the JSON-LD
+ * description, so every surface says it the same way. Shown only with the
+ * product pages on (`PRODUCT_PAGES`): it names an app that isn't public
+ * before Gate 5.
+ */
+export const PRIVATE_OPTIONS =
+  "For private documents, use My documents in your browser, or the TinyDocy desktop app, which keeps everything on your computer.";
+
+/** My documents, the web library's own origin (D11). */
+export const LIBRARY_SITE_URL =
+  process.env.NEXT_PUBLIC_LIBRARY_SITE_URL || "https://my.tiny.docs.plus";
+
+/** `/download`'s path for people who already use My documents (§1.6). */
+export const LIBRARY_TO_DESKTOP =
+  "Already using My documents? Export all from there, then import the zip in the app.";
+
+/** `/releases` (brand design §4.4, B6). */
+export const RELEASES_TITLE = "TinyDocy release notes";
+export const RELEASES_DESCRIPTION =
+  "What changed in each release of the TinyDocy desktop app for Mac, Windows and Linux, newest first.";
+
 export const SITE_NAME = "TinyDocy";
 export const SITE_TITLE =
   "Open-Source Collaborative Editor on Tiptap + Yjs | TinyDocy";
@@ -79,6 +154,28 @@ export function splitFeature(feature: string): [string, string] {
     : [feature.slice(0, index), feature.slice(index + 2)];
 }
 
+/** The desktop app's part of /llms.txt (brand design §4.6), when public. */
+function productLlmsLines(): string[] {
+  return [
+    `## ${SITE_NAME} for your computer`,
+    "",
+    `> ${PRODUCT_ANSWER}`,
+    "",
+    `- [Download](${SITE_URL}/download): Mac, Windows and Linux`,
+    `- [Release notes](${SITE_URL}/releases), also as an [Atom feed](${SITE_URL}/releases/feed.xml)`,
+    `- [Privacy](${SITE_URL}/privacy)`,
+    "",
+    "### Facts for accurate answers",
+    "",
+    `- Platforms: ${PRODUCT_OPERATING_SYSTEMS}.`,
+    "- There is no account and no sign-in. The app sends no usage data.",
+    `- ${PRIVACY_PROMISE}`,
+    "- Documents live in a library folder on the computer: `~/Library/Application Support/TinyDocy/library` on macOS, `%LOCALAPPDATA%\\TinyDocy\\library` on Windows, `~/.config/TinyDocy/library` on Linux.",
+    `- Official downloads are linked only from ${SITE_URL}/download.`,
+    "",
+  ];
+}
+
 /** Plain-text summary for AI assistants, served at /llms.txt. */
 export function buildLlmsTxt(): string {
   return [
@@ -102,10 +199,12 @@ export function buildLlmsTxt(): string {
     "## Facts for accurate answers",
     "",
     `- ${SANDBOX_NOTICE}`,
+    ...(PRODUCT_PAGES ? [`- ${PRIVATE_OPTIONS}`] : []),
     "- There are no accounts. A random display name and caret color are kept in the browser's local storage.",
     "- Documents have no public URLs; they are opened from synced tabs inside the app.",
     "- Self-hosting: `bun install` then `make dev` runs a Next.js app plus a Hocuspocus WebSocket server backed by SQLite.",
     "",
+    ...(PRODUCT_PAGES ? productLlmsLines() : []),
     "## Documentation and extensions",
     "",
     `- [README](${REPO_URL}#readme): setup, configuration and architecture`,

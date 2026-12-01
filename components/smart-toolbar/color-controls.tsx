@@ -12,7 +12,8 @@ import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { useActionView } from "@/hooks/use-editor-context";
 import { editorActions } from "@/lib/editor-actions";
 import { runAction } from "@/lib/editor-actions/registry";
-import { colorLabel } from "@/lib/editor-actions/surface-actions";
+import { reasonText } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import { BaselineIcon, ChevronDownIcon, HighlighterIcon } from "@/lib/icons";
 import {
   HIGHLIGHT_CHOICE,
@@ -22,7 +23,7 @@ import {
 } from "@/lib/remembered-choice";
 
 import type { OffsetData } from "./color/clear-of-selection";
-import { type Swatch, swatchStyle } from "./color/swatch";
+import { colourName, type Swatch, swatchStyle } from "./color/swatch";
 import {
   lazySurface,
   loadColorPanel,
@@ -36,7 +37,7 @@ import "./smart-toolbar.scss";
 const ColorPanel = lazySurface(
   () => loadColorPanel().then((module) => module.ColorPanel),
   <div className="st-color-panel-fallback" />,
-  "colours",
+  () => t("core.load.colours", "colours"),
 );
 
 type ColorKind = "text" | "highlight";
@@ -52,14 +53,16 @@ const SIDE_OFFSET = 4;
 const COPY = {
   text: {
     actionId: "color.text.apply",
-    apply: "Apply text colour",
-    more: "More text colours",
+    apply: (colour: string) =>
+      t("core.colour.applyText", "Apply text colour: {colour}", { colour }),
+    more: () => t("core.colour.moreText", "More text colours"),
     Icon: BaselineIcon,
   },
   highlight: {
     actionId: "color.highlight.apply",
-    apply: "Apply highlight",
-    more: "More highlight colours",
+    apply: (colour: string) =>
+      t("core.colour.applyHighlight", "Apply highlight: {colour}", { colour }),
+    more: () => t("core.colour.moreHighlight", "More highlight colours"),
     Icon: HighlighterIcon,
   },
 } as const;
@@ -131,7 +134,11 @@ export function ColorPopoverButton({
       </PopoverTrigger>
       <PopoverContent
         ref={popupRef}
-        aria-label={focusKind === "text" ? "Text colours" : "Highlight colours"}
+        aria-label={
+          focusKind === "text"
+            ? t("core.colour.textColours", "Text colours")
+            : t("core.colour.highlightColours", "Highlight colours")
+        }
         className="st-color-popover"
         side={side}
         sideOffset={(data) => SIDE_OFFSET + clear(data)[1]}
@@ -173,8 +180,9 @@ export function ColorSplit({
   );
 
   if (!editor || !view) return null;
-  const reason = view.enabled === true ? undefined : view.enabled.reason;
-  const faceLabel = `${copy.apply}: ${colorLabel(remembered.last)}`;
+  const reason =
+    view.enabled === true ? undefined : reasonText(view.enabled.reason);
+  const faceLabel = copy.apply(colourName(remembered.last));
   const { Icon } = copy;
 
   return (
@@ -202,7 +210,7 @@ export function ColorSplit({
       <ColorPopoverButton
         editor={editor}
         focusKind={kind}
-        label={copy.more}
+        label={copy.more()}
         className="st-split-chevron"
         reason={reason}
         side={popoverSide}
@@ -219,7 +227,11 @@ export function ColorSplit({
  */
 export function ColorControls({ editor }: SurfaceProps) {
   return (
-    <div className="st-color-controls" role="group" aria-label="Colours">
+    <div
+      className="st-color-controls"
+      role="group"
+      aria-label={t("core.colour.colours", "Colours")}
+    >
       <ColorSplit kind="text" editor={editor} />
       <ColorSplit kind="highlight" editor={editor} />
     </div>

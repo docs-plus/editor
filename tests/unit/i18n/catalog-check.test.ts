@@ -10,14 +10,17 @@ import { dirname, join } from "node:path";
 
 import { sourceHash } from "@/scripts/i18n/catalog";
 import { checkCatalogs } from "@/scripts/i18n/check";
-import { registryActions } from "@/scripts/i18n/extract";
+import {
+  extractionInputs,
+  extractMessages,
+  loadersSource,
+} from "@/scripts/i18n/extract";
 
 const ROOT = join(import.meta.dir, "..", "..", "..");
 
 describe("the real catalogs", () => {
   it("are fresh and valid (else run `bun run i18n:extract`)", async () => {
-    const actions = await registryActions();
-    const result = checkCatalogs(ROOT, { actions });
+    const result = checkCatalogs(ROOT, await extractionInputs());
     expect(result.errors).toEqual([]);
   });
 });
@@ -44,9 +47,41 @@ const EN_ACTIONS = { "action.mark.bold.label": "Bold" };
 const DOCS = "{count, plural, one {# document} other {# documents}}";
 const IMPORT = `import { t } from "@/lib/i18n/format";\n`;
 
-function check(files: Record<string, unknown>, actions = ACTIONS) {
-  return checkCatalogs(fixture(files), { actions });
+/** Checks a fixture; its `locales/loaders.ts` is generated unless given. */
+function check(
+  files: Record<string, unknown>,
+  actions = ACTIONS,
+  migrated: readonly string[] = [],
+) {
+  const root = fixture(files);
+  if (!("locales/loaders.ts" in files)) {
+    const loaders = loadersSource(root, extractMessages(root, { actions }));
+    mkdirSync(join(root, "locales"), { recursive: true });
+    writeFileSync(join(root, "locales/loaders.ts"), loaders);
+  }
+  return checkCatalogs(root, { actions, migrated });
 }
+
+describe("checkCatalogs: loaders and migrated paths", () => {
+  it("fails a stale locales/loaders.ts", () => {
+    const result = check({
+      "locales/en/actions.json": EN_ACTIONS,
+      "locales/loaders.ts": "export const CATALOG_LOADERS = {};\n",
+    });
+    expect(result.errors.join("\n")).toContain("loaders.ts is stale");
+  });
+
+  it("fails hard-coded text in a migrated path, and only there", () => {
+    const files = {
+      "locales/en/actions.json": EN_ACTIONS,
+      "components/done/a.tsx": "export const A = () => <p>Saved</p>;\n",
+      "components/todo/b.tsx": "export const B = () => <p>Later</p>;\n",
+    };
+    const errors = check(files, ACTIONS, ["components/done"]).errors;
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('components/done/a.tsx:1: jsx-text "Saved"');
+  });
+});
 
 describe("checkCatalogs: the English source", () => {
   it("passes a fresh catalog", () => {

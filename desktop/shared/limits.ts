@@ -103,7 +103,7 @@ export const MAX_ERROR_CODE_LENGTH = 40;
 export const DERIVE_BUDGET_UNITS = 2_000;
 export const DERIVE_BUDGET_TIME_MS = 3_000;
 export const DERIVE_BUDGET_WINDOW_MS = 10_000;
-/** A derive call (a load of up to 8 MiB, or a write) that runs longer fails. */
+/** A derive call (a load of a whole document, up to the 32 MiB cap, or a write) that runs longer fails. */
 export const DERIVE_CALL_TIMEOUT_MS = 30_000;
 /** The window running the queue loses it after this long without a call, if another window asks. */
 export const DERIVE_LEASE_IDLE_MS = 15_000;
@@ -125,6 +125,13 @@ export const MAX_ASSET_HASHES = 10_000;
 /** Hashes in one `share.fetchAssets` (P4.4d): the server's `missing` batch. */
 export const MAX_SHARE_FETCH_HASHES = 500;
 
+// The update feed (P3.3).
+/** The feed URL a build or a test may set. */
+export const MAX_UPDATE_FEED_URL_LENGTH = 512;
+/** A channel manifest (`latest-linux.yml`); real ones are about 1 KiB. */
+export const MAX_UPDATE_MANIFEST_BYTES = 256 * 1024;
+/** A manifest's detached signature envelope (`latest-linux.yml.sig`). */
+export const MAX_UPDATE_SIGNATURE_BYTES = 4 * 1024;
 // ── Identity (P4.0; preferences design §5.12, F2). Mirrors
 // `lib/user-identity.ts`; main re-validates with the F2 rules.
 
@@ -132,6 +139,9 @@ export const MAX_SHARE_FETCH_HASHES = 500;
 export const MAX_IDENTITY_NAME_LENGTH = 320;
 /** A caret colour: `#rrggbb`, one of `CARET_COLORS`. */
 export const MAX_IDENTITY_COLOR_LENGTH = 7;
+
+/** A version's name (P4.8; mirrors the engine's `MAX_VERSION_LABEL`). */
+export const MAX_VERSION_LABEL = 100;
 
 // ── Sharing (P4.4a). Mirrors `CLIENT_SCHEMA` in `lib/schema-version.ts`
 // (a unit test compares them): the schema `POST /api/shares` declares.

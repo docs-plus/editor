@@ -20,6 +20,7 @@ import {
   readContinueEntry,
   sectionLabel,
 } from "@/lib/continue-position";
+import { t } from "@/lib/i18n/t-core";
 import { CloseIcon } from "@/lib/icons";
 
 import "./continue-chip.scss";
@@ -169,7 +170,7 @@ export function ContinueChip({
     // news): it waits in the Tab order after the toolbar.
     <div
       role="group"
-      aria-label="Continue where you left off"
+      aria-label={t("core.continue.label", "Continue where you left off")}
       data-continue-chip=""
       onKeyDown={onKeyDown}
       className="flex items-center gap-2 rounded-lg border border-border bg-popover py-1 pr-1 pl-3 text-sm text-popover-foreground shadow-md animate-in fade-in-0 duration-150 motion-reduce:animate-none pointer-coarse:py-0.5 forced-colors:border-[CanvasText] forced-colors:bg-[Canvas] forced-colors:text-[CanvasText]"
@@ -178,8 +179,12 @@ export function ContinueChip({
           matters, gets the room; only the name truncates. */}
       <span className="flex min-w-0 flex-1 whitespace-pre">
         <span className="shrink-0">
-          Continue
-          <span className="continue-chip-long"> where you left off</span> ·{" "}
+          {t("core.continue.short", "Continue")}
+          <span className="continue-chip-long">
+            {" "}
+            {t("core.continue.long", "where you left off")}
+          </span>{" "}
+          ·{" "}
         </span>
         <bdi className="min-w-0 truncate font-medium">{offer.label}</bdi>
       </span>
@@ -187,17 +192,19 @@ export function ContinueChip({
         type="button"
         size="xs"
         variant="secondary"
-        aria-label={`Go to ${offer.label}`}
+        aria-label={t("core.continue.goTo", "Go to {section}", {
+          section: offer.label,
+        })}
         className="pointer-coarse:h-11 pointer-coarse:px-4"
         onClick={go}
       >
-        Go
+        {t("core.continue.go", "Go")}
       </Button>
       <Button
         type="button"
         size="icon-xs"
         variant="ghost"
-        aria-label="Dismiss"
+        aria-label={t("core.continue.dismiss", "Dismiss")}
         className="pointer-coarse:size-11 pointer-coarse:[&_svg]:size-4"
         onClick={dismiss}
       >

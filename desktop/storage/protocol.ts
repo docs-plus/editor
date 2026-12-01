@@ -120,6 +120,7 @@ export type StorageOps = {
   snippets: { args: { ids: string[] }; result: Out<"snippets"> };
   searchTitles: { args: { query: string }; result: Out<"searchTitles"> };
   searchHeadings: { args: { query: string }; result: Out<"searchHeadings"> };
+  docHeadings: { args: { id: string }; result: Out<"docHeadings"> };
   // Derived rows (LK4a's `derive.put`; T21 times them).
   putDerived: {
     args: { docId: string; atSeq: number; rows: DerivedRows };
@@ -131,6 +132,13 @@ export type StorageOps = {
    */
   nextDerive: { args: { skip: string[] }; result: Out<"nextDerive"> };
   backlinks: { args: { linkKey: string }; result: Out<"backlinks"> };
+  /** The link card's snippet and heading for a closed document (LK4). */
+  linkPeek: {
+    args: { id: string; tocId: string | null };
+    result: Out<"linkPeek">;
+  };
+  /** Linked from (LK4): capped rows, the document count, `capped`. */
+  linkedFrom: { args: { linkKey: string }; result: Out<"linkedFrom"> };
   trashDoc: { args: { id: string }; result: number };
   restoreDoc: {
     args: { id: string };
@@ -149,6 +157,19 @@ export type StorageOps = {
   // Settings (P2.9b): main's preferences and Back up now.
   readPrefs: { args: None; result: string | null };
   writePrefs: { args: { json: string }; result: null };
+  // Per-document view (P2.9c-2): main has validated the width.
+  docWidth: { args: { docId: string }; result: Out<"docWidth"> };
+  setDocWidth: {
+    args: { docId: string; width: Parameters<Library["setDocWidth"]>[1] };
+    result: null;
+  };
+  // Settings › Page's "Reset them" and its Undo (main keeps the rows).
+  docWidthCount: { args: None; result: number };
+  clearDocWidths: { args: None; result: Out<"clearDocWidths"> };
+  restoreDocWidths: {
+    args: { rows: Parameters<Library["restoreDocWidths"]>[0] };
+    result: number;
+  };
   /** Starts today's copy now in the copy thread; `started` false if one runs. */
   backupNow: { args: None; result: { started: boolean } };
   // Single-file import (P2.8b).
@@ -157,9 +178,30 @@ export type StorageOps = {
     result: Out<"importDoc">;
   };
   findLineage: { args: { lineage: string }; result: Out<"findLineage"> };
+  /** Restore from backup: is a document of this lineage here, live or trashed? */
+  lineageStatus: {
+    args: { lineage: string };
+    result: Out<"lineageStatus">;
+  };
+  /** Restore from backup: has this lineage's copy the same content as `state`? */
+  lineageMatches: {
+    args: { lineage: string; state: Uint8Array };
+    result: Out<"lineageMatches">;
+  };
   docIdentity: { args: { docId: string }; result: Out<"docIdentity"> };
-  /** The quit flush's last step: checkpoint, clear `unclean_exit`, close. */
-  shutdown: { args: Record<string, never>; result: null };
+  /**
+   * The quit flush's last step: checkpoint, clear `unclean_exit`, close.
+   * `deadlineAt` (`Date.now()` time) is when main stops waiting for the
+   * worker to exit; a stopped copy's cleanup never runs past it (#223).
+   */
+  shutdown: { args: { deadlineAt?: number }; result: null };
+  // Onboarding (OB1): the Playground's row and the first-run flag.
+  onboarding: {
+    args: { ensurePlayground: boolean };
+    result: Out<"onboarding">;
+  };
+  setFirstRunDone: { args: None; result: null };
+  setLastSeenVersion: { args: { version: string }; result: null };
   // Images (P2.6b): main has checked the window holds `docId`.
   putAsset: {
     args: { owner: string; input: PutAssetInput };
@@ -179,6 +221,9 @@ export type StorageOps = {
     args: { now?: number; graceMs?: number };
     result: { deleted: number; bytes: number; orphans: number };
   };
+  // A document's "Load images" consent (OF2 follow-up, `doc_view`).
+  remoteImages: { args: { docId: string }; result: boolean };
+  setRemoteImages: { args: { docId: string; on: boolean }; result: null };
   // Live (P4.0, format 3). Main validates every request; secrets arrive and
   // leave sealed (`SecretStore`), and only main ever asks for them.
   readIdentity: { args: None; result: string | null };
@@ -371,6 +416,8 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.searchTitles(request.args.query);
     case "searchHeadings":
       return library.searchHeadings(request.args.query);
+    case "docHeadings":
+      return library.docHeadings(request.args.id);
     case "putDerived":
       return library.putDerived(
         request.args.docId,
@@ -381,6 +428,10 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.nextDerive(request.args.skip);
     case "backlinks":
       return library.backlinks(request.args.linkKey);
+    case "linkPeek":
+      return library.linkPeek(request.args.id, request.args.tocId);
+    case "linkedFrom":
+      return library.linkedFrom(request.args.linkKey);
     case "trashDoc":
       return library.trashDoc(request.args.id);
     case "restoreDoc":
@@ -405,6 +456,16 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.readPrefs();
     case "writePrefs":
       return library.writePrefs(request.args.json);
+    case "docWidth":
+      return library.docWidth(request.args.docId);
+    case "setDocWidth":
+      return library.setDocWidth(request.args.docId, request.args.width);
+    case "docWidthCount":
+      return library.docWidthCount();
+    case "clearDocWidths":
+      return library.clearDocWidths();
+    case "restoreDocWidths":
+      return library.restoreDocWidths(request.args.rows);
     case "backupNow":
       // The worker runs it in its copy thread (`worker.ts`); a host with no
       // copy thread (the dev storage host) has no backups to take.
@@ -418,6 +479,10 @@ function run(library: Library, request: StorageRequest): unknown {
     }
     case "findLineage":
       return library.findLineage(request.args.lineage);
+    case "lineageStatus":
+      return library.lineageStatus(request.args.lineage);
+    case "lineageMatches":
+      return library.lineageMatches(request.args.lineage, request.args.state);
     case "docIdentity":
       return library.docIdentity(request.args.docId);
     case "shutdown":
@@ -438,6 +503,11 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.readAsset(request.args.hex);
     case "gcAssets":
       return library.gcAssets(request.args.now, request.args.graceMs);
+    case "remoteImages":
+      return library.remoteImages(request.args.docId);
+    case "setRemoteImages":
+      library.setRemoteImages(request.args.docId, request.args.on);
+      return null;
     case "readIdentity":
       return library.readIdentity();
     case "writeIdentity":
@@ -498,6 +568,12 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.listVersions(request.args.docId);
     case "readVersion":
       return library.readVersion(request.args.docId, request.args.id);
+    case "onboarding":
+      return library.onboarding(request.args.ensurePlayground === true);
+    case "setFirstRunDone":
+      return library.setFirstRunDone();
+    case "setLastSeenVersion":
+      return library.setLastSeenVersion(request.args.version);
   }
 }
 

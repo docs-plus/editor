@@ -187,7 +187,7 @@ test("a link that doesn't open shows its preview, never its key", async ({
   await expect(lastOpen(page)).toHaveText("d-old current");
 });
 
-test("Mod-K on a link that doesn't open: its card, focus not on Remove Link, Esc back", async ({
+test("Mod-K on a link that doesn't open: its card takes focus, Esc back", async ({
   page,
 }) => {
   const card = page.locator(".doc-link-preview");
@@ -195,7 +195,8 @@ test("Mod-K on a link that doesn't open: its card, focus not on Remove Link, Esc
   await page.keyboard.press("ControlOrMeta+k");
   await expect(card).toContainText("This document isn't on this device.");
   await expect(card).not.toContainText(/tinydocy:|[0-9a-f]{32}/);
-  await expect(page.locator(":focus")).toHaveText("Copy Link");
+  // Nothing opens, so the card itself takes focus: never Remove Link (§4.5a).
+  await expect(card).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(card).toHaveCount(0);
   await expect.poll(() => caretLink(page)).toContain("Someone else's");
@@ -208,13 +209,16 @@ test("Mod-K on a resolving link: title and path, Open first, Esc back", async ({
   await caretInto(page, "Q4 budget");
   await page.keyboard.press("ControlOrMeta+k");
   await expect(card).toContainText("Q4 budget");
-  await expect(card).toContainText("Library › Work");
-  await expect(card).not.toContainText(/tinydocy:|[0-9a-f]{32}/);
-  await expect(card.getByRole("button")).toHaveText([
-    "Open",
-    "Copy Link",
-    "Remove Link",
-  ]);
+  await expect(card.locator(".doc-link-card-path")).toHaveText("Work");
+  await expect(card).not.toContainText(/tinydocy:|[0-9a-f]{32}|Library/);
+  // Open, Copy Link and ⋯ (L2); the rest live in ⋯.
+  expect(
+    await card
+      .getByRole("button")
+      .evaluateAll((buttons) =>
+        buttons.map((b) => b.getAttribute("aria-label") ?? b.textContent),
+      ),
+  ).toEqual(["Open", "Copy Link", "More link actions"]);
   await expect(page.locator(":focus")).toHaveText("Open");
   await page.keyboard.press("Escape");
   await expect(card).toHaveCount(0);

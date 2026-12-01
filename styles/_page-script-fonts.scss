@@ -1,0 +1,77 @@
+// The Arabic-script and Hebrew fallback faces (preferences design §5.13,
+// languages design §5.2): none of the page fonts covers either script, so
+// each new style's stack leads with two of these (`_page-text.scss`). Only
+// these subsets are declared (never fontsource's Latin files), and each
+// face's `unicode-range` is the script's, so a browser downloads a file
+// only when Arabic-script or Hebrew text renders. The files are bundled
+// like the page fonts (hashed into `/_next/static/media`, cached offline
+// by the service worker, shipped in the desktop export). `classic` keeps
+// today's stack (`_page-text.scss`), so it never uses them.
+//
+// None of the four has an italic, so the browser slants it (accepted:
+// languages design §5.2). Size stays 100 % until the design review
+// compares them (§5.2 "Size balance").
+//
+// Metrics: each face keeps its own height (ascent plus descent, so
+// diacritics keep their room) but moves its baseline to the page font's
+// (ascent minus descent, Arial for the sans faces, Source Serif 4 for the
+// serif ones). With a unitless line height a mixed line then keeps its
+// height. `font-fallbacks.test.ts` recomputes the values from the Capsize
+// metrics Next ships.
+
+// The ranges §5.13 names, ending at U+FEFC as fontsource's Arabic subset
+// does: U+FEFF is the byte-order mark (ZWNBSP), and a stray one in a
+// Latin document would fetch the face for nothing. Not the joiners
+// (U+200C, U+200D) either: an emoji sequence would fetch Vazirmatn for
+// its ZWJ; a joiner shapes with the letters around it.
+$arabic: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFC;
+$hebrew: U+0590-05FF, U+FB1D-FB4F;
+
+@font-face {
+  font-family: "Vazirmatn Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("../node_modules/@fontsource-variable/vazirmatn/files/vazirmatn-arabic-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range: $arabic;
+  ascent-override: 112.79%;
+  descent-override: 43.46%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Noto Naskh Arabic Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400 700;
+  src: url("../node_modules/@fontsource-variable/noto-naskh-arabic/files/noto-naskh-arabic-arabic-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range: $arabic;
+  ascent-override: 120.2%;
+  descent-override: 50.1%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Noto Sans Hebrew Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("../node_modules/@fontsource-variable/noto-sans-hebrew/files/noto-sans-hebrew-hebrew-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range: $hebrew;
+  ascent-override: 102.67%;
+  descent-override: 33.33%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Noto Serif Hebrew Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("../node_modules/@fontsource-variable/noto-serif-hebrew/files/noto-serif-hebrew-hebrew-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range: $hebrew;
+  ascent-override: 94.35%;
+  descent-override: 24.25%;
+  line-gap-override: 0%;
+}

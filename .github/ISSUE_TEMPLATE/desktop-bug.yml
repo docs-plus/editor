@@ -1,0 +1,85 @@
+# The desktop app's bug form (test and release strategy §4.5). Help › Report
+# a Problem… opens it with `?template=desktop-bug.yml&version=<app version>`,
+# so the `version` field id is part of that link: keep it.
+name: Desktop app problem
+description: Something went wrong in the TinyDocy desktop app.
+title: "Desktop: "
+labels: ["desktop", "bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Don't paste document text** unless you want
+        everyone to read it: this issue is public.
+
+        No GitHub account? Use Help › Report a Problem… › Email in the app
+        instead. Security problems go to [SECURITY.md](https://github.com/docs-plus/editor/blob/main/SECURITY.md),
+        never to a public issue.
+  - type: input
+    id: version
+    attributes:
+      label: TinyDocy version
+      description: Settings › About › Copy Version Info.
+      placeholder: 0.2.0-beta.1
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS (Apple silicon)
+        - macOS (Intel)
+        - Windows 11
+        - Windows 10
+        - Linux (GNOME)
+        - Linux (KDE)
+        - Linux (other)
+    validations:
+      required: true
+  - type: textarea
+    id: did
+    attributes:
+      label: What did you do?
+      description: The steps, as short as you can make them.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened instead?
+    validations:
+      required: true
+  - type: dropdown
+    id: document
+    attributes:
+      label: Is a document missing or wrong?
+      description: If yes, we treat it as urgent (a reply within 2 working days).
+      options:
+        - "No"
+        - "Yes"
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (optional)
+      description: >-
+        Copy Diagnostics in the app (when your version has it), then paste
+        here. It holds versions, counts and error codes, never document text.
+        Don't paste document text.
+      render: text
+  - type: checkboxes
+    id: no-content
+    attributes:
+      label: Before you send
+      options:
+        - label: This issue contains no private document text.
+          required: true

@@ -6,10 +6,13 @@
  * scheme never reaches the external opener. A toolbar button toggles
  * read-only. `&matrix=1` seeds the design-review matrix instead: every
  * state in a paragraph, a heading, a list, a table and styled text, plus
- * a Persian title in a left-to-right line.
+ * a Persian title in a left-to-right line. The link card (LK4) opens on
+ * hover (read-only, or Mod held while editing) and on click.
  */
 import "@docs.plus/extension-hyperlink/styles.css";
+import "@docs.plus/extension-hyperlink/hovercard.css";
 import "@/lib/links/doc-links.css";
+import "@/lib/links/link-card.css";
 
 import { Hyperlink } from "@docs.plus/extension-hyperlink";
 import { Editor, type JSONContent, Mark } from "@tiptap/core";
@@ -30,10 +33,14 @@ import { useEffect, useRef, useState } from "react";
 
 import { LibraryProvider } from "@/components/library/library-context";
 import { LibrarySidebar } from "@/components/library/library-sidebar";
+import { LinkedFrom } from "@/components/library/linked-from";
+import { openLinkSheet } from "@/components/links/link-sheet";
+import { SlashTrigger } from "@/extensions/slash-trigger/slash-trigger";
 import { announce } from "@/lib/announce";
 import { docHref, hereHref } from "@/lib/links/doc-link";
 import { createIconRefresher } from "@/lib/links/icon-refresh";
 import { createLinkHost, openAtHeading } from "@/lib/links/link-host";
+import { installLinkTrigger } from "@/lib/links/link-trigger";
 import type { DocumentEntry, FolderEntry } from "@/lib/platform/document-index";
 import { MemoryDocumentIndex } from "@/tests/helpers/memory-document-index";
 
@@ -43,6 +50,7 @@ const KEY = {
   demo: "3333333333333333cccccccccccccccc",
   purged: "4444444444444444dddddddddddddddd",
   stranger: "5555555555555555eeeeeeeeeeeeeeee",
+  board: "6666666666666666ffffffffffffffff",
 };
 const TOC = {
   demoTitle: "00000000-0000-4000-8000-000000000001",
@@ -50,11 +58,16 @@ const TOC = {
   budgetTitle: "00000000-0000-4000-8000-000000000003",
   travel: "00000000-0000-4000-8000-000000000004",
   missing: "00000000-0000-4000-8000-0000000000ff",
+  boardTitle: "00000000-0000-4000-8000-000000000005",
+  decisions: "00000000-0000-4000-8000-000000000006",
 };
 
 const FOLDERS: FolderEntry[] = [
   { id: "f-work", name: "Work", parentId: null, createdAt: 1 },
 ];
+/** 12 Nov this year: the card says "Edited 12 Nov". */
+const EDITED = new Date(new Date().getFullYear(), 10, 12, 9).getTime();
+
 const DOCS: DocumentEntry[] = [
   { id: "d-demo", title: "Links demo", createdAt: 1, linkKey: KEY.demo },
   {
@@ -63,8 +76,27 @@ const DOCS: DocumentEntry[] = [
     createdAt: 2,
     folderId: "f-work",
     linkKey: KEY.budget,
+    modifiedAt: EDITED,
+    snippet:
+      "Travel, hiring and tooling for the last quarter, with the approval limits each team agreed in October.",
   },
-  { id: "d-old", title: "Old plan", createdAt: 3, linkKey: KEY.old },
+  {
+    id: "d-old",
+    title: "Old plan",
+    createdAt: 3,
+    linkKey: KEY.old,
+    // 2 Oct 2025: a year that isn't this one shows.
+    modifiedAt: new Date(2025, 9, 2, 9).getTime(),
+    snippet: "The plan before the reorganisation.",
+  },
+  // Never opened in this session: its links come from the derived rows.
+  {
+    id: "d-board",
+    title: "Board notes",
+    createdAt: 4,
+    folderId: "f-work",
+    linkKey: KEY.board,
+  },
 ];
 
 const heading = (id: string, text: string): JSONContent => ({
@@ -76,6 +108,10 @@ const link = (text: string, href: string): JSONContent => ({
   type: "text",
   text,
   marks: [{ type: "hyperlink", attrs: { href } }],
+});
+const chip = (href: string, label: string): JSONContent => ({
+  type: "docChip",
+  attrs: { href, label },
 });
 const line = (label: string, text: string, href: string): JSONContent => ({
   type: "paragraph",
@@ -101,8 +137,41 @@ const CONTENT: Record<string, JSONContent> = {
       line("Newer version", "From the future", "tinydocy:board/next"),
       line("Here", "Second section", hereHref(TOC.demoSecond)),
       line("External", "example.com", "https://example.com/"),
+      // Smart chips (LK2, §4.2a): one per state.
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Chips: " },
+          chip(docHref(KEY.budget), "Old budget title"),
+          // Punctuation right after: converting in place keeps it there.
+          { type: "text", text: ", " },
+          chip(docHref(KEY.old), "Old plan"),
+          { type: "text", text: " " },
+          chip(docHref(KEY.stranger), "Someone else's"),
+          { type: "text", text: " " },
+          chip(hereHref(TOC.demoSecond), "Second section"),
+          { type: "text", text: " " },
+          chip("tinydocy:board/next", "From the future"),
+        ],
+      },
       heading(TOC.demoSecond, "Second section"),
       { type: "paragraph", content: [{ type: "text", text: "The end." }] },
+    ],
+  },
+  "d-board": {
+    type: "doc",
+    content: [
+      heading(TOC.boardTitle, "Board notes"),
+      { type: "paragraph", content: [{ type: "text", text: "Attendance." }] },
+      heading(TOC.decisions, "Decisions"),
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "We agreed to hold the " },
+          link("Q4 budget", docHref(KEY.budget)),
+          { type: "text", text: " flat." },
+        ],
+      },
     ],
   },
   "d-budget": {
@@ -115,6 +184,15 @@ const CONTENT: Record<string, JSONContent> = {
     ],
   },
 };
+
+/** The text of heading `tocId` in a seeded document. */
+function headingIn(doc: JSONContent | undefined, tocId: string): string | null {
+  const node = doc?.content?.find(
+    (block) =>
+      block.type === "heading" && block.attrs?.["data-toc-id"] === tocId,
+  );
+  return node?.content?.map((child) => child.text ?? "").join("") ?? null;
+}
 
 /** One link per state, for the matrix rows. */
 const STATES: [string, string, string][] = [
@@ -217,6 +295,17 @@ const TocHeading = Heading.extend({
   },
 });
 
+/** A document's top-level headings, as `index.docHeadings` lists them. */
+function headingsOf(doc: JSONContent | undefined) {
+  return (doc?.content ?? [])
+    .filter((node) => node.type === "heading")
+    .map((node) => ({
+      tocId: String(node.attrs?.["data-toc-id"] ?? ""),
+      level: Number(node.attrs?.level ?? 1),
+      text: (node.content ?? []).map((child) => child.text ?? "").join(""),
+    }));
+}
+
 /** The harness's `goToHeading`: the app's needs the fold and outline. */
 function goToHeading(editor: Editor, id: string): boolean {
   let at = -1;
@@ -230,18 +319,53 @@ function goToHeading(editor: Editor, id: string): boolean {
   return true;
 }
 
-/** The links view's own library: "Old plan" is in Trash from the start. */
+/**
+ * The links view's own library: "Old plan" is in Trash from the start, and
+ * the derived links (LK4a's rows) say who links to "Q4 budget": this demo
+ * and "Board notes", which is never opened.
+ */
 function createLinksLibrary(): MemoryDocumentIndex {
   const index = new MemoryDocumentIndex({ items: DOCS, folders: FOLDERS });
   void index.trash(["d-old"]);
+  index.setLinks("d-demo", [
+    {
+      targetKey: KEY.budget,
+      srcTocId: TOC.demoTitle,
+      srcHeading: "Links demo",
+      text: "Q4 budget",
+      context: "Resolves: Q4 budget. Heading: Q4 budget › Travel.",
+    },
+    {
+      targetKey: KEY.budget,
+      srcTocId: TOC.demoTitle,
+      srcHeading: "Links demo",
+      text: "Q4 budget › Travel",
+      context: "Heading: Q4 budget › Travel.",
+    },
+  ]);
+  index.setLinks("d-board", [
+    {
+      targetKey: KEY.budget,
+      srcTocId: TOC.decisions,
+      srcHeading: "Decisions",
+      text: "Q4 budget",
+      context:
+        "We agreed to hold the Q4 budget flat. Travel rules follow it, and the assumptions below.",
+    },
+  ]);
   (window as unknown as { __library: MemoryDocumentIndex }).__library = index;
   return index;
 }
+
+/** The one-time link hint, per page load (the app keeps it per device). */
+let hintShown = false;
 
 /** A key a purge left behind; no index records these yet. */
 const purged: ReadonlySet<string> = new Set([KEY.purged]);
 
 const matrix = new URLSearchParams(location.search).get("matrix") === "1";
+const insertChips =
+  new URLSearchParams(location.search).get("insert-chips") === "1";
 const FIRST = matrix ? MATRIX : CONTENT["d-demo"];
 
 export function LinksHarness() {
@@ -263,6 +387,16 @@ export function LinksHarness() {
     createLinkHost({
       getSnapshot: () => index.snapshot(),
       purgedKeys: () => purged,
+      // The harness's local "storage": a closed document's heading text.
+      peek: async (id, tocId) => ({
+        heading: tocId ? headingIn(CONTENT[id], tocId) : null,
+      }),
+      // A long-press on a touch screen opens the card as a sheet.
+      openSheet: openLinkSheet,
+      restore: (id) => {
+        const entry = index.snapshot().trashed?.find((doc) => doc.id === id);
+        if (entry) void index.restore([{ id, title: entry.title }]);
+      },
       openDocument: (id, { newTab, tocId, title }) => {
         setLastOpen(`${id} ${newTab ? "tab" : "current"}`);
         if (!newTab) openDoc.current(id, tocId, title);
@@ -276,11 +410,25 @@ export function LinksHarness() {
       openExternal: (href) => setExternal((list) => [...list, href]),
       announce: (message) => announce(message),
       onFollow: () => setFollows((n) => n + 1),
+      // `&insert-chips=1`: NEXT_PUBLIC_DOC_CHIPS on (chips always render).
+      chips: { insert: insertChips },
+      // The first document link's one-time hint (LK2), once per page.
+      hintSeen: () => hintShown,
+      markHintSeen: () => {
+        hintShown = true;
+      },
+      // The ⌘K picker's heading step (LK2): a closed document's headings,
+      // answered a moment later, as storage would.
+      loadHeadings: (id) =>
+        new Promise((resolve) =>
+          setTimeout(() => resolve(headingsOf(CONTENT[id])), 50),
+        ),
     }),
   );
 
   useEffect(() => {
     if (!mount.current) return;
+    const { extensions: chipExtensions, ...hyperlinkOptions } = handle.host;
     const editor = new Editor({
       element: mount.current,
       extensions: [
@@ -297,11 +445,20 @@ export function LinksHarness() {
         TableRow,
         TableHeader,
         TableCell,
-        Hyperlink.configure({ ...handle.host }),
+        Hyperlink.configure(hyperlinkOptions),
+        ...(chipExtensions ?? []),
+        SlashTrigger,
       ],
       content: FIRST,
     });
     editorRef.current = editor;
+    // `[[` (LK3): the inline menu over the same library.
+    const trigger = installLinkTrigger(editor, {
+      docId: "d-demo",
+      getLibrary: () => index.snapshot(),
+      loadHeadings: (id) => Promise.resolve(headingsOf(CONTENT[id])),
+      announce: (message) => announce(message),
+    });
     // The extension draws icons once per link: redraw, debounced, when a
     // key or Trash state changes.
     const refresher = createIconRefresher({
@@ -309,7 +466,11 @@ export function LinksHarness() {
       getSnapshot: () => index.snapshot(),
       refresh: () => handle.refreshIcons(editor.view.dom),
     });
+    // A rename repaints chips (their titles), not link icons.
+    const unsubscribeChips = index.subscribe(() => handle.chips?.refresh());
     return () => {
+      unsubscribeChips();
+      trigger.dispose();
       refresher.dispose();
       editor.destroy();
       handle.dispose();
@@ -382,7 +543,18 @@ export function LinksHarness() {
             <LibrarySidebar />
           </div>
           <main className="h-main" data-region="" aria-label="Document">
-            <div ref={mount} className="h-doc h-editor" data-doc={docId} />
+            <div className="h-doc">
+              <div ref={mount} className="h-editor" data-doc={docId} />
+              <LinkedFrom
+                index={index}
+                source={index}
+                docId={docId}
+                onOpen={(id, tocId, title) => {
+                  setLastOpen(`${id} current`);
+                  openDoc.current(id, tocId, title);
+                }}
+              />
+            </div>
           </main>
         </div>
       </div>

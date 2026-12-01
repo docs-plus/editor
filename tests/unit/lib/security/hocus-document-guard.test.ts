@@ -1,8 +1,14 @@
 import { describe, expect, it, spyOn } from "bun:test";
 
+import { Document } from "@hocuspocus/server";
 import type { JSONContent } from "@tiptap/core";
 import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 import * as encoding from "lib0/encoding";
+import {
+  Awareness,
+  encodeAwarenessUpdate,
+  removeAwarenessStates,
+} from "y-protocols/awareness";
 import * as Y from "yjs";
 
 import { generatePlaygroundContent } from "@/components/document-editor/playground-scenarios";
@@ -141,6 +147,19 @@ describe("findDisallowedSchemaNames (B2)", () => {
     ).toEqual([]);
     // Unknown names are still refused at ingress.
     expect(findDisallowedSchemaNames(craft([], ["zzz"]))).toEqual(["zzz"]);
+  });
+
+  it("refuses, in a share, names its schema floor doesn't know (P4.6)", () => {
+    const marks = craft(["paragraph"], ["textColor", "fontSize--abcd1234"]);
+    expect(findDisallowedSchemaNames(marks, 3, undefined, 1)).toEqual([
+      "textColor",
+      "fontSize",
+    ]);
+    expect(findDisallowedSchemaNames(marks, 3, undefined, 2)).toEqual([]);
+    // The floor never lets in a name the schema doesn't know.
+    expect(
+      findDisallowedSchemaNames(craft([], ["zzz"]), 3, undefined, 99),
+    ).toEqual(["zzz"]);
   });
 
   describe("content directly in the editor fragment (I4)", () => {
@@ -347,6 +366,27 @@ describe("findDisallowedSchemaNames (B2)", () => {
     }
   });
 
+  it("holds share documents to the share floor, which knows today's names (P4.6)", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const guard = new DocumentGuard({
+        maxDocumentBytes: () => 1e9,
+        maxAwarenessStateBytes: 4096,
+      });
+      const share = "share:7f3a2c1e-9b4d-4e8f-a1b2-c3d4e5f6a7b8";
+      await expect(
+        guard.beforeHandleMessage(
+          payloadFor(share, craft(["paragraph"], ["textColor", "fontSize"])),
+        ),
+      ).resolves.toBeUndefined();
+      await expect(
+        guard.beforeHandleMessage(payloadFor(share, craft(["zzz"], []))),
+      ).rejects.toEqual(SCHEMA_REJECTED);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("lets valid updates through", async () => {
     const guard = new DocumentGuard({
       maxDocumentBytes: () => 1e9,
@@ -531,5 +571,234 @@ describe("findDisallowedSchemaNames (B2)", () => {
         run(guardFor(), rawFrame([1], unknown)),
       ).resolves.toBeUndefined();
     });
+  });
+});
+
+describe("awareness ownership (P4.7 review)", () => {
+  /** An awareness update from a client with this id and state. */
+  function awarenessUpdate(clientId: number, state: Record<string, unknown>) {
+    const doc = new Y.Doc();
+    doc.clientID = clientId;
+    const awareness = new Awareness(doc);
+    awareness.setLocalState(state);
+    const update = encodeAwarenessUpdate(awareness, [clientId]);
+    awareness.destroy();
+    return update;
+  }
+
+  async function handle(
+    guard: DocumentGuard,
+    document: Document,
+    connection: unknown,
+    states: Map<number, Record<string, unknown>>,
+    removed: number[] = [],
+    documentName = "doc",
+  ) {
+    const removedClients = new Set(removed);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await guard.beforeHandleAwareness({
+        states,
+        removedClients,
+        documentName,
+        requestHeaders: new Headers(),
+        document,
+        connection,
+      } as unknown as Parameters<DocumentGuard["beforeHandleAwareness"]>[0]);
+      return { states, removedClients, logged: warn.mock.calls.map(String) };
+    } finally {
+      warn.mockRestore();
+    }
+  }
+
+  const guard = () =>
+    new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+    });
+  /** What Hocuspocus's broadcast needs of a connection. */
+  const fakeConnection = (id: string) => ({
+    id,
+    messageAddress: "doc",
+    send: () => undefined,
+  });
+
+  it("drops states and removals naming a client id another connection owns", async () => {
+    const document = new Document("doc");
+    const alice = fakeConnection("alice");
+    const mallory = fakeConnection("mallory");
+    document.addConnection(alice as never);
+    document.addConnection(mallory as never);
+    // Alice's client 101 announces itself: Hocuspocus records it as hers.
+    document.applyAwarenessUpdate(
+      alice as never,
+      awarenessUpdate(101, { user: { name: "Alice" } }),
+    );
+    expect([...document.getClients(alice as never)]).toEqual([101]);
+
+    const result = await handle(
+      guard(),
+      document,
+      mallory,
+      new Map([
+        [101, { user: { name: "Alice (fake)" }, cursor: null }],
+        [202, { user: { name: "Mallory" } }],
+      ]),
+      [101],
+    );
+    expect([...result.states.keys()]).toEqual([202]);
+    expect([...result.removedClients]).toEqual([]);
+    expect(result.logged.join()).toContain("ws_awareness_foreign_client");
+
+    // Alice's own updates (and removal) for her id are untouched.
+    const own = await handle(
+      guard(),
+      document,
+      alice,
+      new Map([[101, { user: { name: "Alice B" } }]]),
+      [101],
+    );
+    expect([...own.states.keys()]).toEqual([101]);
+    expect([...own.removedClients]).toEqual([101]);
+    expect(own.logged).toEqual([]);
+
+    // Server-internal writes (no connection) aren't checked.
+    const internal = await handle(
+      guard(),
+      document,
+      undefined,
+      new Map([[101, { user: { name: "Server" } }]]),
+    );
+    expect([...internal.states.keys()]).toEqual([101]);
+    document.destroy();
+  });
+
+  it("drops a foreign removal silently (peers time sleeping users out)", async () => {
+    const document = new Document("doc");
+    const alice = fakeConnection("alice");
+    const bob = fakeConnection("bob");
+    document.addConnection(alice as never);
+    document.addConnection(bob as never);
+    document.applyAwarenessUpdate(
+      alice as never,
+      awarenessUpdate(101, { user: { name: "Alice" } }),
+    );
+    // Bob's client timed Alice out (y-protocols' check interval) and says so.
+    const result = await handle(guard(), document, bob, new Map(), [101]);
+    expect([...result.removedClients]).toEqual([]);
+    expect(result.logged).toEqual([]);
+    expect(document.awareness.getStates().has(101)).toBe(true);
+    document.destroy();
+  });
+
+  it("logs dropped states once per document per window", async () => {
+    const document = new Document("doc");
+    const alice = fakeConnection("alice");
+    const mallory = fakeConnection("mallory");
+    document.addConnection(alice as never);
+    document.addConnection(mallory as never);
+    document.applyAwarenessUpdate(
+      alice as never,
+      awarenessUpdate(101, { user: { name: "Alice" } }),
+    );
+    let now = 0;
+    const windowed = new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+      sweepLogWindowMs: 60_000,
+      now: () => now,
+    });
+    const fake = () => new Map([[101, { user: { name: "Alice (fake)" } }]]);
+    const logged: string[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      const result = await handle(windowed, document, mallory, fake());
+      expect(result.states.size).toBe(0);
+      logged.push(...result.logged);
+    }
+    expect(logged).toHaveLength(1);
+    now = 60_001;
+    const next = await handle(windowed, document, mallory, fake());
+    expect(next.logged).toHaveLength(1);
+    expect(next.logged[0]).toContain('"held":4');
+    document.destroy();
+  });
+
+  it("a reconnect overlapping its half-open old connection is freed by the awareness timeout", async () => {
+    const document = new Document("doc");
+    const old = fakeConnection("old");
+    const fresh = fakeConnection("fresh");
+    document.addConnection(old as never);
+    document.addConnection(fresh as never);
+    document.applyAwarenessUpdate(
+      old as never,
+      awarenessUpdate(7, { user: { name: "Bea" } }),
+    );
+    // The old connection is still registered and holds the state: Bea's
+    // new connection can't speak for id 7 yet.
+    const early = await handle(
+      guard(),
+      document,
+      fresh,
+      new Map([[7, { user: { name: "Bea" } }]]),
+    );
+    expect(early.states.size).toBe(0);
+    // The server's awareness times the silent state out (the old
+    // connection is still open): the id is free.
+    removeAwarenessStates(document.awareness, [7], "timeout");
+    expect([...document.getClients(old as never)]).toEqual([7]);
+    const later = await handle(
+      guard(),
+      document,
+      fresh,
+      new Map([[7, { user: { name: "Bea" } }]]),
+    );
+    expect([...later.states.keys()]).toEqual([7]);
+    expect(later.logged).toEqual([]);
+    document.destroy();
+  });
+
+  it("a client id is free again once its connection is gone", async () => {
+    const document = new Document("doc");
+    const old = fakeConnection("old");
+    const fresh = fakeConnection("fresh");
+    document.addConnection(old as never);
+    document.addConnection(fresh as never);
+    document.applyAwarenessUpdate(
+      old as never,
+      awarenessUpdate(7, { user: { name: "Bea" } }),
+    );
+    document.removeConnection(old as never);
+    const result = await handle(
+      guard(),
+      document,
+      fresh,
+      new Map([[7, { user: { name: "Bea" } }]]),
+    );
+    expect([...result.states.keys()]).toEqual([7]);
+    document.destroy();
+  });
+
+  it("only share documents may carry viewer, which the share server sets", async () => {
+    const document = new Document("doc");
+    const editor = fakeConnection("editor");
+    document.addConnection(editor as never);
+    const sandbox = await handle(
+      guard(),
+      document,
+      editor,
+      new Map([[5, { user: { name: "Ed" }, viewer: true }]]),
+    );
+    expect(sandbox.states.get(5)).toEqual({ user: { name: "Ed" } });
+    // A share document: `share-server.ts` owns the field there.
+    const shared = await handle(
+      guard(),
+      document,
+      editor,
+      new Map([[5, { user: { name: "Vi" }, viewer: true }]]),
+      [],
+      "share:abc",
+    );
+    expect(shared.states.get(5)?.viewer).toBe(true);
+    document.destroy();
   });
 });

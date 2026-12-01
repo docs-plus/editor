@@ -13,20 +13,26 @@
  */
 import type { Editor, TiptapEditorHTMLElement } from "@tiptap/core";
 
+import { openShortcutSheet } from "@/components/shortcut-sheet/open-shortcut-sheet";
+import type { BackupHealth, ExportStatus } from "@/desktop/shared/ipc-contract";
 import type {
   MenuIntent,
   MenuPageFont,
   MenuPageWidth,
   MenuState,
 } from "@/desktop/shared/menu-intents";
-import { announce } from "@/lib/announce";
-import { choosePageKnob, stepPageTextSize } from "@/lib/prefs/page-choices";
+import {
+  choosePageKnob,
+  choosePageWidth,
+  resetTextSizeWithPill,
+  shownPageWidth,
+  stepTextSizeWithPill,
+} from "@/lib/prefs/page-choices";
 import { isReadingMode, setReadingMode } from "@/lib/prefs/reading-mode";
 import { startPrefsRuntime } from "@/lib/prefs/runtime";
 import {
   CLASSIC_TEXT_SIZE,
   effectivePage,
-  PAGE_STYLES,
   TEXT_SIZES,
 } from "@/lib/prefs/schema";
 import { getPrefs, setBooleanPref } from "@/lib/prefs/store-web";
@@ -45,8 +51,23 @@ export interface WindowChrome {
   onMenuIntent(listener: (intent: MenuIntent) => void): () => void;
   onFullScreen(listener: (fullScreen: boolean) => void): () => void;
   reportMenuState(state: MenuState): void;
-  /** Opens Settings (⌘,), or brings it forward. */
-  openSettings(): void;
+  /** Opens Settings (⌘,), or brings it forward, on a pane if one is named. */
+  openSettings(pane?: "storage"): void;
+  /**
+   * The backups' app health now and whenever it changes (plan §5.5
+   * "Backups failing"); null while backups are fine. Returns unsubscribe.
+   */
+  onBackupHealth?(listener: (health: BackupHealth | null) => void): () => void;
+  /** Main picked this window for the once-a-day "Backups aren't being written" pill. */
+  onBackupsPill?(listener: () => void): () => void;
+  /** A pill main asks this window to show (the reinstall restore's result). */
+  onNotice?(listener: (message: string, done: boolean) => void): () => void;
+  /** File › Export All… from this window: its progress, then its result. */
+  onExportProgress?(listener: (status: ExportStatus) => void): () => void;
+  /** Stops this window's Export All between documents. */
+  cancelExport?(): void;
+  /** Shows the finished export's folder in the file manager. */
+  showExport?(): void;
   /** Windows: pops the application menu at a point in the window. */
   popupMenu(x: number, y: number): void;
 }
@@ -60,6 +81,15 @@ export interface ShellIntents {
   /** File › Open Link… (P4.5): join a shared document from a pasted link. */
   openLink(): void;
   toggleSidebar(): void;
+  /** File › Version History… for the document on screen (P4.8). */
+  versionHistory?(): void;
+  /** Document › Reset Playground… (OB1): asks first. */
+  resetPlayground?(): void;
+  /** File › New from Template…, Manage Templates… (TM1). */
+  newFromTemplate?(): void;
+  manageTemplates?(): void;
+  /** Document › Save as Template… (TM1). */
+  saveAsTemplate?(): void;
 }
 
 /** The document's editor, found as Find finds it (no editor-chunk import). */
@@ -83,37 +113,13 @@ async function runEditorAction(id: string): Promise<boolean> {
   return action ? runAction(editor, action) : false;
 }
 
-/** The text size the stepper shows: the style's, or 15 px in `classic`. */
-export function currentTextSize(): number {
-  return effectivePage(getPrefs().page)?.size ?? CLASSIC_TEXT_SIZE;
-}
-
-/** ⌘+ feedback (preferences §4.6): "Text size 18 px", or the limit. */
-function announceTextSize(before: number): void {
-  const after = currentTextSize();
-  if (after === before)
-    announce(
-      after >= TEXT_SIZES[TEXT_SIZES.length - 1]
-        ? "Largest text size"
-        : "Smallest text size",
-    );
-  else announce(`Text size ${after} px`);
-}
-
-export function stepTextSize(direction: 1 | -1): void {
-  const before = currentTextSize();
-  stepPageTextSize(direction);
-  announceTextSize(before);
-}
-
-/** ⌘0: the style's own size (drops the override). Nothing in `classic`. */
-export function resetTextSize(): void {
-  const page = getPrefs().page;
-  if (page.style === "classic") return;
-  const before = currentTextSize();
-  choosePageKnob("size", PAGE_STYLES[page.style].size);
-  if (currentTextSize() !== before) announceTextSize(before);
-}
+// The text size steps and their pill live with the page write path, shared
+// with the palette (`lib/prefs/page-choices.ts`).
+export {
+  currentTextSize,
+  resetTextSizeWithPill as resetTextSize,
+  stepTextSizeWithPill as stepTextSize,
+} from "@/lib/prefs/page-choices";
 
 function toggleSimpleToolbar(): void {
   // Without a document there is no editor to run the action on; the
@@ -162,6 +168,9 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
     case "import":
       shell.importFiles();
       break;
+    case "doc.versions":
+      shell.versionHistory?.();
+      break;
     case "openLink":
       shell.openLink();
       break;
@@ -187,10 +196,8 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
     case "page.width.standard":
     case "page.width.wide":
     case "page.width.full":
-      choosePageKnob(
-        "width",
-        intent.slice("page.width.".length) as MenuPageWidth,
-      );
+      // This document's width (preferences §4.5 "Desktop View menu").
+      choosePageWidth(intent.slice("page.width.".length) as MenuPageWidth);
       break;
     case "page.font.default":
     case "page.font.sans":
@@ -200,16 +207,31 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
       choosePageKnob("font", intent.slice("page.font.".length) as MenuPageFont);
       break;
     case "text.larger":
-      stepTextSize(1);
+      stepTextSizeWithPill(1);
       break;
     case "text.smaller":
-      stepTextSize(-1);
+      stepTextSizeWithPill(-1);
       break;
     case "text.reset":
-      resetTextSize();
+      resetTextSizeWithPill();
       break;
     case "reading.toggle":
       setReadingMode(!isReadingMode());
+      break;
+    case "playground.reset":
+      shell.resetPlayground?.();
+      break;
+    case "shortcuts.open":
+      openShortcutSheet();
+      break;
+    case "template.new":
+      shell.newFromTemplate?.();
+      break;
+    case "template.manage":
+      shell.manageTemplates?.();
+      break;
+    case "template.save":
+      shell.saveAsTemplate?.();
       break;
   }
 }
@@ -220,6 +242,10 @@ export interface ShellMenuState {
   sidebar: boolean;
   /** File › Import… works in this window. */
   canImport?: boolean;
+  /** The window shows the Playground (Document › Reset Playground…). */
+  playground?: boolean;
+  /** Document › Save as Template… applies (TM1). */
+  canSaveTemplate?: boolean;
 }
 
 /** What the menu shows for this window now. */
@@ -231,11 +257,15 @@ export function menuStateOf(shell: ShellMenuState): MenuState {
     hasSidebar: true,
     sidebar: shell.sidebar,
     canImport: shell.canImport === true,
+    playground: shell.playground === true,
+    canSaveTemplate: shell.canSaveTemplate === true,
     outline: readChoice(OUTLINE_OPEN_CHOICE).last,
     simpleToolbar: readChoice(TOOLBAR_DENSITY_CHOICE).last === "simple",
     readingMode: isReadingMode(),
     spellcheck: prefs.spellcheck,
-    ...(page ? { pageWidth: page.width, pageFont: page.font } : {}),
+    ...(page
+      ? { pageWidth: shownPageWidth() ?? page.width, pageFont: page.font }
+      : {}),
     textSize: page?.size ?? CLASSIC_TEXT_SIZE,
     minTextSize: TEXT_SIZES[0],
     maxTextSize: TEXT_SIZES[TEXT_SIZES.length - 1],
@@ -261,7 +291,7 @@ export function installWheelTextSize(
     if (time - last < WHEEL_STEP_MS) return;
     last = time;
     startPrefsRuntime();
-    stepTextSize(event.deltaY < 0 ? 1 : -1);
+    stepTextSizeWithPill(event.deltaY < 0 ? 1 : -1);
   };
   window.addEventListener("wheel", onWheel, { passive: false });
   return () => window.removeEventListener("wheel", onWheel);

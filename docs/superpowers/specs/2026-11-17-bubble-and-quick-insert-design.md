@@ -1099,7 +1099,7 @@ The **phone Insert sheet** is a `dialog` labelled "Insert". It has a heading per
 | **P2** | Quick insert: `+` on the empty line (O5), the "/" menu amendments (§8.5, O12, BQ9), Insert alias hints, placeholder (OB2 if not already shipped) | slash chunk | Yes |
 | **P3** | Row ⋯ regroup (BQ4). ~~Page width ▸ (O9) wired to prefs `page.width`/`doc.width`~~: superseded, P2.9c-2 owns it (§9.1). Shipped in #183 | — | Yes |
 | **P4** | Phone: Insert sheet (O6), Aa sheet reorder; tablet stand-in words (O8 a) | PR #102 merged (`phone.scss`) | Yes |
-| **P5** | 💬 wiring: comments PR P4.10 registers `comment.add`; reading-mode comment-only bubble | comments v1 | Yes |
+| **P5** | 💬 wiring: comments PR P4.10 registers `comment.add`; reading-mode comment-only bubble | comments v1 | Yes. Built (#292), on P4.10's branches, dark like the comments UI |
 | **Spike** | O8 b iPad docked selection bar | real device | — |
 | **Later** | O4 b reactions | owner | — |
 
@@ -1160,6 +1160,8 @@ They can each run in a worktree once P0 lands. P1 owns the bubble folder.
   - Fix: read the submenu's resolved side (`data-side` on the popup) and flip the chevron to match, in the lazy menu chunk.
   - Add an e2e test at a window narrow enough to flip it, in LTR and RTL.
 - **P5: the bubble's comment icon** (§7.6, §13.5 decision 1). `comment.add` is registered on `main` with no icon, inside the comments track's 150 B ledger line. The bubble's slot already renders it where comments are offered. P5 adds the icon on its own ledger line, alongside the comments track's draft card (P4.10).
+  - *As built (#292):* the icon is lucide's `MessageSquarePlus`, a static named import used only in a build with comments (`NEXT_PUBLIC_COMMENTS=on`, or dev), so the dark web sandbox drops the icon: +13 B on its own ledger line (the two module imports Turbopack keeps). With comments on it is +141 B. A `require` of the icon barrel kept every icon in it (+6,136 B with comments on), so it is never `require`d. Reading mode with comments shows the **comment-only bubble**: `shouldShowBubble` takes a `commentOnly` check (`comment.add` offered), and since a read-only editor takes no focus, a document selection inside it stands in for focus; the view renders 💬 alone in a toolbar named "Comment" (`data-comment-only`), and switches between the two bubbles when the editor's editability flips while shown. Turning reading mode on from a menu blurs the editor, which hides the bubble as before; the next selection shows the comment-only one.
+  - *Not yet:* the tooltip's "(⌥⌘M)". ⌥⌘M is bound by the comments mount on macOS only, so a registry `shortcut` would also print Ctrl+Alt+M where nothing binds it; the comments track can add a macOS-only hint.
 - **The phone Aa sheet's Text row has no icon**, as on `main`, while Heading 1–3 have one. The registry icon measured +7 B gz on the editor chunk, and installing it from lazy code moved lucide's `Type` into the editor group (about +950 B). Revisit with the next ledger line that has room.
 - **Task checkboxes are invisible on `main`**, from Tiptap 3.33 TaskItem's styler span. This was found by the icons session (sibling notes), not here; listed so P2's Insert screenshots don't mistake it for a new bug.
 

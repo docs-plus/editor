@@ -16,7 +16,6 @@ directories:
   output: ../../dist/desktop-release
 asar: true
 npmRebuild: false
-publish: null
 
 # Third-party licence notices, outside app.asar where users can read them
 # (#100: the bundled Hunspell dictionary's). desktop/build/licenses.ts lists
@@ -62,9 +61,21 @@ fileAssociations:
     role: Editor
 
 mac:
-  target: [dmg]
+  # zip: electron-updater's macOS payload (P3.3); the DMG is the download.
+  target: [dmg, zip]
   identity: null
   category: public.app-category.productivity
+  # ── Signing (P3.2) ──
+  # release-desktop.yml's `sign` job signs, notarizes and staples with the
+  # runner's own tools (it installs nothing), so `identity: null` keeps this
+  # build unsigned and these apply only to a local signed build
+  # (`-c.mac.identity=<Developer ID>`): the hardened runtime, the one
+  # entitlement the sign job also uses (entitlements.mac.plist explains it),
+  # and no notarization here.
+  hardenedRuntime: true
+  entitlements: entitlements.mac.plist
+  entitlementsInherit: entitlements.mac.plist
+  notarize: false
 dmg:
   artifactName: ${name}-${version}-${arch}.${ext}
 
@@ -88,3 +99,17 @@ linux:
       StartupWMClass: TinyDocy
 deb:
   artifactName: ${name}_${version}_${arch}.${ext}
+
+# ── Update feed (P3.3) ──────────────────────────────────────────────────
+# A generic electron-updater feed on the owner's host (plan §8.3), never
+# GitHub (K8: its Releases hold the web `v*` tags). Every build here runs
+# with `--publish never`: electron-builder only writes the channel files
+# (latest*.yml, beta*.yml) beside the installers, and the release job
+# uploads them. Stable builds also write beta*.yml, so Beta installs are
+# offered stable releases (spike S3 row 5b). The URL is
+# DEFAULT_UPDATE_FEED_URL (`desktop/shared/app-identity.ts`; a unit test
+# compares them); the app checks the URL its build was given.
+publish:
+  provider: generic
+  url: https://updates.tiny.docs.plus/desktop/
+generateUpdatesFilesForAllChannels: true

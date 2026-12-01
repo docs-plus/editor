@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 
 import { GoogleAnalytics } from "@/components/analytics";
+import { InputModality } from "@/components/input-modality";
 import { ServiceWorkerRegistration } from "@/components/pwa";
 import { ThemeRuntime } from "@/components/theme/theme-runtime";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -66,7 +67,16 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html
+      lang="en"
+      suppressHydrationWarning
+      // Touch organise (phones and tablets M22) is on in this build; its
+      // e2e spec reads this to know (the CSS is compiled in or out by
+      // `$touch-organise`, not keyed on it).
+      data-touch-organise={
+        process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1" ? "" : undefined
+      }
+    >
       <head>
         {/*
           In <head>, not <body>: Chromium may render as soon as <body> is
@@ -89,6 +99,9 @@ export default function RootLayout({
           <GoogleAnalytics />
         )}
         <ServiceWorkerRegistration />
+        {/* Tablets (M27): tooltips for a trackpad, glyphs after a hardware
+            key press. Dark until NEXT_PUBLIC_TABLET_INPUT=1 (read inside). */}
+        <InputModality />
         <ThemeRuntime />
       </body>
     </html>
