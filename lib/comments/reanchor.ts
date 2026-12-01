@@ -72,6 +72,75 @@ function mapRange(tr: Transaction, { from, to }: CommentRange): CommentRange {
   return { from: start, to: Math.max(start, tr.mapping.map(to, -1)) };
 }
 
+/** One run of plain text inserted, nothing deleted (typing). */
+interface Insertion {
+  /** Where it starts, in the new document (the same as in the old). */
+  at: number;
+  /** Where it ends, in the new document. */
+  end: number;
+  text: string;
+  /** The character before it is a high surrogate (never in practice). */
+  splitsPair: boolean;
+}
+
+/** The transaction is one plain text insertion: what typing produces. */
+function plainInsertion(tr: Transaction): Insertion | null {
+  if (tr.steps.length !== 1) return null;
+  const step = tr.steps[0] as unknown as {
+    from?: number;
+    to?: number;
+    gapFrom?: number;
+    slice?: {
+      openStart: number;
+      openEnd: number;
+      content: { childCount: number; firstChild: PMNode | null };
+    };
+  };
+  const { from, to, slice } = step;
+  if (
+    from === undefined ||
+    from !== to ||
+    step.gapFrom !== undefined ||
+    !slice ||
+    slice.openStart !== 0 ||
+    slice.openEnd !== 0 ||
+    slice.content.childCount !== 1
+  ) {
+    return null;
+  }
+  const node = slice.content.firstChild;
+  if (!node?.isText || !node.text) return null;
+  const end = from + node.text.length;
+  const before = tr.doc.resolve(from).nodeBefore;
+  const last = before?.isText ? (before.text ?? "") : "";
+  return {
+    at: from,
+    end,
+    text: node.text,
+    splitsPair: /[\uD800-\uDBFF]$/.test(last),
+  };
+}
+
+/**
+ * Whether a typed insertion leaves a thread's anchors where ProseMirror's
+ * mapping puts them, so the Yjs check after it can be skipped (it runs on
+ * every keystroke in a commented paragraph). The sync plugin writes a
+ * block's text with `lib0`'s `simpleDiffString`, a common-prefix scan: a
+ * pure insertion lands at ProseMirror's index or later in a run of equal
+ * characters, never earlier, and nothing is deleted. So an insertion at
+ * or after the range's end stays outside it, and the end anchor (on the
+ * last character, `assoc −1`) and the start anchor don't move. Insertions
+ * before or inside the range are checked as before: the anchor fuzz found
+ * a history where one at the start, even with a different next character,
+ * ended up inside the range.
+ */
+export function insertionKeepsAnchors(
+  typed: Insertion,
+  range: CommentRange,
+): boolean {
+  return !typed.splitsPair && typed.at >= range.to;
+}
+
 export interface RangeTracker {
   /** Each thread's current highlight range. Detached threads have none. */
   readonly ranges: Map<Id, CommentRange>;
@@ -127,7 +196,12 @@ export function createRangeTracker(deps: CommentsDeps): RangeTracker {
           from: blockStart(tr.doc, from, top),
           to: blockEnd(tr.doc, to, top),
         })) ?? null;
-      for (const tid of mapAll(tr, zones)) pending.add(tid);
+      const typed = top ? null : plainInsertion(tr);
+      for (const tid of mapAll(tr, zones)) {
+        const range = ranges.get(tid);
+        if (typed && range && insertionKeepsAnchors(typed, range)) continue;
+        pending.add(tid);
+      }
     },
 
     remote(tr) {

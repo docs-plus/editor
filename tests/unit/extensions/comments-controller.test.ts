@@ -661,3 +661,104 @@ describe("comments controller: the UI's tints (P4.10)", () => {
     expect(ctl.authorId()).toBe(IDENTITY.id);
   });
 });
+
+describe("comments controller: typing skips the Yjs check only where it can (P4.10 perf)", () => {
+  /** The thread's tracked range and its Yjs resolution, as text offsets. */
+  function agreement(
+    f: CollabEditorFixture,
+    ctl: CommentsController,
+    tid: string,
+  ) {
+    const tracked = ctl.getSnapshot().ranges.get(tid);
+    const anchors = ctl.store.map.get(anchorKey(tid)) as Anchors;
+    const binding = COMMENTS_DEPS.syncBinding(f.editor.state);
+    const resolved = binding && resolveAnchors(COMMENTS_DEPS, binding, anchors);
+    return { tracked, resolved };
+  }
+
+  /** A seeded generator, so a failure replays. */
+  function lcg(seed: number) {
+    let state = seed;
+    return () => {
+      state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return state / 2_147_483_648;
+    };
+  }
+
+  it("keeps the tracked range equal to Yjs through random typing in runs of equal characters", () => {
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      const { fixture: f, controller: ctl } = setup();
+      // "hello world" becomes "aaabbbaaabbb": runs on both sides of the range.
+      f.editor.commands.insertContentAt({ from: 8, to: 19 }, "aaabbbaaabbb");
+      ctl.flush();
+      // The thread is on the middle "aaa" (text 6..9).
+      f.editor.commands.setTextSelection({ from: 14, to: 17 });
+      const made = ctl.createFromSelection("Runs");
+      if (!made.ok) throw new Error(made.reason);
+      const random = lcg(seed);
+      for (let step = 0; step < 60; step++) {
+        const paragraph = f.editor.state.doc.child(1);
+        const pos = 8 + Math.floor(random() * (paragraph.content.size + 1));
+        const char = random() < 0.5 ? "a" : "b";
+        f.editor.commands.insertContentAt(pos, char);
+        ctl.flush();
+        const { tracked, resolved } = agreement(f, ctl, made.tid);
+        expect({ seed, step, range: resolved }).toEqual({
+          seed,
+          step,
+          range: tracked ?? null,
+        });
+      }
+      ctl.destroy();
+      controller = null;
+      f.destroy();
+      fixture = null;
+    }
+  });
+
+  it("skips only insertions at or after the range's end", async () => {
+    const { insertionKeepsAnchors } = await import("@/lib/comments/reanchor");
+    const range = { from: 10, to: 15 };
+    const typed = (at: number, text: string) => ({
+      at,
+      end: at + text.length,
+      text,
+      splitsPair: false,
+    });
+    // At or after the end: safe, even in a run of equal characters.
+    expect(insertionKeepsAnchors(typed(15, "x"), range)).toBe(true);
+    expect(insertionKeepsAnchors(typed(20, "a"), range)).toBe(true);
+    // Before the start (the fuzz found one that landed inside) or inside:
+    // checked.
+    expect(insertionKeepsAnchors(typed(5, "x"), range)).toBe(false);
+    expect(insertionKeepsAnchors(typed(10, "x"), range)).toBe(false);
+    expect(insertionKeepsAnchors(typed(12, "x"), range)).toBe(false);
+    // Next to a lone high surrogate: checked.
+    expect(
+      insertionKeepsAnchors({ ...typed(20, "x"), splitsPair: true }, range),
+    ).toBe(false);
+  });
+
+  it("still re-resolves after a collaborator's edit and after undo", () => {
+    const { fixture: f, controller: ctl } = setup();
+    const tid = comment(ctl, f);
+    f.remote((fragment) => {
+      const text = (fragment.get(1) as Y.XmlElement).get(0) as Y.XmlText;
+      text.insert(0, "remote ");
+    });
+    ctl.flush();
+    expect(rangeText(ctl, tid, f)).toBe("world");
+    // Typing after the range, then deleting the range and undoing it.
+    f.editor.commands.insertContentAt(
+      f.editor.state.doc.child(1).nodeSize + 6,
+      "!",
+    );
+    ctl.flush();
+    const { tracked } = agreement(f, ctl, tid);
+    f.editor.commands.deleteRange(tracked ?? WORLD);
+    ctl.flush();
+    f.editor.commands.undo();
+    ctl.flush();
+    expect(rangeText(ctl, tid, f)).toBe("world");
+  });
+});
