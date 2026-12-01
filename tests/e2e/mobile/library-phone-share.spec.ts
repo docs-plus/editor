@@ -269,3 +269,66 @@ test.describe("Export all and import on phones", () => {
     await context.close();
   });
 });
+
+test.describe("Copy as Markdown without a clipboard", () => {
+  test.use({ userAgent: ANDROID });
+
+  test("says so and points at Share as text or Download", async ({ page }) => {
+    await stubShare(page, { can: true });
+    await page.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, "clipboard", {
+        configurable: true,
+        get: () => undefined,
+      });
+    });
+    await openLibrary(page);
+    await newDocument(page, "No clipboard");
+    await openSendCopy(page);
+    await row(page, "md")
+      .getByRole("button", { name: "Copy as Markdown" })
+      .click();
+    await expect(row(page, "md").getByRole("alert")).toHaveText(
+      "This browser won't let TinyDocy copy. Use Share as text or Download instead.",
+    );
+  });
+});
+
+test.describe("Print on a phone", () => {
+  test.use({ userAgent: ANDROID });
+
+  test("prints the document across pages, without the app around it", async ({
+    page,
+    browserName,
+  }) => {
+    await stubShare(page, { can: true });
+    await openLibrary(page);
+    await newDocument(page, "Long");
+    for (let line = 1; line <= 45; line++) {
+      await page.keyboard.press("Enter");
+      await page.keyboard.type(`Line ${line} of a long document.`);
+    }
+    await expect(editor(page)).toContainText("Line 45 of a long document.");
+    await page.emulateMedia({ media: "print" });
+    // No header, phone bar, sidebar or pill: the document only.
+    await expect(page.locator(".lwp-bar")).toBeHidden();
+    await expect(page.locator("[data-mobile-bar]")).toBeHidden();
+    await expect(editor(page)).toBeVisible();
+    const flow = await page.evaluate(() => ({
+      doc: document
+        .querySelector(".lw-doc .ProseMirror")
+        ?.getBoundingClientRect().height,
+      page: document.scrollingElement?.scrollHeight ?? 0,
+      screen: window.innerHeight,
+    }));
+    // The text runs past one screen in the page itself, not in a clipped
+    // scroller.
+    expect(flow.doc ?? 0).toBeGreaterThan(flow.screen);
+    expect(flow.page).toBeGreaterThan(flow.screen);
+    if (browserName === "chromium") {
+      const pdf = (await page.pdf({ format: "A6" })).toString("latin1");
+      const pages = pdf.match(/\/Type\s*\/Page[^s]/g)?.length ?? 0;
+      expect(pages).toBeGreaterThan(1);
+    }
+    await page.emulateMedia({ media: null });
+  });
+});
