@@ -125,6 +125,38 @@ test("File › Send a Copy ▸ and Print… act on the document on screen", asyn
   await clickMenu(app, "doc.print");
   await expect.poll(() => prints(page)).toBe(1);
 
+  // The Settings window focused: the menu follows it, never a document
+  // behind it, so both are off; back on the document window, both are on.
+  // (Hidden test windows can't take focus, so the focus is stood in for.)
+  const settingsOpened = app.waitForEvent("window", {
+    predicate: (opened) => opened.url().includes("/settings"),
+  });
+  await app.evaluate(({ Menu }) => {
+    Menu.getApplicationMenu()?.getMenuItemById("settings.open")?.click();
+  });
+  await settingsOpened;
+  const focus = (which: "settings" | "document") =>
+    app.evaluate(({ app: electronApp, BrowserWindow }, target) => {
+      const all = BrowserWindow.getAllWindows();
+      const window = all.find(
+        (candidate) =>
+          candidate.webContents.getURL().includes("/settings") ===
+          (target === "settings"),
+      );
+      BrowserWindow.getFocusedWindow = () => window ?? null;
+      electronApp.emit("browser-window-focus", {}, window);
+    }, which);
+  await focus("settings");
+  await expect
+    .poll(async () => (await menuItem(app, "sendCopy"))?.enabled)
+    .toBe(false);
+  expect((await menuItem(app, "doc.print"))?.enabled).toBe(false);
+  await focus("document");
+  await expect
+    .poll(async () => (await menuItem(app, "sendCopy"))?.enabled)
+    .toBe(true);
+  expect((await menuItem(app, "doc.print"))?.enabled).toBe(true);
+
   // A list on screen (Trash): nothing to send or print.
   await page
     .getByRole("navigation", { name: "Files" })
