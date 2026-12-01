@@ -324,7 +324,8 @@ export function attachComments({
 
   /** Redraws the layer; an editor without the host draws nothing. */
   function draw() {
-    if (editor.isDestroyed) return;
+    // Destroyed: a late call (the layer's deferred teardown) draws nothing.
+    if (destroyed || editor.isDestroyed) return;
     const { doc: pmDoc } = editor.state;
     const size = pmDoc.content.size;
     const decorations = [];

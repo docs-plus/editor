@@ -71,6 +71,8 @@ export interface CommentsLayerProps {
   shared: boolean;
   role: CommentRole;
   readOnlyReason: string | null;
+  /** The server has comments read-only (`HOCUS_COMMENTS=readonly`). */
+  serverReadOnly?: boolean;
   identity: CommentsIdentity;
   /** macOS: ⌥⌘M is bound, so the copy names it. */
   mac: boolean;
@@ -144,6 +146,7 @@ export function CommentsLayer({
   shared,
   role,
   readOnlyReason,
+  serverReadOnly = false,
   identity,
   mac,
   seen,
@@ -185,7 +188,9 @@ export function CommentsLayer({
   // Hidden comments have no rail: the draft opens in the panel instead.
   const railShown = surface === "rail" && !hidden;
   const canWrite = canComment();
-  const blocked = canWrite ? null : blockedCopy(role, readOnlyReason);
+  const blocked = canWrite
+    ? null
+    : blockedCopy(role, readOnlyReason, serverReadOnly);
 
   const order = useMemo(
     () => inDocumentOrder(snapshot.threads, snapshot.ranges, snapshot.detached),
@@ -270,7 +275,10 @@ export function CommentsLayer({
 
   const startDraft = useCallback(() => {
     if (!canComment()) {
-      showPill(blockedCopy(role, readOnlyReason) ?? COMMENT_COPY.viewLink);
+      showPill(
+        blockedCopy(role, readOnlyReason, serverReadOnly) ??
+          COMMENT_COPY.viewLink,
+      );
       return;
     }
     const range = controller.selectionRange();
@@ -281,7 +289,15 @@ export function CommentsLayer({
     setActive(null);
     controller.setDraft(range);
     setDraftOpen(true);
-  }, [canComment, controller, role, readOnlyReason, setActive, showPill]);
+  }, [
+    canComment,
+    controller,
+    role,
+    readOnlyReason,
+    serverReadOnly,
+    setActive,
+    showPill,
+  ]);
 
   /** Enter on a card (§11.5): caret at the range's start, line at the top. */
   const goTo = useCallback(
@@ -502,14 +518,26 @@ export function CommentsLayer({
   // (and styles) the layer is on.
   useEffect(() => {
     wrapper?.setAttribute("data-comments", "on");
+    return () => wrapper?.removeAttribute("data-comments");
+  }, [wrapper]);
+  // Only when the layer really goes. A cleanup that is followed at once by
+  // the same setup (React's development double mount, which runs right
+  // after the first Comment mounts the layer and has opened the draft)
+  // must not drop the draft it opened.
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      wrapper?.removeAttribute("data-comments");
-      // The core alone draws every thread again.
-      controller.setWindow(null);
-      controller.setActive(null);
-      controller.setDraft(null);
+      mountedRef.current = false;
+      queueMicrotask(() => {
+        if (mountedRef.current) return;
+        // The core alone draws every thread again.
+        controller.setWindow(null);
+        controller.setActive(null);
+        controller.setDraft(null);
+      });
     };
-  }, [controller, wrapper]);
+  }, [controller]);
 
   const ctx: CardContext = {
     controller,
