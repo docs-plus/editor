@@ -115,6 +115,11 @@ export type MirrorOptions = {
    */
   partial?: boolean;
   /**
+   * Documents written even when the manifest says their files are current
+   * (Show in Finder found them missing: deleted by hand, or a failed write).
+   */
+  rewrite?: readonly string[];
+  /**
    * Stems a restore just brought back into this library: their files move
    * to `Deleted/` (the restored documents are written under new stems).
    */
@@ -257,6 +262,7 @@ export async function runMirror(
     releaseHeld = false,
     adopt = [],
     partial = false,
+    rewrite = [],
   }: MirrorOptions = {},
 ): Promise<MirrorResult> {
   const { fs } = deps;
@@ -333,7 +339,8 @@ export async function runMirror(
         entry &&
         entry.modifiedAt === doc.modifiedAt &&
         entry.stem === stem &&
-        entry.md !== false
+        entry.md !== false &&
+        !rewrite.includes(id)
       )
         continue;
       if (!force && deps.now() - doc.modifiedAt < MIRROR_SETTLE_MS) {

@@ -96,6 +96,11 @@ export type DocBackup = {
   title: string | null;
   /** The document isn't in the library. */
   gone: boolean;
+  /**
+   * Why there is no file when the folder itself is failing (the §5.6
+   * "Backups failing" sheet); null when it isn't (one file failed: a pill).
+   */
+  problem: BackupProblem | null;
 };
 
 const defaultTimer = (ms: number, run: () => void) => {
@@ -303,7 +308,13 @@ export function createBackups(deps: BackupsDeps) {
      */
     async mirrorDoc(docId: string): Promise<DocBackup> {
       while (running) await running.catch(() => undefined);
-      let answer: DocBackup = { path: null, title: null, gone: false };
+      const mine = generation;
+      let answer: DocBackup = {
+        path: null,
+        title: null,
+        gone: false,
+        problem: null,
+      };
       const op = (async (): Promise<MirrorResult> => {
         const folder = deps.folder();
         const libraryId = deps.libraryId();
@@ -312,30 +323,38 @@ export function createBackups(deps: BackupsDeps) {
         const id = docId.toLowerCase();
         const doc = (await docs()).find((entry) => entry.id === id);
         if (!doc) {
-          answer = { path: null, title: null, gone: true };
+          answer = { ...answer, gone: true };
           return { ok: false, problem: "unavailable" } as const;
         }
         answer = {
+          ...answer,
           path: await fileOf(folder, id),
           title: doc.title,
-          gone: false,
         };
         if (answer.path) return { ok: false, problem: "unavailable" } as const;
         if (deps.isDefaultFolder()) await deps.fs.mkdir(folder);
         const result = await runMirror(
           folder,
           [doc],
-          mirrorDeps(libraryId, () => stopped),
+          // Like a pass: quitting or a new folder stops it.
+          mirrorDeps(libraryId, () => stopped || mine !== generation),
           {
             force: true,
             partial: true,
             sweep: false,
+            // Its files are missing although the manifest lists them
+            // (deleted by hand, or a write that failed): write them again.
+            rewrite: [id],
             requireManifest:
               !deps.isDefaultFolder() && deps.readyFolder() === folder,
           },
         );
-        if (!result.ok) setProblem(result.problem);
-        answer = { ...answer, path: await fileOf(folder, id) };
+        if (!result.ok && mine === generation) setProblem(result.problem);
+        answer = {
+          ...answer,
+          path: await fileOf(folder, id),
+          problem: result.ok ? null : result.problem,
+        };
         return result;
       })();
       running = op.finally(() => {
