@@ -38,6 +38,24 @@ import {
 } from "@/lib/platform/doc-store";
 
 /** A released session waits this long for a re-open before it closes. */
+
+/**
+ * Transaction origins whose updates came from a sync server (P4.4b): a
+ * `SyncAttachment` registers its provider, and `local-session` stores
+ * those updates with origin `"remote"`, never `"local"`.
+ */
+const remoteOrigins = new WeakSet<object>();
+
+export function registerRemoteOrigin(origin: object): void {
+  remoteOrigins.add(origin);
+}
+
+export function isRemoteOrigin(origin: unknown): boolean {
+  return (
+    typeof origin === "object" && origin !== null && remoteOrigins.has(origin)
+  );
+}
+
 export const RELEASE_DELAY_MS = 1000;
 
 /** One forward migration: brings a document from schema `to - 1` to `to`. */
@@ -70,6 +88,11 @@ export type LocalSessionOptions = {
    * §3.4): never from the live document, which may be ahead of storage. A
    * failure is ignored; the next stored state tries again.
    */
+  /**
+   * (Live, P4.5) Whether a document is a join that hasn't received content:
+   * it opens ready but not authoritative until `markSynced`.
+   */
+  awaitsFirstSync?: (docId: string) => Promise<boolean>;
   onStoredState?: (
     docId: string,
     doc: Y.Doc,
@@ -113,6 +136,8 @@ type Entry = {
   /** `load` succeeded, so `close` must give the document back to the store. */
   held: boolean;
   closed: boolean;
+  /** `markSynced` came (P4.5), maybe before hydrate finished. */
+  synced: boolean;
 };
 
 /** A session being flushed and closed after its release delay. */
@@ -148,7 +173,8 @@ export function createLocalSession(options: LocalSessionOptions): DocSession {
     if (origin === HYDRATE_ORIGIN || origin === STORAGE_ORIGIN) return null;
     if (origin === MIGRATION_ORIGIN || origin === ASSET_MIGRATION_ORIGIN)
       return "migration";
-    // (Live) the provider maps to "remote" once `SyncAttachment` lands.
+    // (Live) a sync provider's own transactions: someone else's edits.
+    if (isRemoteOrigin(origin)) return "remote";
     return "local";
   }
 
@@ -239,7 +265,20 @@ export function createLocalSession(options: LocalSessionOptions): DocSession {
         return;
       }
     }
-    setState(entry, { ready: true, authoritative: true, readOnlyReason });
+    // (Live) A joined document with no content yet syncs before it may be
+    // seeded: an empty title of our own would land beside the server's.
+    let awaiting = false;
+    try {
+      awaiting = (await options.awaitsFirstSync?.(entry.docId)) === true;
+    } catch {
+      awaiting = false;
+    }
+    if (entry.closed) return;
+    setState(entry, {
+      ready: true,
+      authoritative: !awaiting || entry.synced,
+      readOnlyReason,
+    });
   }
 
   /**
@@ -330,6 +369,7 @@ export function createLocalSession(options: LocalSessionOptions): DocSession {
       compacting: null,
       held: false,
       closed: false,
+      synced: false,
     };
     doc.on("update", (update: Uint8Array, origin: unknown) =>
       onUpdate(entry, update, origin),
@@ -366,6 +406,24 @@ export function createLocalSession(options: LocalSessionOptions): DocSession {
   }
 
   return {
+    markSynced(docId) {
+      const entry = entries.get(docId);
+      if (!entry) return;
+      // Early (a fast first sync): hydrate reads the flag when it finishes.
+      entry.synced = true;
+      if (!entry.state.authoritative && entry.state.ready)
+        setState(entry, { authoritative: true });
+    },
+    setReadOnly(docId, reason) {
+      const entry = entries.get(docId);
+      if (!entry) return;
+      const current = entry.state.readOnlyReason;
+      // Only `view_only` is the share's to set or clear.
+      if (reason === "view_only" && current === null)
+        setState(entry, { readOnlyReason: "view_only" });
+      if (reason === null && current === "view_only")
+        setState(entry, { readOnlyReason: null });
+    },
     open(docId) {
       const entry = entries.get(docId) ?? createEntry(docId);
       if (entry.releaseTimer !== null) {

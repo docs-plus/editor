@@ -35,6 +35,8 @@ export type AppMenuDeps = {
   newWindow: () => void;
   /** Opens Settings, or brings it forward (⌘,). */
   openSettings: () => void;
+  /** Live sharing is on (P4.5): File › Open Link… shows. */
+  sharing?: boolean;
 };
 
 /** At most one menu rebuild per this many ms from `app.menuState`. */
@@ -111,6 +113,7 @@ export class AppMenu {
       send: (intent) => this.send(intent),
       newWindow: () => this.deps.newWindow(),
       openSettings: () => this.deps.openSettings(),
+      sharing: this.deps.sharing,
       openHelp: (page) => {
         diagnostics.log("help_opened");
         if (testHooks?.externalOpenLogOnly) return;

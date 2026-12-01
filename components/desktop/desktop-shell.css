@@ -279,3 +279,117 @@ body:has(.dk-sidebar:not([data-overlay])) [data-status-pill="shell"] {
 body:has(.dk-sidebar[data-overlay]) [data-status-pill="shell"] {
   inset-block-end: 64px;
 }
+
+/* Sharing (P4.4b): the chip, Share and their popover at the bar's end. */
+.dk-titlebar-end {
+  position: relative;
+  margin-inline-start: auto;
+  -webkit-app-region: no-drag;
+}
+.dk-share {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dk-chip,
+.dk-share-button,
+.dk-share-action {
+  height: 24px;
+  padding-inline: 10px;
+  border: 1px solid var(--input);
+  border-radius: 999px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+}
+.dk-share-button {
+  border-radius: 6px;
+  border-color: transparent;
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.dk-share-button:disabled {
+  opacity: 0.5;
+}
+.dk-chip[data-icon="live"]::before,
+.dk-chip[data-icon="offline"]::before,
+.dk-chip[data-icon="paused"]::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 6px;
+  border-radius: 999px;
+  vertical-align: middle;
+  background: var(--muted-foreground);
+}
+.dk-chip[data-icon="live"]::before {
+  background: #2e9d5a;
+}
+.dk-chip[data-icon="paused"]::before {
+  background: #d08a00;
+}
+.dk-chip:focus-visible,
+.dk-share-button:focus-visible,
+.dk-share-action:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.dk-share-popover {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + 6px);
+  z-index: 50;
+  display: grid;
+  gap: 8px;
+  width: min(320px, calc(100vw - 32px));
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.15);
+  font-size: 13px;
+}
+.dk-share-text,
+.dk-share-link,
+.dk-share-notice {
+  margin: 0;
+}
+.dk-share-link {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.dk-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dk-share-action {
+  border-radius: 6px;
+}
+.dk-share-off {
+  max-width: 260px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.3;
+}
+.dk-share-confirm {
+  display: grid;
+  gap: 8px;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--border);
+}
+.dk-share-danger {
+  border-color: var(--destructive);
+  color: var(--destructive);
+}
+/* No titlebar (Linux at full width): the controls float at the top end. */
+.dk-share-floating {
+  position: fixed;
+  inset-block-start: 8px;
+  inset-inline-end: 12px;
+  z-index: 40;
+}

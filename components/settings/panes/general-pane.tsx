@@ -3,7 +3,8 @@
 /**
  * Settings › General (preferences design §4.1, §4.6): Appearance and
  * Interface zoom, which main owns and applies to every window at once
- * (`prefs.set` → `nativeTheme.themeSource`, the zoom factor).
+ * (`prefs.set` → `nativeTheme.themeSource`, the zoom factor), and Your
+ * name (P4.0, `identity-row.tsx`), which Reset to defaults keeps.
  */
 import { Button } from "@/components/ui/button";
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
@@ -17,6 +18,7 @@ import {
 import { announce } from "@/lib/announce";
 
 import { SettingRadios, SettingRow, SettingSelect } from "../controls";
+import { IdentityRow } from "./identity-row";
 
 const APPEARANCE_OPTIONS = [
   ["system", "System"],
@@ -88,6 +90,8 @@ export function GeneralPane({
           />
         )}
       </SettingRow>
+
+      <IdentityRow bridge={bridge} />
 
       <div className="st-reset">
         <Button variant="outline" size="sm" onClick={reset}>

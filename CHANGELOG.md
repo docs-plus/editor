@@ -160,6 +160,239 @@ since the previous tag.
 
 **Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
 
+### P4.5 join a shared document on desktop
+
+#### Added
+
+- **Desktop sharing** (still off unless main runs with `TINYDOCY_SHARING=1`).
+  - **Join** (plan §5.4): a `tinydocy://open?…` link from the OS, or a
+    share link (`https://tiny.docs.plus/s/<id>#e=…`) or deep link pasted
+    into **File › Open Link…**. Main parses it (only this build's server,
+    a whole link, a known fragment), asks "Join this live document?" in
+    a native dialog, checks the share with the server using a token
+    derived from the link's secret, seals the secret, and opens a new
+    document that syncs. A view link, or a share made view-only, joins
+    view-only. A link to a share this library already holds opens that
+    document without asking, offline too, and out of Trash; its secret
+    must match the stored one. The same share asked twice at once asks
+    once and opens one document. Refused links and failed joins are
+    explained in the same dialog; nothing is created.
+  - **One server and link host** (`desktop/main/share-endpoint.ts`):
+    sharing and joining use a known pair (`wss://ws.tiny.docs.plus` with
+    `tiny.docs.plus`); with any other sync server they stay off, so a
+    link's token never goes elsewhere. Test builds may pair a local `ws:`
+    server through `TINYDOCY_SHARE_LINK_HOST`.
+  - A joined document starts as **Joining** and is never seeded with a
+    title of its own before its first sync; once it stops joining for any
+    reason (synced, cancelled, kept as Local, stopped) it may be.
+- **Tests:** the link parser, the service join against the real share
+  API (secrets sealed, never logged or sent), the handler flow
+  (confirm, Cancel, already here, refusals, rate limit), the first-sync
+  gate in `local-session`, the File menu item, and an Electron spec
+  joining from Open Link… and from `tinydocy://`.
+
+**Deploy:** none (desktop only, off by default).
+
+### P4.4c Trash prompts and forks for live documents
+
+#### Added
+
+- **Desktop sharing** (still off unless main runs with `TINYDOCY_SHARING=1`).
+  - **Trash prompts** (plan §5.3), as native dialogs from main before
+    the library call:
+    - Trashing a document you shared asks "Also stop sharing “Q4 plan”
+      for everyone?" (Stop sharing, Keep link running).
+    - Deleting it for good while the link runs warns that no one could
+      stop it (Stop sharing and delete, Delete and keep the link
+      running, Cancel).
+    - Trashing a document you joined only stops syncing.
+    - A stop that can't reach the server keeps the document out of
+      Trash and says "Connect to stop sharing."; refusals are never
+      retried, and each request is asked once.
+    - Trashing a folder asks once for the shared documents inside;
+      deleting a folder that holds a link only this device can stop is
+      refused; the automatic 30-day purge keeps such documents in Trash.
+    - A stopped or left share tells the window holding it, which stops
+      syncing.
+  - **Fork on downgrade** (architecture §6.1): when a live document
+    turns view-only while it holds edits made offline, the window saves
+    them, main copies the document to a Local one (`share.fork`), and
+    the chip says "Changes you made offline are in a Local copy" with
+    Open it. A view-only document is read-only in the editor.
+- **Tests:** the prompts (shared, joined, pending, ended, an offline
+  stop, Cancel), the fork channel's holder check, the fork rule and the
+  offline-edit tracker.
+
+#### Fixed
+
+- **Desktop:** a live document now stores the updates it receives from
+  the server (the IPC guard refused the `remote` origin, so a reopened
+  document lost them). `remote` is an advisory label that authorises
+  nothing: once the share is gone, main stores such a batch as `local`,
+  so edits are never stuck behind it. Stop sharing and Keep as Local stop
+  syncing and save before the share is removed.
+- **Desktop:** only Trash and Delete wait for the sharing prompts; other
+  library calls queue in the order they arrive again, so a reloaded
+  page's `doc.open` never overtakes an earlier call.
+- **Tests:** the live-share attachment tests use the real Hocus
+  provider in a single-process run, the consent page is in the desktop
+  route allowlist, and no test writes an HKDF label inline.
+
+**Deploy:** none (desktop only, off by default).
+
+### P4.4b desktop sync driver and the titlebar share controls
+
+#### Added
+
+- **Desktop sharing, the renderer's half** (still off unless main runs
+  with `TINYDOCY_SHARING=1`).
+  - The sync driver runs over the reducer: at least 1 s between dials,
+    a 10 s grace before Offline, and jittered retries only when Offline
+    or the server is busy. It persists through a holder-checked
+    `share.setStatus`.
+  - A Hocus attachment: one provider per live document that never
+    reconnects by itself and sends `?schema=`. Remote edits are stored
+    with origin `remote`.
+  - The live share flow: consent, upload, then commit. Any failure,
+    abort or timeout cancels the share, and a window that closes or
+    reloads mid-upload cancels it too. Reset link uploads and commits
+    the same way.
+  - The titlebar's status chip, with its popover from plan §5.5, the
+    Share button (disabled with the reason when the server has sharing
+    off), Copy link shown cut short, and Manage sharing (Reset,
+    view-only, Stop). The provider is imported only when a document
+    goes live.
+- **Tests:** the driver and the flow with a fake clock, and an
+  `electron` spec that shares a document from the titlebar against
+  Hocus with `HOCUS_SHARES=on`, sees the server commit it, reads Live
+  and copies the link.
+
+**Deploy:** none (desktop only, off by default).
+
+### P4.4a desktop share service and consent window
+
+#### Added
+
+- **Desktop sharing, main's half** (off unless main runs with
+  `TINYDOCY_SHARING=1`, until the upload in P4.4b and P4.4d completes the
+  flow).
+  - `desktop/main/share-crypto.ts`: `e` and the owner secret from
+    `randomBytes`, made independently. Tokens are derived through the
+    HKDF label registry, and the server gets only their SHA-256 hashes.
+  - `desktop/main/secret-sealer.ts` seals secrets with `safeStorage`
+    before the storage worker sees them. On Linux without a keyring it
+    reports plain text, and the consent window says so. With no
+    encryption at all, nothing is shared.
+  - `desktop/main/share-service.ts` runs through `net.fetch`:
+    - A share is recorded `pending`, secrets sealed, as soon as the
+      server mints it, before anything uploads.
+    - It goes live only once the server reports it committed.
+    - Cancel, and the next start after a quit or crash, stop a pending
+      share on the server, so nothing is published. The row (and its
+      owner secret) goes only once the server confirms; a commit or
+      cancel that can't reach the server leaves it pending for the next
+      try.
+    - One begin or reset at a time per document; a second start from the
+      same window is refused while the first asks.
+    - Reset link (sealed first, recorded pending, live through the
+      upload and commit like a first share), Make view-only, Stop
+      sharing (refused offline) and Stop syncing here. Links only once
+      live; a view-only share hands out the view link alone.
+    - An HTML answer or a TLS error is `captive`, never a refusal.
+  - `share.*` IPC channels: document windows only, holder-checked,
+    30 calls per 10 s per window, and never an owner secret.
+  - **The consent window**, a small modal window main owns (`/consent`,
+    sender kind `consent`, which may call only `consent.info`,
+    `consent.answer`, `prefs.get`, `app.hello` and `shell.openLink`).
+    - It shows the plan §5.4 copy, the size against the server's cap,
+      and the terms link.
+    - It asks for a name when none is set. Cancel or Esc publishes
+      nothing.
+    - On Share, the identity moves into `meta('identity')` through the
+      F2 rules.
+- **Tests:**
+  - `share-service.test.ts` against the real share HTTP API and
+    library: pending, commit, cancel, recovery, reset, view-only, stop,
+    the captive and offline mapping, and no raw secret on the server or
+    in the logs;
+  - `share-handlers.test.ts`: the gates, holder checks, rate limit,
+    consent flow, identity move and the contract;
+  - an `electron` spec against Hocus with `HOCUS_SHARES=on`. A
+    test-flavor-only `TINYDOCY_TEST_SECRETS` sealer avoids the macOS
+    Keychain prompt, and the release bundle check forbids it.
+
+**Deploy:** none (desktop only, and off by default).
+
+### P4.0 desktop sync foundations
+
+#### Added
+
+- **Sync state:** `lib/sync/doc-sync-state.ts` is the pure reducer of
+  architecture §6.1. It covers Local, Sharing, Joining, Live (connecting,
+  online, offline), Paused (too large, update needed, busy, refused,
+  comments full), View only, Ended, Removed and sharing turned off on the
+  server.
+  - Sharing turned off keeps, persists and restores the state it
+    interrupted.
+  - Joining backs off offline and can be cancelled, and a join refused
+    before its first sync stores nothing.
+  - The backoff is jittered: 2 s base, doubling, 5 min cap, ±50%.
+  - `share_unavailable` waits like a busy server and is never terminal.
+  - Unknown reasons pause as refused and never retry on their own.
+  - Paused reasons persist (except busy), so a restart never redials a
+    refused document.
+  - Editability priority and app health are kept apart.
+  - `components/desktop/status-chip/present.ts` gives the chip's word,
+    popover and actions for every row of plan §5.5. A test checks each
+    row word for word. Nothing renders the chip until P4.4.
+- **Ports:** `SyncAttachment`, `ShareService` and `SecretStore`, types
+  only. Their comments carry the S1 secret rules: client-made secrets,
+  hashes only to the server, owner secrets in main, nothing logged.
+- **Desktop storage, format 3:** a plain step that adds two tables and one column.
+  - `remotes`: a document's server, share id, role and persisted sync
+    state. Secrets arrive sealed by main and are returned only through
+    `remoteSecrets`; `setRemoteSecret` replaces or clears one. A
+    `pending` row is written as soon as the server mints a share, so a
+    crash never loses its owner secret. Every field is validated: the
+    server must be an origin, the share id a UUID, and the role/secret
+    and status/reason pairs must match. Templates and trashed documents
+    are refused, and one share belongs to one document. Every write or
+    delete of secrets truncates the WAL.
+  - `versions`, the one versions store P4.8 also uses: `INTEGER PRIMARY
+    KEY`, with 14 automatic and 20 labelled versions per document,
+    newest by id.
+    - A version is at most 16 MiB, and a document's versions at most
+      64 MiB together (the oldest automatic versions go first).
+    - States are garbage-collected, an identical automatic save is
+      skipped, and a caller may pass its own state.
+    - A pre-wipe version is built from the rows before a remote batch;
+      it is refused once a compaction has folded those rows in.
+    - Each version's image hashes are kept in `assets`, so pruning and
+      GC never parse a state.
+  - `docs.remote_changed_at`, for P4.8's Updated marker.
+  - Both tables cascade with a purge. The daily copy and the repair
+    rebuild copy them too.
+- **Identity:** `identity.get` and `identity.set` keep your name and caret
+  colour in `meta('identity')`. Main checks every write with the F2
+  rules, which move to a DOM-free `lib/identity-rules.ts` that
+  `lib/user-identity.ts` re-exports. The editor chunk is unchanged
+  (−51 B gz, measured on clean builds).
+- **Settings › General:** a "Your name" field and colour swatches. A
+  refused name shows its error inline, the document windows' copy
+  follows, and Reset to defaults keeps both.
+- **Tests:**
+  - every §6.1 transition, the backoff and persistence;
+  - every §5.5 chip row;
+  - the format-3 tables (validation, secrets, pruning, pre-wipe, image
+    pins, purge cascade);
+  - the identity channels;
+  - an `electron` spec for the row, with restart persistence and main's
+    refusals;
+  - soak T8, which now saves versions and checks their limits.
+
+**Deploy:** none (desktop only). Libraries move to format 3 on the next
+desktop build's first open, after the usual pre-migration copy.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed

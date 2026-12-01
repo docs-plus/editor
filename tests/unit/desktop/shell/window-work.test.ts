@@ -179,6 +179,7 @@ describe("WindowWork", () => {
 function handlersWith(
   costMs: Partial<Record<string, number>>,
   workerMs: Partial<Record<string, number>> = {},
+  beforeLibrary?: Parameters<typeof createDocHandlers>[0]["beforeLibrary"],
 ) {
   let clock = 0;
   const running = new Map<number, number>();
@@ -216,6 +217,7 @@ function handlersWith(
     windowDoc: () => null,
     build: "b",
     now: () => clock,
+    beforeLibrary,
   });
   return {
     ...docHandlers,
@@ -292,8 +294,12 @@ describe("main's library work per window", () => {
 });
 
 describe("main's library work and a page that starts over", () => {
-  test("a doc.open the old page queued never claims after the reset", async () => {
-    const h = handlersWith({});
+  test("a doc.open the old page queued never claims after the reset, with the Trash prompts on too", async () => {
+    const asked: string[] = [];
+    const h = handlersWith({}, {}, async (_windowId, channel) => {
+      asked.push(channel);
+      return null;
+    });
     // A long library call holds the window's queue.
     const gate = deferred();
     h.gates.push(gate);
@@ -311,6 +317,9 @@ describe("main's library work and a page that starts over", () => {
     expect(h.calls.filter((op) => op === "load")).toEqual([]);
     // The new page can open it.
     expect((await h.handlers["doc.open"](A, { docId })).ok).toBe(true);
+    // Only Trash and Delete go through the prompt hook.
+    await h.handlers["index.trashDoc"](A, { id: docId });
+    expect(asked).toEqual(["index.trashDoc"]);
   });
 
   test("a window is charged the worker's time on its calls", async () => {

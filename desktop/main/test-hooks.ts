@@ -14,6 +14,11 @@
  * - `TINYDOCY_HIDDEN=1`: never show a window (local runs on a desktop).
  * - `TINYDOCY_RATE_WINDOW_MS`: the window of time of "Open in New Window"'s
  *   budget, so a spec can count opens without racing the clock.
+ * - `TINYDOCY_TEST_SECRETS=1`: share secrets sealed by {@link testSafeStorage}
+ *   instead of `safeStorage`, whose first use on an unsigned macOS build
+ *   asks for Keychain access (a dialog a hidden run can't answer).
+ * - `TINYDOCY_SHARE_LINK_HOST`: the link host paired with a local sync
+ *   server, so sharing can run against it (`share-endpoint.ts`).
  */
 declare const __TINYDOCY_TEST_HOOKS__: boolean | undefined;
 
@@ -24,6 +29,8 @@ export type TestHooks = {
   quitAfterReady: boolean;
   hidden: boolean;
   rateWindowMs: number | undefined;
+  testSecrets: boolean;
+  shareLinkHost: string | undefined;
 };
 
 export const testHooks: TestHooks | null =
@@ -38,6 +45,25 @@ export const testHooks: TestHooks | null =
           Number(process.env.TINYDOCY_RATE_WINDOW_MS) > 0
             ? Number(process.env.TINYDOCY_RATE_WINDOW_MS)
             : undefined,
+        testSecrets: process.env.TINYDOCY_TEST_SECRETS === "1",
+        shareLinkHost: process.env.TINYDOCY_SHARE_LINK_HOST || undefined,
+      }
+    : null;
+
+/**
+ * Test builds only: a reversible stand-in for `safeStorage` (not
+ * encryption). Folds to `null` in the release flavor, like {@link testHooks}.
+ */
+export const testSafeStorage =
+  typeof __TINYDOCY_TEST_HOOKS__ === "undefined" || __TINYDOCY_TEST_HOOKS__
+    ? {
+        isEncryptionAvailable: () => true,
+        encryptString: (plain: string) =>
+          Buffer.from(`test-sealed:${[...plain].reverse().join("")}`),
+        decryptString: (sealed: Buffer) =>
+          [...sealed.toString().slice("test-sealed:".length)]
+            .reverse()
+            .join(""),
       }
     : null;
 

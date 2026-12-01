@@ -13,6 +13,8 @@ export const SETTINGS_LIMITS: Readonly<Record<string, [number, number]>> = {
   "backup.now": [3, 60_000],
   "backup.showSnapshots": [3, 10_000],
   "app.about": [5, 1_000],
+  "identity.get": [10, 1_000],
+  "identity.set": [20, 1_000],
 };
 
 export class SettingsLimits {

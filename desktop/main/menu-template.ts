@@ -44,6 +44,8 @@ export type MenuDeps = {
   showAbout: () => void;
   /** Opens Settings (P2.9b), or brings it forward. */
   openSettings: () => void;
+  /** Live sharing is on in this build (P4.5): File › Open Link… shows. */
+  sharing?: boolean;
 };
 
 const WIDTH_LABELS: Record<MenuPageWidth, string> = {
@@ -141,6 +143,7 @@ export function buildMenuTemplate(
         ...macOnly("Alt+Cmd+O"),
         enabled: state.canImport === true,
       }),
+      ...(deps.sharing ? [item("Open Link…", "openLink")] : []),
       separator,
       // One document per window until tabs arrive, so ⌘W closes the
       // window (UX §2.6: ⌘W on the last tab closes the window).

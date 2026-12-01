@@ -31,6 +31,7 @@ export const MENU_INTENTS = [
   "doc.new",
   "quickOpen",
   "import",
+  "openLink",
   // Edit (Yjs-aware undo, never the `undo` role: S1)
   "edit.undo",
   "edit.redo",

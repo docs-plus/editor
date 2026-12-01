@@ -52,6 +52,8 @@ import {
   MAX_ERROR_CODE_LENGTH,
   MAX_EXPORT_BYTES,
   MAX_FILE_NAME_LENGTH,
+  MAX_IDENTITY_COLOR_LENGTH,
+  MAX_IDENTITY_NAME_LENGTH,
   MAX_IMPORT_FILES,
   MAX_IMPORT_STATE_BYTES,
   MAX_IMPORT_TAGS,
@@ -101,7 +103,8 @@ const appendRecordShape = obj({
 });
 
 /**
- * One renderer append: an origin the renderer produces (SEC-011), and a
+ * One renderer append: an origin the renderer produces (SEC-011; an
+ * advisory label that authorises nothing, `doc-origins.ts`), and a
  * `schemaTo` only on a migration batch, the only kind `local-session`
  * gives one (`batcher.push("migration", …, schemaTo)`).
  */
@@ -390,12 +393,15 @@ export const SETTINGS_WINDOW_CHANNELS: readonly string[] = [
   // window exports nothing, so it holds no export token.
   "shell.reveal",
   ...Object.keys(settingsCalls),
+  // Settings › General › Your name (P4.0).
+  "identity.get",
+  "identity.set",
 ];
 
 const SETTINGS_ONLY = new Set<string>(SETTINGS_WINDOW_CHANNELS);
 
 /** Which kind of app window sent a call. */
-export type SenderKind = "document" | "settings";
+export type SenderKind = "document" | "settings" | "consent";
 
 /** Calls only the Settings window makes (#216 review). */
 const SETTINGS_WINDOW_ONLY = new Set<string>([
@@ -407,6 +413,8 @@ const SETTINGS_WINDOW_ONLY = new Set<string>([
 
 /** May this kind of window use this channel? (main's sender check) */
 export function channelAllowed(kind: SenderKind, channel: string): boolean {
+  if (kind === "consent") return CONSENT_ONLY.has(channel);
+  if (channel.startsWith("consent.")) return false;
   if (kind === "settings") return SETTINGS_ONLY.has(channel);
   return !SETTINGS_WINDOW_ONLY.has(channel);
 }
@@ -585,6 +593,175 @@ const assetCalls = {
   },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
+/** Your name and colour as collaborators see them (P4.0, F2). */
+export type IdentityValue = { name: string; color: string };
+
+/**
+ * `meta('identity')` (P4.0; preferences design §5.12). `get` answers null
+ * until the first share, join or Settings change moves the identity there
+ * (until then the renderer keeps `tinydocy-user`, D-A8). `set` is checked
+ * by main with the F2 rules (`lib/user-identity.ts`): a name that cleans to
+ * nothing or runs past 32 graphemes, or a colour outside the palette, is
+ * `invalid_argument`, and nothing is stored.
+ */
+const identityCalls = {
+  "identity.get": { req: empty, res: null as IdentityValue | null },
+  "identity.set": {
+    req: obj({
+      name: str(MAX_IDENTITY_NAME_LENGTH),
+      color: str(MAX_IDENTITY_COLOR_LENGTH),
+    }),
+    res: {} as IdentityValue,
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/** What a document window connects a live document with (P4.4a). */
+export type ShareConnectionValue = {
+  server: string;
+  documentName: string;
+  role: "edit" | "view";
+  token: string;
+};
+
+/** A document's share as the window sees it: never a secret. */
+export type ShareStateValue = {
+  shareId: string;
+  role: "edit" | "view";
+  owner: boolean;
+  /** `joining`: joined, but no content arrived yet (it may not seed). */
+  status:
+    | "pending"
+    | "joining"
+    | "live"
+    | "paused"
+    | "view_only"
+    | "ended"
+    | "removed";
+  statusReason: string | null;
+} | null;
+
+/** What the consent window shows (details spec §8.2, plan §5.4). */
+export type ConsentDetails = {
+  title: string;
+  /** The document's stored size and its images', against the server's cap. */
+  docBytes: number;
+  imageBytes: number;
+  maxDocBytes: number;
+  /** No `meta('identity')` yet: the window asks for a name. */
+  needsName: boolean;
+  /** The name the window starts from (this computer's own, until moved). */
+  name: string;
+  /** Linux without a keyring stores link secrets in plain text. */
+  protection: "os_keychain" | "plain_text";
+};
+
+const shareDoc = obj({ docId: uuid });
+
+/**
+ * Sharing (P4.4a; plan §5.4, details spec §8.2). Document windows only, and
+ * every call naming a document needs the window to hold it (main's
+ * registry). Off unless main runs with `TINYDOCY_SHARING=1` (`shares_off`).
+ * Owner secrets never cross; `share.start` and `share.connection` give the
+ * holder its connection token, `share.links` the links it copies.
+ */
+const shareCalls = {
+  "share.info": {
+    req: empty,
+    res: {} as {
+      enabled: boolean;
+      shares: boolean;
+      maxDocBytes: number;
+      protection: "os_keychain" | "plain_text";
+    },
+  },
+  /**
+   * Opens the consent window over this one; on Share, moves the identity
+   * into `meta('identity')` if it isn't there, then creates the pending
+   * share. `started: false` when the person cancelled.
+   */
+  "share.start": {
+    req: obj({
+      docId: uuid,
+      /** This window's own identity (`tinydocy-user`), moved on first share. */
+      identity: opt(
+        obj({
+          name: str(MAX_IDENTITY_NAME_LENGTH),
+          color: str(MAX_IDENTITY_COLOR_LENGTH),
+        }),
+      ),
+    }),
+    res: {} as { started: boolean; connection: ShareConnectionValue | null },
+  },
+  /** Waits for the server's commit after the upload; then the link exists. */
+  "share.commit": { req: shareDoc, res: {} as { shareId: string } },
+  "share.cancel": { req: shareDoc, res: null },
+  "share.state": { req: shareDoc, res: null as ShareStateValue },
+  "share.links": {
+    req: shareDoc,
+    res: [] as { role: "edit" | "view"; url: string }[],
+  },
+  "share.connection": { req: shareDoc, res: {} as ShareConnectionValue },
+  /** New secrets and a new share, pending until the window uploads and commits it. */
+  "share.reset": { req: shareDoc, res: {} as ShareConnectionValue },
+  "share.viewOnly": { req: shareDoc, res: null },
+  "share.stop": { req: shareDoc, res: null },
+  "share.stopSyncing": { req: shareDoc, res: null },
+  /**
+   * Open Link… (P4.5): a pasted share link or `tinydocy://` link. Main
+   * parses it, confirms with the person, joins, and answers the document
+   * to open (an existing one for a share the library already has).
+   */
+  "share.join": {
+    req: obj({ url: str(MAX_LINK_LENGTH) }),
+    res: {} as { docId: string },
+  },
+  /**
+   * Fork on downgrade (P4.4c): the document's offline edits, which a
+   * view-only share won't take, become a Local copy. Answers its id.
+   */
+  "share.fork": { req: shareDoc, res: {} as { id: string } },
+  /**
+   * What the window's sync driver persists (P4.4b): the storage engine
+   * checks the status and reason pair; only a live share's row changes.
+   */
+  "share.setStatus": {
+    req: obj({
+      docId: uuid,
+      status: oneOf([
+        "live",
+        "paused",
+        "view_only",
+        "ended",
+        "removed",
+      ] as const),
+      statusReason: nullable(str(32)),
+    }),
+    res: null,
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/** The consent window's own calls: it holds no document (`SenderKind` `consent`). */
+const consentCalls = {
+  "consent.info": { req: empty, res: {} as ConsentDetails },
+  /** Share or Cancel. A name, when the window asked for one. */
+  "consent.answer": {
+    req: obj({ accept: bool, name: opt(str(MAX_IDENTITY_NAME_LENGTH)) }),
+    res: null,
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/** What the consent window may call (and nothing else may call `consent.*`). */
+export const CONSENT_WINDOW_CHANNELS: readonly string[] = [
+  "app.hello",
+  // Its theme and zoom (`installAppearanceSync`): a read, nothing more.
+  "prefs.get",
+  // The terms of use link.
+  "shell.openLink",
+  ...Object.keys(consentCalls),
+];
+
+const CONSENT_ONLY = new Set<string>(CONSENT_WINDOW_CHANNELS);
+
 /** renderer → main (`ipcRenderer.invoke`). `res` documents the result type. */
 export const calls = {
   /** First call from every window: build check, and which document it is for. */
@@ -692,6 +869,9 @@ export const calls = {
     res: null,
   },
   ...assetCalls,
+  ...identityCalls,
+  ...shareCalls,
+  ...consentCalls,
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;
@@ -763,6 +943,11 @@ export const events = {
    * Another window asks this one, which holds `docId`, to rename it
    * through its session (`doc.rename`); answer with `doc.renamed`.
    */
+  /**
+   * A share this window holds stopped or was left (Trash prompts, P4.4c):
+   * its sync driver re-reads the share and stops.
+   */
+  "share.stopped": obj({ docId: uuid }),
   "doc.renameRequested": obj({
     requestId: int(1),
     docId: uuid,

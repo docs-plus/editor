@@ -40,6 +40,7 @@ export const FIXTURE_SOURCES: readonly string[] = [
   "lib/links/derive-version.ts",
   "lib/assets/sniff.ts",
   "lib/assets/limits.ts",
+  "lib/clean-text.ts",
   "bun.lock",
 ];
 

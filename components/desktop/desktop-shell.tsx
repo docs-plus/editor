@@ -47,6 +47,7 @@ import { LibraryList, placeTitle } from "@/components/library/library-list";
 import { LibrarySidebar } from "@/components/library/library-sidebar";
 import { PageFrame } from "@/components/prefs/page-frame";
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
+import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { announce } from "@/lib/announce";
 import { FileTextIcon } from "@/lib/icons";
 import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
@@ -63,6 +64,9 @@ import { isMac } from "@/lib/shortcuts";
 import { DesktopTitlebar } from "./desktop-titlebar";
 import type { ImportProblem } from "./file-actions";
 import type { OpenOutcome } from "./restore-version";
+import type { OpenLinkDialog as OpenLinkDialogType } from "./share/open-link-dialog";
+import { ShareControl } from "./share/share-control";
+import { useLiveShare } from "./share/use-live-share";
 import {
   installSettingsKey,
   installWheelTextSize,
@@ -106,6 +110,8 @@ export interface DesktopShellProps {
   showDocument?(id: string | null): void;
   /** The library's image store (P2.6b): `asset:` images and stored uploads. */
   images?: ImageStoreHost;
+  /** The preload's bridge (the packaged app only): sharing (P4.4b). */
+  bridge?: TinydocyBridge;
 }
 
 type FileModules = [
@@ -199,6 +205,7 @@ export function DesktopShell(props: DesktopShellProps) {
     files,
     showDocument,
     images,
+    bridge,
   } = props;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -471,6 +478,8 @@ export function DesktopShell(props: DesktopShellProps) {
           sidebarHidden={sidebarHidden}
           setSidebarHidden={setSidebarHidden}
           chrome={chrome}
+          bridge={bridge}
+          session={session}
         />
         {dialogs && files && fileDialog?.kind === "problems" ? (
           <dialogs.ImportProblemsDialog
@@ -533,6 +542,7 @@ function useNativeMenu(
     newDocument(): void;
     quickOpen(): void;
     importFiles(): void;
+    openLink(): void;
     toggleSidebar(): void;
   },
 ): void {
@@ -546,6 +556,7 @@ function useNativeMenu(
         newDocument: () => latest.current.newDocument(),
         quickOpen: () => latest.current.quickOpen(),
         importFiles: () => latest.current.importFiles(),
+        openLink: () => latest.current.openLink(),
         toggleSidebar: () => latest.current.toggleSidebar(),
       }),
     );
@@ -604,6 +615,8 @@ function ShellLayout({
   sidebarHidden,
   setSidebarHidden,
   chrome,
+  bridge,
+  session,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
@@ -613,6 +626,8 @@ function ShellLayout({
   sidebarHidden: boolean;
   setSidebarHidden: (hidden: boolean) => void;
   chrome: WindowChrome | null;
+  bridge?: TinydocyBridge;
+  session: DocSession;
 }) {
   const { actions, fileActions } = useLibrary();
   const showSidebar = narrow ? sidebarOpen : !sidebarHidden;
@@ -621,7 +636,25 @@ function ShellLayout({
     else setSidebarHidden(!sidebarHidden);
   }, [narrow, sidebarOpen, sidebarHidden, setSidebarOpen, setSidebarHidden]);
   const title = useViewTitle(view);
+  // One document's live sharing, kept by the shell, not the titlebar: a
+  // resize or a platform without a titlebar never stops its sync.
+  const live = useLiveShare(
+    bridge,
+    session,
+    view.kind === "doc" ? view.id : null,
+    (id) => actions.open(id),
+  );
   const platform = chrome?.platform ?? null;
+  // File › Open Link… (P4.5): its dialog loads on first use.
+  const [OpenLink, setOpenLink] = useState<typeof OpenLinkDialogType | null>(
+    null,
+  );
+  const openLink = useCallback(() => {
+    if (!bridge) return;
+    void import("./share/open-link-dialog").then((module) =>
+      setOpenLink(() => module.OpenLinkDialog),
+    );
+  }, [bridge]);
 
   useEffect(() => {
     if (platform) document.title = windowTitle(title, platform);
@@ -640,6 +673,7 @@ function ShellLayout({
           ? view.place.id
           : null,
       ),
+    openLink,
     toggleSidebar,
   });
 
@@ -684,7 +718,20 @@ function ShellLayout({
           title={platform === null || platform === "linux" ? "" : title}
           sidebarShown={showSidebar}
           onToggleSidebar={toggleSidebar}
+          trailing={<ShareControl live={live} title={title} />}
         />
+      ) : null}
+      {OpenLink && bridge ? (
+        <OpenLink
+          bridge={bridge}
+          onOpen={(id) => actions.open(id)}
+          onClose={() => setOpenLink(null)}
+        />
+      ) : null}
+      {!titlebar && live.enabled ? (
+        <div className="dk-share-floating">
+          <ShareControl live={live} title={title} />
+        </div>
       ) : null}
       <div className="dk-body">
         {showSidebar ? (

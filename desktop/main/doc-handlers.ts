@@ -10,6 +10,7 @@
  * storage host (P2.4b) runs this same core over a WebSocket.
  */
 
+import { DEFAULT_SHARE_HOST } from "../shared/app-identity";
 import type { IpcResult } from "../shared/errors";
 import { type ErrorCode, fail, isErrorCode, ok } from "../shared/errors";
 import {
@@ -39,12 +40,19 @@ import type { CallMeter, StorageOp, StorageOps } from "../storage/protocol";
 import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
 import type { SafeFields } from "./diagnostics";
 import type { FileOps } from "./file-ops";
+import { createIdentityHandlers } from "./identity-handlers";
+import { parseJoinText } from "./join-link";
 import type { OpenDocRegistry } from "./registry";
 import {
   createRenameForwarding,
   type RenameAnswer,
   type RenameRequest,
 } from "./rename-forwarding";
+import {
+  type ConsentBroker,
+  PROMPTED_LIBRARY_CHANNELS,
+  type ShareHandlers,
+} from "./share-handlers";
 import { REFUSED, TIMED_OUT, WindowWork, type WorkMeter } from "./window-work";
 
 /**
@@ -101,6 +109,20 @@ export type DocHandlerDeps = {
   now?: () => number;
   /** Settings, backups and About (P2.9b). Absent: those calls fail. */
   settings?: SettingsDeps;
+  /**
+   * Runs before a library call is queued (P4.4c's Trash prompts): answers
+   * with a refusal to stop it, or null to go on. Outside the window's
+   * budget queue, because it may wait on the person.
+   */
+  beforeLibrary?: (
+    windowId: number,
+    channel: LibraryChannel,
+    args: unknown,
+  ) => Promise<IpcResult<never> | null>;
+  /** The share host links point at (`tiny.docs.plus`); tests pass their own. */
+  shareHost?: string;
+  /** Sharing (P4.4a). Absent: every `share.*` call is `shares_off`. */
+  sharing?: { handlers: ShareHandlers; consent: ConsentBroker };
 };
 
 /** What the Settings calls reach in main (P2.9b). */
@@ -218,7 +240,7 @@ function createRawHandlers(
   renames: ReturnType<typeof createRenameForwarding>,
   generations: Map<number, number> = new Map(),
 ): Record<CallChannel, DocHandler> {
-  const { registry, call, focusWindow, files, settings } = deps;
+  const { registry, call, focusWindow, files, settings, sharing } = deps;
   const build = deps.build ?? IPC_BUILD;
 
   const forward = async <T>(run: () => Promise<T>): Promise<IpcResult<T>> => {
@@ -247,6 +269,21 @@ function createRawHandlers(
     registry.holds(docId, windowId) ? null : fail("forbidden");
 
   const generationOf = (windowId: number) => generations.get(windowId) ?? 0;
+
+  const identity = createIdentityHandlers({
+    read: () => call("readIdentity", {}),
+    write: (json) => call("writeIdentity", { json }),
+  });
+  /** A storage failure in a handler that answers `IpcResult` itself. */
+  const settle = async <T>(
+    run: () => Promise<IpcResult<T>>,
+  ): Promise<IpcResult<T>> => {
+    try {
+      return await run();
+    } catch (error) {
+      return fail(errorCodeOf(error));
+    }
+  };
 
   /**
    * Each window's share of the worker (`window-work.ts`): the worker is one
@@ -295,11 +332,18 @@ function createRawHandlers(
   const library = Object.fromEntries(
     (Object.keys(LIBRARY_OPS) as LibraryChannel[]).map((channel) => [
       channel,
-      typed(channel, async (windowId, args) =>
-        budgeted(windowId, libraryCost(args), (meter) =>
+      typed(channel, async (windowId, args) => {
+        // Only Trash and Delete may wait on a prompt. Any other call must
+        // not yield first, or a later call (a reset page's doc.open) could
+        // take its place in the window's queue.
+        if (deps.beforeLibrary && PROMPTED_LIBRARY_CHANNELS.has(channel)) {
+          const refused = await deps.beforeLibrary(windowId, channel, args);
+          if (refused) return refused;
+        }
+        return budgeted(windowId, libraryCost(args), (meter) =>
           forward(() => call(LIBRARY_OPS[channel], args as never, meter)),
-        ),
-      ),
+        );
+      }),
     ]),
   ) as Record<LibraryChannel, DocHandler>;
 
@@ -352,8 +396,18 @@ function createRawHandlers(
     "doc.append": typed("doc.append", async (windowId, { docId, record }) => {
       const refused = requireHolder(docId, windowId);
       if (refused) return refused;
+      // `remote` is an advisory label (SEC-011): it authorises nothing.
+      // Once the share is gone (stopped, left, kept as Local) a batch the
+      // provider queued earlier is still the person's content: it is
+      // stored as `local`, never refused, so later edits are not stuck
+      // behind it.
+      const stored =
+        record.origin === "remote" &&
+        (await call("getRemote", { docId }).catch(() => null)) === null
+          ? { ...record, origin: "local" as const }
+          : record;
       return forward(() =>
-        call("append", { docId, owner: ownerOf(windowId), record }),
+        call("append", { docId, owner: ownerOf(windowId), record: stored }),
       );
     }),
 
@@ -543,6 +597,73 @@ function createRawHandlers(
         renames.answer(windowId, requestId, done, code)
           ? ok(null)
           : fail("forbidden"),
+    ),
+
+    // Sharing (P4.4a, `share-handlers.ts`): holder-checked, rate-limited.
+    "share.info": typed("share.info", async (windowId) =>
+      sharing ? sharing.handlers.info(windowId) : fail("shares_off"),
+    ),
+    "share.start": typed("share.start", async (windowId, args) =>
+      sharing ? sharing.handlers.start(windowId, args) : fail("shares_off"),
+    ),
+    "share.commit": typed("share.commit", async (windowId, args) =>
+      sharing ? sharing.handlers.commit(windowId, args) : fail("shares_off"),
+    ),
+    "share.cancel": typed("share.cancel", async (windowId, args) =>
+      sharing ? sharing.handlers.cancel(windowId, args) : fail("shares_off"),
+    ),
+    "share.state": typed("share.state", async (windowId, args) =>
+      sharing ? sharing.handlers.state(windowId, args) : fail("shares_off"),
+    ),
+    "share.links": typed("share.links", async (windowId, args) =>
+      sharing ? sharing.handlers.links(windowId, args) : fail("shares_off"),
+    ),
+    "share.connection": typed("share.connection", async (windowId, args) =>
+      sharing
+        ? sharing.handlers.connection(windowId, args)
+        : fail("shares_off"),
+    ),
+    "share.reset": typed("share.reset", async (windowId, args) =>
+      sharing ? sharing.handlers.reset(windowId, args) : fail("shares_off"),
+    ),
+    "share.viewOnly": typed("share.viewOnly", async (windowId, args) =>
+      sharing ? sharing.handlers.viewOnly(windowId, args) : fail("shares_off"),
+    ),
+    "share.stop": typed("share.stop", async (windowId, args) =>
+      sharing ? sharing.handlers.stop(windowId, args) : fail("shares_off"),
+    ),
+    "share.stopSyncing": typed("share.stopSyncing", async (windowId, args) =>
+      sharing
+        ? sharing.handlers.stopSyncing(windowId, args)
+        : fail("shares_off"),
+    ),
+    "share.join": typed("share.join", async (windowId, { url }) =>
+      sharing
+        ? sharing.handlers.join(
+            windowId,
+            parseJoinText(url, deps.shareHost ?? DEFAULT_SHARE_HOST),
+          )
+        : fail("shares_off"),
+    ),
+    "share.fork": typed("share.fork", async (windowId, args) =>
+      sharing ? sharing.handlers.fork(windowId, args) : fail("shares_off"),
+    ),
+    "share.setStatus": typed("share.setStatus", async (windowId, args) =>
+      sharing ? sharing.handlers.setStatus(windowId, args) : fail("shares_off"),
+    ),
+    "consent.info": typed("consent.info", async (windowId) =>
+      sharing ? sharing.consent.info(windowId) : fail("forbidden"),
+    ),
+    "consent.answer": typed("consent.answer", async (windowId, args) =>
+      sharing ? sharing.consent.answer(windowId, args) : fail("forbidden"),
+    ),
+
+    // Identity (P4.0): F2-checked in main, stored in `meta('identity')`.
+    "identity.get": typed("identity.get", async () =>
+      settle(() => identity.get()),
+    ),
+    "identity.set": typed("identity.set", async (_windowId, args) =>
+      settle(() => identity.set(args)),
     ),
   };
 }
