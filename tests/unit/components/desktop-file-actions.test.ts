@@ -17,6 +17,8 @@ import {
   renderPreview,
   revealLabel,
   runImportJob,
+  sharedMessage,
+  tooLargeMessage,
 } from "@/components/desktop/file-actions";
 import { itemMenuEntries } from "@/components/library/item-menu";
 import type { LibraryActions } from "@/components/library/library-context";
@@ -74,7 +76,7 @@ function fakeFiles(over: Partial<DesktopFiles> = {}) {
       throw Object.assign(new Error("x"), { code: "not_found" });
     },
     exportFile: async () => ({ saved: false }),
-    shareFile: async () => false,
+    shareFile: async () => ({ shown: false, missingImages: 0 }),
     reveal: async () => true,
     takeOffered: async () => [],
     onImportRequested: () => () => undefined,
@@ -230,6 +232,21 @@ describe("exportRequest with images (P2.8+)", () => {
     expect(request.images?.map((image) => image.hex)).toEqual([hex]);
     expect(request.images?.[0].bytes).toEqual(png);
     doc.destroy();
+  });
+
+  test("too large: how large, how much over, and what still works", () => {
+    expect(
+      tooLargeMessage("Trip", {
+        bytes: 86_402_253,
+        limit: 64 * 1024 * 1024,
+      }),
+    ).toBe(
+      "“Trip” is too large to copy with its images: 82.4 MB, 18.4 MB over the 64 MB limit. Export it as Markdown, or remove some images.",
+    );
+    expect(sharedMessage(0)).toBeNull();
+    expect(sharedMessage(2)).toBe(
+      "2 images couldn't be found and aren't in the copy.",
+    );
   });
 
   test("the export pill names missing images", () => {

@@ -42,12 +42,14 @@ import type {
   CallArgs,
   CallResult,
   ExportFormat,
+  ExportTooLarge,
   ImportJob,
   ImportJobFile,
   ImportRefusal,
 } from "../shared/ipc-contract";
 import {
   MAX_ASSET_HASHES,
+  MAX_EXPORT_TOTAL_BYTES,
   MAX_FILE_NAME_LENGTH,
   MAX_IMPORT_FILES,
   MAX_IMPORT_MARKDOWN_BYTES,
@@ -96,15 +98,32 @@ export type FileOpsFs = {
   /** Writes to a temp file beside `path`, then renames it over `path`. */
   writeFileAtomic(path: string, data: Uint8Array): Promise<void>;
   /**
-   * Makes the folder `path` (a Markdown export's image folder) unless it
-   * is already a real folder. Anything else there (a file, a symlink)
-   * fails, so an export never writes through a link.
+   * Makes the new folder `path` (a Markdown export's image folder). False
+   * when something already has that name (a folder, a file, a link): the
+   * export then tries another name, so it never writes into or through
+   * anything that was there. Other errors throw.
    */
-  ensureDir(path: string): Promise<void>;
+  makeDir(path: string): Promise<boolean>;
+  /** Removes a folder this export made, with what it wrote in it. */
+  removeDir(path: string): Promise<void>;
 };
 
 /** One image an export writes: verified digest, sniffed type, bytes. */
 export type ExportImage = { hex: string; mime: AssetMime; bytes: Uint8Array };
+
+/** An export's images before any is read: refs in order, sizes, total. */
+type ImagePlan = {
+  refs: string[];
+  /** Stored sizes from the `blobs` rows, by digest. */
+  stored: Map<string, number>;
+  /** A Markdown export's inline images the page sent, by digest. */
+  sent: Map<string, Uint8Array>;
+  /** The document's bytes plus every image's. */
+  bytes: number;
+};
+
+/** `<name>-images`, then `-2` … up to this before an export gives up. */
+const MAX_FOLDER_TRIES = 100;
 
 const utf8 = new TextDecoder();
 const toUtf8 = new TextEncoder();
@@ -481,31 +500,122 @@ export function createFileOps(deps: FileOpsDeps) {
 
   /**
    * The images `content` refers to (`asset:sha256-<hex>`, scanned as bytes:
-   * main never parses the document), each once, in the order they appear.
-   * Bytes come from the library; a ref it lacks may be one of `inline` (a
-   * Markdown export's data URLs), checked here like any `put`. A ref with
-   * neither is counted missing and left as it is.
+   * main never parses the document), each once, in the order they appear,
+   * with their stored sizes from the `blobs` rows: no image is read yet.
+   * A ref the library lacks may be one of `inline` (a Markdown export's
+   * data URLs). `bytes` is the total the export would carry.
    */
-  const gatherImages = async (
+  const planImages = async (
     content: Uint8Array,
     inline: readonly { hex: string; bytes: Uint8Array }[],
-  ): Promise<IpcResult<{ found: ExportImage[]; missing: number }>> => {
-    const refs = new Set<string>();
-    collectAssetRefsInBytes(content, refs);
-    if (refs.size > MAX_ASSET_HASHES) return fail("too_large");
+  ): Promise<IpcResult<ImagePlan>> => {
+    const found = new Set<string>();
+    collectAssetRefsInBytes(content, found);
+    if (found.size > MAX_ASSET_HASHES) return fail("too_large");
+    const refs = [...found];
+    const sizes = await forward(() => deps.call("assetSizes", { hexes: refs }));
+    if (!sizes.ok) return sizes;
+    const stored = new Map(sizes.value.map((row) => [row.hex, row.size]));
     const sent = new Map(inline.map((image) => [image.hex, image.bytes]));
+    let bytes = content.byteLength;
+    for (const hex of refs)
+      bytes += stored.get(hex) ?? sent.get(hex)?.byteLength ?? 0;
+    return ok({ refs, stored, sent, bytes });
+  };
+
+  /**
+   * One planned image's bytes, read now and checked (type and digest) like
+   * any `put`; null when the library and the page both lack good bytes.
+   */
+  const loadImage = async (
+    plan: ImagePlan,
+    hex: string,
+  ): Promise<IpcResult<ExportImage | null>> => {
+    let bytes: Uint8Array | undefined;
+    if (plan.stored.has(hex)) {
+      const read = await forward(() => deps.call("readAsset", { hex }));
+      if (!read.ok) return read;
+      bytes = read.value?.bytes;
+    }
+    bytes ??= plan.sent.get(hex);
+    const check = bytes ? checkImageBytes(bytes) : null;
+    if (!bytes || !check?.ok || (await sha256Hex(bytes)) !== hex)
+      return ok(null);
+    return ok({ hex, mime: check.mime, bytes });
+  };
+
+  /** Every planned image in memory: only under {@link MAX_EXPORT_TOTAL_BYTES}. */
+  const loadAll = async (
+    plan: ImagePlan,
+  ): Promise<IpcResult<{ found: ExportImage[]; missing: number }>> => {
     const found: ExportImage[] = [];
     let missing = 0;
-    for (const hex of refs) {
-      const stored = await forward(() => deps.call("readAsset", { hex }));
-      if (!stored.ok) return stored;
-      const bytes = stored.value?.bytes ?? sent.get(hex);
-      const check = bytes ? checkImageBytes(bytes) : null;
-      if (bytes && check?.ok && (await sha256Hex(bytes)) === hex)
-        found.push({ hex, mime: check.mime, bytes });
+    for (const hex of plan.refs) {
+      const image = await loadImage(plan, hex);
+      if (!image.ok) return image;
+      if (image.value) found.push(image.value);
       else missing += 1;
     }
     return ok({ found, missing });
+  };
+
+  /** Over the cap: how large, against what. */
+  const tooLarge = (plan: ImagePlan): ExportTooLarge | null =>
+    plan.bytes > MAX_EXPORT_TOTAL_BYTES
+      ? { bytes: plan.bytes, limit: MAX_EXPORT_TOTAL_BYTES }
+      : null;
+
+  /**
+   * A Markdown export's images beside `path`, read and written one at a
+   * time (never all in memory), into a **new** `<name>-images` folder (or
+   * `<name>-images-2`, … when the name is taken). Returns the links to
+   * rewrite and the count missing. The folder is made only for the first
+   * image; on a failure it is removed with what was written in it.
+   */
+  const writeImageFolder = async (
+    path: string,
+    plan: ImagePlan,
+  ): Promise<{ links: Map<string, string>; missing: number }> => {
+    const links = new Map<string, string>();
+    let missing = 0;
+    let folder: { name: string; dir: string } | null = null;
+    try {
+      for (const hex of plan.refs) {
+        const image = await loadImage(plan, hex);
+        if (!image.ok) throw Object.assign(new Error("read"), image.error);
+        if (!image.value) {
+          missing += 1;
+          continue;
+        }
+        folder ??= await makeImageFolder(path);
+        const file = exportImageFileName(
+          links.size + 1,
+          image.value.hex,
+          image.value.mime,
+        );
+        await deps.fs.writeFileAtomic(
+          deps.joinPath(folder.dir, file),
+          image.value.bytes,
+        );
+        links.set(hex, relativeImageLink(folder.name, file));
+      }
+    } catch (error) {
+      if (folder) await deps.fs.removeDir(folder.dir).catch(() => undefined);
+      throw error;
+    }
+    return { links, missing };
+  };
+
+  /** A fresh image folder next to `path`: the first free suffixed name. */
+  const makeImageFolder = async (path: string) => {
+    const base = imageFolderName(deps.baseName(path));
+    const parent = deps.dirName(path);
+    for (let n = 1; n <= MAX_FOLDER_TRIES; n++) {
+      const name = n === 1 ? base : `${base}-${n}`;
+      const dir = deps.joinPath(parent, name);
+      if (await deps.fs.makeDir(dir)) return { name, dir };
+    }
+    throw Object.assign(new Error("No free folder name"), { code: "EEXIST" });
   };
 
   return {
@@ -587,41 +697,45 @@ export function createFileOps(deps: FileOpsDeps) {
         if (!found.ok) return found;
         identity = found.value;
       }
+      // Every image the content refers to, in document order (P2.8+),
+      // with stored sizes: a single-file export over the cap is refused
+      // before the dialog, without reading an image.
+      const planned = await planImages(data, images ?? []);
+      if (!planned.ok) return planned;
+      const plan = planned.value;
+      const over = format === "md" ? null : tooLarge(plan);
+      if (over) {
+        deps.log("export_too_large", { format, bytes: over.bytes });
+        return ok({ saved: false, tooLarge: over });
+      }
       const suggested = safeExportName(name, format);
       const path = await deps.pickExportPath(windowId, suggested, format);
       if (!path) return ok({ saved: false });
-      // Every image the content refers to, in document order (P2.8+):
-      // the library's bytes, else the inline ones the page sent (Markdown).
-      const gathered = await gatherImages(data, images ?? []);
-      if (!gathered.ok) return gathered;
-      const { found, missing } = gathered.value;
       let bytes = data;
+      let written = 0;
+      let missing = 0;
       try {
-        if (identity) {
-          bytes = encodeTinydoc({
-            state: data,
-            ...identity,
-            savedAt: deps.now(),
-            assets: found,
-          });
-        } else if (format === "html") {
-          bytes = htmlWithImages(data, found);
-        } else if (found.length > 0) {
-          const folder = imageFolderName(deps.baseName(path));
-          const dir = deps.joinPath(deps.dirName(path), folder);
-          await deps.fs.ensureDir(dir);
-          const links = new Map<string, string>();
-          let n = 0;
-          for (const image of found) {
-            n += 1;
-            const file = exportImageFileName(n, image.hex, image.mime);
-            await deps.fs.writeFileAtomic(
-              deps.joinPath(dir, file),
-              image.bytes,
-            );
-            links.set(image.hex, relativeImageLink(folder, file));
-          }
-          bytes = rewriteText(data, links);
+        if (format === "md") {
+          // Images first, one at a time; the `.md` last, so a failure
+          // leaves no file pointing at a folder that isn't there.
+          const folder = await writeImageFolder(path, plan);
+          written = folder.links.size;
+          missing = folder.missing;
+          bytes = rewriteText(data, folder.links);
+        } else {
+          const loaded = await loadAll(plan);
+          if (!loaded.ok) return loaded;
+          const { found } = loaded.value;
+          written = found.length;
+          missing = loaded.value.missing;
+          bytes = identity
+            ? encodeTinydoc({
+                state: data,
+                ...identity,
+                savedAt: deps.now(),
+                assets: found,
+              })
+            : htmlWithImages(data, found);
         }
         await deps.fs.writeFileAtomic(path, bytes);
       } catch (error) {
@@ -638,7 +752,7 @@ export function createFileOps(deps: FileOpsDeps) {
         if (oldest === undefined) break;
         tokens.delete(oldest);
       }
-      deps.log("export_saved", { format, images: found.length, missing });
+      deps.log("export_saved", { format, images: written, missing });
       return ok({
         saved: true,
         name: deps.baseName(path),
@@ -655,24 +769,26 @@ export function createFileOps(deps: FileOpsDeps) {
     async share(
       windowId: number,
       { name, data }: CallArgs<"share.file">,
-    ): Promise<IpcResult<{ shown: boolean }>> {
+    ): Promise<IpcResult<CallResult<"share.file">>> {
+      const planned = await planImages(data, []);
+      if (!planned.ok) return planned;
+      const over = tooLarge(planned.value);
+      if (over) return ok({ shown: false, missingImages: 0, tooLarge: over });
       const path = await deps.shareTempPath(safeExportName(name, "html"));
-      if (!path) return ok({ shown: false });
-      const gathered = await gatherImages(data, []);
-      if (!gathered.ok) return gathered;
+      if (!path) return ok({ shown: false, missingImages: 0 });
+      const loaded = await loadAll(planned.value);
+      if (!loaded.ok) return loaded;
+      const { found, missing } = loaded.value;
       try {
-        await deps.fs.writeFileAtomic(
-          path,
-          htmlWithImages(data, gathered.value.found),
-        );
+        await deps.fs.writeFileAtomic(path, htmlWithImages(data, found));
       } catch (error) {
         const code = (error as { code?: unknown } | null)?.code;
         deps.log("share_failed", { code: String(code ?? "?").slice(0, 16) });
         return fail(code === "ENOSPC" ? "disk_full" : "io_error");
       }
       const shown = await deps.showShareMenu(windowId, path);
-      deps.log("share_shown", { shown: shown ? 1 : 0 });
-      return ok({ shown });
+      deps.log("share_shown", { shown: shown ? 1 : 0, missing });
+      return ok({ shown, missingImages: missing });
     },
 
     reveal(

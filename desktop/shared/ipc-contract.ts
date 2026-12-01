@@ -123,6 +123,9 @@ const appendRecord = ((value: unknown) =>
 
 const empty = obj({});
 
+/** An export's size with its images, and the cap it is over (bytes). */
+export type ExportTooLarge = { bytes: number; limit: number };
+
 /** What a single-document export writes (P2.8b; HTML since P2.8+). */
 export const EXPORT_FORMATS = ["md", "tinydoc", "html"] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
@@ -615,7 +618,11 @@ const fileCalls = {
   "dialog.export": {
     req: exportRequest,
     res: null as unknown as
-      | { saved: false }
+      | {
+          saved: false;
+          /** Over `MAX_EXPORT_TOTAL_BYTES`: nothing was read or written. */
+          tooLarge?: ExportTooLarge;
+        }
       | {
           saved: true;
           name: string;
@@ -635,7 +642,12 @@ const fileCalls = {
       name: str(MAX_FILE_NAME_LENGTH),
       data: bytes(MAX_EXPORT_BYTES),
     }),
-    res: null as unknown as { shown: boolean },
+    res: null as unknown as {
+      shown: boolean;
+      /** `asset:` images the library no longer has, left out. */
+      missingImages: number;
+      tooLarge?: ExportTooLarge;
+    },
   },
   /**
    * Show in Finder / File Explorer / Files: the library folder, or a file

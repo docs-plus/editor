@@ -98,7 +98,8 @@ function fileOps() {
       writeFileAtomic: async (path, data) => {
         disk.set(path, data.slice());
       },
-      ensureDir: async () => undefined,
+      makeDir: async () => true,
+      removeDir: async () => undefined,
     },
     pickImportFiles: async () =>
       [...disk.keys()].filter((p) => p.endsWith(".tinydoc")),
@@ -279,6 +280,10 @@ describe("export → import round trip (P2.8+)", () => {
     expect([...disk.keys()]).toEqual(["/out/Trip.html"]);
     const html = new TextDecoder().decode(disk.get("/out/Trip.html"));
     expect(html).not.toContain("asset:");
-    expect(html.match(/src="data:image\/png;base64,/g)?.length).toBe(2);
+    // Each data URL decodes to the stored bytes, in document order.
+    const inline = [
+      ...html.matchAll(/src="data:image\/png;base64,([A-Za-z0-9+/=]+)"/g),
+    ].map((match) => Uint8Array.from(Buffer.from(match[1], "base64")));
+    expect(inline).toEqual(source.bytes);
   });
 });

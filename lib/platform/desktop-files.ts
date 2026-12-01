@@ -35,9 +35,9 @@ export interface DesktopFiles {
   exportFile(request: ExportRequest): Promise<ExportResult>;
   /**
    * Send a Copy › Share… (macOS): the document as a web page, `asset:`
-   * refs kept. False when there is no Share menu here.
+   * refs kept. `shown` is false when there is no Share menu here.
    */
-  shareFile(request: CallArgs<"share.file">): Promise<boolean>;
+  shareFile(request: CallArgs<"share.file">): Promise<CallResult<"share.file">>;
   /** Show in Finder: the library folder, or an export by its token. */
   reveal(target: { library: true } | { token: string }): Promise<boolean>;
   /** Import jobs from files opened with the app (Open With, argv); taken once. */

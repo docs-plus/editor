@@ -65,8 +65,12 @@ function setup(
     writeError?: string;
     /** The library's images (`readAsset`), by digest. */
     assets?: Record<string, Uint8Array>;
-    /** Paths `ensureDir` finds taken by something that isn't a folder. */
-    notFolders?: string[];
+    /** Paths `makeDir` finds taken (a folder, a file or a link). */
+    taken?: string[];
+    /** Stored sizes `assetSizes` reports instead of the bytes' lengths. */
+    sizes?: Record<string, number>;
+    /** A write to a path containing this fails (ENOSPC). */
+    failOn?: string;
     /** No Share menu here (Windows, Linux). */
     noShare?: boolean;
   } = {},
@@ -81,9 +85,19 @@ function setup(
   const asked: BackupInfo[] = [];
   const reads: Array<{ path: string; max: number }> = [];
   const dirs: string[] = [];
+  const removed: string[] = [];
   const shared: string[] = [];
   const call = (async (op: string, args: unknown) => {
     calls_.push({ op, args });
+    if (op === "assetSizes") {
+      const { hexes } = args as { hexes: string[] };
+      return hexes
+        .filter((hex) => over.assets?.[hex] || over.sizes?.[hex])
+        .map((hex) => ({
+          hex,
+          size: over.sizes?.[hex] ?? over.assets?.[hex]?.byteLength ?? 0,
+        }));
+    }
     if (op === "readAsset") {
       const bytes = over.assets?.[(args as { hex: string }).hex];
       return bytes ? { bytes, mime: "image/png" } : null;
@@ -133,12 +147,19 @@ function setup(
       writeFileAtomic: async (path, data) => {
         if (over.writeError)
           throw Object.assign(new Error("w"), { code: over.writeError });
+        if (over.failOn && path.includes(over.failOn))
+          throw Object.assign(new Error("w"), { code: "ENOSPC" });
         written[path] = data;
       },
-      ensureDir: async (path) => {
-        if (over.notFolders?.includes(path))
-          throw Object.assign(new Error("Not a folder"), { code: "ENOTDIR" });
+      makeDir: async (path) => {
+        if (over.taken?.includes(path) || dirs.includes(path)) return false;
         dirs.push(path);
+        return true;
+      },
+      removeDir: async (path) => {
+        removed.push(path);
+        for (const file of Object.keys(written))
+          if (file.startsWith(`${path}/`)) delete written[file];
       },
     },
     pickImportFiles: async () =>
@@ -182,6 +203,7 @@ function setup(
     asked,
     reads,
     dirs,
+    removed,
     shared,
     advance: (ms: number) => {
       now += ms;
@@ -788,19 +810,93 @@ describe("images in exports and imports (P2.8+)", () => {
     expect(env.dirs).toEqual([]);
   });
 
-  test("an image folder name taken by a file or a link fails the export", async () => {
+  test("a taken image folder name is never reused: the next free one is", async () => {
     const { bytes, hexes } = await images();
     const env = setup({
       assets: { [hexes[0]]: bytes[0] },
-      notFolders: ["/out/x-images"],
+      taken: ["/out/x-images", "/out/x-images-2"],
     });
     const saved = await env.handlers["dialog.export"](A, {
       name: "x",
       format: "md",
       data: encode(`![](asset:sha256-${hexes[0]})`),
     });
-    expect(saved).toMatchObject({ ok: false, error: { code: "io_error" } });
-    expect(env.written["/out/x.md"]).toBeUndefined();
+    expect(saved).toMatchObject({ ok: true, value: { saved: true } });
+    expect(env.dirs).toEqual(["/out/x-images-3"]);
+    const file = `1-${hexes[0].slice(0, 8)}.png`;
+    expect(env.written[`/out/x-images-3/${file}`]).toEqual(bytes[0]);
+    expect(decode(env.written["/out/x.md"])).toBe(`![](x-images-3/${file})`);
+  });
+
+  test("a failed image write removes the new folder and writes no .md", async () => {
+    const { bytes, hexes } = await images();
+    const env = setup({
+      assets: { [hexes[0]]: bytes[0], [hexes[1]]: bytes[1] },
+      failOn: `2-${hexes[1].slice(0, 8)}`,
+    });
+    const saved = await env.handlers["dialog.export"](A, {
+      name: "x",
+      format: "md",
+      data: encode(
+        `![](asset:sha256-${hexes[0]}) ![](asset:sha256-${hexes[1]})`,
+      ),
+    });
+    expect(saved).toMatchObject({ ok: false, error: { code: "disk_full" } });
+    expect(env.removed).toEqual(["/out/x-images"]);
+    expect(env.written).toEqual({});
+  });
+
+  test("a .tinydoc, web page or share over the cap is refused before anything is read", async () => {
+    const big = "a".repeat(64);
+    const bigger = "b".repeat(64);
+    const env = setup({
+      sizes: { [big]: 40 * 1024 * 1024, [bigger]: 30 * 1024 * 1024 },
+    });
+    const data = encode(`asset:sha256-${big} asset:sha256-${bigger}`);
+    const limit = 64 * 1024 * 1024;
+    const bytes = data.byteLength + 70 * 1024 * 1024;
+    expect(
+      await env.handlers["dialog.export"](A, {
+        name: "x",
+        format: "tinydoc",
+        data,
+        docId: DOC_ID,
+      }),
+    ).toEqual({
+      ok: true,
+      value: { saved: false, tooLarge: { bytes, limit } },
+    });
+    expect(
+      await env.handlers["dialog.export"](A, {
+        name: "x",
+        format: "html",
+        data,
+      }),
+    ).toEqual({
+      ok: true,
+      value: { saved: false, tooLarge: { bytes, limit } },
+    });
+    expect(await env.handlers["share.file"](A, { name: "x", data })).toEqual({
+      ok: true,
+      value: { shown: false, missingImages: 0, tooLarge: { bytes, limit } },
+    });
+    // Sizes come from the rows; no image was read, no dialog opened.
+    expect(env.seen.filter((c) => c.op === "readAsset")).toEqual([]);
+    expect(env.written).toEqual({});
+  });
+
+  test("Markdown has no total cap: its images go one at a time", async () => {
+    const { bytes, hexes } = await images();
+    const env = setup({
+      assets: { [hexes[0]]: bytes[0] },
+      sizes: { [hexes[0]]: 80 * 1024 * 1024 },
+    });
+    const saved = await env.handlers["dialog.export"](A, {
+      name: "x",
+      format: "md",
+      data: encode(`![](asset:sha256-${hexes[0]})`),
+    });
+    expect(saved).toMatchObject({ ok: true, value: { saved: true } });
   });
 
   test("HTML carries each image as a data URL", async () => {
@@ -916,6 +1012,19 @@ describe("images in exports and imports (P2.8+)", () => {
 });
 
 describe("Send a Copy › Share… (P2.8+)", () => {
+  test("says how many images were missing, like the exports", async () => {
+    const { bytes, hexes } = await images();
+    const env = setup({ assets: { [hexes[0]]: bytes[0] } });
+    expect(
+      await env.handlers["share.file"](A, {
+        name: "x",
+        data: encode(
+          `<img src="asset:sha256-${hexes[0]}"><img src="asset:sha256-${"f".repeat(64)}">`,
+        ),
+      }),
+    ).toEqual({ ok: true, value: { shown: true, missingImages: 1 } });
+  });
+
   test("writes the page with its images inline, then opens the Share menu", async () => {
     const { bytes, hexes } = await images();
     const env = setup({ assets: { [hexes[0]]: bytes[0] } });
@@ -923,7 +1032,10 @@ describe("Send a Copy › Share… (P2.8+)", () => {
       name: "Trip/notes",
       data: encode(`<img src="asset:sha256-${hexes[0]}">`),
     });
-    expect(result).toEqual({ ok: true, value: { shown: true } });
+    expect(result).toEqual({
+      ok: true,
+      value: { shown: true, missingImages: 0 },
+    });
     expect(env.shared).toEqual(["/tmp/share/Trip notes.html"]);
     expect(decode(env.written["/tmp/share/Trip notes.html"])).toBe(
       `<img src="${imageDataUrl(bytes[0], "image/png")}">`,
@@ -934,7 +1046,7 @@ describe("Send a Copy › Share… (P2.8+)", () => {
     const env = setup({ noShare: true });
     expect(
       await env.handlers["share.file"](A, { name: "x", data: encode("<p>") }),
-    ).toEqual({ ok: true, value: { shown: false } });
+    ).toEqual({ ok: true, value: { shown: false, missingImages: 0 } });
     expect(env.written).toEqual({});
   });
 });

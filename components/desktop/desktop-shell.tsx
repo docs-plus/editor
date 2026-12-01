@@ -454,7 +454,11 @@ export function DesktopShell(props: DesktopShellProps) {
         void withDocument(id, "Export", async (actions, doc, meta) => {
           const request = await actions.exportRequest(id, doc, format, meta);
           const saved = await files.exportFile(request);
-          if (!saved.saved) return;
+          if (!saved.saved) {
+            if (saved.tooLarge)
+              announce(actions.tooLargeMessage(meta.title, saved.tooLarge));
+            return;
+          }
           announce(actions.exportedMessage(saved.name, saved.missingImages), {
             action: {
               label: actions.revealLabel(),
@@ -479,11 +483,16 @@ export function DesktopShell(props: DesktopShellProps) {
                   "html",
                   meta,
                 );
-                const shown = await files.shareFile({
+                const shared = await files.shareFile({
                   name: request.name,
                   data: request.data,
                 });
-                if (!shown) announce(`Couldn't share “${meta.title}”.`);
+                const message = shared.tooLarge
+                  ? actions.tooLargeMessage(meta.title, shared.tooLarge)
+                  : shared.shown
+                    ? actions.sharedMessage(shared.missingImages)
+                    : `Couldn't share “${meta.title}”.`;
+                if (message) announce(message);
               });
             },
           }
