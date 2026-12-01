@@ -1,5 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
+import { QUARANTINE_TAG } from "./tests/quarantine";
+
 // Everything the chromium and firefox projects run: all specs but the soak,
 // perf, production-build, desktop, local and library-harness ones, which have
 // projects of their own.
@@ -19,6 +21,10 @@ const BROWSER_SUITE_IGNORE = [
   "**/image-asset-encoder-perf.spec.ts",
 ];
 
+// Flake quarantine (tests/TESTING.md, "Flake policy"): every project but
+// `quarantine` skips tests tagged @quarantine; only that one runs them.
+const QUARANTINED = new RegExp(QUARANTINE_TAG);
+
 export default defineConfig({
   testDir: "tests/e2e",
   workers: 3,
@@ -34,6 +40,7 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
+      grepInvert: QUARANTINED,
       testMatch: ["**/*.spec.ts"],
       testIgnore: BROWSER_SUITE_IGNORE,
       use: {
@@ -47,6 +54,7 @@ export default defineConfig({
       // surfaces; tests that drive Chromium's DevTools protocol (heap and
       // listener counts, raw touch events, CPU throttling) skip here.
       name: "webkit",
+      grepInvert: QUARANTINED,
       testMatch: [
         "**/toolbar*.spec.ts",
         "**/selection-bubble.spec.ts",
@@ -74,6 +82,7 @@ export default defineConfig({
       // DevTools protocol or need forced colours or clipboard permissions
       // skip here, each with its reason.
       name: "firefox",
+      grepInvert: QUARANTINED,
       testMatch: ["**/*.spec.ts"],
       // The phone bar's specs emulate a phone (`isMobile`, a meta viewport),
       // which Playwright's Firefox cannot: phones run on Chromium and WebKit.
@@ -92,6 +101,7 @@ export default defineConfig({
       // chromium suite (when both are selected), on one worker. Run it by
       // itself with `--project=perf --no-deps`.
       name: "perf",
+      grepInvert: QUARANTINED,
       testMatch: [
         "**/performance.spec.ts",
         "**/toolbar-perf.spec.ts",
@@ -110,6 +120,7 @@ export default defineConfig({
     {
       // Needs a production build: `bun run build && PORT=3847 bun run start`.
       name: "pwa",
+      grepInvert: QUARANTINED,
       testMatch: ["**/pwa-offline.spec.ts"],
       workers: 1,
       use: {
@@ -122,6 +133,7 @@ export default defineConfig({
       // Needs a desktop-flag production build (NEXT_PUBLIC_APP_TARGET=desktop);
       // see the spec's header.
       name: "desktop",
+      grepInvert: QUARANTINED,
       testMatch: ["**/desktop-seams.spec.ts"],
       use: {
         browserName: "chromium",
@@ -133,6 +145,7 @@ export default defineConfig({
       // The desktop renderer over the dev bridge, no Hocus (architecture
       // §11): needs a desktop-target dev server; see tests/TESTING.md.
       name: "local",
+      grepInvert: QUARANTINED,
       testMatch: ["**/local/*.spec.ts"],
       use: {
         browserName: "chromium",
@@ -144,6 +157,7 @@ export default defineConfig({
       // The shared library UI (components/library) on its Bun harness, with
       // no Next.js or Hocus: `bun tests/harness/library/serve.ts` first.
       name: "library",
+      grepInvert: QUARANTINED,
       testMatch: [
         "**/library-sidebar.spec.ts",
         "**/library-links*.spec.ts",
@@ -156,13 +170,27 @@ export default defineConfig({
       },
     },
     {
+      // Quarantined tests only (tests/quarantine.ts), as chromium runs them:
+      // the non-gating CI job runs this, and never with --retries.
+      name: "quarantine",
+      testMatch: ["**/*.spec.ts"],
+      testIgnore: BROWSER_SUITE_IGNORE,
+      grep: QUARANTINED,
+      use: {
+        browserName: "chromium",
+        viewport: { width: 1280, height: 720 },
+      },
+    },
+    {
       name: "soak",
+      grepInvert: QUARANTINED,
       testMatch: ["**/soak.spec.ts", "**/soak-collab.spec.ts"],
       use: { browserName: "chromium" },
       timeout: 2_400_000,
     },
     {
       name: "yjs-soak",
+      grepInvert: QUARANTINED,
       testMatch: ["**/yjs-soak/**"],
       use: { browserName: "chromium" },
       timeout: 900_000,

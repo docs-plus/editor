@@ -1,5 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
+import { QUARANTINE_TAG } from "./tests/quarantine";
+
 /**
  * The `electron` project (desktop architecture §11; test and release
  * strategy L4): Playwright `_electron` drives the packaged app.
@@ -13,6 +15,9 @@ import { defineConfig } from "@playwright/test";
  */
 export default defineConfig({
   testDir: "tests/electron",
+  // Flake quarantine (tests/TESTING.md): run a quarantined Electron spec by
+  // hand with `--grep @quarantine --grep-invert '^$'`.
+  grepInvert: new RegExp(QUARANTINE_TAG),
   timeout: 120_000,
   workers: 1,
   fullyParallel: false,
