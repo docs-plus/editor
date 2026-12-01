@@ -20,6 +20,7 @@ import {
 import { FindLoader } from "@/components/find/find-loader";
 import { PageFrame } from "@/components/prefs/page-frame";
 import { OfflineBanner } from "@/components/pwa/offline-banner";
+import { provideOfflineCopies } from "@/components/settings/web/offline-copies";
 import { ShortcutSheetLoader } from "@/components/shortcut-sheet/shortcut-sheet-loader";
 import { TabBar } from "@/components/tab-bar";
 import { SandboxPlaceChip } from "@/components/tab-bar/sandbox-place-chip";
@@ -29,12 +30,14 @@ import { trackEvent } from "@/lib/analytics";
 import {
   acquireCollabSession,
   hasUnsyncedCollabChanges,
+  liveSessionNames,
   releaseCollabSession,
   subscribeUnsyncedChanges,
 } from "@/lib/collab-session";
 import { pseudoLocaleAsked } from "@/lib/i18n/pseudo-request";
 import { t } from "@/lib/i18n/t-core";
 import { type SandboxCopy, setSandboxPlace } from "@/lib/library/sandbox-place";
+import { clearOfflineData, OFFLINE_CACHE_ENABLED } from "@/lib/offline";
 
 /**
  * Dev and CI only (languages design §3.12): `?lang=en-XA` or `?lang=ar-XB`
@@ -192,6 +195,15 @@ export function EditorApp({ intro }: EditorAppProps) {
 
   useEffect(() => {
     void loadDocumentEditor();
+  }, []);
+
+  // Settings › Privacy's Offline copies (W13) are the sandbox's own.
+  useEffect(() => {
+    provideOfflineCopies({
+      enabled: OFFLINE_CACHE_ENABLED,
+      clear: () => clearOfflineData(liveSessionNames()),
+    });
+    return () => provideOfflineCopies(null);
   }, []);
 
   // W5's place, Public: the strip's chip, and on phones the Aa sheet's

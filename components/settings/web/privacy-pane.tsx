@@ -20,11 +20,9 @@ import {
   saveConsent,
 } from "@/lib/analytics";
 import { GA_MEASUREMENT_ID } from "@/lib/analytics-config";
-// Already loaded: the dialog opens only from an editor tab.
-import { liveSessionNames } from "@/lib/collab-session";
-import { clearOfflineData, OFFLINE_CACHE_ENABLED } from "@/lib/offline";
 
 import { SettingRow, SettingSwitch } from "../controls";
+import { type OfflineCopies, offlineCopies } from "./offline-copies";
 
 export const DELETE_CONFIRM_TEXT =
   "Delete the offline copies in this browser? Documents open in this tab keep their copy, and other open tabs save theirs again. Edits made offline in documents that aren't open right now are lost.";
@@ -83,7 +81,7 @@ const DELETE_STATUS_TEXT: Partial<Record<DeleteStatus, string>> = {
     "Couldn't delete them. Clear this site's data in your browser settings.",
 };
 
-function OfflineCopiesRow() {
+function OfflineCopiesRow({ copies }: { copies: OfflineCopies }) {
   const [status, setStatus] = useState<DeleteStatus>("idle");
 
   const onDelete = async () => {
@@ -91,7 +89,7 @@ function OfflineCopiesRow() {
     try {
       // Same rule as `prune`'s `keep` argument: this tab's open documents
       // keep their copy; other tabs save theirs again when told.
-      await clearOfflineData(liveSessionNames());
+      await copies.clear();
       setStatus("deleted");
     } catch {
       setStatus("failed");
@@ -104,7 +102,7 @@ function OfflineCopiesRow() {
       hint="Documents you open are kept in this browser for 14 days so they work offline."
     >
       {({ hintId }) =>
-        !OFFLINE_CACHE_ENABLED ? (
+        !copies.enabled ? (
           <p className="st-status">
             Offline copies are turned off on this site.
           </p>
@@ -161,10 +159,12 @@ function OfflineCopiesRow() {
 }
 
 export function PrivacyPane() {
+  // The sandbox's own (`offline-copies.ts`); the web library has none.
+  const copies = offlineCopies();
   return (
     <>
       <UsageStatsRow />
-      <OfflineCopiesRow />
+      {copies ? <OfflineCopiesRow copies={copies} /> : null}
       <p className="st-hint">
         <NewTabPrivacyLink className="wst-link">
           Privacy policy
