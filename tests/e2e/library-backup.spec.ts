@@ -131,4 +131,35 @@ test.describe("library backups", () => {
     await sidebar(page).getByRole("button", { name: "Recent" }).click();
     await expect(page.locator(".lw-storage-card")).toHaveCount(0);
   });
+
+  test("Export all from the delete dialog closes it and shows the export", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      Reflect.deleteProperty(window, "showSaveFilePicker");
+    });
+    await openLibrary(page);
+    await newDocument(page, "Keep this");
+    await page.getByTestId("browser-chip").click();
+    await page
+      .locator(".lw-storage-card")
+      .getByRole("button", { name: "Delete my library from this browser…" })
+      .click();
+    const download = page.waitForEvent("download");
+    await page
+      .getByTestId("delete-library")
+      .getByRole("button", { name: "Export all…" })
+      .click();
+    await expect(page.getByTestId("delete-library")).toHaveCount(0);
+    await download;
+    await expect(page.locator('[data-export="done"]')).toContainText(
+      "Exported 1 document.",
+    );
+    // Nothing was deleted.
+    await expect(
+      page
+        .getByRole("tree", { name: "Library" })
+        .getByRole("treeitem", { name: "Keep this" }),
+    ).toBeVisible();
+  });
 });

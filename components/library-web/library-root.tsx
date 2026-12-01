@@ -75,6 +75,7 @@ import { isMac } from "@/lib/shortcuts";
 
 import {
   ExportPill,
+  prefetchExport,
   ReminderPill,
   useBackupReminder,
   useExportAll,
@@ -500,8 +501,13 @@ function Shell({
     library.db,
     snapshot.items.length,
     openCard,
-    view.kind !== "doc",
+    // Never over a document being written or a dialog that's open.
+    view.kind !== "doc" && !deleteOpen,
   );
+  // The export loads before its click (§6.1, the save picker's gesture).
+  useEffect(() => {
+    if (cardOpen || deleteOpen) prefetchExport();
+  }, [cardOpen, deleteOpen]);
   // From the first document on, the eviction marker names this library.
   const held = snapshot.items.length + snapshot.trashCount;
   const { noteDocuments } = storage;
@@ -680,7 +686,13 @@ function Shell({
           }}
           documentCount={snapshot.items.length + snapshot.trashCount}
           onDelete={onDeleteLibrary}
-          onExportAll={() => void exporter.start()}
+          // Export first, then decide: the dialog makes way for the pill,
+          // and Delete waits while an export runs.
+          onExportAll={() => {
+            setDeleteOpen(false);
+            void exporter.start();
+          }}
+          exporting={exporter.status.kind === "running"}
         />
       ) : null}
     </div>

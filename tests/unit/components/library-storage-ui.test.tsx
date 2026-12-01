@@ -11,6 +11,7 @@ import { createRoot, type Root } from "react-dom/client";
 
 import {
   DELETE_FAILED_TEXT,
+  DELETE_WAITS_FOR_EXPORT_TEXT,
   DeleteLibraryDialog,
   type DeleteLibraryResult,
 } from "@/components/library/delete-library-dialog";
@@ -138,6 +139,24 @@ describe("Delete my library dialog", () => {
     expect(button("Cancel").disabled).toBe(true);
     await act(async () => finish("failed"));
     expect(document.body.textContent).toContain(DELETE_FAILED_TEXT);
+  });
+
+  it("keeps Delete everything disabled while an export runs", async () => {
+    render(
+      <DeleteLibraryDialog
+        open
+        onOpenChange={() => {}}
+        documentCount={2}
+        onExportAll={() => {}}
+        exporting
+        onDelete={async () => "deleted"}
+      />,
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2050));
+    });
+    expect(button("Delete everything").disabled).toBe(true);
+    expect(document.body.textContent).toContain(DELETE_WAITS_FOR_EXPORT_TEXT);
   });
 
   it("offers Export all only when the host can export", () => {
