@@ -14,6 +14,12 @@ import {
   restoreShare,
   takeDownShare,
 } from "../lib/sharing/share-admin";
+import {
+  blockAssetEverywhere,
+  copyShareAssetFiles,
+  HASH_LOG_PREFIX,
+  listShareAssets,
+} from "../lib/sharing/share-admin-assets";
 import { isShareId } from "../lib/sharing/share-name";
 import { getSqliteDbPath } from "../lib/sqlite-db-path";
 import { openSqlite } from "../lib/sqlite-open";
@@ -28,6 +34,11 @@ import { openSqlite } from "../lib/sqlite-open";
  *   bun scripts/share-admin.ts end <share-id> --reason removed [--preserve]
  *   bun scripts/share-admin.ts restore <share-id>
  *   bun scripts/share-admin.ts dismiss <report-id>
+ *   bun scripts/share-admin.ts assets <share-id> [--out DIR] [--json]
+ *   bun scripts/share-admin.ts block-asset <hex> --reason TEXT
+ *
+ * Images (S-A2) live in `<dirname DB_PATH>/assets/`; `export`, `end
+ * --preserve` and `restore` carry them along.
  *
  * See docs/operations/share-takedown-runbook.md.
  */
@@ -40,7 +51,12 @@ export const SHARE_ADMIN_USAGE = `Usage: bun scripts/share-admin.ts <command>
                                               take a share down; --preserve keeps a copy in quarantine/
   restore <share-id>                          undo a takedown from its quarantine copy
   dismiss <report-id>                         close a report without action
+  assets <share-id> [--out DIR] [--json]      a share's images; --out writes the files for review
+  block-asset <hex> --reason TEXT             block an image everywhere and delete its bytes
 `;
+
+/** A block reason: short, one line, printable. */
+const BLOCK_REASON_MAX = 200;
 
 /**
  * Document text and reports are written by strangers: control characters
@@ -50,8 +66,8 @@ export const SHARE_ADMIN_USAGE = `Usage: bun scripts/share-admin.ts <command>
 export function terminalSafe(text: string): string {
   return text.replace(
     // biome-ignore lint/suspicious/noControlCharactersInRegex: replacing them is the point
-    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g,
-    "�",
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+    "\ufffd",
   );
 }
 
@@ -84,6 +100,7 @@ export function runShareAdmin(
     },
   });
   const [command, target] = positionals;
+  const assetsDir = path.join(baseDir, "assets");
   const print = (line: string) => io.out(terminalSafe(line));
   const shareId = target ?? "";
   const needShare = () => {
@@ -169,7 +186,7 @@ export function runShareAdmin(
       const dir = values.out
         ? path.resolve(values.out)
         : exportDir(baseDir, shareId, new Date(nowMs));
-      const written = exportShare(db, shareId, dir);
+      const written = exportShare(db, shareId, dir, assetsDir);
       if (!written) {
         io.err("No such share.");
         return 1;
@@ -191,6 +208,7 @@ export function runShareAdmin(
         shareId,
         {
           preserveDir: values.preserve ? quarantineDir(baseDir, shareId) : null,
+          assetsDir,
         },
         nowMs,
       );
@@ -209,7 +227,7 @@ export function runShareAdmin(
         preserved: result.preservedAt !== null,
       });
       print(
-        `Removed. ${result.reportsActioned} report(s) marked actioned. Live connections close within a few seconds.`,
+        `Removed. ${result.reportsActioned} report(s) marked actioned, ${result.assetsDeleted} image file(s) deleted. Live connections close within a few seconds.`,
       );
       if (result.preservedAt) print(`Evidence kept in ${result.preservedAt}`);
       return 0;
@@ -220,12 +238,14 @@ export function runShareAdmin(
         db,
         shareId,
         quarantineDir(baseDir, shareId),
-        nowMs,
+        { assetsDir, nowMs },
       );
       switch (result.kind) {
         case "restored":
           logAbuseEvent("share_restored_by_operator", { share_id: shareId });
-          print("Restored. Its links work again.");
+          print(
+            `Restored with ${result.assetsLinked} image(s)${result.assetsBlocked ? ` (${result.assetsBlocked} blocked image(s) left out)` : ""}. Its links work again.`,
+          );
           return 0;
         case "missing":
           io.err("No such share.");
@@ -254,6 +274,76 @@ export function runShareAdmin(
         return 1;
       }
       print(`Report #${id} dismissed.`);
+      return 0;
+    }
+    case "assets": {
+      if (!needShare()) return 2;
+      const listing = listShareAssets(db, shareId, assetsDir);
+      if (values.json) {
+        print(JSON.stringify(listing, null, 2));
+      } else {
+        if (listing.length === 0) print("No images.");
+        for (const asset of listing) {
+          print(
+            [
+              asset.hash,
+              asset.mime ?? "unknown",
+              `${asset.size} bytes`,
+              asset.width && asset.height
+                ? `${asset.width}×${asset.height}`
+                : "",
+              iso(asset.uploaded_at),
+              asset.blocked ? "BLOCKED" : "",
+              asset.on_disk ? "" : "no file",
+            ]
+              .filter(Boolean)
+              .join("  "),
+          );
+        }
+      }
+      if (values.out) {
+        // Whether and how reported images may be viewed is a legal
+        // question (image store Q3): the files are written only on request.
+        const dir = path.resolve(values.out);
+        const copied = copyShareAssetFiles(db, shareId, assetsDir, dir);
+        logAbuseEvent("share_assets_exported_by_operator", {
+          share_id: shareId,
+          files: copied,
+        });
+        print(`Wrote ${copied} file(s) to ${path.join(dir, "assets")}`);
+      }
+      return 0;
+    }
+    case "block-asset": {
+      const hex = (target ?? "").toLowerCase();
+      const reason = values.reason?.trim() ?? "";
+      if (
+        !reason ||
+        reason.length > BLOCK_REASON_MAX ||
+        reason !== terminalSafe(reason)
+      ) {
+        io.err(
+          `block-asset needs --reason: one line of at most ${BLOCK_REASON_MAX} characters.`,
+        );
+        return 2;
+      }
+      const result = blockAssetEverywhere(db, hex, reason, assetsDir, nowMs);
+      if (result.kind === "invalid") {
+        io.err("block-asset needs a 64-character hex SHA-256 (from assets).");
+        return 2;
+      }
+      if (result.kind === "no-asset-tables") {
+        io.err("This database has no share images.");
+        return 1;
+      }
+      // The full hash of a reported image is evidence: logs keep a prefix.
+      logAbuseEvent("share_asset_blocked_by_operator", {
+        hash: hex.slice(0, HASH_LOG_PREFIX),
+        shares: result.shares,
+      });
+      print(
+        `Blocked. ${result.shares} share(s) now show it as removed; ${result.fileDeleted ? "its file was deleted" : "no file was on disk"}. Uploads of these bytes are refused (451).`,
+      );
       return 0;
     }
     default:

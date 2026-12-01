@@ -10,6 +10,12 @@ import path from "node:path";
 
 import * as Y from "yjs";
 
+import {
+  copyShareAssetFiles,
+  deleteUnlinkedAssets,
+  restoreShareAssets,
+  shareAssetHashes,
+} from "@/lib/sharing/share-admin-assets";
 import { shareDocumentName } from "@/lib/sharing/share-name";
 import {
   actionShareReports,
@@ -178,6 +184,8 @@ export function exportShare(
   db: Database,
   shareId: string,
   dir: string,
+  /** The asset store (`dirname(DB_PATH)/assets`); its files join the export. */
+  assetsDir?: string,
 ): string | null {
   const inspection = inspectShare(db, shareId);
   if (!inspection) return null;
@@ -205,6 +213,7 @@ export function exportShare(
     path.join(dir, SHARE_EXPORT_FILES.reports),
     `${JSON.stringify(inspection.reports, null, 2)}\n`,
   );
+  if (assetsDir) copyShareAssetFiles(db, shareId, assetsDir, dir);
   return dir;
 }
 
@@ -224,7 +233,13 @@ export function exportDir(
 }
 
 export type TakedownResult =
-  | { kind: "ended"; preservedAt: string | null; reportsActioned: number }
+  | {
+      kind: "ended";
+      preservedAt: string | null;
+      reportsActioned: number;
+      /** Image files deleted from the serving path (no other share links them). */
+      assetsDeleted: number;
+    }
   | {
       kind: "already-ended";
       reason: string | null;
@@ -236,12 +251,18 @@ export type TakedownResult =
  * Takes a share down: with `preserveDir`, first writes its evidence there
  * (and stops if that fails), then ends it as `removed`, which deletes the
  * stored document and tombstones its name, and marks its open reports
- * `actioned`. The Hocus process closes live connections on its next poll.
+ * `actioned`. With `assetsDir`, its images go too (S-A2): copied into the
+ * evidence first when preserving, then deleted from the serving path
+ * unless another share links the same bytes. The Hocus process closes
+ * live connections on its next poll.
  */
 export function takeDownShare(
   db: Database,
   shareId: string,
-  { preserveDir = null }: { preserveDir?: string | null } = {},
+  {
+    preserveDir = null,
+    assetsDir,
+  }: { preserveDir?: string | null; assetsDir?: string } = {},
   nowMs: number = Date.now(),
 ): TakedownResult {
   const share = getShare(db, shareId);
@@ -255,18 +276,21 @@ export function takeDownShare(
   });
   if (share.status === "ended") return alreadyEnded();
   const preservedAt = preserveDir
-    ? exportShare(db, shareId, preserveDir)
+    ? exportShare(db, shareId, preserveDir, assetsDir)
     : null;
+  // Read before ending: ending drops the share's links.
+  const hashes = shareAssetHashes(db, shareId);
   if (!endShare(db, shareId, "removed", nowMs)) return alreadyEnded();
   return {
     kind: "ended",
     preservedAt,
     reportsActioned: actionShareReports(db, shareId, nowMs),
+    assetsDeleted: assetsDir ? deleteUnlinkedAssets(db, hashes, assetsDir) : 0,
   };
 }
 
 export type RestoreResult =
-  | { kind: "restored" }
+  | { kind: "restored"; assetsLinked: number; assetsBlocked: number }
   | { kind: "missing" }
   | { kind: "not-removed"; status: ShareRow["status"]; reason: string | null }
   | { kind: "no-preserved-copy"; expected: string };
@@ -277,12 +301,17 @@ export type RestoreResult =
  * the stored document, lifts the tombstone and reopens the share as
  * `committed` with its old tokens, so its existing links work again. Its
  * expiry clock restarts now. Shares ended any other way never come back.
+ * With `assetsDir`, its preserved images come back too, except blocked
+ * ones.
  */
 export function restoreShare(
   db: Database,
   shareId: string,
   preserveDir: string,
-  nowMs: number = Date.now(),
+  {
+    assetsDir,
+    nowMs = Date.now(),
+  }: { assetsDir?: string; nowMs?: number } = {},
 ): RestoreResult {
   const share = getShare(db, shareId);
   if (!share) return { kind: "missing" };
@@ -293,27 +322,41 @@ export function restoreShare(
       reason: share.ended_reason,
     };
   }
-  const stateFile = path.join(preserveDir, SHARE_EXPORT_FILES.state);
-  if (!existsSync(stateFile)) {
-    return { kind: "no-preserved-copy", expected: stateFile };
+  // `share.json` marks a preserved copy; a share that never stored its
+  // document has no `document.ystate` and comes back empty.
+  const marker = path.join(preserveDir, SHARE_EXPORT_FILES.share);
+  if (!existsSync(marker)) {
+    return { kind: "no-preserved-copy", expected: marker };
   }
-  const state = new Uint8Array(readFileSync(stateFile));
+  const stateFile = path.join(preserveDir, SHARE_EXPORT_FILES.state);
+  const state = existsSync(stateFile)
+    ? new Uint8Array(readFileSync(stateFile))
+    : null;
   // Refuses a file that isn't a Yjs update before touching the database.
-  Y.applyUpdate(new Y.Doc(), state);
+  if (state) Y.applyUpdate(new Y.Doc(), state);
   const name = shareDocumentName(shareId);
   db.transaction(() => {
-    db.prepare(
-      `INSERT INTO "documents" ("name", "data") VALUES (?, ?)
-       ON CONFLICT(name) DO UPDATE SET data = excluded.data`,
-    ).run(name, state);
+    if (state) {
+      db.prepare(
+        `INSERT INTO "documents" ("name", "data") VALUES (?, ?)
+         ON CONFLICT(name) DO UPDATE SET data = excluded.data`,
+      ).run(name, state);
+    }
     db.prepare("DELETE FROM document_tombstones WHERE name = ?").run(name);
     db.prepare(
       `UPDATE shares SET status = 'committed', ended_reason = NULL,
          ended_at = NULL, last_edit_at = ?, size_bytes = ?
        WHERE share_id = ?`,
-    ).run(nowMs, state.byteLength, shareId);
+    ).run(nowMs, state?.byteLength ?? 0, shareId);
   })();
-  return { kind: "restored" };
+  const assets = assetsDir
+    ? restoreShareAssets(db, shareId, preserveDir, assetsDir, nowMs)
+    : { linked: 0, skippedBlocked: 0 };
+  return {
+    kind: "restored",
+    assetsLinked: assets.linked,
+    assetsBlocked: assets.skippedBlocked,
+  };
 }
 
 export function dismissReport(
