@@ -52,6 +52,8 @@ const BASE = "http://hocus.test";
 const IP = "203.0.113.30";
 const ORIGIN = "https://my.tiny.docs.plus";
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** When a test blocks a hash: any fixed time (no clock is measured here). */
+const BLOCKED_AT = Date.UTC(2026, 11, 1);
 
 const INFO: ServerInfo = {
   apiVersion: 1,
@@ -543,7 +545,7 @@ describe("PUT …/assets/:hex", () => {
     const api = http();
     const { shareId, secrets } = await newShare(api);
     const bytes = pngBytes(7, 7);
-    blockAsset(db, hexOf(bytes), "test", Date.now());
+    blockAsset(db, hexOf(bytes), "test", BLOCKED_AT);
     await expectError(
       await put(api, shareId, bytes, secrets.authEdit),
       "asset_blocked",
@@ -694,7 +696,7 @@ describe("PUT …/assets/:hex", () => {
                 `/api/shares/${shareId}/view-only`,
                 secrets.ownerToken,
               );
-      expect(changed.status).toBeLessThan(300);
+      expect(changed.ok).toBe(true);
       held.release();
       await expectError(await held.response, expected);
     }
@@ -805,7 +807,7 @@ describe("GET …/assets/:hex", () => {
 
   it("a blocked image is gone (410 removed) for the share that had it", async () => {
     const { api, shareId, secrets, hex } = await stored();
-    blockAsset(db, hex, "test", Date.now());
+    blockAsset(db, hex, "test", BLOCKED_AT);
     await expectError(
       await get(api, shareId, hex, secrets.authView),
       "removed",
@@ -895,7 +897,7 @@ describe("no existence oracle across shares (§4.3)", () => {
     const hex = hexOf(bytes);
     await put(api, shareId, bytes, secrets.authEdit);
     await put(api, shareId, pngBytes(4, 4), secrets.authEdit);
-    blockAsset(db, hexOf(pngBytes(5, 5)), "t", Date.now());
+    blockAsset(db, hexOf(pngBytes(5, 5)), "t", BLOCKED_AT);
     await put(api, shareId, pngBytes(5, 5), secrets.authEdit);
     const all = logs.join("\n");
     expect(all).toContain(hex.slice(0, 8));
