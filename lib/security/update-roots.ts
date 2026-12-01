@@ -12,7 +12,10 @@ import * as Y from "yjs";
  * Yjs will discard it; `undefined`: not known yet, its origin is in
  * neither the update nor the server's document), whether it sits directly
  * in that root rather than inside a nested type, and for a direct child its
- * map key (`null` in a list, `undefined` when not known).
+ * map key: `null` in a list or inside a nested type (an element's
+ * attributes are map entries of the element, never of a root), and
+ * `undefined` only when the item could still be a root map's direct value
+ * (its chain ended unknown without crossing a nesting hop).
  *
  * An overwrite of a map key encodes an origin instead of a parent and key,
  * so its key is the origin's, read from the update or the server.
@@ -29,6 +32,12 @@ const PLACEMENT_UNKNOWN: Placement = {
   key: undefined,
 };
 const PLACEMENT_NOWHERE: Placement = { root: null, top: false, key: null };
+/** Inside a type whose item isn't known yet: never a root's direct value. */
+const PLACEMENT_NESTED_UNKNOWN: Placement = {
+  root: undefined,
+  top: false,
+  key: null,
+};
 
 /** The decoded delete set of an update. */
 export type UpdateDeleteSet = ReturnType<typeof Y.decodeUpdate>["ds"];
@@ -113,12 +122,13 @@ export function createRootResolver(
    * inside the type that item `id` holds, from the server's document.
    */
   function placeInDocument(id: Y.ID, inside: boolean): Placement {
-    if (!document) return PLACEMENT_UNKNOWN;
+    const unknown = inside ? PLACEMENT_NESTED_UNKNOWN : PLACEMENT_UNKNOWN;
+    if (!document) return unknown;
     let found: Y.AbstractStruct;
     try {
       found = Y.getItem(document.store, id);
     } catch {
-      return PLACEMENT_UNKNOWN;
+      return unknown;
     }
     // Yjs discards an item whose origin or parent was garbage collected.
     if (!(found instanceof Y.Item)) return PLACEMENT_NOWHERE;
@@ -188,9 +198,11 @@ export function createRootResolver(
     }
     for (const visited of segment) memo.set(visited, placement);
     if (segments.length > 0) {
+      // Items that crossed a nesting hop are inside a type, whatever the
+      // holder's root turns out to be.
       const nested: Placement =
         placement.root === undefined
-          ? PLACEMENT_UNKNOWN
+          ? PLACEMENT_NESTED_UNKNOWN
           : { root: placement.root, top: false, key: null };
       for (const held of segments)
         for (const visited of held) memo.set(visited, nested);

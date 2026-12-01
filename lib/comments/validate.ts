@@ -46,13 +46,23 @@ export type CommentChanges = {
   /** Items placed in `comments`, with their placement. */
   writes: { item: Y.Item; placement: Placement }[];
   /**
-   * Items whose root isn't known yet (Yjs holds them pending) and whose
-   * content could be a `comments` value. In a document that holds comments
-   * they fail closed with `comments_unresolved`: once their origin arrives
-   * they would integrate unchecked, overwriting the origin's key. An honest
-   * client gets here only by racing its own offline edits (it edited a
-   * comment it made offline before its sync step 2 landed), so the client
-   * reconnects after a short backoff and its next step 2 carries both.
+   * Items whose root isn't known yet (Yjs holds them pending) that could be
+   * a root map's direct value: an overwrite (it encodes only an origin)
+   * whose origin is in neither the update nor the server's document, with
+   * content that isn't the editor's own text, marks, elements or deletions.
+   * In a document that holds comments they fail closed with
+   * `comments_unresolved` (4425): once their origin arrives they would
+   * integrate over its key unchecked. Items inside a type (an element's
+   * attributes, set on a new element or one the server lacks) are never
+   * counted.
+   *
+   * An honest client gets here only when an update overwrites a value the
+   * server hasn't received yet, before the update carrying it lands:
+   * editing a comment made offline, or **changing** an attribute (heading
+   * level, alignment, `dir`, a task's check) of an element the server
+   * doesn't have yet, typically right after a resume or a dropped update.
+   * The client reconnects after a short backoff and its next sync step 2
+   * carries both.
    */
   unresolvedValues: number;
   /** Keys of `comments` entries the delete set newly deletes. */
@@ -91,7 +101,13 @@ export function noteCommentItem(
 ): void {
   if (placement.root === COMMENTS_ROOT)
     changes.writes.push({ item, placement });
-  else if (placement.root === undefined && !isEditorContent(item.content))
+  // Only an item that could still be a root map's direct value: anything
+  // reached through a nesting hop (an element's attributes) never is.
+  else if (
+    placement.root === undefined &&
+    placement.key === undefined &&
+    !isEditorContent(item.content)
+  )
     changes.unresolvedValues += 1;
 }
 
