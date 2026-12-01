@@ -1182,7 +1182,7 @@ mechanics (it writes `-chromium-darwin` images).
 Test strategy §1.9, Q11. `tests/fixtures/libraries/<format>-<release>/`
 holds one small desktop library per `format_version`, named after the
 release that shipped that format, or `unreleased`: `1-unreleased` (no tag
-shipped format 1), `2-v0.3.0`, `3-unreleased`. Each holds:
+shipped format 1), `2-v0.3.0`, `3-unreleased`, `4-unreleased`. Each holds:
 
 - 20 documents (one trashed, one pinned), three folders (one nested),
   tags (`Café` and `cafe`, which format 2 merges), one comment thread and
