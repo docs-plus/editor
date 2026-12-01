@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, it } from "bun:test";
 
-import { act } from "react";
+import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 import {
@@ -198,13 +198,17 @@ describe("Storage card", () => {
   });
 });
 
-let health: StorageHealth | null = null;
+/** The hook's latest value, kept by `Probe` (a ref, never a reassigned global). */
+const latest: { health: StorageHealth | null } = { health: null };
 function Probe() {
-  health = useStorageHealth();
+  const value = useStorageHealth();
+  useEffect(() => {
+    latest.health = value;
+  });
   return (
     <p
-      data-failing={health.failing ?? ""}
-      data-removed={String(health.removed)}
+      data-failing={value.failing ?? ""}
+      data-removed={String(value.removed)}
     />
   );
 }
@@ -217,13 +221,13 @@ describe("storage health", () => {
     const container = render(<Probe />);
     const p = () => container.querySelector("p") as HTMLElement;
     act(() =>
-      health?.onHealth("a", {
+      latest.health?.onHealth("a", {
         failing: new DocStoreError("quota_exceeded"),
         behind: false,
       }),
     );
     expect(p().dataset.failing).toBe("quota_exceeded");
-    act(() => health?.onHealth("a", { failing: null, behind: false }));
+    act(() => latest.health?.onHealth("a", { failing: null, behind: false }));
     expect(p().dataset.failing).toBe("");
   });
 
@@ -234,11 +238,11 @@ describe("storage health", () => {
     localStorage.setItem(EVICTION_MARKER_KEY, "old-library");
     const container = render(<Probe />);
     const p = () => container.querySelector("p") as HTMLElement;
-    act(() => health?.checkMarker("new-library"));
+    act(() => latest.health?.checkMarker("new-library"));
     expect(p().dataset.removed).toBe("true");
     // Not overwritten until the person chooses.
     expect(localStorage.getItem(EVICTION_MARKER_KEY)).toBe("old-library");
-    act(() => health?.startEmpty());
+    act(() => latest.health?.startEmpty());
     expect(p().dataset.removed).toBe("false");
     expect(localStorage.getItem(EVICTION_MARKER_KEY)).toBe("new-library");
   });
@@ -248,7 +252,7 @@ describe("storage health", () => {
       estimate: async () => ({ usage: 0, quota: 10 * 1024 ** 3 }),
     });
     render(<Probe />);
-    act(() => health?.checkMarker("lib-1"));
+    act(() => latest.health?.checkMarker("lib-1"));
     expect(localStorage.getItem(EVICTION_MARKER_KEY)).toBe("lib-1");
   });
 });
