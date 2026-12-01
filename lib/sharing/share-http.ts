@@ -107,11 +107,21 @@ export type ShareHttpLimits = {
   /** Lowest and highest client schema a share may be created with. */
   minSchema: number;
   maxSchema: number;
-  /** Abuse reports per address per hour, per hour overall, and open per share. */
-  reportsPerHourPerIp: number;
-  reportsPerHour: number;
-  reportsPerShare: number;
+  /**
+   * Abuse reports per address per hour, per hour overall, and open per
+   * share; `SHARE_REPORT_DEFAULTS` when absent.
+   */
+  reportsPerHourPerIp?: number;
+  reportsPerHour?: number;
+  reportsPerShare?: number;
 };
+
+/** The report limits' defaults (`SHARE_REPORT_*` in `share-config`). */
+export const SHARE_REPORT_DEFAULTS = {
+  reportsPerHourPerIp: 5,
+  reportsPerHour: 100,
+  reportsPerShare: 20,
+} as const;
 
 export type ShareHttpOptions = {
   auth: ShareAuthContext;
@@ -342,9 +352,15 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
     windowMs: HOUR_MS,
     now,
   });
-  const reportsPerIp = addressLimiter(limits.reportsPerHourPerIp, HOUR_MS);
+  const reportLimits = {
+    perIp:
+      limits.reportsPerHourPerIp ?? SHARE_REPORT_DEFAULTS.reportsPerHourPerIp,
+    perHour: limits.reportsPerHour ?? SHARE_REPORT_DEFAULTS.reportsPerHour,
+    perShare: limits.reportsPerShare ?? SHARE_REPORT_DEFAULTS.reportsPerShare,
+  };
+  const reportsPerIp = addressLimiter(reportLimits.perIp, HOUR_MS);
   const reportsGlobal = createSlidingWindowLimiter({
-    limit: limits.reportsPerHour,
+    limit: reportLimits.perHour,
     windowMs: HOUR_MS,
     now,
   });
@@ -683,7 +699,7 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
     const stored = withBusyRetry(() => {
       const share = getShare(db, shareId);
       if (!share || share.status === "ended") return "not_live" as const;
-      if (countOpenReports(db, shareId) >= limits.reportsPerShare) {
+      if (countOpenReports(db, shareId) >= reportLimits.perShare) {
         return "over_cap" as const;
       }
       insertShareReport(db, { shareId, reason, threadId, contact }, now());
