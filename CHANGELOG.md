@@ -9,6 +9,22 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tests: golden desktop libraries for every format (Q11)
+
+#### Added
+
+- `scripts/fixtures/make-golden-library.ts --format <n>` writes a small
+  desktop library as a release at format `n` holds one (20 documents,
+  folders, tags, one comment thread, 3 images, a `.tinydoc` export and a
+  manifest). Goldens for formats 1–3 are committed in
+  `tests/fixtures/libraries/` (about 580 KB).
+- `tests/unit/desktop/storage/golden-libraries.test.ts` opens each with
+  the current engine on every pull request: it upgrades to the current
+  format with every document, folder, tag, image and thread the manifest
+  records, no `docs` row lacks a `link_key`, and the `.tinydoc` reads back
+  unchanged. A format without a golden fails it, so format 4 (T25) adds
+  its golden with `--format 4`.
+
 ### Phones M27: tablets with a trackpad or hardware keyboard (dark)
 
 #### Added

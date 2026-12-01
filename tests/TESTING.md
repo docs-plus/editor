@@ -913,6 +913,35 @@ running. A new step in a gating workflow must be classified as setup
 (`SETUP_STEPS` in the script) or test (`TEST_STEPS` in its unit test), or
 the test fails.
 
+## Golden libraries (desktop formats)
+
+Test strategy §1.9, Q11. `tests/fixtures/libraries/<format>-<version>/`
+holds one small desktop library per `format_version` (1–3 today), made by
+`scripts/fixtures/make-golden-library.ts`:
+
+- 20 documents (one trashed, one pinned), three folders (one nested),
+  tags (`Café` and `cafe`, which format 2 merges), one comment thread and
+  3 images: inline `data:` images at format 1, `asset:` refs with their
+  files from format 2;
+- `doc.tinydoc`, one document exported as a `TINYDOC2` file;
+- `manifest.json`: the summary as written, and as the engine that made it
+  upgrades it.
+
+A golden is what a release at that format holds for a fresh library: the
+engine has always created a library at format 1 and run the steps up to its
+own, so the script writes format 1 and runs the real steps up to N only.
+
+`tests/unit/desktop/storage/golden-libraries.test.ts` (every PR) opens a
+copy of each with the current engine: it must reach `FORMAT_VERSION`,
+writable, with the manifest's documents, folders, tags, images and thread,
+every `docs.link_key` set, and the `.tinydoc` read back with the same
+content. **A new format needs its golden in the same PR**: the test fails
+for any format up to `FORMAT_VERSION` without one. Run
+`bun scripts/fixtures/make-golden-library.ts --format <n>`, then
+`bunx --bun biome check --write tests/fixtures/libraries`, and commit the
+folder (`--force` replaces one). Goldens are frozen: never regenerate an
+older format's golden to make a migration pass.
+
 ## Key Conventions
 
 - **Rich document content** — `generateLargeDocument` produces 3-5 paragraphs + mixed structured blocks per heading section by default. Pass `{ richContent: false }` for lightweight documents. Playground content includes tables, syntax-highlighted code blocks (multi-language), and highlighted text.
