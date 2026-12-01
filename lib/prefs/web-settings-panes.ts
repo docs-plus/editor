@@ -45,7 +45,6 @@ export function webSettingsOn(): boolean {
   return (
     process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
     (process.env.NODE_ENV !== "production" &&
-      typeof window !== "undefined" &&
       window.__TINYDOCY_WEB_SETTINGS === true)
   );
 }
