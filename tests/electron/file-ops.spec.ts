@@ -154,14 +154,14 @@ test("import, export with Show in Finder, and opening a backup you have", async 
   expect(trip).toBeTruthy();
   await shot(page, "files-imported");
 
-  // A mixed pick: the text file imports, the Word file is reported.
+  // A mixed pick: the text file imports, the damaged Word file is reported.
   await stubOpen(app, [txt, docx]);
   await files(page).getByRole("button", { name: "Import…" }).click();
   const report = page.getByTestId("import-report");
   await expect(report).toBeVisible({ timeout: 15_000 });
   await expect(report).toContainText("Imported 1 of 2 files.");
   await expect(report).toContainText(
-    "report.docx: Word files can't be imported yet.",
+    "report.docx: damaged, or not a Word document.",
   );
   await shot(page, "files-import-report");
   await report.getByRole("button", { name: "OK" }).click();

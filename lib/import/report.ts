@@ -127,9 +127,10 @@ export function skipMessage(file: SkippedFile): string {
     case "too_new":
       return "made with a newer TinyDocy. Update TinyDocy to import it.";
     case "corrupt":
-      return file.kind === "tinydoc"
-        ? "damaged, or not a TinyDocy document."
-        : "couldn't be read as text.";
+      if (file.kind === "tinydoc")
+        return "damaged, or not a TinyDocy document.";
+      if (file.kind === "docx") return "damaged, or not a Word document.";
+      return "couldn't be read as text.";
     default:
       return "couldn't be read.";
   }

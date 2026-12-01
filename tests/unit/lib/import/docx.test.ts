@@ -14,7 +14,7 @@ import { yDocToJSON } from "@/lib/headless/headless-schema";
 import { convertDocumentAsync } from "@/lib/import/convert-document";
 import { DOCX_ZIP_LIMITS, docxDraft, rewriteNotes } from "@/lib/import/docx";
 import { finishDraft } from "@/lib/import/finish";
-import { emptyReport, reportLines } from "@/lib/import/report";
+import { emptyReport, reportLines, skipMessage } from "@/lib/import/report";
 
 import { docxFixture } from "../../../helpers/docx-fixture";
 
@@ -139,6 +139,12 @@ test("finished: the fragment is spliced after the title; Word images go through 
   expect(finished.title).toBe("Quarterly report");
   expect(json.content?.[0].content?.[0].text).toBe("Quarterly report");
   expect(json.content?.[2].attrs?.src).toBe("data:image/webp;base64,BBBB");
+});
+
+test("a damaged Word file says so", () => {
+  expect(
+    skipMessage({ path: "a.docx", kind: "docx", reason: "corrupt", size: 2 }),
+  ).toBe("damaged, or not a Word document.");
 });
 
 test("the report counts Word comments", () => {
