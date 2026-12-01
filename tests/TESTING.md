@@ -234,6 +234,11 @@ The §9 decisions and copy: main-area state order (off, unavailable, documents, 
 - **Components** (`tests/unit/components/library-backup-ui.test.tsx`): the export pill (progress as a `progressbar` with Cancel, done as a status, failed as an alert, nothing when idle), the reminder hook on fake-indexeddb (due with the card's copy, hidden by a snooze, quiet for an unchanged library), and the first-run nudge (once at 3 documents, one of two tabs).
 - **e2e** (`tests/e2e/library-backup.spec.ts`, `chromium`, `NEXT_PUBLIC_LIBRARY=1`): Export all from the storage card downloads `TinyDocy backup <date>.zip`, read back with the hostile-zip reader (`library.json` first, the document's `.tinydoc` and `.md`); the reminder pill on a month-old library opens the card, and Remind me in a week hides it; the nudge waits for a list view, opens once and not again after a reload.
 
+### Web library backup folder (W8)
+
+- **Unit** (`tests/unit/lib/platform/web/library/backup-folder.test.ts`, an in-memory folder handle on fake-indexeddb): choosing a folder writes `.tinydocy-backup.json` and remembers it; another library's (or an unreadable) marker is refused; a cancelled picker changes nothing; `prompt` needs Reconnect, and a mirror without permission writes nothing; the first mirror writes everything (and records a full backup), the next only the changed document plus `library.json`, images once; only the maintenance tab mirrors; a failed write marks the folder failing until a mirror works; the record round-trips through `meta`.
+- **e2e** (`tests/e2e/library-backup-folder.spec.ts`, `chromium`, `NEXT_PUBLIC_LIBRARY=1`; the picker returns an OPFS folder): Back up to a folder… mirrors `library.json` and the document's `.tinydoc` and `.md`, and stays connected after a reload; another library's folder is refused with the §6.3 copy; after a permission reset the chip says "Reconnect backups" and Reconnect resumes (desktop and 390 px, light and dark); no picker, no button. `FOLDER_SHOTS_DIR=<dir>` saves the design-review screenshots.
+
 ### Desktop image store (`tests/unit/desktop/storage/`, P2.6b)
 
 The engine's `assets/` files and `blobs`/`doc_blobs` rows on `bun:sqlite` with real files (image store spec §3.2, §3.4):
