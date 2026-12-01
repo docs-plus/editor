@@ -59,6 +59,20 @@ const STOP_SYNC_CLOSE_REASONS: ReadonlySet<string> = new Set([
   SCHEMA_REJECTED_REASON,
 ]);
 
+/**
+ * Comment refusals that are transient for an honest client (comments
+ * design §7.3–§7.4): an edit raced its own offline comments, or it posted
+ * faster than the server's rate. Retried on their own at most
+ * {@link COMMENT_RETRY_TRIES} times, counted across syncs (the refusal
+ * comes right after each sync), then paused until the person retries.
+ * Six dials in about 30 s stay well under Throttle's 15 a minute.
+ */
+export const COMMENT_RETRY_CLOSE_REASONS: ReadonlySet<string> = new Set([
+  "comments_unresolved",
+  "comment_rate",
+]);
+export const COMMENT_RETRY_TRIES = 5;
+
 /** Synced this long without a close, the reconnect backoff starts over. */
 export const STABLE_SYNC_MS = 30_000;
 
@@ -69,6 +83,8 @@ export type ShareConnection =
   | { kind: "retrying"; reason: string; retryInMs: number }
   | { kind: "ended"; reason: ShareEndReason }
   | { kind: "outdated" }
+  /** A comment refusal still there after its retries: waits for `retry()`. */
+  | { kind: "paused"; reason: string }
   /**
    * Stopped for good: a refusal this build doesn't know, or a close the
    * server would repeat (`document_too_large`, `schema_rejected`).
@@ -117,6 +133,8 @@ export type ShareSession = {
   docId: string;
   getConnection(): ShareConnection;
   subscribe(listener: () => void): () => void;
+  /** The person's Retry after a pause: reconnects with a fresh count. */
+  retry(): void;
   destroy(): void;
 };
 
@@ -136,6 +154,8 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
   let state: DocHandleState = DOC_LOADING;
   let synced = false;
   let attempt = 0;
+  /** Comment refusals in a row, kept across syncs until a stable stretch. */
+  let commentTries = 0;
   let cancelRetry: (() => void) | null = null;
   /** Set while this session's own reconnect is under way. */
   let reconnecting = false;
@@ -220,6 +240,19 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
     const reason = event?.reason ?? "";
     if (STOP_SYNC_CLOSE_REASONS.has(reason))
       return stop({ kind: "refused", reason });
+    if (COMMENT_RETRY_CLOSE_REASONS.has(reason)) {
+      commentTries += 1;
+      if (commentTries > COMMENT_RETRY_TRIES) {
+        cancelRetry?.();
+        cancelRetry = null;
+        reconnecting = true;
+        void provider.disconnect();
+        return setConnection({ kind: "paused", reason });
+      }
+      const retryInMs = retryDelay(commentTries - 1, options.random);
+      setConnection({ kind: "retrying", reason, retryInMs });
+      return reconnect(retryInMs);
+    }
     setConnection({ kind: "connecting" });
     reconnect(retryDelay(attempt++, options.random));
   });
@@ -229,6 +262,7 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
     cancelStable = setTimer(() => {
       cancelStable = null;
       attempt = 0;
+      commentTries = 0;
     }, STABLE_SYNC_MS);
     notify();
   });
@@ -276,6 +310,12 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
     },
     getConnection: () => connection,
     subscribe: handle.subscribe,
+    retry() {
+      if (stopped || connection.kind !== "paused") return;
+      commentTries = 0;
+      setConnection({ kind: "connecting" });
+      reconnect(0);
+    },
     destroy() {
       stopped = true;
       cancelRetry?.();

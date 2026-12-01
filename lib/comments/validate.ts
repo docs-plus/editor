@@ -46,11 +46,13 @@ export type CommentChanges = {
   /** Items placed in `comments`, with their placement. */
   writes: { item: Y.Item; placement: Placement }[];
   /**
-   * Values whose root isn't known yet (pending). In a document that holds
-   * comments they fail closed: once their origin arrives they would land
-   * unchecked, and honest map writes always carry a parent or an origin
-   * the server has (a refused resume race recovers on the next sync step 2,
-   * which carries both).
+   * Items whose root isn't known yet (Yjs holds them pending) and whose
+   * content could be a `comments` value. In a document that holds comments
+   * they fail closed with `comments_unresolved`: once their origin arrives
+   * they would integrate unchecked, overwriting the origin's key. An honest
+   * client gets here only by racing its own offline edits (it edited a
+   * comment it made offline before its sync step 2 landed), so the client
+   * reconnects after a short backoff and its next step 2 carries both.
    */
   unresolvedValues: number;
   /** Keys of `comments` entries the delete set newly deletes. */
@@ -63,6 +65,24 @@ export const emptyCommentChanges = (): CommentChanges => ({
   deletedKeys: [],
 });
 
+/**
+ * What the editor fragment's own writes hold: text, marks, elements and
+ * deletions. Only these may stay pending in a document that holds
+ * comments: a client resuming from its device copy types before its sync
+ * step 2 lands, and refusing that would loop. Should one of them land in
+ * `comments` once its origin arrives, {@link watchCommentValues} removes it.
+ */
+function isEditorContent(content: Y.Item["content"]): boolean {
+  return (
+    content instanceof Y.ContentString ||
+    content instanceof Y.ContentFormat ||
+    content instanceof Y.ContentDeleted ||
+    (content instanceof Y.ContentType &&
+      (content.type instanceof Y.XmlElement ||
+        content.type instanceof Y.XmlText))
+  );
+}
+
 /** Adds `item` to `changes` when it lands in `comments` or may (pending). */
 export function noteCommentItem(
   changes: CommentChanges,
@@ -71,8 +91,64 @@ export function noteCommentItem(
 ): void {
   if (placement.root === COMMENTS_ROOT)
     changes.writes.push({ item, placement });
-  else if (placement.root === undefined && item.content instanceof Y.ContentAny)
+  else if (placement.root === undefined && !isEditorContent(item.content))
     changes.unresolvedValues += 1;
+}
+
+/** A plain JSON object: no other prototype (lib0 sets one for `__proto__`). */
+export function isPlainRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
+}
+
+/** The key's live value is one plain record in a `ContentAny` (or none). */
+function holdsPlainValue(map: Y.Map<unknown>, key: string): boolean {
+  const item = map._map.get(key);
+  if (!item || item.deleted) return true;
+  const { content } = item;
+  return (
+    content instanceof Y.ContentAny &&
+    content.arr.length === 1 &&
+    isPlainRecord(content.arr[0])
+  );
+}
+
+/** Origin of the server's sweep of values that aren't plain records. */
+export const COMMENT_VALUE_SWEEP_ORIGIN = "comments-value-sweep";
+
+/** Keys whose live value isn't a plain record (a type, text, binary, …). */
+export function findStrayValueKeys(map: Y.Map<unknown>): string[] {
+  return [...map._map.keys()].filter((key) => !holdsPlainValue(map, key));
+}
+
+/**
+ * The backstop behind the validator: deletes any key whose value stops
+ * being one plain record, in its own transaction. The validator refuses
+ * such writes at ingress; this catches content Yjs held pending and
+ * released into `comments` later, which no ingress check sees. Returns
+ * the unsubscribe.
+ */
+export function watchCommentValues(
+  map: Y.Map<unknown>,
+  onSwept: (keys: string[]) => void,
+): () => void {
+  const observer = (event: Y.YMapEvent<unknown>) => {
+    const stray = [...event.keysChanged].filter(
+      (key) => !holdsPlainValue(map, key),
+    );
+    if (stray.length === 0) return;
+    map.doc?.transact(() => {
+      for (const key of stray) map.delete(key);
+    }, COMMENT_VALUE_SWEEP_ORIGIN);
+    onSwept(stray);
+  };
+  map.observe(observer);
+  return () => map.unobserve(observer);
 }
 
 /** Live counts of a comments map, per thread too. */
@@ -159,6 +235,8 @@ export type CommentVerdict =
       newMessages: number;
     }
   | { ok: false; code: "schema_rejected"; reason: string }
+  /** Pending items that could be comment values: transient for an honest client. */
+  | { ok: false; code: "comments_unresolved"; reason: "unresolved" }
   | {
       ok: false;
       code: "comments_full";
@@ -177,8 +255,6 @@ export type ValidateContext = {
   limits?: CommentLimits;
 };
 
-type Rec = Record<string, unknown>;
-
 /** The live value a key holds on the server (`undefined` when none). */
 function liveValue(map: Y.Map<unknown>, key: string): unknown {
   const item = map._map.get(key);
@@ -187,10 +263,19 @@ function liveValue(map: Y.Map<unknown>, key: string): unknown {
   return item.content.arr[0];
 }
 
-const authorId = (value: unknown) =>
-  ((value as Rec | undefined)?.au as Rec | undefined)?.id;
+/** Own properties only: a value's prototype is never read. */
+const own = (value: unknown, key: string): unknown =>
+  isPlainRecord(value) && Object.hasOwn(value, key) ? value[key] : undefined;
 
-const isDeleteMarker = (value: unknown) => (value as Rec).del === true;
+const authorId = (value: unknown) => own(own(value, "au"), "id");
+
+const isDeleteMarker = (value: unknown) => own(value, "del") === true;
+
+const UNRESOLVED: CommentVerdict = {
+  ok: false,
+  code: "comments_unresolved",
+  reason: "unresolved",
+};
 
 const refuse = (reason: string): CommentVerdict => ({
   ok: false,
@@ -203,14 +288,14 @@ export function validateCommentChanges(
   changes: CommentChanges,
   { map, tally, ds, mode, now, limits = SERVER_LIMITS }: ValidateContext,
 ): CommentVerdict {
-  if (changes.unresolvedValues > 0) return refuse("unresolved");
+  if (changes.unresolvedValues > 0) return UNRESOLVED;
   // The value each key holds after the update (the largest, when one
   // update writes a key twice), or null when the update leaves it deleted.
   const after = new Map<string, unknown>();
   for (const { item, placement } of changes.writes) {
     if (!placement.top) return refuse("nested");
     const { key } = placement;
-    if (key === undefined) return refuse("unresolved");
+    if (key === undefined) return UNRESOLVED;
     if (key === null) return refuse("map_shape");
     const { content } = item;
     if (content instanceof Y.ContentDeleted) {
@@ -237,7 +322,7 @@ export function validateCommentChanges(
       if (
         parsed.kind === "m" &&
         (authorId(previous) !== authorId(value) ||
-          (previous as Rec).c !== (value as Rec).c)
+          own(previous, "c") !== own(value, "c"))
       )
         return refuse("message_overwrite");
     }

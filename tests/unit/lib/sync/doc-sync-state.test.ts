@@ -6,6 +6,8 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  COMMENT_RETRY_CAP_MS,
+  COMMENT_RETRY_TRIES,
   HEALTHY,
   healthWarns,
   JOINING,
@@ -17,6 +19,7 @@ import {
   reduceSync,
   refusalOf,
   retriesOnItsOwn,
+  retryDelayFor,
   retryDelayMs,
   type SyncEvent,
   type SyncState,
@@ -591,5 +594,95 @@ describe("joining (#276 review)", () => {
     expect(reduceSync(busyJoin, refused("link_reset"))).toEqual(
       ended("link_reset"),
     );
+  });
+});
+
+describe("comments_unresolved and comment_rate are transient (comments design §7.3–§7.4)", () => {
+  const online: SyncState = { kind: "live", connection: "online", attempt: 0 };
+  const run = (state: SyncState, ...events: SyncEvent[]) =>
+    events.reduce(reduceSync, state);
+  const refused = (reason: string): SyncEvent => ({ type: "REFUSED", reason });
+
+  test.each(["comments_unresolved", "comment_rate"])(
+    "%s pauses as comments_retry and retries on its own",
+    (reason) => {
+      const paused = run(online, refused(reason));
+      expect(paused).toEqual({
+        kind: "paused",
+        reason: "comments_retry",
+        attempt: 1,
+      });
+      expect(retriesOnItsOwn(paused)).toBe(true);
+      expect(persistedRemote(paused)).toEqual({
+        status: "live",
+        statusReason: null,
+      });
+    },
+  );
+
+  test("counts across syncs, stops after five tries, and Retry starts over", () => {
+    let state: SyncState = online;
+    // Each try: refused right after the sync that follows the backoff.
+    for (let tries = 1; tries <= COMMENT_RETRY_TRIES + 1; tries++) {
+      state = run(state, refused("comments_unresolved"));
+      expect(state).toMatchObject({ reason: "comments_retry", attempt: tries });
+      expect(retriesOnItsOwn(state)).toBe(tries <= COMMENT_RETRY_TRIES);
+      if (tries <= COMMENT_RETRY_TRIES)
+        state = run(
+          state,
+          { type: "BACKOFF_TICK" },
+          { type: "SYNCED", role: "edit" },
+        );
+    }
+    // Waiting for the person: a tick does nothing.
+    expect(run(state, { type: "BACKOFF_TICK" })).toBe(state);
+    const retried = run(state, { type: "RETRY_NOW" });
+    expect(retried).toEqual(connecting);
+    expect(run(retried, refused("comment_rate"))).toMatchObject({
+      attempt: 1,
+    });
+  });
+
+  test("a stable stretch clears the count; a socket drop keeps it", () => {
+    const after = run(
+      online,
+      refused("comments_unresolved"),
+      { type: "BACKOFF_TICK" },
+      { type: "SYNCED", role: "edit" },
+    );
+    expect(after).toEqual({
+      kind: "live",
+      connection: "online",
+      attempt: 0,
+      commentTries: 1,
+    });
+    expect(run(after, { type: "SOCKET_DOWN" })).toMatchObject({
+      commentTries: 1,
+    });
+    expect(run(after, { type: "SYNC_STABLE" })).toEqual(online);
+    expect(run(online, { type: "SYNC_STABLE" })).toBe(online);
+  });
+
+  test("backs off 2 s doubling to 30 s, under Throttle's 15 a minute", () => {
+    const mid = () => 0.5;
+    const delays = [1, 2, 3, 4, 5].map((attempt) =>
+      retryDelayFor({ kind: "paused", reason: "comments_retry", attempt }, mid),
+    );
+    expect(delays).toEqual([2000, 4000, 8000, 16000, COMMENT_RETRY_CAP_MS]);
+    // Even at the shortest jitter, five tries take 30 s: six dials in
+    // half a minute.
+    const fastest = [1, 2, 3, 4, 5].reduce(
+      (sum, attempt) =>
+        sum +
+        retryDelayFor(
+          { kind: "paused", reason: "comments_retry", attempt },
+          () => 0,
+        ),
+      0,
+    );
+    expect(fastest).toBeGreaterThanOrEqual(30_000);
+    expect(
+      retryDelayFor({ kind: "paused", reason: "busy", attempt: 9 }, mid),
+    ).toBe(retryDelayMs(9, mid));
   });
 });

@@ -150,11 +150,19 @@ Search logs for these JSON event names:
   an ordinary client means a root the allowlist is missing.
 - `ws_comment_rejected` (a share's update broke the comments validator;
   `code` `schema_rejected` (4422) with a `reason` such as `head_overwrite`,
-  `message_overwrite`, `unresolved`, `comments_off` or a value check like
-  `body`, or `code` `comments_full` (4409) with the cap: `threads`,
-  `messages`, `messagesPerThread` or `bytes`). Never logs comment text or
-  names. `comments_full` can come from an honest client (a week of offline
-  comments); the others only from a hostile, broken or outdated one.
+  `message_overwrite`, `comments_off` or a value check like `body`;
+  `code` `comments_full` (4409) with the cap: `threads`, `messages`,
+  `messagesPerThread` or `bytes`; or `code` `comments_unresolved` (4425):
+  the update held pending items that could land in `comments` unchecked).
+  Never logs comment text or names. `comments_full` can come from an honest
+  client (a week of offline comments), and so can an occasional
+  `comments_unresolved` (an edit racing its own offline comments; the
+  client retries a few times); the others only from a hostile, broken or
+  outdated one. A burst of `comments_unresolved` from one IP is an attack.
+- `comments_values_swept` (Hocus deleted `removed` comment values that
+  weren't plain records: stored before the validator, or released by Yjs
+  from pending into `comments`; the second only happens with forged
+  updates).
 - `ws_comment_rate` (a connection passed `HOCUS_COMMENT_THREADS_PER_MINUTE`
   or `HOCUS_COMMENT_MESSAGES_PER_MINUTE`; `over` names which; closed with
   `4429` `comment_rate`). A connection's first sync step 2 is exempt, so

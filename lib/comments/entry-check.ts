@@ -25,20 +25,35 @@ export interface EntryCheckOptions {
 
 type Rec = Record<string, unknown>;
 
+/**
+ * A plain JSON object and nothing else. lib0 decodes a `__proto__` key by
+ * assignment, which sets the prototype: such a value would pass a shape
+ * check through inherited fields and hide its size from `entryBytes`.
+ */
 const isRecord = (value: unknown): value is Rec =>
   typeof value === "object" &&
   value !== null &&
-  !Array.isArray(value) &&
-  !(value instanceof Uint8Array);
+  Object.getPrototypeOf(value) === Object.prototype;
 
-/** Only `required` and `optional` fields, every required one present. */
+/** Keys that reach into an object's prototype chain: never a field. */
+const FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
+/** `value` has its own `key` (never an inherited one). */
+const has = (value: Rec, key: string) => Object.hasOwn(value, key);
+
+/** Only `required` and `optional` own fields, every required one present. */
 function hasShape(
   value: Rec,
   required: readonly string[],
   optional: readonly string[] = [],
 ): boolean {
-  for (const key of required) if (!(key in value)) return false;
+  for (const key of required) if (!has(value, key)) return false;
   for (const key of Object.keys(value)) {
+    if (FORBIDDEN_KEYS.has(key)) return false;
     if (!required.includes(key) && !optional.includes(key)) return false;
   }
   return true;
@@ -100,7 +115,7 @@ function checkHead(value: Rec, options: EntryCheckOptions): string | null {
   if (!isLine(value.q, limits.quote)) return "quote";
   if (!isTime(value.c, now)) return "time";
   if (!isAuthor(value.au, limits)) return "author";
-  if ("sg" in value && !isLine(value.sg, limits.suggestion)) {
+  if (has(value, "sg") && !isLine(value.sg, limits.suggestion)) {
     return "suggestion";
   }
   return null;
@@ -108,9 +123,9 @@ function checkHead(value: Rec, options: EntryCheckOptions): string | null {
 
 function checkAnchors(value: Rec, limits: CommentLimits): string | null {
   if (!hasShape(value, ["s", "e"], ["ps", "pe"])) return "shape";
-  if ("ps" in value !== "pe" in value) return "shape";
+  if (has(value, "ps") !== has(value, "pe")) return "shape";
   for (const key of ["s", "e", "ps", "pe"]) {
-    if (key in value && !isSafeAnchor(value[key], limits)) return "anchor";
+    if (has(value, key) && !isSafeAnchor(value[key], limits)) return "anchor";
   }
   return null;
 }
@@ -118,7 +133,7 @@ function checkAnchors(value: Rec, limits: CommentLimits): string | null {
 function checkStatus(value: Rec, options: EntryCheckOptions): string | null {
   if (!hasShape(value, ["r", "at", "by"], ["ap"])) return "shape";
   if (typeof value.r !== "boolean") return "shape";
-  if ("ap" in value && value.ap !== true) return "shape";
+  if (has(value, "ap") && value.ap !== true) return "shape";
   if (!isTime(value.at, options.now)) return "time";
   if (!isAuthor(value.by, options.limits)) return "author";
   return null;
@@ -126,7 +141,7 @@ function checkStatus(value: Rec, options: EntryCheckOptions): string | null {
 
 function checkMessage(value: Rec, options: EntryCheckOptions): string | null {
   const { limits, now } = options;
-  const deleted = "del" in value;
+  const deleted = has(value, "del");
   const shaped = deleted
     ? hasShape(value, ["au", "c", "del"]) && value.del === true
     : hasShape(value, ["au", "b", "c"], ["ed"]);
@@ -143,7 +158,7 @@ function checkMessage(value: Rec, options: EntryCheckOptions): string | null {
   ) {
     return "body";
   }
-  if ("ed" in value && !isTime(value.ed, now)) return "time";
+  if (has(value, "ed") && !isTime(value.ed, now)) return "time";
   return null;
 }
 
