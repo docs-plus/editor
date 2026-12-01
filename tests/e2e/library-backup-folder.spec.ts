@@ -373,8 +373,10 @@ test.describe("library backup folder", () => {
         };
       });
       await page.reload();
-      await expect(page.getByTestId("browser-chip")).toContainText(
-        "Reconnect backups",
+      // Its name: the chip's text, or on a phone (M21) the header button's
+      // label, whose warning is a dot.
+      await expect(page.getByTestId("browser-chip")).toHaveAccessibleName(
+        /Reconnect backups/,
       );
       await page.getByTestId("browser-chip").click();
       await expect(card(page)).toContainText(
