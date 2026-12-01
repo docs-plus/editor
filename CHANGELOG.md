@@ -23,6 +23,9 @@ since the previous tag.
   its title (tap to rename) and ⋯. A floating **+ New** sits on the home
   above the safe area. Move to… is a bottom sheet. Every control is at
   least 44 px.
+- **Right to left:** the phone's Back, folder and All recent arrows point
+  the reading way. **Back gestures** close a document's Rename sheet for
+  good instead of leaving it over the next document.
 - **The sandbox's Public place on phones:** the tab strip is 38 px tall,
   too short for a 44 px target, so on a phone the Public chip leaves the
   strip and the Aa sheet opens with a **Public** row (what Public means,

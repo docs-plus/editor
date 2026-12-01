@@ -700,6 +700,7 @@ function SandboxLink() {
  */
 function useViewSheet(viewKey: string): [boolean, (open: boolean) => void] {
   const [openFor, setOpenFor] = useState<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new view is the trigger
   useEffect(() => setOpenFor(null), [viewKey]);
   const setOpen = useCallback(
     (open: boolean) => setOpenFor(open ? viewKey : null),
