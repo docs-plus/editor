@@ -206,7 +206,19 @@ export type ImportDocInput = {
   modifiedAt: number | null;
   /** The file's base name, for `import_sources.relative_path`. */
   sourceName: string | null;
+  /**
+   * The file's path inside the import (IM1: what LK5 resolves links
+   * against); preferred to `sourceName` when given.
+   */
+  sourcePath?: string | null;
+  /** SHA-256 of the file's bytes (64 hex), for duplicate skip (§4.3). */
+  sourceHash?: string | null;
+  /** Where it came from: `file`, or an app (`obsidian`). */
+  sourceApp?: string | null;
 };
+
+const SOURCE_HASH = /^[0-9a-f]{64}$/;
+const SOURCE_APP = /^[a-z]{1,16}$/;
 
 /** Front-matter dates outside this range are ignored. */
 const MAX_FUTURE_MS = 24 * 60 * 60 * 1000;
@@ -290,9 +302,17 @@ export function importDoc(
       "INSERT INTO doc_tags (doc_id, tag_id) VALUES (?, ?)",
     );
     for (const tagId of tagIds) tag.run(id, tagId);
+    const hash = input.sourceHash ?? null;
+    const app = input.sourceApp ?? "file";
     db.prepare(
-      "INSERT INTO import_sources (doc_id, relative_path, source_app, imported_at) VALUES (?, ?, 'file', ?)",
-    ).run(id, input.sourceName?.slice(0, 255) ?? null, now);
+      "INSERT INTO import_sources (doc_id, relative_path, source_app, source_hash, imported_at) VALUES (?, ?, ?, ?, ?)",
+    ).run(
+      id,
+      (input.sourcePath ?? input.sourceName)?.slice(0, 1024) ?? null,
+      SOURCE_APP.test(app) ? app : "file",
+      hash !== null && SOURCE_HASH.test(hash) ? hash : null,
+      now,
+    );
   });
   return { id, linkKey, lineage, rev };
 }
@@ -313,6 +333,48 @@ export function findLineage(
     )
     .get(lineage);
   return row ? { id: String(row.id), title: String(row.title) } : null;
+}
+
+/** At most this many hashes per `findImportSources` call. */
+export const MAX_SOURCE_HASHES = 10_000;
+
+export type ImportSourceMatch = {
+  hash: string;
+  docId: string;
+  title: string;
+  importedAt: number | null;
+};
+
+/**
+ * Live (not trashed) documents imported from these file hashes (IM1
+ * duplicate skip, onboarding §4.3): the newest import per hash. Hashes
+ * that aren't 64 lower-case hex characters are ignored.
+ */
+export function findImportSources(
+  db: SqliteDriver,
+  hashes: readonly string[],
+): ImportSourceMatch[] {
+  if (hashes.length > MAX_SOURCE_HASHES)
+    throw new StorageError("invalid_argument", "too many hashes");
+  const query = db.prepare(
+    `SELECT s.doc_id AS doc_id, d.title AS title, s.imported_at AS imported_at
+       FROM import_sources s JOIN docs d ON d.id = s.doc_id
+      WHERE s.source_hash = ? AND d.trashed_at IS NULL
+      ORDER BY s.imported_at DESC LIMIT 1`,
+  );
+  const out: ImportSourceMatch[] = [];
+  for (const hash of new Set(hashes)) {
+    if (!SOURCE_HASH.test(hash)) continue;
+    const row = query.get(hash);
+    if (!row) continue;
+    out.push({
+      hash,
+      docId: String(row.doc_id),
+      title: String(row.title),
+      importedAt: row.imported_at === null ? null : Number(row.imported_at),
+    });
+  }
+  return out;
 }
 
 /** What a `.tinydoc` export's header carries for a document (S8). */

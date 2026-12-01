@@ -72,6 +72,7 @@ function fakeFiles(over: Partial<DesktopFiles> = {}) {
     },
     exportFile: async () => ({ saved: false }),
     reveal: async () => true,
+    findSources: async () => [],
     takeOffered: async () => [],
     onImportRequested: () => () => undefined,
     ...over,
@@ -79,13 +80,21 @@ function fakeFiles(over: Partial<DesktopFiles> = {}) {
   return { files, commits };
 }
 
+const file = (
+  index: number,
+  name: string,
+  size: number,
+  refused: ImportJob["files"][number]["refused"] = null,
+) => ({ index, name, path: name, size, modifiedAt: null, refused });
+
 const JOB: ImportJob = {
   jobId: "0f8fad5b-d9cb-469f-a165-70867728950e",
+  label: null,
   files: [
-    { index: 0, name: "notes.md", size: 15, refused: null },
-    { index: 1, name: "bad.md", size: 8, refused: null },
-    { index: 2, name: "report.docx", size: 2, refused: "unsupported" },
-    { index: 3, name: "huge.md", size: 14 * 1024 * 1024, refused: "too_large" },
+    file(0, "notes.md", 15),
+    file(1, "bad.md", 8),
+    file(2, "report.docx", 2, "unsupported"),
+    file(3, "huge.md", 14 * 1024 * 1024, "too_large"),
   ],
 };
 
@@ -126,7 +135,7 @@ describe("runImportJob", () => {
     });
     const outcome = await runImportJob(
       files,
-      { jobId: JOB.jobId, files: JOB.files.slice(0, 2) },
+      { jobId: JOB.jobId, label: null, files: JOB.files.slice(0, 2) },
       null,
       inThread,
     );

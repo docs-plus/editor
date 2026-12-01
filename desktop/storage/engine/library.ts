@@ -717,6 +717,11 @@ export class Library {
     return docsCopy.docIdentity(this.conn, id);
   }
 
+  /** Live documents imported from these file hashes (IM1 duplicate skip). */
+  findImportSources(hashes: readonly string[]) {
+    return docsCopy.findImportSources(this.conn, hashes);
+  }
+
   /** The live document with this lineage ("This is a backup of …"). */
   findLineage(lineage: string): { id: string; title: string } | null {
     return docsCopy.findLineage(this.conn, lineage);

@@ -133,6 +133,8 @@ export async function runImportJob(
         modifiedAt: doc.modifiedAt,
         savedAt: doc.savedAt,
         folderId,
+        sourcePath: null,
+        sourceHash: null,
       });
       if (result.outcome === "imported" && result.id)
         outcome.imported.push({ id: result.id, name: file.name });

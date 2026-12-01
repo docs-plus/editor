@@ -16,6 +16,9 @@
  * - **No parsing in main.** The renderer converts the bytes (`lib/import`);
  *   main never decodes Yjs or Markdown.
  */
+
+import { shortDate } from "@/lib/import/dates";
+import { entryKindOf, MAX_BYTES_BY_KIND } from "@/lib/import/manifest";
 import { encodeTinydoc } from "@/lib/tinydoc/format";
 
 import type { IpcResult } from "../shared/errors";
@@ -26,18 +29,28 @@ import type {
   ImportJob,
   ImportJobFile,
   ImportRefusal,
+  ImportSourceMatch,
 } from "../shared/ipc-contract";
-import {
-  MAX_FILE_NAME_LENGTH,
-  MAX_IMPORT_FILES,
-  MAX_IMPORT_MARKDOWN_BYTES,
-  MAX_IMPORT_STATE_BYTES,
-  MAX_IMPORT_TEXT_BYTES,
-} from "../shared/limits";
+import { MAX_FILE_NAME_LENGTH, MAX_IMPORT_FILES } from "../shared/limits";
 import { errorCodeOf, type StorageCall } from "./doc-handlers";
 
-/** The extensions single-file import accepts (`IMPORT_EXTENSIONS` in `lib/import`). */
-export const IMPORT_EXTENSIONS = ["md", "markdown", "txt", "tinydoc"] as const;
+export { shortDate };
+
+/**
+ * The extensions the Import dialog offers: documents, and images so notes
+ * can be picked with the pictures they use (`lib/import/manifest.ts`).
+ */
+export const IMPORT_EXTENSIONS = [
+  "md",
+  "markdown",
+  "txt",
+  "tinydoc",
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+] as const;
 
 /** A job lives this long, then its files can't be read or committed. */
 export const IMPORT_JOB_TTL_MS = 10 * 60 * 1000;
@@ -123,6 +136,8 @@ export type FileOpsDeps = {
 type JobEntry = {
   path: string;
   name: string;
+  /** The entry's manifest path: its base name for picked files. */
+  relPath: string;
   size: number;
   mtimeMs: number;
   /** The file picked: reads must open this same file. */
@@ -134,22 +149,18 @@ type JobEntry = {
 type Job = {
   id: string;
   windowId: number;
+  label: string | null;
   createdAt: number;
   entries: JobEntry[];
 };
 
-function extensionOf(name: string): string | null {
-  const dot = name.lastIndexOf(".");
-  return dot > 0 ? name.slice(dot + 1).toLowerCase() : null;
-}
-
-/** The size cap for a file of this name, or null when it isn't importable. */
+/**
+ * The size cap for a file of this name, or null when it isn't importable
+ * (the per-kind caps of `lib/import/manifest.ts`, onboarding §4.5).
+ */
 export function importCapFor(name: string): number | null {
-  const ext = extensionOf(name);
-  if (!ext || !(IMPORT_EXTENSIONS as readonly string[]).includes(ext))
-    return null;
-  if (ext === "tinydoc") return MAX_IMPORT_STATE_BYTES;
-  return ext === "txt" ? MAX_IMPORT_TEXT_BYTES : MAX_IMPORT_MARKDOWN_BYTES;
+  const kind = entryKindOf(name);
+  return kind === "unsupported" ? null : MAX_BYTES_BY_KIND[kind];
 }
 
 /**
@@ -171,30 +182,6 @@ export function safeExportName(name: string, format: "md" | "tinydoc"): string {
   stem = stem.replace(/^[.\s]+/, "").replace(/[.\s]+$/, "");
   if (!stem) stem = "Untitled";
   return `${stem.slice(0, MAX_FILE_NAME_LENGTH - ext.length)}${ext}`;
-}
-
-const MONTHS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-];
-
-/** "12 Nov" (UX §5.4 copy), in local time; "12 Nov 2025" outside `now`'s year. */
-export function shortDate(ms: number, now: number = Date.now()): string {
-  const date = new Date(ms);
-  const day = `${date.getDate()} ${MONTHS[date.getMonth()]}`;
-  return date.getFullYear() === new Date(now).getFullYear()
-    ? day
-    : `${day} ${date.getFullYear()}`;
 }
 
 /** No TinyDocy file predates this; a header date before it is not believed. */
@@ -233,6 +220,7 @@ export function createFileOps(deps: FileOpsDeps) {
     const entry: JobEntry = {
       path,
       name,
+      relPath: name,
       size: 0,
       mtimeMs: 0,
       fileId: null,
@@ -276,6 +264,7 @@ export function createFileOps(deps: FileOpsDeps) {
     const job: Job = {
       id: crypto.randomUUID(),
       windowId,
+      label: null,
       createdAt: deps.now(),
       entries,
     };
@@ -286,11 +275,14 @@ export function createFileOps(deps: FileOpsDeps) {
     });
     return {
       jobId: job.id,
+      label: job.label,
       files: entries.map(
         (entry, index): ImportJobFile => ({
           index,
           name: entry.name,
+          path: entry.relPath,
           size: entry.size,
+          modifiedAt: Math.trunc(entry.mtimeMs) || null,
           refused: entry.refused,
         }),
       ),
@@ -352,6 +344,9 @@ export function createFileOps(deps: FileOpsDeps) {
           createdAt: args.createdAt,
           modifiedAt: args.modifiedAt,
           sourceName: entry.name,
+          sourcePath: args.sourcePath ?? entry.relPath,
+          sourceHash: args.sourceHash,
+          sourceApp: "file",
         },
         state: args.state,
       }),
@@ -439,6 +434,15 @@ export function createFileOps(deps: FileOpsDeps) {
       } finally {
         if (!kept) entry.committed = false;
       }
+    },
+
+    /** Live documents imported before from these file hashes (IM1). */
+    findSources({
+      hashes,
+    }: CallArgs<"import.findSources">): Promise<
+      IpcResult<ImportSourceMatch[]>
+    > {
+      return forward(() => deps.call("findImportSources", { hashes }));
     },
 
     listDays(): Promise<IpcResult<string[]>> {

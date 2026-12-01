@@ -11,9 +11,10 @@ import type {
   CallResult,
   ImportJob,
   ImportJobFile,
+  ImportSourceMatch,
 } from "@/desktop/shared/ipc-contract";
 
-export type { ImportJob, ImportJobFile };
+export type { ImportJob, ImportJobFile, ImportSourceMatch };
 
 export type ImportCommit = Omit<CallArgs<"import.commit">, "jobId" | "index">;
 export type ImportCommitResult = CallResult<"import.commit">;
@@ -29,6 +30,8 @@ export interface DesktopFiles {
     index: number,
     doc: ImportCommit,
   ): Promise<ImportCommitResult>;
+  /** Live documents imported before from files with these hashes (IM1). */
+  findSources(hashes: readonly string[]): Promise<ImportSourceMatch[]>;
   /** Days with a daily copy, newest first. */
   listDays(): Promise<string[]>;
   readDay(date: string, docId: string): Promise<Uint8Array>;

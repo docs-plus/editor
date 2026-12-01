@@ -477,6 +477,11 @@ function createRawHandlers(
     "import.commit": typed("import.commit", async (windowId, args) =>
       files ? files.commit(windowId, args) : fail("forbidden"),
     ),
+    "import.findSources": typed(
+      "import.findSources",
+      async (_windowId, args) =>
+        files ? files.findSources(args) : fail("forbidden"),
+    ),
     "restore.listDays": typed("restore.listDays", async () =>
       files ? files.listDays() : fail("forbidden"),
     ),

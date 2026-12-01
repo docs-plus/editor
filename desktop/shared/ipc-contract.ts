@@ -55,6 +55,7 @@ import {
   MAX_IDENTITY_COLOR_LENGTH,
   MAX_IDENTITY_NAME_LENGTH,
   MAX_IMPORT_FILES,
+  MAX_IMPORT_PATH_LENGTH,
   MAX_IMPORT_STATE_BYTES,
   MAX_IMPORT_TAGS,
   MAX_LIBRARY_ITEMS,
@@ -533,16 +534,36 @@ export function senderMayCall(
 /** Why main left a picked file out of an import job. */
 export type ImportRefusal = "unsupported" | "too_large" | "unreadable";
 
-/** One file of an import job, as the renderer sees it: never a path. */
+/** One file of an import job, as the renderer sees it: never a path on disk. */
 export type ImportJobFile = {
   index: number;
   /** The base name only (the title of last resort). */
   name: string;
+  /**
+   * The file's path inside what was chosen, `/`-separated (IM1's manifest
+   * path): the base name for picked files, `Notes/a.md` inside a folder.
+   */
+  path: string;
   size: number;
+  /** The file's modification time (epoch ms). */
+  modifiedAt: number | null;
   refused: ImportRefusal | null;
 };
 
-export type ImportJob = { jobId: string; files: ImportJobFile[] };
+export type ImportJob = {
+  jobId: string;
+  /** The chosen folder's name (IM2); null for picked files. */
+  label: string | null;
+  files: ImportJobFile[];
+};
+
+/** A live document an earlier import made from a file with this hash. */
+export type ImportSourceMatch = {
+  hash: string;
+  docId: string;
+  title: string;
+  importedAt: number | null;
+};
 
 /**
  * File operations (P2.8b; architecture §7 "No path from the renderer,
@@ -579,11 +600,23 @@ const fileCalls = {
       /** A `.tinydoc` header's own save time, for the backup question. */
       savedAt: nullable(int()),
       folderId: nullable(safeId),
+      /** The file's path inside the import (IM1, for LK5). */
+      sourcePath: nullable(str(MAX_IMPORT_PATH_LENGTH)),
+      /** SHA-256 of the file's bytes, for duplicate skip (IM1). */
+      sourceHash: nullable(hex64),
     }),
     res: null as unknown as {
       outcome: "imported" | "existing" | "cancelled";
       id: string | null;
     },
+  },
+  /**
+   * IM1's duplicate skip (onboarding §4.3): live documents imported from
+   * files with these SHA-256 hashes, the newest per hash.
+   */
+  "import.findSources": {
+    req: obj({ hashes: arr(hex64, MAX_IMPORT_FILES) }),
+    res: null as unknown as ImportSourceMatch[],
   },
   /** Days with a daily copy of the library (`YYYY-MM-DD`, newest first). */
   "restore.listDays": { req: empty, res: null as unknown as string[] },

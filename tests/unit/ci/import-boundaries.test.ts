@@ -131,6 +131,9 @@ const LIB_ALLOWED = [
   /^lib\/sharing\/(deep-link|link|share-name)\.ts$/,
   // The `.tinydoc` codec (P2.8b): main wraps exports, backups write it.
   /^lib\/tinydoc\/format\.ts$/,
+  // IM1: import kinds and per-file caps (pure tables) and the short date
+  // the backup sheet and the import report share. Never the engine.
+  /^lib\/import\/(manifest|dates)\.ts$/,
 ];
 
 describe("desktop/storage", () => {

@@ -67,8 +67,10 @@ export const MAX_VIEW_JSON_LENGTH = 1_000;
 export const MAX_VIEW_COLUMN_LENGTH = 32;
 
 // File operations (P2.8b).
-/** Files one import dialog or Open With may hand over (single files; IM1 adds folders). */
-export const MAX_IMPORT_FILES = 100;
+/** Files one import job may list (onboarding §4.5: 10,000 entries per import). */
+export const MAX_IMPORT_FILES = 10_000;
+/** An entry's path inside an import (a manifest path, `lib/import/manifest.ts`). */
+export const MAX_IMPORT_PATH_LENGTH = 1024;
 /** A plain-text file (onboarding §4.5: 5 MiB per text file). */
 export const MAX_IMPORT_TEXT_BYTES = 5 * 1024 * 1024;
 /**
