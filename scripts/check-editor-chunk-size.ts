@@ -292,8 +292,13 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   four lines, comments part 3, the chips) on its own branch. Included:
  *   this branch's i18n follow-up (strings other tracks added in swept
  *   folders, moved into `t()`).
+ * - M24 Send a copy on phones, with T30's #348, #352 and #362 merged in:
+ *   +34 B (clean builds with no flags, as CI: 402,659 → 402,693 B gz over
+ *   M23, 12 files both). The HTML copy's page wrapper (`html-page.ts`)
+ *   holds no schema, so the editor's merged module stays whole; the 34 B
+ *   come with the merged branches' shared modules.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 10_859;
+export const EDITOR_CHUNK_LEDGER_BYTES = 10_893;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

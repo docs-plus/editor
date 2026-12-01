@@ -83,15 +83,15 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   `persist()` after `appinstalled`, the in-app banner, the iOS card's
  *   `meta` flag and their CSS; clean builds with the library on
  *   112,710 → 115,345 B. The manifest is a route, not in the chunk.
- * - M24 export, import and the share sheet on phones: +823 B, with T30's
+ * - M24 export, import and the share sheet on phones: +818 B, with T30's
  *   #348, #352 and #362 merged in. The Send a copy sheet's lazy loader,
  *   the share and Export all copy (`phone-share.ts`) and folder import's
  *   phone note; the sheet, the exporters and the print path load when
- *   used. Clean builds with the library on 115,345 → 116,168 B; T30's
+ *   used. Clean builds with the library on 115,345 → 116,163 B; T30's
  *   stack alone measured +111 B over batch D (107,125 → 107,236 B at
  *   290d9ac), so if #362 records its own line this one drops by 111 B.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 95_024;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 95_019;
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
 
