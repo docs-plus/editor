@@ -47,7 +47,8 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * P4.3 share view's 2,105 B, P4.6's 421 B, P4.7's 6 B and M22's touch
  * organise 922 B, then wave 3 batch D's measured 1,438 B (its PRs'
  * lines below sum to 3,143 B; see the `integrate/wave3-d` reconciliation
- * line) for 10,859 B; if spike M18 confirms it, this becomes 10,939 B
+ * line), then P4.4d-3's 11 B view-only notice, for 10,870 B; if spike
+ * M18 confirms it, this becomes 10,950 B
  * with no further approval. P4.10's
  * 420 B line (in the details spec) is spent by the PR that turns comments
  * on (`NEXT_PUBLIC_COMMENTS=on`): a build without the flag drops the
@@ -292,8 +293,11 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   four lines, comments part 3, the chips) on its own branch. Included:
  *   this branch's i18n follow-up (strings other tracks added in swept
  *   folders, moved into `t()`).
+ * - P4.4d-3 (feat/p4-4d-3-web-share-images): +11 B. `DocumentNotice`
+ *   stays quiet for a view-only share, whose bar already says View only.
+ *   Clean builds without and with the change: +24,773 → +24,784 B.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 10_859;
+export const EDITOR_CHUNK_LEDGER_BYTES = 10_870;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
