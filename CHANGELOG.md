@@ -17,12 +17,16 @@ since the previous tag.
   through the import engine. The title, headings, lists, tables, links,
   images and footnotes come through; Word comments don't, and the report
   counts them.
-  - The file is checked by the hostile zip reader first (2,000 entries,
-    256 MiB inflated, ratio 200× over 1 MiB), then converted by mammoth
-    1.13 in the killable import worker (20 s, 50 MiB per file) with
-    external file access off.
-  - mammoth's HTML goes through the import sanitiser on the renderer.
-    Word's images go through the image pipeline.
+  - The file is read by the hostile zip reader (2,000 entries, 256 MiB
+    inflated, ratio 200× over 1 MiB). mammoth 1.13 then converts a
+    stored zip rebuilt from the checked entries, never the file itself,
+    in the killable import worker (20 s, 50 MiB per file) with external
+    file access off.
+  - mammoth's HTML (at most 2 M characters) goes through the import
+    sanitiser on the renderer. Word's images travel beside it as bytes
+    and go through the image pipeline.
+  - The zip reader now refuses a second end record inside the archive
+    comment and a central directory with bytes past its entries.
   - mammoth is a lazy chunk the worker loads only for a `.docx`: 378 KB,
     113 KB gzipped. It is not in the editor, main or first-load bundles.
 - HTML in imports keeps its images: raster `data:` sources and relative
