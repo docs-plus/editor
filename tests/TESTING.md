@@ -838,8 +838,12 @@ holds, so nesting reads the run again at every level); any other
 delimiter is charged the rest of its run. An email local part ending in
 `@` (`first.last@`) is charged its length times the rest of the run over
 10: marked stops at each of its characters and reads on from each. Each
-inline HTML tag (`<b>`, `</span>`) costs `MARKDOWN_PASTE_TAG_COST` (700):
-`@tiptap/markdown` parses each with a `DOMParser`, on the main thread.
+inline HTML token (`<b>`, `</span>`, `<!-->`, `<?x?>`) costs
+`MARKDOWN_PASTE_TAG_COST` (700): `@tiptap/markdown` parses each with a
+`DOMParser`, on the main thread. The paste worker (`decidePaste` in
+`lib/markdown/paste-decision.ts`, tested in `paste-decision.test.ts`) also
+counts the exact HTML tokens, table cells included, and answers plain
+text past `MARKDOWN_PASTE_MAX_HTML_TOKENS` (1,000).
 Many short paragraphs cost far less than one long one.
 
 On 2026-12-01 the highest were `2026-11-15-desktop-architecture.md`
