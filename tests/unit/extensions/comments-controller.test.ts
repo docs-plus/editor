@@ -624,6 +624,35 @@ describe("comments controller: the UI's tints (P4.10)", () => {
     expect(highlighted(f)).toEqual(["hello", "world"]);
   });
 
+  it("draws only the threads in its window, plus the active one", () => {
+    const { fixture: f, controller: ctl } = setup();
+    f.editor.commands.setTextSelection({ from: 8, to: 13 });
+    const hello = ctl.createFromSelection("Hello");
+    const world = comment(ctl, f);
+    if (!hello.ok) throw new Error(hello.reason);
+    ctl.setWindow(new Set([world]));
+    expect(highlighted(f)).toEqual(["world"]);
+    // The active thread is drawn wherever it is.
+    ctl.setActive(hello.tid);
+    expect(highlighted(f)).toEqual(["hello", "world"]);
+    ctl.setActive(null);
+    // A thread made while windowed shows at once.
+    f.editor.commands.setTextSelection({ from: 1, to: 6 });
+    const title = ctl.createFromSelection("Title");
+    expect(title.ok).toBe(true);
+    expect(highlighted(f)).toEqual(["Title", "world"]);
+    // `null` draws every thread again; the same window redraws nothing.
+    ctl.setWindow(null);
+    expect(highlighted(f)).toEqual(["Title", "hello", "world"]);
+    let draws = 0;
+    f.editor.on("transaction", ({ transaction }) => {
+      if (transaction.getMeta("decorationLayer")) draws++;
+    });
+    ctl.setWindow(new Set([world]));
+    ctl.setWindow(new Set([world]));
+    expect(draws).toBe(1);
+  });
+
   it("knows the selection's comment range and this browser's author id", () => {
     const { fixture: f, controller: ctl } = setup();
     f.editor.commands.setTextSelection({ from: 13, to: 19 });

@@ -131,6 +131,15 @@ export interface CommentsController {
    * the next one after `after` among them (⌥-click cycles).
    */
   threadAt(pos: number, after?: Id | null): Id | null;
+  /**
+   * Draws highlights only for these threads (the active one and the draft
+   * always), or for every thread with `null` (the default). ProseMirror's
+   * `DecorationSet.forChild` scans the decorated top-level blocks once for
+   * every top-level block on each view update, so 300 highlights cost
+   * about 10% of a keystroke in a large document; the UI keeps the set to
+   * the threads near the viewport and moves it on scroll.
+   */
+  setWindow(tids: ReadonlySet<Id> | null): void;
   /** Hide Comments (§11.2): draws no highlight while hidden. */
   setHidden(hidden: boolean): void;
   /** This browser's author id in this document ("own" messages, §6.1). */
@@ -143,6 +152,16 @@ export interface CommentsController {
   flush(): void;
   destroy(): void;
 }
+
+const sameIds = (
+  a: ReadonlySet<Id> | null,
+  b: ReadonlySet<Id> | null,
+): boolean => {
+  if (a === b) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const id of a) if (!b.has(id)) return false;
+  return true;
+};
 
 function frame(run: () => void): () => void {
   const id = requestAnimationFrame(run);
@@ -208,6 +227,8 @@ export function attachComments({
   let draftMoved = false;
   let active: Id | null = null;
   let hidden = false;
+  /** The threads drawn (`setWindow`); `null` draws every thread. */
+  let drawn: ReadonlySet<Id> | null = null;
 
   const binding = () => deps.syncBinding(editor.state);
 
@@ -235,6 +256,7 @@ export function attachComments({
     if (!hidden) {
       for (const [tid, { from, to }] of tracker.ranges) {
         if (detached.has(tid) || !isOpen(tid) || to > size) continue;
+        if (drawn && !drawn.has(tid) && tid !== active) continue;
         decorations.push(
           deps.inlineDecoration(from, to, {
             class:
@@ -467,6 +489,7 @@ export function attachComments({
       });
       if (result.ok) {
         tracker.ranges.set(result.tid, range);
+        if (drawn) drawn = new Set([...drawn, result.tid]);
         draft = null;
         draftAnchors = null;
         draw();
@@ -511,6 +534,12 @@ export function attachComments({
 
     authorId: () => identity().id,
 
+    setWindow(tids) {
+      if (sameIds(drawn, tids)) return;
+      drawn = tids;
+      draw();
+    },
+
     setHidden(next) {
       if (next === hidden) return;
       hidden = next;
@@ -530,6 +559,7 @@ export function attachComments({
       const result = store.setAnchors(tid, anchors, "reattach");
       if (result.ok) {
         tracker.ranges.set(tid, range);
+        if (drawn) drawn = new Set([...drawn, tid]);
         failingSince.delete(tid);
         detached.delete(tid);
         draw();
