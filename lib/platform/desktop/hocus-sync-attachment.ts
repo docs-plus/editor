@@ -156,6 +156,9 @@ export const hocusSyncAttachment: SyncAttachment = {
           });
       },
       onClose: ({ event }) => signal(closeSignal(event)),
+      onStateless: ({ payload }) => {
+        if (!done) options.onStateless?.(payload);
+      },
     });
     registerRemoteOrigin(provider);
     // A provider on a socket it was handed doesn't join until attached.

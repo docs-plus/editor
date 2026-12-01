@@ -5,9 +5,12 @@
  *
  * **Share** (`startShare`):
  * 1. `share.start`: main's consent window; Cancel ends here (`declined`).
- * 2. Attach the provider with the edit token main handed back and wait for
- *    its first sync: the document reaches the server (images first, P4.4d).
- * 3. `share.commit`: main waits for the server's commit and turns the
+ * 2. The images first (P4.4d, `share.syncAssets`): main uploads what the
+ *    pending share lacks, two at a time, with progress on the chip. Any
+ *    refusal (quota, the server not taking images) ends here.
+ * 3. Attach the provider with the edit token main handed back and wait for
+ *    its first sync: the document reaches the server.
+ * 4. `share.commit`: main waits for the server's commit and turns the
  *    share live. Only now does a link exist.
  * Any failure, `abort` (Cancel in the chip, the window closing) or a sync
  * that doesn't come within {@link UPLOAD_TIMEOUT_MS} calls `share.cancel`:
@@ -29,6 +32,8 @@ import type {
   CallResult,
   IpcResult,
 } from "@/desktop/shared/ipc-contract";
+import type { AssetHex } from "@/lib/assets/asset-ref";
+import { collectAssetRefs } from "@/lib/assets/doc-asset-refs";
 import { isRemoteOrigin } from "@/lib/platform/local-session";
 import type { SyncAttachment } from "@/lib/platform/sync-attachment";
 import {
@@ -37,6 +42,8 @@ import {
   syncStateFromRemote,
 } from "@/lib/sync/doc-sync-state";
 import { type DriverClock, SyncDriver } from "@/lib/sync/sync-driver";
+
+export { collectAssetRefs };
 
 /** How long the first upload may take before the share is given up. */
 export const UPLOAD_TIMEOUT_MS = 60_000;
@@ -72,6 +79,8 @@ export async function startShare(
   const started = await deps.invoke("share.start", {
     docId: target.docId,
     ...(options.identity ? { identity: options.identity } : {}),
+    // The pre-check counts and sizes these (P4.4d).
+    hexes: collectAssetRefs(target.doc),
   });
   if (!started.ok) return { kind: "failed", code: started.error.code };
   const connection = started.value.connection;
@@ -110,6 +119,34 @@ async function uploadAndCommit(
     await deps.invoke("share.cancel", { docId: target.docId });
     return { kind: "failed", code };
   };
+
+  // Images before the document: when the link appears, they are there.
+  const hexes = collectAssetRefs(target.doc);
+  if (hexes.length > 0) {
+    if (signal?.aborted) return cancel("cancelled");
+    // Cancel during the upload ends it at once (#343 review): main stops
+    // the pending share, and only that is awaited. Main's run ends by
+    // itself (its in-flight PUTs answer 410, queued ones never go) and
+    // publishes nothing.
+    const upload = deps.invoke("share.syncAssets", {
+      docId: target.docId,
+      hexes,
+      recheck: true,
+    });
+    let onAbort = () => {};
+    const aborted = new Promise<"aborted">((resolve) => {
+      onAbort = () => resolve("aborted");
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+    const uploaded = await Promise.race([upload, aborted]);
+    signal?.removeEventListener("abort", onAbort);
+    if (uploaded === "aborted") {
+      void upload.catch(() => undefined);
+      return cancel("cancelled");
+    }
+    if (!uploaded.ok) return cancel(uploaded.error.code);
+    if (uploaded.value.refused) return cancel(uploaded.value.refused);
+  }
 
   const synced = await new Promise<string | null>((resolve) => {
     let settled = false;
@@ -165,6 +202,11 @@ export async function openLive(
   deps: LiveShareDeps,
   target: LiveDoc,
   onState: (state: SyncState) => void,
+  /** Images (P4.4d): each sync, and the server's `asset_available`. */
+  events: {
+    onSynced?: (role: "edit" | "view") => void;
+    onAssetAvailable?: (hex: AssetHex) => void;
+  } = {},
 ): Promise<SyncDriver | null> {
   const stored = await deps.invoke("share.state", { docId: target.docId });
   if (!stored.ok || stored.value === null || stored.value.status === "pending")
@@ -208,7 +250,14 @@ export async function openLive(
             name: connection.value.documentName,
             token: connection.value.token,
             role: connection.value.role,
-            onSignal,
+            onSignal: (signal) => {
+              onSignal(signal);
+              if (signal.type === "SYNCED") events.onSynced?.(signal.role);
+            },
+            onStateless: (payload) => {
+              const hex = assetAvailableHex(payload);
+              if (hex) events.onAssetAvailable?.(hex);
+            },
           });
         });
       return () => {
@@ -224,13 +273,18 @@ export async function openLive(
  * share will never accept. Remote and storage transactions don't count.
  * `clear` after a sync as editor (they reached the server).
  */
+/** A person's own edit: not a remote, storage or migration transaction. */
+export function isLocalEdit(origin: unknown): boolean {
+  return typeof origin !== "symbol" && !isRemoteOrigin(origin);
+}
+
 export function trackOfflineEdits(
   doc: Y.Doc,
   online: () => boolean,
 ): { dirty(): boolean; clear(): void; stop(): void } {
   let dirty = false;
   const onUpdate = (_update: Uint8Array, origin: unknown) => {
-    if (typeof origin === "symbol" || isRemoteOrigin(origin)) return;
+    if (!isLocalEdit(origin)) return;
     if (!online()) dirty = true;
   };
   doc.on("update", onUpdate);
@@ -273,4 +327,95 @@ export function shouldFork(
   dirty: boolean,
 ): boolean {
   return dirty && previous.kind !== "view_only" && next.kind === "view_only";
+}
+
+const HEX = /^[0-9a-f]{64}$/;
+
+/**
+ * The image hash of a server's `asset_available` message (P4.4d, contract
+ * `ShareAssetAvailableMessage`), or null for anything else.
+ */
+export function assetAvailableHex(payload: string): AssetHex | null {
+  try {
+    const message = JSON.parse(payload) as { t?: unknown; h?: unknown };
+    return message.t === "asset_available" &&
+      typeof message.h === "string" &&
+      HEX.test(message.h)
+      ? (message.h as AssetHex)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reconciliation while live (P4.4d; spec §5.2): the document's referenced
+ * images go to main, which uploads only what the share lacks. Answers why
+ * it stopped (null when everything the server lacked went up).
+ */
+export async function syncLiveAssets(
+  invoke: LiveShareDeps["invoke"],
+  target: { docId: string; doc: Y.Doc },
+  /** Each sync: ask the server about every image, not just unconfirmed ones. */
+  options: { recheck?: boolean } = {},
+): Promise<string | null> {
+  const hexes = collectAssetRefs(target.doc);
+  if (hexes.length === 0) return null;
+  const result = await invoke("share.syncAssets", {
+    docId: target.docId,
+    hexes,
+    recheck: options.recheck === true,
+  });
+  if (!result.ok) return result.error.code;
+  return result.value.refused;
+}
+
+/**
+ * The chip's notice when images stayed on this computer (spec §7, "Live:
+ * over the image limit", "server full or uploads off"), or null.
+ */
+export function imageRefusalNotice(code: string | null): string | null {
+  if (code === "asset_quota")
+    return "Some images are only on this computer. This live document has reached its image limit, so collaborators can't see them.";
+  if (code === "assets_disabled")
+    return "Some images are only on this computer. The server isn't taking new images right now.";
+  if (code === "asset_refused")
+    return "An image is only on this computer. The server didn't accept it.";
+  if (code === "rate_limited")
+    return "Some images haven't been shared yet: the server is busy. TinyDocy tries again when it reconnects.";
+  return null;
+}
+
+/** The failure notice of a share that stopped at its images, or null. */
+export function shareFailedNotice(code: string): string | null {
+  if (code === "asset_quota")
+    return "This document's images are over the server's limit for live documents. Remove some images, then share again.";
+  if (code === "assets_disabled")
+    return "The server isn't taking images right now. Nothing was published.";
+  if (code === "asset_refused")
+    return "The server didn't accept one of this document's images. Nothing was published.";
+  if (code === "rate_limited")
+    return "The server is busy. Nothing was published. Try sharing again in a minute.";
+  return null;
+}
+
+/** `asset:sha256-` in ASCII: an update that adds an image ref carries it. */
+const ASSET_MARKER = new TextEncoder().encode("asset:sha256-");
+
+/**
+ * A local edit that may have added or changed an image (spec §5.2's 2 s
+ * trigger): its update bytes carry an `asset:` ref. Cheap: no tree walk.
+ */
+export function mayAddImage(update: Uint8Array): boolean {
+  const first = ASSET_MARKER[0] as number;
+  for (
+    let i = update.indexOf(first);
+    i !== -1;
+    i = update.indexOf(first, i + 1)
+  ) {
+    let j = 1;
+    while (j < ASSET_MARKER.length && update[i + j] === ASSET_MARKER[j]) j++;
+    if (j === ASSET_MARKER.length) return true;
+  }
+  return false;
 }

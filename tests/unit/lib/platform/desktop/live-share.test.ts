@@ -9,16 +9,23 @@ import { afterAll, describe, expect, mock, test } from "bun:test";
 import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 
+import { formatAssetRef } from "@/lib/assets/asset-ref";
 import { closeSignal } from "@/lib/platform/desktop/hocus-sync-attachment";
 import {
+  assetAvailableHex,
+  imageRefusalNotice,
   leftJoining,
+  mayAddImage,
   openLive,
   resetShare,
+  shareFailedNotice,
   startShare,
+  syncLiveAssets,
   UPLOAD_TIMEOUT_MS,
 } from "@/lib/platform/desktop/live-share";
 import type { SyncSignal } from "@/lib/platform/sync-attachment";
 import { LOCAL, type SyncState } from "@/lib/sync/doc-sync-state";
+import { EDITOR_FRAGMENT_NAME } from "@/lib/yjs-mark-migration";
 
 type ProviderModule = typeof import("@hocuspocus/provider");
 // Earlier files in the process may leave the provider mocked; the
@@ -395,5 +402,207 @@ describe("detaching keeps the editor's Awareness (#309 review)", () => {
     expect(editor.getStates().has(other.clientID)).toBe(false);
     expect(editor.getLocalState()).toEqual({ user: { name: "Ana L" } });
     editor.destroy();
+  });
+});
+
+const HEX_A = "a".repeat(64);
+const HEX_B = "b".repeat(64);
+
+/** Adds an image node with `asset:` src `hex` to the editor fragment. */
+function addImage(doc: Y.Doc, hex: string) {
+  const image = new Y.XmlElement("image");
+  image.setAttribute("src", formatAssetRef(hex as never));
+  doc.getXmlFragment(EDITOR_FRAGMENT_NAME).push([image]);
+}
+
+describe("images (P4.4d)", () => {
+  test("a share uploads the images before the document, and names them to the pre-check", async () => {
+    const { deps, target, attached, channels, calls } = setup({
+      "share.start": STARTED,
+      "share.syncAssets": {
+        ok: true,
+        value: { total: 2, uploaded: 2, missingLocal: 0, refused: null },
+      },
+      "share.commit": { ok: true, value: { shareId: "abc" } },
+    });
+    addImage(target.doc, HEX_A);
+    addImage(target.doc, HEX_B);
+    addImage(target.doc, HEX_A);
+    const outcome = startShare(deps, target);
+    await tick();
+    expect(channels()).toEqual(["share.start", "share.syncAssets"]);
+    expect(calls[0]?.args).toMatchObject({ hexes: [HEX_A, HEX_B] });
+    expect(calls[1]?.args).toEqual({
+      docId: DOC,
+      hexes: [HEX_A, HEX_B],
+      recheck: true,
+    });
+    attached[0]?.onSignal({ type: "SYNCED", role: "edit" });
+    expect(await outcome).toEqual({ kind: "live", shareId: "abc" });
+  });
+
+  test("a refused image upload cancels: the document never uploads", async () => {
+    const { deps, target, attached, channels } = setup({
+      "share.start": STARTED,
+      "share.syncAssets": {
+        ok: true,
+        value: {
+          total: 3,
+          uploaded: 1,
+          missingLocal: 0,
+          refused: "asset_quota",
+        },
+      },
+    });
+    addImage(target.doc, HEX_A);
+    expect(await startShare(deps, target)).toEqual({
+      kind: "failed",
+      code: "asset_quota",
+    });
+    expect(attached).toEqual([]);
+    expect(channels()).toEqual([
+      "share.start",
+      "share.syncAssets",
+      "share.cancel",
+    ]);
+    expect(shareFailedNotice("asset_quota")).toContain("over the server");
+  });
+
+  test("Cancel during the image upload returns at once, while the upload still hangs (#343 review)", async () => {
+    const { deps, target, attached, channels } = setup({
+      "share.start": STARTED,
+    });
+    const invoke = deps.invoke as (c: string, a: unknown) => Promise<unknown>;
+    deps.invoke = (async (channel: string, args: unknown) => {
+      if (channel === "share.syncAssets") {
+        await invoke(channel, args);
+        // Main's run never answers here: in-flight PUTs, 429 waits.
+        return new Promise(() => {});
+      }
+      return invoke(channel, args);
+    }) as never;
+    addImage(target.doc, HEX_A);
+    const abort = new AbortController();
+    const outcome = startShare(deps, target, { signal: abort.signal });
+    await tick();
+    expect(channels()).toEqual(["share.start", "share.syncAssets"]);
+    abort.abort();
+    expect(await outcome).toEqual({ kind: "failed", code: "cancelled" });
+    expect(channels()).toEqual([
+      "share.start",
+      "share.syncAssets",
+      "share.cancel",
+    ]);
+    expect(attached).toEqual([]);
+  });
+
+  test("a document without images asks main for no upload", async () => {
+    const { deps, target, attached, channels } = setup({
+      "share.start": STARTED,
+      "share.commit": { ok: true, value: { shareId: "abc" } },
+    });
+    const outcome = startShare(deps, target);
+    await tick();
+    attached[0]?.onSignal({ type: "SYNCED", role: "edit" });
+    await outcome;
+    expect(channels()).toEqual(["share.start", "share.commit"]);
+  });
+
+  test("reconcile sends the full set and reports a refusal", async () => {
+    const { deps, target, calls } = setup({
+      "share.syncAssets": {
+        ok: true,
+        value: {
+          total: 1,
+          uploaded: 0,
+          missingLocal: 0,
+          refused: "assets_disabled",
+        },
+      },
+    });
+    expect(await syncLiveAssets(deps.invoke, target)).toBeNull();
+    expect(calls).toEqual([]);
+    addImage(target.doc, HEX_A);
+    const refused = await syncLiveAssets(deps.invoke, target);
+    expect(refused).toBe("assets_disabled");
+    expect(imageRefusalNotice(refused)).toContain("isn't taking new images");
+    expect(imageRefusalNotice(null)).toBeNull();
+  });
+
+  test("asset_available carries one hash; anything else is ignored", () => {
+    expect(
+      assetAvailableHex(JSON.stringify({ t: "asset_available", h: HEX_A })),
+    ).toBe(HEX_A);
+    for (const payload of [
+      "nope",
+      JSON.stringify({ t: "asset_available", h: "XYZ" }),
+      JSON.stringify({ t: "other", h: HEX_A }),
+      JSON.stringify({ t: "asset_available", h: HEX_A.toUpperCase() }),
+    ])
+      expect(assetAvailableHex(payload)).toBeNull();
+  });
+
+  test("the live driver passes syncs and asset_available on", async () => {
+    const synced: string[] = [];
+    const available: string[] = [];
+    const states: SyncState[] = [];
+    const doc = new Y.Doc();
+    let options: {
+      onSignal: (s: SyncSignal) => void;
+      onStateless?: (p: string) => void;
+    } | null = null;
+    const driver = await openLive(
+      {
+        invoke: (async (channel: string) =>
+          channel === "share.state"
+            ? {
+                ok: true,
+                value: {
+                  shareId: "s",
+                  role: "edit",
+                  owner: true,
+                  status: "live",
+                  statusReason: null,
+                },
+              }
+            : { ok: true, value: CONNECTION }) as never,
+        attachment: {
+          attach(given: never) {
+            options = given;
+            return () => {};
+          },
+        },
+        clock: fakeClock(),
+        random: () => 0.5,
+      },
+      { docId: DOC, doc, awareness: new Awareness(doc) },
+      (state) => states.push(state),
+      {
+        onSynced: (role) => synced.push(role),
+        onAssetAvailable: (hex) => available.push(hex),
+      },
+    );
+    await tick();
+    const attachedOptions = options as unknown as {
+      onSignal: (s: SyncSignal) => void;
+      onStateless: (p: string) => void;
+    };
+    attachedOptions.onSignal({ type: "SYNCED", role: "edit" });
+    attachedOptions.onStateless(
+      JSON.stringify({ t: "asset_available", h: HEX_B }),
+    );
+    attachedOptions.onStateless("{}");
+    expect(synced).toEqual(["edit"]);
+    expect(available).toEqual([HEX_B]);
+    driver?.stop();
+  });
+
+  test("an update that adds an image ref is spotted without a tree walk", () => {
+    const doc = new Y.Doc();
+    const updates: Uint8Array[] = [];
+    doc.on("update", (update: Uint8Array) => updates.push(update));
+    doc.getText("t").insert(0, "plain text, asset: but no ref");
+    addImage(doc, HEX_A);
+    expect(updates.map(mayAddImage)).toEqual([false, true]);
   });
 });

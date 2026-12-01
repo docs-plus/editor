@@ -61,6 +61,7 @@ import { docHref } from "@/lib/links/doc-link";
 import type { PeekLink } from "@/lib/links/link-details";
 import type { PickerHeading } from "@/lib/links/link-picker-model";
 import type { BacklinkSource } from "@/lib/platform/backlinks";
+import type { LiveAssets } from "@/lib/platform/desktop/live-assets";
 import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
@@ -164,6 +165,8 @@ export interface DesktopShellProps {
   onboarding?: DesktopOnboarding;
   /** The preload's bridge (the packaged app only): sharing (P4.4b). */
   bridge?: TinydocyBridge;
+  /** Live documents' image fetching (P4.4d; the packaged app only). */
+  liveAssets?: LiveAssets;
 }
 
 export interface DesktopOnboarding {
@@ -357,6 +360,7 @@ export function DesktopShell(props: DesktopShellProps) {
     linkPeek,
     onboarding,
     bridge,
+    liveAssets,
   } = props;
   const playgroundId = onboarding?.playgroundId ?? null;
   const narrow = useNarrow();
@@ -976,6 +980,7 @@ export function DesktopShell(props: DesktopShellProps) {
           }}
           resetPlayground={askReset}
           bridge={bridge}
+          liveAssets={liveAssets}
           session={session}
         />
         {/* Portals into the document's page card, after the last block. */}
@@ -1271,6 +1276,7 @@ function ShellLayout({
   openPlayground,
   resetPlayground,
   bridge,
+  liveAssets,
   session,
 }: {
   view: DesktopView;
@@ -1278,6 +1284,7 @@ function ShellLayout({
   loadImages: (id: string) => Promise<boolean>;
   /** Undefined while the links chunk loads; null if it failed. */
   links: DesktopLinks | null | undefined;
+  liveAssets?: LiveAssets;
   narrow: boolean;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
@@ -1312,6 +1319,7 @@ function ShellLayout({
     session,
     view.kind === "doc" ? view.id : null,
     (id) => actions.open(id),
+    liveAssets,
   );
   const showingTemplate = view.kind === "doc" && templateIds.has(view.id);
   const platform = chrome?.platform ?? null;

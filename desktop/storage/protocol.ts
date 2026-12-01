@@ -252,6 +252,31 @@ export type StorageOps = {
     result: null;
   };
   deleteRemote: { args: { docId: string; shareId?: string }; result: boolean };
+  // Share images (P4.4d, format 4): main's uploader and downloader only.
+  confirmedShareBlobs: {
+    args: { shareId: string; hashes: string[] };
+    result: string[];
+  };
+  confirmShareBlobs: {
+    args: { shareId: string; hashes: string[] };
+    result: number;
+  };
+  forgetShareBlobs: {
+    args: { shareId: string; hashes: string[] };
+    result: number;
+  };
+  docBlobHashes: {
+    args: { docId: string; hashes: string[] };
+    result: string[];
+  };
+  assetSizes: {
+    args: { hexes: string[] };
+    result: { hex: string; size: number }[];
+  };
+  putSharedAsset: {
+    args: { input: Omit<PutAssetInput, "origin">; shareId: string };
+    result: { hex: string };
+  };
   saveVersion: {
     args: { docId: string; input: SaveVersionInput };
     result: Out<"saveVersion">;
@@ -516,6 +541,27 @@ function run(library: Library, request: StorageRequest): unknown {
       );
     case "deleteRemote":
       return library.deleteRemote(request.args.docId, request.args.shareId);
+    case "confirmedShareBlobs":
+      return library.confirmedShareBlobs(
+        request.args.shareId,
+        request.args.hashes,
+      );
+    case "confirmShareBlobs":
+      return library.confirmShareBlobs(
+        request.args.shareId,
+        request.args.hashes,
+      );
+    case "forgetShareBlobs":
+      return library.forgetShareBlobs(
+        request.args.shareId,
+        request.args.hashes,
+      );
+    case "docBlobHashes":
+      return library.docBlobHashes(request.args.docId, request.args.hashes);
+    case "assetSizes":
+      return library.assetSizes(request.args.hexes);
+    case "putSharedAsset":
+      return library.putSharedAsset(request.args.input, request.args.shareId);
     case "saveVersion":
       return library.saveVersion(request.args.docId, request.args.input);
     case "listVersions":

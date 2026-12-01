@@ -16,10 +16,11 @@
 /**
  * The format this build writes. Format 2 (`format-2.ts`) is reached from
  * format 1 by one rebuild step, and format 3 (`format-3.ts`, the Live
- * tables) by one plain step; a new library is created as format 1 and runs
+ * tables) and format 4 (`format-4.ts`, `share_blobs`) by one plain step
+ * each; a new library is created as format 1 and runs
  * them, so `SCHEMA_V1` stays the starting point.
  */
-export const FORMAT_VERSION = 3;
+export const FORMAT_VERSION = 4;
 
 /** The Yjs update encoding of every stored BLOB (`meta.yjs_encoding`). */
 export const YJS_ENCODING = "v1";
