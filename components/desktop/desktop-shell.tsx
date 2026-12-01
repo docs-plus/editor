@@ -35,6 +35,7 @@ import {
   useSyncExternalStore,
 } from "react";
 
+import type { DocumentComments } from "@/components/document-editor/comments-mount";
 import { DocumentEditor } from "@/components/document-editor/document-editor";
 import type { ImageStoreHost } from "@/components/document-editor/image-store-host";
 import {
@@ -49,6 +50,7 @@ import { PageFrame } from "@/components/prefs/page-frame";
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { announce } from "@/lib/announce";
+import { emitUiIntent } from "@/lib/editor-actions/ui-intents";
 import { FileTextIcon } from "@/lib/icons";
 import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
 import { entryTitle } from "@/lib/library/tree-rows";
@@ -66,6 +68,7 @@ import type { ImportProblem } from "./file-actions";
 import type { OpenOutcome } from "./restore-version";
 import type { OpenLinkDialog as OpenLinkDialogType } from "./share/open-link-dialog";
 import { ShareControl } from "./share/share-control";
+import { useDocComments } from "./share/use-doc-comments";
 import { useLiveShare } from "./share/use-live-share";
 import {
   installSettingsKey,
@@ -123,6 +126,13 @@ type FileModules = [
 type FileDialog =
   | { kind: "problems"; problems: ImportProblem[]; total: number }
   | { kind: "snapshots"; docId: string; title: string }
+  | {
+      kind: "export-comments";
+      title: string;
+      threads: number;
+      /** `true`: with comments; `false`: without; `null`: cancelled. */
+      answer: (include: boolean | null) => void;
+    }
   | null;
 
 function readLastDoc(): string | null {
@@ -379,6 +389,23 @@ export function DesktopShell(props: DesktopShellProps) {
             return;
           }
           try {
+            // Send a copy strips comments unless asked (comments §6.4).
+            const threads =
+              format === "tinydoc"
+                ? actions.countThreads(opened.handle.doc)
+                : 0;
+            const includeComments =
+              threads > 0
+                ? await new Promise<boolean | null>((answer) =>
+                    setFileDialog({
+                      kind: "export-comments",
+                      title,
+                      threads,
+                      answer,
+                    }),
+                  )
+                : false;
+            if (includeComments === null) return;
             const tagNames = new Map(
               library.tags.map((tag) => [tag.id, tag.name]),
             );
@@ -394,6 +421,7 @@ export function DesktopShell(props: DesktopShellProps) {
                 createdAt: entry?.createdAt ?? null,
                 modifiedAt: entry?.modifiedAt ?? null,
               },
+              { includeComments },
             );
             const saved = await files.exportFile(request);
             if (saved.saved) {
@@ -486,6 +514,16 @@ export function DesktopShell(props: DesktopShellProps) {
             problems={fileDialog.problems}
             total={fileDialog.total}
             onClose={() => setFileDialog(null)}
+          />
+        ) : null}
+        {dialogs && files && fileDialog?.kind === "export-comments" ? (
+          <dialogs.ExportCommentsDialog
+            title={fileDialog.title}
+            threads={fileDialog.threads}
+            onAnswer={(include) => {
+              fileDialog.answer(include);
+              setFileDialog(null);
+            }}
           />
         ) : null}
         {dialogs && files && fileDialog?.kind === "snapshots" ? (
@@ -644,6 +682,22 @@ function ShellLayout({
     view.kind === "doc" ? view.id : null,
     (id) => actions.open(id),
   );
+  const comments = useDocComments(
+    bridge,
+    session,
+    view.kind === "doc" ? view.id : null,
+    live,
+  );
+  // The chip's Show Comments (Paused, `comments_full`): the panel opens on
+  // the document this window shows.
+  const showComments = useCallback(() => {
+    if (view.kind !== "doc") return;
+    const docId = view.id;
+    void import("./restore-version").then(({ editorOf }) => {
+      const editor = editorOf(docId);
+      if (editor) emitUiIntent(editor, { type: "comments.panel" });
+    });
+  }, [view]);
   const platform = chrome?.platform ?? null;
   // File › Open Link… (P4.5): its dialog loads on first use.
   const [OpenLink, setOpenLink] = useState<typeof OpenLinkDialogType | null>(
@@ -718,7 +772,13 @@ function ShellLayout({
           title={platform === null || platform === "linux" ? "" : title}
           sidebarShown={showSidebar}
           onToggleSidebar={toggleSidebar}
-          trailing={<ShareControl live={live} title={title} />}
+          trailing={
+            <ShareControl
+              live={live}
+              title={title}
+              onShowComments={showComments}
+            />
+          }
         />
       ) : null}
       {OpenLink && bridge ? (
@@ -730,7 +790,11 @@ function ShellLayout({
       ) : null}
       {!titlebar && live.enabled ? (
         <div className="dk-share-floating">
-          <ShareControl live={live} title={title} />
+          <ShareControl
+            live={live}
+            title={title}
+            onShowComments={showComments}
+          />
         </div>
       ) : null}
       <div className="dk-body">
@@ -748,7 +812,7 @@ function ShellLayout({
           aria-label="Document"
           data-view={view.kind}
         >
-          <MainArea view={view} images={images} />
+          <MainArea view={view} images={images} comments={comments} />
         </section>
       </div>
       {view.kind === "doc" ? null : (
@@ -763,9 +827,12 @@ function ShellLayout({
 function MainArea({
   view,
   images,
+  comments,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
+  /** Its comments, once its lineage is known (`useDocComments`). */
+  comments?: DocumentComments;
 }): ReactNode {
   const { snapshot } = useLibrary();
   if (view.kind === "place") {
@@ -807,6 +874,7 @@ function MainArea({
                 }
                 outlineOverlay={outlineOverlay}
                 images={images}
+                comments={comments}
               />
             )}
           </PageFrame>

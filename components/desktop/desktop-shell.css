@@ -175,6 +175,14 @@
   font-weight: 600;
 }
 
+/* Send a copy › TinyDocy document with comments (comments §6.4). */
+.dk-export-comments {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
 .dk-snap-dialog {
   max-width: min(760px, calc(100% - 2rem));
 }

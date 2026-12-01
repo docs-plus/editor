@@ -516,6 +516,14 @@ function createRawHandlers(
       budgeted(windowId, 1, (meter) => forward(() => call("flush", {}, meter))),
     ),
 
+    "doc.lineage": typed("doc.lineage", async (windowId, { docId }) => {
+      const refused = requireHolder(docId, windowId);
+      if (refused) return refused;
+      return forward(async () => ({
+        lineage: (await call("docIdentity", { docId })).lineage,
+      }));
+    }),
+
     "app.menuState": typed("app.menuState", async (windowId, state) => {
       deps.onMenuState?.(windowId, state);
       return ok(null);

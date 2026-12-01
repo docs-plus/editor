@@ -43,6 +43,8 @@ function setup(
         return { foreign: null };
       case "createDoc":
         return { id: crypto.randomUUID(), lineage: "l", linkKey: "k", rev: 1 };
+      case "docIdentity":
+        return { lineage: "lineage-1", schema: 0 };
       default:
         return null;
     }
@@ -153,6 +155,19 @@ describe("doc-handlers", () => {
     opened.failNext.code = "not_found";
     await opened.handlers["doc.open"](A, { docId });
     expect(opened.registry.holder(docId)).toBe(A);
+  });
+
+  test("lineage answers only the window holding the document", async () => {
+    const { handlers, registry } = setup();
+    expect(await handlers["doc.lineage"](B, { docId })).toMatchObject({
+      ok: false,
+      error: { code: "forbidden" },
+    });
+    registry.claim(docId, A);
+    expect(await handlers["doc.lineage"](A, { docId })).toEqual({
+      ok: true,
+      value: { lineage: "lineage-1" },
+    });
   });
 
   test("append, compact and close need the window to hold the document", async () => {

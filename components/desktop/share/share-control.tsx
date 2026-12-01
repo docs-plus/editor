@@ -72,6 +72,7 @@ const HANDLED: ReadonlySet<ChipAction> = new Set([
   "manage_sharing",
   "try_now",
   "retry",
+  "show_comments",
   "keep_as_local",
   "share_again",
 ]);
@@ -116,9 +117,12 @@ export function actionsFor(
 export function ShareControl({
   live,
   title,
+  onShowComments,
 }: {
   live: LiveShare;
   title: string;
+  /** Show Comments (Paused, `comments_full`): opens the Comments panel. */
+  onShowComments?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [managing, setManaging] = useState(false);
@@ -200,6 +204,10 @@ export function ShareControl({
         return;
       case "open_fork":
         live.openFork();
+        return;
+      case "show_comments":
+        setOpen(false);
+        onShowComments?.();
         return;
       case "keep_as_local":
         live.keepAsLocal();

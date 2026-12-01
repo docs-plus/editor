@@ -433,6 +433,7 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
           docBytes: size.docBytes,
           imageBytes: size.imageBytes,
           maxDocBytes: server.value.maxDocBytes,
+          comments: size.comments ?? 0,
           needsName: identity === null,
           name: identity?.name ?? args.identity?.name ?? "",
           protection: deps.protection(),
@@ -630,7 +631,11 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
         // Only a share that turned view-only has edits to keep apart.
         const row = await deps.call("getRemote", { docId: args.docId });
         if (row?.status !== "view_only") return fail("forbidden");
-        const copy = await deps.call("duplicateDoc", { id: args.docId });
+        // The fork is this person's own work: their comments go with it.
+        const copy = await deps.call("duplicateDoc", {
+          id: args.docId,
+          keepComments: true,
+        });
         log("share_forked");
         return ok({ id: copy.id });
       });

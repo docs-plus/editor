@@ -160,7 +160,10 @@ export function importedMessage(outcome: ImportOutcome): string | null {
   return `Imported ${count} documents. The original files aren't changed.`;
 }
 
-/** A document's content as a fresh state: its ProseMirror reading only. */
+/**
+ * A document's content as a fresh state: its ProseMirror reading only, so
+ * no `comments` root and none of their text (comments §6.4).
+ */
 export function freshState(doc: Y.Doc): Uint8Array {
   const fresh = jsonToYDoc(yDocToJSON(doc));
   try {
@@ -169,6 +172,9 @@ export function freshState(doc: Y.Doc): Uint8Array {
     fresh.destroy();
   }
 }
+
+/** Threads the export asks about (Send a copy, comments §6.4). */
+export { countThreads } from "@/lib/comments/copies";
 
 export type ExportMeta = {
   title: string;
@@ -183,6 +189,12 @@ export function exportRequest(
   doc: Y.Doc,
   format: "md" | "tinydoc",
   meta: ExportMeta,
+  /**
+   * Send a copy › TinyDocy document: the whole state with its comments
+   * when ticked, else the content alone (comments §6.4). Markdown never
+   * has them.
+   */
+  { includeComments = false }: { includeComments?: boolean } = {},
 ) {
   if (format === "md") {
     const markdown = exportMarkdown(doc, {
@@ -196,7 +208,8 @@ export function exportRequest(
       data: new TextEncoder().encode(markdown),
     } as const;
   }
-  return { name: meta.title, format, data: freshState(doc), docId } as const;
+  const data = includeComments ? Y.encodeStateAsUpdate(doc) : freshState(doc);
+  return { name: meta.title, format, data, docId } as const;
 }
 
 export type SnapshotDay = {
