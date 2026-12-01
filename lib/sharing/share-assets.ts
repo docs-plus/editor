@@ -416,11 +416,12 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
         { "Retry-After": "1" },
       );
     }
-    running.set(key, inFlight + 1);
-    // 6: stream to tmp/ while hashing, never past the cap.
-    mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
     const tmp = join(tmpDir, `${hex}.${crypto.randomUUID()}`);
+    // Counted inside the try, so any failure (even making tmp/) frees it.
+    running.set(key, inFlight + 1);
     try {
+      // 6: stream to tmp/ while hashing, never past the cap.
+      mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
       const received = await receive(request.body, tmp, limits.maxAssetBytes);
       if (!received) return fail(kit, "asset_too_large", 413);
       if (received.size !== length) return fail(kit, "invalid_body", 400);
@@ -446,7 +447,9 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
       // 11: one immediate transaction re-checks the share and the quotas,
       // then puts the file in place (silent dedupe when it is already
       // there; the directory fsynced) and writes the rows. A refused link
-      // places nothing, so every file on disk has its row (#335 review).
+      // places nothing (#335 review). A failure after the rename (the
+      // rows' insert, the commit) leaves a file with no row, which the
+      // asset sweep deletes after its grace (24 h).
       const target = filePath(hex);
       const result = withBusyRetry(() =>
         linkAsset(
@@ -493,10 +496,14 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
       options.broadcast(shareDocumentName(shareId), JSON.stringify(message));
       return kit.json(201, reply);
     } finally {
-      rmSync(tmp, { force: true });
       const left = (running.get(key) ?? 1) - 1;
       if (left > 0) running.set(key, left);
       else running.delete(key);
+      try {
+        rmSync(tmp, { force: true });
+      } catch {
+        // tmp/ itself is broken; it is cleared at the next start.
+      }
     }
   }
 
