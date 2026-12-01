@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -203,13 +204,22 @@ export function exportShare(
 }
 
 /** Writes `share.json`: the row without hashes, and when it was written. */
-function writeShareSummary(db: Database, shareId: string, dir: string): void {
+function writeShareSummary(
+  db: Database,
+  shareId: string,
+  dir: string,
+  overrides: Partial<ShareSummary> = {},
+): void {
   const share = getShare(db, shareId);
   if (!share) return;
   writePrivate(
     path.join(dir, SHARE_EXPORT_FILES.share),
     `${JSON.stringify(
-      { ...summarizeShare(share), exported_at: new Date().toISOString() },
+      {
+        ...summarizeShare(share),
+        ...overrides,
+        exported_at: new Date().toISOString(),
+      },
       null,
       2,
     )}\n`,
@@ -235,6 +245,16 @@ function readPreservedSummary(
 /** The quarantine folder for one share (`end --preserve`, `restore`). */
 export function quarantineDir(baseDir: string, shareId: string): string {
   return path.join(baseDir, "quarantine", shareId);
+}
+
+/** Where `restore` keeps the copy it used: `exports/<id>-restored-<time>/`. */
+export function restoredCopyDir(
+  baseDir: string,
+  shareId: string,
+  at: Date = new Date(),
+): string {
+  const stamp = at.toISOString().replace(/[:.]/g, "-");
+  return path.join(baseDir, "exports", `${shareId}-restored-${stamp}`);
 }
 
 /** A timestamped folder for `export` under `baseDir/exports/`. */
@@ -288,8 +308,17 @@ export function takeDownShare(
   if (quarantineDir) rmSync(quarantineDir, { recursive: true, force: true });
   const preservedAt =
     preserve && quarantineDir ? exportShare(db, shareId, quarantineDir) : null;
+  // The copy records the takedown it belongs to before the share ends
+  // (`endShare` stamps `ended_at` with this same `nowMs`), so no write after
+  // the end can fail and leave a takedown that can't be restored.
+  if (preservedAt) {
+    writeShareSummary(db, shareId, preservedAt, {
+      status: "ended",
+      ended_reason: "removed",
+      ended_at: nowMs,
+    });
+  }
   if (!endShare(db, shareId, "removed", nowMs)) return alreadyEnded();
-  if (preservedAt) writeShareSummary(db, shareId, preservedAt);
   return {
     kind: "ended",
     preservedAt,
@@ -310,14 +339,22 @@ export type RestoreResult =
  * Brings back the stored document (a share that never stored one comes
  * back empty), lifts the tombstone and reopens the share as `committed`
  * with its old tokens, so its original link works again. Its expiry clock
- * restarts now. The copy is deleted afterwards, so it can't be used twice.
+ * restarts now. The copy then leaves quarantine (moved to `keepCopyAt`,
+ * or deleted without it), so it can't be used twice.
  * Shares ended any other way never come back.
  */
 export function restoreShare(
   db: Database,
   shareId: string,
   preserveDir: string,
-  nowMs: number = Date.now(),
+  {
+    keepCopyAt,
+    nowMs = Date.now(),
+  }: {
+    /** Where the used copy goes (kept as a record); deleted when unset. */
+    keepCopyAt?: string;
+    nowMs?: number;
+  } = {},
 ): RestoreResult {
   const share = getShare(db, shareId);
   if (!share) return { kind: "missing" };
@@ -361,7 +398,12 @@ export function restoreShare(
        WHERE share_id = ?`,
     ).run(nowMs, state?.byteLength ?? 0, shareId);
   })();
-  rmSync(preserveDir, { recursive: true, force: true });
+  if (keepCopyAt) {
+    mkdirSync(path.dirname(keepCopyAt), { recursive: true, mode: 0o700 });
+    renameSync(preserveDir, keepCopyAt);
+  } else {
+    rmSync(preserveDir, { recursive: true, force: true });
+  }
   return { kind: "restored" };
 }
 
