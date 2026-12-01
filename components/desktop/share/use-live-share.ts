@@ -142,99 +142,119 @@ export function useLiveShare(
   const goLive = useCallback(
     async (mine: number) => {
       if (!bridge || !docId) return;
+      // One goLive at a time: a pending retry never runs beside a
+      // share.stopped, share() or manage() one (#355 re-review).
+      if (retryTimer.current) clearTimeout(retryTimer.current);
+      retryTimer.current = null;
       stopDriver();
-      const deps = await liveDeps(bridge);
-      if (generation.current !== mine) return;
-      const stored = await bridge.invoke("share.state", { docId });
-      if (generation.current !== mine) return;
-      // Unknown, not Local: unresolved (comments stay unmounted), retried.
-      if (!stored.ok) return retryLater(mine);
-      const row = stored.value;
-      setOwner(row?.owner === true);
-      // Local only when this read says so: no share, or one still being made.
-      if (row === null || row.status === "pending") {
-        retries.current = 0;
-        setResolved(true);
-        return;
-      }
-      const handle = session.open(docId);
-      const live = { docId, doc: handle.doc, awareness: handle.awareness };
-      const flow = await import("@/lib/platform/desktop/live-share");
-      let previous: SyncState = LOCAL;
-      let current: SyncDriver | null = null;
-      // Edits made while not online: the ones a view-only share won't take.
-      const edits = flow.trackOfflineEdits(live.doc, () => {
-        const now = current?.getState();
-        return now?.kind === "live" && now.connection === "online";
-      });
-      const onState = (value: SyncState) => {
+      /** What to give back if this run fails before a driver owns it. */
+      const undo: (() => void)[] = [];
+      const giveBack = () => {
+        for (const step of undo.reverse()) step();
+        undo.length = 0;
+      };
+      try {
+        const deps = await liveDeps(bridge);
         if (generation.current !== mine) return;
-        if (flow.shouldFork(previous, value, edits.dirty())) {
-          // Fork on downgrade (architecture §6.1): save first, then copy;
-          // the edits count as kept only once the copy exists.
-          void (async () => {
-            try {
-              await handle.flush();
-              const copy = await bridge.invoke("share.fork", { docId });
-              if (generation.current !== mine) return;
-              if (!copy.ok) throw new Error(copy.error.code);
-              edits.clear();
-              setForkId(copy.value.id);
-              setNotice(
-                "Your offline edits are in a Local copy. This document keeps them too, but they won't sync.",
-              );
-            } catch {
-              if (generation.current === mine)
-                setNotice(
-                  "Couldn't copy your offline edits. They're still in this document here; copy them out before closing it.",
-                );
-            }
-          })();
+        const stored = await bridge.invoke("share.state", { docId });
+        if (generation.current !== mine) return;
+        // Unknown, not Local: unresolved (comments stay unmounted), retried.
+        if (!stored.ok) return retryLater(mine);
+        const row = stored.value;
+        setOwner(row?.owner === true);
+        // Local only when this read says so: no share, or one still being made.
+        if (row === null || row.status === "pending") {
+          retries.current = 0;
+          setResolved(true);
+          return;
         }
-        if (value.kind === "live" && value.connection === "online")
-          edits.clear();
-        // A join's first sync is over: the document may be seeded now.
-        if (flow.leftJoining(previous, value)) session.markSynced?.(docId);
-        previous = value;
-        // View-only refuses edits in the editor too (#323 review).
+        const handle = session.open(docId);
+        undo.push(() => handle.release());
+        const live = { docId, doc: handle.doc, awareness: handle.awareness };
+        const flow = await import("@/lib/platform/desktop/live-share");
+        let previous: SyncState = LOCAL;
+        let current: SyncDriver | null = null;
+        // Edits made while not online: the ones a view-only share won't take.
+        const edits = flow.trackOfflineEdits(live.doc, () => {
+          const now = current?.getState();
+          return now?.kind === "live" && now.connection === "online";
+        });
+        undo.push(() => edits.stop());
+        const onState = (value: SyncState) => {
+          if (generation.current !== mine) return;
+          if (flow.shouldFork(previous, value, edits.dirty())) {
+            // Fork on downgrade (architecture §6.1): save first, then copy;
+            // the edits count as kept only once the copy exists.
+            void (async () => {
+              try {
+                await handle.flush();
+                const copy = await bridge.invoke("share.fork", { docId });
+                if (generation.current !== mine) return;
+                if (!copy.ok) throw new Error(copy.error.code);
+                edits.clear();
+                setForkId(copy.value.id);
+                setNotice(
+                  "Your offline edits are in a Local copy. This document keeps them too, but they won't sync.",
+                );
+              } catch {
+                if (generation.current === mine)
+                  setNotice(
+                    "Couldn't copy your offline edits. They're still in this document here; copy them out before closing it.",
+                  );
+              }
+            })();
+          }
+          if (value.kind === "live" && value.connection === "online")
+            edits.clear();
+          // A join's first sync is over: the document may be seeded now.
+          if (flow.leftJoining(previous, value)) session.markSynced?.(docId);
+          previous = value;
+          // View-only refuses edits in the editor too (#323 review).
+          session.setReadOnly?.(
+            docId,
+            value.kind === "view_only" ? "view_only" : null,
+          );
+          setState(value);
+        };
+        // This read's row: a second read that failed would look Local.
+        let next: SyncDriver | null = null;
+        try {
+          next = await flow.openLive(deps, live, onState, row);
+        } catch {
+          next = null;
+        }
+        if (!next || generation.current !== mine) {
+          next?.stop();
+          giveBack();
+          // A share whose driver didn't open: unresolved, tried again.
+          if (generation.current === mine) retryLater(mine);
+          return;
+        }
+        // The driver owns the handle and the edit tracking from here.
+        undo.length = 0;
+        retries.current = 0;
+        current = next;
+        previous = next.getState();
         session.setReadOnly?.(
           docId,
-          value.kind === "view_only" ? "view_only" : null,
+          previous.kind === "view_only" ? "view_only" : null,
         );
-        setState(value);
-      };
-      // This read's row: a second read that failed would look Local.
-      let next: SyncDriver | null = null;
-      try {
-        next = await flow.openLive(deps, live, onState, row);
+        const stop = next.stop.bind(next);
+        next.stop = () => {
+          stop();
+          edits.stop();
+          session.setReadOnly?.(docId, null);
+          handle.release();
+        };
+        driver.current = next;
+        setState(next.getState());
+        setResolved(true);
       } catch {
-        next = null;
-      }
-      if (!next || generation.current !== mine) {
-        next?.stop();
-        edits.stop();
-        handle.release();
-        // A share whose driver didn't open: unresolved, tried again.
+        // A chunk that didn't load, or a bridge call that threw: nothing
+        // is held, and the share is read again (unresolved meanwhile).
+        giveBack();
         if (generation.current === mine) retryLater(mine);
-        return;
       }
-      retries.current = 0;
-      current = next;
-      previous = next.getState();
-      session.setReadOnly?.(
-        docId,
-        previous.kind === "view_only" ? "view_only" : null,
-      );
-      const stop = next.stop.bind(next);
-      next.stop = () => {
-        stop();
-        edits.stop();
-        session.setReadOnly?.(docId, null);
-        handle.release();
-      };
-      driver.current = next;
-      setState(next.getState());
-      setResolved(true);
     },
     [bridge, docId, session, stopDriver, retryLater],
   );

@@ -3,7 +3,7 @@
  * once `share.info` answered and, for a shared document, the driver runs.
  * Comments mount on it, so "not loaded yet" is never Local.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
 
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -48,31 +48,42 @@ function Probe({
   return null;
 }
 
+/** Handles opened and released, across a test. */
+const handles = { opened: 0, released: 0 };
+
 function harness(answers: Record<string, () => Answer>) {
   const listeners = new Map<string, (payload: unknown) => void>();
   const bridge = {
-    invoke: async (channel: string) => answers[channel]?.() ?? refused("x"),
+    invoke: async (channel: string) => {
+      const answer = answers[channel];
+      return answer ? answer() : refused("x");
+    },
     on: (event: string, listener: (payload: unknown) => void) => {
       listeners.set(event, listener);
       return () => listeners.delete(event);
     },
   } as unknown as TinydocyBridge;
   const session = {
-    open: () => ({
-      docId: DOC,
-      doc: new Y.Doc(),
-      awareness: {},
-      provider: null,
-      getState: () => ({
-        ready: true,
-        authoritative: true,
-        readOnlyReason: null,
-        error: null,
-      }),
-      subscribe: () => () => {},
-      flush: async () => {},
-      release: () => {},
-    }),
+    open: () => (
+      handles.opened++,
+      {
+        docId: DOC,
+        doc: new Y.Doc(),
+        awareness: {},
+        provider: null,
+        getState: () => ({
+          ready: true,
+          authoritative: true,
+          readOnlyReason: null,
+          error: null,
+        }),
+        subscribe: () => () => {},
+        flush: async () => {},
+        release: () => {
+          handles.released++;
+        },
+      }
+    ),
     flush: async () => {},
     setReadOnly: () => {},
     markSynced: () => {},
@@ -88,6 +99,19 @@ async function settle() {
   for (let i = 0; i < 20; i++)
     await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
 }
+
+// The live-share chunk, made to fail on demand (a chunk that didn't load).
+const realLiveShare = await import("@/lib/platform/desktop/live-share");
+// Captured before mocking: the mock replaces the namespace's bindings.
+const realTrack = realLiveShare.trackOfflineEdits;
+const chunk = { fail: false };
+mock.module("@/lib/platform/desktop/live-share", () => ({
+  ...realLiveShare,
+  trackOfflineEdits: (...args: Parameters<typeof realTrack>) => {
+    if (chunk.fail) throw new Error("chunk failed to load");
+    return realTrack(...args);
+  },
+}));
 
 describe("useLiveShare: resolved", () => {
   test("starts unresolved", () => {
@@ -172,5 +196,55 @@ describe("useLiveShare: resolved", () => {
     act(() => listeners.get("share.stopped")?.({ docId: DOC }));
     await settle();
     expect(seen.current?.resolved).toBe(false);
+  });
+});
+
+describe("useLiveShare: a failing goLive (#355 re-review)", () => {
+  const viewOnlyRow = ok({
+    shareId: "s",
+    role: "view",
+    owner: false,
+    status: "view_only",
+    statusReason: null,
+  });
+
+  test("a bridge call that throws is retried, never Local", async () => {
+    let reads = 0;
+    const { seen } = harness({
+      "share.info": () => ok({ shares: true }),
+      "share.state": () => {
+        if (++reads === 1) throw new Error("bridge gone");
+        return ok(null);
+      },
+    });
+    await settle();
+    expect(seen.current?.resolved).toBe(false);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+    await settle();
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(seen.current?.resolved).toBe(true);
+  });
+
+  test("a chunk that fails to load gives the handle back and retries", async () => {
+    handles.opened = 0;
+    handles.released = 0;
+    chunk.fail = true;
+    try {
+      const { seen } = harness({
+        "share.info": () => ok({ shares: true }),
+        "share.state": () => viewOnlyRow,
+      });
+      await settle();
+      expect(seen.current?.resolved).toBe(false);
+      expect(handles.opened).toBeGreaterThan(0);
+      expect(handles.released).toBe(handles.opened);
+      chunk.fail = false;
+      await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+      await settle();
+      expect(seen.current?.resolved).toBe(true);
+      expect(seen.current?.state.kind).toBe("view_only");
+    } finally {
+      chunk.fail = false;
+    }
   });
 });
