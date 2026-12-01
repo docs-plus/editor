@@ -49,6 +49,7 @@ import {
 } from "@/desktop/storage/engine/library";
 import { LOCK_FILE } from "@/desktop/storage/engine/lock";
 import { updatesInvariant } from "@/desktop/storage/engine/migrations";
+import { FORMAT_VERSION } from "@/desktop/storage/engine/schema";
 import {
   MAX_AUTO_VERSIONS,
   MAX_LABELLED_VERSIONS,
@@ -1078,14 +1079,16 @@ async function caseT24(): Promise<CaseResult> {
   const result = line ? JSON.parse(line.slice(12)) : null;
   if (!result) failures.push(`no result: ${run.stderr.slice(0, 500)}`);
   else {
-    if (result.formatVersion !== 2 || result.readOnly)
+    // The 1→2 rebuild runs first; the open then finishes at this build's
+    // format (later plain steps, such as format 3's Live tables).
+    if (result.formatVersion !== FORMAT_VERSION || result.readOnly)
       failures.push(`ended at v${result.formatVersion} ${result.readOnly}`);
     if (result.foreignKeys !== 1)
       failures.push("foreign_keys is off after the step");
   }
   const after = fileFormat(dir);
-  if (!after.v2 || after.version !== "2")
-    failures.push("the file isn't format 2");
+  if (!after.v2 || after.version !== String(FORMAT_VERSION))
+    failures.push(`the file isn't format ${FORMAT_VERSION}`);
   if (after.fk > 0) failures.push(`${after.fk} foreign_key_check rows`);
   if (invariantAt(dir) !== before)
     failures.push("the updates invariant changed");
@@ -1165,7 +1168,7 @@ async function caseT24b(): Promise<CaseResult> {
     const shape =
       state.version === "1" && !state.v2
         ? "v1"
-        : state.version === "2" && state.v2
+        : Number(state.version) >= 2 && state.v2
           ? "v2"
           : "mixed";
     outcomes[shape] = (outcomes[shape] ?? 0) + 1;
@@ -1179,7 +1182,10 @@ async function caseT24b(): Promise<CaseResult> {
       failures.push(`kill at ${name}: updates changed`);
     // The next open finishes the job.
     const library = openEngine(dir);
-    if (library.status.formatVersion !== 2 || library.status.readOnly)
+    if (
+      library.status.formatVersion !== FORMAT_VERSION ||
+      library.status.readOnly
+    )
       failures.push(
         `kill at ${name}: reopen reached v${library.status.formatVersion} ${library.status.readOnly}`,
       );
