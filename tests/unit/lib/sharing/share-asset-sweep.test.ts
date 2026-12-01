@@ -54,6 +54,7 @@ import { makeShareSecrets } from "@/tests/helpers/share-secrets";
 
 const HOUR = 60 * 60 * 1000;
 const GRACE = 24 * HOUR;
+const EXPIRY = 30 * GRACE;
 const QUOTA = {
   maxShareAssetBytes: 1_000_000,
   maxShareAssets: 100,
@@ -148,7 +149,13 @@ const links = () =>
   }[];
 
 const sweep = (apply: boolean, at = now) =>
-  sweepShareAssets(db, { dir, nowMs: at, graceMs: GRACE, apply });
+  sweepShareAssets(db, {
+    dir,
+    nowMs: at,
+    graceMs: GRACE,
+    shareExpiryMs: EXPIRY,
+    apply,
+  });
 
 const snapshot = () =>
   JSON.stringify({
@@ -263,7 +270,13 @@ describe("links and the unlinked grace", () => {
   it("does nothing where shares never ran", () => {
     const empty = new Database(":memory:");
     expect(
-      sweepShareAssets(empty, { dir, nowMs: now, graceMs: GRACE, apply: true }),
+      sweepShareAssets(empty, {
+        dir,
+        nowMs: now,
+        graceMs: GRACE,
+        shareExpiryMs: EXPIRY,
+        apply: true,
+      }),
     ).toMatchObject({ sharesScanned: 0, unlinkedAssets: 0 });
     empty.close();
   });
@@ -650,6 +663,7 @@ describe("two connections, as the Hocus and editor-purge processes", () => {
       dir,
       nowMs: now,
       graceMs: GRACE,
+      shareExpiryMs: EXPIRY,
       apply: true,
     });
     expect(report.newlyUnlinked).toBe(0);
@@ -678,20 +692,41 @@ describe("two connections, as the Hocus and editor-purge processes", () => {
 });
 
 describe("shares without a stored document, and a symlinked store (#338 final review)", () => {
-  it("keeps the links and files of a share with no stored document, until it ends", () => {
+  it("keeps the links and files of a live share with no stored document, until it ends", () => {
     const { shareId } = seedShare(db, now);
+    // Uploaded long ago by the clock of its links, but the share is live.
     const image = upload(shareId, 60);
-    // Never stored (pending), long past the grace.
-    expect(sweep(true, now + 10 * GRACE)).toMatchObject({
+    expect(sweep(true, now + 30 * 60_000)).toMatchObject({
       sharesNotStored: 1,
       staleLinks: 0,
       newlyUnlinked: 0,
     });
     expect(links().map((row) => row.hash)).toEqual([image.hex]);
     // Ending it drops the links; the asset's grace starts then.
-    endShare(db, shareId, "sharing_stopped", now + 10 * GRACE);
-    expect(sweep(true, now + 10 * GRACE).newlyUnlinked).toBe(1);
+    endShare(db, shareId, "sharing_stopped", now + HOUR / 2);
+    expect(sweep(true, now + HOUR / 2).newlyUnlinked).toBe(1);
     expect(existsSync(fileOf(image.hex))).toBe(true);
+  });
+
+  it("lets an abandoned share's links age out once it is past its expiry, though nobody ended it", () => {
+    // Pending and never stored: expired an hour after its create.
+    const { shareId: pending } = seedShare(db, now);
+    const first = upload(pending, 63);
+    // Committed once, unedited past SHARE_EXPIRY_DAYS, document gone.
+    const { shareId: idle } = seedShare(db, now - 2 * EXPIRY);
+    const second = upload(idle, 64);
+    db.prepare(
+      "UPDATE shares SET status = 'committed', last_edit_at = ? WHERE share_id = ?",
+    ).run(now - 2 * EXPIRY, idle);
+    expect(sweep(true, now + 2 * HOUR)).toMatchObject({
+      sharesNotStored: 0,
+      staleLinks: 2,
+      newlyUnlinked: 2,
+    });
+    expect(links()).toEqual([]);
+    expect(sweep(true, now + 2 * HOUR + 2 * GRACE).unlinkedAssets).toBe(2);
+    for (const image of [first, second])
+      expect(existsSync(fileOf(image.hex))).toBe(false);
   });
 
   it("keeps the links a reset copied while the new document isn't stored yet", () => {
@@ -715,7 +750,8 @@ describe("shares without a stored document, and a symlinked store (#338 final re
         now,
       ),
     ).toBe(true);
-    expect(sweep(true, now + 10 * GRACE)).toMatchObject({
+    // The sweep runs before the new link's first save.
+    expect(sweep(true, now + 30 * 60_000)).toMatchObject({
       sharesNotStored: 1,
       staleLinks: 0,
       unlinkedAssets: 0,

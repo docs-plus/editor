@@ -12,6 +12,7 @@ import {
   isBlockedIfTracked,
 } from "@/lib/sharing/share-asset-store";
 import { shareDocumentName } from "@/lib/sharing/share-name";
+import { getShare, isShareExpired } from "@/lib/sharing/share-store";
 
 /**
  * The daily asset sweep (P4.4d-1b; image store design §4.6), run by the
@@ -23,9 +24,11 @@ import { shareDocumentName } from "@/lib/sharing/share-name";
  * 2. A link not referenced for longer than the grace (by `referenced_at`,
  *    or `uploaded_at` if never) is dropped. The uploader still has the
  *    bytes: reconciliation uploads them again if undo brings the image
- *    back. A share whose document can't be read, or isn't stored yet (a
- *    pending share, or a reset whose new document isn't saved), keeps all
- *    its links; ending a share drops them.
+ *    back. A share whose document can't be read, or a live share whose
+ *    document isn't stored yet (a pending share, or a reset whose new
+ *    document isn't saved), keeps all its links. An unstored share past
+ *    its expiry (a pending one after an hour) doesn't: an abandoned
+ *    create can't hold images forever. Ending a share drops its links.
  * 3. An asset with no link gets `unlinked_at = now` the first time the
  *    sweep sees it so (a link made later clears it), and is deleted, row
  *    and file, only once that is older than the grace. So an image whose
@@ -50,6 +53,8 @@ export type AssetSweepOptions = {
   dir: string;
   nowMs: number;
   graceMs: number;
+  /** `SHARE_EXPIRY_DAYS` in ms: when an unedited share stops being live. */
+  shareExpiryMs: number;
   apply: boolean;
 };
 
@@ -58,9 +63,10 @@ export type AssetSweepReport = {
   /** Shares whose stored state could not be read: their links are kept. */
   sharesUnreadable: number;
   /**
-   * Shares with no stored document yet (pending, or a reset whose new
-   * document isn't saved yet): their links are kept too. Ending a share
-   * drops its links.
+   * Live shares with no stored document yet (pending, or a reset whose new
+   * document isn't saved yet): their links are kept too. Once such a share
+   * is past its expiry (a pending one after `PENDING_SHARE_TTL_MS`), its
+   * links age out as usual; ending a share drops them.
    */
   sharesNotStored: number;
   linksReferenced: number;
@@ -217,10 +223,19 @@ export function sweepShareAssets(
       report.sharesUnreadable += 1;
       continue;
     }
-    if (refs === "not stored") {
+    // A live share not stored yet keeps its links. Expiry ends a share
+    // only when someone next connects, so an abandoned one is judged here:
+    // past its expiry, nothing references its links.
+    const share = refs === "not stored" ? getShare(db, shareId) : null;
+    if (
+      share &&
+      share.status !== "ended" &&
+      !isShareExpired(share, nowMs, options.shareExpiryMs)
+    ) {
       report.sharesNotStored += 1;
       continue;
     }
+    const stored = refs === "not stored" ? new Set<string>() : refs;
     const links = db
       .query(
         "SELECT hash, uploaded_at, referenced_at FROM share_assets WHERE share_id = ?",
@@ -230,10 +245,10 @@ export function sweepShareAssets(
       uploaded_at: number;
       referenced_at: number | null;
     }[];
-    const referenced = links.filter((link) => refs.has(link.hash));
+    const referenced = links.filter((link) => stored.has(link.hash));
     const stale = links.filter(
       (link) =>
-        !refs.has(link.hash) &&
+        !stored.has(link.hash) &&
         (link.referenced_at ?? link.uploaded_at) < cutoff,
     );
     report.linksReferenced += referenced.length;

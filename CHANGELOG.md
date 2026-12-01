@@ -18,8 +18,10 @@ since the previous tag.
   - Each share's stored document is walked for image refs; referenced
     links are marked, and links unreferenced for longer than
     `ASSET_UNREFERENCED_GRACE_HOURS` (24) are dropped. A share whose
-    document can't be read or isn't stored yet (pending, or just reset)
-    keeps all its links; ending a share drops them.
+    document can't be read, or a live share whose document isn't stored
+    yet (pending, or just reset), keeps all its links; once an unstored
+    share is past its expiry (a pending one after an hour), even if
+    nobody ended it, its links age out; ending a share drops them.
   - An asset with no link gets `unlinked_at` the first time the sweep
     sees it so (never once a link exists; a new link clears it) and is
     deleted, row and file, only

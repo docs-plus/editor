@@ -31,7 +31,10 @@ import {
   type AssetSweepReport,
   sweepShareAssets,
 } from "../lib/sharing/share-asset-sweep";
-import { ASSET_UNREFERENCED_GRACE_HOURS } from "../lib/sharing/share-config";
+import {
+  ASSET_UNREFERENCED_GRACE_HOURS,
+  SHARE_EXPIRY_DAYS,
+} from "../lib/sharing/share-config";
 import { getSqliteDbPath } from "../lib/sqlite-db-path";
 import { isSqliteBusyError, openSqlite } from "../lib/sqlite-open";
 
@@ -243,6 +246,7 @@ export function runAssetSweep(
     dir: path.join(path.dirname(path.resolve(dbPath)), "assets"),
     nowMs,
     graceMs: ASSET_UNREFERENCED_GRACE_HOURS * 60 * 60 * 1000,
+    shareExpiryMs: SHARE_EXPIRY_DAYS * 24 * 60 * 60 * 1000,
     apply,
   });
 }
