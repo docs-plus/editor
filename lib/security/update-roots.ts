@@ -117,6 +117,123 @@ export function hasRepeatedClientBlock(
 /** An update struct a hop must not use (it may never integrate as sent). */
 const UNTRUSTED = Symbol("untrusted-struct");
 
+/** The ids an item needs from other clients before Yjs integrates it. */
+function crossClientNeeds(struct: UpdateStructs[number]): Y.ID[] {
+  if (!(struct instanceof Y.Item)) return [];
+  const own = struct.id.client;
+  const needs: Y.ID[] = [];
+  for (const id of [struct.origin, struct.rightOrigin, struct.parent])
+    if (id instanceof Y.ID && id.client !== own) needs.push(id);
+  return needs;
+}
+
+/** A min-heap of (clock, client) waiters on one client's progress. */
+class Waiters {
+  private readonly heap: [number, number][] = [];
+  push(clock: number, client: number): void {
+    const heap = this.heap;
+    heap.push([clock, client]);
+    let index = heap.length - 1;
+    while (index > 0) {
+      const parent = (index - 1) >> 1;
+      if (heap[parent][0] <= heap[index][0]) break;
+      [heap[parent], heap[index]] = [heap[index], heap[parent]];
+      index = parent;
+    }
+  }
+  /** Removes and returns every waiter whose clock is below `end`. */
+  takeBelow(end: number): number[] {
+    const heap = this.heap;
+    const woken: number[] = [];
+    while (heap.length > 0 && heap[0][0] < end) {
+      woken.push(heap[0][1]);
+      const last = heap.pop() as [number, number];
+      if (heap.length === 0) break;
+      heap[0] = last;
+      let index = 0;
+      for (;;) {
+        const left = index * 2 + 1;
+        const right = left + 1;
+        let smallest = index;
+        if (left < heap.length && heap[left][0] < heap[smallest][0])
+          smallest = left;
+        if (right < heap.length && heap[right][0] < heap[smallest][0])
+          smallest = right;
+        if (smallest === index) break;
+        [heap[smallest], heap[index]] = [heap[index], heap[smallest]];
+        index = smallest;
+      }
+    }
+    return woken;
+  }
+}
+
+/**
+ * Per client, the clock up to which Yjs integrates this update's structs
+ * now, mirroring `integrateStructs` and `Item.getMissing`: a client's
+ * structs integrate in order from the server's state; a gap or a Skip
+ * stops them, and so does the first struct (a duplicate included) that
+ * needs another client's id that is neither on the server nor in an
+ * integrable struct of the update. Everything from there on stays pending
+ * and can be replaced. A worklist with per-client waiters keeps it
+ * O(n log n) however the clients depend on each other.
+ */
+function integrableEnds(
+  structs: UpdateStructs,
+  serverState: (client: number) => number,
+): Map<number, number> {
+  const lists = new Map<number, UpdateStructs>();
+  for (const struct of structs) {
+    const list = lists.get(struct.id.client) ?? [];
+    list.push(struct);
+    lists.set(struct.id.client, list);
+  }
+  const end = new Map<number, number>();
+  const endOf = (client: number) => {
+    let value = end.get(client);
+    if (value === undefined) {
+      value = serverState(client);
+      end.set(client, value);
+    }
+    return value;
+  };
+  const position = new Map<number, number>();
+  const waiters = new Map<number, Waiters>();
+  const queue = [...lists.keys()];
+  while (queue.length > 0) {
+    const client = queue.pop() as number;
+    const list = lists.get(client) ?? [];
+    let index = position.get(client) ?? 0;
+    const before = endOf(client);
+    let current = before;
+    scan: for (; index < list.length; index++) {
+      const struct = list[index];
+      // A gap or a Skip: nothing after it in this block integrates now.
+      if (struct instanceof Y.Skip || struct.id.clock > current) {
+        index = list.length;
+        break;
+      }
+      for (const need of crossClientNeeds(struct))
+        if (need.clock >= endOf(need.client)) {
+          let queueFor = waiters.get(need.client);
+          if (!queueFor) {
+            queueFor = new Waiters();
+            waiters.set(need.client, queueFor);
+          }
+          queueFor.push(need.clock, client);
+          break scan;
+        }
+      current = Math.max(current, struct.id.clock + struct.length);
+    }
+    position.set(client, index);
+    end.set(client, current);
+    if (current > before)
+      for (const woken of waiters.get(client)?.takeBelow(current) ?? [])
+        queue.push(woken);
+  }
+  return end;
+}
+
 /**
  * Finds where each item of an update lands. An item encodes its parent only
  * when it has no origin; otherwise it inherits the parent (and map key) of
@@ -149,22 +266,14 @@ export function createRootResolver(
   const serverState = (client: number) =>
     document ? Y.getState(document.store, client) : 0;
   const byClient = new Map<number, Y.Item[]>();
-  /** Per client, the end of the run of structs that integrates as sent. */
-  const trustedEnd = new Map<number, number>();
-  const blocked = new Set<number>();
   for (const struct of structs) {
-    const { client, clock } = struct.id;
-    if (!trustedEnd.has(client)) trustedEnd.set(client, serverState(client));
-    if (!blocked.has(client)) {
-      const end = trustedEnd.get(client) ?? 0;
-      if (struct instanceof Y.Skip || clock > end) blocked.add(client);
-      else trustedEnd.set(client, Math.max(end, clock + struct.length));
-    }
     if (!(struct instanceof Y.Item)) continue;
-    const items = byClient.get(client) ?? [];
+    const items = byClient.get(struct.id.client) ?? [];
     items.push(struct);
-    byClient.set(client, items);
+    byClient.set(struct.id.client, items);
   }
+  /** Per client, the end of the run of structs Yjs integrates now. */
+  const trustedEnd = integrableEnds(structs, serverState);
   const memo = new Map<Y.Item, Placement>();
 
   /**
