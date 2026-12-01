@@ -19,7 +19,8 @@ since the previous tag.
   views still resolving (`asset:` images whose bytes are on their way),
   and decode every image before the print dialog opens, for at most 10 s.
   A pill says "Loading images to print…" when the wait is noticeable;
-  an image that never arrives prints as its placeholder. The browser's
+  an image that never arrives prints as its placeholder. One print runs
+  at a time: a second ⌘P (or a held key) during the wait joins it. The browser's
   own File › Print starts the loads it can't wait for. The listener is in
   the page shell (`lib/print-key.ts`), not the editor chunk.
 - **Tests:** `print-images.spec.ts` prints a document whose last image is
