@@ -37,8 +37,8 @@ import { shareDocumentName } from "@/lib/sharing/share-name";
  *    nothing outside the store is ever deleted. `quarantine/` (removed
  *    images kept as evidence) is never entered.
  *
- * A delete that stays busy or fails is skipped and counted; the next run
- * tries again. With `apply: false` (`PURGE_MODE=dry-run`) it counts the
+ * A write (a delete, drop or mark) that stays busy or fails is skipped and
+ * counted; the next run tries again. With `apply: false` (`PURGE_MODE=dry-run`) it counts the
  * same set and changes nothing.
  */
 
@@ -64,7 +64,7 @@ export type AssetSweepReport = {
   tmpFiles: number;
   /** Symlinks and entries of the wrong kind on disk, left alone. */
   skippedEntries: number;
-  /** Deletes that stayed busy or failed; tried again tomorrow. */
+  /** Writes (deletes, drops, marks) that stayed busy or failed; tried again tomorrow. */
   skippedDeletes: number;
 };
 
@@ -246,8 +246,11 @@ export function sweepShareAssets(
   const linksOf = db.prepare(
     "SELECT share_id FROM share_assets WHERE hash = ?",
   );
+  // Conditional on no link: one committed (by an upload in Hocus) after
+  // the check below must never leave a linked asset with `unlinked_at` set.
   const markUnlinked = db.prepare(
-    "UPDATE assets SET unlinked_at = ? WHERE hash = ? AND unlinked_at IS NULL",
+    `UPDATE assets SET unlinked_at = ? WHERE hash = ? AND unlinked_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM share_assets s WHERE s.hash = assets.hash)`,
   );
   const unlinkedSince = db.prepare(
     "SELECT unlinked_at FROM assets WHERE hash = ?",
@@ -258,8 +261,16 @@ export function sweepShareAssets(
     ).filter((link) => !dropped.has(`${link.share_id}\u0000${asset.hash}`));
     if (remaining.length > 0) continue;
     if (asset.unlinked_at === null) {
-      report.newlyUnlinked += 1;
-      if (apply) withBusyRetry(() => markUnlinked.run(nowMs, asset.hash));
+      if (!apply) report.newlyUnlinked += 1;
+      else
+        try {
+          const marked = withBusyRetry(() =>
+            markUnlinked.run(nowMs, asset.hash),
+          );
+          if (marked.changes > 0) report.newlyUnlinked += 1;
+        } catch {
+          report.skippedDeletes += 1;
+        }
       continue;
     }
     if (asset.unlinked_at >= cutoff) continue;

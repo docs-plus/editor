@@ -608,4 +608,60 @@ describe("two connections, as the Hocus and editor-purge processes", () => {
       expect(existsSync(fileOf(hex))).toBe(true);
     });
   }
+
+  it("a link committed between the sweep's check and its mark leaves unlinked_at unset", () => {
+    const { shareId } = seedShare(db, now);
+    const image = upload(shareId, 54);
+    db.prepare("DELETE FROM share_assets WHERE hash = ?").run(image.hex);
+    // The sweep reads the asset's links (none), then Hocus commits a link
+    // of the same bytes, then the sweep marks.
+    const racing = new Proxy(db, {
+      get(target, key) {
+        if (key !== "prepare") {
+          const value = Reflect.get(target, key, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        }
+        return (sql: string) => {
+          const statement = target.prepare(sql);
+          if (!sql.startsWith("SELECT share_id FROM share_assets"))
+            return statement;
+          return {
+            all: (...args: [string]) => {
+              const rows = statement.all(...args);
+              expect(link(image.hex, pngBytes(54, 54)).kind).toBe("linked");
+              return rows;
+            },
+          };
+        };
+      },
+    });
+    const report = sweepShareAssets(racing, {
+      dir,
+      nowMs: now,
+      graceMs: GRACE,
+      apply: true,
+    });
+    expect(report.newlyUnlinked).toBe(0);
+    expect(linkedRow(image.hex)).toEqual({ unlinked_at: null });
+    // Linked, so never deleted however long after.
+    expect(sweep(true, now + 10 * GRACE).unlinkedAssets).toBe(0);
+    expect(existsSync(fileOf(image.hex))).toBe(true);
+  });
+
+  it("a busy mark is skipped and counted; the rest of the run goes on", () => {
+    const { shareId } = seedShare(db, now);
+    const image = upload(shareId, 55);
+    db.prepare("DELETE FROM share_assets WHERE hash = ?").run(image.hex);
+    hocus.exec("BEGIN IMMEDIATE");
+    try {
+      expect(sweep(true)).toMatchObject({
+        newlyUnlinked: 0,
+        skippedDeletes: 1,
+      });
+    } finally {
+      hocus.exec("ROLLBACK");
+    }
+    expect(sweep(true).newlyUnlinked).toBe(1);
+    expect(linkedRow(image.hex)).toEqual({ unlinked_at: now });
+  });
 });
