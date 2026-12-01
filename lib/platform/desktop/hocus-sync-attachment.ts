@@ -28,6 +28,7 @@ import type {
   SyncAttachOptions,
   SyncSignal,
 } from "@/lib/platform/sync-attachment";
+import { withClientVersion } from "@/lib/schema-version";
 
 /** Close reasons the server sends on purpose (`lib/sharing`, Hocus guards). */
 export const SERVER_CLOSE_REASONS: ReadonlySet<string> = new Set([
@@ -59,7 +60,8 @@ export function closeSignal(event: {
 export const hocusSyncAttachment: SyncAttachment = {
   attach(options: SyncAttachOptions): Detach {
     const socket = new HocuspocusProviderWebsocket({
-      url: options.serverUrl,
+      // The server's schema gate reads `?schema=` (share documents need 3).
+      url: withClientVersion(options.serverUrl),
       maxAttempts: 1,
       autoConnect: true,
     });
@@ -89,6 +91,8 @@ export const hocusSyncAttachment: SyncAttachment = {
       onClose: ({ event }) => signal(closeSignal(event)),
     });
     registerRemoteOrigin(provider);
+    // A provider on a socket it was handed doesn't join until attached.
+    provider.attach();
     return () => {
       if (done) return;
       done = true;

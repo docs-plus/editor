@@ -47,6 +47,7 @@ import { LibraryList, placeTitle } from "@/components/library/library-list";
 import { LibrarySidebar } from "@/components/library/library-sidebar";
 import { PageFrame } from "@/components/prefs/page-frame";
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
+import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { announce } from "@/lib/announce";
 import { FileTextIcon } from "@/lib/icons";
 import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
@@ -63,6 +64,7 @@ import { isMac } from "@/lib/shortcuts";
 import { DesktopTitlebar } from "./desktop-titlebar";
 import type { ImportProblem } from "./file-actions";
 import type { OpenOutcome } from "./restore-version";
+import { ShareControl } from "./share/share-control";
 import {
   installSettingsKey,
   installWheelTextSize,
@@ -106,6 +108,8 @@ export interface DesktopShellProps {
   showDocument?(id: string | null): void;
   /** The library's image store (P2.6b): `asset:` images and stored uploads. */
   images?: ImageStoreHost;
+  /** The preload's bridge (the packaged app only): sharing (P4.4b). */
+  bridge?: TinydocyBridge;
 }
 
 type FileModules = [
@@ -199,6 +203,7 @@ export function DesktopShell(props: DesktopShellProps) {
     files,
     showDocument,
     images,
+    bridge,
   } = props;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -471,6 +476,8 @@ export function DesktopShell(props: DesktopShellProps) {
           sidebarHidden={sidebarHidden}
           setSidebarHidden={setSidebarHidden}
           chrome={chrome}
+          bridge={bridge}
+          session={session}
         />
         {dialogs && files && fileDialog?.kind === "problems" ? (
           <dialogs.ImportProblemsDialog
@@ -604,6 +611,8 @@ function ShellLayout({
   sidebarHidden,
   setSidebarHidden,
   chrome,
+  bridge,
+  session,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
@@ -613,6 +622,8 @@ function ShellLayout({
   sidebarHidden: boolean;
   setSidebarHidden: (hidden: boolean) => void;
   chrome: WindowChrome | null;
+  bridge?: TinydocyBridge;
+  session: DocSession;
 }) {
   const { actions, fileActions } = useLibrary();
   const showSidebar = narrow ? sidebarOpen : !sidebarHidden;
@@ -684,6 +695,16 @@ function ShellLayout({
           title={platform === null || platform === "linux" ? "" : title}
           sidebarShown={showSidebar}
           onToggleSidebar={toggleSidebar}
+          trailing={
+            bridge && view.kind === "doc" ? (
+              <ShareControl
+                bridge={bridge}
+                session={session}
+                docId={view.id}
+                title={title}
+              />
+            ) : null
+          }
         />
       ) : null}
       <div className="dk-body">
