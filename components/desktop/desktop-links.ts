@@ -26,6 +26,7 @@ import { createIconRefresher } from "@/lib/links/icon-refresh";
 import { createLinkHost, openAtHeading } from "@/lib/links/link-host";
 import type { LinkHost } from "@/lib/links/link-host-types";
 import type { PickerHeading } from "@/lib/links/link-picker-model";
+import { installLinkTrigger, type LinkTrigger } from "@/lib/links/link-trigger";
 import type { FollowSource, LinkSourceEditor } from "@/lib/links/navigate";
 import type { LibraryIndex } from "@/lib/platform/document-index";
 
@@ -198,6 +199,40 @@ export function createDesktopLinks(options: DesktopLinksOptions): DesktopLinks {
   document.addEventListener("copy", onCopy);
   document.addEventListener("cut", onCopy);
 
+  // `[[` (LK3): each library editor gets the inline menu once it takes
+  // focus, and drops it when the editor goes.
+  const triggers = new WeakMap<Editor, LinkTrigger>();
+  const onFocusIn = () => {
+    const source = currentSource();
+    if (!source || triggers.has(source.editor)) return;
+    const { editor, docId } = source;
+    const trigger = installLinkTrigger(editor, {
+      docId,
+      getLibrary: () => {
+        const snapshot = index.snapshot();
+        return { items: snapshot.items, folders: snapshot.folders };
+      },
+      loadHeadings: options.docHeadings,
+      announce: (message, opts) =>
+        announce(
+          message,
+          opts?.pill
+            ? { pill: opts.pill, action: { label: "OK", run: () => {} } }
+            : undefined,
+        ),
+      hintSeen: readHint,
+      markHintSeen: writeHint,
+    });
+    triggers.set(editor, trigger);
+    live.add(trigger);
+    editor.on("destroy", () => {
+      trigger.dispose();
+      live.delete(trigger);
+    });
+  };
+  const live = new Set<LinkTrigger>();
+  document.addEventListener("focusin", onFocusIn);
+
   let backing = false;
   const goBack = async (): Promise<boolean> => {
     const entry = history.pop();
@@ -226,6 +261,9 @@ export function createDesktopLinks(options: DesktopLinksOptions): DesktopLinks {
     },
     dispose() {
       disposed = true;
+      document.removeEventListener("focusin", onFocusIn);
+      for (const trigger of live) trigger.dispose();
+      live.clear();
       document.removeEventListener("copy", onCopy);
       document.removeEventListener("cut", onCopy);
       refresher.dispose();

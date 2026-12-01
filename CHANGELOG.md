@@ -9,6 +9,29 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Document links: `[[` (LK3)
+
+#### Added
+
+- **Typing `[[` links from the text** (search-linking §4.2): in a
+  paragraph of a library document, `[[` opens the ⌘K picker's list under
+  the caret while the query stays ordinary text. `[[q4` lists documents
+  and this document's headings, `[[#risk` this document's headings,
+  `[[q4#trav` the top document's headings. ↑ ↓ move, Enter replaces
+  `[[query` with the link as one undo step, Esc and `]` (so `[[x]]` stays
+  text) leave what was typed. It never opens in the title, a heading, a
+  code block or inline code, and the combobox attributes sit on the
+  editor, which keeps focus.
+
+Editor chunk group: +140 B gz, the second trigger string in
+`slash-trigger.ts` and its review fixes, 20 B over LK3's 120 B ledger line
+(recorded and added to the ledger; the menu is the desktop link host's
+lazy chunk). `slash-trigger` with `SlashMenuHost` measures 1,346 B gz
+(1,251 B on `main`, already over the 1,000 B rule). The web sandbox has no
+menu for it, so `[[` stays text there.
+
+**Deploy:** none.
+
 ### Web library: the My documents route (W4)
 
 #### Added
