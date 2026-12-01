@@ -1105,6 +1105,9 @@ button.lib-colbtn:not(:disabled):hover {
 .lib-quick-open[data-phone-sheet] .lib-qo-row {
   min-height: 48px;
 }
+.lib-quick-open[data-phone-sheet] [cmdk-input] {
+  min-height: 44px;
+}
 
 /* Move to… as a bottom sheet: the tree scrolls, the buttons stay. */
 .lib-move-dialog[data-phone-sheet] {
@@ -1117,6 +1120,10 @@ button.lib-colbtn:not(:disabled):hover {
 }
 .lib-move-dialog[data-phone-sheet] .lib-filter {
   height: 44px;
+}
+.lib-move-dialog[data-phone-sheet] .lib-filter input {
+  align-self: stretch;
+  min-height: 44px;
 }
 .lib-move-dialog[data-phone-sheet] .lib-dest-tree {
   flex: 1;
