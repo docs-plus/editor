@@ -9,6 +9,7 @@ import { expect, test } from "bun:test";
 
 import {
   convertDocument,
+  jsonExceeds,
   referenceExpansionBound,
 } from "@/lib/import/convert-document";
 import {
@@ -28,6 +29,56 @@ test("the review's file: one long definition used 150,000 times, refused fast", 
     failure: "too_large",
   });
   expect(performance.now() - start).toBeLessThan(budget(500));
+});
+
+// The second review's files: 140,000 uses of a 400 KB destination, with
+// definitions a line-by-line scan missed. Each is refused as too large
+// (not `corrupt` after running out of memory), quickly.
+const dest = `https://example.com/${"x".repeat(400_000)}`;
+const FORMS: Record<string, [definition: string, use: string]> = {
+  "destination on the next line": [`[r]:\n<${dest}>`, "[r]"],
+  "definition inside a quote": [`> [r]: ${dest}`, "[r]"],
+  "definition inside a list item": [`- [r]: ${dest}`, "[r]"],
+  "escaped ] in the label": [`[a\\]b]: ${dest}`, "[a\\]b]"],
+  // Titles reach the HTML hand-off (`<a title>`), so they count too.
+  "a long title": [
+    `[r]: <https://example.com/> "${"t".repeat(200_000)}"`,
+    "[r]",
+  ],
+};
+for (const [form, [definition, use]] of Object.entries(FORMS)) {
+  test(`reference expansion: ${form}`, () => {
+    const uses = Math.floor(
+      (1000 * 1024 - definition.length) / (use.length + 1),
+    );
+    const text = `${definition}\n\n${`${use} `.repeat(Math.min(uses, 140_000))}\n`;
+    expect(enc(text).byteLength).toBeLessThanOrEqual(1024 * 1024);
+    expect(referenceExpansionBound(text)).toBeGreaterThan(MAX_DRAFT_JSON_CHARS);
+    const start = performance.now();
+    expect(convertDocument("evil.md", enc(text))).toEqual({
+      ok: false,
+      failure: "too_large",
+    });
+    expect(performance.now() - start).toBeLessThan(budget(500));
+  });
+}
+
+test("the size walk stops early on a shared string", () => {
+  const big = "x".repeat(400_000);
+  const doc = {
+    type: "doc",
+    content: Array.from({ length: 140_000 }, () => ({
+      type: "text",
+      text: "a",
+      marks: [{ type: "hyperlink", attrs: { href: big } }],
+    })),
+  };
+  const start = performance.now();
+  expect(jsonExceeds(doc, MAX_DRAFT_JSON_CHARS)).toBe(true);
+  expect(performance.now() - start).toBeLessThan(budget(100));
+  const small = { type: "doc", content: [{ type: "text", text: "hello" }] };
+  expect(jsonExceeds(small, JSON.stringify(small).length)).toBe(false);
+  expect(jsonExceeds(small, 10)).toBe(true);
 });
 
 test("reference expansion at and over the cap", () => {

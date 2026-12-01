@@ -16,6 +16,7 @@
  */
 import type { JSONContent } from "@tiptap/core";
 
+import { createLinearMarked } from "@/extensions/markdown-linear";
 import { cleanText } from "@/lib/clean-text";
 import {
   importMarkdown,
@@ -107,31 +108,59 @@ function mergeTags(
   return { tags, dropped };
 }
 
-/** A link reference definition line: `[label]: destination "title"`. */
-const DEFINITION = /^ {0,3}\[[^\]\n]{1,999}\]:[ \t]*(\S.*)$/;
+let definitions: ReturnType<typeof createLinearMarked> | null = null;
 
 /**
  * An upper bound on what reference links can add when expanded: every use
- * needs a `]`, and none adds more than the longest definition. One long
- * definition used 150,000 times rendered 155 MB (review of #359); this
- * refuses such a file before anything is parsed or rendered.
+ * needs a `]`, and none adds more than the longest definition (its
+ * destination plus title). One long definition used 150,000 times
+ * rendered 155 MB (review of #359). The definitions come from the block
+ * lexer, which knows every form (destination on the next line, inside a
+ * quote or list, an escaped `]` in the label); its inline pass, which
+ * would resolve the uses, never runs. Text without `]:` has none.
  */
 export function referenceExpansionBound(text: string): number {
-  let longest = 0;
+  if (!text.includes("]:")) return 0;
   let closes = 0;
-  let lineStart = 0;
-  for (let i = 0; i <= text.length; i += 1) {
-    const code = i < text.length ? text.charCodeAt(i) : 10;
-    if (code === 93) closes += 1; // ]
-    if (code !== 10) continue;
-    const line = text.slice(lineStart, i);
-    if (line.trimStart().startsWith("[")) {
-      const definition = DEFINITION.exec(line);
-      if (definition) longest = Math.max(longest, definition[1].length);
-    }
-    lineStart = i + 1;
-  }
+  for (let i = 0; i < text.length; i += 1)
+    if (text.charCodeAt(i) === 93) closes += 1; // ]
+  definitions ??= createLinearMarked();
+  const lexer = new definitions.Lexer(definitions.defaults);
+  lexer.blockTokens(text, []);
+  let longest = 0;
+  for (const link of Object.values(lexer.tokens.links))
+    longest = Math.max(
+      longest,
+      (link.href?.length ?? 0) + (link.title?.length ?? 0),
+    );
   return closes * longest;
+}
+
+/**
+ * Whether `json` would serialise past `cap` characters, counting every
+ * string where it occurs (a shared string is copied once per use when the
+ * draft crosses threads). Stops as soon as it passes, so a draft that
+ * would take gigabytes costs a few steps, not a `JSON.stringify` that
+ * runs out of memory.
+ */
+export function jsonExceeds(json: unknown, cap: number): boolean {
+  let size = 0;
+  const stack: unknown[] = [json];
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (typeof value === "string") size += value.length + 2;
+    else if (Array.isArray(value)) {
+      size += value.length + 2;
+      for (const item of value) stack.push(item);
+    } else if (value !== null && typeof value === "object") {
+      for (const [key, item] of Object.entries(value)) {
+        size += key.length + 4;
+        stack.push(item);
+      }
+    } else size += 5;
+    if (size > cap) return true;
+  }
+  return false;
 }
 
 function markdownDraft(text: string, name: string): DraftResult {
@@ -150,7 +179,7 @@ function markdownDraft(text: string, name: string): DraftResult {
   });
   // Markdown can expand far past its source (reference links); the JSON
   // crosses to the window's thread, so it is capped too (review of #359).
-  if (JSON.stringify(parsed.doc).length > MAX_DRAFT_JSON_CHARS)
+  if (jsonExceeds(parsed.doc, MAX_DRAFT_JSON_CHARS))
     throw new DraftTooLargeError();
   const prepass = pre as ReturnType<typeof prepassMarkdown> | null;
   const { tags, dropped } = mergeTags(parsed.tags, prepass?.tags ?? []);
