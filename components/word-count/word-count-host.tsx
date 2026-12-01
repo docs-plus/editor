@@ -15,6 +15,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { linkedFromCount, revealLinkedFrom } from "@/lib/linked-from-events";
 import { whenGone } from "@/lib/when-gone";
 import { countWords, type TextCount } from "@/lib/word-count";
 
@@ -33,6 +34,11 @@ interface Counts {
   document: TextCount;
   /** The selection's count, when the writer has one. */
   selection: TextCount | null;
+  /**
+   * Documents linking here (LK4), when the page shows Linked from (library
+   * hosts); null in the web sandbox, which has none.
+   */
+  linkedFrom: number | null;
 }
 
 interface HostState {
@@ -40,6 +46,8 @@ interface HostState {
   anchor: HTMLElement | null;
   open: boolean;
   returnTo: HTMLElement | null;
+  /** "Linked from N documents" was picked: reveal it once closed. */
+  reveal: boolean;
 }
 
 let state: HostState = {
@@ -47,6 +55,7 @@ let state: HostState = {
   anchor: null,
   open: false,
   returnTo: null,
+  reveal: false,
 };
 const listeners = new Set<() => void>();
 
@@ -68,7 +77,18 @@ const getState = () => state;
  * a closed surface keeps nothing of the page alive.
  */
 const closed = (open: boolean) => {
-  if (!open) update({ counts: null, anchor: null, returnTo: null });
+  if (open) return;
+  const { reveal, returnTo } = state;
+  update({ counts: null, anchor: null, returnTo: null, reveal: false });
+  // The next frame, once the popover is gone: the section's row takes
+  // focus (the close hands nothing back while a reveal is pending). If the
+  // section went away meanwhile (the document changed), focus goes back
+  // where the popover would have put it, never to nowhere.
+  if (reveal) {
+    requestAnimationFrame(() => {
+      if (!revealLinkedFrom() && returnTo?.isConnected) returnTo.focus();
+    });
+  }
 };
 
 /** The document's count, and the selection's when there is one. */
@@ -79,6 +99,7 @@ export function countEditor(editor: Editor): Counts {
     selection: selection.empty
       ? null
       : countWords(doc, { from: selection.from, to: selection.to }),
+    linkedFrom: linkedFromCount(),
   };
 }
 
@@ -148,6 +169,17 @@ function WordCountPanel({ counts }: { counts: Counts }) {
           </div>
         ))}
       </dl>
+      {counts.linkedFrom ? (
+        <button
+          type="button"
+          role="link"
+          className="word-count-linked-from"
+          onClick={() => update({ open: false, reveal: true })}
+        >
+          Linked from {number.format(counts.linkedFrom)}{" "}
+          {counts.linkedFrom === 1 ? "document" : "documents"}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -158,7 +190,9 @@ function WordCountHost() {
     getState,
     getState,
   );
-  const finalFocus = () => (returnTo?.isConnected ? returnTo : true);
+  // A pending reveal takes focus itself: hand nothing back.
+  const finalFocus = () =>
+    getState().reveal ? false : returnTo?.isConnected ? returnTo : true;
   const onOpenChange = (next: boolean) => {
     if (!next) update({ open: false });
   };

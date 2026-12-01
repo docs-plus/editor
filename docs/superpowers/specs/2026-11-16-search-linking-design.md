@@ -1123,6 +1123,8 @@ Grouped by source document. The `here#` count is excluded.
 - **The document's ⋯ status popover** (word count, E3) gains "Linked from 3 documents" as a link to the section.
 - **Not in the toolbar or chip.** Not a sidebar pane (the outline already uses the margin).
 
+> **Built (LK4 part 4, `feat/lk4-links-to-this`):** `document.linksToThis` "Links to This Document" in the action registry (⋯ › Document, the palette, the phone Aa sheet), offered in library hosts only (the action and its body are left out of the web build by inline `NEXT_PUBLIC_APP_TARGET` checks) and unavailable, "No other document links here.", until the section is on the page. It and the word count's "Linked from N documents" row (the status popover, E3) send one window event, `REVEAL_LINKED_FROM` (`lib/linked-from-events.ts`, outside `lib/links` so the editor's graph may load it); the section expands, scrolls to the top (`scroll-margin-top` clears the toolbar) and focuses its first row. The word count reads the count from the section's `data-count`, so it imports nothing of the library.
+
 **Freshness:** re-queried on open, and on `links` change events for this key, debounced to 1 s. A new link in another open window appears within about 3 s of that window going idle.
 
 **Unlinked mentions (later, not v1).** They need body-text search, which D24 takes out of v1 (later, not planned). The **Link** action, also, must open and edit another document through its own window (the worker can't write). That is a flow worth its own design. Logseq users also ask for filters and a "link all" action.

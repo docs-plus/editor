@@ -504,6 +504,7 @@ export function OverflowMenuItems({
       <DropdownMenuSeparator />
       <MenuGroup label="Document">
         {plain("document.wordCount")}
+        {plain("document.linksToThis")}
         <DownloadMenu editor={editor} onPicked={onPicked} />
         {plain("document.print")}
         {process.env.NEXT_PUBLIC_APP_TARGET === "desktop" ? (

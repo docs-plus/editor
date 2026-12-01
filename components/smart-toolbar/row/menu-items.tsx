@@ -185,8 +185,12 @@ export function ActionMenuItem({
   const body = (
     <>
       {Icon ? <Icon aria-hidden="true" /> : null}
-      {/* `auto`: an English label keeps its trailing "…" in RTL. */}
-      <span dir="auto">{label ?? action.label}</span>
+      {/* `auto`: an English label keeps its trailing "…" in RTL. A long
+          label wraps beside its icon instead of dropping below it (the
+          item wraps, for the reason line). */}
+      <span dir="auto" className="min-w-0 flex-1">
+        {label ?? action.label}
+      </span>
       <Shortcut combo={action.shortcut} mac={mac} />
       <Reason id={reasonId} reason={reason} indent={Icon !== undefined} />
     </>

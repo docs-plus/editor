@@ -9,6 +9,29 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Links to This Document (LK4, part 4)
+
+#### Added
+
+- **Links to This Document** (desktop): in ⋯ › Document, the palette and
+  the phone Aa sheet, it expands the Linked from section, scrolls it to
+  the top (below the toolbar) and focuses its first row. Unavailable,
+  with "No other document links here.", while nothing links to the
+  document; never offered in the web sandbox, which has no backlinks.
+- **Word count:** in the desktop app the popover gains "Linked from N
+  documents", a link to the same section.
+- Editor chunk group +14 B gz with no editor code: the action is
+  desktop-only, so the web build drops it; the loader list names lazy
+  chunks whose hashes changed (ledger line recorded,
+  `EDITOR_CHUNK_LEDGER_BYTES` 5,736).
+
+#### Changed
+
+- Toolbar menu items wrap a long label beside its icon instead of moving
+  it below the icon.
+
+**Deploy:** none.
+
 ### Web library: Import (W7), dark
 
 #### Added

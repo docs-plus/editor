@@ -225,8 +225,14 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * importer and the group grows about 680 B more (the sandbox wrapper
  * moves into a file of its own); the PR that turns the flag on in
  * production records that line.
+ * - LK4 Links to This Document: +14 B with no editor code. The action's
+ *   id and label are desktop-only (an inline `NEXT_PUBLIC_APP_TARGET`
+ *   check), so the web build drops them; the editor's loader list names
+ *   the lazy menu, word count and action-body chunks, whose content hashes
+ *   changed (398,371 → 398,385 B on `feat/lk4-links-to-this`, +20,483 →
+ *   +20,497 B).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 10_650;
+export const EDITOR_CHUNK_LEDGER_BYTES = 10_664;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

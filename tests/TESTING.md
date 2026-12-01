@@ -544,7 +544,9 @@ never opened (`MemoryDocumentIndex.setLinks`, the harness's derived rows),
 a row opening its source at that section, and a link added in another
 document appearing within the 1 s refresh. The Electron `derive.spec.ts`
 checks the same section in the packaged app on documents only the derive
-queue has read.
+queue has read, and Links to This Document there: ⋯ › Word count's
+"Linked from 4 documents" and ⋯ › Links to This Document each expand the
+section and focus its first row.
 
 The harness (`tests/harness/library/`) serves the shared library components on
 a `MemoryDocumentIndex`, built with `Bun.build` and `app/globals.css` through
