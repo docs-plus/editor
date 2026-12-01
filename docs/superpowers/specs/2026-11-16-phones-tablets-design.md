@@ -147,6 +147,8 @@ The web library design §3.1 is the full table. The phone-specific facts:
 
 **In-app browsers.** Detection is a user-agent heuristic for copy only (`FBAN`, `FBAV`, `Instagram`, `Line/`, `GSA/` and the like), never for features. When it matches on the library origin, a banner: "You're in another app's browser. Documents saved here may not stay. Open this page in Safari to keep them." [Copy link] (Chrome on Android: "in Chrome"). **[unverified heuristic; M18 lists the user agents of the 5 most common hosts]**
 
+**As built (M23, 2026-12-01, inside `NEXT_PUBLIC_LIBRARY`):** the decisions and copy are `lib/platform/web/library/phone-storage.ts` (pure, unit-tested); `components/library-web/phone-install.tsx` renders them. The platform comes from the user agent plus `maxTouchPoints` (iPadOS's Mac user agent with touch counts as iPadOS). The iOS card shows in an empty Safari-tab library that the browser didn't clear; [Use in Safari for now] writes `ios_first_run_card_dismissed_at` in the library's own `meta` (so Delete my library clears it too). The install steps are a sheet on a phone and a dialog on an iPad; with documents, the export line and [Export all…] come first. Android: `beforeinstallprompt` (the existing capture in `lib/pwa/install-prompt.ts`) plus at least one document shows the card's Install row and ⋯ › **Install app** in a document; `appinstalled` calls `persist()` with the `app_installed` trigger, and a yes replaces the card's first line with "This browser has agreed to keep your documents." and is announced. The in-app banner matches `FBAN`, `FBAV`, `FB_IAB`, `Instagram`, `Line/`, `GSA/`, `LinkedInApp`, `Snapchat`, `musical_ly`, `BytedanceWebview` and `Twitter` (M18 confirms the list); it can be dismissed for the visit, and Copy link copies the library's address. The `pwa` project's `pwa-library.spec.ts` checks standalone detection on a production build with the library on (it skips when the library is off, as the nightly build is today).
+
 ### 3.3 What the storage copy says on phones
 
 The web library §3.2 and §9 copy stands. Phone deltas only:
@@ -159,6 +161,8 @@ The web library §3.2 and §9 copy stands. Phone deltas only:
 | Android card, not persistent | Unchanged from the web library, plus the Install row (§3.2). |
 | Backup reminder (Safari tab: 3 days) | Unchanged interval. The pill sits above the phone bar on the library home, never over the editor. |
 | **Can't save** on a phone | Adds: "Stay in this tab until it says Saved. Phones can close background tabs without warning." The `beforeunload` guard is still armed; on phones it is best effort (§6.4). |
+
+*As built (M23):* the iPhone and iPad cards replace the first line of the web library's card and keep its usage lines; the Home Screen card ships without the deletion sentence behind `HOME_SCREEN_DELETION_VERIFIED = false` (`phone-storage.ts`), which M18 flips. Can't save adds its phone line on iOS, iPadOS and Android.
 
 "Deleting the app deletes these documents" is **[inference]** from Home Screen app storage being per-app; M18 confirms it on iOS 26, and **the sentence doesn't ship until it does** (v8 review).
 

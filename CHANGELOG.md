@@ -9,6 +9,28 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Phones M23: storage and install on phones (dark)
+
+#### Added
+
+- **Install without nagging** (phones and tablets design §3.2, §3.3, §7,
+  PR M23), inside `NEXT_PUBLIC_LIBRARY` (off in production):
+  - **iPhone and iPad in Safari:** an empty library's first run offers
+    "Keep your documents safe on this iPhone" with [How to add to Home
+    Screen] (three steps with Safari's Share icon) and [Use in Safari for
+    now], which closes it for good. With documents, the steps say to
+    export first.
+  - **Android Chrome:** once the install prompt is available and the
+    library holds a document, the storage card has an Install row (and a
+    document's ⋯ has Install app). After installing, the library asks to
+    keep its storage again and says so when the browser agrees.
+  - **Another app's browser** (Instagram, Facebook, the Google app, …): a
+    banner says documents may not stay, with Copy link.
+- **Phone storage copy:** the storage card names Safari and the iPhone or
+  iPad, or "this app" in the Home Screen app (without the deletion
+  sentence until the M18 device check confirms it). Can't save adds "Stay
+  in this tab until it says Saved." on phones.
+
 ### Phones M21: the web library on phones and tablets (dark)
 
 #### Added
