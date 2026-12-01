@@ -306,6 +306,22 @@ test.describe("comments UI: the rail (wide window)", () => {
 test.describe("comments UI: filters, count, Hide Comments, reading mode", () => {
   test.use({ viewport: { width: 1680, height: 900 } });
 
+  test("the count button survives the row being re-created", async ({
+    page,
+  }) => {
+    await openWithComments(page);
+    await addComment(page, "desktop app", "Counted");
+    const count = page.locator("[data-comments-count]");
+    await expect(count).toHaveAccessibleName("Comments (1)");
+    // Phone width replaces the row with the phone bar, then back.
+    await page.setViewportSize({ width: 600, height: 900 });
+    await expect(count).toHaveCount(0);
+    await page.setViewportSize({ width: 1680, height: 900 });
+    await expect(count).toHaveAccessibleName("Comments (1)");
+    await count.click();
+    await expect(page.locator(PANEL)).toBeVisible();
+  });
+
   test("the count button opens the panel; Open and Resolved tabs; sort", async ({
     page,
   }) => {
@@ -387,13 +403,30 @@ test.describe("comments UI: filters, count, Hide Comments, reading mode", () => 
     });
     await expect(page.locator("[data-comments-count]")).toBeVisible();
     await expect(page.locator(".comment-range")).toHaveCount(0);
+    // A Comment while hidden opens its draft in the panel (no rail), and
+    // typing goes into the draft, never over the selection.
+    await page.keyboard.press("Escape");
+    await selectText(page, "some words");
+    await commentCommand(page);
+    const draft = page.getByRole("textbox", { name: "Add a comment…" });
+    await expect(draft).toBeFocused();
+    await expect(page.locator(`${PANEL} [data-comment-draft]`)).toBeVisible();
+    await page.keyboard.type("While hidden");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(card(page, "While hidden")).toBeVisible();
+    await expect(page.locator(".tiptap p").nth(1)).toHaveText(
+      "Second paragraph with some words to discuss.",
+    );
     // …but another window still shows them.
     const other = await browser.newContext({
       viewport: { width: 1680, height: 900 },
     });
     const peer = await other.newPage();
     await openWithComments(peer, null, docId);
-    await expect(peer.locator(".comment-range")).toHaveText("desktop app");
+    await expect(peer.locator(".comment-range")).toHaveText([
+      "desktop app",
+      "some words",
+    ]);
     await other.close();
   });
 

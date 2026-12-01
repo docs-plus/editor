@@ -114,7 +114,10 @@ export function CommentsPanel({
     () => panelThreads(threads, order, detached, "open", "document").length,
     [threads, order, detached],
   );
-  const resolvedCount = threads.length - openCount;
+  const resolvedCount = useMemo(
+    () => threads.filter((thread) => !isOpen(thread)).length,
+    [threads],
+  );
   const shown = useMemo(
     () => panelThreads(threads, order, detached, tab, sort),
     [threads, order, detached, tab, sort],
@@ -143,6 +146,7 @@ export function CommentsPanel({
     <button
       type="button"
       role="tab"
+      id={`${listId}-${value}`}
       className="cm-tab"
       aria-selected={tab === value}
       aria-controls={listId}
@@ -218,7 +222,12 @@ export function CommentsPanel({
           </select>
         </label>
       </div>
-      <div className="cm-panel-body" id={listId} role="tabpanel">
+      <div
+        className="cm-panel-body"
+        id={listId}
+        role="tabpanel"
+        aria-labelledby={`${listId}-${tab}`}
+      >
         {tab === "open" && draft}
         {shown.length === 0 && !(tab === "open" && draft) ? (
           <p className="cm-empty">
