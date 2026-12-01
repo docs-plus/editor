@@ -248,5 +248,28 @@ test("Send a Copy exports Markdown, HTML and .tinydoc with the images, and the .
     )
     .toBeGreaterThan(0);
 
+  // Print or Save as PDF (P2.9b+): the dialog opens only once every
+  // image has its pixels. A recorder stands in for the OS dialog.
+  await page.evaluate(() => {
+    const target = window as unknown as { __prints: number[] };
+    target.__prints = [];
+    window.print = () => {
+      const images = [
+        ...document.querySelectorAll<HTMLImageElement>(".tiptap img"),
+      ];
+      target.__prints.push(
+        images.filter((img) => img.complete && img.naturalWidth > 0).length,
+      );
+    };
+  });
+  await sendCopy(page, "Print or Save as PDF…");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as { __prints: number[] }).__prints,
+      ),
+    )
+    .toEqual([1]);
+
   await shots(launched, page);
 });
