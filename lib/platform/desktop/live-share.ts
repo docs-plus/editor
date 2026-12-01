@@ -28,6 +28,7 @@ import type {
   CallChannel,
   CallResult,
   IpcResult,
+  ShareStateValue,
 } from "@/desktop/shared/ipc-contract";
 import { isRemoteOrigin } from "@/lib/platform/local-session";
 import type { SyncAttachment } from "@/lib/platform/sync-attachment";
@@ -159,17 +160,24 @@ async function uploadAndCommit(
 
 /**
  * A live (or paused, view-only, ended) document's driver, or null for a
- * Local one. The caller stops it when the document closes.
+ * Local one. The caller stops it when the document closes. `known` is a
+ * row the caller already read (`share.state`), so one read decides both
+ * "Local or not" and the driver (#355 review: a second read that failed
+ * made a shared document look Local).
  */
 export async function openLive(
   deps: LiveShareDeps,
   target: LiveDoc,
   onState: (state: SyncState) => void,
+  known?: ShareStateValue,
 ): Promise<SyncDriver | null> {
-  const stored = await deps.invoke("share.state", { docId: target.docId });
-  if (!stored.ok || stored.value === null || stored.value.status === "pending")
-    return null;
-  const row = stored.value;
+  let row = known;
+  if (row === undefined) {
+    const stored = await deps.invoke("share.state", { docId: target.docId });
+    if (!stored.ok) return null;
+    row = stored.value;
+  }
+  if (row === null || row.status === "pending") return null;
   return new SyncDriver({
     // A join that hasn't received content starts as Joining (P4.5).
     initial:

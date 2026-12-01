@@ -53,6 +53,11 @@ export type LiveShare = {
   clearNotice(): void;
 };
 
+/** Waits before reading the share again: 0.5 s, doubling, at most 30 s. */
+export function shareRetryMs(attempt: number): number {
+  return Math.min(30_000, 500 * 2 ** attempt);
+}
+
 export const SERVER_OFF_REASON =
   "Sharing is turned off on the server right now. You can still send a copy.";
 
@@ -117,6 +122,22 @@ export function useLiveShare(
     }
   }, [docId, session, stopDriver]);
 
+  /**
+   * Reads the share again after a failed read or open (`rate_limited`,
+   * a busy worker): unresolved meanwhile, never Local (#355 review).
+   */
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retries = useRef(0);
+  const goLiveRef = useRef<(mine: number) => Promise<void>>(async () => {});
+  const retryLater = useCallback((mine: number) => {
+    if (retryTimer.current) clearTimeout(retryTimer.current);
+    const wait = shareRetryMs(retries.current++);
+    retryTimer.current = setTimeout(() => {
+      retryTimer.current = null;
+      if (generation.current === mine) void goLiveRef.current(mine);
+    }, wait);
+  }, []);
+
   /** Runs the driver over the stored share, if the document has one. */
   const goLive = useCallback(
     async (mine: number) => {
@@ -126,9 +147,16 @@ export function useLiveShare(
       if (generation.current !== mine) return;
       const stored = await bridge.invoke("share.state", { docId });
       if (generation.current !== mine) return;
-      // Unknown, not Local: stays unresolved (comments stay unmounted).
-      if (!stored.ok) return;
-      setOwner(stored.value?.owner === true);
+      // Unknown, not Local: unresolved (comments stay unmounted), retried.
+      if (!stored.ok) return retryLater(mine);
+      const row = stored.value;
+      setOwner(row?.owner === true);
+      // Local only when this read says so: no share, or one still being made.
+      if (row === null || row.status === "pending") {
+        retries.current = 0;
+        setResolved(true);
+        return;
+      }
       const handle = session.open(docId);
       const live = { docId, doc: handle.doc, awareness: handle.awareness };
       const flow = await import("@/lib/platform/desktop/live-share");
@@ -139,7 +167,7 @@ export function useLiveShare(
         const now = current?.getState();
         return now?.kind === "live" && now.connection === "online";
       });
-      const next = await flow.openLive(deps, live, (value) => {
+      const onState = (value: SyncState) => {
         if (generation.current !== mine) return;
         if (flow.shouldFork(previous, value, edits.dirty())) {
           // Fork on downgrade (architecture §6.1): save first, then copy;
@@ -174,15 +202,23 @@ export function useLiveShare(
           value.kind === "view_only" ? "view_only" : null,
         );
         setState(value);
-      });
+      };
+      // This read's row: a second read that failed would look Local.
+      let next: SyncDriver | null = null;
+      try {
+        next = await flow.openLive(deps, live, onState, row);
+      } catch {
+        next = null;
+      }
       if (!next || generation.current !== mine) {
         next?.stop();
         edits.stop();
         handle.release();
-        // No share to run (none stored, or one still pending): Local.
-        if (generation.current === mine) setResolved(true);
+        // A share whose driver didn't open: unresolved, tried again.
+        if (generation.current === mine) retryLater(mine);
         return;
       }
+      retries.current = 0;
       current = next;
       previous = next.getState();
       session.setReadOnly?.(
@@ -200,13 +236,15 @@ export function useLiveShare(
       setState(next.getState());
       setResolved(true);
     },
-    [bridge, docId, session, stopDriver],
+    [bridge, docId, session, stopDriver, retryLater],
   );
+  goLiveRef.current = goLive;
 
   useEffect(() => {
     const mine = ++generation.current;
     setEnabled(false);
     setResolved(false);
+    retries.current = 0;
     setForkId(null);
     setState(LOCAL);
     setLinks([]);
@@ -239,6 +277,8 @@ export function useLiveShare(
     window.addEventListener("offline", offline);
     return () => {
       generation.current++;
+      if (retryTimer.current) clearTimeout(retryTimer.current);
+      retryTimer.current = null;
       offStopped();
       window.removeEventListener("online", online);
       window.removeEventListener("offline", offline);
