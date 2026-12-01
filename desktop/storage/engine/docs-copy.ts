@@ -49,8 +49,10 @@ function writeState(
  * `duplicateDoc` (§4.2): a new document (new id, `link_key` and `lineage`)
  * in the same folder, with the merged state, the tags, the view row and
  * the `current` image rows. Duplicate leaves comments out (comments C7,
- * §6.4); `keepComments` keeps them for a copy that is still the same
- * person's work (a view-only share's fork of its offline edits).
+ * §6.4); `keepComments` keeps them for a view-only share's fork, so its
+ * offline edits keep their discussion. The new lineage gives this device
+ * a new author id there (SEC-002): its owner resolves or deletes any
+ * thread, but can't edit messages written under the old id.
  */
 export function duplicateDoc(
   db: SqliteDriver,

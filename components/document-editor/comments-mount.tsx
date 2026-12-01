@@ -1,7 +1,7 @@
 "use client";
 
 import type { Editor } from "@tiptap/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type * as Y from "yjs";
 
 import type {
@@ -108,6 +108,22 @@ export function CommentsMount({
   const gateRef = useRef(gate);
   gateRef.current = gate;
   const [controller, setController] = useState<CommentsController | null>(null);
+
+  // `canComment()` now, on the pane, for surfaces that must follow a role
+  // change at once (the phone's 💬 cell): the editor's action context
+  // re-checks the gate only on the next editor change.
+  const allowed = canComment(gate);
+  useLayoutEffect(() => {
+    const pane = editor.view.dom.closest(".document-editor-wrapper");
+    pane?.setAttribute("data-can-comment", String(allowed));
+  }, [editor, allowed]);
+  useLayoutEffect(
+    () => () =>
+      editor.view.dom
+        .closest(".document-editor-wrapper")
+        ?.removeAttribute("data-can-comment"),
+    [editor],
+  );
   const [request, setRequest] = useState<CommentsRequest | null>(null);
 
   useEffect(() => {

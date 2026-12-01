@@ -983,6 +983,52 @@ test.describe("comments UI: phones", () => {
     await expect(page.locator(".comment-range")).toHaveCount(0);
   });
 
+  test("arm Paint format in the Aa sheet, select, and apply from its cell (#365)", async ({
+    page,
+  }) => {
+    await openWithComments(page);
+    // Bold "desktop app", the format to copy.
+    await page.evaluate(() => {
+      const editor = window.__tiptap_editor;
+      if (!editor) throw new Error("no editor");
+      let from = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (from === -1 && node.isText && node.text?.includes("desktop app"))
+          from = pos + (node.text?.indexOf("desktop app") ?? 0);
+      });
+      editor
+        .chain()
+        .focus()
+        .setTextSelection({ from, to: from + 11 })
+        .setBold()
+        .run();
+    });
+    await page.getByRole("button", { name: "Back to all tools" }).tap();
+    await page.getByRole("button", { name: "Text format" }).tap();
+    await page
+      .getByRole("region", { name: "Selection" })
+      .locator('[data-action-id="repeat.copy"]')
+      .tap();
+    // Armed: selecting other text keeps the brush in its cell, not 💬.
+    await selectText(page, "some words");
+    const brush = page.locator(
+      '[data-surface="phone"][data-action-id="repeat.copy"]',
+    );
+    await expect(brush).toBeVisible();
+    await expect(
+      page.locator('[data-surface="phone"][data-action-id="comment.add"]'),
+    ).toHaveCount(0);
+    await brush.tap();
+    await expect(
+      page.locator(".tiptap strong", { hasText: "some words" }),
+    ).toHaveCount(1);
+    // Disarmed after painting: the next selection shows 💬 again.
+    await selectText(page, "Third paragraph");
+    await expect(
+      page.locator('[data-surface="phone"][data-action-id="comment.add"]'),
+    ).toBeVisible();
+  });
+
   test("Paint format moves to the Aa sheet where 💬 took its cell (M26)", async ({
     page,
   }) => {
@@ -1012,6 +1058,10 @@ test.describe("comments UI: touch tablets (M26)", () => {
     await expect(button).toHaveCount(0);
     await selectText(page, "some words");
     await expect(button).toHaveText("Comment");
+    // A 44 px target on touch.
+    const box = await button.boundingBox();
+    expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
     await button.tap();
     const field = page.getByRole("textbox", { name: "Add a comment…" });
     await expect(field).toBeFocused();

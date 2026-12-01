@@ -2,7 +2,7 @@
 
 import type { Editor } from "@tiptap/react";
 import { useCurrentEditor } from "@tiptap/react";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { useActionView } from "@/hooks/use-editor-context";
@@ -20,6 +20,7 @@ import {
 import { ActionButton } from "./action-button";
 import { type Swatch, swatchStyle } from "./color/swatch";
 import { PaintFormatButton } from "./formats/paint-format-button";
+import { usePainting } from "./formats/paint-pending";
 import type { SurfaceProps } from "./types";
 
 export type MobileBarMode = "all" | "selection";
@@ -109,17 +110,38 @@ const COMMENT_ID = "comment.add";
  */
 export function useCommentOffered(editor: Editor): boolean {
   const store = getEditorContextStore(editor);
+  const [subscribe] = useState(() => (onChange: () => void) => {
+    const off = store.subscribe(onChange);
+    // A share turned view-only: the comments mount marks the pane at
+    // once (`data-can-comment`); the action context waits for an edit.
+    const pane = paneOf(editor);
+    const watch = pane ? new MutationObserver(onChange) : null;
+    if (pane)
+      watch?.observe(pane, {
+        attributes: true,
+        attributeFilter: ["data-can-comment"],
+      });
+    return () => {
+      off();
+      watch?.disconnect();
+    };
+  });
   return useSyncExternalStore(
-    store.subscribe,
+    subscribe,
     () => {
       const action = editorActions.get(COMMENT_ID);
-      return (
-        action !== undefined && action.offered?.(store.getContext()) !== false
-      );
+      if (!action || action.offered?.(store.getContext()) === false)
+        return false;
+      return paneOf(editor)?.getAttribute("data-can-comment") !== "false";
     },
     () => false,
   );
 }
+
+const paneOf = (editor: Editor) =>
+  editor.isDestroyed
+    ? null
+    : editor.view.dom.closest(".document-editor-wrapper");
 
 /**
  * 💬 Comment (phones design §5.5, M26): in place of 🖌 where the document
@@ -208,7 +230,10 @@ export function PhoneSelectionCells({
 }
 
 function Cells({ editor, onBack }: { editor: Editor; onBack: () => void }) {
-  const comments = useCommentOffered(editor);
+  // While Paint format is armed (from the Aa sheet) the brush keeps its
+  // cell, so the selection it waits for is one tap away (#365 review).
+  const painting = usePainting(editor);
+  const comments = useCommentOffered(editor) && !painting;
   return (
     <>
       <ActionButton id="mark.bold" editor={editor} variant="phone" />

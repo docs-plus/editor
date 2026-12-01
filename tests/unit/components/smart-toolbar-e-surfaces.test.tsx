@@ -176,6 +176,35 @@ describe("PhoneSelectionCells", () => {
       unmark();
     }
   });
+
+  it("gives the cell back to 🖌 at once when the share turns view-only (#365)", async () => {
+    editor = createTestEditor();
+    const pane = document.createElement("div");
+    pane.className = "document-editor-wrapper";
+    pane.append(editor.view.dom);
+    document.body.append(pane);
+    const unmark = setCommentGate(editor as never, () => true);
+    try {
+      const el = mount(
+        createElement(PhoneSelectionCells, {
+          editor: editor as never,
+          onBack: () => {},
+        }),
+      );
+      const comment = '[data-action-id="comment.add"]';
+      expect(el.querySelector(comment)).not.toBeNull();
+      // The comments mount marks the pane; no editor change follows.
+      await act(async () => {
+        pane.setAttribute("data-can-comment", "false");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(el.querySelector(comment)).toBeNull();
+      expect(el.querySelector('[data-action-id="repeat.copy"]')).not.toBeNull();
+    } finally {
+      unmark();
+      pane.remove();
+    }
+  });
 });
 
 describe("Paint format brush", () => {
