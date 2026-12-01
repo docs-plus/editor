@@ -242,8 +242,10 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   again with L2b (−931 B there), so the whole sweep is +797 B. Clean
  *   builds +20,483 B (feat/l2-foundation) → +22,521 B (feat/l2-toolbar).
  *   5,722 + 1,638 = 7,360.
+ * - canMapDecorations refuses whole top-level block deletes: +3 B
+ *   (398,646 → 398,649 B on #310, clean builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 12_302;
+export const EDITOR_CHUNK_LEDGER_BYTES = 12_305;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

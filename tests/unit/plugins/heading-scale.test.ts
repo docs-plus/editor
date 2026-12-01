@@ -188,4 +188,42 @@ describe("HeadingScale sizes", () => {
     editor.commands.insertContentAt(editor.state.doc.content.size, heading(2));
     expect(effectiveSizes(editor)).toEqual(expectedSizes([1, 2]));
   });
+
+  it("deleting a whole heading re-sizes the sections it merges", () => {
+    // Section 1: H1 H2 H4 (20, 16, 12). Section 2: H1 H3. Deleting the
+    // second H1 merges them: H1 H2 H4 H3, so H2 becomes 17.33.
+    editor = createTestEditor({
+      content: docOf(
+        heading(1),
+        heading(2),
+        heading(4),
+        heading(1, "B"),
+        heading(3),
+      ),
+    });
+    // A first edit lets the test editor's stock TOC plugin give the
+    // headings ids (a rebuild); the delete below is then mapped or rebuilt
+    // on its own merits.
+    editor.view.dispatch(editor.state.tr.insertText("x", 2));
+    let at = 0;
+    for (let i = 0; i < 3; i++) at += editor.state.doc.child(i).nodeSize;
+    const size = editor.state.doc.child(3).nodeSize;
+    // One ReplaceStep between top-level blocks, as deleting a node selection makes.
+    editor.view.dispatch(editor.state.tr.delete(at, at + size));
+    expect(effectiveSizes(editor)).toEqual(expectedSizes([1, 2, 4, 3]));
+    expect(effectiveSizes(editor)[1]).toBe(
+      "calc(17.33 * var(--hd-unit, 1em) / 12)",
+    );
+  });
+
+  it("drops a level's root size when no heading has it any more", () => {
+    editor = createTestEditor({ content: docOf(heading(1), heading(2)) });
+    expect(editor.view.dom.getAttribute("style")).toContain("--hd-l2:");
+    const pos = editor.state.doc.child(0).nodeSize;
+    editor.view.dispatch(editor.state.tr.setNodeAttribute(pos, "level", 3));
+    const style = editor.view.dom.getAttribute("style") ?? "";
+    expect(style).toContain("--hd-l3:");
+    expect(style).not.toContain("--hd-l2:");
+    expect(effectiveSizes(editor)).toEqual(expectedSizes([1, 3]));
+  });
 });
