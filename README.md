@@ -205,6 +205,8 @@ operational guidance is in the
 | `HOCUS_ASSETS` | off | Images in live shares (needs `HOCUS_SHARES`): `on`, `readonly` (downloads only) or `off`. Files go in `dirname(DB_PATH)/assets`; off means the asset endpoints answer 404. Limits (`MAX_ASSET_BYTES`, `MAX_SHARE_ASSET_BYTES`, `MAX_SHARE_ASSETS`, `MAX_ASSET_STORE_BYTES`, `ASSET_UPLOAD_BYTES_PER_IP_HOUR`, `ASSET_GETS_PER_IP_MINUTE`) are in `lib/sharing/share-config.ts`. Do not turn it on until the asset sweep is deployed. |
 | `ASSET_UPLOADS_PER_IP_AT_ONCE` | 4 | Share image uploads one address may run at once (the desktop sends 2). |
 | `ASSET_DOWNLOAD_BYTES_PER_IP_HOUR` | 1073741824 | Share image bytes one address (IPv4, IPv6 /64) may download per hour. |
+| `ASSET_UNREFERENCED_GRACE_HOURS` | 24 | The daily `editor-purge` run drops share image links and files unreferenced for this long (dry-run only counts). |
+| `ASSET_ALERT_UPLOAD_BYTES_PER_HOUR`, `ASSET_ALERT_QUOTA_REFUSALS_PER_HOUR`, `ASSET_ALERT_BLOCKED_HITS_PER_HOUR` | 1073741824, 100, 1 | Hourly share image counts at or over these log `share_asset_alert` (0 never alerts). |
 | `HOCUS_DELETE_ROUTE` | off | `on` serves `DELETE /api/documents/:id` from Hocuspocus too. Leave it off until the Traefik route moves (P4.1). |
 
 ## Deploying

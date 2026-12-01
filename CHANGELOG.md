@@ -9,6 +9,35 @@ since the previous tag.
 
 ## [Unreleased]
 
+### P4.4d-1b share asset sweep and alert counts
+
+#### Added
+
+- **Asset sweep** in the daily `editor-purge` run (image store design
+  §4.6), after the document purge, only where shares have run:
+  - Each share's stored document is walked for image refs; referenced
+    links are marked, and links unreferenced for longer than
+    `ASSET_UNREFERENCED_GRACE_HOURS` (24) are dropped.
+  - Past the same grace it deletes assets no share links, files in
+    `assets/` with no row (it walks the disk, not only the tables) and
+    leftover uploads in `assets/tmp/`.
+  - Race-safe: each delete re-checks for a link inside an immediate
+    transaction, the same lock an upload's link step takes, which puts
+    its file back if it is gone.
+  - `PURGE_MODE=dry-run` only counts (in `retention_purge_dry_run`'s
+    `assetSweep`); `on` logs `share_asset_sweep_completed`.
+- **Alert counts** (§4.7): Hocus logs `share_asset_hourly` (asset bytes
+  uploaded, quota refusals, blocked-hash hits) and `share_asset_alert`
+  when one reaches its `ASSET_ALERT_*_PER_HOUR` threshold.
+- **Tests:** the sweep on real stored share states (touch, drop, keep
+  within the grace, unreadable states, stray and leftover files, a dry
+  run that changes nothing, and the race with an upload of the same
+  bytes), the purge CLI in dry-run and on, and the counters.
+
+**Deploy:** none while `HOCUS_ASSETS` is unset; `editor-purge` does
+nothing new without the asset tables. With this merged, #335's
+condition for turning `HOCUS_ASSETS=on` is met.
+
 ### P4.4d-1 share asset endpoints in Hocus
 
 #### Added

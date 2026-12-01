@@ -98,6 +98,12 @@ Search logs for these JSON event names:
   run's backup; a failed backup deletes nothing)
 - `retention_purge_completed`
 - `retention_purge_completed_retry`
+- `share_asset_sweep_completed` / `share_asset_sweep_failed` (the share asset
+  sweep after an `on` purge; the dry run's counts are in
+  `retention_purge_dry_run.assetSweep`)
+- `share_asset_hourly` (Hocus, hourly while `HOCUS_ASSETS` is on: asset bytes
+  uploaded, quota refusals, blocked-hash hits) and `share_asset_alert` (one of
+  them reached its `ASSET_ALERT_*_PER_HOUR` threshold)
 - `document_store_rejected` (document over its size cap; not persisted)
 - `document_deleted` (successful DELETE; the name is tombstoned so an open session
   cannot write it back)
@@ -187,6 +193,10 @@ reconnect.
   closed documents are hidden after the window but never deleted.
   `CLOSED_RETENTION_DAYS` sits in the shared `storageEnv`, so Next.js and the purge
   agree. See "Scheduled jobs" in `deploy-runbook.md`.
+  The same run then sweeps share images (only where shares have run): links a
+  share's stored document no longer references, and files no share links, both
+  past `ASSET_UNREFERENCED_GRACE_HOURS` (24), plus files in `assets/` with no row
+  and leftover uploads in `assets/tmp/`. A dry run only counts them.
 - Rotate PM2 logs (`pm2-logrotate`, 14 days): abuse events contain IP addresses.
 
 ## Client IP Extraction Policy
