@@ -21,10 +21,6 @@ import { join } from "node:path";
 
 import { createHocusHttpRoutes } from "@/lib/security/hocus-http-routes";
 import { createFailedTokenLimiter } from "@/lib/sharing/failed-tokens";
-import {
-  type AssetAlerts,
-  createAssetAlerts,
-} from "@/lib/sharing/share-asset-alerts";
 import { blockAsset } from "@/lib/sharing/share-asset-store";
 import {
   createShareAssets,
@@ -110,7 +106,6 @@ function http(
     mode?: ShareAssetsMode;
     sharesMode?: "on" | "readonly";
     limits?: Partial<ShareAssetLimits>;
-    alerts?: AssetAlerts;
   } = {},
 ) {
   const auth = {
@@ -145,7 +140,6 @@ function http(
       dir,
       limits: { ...LIMITS, ...options.limits },
       broadcast: (name, payload) => broadcasts.push({ name, payload }),
-      alerts: options.alerts,
     }),
   });
 }
@@ -774,28 +768,6 @@ describe("PUT …/assets/:hex", () => {
     });
     expect(allowed.status).toBe(201);
     expect(allowed.headers.get("access-control-allow-origin")).toBe(ORIGIN);
-  });
-});
-
-describe("alert counts (P4.4d-1b)", () => {
-  it("count uploaded bytes, quota refusals and blocked hits", async () => {
-    const counts = createAssetAlerts(
-      { uploadedBytes: 0, quotaRefusals: 0, blockedHits: 0 },
-      () => undefined,
-    );
-    const api = http({ limits: { maxShareAssets: 1 }, alerts: counts });
-    const { shareId, secrets } = await newShare(api);
-    const first = pngBytes(1, 1);
-    await put(api, shareId, first, secrets.authEdit);
-    await put(api, shareId, first, secrets.authEdit); // already linked: not counted
-    await put(api, shareId, pngBytes(2, 2), secrets.authEdit); // over the count
-    blockAsset(db, hexOf(pngBytes(3, 3)), "t", Date.now());
-    await put(api, shareId, pngBytes(3, 3), secrets.authEdit);
-    expect(counts.counts()).toEqual({
-      uploadedBytes: first.byteLength,
-      quotaRefusals: 2,
-      blockedHits: 0,
-    });
   });
 });
 

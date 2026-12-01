@@ -20,7 +20,6 @@ import {
 } from "@/lib/security/rate-limit";
 import { addressKeys } from "@/lib/sharing/failed-tokens";
 import { sniffImage } from "@/lib/sharing/image-sniff";
-import type { AssetAlerts } from "@/lib/sharing/share-asset-alerts";
 import {
   isAssetBlocked,
   linkAsset,
@@ -91,8 +90,6 @@ export type ShareAssetsOptions = {
   limits: ShareAssetLimits;
   /** Sends a stateless message to every connection on a document. */
   broadcast: (documentName: string, payload: string) => void;
-  /** The hourly alert counts (P4.4d-1b). */
-  alerts?: AssetAlerts;
   now?: () => number;
   maxKeys?: number;
 };
@@ -392,7 +389,6 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
     // 4: the quotas (checked again when linking).
     const over = withBusyRetry(() => quotaRefusal(db, shareId, length, quota));
     if (over) {
-      options.alerts?.quotaRefused();
       logAbuseEvent("share_asset_quota", {
         ip,
         share_id: shareId,
@@ -402,7 +398,6 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
     }
     // 5: the operator's blocklist.
     if (withBusyRetry(() => isAssetBlocked(db, hex))) {
-      options.alerts?.blockedHit();
       logAbuseEvent("share_asset_blocked", {
         ip,
         share_id: shareId,
@@ -475,7 +470,6 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
       if (result.kind === "ended") return fail(kit, result.reason, 410);
       if (result.kind === "view_only") return fail(kit, "forbidden", 403);
       if (result.kind === "refused") {
-        options.alerts?.quotaRefused();
         logAbuseEvent("share_asset_quota", {
           ip,
           share_id: shareId,
@@ -494,7 +488,6 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
           size: received.size,
         }),
       );
-      options.alerts?.uploaded(received.size);
       // 12: peers waiting on a 404 retry at once.
       const message: ShareAssetAvailableMessage = {
         t: SHARE_ASSET_AVAILABLE,
