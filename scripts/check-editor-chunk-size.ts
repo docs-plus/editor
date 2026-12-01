@@ -32,7 +32,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * The D23 editor-chunk ledger (desktop details spec §1 rule 5): every line
  * the desktop, library and v1 feature work may add to this chunk, each
  * measured in its PR. While D41's conditional 80 B undo line is
- * unconfirmed the total is 9,422 B (1,580 B, plus P2.1c's 275 B sandbox
+ * unconfirmed the total is 9,623 B (1,580 B, plus P2.1c's 275 B sandbox
  * DocSession line, K14, #134's 198 B status-chip boundary line,
  * P2.12's 152 B Markdown paste hook and the bubble and quick insert
  * work's 26 B, owner-approved 2026-11-22, P2.9c-2's 11 B page
@@ -179,8 +179,14 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   +1 B. The side tracking lives in `components/ui/dropdown-menu.tsx`,
  *   outside the editor group; the byte is chunk bookkeeping (clean builds
  *   on main at f741112: +23,335 → +23,336 B).
+ * - RTL submenus (`fix/rtl-submenu-direction`): +201 B. The shared menu
+ *   root (`dropdown-menu-trigger.tsx`, eager) wraps Base UI's
+ *   `DirectionProvider`, set from the trigger's direction as the menu
+ *   opens (or the page's when opened from code); the bubble's own
+ *   provider, which was lazy, goes (clean builds on
+ *   fix/bubble-submenu-chevron at 4825735: +23,336 → +23,537 B).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 9_422;
+export const EDITOR_CHUNK_LEDGER_BYTES = 9_623;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
