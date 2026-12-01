@@ -55,6 +55,7 @@ export const SETUP_STEPS: readonly string[] = [
   "Install",
   "Install Chromium",
   "Install Firefox",
+  "Install WebKit",
   "Block Node.js",
   "Block Node.js (node.exe on Windows)",
   "Allow the Chromium sandbox (electron/electron#42510)",
@@ -88,7 +89,13 @@ export function isSetupStep(name: string): boolean {
  * has a green week (owner, #215). Their failures never make a run red or
  * void, and a re-run never waits on them.
  */
-export const INFORMATIONAL_JOBS: readonly string[] = ["Firefox ("];
+export const INFORMATIONAL_JOBS: readonly string[] = [
+  "Firefox (",
+  // Phones and tablets M28, each until a green week: WebKit's iPhone
+  // emulation, and the phone budgets (first measured on a Mac).
+  "Mobile WebKit (",
+  "Mobile perf (",
+];
 
 export function isInformationalJob(name: string): boolean {
   return INFORMATIONAL_JOBS.some((prefix) => name.startsWith(prefix));
