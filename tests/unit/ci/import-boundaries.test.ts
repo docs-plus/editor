@@ -91,13 +91,24 @@ describe("desktop/storage/engine", () => {
   // the engine writes title_key and name_key with them (amended in §3.3).
   // `DERIVE_VERSION`, a constant: a mismatch at open resets derivation
   // (offline revision §3.2, §4.5; LK4a). The image checks: magic bytes and
-  // header sizes, pure, and the limits they read (image store §3.2, P2.6b).
+  // header sizes, pure, and the limits they read (image store §3.2, P2.6b);
+  // the asset-ref scanner GC shares with the web library (W11).
   const ENGINE_LIB = [
     "lib/search/normalize.ts",
     "lib/library/tag-rules.ts",
     "lib/links/derive-version.ts",
     "lib/assets/sniff.ts",
     "lib/assets/limits.ts",
+    // `library.json` v1 (LJ1), pure: Export all, Restore from backup and the
+    // backup mirror (P2.9b) read and write it in the worker.
+    "lib/library-format/fields.ts",
+    "lib/library-format/read.ts",
+    "lib/library-format/rows.ts",
+    "lib/library-format/schema.ts",
+    "lib/library-format/validate.ts",
+    "lib/library-format/write.ts",
+    "lib/library/folder-rules.ts",
+    "lib/assets/asset-ref.ts",
   ];
 
   test("stays inside desktop/storage/engine, but for the pure key functions", () => {
@@ -129,6 +140,9 @@ const LIB_ALLOWED = [
   /^lib\/sharing\/(deep-link|link|share-name)\.ts$/,
   // The `.tinydoc` codec (P2.8b): main wraps exports, backups write it.
   /^lib\/tinydoc\/format\.ts$/,
+  // `library.json` v1 (LJ1), pure, and the folder depth its reader checks.
+  /^lib\/library-format\//,
+  /^lib\/library\/folder-rules\.ts$/,
 ];
 
 describe("desktop/storage", () => {

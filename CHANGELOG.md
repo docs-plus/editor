@@ -151,6 +151,201 @@ Traefik route to Next, and `LIBRARY_HOST=my.tiny.docs.plus` both in
 Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
 the card, banners and pages are W5/W6 components. Editor chunk +0 B.
 
+### Web library: Import (W7), dark
+
+#### Added
+
+- **Import** (`lib/platform/web/library/import-library.ts`): what the
+  person picks or drops into the web library, whether `.tinydoc`, `.md`,
+  `.txt`, a backup zip or a folder. A backup's `library.json` restores its
+  folders, tags, pins and views. Into an empty library every id and
+  lineage is kept; into a non-empty one lineage is kept, and an id or
+  `link_key` is minted only when it is taken. A folder whose name is
+  taken gets " (2)", and tags merge by name. Loose files become new
+  documents. An `.md` beside a `.tinydoc` of the same name (an export
+  pair) is skipped. Images come from the backup's `assets/` through the
+  image store, which re-checks each one, so a swapped file is dropped.
+  Everything is untrusted: zips go through the capped reader, every
+  path must be a safe relative path, every document goes through the
+  import converter, and an image file is stored only when its bytes
+  hash to its name. A zip is read whole before anything is written, so
+  a damaged entry anywhere refuses it instead of leaving a half-restored
+  library. A backup from a newer TinyDocy is reported and skipped. A
+  view from another library's backup never turns remote images on.
+  Each document is written with its content, tags, view and import
+  source in one transaction, and after a cancel the documents already
+  imported still get their images. Summary copy: "Imported 118 documents. 2 files couldn't be
+  read."
+- **Lineage dialog logic:** a `.tinydoc` of a document already here is
+  not imported but returned for the dialog ("This is a backup of "Q4
+  plan" from 12 Nov." [Open current] [Restore this version…] [Keep as
+  separate copy]). `keepAsSeparateCopy` imports it with a new lineage.
+  `restoreVersion` (`lib/import/restore-version.ts`) makes the open
+  document the backup's content as one forward edit that one undo takes
+  back.
+
+#### Changed
+
+- **Import converter:** an image whose source is an image store ref
+  (`asset:sha256-<hex>`) is kept instead of dropped, so restored backups
+  keep their images on the web and on desktop. The ref only resolves to
+  bytes stored in the library.
+
+Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
+the Import… entry, drop target and dialogs are W5/W6's. Editor chunk +0 B.
+
+**Deploy:** none.
+
+### Web library: Export all (W7), dark
+
+#### Added
+
+- **Export all** (`lib/platform/web/library/export-all.ts`): the whole
+  web library as one zip, `TinyDocy backup <date>.zip`. It holds
+  `library.json` first (LJ1); each document, Trash included, as a
+  `.tinydoc` (images `"external"`) and a `.md` with front matter; and
+  each image once in `assets/`. Documents are read straight from
+  storage, so no editor mounts and no tab's lease is taken. The Markdown
+  body comes from the new `md` cache when it is fresh, else from the
+  headless serializer, and the front matter (tags, dates) always comes
+  from the library at export time, so a tag change without an edit is
+  never missed. A document whose Markdown fails still gets its
+  `.tinydoc`; one deleted for good while the export runs is left out
+  and counted. A library too big for one archive the import could read
+  back is refused before anything is written. Files stream to the sink one at a time: a picked file
+  where the browser has a save picker (Chromium), else a download.
+  Cancel aborts the file and records nothing. Success records
+  `last_full_export_at` (the reminder clock) and each document's
+  `exported_at`. Copy: "Exporting 34 of 120…" and "Exported 120
+  documents." (with the "exported from their last save" sentence only
+  when it applies).
+- **`md` cache** (`md-cache.ts`): each document's title and Markdown
+  body with the `modified_at` they reflect, for the editing tab to write
+  on idle and on release. The headless renderer now exposes the body
+  and the front matter separately (`markdownBody`, `withFrontMatter`).
+
+#### Changed
+
+- **`library.json` web reader:** image rows are read one at a time and
+  only their metadata is kept, now that a `blobs` row also holds the
+  image's bytes (W11).
+
+Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
+the menu items, the storage card and the progress pill are W5/W6's.
+Editor chunk +0 B.
+
+**Deploy:** none.
+
+### Web library backups: the zip archive module (W7), dark
+
+#### Added
+
+- **Archive module** (`lib/archive/`): zip writing and reading for the web
+  library's Export all and Import, on `fflate` (new dependency, loaded
+  only when an export or import starts).
+  - **Writing:** each file is handed to the sink before the next one, so
+    memory stays near the largest document. The writer refuses anything
+    the reader would refuse: unsafe or colliding names, more entries or
+    bytes than the import limits, and archives past 4 GiB (no ZIP64).
+  - **Reading** treats a zip as hostile and parses its structure from the
+    central directory itself; fflate only inflates raw DEFLATE (its
+    streaming reader could loop forever on a forged ZIP64 header).
+    - Before anything is inflated: entry count, sizes, the inflation
+      ratio, overlapping entries, ZIP64, encryption and compression
+      methods are checked. Names must be safe relative paths (no `..`,
+      absolute or drive paths, backslashes, C0/C1 controls or bidi
+      overrides) and may not collide by case or Unicode normalisation.
+    - Each entry inflates 1 KiB at a time (at most about 1 MiB out per
+      step), with its CRC-32 computed as the bytes arrive. The directory
+      is read 1,000 entries at a time, and the page gets its thread back
+      every 8 ms throughout. Each entry must match its declared size and
+      CRC-32 exactly: one byte more stops it, so memory is bounded by one
+      entry.
+    - Names without the UTF-8 flag are read as UTF-8 when they are valid
+      UTF-8 (as macOS writes them), else as CP437.
+    - Local headers must agree with the directory, so a smuggled header
+      is never read. Directories and macOS litter are skipped without
+      being inflated.
+  - `backup-layout.ts` names the files: `library.json`,
+    `Documents/<folders>/<title>-<id>` `.tinydoc` and `.md`, `Trash/`, and
+    `assets/<hex>.<ext>`.
+
+Nothing imports it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`).
+Editor chunk +0 B.
+
+**Deploy:** none (one new dependency, installed from the lockfile).
+
+### `library.json` v1, the shared library archive index (LJ1)
+
+#### Added
+
+- **Library format:** `lib/library-format/` defines `library.json`
+  version 1, the index that Export all, Restore from backup and the
+  backup mirror (desktop) and the web library's Export all and Import
+  will read and write. It carries every user-intent column: folders with
+  their list choices and Trash, documents with pins (`pin_key`), Trash,
+  templates, views and import sources, tags by name with their colours,
+  and the image rows. A pure, canonical writer gives the same bytes on
+  both platforms. A strict reader treats the file as untrusted (32 MiB
+  and per-list caps, every value and reference checked, archive paths
+  that can't leave the archive), ignores keys it doesn't know, never
+  takes derived or platform-only columns, and refuses a newer `format`
+  as "made with a newer TinyDocy". Each platform reads its rows with one
+  call (`readLibraryTables` on desktop, `readWebLibraryStores` on the
+  web). Nothing calls it yet; no user-visible change.
+- **Tests:** a desktop → web → desktop identity round trip through
+  real SQLite and IndexedDB is byte-equal, and a coverage test fails
+  when a new column is in no `library.json` list.
+
+### Web library image store (W11), dark
+
+#### Added
+
+- **Web library images:** `IdbBlobStore` keeps images for the web library
+  in IndexedDB (`blobs` and `doc_blobs`, created empty by W2), behind the
+  same `BlobStore` port as desktop and passing the same contract suite.
+  Every put re-checks the size cap and the magic bytes, recomputes the
+  SHA-256 with Web Crypto, and stores the bytes and the provisional
+  reference in one strict transaction before the image is inserted. A
+  full browser refuses the image with "Your browser is out of space for
+  TinyDocy. Export or delete some documents, then try again." and stores
+  nothing. GC matches desktop: 30-day grace, nothing a stored snapshot or
+  update still names, batches of 100 re-checked in each transaction, at
+  most once a day across tabs (`gcIfDue`). Images render through the
+  shared object-URL cache, and every URL is revoked once its views and
+  the editor go. `createWebLibraryImages` is the editor host for the
+  library root (W4) to pass; the desktop host now shares its code
+  (`components/document-editor/store-images.ts`).
+- **Tests:** the contract on `fake-indexeddb`, quota, GC and leak cases,
+  and `image-store-idb.spec.ts`, the store on a real browser's IndexedDB
+  with a real `QuotaExceededError` from Chromium's quota override.
+
+Nothing in the web app imports it yet: the library stays off
+(`NEXT_PUBLIC_LIBRARY=0`) and the public sandbox keeps inline images.
+Editor chunk +0 B.
+
+### Web library backups: reminder rules (W7), dark
+
+#### Added
+
+- **Backup reminders** (`lib/platform/web/library/backup-reminders.ts`):
+  the web library §6.2 rules for the sidebar's "Back up your documents"
+  pill. The interval is none with a healthy backup folder, 3 days on
+  Safari, 14 days with persistent storage, else 7 days. A reminder shows
+  only once a document has changed since the last full export.
+  "Remind me in a week" snoozes it, and "Don't remind me again" is
+  offered (and honoured) only while storage is persistent or a folder
+  is connected, and never in a Safari tab. The installed Safari app is
+  exempt from the 7-day cap and follows persistence. Times from a clock
+  that ran ahead (an export or snooze in the future) never silence
+  reminders. The first-run nudge opens the storage card once, at 3
+  documents or 30 minutes of editing, claimed by one tab only. The state
+  lives in the library's `meta` store, so every tab agrees, and editing
+  time from several tabs adds up.
+
+Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
+the pill and card are W5/W6's. Editor chunk +0 B.
+
 **Deploy:** none.
 
 ### Tiptap 3.35.1, with the patches carried over

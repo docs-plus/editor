@@ -23,6 +23,7 @@ export const SERIAL_FILES = [
   "tests/unit/extensions/markdown-paste.test.ts",
   "tests/unit/extensions/paste-rule-budget.test.ts",
   "tests/unit/helpers/spawn-hocus.test.ts",
+  "tests/unit/lib/archive/zip-pacing.test.ts",
   "tests/unit/lib/import/convert-client.test.ts",
   "tests/unit/lib/links/extract-perf.test.ts",
   "tests/unit/lib/markdown-parse.test.ts",
