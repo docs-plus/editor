@@ -46,12 +46,17 @@ import {
   WS_UPGRADE_RATE_LIMIT_PER_MINUTE,
 } from "../lib/security/guardrail-config";
 import { guardrailRefusal } from "../lib/security/guardrail-refusal";
+import { startAdminListener } from "../lib/security/hocus-admin";
 import { createHocusDeleteRoute } from "../lib/security/hocus-delete-route";
 import { DocumentGuard } from "../lib/security/hocus-document-guard";
 import { createHocusHttpRoutes } from "../lib/security/hocus-http-routes";
 import { buildHocusServerExtensions } from "../lib/security/hocus-server-extensions";
 import { createWsGuardrails } from "../lib/security/ws-guardrails";
 import { createSocketGate } from "../lib/security/ws-socket-gate";
+import {
+  deleteShareComment,
+  isOperatorContext,
+} from "../lib/sharing/share-comment-takedown";
 import { HOCUS_DELETE_ROUTE, HOCUS_SHARES } from "../lib/sharing/share-config";
 import { isShareNamespace } from "../lib/sharing/share-name";
 import { createShareServer } from "../lib/sharing/share-server";
@@ -229,7 +234,9 @@ const hocuspocus: Hocuspocus = new Hocuspocus({
     if (isShareDocument(payload.documentName)) shares?.onConnected(payload);
     else guardrails.onConnected(getPinnedClientIp(payload.requestHeaders));
   },
-  async onDisconnect({ requestHeaders, documentName }) {
+  async onDisconnect({ requestHeaders, documentName, context }) {
+    // The operator's direct connections were never counted (`connected`).
+    if (isOperatorContext(context)) return;
     const ip = getPinnedClientIp(requestHeaders);
     if (isShareDocument(documentName)) shares?.onDisconnect(ip);
     else guardrails.onDisconnect(ip);
@@ -372,6 +379,21 @@ console.log(
 );
 console.log(`Hocuspocus listening on ws://${server.hostname}:${server.port}`);
 
+/**
+ * The operator socket (`share-admin delete-comment`): a Unix socket only,
+ * owner-only, token-checked, and only while shares are on.
+ */
+const adminListener = shares
+  ? startAdminListener(
+      process.env.HOCUS_ADMIN_SOCKET,
+      process.env.HOCUS_ADMIN_TOKEN,
+      {
+        deleteComment: (shareId, threadId) =>
+          deleteShareComment(hocuspocus, db, shareId, threadId),
+      },
+    )
+  : null;
+
 let shuttingDown = false;
 
 /** Mirrors `Server.destroy()`: close sockets, flush debounced stores, wait for unload. */
@@ -380,6 +402,7 @@ async function shutdown(): Promise<void> {
   shuttingDown = true;
 
   server.stop();
+  adminListener?.stop();
   hocuspocus.closeConnections();
   hocuspocus.flushPendingStores();
 
