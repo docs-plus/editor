@@ -11,7 +11,13 @@
  */
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import * as Y from "yjs";
@@ -47,9 +53,47 @@ function goldenFor(format: number): string | null {
 
 const withoutFormat = ({ formatVersion: _, ...rest }: GoldenSummary) => rest;
 
+/**
+ * Goldens of a released format are frozen: every file, by path and bytes.
+ * An unreleased format's golden may still be regenerated until a tag ships
+ * it; then its folder is renamed after the release and pinned here.
+ */
+const FROZEN_SHA256: Record<string, string> = {
+  "2-v0.3.0":
+    "c8beafb53e7428cd9ab9ef0fd7d2304160c35c25eaaaa7076cedebdea810f663",
+};
+
+function folderSha256(dir: string): string {
+  const files = readdirSync(dir, { recursive: true })
+    .map(String)
+    .filter((file) => statSync(join(dir, file)).isFile())
+    .sort();
+  const hash = new Bun.CryptoHasher("sha256");
+  for (const file of files) {
+    hash.update(`${file.split("\\").join("/")}\0`);
+    hash.update(readFileSync(join(dir, file)));
+  }
+  return hash.digest("hex");
+}
+
 const FORMATS = Array.from({ length: FORMAT_VERSION }, (_, i) => i + 1);
 
 describe("golden libraries", () => {
+  it("a released format's golden is frozen, byte for byte", () => {
+    for (const [name, sha] of Object.entries(FROZEN_SHA256)) {
+      expect(existsSync(join(root, name)), name).toBe(true);
+      expect(folderSha256(join(root, name)), name).toBe(sha);
+    }
+    // Every folder is named after its release, or unreleased.
+    for (const name of readdirSync(root))
+      expect(name).toMatch(/^\d+-(v\d+\.\d+\.\d+|unreleased)$/);
+    // A released one must be pinned.
+    for (const name of readdirSync(root).filter(
+      (n) => !n.endsWith("-unreleased"),
+    ))
+      expect(Object.keys(FROZEN_SHA256)).toContain(name);
+  });
+
   it("one golden exists for every format from 1 to FORMAT_VERSION", () => {
     const missing = FORMATS.filter((format) => goldenFor(format) === null);
     expect(

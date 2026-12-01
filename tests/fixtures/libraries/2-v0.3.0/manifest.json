@@ -1,6 +1,7 @@
 {
   "format": 2,
-  "appVersion": "0.1.0",
+  "release": "v0.3.0",
+  "madeWith": "the v0.3.0 engine (git worktree at the tag)",
   "written": {
     "formatVersion": 2,
     "docs": [

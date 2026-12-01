@@ -1,6 +1,7 @@
 {
   "format": 1,
-  "appVersion": "0.1.0",
+  "release": "unreleased",
+  "madeWith": "make-golden-library.ts with this commit's engine",
   "written": {
     "formatVersion": 1,
     "docs": [

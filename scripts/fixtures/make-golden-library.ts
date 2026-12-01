@@ -34,13 +34,12 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import * as Y from "yjs";
 
@@ -335,10 +334,13 @@ export function summarizeLibrary(library: Library, dir: string): GoldenSummary {
 
 export type GoldenManifest = {
   format: number;
-  appVersion: string;
+  /** The release that shipped this format (`v0.3.0`), or `unreleased`. */
+  release: string;
+  /** Which engine wrote the library (that release's own, or this tool's). */
+  madeWith: string;
   /** What the golden holds, read at format `format`. */
   written: GoldenSummary;
-  /** The same library opened (and upgraded) by the engine that made it. */
+  /** The same library opened (and upgraded) by the current engine. */
   upgraded: GoldenSummary;
   /** `doc.tinydoc`: which document, and its content hash. */
   tinydoc: { docId: string; contentSha256: string };
@@ -358,19 +360,63 @@ export function openUpgraded(libraryDir: string): {
   return { library, dir };
 }
 
+/** Writes `manifest.json` for the golden in `dir` with this engine. */
+export function writeGoldenManifest(
+  dir: string,
+  format: number,
+  release: string,
+  madeWith: string,
+): GoldenManifest {
+  const libraryDir = join(dir, "library");
+  const summarize = (open: () => { library: Library; dir: string }) => {
+    const opened = open();
+    try {
+      return summarizeLibrary(opened.library, opened.dir);
+    } finally {
+      opened.library.shutdown();
+      rmSync(opened.dir, { recursive: true, force: true });
+    }
+  };
+  // As written: opened at its own format, so nothing is upgraded.
+  const written = summarize(() => {
+    const copy = mkdtempSync(join(tmpdir(), "golden-written-"));
+    cpSync(libraryDir, copy, { recursive: true });
+    const library = openTestLibrary(copy, createTestHost(createClock(T0)), {
+      formatVersion: format,
+      formatSteps: FORMAT_STEPS.filter((step) => step.to <= format),
+    });
+    return { library, dir: copy };
+  });
+  const upgraded = summarize(() => openUpgraded(libraryDir));
+  const manifest: GoldenManifest = {
+    format,
+    release,
+    madeWith,
+    written,
+    upgraded,
+    tinydoc: {
+      docId: goldenDocId(COMMENT_DOC),
+      contentSha256:
+        written.docs.find((doc) => doc.id === goldenDocId(COMMENT_DOC))
+          ?.contentSha256 ?? "",
+    },
+  };
+  writeFileSync(
+    join(dir, "manifest.json"),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+  );
+  return manifest;
+}
+
 export function makeGoldenLibrary(
   format: number,
   outRoot: string,
-  options: { force?: boolean } = {},
+  options: { release?: string; madeWith?: string; force?: boolean } = {},
 ): { dir: string; manifest: GoldenManifest } {
   if (!Number.isInteger(format) || format < 1 || format > FORMAT_VERSION)
     throw new Error(`--format must be 1..${FORMAT_VERSION}`);
-  const appVersion = (
-    JSON.parse(readFileSync(resolve("package.json"), "utf8")) as {
-      version: string;
-    }
-  ).version;
-  const out = join(outRoot, `${format}-${appVersion}`);
+  const release = options.release ?? "unreleased";
+  const out = join(outRoot, `${format}-${release}`);
   if (existsSync(out) && readdirSync(out).length > 0) {
     if (!options.force) throw new Error(`${out} exists; --force replaces it`);
     rmSync(out, { recursive: true, force: true });
@@ -385,7 +431,6 @@ export function makeGoldenLibrary(
     formatSteps: FORMAT_STEPS.filter((step) => step.to <= format),
   });
   let tinydoc: Uint8Array;
-  let written: GoldenSummary;
   try {
     if (library.status.formatVersion !== format)
       throw new Error(`reached format ${library.status.formatVersion}`);
@@ -404,7 +449,6 @@ export function makeGoldenLibrary(
         library.close(goldenDocId(d), OWNER);
       });
     }
-    written = summarizeLibrary(library, libraryDir);
     library.claim(goldenDocId(COMMENT_DOC), OWNER);
     const loaded = library.load(goldenDocId(COMMENT_DOC), OWNER);
     library.close(goldenDocId(COMMENT_DOC), OWNER);
@@ -422,8 +466,7 @@ export function makeGoldenLibrary(
     library.shutdown();
   }
   // Committed in rollback-journal mode, so it opens read-only anywhere;
-  // the engine turns its working copy back to WAL when it opens it. The
-  // switch folds the WAL in and removes it.
+  // the engine turns its working copy back to WAL when it opens it.
   const compact = join(libraryDir, "golden.sqlite.partial");
   const raw = new Database(join(libraryDir, LIBRARY_FILE), { readonly: true });
   raw.prepare("VACUUM INTO ?").run(compact);
@@ -437,30 +480,11 @@ export function makeGoldenLibrary(
     if (/-(wal|shm)$|\.lock$|^library\.pre-v/.test(name))
       rmSync(join(libraryDir, name));
   writeFileSync(join(out, "doc.tinydoc"), tinydoc);
-
-  const opened = openUpgraded(libraryDir);
-  let upgraded: GoldenSummary;
-  try {
-    upgraded = summarizeLibrary(opened.library, opened.dir);
-  } finally {
-    opened.library.shutdown();
-    rmSync(opened.dir, { recursive: true, force: true });
-  }
-  const manifest: GoldenManifest = {
+  const manifest = writeGoldenManifest(
+    out,
     format,
-    appVersion,
-    written,
-    upgraded,
-    tinydoc: {
-      docId: goldenDocId(COMMENT_DOC),
-      contentSha256:
-        written.docs.find((doc) => doc.id === goldenDocId(COMMENT_DOC))
-          ?.contentSha256 ?? "",
-    },
-  };
-  writeFileSync(
-    join(out, "manifest.json"),
-    `${JSON.stringify(manifest, null, 2)}\n`,
+    release,
+    options.madeWith ?? "make-golden-library.ts with this commit's engine",
   );
   return { dir: out, manifest };
 }
@@ -471,8 +495,25 @@ function main(argv: string[]): void {
     return i >= 0 ? argv[i + 1] : undefined;
   };
   const format = Number(arg("--format"));
+  const release = arg("--release") ?? "unreleased";
+  const madeWith = arg("--made-with");
+  const only = arg("--manifest-only");
+  if (only) {
+    // A golden made by an older release's own engine: only the manifest
+    // is written here, by this commit's engine.
+    const manifest = writeGoldenManifest(
+      only,
+      format,
+      release,
+      madeWith ?? `the ${release} engine`,
+    );
+    console.log(`${only}: manifest for format ${manifest.format}`);
+    return;
+  }
   const out = arg("--out") ?? GOLDEN_ROOT;
   const { dir, manifest } = makeGoldenLibrary(format, out, {
+    release,
+    madeWith,
     force: argv.includes("--force"),
   });
   console.log(
