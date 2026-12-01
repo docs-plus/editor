@@ -87,6 +87,8 @@ declare global {
       unblockWrites(): void;
       ignoreHandoff(value: boolean): void;
       flush(): Promise<void>;
+      /** Compacts now when this tab writes the document (the soak). */
+      compact(): Promise<void>;
       stored(): Promise<string>;
     };
   }
@@ -110,6 +112,7 @@ window.__lease = {
     hooks.ignoreHandoff = value;
   },
   flush: () => handle.flush(),
+  compact: () => session.compactNow(docId),
   stored,
 };
 

@@ -208,6 +208,12 @@ export interface WebDocSession extends DocSession {
    */
   requestFlush(docId: string, timeoutMs?: number): Promise<boolean>;
   /**
+   * Compacts `docId` now when this tab writes it (normally it waits for
+   * 500 rows or 1 MiB, on idle): the soak and tests exercise compaction
+   * with it. Resolves once done; a no-op elsewhere.
+   */
+  compactNow(docId: string): Promise<void>;
+  /**
    * Renames a document through its title heading (details spec §2.3, G4):
    * here when this tab writes it, through the writer when another tab
    * does, or by opening it here (released at once; the session saves and
@@ -943,6 +949,12 @@ export function createWebDocSession(
     lease(docId) {
       const entry = entries.get(docId);
       return entry ? leaseFor(entry) : null;
+    },
+    async compactNow(docId) {
+      const entry = entries.get(docId);
+      if (!entry || !isWriter(entry)) return;
+      await flushEntry(entry).catch(() => {});
+      await compact(entry);
     },
     requestFlush(docId, timeoutMs = FLUSH_REQUEST_TIMEOUT_MS) {
       const local = entries.get(docId);

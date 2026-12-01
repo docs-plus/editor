@@ -18,6 +18,11 @@ name: Nightly
 #   library-property  the web library's multi-writer compaction property
 #                  test (web library §2.5, W-D3) at 50,000 runs, seeded
 #                  from the run id; a failure prints the seed to replay
+#   library-soak  three tabs on one web library document for 30 minutes
+#                  (random typing, compactions, handoffs, reloads, kills;
+#                  web library §10, W12) on the library harness, 03:41 only
+#   library-firefox  the library harness specs on Gecko (W12), on the 03:41
+#                  run only; informational until it has a green week
 #   library-copy  "Copy to My documents" across two origins (sandbox on
 #                  localhost, library on 127.0.0.1; web library §10, W9)
 #   firefox  the chromium suite on Gecko (the firefox project, test strategy
@@ -640,6 +645,115 @@ jobs:
           LIBRARY_PROPERTY_RUNS: "50000"
           LIBRARY_PROPERTY_BASE_SEED: ${{ github.run_id }}
         run: bun test tests/unit/lib/platform/web/library/idb-compaction-property.test.ts
+
+  # Web library §10 "Nightly" (W12): three tabs, random typing, Edit here,
+  # reloads and kills on one library document for 30 minutes, checked
+  # against every word typed after each step. A failure prints the seed;
+  # replay it with LIBRARY_SOAK_SEED.
+  library-soak:
+    name: Web library soak (3 tabs, 30 min)
+    # Once a night (the 03:41 run, or by hand), to spare runner capacity.
+    if: github.event_name != 'schedule' || github.event.schedule == '41 3 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .tool-versions
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Install Chromium
+        run: bun playwright install --with-deps chromium
+
+      - name: Start library harness
+        run: |
+          bun tests/harness/library/serve.ts > "$RUNNER_TEMP/library.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl -sf -o /dev/null http://127.0.0.1:3871/lease; then break; fi
+            sleep 1
+          done
+          curl -sf -o /dev/null http://127.0.0.1:3871/lease
+
+      - name: Soak
+        env:
+          LIBRARY_SOAK_MS: "1800000"
+          LIBRARY_SOAK_SEED: ${{ github.run_id }}
+        run: CI= bun playwright test --project=library-soak --trace retain-on-failure
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-library-soak
+          path: |
+            test-results/
+            ${{ runner.temp }}/library.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The library harness specs on Gecko (W12). Once a night, informational
+  # until it has a green week, like the firefox job: a red run leaves the
+  # night green and scripts/nightly-streak.ts does not count it
+  # (INFORMATIONAL_JOBS). Remove both together.
+  library-firefox:
+    name: Firefox library (harness specs)
+    if: github.event_name != 'schedule' || github.event.schedule == '41 3 * * *'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .tool-versions
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Install Firefox
+        run: bun playwright install --with-deps firefox
+
+      - name: Start library harness
+        run: |
+          bun tests/harness/library/serve.ts > "$RUNNER_TEMP/library.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl -sf -o /dev/null http://127.0.0.1:3871/; then break; fi
+            sleep 1
+          done
+          curl -sf -o /dev/null http://127.0.0.1:3871/
+
+      - name: Run the library-firefox project
+        run: >-
+          CI= bun playwright test --project=library-firefox --workers=2
+          --retries=1 --trace retain-on-failure
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-library-firefox
+          path: |
+            test-results/
+            ${{ runner.temp }}/library.log
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Web library §10 "Copy from the sandbox" (W9) in the shipping mode: the
   # sandbox and the library on two origins of one dev server (localhost and
