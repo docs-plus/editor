@@ -287,3 +287,133 @@ test.describe("sandbox with the library on (W5)", () => {
     ).toHaveAttribute("href", "/library");
   });
 });
+
+test.describe("library typing stays local (W5 review)", () => {
+  test("typing in a 1,000-document library never re-reads the library", async ({
+    page,
+    context,
+  }) => {
+    await context.addInitScript(() => {
+      const w = window as Window & { __getAll?: number };
+      w.__getAll = 0;
+      const original = IDBObjectStore.prototype.getAll;
+      IDBObjectStore.prototype.getAll = function (
+        this: IDBObjectStore,
+        ...args: Parameters<IDBObjectStore["getAll"]>
+      ) {
+        w.__getAll = (w.__getAll ?? 0) + 1;
+        return original.apply(this, args);
+      };
+    });
+    await openLibrary(page);
+    await newDocument(page, "Typing here", "Start.");
+    // 1,000 more documents, written as the library stores them.
+    await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const open = indexedDB.open("tinydocy-library");
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(open.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("docs", "readwrite");
+        const now = Date.now();
+        for (let i = 0; i < 1000; i++) {
+          tx.objectStore("docs").put({
+            id: crypto.randomUUID(),
+            title: `Document ${i}`,
+            title_key: `document ${i}`,
+            folder_id: null,
+            sort_key: "",
+            pin_key: null,
+            pinned: false,
+            created_at: now - i,
+            modified_at: now - i,
+            opened_at: null,
+            trashed_at: null,
+            trash_group: null,
+            trashed_from: null,
+            schema: 0,
+            lineage: crypto.randomUUID(),
+            size_bytes: 0,
+            snippet: "",
+            exported_at: null,
+            md_at: null,
+            link_key: crypto.randomUUID().replaceAll("-", ""),
+            kind: "doc",
+            head_seq: 0,
+            derived_seq: null,
+            links_hash: null,
+            headings_hash: null,
+            stale: 1,
+            list_key: ["", ""],
+          });
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    });
+    await page.reload();
+    await expect(row(page, "Document 999")).toBeAttached({ timeout: 30_000 });
+    await expect(editor(page)).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(500);
+
+    const before = await page.evaluate(
+      () => (window as Window & { __getAll?: number }).__getAll ?? 0,
+    );
+    await editor(page).locator("p").last().click();
+    await page.keyboard.press("End");
+    // Several batches of body and title edits, a second apart.
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.type(` word${i}`, { delay: 20 });
+      await page.waitForTimeout(1100);
+    }
+    await editor(page).locator("h1").first().click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" now");
+    await expect(row(page, "Typing here now")).toBeVisible();
+    const after = await page.evaluate(
+      () => (window as Window & { __getAll?: number }).__getAll ?? 0,
+    );
+    expect(after - before).toBe(0);
+  });
+
+  test("a title typed in one tab reaches the other tab's sidebar", async ({
+    page,
+    context,
+  }) => {
+    await openLibrary(page);
+    await newDocument(page, "Before", "Body.");
+    const other = await context.newPage();
+    await openLibrary(other);
+    await expect(row(other, "Before")).toBeVisible();
+    await editor(page).locator("h1").first().click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" after");
+    await expect(row(other, "Before after")).toBeVisible();
+  });
+
+  test("the narrow sidebar is a modal overlay", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.goto("/library");
+    const toggle = page.getByRole("button", { name: "Show sidebar" });
+    await expect(toggle).toBeVisible({ timeout: 30_000 });
+    await toggle.click();
+    await expect(sidebar(page)).toBeVisible();
+    // Focus moves in, and the page behind is inert.
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          Boolean(document.activeElement?.closest(".lw-side")),
+        ),
+      )
+      .toBe(true);
+    await expect(page.locator(".lw-main")).toHaveAttribute("inert", "");
+    // A click outside closes it and gives focus back to the toggle.
+    await page.mouse.click(380, 400);
+    await expect(sidebar(page)).toBeHidden();
+    await expect(
+      page.getByRole("button", { name: "Show sidebar" }),
+    ).toBeFocused();
+  });
+});
