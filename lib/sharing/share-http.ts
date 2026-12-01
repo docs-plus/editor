@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { createHmac, randomBytes } from "node:crypto";
 
+import type { CommentsMode } from "@/lib/comments/validate";
 import { logAbuseEvent } from "@/lib/security/abuse-log";
 import { readJsonBody, withBusyRetry } from "@/lib/security/json-body";
 import {
@@ -82,7 +83,7 @@ export type ServerInfo = {
   maxDocBytes: number;
   maxFrameBytes: number;
   yjsFormat: 1;
-  features: { shares: SharesMode };
+  features: { shares: SharesMode; comments?: CommentsMode };
 };
 
 export type ShareHttpLimits = {

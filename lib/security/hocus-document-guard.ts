@@ -10,6 +10,18 @@ import { isTransactionOrigin } from "@hocuspocus/server";
 import * as decoding from "lib0/decoding";
 import * as Y from "yjs";
 
+import { COMMENTS_ROOT } from "@/lib/comments/model";
+import {
+  type CommentChanges,
+  type CommentsMode,
+  type CommentTally,
+  emptyCommentChanges,
+  findOrphanKeys,
+  noteCommentItem,
+  tallyComments,
+  trackComments,
+  validateCommentChanges,
+} from "@/lib/comments/validate";
 import {
   isAllowedMarkKey,
   isAllowedNodeName,
@@ -34,6 +46,12 @@ import {
   HOCUS_SYNC_MESSAGE_TYPES,
 } from "@/lib/security/hocus-frame";
 import { repairTabsArray } from "@/lib/security/tabs-doc-repair";
+import {
+  createRootResolver,
+  createTypeRootLookup,
+  forEachNewlyDeleted,
+  type UpdateDeleteSet,
+} from "@/lib/security/update-roots";
 import { isShareNamespace } from "@/lib/sharing/share-name";
 import { SHARE_SCHEMA_FLOOR } from "@/lib/sharing/share-schema";
 import { EDITOR_FRAGMENT_NAME } from "@/lib/yjs-mark-migration";
@@ -49,6 +67,32 @@ export const SCHEMA_REJECTED = {
   code: 4422,
   reason: "schema_rejected",
 } as const;
+
+/**
+ * Close for a comment write over a cap (§7.3). An honest client can get
+ * here (offline comments, many writers at the cap); it shows "Paused
+ * (comments full)" and recovers by deleting comments and retrying.
+ */
+export const COMMENTS_FULL = { code: 4409, reason: "comments_full" } as const;
+
+/** Close for a connection over the comment rates (§7.4). */
+export const COMMENT_RATE = { code: 4429, reason: "comment_rate" } as const;
+
+/** Per-connection comment writes per minute (§7.4). */
+export type CommentRates = {
+  threadsPerMinute: number;
+  messagesPerMinute: number;
+};
+
+const DEFAULT_COMMENT_RATES: CommentRates = {
+  threadsPerMinute: 10,
+  messagesPerMinute: 40,
+};
+
+const COMMENT_RATE_WINDOW_MS = 60_000;
+
+/** Transaction origin of the load-time orphan cleanup. */
+export const COMMENT_ORPHAN_ORIGIN = "comments-orphan-sweep";
 
 const MAX_LOGGED_NAME_LENGTH = 40;
 
@@ -67,6 +111,10 @@ type DocumentGuardOptions = {
   now?: () => number;
   /** `HOCUS_ROOT_ALLOWLIST` (default `log`): see {@link RootAllowlistMode}. */
   rootAllowlist?: RootAllowlistMode;
+  /** `HOCUS_COMMENTS` (default `off`): see {@link CommentsMode}. */
+  comments?: CommentsMode;
+  /** `HOCUS_COMMENT_*_PER_MINUTE` (defaults 10 and 40). */
+  commentRates?: CommentRates;
 };
 
 /** Logged for an update writing to a root its document kind doesn't allow. */
@@ -102,14 +150,14 @@ const MALFORMED = Symbol("malformed-sync-frame");
  */
 function readSyncUpdate(
   frame: Uint8Array,
-): Uint8Array | null | typeof MALFORMED {
+): { syncType: number; payload: Uint8Array } | null | typeof MALFORMED {
   try {
     const { decoder, messageType } = decodeFrameHeader(frame);
     if (!HOCUS_SYNC_MESSAGE_TYPES.has(messageType)) return null;
     const syncType = decoding.readVarUint(decoder);
     if (syncType === SYNC_STEP_1) return null;
     if (syncType !== SYNC_STEP_2 && syncType !== SYNC_UPDATE) return MALFORMED;
-    return decoding.readVarUint8Array(decoder);
+    return { syncType, payload: decoding.readVarUint8Array(decoder) };
   } catch {
     return MALFORMED;
   }
@@ -127,7 +175,7 @@ export function isDocumentUpdateFrame(frame: Uint8Array): boolean {
   return (
     update !== null &&
     update !== MALFORMED &&
-    update.byteLength > EMPTY_UPDATE_BYTES
+    update.payload.byteLength > EMPTY_UPDATE_BYTES
   );
 }
 
@@ -149,226 +197,16 @@ export function addsNoItems(update: Uint8Array, document: Y.Doc): boolean {
 /** Reported for content stored directly in the editor fragment. */
 const ROOT_CONTENT_NAME = "#text";
 
-/**
- * Where an item lands: the name of its top-level type (`null`: nowhere,
- * Yjs will discard it; `undefined`: not known yet, its origin is in
- * neither the update nor the server's document) and whether it sits
- * directly in that root rather than inside a nested type.
- */
-type Placement = { root: string | null | undefined; top: boolean };
-
-const PLACEMENT_UNKNOWN: Placement = { root: undefined, top: false };
-const PLACEMENT_NOWHERE: Placement = { root: null, top: false };
-
-/** The decoded delete set of an update. */
-type UpdateDeleteSet = ReturnType<typeof Y.decodeUpdate>["ds"];
-
-/**
- * The root a type of the server's document belongs to: pointer hops up its
- * parents, memoised per type, then a lookup among the document's few roots.
- */
-function createTypeRootLookup(): (
-  type: Y.AbstractType<unknown>,
-) => string | null {
-  const memo = new Map<Y.AbstractType<unknown>, string | null>();
-  return (type) => {
-    const visited: Y.AbstractType<unknown>[] = [];
-    let current = type;
-    let root: string | null;
-    for (;;) {
-      const known = memo.get(current);
-      if (known !== undefined) {
-        root = known;
-        break;
-      }
-      visited.push(current);
-      const item = current._item;
-      if (item === null) {
-        root = Y.findRootTypeKey(current) ?? null;
-        break;
-      }
-      const parent = item.parent;
-      if (!(parent instanceof Y.AbstractType)) {
-        root = null;
-        break;
-      }
-      current = parent;
-    }
-    for (const seen of visited) memo.set(seen, root);
-    return root;
-  };
-}
-
-/**
- * Finds the root type each item of an update lands in. An item encodes its
- * parent only when it has no origin; otherwise it inherits the parent of its
- * left (or right) origin, found among the update's own items or, failing
- * that, in the server's document. A parent encoded as an item id is a
- * nested type: its root is the root of the item that holds it.
- *
- * Iterative (origin chains and nesting hops alike), so a hostile chain
- * can't overflow the stack; memoised, so each item is walked once.
- */
-function createRootResolver(
-  structs: readonly Y.Item[],
-  document: Y.Doc | undefined,
-  rootOfType: (type: Y.AbstractType<unknown>) => string | null,
-): (item: Y.Item) => Placement {
-  const byClient = new Map<number, Y.Item[]>();
-  for (const struct of structs) {
-    const items = byClient.get(struct.id.client) ?? [];
-    items.push(struct);
-    byClient.set(struct.id.client, items);
-  }
-  const memo = new Map<Y.Item, Placement>();
-
-  /** Items of one client arrive in clock order: binary search the range. */
-  function findInUpdate(id: Y.ID): Y.Item | undefined {
-    const items = byClient.get(id.client);
-    if (!items) return undefined;
-    let low = 0;
-    let high = items.length - 1;
-    while (low <= high) {
-      const middle = (low + high) >> 1;
-      const item = items[middle];
-      if (id.clock < item.id.clock) high = middle - 1;
-      else if (id.clock >= item.id.clock + item.length) low = middle + 1;
-      else return item;
-    }
-    return undefined;
-  }
-
-  /**
-   * The placement of an item next to `id` (its origin) or, with `inside`,
-   * inside the type that item `id` holds, from the server's document.
-   */
-  function placeInDocument(id: Y.ID, inside: boolean): Placement {
-    if (!document) return PLACEMENT_UNKNOWN;
-    let found: Y.AbstractStruct;
-    try {
-      found = Y.getItem(document.store, id);
-    } catch {
-      return PLACEMENT_UNKNOWN;
-    }
-    // Yjs discards an item whose origin or parent was garbage collected.
-    if (!(found instanceof Y.Item)) return PLACEMENT_NOWHERE;
-    if (inside) {
-      const { content } = found;
-      if (!(content instanceof Y.ContentType)) return PLACEMENT_NOWHERE;
-      return { root: rootOfType(content.type), top: false };
-    }
-    const parent = found.parent;
-    if (!(parent instanceof Y.AbstractType)) return PLACEMENT_NOWHERE;
-    return { root: rootOfType(parent), top: parent._item === null };
-  }
-
-  return (item) => {
-    // Items found along origin chains; a new segment starts at each hop
-    // from a nested item to the item holding its type.
-    const segments: Y.Item[][] = [];
-    let segment: Y.Item[] = [];
-    // A Set, not `includes`: a hostile chain would make that quadratic.
-    const seen = new Set<Y.Item>();
-    let current = item;
-    let placement: Placement;
-    for (;;) {
-      const known = memo.get(current);
-      if (known) {
-        placement = known;
-        break;
-      }
-      if (seen.has(current)) {
-        placement = PLACEMENT_UNKNOWN;
-        break;
-      }
-      seen.add(current);
-      segment.push(current);
-      const parent = current.parent as unknown;
-      if (typeof parent === "string") {
-        placement = { root: parent, top: true };
-        break;
-      }
-      if (parent !== null) {
-        const id = parent as Y.ID;
-        const holder = findInUpdate(id);
-        if (holder === undefined) {
-          placement = placeInDocument(id, true);
-          break;
-        }
-        segments.push(segment);
-        segment = [];
-        current = holder;
-        continue;
-      }
-      const origin = current.origin ?? current.rightOrigin;
-      if (!origin) {
-        placement = PLACEMENT_UNKNOWN;
-        break;
-      }
-      const next = findInUpdate(origin);
-      if (next === undefined || seen.has(next)) {
-        placement = placeInDocument(origin, false);
-        break;
-      }
-      current = next;
-    }
-    for (const visited of segment) memo.set(visited, placement);
-    if (segments.length > 0) {
-      const nested: Placement =
-        placement.root === undefined
-          ? PLACEMENT_UNKNOWN
-          : { root: placement.root, top: false };
-      for (const held of segments)
-        for (const visited of held) memo.set(visited, nested);
-    }
-    return memo.get(item) ?? placement;
-  };
-}
-
-/**
- * Calls `report` with the root of every item the delete set newly deletes
- * on the server (comments design §7.2), until it returns `false`. Walks the
- * server's structs in each range as Yjs does when it applies deletes, so
- * the cost is of the same order; items already deleted change nothing and
- * are skipped. Items only in the update are checked as insertions.
- */
-function forEachDeletedRoot(
-  ds: UpdateDeleteSet,
-  document: Y.Doc,
-  rootOfType: (type: Y.AbstractType<unknown>) => string | null,
-  report: (root: string) => boolean,
-): void {
-  for (const [client, deletes] of ds.clients) {
-    const structs = document.store.clients.get(client);
-    if (!structs || structs.length === 0) continue;
-    const last = structs[structs.length - 1];
-    const state = last.id.clock + last.length;
-    for (const { clock, len } of deletes) {
-      if (len <= 0 || clock >= state) continue;
-      const end = clock + len;
-      for (
-        let index = Y.findIndexSS(structs, clock);
-        index < structs.length;
-        index++
-      ) {
-        const struct = structs[index];
-        if (struct.id.clock >= end) break;
-        if (!(struct instanceof Y.Item) || struct.deleted) continue;
-        const parent = struct.parent;
-        if (!(parent instanceof Y.AbstractType)) continue;
-        const root = rootOfType(parent);
-        if (root !== null && !report(root)) return;
-      }
-    }
-  }
-}
-
 /** What {@link inspectUpdate} found; each list is capped at `limit`. */
 export type UpdateInspection = {
   /** Node and mark names outside the schema (or `#text` in the fragment). */
   names: string[];
   /** Roots outside `allowedRoots` that the update inserts into or deletes from. */
   roots: string[];
+  /** With `comments`: the update's writes and deletions in `comments`. */
+  comments: CommentChanges | null;
+  /** The update's delete set. */
+  ds: UpdateDeleteSet;
 };
 
 export type InspectOptions = {
@@ -380,6 +218,8 @@ export type InspectOptions = {
   allowedRoots?: ReadonlySet<string>;
   /** Most names (and roots) reported, for logging. Default 3. */
   limit?: number;
+  /** Collect the `comments` changes for the validator (§7.3). */
+  comments?: boolean;
 };
 
 /**
@@ -408,7 +248,7 @@ export type InspectOptions = {
  */
 export function inspectUpdate(
   update: Uint8Array,
-  { document, floor, allowedRoots, limit = 3 }: InspectOptions = {},
+  { document, floor, allowedRoots, limit = 3, comments }: InspectOptions = {},
 ): UpdateInspection | null {
   const names: string[] = [];
   const roots: string[] = [];
@@ -422,16 +262,19 @@ export function inspectUpdate(
     if (!allowedRoots?.has(root)) note(roots, root);
     return roots.length < limit;
   };
+  const changes = comments ? emptyCommentChanges() : null;
+  let ds: UpdateDeleteSet;
   try {
-    const { structs, ds } = Y.decodeUpdate(update);
-    const items = structs.filter(
+    const decoded = Y.decodeUpdate(update);
+    ds = decoded.ds;
+    const items = decoded.structs.filter(
       (struct): struct is Y.Item => struct instanceof Y.Item,
     );
     const rootOfType = createTypeRootLookup();
     const placeOf = createRootResolver(items, document, rootOfType);
     for (const item of items) {
-      if (names.length >= limit && (!allowedRoots || roots.length >= limit))
-        break;
+      // Any name refuses the update, so a full list ends the walk.
+      if (names.length >= limit) break;
       const { content } = item;
       if (content instanceof Y.ContentType) {
         if (
@@ -446,18 +289,25 @@ export function inspectUpdate(
         note(names, markNameFromKey(content.key));
       }
       const loose = isNonElementContent(item);
-      if (!loose && !allowedRoots) continue;
-      const { root, top } = placeOf(item);
+      if (!loose && !allowedRoots && !changes) continue;
+      const placement = placeOf(item);
+      const { root, top } = placement;
       if (loose && top && root === EDITOR_FRAGMENT_NAME)
         note(names, ROOT_CONTENT_NAME);
       if (allowedRoots && typeof root === "string") reportRoot(root);
+      if (changes) noteCommentItem(changes, item, placement);
     }
-    if (allowedRoots && document && roots.length < limit)
-      forEachDeletedRoot(ds, document, rootOfType, reportRoot);
+    if (document && (changes || (allowedRoots && roots.length < limit)))
+      forEachNewlyDeleted(ds, document, rootOfType, (deleted, root) => {
+        if (changes && root === COMMENTS_ROOT && deleted.parentSub !== null)
+          changes.deletedKeys.push(deleted.parentSub);
+        if (root === null || !allowedRoots) return true;
+        return reportRoot(root) || changes !== null;
+      });
   } catch {
     return null;
   }
-  return { names, roots };
+  return { names, roots, comments: changes, ds };
 }
 
 /**
@@ -600,8 +450,24 @@ export class DocumentGuard implements Extension {
     ReturnType<typeof setTimeout>
   >();
   private readonly sweepLogs = new Map<string, SweepLogWindow>();
+  /** Live comment counts per loaded document that holds comments. */
+  private readonly commentTallies = new Map<
+    string,
+    { tally: CommentTally; stop: () => void }
+  >();
+  /** Per-connection comment writes in the current minute. */
+  private readonly commentRates = new WeakMap<
+    object,
+    { since: number; threads: number; messages: number }
+  >();
+  /** Connections whose first sync step 2 (the catch-up) has arrived. */
+  private readonly caughtUp = new WeakSet<object>();
   private readonly foreignLogs: WindowedEventLog;
   private readonly rootLogs: WindowedEventLog;
+
+  private get commentsMode(): CommentsMode {
+    return this.options.comments ?? "off";
+  }
 
   constructor(private readonly options: DocumentGuardOptions) {
     const windowMs = options.sweepLogWindowMs ?? SWEEP_LOG_WINDOW_MS;
@@ -639,7 +505,34 @@ export class DocumentGuard implements Extension {
         this.logUpdateSweep(documentName, sweep, origin),
       );
     }
+    if (allowedRootsFor(documentName).has(COMMENTS_ROOT))
+      this.loadComments(documentName, document);
     this.recordStored(documentName, Y.encodeStateAsUpdate(document).byteLength);
+  }
+
+  /**
+   * Before any client connects: deletes anchors, status and messages whose
+   * thread head is gone (a reply that raced a delete; §7.3's one load-time
+   * cleanup), then counts the live comments and keeps the count current.
+   */
+  private loadComments(documentName: string, document: Y.Doc): void {
+    const map = document.getMap<unknown>(COMMENTS_ROOT);
+    const orphans = findOrphanKeys(map);
+    if (orphans.length > 0) {
+      document.transact(() => {
+        for (const key of orphans) map.delete(key);
+      }, COMMENT_ORPHAN_ORIGIN);
+      logAbuseEvent("comments_orphans_removed", {
+        documentName,
+        removed: orphans.length,
+      });
+    }
+    this.commentTallies.get(documentName)?.stop();
+    const tally = tallyComments(map);
+    this.commentTallies.set(documentName, {
+      tally,
+      stop: trackComments(map, tally),
+    });
   }
 
   async beforeHandleMessage({
@@ -647,11 +540,20 @@ export class DocumentGuard implements Extension {
     update,
     requestHeaders,
     document,
+    connection,
   }: beforeHandleMessagePayload): Promise<void> {
-    const payload = readSyncUpdate(update);
-    if (payload === null) return;
-    if (payload === MALFORMED) {
+    const frame = readSyncUpdate(update);
+    if (frame === null) return;
+    if (frame === MALFORMED) {
       this.refuseSchema(requestHeaders, documentName, null);
+    }
+    const { syncType, payload } = frame;
+    // A connection's first sync step 2 carries what it wrote offline: it is
+    // capped but never rate-limited (§7.4). Later ones count.
+    let catchUp = false;
+    if (syncType === SYNC_STEP_2 && connection) {
+      catchUp = !this.caughtUp.has(connection);
+      this.caughtUp.add(connection);
     }
     if (payload.byteLength <= EMPTY_UPDATE_BYTES) return;
     // Size first: arithmetic, and a delete-only update decodes to no structs.
@@ -661,16 +563,97 @@ export class DocumentGuard implements Extension {
       ? SHARE_SCHEMA_FLOOR
       : undefined;
     const mode = this.options.rootAllowlist ?? "log";
+    const roots = allowedRootsFor(documentName);
     const found = inspectUpdate(payload, {
       document,
       floor,
-      allowedRoots: mode === "off" ? undefined : allowedRootsFor(documentName),
+      allowedRoots: mode === "off" ? undefined : roots,
+      comments: roots.has(COMMENTS_ROOT),
     });
     if (found === null || found.names.length > 0) {
       this.refuseSchema(requestHeaders, documentName, found?.names ?? null);
     }
     if (found.roots.length > 0)
       this.refuseRoots(requestHeaders, documentName, found.roots, mode);
+    if (found.comments)
+      this.checkComments(found.comments, found.ds, {
+        document,
+        documentName,
+        requestHeaders,
+        connection,
+        rated: !catchUp,
+      });
+  }
+
+  /**
+   * The comments validator (§7.3) and the per-connection rates (§7.4) for
+   * an update in a document kind that holds comments. Updates that don't
+   * touch `comments` return at once.
+   */
+  private checkComments(
+    changes: CommentChanges,
+    ds: UpdateDeleteSet,
+    {
+      document,
+      documentName,
+      requestHeaders,
+      connection,
+      rated,
+    }: {
+      document: Y.Doc;
+      documentName: string;
+      requestHeaders: Headers;
+      connection: object | undefined;
+      rated: boolean;
+    },
+  ): void {
+    if (
+      changes.writes.length === 0 &&
+      changes.unresolvedValues === 0 &&
+      changes.deletedKeys.length === 0
+    )
+      return;
+    const map = document.getMap<unknown>(COMMENTS_ROOT);
+    const tally =
+      this.commentTallies.get(documentName)?.tally ?? tallyComments(map);
+    const now = (this.options.now ?? Date.now)();
+    const verdict = validateCommentChanges(changes, {
+      map,
+      tally,
+      ds,
+      mode: this.commentsMode,
+      now,
+    });
+    const ip = getPinnedClientIp(requestHeaders);
+    if (!verdict.ok) {
+      logAbuseEvent("ws_comment_rejected", {
+        ip,
+        documentName,
+        code: verdict.code,
+        reason: verdict.reason,
+      });
+      throw verdict.code === "comments_full" ? COMMENTS_FULL : SCHEMA_REJECTED;
+    }
+    if (!rated || !connection) return;
+    if (verdict.newThreads === 0 && verdict.newMessages === 0) return;
+    const rates = this.options.commentRates ?? DEFAULT_COMMENT_RATES;
+    let window = this.commentRates.get(connection);
+    if (!window || now - window.since >= COMMENT_RATE_WINDOW_MS) {
+      window = { since: now, threads: 0, messages: 0 };
+      this.commentRates.set(connection, window);
+    }
+    const over =
+      window.threads + verdict.newThreads > rates.threadsPerMinute
+        ? "threads"
+        : window.messages + verdict.newMessages > rates.messagesPerMinute
+          ? "messages"
+          : null;
+    if (over) {
+      logAbuseEvent("ws_comment_rate", { ip, documentName, over });
+      throw COMMENT_RATE;
+    }
+    window.threads += verdict.newThreads;
+    window.messages += verdict.newMessages;
   }
 
   /**
@@ -808,6 +791,8 @@ export class DocumentGuard implements Extension {
     this.sweepLogs.delete(documentName);
     this.foreignLogs.flush(documentName);
     this.rootLogs.flush(documentName);
+    this.commentTallies.get(documentName)?.stop();
+    this.commentTallies.delete(documentName);
     this.sizes.delete(documentName);
     clearTimeout(this.repairTimers.get(documentName));
     this.repairTimers.delete(documentName);
@@ -822,6 +807,8 @@ export class DocumentGuard implements Extension {
     this.sweepLogs.clear();
     this.foreignLogs.flushAll();
     this.rootLogs.flushAll();
+    for (const { stop } of this.commentTallies.values()) stop();
+    this.commentTallies.clear();
   }
 
   /**

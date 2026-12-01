@@ -21,6 +21,10 @@ import {
   shouldDropOutdatedFrame,
 } from "../lib/security/client-schema-gate";
 import {
+  HOCUS_COMMENT_RATES,
+  HOCUS_COMMENTS,
+} from "../lib/security/comments-config";
+import {
   isSystemDocumentId,
   isValidWsDocumentName,
 } from "../lib/security/doc-id-validator";
@@ -132,6 +136,7 @@ const shares =
         serverVersion: packageJson.version,
         maxDocBytes: MAX_DOC_SIZE_BYTES,
         maxFrameBytes: HOCUS_MAX_PAYLOAD_BYTES,
+        commentsMode: HOCUS_COMMENTS,
         mutationsPerMinute: HTTP_MUTATION_RATE_LIMIT_PER_MINUTE,
         // `hocuspocus` is assigned below, before any request can arrive.
         closeDocument: (name) => hocuspocus.closeConnections(name),
@@ -147,6 +152,8 @@ const documentGuard = new DocumentGuard({
   maxDocumentBytes: guardrails.maxDocumentBytes,
   maxAwarenessStateBytes: MAX_AWARENESS_STATE_BYTES,
   rootAllowlist: HOCUS_ROOT_ALLOWLIST,
+  comments: HOCUS_COMMENTS,
+  commentRates: HOCUS_COMMENT_RATES,
   isDeletedDocument: (name) => isTombstoned(db, name),
 });
 
