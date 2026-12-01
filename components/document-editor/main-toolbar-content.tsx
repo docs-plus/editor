@@ -24,6 +24,7 @@ import { FilterToolbarButton } from "@/components/tiptap-ui/heading-filter";
 import { Spacer } from "@/components/ui/spacer";
 import { ToolbarGroup, ToolbarSeparator } from "@/components/ui/toolbar";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
+import { registeredLabel } from "@/lib/editor-actions/registered-label";
 import { t } from "@/lib/i18n/t-core";
 import { PanelLeftIcon } from "@/lib/icons";
 
@@ -84,13 +85,13 @@ export function MainToolbarContent({
     <>
       <ToolbarGroup
         data-toolbar-group="view"
-        aria-label={t("core.group.view", "View")}
+        aria-label={t("core.row.view", "View")}
       >
         <Collapse tier="t4">
           <ToolbarButton
             onClick={onTocToggle}
-            aria-label={t("core.outline.toggle", "Toggle outline")}
-            tooltip={t("core.outline.toggle", "Toggle outline")}
+            aria-label={registeredLabel("view.outline")}
+            tooltip={registeredLabel("view.outline")}
             isActive={tocVisible}
           >
             <PanelLeftIcon />
@@ -125,7 +126,7 @@ export function MainToolbarContent({
 
       <ToolbarGroup
         data-toolbar-group="style"
-        aria-label={t("core.group.style", "Text style")}
+        aria-label={t("core.row.textStyle", "Text style")}
       >
         <StyleMenu />
       </ToolbarGroup>
@@ -170,7 +171,7 @@ export function MainToolbarContent({
       </ToolbarGroup>
       <ToolbarGroup
         data-toolbar-group="link"
-        aria-label={t("core.group.link", "Link")}
+        aria-label={registeredLabel("mark.link")}
       >
         <ActionButton id="mark.link" />
       </ToolbarGroup>
@@ -211,7 +212,7 @@ export function MainToolbarContent({
 
       <ToolbarGroup
         data-toolbar-group="insert"
-        aria-label={t("core.group.insert", "Insert")}
+        aria-label={t("core.insert.insert", "Insert")}
       >
         <InsertMenu />
       </ToolbarGroup>

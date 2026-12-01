@@ -78,6 +78,7 @@ import { TitleDocument } from "@/extensions/title-document";
 import { TokenHighlight } from "@/extensions/token-highlight";
 import { WriteGate } from "@/extensions/write-gate/write-gate";
 import { SUBSCRIPT_SHORTCUT } from "@/lib/app-shortcuts";
+import { registeredLabel } from "@/lib/editor-actions/registered-label";
 import { t } from "@/lib/i18n/t-core";
 import type { LinkHost } from "@/lib/links/link-host-types";
 import { lowlight } from "@/lib/lowlight";
@@ -156,11 +157,11 @@ export const LinkPolicyHyperlink = Hyperlink.extend({
 function parentPlaceholder(parentName: string): string | null {
   switch (parentName) {
     case "listItem":
-      return t("core.hint.list", "List");
+      return t("core.list.label", "List");
     case "taskItem":
       return t("core.hint.todo", "To-do");
     case "blockquote":
-      return t("core.hint.quote", "Quote");
+      return registeredLabel("insert.quote");
     default:
       return null;
   }
