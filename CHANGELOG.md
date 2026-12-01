@@ -9,6 +9,19 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: backup images cleaned up
+
+#### Added
+
+- **Backup `assets/` cleanup (desktop, image store §5.4):** once a week
+  the readable backup folder's pass removes image files this library
+  wrote that no current, held or `Deleted/` copy links to any more. The
+  folder's manifest records which images this library wrote and what
+  each copy links to; files written by another library, an older build
+  or by hand are never removed.
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
 ### Web library: nightly soak and Firefox run (W12)
 
 #### Added

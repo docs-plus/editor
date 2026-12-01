@@ -32,6 +32,7 @@ import {
   type FolderProblem,
   folderProblemOf,
   readAssetIndex,
+  type WrittenDoc,
   writeDocFiles,
 } from "./doc-files";
 import {
@@ -40,6 +41,7 @@ import {
   emptyManifest,
   type MirrorEntry,
   type MirrorManifest,
+  moveRefsToDeleted,
   parseManifest,
   serializeManifest,
 } from "./manifest";
@@ -132,6 +134,9 @@ export type MirrorOptions = {
   adopt?: readonly string[];
 };
 
+/** `assets/` is cleaned up at most this often (image store §5.4: weekly). */
+export const ASSETS_GC_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** Held documents move to `Deleted/` after this many stable passes. */
 export const HELD_RELEASE_PASSES = 3;
 /** …and only once they have been held this long. */
@@ -150,6 +155,8 @@ export type MirrorResult =
       moved: number;
       /** Documents gone from the library but held back by the brake. */
       heldBack: number;
+      /** Image files this library wrote that nothing links to, removed. */
+      assetsRemoved: number;
       /** Documents left for the next pass (being edited, or stopped). */
       pending: number;
       /** When the folder was last brought up to date, if ever. */
@@ -292,6 +299,7 @@ export async function runMirror(
     let heldBack = 0;
     let pending = 0;
     let failed = 0;
+    let assetsRemoved = 0;
     // Another library's entries (a reinstall) are kept, never moved.
     let unsaved = claimManifest(manifest, deps.libraryId) ? 1 : 0;
     // Files a restore brought back: their documents are written under new
@@ -382,11 +390,15 @@ export async function runMirror(
           pending += 1;
           continue;
         }
+        // The thread failed on this document: the `.tinydoc` is still
+        // written, with the images its last good render linked.
+        rendered = { markdown: null, hexes: manifest.docRefs.get(id) ?? [] };
       }
       if (rendered.markdown === null) markdownFailed += 1;
       assets ??= await readAssetIndex(fs, folder);
+      let wroteFiles: WrittenDoc;
       try {
-        await writeDocFiles(
+        wroteFiles = await writeDocFiles(
           fs,
           folder,
           stem,
@@ -402,6 +414,15 @@ export async function runMirror(
         if (folderProblemOf(error) === "unsafe") throw error;
         failed += 1;
         continue;
+      }
+      if (manifest.imageTracking) {
+        for (const [hex, name] of wroteFiles.wrote)
+          if (!manifest.otherAssets.has(hex)) manifest.assets.set(hex, name);
+        // Until a failed `.md` is written again, keep what the old one
+        // linked as well: never fewer links than files.
+        const before =
+          rendered.markdown === null ? (manifest.docRefs.get(id) ?? []) : [];
+        manifest.docRefs.set(id, [...new Set([...before, ...wroteFiles.refs])]);
       }
       if (entry && entry.stem !== stem)
         try {
@@ -471,6 +492,7 @@ export async function runMirror(
         }
         manifest.docs.delete(id);
         manifest.deleted.set(entry.stem, deps.now());
+        moveRefsToDeleted(manifest, id, entry.stem);
         moved += 1;
         unsaved += 1;
       }
@@ -487,6 +509,41 @@ export async function runMirror(
           continue;
         }
         manifest.deleted.delete(stem);
+        manifest.deletedRefs.delete(stem);
+        unsaved += 1;
+      }
+      // Weekly: image files this library wrote that no current, held or
+      // `Deleted/` copy links to any more (image store §5.4).
+      // Never after a pass that failed a file: what it links may not be on
+      // record yet. (A failed `.md` keeps its old links on record too.)
+      if (
+        manifest.imageTracking &&
+        failed === 0 &&
+        (manifest.gcAt === null ||
+          deps.now() - manifest.gcAt >= ASSETS_GC_INTERVAL_MS)
+      ) {
+        const linked = new Set<string>();
+        for (const refs of [
+          ...manifest.docRefs.values(),
+          ...manifest.deletedRefs.values(),
+        ])
+          for (const hex of refs) linked.add(hex);
+        const assetsDir = childPath(folder, BACKUP_ASSETS_DIR);
+        // A link where `assets/` should be: delete nothing through it.
+        await assertNotLink(fs, assetsDir);
+        for (const [hex, name] of manifest.assets) {
+          if (linked.has(hex) || manifest.otherAssets.has(hex)) continue;
+          try {
+            await fs.remove(childPath(assetsDir, name));
+          } catch (error) {
+            if (folderProblemOf(error) === "unsafe") throw error;
+            failed += 1;
+            continue;
+          }
+          manifest.assets.delete(hex);
+          assetsRemoved += 1;
+        }
+        manifest.gcAt = deps.now();
         unsaved += 1;
       }
     }
@@ -513,6 +570,7 @@ export async function runMirror(
       failed,
       moved,
       heldBack,
+      assetsRemoved,
       pending,
       lastBackup: manifest.at,
     };

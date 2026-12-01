@@ -268,6 +268,7 @@ export function createBackups(deps: BackupsDeps) {
         failed: result.failed,
         moved: result.moved,
         held: result.heldBack,
+        assets_removed: result.assetsRemoved,
         pending: result.pending,
         ms: Math.round(deps.now() - started),
       });

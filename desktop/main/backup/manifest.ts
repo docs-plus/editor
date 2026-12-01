@@ -10,7 +10,14 @@
  * hand-edited or synced manifest can only cost a re-mirror, never a write
  * or a move outside the folder. Pure.
  */
-import { isSafeName } from "./names";
+import { assetHexOf, isSafeName } from "./names";
+
+const HEX64 = /^[0-9a-f]{64}$/;
+const encoder = new TextEncoder();
+/** A string's size in UTF-8 (what the file and the read cap count). */
+const utf8Bytes = (text: string) => encoder.encode(text).byteLength;
+/** `MAX_ASSET_HASHES`: more refs than a document may hold are cut. */
+const MAX_REFS_PER_STEM = 10_000;
 
 export const MANIFEST_VERSION = 1;
 /** A manifest larger than this is ignored (about 40,000 documents). */
@@ -71,6 +78,29 @@ export type MirrorManifest = {
    * one (until a restore adopts them, `adoptStems`).
    */
   others: Set<string>;
+  /**
+   * Image files in `assets/` this library wrote (hex → file name): the
+   * only ones its cleanup may delete (image store §5.4 "Backup asset GC").
+   */
+  assets: Map<string, string>;
+  /** Images another library wrote here: never deleted by this one. */
+  otherAssets: Set<string>;
+  /** The images each document's current (or held) files link to, by document id. */
+  docRefs: Map<string, string[]>;
+  /**
+   * The images each copy in `Deleted/` links to, by stem: copied when its
+   * files move there, dropped only when the copy is purged. Kept apart
+   * from `docRefs`, since a document that comes back can have a current
+   * copy and a `Deleted/` copy with the same stem.
+   */
+  deletedRefs: Map<string, string[]>;
+  /** When `assets/` was last cleaned up (epoch ms). */
+  gcAt: number | null;
+  /**
+   * False once the record of images would make the manifest too large to
+   * read back: images are then never tracked or cleaned up here.
+   */
+  imageTracking: boolean;
 };
 
 export function emptyManifest(): MirrorManifest {
@@ -81,6 +111,12 @@ export function emptyManifest(): MirrorManifest {
     docs: new Map(),
     deleted: new Map(),
     others: new Set(),
+    assets: new Map(),
+    otherAssets: new Set(),
+    docRefs: new Map(),
+    deletedRefs: new Map(),
+    gcAt: null,
+    imageTracking: true,
   };
 }
 
@@ -95,7 +131,7 @@ const recordOf = (value: unknown): Record<string, unknown> =>
 /** Parses the file; anything unreadable reads as an empty manifest. */
 export function parseManifest(text: string | null): MirrorManifest {
   const manifest = emptyManifest();
-  if (text === null || text.length > MAX_MANIFEST_BYTES) return manifest;
+  if (text === null || utf8Bytes(text) > MAX_MANIFEST_BYTES) return manifest;
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -135,22 +171,100 @@ export function parseManifest(text: string | null): MirrorManifest {
   if (Array.isArray(root.others))
     for (const stem of root.others)
       if (isMirrorStem(stem)) manifest.others.add(stem);
+  // Stored as hex → extension (the file is `<hex>.<ext>`).
+  for (const [hex, ext] of Object.entries(recordOf(root.assets))) {
+    const name = `${hex}.${String(ext)}`;
+    if (HEX64.test(hex) && typeof ext === "string" && assetHexOf(name) === hex)
+      manifest.assets.set(hex, name);
+  }
+  if (Array.isArray(root.otherAssets))
+    for (const hex of root.otherAssets)
+      if (typeof hex === "string" && HEX64.test(hex))
+        manifest.otherAssets.add(hex);
+  const hexList = (list: unknown): string[] =>
+    Array.isArray(list)
+      ? [
+          ...new Set(
+            list.filter(
+              (hex): hex is string =>
+                typeof hex === "string" && HEX64.test(hex),
+            ),
+          ),
+        ].slice(0, MAX_REFS_PER_STEM)
+      : [];
+  for (const [id, list] of Object.entries(recordOf(root.docRefs)))
+    if (UUID.test(id)) manifest.docRefs.set(id.toLowerCase(), hexList(list));
+  for (const [stem, list] of Object.entries(recordOf(root.deletedRefs)))
+    if (isMirrorStem(stem)) manifest.deletedRefs.set(stem, hexList(list));
+  if (root.imageTracking === false) manifest.imageTracking = false;
+  if (isTime(root.gcAt)) manifest.gcAt = root.gcAt;
   return manifest;
 }
 
+/**
+ * The largest manifest written: under the read cap with room to spare,
+ * so a manifest this build writes always reads back.
+ */
+export const MAX_MANIFEST_WRITE_BYTES = MAX_MANIFEST_BYTES - 512 * 1024;
+
+function manifestJson(manifest: MirrorManifest): string {
+  const tracking = manifest.imageTracking;
+  return `${JSON.stringify({
+    v: MANIFEST_VERSION,
+    library: manifest.library,
+    at: manifest.at,
+    docs: Object.fromEntries(manifest.docs),
+    deleted: Object.fromEntries(manifest.deleted),
+    others: [...manifest.others],
+    gcAt: manifest.gcAt,
+    imageTracking: tracking,
+    ...(tracking
+      ? {
+          assets: Object.fromEntries(
+            [...manifest.assets].map(([hex, name]) => [
+              hex,
+              name.slice(hex.length + 1),
+            ]),
+          ),
+          otherAssets: [...manifest.otherAssets],
+          docRefs: Object.fromEntries(manifest.docRefs),
+          deletedRefs: Object.fromEntries(manifest.deletedRefs),
+        }
+      : {}),
+  })}\n`;
+}
+
+/**
+ * Compact JSON. If the record of images would take it past what a read
+ * accepts, image tracking is switched off for good (no image is ever
+ * cleaned up here then) rather than writing a manifest that can't be read.
+ */
 export function serializeManifest(manifest: MirrorManifest): string {
-  return `${JSON.stringify(
-    {
-      v: MANIFEST_VERSION,
-      library: manifest.library,
-      at: manifest.at,
-      docs: Object.fromEntries(manifest.docs),
-      deleted: Object.fromEntries(manifest.deleted),
-      others: [...manifest.others],
-    },
-    null,
-    1,
-  )}\n`;
+  const json = manifestJson(manifest);
+  // Bytes, not characters: a read is capped in bytes, and CJK titles take
+  // three bytes a character.
+  if (utf8Bytes(json) <= MAX_MANIFEST_WRITE_BYTES || !manifest.imageTracking)
+    return json;
+  manifest.imageTracking = false;
+  manifest.assets.clear();
+  manifest.otherAssets.clear();
+  manifest.docRefs.clear();
+  manifest.deletedRefs.clear();
+  return manifestJson(manifest);
+}
+
+/** Records the images a document's copy now in `Deleted/` links to. */
+export function moveRefsToDeleted(
+  manifest: MirrorManifest,
+  id: string | null,
+  stem: string,
+): void {
+  const refs = id === null ? [] : (manifest.docRefs.get(id) ?? []);
+  if (id !== null) manifest.docRefs.delete(id);
+  // A stem already in `Deleted/` (the same document deleted again): its
+  // copy is replaced, but keep both lists, never fewer links than files.
+  const before = manifest.deletedRefs.get(stem) ?? [];
+  manifest.deletedRefs.set(stem, [...new Set([...before, ...refs])]);
 }
 
 /**
@@ -173,6 +287,7 @@ export function adoptStems(
     for (const [id, entry] of manifest.docs)
       if (entry.stem === stem && entry.held !== undefined) {
         manifest.docs.delete(id);
+        moveRefsToDeleted(manifest, id, stem);
         adopted.push(stem);
       }
   }
@@ -191,6 +306,10 @@ export function claimManifest(
 ): boolean {
   if (manifest.library === libraryId) return false;
   for (const entry of manifest.docs.values()) manifest.others.add(entry.stem);
+  // Images the old library wrote are never this one's to delete.
+  for (const hex of manifest.assets.keys()) manifest.otherAssets.add(hex);
+  manifest.assets.clear();
+  manifest.docRefs.clear();
   manifest.docs.clear();
   manifest.library = libraryId;
   return true;

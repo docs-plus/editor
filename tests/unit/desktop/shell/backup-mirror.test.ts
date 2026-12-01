@@ -35,6 +35,7 @@ import {
   serializeManifest,
 } from "@/desktop/main/backup/manifest";
 import {
+  ASSETS_GC_INTERVAL_MS,
   HELD_RELEASE_MS,
   HELD_RELEASE_PASSES,
   MIRROR_SETTLE_MS,
@@ -772,6 +773,31 @@ describe("runMirror", () => {
     ).toEqual(["md", "tinydoc"]);
   });
 
+  test("a render the thread fails on still writes the images the document linked (#298 final recheck)", async () => {
+    const hex = "d".repeat(64);
+    const png = new Uint8Array([137, 80, 78, 71]);
+    let fail = false;
+    const deps = mirrorDeps({
+      render: async () => {
+        if (fail) throw new BackupWorkerError("crashed");
+        return { markdown: `![](asset:sha256-${hex})\n`, hexes: [hex] };
+      },
+      readAsset: async () => ({ bytes: png, mime: "image/png" }),
+    });
+    const id = importDoc("Pictures");
+    clock.advance(MIRROR_SETTLE_MS);
+    await runMirror(backupDir, docsOf(), deps);
+    // The image goes missing from the folder, then the next render fails.
+    rmSync(join(backupDir, "assets", `${hex}.png`));
+    fail = true;
+    const result = await runMirror(backupDir, docsOf(), deps, {
+      force: true,
+      rewrite: [id],
+    });
+    expect(result).toMatchObject({ ok: true, written: 1, markdownFailed: 1 });
+    expect(readdirSync(join(backupDir, "assets"))).toEqual([`${hex}.png`]);
+  });
+
   test("a pass stopped mid-document writes nothing for it (pending)", async () => {
     importDoc("Stopped");
     clock.advance(MIRROR_SETTLE_MS);
@@ -817,6 +843,182 @@ describe("runMirror", () => {
     expect(text).toContain(`asset:sha256-${"c".repeat(64)}`);
     // The second document found the image already there.
     expect(reads).toBe(3);
+  });
+
+  test("weekly cleanup removes only images this library wrote that nothing links to", async () => {
+    const [a, b, c] = ["a", "b", "c"].map((ch) => ch.repeat(64));
+    const png = new Uint8Array([137, 80, 78, 71]);
+    let images: Record<string, string[]> = {};
+    const deps = mirrorDeps({
+      render: async ({ state: bytes }) => {
+        const doc = new Y.Doc();
+        Y.applyUpdate(doc, bytes);
+        const title = doc.getXmlFragment("default").toString();
+        doc.destroy();
+        const hexes = images[title.includes("Keep") ? "keep" : "change"] ?? [];
+        return {
+          markdown: hexes.map((hex) => `![](asset:sha256-${hex})`).join("\n"),
+          hexes,
+        };
+      },
+      readAsset: async () => ({ bytes: png, mime: "image/png" }),
+    });
+    // An image file no manifest wrote (an older build, or by hand).
+    mkdirSync(join(backupDir, "assets"));
+    writeFileSync(join(backupDir, "assets", `${c}.png`), png);
+    images = { keep: [a], change: [b] };
+    importDoc("Keep");
+    const changing = importDoc("Change");
+    clock.advance(MIRROR_SETTLE_MS);
+    await runMirror(backupDir, docsOf(), deps);
+    const assetFiles = () => readdirSync(join(backupDir, "assets")).sort();
+    expect(assetFiles()).toEqual([`${a}.png`, `${b}.png`, `${c}.png`]);
+    // "Change" drops its image; the next cleanup (a week on) removes it.
+    images = { keep: [a], change: [] };
+    const touched = docsOf().map((doc) =>
+      doc.id === changing ? { ...doc, modifiedAt: doc.modifiedAt + 1 } : doc,
+    );
+    clock.advance(MIRROR_SETTLE_MS);
+    expect(await runMirror(backupDir, touched, deps)).toMatchObject({
+      assetsRemoved: 0,
+    });
+    expect(assetFiles()).toHaveLength(3);
+    clock.advance(ASSETS_GC_INTERVAL_MS);
+    expect(await runMirror(backupDir, touched, deps)).toMatchObject({
+      assetsRemoved: 1,
+    });
+    expect(assetFiles()).toEqual([`${a}.png`, `${c}.png`]);
+    // "Keep" is deleted: its copy in Deleted/ keeps its image until the
+    // copy itself goes.
+    const onlyChange = touched.filter((doc) => doc.id === changing);
+    expect(await runMirror(backupDir, onlyChange, deps)).toMatchObject({
+      moved: 1,
+    });
+    clock.advance(ASSETS_GC_INTERVAL_MS);
+    await runMirror(backupDir, onlyChange, deps);
+    expect(assetFiles()).toEqual([`${a}.png`, `${c}.png`]);
+    clock.advance(DELETED_RETENTION_MS);
+    expect(await runMirror(backupDir, onlyChange, deps)).toMatchObject({
+      assetsRemoved: 1,
+    });
+    // The file no manifest wrote stays.
+    expect(assetFiles()).toEqual([`${c}.png`]);
+  });
+
+  test("a document that comes back keeps its Deleted/ copy's images linked (#298 recheck)", async () => {
+    const [x, y] = ["d", "e"].map((ch) => ch.repeat(64));
+    let image = x;
+    const doc: MirrorDoc = {
+      id: DOC,
+      title: "Back",
+      createdAt: 0,
+      modifiedAt: 1,
+      tags: [],
+    };
+    const deps = mirrorDeps({
+      state: async () => state("Back"),
+      identity: async () => ({ lineage: DOC, schema: 0 }),
+      render: async () => ({
+        markdown: `![](asset:sha256-${image})`,
+        hexes: [image],
+      }),
+      readAsset: async () => ({
+        bytes: new Uint8Array([137, 80, 78, 71]),
+        mime: "image/png",
+      }),
+    });
+    const assetFiles = () => readdirSync(join(backupDir, "assets")).sort();
+    await runMirror(backupDir, [doc], deps, { force: true });
+    // Deleted forever: its copy (linking X) moves to Deleted/.
+    await runMirror(backupDir, [], deps, { releaseHeld: true });
+    // The same document comes back (a snapshot restore), now with Y, and
+    // its current copy has the same stem as the one in Deleted/.
+    image = y;
+    await runMirror(backupDir, [{ ...doc, modifiedAt: 2 }], deps, {
+      force: true,
+    });
+    clock.advance(ASSETS_GC_INTERVAL_MS);
+    await runMirror(backupDir, [{ ...doc, modifiedAt: 2 }], deps);
+    expect(assetFiles()).toEqual([`${x}.png`, `${y}.png`]);
+    // The Deleted/ copy is purged: X goes, Y (the current copy's) stays.
+    clock.advance(DELETED_RETENTION_MS);
+    await runMirror(backupDir, [{ ...doc, modifiedAt: 2 }], deps);
+    expect(assetFiles()).toEqual([`${y}.png`]);
+  });
+
+  test("the manifest's size cap counts bytes, so CJK titles never make it unreadable (#298 final recheck)", () => {
+    const manifest = parseManifest(null);
+    manifest.library = "lib-a";
+    const hex = (n: number) => n.toString(16).padStart(64, "0");
+    // 20,000 documents with CJK titles and an image each: about 6.8 M
+    // characters but about 10 MB, over the 8 MiB a read accepts.
+    for (let i = 0; i < 20_000; i += 1) {
+      const id = `0f8fad5b-d9cb-469f-a165-${i.toString(16).padStart(12, "0")}`;
+      manifest.docs.set(id, {
+        stem: `${"文".repeat(78)}${i}-${id.slice(0, 8)}`,
+        modifiedAt: i,
+      });
+      manifest.docRefs.set(id, [hex(i)]);
+      manifest.assets.set(hex(i), `${hex(i)}.png`);
+    }
+    const json = serializeManifest(manifest);
+    expect(new TextEncoder().encode(json).byteLength).toBeLessThanOrEqual(
+      MAX_MANIFEST_BYTES,
+    );
+    const read = parseManifest(json);
+    expect(read.docs.size).toBe(20_000);
+    expect(read.imageTracking).toBe(false);
+  });
+
+  test("a manifest is compact, and drops image tracking rather than outgrow the read cap (#298 recheck)", () => {
+    const manifest = parseManifest(null);
+    manifest.library = "lib-a";
+    const hex = (n: number) => n.toString(16).padStart(64, "0");
+    // 2,000 documents with 20 images each fit comfortably.
+    for (let i = 0; i < 2_000; i += 1) {
+      const id = `0f8fad5b-d9cb-469f-a165-${i.toString(16).padStart(12, "0")}`;
+      manifest.docs.set(id, {
+        stem: `Doc ${i}-${id.slice(0, 8)}`,
+        modifiedAt: i,
+      });
+      const refs = Array.from({ length: 20 }, (_, k) => hex(i * 20 + k));
+      manifest.docRefs.set(id, refs);
+      for (const ref of refs) manifest.assets.set(ref, `${ref}.png`);
+    }
+    const json = serializeManifest(manifest);
+    expect(json.length).toBeLessThan(MAX_MANIFEST_BYTES);
+    expect(json).not.toContain("\n ");
+    const back = parseManifest(json);
+    expect(back.docs.size).toBe(2_000);
+    expect(back.docRefs.size).toBe(2_000);
+    // Far more images than fit: tracking goes, the documents stay.
+    for (let i = 0; i < 60_000; i += 1)
+      manifest.assets.set(hex(1_000_000 + i), `${hex(1_000_000 + i)}.png`);
+    const big = serializeManifest(manifest);
+    expect(big.length).toBeLessThan(MAX_MANIFEST_BYTES);
+    const read = parseManifest(big);
+    expect(read.docs.size).toBe(2_000);
+    expect(read.imageTracking).toBe(false);
+    expect(read.assets.size).toBe(0);
+  });
+
+  test("a new library never removes the images the old one wrote", async () => {
+    const a = "a".repeat(64);
+    const deps = mirrorDeps({
+      render: async () => ({ markdown: `![](asset:sha256-${a})`, hexes: [a] }),
+      readAsset: async () => ({
+        bytes: new Uint8Array([137, 80, 78, 71]),
+        mime: "image/png",
+      }),
+    });
+    importDoc("Old");
+    clock.advance(MIRROR_SETTLE_MS);
+    await runMirror(backupDir, docsOf(), deps);
+    clock.advance(ASSETS_GC_INTERVAL_MS);
+    await runMirror(backupDir, [], { ...deps, libraryId: "lib-b" });
+    clock.advance(ASSETS_GC_INTERVAL_MS + DELETED_RETENTION_MS);
+    await runMirror(backupDir, [], { ...deps, libraryId: "lib-b" });
+    expect(readdirSync(join(backupDir, "assets"))).toEqual([`${a}.png`]);
   });
 
   test("a missing or read-only folder is a problem, not a throw", async () => {

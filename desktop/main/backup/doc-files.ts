@@ -72,6 +72,14 @@ export type RenderedDoc = {
   hexes: readonly string[];
 };
 
+/** What writing one document left in `assets/`. */
+export type WrittenDoc = {
+  /** The images its files link to (each present in `assets/`). */
+  refs: string[];
+  /** Image files this write created (hex, file name). */
+  wrote: Array<[string, string]>;
+};
+
 /** Image files already in a folder's `assets/` (hex → file name). */
 export type AssetIndex = Map<string, string>;
 
@@ -103,8 +111,9 @@ export async function writeDocFiles(
   readAsset: (
     hex: string,
   ) => Promise<{ bytes: Uint8Array; mime: string } | null>,
-): Promise<void> {
+): Promise<WrittenDoc> {
   const names = docFileNames(stem);
+  const written: WrittenDoc = { refs: [], wrote: [] };
   await fs.writeAtomic(
     childPath(folder, names.tinydoc),
     encodeTinydoc({
@@ -130,15 +139,18 @@ export async function writeDocFiles(
       await ensureDir(fs, dir);
       await fs.writeAtomic(childPath(dir, fileName), asset.bytes);
       assets.set(hex, fileName);
+      written.wrote.push([hex, fileName]);
       name = fileName;
     }
     links.set(hex, `${BACKUP_ASSETS_DIR}/${name}`);
+    written.refs.push(hex);
   }
-  if (doc.markdown === null) return;
+  if (doc.markdown === null) return written;
   await fs.writeAtomic(
     childPath(folder, names.md),
     rewriteAssetRefs(doc.markdown, links),
   );
+  return written;
 }
 
 /** A file-system error's code (`EACCES`…), or null. */
