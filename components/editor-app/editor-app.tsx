@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { encodeStateAsUpdate } from "yjs";
 
 import {
   AppSkeleton,
@@ -17,7 +18,9 @@ import { useConnectionState } from "@/hooks/use-connection-state";
 import { useSyncedTabs } from "@/hooks/use-synced-tabs";
 import { trackEvent } from "@/lib/analytics";
 import {
+  acquireCollabSession,
   hasUnsyncedCollabChanges,
+  releaseCollabSession,
   subscribeUnsyncedChanges,
 } from "@/lib/collab-session";
 
@@ -173,7 +176,23 @@ export function EditorApp({ intro }: EditorAppProps) {
         // W5: the Public chip and My documents, only with the library on.
         // The flag is checked inline, so a build without it drops both.
         trailing={
-          process.env.NEXT_PUBLIC_LIBRARY === "1" ? <SandboxPlaceChip /> : null
+          process.env.NEXT_PUBLIC_LIBRARY === "1" ? (
+            <SandboxPlaceChip
+              getCopy={() => {
+                // The open tab's Y.Doc, held while encoding (§5.2 step 1).
+                const session = acquireCollabSession(activeTabId);
+                try {
+                  return {
+                    state: encodeStateAsUpdate(session.doc),
+                    title:
+                      tabs.find((tab) => tab.id === activeTabId)?.title ?? "",
+                  };
+                } finally {
+                  releaseCollabSession(activeTabId);
+                }
+              }}
+            />
+          ) : null
         }
       />
       {offline && !bannerDismissed && (
