@@ -157,7 +157,9 @@ export type LinkResult =
  *
  * `place` puts the verified file in place (if it isn't there already)
  * inside that same transaction, only once the link is allowed: a refused
- * upload never leaves a file on disk that no row counts (#335 review).
+ * upload never leaves a file on disk that no row counts (#335 review). A
+ * failure after the rename (the inserts, the commit) does leave a file
+ * with no row; the asset sweep deletes it after its grace (24 h).
  */
 export function linkAsset(
   db: Database,
