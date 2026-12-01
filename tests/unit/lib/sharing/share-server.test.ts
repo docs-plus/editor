@@ -60,7 +60,7 @@ function connectedTo(shareId: string, context: ShareConnectionContext) {
 
 describe("/api/info asset fields (P4.4d-1)", () => {
   it("are absent while assets are off, and report the limits when on", () => {
-    expect(server.info.features).toEqual({ shares: "on" });
+    expect(server.info.features).toEqual({ shares: "on", comments: "off" });
     expect(server.info.maxAssetBytes).toBeUndefined();
     const on = createShareServer({
       db,
