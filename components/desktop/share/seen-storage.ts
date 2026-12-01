@@ -81,12 +81,14 @@ export function seenStorageFor(
       const kept = new Set(keep.map(([id]) => id));
       for (const id of Object.keys(index.at)) if (!kept.has(id)) remove(id);
       try {
-        if (kept.has(docId))
-          localStorage.setItem(entryKey(docId), JSON.stringify(record));
+        // The index first: a record is written only once the index lists
+        // it, so a failed write never leaves a key nothing will remove.
         localStorage.setItem(
           SEEN_KEY,
           JSON.stringify({ v: 2, at: Object.fromEntries(keep) }),
         );
+        if (kept.has(docId))
+          localStorage.setItem(entryKey(docId), JSON.stringify(record));
       } catch {
         // Full or blocked: the dots last for this session.
       }
