@@ -62,7 +62,7 @@ export const OTHER_LIBRARY_TEXT =
   "This folder holds backups from another library. Choose an empty folder, or a folder used only by this browser.";
 /** Proposed copy (not in §6.3): owner to confirm. */
 export const NOT_EMPTY_TEXT =
-  "This folder already has files in it. Choose an empty folder, or a folder used only by this browser.";
+  "This folder already has files in it. Choose an empty folder, or make a new one.";
 
 type Permission = "granted" | "denied" | "prompt";
 type PermissionDescriptor = { mode: "readwrite" };
@@ -148,15 +148,35 @@ function isRecord(value: unknown): value is FolderRecord {
   );
 }
 
+/** A document file this library writes: under `Documents/` or `Trash/`. */
+const OUR_FILE = /^(Documents|Trash)\/.+\.(tinydoc|md)$/;
+
+/**
+ * The record's `paths`, keeping only well-formed pairs: one bad entry
+ * must not fail every run, and a path outside our files is never removed.
+ */
+function validPaths(value: unknown): Record<string, DocumentFiles> {
+  const out: Record<string, DocumentFiles> = {};
+  if (typeof value !== "object" || value === null) return out;
+  for (const [id, entry] of Object.entries(value)) {
+    const files = entry as Partial<DocumentFiles> | null;
+    if (
+      typeof files?.tinydoc === "string" &&
+      typeof files.md === "string" &&
+      OUR_FILE.test(files.tinydoc) &&
+      OUR_FILE.test(files.md)
+    )
+      out[id] = { tinydoc: files.tinydoc, md: files.md };
+  }
+  return out;
+}
+
 /** A record from storage, with the fields older records lack. */
 function withDefaults(record: FolderRecord): FolderRecord {
   return {
     ...record,
     lastOkAt: typeof record.lastOkAt === "number" ? record.lastOkAt : null,
-    paths:
-      typeof record.paths === "object" && record.paths !== null
-        ? record.paths
-        : {},
+    paths: validPaths(record.paths),
     jsonHash: typeof record.jsonHash === "string" ? record.jsonHash : null,
     unreadable: Array.isArray(record.unreadable) ? record.unreadable : [],
     failed: record.failed === true,
@@ -252,10 +272,17 @@ async function readMarker(folder: FolderHandle): Promise<string | null> {
   }
 }
 
-/** Anything in the folder but hidden files ("." first, as `.DS_Store`). */
+/** Files the OS puts in any folder (Windows, and macOS's custom icon). */
+const OS_LITTER = new Set(["desktop.ini", "thumbs.db", "icon\r"]);
+
+/**
+ * Anything in the folder but hidden files ("." first, as `.DS_Store`)
+ * and the OS's own litter (`desktop.ini`, `Thumbs.db`, `Icon\r`).
+ */
 async function hasVisibleEntries(folder: FolderHandle): Promise<boolean> {
   for await (const name of folder.keys())
-    if (!name.startsWith(".")) return true;
+    if (!name.startsWith(".") && !OS_LITTER.has(name.toLowerCase()))
+      return true;
   return false;
 }
 

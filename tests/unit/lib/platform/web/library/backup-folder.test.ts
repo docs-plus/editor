@@ -319,8 +319,9 @@ describe("choosing a folder", () => {
 
   it("writes the marker and remembers the folder", async () => {
     const folder = memFolder("Backups");
-    // Hidden files don't make a folder "not empty".
-    folder.files.set(".DS_Store", new Uint8Array(1));
+    // Hidden files and the OS's own litter don't make it "not empty".
+    for (const litter of [".DS_Store", "desktop.ini", "Thumbs.db", "Icon\r"])
+      folder.files.set(litter, new Uint8Array(1));
     const { store, result } = await connected(folder);
     expect(result).toBe("connected");
     expect(
@@ -618,6 +619,22 @@ describe("the record in meta", () => {
       jsonHash: null,
       unreadable: [],
       failed: false,
+    });
+    // Only well-formed pairs of our own files survive a read.
+    await store.set({
+      handle,
+      name: "Backups",
+      lastOkAt: 5,
+      paths: {
+        good: { tinydoc: "Documents/A-1.tinydoc", md: "Documents/A-1.md" },
+        outside: { tinydoc: "../secret.tinydoc", md: "Documents/A-1.md" },
+        foreign: { tinydoc: "library.json", md: "Trash/B.md" },
+        broken: { tinydoc: 5 },
+        empty: null,
+      },
+    } as unknown as FolderRecord);
+    expect((await store.get())?.paths).toEqual({
+      good: { tinydoc: "Documents/A-1.tinydoc", md: "Documents/A-1.md" },
     });
     await store.set(null);
     expect(await store.get()).toBeNull();

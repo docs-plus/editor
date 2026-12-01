@@ -123,14 +123,14 @@ export function useBackupFolder(
     });
     setProblem(null);
     void (async () => {
-      const {
-        chooseFolder,
-        metaFolderStore,
-        NOT_EMPTY_TEXT,
-        OTHER_LIBRARY_TEXT,
-        readLibraryId,
-      } = await loadFolder();
       try {
+        const {
+          chooseFolder,
+          metaFolderStore,
+          NOT_EMPTY_TEXT,
+          OTHER_LIBRARY_TEXT,
+          readLibraryId,
+        } = await loadFolder();
         const result = await chooseFolder({
           store: metaFolderStore(db),
           picking,
