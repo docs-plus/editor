@@ -49,7 +49,6 @@ import { Button } from "@/components/ui/button";
 import { announce } from "@/lib/announce";
 import { ExternalLinkIcon, PanelLeftIcon } from "@/lib/icons";
 import {
-  type CopyMessage,
   RECEIVE_WINDOW_NAME,
   sandboxOrigin,
 } from "@/lib/library/copy-protocol";
@@ -70,6 +69,8 @@ import {
   openLibraryDb,
 } from "@/lib/platform/web/library/library-db";
 import {
+  convertCopy,
+  type ReceivedCopy,
   receiveCopy,
   storeCopy,
 } from "@/lib/platform/web/library/receive-copy";
@@ -354,41 +355,62 @@ export function LibraryRoot() {
   // A window the sandbox opened to receive a copy (§5.2): read once, so a
   // second effect run (React's strict mode) still receives.
   const [receiving] = useState(() => window.name === RECEIVE_WINDOW_NAME);
-  const [copy, setCopy] = useState<CopyMessage | null>(null);
+  const [copy, setCopy] = useState<ReceivedCopy | null>(null);
   const [adding, setAdding] = useState(false);
   useEffect(() => {
     if (!library || !receiving) return;
     window.name = "";
-    return receiveCopy(setCopy, {
-      here: window,
-      opener: window.opener as Window | null,
-      sandboxOrigin: sandboxOrigin(),
-    });
+    return receiveCopy(
+      (message) => {
+        // Converted at once, in the import worker; nothing is stored
+        // until Add, and the dialog names what Add would store.
+        void (async () => {
+          const { createImportConverter } = await import(
+            "@/lib/import/convert-client"
+          );
+          const converter = createImportConverter();
+          try {
+            const result = await convertCopy(message, (name, bytes) =>
+              converter.convert(name, bytes),
+            );
+            if (result.ok) setCopy(result.received);
+            else announce(copyFailureMessage(result.failure));
+          } finally {
+            converter.dispose();
+          }
+        })().catch(() => announce(copyFailureMessage("unavailable")));
+      },
+      {
+        here: window,
+        opener: window.opener as Window | null,
+        sandboxOrigin: sandboxOrigin(),
+      },
+    );
   }, [library, receiving]);
 
   const addCopy = useCallback(async () => {
     if (!library || !copy) return;
     setAdding(true);
-    const { createImportConverter } = await import(
-      "@/lib/import/convert-client"
-    );
-    const converter = createImportConverter();
-    const result = await storeCopy({
-      copy,
-      index: library.index,
-      store: library.store,
-      convert: (name, bytes) => converter.convert(name, bytes),
-    }).finally(() => converter.dispose());
-    setAdding(false);
-    setCopy(null);
-    if (result.ok) {
-      announce("Copied to My documents.", {
-        action: {
-          label: "Open",
-          run: () => onOpenDocument(result.id, "current"),
-        },
+    try {
+      const result = await storeCopy({
+        received: copy,
+        index: library.index,
+        store: library.store,
       });
-    } else announce(copyFailureMessage(result.failure));
+      if (result.ok) {
+        announce("Copied to My documents.", {
+          action: {
+            label: "Open",
+            run: () => onOpenDocument(result.id, "current"),
+          },
+        });
+      } else announce(copyFailureMessage(result.failure));
+    } catch {
+      announce(copyFailureMessage("unavailable"));
+    } finally {
+      setAdding(false);
+      setCopy(null);
+    }
   }, [library, copy, onOpenDocument]);
 
   if (problem === "library_unavailable") {
