@@ -51,6 +51,16 @@ export type ShareServerInfo = {
   maxDocBytes: number;
   /** The lowest client schema the server accepts. */
   minClientSchema: number;
+  /**
+   * Images in live documents (P4.4d, `share-assets-contract.ts`): a
+   * server from before them reads as `off`.
+   */
+  assets: {
+    mode: "on" | "readonly" | "off";
+    maxAssetBytes: number;
+    maxShareAssetBytes: number;
+    maxShareAssets: number;
+  };
 };
 
 /** A committed share, as the sharer's device records it (`remotes`). */

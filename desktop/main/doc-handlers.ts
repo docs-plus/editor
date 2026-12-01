@@ -648,6 +648,17 @@ function createRawHandlers(
     "share.fork": typed("share.fork", async (windowId, args) =>
       sharing ? sharing.handlers.fork(windowId, args) : fail("shares_off"),
     ),
+    // Images in live documents (P4.4d, `share-assets.ts`).
+    "share.syncAssets": typed("share.syncAssets", async (windowId, args) =>
+      sharing
+        ? sharing.handlers.syncAssets(windowId, args)
+        : fail("shares_off"),
+    ),
+    "share.fetchAssets": typed("share.fetchAssets", async (windowId, args) =>
+      sharing
+        ? sharing.handlers.fetchAssets(windowId, args)
+        : fail("shares_off"),
+    ),
     "share.setStatus": typed("share.setStatus", async (windowId, args) =>
       sharing ? sharing.handlers.setStatus(windowId, args) : fail("shares_off"),
     ),

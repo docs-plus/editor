@@ -127,8 +127,10 @@ const LIB_ALLOWED = [
   /^lib\/library\/tag-rules\.ts$/,
   // The derive version, a constant (LK4a).
   /^lib\/links\/derive-version\.ts$/,
-  // The share deep link and fragment grammar the argv filter reads (S5b).
-  /^lib\/sharing\/(deep-link|link|share-name)\.ts$/,
+  // The share deep link and fragment grammar the argv filter reads (S5b),
+  // and the share asset wire contract main uploads and downloads with
+  // (P4.4d): constants and path builders, no imports.
+  /^lib\/sharing\/(deep-link|link|share-name|share-assets-contract)\.ts$/,
   // The `.tinydoc` codec (P2.8b): main wraps exports, backups write it.
   /^lib\/tinydoc\/format\.ts$/,
 ];

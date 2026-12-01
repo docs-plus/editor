@@ -61,6 +61,7 @@ import { createSealer } from "./secret-sealer";
 import { hardenSession, openExternally } from "./session-hardening";
 import { createSettingsServices } from "./settings-services";
 import { SettingsWindow } from "./settings-window";
+import { createShareAssets } from "./share-assets";
 import { resolveShareEndpoint } from "./share-endpoint";
 import { ConsentBroker, createShareHandlers } from "./share-handlers";
 import { createShareService } from "./share-service";
@@ -322,6 +323,21 @@ function start(): void {
     schema: SHARE_CLIENT_SCHEMA,
     log: (event, fields) => diagnostics.log(event, fields),
   });
+  // Images in live documents (P4.4d): uploads and downloads through
+  // `net.fetch` with the share's token, which never leaves main.
+  const shareAssets = createShareAssets({
+    fetch: (url, init) => net.fetch(url, init),
+    call: storage.call,
+    connection: (docId) => shareService.connection(docId),
+    onProgress: (docId, done, total) => {
+      const holder = registry.holder(docId);
+      if (holder !== undefined)
+        windows
+          .get(holder)
+          ?.webContents.send("share.assetProgress", { docId, done, total });
+    },
+    log: (event, fields) => diagnostics.log(event, fields),
+  });
   const consent = new ConsentBroker();
   const sharing = {
     consent,
@@ -329,6 +345,7 @@ function start(): void {
       registry,
       call: storage.call,
       service: shareService,
+      assets: shareAssets,
       enabled: SHARING,
       protection: () => sealer.protection(),
       askConsent: createAskConsent({

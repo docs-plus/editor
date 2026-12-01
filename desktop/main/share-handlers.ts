@@ -30,19 +30,28 @@ import type {
   CallArgs,
   ConsentDetails,
   IdentityValue,
+  ShareAssetFetchValue,
+  ShareAssetUploadValue,
   ShareConnectionValue,
   ShareStateValue,
 } from "../shared/ipc-contract";
+import { precheckRefusal } from "../shared/share-precheck";
 import type { SafeFields } from "./diagnostics";
 import { errorCodeOf, type StorageCall } from "./doc-handlers";
 import { parseIdentityJson, validIdentity } from "./identity-handlers";
 import type { JoinTarget } from "./join-link";
 import { FixedWindowLimiter } from "./rate-limit";
 import type { OpenDocRegistry } from "./registry";
+import type { ShareAssetsMain } from "./share-assets";
 import type { ShareServiceMain } from "./share-service";
 
 export const SHARE_CALLS_PER_WINDOW = 30;
 export const SHARE_WINDOW_MS = 10_000;
+/**
+ * Image calls (P4.4d) have their own budget: a joiner's views and retries
+ * ask in batches, and must never starve Copy link or Stop sharing.
+ */
+export const ASSET_CALLS_PER_WINDOW = 60;
 
 /** The person's answer in the consent window. */
 export type ConsentAnswer = { accept: boolean; name?: string };
@@ -74,6 +83,8 @@ export type ShareHandlerDeps = {
   registry: OpenDocRegistry;
   call: StorageCall;
   service: ShareServiceMain;
+  /** Images in live documents (P4.4d); absent, documents share without them. */
+  assets?: ShareAssetsMain;
   /** `TINYDOCY_SHARING=1`: otherwise every call answers `shares_off`. */
   enabled: boolean;
   protection: () => "os_keychain" | "plain_text";
@@ -153,6 +164,11 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
   const log = deps.log ?? (() => {});
   const limiter = new FixedWindowLimiter(
     SHARE_CALLS_PER_WINDOW,
+    SHARE_WINDOW_MS,
+    deps.now,
+  );
+  const assetLimiter = new FixedWindowLimiter(
+    ASSET_CALLS_PER_WINDOW,
     SHARE_WINDOW_MS,
     deps.now,
   );
@@ -337,9 +353,10 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
   const gate = (
     windowId: number,
     docId: string | null,
+    budget: FixedWindowLimiter = limiter,
   ): IpcResult<never> | null => {
     if (!deps.enabled) return fail("shares_off");
-    if (limiter.take(windowId) !== "ok") {
+    if (budget.take(windowId) !== "ok") {
       log("share_rate_limited", { window: windowId });
       return fail("rate_limited");
     }
@@ -428,14 +445,20 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
           deps.call("readIdentity", {}),
         ]);
         const identity = parseIdentityJson(stored);
+        // The pre-check (P4.4d): the window's referenced images, sized here.
+        const images =
+          args.hexes && deps.assets
+            ? await deps.assets.precheck(args.hexes, server.value.assets)
+            : null;
         const details: ConsentDetails = {
           title: size.title,
           docBytes: size.docBytes,
-          imageBytes: size.imageBytes,
+          imageBytes: images ? images.bytes : size.imageBytes,
           maxDocBytes: server.value.maxDocBytes,
           needsName: identity === null,
           name: identity?.name ?? args.identity?.name ?? "",
           protection: deps.protection(),
+          images,
         };
         let accepted = false;
         try {
@@ -443,6 +466,9 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
             if (!answer.accept) return ok(null);
             if (details.docBytes > details.maxDocBytes)
               return fail("document_too_large");
+            // Images the server would refuse: the sheet said so already.
+            if (details.images && precheckRefusal(details.images))
+              return fail("too_large");
             const moved = await moveIdentity(
               details.needsName ? answer.name : undefined,
               args.identity,
@@ -634,6 +660,38 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
         log("share_forked");
         return ok({ id: copy.id });
       });
+    },
+
+    /**
+     * Uploads the images the share lacks (P4.4d): a pending share's, before
+     * its document, and a live one's on every reconcile. Holder-checked,
+     * on the image budget.
+     */
+    async syncAssets(
+      windowId: number,
+      args: CallArgs<"share.syncAssets">,
+    ): Promise<IpcResult<ShareAssetUploadValue>> {
+      const refused = gate(windowId, args.docId, assetLimiter);
+      if (refused) return refused;
+      const assets = deps.assets;
+      if (!assets) return fail("shares_off");
+      return settle(async () =>
+        ok(await assets.upload(args.docId, args.hexes)),
+      );
+    },
+
+    /** A joiner's missing images, fetched and stored by main (P4.4d). */
+    async fetchAssets(
+      windowId: number,
+      args: CallArgs<"share.fetchAssets">,
+    ): Promise<IpcResult<ShareAssetFetchValue[]>> {
+      const refused = gate(windowId, args.docId, assetLimiter);
+      if (refused) return refused;
+      const assets = deps.assets;
+      if (!assets) return fail("shares_off");
+      return settle(async () =>
+        ok(await assets.download(args.docId, args.hexes)),
+      );
     },
 
     /** The window closed or reloaded: a pending share it began is stopped. */

@@ -122,6 +122,8 @@ export const ASSET_MIME_TYPES = [
 ] as const;
 /** Hashes in one `asset.has` or `asset.recount` (a document's images). */
 export const MAX_ASSET_HASHES = 10_000;
+/** Hashes in one `share.fetchAssets` (P4.4d): the server's `missing` batch. */
+export const MAX_SHARE_FETCH_HASHES = 500;
 
 // ── Identity (P4.0; preferences design §5.12, F2). Mirrors
 // `lib/user-identity.ts`; main re-validates with the F2 rules.
