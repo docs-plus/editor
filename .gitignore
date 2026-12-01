@@ -71,3 +71,6 @@ db-soak-test.sqlite-shm
 
 # Soak reports (tests/load/*-soak.ts)
 soak-out/
+
+# Golden libraries (tests/fixtures/libraries, Q11) are committed SQLite files.
+!tests/fixtures/libraries/**/*.sqlite
