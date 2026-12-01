@@ -34,9 +34,10 @@ since the previous tag.
   - **Privacy:** Share anonymous usage statistics (the same consent as
     the banner and /privacy; off and locked under Global Privacy Control
     or Do Not Track; a plain line where analytics isn't configured),
-    Delete offline copies… (asks first; documents open here and ones with
-    changes not yet saved to the server keep their copy), and the privacy
-    policy.
+    Delete offline copies… (asks first, and says what happens: documents
+    open in this tab keep their copy, other open tabs save theirs again,
+    and edits made offline in documents that aren't open are lost), and
+    the privacy policy.
   - About, Privacy and Licences in the footer; the last pane used is
     remembered in `tinydocy-ui` (`settingsPane`, kept by Forget); under
     `NEXT_PUBLIC_REMEMBER_CHOICES=0` every pane says settings reset on
@@ -47,9 +48,16 @@ since the previous tag.
 
 - **Delete offline copies** (/privacy and Settings › Privacy) no longer
   deletes the copy of a document this tab has open or holds unsynced
-  edits for (`LocalDocStore.clearExcept`, the set `prune` never touches);
-  /privacy has none open, and a document open in another tab writes its
-  copy again on its next save.
+  edits for (`LocalDocStore.clearExcept`, the same rule as `prune`'s
+  `keep` argument; /privacy has none open). Afterwards it tells every
+  other tab on a `BroadcastChannel`, and each writes its open documents'
+  copies again at once (`flushAllLocalCopies(true)`), pending or not.
+  Edits made offline in documents open in no tab are still deleted.
+- **Guards for the dark dialog:** `check-editor-chunk-size.ts` fails a
+  build with `NEXT_PUBLIC_WEB_SETTINGS` off that contains a dialog-only
+  string, and `tests/unit/ci/web-settings-gate.test.ts` pins every inline
+  copy of the gate and of the load-failed line, and where the dialog may
+  be imported.
 - The Settings window's caret swatches use their own class
   (`st-caret-swatch`), so the colour panel's `.st-swatch` styles no longer
   reach them when both are loaded.
