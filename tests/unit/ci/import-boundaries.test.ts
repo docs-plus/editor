@@ -99,6 +99,9 @@ describe("desktop/storage/engine", () => {
     "lib/links/derive-version.ts",
     "lib/assets/sniff.ts",
     "lib/assets/limits.ts",
+    "lib/assets/asset-ref.ts",
+    // Version labels are cleaned like any display text (P4.0).
+    "lib/clean-text.ts",
     // `library.json` v1 (LJ1), pure: Export all, Restore from backup and the
     // backup mirror (P2.9b) read and write it in the worker.
     "lib/library-format/fields.ts",
@@ -108,9 +111,6 @@ describe("desktop/storage/engine", () => {
     "lib/library-format/validate.ts",
     "lib/library-format/write.ts",
     "lib/library/folder-rules.ts",
-    "lib/assets/asset-ref.ts",
-    // Version labels are cleaned like any display text (P4.0).
-    "lib/clean-text.ts",
   ];
 
   test("stays inside desktop/storage/engine, but for the pure key functions", () => {
@@ -139,6 +139,8 @@ const LIB_ALLOWED = [
   // and `identity.set` (P4.0).
   /^lib\/clean-text\.ts$/,
   /^lib\/identity-rules\.ts$/,
+  // The HKDF label registry: main derives share tokens (P4.4a, seam S1c).
+  /^lib\/crypto\/labels\.ts$/,
   /^lib\/library\/tag-rules\.ts$/,
   // The derive version, a constant (LK4a).
   /^lib\/links\/derive-version\.ts$/,
@@ -149,6 +151,12 @@ const LIB_ALLOWED = [
   // `library.json` v1 (LJ1), pure, and the folder depth its reader checks.
   /^lib\/library-format\//,
   /^lib\/library\/folder-rules\.ts$/,
+  // Safe file names for the backup folder and exports (architecture §5.4
+  // `filenames.ts`), and the text cleaner they use. Pure.
+  /^lib\/filenames\.ts$/,
+  /^lib\/clean-text\.ts$/,
+  // The app keymap (OB2): the menus' accelerators, pure data.
+  /^lib\/app-keymap\.ts$/,
 ];
 
 describe("desktop/storage", () => {
@@ -167,6 +175,34 @@ describe("desktop/storage", () => {
     expect([...bare.keys()].filter((spec) => spec.startsWith("bun:"))).toEqual(
       [],
     );
+  });
+});
+
+describe("desktop/backup-thread", () => {
+  // The readable backups' Markdown thread: the headless serializer runs
+  // here, in its own bundle, never in main (architecture §3.3).
+  const { files, bare } = reach(
+    filesUnder(join(ROOT, "desktop/backup-thread")),
+  );
+
+  test("never imports React, bun:*, Electron or the renderer's code", () => {
+    expect(
+      [...bare.keys()].filter((spec) => /^(react|bun:|electron$)/.test(spec)),
+    ).toEqual([]);
+    expect(
+      [...files]
+        .map(rel)
+        .filter((file) => /^(app|components|hooks|desktop\/main)\//.test(file)),
+    ).toEqual([]);
+  });
+
+  test("main takes only its protocol's types, never its code", () => {
+    const main = reach(filesUnder(join(ROOT, "desktop/main")));
+    expect(
+      [...main.files]
+        .map(rel)
+        .filter((file) => file.startsWith("desktop/backup-thread/")),
+    ).toEqual([]);
   });
 });
 

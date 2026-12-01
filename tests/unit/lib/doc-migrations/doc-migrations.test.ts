@@ -16,14 +16,23 @@ const steps: DocMigration[] = [
 ];
 
 describe("document migrations", () => {
-  test("the list starts empty, so today's documents are current", () => {
-    expect(DOC_MIGRATIONS).toEqual([]);
-    expect(DOC_SCHEMA).toBe(0);
-    expect(planDocMigrations(0)).toEqual({ kind: "current" });
+  test("schema 1 marks documents that may hold chips (C8): a no-op step", () => {
+    expect(DOC_MIGRATIONS.map((step) => step.to)).toEqual([1]);
+    expect(DOC_SCHEMA).toBe(1);
+    expect(planDocMigrations(1)).toEqual({ kind: "current" });
+    const plan = planDocMigrations(0);
+    expect(plan.kind).toBe("migrate");
+    // Nothing in the content changes.
+    const doc = new Y.Doc();
+    doc.getXmlFragment("default").insert(0, [new Y.XmlText("x")]);
+    const before = Y.encodeStateAsUpdate(doc);
+    if (plan.kind === "migrate")
+      for (const step of plan.steps) step.migrate(doc);
+    expect(Y.encodeStateAsUpdate(doc)).toEqual(before);
   });
 
   test("a newer document is too new", () => {
-    expect(planDocMigrations(1)).toEqual({ kind: "too_new" });
+    expect(planDocMigrations(DOC_SCHEMA + 1)).toEqual({ kind: "too_new" });
   });
 
   test("plans only the missing steps", () => {

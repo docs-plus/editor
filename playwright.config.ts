@@ -13,6 +13,7 @@ const BROWSER_SUITE_IGNORE = [
   "**/library-links*.spec.ts",
   "**/library-lists*.spec.ts",
   "**/library-lease*.spec.ts",
+  "**/library-soak*.spec.ts",
   "**/performance.spec.ts",
   "**/toolbar-perf.spec.ts",
   "**/find-perf.spec.ts",
@@ -123,6 +124,7 @@ export default defineConfig({
       testMatch: [
         "**/performance.spec.ts",
         "**/toolbar-perf.spec.ts",
+        "**/comments-perf.spec.ts",
         "**/find-perf.spec.ts",
         "**/page-engine-perf.spec.ts",
 
@@ -181,6 +183,33 @@ export default defineConfig({
       use: {
         browserName: "chromium",
         viewport: { width: 1280, height: 800 },
+        baseURL: process.env.LIBRARY_BASE_URL ?? "http://127.0.0.1:3871",
+      },
+    },
+    {
+      // The library harness specs on Gecko (W12): nightly, informational
+      // until it has a green week, like the firefox project.
+      name: "library-firefox",
+      testMatch: [
+        "**/library-sidebar.spec.ts",
+        "**/library-links*.spec.ts",
+        "**/library-lists*.spec.ts",
+        "**/library-lease*.spec.ts",
+      ],
+      use: {
+        browserName: "firefox",
+        viewport: { width: 1280, height: 800 },
+        baseURL: process.env.LIBRARY_BASE_URL ?? "http://127.0.0.1:3871",
+      },
+    },
+    {
+      // Three tabs on one library document for LIBRARY_SOAK_MS (W12).
+      name: "library-soak",
+      testMatch: ["**/library-soak.spec.ts"],
+      workers: 1,
+      use: {
+        browserName: "chromium",
+        viewport: { width: 1000, height: 700 },
         baseURL: process.env.LIBRARY_BASE_URL ?? "http://127.0.0.1:3871",
       },
     },

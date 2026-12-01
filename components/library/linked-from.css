@@ -51,7 +51,7 @@
 }
 
 /* The collapsed chevron points along the reading direction. */
-.linked-from-toggle[aria-expanded="false"] .linked-from-chevron:dir(rtl) {
+[dir="rtl"] .linked-from-toggle[aria-expanded="false"] .linked-from-chevron {
   transform: scaleX(-1);
 }
 
@@ -170,4 +170,9 @@
   .document-editor-content > .linked-from {
     margin-inline: 1.5rem;
   }
+}
+
+/* Revealed below the sticky toolbar, never under it (WCAG 2.4.11). */
+.linked-from {
+  scroll-margin-top: 4rem;
 }

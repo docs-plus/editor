@@ -293,8 +293,13 @@ describe("createBubbleController", () => {
     expect(host.root.style.visibility).toBe("hidden");
   });
 
-  test("setEditable(false) hides it (update event)", async () => {
+  test("setEditable(false) hides it unless the host still shows it (update event)", async () => {
     await showBubble();
+    // Reading mode with comments: the host keeps the comment-only bubble.
+    editor.setEditable(false);
+    expect(host.root.isConnected).toBe(true);
+    editor.setEditable(true);
+    allow = false;
     editor.setEditable(false);
     expect(host.root.isConnected).toBe(false);
     expect(onHide).toHaveBeenCalledTimes(1);

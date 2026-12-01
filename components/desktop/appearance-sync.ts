@@ -64,15 +64,23 @@ export function paintZoom(zoom: number): void {
   document.documentElement.style.setProperty("--dk-zoom", String(zoom / 100));
 }
 
-/** Returns the stop. */
-export function installAppearanceSync(bridge: TinydocyBridge): () => void {
-  const onChange = () => void handOver(bridge);
+/**
+ * Returns the stop. `follow` only paints main's choice: a window that may
+ * not write preferences (the consent window) never hands its theme over.
+ */
+export function installAppearanceSync(
+  bridge: TinydocyBridge,
+  options: { follow?: boolean } = {},
+): () => void {
+  const handOverIfAllowed = (target: TinydocyBridge) =>
+    options.follow ? Promise.resolve() : handOver(target);
+  const onChange = () => void handOverIfAllowed(bridge);
   window.addEventListener(THEME_CHANGE_EVENT, onChange);
   const offChanged = bridge.on("prefs.changed", ({ appearance, zoom }) => {
     paintAppearance(appearance);
     paintZoom(zoom);
   });
-  void handOver(bridge).then(async () => {
+  void handOverIfAllowed(bridge).then(async () => {
     const prefs = await bridge.invoke("prefs.get", {});
     if (!prefs.ok) return;
     paintAppearance(prefs.value.appearance);

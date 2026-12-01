@@ -4,10 +4,9 @@
  * test compares them): keys in `CARRIED_FIELDS` order (the validator
  * builds every object in that order), and every list sorted by a key
  * that is unique in a valid file, compared by UTF-16 code units, never
- * by locale.
+ * by locale or by a normalizer whose tables differ between runtimes (tags
+ * sort by their raw name).
  */
-import { tagNameKey } from "@/lib/library/tag-rules";
-
 import { type LibraryJson, LibraryJsonError } from "./schema";
 import { validateLibraryJson } from "./validate";
 
@@ -24,10 +23,10 @@ export function canonicalLibraryJson(library: LibraryJson): LibraryJson {
   return {
     ...library,
     folders: [...library.folders].sort(byKey((f) => f.id)),
-    tags: [...library.tags].sort(byKey((t) => tagNameKey(t.name))),
+    tags: [...library.tags].sort(byKey((t) => t.name)),
     docs: [...library.docs].sort(byKey((d) => d.id)).map((doc) => ({
       ...doc,
-      tags: [...doc.tags].sort(byKey((name) => tagNameKey(name))),
+      tags: [...doc.tags].sort(byKey((name) => name)),
     })),
     blobs: [...library.blobs].sort(byKey((b) => b.hash)),
     doc_blobs: [...library.doc_blobs].sort(

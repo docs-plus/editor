@@ -6,13 +6,12 @@ import { forwardRef, useCallback } from "react";
 // --- UI Primitives ---
 import type { ToolbarButtonProps } from "@/components/ui/toolbar-button";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
-// --- Hooks ---
 import { useTiptapEditor } from "@/hooks/use-tiptap-editor";
 // --- Icons ---
 import { trackEvent } from "@/lib/analytics";
+// --- Hooks ---
+import { t } from "@/lib/i18n/t-core";
 import { MermaidIcon } from "@/lib/icons";
-
-const LABEL = "Insert diagram";
 
 export function isMermaidActive(editor: Editor | null): boolean {
   return Boolean(editor?.isActive("codeBlock", { language: "mermaid" }));
@@ -59,9 +58,9 @@ export const MermaidButton = forwardRef<HTMLButtonElement, MermaidButtonProps>(
         isActive={isActive}
         disabled={!canInsertMermaid(editor)}
         tabIndex={-1}
-        aria-label={LABEL}
+        aria-label={t("menus.insertDiagram", "Insert diagram")}
         aria-pressed={isActive}
-        tooltip={LABEL}
+        tooltip={t("menus.insertDiagram", "Insert diagram")}
         onClick={handleClick}
         {...buttonProps}
         ref={ref}

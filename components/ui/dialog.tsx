@@ -4,6 +4,7 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import type * as React from "react";
 
 import { Button } from "@/components/ui/button";
+import { t } from "@/lib/i18n/t-core";
 import { CloseIcon } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 
@@ -71,7 +72,7 @@ function DialogContent({
             }
           >
             <CloseIcon />
-            <span className="sr-only">Close</span>
+            <span className="sr-only">{t("menus.dialog.close", "Close")}</span>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Popup>
@@ -109,7 +110,7 @@ function DialogFooter({
       {children}
       {showCloseButton && (
         <DialogPrimitive.Close render={<Button variant="outline" />}>
-          Close
+          {t("menus.dialog.close", "Close")}
         </DialogPrimitive.Close>
       )}
     </div>

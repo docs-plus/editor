@@ -34,6 +34,10 @@ const KNOWN_SMALL: Record<string, readonly RegExp[]> = {
     /^New tab/,
     /^Close all tabs$/,
     /^Recently closed$/,
+    // W5's Public place chip (28 px, library builds only): the strip is
+    // 38 px tall, so it can't reach 44 px here; M21 (the library on
+    // phones) moves it out of the strip on phones and removes this line.
+    /^Public$/,
   ],
   // The identity chip (20 px tall), Discord and GitHub (28 px) and the
   // Privacy link (16 px tall).

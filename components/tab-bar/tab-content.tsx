@@ -48,7 +48,11 @@ export function TabContent({
     >
       {leadingSlot}
       <span className="tab-bar-tab-icon">{icon}</span>
-      <span className="tab-bar-tab-title">{title}</span>
+      {/* The title in its own direction, aligned to the interface's start
+          (languages design §4.6). */}
+      <span className="tab-bar-tab-title">
+        <bdi>{title}</bdi>
+      </span>
       {trailingSlot}
     </div>
   );

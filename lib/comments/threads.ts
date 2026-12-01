@@ -35,6 +35,13 @@ export interface CommentMapLike {
 const byTimeThenId = (a: ThreadMessage, b: ThreadMessage) =>
   a.c - b.c || (a.mid < b.mid ? -1 : a.mid > b.mid ? 1 : 0);
 
+const isNewerHead = (key: string, value: unknown) =>
+  key.startsWith("t:") &&
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as { v?: unknown }).v === "number" &&
+  (value as { v: number }).v > THREAD_VERSION;
+
 function emptyThread(tid: Id, head: ThreadHead): Thread {
   return {
     tid,
@@ -46,11 +53,21 @@ function emptyThread(tid: Id, head: ThreadHead): Thread {
   };
 }
 
-/** Every thread with a head, in creation order (`c`, then id). */
-export function readThreads(map: CommentMapLike): Thread[] {
+/**
+ * Every thread with a head, in creation order (`c`, then id). With
+ * `isValid` (the UI passes `isRenderableEntry`), an entry that doesn't fit the
+ * model is left out, its thread too when it is the head: a malformed value
+ * from a peer or an import must never reach rendering. A head from a newer
+ * TinyDocy is kept as long as it has a numeric `v`; it shows read-only.
+ */
+export function readThreads(
+  map: CommentMapLike,
+  isValid?: (key: string, value: unknown) => boolean,
+): Thread[] {
   const threads = new Map<Id, Thread>();
   const rest: [ReturnType<typeof parseKey>, unknown][] = [];
   map.forEach((value, key) => {
+    if (isValid && !isValid(key, value) && !isNewerHead(key, value)) return;
     const parsed = parseKey(key);
     if (parsed?.kind === "t") {
       threads.set(parsed.tid, emptyThread(parsed.tid, value as ThreadHead));

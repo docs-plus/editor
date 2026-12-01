@@ -355,6 +355,47 @@ describe("readLibraryJson: invalid files", () => {
       "remote_images",
     ],
     [
+      "a repeated import source (root and path)",
+      (r) =>
+        Object.assign(r.docs[5], {
+          import_source: { ...r.docs[1].import_source },
+        }),
+      "import source",
+    ],
+    [
+      "pinned without a pin_key",
+      (r) => Object.assign(r.docs[2], { pinned: true, pin_key: null }),
+      "pinned and pin_key disagree",
+    ],
+    [
+      "a pin_key on an unpinned document",
+      (r) => Object.assign(r.docs[2], { pinned: false, pin_key: "p9" }),
+      "pinned and pin_key disagree",
+    ],
+    [
+      "two files that differ only by case",
+      (r) => (r.docs[1].file = "Documents/DOC-1.tinydoc"),
+      "appears twice",
+    ],
+    [
+      "a lone surrogate in a title",
+      (r) => (r.docs[0].title = "broken \ud800 title"),
+      "title",
+    ],
+    [
+      "a lone surrogate in a tag name",
+      (r) => {
+        r.tags[2].name = "tag \udc00";
+        r.docs[1].tags = ["tag \udc00"];
+      },
+      "name",
+    ],
+    [
+      "an uppercase lineage",
+      (r) => (r.docs[0].lineage = "ABCDEF00-0000-4000-8000-0000000000AB"),
+      "lineage",
+    ],
+    [
       "a view that is a list",
       (r) => Object.assign(r.docs[0], { view: [] }),
       "view",

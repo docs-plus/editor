@@ -130,6 +130,67 @@ describe("shouldShowBubble", () => {
     ).toBe(false);
   });
 
+  describe("read-only with comments (P5, spec §7.2)", () => {
+    /** A read-only view whose DOM holds a document selection over `text`. */
+    function readerView(ed: Editor, selectedInside: boolean): BubbleView {
+      const dom = document.createElement("div");
+      const text = document.createTextNode("plain words");
+      dom.append(text);
+      document.body.append(dom);
+      const outside = document.createTextNode("elsewhere");
+      document.body.append(outside);
+      const range = document.createRange();
+      range.selectNodeContents(selectedInside ? text : outside);
+      document.getSelection()?.removeAllRanges();
+      document.getSelection()?.addRange(range);
+      return { state: ed.state, editable: false, hasFocus: () => false, dom };
+    }
+
+    it("shows the comment-only bubble for a selection inside the editor", () => {
+      editor = createTestEditor({ content: DOC });
+      const from = posOf(editor, "plain");
+      select(editor, from, from + 5);
+      expect(
+        shouldShowBubble(readerView(editor, true), root(), false, () => true),
+      ).toBe(true);
+    });
+
+    it("stays hidden without comments, when suppressed, or with the selection elsewhere", () => {
+      editor = createTestEditor({ content: DOC });
+      const from = posOf(editor, "plain");
+      select(editor, from, from + 5);
+      expect(
+        shouldShowBubble(readerView(editor, true), root(), false, () => false),
+      ).toBe(false);
+      expect(
+        shouldShowBubble(readerView(editor, true), root(), true, () => true),
+      ).toBe(false);
+      expect(
+        shouldShowBubble(readerView(editor, false), root(), false, () => true),
+      ).toBe(false);
+    });
+
+    it("asks about comments only for a read-only, non-empty selection", () => {
+      editor = createTestEditor({ content: DOC });
+      let asked = 0;
+      const ask = () => {
+        asked++;
+        return true;
+      };
+      shouldShowBubble(
+        viewFor(editor, { editable: false }),
+        root(),
+        false,
+        ask,
+      );
+      expect(asked).toBe(0); // empty selection
+      const from = posOf(editor, "plain");
+      select(editor, from, from + 5);
+      shouldShowBubble(viewFor(editor), root(), false, ask);
+      expect(asked).toBe(0); // editable
+    });
+  });
+
   it("hides while suppressed", () => {
     editor = createTestEditor({ content: DOC });
     const from = posOf(editor, "plain");

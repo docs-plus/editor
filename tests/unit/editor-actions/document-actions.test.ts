@@ -74,6 +74,12 @@ describe("with the body installed", () => {
     await import("@/lib/editor-actions/document-actions-body");
   });
 
+  it("leaves Links to This Document out of the web build (LK4)", () => {
+    expect(
+      documentActions.some((stub) => stub.id === "document.linksToThis"),
+    ).toBe(false);
+  });
+
   it("offers every action with an icon", () => {
     editor = createTestEditor({ content: doc(p("One")) });
     const ctx = computeContext(editor);

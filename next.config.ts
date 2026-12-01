@@ -52,6 +52,9 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_APP_TARGET: process.env.NEXT_PUBLIC_APP_TARGET ?? "web",
     // Same for Find (P2.11): a build with `0` drops the key listener.
     NEXT_PUBLIC_FIND: process.env.NEXT_PUBLIC_FIND ?? "",
+    // And the pseudo-locales (languages design §3.12): dev and CI only, so
+    // a production build drops their loader, catalogs and formatter.
+    NEXT_PUBLIC_PSEUDO_LOCALES: process.env.NEXT_PUBLIC_PSEUDO_LOCALES ?? "",
     // The desktop product pages (/releases; brand design B6): off until
     // Gate 5, read by both targets (the About pane's "All releases").
     NEXT_PUBLIC_PRODUCT_PAGES: process.env.NEXT_PUBLIC_PRODUCT_PAGES ?? "",
@@ -67,6 +70,9 @@ const nextConfig: NextConfig = {
     // Tablets (M27, `lib/input-modality.ts`): `1` turns on tooltips for a
     // trackpad and shortcut glyphs after a hardware key press on touch.
     NEXT_PUBLIC_TABLET_INPUT: process.env.NEXT_PUBLIC_TABLET_INPUT ?? "",
+    // Comments (P4.10) land dark: a build without `on` drops their mount,
+    // and its chunks, from the editor.
+    NEXT_PUBLIC_COMMENTS: process.env.NEXT_PUBLIC_COMMENTS ?? "",
     // "dev" only for a desktop-target `next dev` over the dev storage host
     // (the `local` project); defined so release builds drop that branch.
     NEXT_PUBLIC_DESKTOP_BRIDGE: process.env.NEXT_PUBLIC_DESKTOP_BRIDGE ?? "",
@@ -74,6 +80,13 @@ const nextConfig: NextConfig = {
     // every inline `=== "1"` check agrees and a build with it off drops
     // the library.
     NEXT_PUBLIC_LIBRARY: process.env.NEXT_PUBLIC_LIBRARY?.trim() ?? "",
+    // My documents' own origin, for "Copy to My documents" (W9): from
+    // LIBRARY_HOST, or set directly (tests); "" while it shares this site's.
+    NEXT_PUBLIC_LIBRARY_ORIGIN:
+      process.env.NEXT_PUBLIC_LIBRARY_ORIGIN?.trim() ||
+      (process.env.LIBRARY_HOST?.trim()
+        ? `https://${process.env.LIBRARY_HOST.trim()}`
+        : ""),
     // The Markdown paste worker's content-hashed URL (scripts/build-workers.ts).
     NEXT_PUBLIC_PASTE_WORKER_URL: workerUrl("markdownPaste"),
   },
@@ -99,6 +112,9 @@ const nextConfig: NextConfig = {
     additionalData: `$touch-organise: ${process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1"};`,
   },
   poweredByHeader: false,
+  // `next dev` only: the web library's cross-origin test serves the
+  // library on 127.0.0.1 beside the sandbox on localhost (W9).
+  allowedDevOrigins: ["127.0.0.1"],
   // cmdk's unused `Command.Dialog` would carry Radix Dialog into the
   // palette chunk (contract A7: palette plus cmdk within 20 KB gz).
   turbopack: {

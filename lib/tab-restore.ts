@@ -1,6 +1,7 @@
 import { trackEvent } from "@/lib/analytics";
 import { announceLater } from "@/lib/announce-later";
 import { MAX_TABS_PER_CLIENT } from "@/lib/constants";
+import { t } from "@/lib/i18n/t-core";
 import type {
   DocumentIndex,
   RestorableEntry,
@@ -25,13 +26,19 @@ export interface TabList {
   activate: (id: string) => void;
 }
 
-function quotedTitle(title: string): string {
-  return `“${title || "Untitled"}”`;
-}
+const titleOf = (tab: RestorableTab): string =>
+  tab.title || t("tabs.untitled", "Untitled");
 
-/** `“Title”` for one tab, `N tabs` for several. */
-function tabsLabel(tabs: readonly RestorableTab[]): string {
-  return tabs.length === 1 ? quotedTitle(tabs[0].title) : `${tabs.length} tabs`;
+/**
+ * One message for a single tab (its title, quoted) and one for several
+ * (the count), so each reads as a whole sentence in every language.
+ */
+function aboutTabs(
+  tabs: readonly RestorableTab[],
+  one: (title: string) => string,
+  many: (count: number) => string,
+): string {
+  return tabs.length === 1 ? one(titleOf(tabs[0])) : many(tabs.length);
 }
 
 /**
@@ -46,19 +53,49 @@ export async function restoreTabs(
   const index = list.index();
   if (!index || entries.length === 0) return;
   const { items } = index.snapshot();
-  const label = tabsLabel(entries);
   const listed = new Set(items.map((item) => item.id));
   const missing = entries.filter((entry) => !listed.has(entry.id));
   if (items.length + missing.length > MAX_TABS_PER_CLIENT) {
+    const max = MAX_TABS_PER_CLIENT;
     announceLater(
-      `Maximum tabs reached (${MAX_TABS_PER_CLIENT}). Close a tab to restore ${label}.`,
+      aboutTabs(
+        entries,
+        (title) =>
+          t(
+            "tabs.restore.fullOne",
+            "Maximum tabs reached ({max}). Close a tab to restore “{title}”.",
+            { max, title },
+          ),
+        (count) =>
+          t(
+            "tabs.restore.fullMany",
+            "Maximum tabs reached ({max}). Close a tab to restore {count} tabs.",
+            { max, count },
+          ),
+      ),
     );
     return;
   }
 
   const results = await index.restore(entries);
   if (!results) {
-    announceLater(`Couldn't restore ${label}. Check your connection.`);
+    announceLater(
+      aboutTabs(
+        entries,
+        (title) =>
+          t(
+            "tabs.restore.failedOne",
+            "Couldn't restore “{title}”. Check your connection.",
+            { title },
+          ),
+        (count) =>
+          t(
+            "tabs.restore.failedMany",
+            "Couldn't restore {count} tabs. Check your connection.",
+            { count },
+          ),
+      ),
+    );
     return;
   }
   if (list.index() !== index) return;
@@ -78,9 +115,21 @@ export async function restoreTabs(
   }
   if (gone.length > 0) {
     announceLater(
-      gone.length === 1
-        ? `${quotedTitle(gone[0].title)} can no longer be restored.`
-        : `${gone.length} tabs can no longer be restored.`,
+      aboutTabs(
+        gone,
+        (title) =>
+          t("tabs.restore.goneOne", "“{title}” can no longer be restored.", {
+            title,
+          }),
+        (count) =>
+          t(
+            "tabs.restore.goneMany",
+            "{count} tabs can no longer be restored.",
+            {
+              count,
+            },
+          ),
+      ),
     );
   }
 }
@@ -92,8 +141,16 @@ export function offerUndo(
 ): void {
   if (closed.length === 0) return;
   const entries = [...closed];
-  announceLater(`Closed ${tabsLabel(entries)}`, {
-    action: { label: "Undo", run: () => void restoreTabs(list, entries) },
+  const message = aboutTabs(
+    entries,
+    (title) => t("tabs.closedOne", "Closed “{title}”", { title }),
+    (count) => t("tabs.closedMany", "Closed {count} tabs", { count }),
+  );
+  announceLater(message, {
+    action: {
+      label: t("tabs.undo", "Undo"),
+      run: () => void restoreTabs(list, entries),
+    },
   });
 }
 
