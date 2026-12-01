@@ -13,10 +13,15 @@ import { createImportConverter } from "@/lib/import/convert-client";
 import { prepareImportImage } from "@/lib/import/image-step";
 import { IMPORT_LIMITS } from "@/lib/import/manifest";
 import type { ImportReport } from "@/lib/import/report";
+import { zipRefusal } from "@/lib/import/zip-source";
 import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { LibraryIndex } from "@/lib/platform/document-index";
 
-import { desktopImportSource, desktopImportTarget } from "./import-host";
+import {
+  desktopImportTarget,
+  openDesktopImportSource,
+  zipOfJob,
+} from "./import-host";
 
 /** How long Move Them to Trash waits for the index to list the import. */
 const LISTED_WAIT_MS = 10_000;
@@ -67,14 +72,24 @@ export function DesktopImport({
   showFolder: (id: string) => void;
   onFinished: (report: ImportReport | null) => void;
 }) {
-  const source = useMemo(() => desktopImportSource(files, job), [files, job]);
   const target = useMemo(
-    () => desktopImportTarget({ files, jobId: job.jobId, index, written }),
-    [files, job.jobId, index, written],
+    () =>
+      desktopImportTarget({
+        files,
+        jobId: job.jobId,
+        index,
+        written,
+        archiveIndex: zipOfJob(job)?.index ?? null,
+      }),
+    [files, job, index, written],
   );
   return (
     <ImportRun
-      source={source}
+      loadSource={() =>
+        openDesktopImportSource(files, job, IMPORT_LIMITS.desktop)
+      }
+      name={job.label ?? job.files[0]?.name ?? "these files"}
+      sourceRefusal={(error) => zipRefusal(error, IMPORT_LIMITS.desktop)}
       target={target}
       createConverter={createImportConverter}
       folderId={folderId}

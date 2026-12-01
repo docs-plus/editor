@@ -679,6 +679,12 @@ export function DesktopShell(props: DesktopShellProps) {
           .then((job) => (job ? runImport(job, folderId) : undefined))
           .catch(() => announce("Couldn't import those files."));
       },
+      importFolder: (folderId) => {
+        void files
+          .pickImportFolder()
+          .then((job) => (job ? runImport(job, folderId) : undefined))
+          .catch(() => announce("Couldn't import that folder."));
+      },
       exportDocument: (id, format) => {
         void withDocument(id, "Export", async (actions, doc, meta) => {
           // Send a copy strips comments unless asked (comments §6.4).
@@ -1343,6 +1349,7 @@ function useNativeMenu(
     quickOpen(): void;
     importFiles(): void;
     openLink(): void;
+    importFolder(): void;
     toggleSidebar(): void;
     versionHistory(): void;
     /** File › Send a Copy ▸ works here (the window has file actions). */
@@ -1360,6 +1367,7 @@ function useNativeMenu(
         quickOpen: () => latest.current.quickOpen(),
         importFiles: () => latest.current.importFiles(),
         openLink: () => latest.current.openLink(),
+        importFolder: () => latest.current.importFolder(),
         toggleSidebar: () => latest.current.toggleSidebar(),
         versionHistory: () => latest.current.versionHistory(),
         // The same path as ⋯ › Send a Copy ▸: the shell's listener acts
@@ -1545,6 +1553,12 @@ function ShellLayout({
   useBackupsPill(chrome);
   useMainNotices(chrome);
 
+  // Into the folder on screen, else the library's top level (P2.8b).
+  const placeFolder =
+    view.kind === "place" && view.place.kind === "folder"
+      ? view.place.id
+      : null;
+
   useNativeMenu(chrome, {
     hasDoc: view.kind === "doc",
     sidebarShown: showSidebar,
@@ -1561,13 +1575,8 @@ function ShellLayout({
     resetPlayground,
     ...templates,
     quickOpen: () => actions.openQuickOpen(),
-    // Into the folder on screen, else the library's top level (P2.8b).
-    importFiles: () =>
-      fileActions?.importFiles?.(
-        view.kind === "place" && view.place.kind === "folder"
-          ? view.place.id
-          : null,
-      ),
+    importFiles: () => fileActions?.importFiles?.(placeFolder),
+    importFolder: () => fileActions?.importFolder?.(placeFolder),
     openLink,
     toggleSidebar,
     versionHistory,

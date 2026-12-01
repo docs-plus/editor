@@ -50,6 +50,12 @@ export interface ImportSource {
   /** The chosen folder's (or zip's) name; null for loose files. */
   label: string | null;
   entries: readonly ManifestEntry[];
+  /** Files the source has, when it listed only some (a folder past the cap). */
+  total?: number;
+  /** `total` is only a lower bound: the listing stopped at a bound. */
+  totalAtLeast?: boolean;
+  /** The app the files came from, for `import_sources` (`obsidian`). */
+  sourceApp?: "file" | "obsidian";
   /** The entry's bytes. Rejects when it can't be read now. */
   read(index: number): Promise<Uint8Array>;
 }
@@ -75,6 +81,7 @@ export type CommitDocument = {
   /** The entry's path in the import, for `import_sources` (LK5). */
   sourcePath: string;
   sourceHash: string;
+  sourceApp: "file" | "obsidian";
 };
 
 export type CommitOutcome = {
@@ -229,7 +236,8 @@ function skippedOf(
   kind: EntryKind,
   docx: boolean,
 ): SkippedFile | null {
-  if (kind === "unsupported")
+  // A zip inside the import: only one level is opened (§4.7).
+  if (kind === "unsupported" || kind === "archive")
     return { path: entry.path, kind, reason: "unsupported", size: entry.size };
   if (kind === "docx" && !docx)
     return { path: entry.path, kind, reason: "docx_off", size: entry.size };
@@ -266,11 +274,14 @@ export async function preflightImport(
     total: 0,
   };
   const { limits } = options;
-  if (source.entries.length > limits.maxEntries) {
+  const listed = Math.max(source.total ?? 0, source.entries.length);
+  const atLeast = source.totalAtLeast === true;
+  if (listed > limits.maxEntries || (atLeast && listed >= limits.maxEntries)) {
     preflight.refused = {
       reason: "too_many_files",
-      count: source.entries.length,
+      count: listed,
       max: limits.maxEntries,
+      ...(atLeast ? { atLeast } : {}),
     };
     return preflight;
   }
@@ -302,6 +313,21 @@ export async function preflightImport(
     preflight.refused = { reason: "too_large", max: limits.maxTotalBytes };
     return preflight;
   }
+  // An export pair (`a.md` beside `a.tinydoc`, as TinyDocy writes them)
+  // imports once, from the `.tinydoc`.
+  const tinydocs = new Set(
+    preflight.documents
+      .filter((doc) => doc.kind === "tinydoc")
+      .map((doc) => doc.entry.path.replace(/\.tinydoc$/i, "").toLowerCase()),
+  );
+  if (tinydocs.size > 0)
+    preflight.documents = preflight.documents.filter(
+      (doc) =>
+        doc.kind !== "markdown" ||
+        !tinydocs.has(
+          doc.entry.path.replace(/\.(md|markdown)$/i, "").toLowerCase(),
+        ),
+    );
   if (preflight.documents.length === 0) {
     preflight.refused = { reason: "nothing" };
     preflight.total = preflight.skipped.length;
@@ -626,6 +652,7 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
         savedAt: draft.savedAt,
         sourcePath: entry.path,
         sourceHash: hash,
+        sourceApp: source.sourceApp ?? "file",
       });
       if (result.outcome === "imported" && result.id) {
         report.imported.push({

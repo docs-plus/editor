@@ -145,7 +145,7 @@ describe("preflight", () => {
         Array.from({ length: 11 }, (_, i) => [`${i}.md`, "x"]),
       ),
     );
-    const limits = { maxEntries: 10, maxTotalBytes: 5 };
+    const limits = { maxEntries: 10, maxTotalBytes: 5, maxArchiveBytes: 5 };
     expect(
       (await preflightImport(many, target().target, { limits, docx: false }))
         .refused,
@@ -167,6 +167,22 @@ describe("preflight", () => {
         )
       ).refused,
     ).toEqual({ reason: "nothing" });
+  });
+
+  test("a folder walk that stopped at a bound is refused as more than the cap", async () => {
+    const src = {
+      ...source({ "a.md": "# A" }),
+      total: 10_000,
+      totalAtLeast: true,
+    };
+    expect(
+      (await preflightImport(src, target().target, desktop)).refused,
+    ).toEqual({
+      reason: "too_many_files",
+      count: 10_000,
+      max: 10_000,
+      atLeast: true,
+    });
   });
 
   test("loose files, ten or fewer, skip the preflight sheet", async () => {

@@ -61,15 +61,28 @@ export function electronFileOpsDeps(
     fs: nodeFileOpsFs,
     baseName: (path) => basename(path),
     dirName: (path) => dirname(path),
-    joinPath: (dir, name) => join(dir, name),
+    joinPath: (...parts) => join(...parts),
     now: () => Date.now(),
-    async pickImportFiles(windowId) {
-      const options: Electron.OpenDialogOptions = {
-        title: "Import",
-        buttonLabel: "Import",
-        properties: ["openFile", "multiSelections"],
-        filters: [{ name: "Documents", extensions: [...IMPORT_EXTENSIONS] }],
-      };
+    async pickImportFiles(windowId, { folder = false } = {}) {
+      // macOS's dialog offers files and folders at once; Windows and Linux
+      // get File › Import Folder… (onboarding §5.1).
+      const options: Electron.OpenDialogOptions = folder
+        ? {
+            title: "Import Folder",
+            buttonLabel: "Import",
+            properties: ["openDirectory"],
+          }
+        : {
+            title: "Import",
+            buttonLabel: "Import",
+            properties:
+              process.platform === "darwin"
+                ? ["openFile", "openDirectory", "multiSelections"]
+                : ["openFile", "multiSelections"],
+            filters: [
+              { name: "Documents", extensions: [...IMPORT_EXTENSIONS] },
+            ],
+          };
       const window = parent(windowId);
       const result = window
         ? await dialog.showOpenDialog(window, options)

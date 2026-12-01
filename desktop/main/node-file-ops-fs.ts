@@ -5,10 +5,19 @@
  */
 import { randomUUID } from "node:crypto";
 import { constants, type Stats } from "node:fs";
-import { lstat, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  open,
+  opendir,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import type { FileOpsFs, FileStat } from "./file-ops";
+import type { DirEntry } from "./folder-walk";
 
 const statOf = (stat: Stats): FileStat => ({
   isFile: stat.isFile(),
@@ -60,6 +69,25 @@ export const nodeFileOpsFs: FileOpsFs = {
       await handle.close().catch(() => undefined);
       throw error;
     }
+  },
+  async readdir(path, max) {
+    // `opendir` reads in batches, so a huge folder is read only to `max`.
+    const dir = await opendir(path);
+    const entries: DirEntry[] = [];
+    try {
+      for await (const entry of dir) {
+        entries.push({
+          name: entry.name,
+          isFile: entry.isFile(),
+          isDirectory: entry.isDirectory(),
+          isSymbolicLink: entry.isSymbolicLink(),
+        });
+        if (entries.length >= max) break;
+      }
+    } finally {
+      await dir.close().catch(() => undefined);
+    }
+    return entries;
   },
   async writeFileAtomic(path, data) {
     const temp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);

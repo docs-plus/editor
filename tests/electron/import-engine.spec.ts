@@ -9,7 +9,16 @@
  * `DESIGN_SHOTS=<dir>` copies each sheet's screenshots there, in light and
  * dark, at desktop width and 390 px.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+
+import { randomBytes } from "node:crypto";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -19,6 +28,7 @@ import {
   type Page,
   test,
 } from "@playwright/test";
+import { strToU8, zipSync } from "fflate";
 
 import { docxFixture } from "../helpers/docx-fixture";
 import { firstPage, type Launched, launch, ROOT } from "./helpers";
@@ -296,4 +306,155 @@ test("a Word file: title, heading, table, footnote and image; its comment is cou
   await expect(editor).toContainText("the link");
   await expect(editor.locator('a[href^="javascript"]')).toHaveCount(0);
   await expect(editor).not.toContainText("A comment");
+});
+
+const tree = (page: Page) => page.getByRole("tree", { name: "Library" });
+
+test("an Obsidian vault folder, a zip, and a zip bomb (IM2)", async () => {
+  current = await launch();
+  const { app } = current;
+  const page = await firstPage(app);
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await expect(files(page)).toBeVisible({ timeout: 60_000 });
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  const base = mkdtempSync(join(tmpdir(), "tinydocy-im2-"));
+  const vault = join(base, "Vault");
+  mkdirSync(join(vault, "Notes"), { recursive: true });
+  mkdirSync(join(vault, "attachments"));
+  mkdirSync(join(vault, ".obsidian"));
+  writeFileSync(join(vault, ".obsidian", "app.json"), "{}");
+  writeFileSync(
+    join(vault, "Home.md"),
+    "# Home\n\nSee [[Ideas]].\n\n![[pic.png]]\n",
+  );
+  writeFileSync(join(vault, "Notes", "Ideas.md"), "# Ideas\n\nA thought.\n");
+  writeFileSync(join(vault, "attachments", "pic.png"), PNG);
+  // A link out of the vault is never followed.
+  const outside = join(base, "secret.md");
+  writeFileSync(outside, "# Secret\n");
+  symlinkSync(outside, join(vault, "Notes", "secret.md"));
+
+  // macOS's Import… dialog answers with the folder itself.
+  await stubOpen(app, [vault]);
+  await importButton(page).click();
+  const preflight = page.getByTestId("import-preflight");
+  await expect(preflight).toBeVisible({ timeout: 20_000 });
+  await expect(preflight).toContainText("Import 3 files from “Vault”?");
+  await expect(preflight).toContainText(
+    "They'll go into a new folder, “Vault”.",
+  );
+  await expect(preflight).toContainText("2 documents");
+  await shots(page, "import-vault-preflight");
+  await preflight.getByRole("button", { name: "Import" }).click();
+  const report = page.getByTestId("import-report");
+  await expect(report).toBeVisible({ timeout: 30_000 });
+  await expect(report).toContainText("Imported 2 of 3 files into “Vault”.");
+  await expect(report).toContainText(
+    "1 link between notes was kept as text, like [[Ideas]].",
+  );
+  await report.getByRole("button", { name: "Show Folder" }).click();
+  await expect(tree(page).getByText("Vault", { exact: true })).toBeVisible();
+  const titles = (await stored(page)).map((d) => d.title);
+  expect(titles).toEqual(expect.arrayContaining(["Home", "Ideas"]));
+  expect(titles).not.toContain("Secret");
+  const home = (await stored(page)).find((d) => d.title === "Home");
+  expect(home?.folderId).toBeTruthy();
+  // Imports stay out of Recent; Show Folder lists the vault's documents.
+  await page
+    .getByRole("grid", { name: "Vault" })
+    .getByRole("gridcell", { name: "Home", exact: true })
+    .click();
+  await expect(page.locator(EDITOR).first().locator("img")).toHaveCount(1, {
+    timeout: 15_000,
+  });
+
+  // A zip of a folder: its contents go into a folder named after it.
+  const zipPath = join(base, "Trip.zip");
+  writeFileSync(
+    zipPath,
+    zipSync({
+      "Trip/Plan.md": strToU8("# Plan\n\nPack light.\n"),
+      "Trip/Day 1.md": strToU8("# Day 1\n\nArrive.\n"),
+    }),
+  );
+  await stubOpen(app, [zipPath]);
+  await importButton(page).click();
+  await expect(preflight).toBeVisible({ timeout: 20_000 });
+  await expect(preflight).toContainText("Import 2 files from “Trip”?");
+  await preflight.getByRole("button", { name: "Import" }).click();
+  await expect(
+    page.getByText("Imported 2 documents into “Trip”.").first(),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(tree(page).getByText("Trip", { exact: true })).toBeVisible();
+
+  // A bomb: refused before anything inflates.
+  const bomb = join(base, "Export.zip");
+  writeFileSync(bomb, zipSync({ "a.md": new Uint8Array(16 * 1024 * 1024) }));
+  const before = (await stored(page)).length;
+  await stubOpen(app, [bomb]);
+  await importButton(page).click();
+  const refused = page.getByTestId("import-refused");
+  await expect(refused).toBeVisible({ timeout: 20_000 });
+  await expect(refused).toContainText("“Export.zip” is too large to import.");
+  await shots(page, "import-zip-refused");
+  await refused.getByRole("button", { name: "OK" }).click();
+  expect((await stored(page)).length).toBe(before);
+});
+
+/** The window with the library, for the zip cap tests. */
+async function openLibraryWindow() {
+  current = await launch();
+  const { app } = current;
+  const page = await firstPage(app);
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await expect(files(page)).toBeVisible({ timeout: 60_000 });
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  return { app, page };
+}
+
+const MiB = 1024 * 1024;
+
+test("a zip over the 200 MiB cap is refused before it is read (IM2)", async () => {
+  const { app, page } = await openLibraryWindow();
+  const base = mkdtempSync(join(tmpdir(), "tinydocy-im2-cap-"));
+  // Main refuses on the file's size alone: a sparse file is enough.
+  const over = join(base, "Huge.zip");
+  writeFileSync(over, "");
+  truncateSync(over, 201 * MiB);
+  await stubOpen(app, [over]);
+  await importButton(page).click();
+  const refused = page.getByTestId("import-refused");
+  await expect(refused).toBeVisible({ timeout: 60_000 });
+  await expect(refused).toContainText("“Huge.zip” is too large to import.");
+  await expect(refused).toContainText("It holds more than 200 MB.");
+});
+
+test("a zip near the 200 MiB cap crosses to the window in one reply (IM2)", async () => {
+  // About 200 MB of random bytes on disk and in memory: Linux runners only.
+  test.skip(process.platform !== "linux", "Linux only: a 190 MB fixture");
+  test.setTimeout(240_000);
+  const { app, page } = await openLibraryWindow();
+  const base = mkdtempSync(join(tmpdir(), "tinydocy-im2-cap-"));
+  // Random bytes don't compress: the zip is about as large as they are,
+  // in pieces under the 64 MiB entry cap.
+  const entries: Parameters<typeof zipSync>[0] = {
+    "Big/note.md": strToU8("# Big note\n\nInside a large zip.\n"),
+  };
+  for (let left = 190 * MiB, i = 0; left > 0; left -= 60 * MiB, i += 1)
+    entries[`Big/blob${i}.bin`] = [
+      new Uint8Array(randomBytes(Math.min(left, 60 * MiB))),
+      { level: 0 },
+    ];
+  const near = join(base, "Big.zip");
+  writeFileSync(near, zipSync(entries));
+  await stubOpen(app, [near]);
+  await importButton(page).click();
+  const preflight = page.getByTestId("import-preflight");
+  await expect(preflight).toBeVisible({ timeout: 120_000 });
+  await preflight.getByRole("button", { name: "Import" }).click();
+  const report = page.getByTestId("import-report");
+  await expect(report).toBeVisible({ timeout: 60_000 });
+  await expect(report).toContainText("Imported 1 of 5 files into “Big”.");
+  await report.getByRole("button", { name: "OK" }).click();
+  expect((await stored(page)).map((d) => d.title)).toContain("Big note");
 });

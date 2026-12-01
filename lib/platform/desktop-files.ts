@@ -24,6 +24,8 @@ export type ExportResult = CallResult<"dialog.export">;
 export interface DesktopFiles {
   /** The native open dialog; null when cancelled. */
   pickImport(): Promise<ImportJob | null>;
+  /** File › Import Folder… (IM2): a folder picker; null when cancelled. */
+  pickImportFolder(): Promise<ImportJob | null>;
   read(jobId: string, index: number): Promise<Uint8Array>;
   commit(
     jobId: string,

@@ -181,6 +181,15 @@ export function buildMenuTemplate(
         ...key("import"),
         enabled: state.canImport === true,
       }),
+      // macOS's Import… dialog takes folders too; the others can't mix
+      // files and folders in one dialog (onboarding §5.1).
+      ...(mac
+        ? []
+        : [
+            item("Import folder…", "importFolder", {
+              enabled: state.canImport === true,
+            }),
+          ]),
       ...(deps.sharing ? [item("Open Link…", "openLink")] : []),
       ...(deps.exportAll
         ? [
