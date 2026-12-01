@@ -36,7 +36,7 @@ import {
 
 /** The engine's `SAFE_ID` (`desktop/storage/engine/library-index.ts`); a test keeps them equal. */
 export const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const HEX32 = /^[0-9a-f]{32}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const MIME = /^[a-z0-9][a-z0-9.+-]{0,63}\/[a-z0-9][a-z0-9.+-]{0,63}$/i;
@@ -205,9 +205,11 @@ const isSafeId = (v: string) => SAFE_ID.test(v);
 const isUuid = (v: string) => UUID.test(v);
 const isLinkKey = (v: string) => HEX32.test(v);
 const isHash = (v: string) => HEX64.test(v);
+/** No lone surrogates: they don't survive a UTF-8 round trip, so the bytes wouldn't either. */
+const wellFormed = (v: string) => v.isWellFormed();
 const isText = (max: number) => (v: string) =>
-  v.length <= max && !CONTROL.test(v);
-const isAny = (max: number) => (v: string) => v.length <= max;
+  v.length <= max && !CONTROL.test(v) && wellFormed(v);
+const isAny = (max: number) => (v: string) => v.length <= max && wellFormed(v);
 const isChoice = isText(MAX_CHOICE_LENGTH);
 
 /**
@@ -252,7 +254,7 @@ function tagEntry(c: Checker, raw: unknown, path: string) {
       o,
       "name",
       path,
-      (v) => v.length > 0 && cleanTagName(v) === v,
+      (v) => v.length > 0 && wellFormed(v) && cleanTagName(v) === v,
     ),
     color: c.choice(o, "color", path, (v) => COLOR.test(v)),
     created_at: c.time(o, "created_at", path),
@@ -443,11 +445,32 @@ function checkDocs(
     c.problem("docs", `id ${id} appears twice`);
   for (const key of duplicates(docs, (d) => d.link_key))
     c.problem("docs", `link_key ${key} appears twice`);
-  for (const file of duplicates(docs, (d) => d.file))
+  // Case- and normalization-insensitive: on macOS and Windows "A.tinydoc"
+  // and "a.tinydoc" (or NFC and NFD spellings) are one file.
+  for (const file of duplicates(docs, (d) =>
+    d.file.normalize("NFC").toLowerCase(),
+  ))
     c.problem("docs", `file ${JSON.stringify(file)} appears twice`);
+  // Desktop's unique index import_sources_root_path: a restore would fail
+  // half-way on a repeated (root_id, relative_path).
+  const sourced = docs.flatMap((d) =>
+    d.import_source?.root_id != null && d.import_source.relative_path != null
+      ? [d.import_source]
+      : [],
+  );
+  for (const key of duplicates(
+    sourced,
+    (s) => `${s.root_id}\u0000${s.relative_path}`,
+  ))
+    c.problem(
+      "docs",
+      `import source ${JSON.stringify(key.replace("\u0000", " "))} appears twice`,
+    );
   docs.forEach((doc, i) => {
     const path = `docs[${i}]`;
     checkTrash(c, doc, path);
+    if (doc.pinned !== (doc.pin_key !== null))
+      c.problem(path, "pinned and pin_key disagree");
     if (doc.folder_id !== null && !folders.has(doc.folder_id))
       c.problem(path, `folder ${doc.folder_id} is not in the file`);
     if (doc.trashed_from !== null && !folders.has(doc.trashed_from))

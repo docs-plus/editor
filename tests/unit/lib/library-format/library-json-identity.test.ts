@@ -219,4 +219,29 @@ describe("library.json identity round trip (LJ1)", () => {
     }
     expect(web.folders.find((f) => f.id === "f1")?.parent_key).toBe("");
   });
+
+  it("turns remote images off for a file from another library", () => {
+    const fixture = richLibraryJson();
+    const view = (tables: ReturnType<typeof desktopTablesFromLibraryJson>) =>
+      tables.docViews.find((row) => row.doc_id === "doc-1")?.remote_images;
+    expect(view(desktopTablesFromLibraryJson(fixture))).toBe(1);
+    expect(
+      view(
+        desktopTablesFromLibraryJson(fixture, {
+          localLibraryId: fixture.library_id,
+        }),
+      ),
+    ).toBe(1);
+    expect(
+      view(
+        desktopTablesFromLibraryJson(fixture, {
+          localLibraryId: "another-library",
+        }),
+      ),
+    ).toBe(0);
+    const web = webStoresFromLibraryJson(fixture, {
+      localLibraryId: "another-library",
+    });
+    expect(web.docViews.every((row) => row.remote_images === false)).toBe(true);
+  });
 });

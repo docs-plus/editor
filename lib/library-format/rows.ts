@@ -51,6 +51,14 @@ export type ToLibraryJsonOptions = {
 export type FromLibraryJsonOptions = {
   /** Tag ids are per library (S8b); a restore mints new ones. */
   mintTagId?: () => string;
+  /**
+   * The restoring library's own `library_id`. A file from another library
+   * (shared with you, or found on a disk) comes in with every document's
+   * remote images off: loading them reveals your IP address to their
+   * hosts, so only you may switch them back on (OF2). A restore of your own
+   * backup keeps the choices. Omitted: the file is trusted as your own.
+   */
+  localLibraryId?: string;
 };
 
 /** `Documents/<id>.tinydoc`, for callers that don't lay out folders. */
@@ -128,11 +136,23 @@ export function libraryJsonFromRows(
  * types. Ids, `link_key` and `lineage` are the file's (a restore into an
  * empty library keeps them, S8c); tags get new ids. Collisions with an
  * existing library are the restore's to resolve.
+ *
+ * For callers that write these rows into a library:
+ * - Write each document's content through the engine's append path (one
+ *   `restore` update), never as raw rows: it sets `size_bytes` and
+ *   `head_seq`, which the rows leave at 0, and enforces the size cap.
+ * - Merge tags with the library's own by `name_key` (`tagNameKey`): a tag
+ *   the library already has keeps its id, and the documents point at it.
  */
 export function rowsFromLibraryJson(
   library: LibraryJson,
-  { mintTagId = () => crypto.randomUUID() }: FromLibraryJsonOptions = {},
+  {
+    mintTagId = () => crypto.randomUUID(),
+    localLibraryId,
+  }: FromLibraryJsonOptions = {},
 ): LibraryRows {
+  const foreign =
+    localLibraryId !== undefined && localLibraryId !== library.library_id;
   const tags = library.tags.map((tag) => ({ id: mintTagId(), ...tag }));
   const tagId = new Map(tags.map((tag) => [tag.name, tag.id]));
   return {
@@ -147,7 +167,15 @@ export function rowsFromLibraryJson(
       }),
     ),
     docViews: library.docs.flatMap((doc) =>
-      doc.view ? [{ doc_id: doc.id, ...doc.view }] : [],
+      doc.view
+        ? [
+            {
+              doc_id: doc.id,
+              ...doc.view,
+              remote_images: foreign ? false : doc.view.remote_images,
+            },
+          ]
+        : [],
     ),
     importSources: library.docs.flatMap((doc) =>
       doc.import_source ? [{ doc_id: doc.id, ...doc.import_source }] : [],

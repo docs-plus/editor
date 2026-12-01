@@ -24,7 +24,9 @@ since the previous tag.
   and per-list caps, every value and reference checked, archive paths
   that can't leave the archive), ignores keys it doesn't know, never
   takes derived or platform-only columns, and refuses a newer `format`
-  as "made with a newer TinyDocy". Each platform reads its rows with one
+  as "made with a newer TinyDocy". A file from another library comes in
+  with remote images off (loading them would reveal your IP address to
+  their hosts). Each platform reads its rows with one
   call (`readLibraryTables` on desktop, `readWebLibraryStores` on the
   web). Nothing calls it yet; no user-visible change.
 - **Tests:** a desktop → web → desktop identity round trip through
