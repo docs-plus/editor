@@ -21,9 +21,9 @@ since the previous tag.
   only while the document has a floated block (`has-floats` on the
   editor root, set by CaretBlockVisible), and nothing changes for
   documents with one. In the desktop app at 8 MiB, the first key in the
-  title drops from 3.7 to 1.2 s and opening from 3.56 to 0.75 s (spike B0's
-  scripts, interleaved with `main`). Editor chunk +135 B gz (ledger line
-  recorded).
+  title drops from 3.7 to 1.2 s and opening from 3.56 to 0.75 s (interleaved runs against `main`:
+  `docs/research/spike-evidence/b0/ld1-interleaved/`, #269). Editor chunk +135 B gz (ledger line
+  recorded; +1,153 B for the four LD1 changes together).
 
 **Deploy:** none.
 
