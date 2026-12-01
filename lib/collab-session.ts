@@ -263,8 +263,12 @@ function retryAfterRefusal(entry: Entry, name: string, reason: string): void {
   }
   entry.retryTimer = setTimeout(() => {
     entry.retryTimer = undefined;
-    if (sessions.get(name) === entry && entry.rejectedReason === null)
-      entry.provider.attach();
+    // Edits made during the wait can run out the offline budget; that
+    // pause lifts only on a sync, so rejoin through it.
+    const paused =
+      entry.rejectedReason !== null &&
+      entry.rejectedReason !== OFFLINE_BUDGET_REASON;
+    if (sessions.get(name) === entry && !paused) entry.provider.attach();
   }, retryableDelayMs(entry.retryTries));
 }
 
