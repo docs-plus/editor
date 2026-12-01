@@ -9,6 +9,21 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Document links: LK2 meets LK4 in the desktop window
+
+#### Added
+
+- **The desktop link host gets LK4's card wiring:** `peek`
+  (`index.linkPeek`, a closed document's snippet and heading), the card's
+  Restore and `openSheet` (the phone sheet on a long-press), next to LK2's
+  picker, `[[`, chips and Back.
+- **Turn into Chip / Turn into Link** sit in the link card's ⋯ menu and the
+  phone sheet's edits group, before Use Current Title (search-linking
+  §4.2a, §4.5a). A chip's card has no Use Current Title (it shows the live
+  title) and its Remove Link leaves the label as text.
+
+**Deploy:** none.
+
 ### Smart chips: chip colour (LK2 part 2, chips 3 of 3)
 
 #### Added
