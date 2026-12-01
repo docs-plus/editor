@@ -118,6 +118,8 @@ export type MirrorOptions = {
 
 /** Held documents move to `Deleted/` after this many stable passes. */
 export const HELD_RELEASE_PASSES = 3;
+/** …and only once they have been held this long. */
+export const HELD_RELEASE_MS = 24 * 60 * 60 * 1000;
 
 export type MirrorResult =
   | {
@@ -418,13 +420,22 @@ export async function runMirror(
         else if (entry.held === undefined) {
           if (braked) {
             entry.held = 1;
+            entry.heldSince = deps.now();
             unsaved += 1;
           } else toMove.push([id, entry]);
         } else if (live.size > 0 && !braked) {
-          // Stable: nothing more went missing this pass.
+          // Stable: nothing more went missing this pass. Released only
+          // after a few such passes *and* a day, so Back up now pressed
+          // three times can't release them; sooner is Settings' button.
           entry.held += 1;
           unsaved += 1;
-          if (entry.held > HELD_RELEASE_PASSES) toMove.push([id, entry]);
+          const since = entry.heldSince ?? deps.now();
+          entry.heldSince = since;
+          if (
+            entry.held > HELD_RELEASE_PASSES &&
+            deps.now() - since >= HELD_RELEASE_MS
+          )
+            toMove.push([id, entry]);
         }
       }
       for (const [id, entry] of toMove) {
