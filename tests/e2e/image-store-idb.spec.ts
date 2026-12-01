@@ -115,8 +115,9 @@ test.describe("image store, web adapter (real IndexedDB)", () => {
       count: 0,
       bytes: 0,
     });
-    // A small image still fits: the failed write left nothing behind.
-    const small = await page.evaluate(() => window.__blobs.put(16));
-    expect(small.ok).toBe(true);
+    // Nothing was left behind: no reference row either. (A second write
+    // isn't a check: on Linux, Chromium keeps counting the aborted write
+    // against the override, so even a tiny put can be refused there.)
+    expect(await page.evaluate(() => window.__blobs.rows())).toEqual([]);
   });
 });
