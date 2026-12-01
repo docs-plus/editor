@@ -208,12 +208,15 @@ export type CommentRepair = {
 /**
  * The backstop behind the validator, which does not rely on predicting
  * where Yjs puts a struct: after every transaction that changes the map,
- * each changed value is checked as stored ({@link storedValueProblem}). A
- * value that fails is replaced by the value it overwrote when that one was
- * valid (a forged overwrite of someone's head or message), else deleted,
- * in one transaction under {@link COMMENT_VALUE_SWEEP_ORIGIN}. Only the
- * changed keys are read, and the observer runs only when the map changes,
- * so a keystroke costs nothing. Returns the unsubscribe.
+ * each changed value is checked as stored ({@link storedValueProblem})
+ * against the last value the server accepted for that key, which this
+ * keeps itself (references to the map's own values, no copies): the
+ * event's old value can't be trusted, since a forged struct can make Yjs
+ * report an "add" over a live key. A value that fails is replaced by that
+ * last accepted value, else deleted, in one transaction under
+ * {@link COMMENT_VALUE_SWEEP_ORIGIN}. Only the changed keys are read, and
+ * the observer runs only when the map changes, so a keystroke costs
+ * nothing. Returns the unsubscribe.
  */
 export function watchCommentValues(
   map: Y.Map<unknown>,
@@ -221,24 +224,33 @@ export function watchCommentValues(
   options: { now?: () => number; limits?: CommentLimits } = {},
 ): () => void {
   const clock = options.now ?? Date.now;
+  const limits = options.limits ?? SERVER_LIMITS;
+  /** The last value accepted per key (valid at attach, or since). */
+  const accepted = new Map<string, unknown>();
+  for (const key of map._map.keys())
+    if (
+      storedValueProblem(map, key, undefined, { now: clock(), limits }) === null
+    )
+      accepted.set(key, liveValue(map, key));
   const observer = (event: Y.YMapEvent<unknown>) => {
-    if (event.transaction.origin === COMMENT_VALUE_SWEEP_ORIGIN) return;
-    const check = { now: clock(), limits: options.limits };
+    const repairing = event.transaction.origin === COMMENT_VALUE_SWEEP_ORIGIN;
+    const check = { now: clock(), limits };
     const repairs: { key: string; restore: unknown; reason: string }[] = [];
-    for (const [key, change] of event.changes.keys) {
-      if (change.action === "delete") continue;
-      const previous = change.action === "update" ? change.oldValue : undefined;
+    for (const key of event.keysChanged) {
+      const value = liveValue(map, key);
+      if (repairing || (value === undefined && holdsPlainValue(map, key))) {
+        // Our own repair, or a deletion: take the map as it now is.
+        if (value === undefined) accepted.delete(key);
+        else accepted.set(key, value);
+        continue;
+      }
+      const previous = accepted.get(key);
       const reason = storedValueProblem(map, key, previous, check);
-      if (!reason) continue;
-      // The value it overwrote, if that one was valid on its own.
-      const restorable =
-        previous !== undefined &&
-        isPlainRecord(previous) &&
-        checkEntry(key, previous, {
-          limits: options.limits ?? SERVER_LIMITS,
-          now: check.now,
-        }) === null;
-      repairs.push({ key, restore: restorable ? previous : undefined, reason });
+      if (!reason) {
+        accepted.set(key, value);
+        continue;
+      }
+      repairs.push({ key, restore: previous, reason });
     }
     if (repairs.length === 0) return;
     map.doc?.transact(() => {

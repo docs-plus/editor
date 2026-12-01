@@ -14,7 +14,9 @@ import { readThreads } from "@/lib/comments/threads";
 import {
   COMMENT_VALUE_SWEEP_ORIGIN,
   type CommentsMode,
+  type CommentTally,
   checkCommentUpdate,
+  findInvalidKeys,
   findOrphanKeys,
   findStrayValueKeys,
   parseCommentsMode,
@@ -1616,5 +1618,286 @@ describe("repeated client blocks (§7.1, §7.3)", () => {
     ).toEqual([]);
     const state = Y.encodeStateAsUpdate(client);
     expect(verdict(state, server)).toBe("ok");
+  });
+});
+
+/**
+ * The post-apply backstop on its own: each historic probe is applied with
+ * Y.applyUpdate straight onto a server document the guard has loaded, so
+ * the pre-check never runs. Whatever the resolver would have missed, the
+ * forged value must be gone (or the original back) and the counts right.
+ */
+describe("post-apply backstop without the pre-check (§7.3)", () => {
+  const V = 1001;
+  const ATK = 4004;
+  const B = 2002;
+  const Z = 3003;
+
+  async function loaded(seed: (doc: Y.Doc) => void) {
+    const guard = new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+      comments: "on",
+      now: () => NOW,
+    });
+    const server = new Y.Doc();
+    server.clientID = 8;
+    const paragraph = new Y.XmlElement("paragraph");
+    paragraph.insert(0, [new Y.XmlText("some text to quote")]);
+    server.getXmlFragment("default").insert(0, [paragraph]);
+    seed(server);
+    server.clientID = 9;
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    await guard.afterLoadDocument({
+      document: server,
+      documentName: SHARE,
+    } as unknown as Parameters<DocumentGuard["afterLoadDocument"]>[0]);
+    /** The guard's own counts for this document. */
+    const tally = () =>
+      (
+        guard as unknown as {
+          commentTallies: Map<string, { tally: CommentTally }>;
+        }
+      ).commentTallies.get(SHARE)?.tally;
+    const events = () =>
+      warn.mock.calls.map((call) => JSON.parse(String(call[0])));
+    return { server, tally, events, done: () => warn.mockRestore() };
+  }
+
+  /** The guard's counts equal a recount, and every value is valid. */
+  function consistent(server: Y.Doc, tally: CommentTally | undefined) {
+    const map = comments(server);
+    expect(tally).toEqual(tallyComments(map));
+    expect(findInvalidKeys(map, { now: NOW })).toEqual([]);
+  }
+
+  const victimHead = (doc: Y.Doc) => {
+    doc.clientID = V;
+    comments(doc).set(`t:${T1}`, head());
+  };
+
+  it("restores a head overwritten through a forged duplicate parent", async () => {
+    const { server, tally, events, done } = await loaded(victimHead);
+    try {
+      const forged = new Y.Doc();
+      forged.clientID = Z;
+      const nested = new Y.Map<unknown>();
+      forged.getMap("anything").set("k", nested);
+      forged.clientID = V;
+      nested.set("x", "y");
+      const z = new Y.Doc();
+      z.clientID = Z;
+      z.getMap("anything").set("k", 1);
+      const forgedV0 = Y.encodeStateAsUpdate(forged, Y.encodeStateVector(z));
+      const writer = new Y.Doc();
+      Y.applyUpdate(writer, Y.encodeStateAsUpdate(server));
+      writer.clientID = B;
+      const overwrite = updateOf(writer, () =>
+        comments(writer).set(`t:${T1}`, { evil: "x".repeat(200_000) }),
+      );
+      Y.applyUpdate(server, Y.mergeUpdates([forgedV0, overwrite]));
+      expect(comments(server).get(`t:${T1}`)).toEqual(head());
+      consistent(server, tally());
+      expect(events().at(-1)).toMatchObject({
+        event: "comments_post_apply_repair",
+        restored: 1,
+      });
+    } finally {
+      done();
+    }
+  });
+
+  it("restores a head forged through a repeated client block", async () => {
+    const { server, tally, done } = await loaded((doc) => {
+      doc.clientID = 7;
+      doc.getXmlFragment("default").insert(1, [new Y.XmlElement("paragraph")]);
+      victimHead(doc);
+    });
+    try {
+      const victim = (comments(server)._map.get(`t:${T1}`) as Y.Item).id;
+      const encoder = encoding.createEncoder();
+      encoding.writeVarUint(encoder, 2);
+      for (const block of [0, 1]) {
+        encoding.writeVarUint(encoder, 2);
+        encoding.writeVarUint(encoder, ATK);
+        encoding.writeVarUint(encoder, 0);
+        if (block === 0)
+          for (let n = 0; n < 2; n++) {
+            encoding.writeUint8(encoder, 7);
+            encoding.writeVarUint(encoder, 0);
+            encoding.writeVarUint(encoder, 7);
+            encoding.writeVarUint(encoder, 0);
+            encoding.writeVarUint(encoder, 3);
+            encoding.writeVarString(encoder, "paragraph");
+          }
+        else {
+          encoding.writeUint8(encoder, 1 | 128);
+          encoding.writeVarUint(encoder, victim.client);
+          encoding.writeVarUint(encoder, victim.clock);
+          encoding.writeVarUint(encoder, 1);
+          encoding.writeUint8(encoder, 8 | 128);
+          encoding.writeVarUint(encoder, ATK);
+          encoding.writeVarUint(encoder, 0);
+          encoding.writeVarUint(encoder, 1);
+          encoding.writeAny(encoder, {
+            ...head(),
+            q: "forged",
+            junk: "x".repeat(100_000),
+          });
+        }
+      }
+      encoding.writeVarUint(encoder, 0);
+      Y.applyUpdate(server, encoding.toUint8Array(encoder));
+      expect(comments(server).get(`t:${T1}`)).toEqual(head());
+      consistent(server, tally());
+    } finally {
+      done();
+    }
+  });
+
+  it("restores a head under a partly duplicate struct", async () => {
+    const { server, tally, done } = await loaded((doc) => {
+      victimHead(doc);
+      doc.clientID = ATK;
+      doc.getMap("scratch").set("k", "honest");
+    });
+    try {
+      const encoder = encoding.createEncoder();
+      encoding.writeVarUint(encoder, 1);
+      encoding.writeVarUint(encoder, 1);
+      encoding.writeVarUint(encoder, ATK);
+      encoding.writeVarUint(encoder, 0);
+      encoding.writeUint8(encoder, 8 | 32);
+      encoding.writeVarUint(encoder, 1);
+      encoding.writeVarString(encoder, "comments");
+      encoding.writeVarString(encoder, `t:${T1}`);
+      encoding.writeVarUint(encoder, 2);
+      encoding.writeAny(encoder, "junk");
+      encoding.writeAny(encoder, { evil: "x".repeat(200_000) });
+      encoding.writeVarUint(encoder, 0);
+      Y.applyUpdate(server, encoding.toUint8Array(encoder));
+      expect(comments(server).get(`t:${T1}`)).toEqual(head());
+      consistent(server, tally());
+    } finally {
+      done();
+    }
+  });
+
+  it("removes a forged value released after a clock gap", async () => {
+    const { server, tally, done } = await loaded(() => {});
+    try {
+      const honest = new Y.Doc();
+      Y.applyUpdate(honest, Y.encodeStateAsUpdate(server));
+      honest.clientID = V;
+      const before = Y.encodeStateVector(honest);
+      honest
+        .getXmlFragment("default")
+        .insert(1, [new Y.XmlElement("paragraph")]);
+      comments(honest).set(`t:${T1}`, head());
+      const honestUpdate = Y.encodeStateAsUpdate(honest, before);
+      const writer = new Y.Doc();
+      Y.applyUpdate(writer, Y.encodeStateAsUpdate(honest));
+      writer.clientID = B;
+      const forged = updateOf(writer, () =>
+        comments(writer).set(`t:${T1}`, {
+          ...head(),
+          au: { ...ALICE, id: "E".repeat(22) },
+          junk: "x".repeat(200_000),
+        }),
+      );
+      // The forged overwrite waits pending; the honest head releases it.
+      Y.applyUpdate(server, forged);
+      Y.applyUpdate(server, honestUpdate);
+      const value = comments(server).get(`t:${T1}`) as
+        | Record<string, unknown>
+        | undefined;
+      expect(value === undefined || !("junk" in value)).toBe(true);
+      consistent(server, tally());
+    } finally {
+      done();
+    }
+  });
+
+  it("restores a head or message another author overwrote, and keeps honest writes", async () => {
+    const { server, tally, events, done } = await loaded((doc) => {
+      doc.clientID = V;
+      writeThread(doc);
+    });
+    try {
+      const attacker = new Y.Doc();
+      Y.applyUpdate(attacker, Y.encodeStateAsUpdate(server));
+      const mallory = { ...ALICE, id: "E".repeat(22), n: "Mallory" };
+      for (const write of [
+        () => comments(attacker).set(`t:${T1}`, head({ au: mallory })),
+        () =>
+          comments(attacker).set(
+            `m:${T1}:${T1}`,
+            message({ au: mallory, b: "forged" }),
+          ),
+        () => comments(attacker).set(`m:${T1}:${T1}`, message({ c: NOW - 1 })),
+      ]) {
+        Y.applyUpdate(server, updateOf(attacker, write));
+        Y.applyUpdate(attacker, Y.encodeStateAsUpdate(server));
+      }
+      expect(comments(server).get(`t:${T1}`)).toEqual(head());
+      expect(comments(server).get(`m:${T1}:${T1}`)).toEqual(message());
+      consistent(server, tally());
+      const repairs = events().filter(
+        (event) => event.event === "comments_post_apply_repair",
+      );
+      // Rate-limited: one line per document per window, the rest held.
+      expect(repairs).toHaveLength(1);
+
+      // Honest writes never trigger a repair.
+      const before = events().length;
+      const honest = new Y.Doc();
+      Y.applyUpdate(honest, Y.encodeStateAsUpdate(server));
+      for (const write of [
+        () => comments(honest).set(`m:${T1}:${M1}`, message({ au: BOB })),
+        () =>
+          comments(honest).set(
+            `m:${T1}:${M1}`,
+            message({ au: BOB, b: "Edited", ed: NOW }),
+          ),
+        () => comments(honest).set(`s:${T1}`, { r: true, at: NOW, by: BOB }),
+        () => comments(honest).set(`a:${T1}`, anchors(honest)),
+        () =>
+          comments(honest).set(`m:${T1}:${M1}`, { au: BOB, c: NOW, del: true }),
+        () => comments(honest).delete(`t:${T1}`),
+        () => comments(honest).set(`t:${T1}`, head()),
+      ])
+        Y.applyUpdate(server, updateOf(honest, write));
+      expect(events().length).toBe(before);
+      expect(comments(server).get(`t:${T1}`)).toEqual(head());
+      consistent(server, tally());
+    } finally {
+      done();
+    }
+  });
+
+  it("keeps the caps right when a forged value slipped in", async () => {
+    const { server, tally, done } = await loaded((doc) => {
+      doc.clientID = V;
+      for (let n = 0; n < 5; n++)
+        writeThread(doc, `${String(n).padStart(21, "0")}c`);
+    });
+    try {
+      const attacker = new Y.Doc();
+      Y.applyUpdate(attacker, Y.encodeStateAsUpdate(server));
+      // Forty forged heads and huge values in one update: all removed.
+      Y.applyUpdate(
+        server,
+        updateOf(attacker, () => {
+          for (let n = 0; n < 40; n++)
+            comments(attacker).set(`t:${String(n).padStart(21, "0")}f`, {
+              evil: "x".repeat(10_000),
+            });
+        }),
+      );
+      expect(tally()).toMatchObject({ threads: 5, messages: 5 });
+      consistent(server, tally());
+    } finally {
+      done();
+    }
   });
 });
