@@ -18,7 +18,8 @@
  * stays near the largest document; a cancel aborts the sink and records
  * nothing.
  *
- * On success, in one transaction: `meta.last_full_export_at` (the reminder
+ * On success, in one transaction (a failure there leaves the saved zip and
+ * reports `recorded: false`): `meta.last_full_export_at` (the reminder
  * clock, §6.2; a snooze ends) and each exported document's `exported_at`,
  * both set to when the export **started** reading, as `recordFullExport`.
  * Never in the zip (D5): share secrets, the backup-folder handle,
@@ -72,6 +73,11 @@ export type ExportResult = {
   imagesMissing: number;
   /** Documents open in other tabs that didn't answer the save request. */
   fromLastSave: number;
+  /**
+   * The zip was saved but the library couldn't record it (storage full):
+   * the reminder clock and `exported_at` didn't move.
+   */
+  recorded: boolean;
 };
 
 export type ExportAllOptions = {
@@ -104,6 +110,10 @@ export function exportDoneText(result: ExportResult): string {
   } else if (result.fromLastSave > 1) {
     text += ` ${result.fromLastSave} documents open in other tabs were exported from their last save.`;
   }
+  // Proposed copy (not in §6.1): owner to confirm.
+  if (!result.recorded)
+    text +=
+      " This browser couldn’t note the backup, so a reminder may still show.";
   return text;
 }
 
@@ -271,6 +281,7 @@ export async function exportAll(
     images: 0,
     imagesMissing: 0,
     fromLastSave,
+    recorded: true,
   };
   const total = stores.docs.length;
   const exportedIds: string[] = [];
@@ -343,6 +354,12 @@ export async function exportAll(
     await writer.abort(error);
     throw error;
   }
-  await markExported(library, exportedIds, exportedAt);
+  // The zip is saved: a library that can't record it (storage full) says
+  // so in the result, never as a failed export.
+  try {
+    await markExported(library, exportedIds, exportedAt);
+  } catch {
+    result.recorded = false;
+  }
   return result;
 }
