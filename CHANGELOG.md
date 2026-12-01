@@ -32,8 +32,12 @@ since the previous tag.
     A document holds at most 32 MB of inline images; past it an image is
     left out with a line saying so.
   - **Bounded:** the worker refuses a file whose HTML (2 MB), draft (8 MB)
-    or reference-link expansion would pass its cap, and builds the
-    document state itself; the preflight's image scan is linear.
+    or reference-link expansion would pass its cap, or one of whose HTML
+    fragments would take the window more than one short task (512 KB,
+    16,000 tags and attributes, 64 levels), and builds the document state
+    itself. The window yields between fragments (longest task at the caps:
+    84 ms). The preflight's image scan and the Markdown pre-pass are
+    linear, and three files in a row that take too long stop the import.
     Imported documents don't fill Recent, and a long import's job doesn't
     expire while it is read.
   - **Progress and Cancel**: a sticky pill with a progress bar. Cancel
