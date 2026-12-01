@@ -202,8 +202,10 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   +275 B (398,371 → 398,646 B on main at f3f33b1, clean builds).
  * - LD1 first-key restyle (`has-floats` root class, CaretBlockVisible):
  *   +135 B (398,371 → 398,506 B on main at f3f33b1, clean builds).
+ * - LD1 outline lookup (one pass over the editor's children):
+ *   +85 B (398,371 → 398,456 B on main at f3f33b1, clean builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 9_863;
+export const EDITOR_CHUNK_LEDGER_BYTES = 9_948;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
