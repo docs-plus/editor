@@ -326,6 +326,11 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
       "inline HTML tags in 3,900 list items (under the runs cap)",
       () => `**b**\n\n${"- <b><b><b><b>\n".repeat(3_900)}`,
     ],
+    // Comments and declarations are HTML tokens too (177–227 ms here).
+    [
+      "HTML comments in 3,300 list items",
+      () => `<u>x</u>\n\n${"- x<!--><!--><!-->\n".repeat(3_300)}`,
+    ],
     // Over the cap only through its local part's charge.
     [
       "an 8,000-character email local part",
@@ -467,6 +472,10 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     expect(markdownParseCost(parser(), "a < b, 1 <2 and c>d")).toBeLessThan(
       MARKDOWN_PASTE_TAG_COST,
     );
+    // Comments, declarations and processing instructions too.
+    expect(
+      markdownParseCost(parser(), "a <!--> b <!a > c <?x?> d"),
+    ).toBeGreaterThanOrEqual(3 * MARKDOWN_PASTE_TAG_COST);
   });
 
   it("keeps long paragraphs with code spans (the specs' shape)", () => {

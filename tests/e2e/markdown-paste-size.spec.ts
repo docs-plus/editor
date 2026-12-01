@@ -14,6 +14,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 import {
   MARKDOWN_PASTE_MAX_COST,
+  MARKDOWN_PASTE_MAX_HTML_TOKENS,
   MARKDOWN_PASTE_TAG_COST,
 } from "@/lib/markdown/parse";
 import { budget } from "@/tests/helpers/time-budget";
@@ -226,21 +227,33 @@ test.describe("Markdown paste off the main thread", () => {
     await open(page);
     const items = (n: number) =>
       `<u>x</u>\n\n${"- <span><span><span><span>\n".repeat(n)}`;
-    // Just under the cap (the tags' `<` and `>` are delimiters too, about
-    // 4% more): converted on the main thread, in time.
-    const fits = Math.floor(
-      (0.95 * MARKDOWN_PASTE_MAX_COST) / MARKDOWN_PASTE_TAG_COST / 4,
+    // Just under both caps: the cost (the tags' `<` and `>` are delimiters
+    // too, about 4% more) and the worker's exact count of HTML tokens.
+    const fits = Math.min(
+      Math.floor(
+        (0.95 * MARKDOWN_PASTE_MAX_COST) / MARKDOWN_PASTE_TAG_COST / 4,
+      ),
+      Math.floor(MARKDOWN_PASTE_MAX_HTML_TOKENS / 4),
     );
     const { replayMs } = await paste(page, items(fits));
     expect(replayMs, `${fits * 4} tags`).toBeGreaterThan(0);
-    // The replay is the parse (about 22 ms) plus inserting the items (65–74
-    // ms in all on an Apple M5 Max), under the landing budgets above.
+    // The replay is the parse plus inserting the items (30–74 ms for 339
+    // items on an Apple M5 Max), under the landing budgets above.
     expect(replayMs, `${fits * 4} tags`).toBeLessThan(budget(150));
     expect(await bodyTypes(page)).toContain("bulletList");
     // Over it, plain text: no main-thread parse.
     await reset(page);
     await paste(page, items(4 * fits));
     expect(await bodyTypes(page)).not.toContain("bulletList");
+    // Comments are HTML tokens too: 9,900 `<!-->` (charged) and 1,200
+    // (under the cost cap, over the worker's exact count) both land plain.
+    for (const lines of [3_300, 400]) {
+      await reset(page);
+      await paste(page, `<u>x</u>\n\n${"- x<!--><!--><!-->\n".repeat(lines)}`);
+      expect(await bodyTypes(page), `${lines * 3} comments`).not.toContain(
+        "bulletList",
+      );
+    }
   });
 
   test("ordinary Markdown converts, as one undo step", async ({ page }) => {
