@@ -45,8 +45,10 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * 602 B (#225), the paste rule refactor's 3 B (#226), « » by script's
  * 218 B, the RTL heading grip's 6 B, M19's 21 B over its line, the
  * P4.3 share view's 2,105 B, P4.6's 421 B, P4.7's 6 B and M22's touch
- * organise 922 B; if spike M18 confirms it, this becomes 9,501 B with
- * no further approval. P4.10's
+ * organise 922 B, then wave 3 batch D's measured 1,438 B (its PRs'
+ * lines below sum to 3,143 B; see the `integrate/wave3-d` reconciliation
+ * line) for 10,859 B; if spike M18 confirms it, this becomes 10,939 B
+ * with no further approval. P4.10's
  * 420 B line (in the details spec) is spent by the PR that turns comments
  * on (`NEXT_PUBLIC_COMMENTS=on`): a build without the flag drops the
  * mount, so P4.10 itself adds only its 18 B line below.
@@ -278,8 +280,20 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   continue chip's, status strip's and image states' `core` messages add
  *   bytes, and the shared chunk that joined the group with L2a leaves it
  *   again. Clean builds +22,521 → +21,590 B (feat/l2-editor).
+ * - integrate/wave3-d reconciliation: −1,705 B. Batch D's lines above,
+ *   each measured on its own branch against `f3f33b1`, sum to 3,143 B
+ *   (9,421 → 12,564 B), but the merged batch measures +1,438 B over
+ *   `main` at f741112 (clean builds: +23,335 → +24,773 B, 401,223 →
+ *   402,661 B gz), so the ledger takes 9,421 + 1,438 = 10,859 B. Of the
+ *   difference, 841 B is L2: the sweep nets +797 B once L2b's −931 B
+ *   chunk-boundary give-back lands, against L2a's 1,638 B line. The other
+ *   864 B is lines that don't add up when stacked: each PR's A/B counted
+ *   the same Turbopack chunk boundaries and renamed loader entries (LD1's
+ *   four lines, comments part 3, the chips) on its own branch. Included:
+ *   this branch's i18n follow-up (strings other tracks added in swept
+ *   folders, moved into `t()`).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 12_564;
+export const EDITOR_CHUNK_LEDGER_BYTES = 10_859;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
