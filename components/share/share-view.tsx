@@ -247,6 +247,11 @@ export function ShareView({ link }: { link: JoinLink }) {
         onAssetAvailable: retries.available,
         onSynced: retries.reconnected,
       });
+      // The share ended: no more retries, but cached images still show.
+      const ended = share;
+      ended.subscribe(() => {
+        if (ended.getConnection().kind === "ended") retries.stop();
+      });
       setPhase({
         kind: "ready",
         share,

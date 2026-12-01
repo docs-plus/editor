@@ -14,6 +14,8 @@ import type {
   ShareBlobStore,
 } from "@/lib/platform/web/share-blob-store";
 import {
+  FETCHED_TTL_MS,
+  MAX_FETCHED,
   outcomeOf,
   withShareRetries,
 } from "@/lib/platform/web/share-image-retries";
@@ -36,6 +38,7 @@ function fakeClock() {
         timers = timers.filter((t) => t !== timer);
       };
     },
+    pending: () => timers.length,
     async advance(ms: number) {
       now += ms;
       const due = timers.filter((t) => t.at <= now);
@@ -134,5 +137,57 @@ describe("withShareRetries", () => {
     expect(outcomeOf("invalid")).toBe("invalid");
     expect(outcomeOf("rate_limited")).toBe("rate_limited");
     expect(outcomeOf(null)).toBe("offline");
+  });
+
+  test("destroy and stop clear the retry timer; after stop images load once, from the cache", async () => {
+    const clock = fakeClock();
+    const { store, answers, gets } = fakeStore();
+    const images = withShareRetries(store, DOC, clock);
+    await images.store.get(A);
+    expect(clock.pending()).toBe(1);
+    images.destroy();
+    expect(clock.pending()).toBe(0);
+    await clock.advance(RETRY_FIRST_MS);
+    expect(gets).toEqual([A]);
+
+    const ended = withShareRetries(store, DOC, clock);
+    await ended.store.get(B);
+    expect(clock.pending()).toBe(1);
+    ended.stop();
+    expect(clock.pending()).toBe(0);
+    // A cached image still shows: one direct ask, no retry scheduled.
+    const png = new Blob([new Uint8Array([2])], { type: "image/png" });
+    answers.set(A, png);
+    expect(await ended.store.get(A)).toBe(png);
+    expect(clock.pending()).toBe(0);
+  });
+
+  test("fetched bytes nobody takes are dropped after a minute, and at most 16 wait", async () => {
+    const clock = fakeClock();
+    const { store, answers, gets } = fakeStore();
+    const images = withShareRetries(store, DOC, clock);
+    const png = new Blob([new Uint8Array([3])], { type: "image/png" });
+    answers.set(A, png);
+    images.live.prefetch(DOC, [A]);
+    await flush();
+    expect(gets).toEqual([A]);
+    await clock.advance(FETCHED_TTL_MS);
+    // Gone: the next view asks again.
+    expect(await images.store.get(A)).toBe(png);
+    expect(gets).toEqual([A, A]);
+
+    const many = Array.from(
+      { length: MAX_FETCHED + 4 },
+      (_, i) => i.toString(16).padStart(64, "1") as AssetHex,
+    );
+    for (const hex of many) answers.set(hex, png);
+    images.live.prefetch(DOC, many);
+    await flush();
+    gets.length = 0;
+    // The oldest four were dropped; the newest wait to be taken.
+    for (const hex of many.slice(0, 4)) await images.store.get(hex);
+    for (const hex of many.slice(4)) await images.store.get(hex);
+    expect(gets).toEqual(many.slice(0, 4));
+    images.destroy();
   });
 });

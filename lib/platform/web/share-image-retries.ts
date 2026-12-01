@@ -12,7 +12,12 @@
  *   labels, removed and ended are errors.
  * - Bytes a retry fetched are handed to the next `get` for that image
  *   once, so the view's refresh never downloads it twice, even with the
- *   cache off.
+ *   cache off. Untaken bytes (the image left the document meanwhile) are
+ *   dropped after {@link FETCHED_TTL_MS}, and at most
+ *   {@link MAX_FETCHED} are held.
+ * - When the share ends, `stop` ends the retries only: each image is then
+ *   asked for once, so cached ones still show (an owner decision, P4.3)
+ *   and the rest read as ended.
  *
  * The share's token never comes here: the store reads it per request and
  * sends it only in `Authorization`.
@@ -53,8 +58,15 @@ export type ShareImages = {
   available(hex: AssetHex): void;
   /** The view synced again: retry what still waits. */
   reconnected(): void;
+  /** The share ended: no more retries; images still load from the cache. */
+  stop(): void;
   destroy(): void;
 };
+
+/** How long fetched bytes wait for their view to take them. */
+export const FETCHED_TTL_MS = 60_000;
+/** At most this many fetched images wait at once. */
+export const MAX_FETCHED = 16;
 
 const defaultClock: LiveAssetsClock = {
   now: () => Date.now(),
@@ -70,14 +82,31 @@ export function withShareRetries(
   clock: LiveAssetsClock = defaultClock,
 ): ShareImages {
   /** Bytes a retry fetched, for the next `get` of that image. */
-  const fetched = new Map<AssetHex, Blob>();
+  const fetched = new Map<AssetHex, { blob: Blob; expire: () => void }>();
+  let stopped = false;
+  const drop = (hex: AssetHex) => {
+    fetched.get(hex)?.expire();
+    fetched.delete(hex);
+  };
+  const hold = (hex: AssetHex, blob: Blob) => {
+    drop(hex);
+    // Oldest first: a Map keeps insertion order.
+    while (fetched.size >= MAX_FETCHED) {
+      const oldest = fetched.keys().next().value as AssetHex;
+      drop(oldest);
+    }
+    fetched.set(hex, {
+      blob,
+      expire: clock.setTimer(FETCHED_TTL_MS, () => fetched.delete(hex)),
+    });
+  };
   const live = createLiveAssets({
     fetch: async (_docId, hexes) =>
       Promise.all(
         hexes.map(async (hex) => {
           const blob = await store.get(hex);
           if (blob) {
-            fetched.set(hex, blob);
+            hold(hex, blob);
             return { hex, outcome: "stored" as const };
           }
           return { hex, outcome: outcomeOf(store.missReason(hex)) };
@@ -89,8 +118,8 @@ export function withShareRetries(
   });
   live.attach(docId);
   const take = (hex: AssetHex) => {
-    const blob = fetched.get(hex) ?? null;
-    fetched.delete(hex);
+    const blob = fetched.get(hex)?.blob ?? null;
+    drop(hex);
     return blob;
   };
   const wrapped: BlobStore = {
@@ -99,6 +128,7 @@ export function withShareRetries(
     async get(hex) {
       const ready = take(hex);
       if (ready) return ready;
+      if (stopped) return store.get(hex);
       return (await live.request(docId, hex)) ? take(hex) : null;
     },
     has: (hexes) => store.has(hexes),
@@ -107,14 +137,20 @@ export function withShareRetries(
     missingReason: (hex) => live.reasonOf(hex),
     watchMissing: (hex, listener) => live.watch(hex, listener),
   };
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    live.detach(docId);
+  }
   return {
     store: wrapped,
     live,
     available: (hex) => live.available(hex),
     reconnected: () => live.reconnected(docId),
+    stop,
     destroy: () => {
-      live.detach(docId);
-      fetched.clear();
+      stop();
+      for (const hex of [...fetched.keys()]) drop(hex);
     },
   };
 }
