@@ -29,6 +29,7 @@ import type { WebDocSession } from "@/lib/platform/web/library/web-doc-session";
 const loadReminders = () =>
   import("@/lib/platform/web/library/backup-reminders");
 
+import { canPickFolder } from "./backup-folder-ui";
 import { isStandalone } from "./standalone";
 
 // ---------------------------------------------------------------------------
@@ -193,6 +194,15 @@ export type Reminder = {
 
 const ANNOUNCED = "tinydocy-backup-reminder-announced";
 
+/** A backup folder is connected, allowed and its last mirror worked. */
+async function isFolderHealthy(db: LibraryDb): Promise<boolean> {
+  if (!canPickFolder()) return false;
+  const { folderStatus, metaFolderStore } = await import(
+    "@/lib/platform/web/library/backup-folder"
+  );
+  return (await folderStatus(metaFolderStore(db))).kind === "connected";
+}
+
 export function useBackupReminder(db: LibraryDb): Reminder {
   const [state, setState] = useState<ReminderState>({
     show: false,
@@ -223,8 +233,8 @@ export function useBackupReminder(db: LibraryDb): Reminder {
         engine: detectEngine(navigator.userAgent),
         standalone: isStandalone(),
         persisted,
-        // The backup folder is W8.
-        folderHealthy: false,
+        // A healthy backup folder makes reminders moot (§6.2, W8).
+        folderHealthy: await isFolderHealthy(db),
       });
       setState(next);
       if (!next.show) {
