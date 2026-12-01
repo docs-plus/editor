@@ -9,6 +9,22 @@ since the previous tag.
 
 ## [Unreleased]
 
+### P2.10+: web Download includes images
+
+#### Added
+
+- **A web library document's Download carries its images** (image store
+  spec §5.4). The `.tinydoc` holds each stored image as a `TINYDOC2`
+  asset, read from the browser's image store and checked (type and
+  digest), so it imports into the desktop app with the same bytes; the
+  `.md` carries each image as a data URL. Images the store no longer has
+  are named in the pill. The public sandbox has no image store: its
+  Download is unchanged and still saved inside the click.
+- **Tests:** the Download of a library document with a stored image
+  imports into an empty desktop library with identical bytes (unit), and
+  `library-download-images.spec.ts` downloads both formats from
+  `/library` with a pasted image.
+
 ### P2.9b+: printing waits for images (web and desktop)
 
 #### Changed
