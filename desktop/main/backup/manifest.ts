@@ -33,6 +33,8 @@ export type MirrorEntry = {
    * passes, or by Settings' "Move to Deleted").
    */
   held?: number;
+  /** When the brake first held it (epoch ms): it waits a day as well. */
+  heldSince?: number;
 };
 
 /** A stem of ours ends in its document's short or full id (`mirrorStem`). */
@@ -144,6 +146,7 @@ export function parseManifest(text: string | null): MirrorManifest {
         entry.held > 0
           ? { held: Math.min(entry.held, 1_000) }
           : {}),
+        ...(isTime(entry.heldSince) ? { heldSince: entry.heldSince } : {}),
       });
   }
   for (const [stem, at] of Object.entries(recordOf(root.deleted)))
