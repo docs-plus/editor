@@ -15,6 +15,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuShortcut,
 } from "@/components/ui/dropdown-menu";
+import { t } from "@/lib/i18n/t-core";
 import { pinnedEntries } from "@/lib/library/tree-rows";
 import type {
   LibraryIndexSnapshot,
@@ -154,11 +155,32 @@ export function itemMenuEntries(
         run: () => exportAs(item.id, "md"),
       },
       {
+        id: "export-html",
+        label: t("menus.library.exportHtml", "Export as Web Page…"),
+        run: () => exportAs(item.id, "html"),
+      },
+      {
         id: "export-tinydoc",
         label: "Export as TinyDocy Document…",
         run: () => exportAs(item.id, "tinydoc"),
       },
     );
+  }
+  if (files?.copyMarkdown) {
+    const copy = files.copyMarkdown;
+    fileEntries.push({
+      id: "copy-markdown",
+      label: t("menus.library.copyMarkdown", "Copy as Markdown"),
+      run: () => copy(item.id),
+    });
+  }
+  if (files?.shareDocument) {
+    const share = files.shareDocument;
+    fileEntries.push({
+      id: "share",
+      label: t("menus.library.share", "Share…"),
+      run: () => share(item.id),
+    });
   }
   if (files?.revealBackup) {
     const reveal = files.revealBackup;

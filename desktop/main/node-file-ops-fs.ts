@@ -5,7 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { constants, type Stats } from "node:fs";
-import { lstat, open, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import type { FileOpsFs, FileStat } from "./file-ops";
@@ -70,5 +70,17 @@ export const nodeFileOpsFs: FileOpsFs = {
       await rm(temp, { force: true }).catch(() => undefined);
       throw error;
     }
+  },
+  async makeDir(path) {
+    try {
+      await mkdir(path);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw error;
+    }
+  },
+  async removeDir(path) {
+    await rm(path, { recursive: true, force: true });
   },
 };

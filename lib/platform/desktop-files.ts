@@ -33,6 +33,11 @@ export interface DesktopFiles {
   listDays(): Promise<string[]>;
   readDay(date: string, docId: string): Promise<Uint8Array>;
   exportFile(request: ExportRequest): Promise<ExportResult>;
+  /**
+   * Send a Copy › Share… (macOS): the document as a web page, `asset:`
+   * refs kept. `shown` is false when there is no Share menu here.
+   */
+  shareFile(request: CallArgs<"share.file">): Promise<CallResult<"share.file">>;
   /** Show in Finder: the library folder, or an export by its token. */
   reveal(target: { library: true } | { token: string }): Promise<boolean>;
   /**

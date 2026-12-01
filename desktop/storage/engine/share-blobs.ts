@@ -117,24 +117,6 @@ export function dropShareBlobs(db: SqliteDriver, shareId: string): void {
 }
 
 /**
- * The stored size of each of `hexes` that is present (a row and its
- * file), in the order given: the share pre-check's sums.
- */
-export function assetSizes(
-  db: SqliteDriver,
-  present: readonly string[],
-): { hex: string; size: number }[] {
-  checkHashes(present);
-  const sizeOf = db.prepare("SELECT size FROM blobs WHERE hash = ?");
-  const sizes: { hex: string; size: number }[] = [];
-  for (const hex of present) {
-    const row = sizeOf.get(hex);
-    if (row) sizes.push({ hex, size: Number(row.size) });
-  }
-  return sizes;
-}
-
-/**
  * A joiner's download (spec §5.3): verified and stored like any put (the
  * worker sniffs and rehashes; a mismatch is `invalid_image`), for a
  * document that has a share, with that share's row. No holder check: main

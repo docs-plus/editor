@@ -27,6 +27,7 @@ import {
   PrinterIcon,
 } from "@/lib/icons";
 import { revealLinkedFrom } from "@/lib/linked-from-events";
+import { printWithImages } from "@/lib/print-images";
 import { closingSurface, whenGone } from "@/lib/when-gone";
 
 /*
@@ -176,7 +177,8 @@ const PRINT_SHORTCUT =
 /**
  * Print… (E6): the OS print dialog, once the menu, sheet or palette that
  * ran it has closed, so it never prints open (the palette hands focus back
- * before it runs). The print stylesheet does the rest.
+ * before it runs), and once every image has loaded and decoded (P2.9b+,
+ * `lib/print-images.ts`). The print stylesheet does the rest.
  */
 const print: DocumentActionBody = {
   icon: PrinterIcon,
@@ -186,7 +188,7 @@ const print: DocumentActionBody = {
   run() {
     const closing =
       closingSurface() ?? document.querySelector("[data-command-palette]");
-    void whenGone(closing).then(() => window.print());
+    void whenGone(closing).then(() => printWithImages());
     return true;
   },
 };

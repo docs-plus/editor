@@ -4,10 +4,13 @@
  * `TINYDOCY_EXTERNAL_OPEN=log` log a reveal instead of opening a file
  * manager window; the `electron` specs stub the dialogs from Playwright.
  */
-import { basename } from "node:path";
+import { randomUUID } from "node:crypto";
+import { mkdir, readdir, rm, stat } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 
-import { type BrowserWindow, dialog, shell } from "electron";
+import { app, type BrowserWindow, dialog, ShareMenu, shell } from "electron";
 
+import type { ExportFormat } from "../shared/ipc-contract";
 import {
   type BackupChoice,
   backupMessage,
@@ -17,9 +20,32 @@ import {
 import { nodeFileOpsFs } from "./node-file-ops-fs";
 import { testHooks } from "./test-hooks";
 
-const FORMAT_FILTERS: Record<"md" | "tinydoc", Electron.FileFilter> = {
+/** Shared copies stay this long: Mail and AirDrop read the file meanwhile. */
+const SHARE_KEEP_MS = 60 * 60 * 1000;
+
+/**
+ * `<temp>/TinyDocy Share/<uuid>/<name>`: one folder per share, so names
+ * never collide. Folders older than {@link SHARE_KEEP_MS} go first.
+ */
+async function freshSharePath(name: string): Promise<string> {
+  const root = join(app.getPath("temp"), "TinyDocy Share");
+  await mkdir(root, { recursive: true });
+  const now = Date.now();
+  for (const entry of await readdir(root).catch(() => [])) {
+    const dir = join(root, entry);
+    const info = await stat(dir).catch(() => null);
+    if (info && now - info.mtimeMs > SHARE_KEEP_MS)
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+  const dir = join(root, randomUUID());
+  await mkdir(dir);
+  return join(dir, name);
+}
+
+const FORMAT_FILTERS: Record<ExportFormat, Electron.FileFilter> = {
   md: { name: "Markdown", extensions: ["md"] },
   tinydoc: { name: "TinyDocy document", extensions: ["tinydoc"] },
+  html: { name: "Web page", extensions: ["html"] },
 };
 
 export function electronFileOpsDeps(
@@ -34,6 +60,8 @@ export function electronFileOpsDeps(
     ...base,
     fs: nodeFileOpsFs,
     baseName: (path) => basename(path),
+    dirName: (path) => dirname(path),
+    joinPath: (dir, name) => join(dir, name),
     now: () => Date.now(),
     async pickImportFiles(windowId) {
       const options: Electron.OpenDialogOptions = {
@@ -80,6 +108,18 @@ export function electronFileOpsDeps(
     reveal(path) {
       if (testHooks?.externalOpenLogOnly) return;
       shell.showItemInFolder(path);
+    },
+    async shareTempPath(name) {
+      if (process.platform !== "darwin") return null;
+      return freshSharePath(name);
+    },
+    async showShareMenu(windowId, path) {
+      const window = parent(windowId);
+      if (!window || process.platform !== "darwin") return false;
+      // Test builds log instead of opening a system sheet.
+      if (testHooks?.externalOpenLogOnly) return true;
+      new ShareMenu({ filePaths: [path] }).popup({ window });
+      return true;
     },
   };
 }

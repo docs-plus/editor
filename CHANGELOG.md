@@ -9,6 +9,84 @@ since the previous tag.
 
 ## [Unreleased]
 
+### P2.10+: web Download includes images
+
+#### Added
+
+- **A web library document's Download carries its images** (image store
+  spec §5.4). The `.tinydoc` holds each stored image as a `TINYDOC2`
+  asset, read from the browser's image store and checked (type and
+  digest), so it imports into the desktop app with the same bytes.
+  Markdown with images downloads as a `.zip` holding `<name>.md` and
+  `<name>-images/<n>-<hex8>.<ext>`, the desktop export's layout; without
+  images it is still a plain `.md`. A Download is at most 64 MiB with its
+  images (the import cap, the `.tinydoc` counted whole): each image is
+  read once, a running total kept, and the Download stops and keeps
+  nothing as soon as it passes the cap, with a pill that says so. Images
+  the store no longer has are named in the pill. The public sandbox has
+  no image store: its Download is unchanged and still saved inside the
+  click. The pills, and the item menu's new entries, are translatable.
+- **Tests:** the Download of a library document with a stored image
+  imports into an empty desktop library with identical bytes (unit), and
+  `library-download-images.spec.ts` downloads both formats from
+  `/library` with a pasted image, on Chromium and WebKit.
+
+### P2.9b+: printing waits for images (web and desktop)
+
+#### Changed
+
+- **Print loads every image first** (image store spec §5.4, details spec
+  E6). Print…, Send a Copy › Print or Save as PDF and, on a document
+  page on the web, ⌘P / Ctrl+P turn lazy images eager, wait for image
+  views still resolving (`asset:` images whose bytes are on their way),
+  and decode every image before the print dialog opens, for at most 10 s.
+  A pill says "Loading images to print…" when the wait is noticeable;
+  an image that never arrives prints as its placeholder. One print runs
+  at a time: a second ⌘P (or a held key) during the wait joins it. The browser's
+  own File › Print starts the loads it can't wait for. The listener is in
+  the page shell (`lib/print-key.ts`), not the editor chunk.
+- **Tests:** `print-images.spec.ts` prints a document whose last image is
+  far down and served slowly, from ⌘P and from Print…; the `electron`
+  export spec prints from Send a Copy.
+
+### P2.8+: images in exports, and Send a Copy (desktop)
+
+#### Added
+
+- **Exports carry their images** (image store spec §5.4). Markdown writes
+  `<name>.md` plus `<name>-images/<n>-<hex8>.<ext>` with relative links;
+  the new **Web Page (.html)** export is one file with each image as a
+  data URL, inert and making no request when opened (a CSP `<meta>` with
+  no script, no frames, no fetch and `data:` images only; a remote image
+  becomes a link; only web and mail links); `.tinydoc` files are
+  `TINYDOC2` with their assets. Main reads the bytes from the library and
+  checks every digest; images the library no longer has are named in the
+  pill. Inline `data:` images are written to the image folder too. File
+  names are fixed by the image's place and digest, so the same document
+  exports the same files. The image folder is always a new one
+  (`<name>-images-2` when the name is taken), the `.md` is written last,
+  and a failed export removes the folder it made.
+- **A size cap for single-file copies:** a `.tinydoc` (its whole file,
+  header and length fields included, as the import counts it), web page
+  or Share… whose document and images come to more than 64 MiB (the
+  import cap) is refused before any image is read, with a pill that says
+  how large it is and how far over. Markdown has no total cap: it writes
+  images one at a time, and a failed export removes the image folder it
+  made, whether an image or the `.md` failed.
+- **Importing a `.tinydoc` keeps its images:** main verifies each asset
+  (SHA-256, type, size) and the storage worker stores the good ones
+  before the document row, in the import; a damaged one is dropped and
+  shows as missing. `asset:` image refs now survive import.
+- **Send a Copy** (details spec §8.1): ⋯ › Send a Copy ▸ (and the phone
+  bar's Text format sheet in a narrow window) with Markdown, Web Page,
+  TinyDocy Document, Copy as Markdown, Print or Save as PDF, and on a Mac
+  **Share…** (the macOS Share menu with the document as a web page), and
+  the note "A copy won't get your later changes." The library's item menu
+  gains Export as Web Page…, Copy as Markdown and Share….
+- **Tests:** an export → import round trip into an empty library (same
+  refs, same bytes, one damaged asset dropped), the Markdown folder's
+  hashes and links, and the `electron` spec `export-images.spec.ts`.
+
 ### Comments typing gate on in CI (P4.10)
 
 #### Changed

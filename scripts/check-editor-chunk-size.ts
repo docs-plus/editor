@@ -296,6 +296,12 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - P4.4d-3 (feat/p4-4d-3-web-share-images): +11 B. `DocumentNotice`
  *   stays quiet for a view-only share, whose bar already says View only.
  *   Clean builds without and with the change: +24,773 → +24,784 B.
+ * - P2.10+ web Download with images (`feat/web-download-images`): no
+ *   line. Its only change to the group is the loader stub naming the
+ *   Download chunk's new hashed file (same 2,061 B raw); the gzip size of
+ *   that name moves by a few bytes either way with the hash. Clean builds
+ *   against `feat/print-loads-images` at 4a5d36e: +24,782 → +24,782 B
+ *   (an earlier head measured +4 B against 2daaa09, the same churn).
  */
 export const EDITOR_CHUNK_LEDGER_BYTES = 10_870;
 /**
