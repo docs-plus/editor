@@ -25,9 +25,10 @@ since the previous tag.
   - mammoth's HTML (at most 2 M characters) goes through the import
     sanitiser on the renderer, split between its top-level elements into
     fragments the window parses in one short task each; one element too
-    large for that (a table of about 3,000 rows) makes the file too large. Word's images travel beside it as bytes
-    and go through the image pipeline: each distinct image once, at most
-    200 reads and 32 MB of image bytes per document.
+    large for that (a table of about 3,000 rows) makes the file too large.
+    Word's images travel beside it as bytes and go through the image
+    pipeline: each distinct image once and every repeat of it resolved, at
+    most 32 MB of distinct image bytes and 128 MB read per document.
   - The zip reader now refuses a second end record inside the archive
     comment and a central directory with bytes past its entries.
   - mammoth is a lazy chunk the worker loads only for a `.docx`: 378 KB,
