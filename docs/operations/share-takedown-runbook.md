@@ -1,0 +1,168 @@
+# Share Takedown Runbook
+
+How the operator handles abuse reports on live shares (`/s/<id>` links)
+and takes a share down. Plan §6 "Abuse reporting", "Operator tool" and
+"Alerts" (P4.2e). Sharing is off in production (`HOCUS_SHARES=off`), so
+none of this applies until the owner turns it on at Gate 4.
+
+The legal side (what the operator must do about reported content, how
+fast, how long evidence is kept, and whether reported images may be
+viewed) comes from the owner's legal advice before Gate 4. This runbook
+provides the mechanisms; the **response target** and **evidence
+retention** below are placeholders for the owner to fill.
+
+| Item | Value |
+|---|---|
+| Response target for a report | _owner to set before Gate 4_ (suggested: within 24 hours) |
+| Evidence retention (`quarantine/`) | _owner to set from legal advice_ |
+| Who may run `share-admin` | _owner to name_ (anyone with SSH to the server) |
+
+## 1. How reports arrive
+
+- A reader clicks **Report** on `/s/<id>` (the handoff page or the share's
+  header bar), picks a reason and, optionally, an email address for a
+  reply. The page posts `{reason, contact?, thread_id?}` to
+  `POST /api/shares/<id>/report` on the Hocus server. It never sends the
+  link's secret.
+- Reasons: `illegal` (Illegal content), `spam` (Spam or scam), `image` (An
+  image in this document), `other` (Something else). `thread_id` is set
+  when a comment is reported (P4.11).
+- **What is stored:** the share id, the reason, the thread id and the
+  contact. No IP address, no token, no free text. The contact is cleared
+  after `SHARE_REPORT_CONTACT_DAYS` (90) by the hourly sweep.
+- **Limits:** `SHARE_REPORT_RATE_LIMIT` (5) per address per hour (an IPv6
+  /48 shares 8×), `SHARE_REPORT_GLOBAL_LIMIT` (100) per hour across the
+  server, and at most `SHARE_REPORTS_PER_SHARE` (20) open reports stored
+  per share (more are counted in alerts but not stored).
+- Every well-formed report gets the same `202`, whether the share exists,
+  has ended or is over its cap, so the endpoint tells a prober nothing.
+- If the share server can't be reached (sharing off, an outage), the form
+  offers an email to `PRIVACY_CONTACT` instead. Treat those emails the
+  same way: copy the share id from the subject and run the steps below.
+
+## 2. Alerts
+
+Every hour the Hocus process compares that hour's counts with thresholds
+from env and, if any count reached its threshold, sends one alert with
+every count (counts only: no share ids, addresses or contacts).
+
+| Count | Env | Default |
+|---|---|---|
+| Shares created | `SHARE_ALERT_SHARES_CREATED` | 100 |
+| Failed share tokens | `SHARE_ALERT_FAILED_TOKENS` | 300 |
+| Throttle bans (all sockets) | `SHARE_ALERT_BANS` | 10 |
+| Reports on live shares | `SHARE_ALERT_REPORTS` | 1 |
+
+`0` turns an alert off. Each alert is one log line
+`{"type":"alert","over":[…],"counts":{…}}` in the Hocus log, and is also
+POSTed as JSON to `SHARE_ALERT_WEBHOOK_URL` when set (https, or
+`http://localhost`/`127.0.0.1` for a relay on the box). The body has a
+`text` field that chat webhooks show as is; point it at a mail relay's
+HTTP endpoint to get email. A failed POST logs
+`share_alert_webhook_failed` and is not retried (the log line is the
+record).
+
+Check that alerts work after enabling sharing: set
+`SHARE_ALERT_REPORTS=1`, send a report to a test share, and wait for the
+next hourly alert.
+
+## 3. Triage a report
+
+All commands run on the server, as the user Hocus runs as, against the
+production `DB_PATH`:
+
+```bash
+cd /opt/projects/editor.docs.plus
+export DB_PATH=/path/to/db.sqlite   # the same file Hocus uses
+
+bun scripts/share-admin.ts list-reports            # open reports, newest first
+bun scripts/share-admin.ts list-reports --all      # include dismissed and actioned
+bun scripts/share-admin.ts inspect <share-id>      # status, reports, text, image list
+```
+
+`inspect` prints the share's status, dates and size, its reports, the
+document's text one block per line, and its image sources (inline images
+show only their type and size). Text written by strangers is printed with
+control characters and bidirectional overrides replaced, so it can't
+drive the terminal. Add `--json` for machine output.
+
+Then decide:
+
+- **Nothing wrong:** `bun scripts/share-admin.ts dismiss <report-id>`.
+- **Remove it:** go to §4.
+- **Unsure or legal hold needed:** export the evidence first (§5), then
+  decide.
+
+## 4. Take a share down
+
+```bash
+bun scripts/share-admin.ts end <share-id> --reason removed --preserve
+```
+
+- `--preserve` first writes the evidence (§5) to
+  `<dirname DB_PATH>/quarantine/<share-id>/` (folder 0700, files 0600,
+  outside any serving path). If that write fails, nothing is ended.
+  Without `--preserve` no copy is kept and the takedown can't be undone.
+  Whether to preserve is a legal question; preserve by default until the
+  owner's legal advice says otherwise.
+- The share ends as `removed`: its stored document is deleted, its name is
+  tombstoned, and its open reports are marked `actioned`.
+- The running Hocus process notices within `SHARE_ENDED_POLL_SECONDS` (10)
+  and closes every live connection. Readers then see "This document was
+  removed by the server operator." The share's links never sync again.
+- Log line: `share_removed_by_operator` (share id only).
+
+A share that already ended (its owner stopped it, or it expired) is
+reported as such and its open reports are marked `actioned`; there is
+nothing left to remove.
+
+## 5. Export evidence
+
+```bash
+bun scripts/share-admin.ts export <share-id>            # to <dirname DB_PATH>/exports/<id>-<time>/
+bun scripts/share-admin.ts export <share-id> --out DIR  # somewhere else
+```
+
+The folder holds:
+
+| File | What |
+|---|---|
+| `document.ystate` | The stored Yjs state, byte for byte (the evidence) |
+| `document.txt` | Its text, one block per line, then its image sources |
+| `share.json` | The share row: status, dates, size, schema; never token hashes or the creator's IP hash |
+| `reports.json` | Every report on the share, contacts included |
+
+Folders are 0700 and files 0600. Move exports off the server only as the
+legal advice says; delete them when the retention period ends.
+
+## 6. Undo a takedown made by mistake
+
+```bash
+bun scripts/share-admin.ts restore <share-id>
+```
+
+Works only for a share ended with `end --reason removed --preserve`, from
+its `quarantine/<share-id>/document.ystate`. It puts the document back,
+lifts the tombstone and reopens the share with its old links; its 30-day
+expiry restarts. Readers reconnect on their next retry (a reader whose
+page already showed "removed" reloads). Shares ended any other way
+(stopped by the owner, reset, expired) never come back. Log line:
+`share_restored_by_operator`.
+
+## 7. Emergencies
+
+- **Turn sharing read-only everywhere:** `HOCUS_SHARES=readonly` and
+  restart Hocus with `--update-env` (existing shares readable, no new
+  shares or edits). Reports still work.
+- **Turn sharing off:** `HOCUS_SHARES=off` and restart: every share
+  refuses as before; nothing is deleted. Reports then fall back to email.
+- **A flood of reports:** the limits above hold; lower
+  `SHARE_REPORT_GLOBAL_LIMIT` if needed. Reports never change a share by
+  themselves.
+
+## 8. Rehearsal
+
+Gate 4 needs this runbook followed once on staging (image store S-A2 exit
+criterion): create a share, report it from `/s/`, see the alert, inspect,
+take it down with `--preserve`, watch a reader's page show "removed",
+restore it, and take it down again.

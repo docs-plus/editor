@@ -47,6 +47,9 @@ const LIMITS: ShareHttpLimits = {
   creationsPerHour: 1000,
   minSchema: 3,
   maxSchema: 3,
+  reportsPerHourPerIp: 5,
+  reportsPerHour: 100,
+  reportsPerShare: 3,
 };
 
 let db: Database;
