@@ -1,4 +1,5 @@
 import { parseEnvInt } from "@/lib/security/guardrail-config";
+import { SHARE_REPORT_DEFAULTS } from "@/lib/sharing/share-http";
 
 /**
  * Share server settings (plan §6, P4.2a–d). Everything here is read by the
@@ -122,14 +123,14 @@ export const SHARE_IP_HASH_KEY = process.env.SHARE_IP_HASH_KEY?.trim() ?? "";
  */
 export const SHARE_REPORT_RATE_LIMIT_PER_HOUR = parseEnvInt(
   process.env.SHARE_REPORT_RATE_LIMIT,
-  5,
+  SHARE_REPORT_DEFAULTS.reportsPerHourPerIp,
   1,
 );
 
 /** Reports the whole server stores per hour; more answer 429. */
 export const SHARE_REPORT_GLOBAL_LIMIT_PER_HOUR = parseEnvInt(
   process.env.SHARE_REPORT_GLOBAL_LIMIT,
-  100,
+  SHARE_REPORT_DEFAULTS.reportsPerHour,
   1,
 );
 
@@ -139,7 +140,7 @@ export const SHARE_REPORT_GLOBAL_LIMIT_PER_HOUR = parseEnvInt(
  */
 export const SHARE_REPORTS_PER_SHARE = parseEnvInt(
   process.env.SHARE_REPORTS_PER_SHARE,
-  20,
+  SHARE_REPORT_DEFAULTS.reportsPerShare,
   1,
 );
 
