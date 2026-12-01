@@ -23,6 +23,11 @@ since the previous tag.
   its title (tap to rename) and ⋯. A floating **+ New** sits on the home
   above the safe area. Move to… is a bottom sheet. Every control is at
   least 44 px.
+- **The sandbox's Public place on phones:** the tab strip is 38 px tall,
+  too short for a 44 px target, so on a phone the Public chip leaves the
+  strip and the Aa sheet opens with a **Public** row (what Public means,
+  Open My documents, Copy to My documents). Touch tablets keep the chip
+  with a 44 px hit area. Library builds only.
 - **Tablets dock the sidebar only beside a whole page card** (§4.3): the
   window must fit the 260 px sidebar plus the card for the current text
   size and width (884 px at Standard and 16 px), so iPad portrait gets
