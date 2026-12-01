@@ -4,7 +4,9 @@ import {
   CANT_SAVE_PHONE_LINE,
   deviceName,
   HOME_SCREEN_DELETION_VERIFIED,
+  INSTALL_STEPS,
   inAppBrowserCopy,
+  iosBrowserName,
   iosFirstRunCopy,
   isInAppBrowser,
   phonePlatform,
@@ -106,5 +108,38 @@ describe("phone storage and install (phones and tablets §3, M23)", () => {
     expect(showAndroidInstall({ ...base, promptAvailable: false })).toBe(false);
     expect(showAndroidInstall({ ...base, platform: "ios" })).toBe(false);
     expect(CANT_SAVE_PHONE_LINE).toContain("Stay in this tab");
+  });
+
+  it("names the iOS browser: Chrome, Firefox and Edge aren't Safari", () => {
+    const chrome = IPHONE.replace(
+      "Version/26.0 Mobile/15E148 Safari/604.1",
+      "CriOS/140.0.0.0 Mobile/15E148 Safari/604.1",
+    );
+    const firefox = IPHONE.replace("Version/26.0", "FxiOS/140.0");
+    const edge = IPHONE.replace("Version/26.0", "EdgiOS/140.0");
+    expect(iosBrowserName(IPHONE)).toBe("Safari");
+    expect(iosBrowserName(chrome)).toBe("Chrome");
+    expect(iosBrowserName(firefox)).toBe("Firefox");
+    expect(iosBrowserName(edge)).toBe("Edge");
+    expect(iosBrowserName("Mozilla/5.0 (iPhone) AppleWebKit/605.1.15")).toBe(
+      "this browser",
+    );
+    const card = iosFirstRunCopy("ios", "Chrome");
+    expect(card.lines[0]).toStartWith("Chrome can delete documents");
+    expect(card.lines[0]).not.toContain("Safari");
+    expect(card.dismiss).toBe("Use in Chrome for now");
+    expect(iosFirstRunCopy("ios", "this browser").lines[0]).toStartWith(
+      "This browser can delete",
+    );
+    expect(INSTALL_STEPS.steps("this browser")[0]).toBe(
+      "Tap Share in the browser's toolbar.",
+    );
+    expect(
+      phoneStorageCard({
+        platform: "ios",
+        standalone: false,
+        browser: "Firefox",
+      })?.lines[0],
+    ).toStartWith("Stored only in Firefox on this iPhone. Firefox deletes it");
   });
 });

@@ -17,6 +17,7 @@ import { announce } from "@/lib/announce";
 import { CloseIcon, ShareIcon } from "@/lib/icons";
 import {
   INSTALL_STEPS,
+  iosBrowserName,
   iosFirstRunCopy,
   PERSISTED_AFTER_INSTALL,
   type PhonePlatform,
@@ -72,7 +73,7 @@ export function useAppInstalledPersist(engine: BrowserEngine): boolean {
   return granted;
 }
 
-/** The iOS first run: install first, or use Safari for now (§3.2). */
+/** The iOS first run: install first, or use this browser for now (§3.2). */
 export function IosFirstRunCard({
   platform,
   onHowTo,
@@ -82,7 +83,7 @@ export function IosFirstRunCard({
   onHowTo: () => void;
   onDismiss: () => void;
 }) {
-  const copy = iosFirstRunCopy(platform);
+  const copy = iosFirstRunCopy(platform, currentIosBrowser());
   return (
     <section
       className="lwp-choice"
@@ -94,14 +95,14 @@ export function IosFirstRunCard({
       <div className="lw-actions">
         <Button onClick={onHowTo}>How to add to Home Screen</Button>
         <Button variant="outline" onClick={onDismiss}>
-          Use in Safari for now
+          {copy.dismiss}
         </Button>
       </div>
     </section>
   );
 }
 
-/** The three steps, with Safari's Share icon (§3.2, §7). */
+/** The three steps, with the browser's Share icon (§3.2, §7). */
 export function InstallStepsSheet({
   phone,
   hasDocuments,
@@ -138,7 +139,7 @@ export function InstallStepsSheet({
             <span>
               Tap Share{" "}
               <ShareIcon aria-label="(the square with an arrow)" role="img" />{" "}
-              in Safari’s toolbar.
+              {browserToolbar(currentIosBrowser())}
             </span>
           </li>
           <li>
@@ -168,6 +169,18 @@ export function AndroidInstallRow({ copy }: { copy: string }) {
       </Button>
     </div>
   );
+}
+
+/** This iOS browser by name (copy only): Safari, Chrome, Firefox, Edge. */
+export function currentIosBrowser(): string {
+  return iosBrowserName(navigator.userAgent);
+}
+
+/** "in Safari's toolbar." or "in the browser's toolbar." */
+function browserToolbar(browser: string): string {
+  return browser === "this browser"
+    ? "in the browser’s toolbar."
+    : `in ${browser}’s toolbar.`;
 }
 
 /**

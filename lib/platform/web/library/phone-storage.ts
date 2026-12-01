@@ -38,6 +38,26 @@ export function deviceName(platform: PhonePlatform | null): string {
 }
 
 /**
+ * The browser by name on iOS and iPadOS, where every browser is WebKit
+ * with the same storage rules: Chrome (`CriOS`), Firefox (`FxiOS`) and
+ * Edge (`EdgiOS`) say their own name, Safari its own, anything else
+ * "this browser". The copy follows (the steps' Share button and the
+ * 7-day rule are the browser's, not only Safari's).
+ */
+export function iosBrowserName(userAgent: string): string {
+  if (/\bCriOS\//.test(userAgent)) return "Chrome";
+  if (/\bFxiOS\//.test(userAgent)) return "Firefox";
+  if (/\bEdgiOS\//.test(userAgent)) return "Edge";
+  if (/\bVersion\/[\d.]+.*\bSafari\//.test(userAgent)) return "Safari";
+  return "this browser";
+}
+
+/** "Safari", "Chrome", … or "This browser" at the start of a sentence. */
+const capital = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
+const possessive = (name: string) =>
+  name === "this browser" ? "the browser's" : `${name}'s`;
+
+/**
  * Other apps' browsers (Facebook, Instagram, LINE, the Google app, …),
  * from their user agent tokens. A heuristic for copy only; M18 lists the
  * five most common hosts' user agents on real devices.
@@ -60,7 +80,7 @@ export function showIosFirstRunCard(input: {
   empty: boolean;
   /** The browser cleared a library this one held (Library removed shows). */
   removed: boolean;
-  /** [Use in Safari for now] was chosen in this library. */
+  /** [Use in {browser} for now] was chosen in this library. */
   dismissed: boolean;
 }): boolean {
   return (
@@ -72,24 +92,29 @@ export function showIosFirstRunCard(input: {
   );
 }
 
-export function iosFirstRunCopy(platform: PhonePlatform | null): StateCopy {
+export function iosFirstRunCopy(
+  platform: PhonePlatform | null,
+  browser = "Safari",
+): StateCopy & { dismiss: string } {
+  const name = capital(browser);
   return {
     title: `Keep your documents safe on this ${deviceName(platform)}`,
     lines: [
-      "Safari can delete documents stored in a tab after 7 days without a visit. Added to your Home Screen, My documents gets its own storage that Safari doesn't clear. Do this first: the Home Screen app starts with its own empty library.",
+      `${name} can delete documents stored in a tab after 7 days without a visit. Added to your Home Screen, My documents gets its own storage that ${browser} doesn't clear. Do this first: the Home Screen app starts with its own empty library.`,
     ],
     actions: ["how_to_install"],
+    dismiss: `Use in ${browser} for now`,
   };
 }
 
 /** The install steps sheet (iOS and iPadOS). */
 export const INSTALL_STEPS = {
   title: "Add My documents to your Home Screen",
-  /** First, when this Safari library already holds documents (§3.2). */
+  /** First, when this browser's library already holds documents (§3.2). */
   hasDocuments:
     "The Home Screen app starts with an empty library. Export your documents here first, then import them in the app.",
-  steps: [
-    "Tap Share in Safari's toolbar.",
+  steps: (browser: string) => [
+    `Tap Share in ${possessive(browser)} toolbar.`,
     "Tap Add to Home Screen.",
     "Keep Open as Web App on, then tap Add.",
   ],
@@ -112,14 +137,16 @@ export const HOME_SCREEN_DELETION_VERIFIED = false;
 export function phoneStorageCard(input: {
   platform: PhonePlatform | null;
   standalone: boolean;
+  /** `iosBrowserName()`; Safari when not given. */
+  browser?: string;
 }): StateCopy | null {
-  const { platform, standalone } = input;
+  const { platform, standalone, browser = "Safari" } = input;
   if (platform !== "ios" && platform !== "ipados") return null;
   const device = deviceName(platform);
   if (!standalone) {
     return {
       lines: [
-        `Stored only in Safari on this ${device}. Safari deletes it if you don't open My documents for 7 days of browsing. Keep a backup, or use the Home Screen app.`,
+        `Stored only in ${browser} on this ${device}. ${capital(browser)} deletes it if you don't open My documents for 7 days of browsing. Keep a backup, or use the Home Screen app.`,
       ],
       actions: ["export_all", "how_to_install"],
     };

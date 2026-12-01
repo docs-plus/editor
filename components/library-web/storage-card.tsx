@@ -15,6 +15,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   ANDROID_INSTALL_COPY,
+  iosBrowserName,
   PERSISTED_AFTER_INSTALL,
   PHONE_ACTION_LABELS,
   type PhonePlatform,
@@ -102,7 +103,11 @@ export function StorageCard({
   });
   // An iPhone or iPad says where exactly (§3.3); the usage lines stay.
   const phoneCopy = phone
-    ? phoneStorageCard({ platform: phone.platform, standalone })
+    ? phoneStorageCard({
+        platform: phone.platform,
+        standalone,
+        browser: iosBrowserName(navigator.userAgent),
+      })
     : null;
   // After `appinstalled` the browser agreed: said once, in its words (§3.2).
   const firstLine = phone?.persistedAfterInstall
