@@ -16,13 +16,21 @@ since the previous tag.
 - **Exports carry their images** (image store spec §5.4). Markdown writes
   `<name>.md` plus `<name>-images/<n>-<hex8>.<ext>` with relative links;
   the new **Web Page (.html)** export is one file with each image as a
-  data URL, inert (a CSP `<meta>` with no script, no frames, no fetch;
-  only web and mail links); `.tinydoc` files are `TINYDOC2` with their
-  assets. Main reads the bytes from the library and checks every digest;
-  images the library no longer has are named in the pill. Inline `data:`
-  images are written to the image folder too. File names are fixed by
-  the image's place and digest, so the same document exports the same
-  files.
+  data URL, inert and making no request when opened (a CSP `<meta>` with
+  no script, no frames, no fetch and `data:` images only; a remote image
+  becomes a link; only web and mail links); `.tinydoc` files are
+  `TINYDOC2` with their assets. Main reads the bytes from the library and
+  checks every digest; images the library no longer has are named in the
+  pill. Inline `data:` images are written to the image folder too. File
+  names are fixed by the image's place and digest, so the same document
+  exports the same files. The image folder is always a new one
+  (`<name>-images-2` when the name is taken), the `.md` is written last,
+  and a failed export removes the folder it made.
+- **A size cap for single-file copies:** a `.tinydoc`, web page or Share…
+  whose document and images come to more than 64 MiB (the import cap) is
+  refused before any image is read, with a pill that says how large it is
+  and how far over. Markdown has no total cap: it writes images one at a
+  time.
 - **Importing a `.tinydoc` keeps its images:** main verifies each asset
   (SHA-256, type, size) and the storage worker stores the good ones
   before the document row, in the import; a damaged one is dropped and
