@@ -782,6 +782,60 @@ test.describe("comments UI: copy rows (§11.10)", () => {
   });
 });
 
+test.describe("comments UI: highlights near the viewport (P4.10 perf)", () => {
+  test.use({ viewport: { width: 1680, height: 900 } });
+
+  const longDoc: JSONContent = {
+    type: "doc",
+    content: [
+      {
+        type: "heading",
+        attrs: { level: 1 },
+        content: [{ type: "text", text: "Long" }],
+      },
+      ...Array.from({ length: 80 }, (_, n) =>
+        paragraph(`Line ${String(n).padStart(2, "0")} with some words in it.`),
+      ),
+    ],
+  };
+
+  test("draws only nearby highlights, follows a scroll jump, and draws a focused thread at once", async ({
+    page,
+  }) => {
+    await openWithComments(page, longDoc);
+    expect(await page.evaluate(() => window.__comments?.seed(80))).toBe(80);
+    const ranges = page.locator(".comment-range");
+    await expect(ranges.first()).toBeVisible();
+    const drawn = await ranges.count();
+    expect(drawn).toBeGreaterThan(0);
+    expect(drawn).toBeLessThan(80);
+    await expect(
+      page.locator(".comment-range", { hasText: "Line " }).last(),
+    ).not.toContainText("79");
+
+    // A jump to the end draws the highlights there.
+    await page
+      .locator(".document-editor-wrapper")
+      .evaluate((pane) => pane.scrollTo({ top: pane.scrollHeight }));
+    const lastLine = page.locator(".tiptap p", { hasText: "Line 79" });
+    await expect(lastLine.locator(".comment-range")).toHaveCount(1);
+
+    // Back to the top; then a thread far down, focused from the panel,
+    // is drawn (active) before anyone scrolls to it.
+    await page
+      .locator(".document-editor-wrapper")
+      .evaluate((pane) => pane.scrollTo({ top: 0 }));
+    await expect(lastLine.locator(".comment-range")).toHaveCount(0);
+    await page.locator("[data-comments-count]").click();
+    const far = page.locator(PANEL).locator("[data-comment-card]").last();
+    const tid = await far.getAttribute("data-comment-card");
+    await far.focus();
+    await expect(
+      page.locator(`.comment-range--active[data-comment-thread="${tid}"]`),
+    ).toHaveCount(1);
+  });
+});
+
 test.describe("comments UI: markers and the panel", () => {
   // The docked outline leaves less than 280 px right of the page.
   test.use({ viewport: { width: 1100, height: 800 } });
