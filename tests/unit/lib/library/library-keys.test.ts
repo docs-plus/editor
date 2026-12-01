@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 
 import {
   horizontalIntent,
+  isBackKey,
   isContextMenuKey,
   isFilterKey,
   isNewFolderKey,
@@ -147,5 +148,28 @@ describe("list view keys (P2.7b, UX §4.6)", () => {
     expect(manualMoveKey(key({ key: "ArrowDown", altKey: true }), true)).toBe(
       null,
     );
+  });
+});
+
+describe("isBackKey (UX §4.2)", () => {
+  it("is ⌘[ on macOS and Alt+← elsewhere", () => {
+    expect(isBackKey(key({ key: "[", metaKey: true }), true)).toBe(true);
+    expect(
+      isBackKey(key({ key: "„", code: "BracketLeft", metaKey: true }), true),
+    ).toBe(true);
+    expect(
+      isBackKey(key({ key: "[", metaKey: true, shiftKey: true }), true),
+    ).toBe(false);
+    expect(isBackKey(key({ key: "[", ctrlKey: true }), true)).toBe(false);
+    expect(isBackKey(key({ key: "ArrowLeft", altKey: true }), true)).toBe(
+      false,
+    );
+    expect(isBackKey(key({ key: "ArrowLeft", altKey: true }), false)).toBe(
+      true,
+    );
+    expect(
+      isBackKey(key({ key: "ArrowLeft", altKey: true, shiftKey: true }), false),
+    ).toBe(false);
+    expect(isBackKey(key({ key: "[", ctrlKey: true }), false)).toBe(false);
   });
 });

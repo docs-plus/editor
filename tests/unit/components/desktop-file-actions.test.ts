@@ -388,10 +388,18 @@ describe("row menu file entries", () => {
           shareDocument: (id) => calls.push(`share:${id}`),
           openSnapshots: (id) => calls.push(`snap:${id}`),
           importFiles: (folder) => calls.push(`import:${folder}`),
+          revealBackup: {
+            label: "Show in Finder",
+            run: (id) => calls.push(`reveal:${id}`),
+          },
         },
       },
     );
     const ids = docEntries.map((entry) => entry?.id ?? "-");
+    const reveal = docEntries.find((entry) => entry?.id === "reveal-backup");
+    expect(reveal?.label).toBe("Show in Finder");
+    reveal?.run();
+    expect(calls.pop()).toBe("reveal:d1");
     expect(ids).toContain("export-md");
     expect(ids).toContain("export-html");
     expect(ids).toContain("export-tinydoc");
@@ -439,5 +447,33 @@ describe("row menu file entries", () => {
       },
     );
     expect(plain.some((entry) => entry?.id.startsWith("export"))).toBe(false);
+  });
+
+  test("Copy Link to Document is offered for a keyed document by a host with links (LK2)", () => {
+    const keyed = {
+      ...snapshot,
+      items: [
+        { id: "d1", title: "Doc", createdAt: 0, linkKey: "ab".repeat(16) },
+      ],
+    } as unknown as LibraryIndexSnapshot;
+    const copied: string[] = [];
+    const entries = (snap: LibraryIndexSnapshot, withLinks: boolean) =>
+      itemMenuEntries({ kind: "doc", id: "d1" }, snap, actions, {
+        pinnedRow: false,
+        mac: true,
+        fileActions: withLinks
+          ? { copyDocumentLink: (id) => copied.push(id) }
+          : {},
+      });
+    const ids = (snap: LibraryIndexSnapshot, withLinks: boolean) =>
+      entries(snap, withLinks).map((entry) => entry?.id ?? "-");
+    expect(ids(keyed, true)).toContain("copy-link");
+    // No key, or a host without document links (the web library today).
+    expect(ids(snapshot, true)).not.toContain("copy-link");
+    expect(ids(keyed, false)).not.toContain("copy-link");
+    const entry = entries(keyed, true).find((each) => each?.id === "copy-link");
+    expect(entry?.label).toBe("Copy Link to Document");
+    entry?.run();
+    expect(copied).toEqual(["d1"]);
   });
 });

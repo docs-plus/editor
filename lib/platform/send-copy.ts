@@ -4,7 +4,8 @@
  * `window` event, so the menu chunk imports nothing from the desktop shell
  * (as Version History… does).
  *
- * The event, its detail, the item labels and the dispatch: no imports.
+ * The event, its detail, the item order and the dispatch: no imports.
+ * The labels are the UI's (`components/smart-toolbar/send-copy-ui.ts`).
  */
 
 export const SEND_COPY_EVENT = "tinydocy:send-copy";
@@ -14,15 +15,12 @@ export type SendCopyKind = "md" | "html" | "tinydoc" | "copyMarkdown" | "share";
 
 export type SendCopyDetail = { kind: SendCopyKind };
 
-/** The note Send a Copy shows (details spec §8.1). */
-export const SEND_COPY_NOTE = "A copy won't get your later changes.";
-
 /** The exports and copy, in menu order (⋯ submenu and the phone sheet). */
-export const SEND_COPY_ITEMS: readonly (readonly [SendCopyKind, string])[] = [
-  ["md", "Markdown (.md)…"],
-  ["html", "Web Page (.html)…"],
-  ["tinydoc", "TinyDocy Document (.tinydoc)…"],
-  ["copyMarkdown", "Copy as Markdown"],
+export const SEND_COPY_ITEMS: readonly SendCopyKind[] = [
+  "md",
+  "html",
+  "tinydoc",
+  "copyMarkdown",
 ];
 
 /** Asks the desktop shell to send the document on screen. */

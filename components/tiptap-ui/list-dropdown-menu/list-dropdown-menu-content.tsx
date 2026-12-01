@@ -9,6 +9,7 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
 } from "@/components/ui/dropdown-menu";
+import { t } from "@/lib/i18n/t-core";
 
 /**
  * `ListDropdownMenu`'s popup: "No list", then each list type, the current
@@ -39,7 +40,7 @@ export function ListMenuContent({
     >
       <DropdownMenuRadioGroup value={value} onValueChange={onValueChange}>
         <DropdownMenuRadioItem value="none" closeOnClick>
-          No list
+          {t("menus.list.none", "No list")}
         </DropdownMenuRadioItem>
         {lists.map((option) => (
           <DropdownMenuRadioItem

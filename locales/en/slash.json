@@ -1,0 +1,18 @@
+{
+  "slash.close": "Close",
+  "slash.ghost": "Type to search",
+  "slash.list": "Blocks",
+  "slash.opened": "Block menu, {count, plural, one {# option} other {# options}}.",
+  "slash.option.new": "new",
+  "slash.option.position": "{details}, {position} of {count}",
+  "slash.option.size": "{rows} by {cols}",
+  "slash.row.badge": "New",
+  "slash.row.new": "{label}, new",
+  "slash.section.diagrams": "Diagrams",
+  "slash.section.insert": "Insert",
+  "slash.section.lists": "Lists",
+  "slash.section.suggested": "Suggested",
+  "slash.section.text": "Text",
+  "slash.tip.filter": "Type to filter",
+  "slash.tip.keys": "↑ ↓ to move · ↵ to insert"
+}

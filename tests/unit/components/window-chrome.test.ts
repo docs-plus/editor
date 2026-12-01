@@ -31,6 +31,7 @@ function shell() {
       newDocument: () => calls.push("new"),
       quickOpen: () => calls.push("quickOpen"),
       importFiles: () => calls.push("import"),
+      openLink: () => calls.push("openLink"),
       toggleSidebar: () => calls.push("sidebar"),
     },
   };
@@ -66,7 +67,14 @@ describe("menu intents", () => {
     chrome.runMenuIntent("quickOpen", intents);
     chrome.runMenuIntent("sidebar.toggle", intents);
     chrome.runMenuIntent("import", intents);
-    expect(calls).toEqual(["new", "quickOpen", "sidebar", "import"]);
+    chrome.runMenuIntent("openLink", intents);
+    expect(calls).toEqual([
+      "new",
+      "quickOpen",
+      "sidebar",
+      "import",
+      "openLink",
+    ]);
   });
 
   it("View › Font sets the font through the page write path", async () => {
@@ -219,6 +227,8 @@ describe("menu state", () => {
       sidebar: false,
       canImport: false,
       canExport: false,
+      playground: false,
+      canSaveTemplate: false,
       outline: true,
       simpleToolbar: false,
       readingMode: true,
@@ -229,6 +239,22 @@ describe("menu state", () => {
       minTextSize: 14,
       maxTextSize: 32,
     });
+  });
+
+  it("Document › Reset Playground… follows the Playground on screen (OB1)", async () => {
+    const { chrome } = await load();
+    expect(
+      chrome.menuStateOf({ hasDoc: true, sidebar: true, playground: true })
+        .playground,
+    ).toBe(true);
+    let asked = 0;
+    chrome.runMenuIntent("playground.reset", {
+      ...shell().intents,
+      resetPlayground: () => {
+        asked += 1;
+      },
+    });
+    expect(asked).toBe(1);
   });
 
   it("the previous look checks no width and shows 15 px", async () => {

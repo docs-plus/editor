@@ -149,3 +149,7 @@ export const MAX_IDENTITY_COLOR_LENGTH = 7;
 
 /** A version's name (P4.8; mirrors the engine's `MAX_VERSION_LABEL`). */
 export const MAX_VERSION_LABEL = 100;
+
+// ── Sharing (P4.4a). Mirrors `CLIENT_SCHEMA` in `lib/schema-version.ts`
+// (a unit test compares them): the schema `POST /api/shares` declares.
+export const SHARE_CLIENT_SCHEMA = 3;

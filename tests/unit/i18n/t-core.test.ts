@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import {
   actionKeywords,
   actionLabel,
+  optionLabel,
   reasonText,
 } from "@/lib/i18n/registry-labels";
 import {
@@ -107,6 +108,18 @@ describe("registry render boundary", () => {
     setUiLocale("ja");
     addMessages({ "action.mark.bold.keywords": "太字、強調，ボールド" });
     expect(actionKeywords(action)).toEqual(["太字", "強調", "ボールド"]);
+  });
+
+  it("looks fixed option labels up by action id and value", () => {
+    const size = { id: "size.set", label: "Font size" };
+    const small = { value: "sm", label: "Small text" };
+    expect(optionLabel(size, small)).toBe("Small text");
+    setUiLocale("fa");
+    addMessages({ "action.size.set.option.sm": "متن کوچک" });
+    expect(optionLabel(size, small)).toBe("متن کوچک");
+    expect(optionLabel(size, { value: "lg", label: "Large text" })).toBe(
+      "Large text",
+    );
   });
 
   it("looks reasons up by English text", () => {

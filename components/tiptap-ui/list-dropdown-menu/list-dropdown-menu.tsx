@@ -25,6 +25,7 @@ import { useTiptapEditor } from "@/hooks/use-tiptap-editor";
 import { editorActions } from "@/lib/editor-actions";
 import { runAction } from "@/lib/editor-actions/registry";
 import type { AnyAction } from "@/lib/editor-actions/types";
+import { t } from "@/lib/i18n/t-core";
 import { ChevronDownIcon } from "@/lib/icons";
 import { LIST_ACTION_IDS } from "@/lib/list-commands";
 
@@ -126,9 +127,9 @@ export function ListDropdownMenu({
             isActive={isActive}
             tabIndex={-1}
             disabled={!canToggle}
-            aria-label="List"
+            aria-label={t("core.list.label", "List")}
             aria-haspopup="menu"
-            tooltip="List"
+            tooltip={t("core.list.label", "List")}
             size="sm"
             onPointerEnter={prefetchMenuBodies}
             onFocus={prefetchMenuBodies}

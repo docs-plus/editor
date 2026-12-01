@@ -14,6 +14,7 @@ import {
   createLocalSession,
   type LocalSessionOptions,
   RELEASE_DELAY_MS,
+  registerRemoteOrigin,
 } from "@/lib/platform/local-session";
 import {
   MemoryDocLibrary,
@@ -130,6 +131,68 @@ describe("local-session open", () => {
     expect(handle.doc.getText("t").toString()).toBe("stored");
   });
 
+  it("a joined document awaiting its first sync opens ready, not authoritative, until markSynced (P4.5)", async () => {
+    library.createDoc(DOC, 0);
+    const asked: string[] = [];
+    const { session } = makeSession({
+      awaitsFirstSync: async (docId) => {
+        asked.push(docId);
+        return true;
+      },
+    });
+    const handle = session.open(DOC);
+    await settle();
+    expect(asked).toEqual([DOC]);
+    // Editable (edits are kept), but nothing may seed the empty document.
+    expect(handle.getState()).toMatchObject({
+      ready: true,
+      authoritative: false,
+    });
+    session.markSynced?.(DOC);
+    expect(handle.getState()).toMatchObject({
+      ready: true,
+      authoritative: true,
+    });
+    // Unknown or closed documents are ignored.
+    session.markSynced?.("other");
+  });
+
+  it("a failing first-sync check opens as usual", async () => {
+    library.createDoc(DOC, 0);
+    const { session } = makeSession({
+      awaitsFirstSync: async () => {
+        throw new Error("bridge gone");
+      },
+    });
+    const handle = session.open(DOC);
+    await settle();
+    expect(handle.getState()).toMatchObject({
+      ready: true,
+      authoritative: true,
+    });
+  });
+
+  it("markSynced before hydrate finishes counts once it is ready", async () => {
+    library.createDoc(DOC, 0);
+    let answer: (value: boolean) => void = () => undefined;
+    const { session } = makeSession({
+      awaitsFirstSync: () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    const handle = session.open(DOC);
+    await settle();
+    session.markSynced?.(DOC);
+    expect(handle.getState().ready).toBe(false);
+    answer(true);
+    await settle();
+    expect(handle.getState()).toMatchObject({
+      ready: true,
+      authoritative: true,
+    });
+  });
+
   it("keeps the same state object until something changes", async () => {
     const { session } = makeSession();
     const handle = session.open(DOC);
@@ -157,6 +220,32 @@ describe("local-session open", () => {
     await clock.advance(BATCH_IDLE_MS);
     expect(store.appends).toHaveLength(1);
     expect(store.appends[0]).toMatchObject({ origin: "local", title: "hello" });
+  });
+
+  it("a view-only share makes the document read-only, and lets go again (P4.4c)", async () => {
+    const { session } = makeSession();
+    const handle = session.open(DOC);
+    await settle();
+    session.setReadOnly?.(DOC, "view_only");
+    expect(handle.getState().readOnlyReason).toBe("view_only");
+    session.setReadOnly?.(DOC, null);
+    expect(handle.getState().readOnlyReason).toBeNull();
+  });
+
+  it("stores a sync provider's transactions with origin remote (P4.4b)", async () => {
+    const { session, store } = makeSession();
+    const handle = session.open(DOC);
+    await settle();
+    const provider = {};
+    registerRemoteOrigin(provider);
+    handle.doc.transact(
+      () => handle.doc.getText("t").insert(0, "theirs"),
+      provider,
+    );
+    await clock.advance(BATCH_IDLE_MS);
+    handle.doc.getText("t").insert(0, "mine ");
+    await clock.advance(BATCH_IDLE_MS);
+    expect(store.appends.map((a) => a.origin)).toEqual(["remote", "local"]);
   });
 
   it("stores comment writes, so comment roots count in size_bytes (I9)", async () => {

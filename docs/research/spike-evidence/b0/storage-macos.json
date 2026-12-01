@@ -1,0 +1,95 @@
+{
+  "machine": {
+    "platform": "darwin",
+    "release": "27.2.0",
+    "arch": "arm64",
+    "cpu": "Apple M5 Max",
+    "cores": 18,
+    "memoryGiB": 48,
+    "loadAverage": [
+      25.9,
+      28.2,
+      28.8
+    ],
+    "bun": "1.4.5",
+    "date": "2026-11-30T20:02:22.916Z"
+  },
+  "runs": 5,
+  "results": [
+    {
+      "mib": 1,
+      "stateBytes": 1051104,
+      "headings": 673,
+      "links": 269,
+      "threads": 40,
+      "fileBytes": 1232896,
+      "writeMs": 684.9333750000001,
+      "loadMs": 2.9039999999995416,
+      "loadBytes": 1054849,
+      "stateOfMs": 9.191291999999521,
+      "encodeMs": 4.53479199999947,
+      "compactMs": 216.70424999999977,
+      "peakRssMib": 98.92288208007812
+    },
+    {
+      "mib": 2,
+      "stateBytes": 2103906,
+      "headings": 1344,
+      "links": 537,
+      "threads": 81,
+      "fileBytes": 2289664,
+      "writeMs": 751.0605419999993,
+      "loadMs": 4.3972920000005615,
+      "loadBytes": 2107651,
+      "stateOfMs": 20.07970800000021,
+      "encodeMs": 10.985209000000395,
+      "compactMs": 189.62929099999928,
+      "peakRssMib": 112.7823486328125
+    },
+    {
+      "mib": 4,
+      "stateBytes": 4229730,
+      "headings": 2687,
+      "links": 1074,
+      "threads": 161,
+      "fileBytes": 4419584,
+      "writeMs": 340.3393329999999,
+      "loadMs": 2.1654579999994894,
+      "loadBytes": 4233476,
+      "stateOfMs": 34.2349579999991,
+      "encodeMs": 30.263291999999637,
+      "compactMs": 167.3618749999987,
+      "peakRssMib": 118.61054229736328
+    },
+    {
+      "mib": 8,
+      "stateBytes": 8492167,
+      "headings": 5373,
+      "links": 2149,
+      "threads": 322,
+      "fileBytes": 8691712,
+      "writeMs": 191.80870800000048,
+      "loadMs": 3.3433750000003783,
+      "loadBytes": 8495913,
+      "stateOfMs": 60.27412499999991,
+      "encodeMs": 30.962250000000495,
+      "compactMs": 159.75824999999895,
+      "peakRssMib": 137.34505462646484
+    },
+    {
+      "mib": 32,
+      "stateBytes": 32743161,
+      "headings": 20631,
+      "links": 8252,
+      "threads": 1238,
+      "fileBytes": 32993280,
+      "writeMs": 335.7504169999993,
+      "loadMs": 9.214250000000902,
+      "loadBytes": 32746907,
+      "stateOfMs": 260.5847500000018,
+      "encodeMs": 140.66716700000325,
+      "compactMs": 551.958666999999,
+      "peakRssMib": 316.50208282470703
+    }
+  ]
+}

@@ -15,6 +15,7 @@ import { ToolbarButton } from "@/components/ui/toolbar-button";
 // --- Hooks ---
 import { useTiptapEditor } from "@/hooks/use-tiptap-editor";
 // --- Icons ---
+import { t } from "@/lib/i18n/t-core";
 import { CheckIcon } from "@/lib/icons";
 
 // --- Styles ---
@@ -100,7 +101,7 @@ export const ColorHighlightButton = forwardRef<
         HIGHLIGHT_COLORS.find(
           (c) => c.value === highlightColor || c.colorValue === highlightColor,
         )?.label ||
-        "Toggle highlight",
+        t("colour.hl.toggle", "Toggle highlight"),
       hideWhenUnavailable,
       mode,
       onApplied,

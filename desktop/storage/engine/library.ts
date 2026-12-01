@@ -81,6 +81,12 @@ export const LIBRARY_FILE = "library.sqlite";
 export const IDLE_MS = 30_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * The Playground row's title until its content says otherwise: the
+ * teaching document's title (`PLAYGROUND_TITLE`, playground-teaching.ts).
+ */
+export const PLAYGROUND_ROW_TITLE = "Welcome to TinyDocy";
+
 /** `meta('prefs')` is a few hundred bytes; this caps a hostile write. */
 export const MAX_PREFS_CHARS = 16 * 1024;
 /** `meta('identity')`: a name of 32 graphemes and a colour, as JSON. */
@@ -725,6 +731,22 @@ export class Library {
     return docsCopy.docIdentity(this.conn, id);
   }
 
+  /** Live, only in the Trash, or absent (Restore from backup). */
+  lineageStatus(lineage: string): "live" | "trashed" | null {
+    return docsCopy.lineageStatus(this.conn, lineage);
+  }
+
+  /**
+   * Restore from backup: does a document of this lineage, live or in the
+   * Trash, have the same content as `state`? Only then is the backup file a
+   * copy of it.
+   */
+  lineageMatches(lineage: string, state: Uint8Array): boolean {
+    return docsCopy
+      .lineageIds(this.conn, lineage)
+      .some((id) => docsCopy.sameContent(stateOf(load(this.conn, id)), state));
+  }
+
   /** The live document with this lineage ("This is a backup of …"). */
   findLineage(lineage: string): { id: string; title: string } | null {
     return docsCopy.findLineage(this.conn, lineage);
@@ -889,6 +911,11 @@ export class Library {
     return queries.searchHeadings(this.conn, query);
   }
 
+  /** One document's headings, for the ⌘K picker's heading step (LK2). */
+  docHeadings(docId: string) {
+    return queries.docHeadings(this.conn, docId);
+  }
+
   // Derived rows (derive.ts; LK4a's derive.put)
 
   putDerived(
@@ -932,6 +959,11 @@ export class Library {
 
   backlinks(linkKey: string) {
     return derive.backlinks(this.conn, linkKey);
+  }
+
+  /** The link card's details for a closed document (LK4, Q10). */
+  linkPeek(docId: string, tocId: string | null) {
+    return derive.linkPeek(this.conn, docId, tocId);
   }
 
   /**
@@ -1131,10 +1163,23 @@ export class Library {
     if (!this.isIdle()) return 0;
     const now = this.host.now();
     let purged = 0;
+    // A share only this device can stop stays in Trash (#323 review): the
+    // purge would delete its owner secret and leave the link running.
+    const stoppable =
+      this.status.formatVersion >= 3
+        ? remotes.stoppableShares(this.conn)
+        : null;
     for (const id of folders.expiredFolders(
       this.conn,
       now - index.TRASH_RETENTION_MS,
     )) {
+      if (
+        stoppable &&
+        remotes
+          .sharesInFolder(this.conn, id)
+          .some((row) => stoppable.has(row.docId))
+      )
+        continue;
       try {
         const result = folders.purgeFolder(this.conn, id, now, (docId) =>
           this.holders.has(docId),
@@ -1149,7 +1194,7 @@ export class Library {
       }
     }
     for (const id of index.expiredTrash(this.conn, now)) {
-      if (this.holders.has(id)) continue;
+      if (this.holders.has(id) || stoppable?.has(id)) continue;
       index.purgeDoc(this.conn, id, now);
       this.changed("doc", id);
       purged += 1;
@@ -1311,11 +1356,19 @@ export class Library {
     return null;
   }
 
+  sharesInFolder(folderId: string) {
+    return remotes.sharesInFolder(this.conn, folderId);
+  }
+
+  shareSize(docId: string) {
+    return remotes.shareSize(this.conn, docId);
+  }
+
   getRemote(docId: string): remotes.RemoteRow | null {
     return remotes.getRemote(this.conn, docId);
   }
 
-  findRemote(server: string, shareId: string): string | null {
+  findRemote(server: string, shareId: string) {
     return remotes.findRemote(this.conn, server, shareId);
   }
 
@@ -1327,6 +1380,7 @@ export class Library {
     docId: string,
     status: remotes.RemoteStatus,
     statusReason: string | null,
+    shareId?: string,
   ): remotes.RemoteRow {
     this.assertWritable();
     const row = remotes.setRemoteStatus(
@@ -1335,6 +1389,7 @@ export class Library {
       status,
       statusReason,
       this.host.now(),
+      shareId,
     );
     this.wrote();
     return row;
@@ -1349,9 +1404,9 @@ export class Library {
    * The document is Local again. Its sealed secrets go with the row, and
    * the WAL is truncated as after a purge, so they don't linger there.
    */
-  deleteRemote(docId: string): boolean {
+  deleteRemote(docId: string, shareId?: string): boolean {
     this.assertWritable();
-    const deleted = remotes.deleteRemote(this.conn, docId);
+    const deleted = remotes.deleteRemote(this.conn, docId, shareId);
     if (deleted) this.afterPurge();
     return deleted;
   }
@@ -1378,6 +1433,79 @@ export class Library {
 
   readVersion(docId: string, id: number): Uint8Array {
     return versions.readVersion(this.conn, docId, id);
+  }
+
+  // ── Onboarding (OB1) ──────────────────────────────────────────────────
+
+  /**
+   * The Playground's document and whether the first run is over
+   * (onboarding design §1.1, §1.3). With `ensurePlayground`, a writable
+   * library gets the Playground's row the first time (or again if its row
+   * is gone): an ordinary document whose id `meta('playground_id')` keeps,
+   * left out of the sidebar's lists. Its content is the renderer's to
+   * write (`buildTeachingPlayground`). A library that already has
+   * documents counts as past its first run, so an upgrade never shows the
+   * welcome sheet.
+   */
+  onboarding(ensurePlayground: boolean): {
+    playgroundId: string | null;
+    firstRunDone: boolean;
+    /** `meta('last_seen_version')` (OB3), main's to compare. */
+    lastSeenVersion: string | null;
+  } {
+    const db = this.conn;
+    let playgroundId = readMeta(db, "playground_id");
+    const live =
+      playgroundId !== null &&
+      scalar(
+        db,
+        "SELECT 1 FROM docs WHERE id = ? AND trashed_at IS NULL",
+        playgroundId,
+      ) === 1;
+    if (!live) playgroundId = null;
+    const others = Number(
+      scalar(
+        db,
+        "SELECT COUNT(*) FROM docs WHERE id IS NOT ?",
+        playgroundId ?? "",
+      ) ?? 0,
+    );
+    const firstRunDone = readMeta(db, "first_run_done") === "1" || others > 0;
+    if (!playgroundId && ensurePlayground && !this.status.readOnly) {
+      const created = index.createDoc(
+        db,
+        { title: PLAYGROUND_ROW_TITLE },
+        this.host.now(),
+      );
+      writeMeta(db, "playground_id", created.id);
+      this.wrote();
+      playgroundId = created.id;
+    }
+    return {
+      playgroundId,
+      firstRunDone,
+      lastSeenVersion: readMeta(db, "last_seen_version"),
+    };
+  }
+
+  /** `meta('last_seen_version')`: the What's New pill showed for it (OB3). */
+  setLastSeenVersion(version: string): null {
+    this.assertWritable();
+    if (
+      typeof version !== "string" ||
+      version.length === 0 ||
+      version.length > 64
+    )
+      throw new StorageError("invalid_argument", "bad version");
+    writeMeta(this.conn, "last_seen_version", version);
+    return null;
+  }
+
+  /** `meta('first_run_done')`: the welcome sheet was answered (§1.1). */
+  setFirstRunDone(): null {
+    this.assertWritable();
+    writeMeta(this.conn, "first_run_done", "1");
+    return null;
   }
 
   /** Forces today's daily copy now, ignoring idle (diagnostics, tests). */

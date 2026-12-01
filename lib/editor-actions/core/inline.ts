@@ -71,7 +71,9 @@ function historyAction(
     enabled: (ctx) =>
       ctx.can(which, (editor) => hasHistory(editor, which))
         ? true
-        : { reason: `Nothing to ${which}.` },
+        : {
+            reason: which === "undo" ? "Nothing to undo." : "Nothing to redo.",
+          },
     run: (editor) =>
       which === "undo"
         ? editor.chain().focus().undo().run()

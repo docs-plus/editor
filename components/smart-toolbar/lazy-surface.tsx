@@ -11,6 +11,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { loadV11Engine } from "@/lib/editor-actions/v11-actions";
+import { t } from "@/lib/i18n/t-core";
 import { CircleAlertIcon } from "@/lib/icons";
 import { stylesApplied } from "@/lib/styles-applied";
 
@@ -124,7 +125,10 @@ export class SurfaceBoundary extends Component<
           aria-hidden="true"
           className="size-4 shrink-0 text-muted-foreground"
         />
-        Couldn’t load {name}.
+        {
+          // i18n: {name} names the part that failed, such as “colours” or “the table picker”.
+          t("core.load.surface", "Couldn’t load {name}.", { name })
+        }
         <Button
           size="sm"
           variant="outline"
@@ -134,7 +138,7 @@ export class SurfaceBoundary extends Component<
             onRetry?.();
           }}
         >
-          Retry
+          {t("core.retry", "Retry")}
         </Button>
       </p>
     ) : (

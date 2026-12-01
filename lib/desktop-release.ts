@@ -34,6 +34,19 @@ export interface DesktopRelease {
     linuxTested: string[];
   };
   files: DesktopReleaseFile[];
+  /**
+   * Who signed the builds (brand spec §4.2 item 6; OB4), edited by hand
+   * like `notice`: the macOS Developer ID ("Developer ID Application: <name>
+   * (<Team ID>)", notarized by Apple) and the Windows publisher, each null
+   * while that OS's builds are unsigned. The download page's first-launch
+   * notes follow it; a record without it reads as unsigned.
+   */
+  signing?: DesktopSigning;
+}
+
+export interface DesktopSigning {
+  mac: string | null;
+  windows: string | null;
 }
 
 /** A version a `desktop-v*` tag may carry (release-desktop.yml checks it). */

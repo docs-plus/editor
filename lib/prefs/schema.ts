@@ -140,6 +140,20 @@ export interface A11yPrefs {
   motion: Motion;
 }
 
+/**
+ * Smart chips' colour (search-linking §4.2a C10): one per device, Blue by
+ * default. No purple or indigo (house rule). Only libraries have chips.
+ */
+export const CHIP_COLORS = [
+  "neutral",
+  "blue",
+  "green",
+  "amber",
+  "rose",
+  "teal",
+] as const;
+export type ChipColor = (typeof CHIP_COLORS)[number];
+
 /** Everything the web applies, after storage, fallbacks and the kill switch. */
 export interface WebPrefs {
   page: PageState;
@@ -147,6 +161,7 @@ export interface WebPrefs {
   spellcheck: boolean;
   smartQuotes: boolean;
   rememberPlace: boolean;
+  chipColor: ChipColor;
 }
 
 export const BOOLEAN_PREFS = [
@@ -161,10 +176,16 @@ export const PREF_DEFAULTS: Omit<WebPrefs, "page"> = {
   spellcheck: true,
   smartQuotes: true,
   rememberPlace: true,
+  chipColor: "blue",
 };
 
 /** `tinydocy-ui` slots this module owns (each listed in `CHOICE_SLOTS`). */
-export const PREF_SLOTS = ["page", "a11y", ...BOOLEAN_PREFS] as const;
+export const PREF_SLOTS = [
+  "page",
+  "a11y",
+  ...BOOLEAN_PREFS,
+  "chipColor",
+] as const;
 
 /** Every `<html>` attribute the boot script and `applyPrefs` manage. */
 export const PREF_ATTRIBUTES = [
@@ -178,6 +199,7 @@ export const PREF_ATTRIBUTES = [
   "data-motion",
   "data-smart-quotes",
   "spellcheck",
+  "data-chip-color",
   "data-prefs",
 ] as const;
 export type PrefAttributes = Partial<
@@ -200,6 +222,7 @@ export const isSpacing = oneOf(SPACINGS);
 export const isPageFont = oneOf(PAGE_FONTS);
 export const isLetterSpacing = oneOf(LETTER_SPACINGS);
 export const isPageStyleId = oneOf(PAGE_STYLE_IDS);
+export const isChipColor = oneOf(CHIP_COLORS);
 const isContrast = oneOf(CONTRASTS);
 const isMotion = oneOf(MOTIONS);
 const isLookMarker = oneOf(LOOK_MARKERS);
@@ -328,6 +351,10 @@ export function prefsAttributes(
   if (prefs.a11y.motion === "reduce") attributes["data-motion"] = "reduce";
   if (!prefs.smartQuotes) attributes["data-smart-quotes"] = "off";
   if (!prefs.spellcheck) attributes.spellcheck = "false";
+  // No attribute means Blue, the default (C10).
+  if (prefs.chipColor !== "blue") {
+    attributes["data-chip-color"] = prefs.chipColor;
+  }
   attributes["data-prefs"] = "1";
   return attributes;
 }
@@ -486,5 +513,8 @@ export function parsePrefs(
     spellcheck: bool("spellcheck"),
     smartQuotes: bool("smartQuotes"),
     rememberPlace: bool("rememberPlace"),
+    chipColor: isChipColor(values.chipColor)
+      ? values.chipColor
+      : PREF_DEFAULTS.chipColor,
   };
 }

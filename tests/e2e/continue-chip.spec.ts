@@ -17,6 +17,7 @@ import {
   editorScrollTops,
   settledEditorScrollTop,
 } from "./helpers/outline";
+import { waitForScrollRest } from "./helpers/touch";
 
 /**
  * "Continue where you left off" (spec M15): the chip offered on reopening
@@ -537,21 +538,8 @@ test.describe("continue where you left off: phone", () => {
       ),
     ).toBeGreaterThan(0);
     expect(await scrollTop()).toBeGreaterThan(0);
-    // The pan leaves the page coasting. A tap that stops a coasting page
-    // only stops it, as on any phone (Chromium on Linux drops the click),
-    // so tap once the page is at rest.
-    let last = -1;
-    await expect
-      .poll(
-        async () => {
-          const top = await scrollTop();
-          const still = top === last;
-          last = top;
-          return still;
-        },
-        { intervals: [250] },
-      )
-      .toBe(true);
+    // The pan leaves the page coasting: tap once it is at rest.
+    await waitForScrollRest(scroller);
   }
 
   test("375px touch: above the connection chip and the bar, 44px targets, no sideways scroll", async ({

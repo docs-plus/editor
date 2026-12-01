@@ -9,7 +9,12 @@ import { ColorPanel } from "@/components/smart-toolbar/color/color-panel";
 import { useSlotTarget } from "@/components/smart-toolbar/context-slot/use-slot-target";
 import { FontSizeStepper } from "@/components/smart-toolbar/font-size-stepper";
 import { SheetFormats } from "@/components/smart-toolbar/formats/sheet-formats";
-import { SEND_COPY_ICONS } from "@/components/smart-toolbar/send-copy-icons";
+import {
+  SEND_COPY_ICONS,
+  sendCopyLabel,
+  sendCopyNote,
+  sendCopySection,
+} from "@/components/smart-toolbar/send-copy-ui";
 import { useActionView } from "@/hooks/use-editor-context";
 import { announceLater } from "@/lib/announce-later";
 import { CODE_LANGUAGES } from "@/lib/code-language";
@@ -22,7 +27,7 @@ import { ChevronRightIcon, FileTextIcon } from "@/lib/icons";
 import {
   requestSendCopy,
   SEND_COPY_ITEMS,
-  SEND_COPY_NOTE,
+  type SendCopyKind,
 } from "@/lib/platform/send-copy";
 import { PAGE_LOAD_FAILED } from "@/lib/prefs/page-copy";
 import type { RecentColor } from "@/lib/remembered-choice";
@@ -59,7 +64,7 @@ const DOCUMENT_IDS = [
   // Touch organise (phones and tablets §2, M22): the outline on phones.
   ...(process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1" ? ["view.outline"] : []),
   ...(process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
-    ? ["document.wordCount", "document.print"]
+    ? ["document.wordCount", "document.linksToThis", "document.print"]
     : [
         "document.wordCount",
         "document.downloadTinydoc",
@@ -439,29 +444,28 @@ export function FormatSheetBody({
         </div>
       </Section>
       {process.env.NEXT_PUBLIC_APP_TARGET === "desktop" ? (
-        <Section title="Send a copy">
+        <Section title={sendCopySection()}>
           <div className="st-sheet-list" onClickCapture={onClose}>
-            {[
-              ...SEND_COPY_ITEMS,
-              ...(isMac() ? ([["share", "Share…"]] as const) : []),
-            ].map(([kind, label]) => {
-              const Icon = SEND_COPY_ICONS[kind];
-              return (
-                <button
-                  key={kind}
-                  type="button"
-                  className="st-sheet-disclosure"
-                  data-action-id={`document.sendCopy.${kind}`}
-                  onClick={() => requestSendCopy(kind)}
-                >
-                  <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
+            {[...SEND_COPY_ITEMS, ...(isMac() ? (["share"] as const) : [])].map(
+              (kind: SendCopyKind) => {
+                const Icon = SEND_COPY_ICONS[kind];
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    className="st-sheet-disclosure"
+                    data-action-id={`document.sendCopy.${kind}`}
+                    onClick={() => requestSendCopy(kind)}
+                  >
+                    <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>{sendCopyLabel(kind)}</span>
+                  </button>
+                );
+              },
+            )}
           </div>
           <p className="px-1 pt-2 text-xs text-muted-foreground">
-            {SEND_COPY_NOTE}
+            {sendCopyNote()}
           </p>
         </Section>
       ) : null}

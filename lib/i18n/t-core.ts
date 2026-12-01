@@ -10,8 +10,8 @@
  * isolated with FSI…PDI so a title in another script can't reorder the
  * sentence around it.
  *
- * Not imported by the app yet: L1a wires it in under its 400 B gz ledger
- * line (desktop details §1 rule 5). It imports only `dir.ts`, never
+ * The editor chunk imports it (L2a, under L1a's 400 B gz ledger line,
+ * desktop details §1 rule 5). It imports only `dir.ts`, never
  * `locale.ts` (`tests/unit/i18n/editor-chunk-imports.test.ts`).
  *
  * The locale and catalog are module state, which suits the browser and

@@ -15,9 +15,10 @@ import {
 } from "@/lib/schema-names";
 
 import { ALL_NODES_DOC } from "../../../fixtures/all-nodes-document";
-import snapshot from "../../../fixtures/schema-snapshot.json";
+import snapshot from "../../../fixtures/schema-snapshot-host.json";
 import { describeSchema } from "../../../helpers/describe-schema";
 import { getEditorSchema } from "../../../helpers/editor-schema";
+import { getHostEditorSchema } from "../../../helpers/host-editor-schema";
 
 /**
  * Attribute defaults the editor takes from its upload options
@@ -46,13 +47,15 @@ function attrDefaults(schema: Schema): Record<string, unknown> {
 }
 
 describe("headless schema", () => {
-  it("matches the committed schema snapshot", () => {
+  // The library host's schema: the editor's plus `docChip` (§4.2a), which
+  // the sandbox never has (its snapshot is `schema-snapshot.json`).
+  it("matches the committed host schema snapshot", () => {
     expect(describeSchema(getHeadlessSchema())).toEqual(snapshot);
   });
 
-  it("matches the editor schema, attribute defaults included", () => {
+  it("matches the host editor schema, attribute defaults included", () => {
     const headless = getHeadlessSchema();
-    const editor = getEditorSchema();
+    const editor = getHostEditorSchema();
     expect(describeSchema(headless)).toEqual(describeSchema(editor));
     expect(attrDefaults(headless)).toEqual(attrDefaults(editor));
   });
@@ -61,14 +64,14 @@ describe("headless schema", () => {
     // Mark rank decides Markdown nesting; the first block type is the
     // default one the schema fills in.
     expect(Object.keys(getHeadlessSchema().marks)).toEqual(
-      Object.keys(getEditorSchema().marks),
+      Object.keys(getHostEditorSchema().marks),
     );
     // `heading` is replaced outside StarterKit (to escape its Markdown), so
     // it sorts later; it is never a group's first (default) member.
     const withoutHeading = (schema: Schema) =>
       Object.keys(schema.nodes).filter((name) => name !== "heading");
     expect(withoutHeading(getHeadlessSchema())).toEqual(
-      withoutHeading(getEditorSchema()),
+      withoutHeading(getHostEditorSchema()),
     );
     for (const group of ["block", "inline", "list"]) {
       const first = (schema: Schema) =>

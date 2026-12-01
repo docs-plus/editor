@@ -11,6 +11,7 @@ import {
   toShortcutKeys,
 } from "@/lib/editor-actions/key-combo";
 import { runAction } from "@/lib/editor-actions/registry";
+import { actionLabel, reasonText } from "@/lib/i18n/registry-labels";
 import { isMac } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
@@ -62,10 +63,12 @@ export function ActionButton({
   if (!editor || !action || !view) return null;
 
   const Icon = action.icon;
-  const reason = view.enabled === true ? undefined : view.enabled.reason;
+  const reason =
+    view.enabled === true ? undefined : reasonText(view.enabled.reason);
   const toggle = action.isActive !== undefined;
   const mac = isMac();
-  const name = label ?? action.label;
+  const text = actionLabel(action);
+  const name = label ?? text;
   const tooltip = action.markdownHint ? (
     <span className="flex items-center gap-1.5">
       {name}
@@ -100,7 +103,7 @@ export function ActionButton({
       onClick={() => runAction(editor, action, arg)}
     >
       {Icon ? <Icon className="tiptap-button-icon" aria-hidden="true" /> : null}
-      {withLabel ? <span>{action.label}</span> : null}
+      {withLabel ? <span>{text}</span> : null}
     </ToolbarButton>
   );
 }

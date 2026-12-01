@@ -40,6 +40,7 @@ export const MENU_INTENTS = [
   "doc.new",
   "quickOpen",
   "import",
+  "openLink",
   // Edit (Yjs-aware undo, never the `undo` role: S1)
   "edit.undo",
   "edit.redo",
@@ -60,6 +61,14 @@ export const MENU_INTENTS = [
   // same actions as the document's ⋯ › Send a Copy ▸.
   ...SEND_COPY_INTENTS,
   "doc.print",
+  // Document (OB1)
+  "playground.reset",
+  // Help (OB2)
+  "shortcuts.open",
+  // Templates (TM1)
+  "template.new",
+  "template.manage",
+  "template.save",
 ] as const;
 
 export type MenuIntent = (typeof MENU_INTENTS)[number];
@@ -91,6 +100,10 @@ export type MenuState = {
   canImport?: boolean;
   /** The window can export the document it shows (File › Send a Copy ▸). */
   canExport?: boolean;
+  /** The window shows the Playground: Document › Reset Playground… (OB1). */
+  playground?: boolean;
+  /** A document (not the Playground or a template) is shown (TM1). */
+  canSaveTemplate?: boolean;
   /** The width the Page Width radios show; absent in `classic` (none checked). */
   pageWidth?: MenuPageWidth;
   /** The font the Font radios show; absent in `classic` (none checked). */

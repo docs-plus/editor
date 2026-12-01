@@ -88,10 +88,17 @@ export function encodeTinydoc(input: {
   lineage: string | null;
   schema: number;
   savedAt?: number | null;
-  /** In the order given (document order keeps the file deterministic). */
-  assets?: readonly TinydocAssetInput[];
+  /**
+   * The images, in the order given (document order keeps the file
+   * deterministic, P2.8+); or `"external"` for a file in a backup or export
+   * folder: its images are the `assets/` files beside it (image store
+   * §5.4), not in the file.
+   */
+  assets?: readonly TinydocAssetInput[] | "external";
 }): Uint8Array {
-  const assets = input.assets ?? [];
+  const external = input.assets === "external";
+  const assets: readonly TinydocAssetInput[] =
+    input.assets === "external" ? [] : (input.assets ?? []);
   const header: TinydocHeader = {
     v: TINYDOC_VERSION,
     minReader: TINYDOC_VERSION,
@@ -100,11 +107,13 @@ export function encodeTinydoc(input: {
     yjs_encoding: YJS_ENCODING,
     schema: input.schema,
     savedAt: input.savedAt ?? null,
-    assets: assets.map((asset) => ({
-      hash: tinydocAssetHash(asset.hex),
-      mime: asset.mime,
-      size: asset.bytes.byteLength,
-    })),
+    assets: external
+      ? "external"
+      : assets.map((asset) => ({
+          hash: tinydocAssetHash(asset.hex),
+          mime: asset.mime,
+          size: asset.bytes.byteLength,
+        })),
   };
   const magic = encoder.encode(TINYDOC_MAGIC);
   const json = encoder.encode(JSON.stringify(header));
