@@ -477,6 +477,8 @@ At the hard cap, appends are refused with a `document_too_large` state and the e
 
 T20–T25 enter the Gate 2 streak once P2.6d merges.
 
+*Known limit (LD1, #312):* the rule that keeps the blocks after a floated image rendered uses a general-sibling combinator, now applied only while the document has a floated block (`has-floats`). A long document that contains one still pays the whole-document restyle when a top-level block is inserted near the top (3.4 s at 8 MiB on the first key in the title). `tests/e2e/float-wrap.spec.ts` checks that text still wraps.
+
 ### 5.4 Correctness tests (exit criteria for P2.6d, P2.6f and LK4a)
 
 - **P1 (property):** random sequences of create, append, compact, trash, restore, purge, duplicate, merge tags, move and derive keep I1–I12, and a check-mode repair afterwards is a no-op.
