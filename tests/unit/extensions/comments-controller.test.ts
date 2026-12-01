@@ -752,7 +752,9 @@ describe("comments controller: typing skips the Yjs check only where it can (P4.
         });
       }
     }
-  });
+    // 150 seeds × 2 histories × 80 steps: about 3–4 s alone, over 10 s on a
+    // loaded CI runner in the parallel pass. It checks results, not time.
+  }, 60_000);
 
   it("skips only insertions at or after the range's end", async () => {
     const { insertionKeepsAnchors } = await import("@/lib/comments/reanchor");
