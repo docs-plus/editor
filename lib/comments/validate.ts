@@ -20,6 +20,7 @@ import { checkEntry } from "@/lib/comments/entry-check";
 import { type CommentLimits, SERVER_LIMITS } from "@/lib/comments/limits";
 import { entryBytes } from "@/lib/comments/measure";
 import { COMMENTS_ROOT, parseKey } from "@/lib/comments/model";
+import { hasConflictingOverlap } from "@/lib/security/update-overlap";
 import {
   createRootResolver,
   createTypeRootLookup,
@@ -622,6 +623,8 @@ export function collectCommentChanges(
   const rootOfType = createTypeRootLookup();
   const placeOf = createRootResolver(structs, document, rootOfType);
   const changes = emptyCommentChanges();
+  // Clocks the server holds, rewritten elsewhere: the guard's overlap rule.
+  if (hasConflictingOverlap(structs, document)) changes.forged += 1;
   for (const item of items) noteCommentItem(changes, item, placeOf(item));
   forEachNewlyDeleted(ds, document, rootOfType, (item, root) => {
     if (root === COMMENTS_ROOT && item.parentSub !== null)

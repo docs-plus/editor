@@ -1243,11 +1243,13 @@ describe("forged structs a hop must not trust (§7.3)", () => {
       () => ({ evil: "x".repeat(200_000) }),
       "schema_rejected:",
     ],
-    ["a Y.Text", () => new Y.Text("hi"), "schema_rejected:content_type"],
+    // The forged A:0 rewrites the server's A:0 under another parent: the
+    // overlap rule refuses it before the resolver reads it (`forged`).
+    ["a Y.Text", () => new Y.Text("hi"), "schema_rejected:"],
     [
       "another author's head",
       () => head({ au: { ...ALICE, id: "E".repeat(22) } }),
-      "schema_rejected:head_overwrite",
+      "schema_rejected:",
     ],
   ];
 
@@ -2178,4 +2180,129 @@ describe("sixth review: integrability, throws, undo and no-ops (§7.3)", () => {
       done();
     }
   });
+});
+
+/**
+ * Seventh review: a struct pending forever, cut by `mergeUpdates` at encode
+ * time, landed at another person's key for fresh clients (and in the
+ * store) while the live document stayed clean.
+ */
+describe("seventh review: pending overlap and caps after apply (§7.3)", () => {
+  const ATTACKER = 500002;
+  const NOBODY = 500001;
+
+  async function loaded(mode: CommentsMode, seed: (doc: Y.Doc) => void) {
+    const { server } = pair(seed);
+    const guard = new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+      comments: mode,
+      commentRates: { threadsPerMinute: 1e9, messagesPerMinute: 1e9 },
+      now: () => NOW,
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    await guard.afterLoadDocument({
+      document: server,
+      documentName: SHARE,
+    } as unknown as Parameters<DocumentGuard["afterLoadDocument"]>[0]);
+    const send = async (update: Uint8Array) => {
+      const encoder = encoding.createEncoder();
+      encoding.writeVarString(encoder, SHARE);
+      encoding.writeVarUint(encoder, 0);
+      encoding.writeVarUint(encoder, 2);
+      encoding.writeVarUint8Array(encoder, update);
+      try {
+        await guard.beforeHandleMessage({
+          documentName: SHARE,
+          update: encoding.toUint8Array(encoder),
+          requestHeaders: new Headers(),
+          document: server,
+          connection: {},
+        } as unknown as Parameters<DocumentGuard["beforeHandleMessage"]>[0]);
+      } catch (error) {
+        return `refused ${(error as { reason: string }).reason}`;
+      }
+      Y.applyUpdate(server, update);
+      return "applied";
+    };
+    const tally = () =>
+      (
+        guard as unknown as {
+          commentTallies: Map<string, { tally: CommentTally }>;
+        }
+      ).commentTallies.get(SHARE)?.tally;
+    const repairs = () =>
+      warn.mock.calls
+        .map((call) => JSON.parse(String(call[0])))
+        .filter((event) => event.event === "comments_post_apply_repair");
+    return { server, send, tally, repairs, done: () => warn.mockRestore() };
+  }
+
+  /** What a fresh client's sync step 2 (and the store) holds. */
+  const fresh = (server: Y.Doc) => {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(server));
+    return doc;
+  };
+
+  for (const mode of ["on", "readonly", "off"] as const)
+    for (const key of [`t:${T1}`, `m:${T1}:${M1}`])
+      for (const order of ["pending first", "pending second"])
+        it(`a pending struct can't land at ${key[0]}: for fresh clients (${mode}, ${order})`, async () => {
+          const value = key.startsWith("t:")
+            ? head()
+            : message({ b: "Hello team" });
+          const forged = key.startsWith("t:")
+            ? head({ q: "FORGED QUOTE" })
+            : message({ b: "I quit" });
+          const { server, send, done } = await loaded(mode, (doc) => {
+            writeThread(doc);
+            comments(doc).set(`m:${T1}:${M1}`, message({ b: "Hello team" }));
+          });
+          try {
+            const live = comments(server)._map.get(key) as Y.Item;
+            // A: junk then the forged value, under a parent nobody sends.
+            const pending = encodeUpdate([
+              {
+                client: ATTACKER,
+                clock: 0,
+                structs: [
+                  {
+                    kind: "item",
+                    parent: { client: NOBODY, clock: 3 },
+                    parentSub: "x",
+                    content: { k: "any", vals: [{ v: 1 }, forged] },
+                  },
+                ],
+              },
+            ]);
+            // B: the key's current value again, anchored on it.
+            const unchanged = encodeUpdate([
+              {
+                client: ATTACKER,
+                clock: 0,
+                structs: [
+                  {
+                    kind: "item",
+                    origin: { client: live.id.client, clock: live.id.clock },
+                    content: { k: "any", vals: [value] },
+                  },
+                ],
+              },
+            ]);
+            const [first, second] =
+              order === "pending first"
+                ? [pending, unchanged]
+                : [unchanged, pending];
+            expect(await send(first)).toBe("applied");
+            expect(await send(second)).toBe("refused schema_rejected");
+            expect(comments(server).get(key)).toEqual(value);
+            expect(comments(fresh(server)).get(key)).toEqual(value);
+            expect(comments(fresh(server)).toJSON()).toEqual(
+              comments(server).toJSON(),
+            );
+          } finally {
+            done();
+          }
+        });
 });
