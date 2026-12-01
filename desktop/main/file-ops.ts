@@ -45,6 +45,7 @@ export const IMPORT_EXTENSIONS = [
   "markdown",
   "txt",
   "tinydoc",
+  "docx",
   "png",
   "jpg",
   "jpeg",
