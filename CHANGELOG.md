@@ -620,6 +620,15 @@ the first deploy, search the PM2 logs for `env_int_invalid`**
   and hardening specs).
 - `tests/TESTING.md`: Playwright projects, rings and the flake policy.
 
+#### Changed
+
+- **First quarantine** (added when wave 4 batch E was integrated):
+  `mobile-bar.spec.ts` "the Aa sheet's Your formats apply with a preview,
+  and Save opens the save view" (#380, until 2026-12-15). Save stays
+  disabled after the Note tap under load.
+- `find-painter.test.ts` waits for chunked painting to settle before it
+  counts ranges (it saw 21 of 50 after one frame on a loaded runner).
+
 ### P4.4d-2 images in live shared documents (desktop)
 
 #### Added
