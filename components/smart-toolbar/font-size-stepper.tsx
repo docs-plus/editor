@@ -6,9 +6,10 @@ import { type KeyboardEvent, useId } from "react";
 import { ActionButton } from "@/components/smart-toolbar/action-button";
 import { useActionView } from "@/hooks/use-editor-context";
 import { editorActions } from "@/lib/editor-actions";
+import { registeredLabel } from "@/lib/editor-actions/registered-label";
 import { runAction } from "@/lib/editor-actions/registry";
 import { FONT_SIZE_SHORT } from "@/lib/editor-actions/surface-actions";
-import { actionLabel, reasonText } from "@/lib/i18n/registry-labels";
+import { reasonText } from "@/lib/i18n/registry-labels";
 import { t } from "@/lib/i18n/t-core";
 import {
   FONT_SIZE_EM,
@@ -101,8 +102,7 @@ export function FontSizeStepper({ editor: providedEditor }: SurfaceProps) {
   };
 
   // "Font size": the size action's own label.
-  const sizeAction = editorActions.get("size.set");
-  const fontSize = sizeAction ? actionLabel(sizeAction) : "";
+  const fontSize = registeredLabel("size.set");
   return (
     <div className="st-stepper" role="group" aria-label={fontSize}>
       <ActionButton id="size.decrease" editor={editor} />

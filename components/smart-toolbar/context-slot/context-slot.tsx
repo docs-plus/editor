@@ -37,7 +37,7 @@ export function slotLabel(kind: ContextKind): string | undefined {
     case "heading":
       return t("core.slot.heading", "Section tools");
     case "title":
-      return t("core.slot.title", "Title");
+      return t("core.style.title", "Title");
     case "code":
       return t("core.slot.code", "Code block tools");
     case "mermaid":

@@ -3,10 +3,10 @@
 import { useCallback, useRef } from "react";
 
 import { useActionView } from "@/hooks/use-editor-context";
-import { editorActions } from "@/lib/editor-actions";
+import { registeredLabel } from "@/lib/editor-actions/registered-label";
 import { FONT_SIZE_SHORT } from "@/lib/editor-actions/surface-actions";
 import { READ_ONLY_REASON } from "@/lib/editor-actions/types";
-import { actionLabel, reasonText } from "@/lib/i18n/registry-labels";
+import { reasonText } from "@/lib/i18n/registry-labels";
 import { t } from "@/lib/i18n/t-core";
 import {
   BaselineIcon,
@@ -57,8 +57,7 @@ export function SizeCollapseMenu({ editor: provided }: SurfaceProps) {
       : "md"
   ) as FontSizeStep;
   // "Font size": the size action's own label.
-  const sizeAction = editorActions.get("size.set");
-  const fontSize = sizeAction ? actionLabel(sizeAction) : "";
+  const fontSize = registeredLabel("size.set");
   return (
     <ToolbarMenu
       label={t("core.size.menu", "Font size: {size}", {
