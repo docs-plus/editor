@@ -338,6 +338,8 @@ Today the server already:
 - **Unresolvable roots:** a root that resolves to `undefined` (pending, origin not on the server yet) is allowed only for `default`, as today. For other roots it fails closed. The Yjs map writes we make always carry a parent or an origin that is on the server.
 - **Deploy prerequisite (owner):** run `bun scripts/audit-doc-roots.ts` (new, read-only) against the production database before enforcing. It counts the roots in each stored document. Stray roots in stored documents are left in place; only new writes are refused. The CHANGELOG Deploy note gives the command.
 
+> **Built in P4.2f-1 (2026-12-01):** the table is `ALLOWED_ROOTS` in `lib/security/doc-roots.ts`; the guard checks inserts and newly deleted items in one decode (`inspectUpdate`, about 1–2 µs per keystroke update on a 2,000-block document) behind `HOCUS_ROOT_ALLOWLIST` (`log` by default, `on` after the audit, `off`). Unresolvable items pass for every kind, not only `default`: a pending item lands in its origin's root, and the update carrying that origin passes the same check, so nothing reaches a new root unchecked. The comments validator (P4.2f-2) still fails closed on unresolvable keys in `comments`. `scripts/audit-doc-roots.ts` opens a copy read-only and `immutable`, and refuses a file whose `-wal` holds unmerged pages.
+
 ### 7.2 Delete-set root checks
 
 - For each range in the update's delete set, walk the server's items covering the range (`Y.findIndexSS` over the client's structs, as Yjs does when it applies deletes) and resolve each one's root. One range can span several roots. A deletion in a root the kind doesn't allow is rejected.

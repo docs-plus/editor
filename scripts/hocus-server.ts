@@ -26,6 +26,7 @@ import {
   isSystemDocumentId,
   isValidWsDocumentName,
 } from "../lib/security/doc-id-validator";
+import { HOCUS_ROOT_ALLOWLIST } from "../lib/security/doc-roots";
 import { BROADCAST_FLUSH_OPTIONS } from "../lib/security/editor-root-sweep";
 import {
   HOCUS_ALLOW_ISOLATED_TABS_DOCS,
@@ -165,6 +166,7 @@ const routeHttp = createHocusHttpRoutes({
 const documentGuard = new DocumentGuard({
   maxDocumentBytes: guardrails.maxDocumentBytes,
   maxAwarenessStateBytes: MAX_AWARENESS_STATE_BYTES,
+  rootAllowlist: HOCUS_ROOT_ALLOWLIST,
   isDeletedDocument: (name) => isTombstoned(db, name),
 });
 

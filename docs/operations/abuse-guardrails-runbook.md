@@ -49,6 +49,24 @@ This runbook covers operational handling for TinyDocy demo abuse guardrails:
   per-minute `client_schema` aggregate is always logged. Never set it above the highest schema any shipped bundle sends
   (currently 2), or release N clients are refused too. Never set it below a value it has had in production; see the
   [schema rollout runbook](schema-rollout-runbook.md).
+- `HOCUS_ROOT_ALLOWLIST=log`: the root allowlist per document kind (comments
+  design §7.1). Tab lists may write `tabs` and `meta`, sandbox documents and the
+  Playground `default`, shares `default` and `comments`; the check covers inserted
+  items and items an update newly deletes. `log` (the default) applies such
+  updates and logs `ws_root_rejected` with `enforced: false`; `on` refuses them
+  with `4422` `schema_rejected`; `off` skips the check. Before `on`, audit a copy
+  of the database (read-only; it never writes, and refuses a file whose `-wal`
+  holds unmerged pages):
+
+  ```bash
+  sqlite3 /opt/projects/editor.docs.plus/db.sqlite ".backup /tmp/audit.sqlite"
+  bun scripts/audit-doc-roots.ts /tmp/audit.sqlite
+  ```
+
+  Exit 0 means every stored root is allowed. Exit 2 lists roots outside the
+  allowlist per kind, with up to 20 document names (`--limit N`, `--json`):
+  those documents keep the roots, but writes to them would be refused, so
+  read a few before switching to `on`.
 - `RETENTION_DAYS=30` (idle documents are deleted and tombstoned)
 - `TOMBSTONE_RETENTION_DAYS=90`: how long a deleted or expired document name stays
   blocked. It must outlive any offline copy a browser may still hold; otherwise that
@@ -135,6 +153,13 @@ Search logs for these JSON event names:
   - find the document's `ws_unknown_schema_name` lines;
   - run `bun scripts/audit-document-loads.ts` on a copy of the database;
   - restore anything it lists from `backups/`.
+- `ws_root_rejected` (an update wrote to, or deleted from, a root its document
+  kind doesn't allow; `kind`, `roots` (up to three names, 40 characters each)
+  and `enforced`). With `HOCUS_ROOT_ALLOWLIST=on` the connection is closed with
+  `4422` `schema_rejected` and every refusal is logged. With `log` the update
+  is applied and the line is logged once per document per minute, `held`
+  counting the rest. Before switching to `on`, any `enforced: false` line from
+  an ordinary client means a root the allowlist is missing.
 - `tabs_doc_repaired` (malformed entries removed from a shared tab list; repeated
   events point to a client writing bad data)
 - `editor_root_swept` (Hocus deleted content that is not an element from the
