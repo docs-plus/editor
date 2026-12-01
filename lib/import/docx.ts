@@ -10,9 +10,10 @@
  *    editor or main bundle) maps Word's semantic styles to HTML.
  *    `externalFileAccess` stays off (its default; a test pins it), so a
  *    linked image or file is never read.
- * 3. Its HTML is **never parsed here**: it goes to the renderer as one
- *    fragment (at most {@link MAX_DOCX_HTML_CHARS}), through the sanitiser
- *    and the schema parse like any HTML. Images travel beside it as bytes,
+ * 3. Its HTML is **never parsed here**: it goes to the renderer (at most
+ *    {@link MAX_DOCX_HTML_CHARS} in all) as fragments split between its
+ *    top-level elements, each within the one-task caps (`packFragments`),
+ *    through the sanitiser and the schema parse like any HTML. Images travel beside it as bytes,
  *    for the image pipeline.
  *    Footnotes and endnotes become a superscript number and a **Notes**
  *    section; the first heading is the title.
@@ -31,7 +32,7 @@ import { cleanText } from "@/lib/clean-text";
 
 import type { DraftResult } from "./convert-document";
 import { OVER_BUDGET } from "./finish";
-import { htmlPlaceholder } from "./html-handoff";
+import { htmlPlaceholder, packFragments } from "./html-handoff";
 import {
   MAX_DRAFT_HTML_CHARS,
   MAX_INLINE_IMAGE_CHARS_PER_DOC,
@@ -202,7 +203,7 @@ function fileStem(name: string): string {
 }
 
 /**
- * Converts a `.docx` to a draft whose body is one HTML fragment for the
+ * Converts a `.docx` to a draft whose body is HTML fragments for the
  * renderer. `name` is the file's base name, the title of last resort.
  */
 export async function docxDraft(
@@ -275,6 +276,10 @@ export async function docxDraft(
     }
   }
   html = rewriteNotes(html);
+  // One element too much for one task (a table of thousands of rows)
+  // makes the file too large.
+  const fragments = html.trim() ? packFragments(html) : [];
+  if (!fragments) return { ok: false, failure: "too_large" };
 
   const content: JSONContent[] = [
     {
@@ -282,12 +287,11 @@ export async function docxDraft(
       attrs: { level: 1 },
       content: [{ type: "text", text: title }],
     },
-  ];
-  if (html.trim())
-    content.push({
+    ...fragments.map((_, i) => ({
       type: "paragraph",
-      content: [{ type: "text", text: htmlPlaceholder(0) }],
-    });
+      content: [{ type: "text", text: htmlPlaceholder(i) }],
+    })),
+  ];
   return {
     ok: true,
     draft: {
@@ -299,7 +303,7 @@ export async function docxDraft(
       modifiedAt: null,
       lineage: null,
       savedAt: null,
-      html: html.trim() ? [html] : [],
+      html: fragments,
       images,
       imagePrefix,
       notes: {

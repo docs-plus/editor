@@ -10,7 +10,7 @@ import type { JSONContent } from "@tiptap/core";
 import { deflateSync, strToU8, unzipSync, zipSync } from "fflate";
 import * as Y from "yjs";
 
-import { readZipEntries, ZipError } from "@/lib/archive/zip";
+import { readZipEntries } from "@/lib/archive/zip";
 import { yDocToJSON } from "@/lib/headless/headless-schema";
 import { convertDocumentAsync } from "@/lib/import/convert-document";
 import {
@@ -22,6 +22,7 @@ import {
   rewriteNotes,
 } from "@/lib/import/docx";
 import { finishDraft, OVER_BUDGET } from "@/lib/import/finish";
+import { fragmentTooLarge, htmlPlaceholder } from "@/lib/import/html-handoff";
 import { emptyReport, reportLines, skipMessage } from "@/lib/import/report";
 
 import { docxFixture, PNG_1PX } from "../../../helpers/docx-fixture";
@@ -51,6 +52,45 @@ describe("docxDraft", () => {
     expect(html).not.toContain("A comment");
     expect(draft.notes.wordComments).toBe(1);
     expect(draft.notes.footnotes).toBe(1);
+  });
+
+  test("a long document's HTML is split between top-level elements, each fragment within the one-task caps", async () => {
+    // 12,000 paragraphs of bold, italic and plain runs: past one
+    // fragment's tag cap, well within the total.
+    const run = (text: string, props = "") =>
+      `<w:r>${props ? `<w:rPr>${props}</w:rPr>` : ""}<w:t xml:space="preserve">${text}</w:t></w:r>`;
+    const body = Array.from(
+      { length: 12_000 },
+      (_, i) =>
+        `<w:p>${run(`p${i} `)}${run("bold ", "<w:b/>")}${run("italic", "<w:i/>")}</w:p>`,
+    ).join("");
+    const result = await docxDraft("Long.docx", docxFixture({ body }));
+    if (!result.ok) throw new Error(result.failure);
+    const { draft } = result;
+    expect(draft.html.length).toBeGreaterThan(1);
+    for (const fragment of draft.html)
+      expect(fragmentTooLarge(fragment)).toBe(false);
+    // In order, nothing lost, one placeholder per fragment after the title.
+    const joined = draft.html.join("");
+    expect(joined).toStartWith("<h1>Goals</h1>");
+    expect(joined.indexOf("<p>p0 ")).toBeLessThan(joined.indexOf("<p>p11999 "));
+    expect(joined.match(/<p>p\d+ /g)).toHaveLength(12_000);
+    expect(
+      draft.json.content?.slice(1).map((n) => n.content?.[0].text),
+    ).toEqual(draft.html.map((_, i) => htmlPlaceholder(i)));
+  });
+
+  test("one element too large for one task makes the file too large", async () => {
+    const cell = (text: string) =>
+      `<w:tc><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:tc>`;
+    const table = (rows: number) =>
+      `<w:tbl>${Array.from({ length: rows }, (_, i) => `<w:tr>${cell(`a${i}`)}${cell("b")}</w:tr>`).join("")}</w:tbl>`;
+    // Each row is tr, two td and two p: 5 tags.
+    const ok = await docxDraft("t.docx", docxFixture({ body: table(3000) }));
+    expect(ok.ok).toBe(true);
+    expect(
+      await docxDraft("t.docx", docxFixture({ body: table(3300) })),
+    ).toEqual({ ok: false, failure: "too_large" });
   });
 
   test("no comments file: nothing counted", async () => {
