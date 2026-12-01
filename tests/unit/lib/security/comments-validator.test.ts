@@ -841,9 +841,13 @@ describe("the value sweep backstop (§7.3)", () => {
    * own text is) whose origin is a comment value, so it would land under
    * that key once its origin arrives.
    */
-  function forgedTextOverwrite(origin: Y.Item, client: number): Uint8Array {
+  function forgedTextOverwrite(
+    origin: Y.Item,
+    client: number,
+    clock: number,
+  ): Uint8Array {
     const item = new Y.Item(
-      Y.createID(client, origin.id.clock + 1),
+      Y.createID(client, clock),
       null,
       origin.lastId,
       null,
@@ -878,7 +882,13 @@ describe("the value sweep backstop (§7.3)", () => {
     Y.applyUpdate(attacker, Y.encodeStateAsUpdate(server));
     const valid = updateOf(attacker, () => writeThread(attacker));
     const headItem = comments(attacker)._map.get(`t:${T1}`) as Y.Item;
-    const forged = forgedTextOverwrite(headItem, attacker.clientID);
+    // At the first clock after the thread: it waits for those clocks, and
+    // overlaps none of them (an overlap is refused outright).
+    const forged = forgedTextOverwrite(
+      headItem,
+      attacker.clientID,
+      Y.getState(attacker.store, attacker.clientID),
+    );
     const send = (update: Uint8Array) => {
       const encoder = encoding.createEncoder();
       encoding.writeVarString(encoder, SHARE);
@@ -1233,11 +1243,13 @@ describe("forged structs a hop must not trust (§7.3)", () => {
       () => ({ evil: "x".repeat(200_000) }),
       "schema_rejected:",
     ],
-    ["a Y.Text", () => new Y.Text("hi"), "schema_rejected:content_type"],
+    // The forged A:0 rewrites the server's A:0 under another parent: the
+    // overlap rule refuses it before the resolver reads it (`forged`).
+    ["a Y.Text", () => new Y.Text("hi"), "schema_rejected:"],
     [
       "another author's head",
       () => head({ au: { ...ALICE, id: "E".repeat(22) } }),
-      "schema_rejected:head_overwrite",
+      "schema_rejected:",
     ],
   ];
 
@@ -2164,6 +2176,218 @@ describe("sixth review: integrability, throws, undo and no-ops (§7.3)", () => {
         }),
       );
       expect(tallyComments(comments(doc)).threads).toBe(1);
+    } finally {
+      done();
+    }
+  });
+});
+
+/**
+ * Seventh review: a struct pending forever, cut by `mergeUpdates` at encode
+ * time, landed at another person's key for fresh clients (and in the
+ * store) while the live document stayed clean; and the backstop reverted
+ * a resolve the validator had accepted at the bytes cap.
+ */
+describe("seventh review: pending overlap and caps after apply (§7.3)", () => {
+  const ATTACKER = 500002;
+  const NOBODY = 500001;
+
+  async function loaded(mode: CommentsMode, seed: (doc: Y.Doc) => void) {
+    const { server } = pair(seed);
+    const guard = new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+      comments: mode,
+      commentRates: { threadsPerMinute: 1e9, messagesPerMinute: 1e9 },
+      now: () => NOW,
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    await guard.afterLoadDocument({
+      document: server,
+      documentName: SHARE,
+    } as unknown as Parameters<DocumentGuard["afterLoadDocument"]>[0]);
+    const send = async (update: Uint8Array) => {
+      const encoder = encoding.createEncoder();
+      encoding.writeVarString(encoder, SHARE);
+      encoding.writeVarUint(encoder, 0);
+      encoding.writeVarUint(encoder, 2);
+      encoding.writeVarUint8Array(encoder, update);
+      try {
+        await guard.beforeHandleMessage({
+          documentName: SHARE,
+          update: encoding.toUint8Array(encoder),
+          requestHeaders: new Headers(),
+          document: server,
+          connection: {},
+        } as unknown as Parameters<DocumentGuard["beforeHandleMessage"]>[0]);
+      } catch (error) {
+        return `refused ${(error as { reason: string }).reason}`;
+      }
+      Y.applyUpdate(server, update);
+      return "applied";
+    };
+    const tally = () =>
+      (
+        guard as unknown as {
+          commentTallies: Map<string, { tally: CommentTally }>;
+        }
+      ).commentTallies.get(SHARE)?.tally;
+    const repairs = () =>
+      warn.mock.calls
+        .map((call) => JSON.parse(String(call[0])))
+        .filter((event) => event.event === "comments_post_apply_repair");
+    return { server, send, tally, repairs, done: () => warn.mockRestore() };
+  }
+
+  /** What a fresh client's sync step 2 (and the store) holds. */
+  const fresh = (server: Y.Doc) => {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(server));
+    return doc;
+  };
+
+  for (const mode of ["on", "readonly", "off"] as const)
+    for (const key of [`t:${T1}`, `m:${T1}:${M1}`])
+      for (const order of ["pending first", "pending second"])
+        it(`a pending struct can't land at ${key[0]}: for fresh clients (${mode}, ${order})`, async () => {
+          const value = key.startsWith("t:")
+            ? head()
+            : message({ b: "Hello team" });
+          const forged = key.startsWith("t:")
+            ? head({ q: "FORGED QUOTE" })
+            : message({ b: "I quit" });
+          const { server, send, done } = await loaded(mode, (doc) => {
+            writeThread(doc);
+            comments(doc).set(`m:${T1}:${M1}`, message({ b: "Hello team" }));
+          });
+          try {
+            const live = comments(server)._map.get(key) as Y.Item;
+            // A: junk then the forged value, under a parent nobody sends.
+            const pending = encodeUpdate([
+              {
+                client: ATTACKER,
+                clock: 0,
+                structs: [
+                  {
+                    kind: "item",
+                    parent: { client: NOBODY, clock: 3 },
+                    parentSub: "x",
+                    content: { k: "any", vals: [{ v: 1 }, forged] },
+                  },
+                ],
+              },
+            ]);
+            // B: the key's current value again, anchored on it.
+            const unchanged = encodeUpdate([
+              {
+                client: ATTACKER,
+                clock: 0,
+                structs: [
+                  {
+                    kind: "item",
+                    origin: { client: live.id.client, clock: live.id.clock },
+                    content: { k: "any", vals: [value] },
+                  },
+                ],
+              },
+            ]);
+            const [first, second] =
+              order === "pending first"
+                ? [pending, unchanged]
+                : [unchanged, pending];
+            expect(await send(first)).toBe("applied");
+            expect(await send(second)).toBe("refused schema_rejected");
+            expect(comments(server).get(key)).toEqual(value);
+            expect(comments(fresh(server)).get(key)).toEqual(value);
+            expect(comments(fresh(server)).toJSON()).toEqual(
+              comments(server).toJSON(),
+            );
+          } finally {
+            done();
+          }
+        });
+
+  /** Threads of near-cap messages, then a filler to `room` bytes. */
+  function nearBytesCap(doc: Y.Doc) {
+    const map = comments(doc);
+    const tid = (index: number) => String(index).padStart(22, "T");
+    for (let index = 0; ; index++) {
+      if (tallyComments(map).bytes > SERVER_LIMITS.bytes - 2300) break;
+      map.set(`t:${tid(index)}`, head());
+      map.set(`a:${tid(index)}`, anchors(doc));
+      map.set(
+        `m:${tid(index)}:${tid(index)}`,
+        message({ b: "x".repeat(1900) }),
+      );
+    }
+    const room = SERVER_LIMITS.bytes - tallyComments(map).bytes;
+    map.set(
+      `m:${tid(0)}:${"F".repeat(22)}`,
+      message({ b: "f".repeat(room - 120) }),
+    );
+    return tid;
+  }
+
+  it("keeps a resolve and a re-anchor at the bytes cap", async () => {
+    let tid = (index: number) => String(index);
+    const { server, send, tally, repairs, done } = await loaded("on", (doc) => {
+      tid = nearBytesCap(doc);
+    });
+    try {
+      const client = new Y.Doc();
+      Y.applyUpdate(client, Y.encodeStateAsUpdate(server));
+      const resolve = updateOf(client, () =>
+        comments(client).set(`s:${tid(1)}`, { r: true, at: NOW, by: ALICE }),
+      );
+      expect(await send(resolve)).toBe("applied");
+      const reanchor = updateOf(client, () =>
+        comments(client).set(`a:${tid(2)}`, anchors(client)),
+      );
+      expect(await send(reanchor)).toBe("applied");
+      expect(comments(server).has(`s:${tid(1)}`)).toBe(true);
+      expect(repairs()).toEqual([]);
+      // Past the cap now: a message that grows is refused, as before.
+      const grow = updateOf(client, () =>
+        comments(client).set(
+          `m:${tid(0)}:${tid(0)}`,
+          message({ b: "x".repeat(1950), ed: NOW }),
+        ),
+      );
+      expect(await send(grow)).toBe("refused comments_full");
+      expect(tally()).toEqual(tallyComments(comments(server)));
+    } finally {
+      done();
+    }
+  });
+
+  it("still reverts heads and messages that grew past a cap after apply", async () => {
+    let tid = (index: number) => String(index);
+    const { server, tally, repairs, done } = await loaded("on", (doc) => {
+      tid = nearBytesCap(doc);
+    });
+    try {
+      const writer = new Y.Doc();
+      Y.applyUpdate(writer, Y.encodeStateAsUpdate(server));
+      // Applied without the pre-check: one transaction growing a message,
+      // adding a thread, and resolving another.
+      Y.applyUpdate(
+        server,
+        updateOf(writer, () => {
+          comments(writer).set(
+            `m:${tid(0)}:${tid(0)}`,
+            message({ b: "x".repeat(1999), ed: NOW }),
+          );
+          comments(writer).set(`t:${"N".repeat(22)}`, head());
+          comments(writer).set(`s:${tid(1)}`, { r: true, at: NOW, by: ALICE });
+        }),
+      );
+      expect(comments(server).get(`m:${tid(0)}:${tid(0)}`)).toEqual(
+        message({ b: "x".repeat(1900) }),
+      );
+      expect(comments(server).has(`t:${"N".repeat(22)}`)).toBe(false);
+      expect(comments(server).has(`s:${tid(1)}`)).toBe(true);
+      expect(repairs().at(-1)).toMatchObject({ reasons: { over_cap: 2 } });
+      expect(tally()).toEqual(tallyComments(comments(server)));
     } finally {
       done();
     }

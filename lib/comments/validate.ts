@@ -20,6 +20,7 @@ import { checkEntry } from "@/lib/comments/entry-check";
 import { type CommentLimits, SERVER_LIMITS } from "@/lib/comments/limits";
 import { entryBytes } from "@/lib/comments/measure";
 import { COMMENTS_ROOT, parseKey } from "@/lib/comments/model";
+import { hasConflictingOverlap } from "@/lib/security/update-overlap";
 import {
   createRootResolver,
   createTypeRootLookup,
@@ -321,11 +322,16 @@ export function watchCommentValues(
       repairs.push({ key, restore: previous, reason });
     }
     // Over a cap after it all (a value that slipped past the validator's
-    // count): this transaction's own additions and edits go back too.
-    if (options.tally && overCaps(options.tally, limits))
-      for (const key of kept)
+    // count): what this transaction grew there goes back, as the validator
+    // would have refused it. Anchors and status never count, so a resolve
+    // or re-anchor at the cap stays.
+    const capped = options.tally
+      ? capGrowth(map, kept, accepted, options.tally, limits)
+      : null;
+    for (const key of kept)
+      if (capped?.has(key))
         repairs.push({ key, restore: accepted.get(key), reason: "over_cap" });
-    else for (const key of kept) accepted.set(key, liveValue(map, key));
+      else accepted.set(key, liveValue(map, key));
     if (repairs.length === 0) return;
     map.doc?.transact(() => {
       for (const { key, restore } of repairs)
@@ -347,6 +353,41 @@ export function watchCommentValues(
   };
   map.observe(observer);
   return () => map.unobserve(observer);
+}
+
+/**
+ * Of `keys` (changed values the backstop let stand), those that grew a
+ * count now past its cap, as {@link countVerdict} decides: a new head past
+ * the thread cap, a new message past the message caps, a head or message
+ * that grew while the bytes are past theirs. `accepted` holds the values
+ * before the change.
+ */
+function capGrowth(
+  map: Y.Map<unknown>,
+  keys: readonly string[],
+  accepted: ReadonlyMap<string, unknown>,
+  tally: CommentTally,
+  limits: CommentLimits,
+): Set<string> {
+  const grew = new Set<string>();
+  if (!overCaps(tally, limits)) return grew;
+  for (const key of keys) {
+    const parsed = parseKey(key);
+    if (parsed?.kind !== "t" && parsed?.kind !== "m") continue;
+    const before = accepted.get(key);
+    const after = liveValue(map, key);
+    const added = before === undefined;
+    const overCount =
+      parsed.kind === "t"
+        ? tally.threads > limits.threads
+        : tally.messages > limits.messages ||
+          (tally.perThread.get(parsed.tid) ?? 0) > limits.messagesPerThread;
+    const bytesGrew =
+      tally.bytes > limits.bytes &&
+      entryBytes(key, after) > (added ? 0 : entryBytes(key, before));
+    if ((added && overCount) || bytesGrew) grew.add(key);
+  }
+  return grew;
 }
 
 /** Live counts of a comments map, per thread too. */
@@ -395,24 +436,29 @@ export function tallyComments(map: Y.Map<unknown>): CommentTally {
 }
 
 /**
- * Keeps `tally` equal to the map's live counts from its own change events
- * (overwrites subtract the old value, so re-anchors never grow it).
- * Returns the unsubscribe.
+ * Keeps `tally` (`tallyComments(map)` when attached) equal to the map's
+ * live counts, per changed key: it subtracts the value it counted for the
+ * key and adds the one the map holds now. It never reads the event's old
+ * value, which a forged struct can misreport (an "add" over a live key),
+ * so the counts can't drift and never need a full recount. O(changed
+ * keys) per transaction. Returns the unsubscribe.
  */
 export function trackComments(
   map: Y.Map<unknown>,
   tally: CommentTally,
 ): () => void {
+  const counted = new Map<string, unknown>();
+  map.forEach((value, key) => {
+    counted.set(key, value);
+  });
   const observer = (event: Y.YMapEvent<unknown>) => {
-    // After a post-apply repair, recount from the map itself, so a value
-    // that slipped past the validator can't leave the caps wrong.
-    if (event.transaction.origin === COMMENT_VALUE_SWEEP_ORIGIN) {
-      Object.assign(tally, tallyComments(map));
-      return;
-    }
-    for (const [key, change] of event.changes.keys) {
-      if (change.action !== "add") addEntry(tally, key, change.oldValue, -1);
-      if (change.action !== "delete") addEntry(tally, key, map.get(key), 1);
+    for (const key of event.keysChanged) {
+      if (counted.has(key)) addEntry(tally, key, counted.get(key), -1);
+      if (map.has(key)) {
+        const value = map.get(key);
+        addEntry(tally, key, value, 1);
+        counted.set(key, value);
+      } else counted.delete(key);
     }
   };
   map.observe(observer);
@@ -622,6 +668,8 @@ export function collectCommentChanges(
   const rootOfType = createTypeRootLookup();
   const placeOf = createRootResolver(structs, document, rootOfType);
   const changes = emptyCommentChanges();
+  // Clocks the server holds, rewritten elsewhere: the guard's overlap rule.
+  if (hasConflictingOverlap(structs, document)) changes.forged += 1;
   for (const item of items) noteCommentItem(changes, item, placeOf(item));
   forEachNewlyDeleted(ds, document, rootOfType, (item, root) => {
     if (root === COMMENTS_ROOT && item.parentSub !== null)
