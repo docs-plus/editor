@@ -15,19 +15,39 @@
  *   The storage worker runs the import guard before anything is written.
  * - **No parsing in main.** The renderer converts the bytes (`lib/import`);
  *   main never decodes Yjs or Markdown.
+ * - **Images (P2.8+).** An export finds its images by scanning the bytes
+ *   for `asset:sha256-<hex>` refs and reads them from the library; a
+ *   `.tinydoc` import's images are read from the picked file's container
+ *   (`TINYDOC2`, not Yjs) and verified here, then again by the worker.
  */
-import { encodeTinydoc } from "@/lib/tinydoc/format";
+import {
+  collectAssetRefsInBytes,
+  rewriteAssetRefs,
+} from "@/lib/assets/asset-ref";
+import { sha256Hex } from "@/lib/assets/hash";
+import type { AssetMime } from "@/lib/assets/limits";
+import { checkImageBytes } from "@/lib/assets/sniff";
+import {
+  exportImageFileName,
+  imageDataUrl,
+  imageFolderName,
+  relativeImageLink,
+} from "@/lib/export/export-images";
+import { readTinydocAssets } from "@/lib/tinydoc/assets";
+import { decodeTinydoc, encodeTinydoc } from "@/lib/tinydoc/format";
 
 import type { IpcResult } from "../shared/errors";
 import { fail, ok } from "../shared/errors";
 import type {
   CallArgs,
   CallResult,
+  ExportFormat,
   ImportJob,
   ImportJobFile,
   ImportRefusal,
 } from "../shared/ipc-contract";
 import {
+  MAX_ASSET_HASHES,
   MAX_FILE_NAME_LENGTH,
   MAX_IMPORT_FILES,
   MAX_IMPORT_MARKDOWN_BYTES,
@@ -75,7 +95,41 @@ export type FileOpsFs = {
   open(path: string): Promise<OpenedFile>;
   /** Writes to a temp file beside `path`, then renames it over `path`. */
   writeFileAtomic(path: string, data: Uint8Array): Promise<void>;
+  /**
+   * Makes the folder `path` (a Markdown export's image folder) unless it
+   * is already a real folder. Anything else there (a file, a symlink)
+   * fails, so an export never writes through a link.
+   */
+  ensureDir(path: string): Promise<void>;
 };
+
+/** One image an export writes: verified digest, sniffed type, bytes. */
+export type ExportImage = { hex: string; mime: AssetMime; bytes: Uint8Array };
+
+const utf8 = new TextDecoder();
+const toUtf8 = new TextEncoder();
+
+/** An HTML export's page with each found image as a data URL. */
+function htmlWithImages(
+  data: Uint8Array,
+  found: readonly ExportImage[],
+): Uint8Array {
+  return rewriteText(
+    data,
+    new Map(
+      found.map((image) => [image.hex, imageDataUrl(image.bytes, image.mime)]),
+    ),
+  );
+}
+
+/** `rewriteAssetRefs` over UTF-8 bytes (a Markdown or HTML export). */
+function rewriteText(
+  data: Uint8Array,
+  map: ReadonlyMap<string, string>,
+): Uint8Array {
+  if (map.size === 0) return data;
+  return toUtf8.encode(rewriteAssetRefs(utf8.decode(data), map));
+}
 
 export type BackupChoice = "current" | "copy" | "cancel";
 
@@ -103,7 +157,7 @@ export type FileOpsDeps = {
   pickExportPath(
     windowId: number,
     suggestedName: string,
-    format: "md" | "tinydoc",
+    format: ExportFormat,
   ): Promise<string | null>;
   /**
    * "This is a backup of “Q4 plan” from 12 Nov." (plan §5.3). `savedAt`
@@ -113,9 +167,18 @@ export type FileOpsDeps = {
   askAboutBackup(windowId: number, info: BackupInfo): Promise<BackupChoice>;
   /** `shell.showItemInFolder`. */
   reveal(path: string): void;
+  /**
+   * A fresh temp path for a file to share, named `name` (Send a Copy ›
+   * Share…), or null where there is no Share menu (Windows, Linux).
+   */
+  shareTempPath(name: string): Promise<string | null>;
+  /** Opens the macOS Share menu with the file at `path`; false if it can't. */
+  showShareMenu(windowId: number, path: string): Promise<boolean>;
   /** The library folder (Show Library in Finder). */
   libraryDir: string;
   baseName(path: string): string;
+  dirName(path: string): string;
+  joinPath(dir: string, name: string): string;
   now(): number;
   log(event: string, fields?: Record<string, string | number>): void;
 };
@@ -158,7 +221,7 @@ export function importCapFor(name: string): number | null {
  * renderer already cleaned it (`lib/filenames.ts`); this is main's own
  * floor, since the name reaches the OS dialog.
  */
-export function safeExportName(name: string, format: "md" | "tinydoc"): string {
+export function safeExportName(name: string, format: ExportFormat): string {
   const ext = `.${format}`;
   let stem = name
     .normalize("NFC")
@@ -319,6 +382,59 @@ export function createFileOps(deps: FileOpsDeps) {
   };
 
   /** The commit itself, with the file already claimed by the caller. */
+  /**
+   * A job's file, re-checked at read time: the same file that was picked
+   * (dev and inode), still regular, never through a link, under its cap.
+   */
+  const readEntry = async (entry: JobEntry): Promise<IpcResult<Uint8Array>> => {
+    const cap = importCapFor(entry.name) ?? 0;
+    let file: OpenedFile;
+    try {
+      file = await deps.fs.open(entry.path);
+    } catch {
+      // ELOOP: the name is a symlink now (O_NOFOLLOW).
+      return fail("not_found");
+    }
+    try {
+      // One lookup: the open handle is what gets checked and read, so a
+      // swap (link, FIFO, another file) after the pick can't slip in.
+      const { stat } = file;
+      if (stat.isSymbolicLink || !stat.isFile) return fail("forbidden");
+      if (
+        !entry.fileId ||
+        stat.dev !== entry.fileId.dev ||
+        stat.ino !== entry.fileId.ino
+      )
+        return fail("forbidden");
+      if (stat.size > cap) return fail("import_too_large");
+      // A file still growing: never more than the cap is read.
+      const bytes = await file.read(cap + 1);
+      if (bytes.byteLength > cap) return fail("import_too_large");
+      return ok(bytes);
+    } catch {
+      return fail("not_found");
+    } finally {
+      await file.close().catch(() => undefined);
+    }
+  };
+
+  /**
+   * A `.tinydoc`'s verified images (P2.8+), read again from the picked
+   * file: the renderer sends only the converted state, and main checks
+   * every digest and type itself. None when the file can't be read now:
+   * its images then show as missing.
+   */
+  const tinydocImages = async (entry: JobEntry) => {
+    if (extensionOf(entry.name) !== "tinydoc") return [];
+    const read = await readEntry(entry);
+    if (!read.ok) return [];
+    const decoded = decodeTinydoc(read.value);
+    if (!decoded.ok) return [];
+    const { assets, dropped } = await readTinydocAssets(decoded.file);
+    if (dropped > 0) deps.log("import_assets_dropped", { dropped });
+    return assets;
+  };
+
   const commitClaimed = async (
     windowId: number,
     args: CallArgs<"import.commit">,
@@ -341,8 +457,10 @@ export function createFileOps(deps: FileOpsDeps) {
         // "Open as Separate Copy": the engine mints a new lineage.
       }
     }
+    const images = await tinydocImages(entry);
     const created = await forward(() =>
       deps.call("importDoc", {
+        ...(images.length > 0 ? { images } : {}),
         input: {
           title: args.title,
           folderId: args.folderId,
@@ -359,6 +477,35 @@ export function createFileOps(deps: FileOpsDeps) {
     if (!created.ok) return created;
     deps.log("import_committed");
     return ok({ outcome: "imported", id: created.value.id });
+  };
+
+  /**
+   * The images `content` refers to (`asset:sha256-<hex>`, scanned as bytes:
+   * main never parses the document), each once, in the order they appear.
+   * Bytes come from the library; a ref it lacks may be one of `inline` (a
+   * Markdown export's data URLs), checked here like any `put`. A ref with
+   * neither is counted missing and left as it is.
+   */
+  const gatherImages = async (
+    content: Uint8Array,
+    inline: readonly { hex: string; bytes: Uint8Array }[],
+  ): Promise<IpcResult<{ found: ExportImage[]; missing: number }>> => {
+    const refs = new Set<string>();
+    collectAssetRefsInBytes(content, refs);
+    if (refs.size > MAX_ASSET_HASHES) return fail("too_large");
+    const sent = new Map(inline.map((image) => [image.hex, image.bytes]));
+    const found: ExportImage[] = [];
+    let missing = 0;
+    for (const hex of refs) {
+      const stored = await forward(() => deps.call("readAsset", { hex }));
+      if (!stored.ok) return stored;
+      const bytes = stored.value?.bytes ?? sent.get(hex);
+      const check = bytes ? checkImageBytes(bytes) : null;
+      if (bytes && check?.ok && (await sha256Hex(bytes)) === hex)
+        found.push({ hex, mime: check.mime, bytes });
+      else missing += 1;
+    }
+    return ok({ found, missing });
   };
 
   return {
@@ -388,35 +535,7 @@ export function createFileOps(deps: FileOpsDeps) {
     ): Promise<IpcResult<Uint8Array>> {
       const entry = entryOf(windowId, jobId, index);
       if (!entry) return fail("forbidden");
-      const cap = importCapFor(entry.name) ?? 0;
-      let file: OpenedFile;
-      try {
-        file = await deps.fs.open(entry.path);
-      } catch {
-        // ELOOP: the name is a symlink now (O_NOFOLLOW).
-        return fail("not_found");
-      }
-      try {
-        // One lookup: the open handle is what gets checked and read, so a
-        // swap (link, FIFO, another file) after the pick can't slip in.
-        const { stat } = file;
-        if (stat.isSymbolicLink || !stat.isFile) return fail("forbidden");
-        if (
-          !entry.fileId ||
-          stat.dev !== entry.fileId.dev ||
-          stat.ino !== entry.fileId.ino
-        )
-          return fail("forbidden");
-        if (stat.size > cap) return fail("import_too_large");
-        // A file still growing: never more than the cap is read.
-        const bytes = await file.read(cap + 1);
-        if (bytes.byteLength > cap) return fail("import_too_large");
-        return ok(bytes);
-      } catch {
-        return fail("not_found");
-      } finally {
-        await file.close().catch(() => undefined);
-      }
+      return readEntry(entry);
     },
 
     async commit(
@@ -456,26 +575,54 @@ export function createFileOps(deps: FileOpsDeps) {
 
     async exportFile(
       windowId: number,
-      { name, format, data, docId }: CallArgs<"dialog.export">,
+      { name, format, data, docId, images }: CallArgs<"dialog.export">,
     ): Promise<IpcResult<CallResult<"dialog.export">>> {
-      let bytes = data;
+      let identity: { lineage: string; schema: number } | null = null;
       if (format === "tinydoc") {
         // The header's lineage and schema come from the library, never
         // from the page (S8: the header carries no document id).
-        const identity = await forward(() =>
+        const found = await forward(() =>
           deps.call("docIdentity", { docId: docId as string }),
         );
-        if (!identity.ok) return identity;
-        bytes = encodeTinydoc({
-          state: data,
-          ...identity.value,
-          savedAt: deps.now(),
-        });
+        if (!found.ok) return found;
+        identity = found.value;
       }
       const suggested = safeExportName(name, format);
       const path = await deps.pickExportPath(windowId, suggested, format);
       if (!path) return ok({ saved: false });
+      // Every image the content refers to, in document order (P2.8+):
+      // the library's bytes, else the inline ones the page sent (Markdown).
+      const gathered = await gatherImages(data, images ?? []);
+      if (!gathered.ok) return gathered;
+      const { found, missing } = gathered.value;
+      let bytes = data;
       try {
+        if (identity) {
+          bytes = encodeTinydoc({
+            state: data,
+            ...identity,
+            savedAt: deps.now(),
+            assets: found,
+          });
+        } else if (format === "html") {
+          bytes = htmlWithImages(data, found);
+        } else if (found.length > 0) {
+          const folder = imageFolderName(deps.baseName(path));
+          const dir = deps.joinPath(deps.dirName(path), folder);
+          await deps.fs.ensureDir(dir);
+          const links = new Map<string, string>();
+          let n = 0;
+          for (const image of found) {
+            n += 1;
+            const file = exportImageFileName(n, image.hex, image.mime);
+            await deps.fs.writeFileAtomic(
+              deps.joinPath(dir, file),
+              image.bytes,
+            );
+            links.set(image.hex, relativeImageLink(folder, file));
+          }
+          bytes = rewriteText(data, links);
+        }
         await deps.fs.writeFileAtomic(path, bytes);
       } catch (error) {
         const code = (error as { code?: unknown } | null)?.code;
@@ -491,8 +638,41 @@ export function createFileOps(deps: FileOpsDeps) {
         if (oldest === undefined) break;
         tokens.delete(oldest);
       }
-      deps.log("export_saved", { format });
-      return ok({ saved: true, name: deps.baseName(path), token });
+      deps.log("export_saved", { format, images: found.length, missing });
+      return ok({
+        saved: true,
+        name: deps.baseName(path),
+        token,
+        missingImages: missing,
+      });
+    },
+
+    /**
+     * Send a Copy › Share… (§8.1): the page with its images inline, in a
+     * temp folder main made, then the macOS Share menu. Mail, Messages and
+     * AirDrop take a copy of the file.
+     */
+    async share(
+      windowId: number,
+      { name, data }: CallArgs<"share.file">,
+    ): Promise<IpcResult<{ shown: boolean }>> {
+      const path = await deps.shareTempPath(safeExportName(name, "html"));
+      if (!path) return ok({ shown: false });
+      const gathered = await gatherImages(data, []);
+      if (!gathered.ok) return gathered;
+      try {
+        await deps.fs.writeFileAtomic(
+          path,
+          htmlWithImages(data, gathered.value.found),
+        );
+      } catch (error) {
+        const code = (error as { code?: unknown } | null)?.code;
+        deps.log("share_failed", { code: String(code ?? "?").slice(0, 16) });
+        return fail(code === "ENOSPC" ? "disk_full" : "io_error");
+      }
+      const shown = await deps.showShareMenu(windowId, path);
+      deps.log("share_shown", { shown: shown ? 1 : 0 });
+      return ok({ shown });
     },
 
     reveal(

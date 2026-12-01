@@ -1,0 +1,97 @@
+/**
+ * P2.8+ HTML export: one inert page. No script can run (CSP meta, no
+ * handlers, no `javascript:` links), embeds become links, `asset:` images
+ * keep their refs for main to inline, and the same document always gives
+ * the same page.
+ */
+import { describe, expect, test } from "bun:test";
+
+import type { JSONContent } from "@tiptap/core";
+
+import {
+  exportImageFileName,
+  imageDataUrl,
+  imageFolderName,
+  relativeImageLink,
+} from "@/lib/export/export-images";
+import { documentToHtml } from "@/lib/export/html-export";
+
+const HEX = "ab".repeat(32);
+
+const doc = (...content: JSONContent[]): JSONContent => ({
+  type: "doc",
+  content: [
+    {
+      type: "heading",
+      attrs: { level: 1 },
+      content: [{ type: "text", text: "Plan <b>" }],
+    },
+    ...content,
+  ],
+});
+
+describe("documentToHtml", () => {
+  test("a complete, script-free page titled after the document", () => {
+    const html = documentToHtml(
+      doc(
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "bad",
+              marks: [
+                { type: "hyperlink", attrs: { href: "javascript:alert(1)" } },
+              ],
+            },
+            { type: "text", text: " " },
+            {
+              type: "text",
+              text: "good",
+              marks: [
+                { type: "hyperlink", attrs: { href: "https://example.com" } },
+              ],
+            },
+          ],
+        },
+        { type: "image", attrs: { src: `asset:sha256-${HEX}`, alt: "map" } },
+      ),
+      "Plan <b>",
+    );
+    expect(html.startsWith("<!doctype html>")).toBe(true);
+    expect(html).toContain("<title>Plan &lt;b&gt;</title>");
+    expect(html).toContain("Content-Security-Policy");
+    expect(html).toContain("default-src 'none'");
+    expect(html).not.toContain("javascript:");
+    expect(html).not.toContain("<script");
+    expect(html).not.toContain("contenteditable");
+    expect(html).toContain('href="https://example.com"');
+    expect(html).toContain(`src="asset:sha256-${HEX}"`);
+    expect(documentToHtml(doc(), "x")).toBe(documentToHtml(doc(), "x"));
+  });
+});
+
+describe("export image names", () => {
+  test("files are numbered in document order with the digest's prefix", () => {
+    expect(exportImageFileName(3, HEX, "image/jpeg")).toBe("3-abababab.jpg");
+    expect(exportImageFileName(1, HEX, "image/webp")).toBe("1-abababab.webp");
+  });
+
+  test("the folder follows the saved name; links survive spaces and parentheses", () => {
+    expect(imageFolderName("Plan (v2).md")).toBe("Plan (v2)-images");
+    expect(imageFolderName(".md")).toBe(".md-images");
+    expect(imageFolderName("x".repeat(300)).length).toBeLessThanOrEqual(255);
+    expect(relativeImageLink("Plan (v2)-images", "1-ab.png")).toBe(
+      "Plan%20%28v2%29-images/1-ab.png",
+    );
+    expect(relativeImageLink("Café ]-images", "1.png")).toBe(
+      "Caf%C3%A9%20%5D-images/1.png",
+    );
+  });
+
+  test("data URLs are base64 of the bytes", () => {
+    expect(imageDataUrl(new Uint8Array([1, 2, 3]), "image/png")).toBe(
+      "data:image/png;base64,AQID",
+    );
+  });
+});

@@ -9,6 +9,7 @@ import { ColorPanel } from "@/components/smart-toolbar/color/color-panel";
 import { useSlotTarget } from "@/components/smart-toolbar/context-slot/use-slot-target";
 import { FontSizeStepper } from "@/components/smart-toolbar/font-size-stepper";
 import { SheetFormats } from "@/components/smart-toolbar/formats/sheet-formats";
+import { SEND_COPY_ICONS } from "@/components/smart-toolbar/send-copy-icons";
 import { useActionView } from "@/hooks/use-editor-context";
 import { announceLater } from "@/lib/announce-later";
 import { CODE_LANGUAGES } from "@/lib/code-language";
@@ -18,8 +19,14 @@ import { prefetchDownload } from "@/lib/editor-actions/document-actions-body";
 import { runAction } from "@/lib/editor-actions/registry";
 import type { ContextKind } from "@/lib/editor-actions/types";
 import { ChevronRightIcon, FileTextIcon } from "@/lib/icons";
+import {
+  requestSendCopy,
+  SEND_COPY_ITEMS,
+  SEND_COPY_NOTE,
+} from "@/lib/platform/send-copy";
 import { PAGE_LOAD_FAILED } from "@/lib/prefs/page-copy";
 import type { RecentColor } from "@/lib/remembered-choice";
+import { isMac } from "@/lib/shortcuts";
 // Installs the per-item lift behind the text styles (spec §7.2) in the
 // registry, keeping it out of the editor chunk (`core/blocks.ts`).
 import "@/lib/editor-actions/style-lift";
@@ -339,7 +346,8 @@ function PageRow({ onClose }: { onClose: () => void }) {
  * tools (below 360px), Your formats, Size, Align, Block (move up, move
  * down, duplicate), More (Redo below 404px, Outdent, underline,
  * strikethrough, clear formatting, Link, Theme, Page) and Document (Word
- * count, Download as .tinydoc and .md on the web, Print). Every formatting control is a registry action (`ActionButton`,
+ * count, Download as .tinydoc and .md on the web, Print), then Send a copy
+ * on desktop (P2.8+: the ⋯ submenu's exports and copy). Every formatting control is a registry action (`ActionButton`,
  * `FontSizeStepper` over `size.*`, `ColorPanel` over `color.*`), so the
  * reasons (title, headings, code, read-only) and `aria-pressed` states are
  * the row's. Part of the phone bar's lazy chunk (contract A9).
@@ -430,6 +438,33 @@ export function FormatSheetBody({
           ))}
         </div>
       </Section>
+      {process.env.NEXT_PUBLIC_APP_TARGET === "desktop" ? (
+        <Section title="Send a copy">
+          <div className="st-sheet-list" onClickCapture={onClose}>
+            {[
+              ...SEND_COPY_ITEMS,
+              ...(isMac() ? ([["share", "Share…"]] as const) : []),
+            ].map(([kind, label]) => {
+              const Icon = SEND_COPY_ICONS[kind];
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  className="st-sheet-disclosure"
+                  data-action-id={`document.sendCopy.${kind}`}
+                  onClick={() => requestSendCopy(kind)}
+                >
+                  <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="px-1 pt-2 text-xs text-muted-foreground">
+            {SEND_COPY_NOTE}
+          </p>
+        </Section>
+      ) : null}
     </div>
   );
 }

@@ -30,8 +30,12 @@ import {
   MAX_IMPORT_STATE_BYTES,
   MAX_IMPORT_TEXT_BYTES,
 } from "@/desktop/shared/limits";
+import { sha256Hex } from "@/lib/assets/hash";
+import { imageDataUrl } from "@/lib/export/export-images";
 import { IMPORT_EXTENSIONS as LIB_IMPORT_EXTENSIONS } from "@/lib/import/single-file";
-import { decodeTinydoc } from "@/lib/tinydoc/format";
+import { readTinydocAssets } from "@/lib/tinydoc/assets";
+import { decodeTinydoc, encodeTinydoc } from "@/lib/tinydoc/format";
+import { ascii, buildPng, pngChunk } from "@/tests/helpers/image-bytes";
 
 const A = 1;
 /** The fake clock: 30 Nov 2026, local time. */
@@ -59,6 +63,12 @@ function setup(
     backupChoice?: BackupChoice | "throw";
     lineageOwner?: { id: string; title: string } | null;
     writeError?: string;
+    /** The library's images (`readAsset`), by digest. */
+    assets?: Record<string, Uint8Array>;
+    /** Paths `ensureDir` finds taken by something that isn't a folder. */
+    notFolders?: string[];
+    /** No Share menu here (Windows, Linux). */
+    noShare?: boolean;
   } = {},
 ) {
   const files: Record<string, FakeFile> = over.files ?? {
@@ -70,8 +80,14 @@ function setup(
   const written: Record<string, Uint8Array> = {};
   const asked: BackupInfo[] = [];
   const reads: Array<{ path: string; max: number }> = [];
+  const dirs: string[] = [];
+  const shared: string[] = [];
   const call = (async (op: string, args: unknown) => {
     calls_.push({ op, args });
+    if (op === "readAsset") {
+      const bytes = over.assets?.[(args as { hex: string }).hex];
+      return bytes ? { bytes, mime: "image/png" } : null;
+    }
     if (op === "findLineage") return over.lineageOwner ?? null;
     if (op === "importDoc")
       return { id: DOC_ID, linkKey: "x", lineage: LINEAGE, rev: 1 };
@@ -119,6 +135,11 @@ function setup(
           throw Object.assign(new Error("w"), { code: over.writeError });
         written[path] = data;
       },
+      ensureDir: async (path) => {
+        if (over.notFolders?.includes(path))
+          throw Object.assign(new Error("Not a folder"), { code: "ENOTDIR" });
+        dirs.push(path);
+      },
     },
     pickImportFiles: async () =>
       over.picks === undefined ? Object.keys(files) : over.picks,
@@ -131,7 +152,14 @@ function setup(
     },
     reveal: (path) => revealed.push(path),
     libraryDir: "/lib/library",
+    shareTempPath: async (name) => (over.noShare ? null : `/tmp/share/${name}`),
+    showShareMenu: async (_w, path) => {
+      shared.push(path);
+      return true;
+    },
     baseName: (path) => path.slice(path.lastIndexOf("/") + 1),
+    dirName: (path) => path.slice(0, path.lastIndexOf("/")),
+    joinPath: (dir, name) => `${dir}/${name}`,
     now: () => now,
     log: () => undefined,
   };
@@ -153,6 +181,8 @@ function setup(
     written,
     asked,
     reads,
+    dirs,
+    shared,
     advance: (ms: number) => {
       now += ms;
     },
@@ -665,5 +695,246 @@ describe("helpers", () => {
     expect(shortDate(new Date(2025, 11, 31).getTime(), NOW)).toBe(
       "31 Dec 2025",
     );
+  });
+});
+
+/** Three distinct valid PNGs and their digests. */
+async function images() {
+  const bytes = ["a", "b", "c"].map((text) =>
+    buildPng([pngChunk("tEXt", ascii(`k\0${text}`))]),
+  );
+  const hexes = await Promise.all(bytes.map((b) => sha256Hex(b)));
+  return { bytes, hexes };
+}
+
+const encode = (text: string) => new TextEncoder().encode(text);
+const decode = (bytes: Uint8Array | undefined) =>
+  new TextDecoder().decode(bytes);
+
+describe("images in exports and imports (P2.8+)", () => {
+  test("Markdown writes an image folder in document order, with relative links", async () => {
+    const { bytes, hexes } = await images();
+    const env = setup({
+      assets: { [hexes[0]]: bytes[0], [hexes[1]]: bytes[1] },
+    });
+    const missing = "f".repeat(64);
+    const md = [
+      `![b](asset:sha256-${hexes[1]})`,
+      `![a](asset:sha256-${hexes[0]})`,
+      `![b again](asset:sha256-${hexes[1]})`,
+      `![gone](asset:sha256-${missing})`,
+      `![inline](asset:sha256-${hexes[2]})`,
+    ].join("\n\n");
+    const request = {
+      name: "Plan (v2)",
+      format: "md" as const,
+      data: encode(md),
+      images: [{ hex: hexes[2], bytes: bytes[2] }],
+    };
+    const saved = await env.handlers["dialog.export"](A, request);
+    expect(saved).toMatchObject({
+      ok: true,
+      value: { saved: true, name: "Plan (v2).md", missingImages: 1 },
+    });
+    const folder = "/out/Plan (v2)-images";
+    expect(env.dirs).toEqual([folder]);
+    const names = [
+      `1-${hexes[1].slice(0, 8)}.png`,
+      `2-${hexes[0].slice(0, 8)}.png`,
+      `3-${hexes[2].slice(0, 8)}.png`,
+    ];
+    expect(env.written[`${folder}/${names[0]}`]).toEqual(bytes[1]);
+    expect(env.written[`${folder}/${names[1]}`]).toEqual(bytes[0]);
+    expect(env.written[`${folder}/${names[2]}`]).toEqual(bytes[2]);
+    const link = (name: string) => `Plan%20%28v2%29-images/${name}`;
+    expect(decode(env.written["/out/Plan (v2).md"])).toBe(
+      [
+        `![b](${link(names[0])})`,
+        `![a](${link(names[1])})`,
+        `![b again](${link(names[0])})`,
+        `![gone](asset:sha256-${missing})`,
+        `![inline](${link(names[2])})`,
+      ].join("\n\n"),
+    );
+    // The same document writes the same files.
+    const again = setup({
+      assets: { [hexes[0]]: bytes[0], [hexes[1]]: bytes[1] },
+    });
+    await again.handlers["dialog.export"](A, request);
+    expect(again.written).toEqual(env.written);
+  });
+
+  test("Markdown without images writes no folder", async () => {
+    const env = setup();
+    await env.handlers["dialog.export"](A, {
+      name: "Plain",
+      format: "md",
+      data: encode("# Plain"),
+    });
+    expect(env.dirs).toEqual([]);
+    expect(Object.keys(env.written)).toEqual(["/out/Plain.md"]);
+  });
+
+  test("an inline image whose bytes don't match its digest is missing", async () => {
+    const { bytes, hexes } = await images();
+    const env = setup();
+    const saved = await env.handlers["dialog.export"](A, {
+      name: "x",
+      format: "md",
+      data: encode(`![](asset:sha256-${hexes[0]})`),
+      images: [{ hex: hexes[0], bytes: bytes[1] }],
+    });
+    expect(saved).toMatchObject({ ok: true, value: { missingImages: 1 } });
+    expect(env.dirs).toEqual([]);
+  });
+
+  test("an image folder name taken by a file or a link fails the export", async () => {
+    const { bytes, hexes } = await images();
+    const env = setup({
+      assets: { [hexes[0]]: bytes[0] },
+      notFolders: ["/out/x-images"],
+    });
+    const saved = await env.handlers["dialog.export"](A, {
+      name: "x",
+      format: "md",
+      data: encode(`![](asset:sha256-${hexes[0]})`),
+    });
+    expect(saved).toMatchObject({ ok: false, error: { code: "io_error" } });
+    expect(env.written["/out/x.md"]).toBeUndefined();
+  });
+
+  test("HTML carries each image as a data URL", async () => {
+    const { bytes, hexes } = await images();
+    const env = setup({ assets: { [hexes[0]]: bytes[0] } });
+    await env.handlers["dialog.export"](A, {
+      name: "Page",
+      format: "html",
+      data: encode(`<img src="asset:sha256-${hexes[0]}" alt="">`),
+    });
+    expect(decode(env.written["/out/Page.html"])).toBe(
+      `<img src="${imageDataUrl(bytes[0], "image/png")}" alt="">`,
+    );
+    expect(env.dirs).toEqual([]);
+  });
+
+  test("a .tinydoc carries the images its state refers to, verified on read", async () => {
+    const { bytes, hexes } = await images();
+    const env = setup({
+      assets: { [hexes[0]]: bytes[0], [hexes[1]]: bytes[1] },
+    });
+    const state = encode(
+      `..asset:sha256-${hexes[1]}..asset:sha256-${hexes[0]}..asset:sha256-${hexes[1]}`,
+    );
+    await env.handlers["dialog.export"](A, {
+      name: "Q4",
+      format: "tinydoc",
+      data: state,
+      docId: DOC_ID,
+    });
+    const written = env.written["/out/Q4.tinydoc"] as Uint8Array;
+    const decoded = decodeTinydoc(written);
+    if (!decoded.ok) throw new Error("not a tinydoc");
+    expect(decoded.file.header.assets).toEqual([
+      { hash: `sha256-${hexes[1]}`, mime: "image/png", size: bytes[1].length },
+      { hash: `sha256-${hexes[0]}`, mime: "image/png", size: bytes[0].length },
+    ]);
+    const read = await readTinydocAssets(decoded.file);
+    expect(read.dropped).toBe(0);
+    expect(read.assets.map((a) => a.hex)).toEqual([hexes[1], hexes[0]]);
+    expect(read.assets[0].bytes).toEqual(bytes[1]);
+    // One flipped byte in the first image: only that one is dropped.
+    const damaged = written.slice();
+    damaged[written.length - bytes[0].length - 20] ^= 0xff;
+    const redecoded = decodeTinydoc(damaged);
+    if (!redecoded.ok) throw new Error("not a tinydoc");
+    const reread = await readTinydocAssets(redecoded.file);
+    expect(reread.dropped).toBe(1);
+    expect(reread.assets.map((a) => a.hex)).toEqual([hexes[0]]);
+  });
+
+  test("importing a .tinydoc hands its verified images to the import", async () => {
+    const { bytes, hexes } = await images();
+    const file = encodeTinydoc({
+      state: new Uint8Array([1, 2, 3]),
+      lineage: null,
+      schema: 0,
+      assets: [
+        { hex: hexes[0], mime: "image/png", bytes: bytes[0] },
+        // Bytes that don't hash to the digest: dropped.
+        { hex: hexes[1], mime: "image/png", bytes: bytes[2] },
+      ],
+    });
+    const env = setup({ files: { "/docs/q4.tinydoc": { bytes: file } } });
+    const job = await pickJob(env);
+    await env.handlers["import.commit"](A, commitArgs(job.jobId));
+    const args = env.seen.find((c) => c.op === "importDoc")?.args as {
+      images?: { hex: string; bytes: Uint8Array }[];
+    };
+    expect(args.images?.map((image) => image.hex)).toEqual([hexes[0]]);
+    expect(args.images?.[0].bytes).toEqual(bytes[0]);
+  });
+
+  test("a Markdown import hands no images", async () => {
+    const env = setup();
+    const job = await pickJob(env);
+    await env.handlers["import.commit"](A, commitArgs(job.jobId));
+    const args = env.seen.find((c) => c.op === "importDoc")?.args;
+    expect(args).not.toHaveProperty("images");
+  });
+
+  test("dialog.export takes inline images with Markdown only, HTML without a document", () => {
+    const guard = calls["dialog.export"].req;
+    const image = { hex: "a".repeat(64), bytes: new Uint8Array(1) };
+    expect(guard({ name: "a", format: "html", data: new Uint8Array() })).toBe(
+      true,
+    );
+    expect(
+      guard({
+        name: "a",
+        format: "md",
+        data: new Uint8Array(),
+        images: [image],
+      }),
+    ).toBe(true);
+    expect(
+      guard({
+        name: "a",
+        format: "html",
+        data: new Uint8Array(),
+        images: [image],
+      }),
+    ).toBe(false);
+    expect(
+      guard({
+        name: "a",
+        format: "md",
+        data: new Uint8Array(),
+        images: [{ hex: "../x", bytes: new Uint8Array(1) }],
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("Send a Copy › Share… (P2.8+)", () => {
+  test("writes the page with its images inline, then opens the Share menu", async () => {
+    const { bytes, hexes } = await images();
+    const env = setup({ assets: { [hexes[0]]: bytes[0] } });
+    const result = await env.handlers["share.file"](A, {
+      name: "Trip/notes",
+      data: encode(`<img src="asset:sha256-${hexes[0]}">`),
+    });
+    expect(result).toEqual({ ok: true, value: { shown: true } });
+    expect(env.shared).toEqual(["/tmp/share/Trip notes.html"]);
+    expect(decode(env.written["/tmp/share/Trip notes.html"])).toBe(
+      `<img src="${imageDataUrl(bytes[0], "image/png")}">`,
+    );
+  });
+
+  test("without a Share menu nothing is written", async () => {
+    const env = setup({ noShare: true });
+    expect(
+      await env.handlers["share.file"](A, { name: "x", data: encode("<p>") }),
+    ).toEqual({ ok: true, value: { shown: false } });
+    expect(env.written).toEqual({});
   });
 });

@@ -84,6 +84,8 @@ export const MAX_FILE_NAME_LENGTH = 255;
 export const MAX_IMPORT_TAGS = 20;
 /** An export's bytes (`dialog.export`). */
 export const MAX_EXPORT_BYTES = 64 * 1024 * 1024;
+/** Inline images a Markdown export sends with its text (P2.8+). */
+export const MAX_EXPORT_IMAGES = 500;
 /** Link rows and heading rows per document in `derive.put` (offline revision §4.3). */
 export const MAX_DERIVED_ROWS = 5000;
 /** A derived heading or link text, and a `data-toc-id` (§4.3 step 2). */

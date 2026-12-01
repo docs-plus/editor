@@ -144,11 +144,32 @@ export function itemMenuEntries(
         run: () => exportAs(item.id, "md"),
       },
       {
+        id: "export-html",
+        label: "Export as Web Page…",
+        run: () => exportAs(item.id, "html"),
+      },
+      {
         id: "export-tinydoc",
         label: "Export as TinyDocy Document…",
         run: () => exportAs(item.id, "tinydoc"),
       },
     );
+  }
+  if (files?.copyMarkdown) {
+    const copy = files.copyMarkdown;
+    fileEntries.push({
+      id: "copy-markdown",
+      label: "Copy as Markdown",
+      run: () => copy(item.id),
+    });
+  }
+  if (files?.shareDocument) {
+    const share = files.shareDocument;
+    fileEntries.push({
+      id: "share",
+      label: "Share…",
+      run: () => share(item.id),
+    });
   }
   if (files?.openSnapshots) {
     const open = files.openSnapshots;

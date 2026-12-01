@@ -130,7 +130,10 @@ const LIB_ALLOWED = [
   // The share deep link and fragment grammar the argv filter reads (S5b).
   /^lib\/sharing\/(deep-link|link|share-name)\.ts$/,
   // The `.tinydoc` codec (P2.8b): main wraps exports, backups write it.
-  /^lib\/tinydoc\/format\.ts$/,
+  // Its asset reader verifies an import's images (P2.8+).
+  /^lib\/tinydoc\/(format|assets)\.ts$/,
+  // Export image names, links and data URLs, pure (P2.8+).
+  /^lib\/export\/export-images\.ts$/,
 ];
 
 describe("desktop/storage", () => {

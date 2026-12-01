@@ -59,6 +59,7 @@ import {
   VERSION_HISTORY_EVENT,
 } from "@/lib/platform/doc-versions";
 import type { LibraryIndex } from "@/lib/platform/document-index";
+import { SEND_COPY_EVENT, type SendCopyDetail } from "@/lib/platform/send-copy";
 import { subscribeDocWidths } from "@/lib/prefs/doc-width";
 import { subscribePrefs } from "@/lib/prefs/store-web";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
@@ -68,7 +69,7 @@ import { isMac } from "@/lib/shortcuts";
 import { DesktopLinkedFrom } from "./desktop-linked-from";
 import { DesktopTitlebar } from "./desktop-titlebar";
 import { DocPageFrame } from "./doc-page-frame";
-import type { ImportProblem } from "./file-actions";
+import type { ExportMeta, ImportProblem } from "./file-actions";
 import {
   REMOTE_IMAGES_BANNER_COPY,
   RemoteImagesBanner,
@@ -130,6 +131,8 @@ export interface DesktopShellProps {
   /** Version history (P4.8): each document's saved versions. */
   versions?: DocVersions;
 }
+
+type FileActionsModule = typeof import("./file-actions");
 
 type FileModules = [
   typeof import("./file-actions"),
@@ -396,6 +399,50 @@ export function DesktopShell(props: DesktopShellProps) {
 
   const fileActions = useMemo<LibraryFileActions | null>(() => {
     if (!files) return null;
+    /**
+     * Opens `id` through this window's session (a document another window
+     * holds is refused: it is exported from there), runs on its
+     * state with its library details (`run`), and releases it. `verb` names the
+     * action in the messages.
+     */
+    const withDocument = async (
+      id: string,
+      verb: "Export" | "Copy" | "Share",
+      run: (
+        actions: FileActionsModule,
+        doc: DocHandle["doc"],
+        meta: ExportMeta,
+      ) => Promise<void>,
+    ) => {
+      const [actions] = await loadFileModules();
+      const library = index.snapshot();
+      const entry = library.items.find((doc) => doc.id === id);
+      const title = entry ? entryTitle(entry) : "Untitled";
+      const opened = await loadThrough(session, id);
+      if (!opened.ok) {
+        announce(
+          opened.code === "already_open"
+            ? `“${title}” is open in another window. ${verb} it from there.`
+            : `Couldn't ${verb.toLowerCase()} that document.`,
+        );
+        return;
+      }
+      try {
+        const tagNames = new Map(library.tags.map((tag) => [tag.id, tag.name]));
+        await run(actions, opened.handle.doc, {
+          title,
+          tags: (entry?.tagIds ?? [])
+            .map((tagId) => tagNames.get(tagId))
+            .filter((name): name is string => Boolean(name)),
+          createdAt: entry?.createdAt ?? null,
+          modifiedAt: entry?.modifiedAt ?? null,
+        });
+      } catch {
+        announce(`Couldn't ${verb.toLowerCase()} “${title}”.`);
+      } finally {
+        opened.handle.release();
+      }
+    };
     return {
       importFiles: (folderId) => {
         void files
@@ -404,53 +451,43 @@ export function DesktopShell(props: DesktopShellProps) {
           .catch(() => announce("Couldn't import those files."));
       },
       exportDocument: (id, format) => {
-        void (async () => {
-          const [actions] = await loadFileModules();
-          const library = index.snapshot();
-          const entry = library.items.find((doc) => doc.id === id);
-          const title = entry ? entryTitle(entry) : "Untitled";
-          const opened = await loadThrough(session, id);
-          if (!opened.ok) {
-            announce(
-              opened.code === "already_open"
-                ? `“${title}” is open in another window. Export it from there.`
-                : "Couldn't export that document.",
-            );
-            return;
-          }
-          try {
-            const tagNames = new Map(
-              library.tags.map((tag) => [tag.id, tag.name]),
-            );
-            const request = actions.exportRequest(
-              id,
-              opened.handle.doc,
-              format,
-              {
-                title,
-                tags: (entry?.tagIds ?? [])
-                  .map((tagId) => tagNames.get(tagId))
-                  .filter((name): name is string => Boolean(name)),
-                createdAt: entry?.createdAt ?? null,
-                modifiedAt: entry?.modifiedAt ?? null,
-              },
-            );
-            const saved = await files.exportFile(request);
-            if (saved.saved) {
-              announce(`Exported “${saved.name}”.`, {
-                action: {
-                  label: actions.revealLabel(),
-                  run: () => void files.reveal({ token: saved.token }),
-                },
-              });
-            }
-          } catch {
-            announce(`Couldn't export “${title}”.`);
-          } finally {
-            opened.handle.release();
-          }
-        })();
+        void withDocument(id, "Export", async (actions, doc, meta) => {
+          const request = await actions.exportRequest(id, doc, format, meta);
+          const saved = await files.exportFile(request);
+          if (!saved.saved) return;
+          announce(actions.exportedMessage(saved.name, saved.missingImages), {
+            action: {
+              label: actions.revealLabel(),
+              run: () => void files.reveal({ token: saved.token }),
+            },
+          });
+        });
       },
+      copyMarkdown: (id) => {
+        void withDocument(id, "Copy", async (actions, doc) => {
+          await actions.copyMarkdown(doc);
+          announce("Copied as Markdown.", { done: true });
+        });
+      },
+      ...(isMac()
+        ? {
+            shareDocument: (id: string) => {
+              void withDocument(id, "Share", async (actions, doc, meta) => {
+                const request = await actions.exportRequest(
+                  id,
+                  doc,
+                  "html",
+                  meta,
+                );
+                const shown = await files.shareFile({
+                  name: request.name,
+                  data: request.data,
+                });
+                if (!shown) announce(`Couldn't share “${meta.title}”.`);
+              });
+            },
+          }
+        : {}),
       openSnapshots: (id) => {
         void loadFileModules().then(() => {
           const entry = index.snapshot().items.find((doc) => doc.id === id);
@@ -782,6 +819,21 @@ function ShellLayout({
     return () =>
       window.removeEventListener(VERSION_HISTORY_EVENT, versionHistory);
   }, [versionHistory]);
+
+  // The document's ⋯ › Send a Copy ▸ (P2.8+): the same exports, copy and
+  // Share… the library's item menu offers, for the document on screen.
+  useEffect(() => {
+    if (view.kind !== "doc" || !fileActions) return;
+    const id = view.id;
+    const onSendCopy = (event: Event) => {
+      const { kind } = (event as CustomEvent<SendCopyDetail>).detail;
+      if (kind === "copyMarkdown") fileActions.copyMarkdown?.(id);
+      else if (kind === "share") fileActions.shareDocument?.(id);
+      else fileActions.exportDocument?.(id, kind);
+    };
+    window.addEventListener(SEND_COPY_EVENT, onSendCopy);
+    return () => window.removeEventListener(SEND_COPY_EVENT, onSendCopy);
+  }, [view, fileActions]);
 
   useEffect(() => {
     const stop = trackRegionFocus(document.body);

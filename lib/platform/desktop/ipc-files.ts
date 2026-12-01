@@ -31,6 +31,7 @@ export function createIpcFiles(bridge: TinydocyBridge): DesktopFiles {
     listDays: () => call("restore.listDays", {}),
     readDay: (date, docId) => call("restore.readDay", { date, docId }),
     exportFile: (request) => call("dialog.export", request),
+    shareFile: async (request) => (await call("share.file", request)).shown,
     reveal: async (target) =>
       (
         await call(

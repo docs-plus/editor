@@ -51,6 +51,7 @@ import {
   MAX_DOC_SCHEMA,
   MAX_ERROR_CODE_LENGTH,
   MAX_EXPORT_BYTES,
+  MAX_EXPORT_IMAGES,
   MAX_FILE_NAME_LENGTH,
   MAX_IDENTITY_COLOR_LENGTH,
   MAX_IDENTITY_NAME_LENGTH,
@@ -122,15 +123,28 @@ const appendRecord = ((value: unknown) =>
 
 const empty = obj({});
 
+/** What a single-document export writes (P2.8b; HTML since P2.8+). */
+export const EXPORT_FORMATS = ["md", "tinydoc", "html"] as const;
+export type ExportFormat = (typeof EXPORT_FORMATS)[number];
+
 const exportShape = obj({
   name: str(MAX_FILE_NAME_LENGTH),
-  format: oneOf(["md", "tinydoc"] as const),
+  format: oneOf(EXPORT_FORMATS),
   data: bytes(MAX_EXPORT_BYTES),
   docId: opt(safeId),
+  /**
+   * Markdown only (P2.8+): the bytes of inline (`data:`) images, which the
+   * renderer swapped for their `asset:` refs. Main checks each digest and
+   * type and writes them to the image folder with the stored ones.
+   */
+  images: opt(
+    arr(obj({ hex: hex64, bytes: bytes(MAX_ASSET_BYTES) }), MAX_EXPORT_IMAGES),
+  ),
 });
 const exportRequest = ((value: unknown) =>
   exportShape(value) &&
-  (value.format === "md" || value.docId !== undefined)) as typeof exportShape;
+  (value.format !== "tinydoc" || value.docId !== undefined) &&
+  (value.images === undefined || value.format === "md")) as typeof exportShape;
 
 const revealShape = obj({
   target: opt(oneOf(["library"] as const)),
@@ -602,7 +616,26 @@ const fileCalls = {
     req: exportRequest,
     res: null as unknown as
       | { saved: false }
-      | { saved: true; name: string; token: string },
+      | {
+          saved: true;
+          name: string;
+          token: string;
+          /** `asset:` images the library no longer has, left out (P2.8+). */
+          missingImages: number;
+        },
+  },
+  /**
+   * Send a Copy › Share… (P2.8+; details spec §8.1), macOS only: `data` is
+   * the document as a web page (`asset:` refs kept); main inlines the
+   * images, writes it to a temp folder and opens the macOS Share menu
+   * with it. `shown: false` elsewhere, or when the menu can't open.
+   */
+  "share.file": {
+    req: obj({
+      name: str(MAX_FILE_NAME_LENGTH),
+      data: bytes(MAX_EXPORT_BYTES),
+    }),
+    res: null as unknown as { shown: boolean },
   },
   /**
    * Show in Finder / File Explorer / Files: the library folder, or a file
