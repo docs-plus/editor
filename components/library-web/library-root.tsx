@@ -66,10 +66,19 @@ import { BrowserShell } from "@/lib/platform/web/library/browser-shell";
 import { IdbDocStore } from "@/lib/platform/web/library/idb-doc-store";
 import { IdbDocumentIndex } from "@/lib/platform/web/library/idb-document-index";
 import {
+  dismissIosCard,
+  readIosCardDismissed,
+} from "@/lib/platform/web/library/install-meta";
+import {
   type LibraryDb,
   type LibraryEvent,
   openLibraryDb,
 } from "@/lib/platform/web/library/library-db";
+import {
+  inAppBrowserCopy,
+  showAndroidInstall,
+  showIosFirstRunCard,
+} from "@/lib/platform/web/library/phone-storage";
 import { detectEngine } from "@/lib/platform/web/library/storage-health";
 import {
   createWebDocSession,
@@ -88,6 +97,15 @@ import {
 } from "./backup-ui";
 import { BrowserChip } from "./browser-chip";
 import { LibraryProblem, type ProblemKind } from "./library-problem";
+import {
+  InAppBanner,
+  InstallStepsSheet,
+  IosFirstRunCard,
+  installApp,
+  useAppInstalledPersist,
+  useInstallPrompt,
+} from "./phone-install";
+import { currentPhonePlatform } from "./phone-platform";
 import {
   DrawerHead,
   DrawerStorageRow,
@@ -669,6 +687,42 @@ function Shell({
         ? placeTitle(place, snapshot)
         : "";
   const [renaming, setRenaming] = useState(false);
+  // Storage and install on phones (M23): the platform gates OS
+  // capabilities and copy only, never layout (PT-D2).
+  const [platform] = useState(currentPhonePlatform);
+  const [engine] = useState(() => detectEngine(navigator.userAgent));
+  const [installOpen, setInstallOpen] = useState(false);
+  const promptAvailable = useInstallPrompt();
+  const persistedAfterInstall = useAppInstalledPersist(engine);
+  const canInstall = showAndroidInstall({
+    platform,
+    promptAvailable,
+    documentCount: snapshot.items.length,
+  });
+  const [iosDismissed, setIosDismissed] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    readIosCardDismissed(library.db).then(
+      (value) => live && setIosDismissed(value),
+      () => live && setIosDismissed(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, [library.db]);
+  const showIosCard =
+    iosDismissed === false &&
+    showIosFirstRunCard({
+      platform,
+      standalone: isStandalone(),
+      empty: snapshot.items.length + snapshot.trashCount === 0,
+      removed: storage.removed,
+      dismissed: false,
+    });
+  const inAppCopy = inAppBrowserCopy({
+    userAgent: navigator.userAgent,
+    platform,
+  });
   const storageCard = (
     <StorageCard
       onExportAll={() => {
@@ -696,6 +750,19 @@ function Shell({
             }
           : null
       }
+      phone={
+        platform
+          ? {
+              platform,
+              onHowToInstall: () => {
+                setCardOpen(false);
+                setInstallOpen(true);
+              },
+              install: canInstall,
+              persistedAfterInstall,
+            }
+          : null
+      }
     />
   );
   // A document's ⋯ on a phone: its row menu, plus the storage card (the
@@ -708,6 +775,10 @@ function Shell({
         label: "Stored in this browser…",
         run: () => setCardOpen(true),
       },
+      // ⋯ › Install app, only while Android's prompt is captured (§3.2).
+      ...(canInstall
+        ? [{ id: "install", label: "Install app", run: installApp }]
+        : []),
     ]);
   };
   const showFab =
@@ -818,6 +889,7 @@ function Shell({
             />
           </header>
         )}
+        {inAppCopy ? <InAppBanner copy={inAppCopy} /> : null}
         {notices}
         {/* Nothing to save into once the library is gone or closed. */}
         {libraryClosed ? null : (
@@ -842,6 +914,18 @@ function Shell({
             reminderPill={
               <ReminderPill reminder={reminder} onOpen={openCard} />
             }
+            firstRunCard={
+              showIosCard ? (
+                <IosFirstRunCard
+                  platform={platform}
+                  onHowTo={() => setInstallOpen(true)}
+                  onDismiss={() => {
+                    setIosDismissed(true);
+                    void dismissIosCard(library.db, Date.now()).catch(() => {});
+                  }}
+                />
+              ) : null
+            }
             place={place}
             readOnly={readOnly}
             onHome={onHome}
@@ -858,6 +942,17 @@ function Shell({
       ) : null}
       {phone && cardOpen ? (
         <StorageSheet card={storageCard} onClose={() => setCardOpen(false)} />
+      ) : null}
+      {installOpen ? (
+        <InstallStepsSheet
+          phone={phone}
+          hasDocuments={snapshot.items.length > 0}
+          onExportAll={() => {
+            setInstallOpen(false);
+            void exporter.start();
+          }}
+          onClose={() => setInstallOpen(false)}
+        />
       ) : null}
       {renaming && open && view.kind === "doc" ? (
         <RenameSheet
@@ -920,6 +1015,7 @@ function MainArea({
   view,
   phone,
   reminderPill,
+  firstRunCard,
   place,
   readOnly,
   onHome,
@@ -931,6 +1027,8 @@ function MainArea({
   phone: boolean;
   /** "Back up your documents ›": on a phone it heads the home list. */
   reminderPill: ReactNode;
+  /** The iOS first-run choice card (M23), above [New document]. */
+  firstRunCard: ReactNode;
   place: LibraryPlace | null;
   readOnly: boolean;
   onHome: () => void;
@@ -983,6 +1081,7 @@ function MainArea({
       <FirstRun
         onCreate={() => actions.createDocumentHere()}
         onImport={onImport}
+        card={firstRunCard}
       />
     );
   }
@@ -1005,9 +1104,12 @@ function MainArea({
 function FirstRun({
   onCreate,
   onImport,
+  card,
 }: {
   onCreate: () => void;
   onImport?: () => void;
+  /** iOS in a Safari tab: install first (phones and tablets §3.2). */
+  card?: ReactNode;
 }) {
   return (
     <section className="lw-first-run" aria-labelledby="lw-first-run-title">
@@ -1019,6 +1121,7 @@ function FirstRun({
       <p className="lw-muted">
         Had documents here before? Your browser may have removed them.
       </p>
+      {card}
       <div className="lw-actions">
         <Button onClick={onCreate}>New document</Button>
         {onImport ? (
