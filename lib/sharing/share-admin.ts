@@ -218,8 +218,16 @@ export function exportShare(
 }
 
 /** The quarantine folder for one share (`end --preserve`, `restore`). */
+/**
+ * The quarantine root, `<dirname DB_PATH>/quarantine/`: next to `assets/`,
+ * never inside it, so the asset sweep never walks it.
+ */
+export function quarantineRoot(baseDir: string): string {
+  return path.join(baseDir, "quarantine");
+}
+
 export function quarantineDir(baseDir: string, shareId: string): string {
-  return path.join(baseDir, "quarantine", shareId);
+  return path.join(quarantineRoot(baseDir), shareId);
 }
 
 /** A timestamped folder for `export` under `baseDir/exports/`. */
@@ -351,11 +359,11 @@ export function restoreShare(
   })();
   const assets = assetsDir
     ? restoreShareAssets(db, shareId, preserveDir, assetsDir, nowMs)
-    : { linked: 0, skippedBlocked: 0 };
+    : { linked: 0, blocked: 0, skipped: 0 };
   return {
     kind: "restored",
     assetsLinked: assets.linked,
-    assetsBlocked: assets.skippedBlocked,
+    assetsBlocked: assets.blocked,
   };
 }
 

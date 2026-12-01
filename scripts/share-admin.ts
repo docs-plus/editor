@@ -11,15 +11,16 @@ import {
   listReports,
   prepareShareAdmin,
   quarantineDir,
+  quarantineRoot,
   restoreShare,
   takeDownShare,
 } from "../lib/sharing/share-admin";
 import {
   blockAssetEverywhere,
   copyShareAssetFiles,
-  HASH_LOG_PREFIX,
   listShareAssets,
 } from "../lib/sharing/share-admin-assets";
+import { HASH_PREFIX } from "../lib/sharing/share-assets";
 import { isShareId } from "../lib/sharing/share-name";
 import { getSqliteDbPath } from "../lib/sqlite-db-path";
 import { openSqlite } from "../lib/sqlite-open";
@@ -244,7 +245,7 @@ export function runShareAdmin(
         case "restored":
           logAbuseEvent("share_restored_by_operator", { share_id: shareId });
           print(
-            `Restored with ${result.assetsLinked} image(s)${result.assetsBlocked ? ` (${result.assetsBlocked} blocked image(s) left out)` : ""}. Its links work again.`,
+            `Restored with ${result.assetsLinked} image(s)${result.assetsBlocked ? ` (${result.assetsBlocked} blocked image(s) still shown as removed)` : ""}. Its links work again.`,
           );
           return 0;
         case "missing":
@@ -320,6 +321,7 @@ export function runShareAdmin(
       if (
         !reason ||
         reason.length > BLOCK_REASON_MAX ||
+        /[\n\t]/.test(reason) ||
         reason !== terminalSafe(reason)
       ) {
         io.err(
@@ -327,7 +329,13 @@ export function runShareAdmin(
         );
         return 2;
       }
-      const result = blockAssetEverywhere(db, hex, reason, assetsDir, nowMs);
+      const result = blockAssetEverywhere(
+        db,
+        hex,
+        reason,
+        { assetsDir, quarantineRoot: quarantineRoot(baseDir) },
+        nowMs,
+      );
       if (result.kind === "invalid") {
         io.err("block-asset needs a 64-character hex SHA-256 (from assets).");
         return 2;
@@ -338,12 +346,13 @@ export function runShareAdmin(
       }
       // The full hash of a reported image is evidence: logs keep a prefix.
       logAbuseEvent("share_asset_blocked_by_operator", {
-        hash: hex.slice(0, HASH_LOG_PREFIX),
+        hash: hex.slice(0, HASH_PREFIX),
         shares: result.shares,
       });
       print(
         `Blocked. ${result.shares} share(s) now show it as removed; ${result.fileDeleted ? "its file was deleted" : "no file was on disk"}. Uploads of these bytes are refused (451).`,
       );
+      if (result.evidence) print(`Evidence kept in ${result.evidence}`);
       return 0;
     }
     default:

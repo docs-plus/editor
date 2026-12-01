@@ -88,7 +88,7 @@ function admin(server: SpawnedHocus, ...argv: string[]) {
 
 describe("share-admin with share images (S-A2)", () => {
   it(
-    "lists, blocks everywhere, takes down with a preserved copy and restores all but the blocked image",
+    "lists, blocks everywhere, takes down with a preserved copy and restores the blocked image as removed",
     async () => {
       const server = await spawnHocus({
         DB_PATH: createTempDbPath(),
@@ -135,6 +135,17 @@ describe("share-admin with share images (S-A2)", () => {
       expect(block.code).toBe(0);
       expect(block.out).toContain("1 share(s)");
       expect(existsSync(fileOf(blockedHex))).toBe(false);
+      // Its evidence copy stays in quarantine/blocked/, outside assets/.
+      expect(
+        existsSync(
+          path.join(
+            path.dirname(server.dbPath),
+            "quarantine",
+            "blocked",
+            `${blockedHex}.png`,
+          ),
+        ),
+      ).toBe(true);
       expect(await get(server, reported, blockedHex)).toEqual({
         status: 410,
         body: JSON.stringify({ error: "removed" }),
@@ -175,7 +186,14 @@ describe("share-admin with share images (S-A2)", () => {
       expect(restore.out).toContain("2 image(s)");
       expect((await get(server, reported, ownHex)).status).toBe(200);
       expect((await get(server, reported, sharedHex)).status).toBe(200);
-      expect((await get(server, reported, blockedHex)).status).toBe(404);
+      // A blocked image comes back as removed, as it was before (§4.7).
+      expect(restore.out).toContain(
+        "1 blocked image(s) still shown as removed",
+      );
+      expect(await get(server, reported, blockedHex)).toEqual({
+        status: 410,
+        body: JSON.stringify({ error: "removed" }),
+      });
     },
     TIMEOUT_MS,
   );

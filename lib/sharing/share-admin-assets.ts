@@ -1,28 +1,44 @@
 import type { Database } from "bun:sqlite";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
 
+import { sniffImage } from "@/lib/sharing/image-sniff";
 import { blockAsset } from "@/lib/sharing/share-asset-store";
-import { isAssetHex } from "@/lib/sharing/share-assets";
-import type { ShareAssetType } from "@/lib/sharing/share-assets-contract";
+import {
+  assetFilePath,
+  EXTENSIONS,
+  isAssetHex,
+} from "@/lib/sharing/share-assets";
+import {
+  SHARE_ASSET_TYPES,
+  type ShareAssetType,
+} from "@/lib/sharing/share-assets-contract";
 
 /**
  * The asset half of `share-admin` (S-A2; image store design §4.7). Files
  * live content-addressed at `<assetsDir>/<ab>/<hex>` (P4.4d-1) and are
  * deduplicated across shares, so a share's bytes are deleted only when no
- * other share links the same hash. Evidence copies go to private folders
- * (0700, files 0600) outside the serving path. Log lines name an asset by
- * its first 8 hex characters only; full hashes stay in this tool's output.
+ * other share links the same hash. Every step that decides on the links
+ * and then touches a file runs in one immediate transaction, the same lock
+ * `linkAsset` takes, so an upload can never slip in between.
+ *
+ * Evidence copies go to private folders (0700, files 0600) under
+ * `<dirname DB_PATH>/quarantine/`, outside `assets/`, which is all the
+ * asset sweep (P4.4d-1b) walks. Log lines name an asset by its first
+ * `HASH_PREFIX` hex characters; full hashes stay in this tool's output.
  */
+
+export { assetFilePath };
 
 export type ShareAssetListing = {
   hash: string;
@@ -35,21 +51,22 @@ export type ShareAssetListing = {
   on_disk: boolean;
 };
 
-const EXTENSIONS: Record<ShareAssetType, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/webp": "webp",
-  "image/gif": "gif",
-};
-
 /** The manifest an export or quarantine copy keeps next to the files. */
 export const ASSET_MANIFEST = "assets.json";
 export const ASSET_FOLDER = "assets";
+/** Under the quarantine root: one evidence copy per blocked hash. */
+export const BLOCKED_FOLDER = "blocked";
 
-export const HASH_LOG_PREFIX = 8;
+function isShareAssetType(value: unknown): value is ShareAssetType {
+  return (
+    typeof value === "string" &&
+    (SHARE_ASSET_TYPES as readonly string[]).includes(value)
+  );
+}
 
-export function assetFilePath(assetsDir: string, hex: string): string {
-  return path.join(assetsDir, hex.slice(0, 2), hex);
+/** A file name for a hash; an unknown type gets `.bin`. */
+function evidenceName(hash: string, mime: unknown): string {
+  return `${hash}.${isShareAssetType(mime) ? EXTENSIONS[mime] : "bin"}`;
 }
 
 function hasAssetTables(db: Database): boolean {
@@ -61,6 +78,22 @@ function hasAssetTables(db: Database): boolean {
       .get(),
   );
 }
+
+const isBlocked = (db: Database, hash: string) =>
+  db.prepare("SELECT 1 FROM blocked_assets WHERE hash = ?").get(hash) !== null;
+
+function makePrivateDir(dir: string): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+}
+
+function copyPrivate(from: string, to: string): void {
+  copyFileSync(from, to);
+  chmodSync(to, 0o600);
+}
+
+const sha256Hex = (bytes: Uint8Array) =>
+  createHash("sha256").update(bytes).digest("hex");
 
 export function listShareAssets(
   db: Database,
@@ -90,11 +123,6 @@ export function listShareAssets(
   }));
 }
 
-function makePrivateDir(dir: string): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
-}
-
 /**
  * Copies a share's asset files into `<dir>/assets/<hex>.<ext>` with a
  * manifest, for review (`assets --out`) or as evidence (`export`, `end
@@ -113,12 +141,10 @@ export function copyShareAssetFiles(
   let copied = 0;
   for (const asset of listing) {
     if (!asset.on_disk) continue;
-    const target = path.join(
-      folder,
-      `${asset.hash}.${asset.mime ? EXTENSIONS[asset.mime] : "bin"}`,
+    copyPrivate(
+      assetFilePath(assetsDir, asset.hash),
+      path.join(folder, evidenceName(asset.hash, asset.mime)),
     );
-    copyFileSync(assetFilePath(assetsDir, asset.hash), target);
-    chmodSync(target, 0o600);
     copied += 1;
   }
   const manifest = path.join(dir, ASSET_MANIFEST);
@@ -139,44 +165,72 @@ export function shareAssetHashes(db: Database, shareId: string): string[] {
   ).map((row) => row.hash);
 }
 
+const removeFileDefault = (file: string) => rmSync(file, { force: true });
+
 /**
  * Deletes the files (and `assets` rows) of `hashes` that no share links
  * any more, so a removed share's images leave the serving path while a
- * byte-identical image in another share stays. Blocked hashes keep their
- * `assets` row (their readers' GET answers 410 from it). Returns how many
- * files were deleted.
+ * byte-identical image in another share stays. For each hash, the link
+ * check, the row delete and the file delete run in one immediate
+ * transaction (as the sweep's `deleteUnlinkedAsset`): a `linkAsset` for
+ * another share either commits first (and the file stays) or waits and
+ * puts the file back. Blocked hashes keep their `assets` row (their
+ * readers' GET answers 410 from it). Returns how many files were deleted.
  */
 export function deleteUnlinkedAssets(
   db: Database,
   hashes: readonly string[],
   assetsDir: string,
+  removeFile: (file: string) => void = removeFileDefault,
 ): number {
   let deleted = 0;
   for (const hash of hashes) {
-    const linked = db
-      .prepare("SELECT 1 FROM share_assets WHERE hash = ? LIMIT 1")
-      .get(hash);
-    if (linked) continue;
-    const blocked = db
-      .prepare("SELECT 1 FROM blocked_assets WHERE hash = ?")
-      .get(hash);
-    if (!blocked) db.prepare("DELETE FROM assets WHERE hash = ?").run(hash);
-    const file = assetFilePath(assetsDir, hash);
-    if (existsSync(file)) {
-      rmSync(file, { force: true });
-      deleted += 1;
-    }
+    const removed = db
+      .transaction((): boolean => {
+        const linked = db
+          .prepare("SELECT 1 FROM share_assets WHERE hash = ? LIMIT 1")
+          .get(hash);
+        if (linked) return false;
+        if (!isBlocked(db, hash)) {
+          db.prepare("DELETE FROM assets WHERE hash = ?").run(hash);
+        }
+        const file = assetFilePath(assetsDir, hash);
+        if (!existsSync(file)) return false;
+        removeFile(file);
+        return true;
+      })
+      .immediate();
+    if (removed) deleted += 1;
   }
   return deleted;
 }
 
-export type RestoredAssets = { linked: number; skippedBlocked: number };
+export type RestoredAssets = {
+  /** Images linked again with their bytes. */
+  linked: number;
+  /** Blocked images linked again without bytes: their readers get 410. */
+  blocked: number;
+  /** Manifest entries refused: bad shape, missing or mismatched copy. */
+  skipped: number;
+};
+
+function readManifest(file: string): unknown[] {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 /**
- * Brings back a preserved share's images (`restore`): each manifest entry
- * whose copy hashes to its name and isn't blocked is put back on the
- * serving path if missing and linked to the share again. The quotas are
- * not checked: the operator restores what the share had.
+ * Brings back a preserved share's images (`restore`). The manifest is not
+ * trusted: an entry needs a hex hash, and an image's bytes must hash to it
+ * and sniff as an allowed type; type, size and dimensions come from the
+ * bytes. A blocked hash is linked again without its file (its `assets` row
+ * stays after a block), so the share's readers see it as removed (410), as
+ * before the takedown. Quotas are not checked: the operator restores what
+ * the share had.
  */
 export function restoreShareAssets(
   db: Database,
@@ -185,81 +239,142 @@ export function restoreShareAssets(
   assetsDir: string,
   nowMs: number,
 ): RestoredAssets {
+  const result: RestoredAssets = { linked: 0, blocked: 0, skipped: 0 };
   const manifestPath = path.join(preserveDir, ASSET_MANIFEST);
-  if (!existsSync(manifestPath) || !hasAssetTables(db)) {
-    return { linked: 0, skippedBlocked: 0 };
-  }
-  const listing = JSON.parse(
-    readFileSync(manifestPath, "utf8"),
-  ) as ShareAssetListing[];
-  let linked = 0;
-  let skippedBlocked = 0;
-  for (const asset of listing) {
-    if (!isAssetHex(asset.hash) || !asset.mime || !EXTENSIONS[asset.mime]) {
+  if (!existsSync(manifestPath) || !hasAssetTables(db)) return result;
+  for (const entry of readManifest(manifestPath)) {
+    const record =
+      entry && typeof entry === "object"
+        ? (entry as Record<string, unknown>)
+        : {};
+    const hash = record.hash;
+    if (typeof hash !== "string" || !isAssetHex(hash)) {
+      result.skipped += 1;
       continue;
     }
-    if (
-      db.prepare("SELECT 1 FROM blocked_assets WHERE hash = ?").get(asset.hash)
-    ) {
-      skippedBlocked += 1;
+    const uploadedAt =
+      typeof record.uploaded_at === "number" &&
+      Number.isSafeInteger(record.uploaded_at) &&
+      record.uploaded_at > 0
+        ? record.uploaded_at
+        : nowMs;
+    const relinkBlocked = (): boolean => {
+      const row = db
+        .prepare("SELECT size FROM assets WHERE hash = ?")
+        .get(hash) as { size: number } | null;
+      if (!row) return false;
+      db.prepare(
+        `INSERT OR IGNORE INTO share_assets (share_id, hash, size, uploaded_at)
+         VALUES (?, ?, ?, ?)`,
+      ).run(shareId, hash, row.size, uploadedAt);
+      return true;
+    };
+    if (isBlocked(db, hash)) {
+      const done = db.transaction(relinkBlocked).immediate();
+      result[done ? "blocked" : "skipped"] += 1;
       continue;
     }
     const copy = path.join(
       preserveDir,
       ASSET_FOLDER,
-      `${asset.hash}.${EXTENSIONS[asset.mime]}`,
+      evidenceName(hash, record.mime),
     );
-    const target = assetFilePath(assetsDir, asset.hash);
-    if (!existsSync(target)) {
-      if (!existsSync(copy)) continue;
-      const bytes = readFileSync(copy);
-      // The name is the hash: a copy that doesn't match never goes back.
-      if (createHash("sha256").update(bytes).digest("hex") !== asset.hash) {
-        continue;
-      }
-      makePrivateDir(path.dirname(target));
-      writeFileSync(target, bytes, { mode: 0o600 });
+    const bytes = existsSync(copy) ? new Uint8Array(readFileSync(copy)) : null;
+    const image = bytes ? sniffImage(bytes) : null;
+    // The name is the hash: a copy that doesn't match never goes back.
+    if (!bytes || !image || sha256Hex(bytes) !== hash) {
+      result.skipped += 1;
+      continue;
     }
-    db.prepare(
-      `INSERT OR IGNORE INTO assets (hash, mime, size, width, height, first_seen_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    ).run(asset.hash, asset.mime, asset.size, asset.width, asset.height, nowMs);
-    db.prepare(
-      `INSERT OR IGNORE INTO share_assets (share_id, hash, size, uploaded_at)
-       VALUES (?, ?, ?, ?)`,
-    ).run(shareId, asset.hash, asset.size, asset.uploaded_at);
-    linked += 1;
+    const target = assetFilePath(assetsDir, hash);
+    const outcome = db
+      .transaction((): "linked" | "blocked" | "skipped" => {
+        // Blocked meanwhile: link without the bytes.
+        if (isBlocked(db, hash)) return relinkBlocked() ? "blocked" : "skipped";
+        if (!existsSync(target)) {
+          makePrivateDir(path.dirname(target));
+          const temp = `${target}.${randomUUID()}.tmp`;
+          writeFileSync(temp, bytes, { mode: 0o600 });
+          renameSync(temp, target);
+        }
+        db.prepare(
+          `INSERT OR IGNORE INTO assets (hash, mime, size, width, height, first_seen_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        ).run(
+          hash,
+          image.type,
+          bytes.byteLength,
+          image.width,
+          image.height,
+          nowMs,
+        );
+        db.prepare(
+          `INSERT OR IGNORE INTO share_assets (share_id, hash, size, uploaded_at)
+           VALUES (?, ?, ?, ?)`,
+        ).run(shareId, hash, bytes.byteLength, uploadedAt);
+        return "linked";
+      })
+      .immediate();
+    result[outcome] += 1;
   }
-  return { linked, skippedBlocked };
+  return result;
 }
 
 export type BlockResult =
-  | { kind: "blocked"; shares: number; fileDeleted: boolean }
+  | {
+      kind: "blocked";
+      shares: number;
+      fileDeleted: boolean;
+      /** The evidence copy, when the file was still on disk. */
+      evidence: string | null;
+    }
   | { kind: "invalid" }
   | { kind: "no-asset-tables" };
 
 /**
- * `block-asset`: adds the hash to `blocked_assets` (new uploads get 451),
- * deletes its file from the serving path, and keeps every share's link and
- * its `assets` row, so each share that had it answers 410 `removed` to its
- * readers ("This image was removed by the server operator"). Quarantine
- * and export copies are left alone: they are evidence.
+ * `block-asset`: in one immediate transaction (the lock `linkAsset` takes,
+ * so an upload in flight either links first and loses its file here, or
+ * waits and is refused 451), adds the hash to `blocked_assets`, copies the
+ * file to `<quarantineRoot>/blocked/<hex>.<ext>` (0700 folder, 0600 file)
+ * as evidence, then deletes it from the serving path. Every share's link
+ * and the `assets` row stay, so each share that had it answers 410
+ * `removed` to its readers. Export and quarantine copies are left alone.
  */
 export function blockAssetEverywhere(
   db: Database,
   hex: string,
   reason: string,
-  assetsDir: string,
+  { assetsDir, quarantineRoot }: { assetsDir: string; quarantineRoot: string },
   nowMs: number,
 ): BlockResult {
   if (!isAssetHex(hex)) return { kind: "invalid" };
   if (!hasAssetTables(db)) return { kind: "no-asset-tables" };
-  blockAsset(db, hex, reason, nowMs);
-  const { count } = db
-    .prepare("SELECT COUNT(*) AS count FROM share_assets WHERE hash = ?")
-    .get(hex) as { count: number };
-  const file = assetFilePath(assetsDir, hex);
-  const fileDeleted = existsSync(file);
-  rmSync(file, { force: true });
-  return { kind: "blocked", shares: count, fileDeleted };
+  return db
+    .transaction((): BlockResult => {
+      blockAsset(db, hex, reason, nowMs);
+      const { count } = db
+        .prepare("SELECT COUNT(*) AS count FROM share_assets WHERE hash = ?")
+        .get(hex) as { count: number };
+      const row = db
+        .prepare("SELECT mime FROM assets WHERE hash = ?")
+        .get(hex) as { mime: string } | null;
+      const file = assetFilePath(assetsDir, hex);
+      if (!existsSync(file)) {
+        return {
+          kind: "blocked",
+          shares: count,
+          fileDeleted: false,
+          evidence: null,
+        };
+      }
+      const folder = path.join(quarantineRoot, BLOCKED_FOLDER);
+      makePrivateDir(folder);
+      const evidence = path.join(folder, evidenceName(hex, row?.mime));
+      // Evidence first: if the copy fails, the block rolls back and the
+      // file stays.
+      copyPrivate(file, evidence);
+      rmSync(file, { force: true });
+      return { kind: "blocked", shares: count, fileDeleted: true, evidence };
+    })
+    .immediate();
 }

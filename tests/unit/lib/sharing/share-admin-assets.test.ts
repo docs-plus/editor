@@ -4,13 +4,14 @@
  * reason is one printable line, a tampered quarantine copy never goes back
  * on the serving path, and bytes another share links survive a takedown.
  */
-import type { Database } from "bun:sqlite";
+import { type Database, Database as SqliteDatabase } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -18,11 +19,20 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { quarantineDir, takeDownShare } from "@/lib/sharing/share-admin";
+import { DOCUMENTS_SCHEMA } from "@/lib/hocus-persistence";
+import { bootstrapDocumentActivityTable } from "@/lib/security/activity-store";
+import {
+  quarantineDir,
+  quarantineRoot,
+  takeDownShare,
+} from "@/lib/sharing/share-admin";
 import {
   assetFilePath,
+  deleteUnlinkedAssets,
   restoreShareAssets,
 } from "@/lib/sharing/share-admin-assets";
+import { assetStoreBytes } from "@/lib/sharing/share-asset-store";
+import { bootstrapSharesTable, endShare } from "@/lib/sharing/share-store";
 import { runShareAdmin } from "@/scripts/share-admin";
 import { hexOf, pngBytes } from "@/tests/helpers/share-asset-images";
 import { createShareDb, seedShare } from "@/tests/helpers/share-db";
@@ -32,18 +42,26 @@ let baseDir: string;
 let assetsDir: string;
 let out: string[];
 
-function addAsset(shareId: string, bytes: Uint8Array): string {
+function addAsset(
+  shareId: string,
+  bytes: Uint8Array,
+  target: Database = db,
+): string {
   const hex = hexOf(bytes);
   const file = assetFilePath(assetsDir, hex);
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, bytes);
-  db.prepare(
-    `INSERT OR IGNORE INTO assets (hash, mime, size, width, height, first_seen_at)
+  target
+    .prepare(
+      `INSERT OR IGNORE INTO assets (hash, mime, size, width, height, first_seen_at)
      VALUES (?, 'image/png', ?, 8, 8, 1)`,
-  ).run(hex, bytes.byteLength);
-  db.prepare(
-    "INSERT INTO share_assets (share_id, hash, size, uploaded_at) VALUES (?, ?, ?, 1)",
-  ).run(shareId, hex, bytes.byteLength);
+    )
+    .run(hex, bytes.byteLength);
+  target
+    .prepare(
+      "INSERT INTO share_assets (share_id, hash, size, uploaded_at) VALUES (?, ?, ?, 1)",
+    )
+    .run(shareId, hex, bytes.byteLength);
   return hex;
 }
 
@@ -131,7 +149,150 @@ describe("share-admin assets", () => {
     ).run(shareId);
     expect(
       restoreShareAssets(db, shareId, preserveDir, assetsDir, Date.now()),
-    ).toEqual({ linked: 0, skippedBlocked: 0 });
+    ).toEqual({ linked: 0, blocked: 0, skipped: 1 });
     expect(existsSync(assetFilePath(assetsDir, hex))).toBe(false);
+  });
+
+  it("refuses a reason with a newline or a tab", () => {
+    const { shareId } = seedShare(db);
+    const hex = addAsset(shareId, pngBytes(8, 8, 16, 25));
+    expect(run("block-asset", hex, "--reason", "a\nForged: line")).toBe(2);
+    expect(run("block-asset", hex, "--reason", "a\tb")).toBe(2);
+    expect(
+      db.prepare("SELECT 1 FROM blocked_assets WHERE hash = ?").get(hex),
+    ).toBeNull();
+  });
+
+  it("keeps an evidence copy of a blocked file in quarantine/blocked, outside assets/", () => {
+    const { shareId } = seedShare(db);
+    const bytes = pngBytes(8, 8, 16, 26);
+    const hex = addAsset(shareId, bytes);
+    expect(run("block-asset", hex, "--reason", "report 3")).toBe(0);
+    const folder = path.join(quarantineRoot(baseDir), "blocked");
+    const copy = path.join(folder, `${hex}.png`);
+    expect(statSync(folder).mode & 0o777).toBe(0o700);
+    expect(statSync(copy).mode & 0o777).toBe(0o600);
+    expect(hexOf(new Uint8Array(readFileSync(copy)))).toBe(hex);
+    expect(existsSync(assetFilePath(assetsDir, hex))).toBe(false);
+    // The sweep walks only assets/: quarantine/ is never under it.
+    expect(
+      path.relative(assetsDir, quarantineRoot(baseDir)).startsWith(".."),
+    ).toBe(true);
+  });
+
+  it("leaves blocked bytes out of the store total", () => {
+    const { shareId } = seedShare(db);
+    const kept = pngBytes(8, 8, 16, 27);
+    const blocked = pngBytes(9, 9, 16, 28);
+    addAsset(shareId, kept);
+    const hex = addAsset(shareId, blocked);
+    expect(assetStoreBytes(db)).toBe(kept.byteLength + blocked.byteLength);
+    expect(run("block-asset", hex, "--reason", "r")).toBe(0);
+    expect(assetStoreBytes(db)).toBe(kept.byteLength);
+  });
+
+  it("doesn't trust the manifest on restore", () => {
+    const { shareId } = seedShare(db);
+    const bytes = pngBytes(8, 8, 16, 29);
+    const hex = addAsset(shareId, bytes);
+    const preserveDir = quarantineDir(baseDir, shareId);
+    takeDownShare(db, shareId, { preserveDir, assetsDir });
+    const manifest = path.join(preserveDir, "assets.json");
+    const probe = { hash: hex, mime: "constructor", size: -5, uploaded_at: 1 };
+    writeFileSync(manifest, JSON.stringify({ not: "an array" }));
+    expect(restoreShareAssets(db, shareId, preserveDir, assetsDir, 1)).toEqual({
+      linked: 0,
+      blocked: 0,
+      skipped: 0,
+    });
+    writeFileSync(
+      manifest,
+      JSON.stringify([probe, null, 7, { hash: "../../x" }]),
+    );
+    expect(restoreShareAssets(db, shareId, preserveDir, assetsDir, 1)).toEqual({
+      linked: 0,
+      blocked: 0,
+      skipped: 4,
+    });
+    // A lying type and size: the bytes decide both.
+    writeFileSync(manifest, JSON.stringify([{ ...probe, mime: "image/png" }]));
+    expect(restoreShareAssets(db, shareId, preserveDir, assetsDir, 1)).toEqual({
+      linked: 1,
+      blocked: 0,
+      skipped: 0,
+    });
+    expect(
+      db.prepare("SELECT mime, size FROM assets WHERE hash = ?").get(hex),
+    ).toEqual({ mime: "image/png", size: bytes.byteLength });
+    expect(
+      db
+        .prepare(
+          "SELECT size FROM share_assets WHERE share_id = ? AND hash = ?",
+        )
+        .get(shareId, hex),
+    ).toEqual({ size: bytes.byteLength });
+  });
+});
+
+describe("a takedown racing another share's upload", () => {
+  let fileDb: Database;
+  let other: Database;
+
+  beforeEach(() => {
+    const file = path.join(baseDir, "db.sqlite");
+    fileDb = new SqliteDatabase(file);
+    fileDb.exec("PRAGMA journal_mode = WAL;");
+    fileDb.exec(DOCUMENTS_SCHEMA);
+    bootstrapDocumentActivityTable(fileDb);
+    bootstrapSharesTable(fileDb);
+    other = new SqliteDatabase(file);
+    other.exec("PRAGMA busy_timeout = 0;");
+  });
+
+  afterEach(() => {
+    other.close();
+    fileDb.close();
+  });
+
+  it("holds the write lock from the link check to the file delete", () => {
+    const first = seedShare(fileDb).shareId;
+    const second = seedShare(fileDb).shareId;
+    const bytes = pngBytes(8, 8, 16, 30);
+    const hex = addAsset(first, bytes, fileDb);
+    endShare(fileDb, first, "removed");
+    let linkDuringDelete: unknown = null;
+    const deleted = deleteUnlinkedAssets(fileDb, [hex], assetsDir, (file) => {
+      // Another process linking share B here must wait for the lock.
+      try {
+        other
+          .prepare(
+            "INSERT INTO share_assets (share_id, hash, size, uploaded_at) VALUES (?, ?, ?, 1)",
+          )
+          .run(second, hex, bytes.byteLength);
+      } catch (error) {
+        linkDuringDelete = error;
+      }
+      rmSync(file, { force: true });
+    });
+    expect(deleted).toBe(1);
+    expect(String(linkDuringDelete)).toContain("locked");
+  });
+
+  it("keeps the file when the other share linked it first", () => {
+    const first = seedShare(fileDb).shareId;
+    const second = seedShare(fileDb).shareId;
+    const bytes = pngBytes(8, 8, 16, 31);
+    const hex = addAsset(first, bytes, fileDb);
+    endShare(fileDb, first, "removed");
+    other
+      .prepare(
+        "INSERT INTO share_assets (share_id, hash, size, uploaded_at) VALUES (?, ?, ?, 1)",
+      )
+      .run(second, hex, bytes.byteLength);
+    expect(deleteUnlinkedAssets(fileDb, [hex], assetsDir)).toBe(0);
+    expect(existsSync(assetFilePath(assetsDir, hex))).toBe(true);
+    expect(
+      fileDb.prepare("SELECT 1 AS row FROM assets WHERE hash = ?").get(hex),
+    ).toEqual({ row: 1 });
   });
 });
