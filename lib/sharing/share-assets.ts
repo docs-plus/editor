@@ -362,8 +362,13 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
     return { digest: hasher.digest("hex"), size };
   }
 
-  /** Makes a rename durable: fsyncs the directory that now holds it. */
+  /**
+   * Makes a rename durable: fsyncs the directory that now holds it. Not on
+   * Windows, where a directory can't be opened (EISDIR/EPERM, which failed
+   * every upload) and NTFS journals the rename (as `node-host.ts`).
+   */
   function syncDir(path: string): void {
+    if (process.platform === "win32") return;
     const fd = openSync(path, "r");
     try {
       fsyncSync(fd);

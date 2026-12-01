@@ -8,6 +8,7 @@
  */
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
+import * as fs from "node:fs";
 import {
   existsSync,
   mkdirSync,
@@ -413,6 +414,35 @@ describe("PUT …/assets/:hex", () => {
     expect(
       existsSync(join(dir, "tmp")) ? readdirSync(join(dir, "tmp")) : [],
     ).toEqual([]);
+  });
+
+  it("stores on Windows, where a directory can't be opened to fsync it", async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { value: "win32" });
+    const real = fs.openSync;
+    const open = vi.spyOn(fs, "openSync").mockImplementation(((
+      path: fs.PathLike,
+      ...rest: unknown[]
+    ) => {
+      if (fs.statSync(path).isDirectory()) {
+        throw Object.assign(new Error("EISDIR: illegal operation"), {
+          code: "EISDIR",
+        });
+      }
+      return (real as (...args: unknown[]) => number)(path, ...rest);
+    }) as typeof fs.openSync);
+    try {
+      const api = http();
+      const { shareId, secrets } = await newShare(api);
+      const bytes = pngBytes(32, 24);
+      const response = await put(api, shareId, bytes, secrets.authEdit);
+      expect(response.status).toBe(201);
+      const hex = hexOf(bytes);
+      expect(existsSync(join(dir, hex.slice(0, 2), hex))).toBe(true);
+    } finally {
+      open.mockRestore();
+      if (platform) Object.defineProperty(process, "platform", platform);
+    }
   });
 
   it("accepts each of the four types, and uploads while the share is still pending", async () => {

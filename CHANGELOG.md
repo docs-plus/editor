@@ -842,6 +842,13 @@ condition for turning `HOCUS_ASSETS=on` is met.
 
 ### P4.4d-1 share asset endpoints in Hocus
 
+#### Fixed
+
+- **Uploads on Windows:** Hocus no longer fsyncs an asset's folder there
+  (Windows can't open a directory; every PUT answered 500 and the desktop
+  cancelled the share), as the desktop storage engine already does. Found
+  when wave 4 batch E's Windows Electron run shared images.
+
 #### Added
 
 - **Share assets on the server** (image store design §4), dark behind
