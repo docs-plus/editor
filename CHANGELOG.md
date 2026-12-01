@@ -20,8 +20,9 @@ since the previous tag.
   Markdown with images downloads as a `.zip` holding `<name>.md` and
   `<name>-images/<n>-<hex8>.<ext>`, the desktop export's layout; without
   images it is still a plain `.md`. A Download is at most 64 MiB with its
-  images (measured before anything is kept, then read one image at a
-  time); over it, the pill says how large it is and how far over. Images
+  images (the import cap, the `.tinydoc` counted whole): each image is
+  read once, a running total kept, and the Download stops and keeps
+  nothing as soon as it passes the cap, with a pill that says so. Images
   the store no longer has are named in the pill. The public sandbox has
   no image store: its Download is unchanged and still saved inside the
   click. The pills, and the item menu's new entries, are translatable.
