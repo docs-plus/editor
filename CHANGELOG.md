@@ -9,6 +9,30 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Comments on phones and tablets (M26)
+
+#### Added
+
+- **💬 Comment on phones (dark):** where the document takes comments
+  (`canComment()`), the selection cells' 🖌 Paint format cell becomes
+  💬 Comment, which opens the draft in the bottom sheet. Paint format
+  moves to the Aa sheet's new Selection section. The sandbox keeps 🖌.
+- **Touch tablets:** with a selection, the row's comment count button
+  becomes "💬 Comment" and opens a draft for that range; with none it
+  is the count, as on desktop.
+- **The comment sheet rides the keyboard:** on phones the sheet sits
+  on `--keyboard-inset` and fits the visual viewport, so the reply
+  field stays above the keyboard.
+
+#### Fixed
+
+- **The comment count stays off the phone bar:** it went into whichever
+  toolbar the page had, so on phones with threads it sat in the docked
+  bar. It is the row's only; phones open comments from a highlight, the
+  💬 cell or ⋯.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
 ### Comments in shares and copies (P4.11)
 
 #### Added
