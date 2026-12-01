@@ -35,7 +35,22 @@ import { sha256Hex } from "@/lib/assets/hash";
 import type { AssetMime } from "@/lib/assets/limits";
 import { nameKey, uniqueName } from "@/lib/filenames";
 import type { Converter } from "@/lib/import/convert-client";
-import { type ConvertedFile, importKindOf } from "@/lib/import/single-file";
+import {
+  type ImportSource as EngineSource,
+  type ImportTarget,
+  preflightImport,
+  runImport,
+} from "@/lib/import/engine";
+import type { FinishDeps } from "@/lib/import/finish";
+import {
+  cleanImportPath,
+  IMPORT_LIMITS,
+  type ManifestEntry,
+} from "@/lib/import/manifest";
+import type { ImportReport as EngineReport } from "@/lib/import/report";
+import type { ConvertedFile } from "@/lib/import/single-file";
+import { zipImportSource } from "@/lib/import/zip-source";
+import { canCreateFolderIn, indexFolders } from "@/lib/library/folder-rules";
 import { cleanTagName, tagNameKey } from "@/lib/library/tag-rules";
 import { readLibraryJson } from "@/lib/library-format/read";
 import {
@@ -98,6 +113,11 @@ export type ImportReport = {
   images: number;
   /** Backups restored from their `library.json`. */
   restored: number;
+  /**
+   * The import engine's report for everything that wasn't a backup
+   * (IM4): what changed and why files were skipped, for the report sheet.
+   */
+  engine?: EngineReport;
 };
 
 export type ImportOptions = {
@@ -105,7 +125,15 @@ export type ImportOptions = {
   blobs: BlobStore;
   files: readonly ImportFile[];
   /** The import converter (`createImportConverter()` in the app). */
-  converter: Pick<Converter, "convert">;
+  converter: Pick<Converter, "convert" | "convertDocument">;
+  /** Where loose files go (IM4; null: the top level). */
+  folderId?: string | null;
+  /** "Import them again": files imported before aren't skipped. */
+  reimport?: boolean;
+  /** The renderer's sanitiser for HTML in Markdown and Word files. */
+  htmlToBlocks?: FinishDeps["htmlToBlocks"];
+  /** The image pipeline for images the notes use (a stored `src`). */
+  prepareImage?: (bytes: Uint8Array, path: string) => Promise<string>;
   now?: () => number;
   newId?: () => string;
   signal?: AbortSignal;
@@ -128,11 +156,19 @@ type Entry = { path: string; read(): Promise<Uint8Array> };
 type Source = {
   label: string;
   entries(): AsyncGenerator<Entry>;
+  /** The same files for the import engine, read by index (IM4). */
+  engine(): Promise<EngineSource>;
 };
 
 function zipSource(file: ImportFile): Source {
   return {
     label: file.path,
+    async engine() {
+      if (file.blob.size > IMPORT_LIMITS.web.maxArchiveBytes)
+        throw new ZipError("too_large");
+      const bytes = new Uint8Array(await file.blob.arrayBuffer());
+      return zipImportSource(baseName(file.path), bytes, IMPORT_LIMITS.web);
+    },
     async *entries() {
       for await (const entry of readZipEntries(file.blob)) {
         yield { path: entry.path, read: async () => entry.data };
@@ -155,7 +191,11 @@ function filesSource(
   files: readonly ImportFile[],
   problems: ImportProblem[],
 ): Source {
-  const strip = stripSharedTop(files.map((file) => file.path));
+  const paths = files.map((file) => file.path);
+  const strip = stripSharedTop(paths);
+  // A picked or dropped folder: its name labels the import's new folder.
+  const top = paths[0]?.split("/")[0] ?? "";
+  const folder = strip(paths[0] ?? "") !== (paths[0] ?? "") ? top : null;
   const safe: { path: string; blob: Blob }[] = [];
   for (const file of files) {
     const path = strip(file.path);
@@ -167,6 +207,33 @@ function filesSource(
   }
   return {
     label: "files",
+    async engine() {
+      const entries: ManifestEntry[] = [];
+      safe.forEach((file, index) => {
+        const path = cleanImportPath(file.path);
+        if (path)
+          entries.push({
+            index,
+            path,
+            size: file.blob.size,
+            modifiedAt:
+              file.blob instanceof File ? file.blob.lastModified || null : null,
+          });
+      });
+      return {
+        label: folder,
+        entries,
+        sourceApp: entries.some((entry) => entry.path.startsWith(".obsidian/"))
+          ? "obsidian"
+          : "file",
+        read: async (index) => {
+          const blob = safe[index].blob;
+          if (blob.size > MAX_FOLDER_FILE_BYTES)
+            throw new ImportReadError("too_large");
+          return new Uint8Array(await blob.arrayBuffer());
+        },
+      };
+    },
     async *entries() {
       for (const file of safe) {
         yield {
@@ -618,57 +685,126 @@ async function restoreBackup(
   report.restored += 1;
 }
 
-/** Imports loose documents (see the module comment). */
-async function importLoose(
+/** How an engine skip shows in W7's problem list. */
+function problemOf(
+  reason: EngineReport["skipped"][number]["reason"],
+): ImportProblem["reason"] {
+  return reason === "docx_off" ? "unsupported" : reason;
+}
+
+/**
+ * The import engine's target over this library (IM4; onboarding §4.6):
+ * folders, documents with their content, tags and `import_sources` row
+ * (path, app and hash, so a second import skips what came in before),
+ * each document in one transaction. A `.tinydoc` of a document already
+ * here isn't written: it becomes a lineage match for the dialog.
+ */
+function engineTarget(
   options: ImportOptions,
-  source: Source,
-  paths: readonly string[],
   existing: Existing,
   report: ImportReport,
-): Promise<void> {
+  states: Map<string, Uint8Array>,
+): ImportTarget {
+  const { library } = options;
   const now = (options.now ?? Date.now)();
   const newId = options.newId ?? (() => crypto.randomUUID());
-  const tinydocStems = new Set(
-    paths
-      .filter((path) => path.endsWith(".tinydoc"))
-      .map((path) => path.slice(0, -".tinydoc".length)),
-  );
-  const wanted = new Map<string, string[]>();
-  const want = async (state: Uint8Array, docId: string) => {
-    for (const hex of await refsOf(state)) {
-      const list = wanted.get(hex) ?? [];
-      list.push(docId);
-      wanted.set(hex, list);
-    }
-  };
-  try {
-    for await (const entry of source.entries()) {
-      if (options.signal?.aborted) throw abortError();
-      if (assetHexOfPath(entry.path.split("/").slice(-2).join("/"))) continue;
-      if (manifestRoot(entry.path) !== null) continue;
-      if (entry.path.split("/").at(-1)?.startsWith(".")) continue;
-      if (importKindOf(baseName(entry.path)) === null) {
-        report.failed.push({ path: entry.path, reason: "unsupported" });
-        continue;
+  const folders = [...existing.stores.folders];
+  return {
+    async findImported(hashes) {
+      const live = new Map(
+        existing.stores.docs
+          .filter((doc) => doc.trashed_at === null)
+          .map((doc) => [doc.id, doc]),
+      );
+      const wanted = new Set(hashes);
+      const best = new Map<
+        string,
+        {
+          hash: string;
+          docId: string;
+          title: string;
+          importedAt: number | null;
+        }
+      >();
+      for (const row of existing.stores.importSources) {
+        const hash = row.source_hash;
+        const doc = live.get(row.doc_id);
+        if (!hash || !wanted.has(hash) || !doc) continue;
+        const known = best.get(hash);
+        if (known && (known.importedAt ?? 0) >= (row.imported_at ?? 0))
+          continue;
+        best.set(hash, {
+          hash,
+          docId: doc.id,
+          title: doc.title,
+          importedAt: row.imported_at,
+        });
       }
-      const stem = entry.path.replace(/\.(md|markdown)$/i, "");
-      if (stem !== entry.path && tinydocStems.has(stem)) continue; // export pair
-      const converted = await convertEntry(options, entry);
-      if (!converted.ok) {
-        report.failed.push(converted.problem);
-        continue;
-      }
-      const file = converted.file;
-      const known = file.lineage
-        ? existing.lineages.get(file.lineage)
+      return [...best.values()];
+    },
+    folderNames: (parentId) =>
+      folders
+        .filter((f) => f.parent_id === parentId && f.trashed_at === null)
+        .map((f) => f.name),
+    async createFolder(name, parentId) {
+      const index = indexFolders(
+        folders
+          .filter((f) => f.trashed_at === null)
+          .map((f) => ({
+            id: f.id,
+            name: f.name,
+            parentId: f.parent_id,
+            createdAt: f.created_at,
+          })),
+      );
+      if (!canCreateFolderIn(index, parentId)) return null;
+      const row: FolderRow = {
+        id: fresh(undefined, existing.folderIds, newId),
+        parent_id: parentId,
+        parent_key: parentId ?? NO_KEY,
+        name,
+        sort_key: "",
+        created_at: now,
+        modified_at: now,
+        trashed_at: null,
+        trash_group: null,
+        trashed_from: null,
+        sort: null,
+        view: null,
+        group: null,
+      };
+      await library.run(
+        [STORES.folders],
+        "readwrite",
+        "strict",
+        (tx, { done }) => {
+          done(undefined);
+          tx.objectStore(STORES.folders).add(row);
+        },
+      );
+      folders.push(row);
+      return row.id;
+    },
+    async commit(doc) {
+      const file: ConvertedFile = {
+        title: doc.title,
+        tags: doc.tags,
+        createdAt: doc.createdAt,
+        modifiedAt: doc.modifiedAt,
+        state: doc.state,
+        schema: doc.schema,
+        lineage: doc.lineage,
+        savedAt: doc.savedAt,
+        removedLinks: 0,
+        removedMedia: 0,
+      };
+      const known = doc.lineage
+        ? existing.lineages.get(doc.lineage)
         : undefined;
       if (known) {
-        // Its images go under the document already here (provisional rows a
-        // recount drops), so Keep as separate copy and Restore this version
-        // find them.
-        await want(file.state, known.id);
+        states.set(known.id, doc.state);
         report.matches.push({
-          path: entry.path,
+          path: doc.sourcePath,
           file,
           existing: {
             id: known.id,
@@ -676,32 +812,112 @@ async function importLoose(
             modifiedAt: known.modified_at,
           },
         });
-        continue;
+        return { outcome: "existing", id: known.id };
       }
-      const id = await addDocument(
-        options.library,
-        existing,
+      const tagIds = await ensureTags(library, existing, doc.tags, now, newId);
+      const row = newDocRow({
+        id: fresh(undefined, existing.docIds, newId),
+        linkKey: fresh(undefined, existing.linkKeys, mintLinkKey),
         file,
-        file.lineage,
+        lineage: doc.lineage ?? crypto.randomUUID(),
         now,
-        newId,
-      );
+        size: doc.state.byteLength,
+      });
+      row.folder_id = doc.folderId;
+      row.list_key = listKey(doc.folderId, null);
+      await insertDoc(library, row, doc.state, {
+        tagIds,
+        importSource: {
+          doc_id: row.id,
+          relative_path: doc.sourcePath.slice(0, 1024),
+          source_app: doc.sourceApp,
+          source_hash: doc.sourceHash,
+          imported_at: now,
+          root_id: null,
+        },
+      });
       // A second copy of the same document in this import is a match too.
-      if (file.lineage)
-        existing.lineages.set(file.lineage, {
-          id,
-          title: file.title,
+      if (doc.lineage)
+        existing.lineages.set(doc.lineage, {
+          id: row.id,
+          title: row.title,
           modified_at: now,
           trashed_at: null,
         });
+      states.set(row.id, doc.state);
       report.imported += 1;
-      report.docIds.push(id);
+      report.docIds.push(row.id);
       options.onProgress?.(report.imported);
-      await want(file.state, id);
-    }
+      return { outcome: "imported", id: row.id };
+    },
+  };
+}
+
+/**
+ * Imports what isn't a backup through the import engine (IM4): the same
+ * preflight, conversion, folders, duplicate skip and report as desktop.
+ * A loose `.tinydoc`'s images come from the `assets/` folder beside it,
+ * as a backup's do.
+ */
+async function importLoose(
+  options: ImportOptions,
+  source: Source,
+  existing: Existing,
+  report: ImportReport,
+): Promise<void> {
+  let engine: EngineSource;
+  try {
+    const opened = await source.engine();
+    // A damaged `library.json` was reported already; it isn't a document.
+    engine = {
+      ...opened,
+      entries: opened.entries.filter(
+        (entry) => manifestRoot(entry.path) === null,
+      ),
+    };
+  } catch (error) {
+    if (error instanceof ZipError) throw error;
+    report.failed.push({ path: source.label, reason: "unreadable" });
+    return;
+  }
+  const states = new Map<string, Uint8Array>();
+  const target = engineTarget(options, existing, report, states);
+  const preflight = await preflightImport(engine, target, {
+    limits: IMPORT_LIMITS.web,
+    docx: true,
+    signal: options.signal,
+  });
+  if (preflight.refused && preflight.refused.reason !== "nothing") {
+    report.failed.push({ path: source.label, reason: "too_large" });
+    return;
+  }
+  let result: EngineReport;
+  try {
+    result = await runImport({
+      source: engine,
+      target,
+      converter: options.converter,
+      preflight,
+      folderId: options.folderId ?? null,
+      reimport: options.reimport ?? false,
+      signal: options.signal,
+      htmlToBlocks: options.htmlToBlocks,
+      prepareImage: options.prepareImage,
+    });
   } finally {
+    const wanted = new Map<string, string[]>();
+    for (const [docId, state] of states)
+      for (const hex of await refsOf(state)) {
+        const list = wanted.get(hex) ?? [];
+        list.push(docId);
+        wanted.set(hex, list);
+      }
     await storeImages(options, source, wanted, report, { finishing: true });
   }
+  report.engine = result;
+  for (const file of result.skipped)
+    report.failed.push({ path: file.path, reason: problemOf(file.reason) });
+  if (result.cancelled) throw abortError();
 }
 
 async function addDocument(
@@ -846,7 +1062,7 @@ export async function importIntoLibrary(
           report,
         );
       } else {
-        await importLoose(options, source, paths, existing, report);
+        await importLoose(options, source, existing, report);
       }
     } catch (error) {
       if ((error as { name?: string }).name === "AbortError") throw error;

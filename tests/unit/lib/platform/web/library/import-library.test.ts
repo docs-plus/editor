@@ -7,6 +7,7 @@ import { formatAssetRef } from "@/lib/assets/asset-ref";
 import { DOC_SCHEMA } from "@/lib/doc-migrations";
 import { jsonToYDoc, yDocToJSON } from "@/lib/headless/headless-schema";
 import type { Converter } from "@/lib/import/convert-client";
+import { convertDocumentAsync } from "@/lib/import/convert-document";
 import { convertImportFile } from "@/lib/import/single-file";
 import { exportAll } from "@/lib/platform/web/library/export-all";
 import { IdbBlobStore } from "@/lib/platform/web/library/idb-blob-store";
@@ -45,8 +46,10 @@ afterEach(() => {
   for (const library of libraries.splice(0)) library.close();
 });
 
-const converter: Pick<Converter, "convert"> = {
+const converter: Pick<Converter, "convert" | "convertDocument"> = {
   convert: async (name, bytes) => convertImportFile(name, bytes),
+  // Loose files go through the import engine (IM4).
+  convertDocument: async (name, bytes) => convertDocumentAsync(name, bytes),
 };
 
 function textState(title: string, body: string, src?: string): Uint8Array {
