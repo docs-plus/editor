@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Comments UI, part 3: keyboard, palette, copy rows and the typing gate (P4.10)
+### Comments UI, part 3: keyboard, palette and copy rows (P4.10)
 
 #### Added
 
@@ -17,10 +17,13 @@ since the previous tag.
   or J / K move between threads, R replies in the thread's own field, E
   resolves or reopens, Enter puts the caret at the range's start with
   its line at the top, and Delete asks before deleting the thread. Keys
-  never act while focus is in a field or on a button.
+  never act while focus is in a field or on a button. After E or a
+  Delete the card can leave its list; focus moves to the next card (else
+  the previous one, the panel or the editor), so J and K keep working.
 - **Palette:** "Comments" (the panel), "Next comment" and "Previous
   comment" (the caret to the next or previous thread's start, wrapping,
-  no default key) and "Hide Comments", offered wherever comments are
+  no default key) and "Hide Comments" or, while hidden, "Show Comments",
+  offered wherever comments are
   mounted, view links included (they read comments). Registry stubs in
   the editor chunk: +119 B gz (ledger line recorded).
 - **Copy rows:** e2e cases for the length count and limit, the client
