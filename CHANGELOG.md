@@ -13,6 +13,22 @@ since the previous tag.
 
 #### Added
 
+- `scripts/fixtures/make-golden-library.ts --format <n> [--release <tag>]`
+  writes a small desktop library as a release at format `n` holds one (20
+  documents, folders, tags, one comment thread, 3 images, a `.tinydoc`
+  export and a manifest); `--manifest-only` writes the manifest for a
+  golden an older release made. Committed in `tests/fixtures/libraries/`:
+  `1-unreleased`, `2-v0.3.0` (written by v0.3.0's own engine) and
+  `3-unreleased`.
+- `tests/unit/desktop/storage/golden-libraries.test.ts` opens each with
+  the current engine on every pull request: it upgrades to the current
+  format with every document, folder, tag, image and thread the manifest
+  records, no `docs` row lacks a `link_key`, and the `.tinydoc` reads back
+  unchanged. Released goldens are pinned by sha256. A format without a
+  golden fails it, so format 4 (T25) adds its golden with `--format 4`.
+
+### Added
+
 - `scripts/fixtures/make-golden-library.ts --format <n>` writes a small
   desktop library as a release at format `n` holds one (20 documents,
   folders, tags, one comment thread, 3 images, a `.tinydoc` export and a
