@@ -62,6 +62,7 @@ function setup(
     writeError?: string;
     /** Folder reads wait for this (a slow disk). */
     readdirGate?: Promise<void>;
+    lstatGate?: Promise<void>;
   } = {},
 ) {
   const files: Record<string, FakeFile> = over.files ?? {
@@ -114,7 +115,10 @@ function setup(
   const deps: FileOpsDeps = {
     call,
     fs: {
-      lstat: async (path) => stat(path),
+      lstat: async (path) => {
+        await over.lstatGate;
+        return stat(path);
+      },
       open: async (path) => {
         const file = files[path];
         if (file?.link)
@@ -333,6 +337,22 @@ describe("import jobs", () => {
       files: { "/v/Vault/a.md": { bytes: new TextEncoder().encode("# A") } },
       picks: ["/v/Vault"],
       readdirGate: new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    });
+    const picking = env.handlers["dialog.import"](A, {});
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    env.ops.forgetWindow(A);
+    release();
+    expect(await picking).toEqual({ ok: true, value: null });
+  });
+
+  test("a window closed while the picked files are described makes no job", async () => {
+    let release: () => void = () => {};
+    const env = setup({
+      files: { "/a.md": { bytes: new TextEncoder().encode("# A") } },
+      picks: ["/a.md"],
+      lstatGate: new Promise<void>((resolve) => {
         release = resolve;
       }),
     });

@@ -369,6 +369,8 @@ export function createFileOps(deps: FileOpsDeps) {
         .slice(0, MAX_IMPORT_FILES)
         .map((file) => describeFile(file.path, file.relPath)),
     );
+    // The window may have closed while the files were described.
+    if (signal.aborted) return null;
     const job: Job = {
       id: crypto.randomUUID(),
       windowId,
