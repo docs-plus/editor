@@ -124,15 +124,19 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - Paste rule refactor (`replaySlice`): +3 B with no editor code; the
  *   editor's loader list names the lazy rule chunk, whose content hash
  *   changed (+19,882 → +19,885 B on main at c57b825, clean A/B builds).
- * - L2a toolbar strings (languages L2): 2,133 B, of which L1a's 400 B
+ * - L2a toolbar strings (languages L2): 2,038 B, of which L1a's 400 B
  *   line pays for `t-core`, the registry lookups (`actionLabel`,
- *   `reasonText`, `optionLabel`) and their render sites, and 1,733 B over
- *   the line is added here: 69 `core` messages (key and English at each
- *   call) and the getters that translate the row's tables at render.
- *   Clean builds +20,483 B (feat/l2-foundation 103d3b7) → +22,616 B
- *   (feat/l2-toolbar). 5,722 + 1,733 = 7,455.
+ *   `reasonText`, `optionLabel`, `registeredLabel`) and their render
+ *   sites, and 1,638 B over the line is added here: 62 `core` messages
+ *   (key and English at each call; where the English already ships as
+ *   registry data the boundary reads it instead) and the getters that
+ *   translate the row's tables at render. About 650 B of it is a Turbopack
+ *   chunk boundary: a shared chunk joins the group here and leaves it
+ *   again with L2b (−931 B there), so the whole sweep is +797 B. Clean
+ *   builds +20,483 B (feat/l2-foundation) → +22,521 B (feat/l2-toolbar).
+ *   5,722 + 1,638 = 7,360.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 7_455;
+export const EDITOR_CHUNK_LEDGER_BYTES = 7_360;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
