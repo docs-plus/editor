@@ -4,7 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 import { LinkedFrom, linkedFromRows } from "@/components/library/linked-from";
-import { REVEAL_LINKED_FROM } from "@/lib/links/linked-from-events";
+import { REVEAL_LINKED_FROM } from "@/lib/linked-from-events";
 import type { Backlink } from "@/lib/platform/backlinks";
 import { MemoryDocumentIndex } from "@/tests/helpers/memory-document-index";
 

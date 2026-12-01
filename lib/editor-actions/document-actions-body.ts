@@ -26,7 +26,7 @@ import {
   LinkIcon,
   PrinterIcon,
 } from "@/lib/icons";
-import { revealLinkedFrom } from "@/lib/links/linked-from-events";
+import { revealLinkedFrom } from "@/lib/linked-from-events";
 import { closingSurface, whenGone } from "@/lib/when-gone";
 
 /*
