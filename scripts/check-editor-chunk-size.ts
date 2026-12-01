@@ -204,8 +204,10 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   +135 B (398,371 → 398,506 B on main at f3f33b1, clean builds).
  * - LD1 outline lookup (one pass over the editor's children):
  *   +85 B (398,371 → 398,456 B on main at f3f33b1, clean builds).
+ * - LD1 outline rows (per-id row store, memoized dnd-kit tree):
+ *   +658 B (398,371 → 399,029 B on main at f3f33b1, clean builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 9_948;
+export const EDITOR_CHUNK_LEDGER_BYTES = 10_606;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

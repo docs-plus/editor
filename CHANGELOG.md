@@ -9,6 +9,24 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Long documents: the outline re-renders only the rows that changed (LD1)
+
+#### Changed
+
+- **Performance:** typing in a heading no longer re-renders every row of
+  the outline. dnd-kit hands each draggable a new context value whenever
+  the outline renders, so every row re-rendered on each outline change
+  (5,373 rows at 8 MiB). Rows now read what they show from a per-heading
+  store and re-render only when it changes, and the drag-and-drop tree
+  re-renders only when the list of headings or a drag changes. Drag and
+  drop, section moves, folding and filtering work as before. In the
+  desktop app at 8 MiB, typing p95 in the title drops from 1,230 to
+  836 ms, and to 164 ms with the other LD1 changes (interleaved runs against `main`:
+  `docs/research/spike-evidence/b0/ld1-interleaved/`, #269). Editor chunk +658 B gz (ledger line
+  recorded; +1,153 B for the four LD1 changes together).
+
+**Deploy:** none.
+
 ### Long documents: the outline finds its headings in one pass (LD1)
 
 #### Changed
