@@ -9,6 +9,22 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web library: one writer tab per document (W3)
+
+#### Added
+
+- **Web library (dark):** the writer lease across tabs (web library §4).
+  A Web Lock per document picks the tab that edits; other tabs on the
+  same document are live, read-only mirrors over BroadcastChannel, with
+  **Edit here** (the writer saves and hands over), **Edit here anyway**
+  after 3 s without an answer (steals the lock; the old tab's queued
+  edits are still saved), automatic promotion of a visible mirror when
+  the writer closes or crashes (its unsaved last second is rescued from
+  the mirror's copy), lock release on `pagehide` so pages stay
+  bfcache-eligible, and a fallback without Web Locks where every tab
+  writes. The maintenance lock runs Trash purge and backup-folder work
+  in one tab only. Nothing in the web app imports it yet
+  (`NEXT_PUBLIC_LIBRARY` stays off); the web build is unchanged.
 ### Desktop: the readable backup folder
 
 #### Added
