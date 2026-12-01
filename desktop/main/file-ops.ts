@@ -33,7 +33,7 @@ import type {
 } from "../shared/ipc-contract";
 import { MAX_FILE_NAME_LENGTH, MAX_IMPORT_FILES } from "../shared/limits";
 import { errorCodeOf, type StorageCall } from "./doc-handlers";
-import { type DirEntry, walkFolder } from "./folder-walk";
+import { type DirEntry, walkBudget, walkFolder } from "./folder-walk";
 
 export { shortDate };
 
@@ -282,11 +282,33 @@ export function createFileOps(deps: FileOpsDeps) {
     }
   };
 
-  /** Makes a job of `paths` for `windowId` (a dialog or Open With). */
+  /**
+   * Makes a job of `paths` for `windowId` (a dialog or Open With); null
+   * when the window closed while its folders were walked.
+   */
   const createJob = async (
     windowId: number,
     paths: readonly string[],
-  ): Promise<ImportJob> => {
+  ): Promise<ImportJob | null> => {
+    // A walk stops when its window closes (forgetWindow).
+    const walking = new AbortController();
+    walks.set(windowId, [...(walks.get(windowId) ?? []), walking]);
+    try {
+      return await buildJob(windowId, paths, walking.signal);
+    } finally {
+      const left = (walks.get(windowId) ?? []).filter(
+        (other) => other !== walking,
+      );
+      if (left.length > 0) walks.set(windowId, left);
+      else walks.delete(windowId);
+    }
+  };
+
+  const buildJob = async (
+    windowId: number,
+    paths: readonly string[],
+    signal: AbortSignal,
+  ): Promise<ImportJob | null> => {
     sweep();
     const owned = [...jobs.values()]
       .filter((job) => job.windowId === windowId)
@@ -302,9 +324,8 @@ export function createFileOps(deps: FileOpsDeps) {
     let total = 0;
     let sourceApp: Job["sourceApp"] = "file";
     let totalAtLeast = false;
-    // A walk stops when its window closes (forgetWindow).
-    const walking = new AbortController();
-    walks.set(windowId, [...(walks.get(windowId) ?? []), walking]);
+    // Every folder in this pick shares one walking budget.
+    const budget = walkBudget({ signal, now: deps.now });
     for (const path of paths) {
       let isFolder = false;
       try {
@@ -329,12 +350,9 @@ export function createFileOps(deps: FileOpsDeps) {
           join: deps.joinPath,
         },
         path,
-        {
-          maxFiles: Math.max(0, MAX_IMPORT_FILES - picked.length),
-          signal: walking.signal,
-          now: deps.now,
-        },
+        { maxFiles: Math.max(0, MAX_IMPORT_FILES - picked.length), budget },
       );
+      if (signal.aborted) return null;
       if (walk.obsidian) sourceApp = "obsidian";
       total += walk.total;
       // Stopped at a bound: too large to import at once, whatever it holds.
@@ -345,10 +363,6 @@ export function createFileOps(deps: FileOpsDeps) {
           relPath: alone ? file.relPath : `${name}/${file.relPath}`,
         });
     }
-    walks.set(
-      windowId,
-      (walks.get(windowId) ?? []).filter((other) => other !== walking),
-    );
     if (totalAtLeast) total = Math.max(total, MAX_IMPORT_FILES);
     const entries = await Promise.all(
       picked
@@ -483,7 +497,7 @@ export function createFileOps(deps: FileOpsDeps) {
     /** Files opened with the app: a job the window takes with `import.offered`. */
     async offer(windowId: number, paths: readonly string[]): Promise<void> {
       const job = await createJob(windowId, paths);
-      offered.set(windowId, [...(offered.get(windowId) ?? []), job]);
+      if (job) offered.set(windowId, [...(offered.get(windowId) ?? []), job]);
     },
 
     takeOffered(windowId: number): ImportJob[] {

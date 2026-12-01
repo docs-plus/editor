@@ -8,6 +8,7 @@ import {
   type DirEntry,
   MAX_WALK_DEPTH,
   type WalkFs,
+  walkBudget,
   walkFolder,
 } from "@/desktop/main/folder-walk";
 
@@ -99,7 +100,7 @@ describe("bounded while it walks", () => {
     const fs = emptyFolders(4);
     const walk = await walkFolder(fs, "/r", {
       maxFiles: 10,
-      limits: { maxFolders: 500 },
+      budget: walkBudget({ limits: { maxFolders: 500 } }),
     });
     expect(walk.stopped).toBe(true);
     expect(fs.reads).toBe(500);
@@ -110,7 +111,7 @@ describe("bounded while it walks", () => {
     const fs = emptyFolders(1_000_000);
     const walk = await walkFolder(fs, "/r", {
       maxFiles: 10,
-      limits: { maxEntries: 1000 },
+      budget: walkBudget({ limits: { maxEntries: 1000 } }),
     });
     expect(walk.stopped).toBe(true);
     expect(fs.reads).toBe(1);
@@ -128,11 +129,45 @@ describe("bounded while it walks", () => {
     };
     const walk = await walkFolder(slow, "/r", {
       maxFiles: 10,
-      limits: { maxMs: 1000 },
-      now: () => clock,
+      budget: walkBudget({ limits: { maxMs: 1000 }, now: () => clock }),
     });
     expect(walk.stopped).toBe(true);
     expect(clock).toBeLessThanOrEqual(1200);
+  });
+
+  test("a read that hangs is given up at the deadline, or on abort", async () => {
+    const hang: WalkFs = {
+      readdir: () => new Promise(() => undefined),
+      join: (...parts) => parts.join("/"),
+    };
+    // Never resolves: only the deadline ends this walk (or the test times out).
+    const timed = await walkFolder(hang, "/r", {
+      maxFiles: 10,
+      budget: walkBudget({ limits: { maxMs: 50 } }),
+    });
+    expect(timed.stopped).toBe(true);
+    const controller = new AbortController();
+    const walking = walkFolder(hang, "/r", {
+      maxFiles: 10,
+      budget: walkBudget({ signal: controller.signal }),
+    });
+    controller.abort();
+    expect((await walking).stopped).toBe(true);
+  });
+
+  test("the folders of one pick share one budget", async () => {
+    const budget = walkBudget({ limits: { maxFolders: 300 } });
+    const first = await walkFolder(emptyFolders(4), "/a", {
+      maxFiles: 10,
+      budget,
+    });
+    expect(first.stopped).toBe(true);
+    const second = await walkFolder(emptyFolders(4), "/b", {
+      maxFiles: 10,
+      budget,
+    });
+    expect(second.stopped).toBe(true);
+    expect(budget.folders).toBe(300);
   });
 
   test("an abort stops it (the window closed)", async () => {
@@ -147,7 +182,7 @@ describe("bounded while it walks", () => {
         },
       },
       "/r",
-      { maxFiles: 10, signal: controller.signal },
+      { maxFiles: 10, budget: walkBudget({ signal: controller.signal }) },
     );
     expect(walk.stopped).toBe(true);
     expect(fs.reads).toBe(6);

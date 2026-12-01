@@ -13,7 +13,9 @@
  * - **Bounded while it walks** ({@link WALK_LIMITS}): at most `maxFiles`
  *   files are kept; the walk stops after so many folders visited, so many
  *   entries read (a folder is read only up to what is left) or so much
- *   time, or when `signal` aborts (the window closed). A walk that stops
+ *   time, or when `signal` aborts (the window closed); each folder read
+ *   is raced against the deadline and the abort, and every folder chosen
+ *   in one pick shares one budget ({@link walkBudget}). A walk that stops
  *   early says so (`stopped`), and the import is refused as too large.
  *   Folders deeper than {@link MAX_WALK_DEPTH} are not entered. The walk
  *   is breadth-first, so a huge subtree can't hide the files near the top.
@@ -67,49 +69,113 @@ export type Walk = {
   obsidian: boolean;
 };
 
-export type WalkOptions = {
-  maxFiles: number;
+/**
+ * One pick's walking budget: every folder chosen in a pick shares it, so
+ * picking ten folders doesn't buy ten times the bounds (review of #367).
+ */
+export type WalkBudget = {
+  limits: WalkLimits;
+  deadline: number;
+  folders: number;
+  entries: number;
+  signal?: AbortSignal;
+  now: () => number;
+};
+
+export function walkBudget({
+  limits = {},
+  signal,
+  now = Date.now,
+}: {
   limits?: Partial<WalkLimits>;
   signal?: AbortSignal;
   now?: () => number;
-};
+} = {}): WalkBudget {
+  const bounds = { ...WALK_LIMITS, ...limits };
+  return {
+    limits: bounds,
+    deadline: now() + bounds.maxMs,
+    folders: 0,
+    entries: 0,
+    signal,
+    now,
+  };
+}
+
+/** Out of budget: aborted, too many folders or entries, or out of time. */
+function spent(budget: WalkBudget): boolean {
+  return (
+    budget.signal?.aborted === true ||
+    budget.folders >= budget.limits.maxFolders ||
+    budget.entries >= budget.limits.maxEntries ||
+    budget.now() > budget.deadline
+  );
+}
+
+const STOPPED = Symbol("stopped");
+
+/**
+ * One folder read, raced against the budget's deadline and its abort, so
+ * a read that hangs (a network share, a slow disk) can't hold the walk.
+ */
+function bounded<T>(
+  budget: WalkBudget,
+  read: Promise<T>,
+): Promise<T | typeof STOPPED> {
+  const left = Math.max(0, budget.deadline - budget.now());
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => finish(STOPPED), left);
+    const onAbort = () => finish(STOPPED);
+    budget.signal?.addEventListener("abort", onAbort);
+    let done = false;
+    function finish(value: T | typeof STOPPED, error?: unknown) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      budget.signal?.removeEventListener("abort", onAbort);
+      if (error !== undefined) reject(error);
+      else resolve(value);
+    }
+    if (budget.signal?.aborted) finish(STOPPED);
+    read.then(
+      (value) => finish(value),
+      (error: unknown) => finish(STOPPED, error ?? new Error("read failed")),
+    );
+  });
+}
 
 export async function walkFolder(
   fs: WalkFs,
   root: string,
-  { maxFiles, limits = {}, signal, now = Date.now }: WalkOptions,
+  {
+    maxFiles,
+    budget = walkBudget(),
+  }: { maxFiles: number; budget?: WalkBudget },
 ): Promise<Walk> {
-  const bounds = { ...WALK_LIMITS, ...limits };
-  const deadline = now() + bounds.maxMs;
   const walk: Walk = { files: [], total: 0, stopped: false, obsidian: false };
-  let folders = 0;
-  let entriesRead = 0;
+  const stop = () => {
+    walk.stopped = true;
+    return walk;
+  };
   let level: { dir: string; rel: string }[] = [{ dir: root, rel: "" }];
   for (let depth = 0; level.length > 0 && depth <= MAX_WALK_DEPTH; depth += 1) {
     const next: typeof level = [];
     for (const { dir, rel } of level) {
-      if (
-        signal?.aborted ||
-        folders >= bounds.maxFolders ||
-        entriesRead >= bounds.maxEntries ||
-        now() > deadline
-      ) {
-        walk.stopped = true;
-        return walk;
-      }
-      folders += 1;
-      let entries: DirEntry[];
+      if (spent(budget)) return stop();
+      budget.folders += 1;
+      let entries: DirEntry[] | typeof STOPPED;
       try {
         // One more than is left, so a folder past the bound is noticed.
-        entries = await fs.readdir(dir, bounds.maxEntries - entriesRead + 1);
+        entries = await bounded(
+          budget,
+          fs.readdir(dir, budget.limits.maxEntries - budget.entries + 1),
+        );
       } catch {
         continue;
       }
-      entriesRead += entries.length;
-      if (entriesRead > bounds.maxEntries) {
-        walk.stopped = true;
-        return walk;
-      }
+      if (entries === STOPPED) return stop();
+      budget.entries += entries.length;
+      if (budget.entries > budget.limits.maxEntries) return stop();
       entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
       for (const entry of entries) {
         if (depth === 0 && entry.name === ".obsidian" && entry.isDirectory)

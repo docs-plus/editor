@@ -60,6 +60,8 @@ function setup(
     backupChoice?: BackupChoice | "throw";
     lineageOwner?: { id: string; title: string } | null;
     writeError?: string;
+    /** Folder reads wait for this (a slow disk). */
+    readdirGate?: Promise<void>;
   } = {},
 ) {
   const files: Record<string, FakeFile> = over.files ?? {
@@ -131,6 +133,7 @@ function setup(
         };
       },
       readdir: async (path, max) => {
+        await over.readdirGate;
         if (!isDir(path))
           throw Object.assign(new Error("ENOTDIR"), { code: "ENOTDIR" });
         const names = new Set(
@@ -322,6 +325,22 @@ describe("import jobs", () => {
           (c) => (c.args as { input: { sourceApp: string } }).input.sourceApp,
         ),
     ).toEqual(["obsidian", "obsidian"]);
+  });
+
+  test("a window closed during a folder walk stops it and makes no job", async () => {
+    let release: () => void = () => {};
+    const env = setup({
+      files: { "/v/Vault/a.md": { bytes: new TextEncoder().encode("# A") } },
+      picks: ["/v/Vault"],
+      readdirGate: new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    });
+    const picking = env.handlers["dialog.import"](A, {});
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    env.ops.forgetWindow(A);
+    release();
+    expect(await picking).toEqual({ ok: true, value: null });
   });
 
   test("a cancelled dialog makes no job", async () => {
