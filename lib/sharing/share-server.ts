@@ -17,6 +17,7 @@ import {
 import { guardrailRefusal } from "@/lib/security/guardrail-refusal";
 import { withBusyRetry } from "@/lib/security/json-body";
 import { createFailedTokenLimiter } from "@/lib/sharing/failed-tokens";
+import { createAssetAlerts } from "@/lib/sharing/share-asset-alerts";
 import { createShareAssets } from "@/lib/sharing/share-assets";
 import {
   SHARE_ASSET_TYPES,
@@ -29,6 +30,9 @@ import {
   type ShareAuthContext,
 } from "@/lib/sharing/share-auth";
 import {
+  ASSET_ALERT_BLOCKED_HITS_PER_HOUR,
+  ASSET_ALERT_QUOTA_REFUSALS_PER_HOUR,
+  ASSET_ALERT_UPLOAD_BYTES_PER_HOUR,
   ASSET_DOWNLOAD_BYTES_PER_IP_HOUR,
   ASSET_GETS_PER_IP_MINUTE,
   ASSET_UPLOAD_BYTES_PER_IP_HOUR,
@@ -177,6 +181,12 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
     info.maxShareAssets = MAX_SHARE_ASSETS;
     info.assetTypes = [...SHARE_ASSET_TYPES];
   }
+  // Hourly asset alert counts (§4.7), logged with the hourly upkeep.
+  const assetAlerts = createAssetAlerts({
+    uploadedBytes: ASSET_ALERT_UPLOAD_BYTES_PER_HOUR,
+    quotaRefusals: ASSET_ALERT_QUOTA_REFUSALS_PER_HOUR,
+    blockedHits: ASSET_ALERT_BLOCKED_HITS_PER_HOUR,
+  });
   const assets =
     options.assets && assetsMode !== "off"
       ? createShareAssets({
@@ -186,6 +196,7 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
           mode: assetsMode,
           dir: options.assets.dir,
           broadcast: options.assets.broadcast,
+          alerts: assetAlerts,
           now,
           limits: {
             maxAssetBytes: MAX_ASSET_BYTES,
@@ -227,6 +238,7 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
   };
   sweep();
   const sweepTimer = setInterval(() => {
+    if (assets) assetAlerts.flush();
     try {
       sweep();
     } catch (err) {

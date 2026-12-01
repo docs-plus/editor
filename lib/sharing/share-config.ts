@@ -204,3 +204,25 @@ export const ASSET_UNREFERENCED_GRACE_HOURS = parseEnvInt(
   24,
   1,
 );
+
+/**
+ * Hourly asset alert thresholds (image store design §4.7, plan §6
+ * "Alerts"): when an hour's count reaches one, Hocus logs
+ * `share_asset_alert` for the operator's alerting to pick up. 0 never
+ * alerts; the hourly counts are logged either way.
+ */
+export const ASSET_ALERT_UPLOAD_BYTES_PER_HOUR = parseEnvInt(
+  process.env.ASSET_ALERT_UPLOAD_BYTES_PER_HOUR,
+  1024 ** 3,
+  0,
+);
+export const ASSET_ALERT_QUOTA_REFUSALS_PER_HOUR = parseEnvInt(
+  process.env.ASSET_ALERT_QUOTA_REFUSALS_PER_HOUR,
+  100,
+  0,
+);
+export const ASSET_ALERT_BLOCKED_HITS_PER_HOUR = parseEnvInt(
+  process.env.ASSET_ALERT_BLOCKED_HITS_PER_HOUR,
+  1,
+  0,
+);
