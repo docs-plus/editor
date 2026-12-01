@@ -33,6 +33,7 @@ const enc = (text: string) => new TextEncoder().encode(text);
 /** The worker's job, run here: the worker itself is covered in lib/import. */
 const inThread: Converter = {
   convert: async (name, bytes) => convertImportFile(name, bytes),
+  convertDocument: async () => ({ ok: false, failure: "unsupported" }),
   dispose: () => undefined,
 };
 

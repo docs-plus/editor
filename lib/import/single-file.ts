@@ -284,45 +284,72 @@ function finish(
   }
 }
 
-function convertTinydoc(
+export type TinydocReading =
+  | {
+      ok: true;
+      json: JSONContent;
+      lineage: string | null;
+      savedAt: number | null;
+    }
+  | { ok: false; failure: ImportFailure };
+
+/**
+ * A `.tinydoc`'s content as ProseMirror JSON: decoded, checked by the
+ * import guard, migrated in a throwaway document. Only the JSON leaves.
+ */
+export function readTinydoc(
   bytes: Uint8Array,
-  migrations: readonly DocMigration[],
-): ConvertResult {
+  migrations: readonly DocMigration[] = DOC_MIGRATIONS,
+): TinydocReading {
+  const failed = (failure: ImportFailure) => ({ ok: false, failure }) as const;
   const decoded = decodeTinydoc(bytes);
   if (!decoded.ok)
-    return fail(decoded.error === "too_large" ? "too_large" : decoded.error);
+    return failed(decoded.error === "too_large" ? "too_large" : decoded.error);
   const { header, state } = decoded.file;
   const verdict = checkImport(state);
   if (!verdict.ok) {
-    if (verdict.code === "import_too_large") return fail("too_large");
+    if (verdict.code === "import_too_large") return failed("too_large");
     // Names this build doesn't know: written by a newer TinyDocy.
-    return fail(verdict.code === "unknown_schema" ? "too_new" : "corrupt");
+    return failed(verdict.code === "unknown_schema" ? "too_new" : "corrupt");
   }
   let plan: ReturnType<typeof planDocMigrations>;
   try {
     plan = planDocMigrations(header.schema, migrations);
   } catch {
-    return fail("corrupt");
+    return failed("corrupt");
   }
-  if (plan.kind === "too_new") return fail("too_new");
+  if (plan.kind === "too_new") return failed("too_new");
   // A throwaway document: only its ProseMirror reading leaves this scope.
   const scratch = new Y.Doc();
   try {
     Y.applyUpdate(scratch, state);
     runDocMigrations(scratch, plan, "import");
-    const json = yDocToJSON(scratch);
-    return finish(json, {
-      tags: [],
-      createdAt: null,
-      modifiedAt: null,
+    return {
+      ok: true,
+      json: yDocToJSON(scratch),
       lineage: header.lineage,
       savedAt: header.savedAt,
-    });
+    };
   } catch (error) {
-    return fail(error instanceof SchemaMismatchError ? "too_new" : "corrupt");
+    return failed(error instanceof SchemaMismatchError ? "too_new" : "corrupt");
   } finally {
     scratch.destroy();
   }
+}
+
+function convertTinydoc(
+  bytes: Uint8Array,
+  migrations: readonly DocMigration[],
+): ConvertResult {
+  const read = readTinydoc(bytes, migrations);
+  if (!read.ok) return fail(read.failure);
+  return finish(read.json, {
+    tags: [],
+    createdAt: null,
+    modifiedAt: null,
+    lineage: read.lineage,
+    savedAt: read.savedAt,
+  });
 }
 
 /**

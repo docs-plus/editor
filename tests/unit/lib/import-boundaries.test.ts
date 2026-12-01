@@ -90,6 +90,8 @@ const HEADLESS_ENTRIES = [
   "lib/headless/markdown-export.ts",
   "lib/headless/markdown-import.ts",
   "lib/filenames.ts",
+  // IM1: what the import worker runs (no DOMParser, no sanitiser there).
+  "lib/import/convert-document.ts",
 ];
 
 const HEADLESS_FORBIDDEN_PACKAGES = new Set([
