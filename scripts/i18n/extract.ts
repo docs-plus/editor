@@ -520,7 +520,7 @@ export function writeExtraction(root: string, extraction: Extraction): void {
 /**
  * The registry, loaded in Bun (it imports no DOM), with the lazy bodies
  * the surfaces install (P2.12's Block and Document keywords and shortcut,
- * PR E's keywords and diagram templates).
+ * PR E's keywords and diagram templates) and the palette's prefs actions.
  */
 export async function registryActions(): Promise<
   readonly (ExtractableAction & { readonly shortcut?: string })[]
@@ -528,7 +528,13 @@ export async function registryActions(): Promise<
   const { editorActions } = await import("@/lib/editor-actions");
   await import("@/lib/editor-actions/document-actions-body");
   await import("@/lib/editor-actions/v11-engine");
-  return editorActions.list() as readonly (ExtractableAction & {
+  // The palette's page and view preferences (P2.9c-2), installed beside
+  // the registry by the palette itself.
+  const { loadPrefsActions } = await import(
+    "@/lib/editor-actions/prefs-actions"
+  );
+  const prefs = await loadPrefsActions();
+  return [...editorActions.list(), ...prefs] as readonly (ExtractableAction & {
     readonly shortcut?: string;
   })[];
 }
