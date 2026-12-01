@@ -300,7 +300,7 @@ export function inspectUpdate(
       (struct): struct is Y.Item => struct instanceof Y.Item,
     );
     const rootOfType = createTypeRootLookup();
-    const placeOf = createRootResolver(items, document, rootOfType);
+    const placeOf = createRootResolver(decoded.structs, document, rootOfType);
     for (const item of items) {
       // Any name refuses the update, so a full list ends the walk.
       if (names.length >= limit) break;

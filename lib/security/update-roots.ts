@@ -78,31 +78,69 @@ export function createTypeRootLookup(): TypeRootLookup {
   };
 }
 
+/** Every struct of a decoded update: items, GC and Skip. */
+export type UpdateStructs = ReturnType<typeof Y.decodeUpdate>["structs"];
+
+/** An update struct a hop must not use (it may never integrate as sent). */
+const UNTRUSTED = Symbol("untrusted-struct");
+
 /**
  * Finds where each item of an update lands. An item encodes its parent only
  * when it has no origin; otherwise it inherits the parent (and map key) of
- * its left (or right) origin, found among the update's own items or,
- * failing that, in the server's document. A parent encoded as an item id is
- * a nested type: its root is the root of the item that holds it.
+ * its left (or right) origin. A parent encoded as an item id is a nested
+ * type: its root is the root of the item that holds it.
+ *
+ * Hops follow what Yjs will integrate, never what the update merely says:
+ * - an id below the server's state for its client resolves only from the
+ *   server's document (Yjs skips the update's copy, so a forged duplicate
+ *   with another parent changes nothing);
+ * - an update struct is used for a hop only while that client's structs
+ *   run contiguously from the server's state; after a clock gap or a Skip
+ *   they stay pending and can be replaced by another struct with the same
+ *   id. An origin hop through one is unknown (it fails closed: the item
+ *   would inherit whatever parent and key the real struct has). A parent
+ *   hop through one is nested-unknown: Yjs places an item with an id
+ *   parent inside that item's type, or nowhere, never as a root's direct
+ *   value (`Item.getMissing`);
+ * - a struct the server already has is a duplicate: it lands nowhere, so
+ *   it is never a write.
  *
  * Iterative (origin chains and nesting hops alike), so a hostile chain
  * can't overflow the stack; memoised, so each item is walked once.
  */
 export function createRootResolver(
-  structs: readonly Y.Item[],
+  structs: UpdateStructs,
   document: Y.Doc | undefined,
   rootOfType: TypeRootLookup,
 ): (item: Y.Item) => Placement {
+  const serverState = (client: number) =>
+    document ? Y.getState(document.store, client) : 0;
   const byClient = new Map<number, Y.Item[]>();
+  /** Per client, the end of the run of structs that integrates as sent. */
+  const trustedEnd = new Map<number, number>();
+  const blocked = new Set<number>();
   for (const struct of structs) {
-    const items = byClient.get(struct.id.client) ?? [];
+    const { client, clock } = struct.id;
+    if (!trustedEnd.has(client)) trustedEnd.set(client, serverState(client));
+    if (!blocked.has(client)) {
+      const end = trustedEnd.get(client) ?? 0;
+      if (struct instanceof Y.Skip || clock > end) blocked.add(client);
+      else trustedEnd.set(client, Math.max(end, clock + struct.length));
+    }
+    if (!(struct instanceof Y.Item)) continue;
+    const items = byClient.get(client) ?? [];
     items.push(struct);
-    byClient.set(struct.id.client, items);
+    byClient.set(client, items);
   }
   const memo = new Map<Y.Item, Placement>();
 
-  /** Items of one client arrive in clock order: binary search the range. */
-  function findInUpdate(id: Y.ID): Y.Item | undefined {
+  /**
+   * The update's item holding `id`, for a hop: `undefined` when the hop
+   * must use the server's document (below its state, or not in the update),
+   * {@link UNTRUSTED} when the update's copy may not integrate as sent.
+   */
+  function findInUpdate(id: Y.ID): Y.Item | typeof UNTRUSTED | undefined {
+    if (id.clock < serverState(id.client)) return undefined;
     const items = byClient.get(id.client);
     if (!items) return undefined;
     let low = 0;
@@ -112,7 +150,8 @@ export function createRootResolver(
       const item = items[middle];
       if (id.clock < item.id.clock) high = middle - 1;
       else if (id.clock >= item.id.clock + item.length) low = middle + 1;
-      else return item;
+      else
+        return id.clock < (trustedEnd.get(id.client) ?? 0) ? item : UNTRUSTED;
     }
     return undefined;
   }
@@ -147,6 +186,12 @@ export function createRootResolver(
   }
 
   return (item) => {
+    const state = serverState(item.id.client);
+    // The server has it all: Yjs skips the update's copy.
+    if (item.id.clock + item.length <= state) return PLACEMENT_NOWHERE;
+    // The server has its start: Yjs integrates the rest after its own part.
+    if (item.id.clock < state)
+      return placeInDocument(Y.createID(item.id.client, state - 1), false);
     // Items found along origin chains; a new segment starts at each hop
     // from a nested item to the item holding its type.
     const segments: Y.Item[][] = [];
@@ -179,6 +224,13 @@ export function createRootResolver(
           placement = placeInDocument(id, true);
           break;
         }
+        // Whatever ends up holding this id, Yjs places the item inside
+        // that item's type (or nowhere, if it holds no type): never as a
+        // root's direct value, so an untrusted holder is only unknown.
+        if (holder === UNTRUSTED) {
+          placement = PLACEMENT_NESTED_UNKNOWN;
+          break;
+        }
         segments.push(segment);
         segment = [];
         current = holder;
@@ -190,6 +242,10 @@ export function createRootResolver(
         break;
       }
       const next = findInUpdate(origin);
+      if (next === UNTRUSTED) {
+        placement = PLACEMENT_UNKNOWN;
+        break;
+      }
       if (next === undefined || seen.has(next)) {
         placement = placeInDocument(origin, false);
         break;

@@ -54,7 +54,11 @@ export type CommentChanges = {
    * `comments_unresolved` (4425): once their origin arrives they would
    * integrate over its key unchecked. Items inside a type (an element's
    * attributes, set on a new element or one the server lacks) are never
-   * counted.
+   * counted: a parent hop places an item inside a type or nowhere, even
+   * through a struct that may not integrate as sent. An origin hop through
+   * such a struct (a duplicate of one the server has, or one after a clock
+   * gap or Skip, which stays pending and can be replaced) is counted: the
+   * item would inherit whatever parent and key the real struct has.
    *
    * An honest client gets here only when an update overwrites a value the
    * server hasn't received yet, before the update carrying it lands:
@@ -430,7 +434,7 @@ export function collectCommentChanges(
     (struct): struct is Y.Item => struct instanceof Y.Item,
   );
   const rootOfType = createTypeRootLookup();
-  const placeOf = createRootResolver(items, document, rootOfType);
+  const placeOf = createRootResolver(structs, document, rootOfType);
   const changes = emptyCommentChanges();
   for (const item of items) noteCommentItem(changes, item, placeOf(item));
   forEachNewlyDeleted(ds, document, rootOfType, (item, root) => {

@@ -70,7 +70,10 @@ since the previous tag.
   marks, elements, deletions). Yjs would hold such an item pending and
   integrate it over the origin's key unchecked once the origin arrived.
   Anything inside a type passes: element attributes, set on a new element
-  or on one the server lacks.
+  or on one the server lacks. Hops follow only what Yjs integrates: an id
+  the server already has resolves from the server (a forged duplicate
+  changes nothing and is never a write), and an origin hop through a
+  struct after a clock gap or Skip counts as unknown.
   - **When an honest client hits it:** only when it overwrites a value the
     server hasn't received yet, before the update carrying that value
     lands. That means editing a comment made offline, or changing an
