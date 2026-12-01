@@ -11,6 +11,7 @@ import {
   listReports,
   prepareShareAdmin,
   quarantineDir,
+  restoredCopyDir,
   restoreShare,
   takeDownShare,
 } from "../lib/sharing/share-admin";
@@ -229,7 +230,10 @@ export function runShareAdmin(
         db,
         shareId,
         quarantineDir(baseDir, shareId),
-        nowMs,
+        {
+          keepCopyAt: restoredCopyDir(baseDir, shareId, new Date(nowMs)),
+          nowMs,
+        },
       );
       switch (result.kind) {
         case "restored":

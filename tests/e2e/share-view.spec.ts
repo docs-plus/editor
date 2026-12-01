@@ -427,6 +427,10 @@ test("if the Report form's chunk can't load, the live view stays and the email l
   await expect(
     page.getByRole("link", { name: "Email a report" }),
   ).toBeVisible();
+  // Focus moves from the button that vanished to the link that replaced it.
+  await expect(
+    page.getByRole("link", { name: "Email a report" }),
+  ).toBeFocused();
   // Still the same live document: no error page, editing still on.
   await expect(page.locator(".tiptap")).toBeVisible();
   await expect(page.locator(".tiptap")).toHaveAttribute(
