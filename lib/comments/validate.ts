@@ -24,6 +24,7 @@ import {
   createRootResolver,
   createTypeRootLookup,
   forEachNewlyDeleted,
+  hasRepeatedClientBlock,
   type Placement,
   type UpdateDeleteSet,
 } from "@/lib/security/update-roots";
@@ -435,6 +436,9 @@ export function collectCommentChanges(
   document: Y.Doc,
 ): { changes: CommentChanges; ds: UpdateDeleteSet } {
   const { structs, ds } = Y.decodeUpdate(update);
+  // Yjs keeps one block per client: never check structs it would drop.
+  if (hasRepeatedClientBlock(update, structs))
+    throw new Error("repeated client block");
   const items = structs.filter(
     (struct): struct is Y.Item => struct instanceof Y.Item,
   );

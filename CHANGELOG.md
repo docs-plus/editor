@@ -79,6 +79,10 @@ since the previous tag.
     continues; an honest re-send is identical.
   - An origin hop through a struct after a clock gap or Skip counts as
     unknown.
+  - An update with more than one struct block for a client (Yjs keeps
+    only the last, while a decoder sees them all) is refused as
+    undecodable before anything is checked; real encoders write one block
+    per client.
   - **When an honest client hits it:** only when it overwrites a value the
     server hasn't received yet, before the update carrying that value
     lands. That means editing a comment made offline, or changing an

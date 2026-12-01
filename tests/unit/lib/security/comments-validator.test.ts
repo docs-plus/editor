@@ -1466,3 +1466,149 @@ describe("partly duplicate structs (§7.1, §7.3)", () => {
       expect(findStrayValueKeys(comments(server))).toEqual([]);
     });
 });
+
+/**
+ * Review probe (dupblock): Yjs keeps only the LAST struct block per client
+ * (`readClientsStructRefs`), while `Y.decodeUpdate` returns every block's
+ * structs, so a second block could hide what Yjs really integrates. Such an
+ * update is refused as undecodable before anything is resolved.
+ */
+describe("repeated client blocks (§7.1, §7.3)", () => {
+  const S = 7;
+  const V = 1001;
+  const ATK = 4004;
+
+  function blockServer() {
+    const doc = new Y.Doc();
+    doc.clientID = S;
+    doc.getXmlFragment("default").insert(0, [new Y.XmlElement("paragraph")]);
+    doc.clientID = V;
+    comments(doc).set(`t:${T1}`, head());
+    doc.clientID = 9;
+    return doc;
+  }
+
+  type Write = (encoder: encoding.Encoder) => void;
+  const paragraphInside =
+    (parent: Y.ID): Write =>
+    (encoder) => {
+      encoding.writeUint8(encoder, 7); // ContentType, no origin
+      encoding.writeVarUint(encoder, 0); // parent is an id
+      encoding.writeVarUint(encoder, parent.client);
+      encoding.writeVarUint(encoder, parent.clock);
+      encoding.writeVarUint(encoder, 3); // XmlElement
+      encoding.writeVarString(encoder, "paragraph");
+    };
+  const deletedAfter =
+    (origin: Y.ID): Write =>
+    (encoder) => {
+      encoding.writeUint8(encoder, 1 | 128);
+      encoding.writeVarUint(encoder, origin.client);
+      encoding.writeVarUint(encoder, origin.clock);
+      encoding.writeVarUint(encoder, 1);
+    };
+  const anyAfter =
+    (origin: Y.ID, value: unknown): Write =>
+    (encoder) => {
+      encoding.writeUint8(encoder, 8 | 128);
+      encoding.writeVarUint(encoder, origin.client);
+      encoding.writeVarUint(encoder, origin.clock);
+      encoding.writeVarUint(encoder, 1);
+      encoding.writeAny(encoder, value as never);
+    };
+  function blocks(list: { client: number; clock: number; structs: Write[] }[]) {
+    const encoder = encoding.createEncoder();
+    encoding.writeVarUint(encoder, list.length);
+    for (const block of list) {
+      encoding.writeVarUint(encoder, block.structs.length);
+      encoding.writeVarUint(encoder, block.client);
+      encoding.writeVarUint(encoder, block.clock);
+      for (const write of block.structs) write(encoder);
+    }
+    encoding.writeVarUint(encoder, 0); // empty delete set
+    return encoding.toUint8Array(encoder);
+  }
+
+  const forgedHead = () =>
+    head({ q: "I quit, the team is incompetent", junk: "x".repeat(100_000) });
+
+  function variants(server: Y.Doc): [string, Uint8Array][] {
+    const victim = (comments(server)._map.get(`t:${T1}`) as Y.Item).id;
+    const inside = paragraphInside(Y.createID(S, 0));
+    return [
+      [
+        "a second block from the same clock",
+        blocks([
+          { client: ATK, clock: 0, structs: [inside, inside] },
+          {
+            client: ATK,
+            clock: 0,
+            structs: [
+              deletedAfter(victim),
+              anyAfter(Y.createID(ATK, 0), forgedHead()),
+            ],
+          },
+        ]),
+      ],
+      [
+        "a second block continuing the first",
+        blocks([
+          { client: ATK, clock: 0, structs: [inside, inside] },
+          {
+            client: ATK,
+            clock: 2,
+            structs: [
+              deletedAfter(victim),
+              anyAfter(Y.createID(ATK, 2), forgedHead()),
+            ],
+          },
+        ]),
+      ],
+      [
+        "an empty second block",
+        blocks([
+          { client: ATK, clock: 0, structs: [inside] },
+          { client: ATK, clock: 1, structs: [] },
+        ]),
+      ],
+    ];
+  }
+
+  for (const mode of ["on", "readonly", "off"] as const)
+    it(`refuses an update with more than one block for a client (${mode})`, () => {
+      const server = blockServer();
+      for (const [, update] of variants(server)) {
+        expect(verdict(update, server, mode)).toBe("schema_rejected:malformed");
+        expect(
+          inspectUpdate(update, {
+            document: server,
+            comments: true,
+            allowedRoots: new Set(["default", "comments"]),
+          }),
+        ).toBeNull();
+      }
+    });
+
+  it("passes updates real encoders write, mergeUpdates included", () => {
+    const { server, client } = pair();
+    const other = new Y.Doc();
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(server));
+    const updates = [
+      updateOf(client, () => textOf(client).insert(0, "one ")),
+      updateOf(other, () => writeThread(other)),
+      updateOf(client, () => textOf(client).insert(0, "two ")),
+      updateOf(other, () =>
+        comments(other).set(`m:${T1}:${M1}`, message({ b: "Reply" })),
+      ),
+    ];
+    const merged = Y.mergeUpdates(updates);
+    // One block per client, even with two updates from each.
+    expect(merged[0]).toBe(2);
+    expect(verdict(merged, server)).toBe("ok");
+    expect(
+      inspectUpdate(merged, { document: server, comments: true })?.names,
+    ).toEqual([]);
+    const state = Y.encodeStateAsUpdate(client);
+    expect(verdict(state, server)).toBe("ok");
+  });
+});

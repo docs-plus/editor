@@ -139,7 +139,8 @@ Search logs for these JSON event names:
   `lib/schema-names.ts`, put non-element content at the top of a document
   (`#text`), re-sent part of a struct the server has with another parent
   or key (`#overlap`, only a forged update does that), or could not be
-  decoded, with `names: []`; that document's
+  decoded, with `names: []` (this includes an update with two struct blocks
+  for one client, which only a forged update has); that document's
   connection is closed with `4422` `schema_rejected`, while the socket and its
   other documents stay open). Alert at more than a handful per hour or any
   multi-IP burst after a deploy; see the [schema rollout runbook](schema-rollout-runbook.md).

@@ -53,6 +53,7 @@ import {
   createRootResolver,
   createTypeRootLookup,
   forEachNewlyDeleted,
+  hasRepeatedClientBlock,
   type UpdateDeleteSet,
 } from "@/lib/security/update-roots";
 import { isShareNamespace } from "@/lib/sharing/share-name";
@@ -298,6 +299,8 @@ export function inspectUpdate(
   };
   try {
     const decoded = Y.decodeUpdate(update);
+    // Yjs keeps one block per client: never check structs it would drop.
+    if (hasRepeatedClientBlock(update, decoded.structs)) return null;
     ds = decoded.ds;
     const items = decoded.structs.filter(
       (struct): struct is Y.Item => struct instanceof Y.Item,
