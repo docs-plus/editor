@@ -9,6 +9,43 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Presence for shared documents (P4.7), landing dark
+
+#### Added
+
+- **Presence** for shared documents: an avatar row (up to 4, then "+N")
+  and a People list that says "Names aren't verified.", lists you first,
+  numbers repeated names ("Sam (2)") so someone using your name is the one
+  numbered, marks the viewers the server marks, and has **Go to** to
+  scroll to a collaborator's caret. A view link shows **View only**.
+  Names are cleaned with the F2 rules (controls and bidi overrides
+  stripped, at most 32 graphemes) and shown only as text. A coarse store
+  updates the row when people, names, colours or roles change, never
+  when a caret moves; the toolbar never subscribes to it. It lands dark:
+  the desktop share window (P4.4) mounts it, and the sandbox shows it
+  only with `NEXT_PUBLIC_PRESENCE=1`.
+
+#### Fixed
+
+- **Collaborator names:** carets in the sandbox showed no name, because
+  the caret plugin broadcast an empty identity after the editor had sent
+  the real one. The caret is now configured with your identity.
+
+#### Security
+
+- **Awareness ownership (Hocus):** a connection can no longer write or
+  remove awareness for a client id another connection owns (it could
+  overwrite someone else's name and caret). Dropped states are logged as
+  `ws_awareness_foreign_client` once per document per minute; dropped
+  removals are silent (clients send them when a peer's computer sleeps).
+  An id is owned only while the server holds its state, so a reconnect is
+  accepted once the old state times out. `viewer` is the server's on
+  every document: shares set it for view-only links, everything else
+  drops it.
+
+**Deploy:** none (`NEXT_PUBLIC_PRESENCE` stays unset). The awareness check
+ships with Hocus on deploy; watch `ws_awareness_foreign_client` in the
+abuse log for a day.
 ### Live shares keep to their schema floor (P4.6)
 
 #### Added

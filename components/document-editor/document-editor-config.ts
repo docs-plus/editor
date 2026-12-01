@@ -82,6 +82,7 @@ import type { LinkHost } from "@/lib/links/link-host-types";
 import { lowlight } from "@/lib/lowlight";
 import { CODE_TYPING_ATTRIBUTES } from "@/lib/prose-typing";
 import { isShareNamespace } from "@/lib/sharing/share-name";
+import { getUserIdentity } from "@/lib/user-identity";
 import { isWebLink } from "@/lib/web-link";
 
 import type { ImageStoreHost } from "./image-store-host";
@@ -339,6 +340,13 @@ export function buildDocumentEditorExtensions({
     // finds this option too and waits for its "synced" event: forwarded to
     // the provider of the moment, as before (none on desktop Local).
     CollaborationCaret.configure({
+      // The caret plugin's view broadcasts this `user` when the editor view
+      // mounts, which is after the editor effect's `updateUser`: without it
+      // every collaborator showed as an unnamed caret (P4.7). A later
+      // `registerPlugin` re-creates that view and re-broadcasts this
+      // build-time identity, so a rename since then reverts until the next
+      // `updateUser` (one more reason never to register plugins late).
+      user: getUserIdentity(),
       provider: {
         awareness,
         on: (event: string, fn: () => void) => getProvider()?.on(event, fn),

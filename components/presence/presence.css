@@ -1,0 +1,157 @@
+/* Presence (P4.7): the avatar row and the People list. Its own file, loaded
+   with the lazy presence chunk, so the web stylesheet doesn't grow. */
+
+.presence-bar {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  margin-inline: 4px 8px;
+}
+
+.presence-row {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+}
+.presence-row:hover {
+  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+.presence-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* The caret palette is light and mid-tone: dark text reads on every entry
+   (and on the grey for an unknown colour) at 4.5:1 or better. */
+.presence-avatar {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  color: #1a1a1a;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 0 0 2px var(--background);
+  user-select: none;
+}
+.presence-avatar[data-viewer] {
+  opacity: 0.85;
+}
+.presence-avatar-badge {
+  position: absolute;
+  inset-block-end: -3px;
+  inset-inline-end: -3px;
+  width: 12px;
+  height: 12px;
+  padding: 1px;
+  border-radius: 999px;
+  background: var(--background);
+  color: var(--muted-foreground);
+}
+
+.presence-more {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  padding-inline: 4px;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--foreground);
+  font-size: 11px;
+  font-weight: 600;
+  box-shadow: 0 0 0 2px var(--background);
+}
+
+/* The row's avatars (and +N) overlap a little. */
+.presence-row > :not(:first-child) {
+  margin-inline-start: -6px;
+}
+
+.presence-view-only {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+}
+.presence-view-only svg {
+  width: 14px;
+  height: 14px;
+}
+
+.presence-popover {
+  width: min(300px, calc(100vw - 32px));
+}
+
+.presence-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(320px, 50vh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.presence-person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.presence-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* A name keeps its own direction (Persian, Hebrew) without flipping ours. */
+  unicode-bidi: isolate;
+}
+
+.presence-role {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.presence-go {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 12px;
+  cursor: pointer;
+}
+.presence-go:hover:not(:disabled) {
+  background: var(--accent);
+}
+.presence-go:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.presence-go:disabled {
+  color: var(--muted-foreground);
+  cursor: default;
+}
+
+.presence-note {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}

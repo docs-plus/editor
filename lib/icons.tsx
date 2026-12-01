@@ -36,6 +36,7 @@ export {
   Ellipsis as MoreHorizontalIcon,
   Eraser as EraserIcon,
   ExternalLink as ExternalLinkIcon,
+  Eye as EyeIcon,
   FileDown as FileDownIcon,
   FileInput as ImportIcon,
   FilePlus as FilePlusIcon,

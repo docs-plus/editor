@@ -921,7 +921,7 @@ Desktop and the web library are new installs on new storage, so they get the new
   - In the dialog: inline errors ("Enter a name." / "Use 32 characters or fewer."), and the field keeps focus.
   - From storage: regenerate.
 - **Colour.** Must be one of `CARET_COLORS` (case-insensitive). Anything else from storage is replaced by a random allowed colour.
-- **Receiving side.** Awareness names from other clients are clamped and stripped the same way at render (P4.7 adopts the function). This is the OWASP item, because names are broadcast.
+- **Receiving side.** Awareness names from other clients are clamped and stripped the same way at render (P4.7 adopts the function). This is the OWASP item, because names are broadcast. *P4.7 adopts it: the caret label and every presence surface read names only through `lib/presence/people.ts`, which calls `clampRemoteName`.*
 - **Size.** S: 0.5 day, with unit tests for each rule (including a Persian name with ZWNJ and an RTL-override attack string).
 
 **Links (F5):**

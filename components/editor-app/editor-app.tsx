@@ -1,7 +1,14 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 
 import {
   AppSkeleton,
@@ -82,6 +89,23 @@ interface EditorAppProps {
   /** Server-rendered content shown until the synced tabs are ready. */
   intro: ReactNode;
 }
+
+/**
+ * Presence (P4.7) lands dark, outside the editor chunk. The `import()` sits
+ * inside inline `process.env` checks, so a production build without
+ * `NEXT_PUBLIC_PRESENCE=1` drops the import and its chunk entirely (a
+ * static import would keep them in the module graph). In development the
+ * mount loads only for a test that asks (`window.__TINYDOCY_PRESENCE`).
+ */
+const LazyPresence =
+  process.env.NEXT_PUBLIC_PRESENCE === "1" ||
+  process.env.NODE_ENV !== "production"
+    ? lazy(() =>
+        import("@/components/presence/presence-mount").then((module) => ({
+          default: module.PresenceMount,
+        })),
+      )
+    : null;
 
 export function EditorApp({ intro }: EditorAppProps) {
   const {
@@ -169,6 +193,13 @@ export function EditorApp({ intro }: EditorAppProps) {
         onRestore={restoreTabs}
         onReorder={reorderTab}
         onPlaygroundRegenerate={handlePlaygroundRegenerate}
+        trailing={
+          LazyPresence ? (
+            <Suspense fallback={null}>
+              <LazyPresence />
+            </Suspense>
+          ) : undefined
+        }
       />
       {offline && !bannerDismissed && (
         <OfflineBanner onDismiss={() => setBannerDismissed(true)} />

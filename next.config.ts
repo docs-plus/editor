@@ -58,6 +58,9 @@ const nextConfig: NextConfig = {
     // Phone keyboards (M19, `lib/prose-typing.ts`): `off`, `caps` or `on`.
     NEXT_PUBLIC_PROSE_AUTOCORRECT:
       process.env.NEXT_PUBLIC_PROSE_AUTOCORRECT ?? "off",
+    // Presence (P4.7) in the sandbox: off unless `1` (lands dark), and
+    // defined so a build without it drops the loader.
+    NEXT_PUBLIC_PRESENCE: process.env.NEXT_PUBLIC_PRESENCE ?? "",
     // "dev" only for a desktop-target `next dev` over the dev storage host
     // (the `local` project); defined so release builds drop that branch.
     NEXT_PUBLIC_DESKTOP_BRIDGE: process.env.NEXT_PUBLIC_DESKTOP_BRIDGE ?? "",
