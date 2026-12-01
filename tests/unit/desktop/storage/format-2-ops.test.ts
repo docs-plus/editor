@@ -283,6 +283,30 @@ describe("duplicate and backup restore (§4.2, I5)", () => {
     ).toEqual({ stale: 1 });
   });
 
+  test("duplicate leaves comments out unless the caller keeps them (comments C7)", () => {
+    const { id } = library.createDoc({ title: "Reviewed" });
+    library.load(id, "w1");
+    const doc = new Y.Doc();
+    const paragraph = new Y.XmlElement("paragraph");
+    paragraph.insert(0, [new Y.XmlText("kept text")]);
+    doc.getXmlFragment("default").insert(0, [paragraph]);
+    doc.getMap("comments").set(`t:${"A".repeat(22)}`, { q: "secret note" });
+    library.append(id, "w1", {
+      origin: "local",
+      update: Y.encodeStateAsUpdate(doc),
+    });
+    const read = (docId: string) => {
+      const state = new Y.Doc();
+      Y.applyUpdate(state, library.stateOf(docId));
+      return state;
+    };
+    const copy = read(library.duplicateDoc(id).id);
+    expect(copy.share.has("comments")).toBe(false);
+    expect(copy.getXmlFragment("default").toString()).toContain("kept text");
+    const fork = read(library.duplicateDoc(id, { keepComments: true }).id);
+    expect(fork.getMap("comments").size).toBe(1);
+  });
+
   test("a restore keeps identity, and a collision inserts a new row instead", () => {
     const state = (() => {
       const doc = new Y.Doc();

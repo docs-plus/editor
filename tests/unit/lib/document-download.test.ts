@@ -90,6 +90,21 @@ describe("documentFile", () => {
     expect(imported.file.lineage).toBe(decoded.file.header.lineage);
   });
 
+  it("leaves comments out of the copy (comments §6.4)", async () => {
+    const target = openEditor();
+    if (!ydoc) throw new Error("no doc");
+    ydoc
+      .getMap("comments")
+      .set(`t:${"A".repeat(22)}`, { q: "a private review note" });
+    const file = documentFile(target, "tinydoc");
+    const decoded = decodeTinydoc(await bytesOf(file?.blob ?? new Blob()));
+    if (!decoded.ok) throw new Error(decoded.error);
+    const copy = new Y.Doc();
+    Y.applyUpdate(copy, decoded.file.state);
+    expect(copy.share.has("comments")).toBe(false);
+    expect(yDocToJSON(copy)).toEqual(yDocToJSON(ydoc));
+  });
+
   it("mints a new lineage for every download", async () => {
     const target = openEditor();
     const lineages = new Set<string | null>();

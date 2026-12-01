@@ -324,6 +324,7 @@ describe("editor chunk boundary (P2.12)", () => {
     expect([...files].sort()).toEqual([
       "lib/announce.ts",
       "lib/clean-text.ts",
+      "lib/comments/copies.ts",
       "lib/doc-migrations/index.ts",
       "lib/document-download.ts",
       "lib/download/live-markdown.ts",
