@@ -21,12 +21,24 @@ since the previous tag.
   value is refused); heads are immutable and a message overwrite keeps its
   author and time. Refusals close with `schema_rejected` (4422), never
   repair, and log `ws_comment_rejected` without content.
-- **Pending values fail closed:** in a share, an item whose root isn't
-  known yet (Yjs would hold it pending and integrate it unchecked once its
-  origin arrived) is refused with `comments_unresolved` (4425) unless it is
-  editor content (text, marks, elements, deletions), in every mode. A
-  backstop deletes any `comments` value that isn't one plain record, at
-  load and whenever one lands (`comments_values_swept`).
+- **Pending values fail closed:** in a share, an update is refused with
+  `comments_unresolved` (4425), in every mode, when it holds an overwrite
+  (it encodes only an origin) whose origin is in neither the update nor
+  the server's document, unless its content is the editor's own (text,
+  marks, elements, deletions). Yjs would hold such an item pending and
+  integrate it over the origin's key unchecked once the origin arrived.
+  Anything inside a type passes: element attributes, set on a new element
+  or on one the server lacks.
+  - **When an honest client hits it:** only when it overwrites a value the
+    server hasn't received yet, before the update carrying that value
+    lands. That means editing a comment made offline, or changing an
+    attribute (heading level, alignment, `dir`, a task's check) of an
+    element the server doesn't have yet, typically just after a resume or
+    a dropped update. A real-Hocus test measures one refusal per such
+    edit, and one more for an edit made while it waits; the next sync
+    step 2 carries both, so it recovers.
+  - **Backstop:** any `comments` value that isn't one plain record is
+    deleted, at load and whenever one lands (`comments_values_swept`).
 - **Clients treat `comments_unresolved` and `comment_rate` as transient:**
   desktop pauses as `comments_retry` and the web `/s/` view as
   `retrying`, retrying 2 s doubling to 30 s at most five times (counted
