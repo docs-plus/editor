@@ -66,6 +66,8 @@ test.describe("heading filter", () => {
   test("CMD+SHIFT+F works in reading mode (a read-only document)", async ({
     page,
   }) => {
+    // The preferences runtime (and its dev hook) loads once the page idles.
+    await page.waitForFunction(() => window.__tinydocyPrefs !== undefined);
     await page.evaluate(() => window.__tinydocyPrefs?.setReadingMode(true));
     await expect(page.locator(".tiptap.ProseMirror")).toHaveAttribute(
       "contenteditable",
