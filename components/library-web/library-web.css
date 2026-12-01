@@ -721,7 +721,7 @@
 .lwp-install button,
 .lwp-install-row button,
 .lwp-inapp button,
-.lw-first-run .lw-actions button {
+.lw-first-run .lw-actions > * {
   min-height: 44px;
 }
 
@@ -788,4 +788,56 @@
 /* The first run sits near the top on a phone, under the header. */
 .lw-shell[data-phone] .lw-first-run {
   margin-block-start: 24px;
+}
+
+/* =====================
+     SEND A COPY ON PHONES (phones and tablets §3.5, §7, M24): one row per
+     kind, its state line and its 44 px actions.
+     ===================== */
+.lwp-send-note {
+  margin: 0;
+}
+
+.lwp-send-row {
+  display: grid;
+  gap: 6px;
+  padding-block: 12px;
+  border-block-start: 1px solid var(--border);
+}
+
+.lwp-send-row h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.lwp-send-row p {
+  margin: 0;
+}
+
+.lwp-send-row p[role="alert"] {
+  color: var(--destructive);
+}
+
+.lwp-send-row .lw-actions {
+  margin: 0;
+}
+
+.lwp-send-row button {
+  min-height: 44px;
+}
+
+/* The export pill on a phone: full width, above the New button (§4.2). */
+.lw-shell[data-phone] .lw-export-pill {
+  inset-inline: calc(16px + var(--safe-area-left))
+    calc(16px + var(--safe-area-right));
+  inset-block-end: calc(88px + var(--safe-area-bottom));
+  translate: none;
+  justify-content: space-between;
+  max-inline-size: none;
+  border-radius: 16px;
+}
+
+.lw-shell[data-phone] .lw-export-pill button {
+  min-height: 44px;
 }

@@ -53,7 +53,7 @@ import { PageFrame } from "@/components/prefs/page-frame";
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import { Button } from "@/components/ui/button";
 import { announce } from "@/lib/announce";
-import { ExternalLinkIcon, PanelLeftIcon } from "@/lib/icons";
+import { ExternalLinkIcon, PanelLeftIcon, ShareIcon } from "@/lib/icons";
 import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
 import { listPlaceKey } from "@/lib/library/list-view";
 import { LIBRARY_PATH, SANDBOX_HREF } from "@/lib/library/surface";
@@ -132,6 +132,12 @@ const DocumentEditor = dynamic(
       (module) => module.DocumentEditor,
     ),
   { ssr: false, loading: () => <SkeletonDocument /> },
+);
+
+/** Send a copy (M24) loads when it opens. */
+const SendCopySheet = dynamic(
+  () => import("./send-copy-sheet").then((module) => module.SendCopySheet),
+  { ssr: false },
 );
 
 /** W7's import dialog loads when it opens. */
@@ -692,6 +698,7 @@ function Shell({
   const [platform] = useState(currentPhonePlatform);
   const [engine] = useState(() => detectEngine(navigator.userAgent));
   const [installOpen, setInstallOpen] = useState(false);
+  const [sendOpen, setSendOpen] = useState(false);
   const promptAvailable = useInstallPrompt();
   const persistedAfterInstall = useAppInstalledPersist(engine);
   const canInstall = showAndroidInstall({
@@ -770,6 +777,11 @@ function Shell({
   const onDocMore = (anchor: HTMLElement) => {
     if (view.kind !== "doc") return;
     actions.openMenu({ kind: "doc", id: view.id }, anchor, false, [
+      {
+        id: "send-copy",
+        label: "Send a copy…",
+        run: () => setSendOpen(true),
+      },
       {
         id: "storage",
         label: "Stored in this browser…",
@@ -859,6 +871,18 @@ function Shell({
                 : undefined
             }
             onMore={view.kind === "doc" ? onDocMore : undefined}
+            actions={
+              view.kind === "doc" && open ? (
+                <button
+                  type="button"
+                  className="lwp-icon"
+                  aria-label="Share"
+                  onClick={() => setSendOpen(true)}
+                >
+                  <ShareIcon aria-hidden="true" />
+                </button>
+              ) : null
+            }
           />
         ) : (
           <header className="lw-bar">
@@ -942,6 +966,15 @@ function Shell({
       ) : null}
       {phone && cardOpen ? (
         <StorageSheet card={storageCard} onClose={() => setCardOpen(false)} />
+      ) : null}
+      {sendOpen && open && view.kind === "doc" ? (
+        <SendCopySheet
+          phone={phone}
+          library={library.db}
+          docId={view.id}
+          title={entryTitle(open)}
+          onClose={() => setSendOpen(false)}
+        />
       ) : null}
       {installOpen ? (
         <InstallStepsSheet

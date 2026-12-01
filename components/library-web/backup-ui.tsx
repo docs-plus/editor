@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { announce } from "@/lib/announce";
 import type { ReminderState } from "@/lib/platform/web/library/backup-reminders";
 import type { LibraryDb } from "@/lib/platform/web/library/library-db";
+import { phoneExportDoneText } from "@/lib/platform/web/library/phone-share";
 import type { StateCopy } from "@/lib/platform/web/library/storage-states";
 import type { WebDocSession } from "@/lib/platform/web/library/web-doc-session";
 
@@ -29,6 +30,7 @@ import type { WebDocSession } from "@/lib/platform/web/library/web-doc-session";
 const loadReminders = () =>
   import("@/lib/platform/web/library/backup-reminders");
 
+import { currentPhonePlatform } from "./phone-platform";
 import { isStandalone } from "./standalone";
 
 // ---------------------------------------------------------------------------
@@ -98,7 +100,14 @@ export function useExportAll(
           onProgress: (progress) => setStatus({ kind: "running", ...progress }),
         });
         // The pill is a `status`: it announces this once.
-        setStatus({ kind: "done", text: exportDoneText(result) });
+        // A phone always downloads; iOS says where it went (§3.5, M24).
+        setStatus({
+          kind: "done",
+          text: phoneExportDoneText(
+            exportDoneText(result),
+            currentPhonePlatform(),
+          ),
+        });
         onExported();
       } catch (error) {
         if (error instanceof ExportTooLargeError) {
