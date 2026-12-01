@@ -169,6 +169,15 @@ export function buildMenuTemplate(
         ...macOnly("Alt+Cmd+O"),
         enabled: state.canImport === true,
       }),
+      // macOS's Import… dialog takes folders too; the others can't mix
+      // files and folders in one dialog (onboarding §5.1).
+      ...(mac
+        ? []
+        : [
+            item("Import folder…", "importFolder", {
+              enabled: state.canImport === true,
+            }),
+          ]),
       separator,
       // P4.8: the document on screen's versions.
       item(mac ? "Version History…" : "Version history…", "doc.versions", {

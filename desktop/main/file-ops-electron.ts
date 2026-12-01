@@ -6,7 +6,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { constants, type Stats } from "node:fs";
-import { lstat, open, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, open, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import { type BrowserWindow, dialog, shell } from "electron";
@@ -72,6 +72,15 @@ export const nodeFileOpsFs: FileOpsFs = {
       throw error;
     }
   },
+  async readdir(path) {
+    const entries = await readdir(path, { withFileTypes: true });
+    return entries.map((entry) => ({
+      name: entry.name,
+      isFile: entry.isFile(),
+      isDirectory: entry.isDirectory(),
+      isSymbolicLink: entry.isSymbolicLink(),
+    }));
+  },
   async writeFileAtomic(path, data) {
     const temp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
     try {
@@ -101,14 +110,28 @@ export function electronFileOpsDeps(
     ...base,
     fs: nodeFileOpsFs,
     baseName: (path) => basename(path),
+    joinPath: (...parts) => join(...parts),
     now: () => Date.now(),
-    async pickImportFiles(windowId) {
-      const options: Electron.OpenDialogOptions = {
-        title: "Import",
-        buttonLabel: "Import",
-        properties: ["openFile", "multiSelections"],
-        filters: [{ name: "Documents", extensions: [...IMPORT_EXTENSIONS] }],
-      };
+    async pickImportFiles(windowId, { folder = false } = {}) {
+      // macOS's dialog offers files and folders at once; Windows and Linux
+      // get File › Import Folder… (onboarding §5.1).
+      const options: Electron.OpenDialogOptions = folder
+        ? {
+            title: "Import Folder",
+            buttonLabel: "Import",
+            properties: ["openDirectory"],
+          }
+        : {
+            title: "Import",
+            buttonLabel: "Import",
+            properties:
+              process.platform === "darwin"
+                ? ["openFile", "openDirectory", "multiSelections"]
+                : ["openFile", "multiSelections"],
+            filters: [
+              { name: "Documents", extensions: [...IMPORT_EXTENSIONS] },
+            ],
+          };
       const window = parent(windowId);
       const result = window
         ? await dialog.showOpenDialog(window, options)

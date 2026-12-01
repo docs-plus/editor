@@ -86,8 +86,19 @@ function setup(
       ];
     throw Object.assign(new Error("nope"), { code: "not_found" });
   }) as StorageCall;
+  const isDir = (path: string) =>
+    Object.keys(files).some((name) => name.startsWith(`${path}/`));
   const stat = (path: string): FileStat => {
     const file = files[path];
+    if (!file && isDir(path))
+      return {
+        isFile: false,
+        isSymbolicLink: false,
+        size: 0,
+        mtimeMs: 0,
+        dev: 1,
+        ino: 99,
+      };
     if (!file) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
     return {
       isFile: !file.fifo,
@@ -119,6 +130,25 @@ function setup(
           close: async () => undefined,
         };
       },
+      readdir: async (path) => {
+        if (!isDir(path))
+          throw Object.assign(new Error("ENOTDIR"), { code: "ENOTDIR" });
+        const names = new Set(
+          Object.keys(files)
+            .filter((name) => name.startsWith(`${path}/`))
+            .map((name) => name.slice(path.length + 1).split("/")[0]),
+        );
+        return [...names].map((name) => {
+          const full = `${path}/${name}`;
+          const file = files[full];
+          return {
+            name,
+            isFile: Boolean(file) && !file.link && !file.fifo,
+            isDirectory: !file && isDir(full),
+            isSymbolicLink: Boolean(file?.link),
+          };
+        });
+      },
       writeFileAtomic: async (path, data) => {
         if (over.writeError)
           throw Object.assign(new Error("w"), { code: over.writeError });
@@ -137,6 +167,7 @@ function setup(
     reveal: (path) => revealed.push(path),
     libraryDir: "/lib/library",
     baseName: (path) => path.slice(path.lastIndexOf("/") + 1),
+    joinPath: (...parts) => parts.join("/"),
     now: () => now,
     log: () => undefined,
   };
@@ -178,6 +209,7 @@ const commitArgs = (jobId: string, over: Record<string, unknown> = {}) => ({
   folderId: null,
   sourcePath: null,
   sourceHash: null,
+  sourceApp: null,
   ...over,
 });
 
@@ -186,7 +218,9 @@ async function pickJob(env: ReturnType<typeof setup>, windowId = A) {
   if (!picked.ok || !picked.value) throw new Error("no job");
   return picked.value as {
     jobId: string;
-    files: { name: string; refused: string | null }[];
+    label: string | null;
+    sourceApp: string;
+    files: { name: string; path: string; refused: string | null }[];
   };
 }
 
@@ -210,6 +244,72 @@ describe("import jobs", () => {
       ["link.md", "unreadable"],
     ]);
     expect(JSON.stringify(job)).not.toContain("/docs");
+  });
+
+  test("a chosen folder is walked: its paths, its name, links and dot folders skipped (IM2)", async () => {
+    const enc = (text: string) => ({ bytes: new TextEncoder().encode(text) });
+    const env = setup({
+      files: {
+        "/v/Vault/a.md": enc("# A"),
+        "/v/Vault/Notes/b.md": enc("# B"),
+        "/v/Vault/Notes/pic.png": enc("png"),
+        "/v/Vault/.obsidian/app.json": enc("{}"),
+        "/v/Vault/.trash/old.md": enc("# Old"),
+        "/v/Vault/escape.md": { bytes: new Uint8Array(1), link: true },
+      },
+      picks: ["/v/Vault"],
+    });
+    const job = await pickJob(env);
+    expect(job.label).toBe("Vault");
+    expect(job.sourceApp).toBe("obsidian");
+    expect(job.files.map((f) => f.path)).toEqual([
+      "a.md",
+      "Notes/b.md",
+      "Notes/pic.png",
+    ]);
+    expect(JSON.stringify(job)).not.toContain("/v/");
+    const read = await env.handlers["import.read"](A, {
+      jobId: job.jobId,
+      index: 1,
+    });
+    expect(read).toMatchObject({ ok: true });
+    await env.handlers["import.commit"](
+      A,
+      commitArgs(job.jobId, { index: 1, sourcePath: "Notes/b.md" }),
+    );
+    expect(env.seen.find((c) => c.op === "importDoc")?.args).toMatchObject({
+      input: { sourcePath: "Notes/b.md", sourceApp: "obsidian" },
+    });
+  });
+
+  test("a zip commits once per document inside it, by path (IM2)", async () => {
+    const env = setup({
+      files: { "/docs/Export.zip": { bytes: new Uint8Array(30) } },
+    });
+    const job = await pickJob(env);
+    expect(job.files[0].refused).toBeNull();
+    const commit = (sourcePath: string | null) =>
+      env.handlers["import.commit"](
+        A,
+        commitArgs(job.jobId, { sourcePath, sourceApp: "obsidian" }),
+      );
+    expect(await commit("a.md")).toMatchObject({ ok: true });
+    expect(await commit("b.md")).toMatchObject({ ok: true });
+    expect(await commit("a.md")).toMatchObject({
+      ok: false,
+      error: { code: "forbidden" },
+    });
+    expect(await commit(null)).toMatchObject({
+      ok: false,
+      error: { code: "forbidden" },
+    });
+    expect(
+      env.seen
+        .filter((c) => c.op === "importDoc")
+        .map(
+          (c) => (c.args as { input: { sourceApp: string } }).input.sourceApp,
+        ),
+    ).toEqual(["obsidian", "obsidian"]);
   });
 
   test("a cancelled dialog makes no job", async () => {

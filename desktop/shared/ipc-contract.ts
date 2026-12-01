@@ -554,6 +554,10 @@ export type ImportJob = {
   jobId: string;
   /** The chosen folder's name (IM2); null for picked files. */
   label: string | null;
+  /** Files the choice holds; more than `files` when a folder is too large. */
+  total: number;
+  /** `obsidian` when the chosen folder is a vault (`.obsidian/`). */
+  sourceApp: "file" | "obsidian";
   files: ImportJobFile[];
 };
 
@@ -573,7 +577,11 @@ export type ImportSourceMatch = {
  */
 const fileCalls = {
   /** The native open dialog (`.md`, `.markdown`, `.txt`, `.tinydoc`); null when cancelled. */
-  "dialog.import": { req: empty, res: null as ImportJob | null },
+  "dialog.import": {
+    /** `folder`: File › Import Folder… (IM2; Windows and Linux). */
+    req: obj({ folder: opt(bool) }),
+    res: null as ImportJob | null,
+  },
   /** Import jobs main made for this window from files opened with the app; taken once. */
   "import.offered": { req: empty, res: null as unknown as ImportJob[] },
   /** A file of this window's job; re-checked (regular file, size) at read time. */
@@ -604,6 +612,8 @@ const fileCalls = {
       sourcePath: nullable(str(MAX_IMPORT_PATH_LENGTH)),
       /** SHA-256 of the file's bytes, for duplicate skip (IM1). */
       sourceHash: nullable(hex64),
+      /** A zip's own vault (IM2); main knows a chosen folder's itself. */
+      sourceApp: nullable(oneOf(["file", "obsidian"] as const)),
     }),
     res: null as unknown as {
       outcome: "imported" | "existing" | "cancelled";

@@ -61,6 +61,8 @@ export interface ShellIntents {
   quickOpen(): void;
   /** File › Import… (P2.8b's picker, into the folder on screen). */
   importFiles(): void;
+  /** File › Import Folder… (IM2), into the folder on screen. */
+  importFolder?(): void;
   toggleSidebar(): void;
   /** File › Version History… for the document on screen (P4.8). */
   versionHistory?(): void;
@@ -141,6 +143,9 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
       break;
     case "import":
       shell.importFiles();
+      break;
+    case "importFolder":
+      shell.importFolder?.();
       break;
     case "doc.versions":
       shell.versionHistory?.();

@@ -33,6 +33,7 @@ import type {
 } from "../shared/ipc-contract";
 import { MAX_FILE_NAME_LENGTH, MAX_IMPORT_FILES } from "../shared/limits";
 import { errorCodeOf, type StorageCall } from "./doc-handlers";
+import { type DirEntry, walkFolder } from "./folder-walk";
 
 export { shortDate };
 
@@ -46,6 +47,7 @@ export const IMPORT_EXTENSIONS = [
   "txt",
   "tinydoc",
   "docx",
+  "zip",
   "png",
   "jpg",
   "jpeg",
@@ -93,6 +95,8 @@ export type FileOpsFs = {
   open(path: string): Promise<OpenedFile>;
   /** Writes to a temp file beside `path`, then renames it over `path`. */
   writeFileAtomic(path: string, data: Uint8Array): Promise<void>;
+  /** A folder's entries, typed without following links (IM2's walk). */
+  readdir(path: string): Promise<DirEntry[]>;
 };
 
 export type BackupChoice = "current" | "copy" | "cancel";
@@ -115,8 +119,17 @@ export function backupMessage(
 export type FileOpsDeps = {
   call: StorageCall;
   fs: FileOpsFs;
-  /** The native open dialog for this window; null when cancelled. */
-  pickImportFiles(windowId: number): Promise<string[] | null>;
+  /**
+   * The native open dialog for this window; null when cancelled. `folder`:
+   * File › Import Folder… (Windows and Linux, whose dialogs can't offer
+   * files and folders at once; macOS's Import… takes both).
+   */
+  pickImportFiles(
+    windowId: number,
+    options?: { folder?: boolean },
+  ): Promise<string[] | null>;
+  /** `path.join`, for the folder walk. */
+  joinPath(...parts: string[]): string;
   /** The native save dialog; null when cancelled. */
   pickExportPath(
     windowId: number,
@@ -148,13 +161,20 @@ type JobEntry = {
   /** The file picked: reads must open this same file. */
   fileId: { dev: number; ino: number } | null;
   refused: ImportRefusal | null;
-  committed: boolean;
+  /**
+   * What was committed from it: `""` for the file itself, else the path
+   * inside it (a zip holds many documents, IM2).
+   */
+  committed: Set<string>;
 };
 
 type Job = {
   id: string;
   windowId: number;
   label: string | null;
+  /** Files the chosen folders hold, when more than were listed. */
+  total: number;
+  sourceApp: "file" | "obsidian";
   createdAt: number;
   /** The last read or commit; the job expires `IMPORT_JOB_TTL_MS` after it. */
   usedAt: number;
@@ -222,17 +242,20 @@ export function createFileOps(deps: FileOpsDeps) {
       if (now - job.usedAt > IMPORT_JOB_TTL_MS) jobs.delete(id);
   };
 
-  const describe = async (path: string): Promise<JobEntry> => {
+  const describeFile = async (
+    path: string,
+    relPath?: string,
+  ): Promise<JobEntry> => {
     const name = deps.baseName(path).slice(0, MAX_FILE_NAME_LENGTH);
     const entry: JobEntry = {
       path,
       name,
-      relPath: name,
+      relPath: relPath ?? name,
       size: 0,
       mtimeMs: 0,
       fileId: null,
       refused: null,
-      committed: false,
+      committed: new Set(),
     };
     const cap = importCapFor(name);
     if (cap === null) return { ...entry, refused: "unsupported" };
@@ -265,13 +288,54 @@ export function createFileOps(deps: FileOpsDeps) {
       const oldest = owned.shift();
       if (oldest) jobs.delete(oldest.id);
     }
+    // A chosen folder is walked (IM2); its files' paths start inside it,
+    // or with its name when it was chosen with other things.
+    const picked: { path: string; relPath?: string }[] = [];
+    let label: string | null = null;
+    let total = 0;
+    let sourceApp: Job["sourceApp"] = "file";
+    for (const path of paths) {
+      let isFolder = false;
+      try {
+        const stat = await deps.fs.lstat(path);
+        // Never a link to a folder: only a real one is walked.
+        isFolder =
+          !stat.isSymbolicLink && !stat.isFile && (await isDirectory(path));
+      } catch {
+        isFolder = false;
+      }
+      if (!isFolder) {
+        picked.push({ path });
+        total += 1;
+        continue;
+      }
+      const name = deps.baseName(path).slice(0, MAX_FILE_NAME_LENGTH);
+      const alone = paths.length === 1;
+      if (alone) label = name;
+      const walk = await walkFolder(
+        { readdir: (dir) => deps.fs.readdir(dir), join: deps.joinPath },
+        path,
+        { maxFiles: Math.max(0, MAX_IMPORT_FILES - picked.length) },
+      );
+      if (walk.obsidian) sourceApp = "obsidian";
+      total += walk.total;
+      for (const file of walk.files)
+        picked.push({
+          path: file.path,
+          relPath: alone ? file.relPath : `${name}/${file.relPath}`,
+        });
+    }
     const entries = await Promise.all(
-      paths.slice(0, MAX_IMPORT_FILES).map(describe),
+      picked
+        .slice(0, MAX_IMPORT_FILES)
+        .map((file) => describeFile(file.path, file.relPath)),
     );
     const job: Job = {
       id: crypto.randomUUID(),
       windowId,
-      label: null,
+      label,
+      total,
+      sourceApp,
       createdAt: deps.now(),
       usedAt: deps.now(),
       entries,
@@ -284,6 +348,8 @@ export function createFileOps(deps: FileOpsDeps) {
     return {
       jobId: job.id,
       label: job.label,
+      total: job.total,
+      sourceApp: job.sourceApp,
       files: entries.map(
         (entry, index): ImportJobFile => ({
           index,
@@ -297,17 +363,33 @@ export function createFileOps(deps: FileOpsDeps) {
     };
   };
 
+  /** Whether a path is a folder (a link to one is not). */
+  const isDirectory = async (path: string): Promise<boolean> => {
+    try {
+      await deps.fs.readdir(path);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** The job, if this window owns it and it is live. */
+  const jobOf = (windowId: number, jobId: string): Job | null => {
+    sweep();
+    const job = jobs.get(jobId);
+    return job && job.windowId === windowId ? job : null;
+  };
+
   /** The entry, if this window owns the live job and the file is importable. */
   const entryOf = (
     windowId: number,
     jobId: string,
     index: number,
   ): JobEntry | null => {
-    sweep();
-    const job = jobs.get(jobId);
-    if (!job || job.windowId !== windowId) return null;
-    const entry = job.entries[index];
-    if (!entry || entry.refused !== null || entry.committed) return null;
+    const job = jobOf(windowId, jobId);
+    const entry = job?.entries[index];
+    if (!job || !entry || entry.refused !== null || entry.committed.has(""))
+      return null;
     // Every read and commit goes through here: the job lives on.
     job.usedAt = deps.now();
     return entry;
@@ -326,6 +408,7 @@ export function createFileOps(deps: FileOpsDeps) {
     windowId: number,
     args: CallArgs<"import.commit">,
     entry: JobEntry,
+    sourceApp: Job["sourceApp"],
   ): Promise<IpcResult<CallResult<"import.commit">>> => {
     if (args.lineage !== null) {
       const found = await forward(() =>
@@ -357,7 +440,7 @@ export function createFileOps(deps: FileOpsDeps) {
           sourceName: entry.name,
           sourcePath: args.sourcePath ?? entry.relPath,
           sourceHash: args.sourceHash,
-          sourceApp: "file",
+          sourceApp,
         },
         state: args.state,
       }),
@@ -382,8 +465,11 @@ export function createFileOps(deps: FileOpsDeps) {
       return taken.filter((job) => jobs.has(job.jobId));
     },
 
-    async pick(windowId: number): Promise<IpcResult<ImportJob | null>> {
-      const paths = await deps.pickImportFiles(windowId);
+    async pick(
+      windowId: number,
+      options: { folder?: boolean } = {},
+    ): Promise<IpcResult<ImportJob | null>> {
+      const paths = await deps.pickImportFiles(windowId, options);
       if (!paths || paths.length === 0) return ok(null);
       return ok(await createJob(windowId, paths));
     },
@@ -429,21 +515,31 @@ export function createFileOps(deps: FileOpsDeps) {
       windowId: number,
       args: CallArgs<"import.commit">,
     ): Promise<IpcResult<CallResult<"import.commit">>> {
+      const job = jobOf(windowId, args.jobId);
       const entry = entryOf(windowId, args.jobId, args.index);
-      if (!entry) return fail("forbidden");
+      if (!job || !entry) return fail("forbidden");
+      // A zip's documents commit one by one, each named by its path
+      // inside the zip; any other file commits once.
+      const archive = entryKindOf(entry.name) === "archive";
+      const part = archive ? args.sourcePath : "";
+      if (part === null || entry.committed.has(part)) return fail("forbidden");
       // Claimed before the first await, so a second commit of the same
       // file, sent while this one waits, is refused. Given back unless it
       // imported or opened something, whatever went wrong on the way.
-      entry.committed = true;
+      entry.committed.add(part);
       let kept = false;
       try {
-        const result = await commitClaimed(windowId, args, entry);
+        const sourceApp =
+          job.sourceApp === "file" && args.sourceApp === "obsidian"
+            ? "obsidian"
+            : job.sourceApp;
+        const result = await commitClaimed(windowId, args, entry, sourceApp);
         kept = result.ok && result.value.outcome !== "cancelled";
         return result;
       } catch (error) {
         return fail(errorCodeOf(error));
       } finally {
-        if (!kept) entry.committed = false;
+        if (!kept) entry.committed.delete(part);
       }
     },
 

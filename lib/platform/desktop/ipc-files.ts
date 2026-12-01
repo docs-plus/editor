@@ -25,6 +25,7 @@ export function createIpcFiles(bridge: TinydocyBridge): DesktopFiles {
   };
   return {
     pickImport: () => call("dialog.import", {}),
+    pickImportFolder: () => call("dialog.import", { folder: true }),
     read: (jobId, index) => call("import.read", { jobId, index }),
     commit: (jobId, index, doc) =>
       call("import.commit", { jobId, index, ...doc }),

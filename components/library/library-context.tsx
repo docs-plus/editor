@@ -80,6 +80,8 @@ export interface LibraryHostProps {
 export interface LibraryFileActions {
   /** Import… into a folder (null: the Library root). */
   importFiles?(folderId: string | null): void;
+  /** Import Folder… (IM2): a folder picker, into a folder (null: the root). */
+  importFolder?(folderId: string | null): void;
   exportDocument?(id: string, format: "md" | "tinydoc"): void;
   /** Daily Snapshots…: a read-only look at the document's daily copies. */
   openSnapshots?(id: string): void;

@@ -409,6 +409,12 @@ export function DesktopShell(props: DesktopShellProps) {
           .then((job) => (job ? runImport(job, folderId) : undefined))
           .catch(() => announce("Couldn't import those files."));
       },
+      importFolder: (folderId) => {
+        void files
+          .pickImportFolder()
+          .then((job) => (job ? runImport(job, folderId) : undefined))
+          .catch(() => announce("Couldn't import that folder."));
+      },
       exportDocument: (id, format) => {
         void (async () => {
           const [actions] = await loadFileModules();
@@ -666,6 +672,7 @@ function useNativeMenu(
     newDocument(): void;
     quickOpen(): void;
     importFiles(): void;
+    importFolder(): void;
     toggleSidebar(): void;
     versionHistory(): void;
   },
@@ -680,6 +687,7 @@ function useNativeMenu(
         newDocument: () => latest.current.newDocument(),
         quickOpen: () => latest.current.quickOpen(),
         importFiles: () => latest.current.importFiles(),
+        importFolder: () => latest.current.importFolder(),
         toggleSidebar: () => latest.current.toggleSidebar(),
         versionHistory: () => latest.current.versionHistory(),
       }),
@@ -771,19 +779,20 @@ function ShellLayout({
     if (platform) document.title = windowTitle(title, platform);
   }, [platform, title]);
 
+  // Into the folder on screen, else the library's top level (P2.8b).
+  const placeFolder =
+    view.kind === "place" && view.place.kind === "folder"
+      ? view.place.id
+      : null;
+
   useNativeMenu(chrome, {
     hasDoc: view.kind === "doc",
     sidebarShown: showSidebar,
     canImport: fileActions?.importFiles !== undefined,
     newDocument: () => actions.createDocumentHere(),
     quickOpen: () => actions.openQuickOpen(),
-    // Into the folder on screen, else the library's top level (P2.8b).
-    importFiles: () =>
-      fileActions?.importFiles?.(
-        view.kind === "place" && view.place.kind === "folder"
-          ? view.place.id
-          : null,
-      ),
+    importFiles: () => fileActions?.importFiles?.(placeFolder),
+    importFolder: () => fileActions?.importFolder?.(placeFolder),
     toggleSidebar,
     versionHistory,
   });

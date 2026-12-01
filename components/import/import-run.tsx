@@ -26,6 +26,7 @@ import {
   alreadyImportedLines,
   donePill,
   emptyReport,
+  type ImportRefusal,
   type ImportReport,
   needsReport,
   refusalLines,
@@ -59,7 +60,12 @@ export type ImportLibraryActions = {
 };
 
 export type ImportRunProps = {
-  source: ImportSource;
+  /** What was chosen; a zip has to be read and opened first. */
+  loadSource: () => Promise<ImportSource>;
+  /** Its name for the Scanning pill and refusals ("Vault", "Export.zip"). */
+  name: string;
+  /** A refusal for a source that couldn't be opened (a zip the reader refused). */
+  sourceRefusal?: (error: unknown) => ImportRefusal | null;
   target: ImportTarget;
   /** A converter for this import; disposed when it ends. */
   createConverter: () => DocumentConverter & { dispose(): void };
@@ -83,13 +89,6 @@ type Stage =
 
 const quoted = (name: string) => `“${name}”`;
 
-/** The chosen folder's name, else the first file's. */
-function nameOf(source: ImportSource): string {
-  return (
-    source.label ?? source.entries[0]?.path.split("/").pop() ?? "these files"
-  );
-}
-
 function stopReason(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
   if (code === "disk_full") return "Import stopped: your disk is full.";
@@ -110,16 +109,19 @@ export function ImportRun(props: ImportRunProps) {
     total: 0,
   });
   const controller = useRef(new AbortController());
-  const displayName = nameOf(props.source);
+  const sourceRef = useRef<ImportSource | null>(null);
+  const displayName = props.name;
 
   const start = async (preflight: Preflight, reimport: boolean) => {
     const p = propsRef.current;
+    const source = sourceRef.current;
+    if (!source) return;
     setStage({ kind: "running", done: 0, total: preflight.documents.length });
     const converter = p.createConverter();
     let report: ImportReport;
     try {
       report = await runImport({
-        source: p.source,
+        source,
         target: p.target,
         converter,
         preflight,
@@ -181,7 +183,6 @@ export function ImportRun(props: ImportRunProps) {
   // comes through refs).
   useEffect(() => {
     const p = propsRef.current;
-    const label = p.source.label;
     let live = true;
     // One controller per mount: unmounting (the window or the host going
     // away) stops the import, and a remount (React's dev double effect)
@@ -189,9 +190,25 @@ export function ImportRun(props: ImportRunProps) {
     const run = new AbortController();
     controller.current = run;
     void (async () => {
+      let source: ImportSource;
+      try {
+        source = await p.loadSource();
+      } catch (error) {
+        if (!live) return;
+        const refusal = p.sourceRefusal?.(error) ?? null;
+        if (refusal)
+          setStage({ kind: "refused", ...refusalLines(p.name, refusal) });
+        else {
+          announce("Couldn't import those files.");
+          finish(null);
+        }
+        return;
+      }
+      sourceRef.current = source;
+      const label = source.label;
       let preflight: Preflight;
       try {
-        preflight = await preflightImport(p.source, p.target, {
+        preflight = await preflightImport(source, p.target, {
           limits: p.limits,
           docx: p.docx,
           signal: controller.current.signal,
@@ -224,7 +241,7 @@ export function ImportRun(props: ImportRunProps) {
         }
         setStage({
           kind: "refused",
-          ...refusalLines(nameOf(p.source), preflight.refused, formats),
+          ...refusalLines(p.name, preflight.refused, formats),
         });
         return;
       }

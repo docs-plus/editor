@@ -67,6 +67,7 @@ function fakeFiles(over: Partial<DesktopFiles> = {}) {
   const commits: ImportCommit[] = [];
   const files: DesktopFiles = {
     pickImport: async () => null,
+    pickImportFolder: async () => null,
     read: async (_job, index) =>
       index === 0 ? enc("# Notes\n\nHello") : enc("\u0000binary"),
     commit: async (_job, index, doc) => {
@@ -97,6 +98,8 @@ const file = (
 const JOB: ImportJob = {
   jobId: "0f8fad5b-d9cb-469f-a165-70867728950e",
   label: null,
+  total: 4,
+  sourceApp: "file",
   files: [
     file(0, "notes.md", 15),
     file(1, "bad.md", 8),

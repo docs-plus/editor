@@ -347,10 +347,18 @@ describe("items main runs itself", () => {
   });
 
   test("every intent the menu sends is in the contract", () => {
-    const menu = build("darwin", { hasDoc: true, canImport: true });
-    for (const item of flatten(menu.template)) click(item);
-    for (const intent of menu.sent) expect(MENU_INTENTS).toContain(intent);
-    expect(new Set(menu.sent)).toEqual(new Set(MENU_INTENTS));
+    const sent = new Set<string>();
+    for (const platform of ["darwin", "win32"] as const) {
+      const menu = build(platform, { hasDoc: true, canImport: true });
+      for (const item of flatten(menu.template)) click(item);
+      for (const intent of menu.sent) {
+        expect(MENU_INTENTS).toContain(intent);
+        sent.add(intent);
+      }
+      // macOS's Import… dialog takes folders too (IM2).
+      expect(menu.sent.includes("importFolder")).toBe(platform !== "darwin");
+    }
+    expect(sent).toEqual(new Set(MENU_INTENTS));
   });
 });
 
