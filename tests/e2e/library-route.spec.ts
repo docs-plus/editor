@@ -288,6 +288,73 @@ test.describe("sandbox with the library on (W5)", () => {
   });
 });
 
+test.describe("library images (W11 wiring)", () => {
+  test("a pasted image is stored in this browser and comes back after a reload", async ({
+    page,
+  }) => {
+    await openLibrary(page);
+    await newDocument(page, "Pictures", "Below:");
+    // A real PNG from a canvas, pasted as the clipboard would.
+    await editor(page).evaluate(async (target) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 40;
+      canvas.height = 30;
+      const context = canvas.getContext("2d");
+      if (context) {
+        context.fillStyle = "#3a7";
+        context.fillRect(0, 0, 40, 30);
+      }
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/png"),
+      );
+      const data = new DataTransfer();
+      if (blob)
+        data.items.add(new File([blob], "green.png", { type: "image/png" }));
+      target.dispatchEvent(
+        new ClipboardEvent("paste", {
+          clipboardData: data,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    const image = editor(page).locator("img").first();
+    await expect(image).toBeVisible({ timeout: 15_000 });
+    await expect(image).toHaveAttribute("src", /^blob:/);
+
+    const storedBlobs = () =>
+      page.evaluate(
+        () =>
+          new Promise<number>((resolve) => {
+            const open = indexedDB.open("tinydocy-library");
+            open.onsuccess = () => {
+              const db = open.result;
+              const count = db
+                .transaction("blobs")
+                .objectStore("blobs")
+                .count();
+              count.onsuccess = () => {
+                db.close();
+                resolve(count.result);
+              };
+            };
+          }),
+      );
+    await expect.poll(storedBlobs).toBe(1);
+
+    await page.reload();
+    const again = editor(page).locator("img").first();
+    await expect(again).toBeVisible({ timeout: 30_000 });
+    await expect(again).toHaveAttribute("src", /^blob:/);
+    // The browser decoded it from the stored bytes.
+    await expect
+      .poll(() =>
+        again.evaluate((node) => (node as HTMLImageElement).naturalWidth),
+      )
+      .toBe(40);
+  });
+});
+
 test.describe("library typing stays local (W5 review)", () => {
   test("typing in a 1,000-document library never re-reads the library", async ({
     page,

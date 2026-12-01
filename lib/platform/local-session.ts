@@ -95,7 +95,7 @@ export type LocalSessionOptions = {
 };
 
 /** Runs an `onStoredState` step, ignoring its failure. */
-async function runStoredStep(
+export async function runStoredStep(
   step: (() => Promise<void> | void) | undefined,
 ): Promise<void> {
   try {

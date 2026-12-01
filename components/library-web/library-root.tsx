@@ -35,6 +35,7 @@ import {
 } from "react";
 
 import { SkeletonDocument } from "@/components/app-skeleton";
+import type { ImageStoreHost } from "@/components/document-editor/image-store-host";
 import { LeaseBanner } from "@/components/library/lease-banner";
 import {
   type LibraryPlace,
@@ -47,6 +48,10 @@ import { PageFrame } from "@/components/prefs/page-frame";
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import { Button } from "@/components/ui/button";
 import { announce } from "@/lib/announce";
+import {
+  recountStoredStates,
+  withPendingRefs,
+} from "@/lib/assets/asset-recount";
 import { ExternalLinkIcon, PanelLeftIcon } from "@/lib/icons";
 import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
 import { listPlaceKey } from "@/lib/library/list-view";
@@ -57,6 +62,7 @@ import { DocSessionProvider } from "@/lib/platform/doc-session-context";
 import type { DocStore } from "@/lib/platform/doc-store";
 import { describeDoc, setTitleText } from "@/lib/platform/doc-title";
 import { BrowserShell } from "@/lib/platform/web/library/browser-shell";
+import { IdbBlobStore } from "@/lib/platform/web/library/idb-blob-store";
 import { IdbDocStore } from "@/lib/platform/web/library/idb-doc-store";
 import { IdbDocumentIndex } from "@/lib/platform/web/library/idb-document-index";
 import {
@@ -68,6 +74,10 @@ import {
   createWebDocSession,
   type WebDocSession,
 } from "@/lib/platform/web/library/web-doc-session";
+import {
+  browserLocks,
+  withMaintenance,
+} from "@/lib/platform/web/library/web-lease";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { isMac } from "@/lib/shortcuts";
 
@@ -158,7 +168,43 @@ type Library = {
   db: LibraryDb;
   session: WebDocSession;
   index: IdbDocumentIndex;
+  /**
+   * The image store host for the editor (W11), one object for its life.
+   * Null until its lazy chunk (the editor's media kit) arrives: the
+   * sidebar never waits for editor code.
+   */
+  images: ImageStoreHost | null | "failed";
 };
+
+type ImagesModule =
+  typeof import("@/lib/platform/web/library/web-library-images");
+let imagesHost: Promise<ImagesModule> | null = null;
+
+/** The images host's lazy chunk, loaded once; `retry` starts over. */
+function loadImagesHost(retry = false): Promise<ImagesModule> {
+  if (!imagesHost || retry)
+    imagesHost = import("@/lib/platform/web/library/web-library-images");
+  return imagesHost;
+}
+
+/** Image GC waits this long for an idle moment in browsers without `requestIdleCallback`. */
+const GC_IDLE_FALLBACK_MS = 10_000;
+
+/**
+ * Runs the image store's daily GC once the tab is idle, as this browser's
+ * maintenance tab only (§4.1): never beside another tab's run, and never
+ * without Web Locks (§4.3). Returns the cancel.
+ */
+function scheduleImageGc(store: IdbBlobStore): () => void {
+  const run = () =>
+    void withMaintenance(browserLocks(), () => store.gcIfDue()).catch(() => {});
+  if (typeof requestIdleCallback === "function") {
+    const handle = requestIdleCallback(run, { timeout: 60_000 });
+    return () => cancelIdleCallback(handle);
+  }
+  const timer = setTimeout(run, GC_IDLE_FALLBACK_MS);
+  return () => clearTimeout(timer);
+}
 
 /** Opens storage, the index and the session; closes all on unmount. */
 function useLibraryConnection() {
@@ -199,10 +245,16 @@ function useLibraryConnection() {
           close: (id) => idb.close(id),
           flush: () => idb.flush(),
         };
+        // Images (W11): every hash this tab stores is a pending reference
+        // until a stored state names it; references follow each stored
+        // state, at open and compaction (image store spec §3.4).
+        const rawBlobs = new IdbBlobStore({ library: db });
+        const blobs = withPendingRefs(rawBlobs);
         const session = createWebDocSession({
           store,
           describe: describeDoc,
           setTitle: setTitleText,
+          onStoredState: recountStoredStates(blobs),
         });
         index = await IdbDocumentIndex.open({
           library: db,
@@ -212,7 +264,12 @@ function useLibraryConnection() {
               opened.reload();
             });
           },
+          // A purged document names no image any more.
+          onPurged: (ids) => {
+            for (const id of ids) void blobs.recount(id, []).catch(() => {});
+          },
         });
+        const cancelGc = scheduleImageGc(rawBlobs);
         const opened: IdbDocumentIndex = index;
         // Batches still queued are written before another tab's upgrade
         // closes this connection (§2.2 As built).
@@ -237,6 +294,7 @@ function useLibraryConnection() {
         window.addEventListener("pageshow", onShow);
         document.addEventListener("visibilitychange", onVisible);
         close = () => {
+          cancelGc();
           window.removeEventListener("pageshow", onShow);
           document.removeEventListener("visibilitychange", onVisible);
           shell.dispose();
@@ -248,7 +306,27 @@ function useLibraryConnection() {
           });
         };
         if (cancelled) close();
-        else setLibrary({ db, session, index: opened });
+        else {
+          setLibrary({ db, session, index: opened, images: null });
+          // With the editor's chunk, which needs the same media kit.
+          // With the editor's chunk, which needs the same media kit; a
+          // failed load is retried once, then asks for a reload.
+          loadImagesHost()
+            .catch(() => loadImagesHost(true))
+            .then(
+              ({ createWebLibraryImages }) => {
+                if (cancelled) return;
+                const images = createWebLibraryImages(blobs);
+                setLibrary((current) => current && { ...current, images });
+              },
+              () => {
+                if (cancelled) return;
+                setLibrary(
+                  (current) => current && { ...current, images: "failed" },
+                );
+              },
+            );
+        }
       })
       .catch(() => {
         if (!cancelled) setProblem("library_unavailable");
@@ -282,6 +360,7 @@ export function LibraryRoot() {
   // The editor chunk starts loading at once, as the sandbox does.
   useEffect(() => {
     void import("@/components/document-editor/document-editor");
+    void loadImagesHost().catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -550,6 +629,7 @@ function MainArea({
       <OpenDocument
         key={view.id}
         session={library.session}
+        images={library.images}
         docId={view.id}
         readOnly={readOnly || !live}
         trashedTitle={live ? null : entryTitle(trashed ?? { title: "" })}
@@ -601,11 +681,13 @@ const noop = () => () => {};
  */
 const OpenDocument = memo(function OpenDocument({
   session,
+  images,
   docId,
   readOnly,
   trashedTitle,
 }: {
   session: WebDocSession;
+  images: ImageStoreHost | null | "failed";
   docId: string;
   readOnly: boolean;
   /** Set while the document is in Trash: readable, not editable (UX §5.3). */
@@ -631,6 +713,7 @@ const OpenDocument = memo(function OpenDocument({
     document.querySelector<HTMLElement>(".lw-doc .ProseMirror")?.focus();
   }, []);
 
+  if (images === "failed") return <LibraryProblem kind="editor_unavailable" />;
   if (state?.error) {
     return (
       <LibraryProblem
@@ -652,13 +735,18 @@ const OpenDocument = memo(function OpenDocument({
       </div>
       <div className="lw-doc" data-document-id={docId}>
         <PageFrame>
-          {({ readOnly: reading, outlineOverlay }) => (
-            <DocumentEditor
-              documentId={docId}
-              readOnly={reading || readOnly}
-              outlineOverlay={outlineOverlay}
-            />
-          )}
+          {({ readOnly: reading, outlineOverlay }) =>
+            images === null ? (
+              <SkeletonDocument />
+            ) : (
+              <DocumentEditor
+                documentId={docId}
+                readOnly={reading || readOnly}
+                outlineOverlay={outlineOverlay}
+                images={images}
+              />
+            )
+          }
         </PageFrame>
       </div>
     </DocSessionProvider>

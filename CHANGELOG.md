@@ -9,6 +9,21 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web library: images stored in this browser (W11 wiring)
+
+#### Added
+
+- **Web library (dark):** images in My documents are stored in this
+  browser's library (`IdbBlobStore`): pasted and uploaded images become
+  `asset:` references, render from the stored bytes after a reload, and
+  each document's references are recounted whenever its state is
+  stored. Unused images are collected once a day by one tab (the
+  maintenance lock), and purging a document from Trash drops its
+  references. Library chunk +4,377 B gz (ledger line); the sandbox and
+  the editor chunk are unchanged.
+
+**Deploy:** none.
+
 ### Markdown paste: stop the block pass at the caps
 
 #### Changed

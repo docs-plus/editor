@@ -467,3 +467,45 @@ describe("web doc session: reopening", () => {
     expect(again.doc.getText("t").toString()).toBe("x");
   });
 });
+
+describe("web doc session: stored states (image refs, W11)", () => {
+  it("shows the writer each stored state, at open and compaction, and never a mirror", async () => {
+    const browser = await browserWithCleanup();
+    const seen: string[] = [];
+    const ran: string[] = [];
+    const make = (name: string) => {
+      const session = createWebDocSession({
+        store: browser.library.connect(),
+        locks: browser.locks,
+        channels: browser.hub.factory,
+        lifecycle: new FakeLifecycle(),
+        scheduleIdle: (fn) => setTimeout(fn, 0),
+        onStoredState: (_docId, doc) => {
+          const text = doc.getText("t").toString();
+          seen.push(`${name}:${text}`);
+          return () => {
+            ran.push(`${name}:${text}`);
+          };
+        },
+      });
+      sessions.push(session);
+      return session;
+    };
+    const writer = make("A");
+    const handle = writer.open("doc");
+    await until(() => handle.getState().ready);
+    await until(() => ran.includes("A:"), "open step ran");
+
+    const mirror = make("B").open("doc");
+    await until(() => mirror.getState().ready);
+
+    // A mirror never sees one: the writer owns the references.
+    expect(seen.some((entry) => entry.startsWith("B:"))).toBe(false);
+
+    handle.doc.getText("t").insert(0, "img");
+    handle.release();
+    await until(() => ran.includes("A:img"), "compaction step ran");
+    // Promoted once A is gone, B now writes and sees the stored state.
+    await until(() => ran.includes("B:img"), "promoted writer's step ran");
+  });
+});
