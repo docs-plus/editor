@@ -20,6 +20,13 @@ import {
   HocuspocusProvider,
   HocuspocusProviderWebsocket,
 } from "@hocuspocus/provider";
+import {
+  Awareness,
+  applyAwarenessUpdate,
+  encodeAwarenessUpdate,
+  removeAwarenessStates,
+} from "y-protocols/awareness";
+import type * as Y from "yjs";
 
 import { registerRemoteOrigin } from "@/lib/platform/local-session";
 import type {
@@ -57,6 +64,65 @@ export function closeSignal(event: {
     : { type: "SOCKET_DOWN" };
 }
 
+const BRIDGE = Symbol("tinydocy-awareness-bridge");
+
+type AwarenessChange = {
+  added: number[];
+  updated: number[];
+  removed: number[];
+};
+
+/**
+ * The provider gets an Awareness of its own, bridged to the editor's
+ * (#309 review): `provider.destroy()` destroys the Awareness it holds, and
+ * it registers listeners that can't be removed, so it must never hold the
+ * document's one stable Awareness (`local-session`). This person's state
+ * goes editor → provider; other people's states go provider → editor, and
+ * leave the editor when the bridge stops.
+ */
+export function bridgeAwareness(
+  editor: Awareness,
+  doc: Y.Doc,
+): { awareness: Awareness; stop(): void } {
+  const own = new Awareness(doc);
+  own.setLocalState(editor.getLocalState());
+  const brought = new Set<number>();
+  const fromEditor = ({ added, updated }: AwarenessChange, origin: unknown) => {
+    if (origin === BRIDGE) return;
+    if ([...added, ...updated].includes(editor.clientID))
+      own.setLocalState(editor.getLocalState());
+  };
+  const fromProvider = (
+    { added, updated, removed }: AwarenessChange,
+    origin: unknown,
+  ) => {
+    if (origin === BRIDGE) return;
+    const changed = [...added, ...updated].filter(
+      (client) => client !== own.clientID,
+    );
+    if (changed.length > 0) {
+      for (const client of changed) brought.add(client);
+      applyAwarenessUpdate(editor, encodeAwarenessUpdate(own, changed), BRIDGE);
+    }
+    const gone = removed.filter((client) => client !== own.clientID);
+    if (gone.length > 0) {
+      for (const client of gone) brought.delete(client);
+      removeAwarenessStates(editor, gone, BRIDGE);
+    }
+  };
+  editor.on("update", fromEditor);
+  own.on("update", fromProvider);
+  return {
+    awareness: own,
+    stop() {
+      editor.off("update", fromEditor);
+      own.off("update", fromProvider);
+      if (brought.size > 0) removeAwarenessStates(editor, [...brought], BRIDGE);
+      brought.clear();
+    },
+  };
+}
+
 export const hocusSyncAttachment: SyncAttachment = {
   attach(options: SyncAttachOptions): Detach {
     const socket = new HocuspocusProviderWebsocket({
@@ -70,11 +136,12 @@ export const hocusSyncAttachment: SyncAttachment = {
       if (!done) options.onSignal(value);
     };
     let scopeView = false;
+    const presence = bridgeAwareness(options.awareness, options.doc);
     const provider = new HocuspocusProvider({
       websocketProvider: socket,
       name: options.name,
       document: options.doc,
-      awareness: options.awareness,
+      awareness: presence.awareness,
       token: options.token,
       onAuthenticated: ({ scope }) => {
         scopeView = scope === "readonly";
@@ -97,6 +164,7 @@ export const hocusSyncAttachment: SyncAttachment = {
       if (done) return;
       done = true;
       provider.destroy();
+      presence.stop();
       socket.destroy();
     };
   },

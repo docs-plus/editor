@@ -14,7 +14,12 @@ import {
   RETRY_BASE_MS,
   type SyncState,
 } from "@/lib/sync/doc-sync-state";
-import { GRACE_MS, MIN_REDIAL_MS, SyncDriver } from "@/lib/sync/sync-driver";
+import {
+  GRACE_MS,
+  MIN_REDIAL_MS,
+  STABLE_MS,
+  SyncDriver,
+} from "@/lib/sync/sync-driver";
 
 function fakeClock() {
   let now = 0;
@@ -122,7 +127,10 @@ describe("the sync driver", () => {
       reason: "busy",
     });
     expect(busy.last().closed).toBe(true);
+    // The retry fires at the base; the 4 s redial floor holds it a little.
     busy.clock.advance(RETRY_BASE_MS);
+    expect(busy.dials).toHaveLength(1);
+    busy.clock.advance(MIN_REDIAL_MS - RETRY_BASE_MS);
     expect(busy.dials).toHaveLength(2);
 
     const refused = setup(live);
@@ -154,6 +162,69 @@ describe("the sync driver", () => {
     });
     clock.advance(60 * 60_000);
     expect(dials).toHaveLength(1);
+  });
+
+  test("a server down before any sync goes Offline and backs off, never dialling at the floor (#309 review)", () => {
+    const { dials, last, clock, driver } = setup(live);
+    for (let i = 0; i < 6; i++) {
+      last().signal({ type: "SOCKET_DOWN" });
+      expect(driver.getState()).toMatchObject({
+        kind: "live",
+        connection: "offline",
+      });
+      clock.advance(10 * 60_000);
+    }
+    const gaps = dials.slice(1).map((at, i) => at - (dials[i] as number));
+    for (let i = 1; i < gaps.length; i++)
+      expect(gaps[i] as number).toBeGreaterThanOrEqual(gaps[i - 1] as number);
+    // Each silent redial also times out (grace), so attempts only grow.
+    const state = driver.getState();
+    expect(state.kind === "live" && state.attempt).toBeGreaterThanOrEqual(6);
+    // Five minutes of a dead server: a handful of dials, not hundreds.
+    const five = setup(live);
+    for (let t = 0; t < 5 * 60; t++) {
+      five.last().signal({ type: "SOCKET_DOWN" });
+      five.clock.advance(1000);
+    }
+    expect(five.dials.length).toBeLessThan(15);
+  });
+
+  test("accept-then-drop after a sync backs off until a connection stays up (#309 review)", () => {
+    const { dials, last, clock } = setup(live);
+    for (let t = 0; t < 60; t++) {
+      last().signal({ type: "SYNCED", role: "edit" });
+      last().signal({ type: "SOCKET_DOWN" });
+      clock.advance(1000);
+    }
+    // One minute: Throttle bans at 15 a minute; this stays far under.
+    expect(dials.length).toBeLessThan(10);
+    // A connection that stays up resets the backoff.
+    clock.advance(10 * 60_000);
+    last().signal({ type: "SYNCED", role: "edit" });
+    clock.advance(STABLE_MS);
+    const before = dials.length;
+    last().signal({ type: "SOCKET_DOWN" });
+    clock.advance(MIN_REDIAL_MS);
+    expect(dials.length).toBe(before + 1);
+  });
+
+  test("a refusal that changes nothing stops dialling until the state changes (#309 review)", () => {
+    const { dials, last, clock, driver } = setup({
+      kind: "view_only",
+      forkedEdits: false,
+    });
+    last().signal({ type: "SYNCED", role: "view" });
+    last().signal({ type: "REFUSED", reason: "schema_rejected" });
+    expect(driver.getState()).toEqual({
+      kind: "view_only",
+      forkedEdits: false,
+    });
+    clock.advance(10 * 60_000);
+    expect(dials).toHaveLength(1);
+    driver.dispatch({ type: "FEATURES", shares: false });
+    driver.dispatch({ type: "FEATURES", shares: true });
+    clock.advance(MIN_REDIAL_MS);
+    expect(dials).toHaveLength(2);
   });
 
   test("stop() ends the connection and every timer", () => {

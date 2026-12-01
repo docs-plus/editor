@@ -406,6 +406,15 @@ export function createShareService(deps: ShareServiceDeps) {
     if (!stored) return fail("not_found");
     const { row } = stored;
     const documentName = shareDocumentName(row.shareId);
+    // Made view-only: the edit hash is off, so even the owner reads with
+    // the view token (an edit token would be refused, and redialled).
+    if (row.role === "edit" && stored.e && row.status === "view_only")
+      return ok({
+        server: row.server,
+        documentName,
+        role: "view",
+        token: authViewFrom(viewFrom(stored.e)),
+      });
     if (row.role === "edit" && stored.e)
       return ok({
         server: row.server,

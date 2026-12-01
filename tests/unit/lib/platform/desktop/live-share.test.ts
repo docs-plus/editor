@@ -235,3 +235,64 @@ describe("closeSignal", () => {
     });
   });
 });
+
+describe("detaching keeps the editor's Awareness (#309 review)", () => {
+  test("this person's state and the editor's observers survive attach and detach", async () => {
+    const { hocusSyncAttachment } = await import(
+      "@/lib/platform/desktop/hocus-sync-attachment"
+    );
+    const doc = new Y.Doc();
+    const awareness = new Awareness(doc);
+    awareness.setLocalStateField("user", { name: "Ana" });
+    const seen: string[] = [];
+    awareness.on("change", () => seen.push("change"));
+    const detach = hocusSyncAttachment.attach({
+      doc,
+      awareness,
+      // Nothing listens: the provider makes one attempt and gives up.
+      serverUrl: "ws://127.0.0.1:9",
+      name: "share:x",
+      token: "t",
+      role: "edit",
+      onSignal: () => {},
+    });
+    detach();
+    expect(awareness.getLocalState()).toEqual({ user: { name: "Ana" } });
+    awareness.setLocalStateField("user", { name: "Ana L" });
+    expect(seen.at(-1)).toBe("change");
+    awareness.destroy();
+  });
+
+  test("the bridge carries other people's cursors in and takes them away on stop", async () => {
+    const { bridgeAwareness } = await import(
+      "@/lib/platform/desktop/hocus-sync-attachment"
+    );
+    const { applyAwarenessUpdate, encodeAwarenessUpdate } = await import(
+      "y-protocols/awareness"
+    );
+    const doc = new Y.Doc();
+    const editor = new Awareness(doc);
+    editor.setLocalStateField("user", { name: "Ana" });
+    const bridge = bridgeAwareness(editor, doc);
+    expect(bridge.awareness.getLocalState()).toEqual({ user: { name: "Ana" } });
+    editor.setLocalStateField("user", { name: "Ana L" });
+    expect(bridge.awareness.getLocalState()).toEqual({
+      user: { name: "Ana L" },
+    });
+    const other = new Awareness(new Y.Doc());
+    other.setLocalStateField("user", { name: "Sam" });
+    applyAwarenessUpdate(
+      bridge.awareness,
+      encodeAwarenessUpdate(other, [other.clientID]),
+      "remote",
+    );
+    expect(editor.getStates().get(other.clientID)).toEqual({
+      user: { name: "Sam" },
+    });
+    bridge.stop();
+    bridge.awareness.destroy();
+    expect(editor.getStates().has(other.clientID)).toBe(false);
+    expect(editor.getLocalState()).toEqual({ user: { name: "Ana L" } });
+    editor.destroy();
+  });
+});

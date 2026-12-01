@@ -8,11 +8,15 @@
  * - **Retries** are jittered (`retryDelayMs`: 2 s base, doubling, 5 min
  *   cap, ±50%) and happen only where the reducer says a state retries on
  *   its own (Offline, Paused busy).
- * - **A minimum redial delay** ({@link MIN_REDIAL_MS}) holds between any
- *   two dials, whatever the state: a server that accepts and drops at
- *   once moves Online → Connecting with no refusal and resets `attempt`
- *   on every sync, so without a floor that loop would redial as fast as
- *   the socket opens (and get the address banned by Throttle).
+ * - **Redials back off** (#309 review): at least {@link MIN_REDIAL_MS}
+ *   between any two dials, and after a drop at least `retryDelayMs(drops)`,
+ *   where `drops` counts drops since a connection last stayed up for
+ *   {@link STABLE_MS}. A drop before the first sync is an attempt that
+ *   failed (Offline). A refusal that leaves the state as it was (a
+ *   view-only document refused a write) stops dialling until the state
+ *   changes. Without all three, an accept-then-drop server or a refusing
+ *   one would be redialled every few seconds, and Throttle bans the
+ *   address (15 in 60 s) for the sandbox too.
  * - **Grace:** a connection still not synced after {@link GRACE_MS} counts
  *   as Offline (`GRACE_ELAPSED`).
  * - **Persistence:** every change that alters `persistedRemote` is handed
@@ -38,7 +42,13 @@ import {
 } from "./doc-sync-state";
 
 /** The least time between two dials of the same document. */
-export const MIN_REDIAL_MS = 1_000;
+export const MIN_REDIAL_MS = 4_000;
+/**
+ * How long a connection must stay up before its drop counts as a fresh
+ * start: until then every drop backs off further (`retryDelayMs`), so an
+ * accept-then-drop server is dialled less and less often.
+ */
+export const STABLE_MS = 30_000;
 /** How long a dial may take to sync before it counts as Offline. */
 export const GRACE_MS = 10_000;
 
@@ -72,6 +82,12 @@ export class SyncDriver {
   private cancelGrace: (() => void) | null = null;
   private cancelDial: (() => void) | null = null;
   private stopped = false;
+  /** Drops since a connection last stayed up for {@link STABLE_MS}. */
+  private drops = 0;
+  private lastDrop = Number.NEGATIVE_INFINITY;
+  private cancelStable: (() => void) | null = null;
+  /** A refusal changed nothing: no dial until the state changes. */
+  private suspended = false;
   private stored: string;
 
   constructor(private readonly deps: SyncDriverDeps) {
@@ -90,6 +106,7 @@ export class SyncDriver {
     const next = reduceSync(this.state, event);
     if (next === this.state) return;
     this.state = next;
+    this.suspended = false;
     const stored = JSON.stringify(persistedRemote(next));
     if (stored !== this.stored) {
       this.stored = stored;
@@ -107,6 +124,8 @@ export class SyncDriver {
     this.cancelRetry = null;
     this.cancelDial?.();
     this.cancelDial = null;
+    this.cancelStable?.();
+    this.cancelStable = null;
   }
 
   /** Brings timers and the connection in line with the state. */
@@ -114,7 +133,8 @@ export class SyncDriver {
     if (this.stopped) return;
     const wanted = wantsConnection(this.state);
     if (!wanted) this.disconnect();
-    else if (!this.close && !this.cancelDial) this.dialSoon();
+    else if (!this.close && !this.cancelDial && !this.suspended)
+      this.dialSoon();
     this.cancelRetry?.();
     this.cancelRetry = null;
     if (retriesOnItsOwn(this.state)) {
@@ -132,7 +152,14 @@ export class SyncDriver {
 
   /** Dials now, or once {@link MIN_REDIAL_MS} has passed since the last dial. */
   private dialSoon(): void {
-    const wait = this.lastDial + MIN_REDIAL_MS - this.deps.clock.now();
+    const now = this.deps.clock.now();
+    const floor = this.lastDial + MIN_REDIAL_MS - now;
+    // Counted from the drop: a retry timer that already waited counts.
+    const backoff =
+      this.drops > 0
+        ? this.lastDrop + retryDelayMs(this.drops, this.deps.random) - now
+        : 0;
+    const wait = Math.max(floor, backoff);
     if (wait <= 0) {
       this.dial();
       return;
@@ -147,11 +174,19 @@ export class SyncDriver {
   private dial(): void {
     this.lastDial = this.deps.clock.now();
     let live = true;
+    let synced = false;
     const closeConnection = this.deps.connect((signal) => {
       if (!live || this.stopped) return;
       if (signal.type === "SYNCED") {
+        synced = true;
         this.cancelGrace?.();
         this.cancelGrace = null;
+        // Only a connection that stays up clears the backoff.
+        this.cancelStable?.();
+        this.cancelStable = this.deps.clock.setTimer(STABLE_MS, () => {
+          this.cancelStable = null;
+          this.drops = 0;
+        });
       }
       if (
         signal.type === "SOCKET_DOWN" ||
@@ -160,11 +195,21 @@ export class SyncDriver {
       ) {
         // This connection is done; the state decides whether to redial.
         live = false;
+        this.drops += 1;
+        this.lastDrop = this.deps.clock.now();
+        this.cancelStable?.();
+        this.cancelStable = null;
         this.dropConnection();
       }
-      this.dispatch(signal);
-      // Still wanted after a drop (Online → Connecting): redial, no sooner
-      // than the floor.
+      const before = this.state;
+      // A drop before the first sync is a failed attempt: Offline, backoff.
+      this.dispatch(
+        signal.type === "SOCKET_DOWN" && !synced && before.kind === "live"
+          ? { type: "GRACE_ELAPSED" }
+          : signal,
+      );
+      if (signal.type === "REFUSED" && this.state === before)
+        this.suspended = true;
       if (!live) this.settle();
     });
     this.close = () => {
