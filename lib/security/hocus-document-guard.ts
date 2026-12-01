@@ -34,6 +34,7 @@ import {
   HOCUS_SYNC_MESSAGE_TYPES,
 } from "@/lib/security/hocus-frame";
 import { repairTabsArray } from "@/lib/security/tabs-doc-repair";
+import { hasConflictingOverlap } from "@/lib/security/update-overlap";
 import { isShareNamespace } from "@/lib/sharing/share-name";
 import { SHARE_SCHEMA_FLOOR } from "@/lib/sharing/share-schema";
 import { EDITOR_FRAGMENT_NAME } from "@/lib/yjs-mark-migration";
@@ -163,6 +164,13 @@ export function referencesOwnFuture(item: Y.Item): boolean {
     id instanceof Y.ID && id.client === client && id.clock >= clock;
   return later(item.origin) || later(item.rightOrigin) || later(item.parent);
 }
+
+/**
+ * Reported for an update rewriting clocks the server already holds,
+ * integrated or pending, with another placement or content
+ * ({@link hasConflictingOverlap}).
+ */
+const OVERLAP_NAME = "#overlap";
 
 /** Reported for content stored directly in the editor fragment. */
 const ROOT_CONTENT_NAME = "#text";
@@ -457,6 +465,8 @@ export function inspectUpdate(
   };
   try {
     const { structs, ds } = Y.decodeUpdate(update);
+    if (document && hasConflictingOverlap(structs, document))
+      note(names, OVERLAP_NAME);
     const items = structs.filter(
       (struct): struct is Y.Item => struct instanceof Y.Item,
     );
