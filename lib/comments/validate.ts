@@ -71,12 +71,15 @@ export type CommentChanges = {
   unresolvedValues: number;
   /** Keys of `comments` entries the delete set newly deletes. */
   deletedKeys: string[];
+  /** Partly duplicate items placed apart from the server's struct (forged). */
+  forged: number;
 };
 
 export const emptyCommentChanges = (): CommentChanges => ({
   writes: [],
   unresolvedValues: 0,
   deletedKeys: [],
+  forged: 0,
 });
 
 /**
@@ -103,7 +106,8 @@ export function noteCommentItem(
   item: Y.Item,
   placement: Placement,
 ): void {
-  if (placement.root === COMMENTS_ROOT)
+  if (placement.forged) changes.forged += 1;
+  else if (placement.root === COMMENTS_ROOT)
     changes.writes.push({ item, placement });
   // Only an item that could still be a root map's direct value: anything
   // reached through a nesting hop (an element's attributes) never is.
@@ -308,6 +312,7 @@ export function validateCommentChanges(
   changes: CommentChanges,
   { map, tally, ds, mode, now, limits = SERVER_LIMITS }: ValidateContext,
 ): CommentVerdict {
+  if (changes.forged > 0) return refuse("forged_overlap");
   if (changes.unresolvedValues > 0) return UNRESOLVED;
   // The value each key holds after the update (the largest, when one
   // update writes a key twice), or null when the update leaves it deleted.
