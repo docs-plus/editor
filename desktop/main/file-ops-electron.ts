@@ -92,15 +92,17 @@ export const nodeFileOpsFs: FileOpsFs = {
       throw error;
     }
   },
-  async ensureDir(path) {
+  async makeDir(path) {
     try {
       await mkdir(path);
+      return true;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const stat = await lstat(path);
-      if (stat.isSymbolicLink() || !stat.isDirectory())
-        throw Object.assign(new Error("Not a folder"), { code: "ENOTDIR" });
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw error;
     }
+  },
+  async removeDir(path) {
+    await rm(path, { recursive: true, force: true });
   },
 };
 

@@ -277,12 +277,39 @@ export async function copyMarkdown(doc: Y.Doc): Promise<void> {
   await navigator.clipboard.writeText(exportMarkdownBody(doc));
 }
 
+/** The sentence a copy adds for images the library no longer has. */
+function missingNote(missingImages: number): string {
+  if (missingImages === 0) return "";
+  return missingImages === 1
+    ? " One image couldn't be found and isn't in the copy."
+    : ` ${missingImages} images couldn't be found and aren't in the copy.`;
+}
+
 /** The pill after an export; it names images the library no longer has. */
 export function exportedMessage(name: string, missingImages: number): string {
-  if (missingImages === 0) return `Exported “${name}”.`;
-  return missingImages === 1
-    ? `Exported “${name}”. One image couldn't be found and isn't in the copy.`
-    : `Exported “${name}”. ${missingImages} images couldn't be found and aren't in the copy.`;
+  return `Exported “${name}”.${missingNote(missingImages)}`;
+}
+
+/** The pill after Share… opened, when images were left out; else null. */
+export function sharedMessage(missingImages: number): string | null {
+  const note = missingNote(missingImages).trim();
+  return note || null;
+}
+
+/** "82.4 MB": megabytes with one decimal, as the pill shows sizes. */
+function megabytesOf(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, "")} MB`;
+}
+
+/**
+ * The pill when a `.tinydoc`, web page or Share… would be over the import
+ * cap with its images: how large, how much over, and what still works.
+ */
+export function tooLargeMessage(
+  title: string,
+  { bytes, limit }: { bytes: number; limit: number },
+): string {
+  return `“${title}” is too large to copy with its images: ${megabytesOf(bytes)}, ${megabytesOf(bytes - limit)} over the ${megabytesOf(limit)} limit. Export it as Markdown, or remove some images.`;
 }
 
 export type SnapshotDay = {

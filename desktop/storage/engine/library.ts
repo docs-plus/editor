@@ -986,6 +986,11 @@ export class Library {
     return assets.hasAssets(this.conn, this.host, this.assetsRoot, hexes);
   }
 
+  /** Each stored size of `hexes` (an export's total, before any read). */
+  assetSizes(hexes: readonly string[]): { hex: string; size: number }[] {
+    return assets.assetSizes(this.conn, hexes);
+  }
+
   /** One asset's bytes and type (tests, export later), or null. */
   readAsset(hex: string): { bytes: Uint8Array; mime: string } | null {
     return assets.readAsset(this.conn, this.host, this.assetsRoot, hex);
