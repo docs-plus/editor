@@ -283,6 +283,7 @@ function start(): void {
       ),
     newWindow: () => windows.create(null),
     openSettings: () => settingsWindow.open(),
+    sharing: SHARING,
   });
 
   const files = createFileOps(

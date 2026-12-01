@@ -19,7 +19,7 @@ import {
 
 type Item = MenuItemConstructorOptions;
 
-function build(platform: MenuPlatform, state: MenuState = {}) {
+function build(platform: MenuPlatform, state: MenuState = {}, sharing = false) {
   const sent: MenuIntent[] = [];
   const opened: string[] = [];
   let windows = 0;
@@ -33,6 +33,7 @@ function build(platform: MenuPlatform, state: MenuState = {}) {
     openHelp: (page) => opened.push(page),
     showAbout: () => opened.push("about"),
     openSettings: () => opened.push("settings"),
+    sharing,
   });
   return { template, sent, opened, windows: () => windows };
 }
@@ -259,6 +260,25 @@ describe("state (app.menuState)", () => {
   });
 });
 
+describe("File › Open Link… (P4.5)", () => {
+  test("shows only while live sharing is on, after Import", () => {
+    for (const platform of ["darwin", "win32", "linux"] as const) {
+      expect(byId(build(platform).template, "openLink")).toBeUndefined();
+      const file = build(platform, {}, true).template.find(
+        (item) => item.label === "File",
+      );
+      const ids = ((file?.submenu ?? []) as Item[]).map((item) => item.id);
+      expect(ids.indexOf("openLink")).toBe(ids.indexOf("import") + 1);
+    }
+  });
+
+  test("sends its intent; the window runs it", () => {
+    const menu = build("linux", {}, true);
+    click(byId(menu.template, "openLink"));
+    expect(menu.sent).toEqual(["openLink"]);
+  });
+});
+
 describe("items main runs itself", () => {
   test("New Window, Help and Report open without an intent", () => {
     const menu = build("darwin");
@@ -271,7 +291,7 @@ describe("items main runs itself", () => {
   });
 
   test("every intent the menu sends is in the contract", () => {
-    const menu = build("darwin", { hasDoc: true, canImport: true });
+    const menu = build("darwin", { hasDoc: true, canImport: true }, true);
     for (const item of flatten(menu.template)) click(item);
     for (const intent of menu.sent) expect(MENU_INTENTS).toContain(intent);
     expect(new Set(menu.sent)).toEqual(new Set(MENU_INTENTS));

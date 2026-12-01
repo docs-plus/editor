@@ -9,6 +9,31 @@ since the previous tag.
 
 ## [Unreleased]
 
+### P4.5 join a shared document on desktop
+
+#### Added
+
+- **Desktop sharing** (still off unless main runs with `TINYDOCY_SHARING=1`).
+  - **Join** (plan §5.4): a `tinydocy://open?…` link from the OS, or a
+    share link (`https://tiny.docs.plus/s/<id>#e=…`) or deep link pasted
+    into **File › Open Link…**. Main parses it (only this build's server,
+    a whole link, a known fragment), asks "Join this live document?" in
+    a native dialog, checks the share with the server using a token
+    derived from the link's secret, seals the secret, and opens a new
+    document that syncs. A view link, or a share made view-only, joins
+    view-only. A link to a share this library already holds opens that
+    document without asking, offline too. Refused links and failed joins
+    are explained in the same dialog; nothing is created.
+  - A joined document starts as **Joining** and is never seeded with a
+    title of its own before its first sync.
+- **Tests:** the link parser, the service join against the real share
+  API (secrets sealed, never logged or sent), the handler flow
+  (confirm, Cancel, already here, refusals, rate limit), the first-sync
+  gate in `local-session`, the File menu item, and an Electron spec
+  joining from Open Link… and from `tinydocy://`.
+
+**Deploy:** none (desktop only, off by default).
+
 ### P4.4c Trash prompts and forks for live documents
 
 #### Added

@@ -64,6 +64,7 @@ import { isMac } from "@/lib/shortcuts";
 import { DesktopTitlebar } from "./desktop-titlebar";
 import type { ImportProblem } from "./file-actions";
 import type { OpenOutcome } from "./restore-version";
+import type { OpenLinkDialog as OpenLinkDialogType } from "./share/open-link-dialog";
 import { ShareControl } from "./share/share-control";
 import { useLiveShare } from "./share/use-live-share";
 import {
@@ -541,6 +542,7 @@ function useNativeMenu(
     newDocument(): void;
     quickOpen(): void;
     importFiles(): void;
+    openLink(): void;
     toggleSidebar(): void;
   },
 ): void {
@@ -554,6 +556,7 @@ function useNativeMenu(
         newDocument: () => latest.current.newDocument(),
         quickOpen: () => latest.current.quickOpen(),
         importFiles: () => latest.current.importFiles(),
+        openLink: () => latest.current.openLink(),
         toggleSidebar: () => latest.current.toggleSidebar(),
       }),
     );
@@ -642,6 +645,16 @@ function ShellLayout({
     (id) => actions.open(id),
   );
   const platform = chrome?.platform ?? null;
+  // File › Open Link… (P4.5): its dialog loads on first use.
+  const [OpenLink, setOpenLink] = useState<typeof OpenLinkDialogType | null>(
+    null,
+  );
+  const openLink = useCallback(() => {
+    if (!bridge) return;
+    void import("./share/open-link-dialog").then((module) =>
+      setOpenLink(() => module.OpenLinkDialog),
+    );
+  }, [bridge]);
 
   useEffect(() => {
     if (platform) document.title = windowTitle(title, platform);
@@ -660,6 +673,7 @@ function ShellLayout({
           ? view.place.id
           : null,
       ),
+    openLink,
     toggleSidebar,
   });
 
@@ -705,6 +719,13 @@ function ShellLayout({
           sidebarShown={showSidebar}
           onToggleSidebar={toggleSidebar}
           trailing={<ShareControl live={live} title={title} />}
+        />
+      ) : null}
+      {OpenLink && bridge ? (
+        <OpenLink
+          bridge={bridge}
+          onOpen={(id) => actions.open(id)}
+          onClose={() => setOpenLink(null)}
         />
       ) : null}
       {!titlebar && live.enabled ? (

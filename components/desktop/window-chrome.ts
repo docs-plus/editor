@@ -57,6 +57,8 @@ export interface ShellIntents {
   quickOpen(): void;
   /** File › Import… (P2.8b's picker, into the folder on screen). */
   importFiles(): void;
+  /** File › Open Link… (P4.5): join a shared document from a pasted link. */
+  openLink(): void;
   toggleSidebar(): void;
 }
 
@@ -159,6 +161,9 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
       break;
     case "import":
       shell.importFiles();
+      break;
+    case "openLink":
+      shell.openLink();
       break;
     case "edit.undo":
       runHistory("undo");
