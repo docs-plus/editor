@@ -687,7 +687,8 @@
   }
 }
 
-/* =====================
+/* ==============
+
      STORAGE AND INSTALL ON PHONES (phones and tablets §3.2, §3.3, §7,
      M23): the iOS first-run choice card, the install steps, the Android
      Install row and the in-app browser banner.
@@ -721,7 +722,7 @@
 .lwp-install button,
 .lwp-install-row button,
 .lwp-inapp button,
-.lw-first-run .lw-actions button {
+.lw-first-run .lw-actions > * {
   min-height: 44px;
 }
 
@@ -788,4 +789,10 @@
 /* The first run sits near the top on a phone, under the header. */
 .lw-shell[data-phone] .lw-first-run {
   margin-block-start: 24px;
+}
+
+/* Arrows point the way the reading goes: mirrored right to left, as the
+   tree's chevrons are (`library.css`). */
+[dir="rtl"] .lwp-flip {
+  transform: scaleX(-1);
 }
