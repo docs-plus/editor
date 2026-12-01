@@ -67,6 +67,11 @@ const UI_PAYLOADS: Record<string, string | null> = {
     spellcheck: last("no"),
     smartQuotes: last(0),
   }),
+  // C10: the chip colour, no attribute for Blue (the default).
+  "chip colour teal": ui({ chipColor: last("teal") }),
+  "chip colour neutral": ui({ chipColor: last("neutral") }),
+  "chip colour blue": ui({ chipColor: last("blue") }),
+  "chip colour invalid": ui({ chipColor: last("purple") }),
   "other version": ui({ page: last({ style: "default", size: 32 }) }, 2),
   "not json": "{nope",
   "array slots": JSON.stringify({ v: 1, slots: [] }),
