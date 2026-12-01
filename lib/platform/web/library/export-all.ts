@@ -34,6 +34,7 @@ import {
   createZipWriter,
   ZIP_IMPORT_LIMITS,
   type ZipSink,
+  type ZipWriter,
 } from "@/lib/archive/zip";
 import { isAssetMime } from "@/lib/assets/limits";
 import type { MarkdownExportMeta } from "@/lib/headless/markdown-export";
@@ -247,10 +248,37 @@ async function markExported(
  * `AbortError` when `signal` aborts (the sink is aborted, nothing is
  * recorded), or with the sink's or the library's error.
  */
-export async function exportAll(
-  options: ExportAllOptions,
+export function exportAll(options: ExportAllOptions): Promise<ExportResult> {
+  const { sink, ...rest } = options;
+  return writeBackup({
+    ...rest,
+    open: () => createZipWriter(sink),
+    changedSince: null,
+    oneArchive: true,
+  });
+}
+
+export type WriteBackupOptions = Omit<ExportAllOptions, "sink"> & {
+  /** Where the files go: a zip, or the backup folder's files (W8). */
+  open: () => Promise<ZipWriter> | ZipWriter;
+  /**
+   * Writes only documents modified after this (the backup folder's last
+   * mirror, §6.3); `library.json` and the images are always offered.
+   * Null writes every document and records a full export.
+   */
+  changedSince: number | null;
+  /** Refuse a library too big for one archive the import reads back. */
+  oneArchive: boolean;
+};
+
+/**
+ * The backup's files in the §6.1 layout, through any `ZipWriter`: Export
+ * all's zip, or the backup folder's mirror (`backup-folder.ts`).
+ */
+export async function writeBackup(
+  options: WriteBackupOptions,
 ): Promise<ExportResult> {
-  const { library, sink, signal } = options;
+  const { library, signal, changedSince } = options;
   const now = options.now ?? Date.now;
   const render = options.render ?? renderStoredBody;
   if (signal?.aborted) throw abortError();
@@ -271,9 +299,9 @@ export async function exportAll(
     }),
   );
   const tags = tagNamesByDoc(stores);
-  assertFitsOneArchive(stores);
+  if (options.oneArchive) assertFitsOneArchive(stores);
 
-  const writer = await createZipWriter(sink);
+  const writer = await options.open();
   const result: ExportResult = {
     exported: 0,
     markdownFailed: 0,
@@ -289,6 +317,7 @@ export async function exportAll(
     await writer.add(LIBRARY_JSON_NAME, new TextEncoder().encode(json));
     for (const doc of stores.docs) {
       if (signal?.aborted) throw abortError();
+      if (changedSince !== null && doc.modified_at <= changedSince) continue;
       options.onProgress?.({ done: result.exported, total });
       const target = files.get(doc.id) as DocumentFiles;
       let state = await readStoredState(library, doc.id);
@@ -354,6 +383,8 @@ export async function exportAll(
     await writer.abort(error);
     throw error;
   }
+  // A mirror of changed documents is not a full backup: nothing to note.
+  if (changedSince !== null) return result;
   // The zip is saved: a library that can't record it (storage full) says
   // so in the result, never as a failed export.
   try {
