@@ -1061,7 +1061,12 @@ alone, after inline HTML (the worker answers `main` and the main thread
 parses it) and several through one run. Inline HTML is timed in Chromium
 instead (`markdown-paste-size.spec.ts`): happy-dom's `DOMParser` is
 several times slower than a browser's, so a Bun budget would not say
-what a paste costs.
+what a paste costs. The "admitted just under the runs cap" cases do the
+same for `MARKDOWN_PASTE_MAX_RUNS` (inline runs plus blank lines): short
+paragraphs, quotes, loose list and task items, email paragraphs and bare
+blank lines, each grown to the largest text that still converts, timed.
+Past the cap their blank lines decline them before the block pass, which
+`markdown-parse.test.ts` checks by counting lexers.
 
 ## Clipboard fixtures (text style paste)
 

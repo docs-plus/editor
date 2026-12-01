@@ -9,6 +9,17 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Markdown paste: decline on blank lines first
+
+#### Changed
+
+- **Markdown paste:** text with more than 4,000 blank lines
+  (`MARKDOWN_PASTE_MAX_RUNS`, which counts them with the inline runs) is
+  now declined before the block pass instead of after it. The decision
+  is unchanged; 64 KiB of short paragraphs, quotes or loose list items
+  is declined in under 1 ms instead of 30–90 ms, which used most of the
+  paste's 100 ms test budget.
+
 ### Links to This Document (LK4, part 4)
 
 #### Added

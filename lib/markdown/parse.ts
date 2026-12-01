@@ -509,12 +509,17 @@ export function markdownPasteSlice(
   if (!hasMarkdownSyntax(text)) return null;
   let fragment: Fragment;
   try {
+    // Blank lines count towards the runs cap on their own, so past it the
+    // text is declined before the block pass, which on 64 KiB of short
+    // paragraphs takes most of the paste's time budget.
+    const blanks = blankLines(text);
+    if (blanks > MARKDOWN_PASTE_MAX_RUNS) return null;
     if (maxNestingDepth(text) > MARKDOWN_PASTE_MAX_DEPTH) return null;
     if (tableCellWork(text) > MARKDOWN_PASTE_MAX_TABLE_CELLS) return null;
     const { tokens, runs } = lexBlocks(parser, text);
     // Text that would keep the parser busy pastes as plain text instead.
     if (
-      runs.length + blankLines(text) > MARKDOWN_PASTE_MAX_RUNS ||
+      runs.length + blanks > MARKDOWN_PASTE_MAX_RUNS ||
       runsCost(runs) > MARKDOWN_PASTE_MAX_COST
     )
       return null;
