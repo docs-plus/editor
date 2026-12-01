@@ -9,6 +9,37 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Comments P4.2f-1: root allowlist per document kind (log only)
+
+#### Added
+
+- **Root allowlist** (comments design §7.1–§7.2): Hocus checks every update
+  against the roots its document kind writes (tab lists `tabs` and `meta`;
+  sandbox documents and the Playground `default`; shares `default` and
+  `comments`), for inserted items (nested ones too, through the update or
+  the server's copy) and for items its delete set newly deletes. It runs in
+  the same decode as the schema-name check; a unit benchmark measures about
+  1–2 µs per keystroke update on a 2,000-block document.
+- **`HOCUS_ROOT_ALLOWLIST`** (`log` by default): `log` applies such updates
+  and logs `ws_root_rejected` (`enforced: false`) once per document per
+  minute; `on` refuses them with `schema_rejected` (4422); `off` skips the
+  check. Stored documents keep stray roots; only new writes are refused.
+- **`scripts/audit-doc-roots.ts`**: a read-only audit of the roots stored
+  documents hold, per kind, listing the documents outside the allowlist
+  (exit 2) or confirming none are (exit 0). It opens the database
+  read-only and `immutable`, never writes, and refuses a file whose `-wal`
+  holds unmerged pages.
+
+#### Deploy
+
+- Nothing changes on deploy: the allowlist only logs. Operator: run
+  `bun scripts/audit-doc-roots.ts` against a copy of the production DB
+  before enabling (`sqlite3 db.sqlite ".backup /tmp/audit.sqlite"`, then
+  `bun scripts/audit-doc-roots.ts /tmp/audit.sqlite`). If it exits 0 and
+  no `ws_root_rejected` line from an ordinary client shows up in the logs,
+  set `HOCUS_ROOT_ALLOWLIST: "on"` for `editor-hocus` in
+  `ecosystem.config.cjs` and restart with `--update-env`.
+
 ### Phones M27: tablets with a trackpad or hardware keyboard (dark)
 
 #### Added
