@@ -256,7 +256,8 @@ async function captureRowMenus(
  * Every surface's strings: the page itself, the tab strip and the outline,
  * each row menu, popover and submenu at a wide and a narrow width (where
  * the collapse ladder's menus show), the palette, the "/" menu, the
- * selection bubble and the find bar.
+ * selection bubble, the find bar, the filter bar, Recently closed and, on
+ * /privacy, the analytics choice.
  */
 export async function captureSurfaces(
   page: Page,
@@ -310,6 +311,22 @@ export async function captureSurfaces(
   await settle(page);
   out.find = await collectStable(page, '[role="search"]');
   await closePopups(page);
+
+  const editor = new EditorPage(page);
+  await editor.openFilter();
+  await settle(page);
+  out.filter = await collectStable(page, '[role="search"]');
+  await closePopups(page);
+
+  await page.locator(".tab-bar-recently-closed").click();
+  await expect(page.locator('[role="menu"]')).toBeVisible();
+  out.recentlyClosed = await collectStable(page, '[role="menu"]');
+  await closePopups(page);
+
+  // Last: it leaves the editor. The consent control lives on /privacy.
+  await page.goto("/privacy");
+  await expect(page.locator("[data-analytics-choice]")).toBeVisible();
+  out.consent = await collectStable(page, "[data-analytics-choice]");
 
   return out;
 }

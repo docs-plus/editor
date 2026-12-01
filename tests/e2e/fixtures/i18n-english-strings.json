@@ -1305,5 +1305,19 @@
     "title:Previous match (⇧⌘G)",
     "title:Replace",
     "title:Whole word"
-  ]
+  ],
+  "filter": [
+    "aria-label:0 of 0 sections match",
+    "aria-label:Close filter",
+    "aria-label:Document filter",
+    "aria-label:Filter term",
+    "placeholder:Find in document..."
+  ],
+  "recentlyClosed": [
+    "aria-label:Recently closed",
+    "text:Closed tabs are kept for 7 days. Anyone using this sandbox can see and restore them.",
+    "text:Nothing closed recently",
+    "text:Recently closed"
+  ],
+  "consent": ["text:Analytics is not enabled on this deployment."]
 }
