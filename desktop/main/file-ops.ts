@@ -52,7 +52,11 @@ export const IMPORT_EXTENSIONS = [
   "webp",
 ] as const;
 
-/** A job lives this long, then its files can't be read or committed. */
+/**
+ * A job lives this long after its last read or commit (review of #359:
+ * a long import must not run out), then its files can't be read or
+ * committed.
+ */
 export const IMPORT_JOB_TTL_MS = 10 * 60 * 1000;
 /** Jobs per window; the oldest goes first. */
 export const MAX_JOBS_PER_WINDOW = 8;
@@ -151,6 +155,8 @@ type Job = {
   windowId: number;
   label: string | null;
   createdAt: number;
+  /** The last read or commit; the job expires `IMPORT_JOB_TTL_MS` after it. */
+  usedAt: number;
   entries: JobEntry[];
 };
 
@@ -212,7 +218,7 @@ export function createFileOps(deps: FileOpsDeps) {
   const sweep = () => {
     const now = deps.now();
     for (const [id, job] of jobs)
-      if (now - job.createdAt > IMPORT_JOB_TTL_MS) jobs.delete(id);
+      if (now - job.usedAt > IMPORT_JOB_TTL_MS) jobs.delete(id);
   };
 
   const describe = async (path: string): Promise<JobEntry> => {
@@ -266,6 +272,7 @@ export function createFileOps(deps: FileOpsDeps) {
       windowId,
       label: null,
       createdAt: deps.now(),
+      usedAt: deps.now(),
       entries,
     };
     jobs.set(job.id, job);
@@ -299,7 +306,10 @@ export function createFileOps(deps: FileOpsDeps) {
     const job = jobs.get(jobId);
     if (!job || job.windowId !== windowId) return null;
     const entry = job.entries[index];
-    return entry && entry.refused === null && !entry.committed ? entry : null;
+    if (!entry || entry.refused !== null || entry.committed) return null;
+    // Every read and commit goes through here: the job lives on.
+    job.usedAt = deps.now();
+    return entry;
   };
 
   const forward = async <T>(run: () => Promise<T>): Promise<IpcResult<T>> => {

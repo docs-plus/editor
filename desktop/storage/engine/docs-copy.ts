@@ -281,7 +281,9 @@ export function importDoc(
         schema: input.schema,
         lineage,
         linkKey,
-        openedAt: now,
+        // Never opened yet: a large import doesn't flood Recent (review
+        // of #359). Opening it stamps the time.
+        openedAt: null,
       },
       now,
     );

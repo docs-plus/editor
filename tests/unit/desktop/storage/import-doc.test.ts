@@ -75,6 +75,10 @@ describe("importDoc", () => {
       }),
       state("Notes"),
     );
+    // Not opened by importing it: Recent lists only what was opened.
+    expect(
+      library.sidebar().docs.find((item) => item.id === created.id)?.openedAt,
+    ).toBeNull();
     const loaded = library.load(created.id, "w1");
     const doc = new Y.Doc();
     for (const update of [loaded.snapshot, ...loaded.updates])

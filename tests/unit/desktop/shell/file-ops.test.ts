@@ -333,6 +333,27 @@ describe("import jobs", () => {
     ).toMatchObject({ ok: false, error: { code: "forbidden" } });
   });
 
+  test("a job lives on while it is used: each read restarts its time", async () => {
+    const env = setup({
+      files: {
+        "/docs/a.md": { bytes: new TextEncoder().encode("# A") },
+        "/docs/b.md": { bytes: new TextEncoder().encode("# B") },
+      },
+    });
+    const { jobId } = await pickJob(env);
+    const read = (index: number) =>
+      env.handlers["import.read"](A, { jobId, index });
+    env.advance(IMPORT_JOB_TTL_MS - 1000);
+    expect(await read(0)).toMatchObject({ ok: true });
+    env.advance(IMPORT_JOB_TTL_MS - 1000);
+    expect(await read(1)).toMatchObject({ ok: true });
+    env.advance(IMPORT_JOB_TTL_MS + 1);
+    expect(await read(0)).toMatchObject({
+      ok: false,
+      error: { code: "forbidden" },
+    });
+  });
+
   test("a job expires", async () => {
     const env = setup();
     const { jobId } = await pickJob(env);
