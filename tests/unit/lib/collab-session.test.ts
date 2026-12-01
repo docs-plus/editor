@@ -47,7 +47,11 @@ const {
   releaseCollabSession,
   SCHEMA_REJECTED_REASON,
   subscribeUnsyncedChanges,
+  UPDATE_OVERLAP_REASON,
 } = await import("@/lib/collab-session");
+const { RETRYABLE_STABLE_MS, RETRYABLE_TRIES } = await import(
+  "@/lib/sync/retryable-refusals"
+);
 
 const unique = () => `doc-${crypto.randomUUID()}`;
 
@@ -96,6 +100,65 @@ describe("collab sessions", () => {
     provider.emit("close", { event: { reason: DOCUMENT_TOO_LARGE_REASON } });
     expect(provider.detach).toHaveBeenCalledOnce();
     expect(session.rejectedReason).toBe(DOCUMENT_TOO_LARGE_REASON);
+  });
+});
+
+describe("retryable refusals (update_overlap)", () => {
+  const overlap = (provider: FakeProvider) =>
+    provider.emit("close", { event: { reason: UPDATE_OVERLAP_REASON } });
+
+  it("rejoins after a backoff: an honest client recovers in one retry", () => {
+    vi.useFakeTimers();
+    const session = acquireCollabSession(unique());
+    const provider = created[0] as FakeProvider;
+    const attached = provider.attach.mock.calls.length;
+    session.doc.getText("t").insert(0, "typed");
+    overlap(provider);
+    expect(provider.detach).toHaveBeenCalledOnce();
+    expect(provider.attach).toHaveBeenCalledTimes(attached);
+    vi.advanceTimersByTime(2_000);
+    // Attached again: it authenticates and its sync step 2 goes out.
+    expect(provider.attach).toHaveBeenCalledTimes(attached + 1);
+    provider.emit("synced", {});
+    expect(session.rejectedReason).toBeNull();
+    // Still dirty until the server acknowledges: nothing is dropped.
+    expect(hasUnsyncedCollabChanges()).toBe(true);
+  });
+
+  it("pauses a client that keeps being refused after five tries", () => {
+    vi.useFakeTimers();
+    const session = acquireCollabSession(unique());
+    const provider = created[0] as FakeProvider;
+    const attached = provider.attach.mock.calls.length;
+    for (let tries = 1; tries <= RETRYABLE_TRIES; tries++) {
+      overlap(provider);
+      vi.advanceTimersByTime(30_000);
+      expect(provider.attach).toHaveBeenCalledTimes(attached + tries);
+      // The refusal comes right after each sync: tries still count.
+      provider.emit("synced", {});
+    }
+    overlap(provider);
+    vi.advanceTimersByTime(60_000);
+    expect(provider.attach).toHaveBeenCalledTimes(attached + RETRYABLE_TRIES);
+    expect(session.rejectedReason).toBe(UPDATE_OVERLAP_REASON);
+    // Paused: later closes change nothing.
+    overlap(provider);
+    expect(provider.detach).toHaveBeenCalledTimes(RETRYABLE_TRIES + 1);
+  });
+
+  it("starts the count over after a stable stretch", () => {
+    vi.useFakeTimers();
+    const session = acquireCollabSession(unique());
+    const provider = created[0] as FakeProvider;
+    for (let round = 0; round < 3; round++)
+      for (let tries = 1; tries <= RETRYABLE_TRIES; tries++) {
+        overlap(provider);
+        vi.advanceTimersByTime(30_000);
+        provider.emit("synced", {});
+        if (tries === RETRYABLE_TRIES)
+          vi.advanceTimersByTime(RETRYABLE_STABLE_MS);
+      }
+    expect(session.rejectedReason).toBeNull();
   });
 });
 

@@ -109,7 +109,7 @@ describe("updates overlapping pending structs", () => {
       ]) {
         const { server, send } = await guardedServer();
         expect(await send(first)).toBe("ok");
-        expect(await send(second)).toBe("schema_rejected");
+        expect(await send(second)).toBe("update_overlap");
         expect(compareFreshClient(server)).toBe("same");
         const fresh = new Y.Doc();
         Y.applyUpdate(fresh, Y.encodeStateAsUpdate(server));
@@ -148,7 +148,7 @@ describe("updates overlapping pending structs", () => {
         ]);
         const [first, second] = order === "pending first" ? [A, B] : [B, A];
         expect(await send(first)).toBe("ok");
-        expect(await send(second)).toBe("schema_rejected");
+        expect(await send(second)).toBe("update_overlap");
         const fresh = new Y.Doc();
         Y.applyUpdate(fresh, Y.encodeStateAsUpdate(server));
         expect(fresh.getMap("comments").get("k")).toBe("alice");
@@ -191,7 +191,7 @@ describe("updates overlapping pending structs", () => {
           ],
         },
       ]);
-      expect(await send(repeat)).toBe("schema_rejected");
+      expect(await send(repeat)).toBe("update_overlap");
       // Past the collected clocks, anchored elsewhere: the remainder would
       // integrate next to a collected struct.
       const remainder = encodeUpdate([
@@ -201,13 +201,14 @@ describe("updates overlapping pending structs", () => {
           structs: [
             {
               kind: "item",
-              parent: "default",
-              content: { k: "string", s: "zz" },
+              parent: "comments",
+              parentSub: "x",
+              content: { k: "any", vals: [1, 2] },
             },
           ],
         },
       ]);
-      expect(await send(remainder)).toBe("schema_rejected");
+      expect(await send(remainder)).toBe("update_overlap");
       expect(compareFreshClient(server)).toBe("same");
     } finally {
       restore();
@@ -237,8 +238,8 @@ const paragraphText = (doc: Y.Doc) =>
   (doc.getXmlFragment("default").get(1) as Y.XmlElement).get(0) as Y.XmlText;
 
 /**
- * Re-sends of clocks the server collected since: a refusal here would stop
- * the client's sync until it reloads (`schema_rejected`), so they must pass.
+ * Re-sends of clocks the server collected since. A refusal is retryable
+ * (`update_overlap`), but a full repeat must pass outright.
  */
 describe("honest re-sends over collected clocks", () => {
   for (const order of ["typed, then deleted", "deleted, then typed"])
@@ -266,7 +267,7 @@ describe("honest re-sends over collected clocks", () => {
       }
     });
 
-  it("pass when the re-send runs past the collected clocks", async () => {
+  it("retry once when the re-send runs past the collected clocks", async () => {
     const restore = quiet();
     try {
       const base = fuzzBase();
@@ -284,7 +285,14 @@ describe("honest re-sends over collected clocks", () => {
           captured(alice, () => alice.getXmlFragment("default").delete(1, 1)),
         ),
       ).toBe("ok");
-      expect(await send(Y.encodeStateAsUpdate(bob, vector))).toBe("ok");
+      // "QR" is one struct: past the collected "Q", it can't be checked.
+      expect(await send(Y.encodeStateAsUpdate(bob, vector))).toBe(
+        "update_overlap",
+      );
+      // The retry's sync step 2 diffs against the server's new vector.
+      expect(
+        await send(Y.encodeStateAsUpdate(bob, Y.encodeStateVector(server))),
+      ).toBe("ok");
       expect(compareFreshClient(server)).toBe("same");
     } finally {
       restore();

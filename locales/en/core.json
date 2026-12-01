@@ -105,6 +105,7 @@
   "core.notice.deleted": "This document was deleted. You're seeing your device's last copy; copy what you need into a new tab.",
   "core.notice.offline": "You've made a lot of changes offline. Editing resumes when you're back online; nothing is lost.",
   "core.notice.outdated": "A newer TinyDocy is available. Reload to keep editing; your changes on this device are kept.",
+  "core.notice.overlap": "The server kept turning down this document's latest changes, so syncing paused. Your changes on this device are kept; reload to try again.",
   "core.notice.readOnly": "New changes to this document can't be saved.",
   "core.notice.rejected": "The server didn't accept this document's latest changes. Your changes on this device are kept.",
   "core.notice.reload": "Reload",

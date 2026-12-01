@@ -84,6 +84,10 @@ export const SHARE_REFUSED_COPY: Readonly<Record<string, string>> = {
   other: "The server didn't open this document.",
 };
 
+/** A retryable refusal still there after its retries (share-doc-session). */
+export const SHARE_PAUSED_COPY =
+  "The server keeps turning down a change, so syncing is paused. Your edits stay on this page until you retry.";
+
 /** The status line under the header, or null when live. */
 export function shareStatusCopy(
   connection: ShareConnection,
@@ -100,6 +104,8 @@ export function shareStatusCopy(
       return "This page is out of date. Reload to keep editing.";
     case "refused":
       return SHARE_REFUSED_COPY[connection.reason] ?? SHARE_REFUSED_COPY.other;
+    case "paused":
+      return SHARE_PAUSED_COPY;
     case "live":
       return connection.readOnly && role === "edit"
         ? "Editing was turned off for everyone. You can still read it."
@@ -121,9 +127,11 @@ type Phase =
 function ShareBar({
   link,
   connection,
+  onRetry,
 }: {
   link: JoinLink;
   connection: ShareConnection;
+  onRetry?: () => void;
 }) {
   const readOnly =
     link.role === "view" || (connection.kind === "live" && connection.readOnly);
@@ -142,6 +150,14 @@ function ShareBar({
       {status && (
         <p className="share-bar-status" role="status">
           {status}
+          {connection.kind === "paused" && onRetry && (
+            <>
+              {" "}
+              <button type="button" className="share-report" onClick={onRetry}>
+                Retry
+              </button>
+            </>
+          )}
         </p>
       )}
     </header>
@@ -170,7 +186,7 @@ function LiveShare({
     connection.kind === "refused";
   return (
     <div className="app-shell share-view">
-      <ShareBar link={link} connection={connection} />
+      <ShareBar link={link} connection={connection} onRetry={share.retry} />
       <PageFrame>
         {({ readOnly, outlineOverlay }) => (
           <ShareDocumentEditor

@@ -15,6 +15,7 @@ import {
   type DocReadOnlyReason,
   healthWarns,
   type SyncState,
+  TRANSIENT_RETRY_TRIES,
 } from "@/lib/sync/doc-sync-state";
 
 export type ChipIcon =
@@ -248,6 +249,21 @@ function presentPaused(
         "This document has more comments than the server allows. Your changes are kept on this computer and aren't syncing. Delete some comments, then choose Retry.",
         ["show_comments", "retry"],
       );
+    case "transient":
+      // Retries on its own a few times (doc-sync-state), then waits.
+      return sync.attempt <= TRANSIENT_RETRY_TRIES
+        ? view(
+            "paused",
+            "Paused",
+            "Sync paused: the server turned down a change for now. We'll try again shortly.",
+            ["try_now"],
+          )
+        : view(
+            "paused",
+            "Paused",
+            "Sync paused: the server keeps turning down a change. Your changes are saved here. Choose Retry to try again.",
+            ["retry"],
+          );
   }
 }
 

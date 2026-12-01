@@ -26,22 +26,26 @@ since the previous tag.
   - In the editor fragment that is loose text, which y-tiptap can't
     convert, so new visitors couldn't open the document. The same works
     the other way round (B first, then A).
-- **The guard** now refuses, with `schema_rejected`, a struct that
-  rewrites clocks the server already holds for its client, integrated or
-  pending, with another placement or (pending) other content.
-  - Over a collected (GC) clock, an item passes only when every id it
-    references is held and it either repeats held clocks only or is
-    anchored on a collected struct itself (Yjs skips it, or collects it
-    whole).
-  - Honest clients repeat the same item chain when they re-send: a
-    reconnect while the server holds their update pending, a live update
-    racing their sync step 2 (also when a concurrent delete collected
-    what they re-send), merged offline updates, clients resyncing after a
-    restart that lost updates. Those still pass, content deleted since
-    included.
-  - `schema_rejected` stops a client's sync until it reloads. The one
-    honest case still refused needs a restart that lost updates: a
-    collected run re-sent over a struct the server holds pending.
+- **The guard** now refuses a struct that rewrites clocks the server
+  already holds for its client, integrated or pending, with another
+  placement or (pending) other content. Over a collected (GC) clock, only
+  a full repeat whose every referenced id is held passes (Yjs skips it).
+  - **A new close, `update_overlap` (4423), retryable** (unlike
+    `schema_rejected`, which stops sync): every client rejoins after 2 s
+    doubling to 30 s, at most five times in a row (counted across syncs
+    until 30 s synced without one), then pauses. The sandbox and library
+    show a notice with Reload; the `/s/` view shows Paused with Retry;
+    desktop pauses as `transient` with Try now, then Retry.
+  - Honest clients hit it only when their sync step 2, diffed against an
+    older state vector, races a change to the same clocks (a
+    collaborator's delete collected what they typed). The retry diffs
+    against the server's new state, so they recover in one reconnect; a
+    client that keeps sending an overlap runs out of tries. A schema
+    violation in the same update still closes with `schema_rejected`.
+  - Re-sends that repeat the same item chain pass outright: a reconnect
+    while the server holds the update pending, a live update racing sync
+    step 2, merged offline updates, clients resyncing after a restart
+    that lost updates, content deleted since included.
   - **Cost:** one state lookup per struct. The pending structs are
     decoded only while some are held, once per change.
 - **`scripts/audit-document-loads.ts`** also converts every editor
@@ -50,9 +54,13 @@ since the previous tag.
   sweep already deletes those when the document next loads; restore
   anything else it lists from an older backup.
 - **Tests:** both orders, the map key, the collected clock, honest
-  re-sends (a restart that lost an update, a sync race), and a fuzz in
-  which a fresh client loading `encodeStateAsUpdate(live)` must match
-  the live document over 1,500 random update sequences.
+  re-sends with real `Y.Doc` clients (a restart that lost an update, a
+  sync race, sync step 2 racing a delete in both orders, two clients
+  resyncing after a restart, a re-send past collected clocks that
+  recovers on its retry), the clients' retries and their cap (sandbox,
+  share view, desktop reducer), and a fuzz in which a fresh client loading
+  `encodeStateAsUpdate(live)` must match the live document over 1,500
+  random update sequences.
 
 #### Deploy
 

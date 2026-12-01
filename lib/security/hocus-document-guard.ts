@@ -51,6 +51,17 @@ export const SCHEMA_REJECTED = {
   reason: "schema_rejected",
 } as const;
 
+/**
+ * Close for an update rewriting clocks the server holds with another
+ * placement or content (`update-overlap.ts`). Retryable, unlike
+ * `schema_rejected`: an honest client hits it only in a race with its own
+ * sync step 2, and its retry diffs against the server's new state.
+ */
+export const UPDATE_OVERLAP = {
+  code: 4423,
+  reason: "update_overlap",
+} as const;
+
 const MAX_LOGGED_NAME_LENGTH = 40;
 
 type DocumentGuardOptions = {
@@ -164,13 +175,6 @@ export function referencesOwnFuture(item: Y.Item): boolean {
     id instanceof Y.ID && id.client === client && id.clock >= clock;
   return later(item.origin) || later(item.rightOrigin) || later(item.parent);
 }
-
-/**
- * Reported for an update rewriting clocks the server already holds,
- * integrated or pending, with another placement or content
- * ({@link hasConflictingOverlap}).
- */
-const OVERLAP_NAME = "#overlap";
 
 /** Reported for content stored directly in the editor fragment. */
 const ROOT_CONTENT_NAME = "#text";
@@ -400,6 +404,12 @@ export type UpdateInspection = {
    * decides by its mode).
    */
   roots: string[] | null;
+  /**
+   * The update rewrites clocks the server holds, integrated or pending,
+   * with another placement or content ({@link hasConflictingOverlap});
+   * checked only with `document`.
+   */
+  overlap: boolean;
 };
 
 export type InspectOptions = {
@@ -454,6 +464,7 @@ export function inspectUpdate(
     return roots.length < limit;
   };
   let rootsFailed = false;
+  let overlap = false;
   /** The root half, apart from the names: a throw only marks it failed. */
   const checkRoots = (check: () => void) => {
     if (!allowedRoots || rootsFailed) return;
@@ -465,8 +476,7 @@ export function inspectUpdate(
   };
   try {
     const { structs, ds } = Y.decodeUpdate(update);
-    if (document && hasConflictingOverlap(structs, document))
-      note(names, OVERLAP_NAME);
+    overlap = document ? hasConflictingOverlap(structs, document) : false;
     const items = structs.filter(
       (struct): struct is Y.Item => struct instanceof Y.Item,
     );
@@ -507,7 +517,7 @@ export function inspectUpdate(
   } catch {
     return null;
   }
-  return { names, roots: rootsFailed ? null : roots };
+  return { names, roots: rootsFailed ? null : roots, overlap };
 }
 
 /**
@@ -719,6 +729,7 @@ export class DocumentGuard implements Extension {
     if (found === null || found.names.length > 0) {
       this.refuseSchema(requestHeaders, documentName, found?.names ?? null);
     }
+    if (found.overlap) this.refuseOverlap(requestHeaders, documentName);
     if (found.roots === null || found.roots.length > 0)
       this.refuseRoots(requestHeaders, documentName, found.roots, mode);
   }
@@ -752,6 +763,18 @@ export class DocumentGuard implements Extension {
       enforced: true,
     });
     throw SCHEMA_REJECTED;
+  }
+
+  /** Closes with `update_overlap` (retryable): see {@link UPDATE_OVERLAP}. */
+  private refuseOverlap(
+    requestHeaders: beforeHandleMessagePayload["requestHeaders"],
+    documentName: string,
+  ): never {
+    logAbuseEvent("ws_update_overlap", {
+      ip: getPinnedClientIp(requestHeaders),
+      documentName,
+    });
+    throw UPDATE_OVERLAP;
   }
 
   /** Closes with `schema_rejected`; undecodable input logs `names: []`. */
