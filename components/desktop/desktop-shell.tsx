@@ -1262,6 +1262,7 @@ function ShellLayout({
     bridge,
     session,
     view.kind === "doc" ? view.id : null,
+    (id) => actions.open(id),
   );
   const showingTemplate = view.kind === "doc" && templateIds.has(view.id);
   const platform = chrome?.platform ?? null;

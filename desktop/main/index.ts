@@ -424,6 +424,27 @@ function start(): void {
         parentOf: (windowId) => windows.get(windowId) ?? null,
         forget: (windowId) => handlers.forgetWindow(windowId),
       }),
+      askPrompt: async (windowId, prompt) => {
+        const parent = windows.get(windowId);
+        const options = {
+          type: "question" as const,
+          message: prompt.message,
+          detail: prompt.detail,
+          buttons: prompt.buttons,
+          defaultId: prompt.defaultId ?? prompt.buttons.length - 1,
+          cancelId: prompt.buttons.length - 1,
+          noLink: true,
+        };
+        const answer = parent
+          ? await dialog.showMessageBox(parent, options)
+          : await dialog.showMessageBox(options);
+        return answer.response;
+      },
+      notifyStopped: (docId) => {
+        const holder = registry.holder(docId);
+        if (holder !== undefined)
+          windows.get(holder)?.webContents.send("share.stopped", { docId });
+      },
       log: (event, fields) => diagnostics.log(event, fields),
     }),
   };
@@ -433,6 +454,8 @@ function start(): void {
     remoteImages: remoteImageGrants,
     exemptAuthority: testHooks?.remoteImagesAllowHost,
     sharing,
+    beforeLibrary: (windowId, channel, args) =>
+      sharing.handlers.beforeLibrary(windowId, channel, args),
     files,
     call: storage.call,
     focusWindow: (windowId) => windows.focus(windowId),

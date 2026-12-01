@@ -57,6 +57,18 @@ export type AskConsent = (
   answer: (value: ConsentAnswer) => Promise<IpcResult<null>>,
 ) => Promise<void>;
 
+/** A native question with its buttons; resolves with the chosen index (Cancel = last). */
+export type AskPrompt = (
+  windowId: number,
+  prompt: {
+    message: string;
+    detail?: string;
+    buttons: string[];
+    /** The button Enter picks: never a destructive one. */
+    defaultId?: number;
+  },
+) => Promise<number>;
+
 export type ShareHandlerDeps = {
   registry: OpenDocRegistry;
   call: StorageCall;
@@ -65,6 +77,10 @@ export type ShareHandlerDeps = {
   enabled: boolean;
   protection: () => "os_keychain" | "plain_text";
   askConsent: AskConsent;
+  /** Trash prompts (P4.4c): native dialogs over the window. */
+  askPrompt?: AskPrompt;
+  /** A share stopped or was left here: the window holding it stops syncing. */
+  notifyStopped?: (docId: string) => void;
   log?: (event: string, fields?: SafeFields) => void;
   now?: () => number;
 };
@@ -118,6 +134,20 @@ const fromShare = <T, U>(
   map: (value: T) => U,
 ): IpcResult<U> => (result.ok ? ok(map(result.value)) : fail(result.code));
 
+/** How long one Trash prompt's answer holds for the same request (its retries). */
+export const ANSWER_TTL_MS = 60_000;
+
+/**
+ * The library calls `beforeLibrary` may ask about (Trash and Delete). Every
+ * other call skips it and queues at once, in the order it arrived.
+ */
+export const PROMPTED_LIBRARY_CHANNELS: ReadonlySet<string> = new Set([
+  "index.trashDoc",
+  "index.purgeDoc",
+  "index.trashFolder",
+  "index.purgeFolder",
+]);
+
 export function createShareHandlers(deps: ShareHandlerDeps) {
   const log = deps.log ?? (() => {});
   const limiter = new FixedWindowLimiter(
@@ -127,6 +157,127 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
   );
   /** Document windows with a consent window open. */
   const asking = new Set<number>();
+  /** Trash prompt answers, per window, channel and id (#323 review). */
+  const answers = new Map<
+    string,
+    { result: IpcResult<never> | null; until: number }
+  >();
+
+  /**
+   * Says why a request was refused, in the same native dialog: the
+   * library's own message is generic (it is shared with the web).
+   */
+  const inform = async (windowId: number, message: string, detail: string) => {
+    await deps.askPrompt?.(windowId, { message, detail, buttons: ["OK"] });
+  };
+
+  /** Stops a share for everyone; a failure is never retryable here. */
+  const stopFor = async (
+    windowId: number,
+    docId: string,
+  ): Promise<IpcResult<never> | null> => {
+    const stopped = await deps.service.stopSharing(docId);
+    if (!stopped.ok) {
+      await inform(
+        windowId,
+        "Connect to stop sharing.",
+        "Nobody can reach your copy here, but the link still works for others.",
+      );
+      return fail("share_unreachable");
+    }
+    deps.notifyStopped?.(docId);
+    return null;
+  };
+
+  /** Leaves a joined share here, telling the window that holds it. */
+  const leave = async (docId: string): Promise<void> => {
+    const left = await deps.service.stopSyncingHere(docId);
+    if (left.ok) deps.notifyStopped?.(docId);
+  };
+
+  async function decide(
+    windowId: number,
+    channel: string,
+    id: string,
+  ): Promise<IpcResult<never> | null> {
+    const ask = deps.askPrompt as AskPrompt;
+    if (channel === "index.trashFolder" || channel === "index.purgeFolder") {
+      const inside = await deps
+        .call("sharesInFolder", { folderId: id })
+        .catch(() => []);
+      const owned = inside.filter((row) => row.owner);
+      if (channel === "index.purgeFolder") {
+        if (owned.length > 0) {
+          await inform(
+            windowId,
+            "This folder holds a shared document whose link still runs.",
+            "Delete that document on its own first, so you can choose whether to stop sharing it.",
+          );
+          return fail("live_share");
+        }
+        return null;
+      }
+      for (const row of inside) if (!row.owner) await leave(row.docId);
+      if (owned.length === 0) return null;
+      const choice = await ask(windowId, {
+        message:
+          owned.length === 1
+            ? `Also stop sharing “${owned[0]?.title || "Untitled"}” for everyone?`
+            : `Also stop sharing the ${owned.length} shared documents in this folder for everyone?`,
+        detail: "Trash empties after 30 days.",
+        buttons: ["Stop sharing", "Keep links running"],
+        defaultId: 1,
+      });
+      if (choice !== 0) return null;
+      for (const row of owned) {
+        const refused = await stopFor(windowId, row.docId);
+        if (refused) return refused;
+      }
+      return null;
+    }
+    // The rest of PROMPTED_LIBRARY_CHANNELS: index.trashDoc, index.purgeDoc.
+    const row = await deps.call("getRemote", { docId: id }).catch(() => null);
+    if (!row || row.status === "ended" || row.status === "removed") return null;
+    if (row.status === "pending") {
+      // Stop the unpublished share; if the server can't be told, keep it.
+      return (await deps.service.cancel(id)) ? null : fail("share_unreachable");
+    }
+    if (!row.owner) {
+      if (channel === "index.trashDoc") await leave(id);
+      return null;
+    }
+    const { title } = await deps.call("shareSize", { docId: id });
+    const name = title || "Untitled";
+    if (channel === "index.trashDoc") {
+      const choice = await ask(windowId, {
+        message: `Also stop sharing “${name}” for everyone?`,
+        detail: "Trash empties after 30 days.",
+        buttons: ["Stop sharing", "Keep link running"],
+        defaultId: 1,
+      });
+      return choice === 0 ? stopFor(windowId, id) : null;
+    }
+    // Delete for good: the purge's own checks first (it must be in Trash
+    // and closed), so a refused purge never stops the share for nothing.
+    if (deps.registry.docIds().includes(id)) return fail("document_open");
+    const choice = await ask(windowId, {
+      message: `Delete “${name}” for good?`,
+      detail:
+        "If you keep the link running, no one will be able to stop it. It keeps running as long as anyone edits it.",
+      buttons: [
+        "Stop sharing and delete",
+        "Delete, keep link running",
+        "Cancel",
+      ],
+      defaultId: 2,
+    });
+    if (choice === 0) return stopFor(windowId, id);
+    if (choice === 1) {
+      log("share_orphaned_by_delete");
+      return null;
+    }
+    return fail("cancelled");
+  }
 
   /** The gate every `share.*` call passes first; null to go on. */
   const gate = (
@@ -333,6 +484,64 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
           shareId: row.shareId,
         });
         return ok(null);
+      });
+    },
+
+    /**
+     * Trash prompts (P4.4c; plan §5.3 "Live documents in Trash"), before a
+     * library call that trashes or deletes documents reaches storage:
+     * - trashing a document you shared asks whether to stop sharing it;
+     *   trashing a folder asks once for every shared document inside;
+     * - deleting one for good while its link runs warns that nobody could
+     *   stop it, and offers to stop it first; Cancel (the default) keeps
+     *   it (`cancelled`, which the library drops quietly);
+     * - deleting a folder holding a link only this device can stop is
+     *   refused (`live_share`) until each document is dealt with alone;
+     * - trashing a document you joined only stops syncing on this device.
+     * Refusals are never retryable: a stop that can't reach the server is
+     * `share_unreachable` ("Connect to stop sharing"), and the answer is
+     * kept per request, so a retried call never asks twice. A stopped
+     * share tells the window holding it (`notifyStopped`).
+     */
+    async beforeLibrary(
+      windowId: number,
+      channel: string,
+      args: unknown,
+    ): Promise<IpcResult<never> | null> {
+      if (!deps.enabled || !deps.askPrompt) return null;
+      if (!PROMPTED_LIBRARY_CHANNELS.has(channel)) return null;
+      const id = (args as { id?: unknown }).id;
+      if (typeof id !== "string") return null;
+      const key = `${windowId}:${channel}:${id}`;
+      const remembered = answers.get(key);
+      if (remembered && remembered.until > (deps.now?.() ?? Date.now()))
+        return remembered.result;
+      const result = await decide(windowId, channel, id);
+      answers.set(key, {
+        result,
+        until: (deps.now?.() ?? Date.now()) + ANSWER_TTL_MS,
+      });
+      return result;
+    },
+
+    /**
+     * Fork on downgrade (P4.4c; architecture §6.1): the window flushed the
+     * document, which holds edits the view-only share will never accept;
+     * they become a Local copy. Holder-checked; answers the copy's id.
+     */
+    async fork(
+      windowId: number,
+      args: { docId: string },
+    ): Promise<IpcResult<{ id: string }>> {
+      const refused = gate(windowId, args.docId);
+      if (refused) return refused;
+      return settle(async () => {
+        // Only a share that turned view-only has edits to keep apart.
+        const row = await deps.call("getRemote", { docId: args.docId });
+        if (row?.status !== "view_only") return fail("forbidden");
+        const copy = await deps.call("duplicateDoc", { id: args.docId });
+        log("share_forked");
+        return ok({ id: copy.id });
       });
     },
 

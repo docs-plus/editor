@@ -50,7 +50,7 @@ export function registerRemoteOrigin(origin: object): void {
   remoteOrigins.add(origin);
 }
 
-function isRemoteOrigin(origin: unknown): boolean {
+export function isRemoteOrigin(origin: unknown): boolean {
   return (
     typeof origin === "object" && origin !== null && remoteOrigins.has(origin)
   );
@@ -385,6 +385,16 @@ export function createLocalSession(options: LocalSessionOptions): DocSession {
   }
 
   return {
+    setReadOnly(docId, reason) {
+      const entry = entries.get(docId);
+      if (!entry) return;
+      const current = entry.state.readOnlyReason;
+      // Only `view_only` is the share's to set or clear.
+      if (reason === "view_only" && current === null)
+        setState(entry, { readOnlyReason: "view_only" });
+      if (reason === null && current === "view_only")
+        setState(entry, { readOnlyReason: null });
+    },
     open(docId) {
       const entry = entries.get(docId) ?? createEntry(docId);
       if (entry.releaseTimer !== null) {

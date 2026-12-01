@@ -332,3 +332,50 @@ export function shareSize(
     imageBytes: Number(images?.bytes ?? 0),
   };
 }
+
+/** A share this device can still stop: it holds the owner secret and the share runs. */
+const RUNNING = "('pending', 'live', 'paused', 'view_only')";
+
+/**
+ * Documents with a share only this device can stop (P4.4c, #323 review):
+ * the automatic Trash purge keeps them, because deleting the row would
+ * delete the owner secret and leave the link running unstoppably.
+ */
+export function stoppableShares(db: SqliteDriver): Set<string> {
+  return new Set(
+    db
+      .prepare(
+        `SELECT doc_id FROM remotes
+         WHERE owner_secret IS NOT NULL AND status IN ${RUNNING}`,
+      )
+      .all()
+      .map((row) => String(row.doc_id)),
+  );
+}
+
+/**
+ * The shared documents inside a folder and its subfolders (in it or
+ * trashed from it), for the folder Trash prompt and the purge guard.
+ */
+export function sharesInFolder(
+  db: SqliteDriver,
+  folderId: string,
+): { docId: string; owner: boolean; title: string }[] {
+  return db
+    .prepare(
+      `WITH RECURSIVE tree(id) AS (
+         SELECT ?
+         UNION SELECT f.id FROM folders f JOIN tree ON f.parent_id = tree.id)
+       SELECT r.doc_id, r.owner_secret IS NOT NULL AS owner, d.title
+       FROM remotes r JOIN docs d ON d.id = r.doc_id
+       WHERE r.status IN ${RUNNING}
+         AND (d.folder_id IN (SELECT id FROM tree)
+           OR d.trashed_from IN (SELECT id FROM tree))`,
+    )
+    .all(folderId)
+    .map((row) => ({
+      docId: String(row.doc_id),
+      owner: row.owner === 1,
+      title: String(row.title),
+    }));
+}

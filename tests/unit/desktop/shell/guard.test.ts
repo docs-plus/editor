@@ -239,11 +239,11 @@ describe("contract", () => {
       g({ docId, record: { origin: "migration", update, schemaTo: 2 } }),
     ).toBe(true);
     expect(g({ docId, record: { origin: "restore", update } })).toBe(false);
-    expect(g({ docId, record: { origin: "remote", update } })).toBe(false);
+    expect(g({ docId, record: { origin: "remote", update } })).toBe(true);
     expect(g({ docId, record: { origin: "local", update, schemaTo: 2 } })).toBe(
       false,
     );
-    expect([...RENDERER_ORIGINS]).toEqual(["local", "migration"]);
+    expect([...RENDERER_ORIGINS]).toEqual(["local", "migration", "remote"]);
     for (const origin of RENDERER_ORIGINS)
       expect(UPDATE_ORIGINS_MIRROR).toContain(origin);
   });

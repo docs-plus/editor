@@ -1139,10 +1139,23 @@ export class Library {
     if (!this.isIdle()) return 0;
     const now = this.host.now();
     let purged = 0;
+    // A share only this device can stop stays in Trash (#323 review): the
+    // purge would delete its owner secret and leave the link running.
+    const stoppable =
+      this.status.formatVersion >= 3
+        ? remotes.stoppableShares(this.conn)
+        : null;
     for (const id of folders.expiredFolders(
       this.conn,
       now - index.TRASH_RETENTION_MS,
     )) {
+      if (
+        stoppable &&
+        remotes
+          .sharesInFolder(this.conn, id)
+          .some((row) => stoppable.has(row.docId))
+      )
+        continue;
       try {
         const result = folders.purgeFolder(this.conn, id, now, (docId) =>
           this.holders.has(docId),
@@ -1157,7 +1170,7 @@ export class Library {
       }
     }
     for (const id of index.expiredTrash(this.conn, now)) {
-      if (this.holders.has(id)) continue;
+      if (this.holders.has(id) || stoppable?.has(id)) continue;
       index.purgeDoc(this.conn, id, now);
       this.changed("doc", id);
       purged += 1;
@@ -1317,6 +1330,10 @@ export class Library {
     remotes.setRemoteSecret(this.conn, docId, kind, sealed, this.host.now());
     this.afterPurge();
     return null;
+  }
+
+  sharesInFolder(folderId: string) {
+    return remotes.sharesInFolder(this.conn, folderId);
   }
 
   shareSize(docId: string) {

@@ -9,6 +9,53 @@ since the previous tag.
 
 ## [Unreleased]
 
+### P4.4c Trash prompts and forks for live documents
+
+#### Added
+
+- **Desktop sharing** (still off unless main runs with `TINYDOCY_SHARING=1`).
+  - **Trash prompts** (plan §5.3), as native dialogs from main before
+    the library call:
+    - Trashing a document you shared asks "Also stop sharing “Q4 plan”
+      for everyone?" (Stop sharing, Keep link running).
+    - Deleting it for good while the link runs warns that no one could
+      stop it (Stop sharing and delete, Delete and keep the link
+      running, Cancel).
+    - Trashing a document you joined only stops syncing.
+    - A stop that can't reach the server keeps the document out of
+      Trash and says "Connect to stop sharing."; refusals are never
+      retried, and each request is asked once.
+    - Trashing a folder asks once for the shared documents inside;
+      deleting a folder that holds a link only this device can stop is
+      refused; the automatic 30-day purge keeps such documents in Trash.
+    - A stopped or left share tells the window holding it, which stops
+      syncing.
+  - **Fork on downgrade** (architecture §6.1): when a live document
+    turns view-only while it holds edits made offline, the window saves
+    them, main copies the document to a Local one (`share.fork`), and
+    the chip says "Changes you made offline are in a Local copy" with
+    Open it. A view-only document is read-only in the editor.
+- **Tests:** the prompts (shared, joined, pending, ended, an offline
+  stop, Cancel), the fork channel's holder check, the fork rule and the
+  offline-edit tracker.
+
+#### Fixed
+
+- **Desktop:** a live document now stores the updates it receives from
+  the server (the IPC guard refused the `remote` origin, so a reopened
+  document lost them). `remote` is an advisory label that authorises
+  nothing: once the share is gone, main stores such a batch as `local`,
+  so edits are never stuck behind it. Stop sharing and Keep as Local stop
+  syncing and save before the share is removed.
+- **Desktop:** only Trash and Delete wait for the sharing prompts; other
+  library calls queue in the order they arrive again, so a reloaded
+  page's `doc.open` never overtakes an earlier call.
+- **Tests:** the live-share attachment tests use the real Hocus
+  provider in a single-process run, the consent page is in the desktop
+  route allowlist, and no test writes an HKDF label inline.
+
+**Deploy:** none (desktop only, off by default).
+
 ### Languages L2b: the editor's strings in `t()`
 
 The third L2 step (languages design §9, L2b): every interface string in

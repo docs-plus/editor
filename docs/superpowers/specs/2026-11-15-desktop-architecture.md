@@ -393,7 +393,7 @@ stateDiagram-v2
 - **Every refusal ends in a stop or a jittered backoff:** 2 s base, doubling, 5 min cap, ±50%.
 - **Unknown reasons** go to Paused(refused) and are never retried automatically. **Captive portal:** HTML or a TLS error leads to Offline, never to a refusal.
 - **Paused reasons persist**, except busy, in `remotes.status_reason`, so a restart never redials a document the server refused. That includes `comments_full` (comments design §7.3), whose recovery is Retry after deleting comments.
-- **Downgrade or reset while edits are unsynced:** before the fork, `flush(docId)` runs and its ack is awaited, because the batcher may still hold up to 1 s of edits.
+- **Downgrade or reset while edits are unsynced:** before the fork, `flush(docId)` runs and its ack is awaited, because the batcher may still hold up to 1 s of edits. *As built (P4.4c):* only a downgrade forks; a reset ends the share and the copy stays editable.
 
 **Editability**, highest priority first:
 

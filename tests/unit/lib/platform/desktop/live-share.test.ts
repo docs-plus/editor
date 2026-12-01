@@ -4,7 +4,7 @@
  * or timeout cancels the pending share; a live document's driver dials with
  * main's token and persists through `share.setStatus`.
  */
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, mock, test } from "bun:test";
 
 import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
@@ -17,6 +17,22 @@ import {
   UPLOAD_TIMEOUT_MS,
 } from "@/lib/platform/desktop/live-share";
 import type { SyncSignal } from "@/lib/platform/sync-attachment";
+
+type ProviderModule = typeof import("@hocuspocus/provider");
+// Earlier files in the process may leave the provider mocked; the
+// attachment tests need the real one. Restored in afterAll (copied,
+// because `mock.module` patches namespaces in place).
+const previousProvider: ProviderModule = {
+  ...(await import("@hocuspocus/provider")),
+};
+// A query suffix loads the same file outside `mock.module` and the cache.
+const realProvider: ProviderModule = await import(
+  `${Bun.resolveSync("@hocuspocus/provider", import.meta.dir)}?unmocked=${crypto.randomUUID()}`
+);
+mock.module("@hocuspocus/provider", () => realProvider);
+afterAll(() => {
+  mock.module("@hocuspocus/provider", () => previousProvider);
+});
 
 const DOC = "4f1c2a3b-5d6e-4f70-8a9b-0c1d2e3f4a5b";
 const CONNECTION = {

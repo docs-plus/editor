@@ -111,7 +111,8 @@ const appendRecordShape = obj({
 });
 
 /**
- * One renderer append: an origin the renderer produces (SEC-011), and a
+ * One renderer append: an origin the renderer produces (SEC-011; an
+ * advisory label that authorises nothing, `doc-origins.ts`), and a
  * `schemaTo` only on a migration batch, the only kind `local-session`
  * gives one (`batcher.push("migration", …, schemaTo)`).
  */
@@ -1034,6 +1035,11 @@ const shareCalls = {
   "share.stop": { req: shareDoc, res: null },
   "share.stopSyncing": { req: shareDoc, res: null },
   /**
+   * Fork on downgrade (P4.4c): the document's offline edits, which a
+   * view-only share won't take, become a Local copy. Answers its id.
+   */
+  "share.fork": { req: shareDoc, res: {} as { id: string } },
+  /**
    * What the window's sync driver persists (P4.4b): the storage engine
    * checks the status and reason pair; only a live share's row changes.
    */
@@ -1264,6 +1270,11 @@ export const events = {
    * Another window asks this one, which holds `docId`, to rename it
    * through its session (`doc.rename`); answer with `doc.renamed`.
    */
+  /**
+   * A share this window holds stopped or was left (Trash prompts, P4.4c):
+   * its sync driver re-reads the share and stops.
+   */
+  "share.stopped": obj({ docId: uuid }),
   "doc.renameRequested": obj({
     requestId: int(1),
     docId: uuid,
