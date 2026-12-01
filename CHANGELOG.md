@@ -26,8 +26,8 @@ since the previous tag.
   that posts to the endpoint, loaded only when clicked; if the server
   can't take it, it offers the old email link.
 - **`bun scripts/share-admin.ts`**: `list-reports`, `inspect`, `export`,
-  `end --reason removed [--preserve]`, `restore` (only a preserved
-  takedown) and `dismiss`. Hocus closes the connections of a share ended
+  `end --reason removed [--preserve]`, `restore` (only the latest
+  takedown made with `--preserve`, once) and `dismiss`. Hocus closes the connections of a share ended
   from the tool within `SHARE_ENDED_POLL_SECONDS` (10).
 - **Hourly alerts** for shares created, failed share tokens, Throttle bans
   and reports, with `SHARE_ALERT_*` thresholds, as one log line and
