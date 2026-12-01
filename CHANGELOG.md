@@ -9,6 +9,20 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Markdown paste: stop the block pass at the caps
+
+#### Changed
+
+- **Markdown paste:** while the block pass runs, the runs and cost caps
+  are checked against the inline runs marked has queued so far, a lower
+  bound, so text past either cap stops being read there instead of at its
+  end; the exact check still follows the pass, and the decisions are the
+  same (tested on every Markdown file in the repository). 64 KiB of
+  headings is declined in 2.7 ms instead of 7.9 ms. A list, a
+  table or one long paragraph is still read whole first (15–30 ms at
+  64 KiB on a loaded machine): their tokenizers read every line before
+  the first run.
+
 ### Smart chips: the node, its view and its card (LK2 part 2, chips 1 of 3)
 
 #### Added

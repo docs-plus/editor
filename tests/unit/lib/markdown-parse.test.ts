@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
 
 import type { Editor, Extension, JSONContent } from "@tiptap/core";
 import { Markdown } from "@tiptap/markdown";
@@ -7,16 +8,21 @@ import { TextSelection } from "@tiptap/pm/state";
 import { Marked, type marked } from "marked";
 
 import {
+  hasHtmlBlock,
   hasMarkdownFormatting,
   hasMarkdownSyntax,
   lexBlocks,
   MARKDOWN_PASTE_MAX_CHARS,
   MARKDOWN_PASTE_MAX_COST,
+  MARKDOWN_PASTE_MAX_DEPTH,
   MARKDOWN_PASTE_MAX_RUNS,
+  MARKDOWN_PASTE_MAX_TABLE_CELLS,
   MARKDOWN_PASTE_TAG_COST,
   markdownParseCost,
   markdownPasteSlice,
+  maxNestingDepth,
   parseMarkdownFragment,
+  tableCellWork,
 } from "@/lib/markdown/parse";
 
 /** What the rule builds slices with (injected, see `MarkdownModel`). */
@@ -391,6 +397,48 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     },
   );
 
+  // Past either cap the block pass stops at the run that crosses it,
+  // instead of reading 64 KiB of headings or costly paragraphs to the end.
+  it.each([
+    ["the runs cap", "# a\n"],
+    ["the cost cap", `${"*a ".repeat(300)}\n\n`],
+  ])("stops the block pass at %s", (_cap, unit) => {
+    const { instance } = parser();
+    /** The top-level block tokens, as the pass builds them. */
+    const seen: { blocks: unknown[] | null } = { blocks: null };
+    class WatchingLexer extends instance.Lexer {
+      constructor(options: never) {
+        super(options);
+        const original = this.blockTokens.bind(this) as unknown as (
+          src: string,
+          tokens?: unknown[],
+          clipped?: boolean,
+        ) => unknown[];
+        const watch = (
+          src: string,
+          tokens: unknown[] = [],
+          clipped = false,
+        ) => {
+          seen.blocks ??= tokens;
+          return original(src, tokens, clipped);
+        };
+        this.blockTokens = watch as unknown as typeof this.blockTokens;
+      }
+    }
+    const watching = {
+      parse: (text: string) => parser().parse(text),
+      instance: { ...instance, Lexer: WatchingLexer },
+    };
+    const text = `**b**\n\n${unit.repeat(MARKDOWN_PASTE_MAX_CHARS)}`.slice(
+      0,
+      MARKDOWN_PASTE_MAX_CHARS - 1,
+    );
+    const total = text.split(unit).length - 1;
+    expect(markdownPasteSlice(watching, editor.schema, text, MODEL)).toBeNull();
+    expect(seen.blocks?.length).toBeGreaterThan(0);
+    expect(seen.blocks?.length).toBeLessThan(total / 2);
+  });
+
   it("keeps a formatted README of tens of KB as Markdown", () => {
     const readme = (
       "## Section\n\nSome *emphasis* and **strong** text with `code` and " +
@@ -516,6 +564,108 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
         marks.push(...node.marks.map((m) => m.type.name));
     });
     expect(marks).toEqual(["inlineCode"]);
+  });
+});
+
+describe("markdownPasteSlice stops early but decides exactly", () => {
+  /**
+   * The rule as written, with a full block pass and no early stop: the
+   * early stop may only end the pass sooner, never change a decision.
+   */
+  function reference(pasted: string): boolean {
+    const text = pasted.replace(/\r\n?/g, "\n");
+    if (pasted.length > MARKDOWN_PASTE_MAX_CHARS || !hasMarkdownSyntax(text))
+      return false;
+    if (
+      maxNestingDepth(text) > MARKDOWN_PASTE_MAX_DEPTH ||
+      tableCellWork(text) > MARKDOWN_PASTE_MAX_TABLE_CELLS
+    )
+      return false;
+    const { tokens, runs } = lexBlocks(parser(), text);
+    const blanks = text.match(/\n[ \t]*(?=\n)/g)?.length ?? 0;
+    if (
+      runs.length + blanks > MARKDOWN_PASTE_MAX_RUNS ||
+      markdownParseCost(parser(), text) > MARKDOWN_PASTE_MAX_COST ||
+      hasHtmlBlock(tokens)
+    )
+      return false;
+    try {
+      const fragment = parseMarkdownFragment(
+        parser(),
+        editor.schema,
+        text,
+        MODEL,
+      );
+      return (
+        fragment.size > 0 &&
+        hasMarkdownFormatting({ type: "doc", content: fragment.toJSON() })
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  const converts = (text: string) =>
+    markdownPasteSlice(parser(), editor.schema, text, MODEL) !== null;
+
+  // marked appends a lazy continuation line to the last queued run.
+  it.each([
+    "> a **b**\nlazy",
+    "- a **b**\n  b\nlazy",
+    "**x**\n\n- a\ntext - a\n",
+  ])("converts lazy continuation lines (%p)", (text) => {
+    expect(converts(text)).toBe(true);
+  });
+
+  it("decides every Markdown file in the repository as the rule does", () => {
+    const files = new TextDecoder()
+      .decode(Bun.spawnSync(["git", "ls-files", "*.md"]).stdout)
+      .split("\n")
+      .filter(Boolean);
+    expect(files.length).toBeGreaterThan(50);
+    const differ = files.filter((file) => {
+      const text = readFileSync(file, "utf8").slice(
+        0,
+        MARKDOWN_PASTE_MAX_CHARS - 1,
+      );
+      return converts(text) !== reference(text);
+    });
+    expect(differ).toEqual([]);
+  });
+
+  it("decides seeded block mixes as the rule does", () => {
+    const pieces = [
+      "a",
+      "**b**",
+      " ",
+      "\n",
+      "\n\n",
+      "> ",
+      "- ",
+      "  ",
+      "1. ",
+      "# ",
+      "| a |",
+      "|---|",
+      "```",
+      "text - a",
+      "*a ",
+      "<b>",
+    ];
+    let seed = 0x5eed305;
+    const next = () => {
+      seed = (seed * 1_103_515_245 + 12_345) >>> 0;
+      return seed / 4_294_967_296;
+    };
+    const differ: string[] = [];
+    for (let i = 0; i < 300; i++) {
+      let text = "**b**\n";
+      const length = 20 + Math.floor(next() * 2_000);
+      while (text.length < length)
+        text += pieces[Math.floor(next() * pieces.length)];
+      if (converts(text) !== reference(text)) differ.push(text);
+    }
+    expect(differ).toEqual([]);
   });
 });
 

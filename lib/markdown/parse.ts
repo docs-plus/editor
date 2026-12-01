@@ -87,6 +87,8 @@ export interface MarkdownPasteParser extends MarkdownParser {
 /** The part of marked's `Lexer` the cost estimate drives. */
 interface InlineRunLexer {
   lex(markdown: string): unknown;
+  /** Queues a run for inline lexing after the block pass. */
+  inline(src: string, tokens?: unknown[]): unknown[];
   inlineTokens(src: string, tokens?: unknown[]): unknown[];
 }
 
@@ -228,15 +230,26 @@ const LENGTH_SQUARED_DIVISOR = 250;
 /**
  * The block pass with inline lexing stubbed out: marked's block tokens
  * (enough for the raw HTML check) and, exactly, the inline runs it would
- * tokenize. The block tokenizers are linear (`extensions/markdown-linear`),
- * so this is one cheap pass.
+ * tokenize (`inlineTokens`, whether a tokenizer calls it at once or marked
+ * drains its queue after the pass). `watch` sees each run marked queues
+ * (`inline`) while the pass is still running: the queue only grows, and a
+ * lazy continuation line only lengthens its last run, so what `watch` sees
+ * is a lower bound, and a `watch` that throws stops the pass there. The
+ * block tokenizers are linear (`extensions/markdown-linear`).
  */
 export function lexBlocks(
   parser: MarkdownPasteParser,
   text: string,
+  watch: (queued: string) => void = () => {},
 ): { tokens: MarkdownToken[]; runs: string[] } {
   const runs: string[] = [];
   const lexer = new parser.instance.Lexer(parser.instance.defaults as never);
+  const queue = lexer.inline.bind(lexer);
+  lexer.inline = (src, tokens) => {
+    const queued = queue(src, tokens);
+    watch(src);
+    return queued;
+  };
   lexer.inlineTokens = (src, tokens = []) => {
     runs.push(src);
     return tokens;
@@ -308,15 +321,20 @@ function inlineTags(run: string): number {
   return run.match(INLINE_TAG)?.length ?? 0;
 }
 
+/** {@link markdownParseCost} of one inline run. */
+function runCost(run: string): number {
+  return (
+    delimiterReach(run) +
+    (run.length * run.length) / LENGTH_SQUARED_DIVISOR +
+    localPartRescan(run) / LOCAL_PART_DIVISOR +
+    inlineTags(run) * MARKDOWN_PASTE_TAG_COST
+  );
+}
+
 /** {@link markdownParseCost} of a set of inline runs. */
 function runsCost(runs: readonly string[]): number {
   let cost = 0;
-  for (const run of runs)
-    cost +=
-      delimiterReach(run) +
-      (run.length * run.length) / LENGTH_SQUARED_DIVISOR +
-      localPartRescan(run) / LOCAL_PART_DIVISOR +
-      inlineTags(run) * MARKDOWN_PASTE_TAG_COST;
+  for (const run of runs) cost += runCost(run);
   return cost;
 }
 
@@ -477,7 +495,7 @@ export function parseMarkdownFragment(
  * empty one for `<img>`), where an HTML paste fits it to the caret.
  * Inline HTML keeps only its inline content and is fine.
  */
-function hasHtmlBlock(tokens: readonly MarkdownToken[]): boolean {
+export function hasHtmlBlock(tokens: readonly MarkdownToken[]): boolean {
   return tokens.some(
     (token) =>
       (token.type === "html" && token.block === true) ||
@@ -517,8 +535,21 @@ export function markdownPasteSlice(
     if (blanks > MARKDOWN_PASTE_MAX_RUNS) return null;
     if (maxNestingDepth(text) > MARKDOWN_PASTE_MAX_DEPTH) return null;
     if (tableCellWork(text) > MARKDOWN_PASTE_MAX_TABLE_CELLS) return null;
-    const { tokens, runs } = lexBlocks(parser, text);
     // Text that would keep the parser busy pastes as plain text instead.
+    // The queued runs are a lower bound, so the pass stops as soon as they
+    // cross a cap (the throw lands in the catch below): 64 KiB of headings
+    // is never read to its end. The exact check follows the pass.
+    let queued = blanks;
+    let queuedCost = 0;
+    const { tokens, runs } = lexBlocks(parser, text, (run) => {
+      queued++;
+      queuedCost += runCost(run);
+      if (
+        queued > MARKDOWN_PASTE_MAX_RUNS ||
+        queuedCost > MARKDOWN_PASTE_MAX_COST
+      )
+        throw new Error("over the paste caps");
+    });
     if (
       runs.length + blanks > MARKDOWN_PASTE_MAX_RUNS ||
       runsCost(runs) > MARKDOWN_PASTE_MAX_COST
