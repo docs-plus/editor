@@ -40,7 +40,11 @@ function fakeClock() {
       now += ms;
       const due = timers.filter((t) => t.at <= now);
       timers = timers.filter((t) => t.at > now);
-      for (const timer of due) timer.run();
+      for (const timer of due) {
+        timer.run();
+        await Promise.resolve();
+        await Promise.resolve();
+      }
       await flush();
     },
   };
