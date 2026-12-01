@@ -52,8 +52,13 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   the export run, the zip writer, `fflate`, the reminder rules and the
  *   card's copy load when used; clean builds with the library on
  *   98,146 → 100,320 B.
+ * - W7 import UI: +419 B. Import… in the first run, Library removed and
+ *   the storage card, drop on the library, and the lazy loader of the
+ *   import dialog (the import, the converter worker, the zip reader and
+ *   Restore this version load when it opens); clean builds with the
+ *   library on 100,320 → 100,739 B.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 79_176;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 79_595;
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
 

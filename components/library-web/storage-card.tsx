@@ -29,6 +29,8 @@ export type StorageCardActions = {
   /** Absent until the host can export (W7). */
   onExportAll?: () => void;
   onDeleteLibrary: () => void;
+  /** Import… (W7): files, a backup zip or a folder. */
+  onImport?: () => void;
   /** The backup reminder (§6.2), when one is due: it leads the card. */
   reminder?: {
     copy: StateCopy;
@@ -45,6 +47,7 @@ const LABELS: Partial<Record<StateAction, string>> = {
 export function StorageCard({
   onExportAll,
   onDeleteLibrary,
+  onImport,
   reminder,
 }: StorageCardActions) {
   const [persisted, setPersisted] = useState<boolean | null>(null);
@@ -149,6 +152,13 @@ export function StorageCard({
                 {LABELS[action]}
               </Button>
             ))}
+          </div>
+        ) : null}
+        {onImport ? (
+          <div className="lw-actions">
+            <Button size="sm" variant="outline" onClick={onImport}>
+              Import…
+            </Button>
           </div>
         ) : null}
         <p>
