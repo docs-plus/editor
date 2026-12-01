@@ -17,6 +17,9 @@
  *
  * Both steps here are bounded: the worker caps the HTML and the draft
  * (`convert-document.ts`), and the engine caps each document's images.
+ * The splice parses one fragment per task (each within the
+ * `MAX_HTML_FRAGMENT_*` caps) and yields to the window between fragments
+ * once 8 ms have passed, so the window keeps answering input.
  */
 import type { JSONContent } from "@tiptap/core";
 
@@ -28,7 +31,7 @@ import {
   type EncodeResult,
   encodeDraftJson,
 } from "./encode-draft";
-import { placeholderIndex } from "./html-handoff";
+import { fragmentTooLarge, placeholderIndex } from "./html-handoff";
 import { EMBED_SCHEME } from "./markdown-prepass";
 
 export type ImageResolution =
@@ -88,13 +91,26 @@ export function imageLabel(src: string): string {
   return cleanText(decoded.split(/[\\/]/).pop() ?? "") || "image";
 }
 
-function spliceHtml(
+/** How long the splice may hold the window's thread before it yields. */
+const SLICE_MS = 8;
+
+/** The next task: `scheduler.yield()` where there is one, else a timer. */
+function nextTask(): Promise<void> {
+  const scheduler = (
+    globalThis as { scheduler?: { yield?: () => Promise<void> } }
+  ).scheduler;
+  if (typeof scheduler?.yield === "function") return scheduler.yield();
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function spliceHtml(
   doc: JSONContent,
   html: readonly string[],
   toBlocks: FinishDeps["htmlToBlocks"],
-): JSONContent {
+): Promise<JSONContent> {
   if (html.length === 0) return doc;
   const content: JSONContent[] = [];
+  let sliceStart = performance.now();
   for (const block of doc.content ?? []) {
     const only = block.type === "paragraph" ? block.content : undefined;
     const index =
@@ -104,6 +120,13 @@ function spliceHtml(
     if (index === null || index >= html.length) {
       content.push(block);
       continue;
+    }
+    // The worker refuses these; a draft from elsewhere is checked too.
+    if (fragmentTooLarge(html[index]))
+      throw new FinishError("import_too_large");
+    if (performance.now() - sliceStart > SLICE_MS) {
+      await nextTask();
+      sliceStart = performance.now();
     }
     // Without a sanitiser (never in the app), the fragment is dropped.
     if (toBlocks) content.push(...toBlocks(html[index]));
@@ -161,7 +184,7 @@ export async function finishDraft(
   deps: FinishDeps = {},
 ): Promise<FinishedDocument> {
   const counts = { missing: 0, failed: 0, over_budget: 0 };
-  let json = spliceHtml(draft.json, draft.html, deps.htmlToBlocks);
+  let json = await spliceHtml(draft.json, draft.html, deps.htmlToBlocks);
   json = await resolveImages(json, deps.resolveImage, counts);
   const encode =
     deps.encode ??

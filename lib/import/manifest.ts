@@ -84,6 +84,23 @@ export const MAX_INLINE_IMAGE_CHARS_PER_DOC = 32 * MiB;
 export const MAX_DRAFT_HTML_CHARS = 2 * MiB;
 export const MAX_DRAFT_JSON_CHARS = 8 * MiB;
 
+/**
+ * One HTML fragment: the window's thread parses each as one task
+ * (sanitiser, then schema), so past these a file is too large. The cost
+ * follows the elements and attributes, not the bytes (2.6–4 µs per tag;
+ * one element's attributes cost their count squared; every tag costs the
+ * depth it is opened at), so a fragment holds at most 512 KiB, 16,000
+ * tags and attributes in all, 256 attributes on one element, and nests
+ * at most 64 deep (`fragmentCost`). Formatting nested in the same
+ * formatting is unwrapped before the schema parse (`sanitize-html.ts`). At these caps every shape measured parses in under
+ * 100 ms in Chromium (`import-sanitizer.spec.ts`); the splice yields
+ * between fragments.
+ */
+export const MAX_HTML_FRAGMENT_CHARS = MiB / 2;
+export const MAX_HTML_FRAGMENT_ITEMS = 16_000;
+export const MAX_HTML_ELEMENT_ATTRIBUTES = 256;
+export const MAX_HTML_FRAGMENT_DEPTH = 64;
+
 const KINDS: Record<string, Exclude<EntryKind, "unsupported">> = {
   md: "markdown",
   markdown: "markdown",

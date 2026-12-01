@@ -181,6 +181,49 @@ describe("raw HTML inside Markdown", () => {
   });
 });
 
+describe("the splice on the window's thread", () => {
+  const draftWith = (fragments: string[]) => {
+    const source = fragments.map((_, i) => `<b>f${i}</b>`).join("\n\n");
+    const result = convertDocument("a.md", enc(`# T\n\n${source}\n`));
+    if (!result.ok) throw new Error(result.failure);
+    return { ...result.draft, html: fragments };
+  };
+
+  test("yields to the window between fragments once 8 ms have passed", async () => {
+    const log: string[] = [];
+    const draft = draftWith(["a", "b", "c", "d"]);
+    setTimeout(() => log.push("timer"), 0);
+    await finishDraft(draft, {
+      htmlToBlocks: (html) => {
+        log.push(html);
+        const until = performance.now() + 10;
+        while (performance.now() < until) {
+          // One slow fragment's parse.
+        }
+        return fragment(html);
+      },
+    });
+    // The timer runs between fragments, not after the last one.
+    expect(log[0]).not.toBe("timer");
+    expect(log.at(-1)).not.toBe("timer");
+    expect(log).toContain("timer");
+  });
+
+  test("a fragment over its caps stops the document as too large", async () => {
+    const draft = draftWith(["<p>ok</p>", "<b>x</b>".repeat(16_001)]);
+    let parsed = 0;
+    await expect(
+      finishDraft(draft, {
+        htmlToBlocks: (html) => {
+          parsed += 1;
+          return fragment(html);
+        },
+      }),
+    ).rejects.toMatchObject({ code: "import_too_large" });
+    expect(parsed).toBe(1);
+  });
+});
+
 describe("other kinds", () => {
   test("plain text: the file name is the title", async () => {
     const { json } = await convert("Shopping.txt", "milk\neggs\n\nbread");

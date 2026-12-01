@@ -9,6 +9,8 @@ import { join } from "node:path";
 
 import { expect, type Page, test } from "@playwright/test";
 
+import { budget } from "../helpers/time-budget";
+
 const ROOT = join(__dirname, "../..");
 
 let bundle = "";
@@ -29,6 +31,8 @@ test.beforeAll(async () => {
 type Api = {
   sanitize(html: string): string;
   blocks(html: string): string;
+  cost(html: string): { items: number; maxAttributes: number };
+  tooLarge(html: string): boolean;
 };
 
 async function load(page: Page) {
@@ -106,12 +110,10 @@ test("kept: formatting, web links, text-align and code languages; iframes become
   page,
 }) => {
   await load(page);
-  const run = (fn: keyof Api, html: string) =>
+  const run = (fn: "sanitize" | "blocks", html: string) =>
     page.evaluate(
       ([name, input]) =>
-        (window as unknown as { __import: Api }).__import[name as keyof Api](
-          input,
-        ),
+        (window as unknown as { __import: Api }).__import[name](input),
       [fn, html] as const,
     );
   expect(
@@ -195,23 +197,101 @@ test("kept: formatting, web links, text-align and code languages; iframes become
   ]);
 });
 
-test("the HTML cap's worth of fragment parses in one measured task", async ({
+test("the fragment cost never counts fewer tags or attributes than Chromium parses", async ({
   page,
 }) => {
   await load(page);
-  // `MAX_DRAFT_HTML_CHARS` (2 MiB) of ordinary rich HTML.
-  const unit =
-    '<p>Some text with <b>bold</b>, <i>italic</i> and a <a href="https://example.com">link</a>.</p>';
-  const html = unit.repeat(Math.floor((2 * 1024 * 1024) / unit.length));
-  const ms = await page.evaluate((input) => {
-    const start = performance.now();
-    (window as unknown as { __import: Api }).__import.blocks(input);
-    return performance.now() - start;
-  }, html);
-  console.log(
-    `htmlToBlocks: ${(html.length / 1024).toFixed(0)} KB in ${ms.toFixed(0)} ms`,
-  );
-  // One task, not yet sliced (a known gap, recorded in the spec): it must
-  // at least stay bounded at the cap.
-  expect(ms).toBeLessThan(5000);
+  const misses = await page.evaluate(() => {
+    const api = (window as unknown as { __import: Api }).__import;
+    // Tag soup from the characters that move the tokenizer between states.
+    const ALPHABET = ["a", "b", " ", "/", "=", '"', "'", ">", "<", "x", "\n"];
+    let seed = 7;
+    const next = () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed;
+    };
+    const found: string[] = [];
+    for (let n = 0; n < 3000; n += 1) {
+      let html = "";
+      const length = 4 + (next() % 40);
+      for (let i = 0; i < length; i += 1)
+        html += ALPHABET[next() % ALPHABET.length];
+      const doc = new DOMParser().parseFromString(
+        `<!doctype html><body>${html}`,
+        "text/html",
+      );
+      const elements = [...doc.body.querySelectorAll("*")];
+      const parsed =
+        elements.length +
+        elements.reduce((sum, el) => sum + el.attributes.length, 0);
+      const most = Math.max(0, ...elements.map((el) => el.attributes.length));
+      const cost = api.cost(html);
+      if (cost.items < parsed || cost.maxAttributes < most) found.push(html);
+    }
+    return found;
+  });
+  expect(misses).toEqual([]);
+});
+
+test("a fragment at its caps parses in one task under 100 ms", async ({
+  page,
+}) => {
+  await load(page);
+  // The window's thread parses one fragment per task and yields between
+  // them, so this is the longest task the splice runs. Each shape is built
+  // to the caps (512 KiB, 16,000 tags and attributes, 256 attributes on
+  // one element, 64 deep). Before the review fixes, tables (Tiptap's
+  // per-cell colgroup query), nested formatting and formatting around
+  // blocks took from 0.3 to 4.5 s here.
+  const results = await page.evaluate(() => {
+    const api = (window as unknown as { __import: Api }).__import;
+    const fill = (unit: string, head = "", tail = "") => {
+      const per = api.cost(unit).items;
+      const room = 16_000 - api.cost(head).items;
+      let body = unit.repeat(Math.floor(room / per));
+      while (head.length + body.length + tail.length > 512 * 1024)
+        body = body.slice(unit.length);
+      return head + body + tail;
+    };
+    const attrs = Array.from({ length: 256 }, (_, i) => `a${i}=1`).join(" ");
+    const marks = "<b><i><u><s><code><sub><sup>";
+    const shapes: Record<string, string> = {
+      rich: fill(
+        '<p>Some text with <b>bold</b>, <i>italic</i> and a <a href="https://example.com">link</a>.</p>',
+      ),
+      inlineMarks: fill("<b>a</b><i>b</i><mark>c</mark>"),
+      tables: fill("<table><tr><td>a</td><td><b>b</b></td></tr></table>"),
+      oneTable: fill(
+        "<tr><td>a</td><td><b>b</b></td></tr>",
+        "<table>",
+        "</table>",
+      ),
+      lists: fill("<ul><li>a<ul><li>b</li></ul></li></ul>"),
+      breaks: fill("a<br>"),
+      marksOverBlocks: fill("<p>x</p>", marks + "<b>".repeat(56)),
+      deepQuotes: fill("<p>x</p>", "<blockquote>".repeat(63)),
+      deepLists: fill("<p>x</p>", "<ul><li>".repeat(31)),
+      deepTables: fill("<p>x</p>", "<table><td>".repeat(31)),
+      attributes: fill(`<p ${attrs}>x</p>`),
+    };
+    const out: Record<string, { tooLarge: boolean; worst: number }> = {};
+    for (const [name, html] of Object.entries(shapes)) {
+      const runs: number[] = [];
+      for (let i = 0; i < 4; i += 1) {
+        const start = performance.now();
+        api.blocks(html);
+        runs.push(performance.now() - start);
+      }
+      out[name] = {
+        tooLarge: api.tooLarge(html),
+        worst: Math.max(...runs.slice(1)),
+      };
+    }
+    return out;
+  });
+  for (const [name, { tooLarge, worst }] of Object.entries(results)) {
+    console.log(`htmlToBlocks ${name}: worst warm ${worst.toFixed(0)} ms`);
+    expect(tooLarge, name).toBe(false);
+    expect(worst, name).toBeLessThan(budget(100));
+  }
 });

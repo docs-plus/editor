@@ -16,7 +16,13 @@ import type { Token } from "marked";
 
 import { createLinearMarked } from "@/extensions/markdown-linear";
 
-import { MAX_DRAFT_HTML_CHARS } from "./manifest";
+import {
+  MAX_DRAFT_HTML_CHARS,
+  MAX_HTML_ELEMENT_ATTRIBUTES,
+  MAX_HTML_FRAGMENT_CHARS,
+  MAX_HTML_FRAGMENT_DEPTH,
+  MAX_HTML_FRAGMENT_ITEMS,
+} from "./manifest";
 import { HTML_CLOSE, HTML_OPEN } from "./markdown-prepass";
 
 /** Fragments one document may hand over; past it, HTML stays text. */
@@ -69,6 +75,185 @@ function getMarked() {
   return marked;
 }
 
+const isLetter = (c: number) => (c | 32) >= 97 && (c | 32) <= 122;
+const isSpace = (c: number) =>
+  c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
+
+// The HTML tokenizer's states inside a start tag (WHATWG §13.2.5.8–.40).
+const TAG_NAME = 0;
+const BEFORE_NAME = 1;
+const NAME = 2;
+const AFTER_NAME = 3;
+const BEFORE_VALUE = 4;
+const QUOTED = 5;
+const UNQUOTED = 6;
+const AFTER_QUOTED = 7;
+const SELF_CLOSING = 8;
+
+/**
+ * A start tag's attributes as the HTML tokenizer makes them (duplicates
+ * included), from `from` (just past `<x`). Returns the count and the index
+ * of the closing `>` (or the end).
+ */
+function scanStartTag(html: string, from: number): [number, number] {
+  let attributes = 0;
+  let state = TAG_NAME;
+  let quote = 0;
+  let i = from;
+  for (; i < html.length; i += 1) {
+    const c = html.charCodeAt(i);
+    if (state === QUOTED) {
+      if (c === quote) state = AFTER_QUOTED;
+      continue;
+    }
+    if (c === 62) break; // >
+    switch (state) {
+      case TAG_NAME:
+        if (isSpace(c)) state = BEFORE_NAME;
+        else if (c === 47) state = SELF_CLOSING;
+        break;
+      case BEFORE_NAME:
+      case AFTER_NAME:
+        if (isSpace(c)) break;
+        if (c === 47) state = SELF_CLOSING;
+        else if (c === 61 && state === AFTER_NAME) state = BEFORE_VALUE;
+        else {
+          attributes += 1;
+          state = NAME;
+        }
+        break;
+      case NAME:
+        if (c === 47) state = SELF_CLOSING;
+        else if (isSpace(c)) state = AFTER_NAME;
+        else if (c === 61) state = BEFORE_VALUE;
+        break;
+      case BEFORE_VALUE:
+        if (isSpace(c)) break;
+        if (c === 34 || c === 39) {
+          quote = c;
+          state = QUOTED;
+        } else state = UNQUOTED;
+        break;
+      case UNQUOTED:
+        if (isSpace(c)) state = BEFORE_NAME;
+        break;
+      case AFTER_QUOTED:
+      case SELF_CLOSING:
+        if (isSpace(c)) state = BEFORE_NAME;
+        else if (c === 47) state = SELF_CLOSING;
+        else {
+          attributes += 1;
+          state = NAME;
+        }
+        break;
+    }
+  }
+  return [attributes, i];
+}
+
+/** Elements with no end tag: they never stay open. */
+const VOID = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "keygen",
+  "link",
+  "meta",
+  "param",
+  "source",
+  "track",
+  "wbr",
+]);
+
+/** A tag's name, lowercased, from just past `<` or `</`. */
+function tagName(html: string, from: number): string {
+  let end = from;
+  while (end < html.length) {
+    const c = html.charCodeAt(end);
+    if (isSpace(c) || c === 47 || c === 62) break;
+    end += 1;
+  }
+  return html.slice(from, end).toLowerCase();
+}
+
+export type FragmentCost = {
+  /** Start tags plus their attributes. */
+  items: number;
+  /** The most attributes on one element. */
+  maxAttributes: number;
+  /**
+   * How deep elements can nest: each name's start tags less its end tags
+   * (an end tag with none of its name open is ignored, as the parser
+   * does), summed. The parser's implied elements (`tbody`, a rebuilt
+   * `<b>`) can add a few per level, not more.
+   */
+  maxDepth: number;
+};
+
+/**
+ * What parsing `html` costs, counted in one pass without a DOM: start
+ * tags and their attributes as the HTML tokenizer makes them (never
+ * fewer), and how deep they can nest (the parser and the schema parse
+ * both do work per open element for every tag, so depth × tags is the
+ * cost of a deep fragment).
+ */
+export function fragmentCost(html: string): FragmentCost {
+  let items = 0;
+  let maxAttributes = 0;
+  let depth = 0;
+  let maxDepth = 0;
+  const open = new Map<string, number>();
+  let i = html.indexOf("<");
+  while (i !== -1) {
+    const next = html.charCodeAt(i + 1);
+    if (next === 47 && isLetter(html.charCodeAt(i + 2))) {
+      // An end tag closes one open element of its name, if any.
+      const name = tagName(html, i + 2);
+      const count = open.get(name) ?? 0;
+      if (count > 0) {
+        open.set(name, count - 1);
+        depth -= 1;
+      }
+      i = html.indexOf("<", i + 2);
+      continue;
+    }
+    if (!isLetter(next)) {
+      i = html.indexOf("<", i + 1);
+      continue;
+    }
+    const name = tagName(html, i + 1);
+    const [attributes, end] = scanStartTag(html, i + 2);
+    items += 1 + attributes;
+    maxAttributes = Math.max(maxAttributes, attributes);
+    if (!VOID.has(name)) {
+      open.set(name, (open.get(name) ?? 0) + 1);
+      depth += 1;
+      maxDepth = Math.max(maxDepth, depth);
+    }
+    i = html.indexOf("<", end);
+  }
+  return { items, maxAttributes, maxDepth };
+}
+
+/**
+ * Whether one fragment is more than the window's thread may parse in one
+ * task (the `MAX_HTML_FRAGMENT_*` caps).
+ */
+export function fragmentTooLarge(html: string): boolean {
+  if (html.length > MAX_HTML_FRAGMENT_CHARS) return true;
+  const cost = fragmentCost(html);
+  return (
+    cost.items > MAX_HTML_FRAGMENT_ITEMS ||
+    cost.maxAttributes > MAX_HTML_ELEMENT_ATTRIBUTES ||
+    cost.maxDepth > MAX_HTML_FRAGMENT_DEPTH
+  );
+}
+
 /** The placeholder paragraph for fragment `i`. */
 export function htmlPlaceholder(i: number): string {
   return `${HTML_OPEN}${i}${HTML_CLOSE}`;
@@ -112,7 +297,8 @@ export function handOffHtml(body: string): HtmlHandoff {
       continue;
     }
     total += rendered.length;
-    if (total > MAX_DRAFT_HTML_CHARS) throw new DraftTooLargeError();
+    if (total > MAX_DRAFT_HTML_CHARS || fragmentTooLarge(rendered))
+      throw new DraftTooLargeError();
     text = trimNewlines(text + body.slice(cursor, at));
     text += `\n\n${htmlPlaceholder(html.length)}\n\n`;
     html.push(rendered);

@@ -1,20 +1,25 @@
 /**
  * What the import worker hands the window's thread is bounded (IM1,
- * review of #359): HTML fragments in all, and the draft's expansion by
- * reference links, each at and over its cap. The crafted file from the
+ * reviews of #359): HTML fragments in all and each one's parse cost, and
+ * the draft's expansion by reference links, each at and over its cap. The crafted file from the
  * review is refused quickly, before anything is rendered. Clock budgets,
  * so this runs serially (`SERIAL_FILES`).
  */
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 
 import {
   convertDocument,
   jsonExceeds,
   referenceExpansionBound,
 } from "@/lib/import/convert-document";
+import { fragmentCost, fragmentTooLarge } from "@/lib/import/html-handoff";
 import {
   MAX_DRAFT_HTML_CHARS,
   MAX_DRAFT_JSON_CHARS,
+  MAX_HTML_ELEMENT_ATTRIBUTES,
+  MAX_HTML_FRAGMENT_CHARS,
+  MAX_HTML_FRAGMENT_DEPTH,
+  MAX_HTML_FRAGMENT_ITEMS,
 } from "@/lib/import/manifest";
 import { budget } from "@/tests/helpers/time-budget";
 
@@ -96,22 +101,70 @@ test("reference expansion at and over the cap", () => {
   });
 });
 
-test("HTML fragments at and over the cap", () => {
+test("HTML fragments at and over the total cap", () => {
   // A 1 MiB source can pass 2 MiB of HTML only by expansion: reference
-  // links inside a paragraph with raw HTML, rendered as one fragment.
+  // links inside paragraphs with raw HTML, each paragraph one fragment
+  // under the one-fragment cap.
   const def = `[r]: https://example.com/${"x".repeat(900)}`;
-  const doc = (uses: number) =>
-    `# T\n\n${def}\n\n<b>b</b> ${"[a][r] ".repeat(uses)}\n`;
-  const perUse = convertDocument("one.md", enc(doc(1)));
-  if (!perUse.ok) throw new Error(perUse.failure);
-  const each = perUse.draft.html[0].length;
-  const fits = Math.floor(MAX_DRAFT_HTML_CHARS / each) - 5;
+  const para = `<b>b</b> ${"[a][r] ".repeat(400)}`;
+  const doc = (paras: number) =>
+    `# T\n\n${def}\n\n${Array(paras).fill(para).join("\n\n")}\n`;
+  const one = convertDocument("one.md", enc(doc(1)));
+  if (!one.ok) throw new Error(one.failure);
+  const each = one.draft.html[0].length;
+  expect(each).toBeLessThan(MAX_HTML_FRAGMENT_CHARS);
+  const fits = Math.floor(MAX_DRAFT_HTML_CHARS / each);
   const ok = convertDocument("fits.md", enc(doc(fits)));
-  expect(ok.ok).toBe(true);
-  if (ok.ok)
-    expect(ok.draft.html[0].length).toBeLessThanOrEqual(MAX_DRAFT_HTML_CHARS);
-  expect(convertDocument("over.md", enc(doc(fits + 200)))).toEqual({
+  if (!ok.ok) throw new Error(ok.failure);
+  expect(ok.draft.html).toHaveLength(fits);
+  expect(convertDocument("over.md", enc(doc(fits + 1)))).toEqual({
     ok: false,
     failure: "too_large",
   });
+});
+
+describe("one fragment at and over its caps", () => {
+  // Each is one HTML block (one line), so one fragment.
+  const block = (html: string) => enc(`# T\n\n${html}\n`);
+  const cases: Record<string, (n: number) => string> = {
+    characters: (n) => `<div>${"x".repeat(n - 12)}</div>`, // marked adds a newline,
+    "tags and attributes": (n) => `<div>${"<b>x</b>".repeat(n - 1)}</div>`,
+    "attributes on one element": (n) =>
+      `<div ${Array.from({ length: n }, (_, i) => `a${i}=1`).join(" ")}>x</div>`,
+    depth: (n) => `${"<div>".repeat(n)}x${"</div>".repeat(n)}`,
+  };
+  const caps: Record<string, number> = {
+    characters: MAX_HTML_FRAGMENT_CHARS,
+    "tags and attributes": MAX_HTML_FRAGMENT_ITEMS,
+    "attributes on one element": MAX_HTML_ELEMENT_ATTRIBUTES,
+    depth: MAX_HTML_FRAGMENT_DEPTH,
+  };
+  for (const [name, make] of Object.entries(cases)) {
+    test(name, () => {
+      const at = convertDocument("at.md", block(make(caps[name])));
+      if (!at.ok) throw new Error(at.failure);
+      expect(at.draft.html).toHaveLength(1);
+      expect(fragmentTooLarge(at.draft.html[0])).toBe(false);
+      expect(convertDocument("over.md", block(make(caps[name] + 1)))).toEqual({
+        ok: false,
+        failure: "too_large",
+      });
+    });
+  }
+});
+
+test("the fragment cost is one linear pass on hostile tags", () => {
+  // Unclosed tags, unterminated quotes and a `<` per character.
+  const inputs = [
+    `<p ${"a ".repeat(500_000)}`,
+    `<p a="${"<b>".repeat(300_000)}`,
+    "<".repeat(1_000_000),
+    "<a".repeat(500_000),
+    "</a".repeat(300_000),
+  ];
+  for (const html of inputs) {
+    const start = performance.now();
+    fragmentCost(html);
+    expect(performance.now() - start).toBeLessThan(budget(100));
+  }
 });
