@@ -32,20 +32,27 @@ since the previous tag.
   carry `scope` (`sandbox` or `shares`).
 
 - **Abuse lines are bounded:** a key quiet for a whole window is
-  forgotten after one summary line (`summary: true`, `suppressed`), so
+  forgotten after one summary line (`summary: true`, `suppressed`; for a
+  shared key such as `global` or `overflow`, only `key`, never a caller's
+  address), so
   addresses that stop never fill the table and push new ones into
   `overflow`.
 - **Share connection slots** count per IPv4 address and per IPv6 /64.
 - **Numeric env values must be plain digits** (every `parseEnvInt` limit,
   sandbox ones too): `1G` used to read as 1; now it logs
-  `env_int_invalid` and keeps the default. A failing disk check logs once
+  `env_int_invalid` and keeps the default, as does a value too large to
+  hold exactly. A failing disk check logs once
   per window and counts in `SHARE_ALERT_DISK_CHECK_FAILED`.
 
 #### Deploy
 
 None while `HOCUS_SHARES` is off (production); nothing changes for the
 sandbox Throttle then. The production env (`ecosystem.config.cjs`) uses
-plain digits, so the stricter number parsing changes nothing there.
+plain digits, so the stricter number parsing changes nothing there. **After
+the first deploy, search the PM2 logs for `env_int_invalid`**
+(`bunx pm2@6.0.14 logs --nostream --lines 2000 | grep env_int_invalid`): a
+`.env*` file on the host that the repo can't see may hold a value such as
+`1G`, which now falls back to its default instead of being cut to 1.
 
 ### Sharing P4.2e: abuse reports, `share-admin`, alerts (dark)
 
