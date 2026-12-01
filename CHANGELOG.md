@@ -9,6 +9,16 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Submenu chevrons point where the submenu opens
+
+#### Fixed
+
+- **Menu submenus** (⋯ › Appearance, Page width, Download; Insert ›
+  Diagram; Remove a format): the chevron follows the side the submenu
+  actually opened on, so a submenu flipped near the window edge, or
+  opened rightwards in a right-to-left page, no longer points away from
+  itself (bubble design §17, decision 7).
+
 ### Phones M27: tablets with a trackpad or hardware keyboard (dark)
 
 #### Added
