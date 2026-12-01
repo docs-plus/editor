@@ -42,16 +42,19 @@ since the previous tag.
   share: the sharer manages every thread, an edit link comments, and a
   view link reads them only ("You can read this document and its
   comments. Ask for an edit link to comment."). A share turned
-  view-only is read-only for its sharer too. The role follows the share
-  while the document is open. The author id is keyed by the document's
-  lineage, which the new `doc.lineage` channel answers only to the
-  window holding the document.
+  view-only is read-only for its sharer too, and so is a shared
+  document while sharing is off. Comments mount only once the share's
+  state is known (never as Local while it loads) and follow it while
+  the document is open. The author id is keyed by the document's
+  lineage, which the new `doc.lineage` channel answers (with the stored
+  share) only to the window holding the document, retried with backoff.
 - **The New dot (desktop only, comments §11.9):** a thread with a
   message by someone else that this device hasn't seen gets a dot (and
   "New:" in its name) until its card has been on screen for a second or
   the thread is opened; a later reply makes it New again. The record (the
   state vector when the document was left, and the threads still New)
-  stays on this device (`tinydocy-seen`, the latest 100 documents), never
+  stays on this device (`tinydocy-seen`, the latest 30 documents for 14 days, as Continue
+  keeps them; one key per document), never
   in the document. The web has no dot.
 - **Send a copy › TinyDocy document** asks "Include comments (12)" when
   the document has threads; unticked (the default) the copy has no
@@ -65,8 +68,11 @@ since the previous tag.
 
 - **Duplicate leaves comments out** (comments C7): the copy is the
   document's text alone, cloned into a fresh state, so its bytes hold
-  no comment. A view-only share's fork of its offline edits keeps them
-  (it is the same person's work).
+  no comment. A view-only share's fork of its offline edits keeps them,
+  so the edits keep their discussion. The fork has a new lineage, so
+  this device's author id there is new: as the fork's owner you can
+  still resolve or delete any thread, but can't edit your earlier
+  messages in it.
 - **Web Download (`.tinydoc`) leaves comments out**, as a copy does.
 - **Version restore** is pinned by a test to leave comments alone: it
   writes no comment key, and a thread on text the version still has

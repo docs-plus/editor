@@ -308,7 +308,7 @@ The lazy chunk keeps `ranges: Map<tid, {from, to}>`, the current highlight range
 
 | Path | Comments | How |
 |---|---|---|
-| Duplicate | **Left out** (decided) | A throwaway Y.Doc gets the `default` children copied with `XmlElement.clone()` (verified, §3; `lib/comments/copies.ts`). *(P4.11: the storage worker already decodes Yjs for its merged state, so the clone runs there, inside `duplicateDoc`; a view-only share's fork of its offline edits keeps comments.)* No `comments` root and no comment bytes. |
+| Duplicate | **Left out** (decided) | A throwaway Y.Doc gets the `default` children copied with `XmlElement.clone()` (verified, §3; `lib/comments/copies.ts`). *(P4.11: the storage worker already decodes Yjs for its merged state, so the clone runs there, inside `duplicateDoc`; a view-only share's fork of its offline edits keeps comments so the edits keep their discussion; its new lineage gives this device a new author id there, so the fork's owner resolves or deletes any thread but can't edit the messages written under the old id.)* No `comments` root and no comment bytes. |
 | Send a copy › TinyDocy document | **Stripped by default.** The checkbox "Include comments (12)" appears only when there are threads. | Unchecked: the same clone as Duplicate. Checked: the full state. |
 | Send a copy › Markdown, HTML, PDF, print, Copy as Markdown | Never | The print stylesheet hides highlights. "Export with comments as footnotes" is later work. |
 | Daily backups (`.tinydoc` mirror) and daily library copies | Kept | They are your own document |
@@ -586,7 +586,7 @@ Nothing comment-related goes into awareness: no drafts and no typing state. P4.2
 
 - **No notifications.** No mentions: "@" stays plain text.
 - Comments by others set the existing **Updated** marker (P4.8), because the comments root changes the state vector the marker compares against.
-- **Desktop only:** inside the document, a thread with a message whose Yjs item isn't covered by the stored `seen_sv` (P4.0), and whose author id isn't yours, gets a **New** dot. *(P4.11: until P4.0 moves it to `meta`, the record lives on the device in `tinydocy-seen`, with the threads still New when the document was left, so leaving never marks them read; deleted-reply markers are never New.)* "New" is cleared when the thread is shown on screen for 1 s or opened. The web `/s/` view has no `seen_sv` and shows no New dot.
+- **Desktop only:** inside the document, a thread with a message whose Yjs item isn't covered by the stored `seen_sv` (P4.0), and whose author id isn't yours, gets a **New** dot. *(P4.11: until P4.0 moves it to `meta`, the record lives on the device in `tinydocy-seen` (one key per document, the latest 30 for 14 days, as "Continue where you left off" keeps them), with the threads still New when the document was left, so leaving never marks them read; deleted-reply markers are never New.)* "New" is cleared when the thread is shown on screen for 1 s or opened. The web `/s/` view has no `seen_sv` and shows no New dot.
 - **Presence (P4.7):**
   - Comment authors use the same name and colour as their caret.
   - The People list is unchanged.
