@@ -162,8 +162,10 @@ export function refusalCopy(reason: CommentRefusal): string {
 export function blockedCopy(
   role: "edit" | "view" | "owner",
   readOnlyReason: string | null,
+  serverReadOnly = false,
 ): string | null {
   if (role === "view") return COMMENT_COPY.viewLink;
+  if (serverReadOnly) return COMMENT_COPY.serverReadOnly;
   if (readOnlyReason === "document_too_large") return COMMENT_COPY.sizeLimit;
   if (readOnlyReason === "outdated") {
     return COMMENT_COPY.newerDocument;

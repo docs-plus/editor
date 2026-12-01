@@ -12,6 +12,11 @@ export type ShareServerInfo =
       shares: "on" | "readonly" | "off";
       /** The schema floor for share documents. */
       minDesktopSchema: number;
+      /**
+       * `HOCUS_COMMENTS` (P4.2f-2): `readonly` keeps comments readable but
+       * refuses new ones; `off` (or missing) means no comments.
+       */
+      comments: "on" | "readonly" | "off";
     }
   /** An API major this build doesn't know. */
   | { kind: "newer" }
@@ -37,11 +42,15 @@ export function parseShareServerInfo(body: unknown): ShareServerInfo {
     typeof features.shares === "string" && SHARES_MODES.has(features.shares)
       ? (features.shares as "on" | "readonly" | "off")
       : "off";
+  const comments =
+    typeof features.comments === "string" && SHARES_MODES.has(features.comments)
+      ? (features.comments as "on" | "readonly" | "off")
+      : "off";
   const floor = info.minDesktopSchema;
   if (typeof floor !== "number" || !Number.isInteger(floor) || floor < 1) {
     return { kind: "unknown" };
   }
-  return { kind: "ok", shares, minDesktopSchema: floor };
+  return { kind: "ok", shares, minDesktopSchema: floor, comments };
 }
 
 /** `GET <origin>/api/info`, without credentials or a referrer. */

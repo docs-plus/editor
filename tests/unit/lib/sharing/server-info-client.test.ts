@@ -19,12 +19,27 @@ describe("parseShareServerInfo (seam S3)", () => {
       kind: "ok",
       shares: "on",
       minDesktopSchema: 3,
+      comments: "off",
     });
+  });
+
+  it("reads the comments switch (HOCUS_COMMENTS), junk and missing as off", () => {
+    for (const comments of ["on", "readonly", "off"] as const)
+      expect(
+        parseShareServerInfo({ ...INFO, features: { shares: "on", comments } }),
+      ).toMatchObject({ comments });
+    expect(
+      parseShareServerInfo({
+        ...INFO,
+        features: { shares: "on", comments: 1 },
+      }),
+    ).toMatchObject({ comments: "off" });
   });
 
   it("reads a missing feature as off", () => {
     expect(parseShareServerInfo({ ...INFO, features: {} })).toMatchObject({
       shares: "off",
+      comments: "off",
     });
   });
 
