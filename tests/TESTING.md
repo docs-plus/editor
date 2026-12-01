@@ -870,9 +870,11 @@ blank lines, each grown to the largest text that still converts, timed.
 Past the cap their blank lines decline them before the block pass, which
 `markdown-parse.test.ts` checks by counting lexers. Headings, list items
 and table rows, one run a line, fill the runs cap too: past it (or past
-the cost cap) the block pass stops at the run that crosses it, which
-`markdown-parse.test.ts` checks by watching how many top-level blocks
-the pass built.
+the cost cap) the block pass stops once the runs marked has queued cross
+it, which `markdown-parse.test.ts` checks by watching how many top-level
+blocks the pass built. The same file decides every Markdown file in the
+repository and 300 seeded block mixes against the rule with a full pass
+(they must agree), and converts lazy continuation lines.
 
 ## Clipboard fixtures (text style paste)
 
