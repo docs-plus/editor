@@ -9,6 +9,24 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Long documents: the outline re-renders only the rows that changed (LD1)
+
+#### Changed
+
+- **Performance:** typing in a heading no longer re-renders every row of
+  the outline. dnd-kit hands each draggable a new context value whenever
+  the outline renders, so every row re-rendered on each outline change
+  (5,373 rows at 8 MiB). Rows now read what they show from a per-heading
+  store and re-render only when it changes, and the drag-and-drop tree
+  re-renders only when the list of headings or a drag changes. Drag and
+  drop, section moves, folding and filtering work as before. In the
+  desktop app at 8 MiB, typing p95 in the title drops from 1,230 to
+  836 ms, and to 164 ms with the other LD1 changes (spike B0's scripts,
+  interleaved with `main`). Editor chunk +658 B gz (ledger line
+  recorded).
+
+**Deploy:** none.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
