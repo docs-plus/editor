@@ -409,7 +409,7 @@ export async function runMirror(
       if (clock() - savedAt >= MIRROR_SAVE_MS) await save();
     }
 
-    if (!deps.stopped()) {
+    if (!deps.stopped() && !holdMoves) {
       // Deleted forever: the files move to `Deleted/` for 30 days. The
       // brake looks only at documents that went missing since the last
       // pass: when too many went at once (or the library is empty) they
