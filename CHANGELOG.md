@@ -9,6 +9,24 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Restore with deleted comments (P4.11, C8)
+
+#### Added
+
+- **"Also bring back deleted comments (4)"** in Version History (dark,
+  with comments): shown only when the chosen version has comments the
+  document lacks now, off by default. Ticked, Restore This Version also
+  sets those comment keys again. It only adds: a key that exists now (an
+  edit, a "Reply deleted" marker, a newer resolve) is never overwritten,
+  only entries that pass the validator's per-entry check come back, no
+  reply comes back without its thread, and nothing comes back past the
+  comment caps (the pill says so). Only where the person may comment.
+- **One undoable step:** the comments come back in the restore's own
+  undo step, so ⌘Z and the pill's Undo take back the text and the
+  comments together.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
 ### Comments on phones and tablets (M26)
 
 #### Added
