@@ -15,6 +15,7 @@
 import type { JSONContent } from "@tiptap/core";
 import * as Y from "yjs";
 
+import { parseAssetRef } from "@/lib/assets/asset-ref";
 import { cleanText } from "@/lib/clean-text";
 import {
   DOC_MIGRATIONS,
@@ -109,29 +110,15 @@ const fail = (failure: ImportFailure): ConvertResult => ({
 
 /** Images may be https or an inline raster data URL; never SVG. */
 const ALLOWED_IMAGE_DATA = /^data:image\/(png|jpeg|gif|webp);base64,/i;
-/** A library image ref (`lib/assets/asset-ref.ts`), exactly. */
-const ASSET_IMAGE_REF = /^asset:sha256-[0-9a-f]{64}$/;
-
-export type ConvertOptions = {
-  /**
-   * Keep `asset:sha256-<hex>` image refs (a desktop backup restore, whose
-   * images come from the `assets/` folder beside the file). Off for an
-   * ordinary import, which has no image store to point into.
-   */
-  allowAssetRefs?: boolean;
-};
-
-function allowedMediaSrc(
-  src: string,
-  type: string,
-  options: ConvertOptions,
-): boolean {
+/**
+ * Images may also be an image store ref (`asset:sha256-<hex>`): a backup's
+ * `.tinydoc` names its images that way, and the ref resolves only to bytes
+ * stored in this library (or shows as missing), never to the network.
+ */
+function allowedMediaSrc(src: string, type: string): boolean {
   if (/^\s*https:/i.test(src)) return true;
   if (type !== "image") return false;
-  return (
-    ALLOWED_IMAGE_DATA.test(src) ||
-    (options.allowAssetRefs === true && ASSET_IMAGE_REF.test(src))
-  );
+  return ALLOWED_IMAGE_DATA.test(src) || parseAssetRef(src)?.alg === "sha256";
 }
 
 /**
@@ -140,10 +127,7 @@ function allowedMediaSrc(
  * node with a `src` that isn't https (or a raster data URL for an image)
  * is dropped. Returns the counts for the result.
  */
-export function filterAddresses(
-  doc: JSONContent,
-  options: ConvertOptions = {},
-): {
+export function filterAddresses(doc: JSONContent): {
   doc: JSONContent;
   removedLinks: number;
   removedMedia: number;
@@ -155,7 +139,7 @@ export function filterAddresses(
     if (
       typeof src === "string" &&
       src !== "" &&
-      !allowedMediaSrc(src, node.type ?? "", options)
+      !allowedMediaSrc(src, node.type ?? "")
     ) {
       removedMedia += 1;
       return null;
@@ -275,9 +259,8 @@ function finish(
     title?: string;
     savedAt?: number | null;
   },
-  options: ConvertOptions = {},
 ): ConvertResult {
-  const filtered = filterAddresses(json, options);
+  const filtered = filterAddresses(json);
   const { removedLinks, removedMedia } = filtered;
   const doc = assignHeadingIds(filtered.doc);
   let ydoc: Y.Doc;
@@ -310,7 +293,6 @@ function finish(
 function convertTinydoc(
   bytes: Uint8Array,
   migrations: readonly DocMigration[],
-  options: ConvertOptions,
 ): ConvertResult {
   const decoded = decodeTinydoc(bytes);
   if (!decoded.ok)
@@ -335,17 +317,13 @@ function convertTinydoc(
     Y.applyUpdate(scratch, state);
     runDocMigrations(scratch, plan, "import");
     const json = yDocToJSON(scratch);
-    return finish(
-      json,
-      {
-        tags: [],
-        createdAt: null,
-        modifiedAt: null,
-        lineage: header.lineage,
-        savedAt: header.savedAt,
-      },
-      options,
-    );
+    return finish(json, {
+      tags: [],
+      createdAt: null,
+      modifiedAt: null,
+      lineage: header.lineage,
+      savedAt: header.savedAt,
+    });
   } catch (error) {
     return fail(error instanceof SchemaMismatchError ? "too_new" : "corrupt");
   } finally {
@@ -361,12 +339,11 @@ export function convertImportFile(
   name: string,
   bytes: Uint8Array,
   migrations: readonly DocMigration[] = DOC_MIGRATIONS,
-  options: ConvertOptions = {},
 ): ConvertResult {
   const kind = importKindOf(name);
   if (!kind) return fail("unsupported");
   if (bytes.byteLength > maxBytesFor(kind)) return fail("too_large");
-  if (kind === "tinydoc") return convertTinydoc(bytes, migrations, options);
+  if (kind === "tinydoc") return convertTinydoc(bytes, migrations);
 
   const text = decodeText(bytes);
   if (text === null || text.includes("\u0000")) return fail("corrupt");

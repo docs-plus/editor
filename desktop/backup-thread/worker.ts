@@ -23,8 +23,8 @@ import type {
 } from "./protocol";
 
 /**
- * A backup file, converted as an import is (`convertImportFile`, with
- * `asset:` image refs kept), plus the images it references, at most
+ * A backup file, converted as an import is (`convertImportFile`, which
+ * keeps `asset:sha256-` image refs), plus the images it references, at most
  * {@link MAX_ASSET_HASHES}: more is a damaged or hostile file.
  */
 function inspect(request: InspectRequest): BackupWorkerReply {
@@ -32,7 +32,6 @@ function inspect(request: InspectRequest): BackupWorkerReply {
     request.name,
     request.bytes,
     DOC_MIGRATIONS,
-    { allowAssetRefs: true },
   );
   if (!converted.ok)
     return {

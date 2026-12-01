@@ -213,6 +213,15 @@ The §9 decisions and copy: main-area state order (off, unavailable, documents, 
 
 On fake-indexeddb, with the LJ1 rich fixture (nested and trashed folders, tags, templates, Trash) plus a document with content and a stored image: `library.json` comes first and validates, every document has its `.tinydoc` and `.md` at the listed path, the content round-trips through `TINYDOC2` (`assets: "external"`), the Markdown carries the front matter, tags and body, the image is in `assets/` byte for byte, and fixture images without bytes are counted as missing. Also: the reminder clock and `exported_at` recorded on success; a fresh cached body used (with a tag added after it was cached still in the front matter) and a stale one re-rendered; a document purged mid-export left out and counted; a library too big for one archive refused before writing; a failed Markdown keeping its `.tinydoc`; a cancel aborting the sink and recording nothing; a failing sink; the "exported from their last save" count; the stored-state reader; the progress and done copy; and the download and save-picker sinks.
 
+### Web library Import (`import-library.test.ts`, W7)
+
+On fake-indexeddb, with the real converter (`convertImportFile`):
+- **Backups:** a backup zip made by Export all restores into an empty library with every id, folder, tag, pin, lineage, `link_key`, content and image (and its provisional row). Into a library that already holds the same documents, ids and link keys are new, lineage is kept, tags merge and a taken top-level folder name gets " (2)". A picked backup folder (one shared top folder) restores the same way. A damaged `library.json` is reported, and the rest imports as loose files.
+- **Hostile input:** a zip with a traversal entry, and a zip bomb, are refused whole; unsafe folder paths and unsupported files are reported while the rest imports; a cancel keeps each imported document whole.
+- **Loose files:** Markdown with tags, text and `.tinydoc` import, and an export's `.md` twin is skipped. A `.tinydoc` of a document already here returns a lineage match (the dialog's sentence with its date), and Keep as separate copy gets a new lineage. Images come from the `assets/` beside the files, and a swapped image file is never stored under its name. Review round 1: a damaged last entry refuses the whole zip with nothing written; a cancel mid-restore keeps the restored document with its view and image; another library's backup restores views with remote images off (its own keeps them); a newer `library.json` is reported `too_new` and skipped; a lineage match's images are stored under the document already here.
+
+`restore-version.test.ts`: Restore this version is one forward edit that leaves other shared types alone and that one undo takes back, and a backup this schema can't read changes nothing. `single-file.test.ts` adds the converter's `asset:sha256-…` image rule.
+
 ### Desktop image store (`tests/unit/desktop/storage/`, P2.6b)
 
 The engine's `assets/` files and `blobs`/`doc_blobs` rows on `bun:sqlite` with real files (image store spec §3.2, §3.4):

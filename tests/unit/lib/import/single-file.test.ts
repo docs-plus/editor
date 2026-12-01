@@ -321,22 +321,6 @@ describe("assignHeadingIds", () => {
 });
 
 describe("filterAddresses", () => {
-  it("keeps an asset: image ref only when a backup restore asks", () => {
-    const ref = `asset:sha256-${"a".repeat(64)}`;
-    const doc = {
-      type: "doc",
-      content: [
-        { type: "image", attrs: { src: ref } },
-        { type: "image", attrs: { src: `${ref}0` } },
-        { type: "youtube", attrs: { src: ref } },
-      ],
-    };
-    expect(filterAddresses(doc).doc.content).toEqual([]);
-    const kept = filterAddresses(doc, { allowAssetRefs: true });
-    expect(kept.doc.content).toEqual([{ type: "image", attrs: { src: ref } }]);
-    expect(kept.removedMedia).toBe(2);
-  });
-
   it("keeps web links and https media, and nothing else", () => {
     const { doc, removedLinks, removedMedia } = filterAddresses({
       type: "doc",
@@ -370,5 +354,22 @@ describe("filterAddresses", () => {
       "image",
     ]);
     expect(doc.content?.[0]?.content?.[1]?.marks).toEqual([{ type: "bold" }]);
+  });
+
+  it("keeps an image's sha256 asset ref (a backup's images) and nothing like it", () => {
+    const hex = "a".repeat(64);
+    const { doc, removedMedia } = filterAddresses({
+      type: "doc",
+      content: [
+        { type: "image", attrs: { src: `asset:sha256-${hex}` } },
+        { type: "image", attrs: { src: `asset:sha256-${hex.slice(1)}` } },
+        { type: "image", attrs: { src: `asset:blake3-${hex}` } },
+        { type: "youtube", attrs: { src: `asset:sha256-${hex}` } },
+      ],
+    });
+    expect(removedMedia).toBe(3);
+    expect(doc.content).toEqual([
+      { type: "image", attrs: { src: `asset:sha256-${hex}` } },
+    ]);
   });
 });
