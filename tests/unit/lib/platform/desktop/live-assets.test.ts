@@ -39,7 +39,13 @@ function fakeClock() {
       now += ms;
       const due = timers.filter((t) => t.at <= now);
       timers = timers.filter((t) => t.at > now);
-      for (const timer of due) timer.run();
+      // One timer at a time, with microtasks between, as real timers run:
+      // a per-image timer would then send a call each (#343 re-review).
+      for (const timer of due) {
+        timer.run();
+        await Promise.resolve();
+        await Promise.resolve();
+      }
       await flush();
     },
     pending: () => timers.map((t) => t.at - now),
