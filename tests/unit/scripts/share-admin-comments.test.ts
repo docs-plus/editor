@@ -114,6 +114,48 @@ describe("share-admin comments", () => {
     expect(Buffer.from(row.data).equals(Buffer.from(state))).toBe(true);
   });
 
+  it("prints unchecked stored values on one line each, without throwing", () => {
+    // Stored while HOCUS_COMMENTS was off: nothing checked these values.
+    const { shareId } = seedShare(db);
+    const doc = new Y.Doc();
+    const map = doc.getMap("comments");
+    const forged = {
+      id: "C".repeat(22),
+      n: `Eve\n  ${T1}  2026-12-01T00:00:00.000Z  Alice (${ALICE.id})  open\t${"y".repeat(100)}`,
+      k: "#64B5F6",
+    };
+    map.set(`t:${T1}`, { v: 1, q: 42, c: -1e300, au: forged });
+    map.set(`m:${T1}:${T1}`, { au: forged, b: "hi", c: NOW, ed: "soon" });
+    map.set(`t:${T2}`, { v: 1, c: NOW + 1 });
+    map.set(`m:${T2}:${M1}`, { b: ["not", "text"], c: Number.NaN });
+    // A head that isn't an object: its thread is left out, both keys orphaned.
+    map.set(`t:${M1}`, null);
+    map.set(`m:${M1}:${M1}`, 7);
+    db.prepare('INSERT INTO "documents" ("name", "data") VALUES (?, ?)').run(
+      shareDocumentName(shareId),
+      Y.encodeStateAsUpdate(doc),
+    );
+    expect(run("comments", shareId)).toBe(0);
+    // One printed line per row: 1 header, 2 per thread, 1 per message.
+    expect(out).toHaveLength(7);
+    expect(out[0]).toBe("Threads (2), 2 orphaned key(s):");
+    for (const line of out) expect(line).not.toMatch(/[\n\t]/);
+    // The forged line shows as a name, escaped and cut at the 40-unit limit.
+    const fakeName = `Eve\\n  ${T1}  2026-12-01`;
+    expect(out[1]).toBe(
+      `  ${T1}  -  ${fakeName} (${"C".repeat(22)})  open, detached`,
+    );
+    expect(out[2]).toBe('    on ""');
+    expect(out[3]).toBe(
+      `    2026-12-01T00:00:00.000Z  ${fakeName} (${"C".repeat(22)}): hi`,
+    );
+    // A thread and a message without an author or text.
+    expect(out[4]).toBe(
+      `  ${T2}  2026-12-01T00:00:00.001Z   ()  open, detached`,
+    );
+    expect(out[6]).toBe("    -   (): ");
+  });
+
   it("refuses a bad id and reports a share without a document", () => {
     const { shareId } = seedShare(db);
     expect(run("comments", "not-a-share")).toBe(2);
