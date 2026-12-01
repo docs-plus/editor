@@ -55,7 +55,11 @@ import {
 import { createLinkIcon, refreshLinkIcons } from "@/lib/links/link-icon";
 import { trackLinkLongPress } from "@/lib/links/link-long-press";
 import { createLinkPicker, type LinkPickerDeps } from "@/lib/links/link-picker";
-import { createLinkPopovers, docLinkPreview } from "@/lib/links/link-preview";
+import {
+  createLinkPopovers,
+  docLinkPreview,
+  type LinkPopoverDeps,
+} from "@/lib/links/link-preview";
 import type { OpenLinkSheet } from "@/lib/links/link-sheet-types";
 import {
   createLinkNavigator,
@@ -187,11 +191,37 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
   const moreDetails = (state: LinkState) =>
     linkDetails(deps.getSnapshot(), state, deps.peek);
   const restore = deps.restore && ((docId: string) => deps.restore?.(docId));
+  // Turn into Chip on a document link's card, hover card and sheet
+  // (§4.2a): whole documents and `here#` headings (v1); a heading in
+  // another document stays link text (C4).
+  const turnIntoChip: LinkPopoverDeps["turnIntoChip"] = deps.chips?.insert
+    ? (editor, link) => {
+        const href = link.getAttribute("href") ?? "";
+        const parsed = parseDocLink(href);
+        if (!parsed || (parsed.kind === "doc" && parsed.tocId)) return null;
+        // Chips can't go in the title (C-model).
+        const range = linkRangeAt(editor, link);
+        if (range && inTitle(editor, range.from)) return null;
+        return {
+          label: "Turn into Chip",
+          run: () => {
+            const range = linkRangeAt(editor, link);
+            if (!range) return deps.announce(LINK_COPY.linkGone);
+            const text = editor.state.doc.textBetween(range.from, range.to);
+            editor.commands.setTextSelection(range);
+            if (insertDocChip(editor, href, text, { spaceAfter: false })) {
+              deps.announce(CHIP_COPY.toChip(text));
+            }
+          },
+        };
+      }
+    : undefined;
   const hovercard = createDocLinkHovercard({
     resolve,
     details: moreDetails,
     follow,
     restore,
+    turnIntoChip,
     announce: (message) => deps.announce(message),
   });
   const openSheet = deps.openSheet;
@@ -205,6 +235,7 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
             resolve,
             follow,
             restore,
+            turnIntoChip,
             announce: (message) => deps.announce(message),
             snapshotDetails: (state) =>
               snapshotDetails(deps.getSnapshot(), state),
@@ -255,19 +286,26 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
               editor,
               attrs: { href } as never,
               chip: {
+                label: String(chipAt()?.attrs.label ?? ""),
+                // The label stays as text; says so when it differs from
+                // the title the chip showed (§4.2a Announcements).
                 remove: () => {
                   const node = chipAt();
                   if (!node) return deps.announce(LINK_COPY.linkGone);
+                  const label = String(node.attrs.label || "Document");
+                  const shown = chipDisplay(resolve(href), label, () => null);
                   editor
                     .chain()
                     .insertContentAt(
                       { from: pos, to: pos + node.nodeSize },
-                      {
-                        type: "text",
-                        text: String(node.attrs.label || "Document"),
-                      },
+                      { type: "text", text: label },
                     )
                     .run();
+                  deps.announce(
+                    shown.text === label
+                      ? CHIP_COPY.removed(label)
+                      : CHIP_COPY.removedRelabel(label),
+                  );
                 },
                 turnInto: deps.chips?.insert
                   ? {
@@ -331,31 +369,7 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
       moreDetails: deps.peek ? moreDetails : undefined,
       restore,
       announce: (message) => deps.announce(message),
-      // Turn into Chip on a document link's card (§4.2a): whole documents
-      // and `here#` headings (v1); a heading in another document stays
-      // link text (C4).
-      turnIntoChip: deps.chips?.insert
-        ? (editor, link) => {
-            const href = link.getAttribute("href") ?? "";
-            const parsed = parseDocLink(href);
-            if (!parsed || (parsed.kind === "doc" && parsed.tocId)) return null;
-            // Chips can't go in the title (C-model).
-            const range = linkRangeAt(editor, link);
-            if (range && inTitle(editor, range.from)) return null;
-            return {
-              label: "Turn into Chip",
-              run: () => {
-                const range = linkRangeAt(editor, link);
-                if (!range) return deps.announce(LINK_COPY.linkGone);
-                const text = editor.state.doc.textBetween(range.from, range.to);
-                editor.commands.setTextSelection(range);
-                if (insertDocChip(editor, href, text, { spaceAfter: false })) {
-                  deps.announce(CHIP_COPY.toChip(text));
-                }
-              },
-            };
-          }
-        : undefined,
+      turnIntoChip,
       // ⌘K lists documents and this document's headings (LK2).
       createHyperlink: (options) =>
         createLinkPicker(options, {
@@ -409,6 +423,7 @@ interface SheetDeps {
   resolve(href: string): LinkState | null;
   follow(href: string, newTab: boolean): void;
   restore?(docId: string): void;
+  turnIntoChip?: LinkPopoverDeps["turnIntoChip"];
   snapshotDetails(state: LinkState): ReturnType<typeof snapshotDetails>;
   moreDetails?(state: LinkState): ReturnType<typeof linkDetails>;
 }
@@ -438,6 +453,7 @@ function sheetRequest(link: HTMLAnchorElement, deps: SheetDeps) {
       state.state === "in_trash" && restore
         ? () => restore(state.docId)
         : undefined,
+    turnInto: (editable && deps.turnIntoChip?.(editor, link)) || undefined,
     useCurrentTitle: editable
       ? (title: string) => {
           if (!replaceLinkText(editor, link, title))

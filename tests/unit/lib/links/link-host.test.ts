@@ -20,6 +20,7 @@ import {
   type LinkHostDeps,
   openAtHeading,
 } from "@/lib/links/link-host";
+import type { LinkSheetRequest } from "@/lib/links/link-sheet-types";
 import type { LinkFollow } from "@/lib/links/navigate";
 import type { LinkIndexSnapshot } from "@/lib/links/resolve";
 import { createCollabEditor } from "@/tests/helpers/collab-editor";
@@ -721,5 +722,68 @@ describe("smart chips through the link host (§4.2a)", () => {
       if (node.type.name === "docChip") label = String(node.attrs.label);
     });
     expect(label).toBe("Q4 budget");
+  });
+
+  it("the phone sheet offers Turn into Chip, as the dialog does", () => {
+    const openSheet = mock((_request: LinkSheetRequest) => {});
+    const { host } = setup({ chips: { insert: true }, openSheet });
+    const editor = chipEditor(
+      host,
+      `<h1>Title</h1><p>see <a href="${docHref(KEY)}">Plans</a>, ok</p>`,
+    );
+    const link = editor.view.dom.querySelector("p a");
+    if (!link) throw new Error("no link");
+    link.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        pointerType: "touch",
+        isPrimary: true,
+        pointerId: 1,
+      }),
+    );
+    link.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    );
+    expect(openSheet).toHaveBeenCalledTimes(1);
+    const request = openSheet.mock.calls[0][0];
+    const actions = request.actionsFor(request.model).flat();
+    const turn = actions.find((action) => action.label === "Turn into Chip");
+    expect(turn).toBeDefined();
+    turn?.run();
+    expect(line(editor)).toBe("see [docChip], ok");
+  });
+
+  it("names a chip's card by its label and announces Remove Link", () => {
+    const { host, deps } = setup({ chips: { insert: true } });
+    const editor = chipEditor(
+      host,
+      `<h1>Title</h1><p>see <a data-doc-chip href="${docHref(KEY)}">Old name</a> ok</p>`,
+    );
+    const chip = editor.view.dom.querySelector<HTMLElement>(".doc-chip");
+    if (!chip) throw new Error("no chip");
+    chip.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    let pos = -1;
+    editor.state.doc.descendants((node, at) => {
+      if (node.type.name === "docChip") pos = at;
+    });
+    // The chip's card through its own Mod-k path (the node view's anchor).
+    editor.commands.setTextSelection(pos);
+    editor.commands.keyboardShortcut("Mod-k");
+    const card = document.querySelector<HTMLElement>(".doc-link-preview");
+    if (!card) throw new Error("no card");
+    cleanups.push(() => card.closest(".floating-popover")?.remove());
+    card
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="More link actions"]',
+      )
+      ?.click();
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => item.textContent?.trim() === "Remove Link")
+      ?.click();
+    expect(line(editor)).toBe("see Old name ok");
+    // The chip showed the title, not its label: say what the text is now.
+    expect(deps.announce).toHaveBeenCalledWith(
+      "Removed link. The text is now “Old name”.",
+    );
   });
 });

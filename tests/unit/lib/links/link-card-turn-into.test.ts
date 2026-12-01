@@ -66,7 +66,11 @@ describe("a chip's card", () => {
         attrs: {
           href: "tinydocy:doc/0123456789abcdef0123456789abcdef",
         } as never,
-        chip: { remove, turnInto: { label: "Turn into Link", run: turn } },
+        chip: {
+          label: "Q4 budget",
+          remove,
+          turnInto: { label: "Turn into Link", run: turn },
+        },
       },
       { resolve: () => resolves, follow() {} },
     );
@@ -82,5 +86,30 @@ describe("a chip's card", () => {
     expect(items).toContain("Turn into Link");
     expect(items).toContain("Remove Link");
     expect(items).not.toContain("Use Current Title");
+  });
+
+  it("is named by the chip's label when the card has no title of its own", () => {
+    const editor = new Editor({
+      element: document.createElement("div"),
+      extensions: [Document, Paragraph, Text, Hyperlink],
+      content: "<p>x</p>",
+    });
+    editors.push(editor);
+    // A here# chip whose heading isn't in this document.
+    const card = docLinkPreview(
+      {
+        editor,
+        attrs: { href: "tinydocy:here#gone" } as never,
+        chip: { label: "Second section", remove() {} },
+      },
+      { resolve: () => ({ state: "here", tocId: "gone" }), follow() {} },
+    );
+    document.body.append(card);
+    const named = card.querySelector(".doc-link-card");
+    const id = (named ?? card).getAttribute("aria-labelledby");
+    expect(id).toBeTruthy();
+    expect(document.getElementById(id ?? "")?.textContent).toBe(
+      "Second section",
+    );
   });
 });

@@ -60,6 +60,8 @@ export interface LinkPopoverDeps {
 
 /** A smart chip's card (§4.2a): no anchor element, its own edits. */
 export interface ChipCardEdits {
+  /** The chip's stored label: the card's link text (its accessible name). */
+  readonly label: string;
   /** Remove Link: the chip's label stays as plain text. */
   remove(): void;
   /** Turn into Link, when the host inserts chips. */
@@ -103,6 +105,7 @@ export function docLinkPreview(
   };
   const editable =
     editor.isEditable && (link !== undefined || chip !== undefined);
+  const linkText = link ? linkTextOf(link) : (chip?.label ?? "");
   function turnIntoFor() {
     const turn = chip
       ? chip.turnInto
@@ -114,7 +117,7 @@ export function docLinkPreview(
       : undefined;
   }
   const card = createLinkCard(
-    { state, linkText: link ? linkTextOf(link) : "", details: details() },
+    { state, linkText, details: details() },
     {
       open: (newTab) => act(() => deps.follow(href, newTab)),
       copy: () => {
@@ -150,7 +153,7 @@ export function docLinkPreview(
       if (more && card.element.isConnected) {
         card.update({
           state,
-          linkText: link ? linkTextOf(link) : "",
+          linkText,
           details: more,
         });
       }

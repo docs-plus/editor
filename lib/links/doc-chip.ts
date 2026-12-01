@@ -126,6 +126,9 @@ export const CHIP_COPY = {
   pastedFirst: "Pasted as a chip. ⌘Z keeps it as a link.",
   keepAsLink: "Keep as Link",
   deleted: (title: string) => `Deleted link to ${title}.`,
+  removed: (title: string) => `Removed link to ${title}.`,
+  removedRelabel: (label: string) =>
+    `Removed link. The text is now “${label}”.`,
   toChip: (title: string) => `Changed to chip: ${title}.`,
   toLink: (title: string) => `Changed to text link: ${title}.`,
   inTitle: "Chips can't go in the title.",
