@@ -143,11 +143,13 @@ export function StorageNotices({
   session,
   index,
   onOpenTrash,
+  onExportAll,
 }: {
   storage: StorageHealth;
   session: WebDocSession;
   index: IdbDocumentIndex;
   onOpenTrash: () => void;
+  onExportAll?: () => void;
 }) {
   // As this browser's maintenance tab: only documents no tab has open.
   const emptyTrash = () =>
@@ -158,6 +160,7 @@ export function StorageNotices({
         <CantSaveBanner
           code={storage.failing}
           handlers={{
+            export_all: onExportAll,
             empty_trash: emptyTrash,
             try_again: () => void session.flush().catch(() => {}),
           }}
@@ -166,7 +169,7 @@ export function StorageNotices({
       {storage.almostFullLeft !== null ? (
         <StorageAlmostFullBanner
           left={storage.almostFullLeft}
-          handlers={{ open_trash: onOpenTrash }}
+          handlers={{ export_all: onExportAll, open_trash: onOpenTrash }}
         />
       ) : null}
     </>

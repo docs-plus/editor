@@ -229,6 +229,11 @@ On fake-indexeddb, with the real converter (`convertImportFile`):
 - **Components** (`tests/unit/components/library-storage-ui.test.tsx`): the Delete my library dialog (disabled for 2 s, then deletes; the waiting-on-other-tabs and failure states; Export all only when the host can export), the storage card (best effort, Keep my documents refused, a Safari tab whatever `persisted()` says, the delete entry), the storage-health hook (Can't save while any document's saves fail; the eviction marker read, kept until Start empty, recorded for a library that wasn't cleared), and the library-deleted alert.
 - **e2e** (`tests/e2e/library-storage.spec.ts`, `chromium`, `NEXT_PUBLIC_LIBRARY=1`): the storage card's copy; Delete my library across two tabs (the dialog's delay, this tab reloads empty, the other tab shows the alert); a library the browser cleared, until Start empty and after a reload.
 
+### Web library backups UI (W7)
+
+- **Components** (`tests/unit/components/library-backup-ui.test.tsx`): the export pill (progress as a `progressbar` with Cancel, done as a status, failed as an alert, nothing when idle), the reminder hook on fake-indexeddb (due with the card's copy, hidden by a snooze, quiet for an unchanged library), and the first-run nudge (once at 3 documents, one of two tabs).
+- **e2e** (`tests/e2e/library-backup.spec.ts`, `chromium`, `NEXT_PUBLIC_LIBRARY=1`): Export all from the storage card downloads `TinyDocy backup <date>.zip`, read back with the hostile-zip reader (`library.json` first, the document's `.tinydoc` and `.md`); the reminder pill on a month-old library opens the card, and Remind me in a week hides it; the nudge waits for a list view, opens once and not again after a reload.
+
 ### Desktop image store (`tests/unit/desktop/storage/`, P2.6b)
 
 The engine's `assets/` files and `blobs`/`doc_blobs` rows on `bun:sqlite` with real files (image store spec §3.2, §3.4):

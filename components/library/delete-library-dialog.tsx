@@ -40,6 +40,10 @@ export {
 type Phase = "ask" | "deleting" | "blocked" | "failed";
 
 /** Proposed copy (not in §6.5): owner to confirm. */
+export const DELETE_WAITS_FOR_EXPORT_TEXT =
+  "An export is running. Delete becomes available when it finishes.";
+
+/** Proposed copy (not in §6.5): owner to confirm. */
 export const DELETE_FAILED_TEXT =
   "Couldn't delete the library. Your documents are still in this browser.";
 
@@ -48,6 +52,7 @@ export function DeleteLibraryDialog({
   onOpenChange,
   documentCount,
   onExportAll,
+  exporting = false,
   onDelete,
 }: {
   open: boolean;
@@ -55,6 +60,8 @@ export function DeleteLibraryDialog({
   documentCount: number;
   /** Absent until the host can export (W7). */
   onExportAll?: () => void;
+  /** An export is running: Delete waits for it (it would close the library). */
+  exporting?: boolean;
   /**
    * Closes this tab's library and deletes it; `onBlocked` fires while
    * another tab holds it open. Resolves with the outcome.
@@ -99,6 +106,11 @@ export function DeleteLibraryDialog({
             {DELETE_ELSEWHERE_COPY.deleteBlocked.lines[0]}
           </p>
         ) : null}
+        {exporting ? (
+          <p role="status" data-phase="exporting">
+            {DELETE_WAITS_FOR_EXPORT_TEXT}
+          </p>
+        ) : null}
         {phase === "failed" ? (
           <p role="alert" data-phase="failed">
             {DELETE_FAILED_TEXT}
@@ -112,7 +124,7 @@ export function DeleteLibraryDialog({
           ) : null}
           <Button
             variant="destructive"
-            disabled={!ready || busy}
+            disabled={!ready || busy || exporting}
             onClick={() => void confirm()}
           >
             Delete everything

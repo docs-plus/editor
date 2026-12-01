@@ -93,6 +93,14 @@ import {
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { isMac } from "@/lib/shortcuts";
 
+import {
+  ExportPill,
+  prefetchExport,
+  ReminderPill,
+  useBackupReminder,
+  useExportAll,
+  useFirstRunNudge,
+} from "./backup-ui";
 import { BrowserChip } from "./browser-chip";
 import { CopyDialog } from "./copy-dialog";
 import { LibraryProblem, type ProblemKind } from "./library-problem";
@@ -578,19 +586,11 @@ export function LibraryRoot() {
             problem === "delete_failed" ? (
               <LibraryProblem kind={problem} />
             ) : null}
-            {/* Nothing to save into once the library is gone or closed. */}
-            {problem === "library_deleted" ||
-            problem === "delete_failed" ? null : (
-              <StorageNotices
-                storage={storage}
-                session={library.session}
-                index={library.index}
-                onOpenTrash={() =>
-                  show({ kind: "place", place: { kind: "trash" } })
-                }
-              />
-            )}
           </>
+        }
+        onOpenTrash={() => show({ kind: "place", place: { kind: "trash" } })}
+        libraryClosed={
+          problem === "library_deleted" || problem === "delete_failed"
         }
         storage={storage}
         onDeleteLibrary={async (onBlocked) => {
@@ -641,6 +641,8 @@ function Shell({
   readOnly,
   storage,
   onDeleteLibrary,
+  onOpenTrash,
+  libraryClosed,
 }: {
   library: Library;
   view: View;
@@ -652,9 +654,28 @@ function Shell({
   readOnly: boolean;
   storage: StorageHealth;
   onDeleteLibrary: (onBlocked: () => void) => Promise<DeleteLibraryResult>;
+  onOpenTrash: () => void;
+  /** Deleted (here or in another tab) or closed by a failed delete. */
+  libraryClosed: boolean;
 }) {
   const { actions, snapshot } = useLibrary();
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [cardOpen, setCardOpen] = useState(false);
+  const openCard = useCallback(() => setCardOpen(true), []);
+  // Backups (W7): the reminder pill and card, Export all and its pill.
+  const reminder = useBackupReminder(library.db);
+  const exporter = useExportAll(library.db, library.session, reminder.refresh);
+  useFirstRunNudge(
+    library.db,
+    snapshot.items.length,
+    openCard,
+    // Never over a document being written or a dialog that's open.
+    view.kind !== "doc" && !deleteOpen,
+  );
+  // The export loads before its click (§6.1, the save picker's gesture).
+  useEffect(() => {
+    if (cardOpen || deleteOpen) prefetchExport();
+  }, [cardOpen, deleteOpen]);
   // From the first document on, the eviction marker names this library.
   const held = snapshot.items.length + snapshot.trashCount;
   const { noteDocuments } = storage;
@@ -724,7 +745,12 @@ function Shell({
             label="My documents"
             currentPlace={place}
             header={<SidebarHead />}
-            footer={<SandboxLink />}
+            footer={
+              <>
+                <ReminderPill reminder={reminder} onOpen={openCard} />
+                <SandboxLink />
+              </>
+            }
           />
         </div>
       ) : null}
@@ -755,10 +781,42 @@ function Shell({
           </span>
           <BrowserChip
             warning={storage.failing ? "Can’t save" : undefined}
-            card={<StorageCard onDeleteLibrary={() => setDeleteOpen(true)} />}
+            open={cardOpen}
+            onOpenChange={setCardOpen}
+            card={
+              <StorageCard
+                onExportAll={() => {
+                  setCardOpen(false);
+                  void exporter.start();
+                }}
+                onDeleteLibrary={() => {
+                  setCardOpen(false);
+                  setDeleteOpen(true);
+                }}
+                reminder={
+                  reminder.card
+                    ? {
+                        copy: reminder.card,
+                        onSnooze: reminder.snooze,
+                        onDontRemind: reminder.dontRemind,
+                      }
+                    : null
+                }
+              />
+            }
           />
         </header>
         {notices}
+        {/* Nothing to save into once the library is gone or closed. */}
+        {libraryClosed ? null : (
+          <StorageNotices
+            storage={storage}
+            session={library.session}
+            index={library.index}
+            onOpenTrash={onOpenTrash}
+            onExportAll={() => void exporter.start()}
+          />
+        )}
         <section
           className="lw-content"
           data-region=""
@@ -776,6 +834,11 @@ function Shell({
         </section>
       </div>
       {view.kind === "doc" ? null : <StatusPill placement="shell" />}
+      <ExportPill
+        status={exporter.status}
+        onCancel={exporter.cancel}
+        onDismiss={exporter.dismiss}
+      />
       {deleteOpen ? (
         <DeleteLibraryDialog
           open={deleteOpen}
@@ -791,6 +854,13 @@ function Shell({
           }}
           documentCount={snapshot.items.length + snapshot.trashCount}
           onDelete={onDeleteLibrary}
+          // Export first, then decide: the dialog makes way for the pill,
+          // and Delete waits while an export runs.
+          onExportAll={() => {
+            setDeleteOpen(false);
+            void exporter.start();
+          }}
+          exporting={exporter.status.kind === "running"}
         />
       ) : null}
     </div>

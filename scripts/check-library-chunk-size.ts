@@ -54,8 +54,16 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   when shown; clean builds with the library on 96,761 → 98,110 B
  *   against feat/w5-library-ui at 4002f68 (which itself measured
  *   96,761 B, 18 B over W5's line).
+ * - W7 library stack merged (#260, #236, #255, #264, #270, #278): +36 B
+ *   with no UI of its own; clean builds with the library on 98,110 →
+ *   98,146 B.
+ * - W7 backup UI: +2,174 B. The Export all controller and its progress
+ *   pill, the reminder hook and pill, the first-run nudge and their CSS;
+ *   the export run, the zip writer, `fflate`, the reminder rules and the
+ *   card's copy load when used; clean builds with the library on
+ *   98,146 → 100,320 B.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 82_725;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 84_935;
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
 

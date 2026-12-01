@@ -56,9 +56,14 @@ export async function browserGuarantee(): Promise<BrowserGuarantee> {
  */
 export function BrowserChip({
   card,
+  open,
+  onOpenChange,
   warning,
 }: {
   card?: ReactNode;
+  /** Controlled by the host when it opens the card itself (W7 reminder). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   /** §9 "Can't save": the chip shows ⚠ with this text label (W6). */
   warning?: string;
 } = {}) {
@@ -74,7 +79,7 @@ export function BrowserChip({
   }, []);
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger className="lw-chip" data-testid="browser-chip">
         <MonitorIcon aria-hidden="true" />
         <span>This browser</span>
