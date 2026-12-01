@@ -6,7 +6,7 @@
  * it unlinked; a dry run counts the same set and changes nothing; the disk
  * walk never follows a symlink or trips on an unexpected entry; a busy
  * delete is skipped, not fatal; and an upload of the same bytes racing the
- * sweep never loses its file.
+ * sweep never loses its file, also from another connection (process).
  */
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -38,6 +38,7 @@ import {
 } from "@/lib/sharing/share-asset-sweep";
 import { shareDocumentName } from "@/lib/sharing/share-name";
 import { endShare } from "@/lib/sharing/share-store";
+import { isSqliteBusyError } from "@/lib/sqlite-open";
 import { hexOf, pngBytes } from "@/tests/helpers/share-asset-images";
 import { createShareDb, seedShare } from "@/tests/helpers/share-db";
 
@@ -485,4 +486,126 @@ describe("race safety against an upload of the same bytes", () => {
     expect(removed).toBe(false);
     expect(existsSync(fileOf(asset.hex))).toBe(true);
   });
+});
+
+describe("two connections, as the Hocus and editor-purge processes", () => {
+  type Kind = "orphan file" | "unlinked asset";
+  const KINDS: Kind[] = ["orphan file", "unlinked asset"];
+  let hocus: Database;
+
+  beforeEach(() => {
+    // The sweep's connection fails fast instead of waiting on the lock.
+    db.close();
+    const path = join(root, "db.sqlite");
+    db = createShareDb(path);
+    db.exec("PRAGMA busy_timeout = 0");
+    hocus = new Database(path);
+    hocus.exec("PRAGMA busy_timeout = 0");
+  });
+  afterEach(() => hocus.close());
+
+  /** A file older than the grace, with no row or with an unlinked one. */
+  function stale(kind: Kind, seed: number) {
+    const bytes = pngBytes(seed, seed);
+    const hex = hexOf(bytes);
+    if (kind === "orphan file") {
+      mkdirSync(join(dir, hex.slice(0, 2)), { recursive: true });
+      writeFileSync(fileOf(hex), bytes);
+      age(fileOf(hex), 2 * GRACE);
+    } else {
+      upload(seedShare(db, now).shareId, seed);
+      unlinkedFor(hex, 2 * GRACE);
+    }
+    return { hex, bytes };
+  }
+
+  /** The upload route's link on the Hocus connection: dedupe by file. */
+  function link(hex: string, bytes: Uint8Array, during?: () => void) {
+    const { shareId } = seedShare(hocus, now);
+    const tmp = join(dir, "tmp", `incoming-${hex}`);
+    mkdirSync(join(dir, "tmp"), { recursive: true });
+    writeFileSync(tmp, bytes);
+    return linkAsset(
+      hocus,
+      shareId,
+      {
+        hash: hex,
+        mime: "image/png",
+        size: bytes.byteLength,
+        width: 1,
+        height: 1,
+      },
+      QUOTA,
+      now,
+      () => {
+        // The dedupe: a file on disk is trusted and the rename skipped.
+        const present = existsSync(fileOf(hex));
+        if (!present) {
+          mkdirSync(join(dir, hex.slice(0, 2)), { recursive: true });
+          renameSync(tmp, fileOf(hex));
+        }
+        // Then, before this link commits, the other process runs.
+        during?.();
+      },
+    );
+  }
+
+  const linkedRow = (hex: string) =>
+    db.query("SELECT unlinked_at FROM assets WHERE hash = ?").get(hex);
+
+  for (const kind of KINDS) {
+    it(`${kind}: a sweep while the upload's link is open deletes nothing; the next sees the link`, () => {
+      const { hex, bytes } = stale(kind, kind === "orphan file" ? 50 : 51);
+      let during: ReturnType<typeof sweep> | null = null;
+      // The upload trusts the file on disk and skips its rename; the sweep
+      // runs right after, before that link commits.
+      const result = link(hex, bytes, () => {
+        during = sweep(true);
+      });
+      expect(result.kind).toBe("linked");
+      expect(during).toMatchObject({
+        skippedDeletes: 1,
+        unlinkedAssets: 0,
+        strayFiles: 0,
+      });
+      expect(existsSync(fileOf(hex))).toBe(true);
+      expect(sweep(true)).toMatchObject({
+        skippedDeletes: 0,
+        unlinkedAssets: 0,
+        strayFiles: 0,
+      });
+      expect(existsSync(fileOf(hex))).toBe(true);
+      expect(linkedRow(hex)).toEqual({ unlinked_at: null });
+    });
+
+    it(`${kind}: an upload while the sweep's delete is open waits, then puts the file back`, () => {
+      const { hex, bytes } = stale(kind, kind === "orphan file" ? 52 : 53);
+      let blocked: unknown = null;
+      // As the sweep's own re-check: no row, or still unlinked.
+      const stillStale = () =>
+        kind === "unlinked asset" || linkedRow(hex) === null;
+      const deleted = deleteUnlinkedAsset(db, hex, stillStale, () => {
+        rmSync(fileOf(hex), { force: true });
+        // The upload cannot start its link (nor check for the file) until
+        // the sweep's delete commits.
+        try {
+          link(hex, bytes);
+        } catch (error) {
+          blocked = error;
+        }
+      });
+      expect(deleted).toBe(true);
+      expect(isSqliteBusyError(blocked)).toBe(true);
+      expect(existsSync(fileOf(hex))).toBe(false);
+      // The upload's retry finds no file and places its own.
+      expect(link(hex, bytes).kind).toBe("linked");
+      expect(existsSync(fileOf(hex))).toBe(true);
+      expect(linkedRow(hex)).toEqual({ unlinked_at: null });
+      expect(sweep(true)).toMatchObject({
+        unlinkedAssets: 0,
+        strayFiles: 0,
+      });
+      expect(existsSync(fileOf(hex))).toBe(true);
+    });
+  }
 });
