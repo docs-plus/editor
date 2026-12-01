@@ -178,6 +178,91 @@ since the previous tag.
 **Deploy:** none for the web app. A signed Windows release asks for one
 more approval (`sign-installer`), after the installer builds.
 
+### Web library: Import (W7), dark
+
+#### Added
+
+- **Import** (`lib/platform/web/library/import-library.ts`): what the
+  person picks or drops into the web library, whether `.tinydoc`, `.md`,
+  `.txt`, a backup zip or a folder. A backup's `library.json` restores its
+  folders, tags, pins and views. Into an empty library every id and
+  lineage is kept; into a non-empty one lineage is kept, and an id or
+  `link_key` is minted only when it is taken. A folder whose name is
+  taken gets " (2)", and tags merge by name. Loose files become new
+  documents. An `.md` beside a `.tinydoc` of the same name (an export
+  pair) is skipped. Images come from the backup's `assets/` through the
+  image store, which re-checks each one, so a swapped file is dropped.
+  Everything is untrusted: zips go through the capped reader, every
+  path must be a safe relative path, every document goes through the
+  import converter, and an image file is stored only when its bytes
+  hash to its name. A zip is read whole before anything is written, so
+  a damaged entry anywhere refuses it instead of leaving a half-restored
+  library. A backup from a newer TinyDocy is reported and skipped. A
+  view from another library's backup never turns remote images on.
+  Each document is written with its content, tags, view and import
+  source in one transaction, and after a cancel the documents already
+  imported still get their images. Summary copy: "Imported 118 documents. 2 files couldn't be
+  read."
+- **Lineage dialog logic:** a `.tinydoc` of a document already here is
+  not imported but returned for the dialog ("This is a backup of "Q4
+  plan" from 12 Nov." [Open current] [Restore this version…] [Keep as
+  separate copy]). `keepAsSeparateCopy` imports it with a new lineage.
+  `restoreVersion` (`lib/import/restore-version.ts`) makes the open
+  document the backup's content as one forward edit that one undo takes
+  back.
+
+#### Changed
+
+- **Import converter:** an image whose source is an image store ref
+  (`asset:sha256-<hex>`) is kept instead of dropped, so restored backups
+  keep their images on the web and on desktop. The ref only resolves to
+  bytes stored in the library.
+
+Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
+the Import… entry, drop target and dialogs are W5/W6's. Editor chunk +0 B.
+
+**Deploy:** none.
+
+### Web library: Export all (W7), dark
+
+#### Added
+
+- **Export all** (`lib/platform/web/library/export-all.ts`): the whole
+  web library as one zip, `TinyDocy backup <date>.zip`. It holds
+  `library.json` first (LJ1); each document, Trash included, as a
+  `.tinydoc` (images `"external"`) and a `.md` with front matter; and
+  each image once in `assets/`. Documents are read straight from
+  storage, so no editor mounts and no tab's lease is taken. The Markdown
+  body comes from the new `md` cache when it is fresh, else from the
+  headless serializer, and the front matter (tags, dates) always comes
+  from the library at export time, so a tag change without an edit is
+  never missed. A document whose Markdown fails still gets its
+  `.tinydoc`; one deleted for good while the export runs is left out
+  and counted. A library too big for one archive the import could read
+  back is refused before anything is written. Files stream to the sink one at a time: a picked file
+  where the browser has a save picker (Chromium), else a download.
+  Cancel aborts the file and records nothing. Success records
+  `last_full_export_at` (the reminder clock) and each document's
+  `exported_at`. Copy: "Exporting 34 of 120…" and "Exported 120
+  documents." (with the "exported from their last save" sentence only
+  when it applies).
+- **`md` cache** (`md-cache.ts`): each document's title and Markdown
+  body with the `modified_at` they reflect, for the editing tab to write
+  on idle and on release. The headless renderer now exposes the body
+  and the front matter separately (`markdownBody`, `withFrontMatter`).
+
+#### Changed
+
+- **`library.json` web reader:** image rows are read one at a time and
+  only their metadata is kept, now that a `blobs` row also holds the
+  image's bytes (W11).
+
+Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
+the menu items, the storage card and the progress pill are W5/W6's.
+Editor chunk +0 B.
+
+**Deploy:** none.
+
 ### Web library backups: the zip archive module (W7), dark
 
 #### Added
@@ -670,6 +755,28 @@ checklist.
 **Deploy:** none. The pages stay dark until the owner sets
 `NEXT_PUBLIC_PRODUCT_PAGES=1` in `.env.production` (Gate 5).
 
+### `library.json` v1, the shared library archive index (LJ1)
+
+#### Added
+
+- **Library format:** `lib/library-format/` defines `library.json`
+  version 1, the index that Export all, Restore from backup and the
+  backup mirror (desktop) and the web library's Export all and Import
+  will read and write. It carries every user-intent column: folders with
+  their list choices and Trash, documents with pins (`pin_key`), Trash,
+  templates, views and import sources, tags by name with their colours,
+  and the image rows. A pure, canonical writer gives the same bytes on
+  both platforms. A strict reader treats the file as untrusted (32 MiB
+  and per-list caps, every value and reference checked, archive paths
+  that can't leave the archive), ignores keys it doesn't know, never
+  takes derived or platform-only columns, and refuses a newer `format`
+  as "made with a newer TinyDocy". Each platform reads its rows with one
+  call (`readLibraryTables` on desktop, `readWebLibraryStores` on the
+  web). Nothing calls it yet; no user-visible change.
+- **Tests:** a desktop → web → desktop identity round trip through
+  real SQLite and IndexedDB is byte-equal, and a coverage test fails
+  when a new column is in no `library.json` list.
+
 ### Web library image store (W11), dark
 
 #### Added
@@ -1159,6 +1266,28 @@ runbook's names and renewal dates.
   text keep “ ”, single quotes are unchanged in every script, and English
   typing is unchanged except after a typed « (`<<`), which now closes
   with ». Editor chunk group +218 B gz (ledger line recorded).
+
+### Web library backups: reminder rules (W7), dark
+
+#### Added
+
+- **Backup reminders** (`lib/platform/web/library/backup-reminders.ts`):
+  the web library §6.2 rules for the sidebar's "Back up your documents"
+  pill. The interval is none with a healthy backup folder, 3 days on
+  Safari, 14 days with persistent storage, else 7 days. A reminder shows
+  only once a document has changed since the last full export.
+  "Remind me in a week" snoozes it, and "Don't remind me again" is
+  offered (and honoured) only while storage is persistent or a folder
+  is connected, and never in a Safari tab. The installed Safari app is
+  exempt from the 7-day cap and follows persistence. Times from a clock
+  that ran ahead (an export or snooze in the future) never silence
+  reminders. The first-run nudge opens the storage card once, at 3
+  documents or 30 minutes of editing, claimed by one tab only. The state
+  lives in the library's `meta` store, so every tab agrees, and editing
+  time from several tabs adds up.
+
+Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
+the pill and card are W5/W6's. Editor chunk +0 B.
 
 **Deploy:** none.
 

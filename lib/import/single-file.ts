@@ -15,6 +15,7 @@
 import type { JSONContent } from "@tiptap/core";
 import * as Y from "yjs";
 
+import { parseAssetRef } from "@/lib/assets/asset-ref";
 import { cleanText } from "@/lib/clean-text";
 import {
   DOC_MIGRATIONS,
@@ -110,9 +111,15 @@ const fail = (failure: ImportFailure): ConvertResult => ({
 /** Images may be https or an inline raster data URL; never SVG. */
 const ALLOWED_IMAGE_DATA = /^data:image\/(png|jpeg|gif|webp);base64,/i;
 
+/**
+ * Images may also be an image store ref (`asset:sha256-<hex>`): a backup's
+ * `.tinydoc` names its images that way, and the ref resolves only to bytes
+ * stored in this library (or shows as missing), never to the network.
+ */
 function allowedMediaSrc(src: string, type: string): boolean {
   if (/^\s*https:/i.test(src)) return true;
-  return type === "image" && ALLOWED_IMAGE_DATA.test(src);
+  if (type !== "image") return false;
+  return ALLOWED_IMAGE_DATA.test(src) || parseAssetRef(src)?.alg === "sha256";
 }
 
 /**

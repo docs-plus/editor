@@ -261,6 +261,38 @@ export interface MarkdownExportMeta {
 }
 
 /**
+ * A document's Markdown body, without front matter. The editor keeps an
+ * empty paragraph after a final list or table (the trailing node); it
+ * would only add blank lines at the end. Only newlines go: `trimEnd()`
+ * would also take content such as a trailing no-break or ideographic
+ * space.
+ */
+export function markdownBody(
+  doc: PMNode,
+  serialize: (json: JSONContent) => string,
+): string {
+  return serialize(prepareForMarkdown(doc.toJSON() as JSONContent)).replace(
+    /\n+$/,
+    "",
+  );
+}
+
+/** Front matter (title, tags, created and modified dates), then `body`. */
+export function withFrontMatter(
+  title: string,
+  meta: MarkdownExportMeta,
+  body: string,
+): string {
+  const frontMatter = writeFrontMatter({
+    title,
+    tags: meta.tags,
+    createdAt: meta.createdAt,
+    modifiedAt: meta.modifiedAt,
+  });
+  return body ? `${frontMatter}\n${body}\n` : frontMatter;
+}
+
+/**
  * A document as a Markdown file: front matter (title, tags, created and
  * modified dates), then the body `serialize` writes. Reads only the node
  * and `meta`: comments, share secrets and other shared types never reach
@@ -271,18 +303,9 @@ export function markdownFile(
   meta: MarkdownExportMeta,
   serialize: (json: JSONContent) => string,
 ): string {
-  const frontMatter = writeFrontMatter({
-    title: documentTitle(doc),
-    tags: meta.tags,
-    createdAt: meta.createdAt,
-    modifiedAt: meta.modifiedAt,
-  });
-  // The editor keeps an empty paragraph after a final list or table
-  // (the trailing node); it would only add blank lines at the end. Only
-  // newlines go: `trimEnd()` would also take content such as a trailing
-  // no-break or ideographic space.
-  const body = serialize(
-    prepareForMarkdown(doc.toJSON() as JSONContent),
-  ).replace(/\n+$/, "");
-  return body ? `${frontMatter}\n${body}\n` : frontMatter;
+  return withFrontMatter(
+    documentTitle(doc),
+    meta,
+    markdownBody(doc, serialize),
+  );
 }

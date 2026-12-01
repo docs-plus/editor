@@ -93,6 +93,15 @@ describe("desktop/storage/engine", () => {
     "lib/links/derive-version.ts",
     "lib/assets/sniff.ts",
     "lib/assets/limits.ts",
+    // `library.json` v1 (LJ1), pure: Export all, Restore from backup and the
+    // backup mirror (P2.9b) read and write it in the worker.
+    "lib/library-format/fields.ts",
+    "lib/library-format/read.ts",
+    "lib/library-format/rows.ts",
+    "lib/library-format/schema.ts",
+    "lib/library-format/validate.ts",
+    "lib/library-format/write.ts",
+    "lib/library/folder-rules.ts",
     "lib/assets/asset-ref.ts",
     // Version labels are cleaned like any display text (P4.0).
     "lib/clean-text.ts",
@@ -134,6 +143,9 @@ const LIB_ALLOWED = [
   // IM1: import kinds and per-file caps (pure tables) and the short date
   // the backup sheet and the import report share. Never the engine.
   /^lib\/import\/(manifest|dates)\.ts$/,
+  // `library.json` v1 (LJ1), pure, and the folder depth its reader checks.
+  /^lib\/library-format\//,
+  /^lib\/library\/folder-rules\.ts$/,
 ];
 
 describe("desktop/storage", () => {
