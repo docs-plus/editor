@@ -458,4 +458,52 @@ describe("SlashTrigger: the [[ link trigger (LK3)", () => {
     const typed = link(ed);
     expect(typed.open && typed.query).toBe(`${"a".repeat(34)}#travel`);
   });
+
+  it("stays open with its query through a remote insert before the '[['", () => {
+    const local = createCollabEditor({
+      extensions: [SlashTrigger] as Extension[],
+    });
+    fixtures.push(local);
+    const remote = createCollabEditor({
+      server: local.server,
+      extensions: [SlashTrigger] as Extension[],
+    });
+    fixtures.push(remote);
+    caretAfter(local.editor, "hello world");
+    type(local.editor, " [[q4");
+    const title = local.editor.state.doc.firstChild?.nodeSize ?? 0;
+    remote.editor.view.dispatch(
+      remote.editor.state.tr.insertText("XY", 2 + title - 1),
+    );
+    expect(local.editor.state.doc.textContent).toContain("XYhello world [[q4");
+    const state = link(local.editor);
+    if (!state.open) throw new Error("closed");
+    expect(state.query).toBe("q4");
+    expect(local.editor.state.doc.textBetween(state.from, state.from + 2)).toBe(
+      "[[",
+    );
+  });
+
+  it("never opens when the first '[' is inline code", () => {
+    const ed = setup(para("x [", [{ type: "inlineCode" }]));
+    caretAfter(ed, "x [");
+    // The second "[" is typed outside the code mark.
+    ed.view.dispatch(ed.state.tr.setStoredMarks([]));
+    type(ed, "[");
+    expect(link(ed).open).toBe(false);
+  });
+
+  it("a '/' typed into a '[[' query closes it and opens the '/' menu when it may", () => {
+    const ed = setup(para());
+    caretAfter(ed, "");
+    type(ed, "[[ ");
+    // "[[ " closed at the space; a "/" after the space opens "/".
+    expect(link(ed).open).toBe(false);
+    type(ed, "/");
+    expect(open(ed)).toBe(true);
+    closeSlash(ed);
+    type(ed, " [[a /");
+    expect(link(ed).open).toBe(false);
+    expect(open(ed)).toBe(true);
+  });
 });
