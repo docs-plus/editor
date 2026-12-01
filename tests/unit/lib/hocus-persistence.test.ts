@@ -2,9 +2,10 @@ import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it, vi } from "bun:test";
 
 import { Hocuspocus } from "@hocuspocus/server";
+import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
-import { createSqlitePersistence } from "@/lib/hocus-persistence";
+import { createSqlitePersistence, stateLoads } from "@/lib/hocus-persistence";
 import type { GuardrailDecision } from "@/lib/security/ws-guardrails";
 
 const ALLOW: GuardrailDecision = { allowed: true };
@@ -108,5 +109,56 @@ describe("createSqlitePersistence", () => {
 
     expect(storedNames()).toEqual([]);
     expect(onStored).not.toHaveBeenCalled();
+  });
+
+  it("drops a poison held pending and keeps the honest edits made after it", async () => {
+    db = new Database(":memory:");
+    const onStored = vi.fn();
+    const server = createServer(undefined, onStored);
+    await writeText(server, "doc-b", "good");
+    const goodStores = onStored.mock.calls.length;
+    expect(goodStores).toBeGreaterThan(0);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    // Poison the in-memory document past the guard: a struct pointing at
+    // its own client's future clock, held pending and stored with it.
+    const connection = await server.openDirectConnection("doc-b");
+    const doc = connection.document as Y.Doc;
+    const client = doc.store.clients.keys().next().value as number;
+    const state = Y.getState(doc.store, client);
+    const encoder = encoding.createEncoder();
+    encoding.writeVarUint(encoder, 1);
+    encoding.writeVarUint(encoder, 2);
+    encoding.writeVarUint(encoder, client);
+    encoding.writeVarUint(encoder, state - 1);
+    encoding.writeUint8(encoder, 4 | 0x40);
+    encoding.writeVarUint(encoder, 4242);
+    encoding.writeVarUint(encoder, 0);
+    encoding.writeVarString(encoder, "x");
+    encoding.writeUint8(encoder, 4 | 0x80);
+    encoding.writeVarUint(encoder, client);
+    encoding.writeVarUint(encoder, state + 5);
+    encoding.writeVarString(encoder, "y");
+    encoding.writeVarUint(encoder, 0);
+    Y.applyUpdate(doc, encoding.toUint8Array(encoder));
+    expect(stateLoads(Y.encodeStateAsUpdate(doc))).toBe(false);
+    await connection.transact((document) =>
+      document.getText("body").insert(0, "!"),
+    );
+    await connection.disconnect({ unloadImmediately: false });
+    await waitForUnload(server);
+
+    // Stored without the pending poison: the honest edit made after it
+    // ("!") survives a reload, and the stored state loads.
+    expect(onStored.mock.calls.length).toBeGreaterThan(goodStores);
+    expect(
+      warn.mock.calls.map((call) => JSON.parse(String(call[0])).event),
+    ).toEqual(["document_store_dropped_pending"]);
+    expect(await readText(createServer(), "doc-b")).toBe("!good");
+    const row = db
+      .prepare('SELECT data FROM "documents" WHERE name = ?')
+      .get("doc-b") as { data: Uint8Array };
+    expect(stateLoads(row.data)).toBe(true);
   });
 });
