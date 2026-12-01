@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, mock } from "bun:test";
 
 import { Hyperlink } from "@docs.plus/extension-hyperlink";
 import { Editor } from "@tiptap/core";
+import { Bold } from "@tiptap/extension-bold";
 import { Document } from "@tiptap/extension-document";
 import { Heading } from "@tiptap/extension-heading";
 import { Paragraph } from "@tiptap/extension-paragraph";
@@ -59,6 +60,7 @@ function setup() {
       Document,
       Paragraph,
       Text,
+      Bold,
       TocHeading,
       SlashTrigger,
       Hyperlink.configure({ isAllowedUri: (uri) => isAllowedLinkUri(uri) }),
@@ -194,5 +196,29 @@ describe("installLinkTrigger", () => {
     press("Enter");
     // ProseMirror split the paragraph; nothing was linked.
     expect(editor.state.doc.childCount).toBe(4);
+  });
+
+  it("keeps the typed text's marks (bold) on the link", () => {
+    const { editor, press } = setup();
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    editor.view.dispatch(
+      editor.state.tr
+        .insertText(" ")
+        .setStoredMarks([editor.schema.marks.bold.create()]),
+    );
+    for (const char of "[[q4") {
+      editor.view.dispatch(
+        editor.state.tr
+          .insertText(char)
+          .setStoredMarks([editor.schema.marks.bold.create()]),
+      );
+    }
+    press("Enter");
+    let marks: string[] = [];
+    editor.state.doc.descendants((node) => {
+      if (node.text === "Q4 budget")
+        marks = node.marks.map((m) => m.type.name).sort();
+    });
+    expect(marks).toEqual(["bold", "hyperlink"]);
   });
 });

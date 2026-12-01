@@ -82,6 +82,9 @@ describe("NoteMap", () => {
       "budget",
     );
     expect(notes.relative("Home.md", "Work/%E0%A4%A.md")).toBeNull();
+    // Above the imported folder is never one of its notes.
+    expect(notes.relative("Home.md", "../Home.md")).toBeNull();
+    expect(notes.relative("Work/Plans.md", "../../Home.md")).toBeNull();
   });
 });
 
