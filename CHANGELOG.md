@@ -9,11 +9,14 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Tests: two load-sensitive unit tests get 30 s timeouts
+### Tests: steadier load-sensitive tests
 
 - `fixtures.test.ts` (library-s and library-1k sizes, 6.9 s on CI) and
   `purge-retention.test.ts` (dated backups after 14 days, 5.3 s) took
-  over the 5 s default on loaded CI runners.
+  over the 5 s default on loaded CI runners; each gets 30 s.
+- `comments.spec.ts` "Esc on a draft with text asks first" waits for the
+  draft's field to take focus before typing (it lost the first key in
+  about one run in five under `next dev`).
 
 ### Comments: a click survives a highlight redraw (P4.10)
 

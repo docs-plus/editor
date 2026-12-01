@@ -161,6 +161,10 @@ test.describe("comments UI: the rail (wide window)", () => {
     await openWithComments(page);
     await selectText(page, "some words");
     await commentCommand(page);
+    // Keys sent before the draft takes focus never reach it.
+    await expect(
+      page.getByRole("textbox", { name: "Add a comment…" }),
+    ).toBeFocused();
     await page.keyboard.type("Half a thought");
     await page.keyboard.press("Escape");
     const dialog = page.getByRole("dialog", { name: "Discard this comment?" });
