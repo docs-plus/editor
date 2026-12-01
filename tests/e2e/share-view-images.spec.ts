@@ -92,6 +92,8 @@ type Opened = {
   page: Page;
   /** Every request: URL and Authorization header. */
   requests: { url: string; auth: string | undefined }[];
+  /** Every WebSocket's URL. */
+  sockets: string[];
 };
 
 async function open(
@@ -105,6 +107,8 @@ async function open(
     (window as Window & { __HOCUS_URL?: string }).__HOCUS_URL = wsUrl;
   }, hocus.url);
   const requests: Opened["requests"] = [];
+  const sockets: string[] = [];
+  page.on("websocket", (ws) => sockets.push(ws.url()));
   page.on("request", (request) =>
     requests.push({
       url: request.url(),
@@ -114,7 +118,7 @@ async function open(
   await page.goto(url);
   await page.getByRole("button", { name: "Continue in browser" }).click();
   await expect(page.locator(".tiptap")).toBeVisible({ timeout: 20_000 });
-  return { context, page, requests };
+  return { context, page, requests, sockets };
 }
 
 /** Adds image nodes for `hexes` at the end of the document (the editor's own command). */
@@ -199,15 +203,17 @@ test("a reader sees uploaded images, waits quietly for the rest, and the token s
   await expect.poll(() => drawn(reader.page), { timeout: 20_000 }).toBe(2);
   await expect(waiting).toHaveCount(0);
 
-  // Asset requests carry the view token in Authorization only.
-  for (const { page, requests } of [owner, reader]) {
+  // Asset requests carry the view token in Authorization only, and no
+  // request or socket of the page has a token in its URL.
+  const tokens = [share.authView, share.authEdit];
+  for (const { page, requests, sockets } of [owner, reader]) {
     const assets = requests.filter((r) => r.url.includes("/assets/"));
     expect(assets.length).toBeGreaterThan(0);
-    for (const request of assets) {
+    for (const request of assets)
       expect(request.auth).toBe(`Bearer ${share.authView}`);
-      expect(request.url).not.toContain(share.authView);
-      expect(request.url).not.toContain(share.authEdit);
-    }
+    expect(sockets.length).toBeGreaterThan(0);
+    for (const url of [...requests.map((r) => r.url), ...sockets])
+      for (const token of tokens) expect(url).not.toContain(token);
     const html = await page.content();
     expect(html).not.toContain(share.authView);
     expect(html).not.toContain(share.authEdit);
@@ -241,7 +247,7 @@ test("an image whose bytes aren't the named image is never drawn", async ({
   await page.goto(`/s/${share.id}#v=${share.v}`);
   await page.getByRole("button", { name: "Continue in browser" }).click();
   const missing = page.locator('.asset-image-state[data-asset-state="error"]');
-  await expect(missing).toHaveAttribute("aria-label", /not found/, {
+  await expect(missing).toHaveAttribute("aria-label", /couldn't be verified/, {
     timeout: 20_000,
   });
   expect(await drawn(page)).toBe(0);
