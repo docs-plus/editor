@@ -111,7 +111,7 @@ describe("createSqlitePersistence", () => {
     expect(onStored).not.toHaveBeenCalled();
   });
 
-  it("never stores a state that wouldn't load, and keeps the last good one", async () => {
+  it("drops a poison held pending and keeps the honest edits made after it", async () => {
     db = new Database(":memory:");
     const onStored = vi.fn();
     const server = createServer(undefined, onStored);
@@ -149,10 +149,16 @@ describe("createSqlitePersistence", () => {
     await connection.disconnect({ unloadImmediately: false });
     await waitForUnload(server);
 
-    expect(onStored).toHaveBeenCalledTimes(goodStores);
+    // Stored without the pending poison: the honest edit made after it
+    // ("!") survives a reload, and the stored state loads.
+    expect(onStored.mock.calls.length).toBeGreaterThan(goodStores);
     expect(
       warn.mock.calls.map((call) => JSON.parse(String(call[0])).event),
-    ).toContain("document_store_refused_unloadable");
-    expect(await readText(createServer(), "doc-b")).toBe("good");
+    ).toEqual(["document_store_dropped_pending"]);
+    expect(await readText(createServer(), "doc-b")).toBe("!good");
+    const row = db
+      .prepare('SELECT data FROM "documents" WHERE name = ?')
+      .get("doc-b") as { data: Uint8Array };
+    expect(stateLoads(row.data)).toBe(true);
   });
 });

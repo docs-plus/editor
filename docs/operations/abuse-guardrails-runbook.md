@@ -117,11 +117,15 @@ Search logs for these JSON event names:
   connection is closed with `4422` `schema_rejected`, while the socket and its
   other documents stay open). Alert at more than a handful per hour or any
   multi-IP burst after a deploy; see the [schema rollout runbook](schema-rollout-runbook.md).
-- `document_store_refused_unloadable` (Hocus didn't store a document whose
-  state wouldn't load again; the previous stored state stays). Only a forged
-  update gets a document there, so treat it as an incident: find the
-  document's `ws_unknown_schema_name` lines, and restore it from `backups/`
-  if it ever fails to load.
+- `document_store_dropped_pending` (a document's state wouldn't load with the
+  structs Yjs held pending, so Hocus stored it without them and dropped them
+  from the live document; honest edits are kept) and
+  `document_store_refused_unloadable` (even that wouldn't load; the previous
+  stored state stays). Each is logged at most once per document per hour.
+  Only a forged update gets a document there, so treat either as an incident:
+  - find the document's `ws_unknown_schema_name` lines;
+  - run `bun scripts/audit-document-loads.ts` on a copy of the database;
+  - restore anything it lists from `backups/`.
 - `tabs_doc_repaired` (malformed entries removed from a shared tab list; repeated
   events point to a client writing bad data)
 - `editor_root_swept` (Hocus deleted content that is not an element from the
