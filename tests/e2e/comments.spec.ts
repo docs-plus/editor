@@ -934,8 +934,7 @@ test.describe("comments UI: phones", () => {
   }) => {
     await openWithComments(page);
     await page.evaluate(() => {
-      // Phones have no selection bubble Comment yet (M26): post through
-      // the hook's store, as another device would.
+      // Post through the hook's store, as another device would.
       window.__comments?.seed(1);
     });
     await expect(page.locator(".comment-range")).toHaveCount(1);
@@ -947,6 +946,83 @@ test.describe("comments UI: phones", () => {
     const box = await panel.boundingBox();
     expect(box?.width).toBe(390);
     expect((box?.y ?? 0) + (box?.height ?? 0)).toBeCloseTo(844, 0);
+  });
+
+  test("the 💬 cell adds a comment; reply and resolve in the sheet (M26)", async ({
+    page,
+  }) => {
+    await openWithComments(page);
+    await selectText(page, "desktop app");
+    const cell = page.locator(
+      '[data-surface="phone"][data-action-id="comment.add"]',
+    );
+    await expect(cell).toBeVisible();
+    // The row's count button stays off the phone bar.
+    await expect(page.locator("[data-comments-count]")).toHaveCount(0);
+    // 🖌 gave its cell to 💬 (phones design §5.5).
+    await expect(
+      page.locator('[data-surface="phone"][data-action-id="repeat.copy"]'),
+    ).toHaveCount(0);
+    await cell.tap();
+    const panel = page.locator(PANEL);
+    await expect(panel).toBeVisible();
+    const field = page.getByRole("textbox", { name: "Add a comment…" });
+    await expect(field).toBeFocused();
+    await field.fill("From my phone");
+    await panel.getByRole("button", { name: "Comment", exact: true }).tap();
+    const thread = card(page, "From my phone");
+    await expect(thread).toBeVisible();
+    await expect(page.locator(".comment-range")).toHaveText("desktop app");
+
+    await thread.getByText("From my phone", { exact: true }).tap();
+    const reply = thread.getByRole("textbox", { name: "Reply…" });
+    await reply.fill("And a reply");
+    await thread.getByRole("button", { name: "Reply", exact: true }).tap();
+    await expect(thread).toContainText("And a reply");
+    await thread.getByRole("button", { name: "Resolve" }).tap();
+    await expect(page.locator(".comment-range")).toHaveCount(0);
+  });
+
+  test("Paint format moves to the Aa sheet where 💬 took its cell (M26)", async ({
+    page,
+  }) => {
+    await openWithComments(page);
+    await selectText(page, "desktop app");
+    await page.getByRole("button", { name: "Back to all tools" }).tap();
+    await page.getByRole("button", { name: "Text format" }).tap();
+    const section = page.getByRole("region", { name: "Selection" });
+    await expect(
+      section.locator('[data-action-id="repeat.copy"]'),
+    ).toBeVisible();
+  });
+});
+
+test.describe("comments UI: touch tablets (M26)", () => {
+  test.use({ viewport: { width: 820, height: 1180 }, hasTouch: true });
+
+  test("the count button becomes Comment with a selection", async ({
+    page,
+  }) => {
+    await openWithComments(page);
+    expect(
+      await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
+    ).toBe(true);
+    const button = page.locator("[data-comments-count]");
+    // No threads and no selection: no button.
+    await expect(button).toHaveCount(0);
+    await selectText(page, "some words");
+    await expect(button).toHaveText("Comment");
+    await button.tap();
+    const field = page.getByRole("textbox", { name: "Add a comment…" });
+    await expect(field).toBeFocused();
+    await field.fill("From a tablet");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(card(page, "From a tablet")).toBeVisible();
+    // With no selection it is the count again.
+    await page.evaluate(() =>
+      window.__tiptap_editor?.commands.setTextSelection(3),
+    );
+    await expect(button).toHaveText("1");
   });
 });
 
@@ -1092,6 +1168,61 @@ test.describe("comments in shares: design screenshots (P4.11)", () => {
       await expect(fresh).toHaveAttribute("data-new", "true");
       await page.screenshot({ path: `${dir}/rail-new-${theme}.png` });
       await other.close();
+    });
+  }
+});
+
+test.describe("comments on phones and tablets: design screenshots (M26)", () => {
+  test.skip(
+    process.env.COMMENTS_SCREENSHOTS !== "1",
+    "design evidence: COMMENTS_SCREENSHOTS=1 writes docs/design screenshots",
+  );
+  test.use({ hasTouch: true });
+  const dir = "docs/design/feat-m26-phone-comments";
+
+  for (const theme of ["light", "dark"] as const) {
+    test(`the 💬 cell and the draft sheet (${theme})`, async ({ page }) => {
+      await setTheme(page, theme);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await openWithComments(page);
+      await selectText(page, "desktop app");
+      const cell = page.locator(
+        '[data-surface="phone"][data-action-id="comment.add"]',
+      );
+      await expect(cell).toBeVisible();
+      await settle(page);
+      await page.screenshot({ path: `${dir}/phone-comment-cell-${theme}.png` });
+      await cell.tap();
+      await expect(
+        page.getByRole("textbox", { name: "Add a comment…" }),
+      ).toBeFocused();
+      await settle(page);
+      await page.screenshot({ path: `${dir}/phone-draft-sheet-${theme}.png` });
+    });
+
+    test(`Paint format in the Aa sheet (${theme})`, async ({ page }) => {
+      await setTheme(page, theme);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await openWithComments(page);
+      await selectText(page, "some words");
+      await page.getByRole("button", { name: "Back to all tools" }).tap();
+      await page.getByRole("button", { name: "Text format" }).tap();
+      const section = page.getByRole("region", { name: "Selection" });
+      await section.scrollIntoViewIfNeeded();
+      await settle(page);
+      await page.screenshot({ path: `${dir}/phone-aa-selection-${theme}.png` });
+    });
+
+    test(`the tablet Comment button (${theme})`, async ({ page }) => {
+      await setTheme(page, theme);
+      await page.setViewportSize({ width: 820, height: 1180 });
+      await openWithComments(page);
+      await selectText(page, "Third paragraph");
+      await expect(page.locator("[data-comments-count]")).toHaveText("Comment");
+      await settle(page);
+      await page.screenshot({
+        path: `${dir}/tablet-comment-button-${theme}.png`,
+      });
     });
   }
 });
