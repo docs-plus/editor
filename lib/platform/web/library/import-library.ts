@@ -526,9 +526,13 @@ async function restoreBackup(
     },
   );
 
-  // Documents, as their `.tinydoc`s stream past.
+  // Documents, as their `.tinydoc`s stream past. Matched by `nameKey`, as
+  // macOS and Windows match names: a folder there keeps the case it was
+  // made with (a backup folder whose library folder was renamed "work" →
+  // "Work" still holds "work/"), and `BackupPaths` never gives two
+  // documents names that differ only in case.
   const byFile = new Map(
-    json.docs.map((doc) => [join(root, doc.file), doc] as const),
+    json.docs.map((doc) => [nameKey(join(root, doc.file)), doc] as const),
   );
   const rowById = new Map(rows.docs.map((row) => [row.id, row]));
   const tagsByDoc = new Map<string, string[]>();
@@ -554,7 +558,7 @@ async function restoreBackup(
   try {
     for await (const entry of source.entries()) {
       if (options.signal?.aborted) throw abortError();
-      const doc = byFile.get(entry.path);
+      const doc = byFile.get(nameKey(entry.path));
       if (!doc || done.has(doc.id)) continue;
       done.add(doc.id);
       const converted = await convertEntry(options, entry);

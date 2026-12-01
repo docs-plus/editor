@@ -11,8 +11,10 @@
  *   wrote (`jsonHash`), and whether the last mirror failed.
  * - A mirror writes a document when it changed since `lastOkAt` or its
  *   files moved (a move, Trash, restore or folder rename changes the path
- *   without changing the document), and then removes the old files, which
- *   `paths` says this library wrote. Images are written only when their
+ *   without changing the document), and removes the old files, which
+ *   `paths` says this library wrote, once `library.json` no longer lists
+ *   them. Paths compare as macOS and Windows do (`nameKey`): a rename that
+ *   only changes capitals removes the old name before writing the new. Images are written only when their
  *   file is missing (content-addressed, so never stale). `library.json`
  *   goes last, so a folder never lists a file that isn't there yet. With
  *   nothing to write, the run writes nothing.
@@ -39,6 +41,7 @@ import {
   type DocumentFiles,
 } from "@/lib/archive/backup-layout";
 import { isAssetMime } from "@/lib/assets/limits";
+import { nameKey } from "@/lib/filenames";
 import { LIBRARY_JSON_NAME } from "@/lib/library-format/schema";
 
 import {
@@ -467,10 +470,12 @@ async function mirrorOnce(
     };
   }
 
+  // Compared as the file system does on macOS and Windows: by `nameKey`
+  // (case-insensitive, NFC).
   const current = new Set<string>();
   for (const target of files.values()) {
-    current.add(target.tinydoc);
-    current.add(target.md);
+    current.add(nameKey(target.tinydoc));
+    current.add(nameKey(target.md));
   }
   const tags = tagNamesByDoc(stores);
   const paths: Record<string, DocumentFiles> = {};
@@ -478,20 +483,34 @@ async function mirrorOnce(
     const kept = record.paths[doc.id];
     if (kept) paths[doc.id] = kept;
   }
+  /** Old files to remove once `library.json` no longer lists them. */
+  const stale: string[] = [];
   for (const doc of changed) {
     const target = files.get(doc.id) as DocumentFiles;
     const bytes = await documentBytes(library, doc, tags.get(doc.id) ?? []);
     if (bytes === null) continue; // deleted for good meanwhile
-    await folder.write(target.tinydoc, bytes.tinydoc);
-    if (bytes.md) await folder.write(target.md, bytes.md);
     const before = record.paths[doc.id];
-    paths[doc.id] = target;
-    run.written += 1;
-    // The old files, which this library wrote, once the new ones are there.
-    for (const old of before ? [before.tinydoc, before.md] : []) {
-      if (current.has(old)) continue;
+    const moves: [string, string][] = before
+      ? [
+          [before.tinydoc, target.tinydoc],
+          [before.md, target.md],
+        ]
+      : [];
+    // A rename that changes only capitals is the same file on macOS and
+    // Windows: the old name goes first, or removing it after would delete
+    // the file just written.
+    for (const [old, now] of moves) {
+      if (old === now || nameKey(old) !== nameKey(now)) continue;
       await folder.remove(old);
       run.removed += 1;
+    }
+    await folder.write(target.tinydoc, bytes.tinydoc);
+    if (bytes.md) await folder.write(target.md, bytes.md);
+    paths[doc.id] = target;
+    run.written += 1;
+    for (const [old, now] of moves) {
+      if (nameKey(old) === nameKey(now) || current.has(nameKey(old))) continue;
+      stale.push(old);
     }
   }
   for (const image of images) {
@@ -503,11 +522,16 @@ async function mirrorOnce(
     await folder.write(image.path, bytes);
     run.images += 1;
   }
-  // Last: it lists only files that are now in the folder.
+  // `library.json` lists only files that are now in the folder; the old
+  // files of moved documents go after it, so it never lists a removed one.
   await folder.write(
     LIBRARY_JSON_NAME,
     new TextEncoder().encode(backupJson(stores, startedAt, files)),
   );
+  for (const old of stale) {
+    await folder.remove(old);
+    run.removed += 1;
+  }
   return {
     run,
     next: {

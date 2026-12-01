@@ -75,10 +75,26 @@ type MemFolder = FolderHandle & {
 
 const notFound = () => new DOMException("not found", "NotFoundError");
 
-function memFolder(name: string, root?: MemFolder, prefix = ""): MemFolder {
+/**
+ * `caseless` behaves like macOS and Windows: names match whatever their
+ * case, and an entry keeps the case it was created with.
+ */
+function memFolder(
+  name: string,
+  root?: MemFolder,
+  prefix = "",
+  caseless = false,
+): MemFolder {
   const files = new Map<string, Uint8Array>();
   const dirs = new Map<string, MemFolder>();
   const top = () => root ?? folder;
+  /** The entry's own name in `map`, or `wanted` when there's none. */
+  const actual = <T>(map: Map<string, T>, wanted: string): string =>
+    caseless
+      ? ([...map.keys()].find(
+          (key) => key.toLowerCase() === wanted.toLowerCase(),
+        ) ?? wanted)
+      : wanted;
   const folder: MemFolder = {
     name,
     files,
@@ -87,19 +103,21 @@ function memFolder(name: string, root?: MemFolder, prefix = ""): MemFolder {
     log: [],
     failWrites: false,
     onWrite: null,
-    async getDirectoryHandle(child: string, options?: { create?: boolean }) {
+    async getDirectoryHandle(wanted: string, options?: { create?: boolean }) {
+      const child = actual(dirs, wanted);
       let dir = dirs.get(child);
       if (!dir) {
         if (!options?.create) throw notFound();
-        dir = memFolder(child, top(), `${prefix}${child}/`);
+        dir = memFolder(child, top(), `${prefix}${child}/`, caseless);
         dirs.set(child, dir);
       }
       return dir;
     },
     async getFileHandle(
-      file: string,
+      wanted: string,
       options?: { create?: boolean },
     ): Promise<FileHandleLike> {
+      const file = actual(files, wanted);
       if (!files.has(file) && !options?.create) throw notFound();
       return {
         getFile: async () => {
@@ -130,8 +148,10 @@ function memFolder(name: string, root?: MemFolder, prefix = ""): MemFolder {
         },
       };
     },
-    async removeEntry(entry: string) {
-      if (!files.delete(entry) && !dirs.delete(entry)) throw notFound();
+    async removeEntry(wanted: string) {
+      const entry = actual(files, wanted);
+      if (!files.delete(entry) && !dirs.delete(actual(dirs, wanted)))
+        throw notFound();
       top().log.push(`-${prefix}${entry}`);
     },
     async *keys() {
@@ -253,12 +273,41 @@ const mirror = (library: LibraryDb, store: FolderRecordStore) =>
   });
 
 /** `library.json`'s files are all in the folder (what Import needs). */
-function listedFilesExist(folder: MemFolder): void {
+function listedFilesExist(folder: MemFolder, caseless = false): void {
   const files = allFiles(folder);
+  const key = (path: string) => (caseless ? path.toLowerCase() : path);
+  const paths = new Set([...files.keys()].map(key));
   const json = JSON.parse(
     new TextDecoder().decode(files.get("library.json")),
   ) as { docs: { id: string; file: string }[] };
-  for (const doc of json.docs) expect(files.has(doc.file)).toBe(true);
+  for (const doc of json.docs) expect(paths.has(key(doc.file))).toBe(true);
+}
+
+/** Imports every file of `folder` into an empty library: the doc ids back. */
+async function importFolder(
+  folder: MemFolder,
+  keyRange: typeof IDBKeyRange,
+): Promise<{ failed: unknown[]; ids: string[] }> {
+  const fresh = await createFakeBrowser().open();
+  libraries.push(fresh);
+  const files: ImportFile[] = [...allFiles(folder)]
+    .filter(([path]) => !path.startsWith("."))
+    .map(([path, data]) => ({
+      path: `Backups/${path}`,
+      blob: new Blob([data as Uint8Array<ArrayBuffer>]),
+    }));
+  const converter: Pick<Converter, "convert"> = {
+    convert: async (name, bytes) => convertImportFile(name, bytes),
+  };
+  const report = await importIntoLibrary({
+    library: fresh,
+    blobs: new IdbBlobStore({ library: fresh, keyRange }),
+    files,
+    converter,
+    now: () => clock,
+  });
+  const back = await readWebLibraryStores(fresh);
+  return { failed: report.failed, ids: back.docs.map((doc) => doc.id).sort() };
 }
 
 describe("choosing a folder", () => {
@@ -415,7 +464,10 @@ describe("mirroring", () => {
     const run = await mirror(library, store);
     expect(run).toMatchObject({ ok: true });
     expect((run as { removed: number }).removed).toBeGreaterThan(0);
-    expect(folder.log.at(-1)).toBe("library.json");
+    // library.json is the last write; the removals follow it.
+    expect(folder.log.filter((entry) => !entry.startsWith("-")).at(-1)).toBe(
+      "library.json",
+    );
     listedFilesExist(folder);
     // Old files of moved documents are gone; only ours were removed.
     const paths = [...allFiles(folder).keys()];
@@ -446,6 +498,47 @@ describe("mirroring", () => {
     expect(back.docs.map((doc) => doc.id).sort()).toEqual(
       stores.docs.map((doc) => doc.id).sort(),
     );
+  });
+
+  it("renames that change only capitals keep every file, on a case-insensitive disk", async () => {
+    const { library, browser } = await setup();
+    const { folder, store } = await connected(
+      memFolder("Backups", undefined, "", true),
+    );
+    await patchRow(library, STORES.docs, "doc-1", { title: "notes" });
+    await patchRow(library, STORES.folders, "f1", { name: "work" });
+    await mirror(library, store);
+    listedFilesExist(folder, true);
+
+    await patchRow(library, STORES.docs, "doc-1", { title: "Notes" });
+    await patchRow(library, STORES.folders, "f1", { name: "Work" });
+    const run = await mirror(library, store);
+    expect(run).toMatchObject({ ok: true });
+    listedFilesExist(folder, true);
+    // The document's own files are there, under its new name.
+    const names = [...allFiles(folder).keys()];
+    expect(names.some((path) => /\/Notes-[^/]+\.tinydoc$/.test(path))).toBe(
+      true,
+    );
+    const stores = await readWebLibraryStores(library);
+    const back = await importFolder(folder, browser.keyRange);
+    expect(back.failed).toEqual([]);
+    expect(back.ids).toEqual(stores.docs.map((doc) => doc.id).sort());
+  });
+
+  it("removes old files only after library.json stops listing them", async () => {
+    const { library } = await setup();
+    const { folder, store } = await connected();
+    await mirror(library, store);
+    await patchRow(library, STORES.docs, "doc-1", { folder_id: null });
+    folder.log.length = 0;
+    await mirror(library, store);
+    const json = folder.log.indexOf("library.json");
+    const removals = folder.log
+      .map((entry, index) => [entry, index] as const)
+      .filter(([entry]) => entry.startsWith("-"));
+    expect(removals.length).toBe(2);
+    for (const [, index] of removals) expect(index).toBeGreaterThan(json);
   });
 
   it("only one tab mirrors at a time", async () => {

@@ -79,11 +79,16 @@ function readFolder(
         if (handle.kind === "directory")
           await walk(handle as Dir, `${prefix}${entry}/`);
         else {
-          const file = await (handle as FileSystemFileHandle).getFile();
-          out.push({
-            path: `${prefix}${entry}`,
-            data: [...new Uint8Array(await file.arrayBuffer())],
-          });
+          // A mirror may remove an old file while this walks the folder.
+          try {
+            const file = await (handle as FileSystemFileHandle).getFile();
+            out.push({
+              path: `${prefix}${entry}`,
+              data: [...new Uint8Array(await file.arrayBuffer())],
+            });
+          } catch {
+            // Gone meanwhile: the next poll reads the folder again.
+          }
         }
       }
     };
@@ -186,10 +191,14 @@ test.describe("library backup folder", () => {
     await openLibrary(page);
     for (const title of ["Alpha", "Beta", "Gamma"])
       await newDocument(page, title);
-    await sidebar(page)
-      .getByRole("button", { name: "New Folder", exact: true })
-      .click();
     const folderName = page.getByRole("textbox", { name: "Folder name" });
+    // Under load a press can land before the tree is ready: retry it.
+    await expect(async () => {
+      await sidebar(page)
+        .getByRole("button", { name: "New Folder", exact: true })
+        .click();
+      await expect(folderName).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
     await folderName.fill("Work");
     await folderName.press("Enter");
     await expect(row(page, "Work")).toBeVisible();
@@ -218,9 +227,12 @@ test.describe("library backup folder", () => {
     await expect(row(page, "Gamma")).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+z");
     await expect(row(page, "Gamma")).toHaveCount(1);
-    await row(page, "Work").focus();
-    await page.keyboard.press("F2");
     const rename = page.getByRole("textbox", { name: "Folder name" });
+    await expect(async () => {
+      await row(page, "Work").focus();
+      await page.keyboard.press("F2");
+      await expect(rename).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
     await rename.fill("Projects");
     await rename.press("Enter");
     await expect(row(page, "Projects")).toBeVisible();
@@ -243,10 +255,12 @@ test.describe("library backup folder", () => {
             new TextDecoder().decode(new Uint8Array(json.data)),
           ) as { docs: { file: string }[] };
           const paths = new Set(files.map((file) => file.path));
+          // The mirror is done: every listed file there, old ones gone.
           return listed.docs.every((doc) => paths.has(doc.file)) &&
             listed.docs.some((doc) =>
               doc.file.startsWith("Documents/Projects/"),
-            )
+            ) &&
+            files.filter((file) => file.path.endsWith(".tinydoc")).length === 3
             ? "ok"
             : listed.docs.map((doc) => doc.file).join(", ");
         },
