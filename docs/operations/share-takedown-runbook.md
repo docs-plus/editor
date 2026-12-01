@@ -127,10 +127,15 @@ bunx pm2@6.0.14 startOrRestart ecosystem.config.cjs --only editor-hocus --update
   (`HOCUS_ADMIN_SOCKET`, `run/hocus-admin.sock`), never the token, so the
   token is not in PM2's environment and every deploy (which restarts with
   `--update-env`) keeps the socket.
+- The token file is the only source of the token (there is no token
+  variable). Hocus reads it without following symlinks and checks the open
+  file itself.
 - Hocus checks before opening the socket. Any problem is logged as
   `[hocus] admin socket refused: …` and Hocus keeps serving without the
   socket (never a crash):
-  - the token file must be owned by its user, with no group or other bits (0600);
+  - the token file must be a regular file (not a symlink or a FIFO) owned
+    by its user, with no group or other bits (0600), in a directory nobody
+    else can write to;
   - `run/` must be its own, with no group or other write (Hocus creates it
     0700 if it is missing, but never its parents);
   - the path must be absolute and short enough;
@@ -138,6 +143,25 @@ bunx pm2@6.0.14 startOrRestart ecosystem.config.cjs --only editor-hocus --update
   - nothing else at the path is ever replaced.
 - Sharing must be on (`HOCUS_SHARES`); otherwise Hocus logs
   `admin socket off: sharing is off` and opens nothing.
+- Only the socket's own directory is checked, not its parents: it decides
+  who can replace the socket, and its parent is the app checkout, owned by
+  the same user.
+
+### Turn the socket off
+
+Delete the token file, then restart Hocus:
+
+```bash
+rm /opt/projects/editor.docs.plus/secrets/hocus-admin-token
+bunx pm2@6.0.14 restart ecosystem.config.cjs --only editor-hocus --update-env
+```
+
+PM2's `--update-env` keeps variables the file no longer sets, so Hocus
+may still get `HOCUS_ADMIN_TOKEN_FILE`; a missing token file means off, and
+Hocus logs `admin socket off: no token file at …`, not a refusal. To clear
+PM2's stored variables as well:
+`bunx pm2@6.0.14 delete editor-hocus`, then
+`bunx pm2@6.0.14 start ecosystem.config.cjs --only editor-hocus`.
 
 ### After every deploy, and before using it
 
@@ -147,7 +171,9 @@ export HOCUS_ADMIN_TOKEN_FILE=/opt/projects/editor.docs.plus/secrets/hocus-admin
 bun scripts/share-admin.ts ping      # "Hocus answered on …", exit 0
 ```
 
-If `ping` fails, read Hocus's log for the `admin socket refused` line.
+Every deploy runs the same `ping` when the token file exists (its result
+shows in the deploy log and never fails the deploy). If `ping` fails,
+read Hocus's log for the `admin socket refused` line.
 
 ### Remove a thread
 

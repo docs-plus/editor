@@ -18,20 +18,29 @@ since the previous tag.
   The running Hocus deletes it as a server write on the share's document,
   so every open client receives the deletion and the stored state loses
   it at once. The takedown runbook uses it instead of ending the share.
-- **Operator socket** (`HOCUS_ADMIN_SOCKET`, `HOCUS_ADMIN_TOKEN_FILE` or
-  `HOCUS_ADMIN_TOKEN`): a Unix socket created owner-only (0600) in an
-  owner-only directory, never a TCP port, opened only when shares are on
-  and both are set (the token at least 32 characters, from a 0600 file);
-  bearer token compared in constant time; every request logged as
-  `hocus_admin_request`, never the token. Any setup problem (a missing
-  directory, a loose one, a file or a live socket at the path, a long or
-  relative path) is logged and refused; Hocus keeps serving.
+- **Operator socket** (`HOCUS_ADMIN_SOCKET`, `HOCUS_ADMIN_TOKEN_FILE`): a
+  Unix socket created owner-only (0600) in an owner-only directory, never
+  a TCP port, opened only when shares are on and the token file exists.
+  - **The token file** is the only source of the token: a 0600 regular file
+    in a private directory, at least 32 characters, opened without
+    following symlinks and checked through the open descriptor.
+  - **A missing token file means off**: delete it and restart to turn the
+    socket off.
+  - **The token** is compared in constant time. Every request is logged as
+    `hocus_admin_request`, never with the token.
+  - **Any other setup problem** (a missing directory, a loose one, a file,
+    symlink or live socket at the path, a long or relative path) is logged
+    and refused; Hocus keeps serving.
 - **`share-admin ping`**: the post-deploy check that Hocus answers on the
   socket. The CLI checks the socket is its own, in a private directory,
   before sending the token.
 - `ecosystem.config.cjs` turns the socket on when
   `/opt/projects/editor.docs.plus/secrets/hocus-admin-token` exists,
-  passing the file's path (never the token), so every deploy keeps it.
+  passing the file's path (never the token), so every deploy keeps it. It
+  stays Node 14 compatible (PM2's CLI runs it there).
+- **`scripts/deploy.sh` pings the socket** after restarting Hocus when the
+  token file exists; the result shows in the deploy log and never fails
+  the deploy.
 
 #### Deploy
 
