@@ -1,13 +1,16 @@
 import { describe, expect, it } from "bun:test";
 
 import { operatorSuggestions } from "@/components/library/quick-open";
-import { searchDocuments } from "@/lib/library/quick-open-search";
+import {
+  quickOpenQuery,
+  searchDocuments,
+} from "@/lib/library/quick-open-search";
 import type {
   DocumentEntry,
   FolderEntry,
   TagEntry,
 } from "@/lib/platform/document-index";
-import { parseQuery, type QueryOperator } from "@/lib/search/query";
+import type { QueryOperator } from "@/lib/search/query";
 
 import { budget } from "../../../helpers/time-budget";
 
@@ -164,10 +167,19 @@ describe("searchDocuments with chips (§3.6)", () => {
     ],
   };
   const withChips = (words: string, operators: QueryOperator[]) =>
-    searchDocuments(library, {
-      ...parseQuery(words),
-      operators: [...operators, ...parseQuery(words).operators],
-    }).map((result) => result.id);
+    searchDocuments(library, quickOpenQuery(operators, words)).map(
+      (result) => result.id,
+    );
+
+  it("builds the query from chips as they are, never re-parsed", () => {
+    const tag: QueryOperator = { kind: "tag", value: '5" screws' };
+    const folder: QueryOperator = { kind: "in", segments: ["A/B tests"] };
+    const query = quickOpenQuery([tag, folder], "plan tag:fin");
+    expect(query.operators[0]).toBe(tag);
+    expect(query.operators[1]).toBe(folder);
+    expect(query.operators[2]).toEqual({ kind: "tag", value: "fin" });
+    expect(query.terms).toEqual(["plan"]);
+  });
 
   it("keeps a chip's tag or folder name whole, quotes and slashes included", () => {
     expect(withChips("", [{ kind: "tag", value: '5" screws' }])).toEqual([

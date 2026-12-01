@@ -31,6 +31,7 @@ import { folderPath, indexFolders } from "@/lib/library/folder-rules";
 import { openTarget } from "@/lib/library/library-keys";
 import {
   type QuickOpenLibrary,
+  quickOpenQuery,
   type Range,
   searchDocuments,
 } from "@/lib/library/quick-open-search";
@@ -144,13 +145,10 @@ export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
   const words = pending ? query.slice(0, pending.start) : query;
   // Chips go to the compiler as they are, never re-parsed from text: a
   // tag `5" screws` or a folder "A/B" stays whole.
-  const results = useMemo(() => {
-    const parsed = parseQuery(words);
-    return searchDocuments(snapshot, {
-      ...parsed,
-      operators: [...chips, ...parsed.operators],
-    });
-  }, [snapshot, chips, words]);
+  const results = useMemo(
+    () => searchDocuments(snapshot, quickOpenQuery(chips, words)),
+    [snapshot, chips, words],
+  );
   // Tags and folders are few: no memo needed.
   const suggestions = pending ? operatorSuggestions(snapshot, pending) : [];
   const searching = chips.length > 0 || words.trim() !== "";
@@ -284,7 +282,8 @@ export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
           <CommandList className="lib-qo-list">
             {suggestions.map((suggestion, at) => (
               <CommandItem
-                key={`${SUGGESTION}${formatOperator(suggestion.operator)}`}
+                // By value: the folder "A/B" and the path A › B differ.
+                key={JSON.stringify(suggestion.operator)}
                 value={`${SUGGESTION}${at}`}
                 onSelect={() => choose(suggestion)}
                 className="lib-qo-row"

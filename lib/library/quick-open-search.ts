@@ -19,7 +19,12 @@ import {
   type NormalizedText,
   normalizeWithOffsets,
 } from "@/lib/search/normalize";
-import { compileQuery, type ParsedQuery } from "@/lib/search/query";
+import {
+  compileQuery,
+  type ParsedQuery,
+  parseQuery,
+  type QueryOperator,
+} from "@/lib/search/query";
 
 export type Range = [start: number, end: number];
 
@@ -83,6 +88,19 @@ function byModified(a: Candidate, b: Candidate): number {
 /** The better of two hits: a word prefix beats a substring. */
 function better<T extends { hit: TermHit }>(found: T | null, next: T): T {
   return !found || (next.hit.prefix && !found.hit.prefix) ? next : found;
+}
+
+/**
+ * Quick Open's query: the chips as they are, never re-parsed from text, so
+ * a tag `5" screws` or a folder "A/B" stays whole, plus the typed words and
+ * any operator still in them.
+ */
+export function quickOpenQuery(
+  chips: readonly QueryOperator[],
+  words: string,
+): ParsedQuery {
+  const parsed = parseQuery(words);
+  return { ...parsed, operators: [...chips, ...parsed.operators] };
 }
 
 export function searchDocuments(
