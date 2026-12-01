@@ -133,6 +133,8 @@ export function createShareService(deps: ShareServiceDeps) {
       const text = String((error as { message?: unknown })?.message ?? "");
       return fail(/CERT|SSL|TLS/i.test(text) ? "captive" : "offline");
     }
+    // `HOCUS_SHARES=off` answers the share paths with a plain 404.
+    if (response.status === 404) return fail("not_found");
     const type = response.headers.get("content-type") ?? "";
     if (!type.toLowerCase().startsWith("application/json"))
       return fail("captive");
@@ -186,8 +188,26 @@ export function createShareService(deps: ShareServiceDeps) {
 
   const remoteOf = (docId: string) => deps.call("getRemote", { docId });
 
-  /** One begin at a time per document (two windows, or a double click). */
+  /**
+   * One owner change at a time per document (begin, reset, stop,
+   * view-only): two windows, a double click, or a stop racing a reset.
+   * Every storage write also names its share id, so a late answer for an
+   * earlier share can never change a newer one's row.
+   */
   const busy = new Set<string>();
+
+  async function locked<T>(
+    docId: string,
+    run: () => Promise<ShareResult<T>>,
+  ): Promise<ShareResult<T>> {
+    if (busy.has(docId)) return fail("forbidden");
+    busy.add(docId);
+    try {
+      return await run();
+    } finally {
+      busy.delete(docId);
+    }
+  }
 
   /** Codes after which the server may still have done what was asked. */
   const RETRYABLE: ReadonlySet<ShareErrorCode> = new Set([
@@ -291,22 +311,36 @@ export function createShareService(deps: ShareServiceDeps) {
         `/api/shares/${stored.row.shareId}/status`,
         { token: ownerToken },
       );
-      if (!status.ok && !RETRYABLE.has(status.code)) {
+      // Only "gone" ends it here; a refusal (`forbidden`: the failed-token
+      // limit, a clock skew) keeps the row and its owner secret.
+      if (
+        !status.ok &&
+        (status.code === "not_found" || status.code === "sharing_stopped")
+      ) {
         // Not found or refused: the share is gone, nothing to keep.
-        await deps.call("deleteRemote", { docId });
+        await deps.call("deleteRemote", { docId, shareId: stored.row.shareId });
         return status;
       }
-      if (!status.ok) last = status.code;
+      if (!status.ok) {
+        last = status.code;
+        if (!RETRYABLE.has(status.code)) return status;
+      }
       if (status.ok && status.value.status === "ended") {
-        await deps.call("deleteRemote", { docId });
+        await deps.call("deleteRemote", { docId, shareId: stored.row.shareId });
         return fail("sharing_stopped");
       }
       if (status.ok && status.value.status === "committed") {
-        await deps.call("setRemoteStatus", {
-          docId,
-          status: "live",
-          statusReason: null,
-        });
+        try {
+          await deps.call("setRemoteStatus", {
+            docId,
+            status: "live",
+            statusReason: null,
+            shareId: stored.row.shareId,
+          });
+        } catch {
+          // The row moved on (a reset, a stop): not this share's to finish.
+          return fail("not_found");
+        }
         log("share_committed");
         return ok({
           docId,
@@ -344,7 +378,7 @@ export function createShareService(deps: ShareServiceDeps) {
       )
         return false;
     }
-    await deps.call("deleteRemote", { docId });
+    await deps.call("deleteRemote", { docId, shareId: stored.row.shareId });
     log("share_cancelled");
     return true;
   }
@@ -397,7 +431,12 @@ export function createShareService(deps: ShareServiceDeps) {
    */
   async function links(docId: string): Promise<ShareResult<ShareLink[]>> {
     const stored = await storedKeys(docId);
-    if (!stored || stored.row.status === "pending") return fail("not_found");
+    // Only a share that still works: never pending, ended or removed.
+    if (
+      !stored ||
+      !(["live", "paused", "view_only"] as string[]).includes(stored.row.status)
+    )
+      return fail("not_found");
     const base = `https://${deps.linkHost}/s/${stored.row.shareId}#`;
     const view = stored.view ?? (stored.e ? viewFrom(stored.e) : null);
     const result: ShareLink[] = [];
@@ -452,7 +491,10 @@ export function createShareService(deps: ShareServiceDeps) {
           body: { ...keys.hashes, schema: deps.schema },
         },
       );
-      if (!reset.ok) return reset;
+      if (!reset.ok) {
+        if (RETRYABLE.has(reset.code)) await settleLostReset(docId, stored);
+        return reset;
+      }
       const shareId = reset.value.share_id;
       if (typeof shareId !== "string" || !isShareId(shareId))
         return fail("server_error");
@@ -470,8 +512,43 @@ export function createShareService(deps: ShareServiceDeps) {
     }
   }
 
+  /**
+   * A reset whose answer never came: the server may have ended the old
+   * share and made a new one we never learned. If the old one reads ended,
+   * the row says so (Ended: link replaced) instead of offering dead links;
+   * the new share never commits (nothing uploads to it) and the server's
+   * pending TTL removes it.
+   */
+  async function settleLostReset(
+    docId: string,
+    stored: { row: { shareId: string }; owner: Uint8Array | null },
+  ): Promise<void> {
+    if (!stored.owner) return;
+    const status = await request(
+      "GET",
+      `/api/shares/${stored.row.shareId}/status`,
+      { token: linkSecret(stored.owner) },
+    );
+    const ended =
+      (status.ok && status.value.status === "ended") ||
+      (!status.ok && status.code === "sharing_stopped");
+    if (!ended) return;
+    await deps
+      .call("setRemoteStatus", {
+        docId,
+        status: "ended",
+        statusReason: "link_reset",
+        shareId: stored.row.shareId,
+      })
+      .catch(() => undefined);
+  }
+
   /** Turns editing off for everyone; the view link keeps working. Owner only. */
   async function makeViewOnly(docId: string): Promise<ShareResult<null>> {
+    return locked(docId, () => makeViewOnlyNow(docId));
+  }
+
+  async function makeViewOnlyNow(docId: string): Promise<ShareResult<null>> {
     const stored = await owned(docId);
     if (!stored?.owner) return fail("forbidden");
     const done = await request(
@@ -480,11 +557,14 @@ export function createShareService(deps: ShareServiceDeps) {
       { token: linkSecret(stored.owner), body: {} },
     );
     if (!done.ok) return done;
-    await deps.call("setRemoteStatus", {
-      docId,
-      status: "view_only",
-      statusReason: null,
-    });
+    await deps
+      .call("setRemoteStatus", {
+        docId,
+        status: "view_only",
+        statusReason: null,
+        shareId: stored.row.shareId,
+      })
+      .catch(() => undefined);
     return ok(null);
   }
 
@@ -493,6 +573,10 @@ export function createShareService(deps: ShareServiceDeps) {
    * "Connect to stop sharing"). An already-ended share still goes Local.
    */
   async function stopSharing(docId: string): Promise<ShareResult<null>> {
+    return locked(docId, () => stopSharingNow(docId));
+  }
+
+  async function stopSharingNow(docId: string): Promise<ShareResult<null>> {
     const stored = await owned(docId);
     if (!stored?.owner) return fail("forbidden");
     const done = await request("DELETE", `/api/shares/${stored.row.shareId}`, {
@@ -504,7 +588,7 @@ export function createShareService(deps: ShareServiceDeps) {
       done.code !== "not_found"
     )
       return done;
-    await deps.call("deleteRemote", { docId });
+    await deps.call("deleteRemote", { docId, shareId: stored.row.shareId });
     log("share_stopped");
     return ok(null);
   }

@@ -214,13 +214,22 @@ export function setRemoteStatus(
   status: RemoteStatus,
   statusReason: string | null,
   now: number,
+  /** Only this share's row: a late call for an earlier share changes nothing. */
+  shareId?: string,
 ): RemoteRow {
   checkStatus(status, statusReason);
-  const { changes } = db
-    .prepare(
-      "UPDATE remotes SET status = ?, status_reason = ?, modified_at = ? WHERE doc_id = ?",
-    )
-    .run(status, statusReason, now, docId);
+  const { changes } =
+    shareId === undefined
+      ? db
+          .prepare(
+            "UPDATE remotes SET status = ?, status_reason = ?, modified_at = ? WHERE doc_id = ?",
+          )
+          .run(status, statusReason, now, docId)
+      : db
+          .prepare(
+            "UPDATE remotes SET status = ?, status_reason = ?, modified_at = ? WHERE doc_id = ? AND share_id = ?",
+          )
+          .run(status, statusReason, now, docId, shareId);
   if (changes === 0) throw new StorageError("not_found", "no such remote");
   return getRemote(db, docId) as RemoteRow;
 }
@@ -282,10 +291,19 @@ export function setRemoteSecret(
 }
 
 /** The document is Local again (Stop sharing, Keep as Local): its secrets go too. */
-export function deleteRemote(db: SqliteDriver, docId: string): boolean {
-  return (
-    db.prepare("DELETE FROM remotes WHERE doc_id = ?").run(docId).changes > 0
-  );
+export function deleteRemote(
+  db: SqliteDriver,
+  docId: string,
+  /** Only this share's row: a late call for an earlier share deletes nothing. */
+  shareId?: string,
+): boolean {
+  const run =
+    shareId === undefined
+      ? db.prepare("DELETE FROM remotes WHERE doc_id = ?").run(docId)
+      : db
+          .prepare("DELETE FROM remotes WHERE doc_id = ? AND share_id = ?")
+          .run(docId, shareId);
+  return run.changes > 0;
 }
 
 /**

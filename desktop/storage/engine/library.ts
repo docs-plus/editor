@@ -1205,6 +1205,7 @@ export class Library {
     docId: string,
     status: remotes.RemoteStatus,
     statusReason: string | null,
+    shareId?: string,
   ): remotes.RemoteRow {
     this.assertWritable();
     const row = remotes.setRemoteStatus(
@@ -1213,6 +1214,7 @@ export class Library {
       status,
       statusReason,
       this.host.now(),
+      shareId,
     );
     this.wrote();
     return row;
@@ -1227,9 +1229,9 @@ export class Library {
    * The document is Local again. Its sealed secrets go with the row, and
    * the WAL is truncated as after a purge, so they don't linger there.
    */
-  deleteRemote(docId: string): boolean {
+  deleteRemote(docId: string, shareId?: string): boolean {
     this.assertWritable();
-    const deleted = remotes.deleteRemote(this.conn, docId);
+    const deleted = remotes.deleteRemote(this.conn, docId, shareId);
     if (deleted) this.afterPurge();
     return deleted;
   }

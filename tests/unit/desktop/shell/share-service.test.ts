@@ -89,6 +89,11 @@ const call = (async (op: string, args: unknown) => {
   return result.value;
 }) as never;
 
+/** The share API straight, for fetch wrappers that hold one request. */
+function direct(url: string, init: RequestInit): Promise<Response> {
+  return directHttp().handle(new Request(url, init), IP);
+}
+
 function service(
   options: {
     mode?: "on" | "off";
@@ -96,7 +101,23 @@ function service(
     polls?: number;
   } = {},
 ) {
-  const http = createShareHttp({
+  const http = directHttp(options.mode);
+  return createShareService({
+    fetch:
+      options.fetch ?? ((url, init) => http.handle(new Request(url, init), IP)),
+    call,
+    sealer: createSealer(fakeSafe, "darwin"),
+    server: SERVER,
+    linkHost: "tiny.docs.plus",
+    schema: 3,
+    sleep: async () => undefined,
+    commitPolls: options.polls ?? 3,
+    log: (event, fields) => logs.push(JSON.stringify({ event, fields })),
+  });
+}
+
+function directHttp(mode: "on" | "off" = "on") {
+  return createShareHttp({
     db,
     // With HOCUS_SHARES=off the server still answers /api/info, saying off.
     mode: "on",
@@ -111,7 +132,7 @@ function service(
       minSchema: 3,
       maxSchema: 3,
     },
-    info: { ...INFO, features: { shares: options.mode ?? "on" } },
+    info: { ...INFO, features: { shares: mode } },
     closeDocument: () => undefined,
     ipHashKey: "k",
     auth: {
@@ -120,18 +141,6 @@ function service(
       expiryMs: 30 * DAY_MS,
       failedTokens: createFailedTokenLimiter({ perShare: 30, perPrefix: 30 }),
     },
-  });
-  return createShareService({
-    fetch:
-      options.fetch ?? ((url, init) => http.handle(new Request(url, init), IP)),
-    call,
-    sealer: createSealer(fakeSafe, "darwin"),
-    server: SERVER,
-    linkHost: "tiny.docs.plus",
-    schema: 3,
-    sleep: async () => undefined,
-    commitPolls: options.polls ?? 3,
-    log: (event, fields) => logs.push(JSON.stringify({ event, fields })),
   });
 }
 
@@ -380,6 +389,105 @@ describe("never losing an owner secret (#304 review)", () => {
     expect(await shares.recoverPending()).toBe(1);
     expect(getShare(db, shareId)?.status).toBe("ended");
     expect(library.getRemote(id)).toBeNull();
+  });
+
+  test("a stop racing a reset can't delete the new share's row (#304 re-review)", async () => {
+    const shares = service();
+    const { id } = library.createDoc();
+    await shares.begin(id);
+    recordShareStored(db, library.getRemote(id)?.shareId ?? "", 10);
+    await shares.commit(id);
+    // Hold stop's DELETE in flight, then try to reset meanwhile.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slow = service({
+      fetch: async (url, init) => {
+        if (init.method === "DELETE") await held;
+        return direct(url, init);
+      },
+    });
+    const stopping = slow.stopSharing(id);
+    expect(await slow.resetLink(id)).toEqual({ ok: false, code: "forbidden" });
+    release();
+    expect(await stopping).toEqual({ ok: true, value: null });
+    expect(library.getRemote(id)).toBeNull();
+  });
+
+  test("a late commit for an earlier share never touches the next one's row", async () => {
+    const { id } = library.createDoc();
+    const first = service();
+    await first.begin(id);
+    const shareA = library.getRemote(id)?.shareId ?? "";
+    recordShareStored(db, shareA, 10);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slow = service({
+      fetch: async (url, init) => {
+        if (url.includes("/status")) await held;
+        return direct(url, init);
+      },
+      polls: 1,
+    });
+    const committing = slow.commit(id);
+    // Meanwhile: Cancel A (refused: committed shares stay), so stop it, and share B.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    db.query("UPDATE shares SET status = 'pending' WHERE share_id = ?").run(
+      shareA,
+    );
+    expect(await first.cancel(id)).toBe(true);
+    await first.begin(id);
+    const shareB = library.getRemote(id)?.shareId ?? "";
+    expect(shareB).not.toBe(shareA);
+    db.query("UPDATE shares SET status = 'committed' WHERE share_id = ?").run(
+      shareA,
+    );
+    release();
+    await committing;
+    expect(library.getRemote(id)).toMatchObject({
+      shareId: shareB,
+      status: "pending",
+    });
+    expect(library.remoteSecrets(id)?.owner).not.toBeNull();
+  });
+
+  test("a reset whose reply is lost ends the old row instead of offering dead links", async () => {
+    const shares = service();
+    const { id } = library.createDoc();
+    await shares.begin(id);
+    const shareA = library.getRemote(id)?.shareId ?? "";
+    recordShareStored(db, shareA, 10);
+    await shares.commit(id);
+    const lossy = service({
+      fetch: async (url, init) => {
+        const answer = await direct(url, init);
+        if (url.endsWith("/reset"))
+          throw new Error("net::ERR_CONNECTION_RESET");
+        return answer;
+      },
+    });
+    expect(await lossy.resetLink(id)).toEqual({ ok: false, code: "offline" });
+    expect(getShare(db, shareA)?.status).toBe("ended");
+    expect(library.getRemote(id)).toMatchObject({
+      shareId: shareA,
+      status: "ended",
+      statusReason: "link_reset",
+    });
+    expect(await lossy.links(id)).toEqual({ ok: false, code: "not_found" });
+  });
+
+  test("sharing off on the server (a plain 404) reads as shares_off, not a portal", async () => {
+    const off = service({
+      fetch: async () =>
+        new Response("Not Found", {
+          status: 404,
+          headers: { "content-type": "text/plain" },
+        }),
+    });
+    expect(await off.info()).toEqual({ ok: false, code: "shares_off" });
   });
 
   test("two begins for one document create one share", async () => {

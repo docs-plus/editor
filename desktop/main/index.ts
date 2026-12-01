@@ -170,8 +170,10 @@ function start(): void {
     onClosed: (windowId) => {
       menu.forget(windowId);
       popupGuard.forget(windowId);
-      registry.releaseWindow(windowId);
+      const released = registry.releaseWindow(windowId);
       handlers.closeWindow(windowId);
+      // A share it was uploading is stopped, never left half-published.
+      void sharing.handlers.closeWindow(released).catch(() => undefined);
       files.forgetWindow(windowId);
       quit.forgetWindow(windowId);
       if (quit.phase === "running")
@@ -196,6 +198,8 @@ function start(): void {
       const released = resetWindow(windowId, windowReset);
       if (released.length > 0)
         diagnostics.log("navigation_released", { count: released.length });
+      // A reload mid-upload stops the share it was making.
+      void sharing.handlers.closeWindow(released).catch(() => undefined);
     },
     onRendererGone: (window: BrowserWindow) => {
       // Architecture §6.2: the documents go to Closing. In-flight appends
