@@ -59,11 +59,18 @@ raised by 8 B).
   a heading in another document. A chip is followed by a space in the same
   undo step.
 - **Paste** (C5): a lone document link pasted with a collapsed selection
-  becomes a chip in two undo steps, so the first ⌘Z leaves a plain link;
-  the pill offers [Keep as Link]. Pasting over a selection keeps a link.
+  becomes a chip in two undo steps, so the first ⌘Z leaves a plain link.
+  While the library is still loading, the paste waits up to 1 s for it, so
+  the chip's stored label is the title rather than "Document". The first
+  time only, a pill says "Pasted as a chip. ⌘Z keeps it as a link." and
+  offers [Keep as Link], which undoes only the chip step, and does nothing
+  once the writer has typed or the chip is gone. Pasting over a selection
+  keeps a link.
 - **Turn into Chip / Turn into Link** on a document link's or a chip's
-  card, and **Backspace or Delete** beside a chip removes it in one press;
-  each is announced ("Changed to chip: …", "Deleted link to …").
+  card (Turn into Chip is not offered in the title), and **Backspace or
+  Delete** beside a chip removes it in one press; each is announced
+  ("Changed to chip: …", "Deleted link to …"). Converting in place adds no
+  space, so "see Plans, ok" round-trips unchanged.
 - **Document schema 1** (C8): a no-op migration step marks documents that
   may hold chips, so an older build opens them read-only (`doc_too_new`)
   instead of losing chips it can't read.
@@ -77,8 +84,15 @@ raised by 8 B).
 `1` (desktop and the web library only; the sandbox has no chips).
 Editor chunk group: +0 B (measured over the reviewed stack).
 
-**Deploy:** none. Older desktop builds open documents this build has
-opened read-only (schema 1).
+**Deploy:** no operator step, but two compatibility effects of schema 1:
+
+- `.tinydoc` files downloaded from the web sandbox are now stamped schema
+  1, and desktop builds from before this PR refuse them as too new.
+- Rolling the desktop app back to a build from before this PR opens every
+  document this build has opened read-only (`doc_too_new`). Nothing is
+  lost: a current build opens them again.
+
+The live sandbox itself is unaffected (it neither reads nor writes chips).
 
 ### Smart chips: the node, its view and its card (LK2 part 2, chips 1 of 3)
 

@@ -28,6 +28,7 @@ import {
   createDocChip,
   type DocChipHandle,
   insertDocChip,
+  inTitle,
   stopCapturing,
 } from "@/lib/links/doc-chip";
 import { DOC_CHIP } from "@/lib/links/doc-chip-node";
@@ -79,6 +80,14 @@ export interface LinkHostDeps
     > {
   /** The current library snapshot (`LibraryIndex.snapshot()`). */
   getSnapshot(): LinkIndexSnapshot;
+  /**
+   * `LibraryIndex.subscribe`: lets a paste wait for a loading index
+   * (§4.2a C5). Absent: pastes never wait.
+   */
+  subscribe?(listener: () => void): () => void;
+  /** Whether the first-time paste pill has been shown (§4.2a C5). */
+  pasteHintSeen?(): boolean;
+  markPasteHintSeen?(): void;
   /** Keys of purged documents, when the host knows any (`resolve.ts`). */
   purgedKeys?(): ReadonlySet<string>;
   /**
@@ -205,6 +214,24 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
         },
       })
     : () => {};
+  const subscribe = deps.subscribe;
+  const indexPending = subscribe
+    ? (timeoutMs: number) => {
+        if (deps.getSnapshot().ready !== false) return null;
+        return new Promise<void>((settle) => {
+          let unsubscribe = () => {};
+          const done = () => {
+            clearTimeout(timer);
+            unsubscribe();
+            settle();
+          };
+          const timer = setTimeout(done, timeoutMs);
+          unsubscribe = subscribe(() => {
+            if (deps.getSnapshot().ready !== false) done();
+          });
+        });
+      }
+    : undefined;
   // Smart chips (§4.2a): the node, its view and its card, with the card's
   // Remove Link and Turn into Link acting on the chip.
   const chips = deps.chips
@@ -212,6 +239,9 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
         resolve,
         follow,
         insertEnabled: deps.chips.insert,
+        indexPending,
+        pasteHintSeen: deps.pasteHintSeen,
+        markPasteHintSeen: deps.markPasteHintSeen,
         announce: (message, options) => deps.announce(message, options),
         openCard: (editor, anchor, href, pos) => {
           const chipAt = () => {
@@ -309,6 +339,9 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
             const href = link.getAttribute("href") ?? "";
             const parsed = parseDocLink(href);
             if (!parsed || (parsed.kind === "doc" && parsed.tocId)) return null;
+            // Chips can't go in the title (C-model).
+            const range = linkRangeAt(editor, link);
+            if (range && inTitle(editor, range.from)) return null;
             return {
               label: "Turn into Chip",
               run: () => {
@@ -316,7 +349,7 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
                 if (!range) return deps.announce(LINK_COPY.linkGone);
                 const text = editor.state.doc.textBetween(range.from, range.to);
                 editor.commands.setTextSelection(range);
-                if (insertDocChip(editor, href, text)) {
+                if (insertDocChip(editor, href, text, { spaceAfter: false })) {
                   deps.announce(CHIP_COPY.toChip(text));
                 }
               },
