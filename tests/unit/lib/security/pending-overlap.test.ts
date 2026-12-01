@@ -159,7 +159,7 @@ describe("updates overlapping pending structs", () => {
     }
   });
 
-  it("refuses an item over a collected clock, even a full repeat", async () => {
+  it("refuses an item over a collected clock it could hang off or wait on", async () => {
     const restore = quiet();
     try {
       const { server, send } = await guardedServer();
@@ -192,6 +192,123 @@ describe("updates overlapping pending structs", () => {
         },
       ]);
       expect(await send(repeat)).toBe("schema_rejected");
+      // Past the collected clocks, anchored elsewhere: the remainder would
+      // integrate next to a collected struct.
+      const remainder = encodeUpdate([
+        {
+          client: ATTACKER,
+          clock: 1,
+          structs: [
+            {
+              kind: "item",
+              parent: "default",
+              content: { k: "string", s: "zz" },
+            },
+          ],
+        },
+      ]);
+      expect(await send(remainder)).toBe("schema_rejected");
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      restore();
+    }
+  });
+});
+
+/** A client `id` holding `state`. */
+function clientOf(id: number, state: Uint8Array): Y.Doc {
+  const doc = new Y.Doc();
+  doc.clientID = id;
+  Y.applyUpdate(doc, state);
+  return doc;
+}
+
+/** The updates `change` makes in `doc`, merged. */
+function captured(doc: Y.Doc, change: () => void): Uint8Array {
+  const updates: Uint8Array[] = [];
+  const listen = (update: Uint8Array) => updates.push(update);
+  doc.on("update", listen);
+  change();
+  doc.off("update", listen);
+  return Y.mergeUpdates(updates);
+}
+
+const paragraphText = (doc: Y.Doc) =>
+  (doc.getXmlFragment("default").get(1) as Y.XmlElement).get(0) as Y.XmlText;
+
+/**
+ * Re-sends of clocks the server collected since: a refusal here would stop
+ * the client's sync until it reloads (`schema_rejected`), so they must pass.
+ */
+describe("honest re-sends over collected clocks", () => {
+  for (const order of ["typed, then deleted", "deleted, then typed"])
+    it(`pass when sync step 2 races a delete (${order})`, async () => {
+      const restore = quiet();
+      try {
+        const base = fuzzBase();
+        const { server, send } = await guardedServer(base);
+        const alice = clientOf(22, base);
+        const bob = clientOf(33, base);
+        // The server sent its sync step 1 with this vector.
+        const vector = Y.encodeStateVector(server);
+        const typed = captured(bob, () => paragraphText(bob).insert(9, "Q"));
+        const deleted = captured(alice, () =>
+          alice.getXmlFragment("default").delete(1, 1),
+        );
+        const sends =
+          order === "typed, then deleted" ? [typed, deleted] : [deleted, typed];
+        for (const update of sends) expect(await send(update)).toBe("ok");
+        // Bob's sync step 2 re-sends "Q", which the server collected.
+        expect(await send(Y.encodeStateAsUpdate(bob, vector))).toBe("ok");
+        expect(compareFreshClient(server)).toBe("same");
+      } finally {
+        restore();
+      }
+    });
+
+  it("pass when the re-send runs past the collected clocks", async () => {
+    const restore = quiet();
+    try {
+      const base = fuzzBase();
+      const { server, send } = await guardedServer(base);
+      const alice = clientOf(22, base);
+      const bob = clientOf(33, base);
+      const vector = Y.encodeStateVector(server);
+      expect(
+        await send(captured(bob, () => paragraphText(bob).insert(9, "Q"))),
+      ).toBe("ok");
+      // Typed before the step 2: "QR" is one struct in Bob's copy.
+      paragraphText(bob).insert(10, "R");
+      expect(
+        await send(
+          captured(alice, () => alice.getXmlFragment("default").delete(1, 1)),
+        ),
+      ).toBe("ok");
+      expect(await send(Y.encodeStateAsUpdate(bob, vector))).toBe("ok");
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      restore();
+    }
+  });
+
+  it("pass when a restart lost updates and two clients resync", async () => {
+    const restore = quiet();
+    try {
+      const base = fuzzBase();
+      const alice = clientOf(22, base);
+      const bob = clientOf(33, base);
+      const carol = clientOf(44, base);
+      // Bob typed, Alice and Carol received it, Alice deleted the
+      // paragraph; then the server restarted from before all of it.
+      const typed = captured(bob, () => paragraphText(bob).insert(9, "XYZ"));
+      Y.applyUpdate(alice, typed);
+      Y.applyUpdate(carol, typed);
+      alice.getXmlFragment("default").delete(1, 1);
+      const { server, send } = await guardedServer(base);
+      const vector = Y.encodeStateVector(server);
+      // Both connect at once: their step 2s are diffed against one vector.
+      expect(await send(Y.encodeStateAsUpdate(alice, vector))).toBe("ok");
+      expect(await send(Y.encodeStateAsUpdate(carol, vector))).toBe("ok");
       expect(compareFreshClient(server)).toBe("same");
     } finally {
       restore();

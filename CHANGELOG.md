@@ -125,12 +125,20 @@ since the previous tag.
     the other way round (B first, then A).
 - **The guard** now refuses, with `schema_rejected`, a struct that
   rewrites clocks the server already holds for its client, integrated or
-  pending, with another placement or (pending) other content, and any
-  item over a collected (GC) clock.
+  pending, with another placement or (pending) other content.
+  - Over a collected (GC) clock, an item passes only when every id it
+    references is held and it either repeats held clocks only or is
+    anchored on a collected struct itself (Yjs skips it, or collects it
+    whole).
   - Honest clients repeat the same item chain when they re-send: a
     reconnect while the server holds their update pending, a live update
-    racing their sync step 2, merged offline updates. Those still pass,
-    content deleted since included.
+    racing their sync step 2 (also when a concurrent delete collected
+    what they re-send), merged offline updates, clients resyncing after a
+    restart that lost updates. Those still pass, content deleted since
+    included.
+  - `schema_rejected` stops a client's sync until it reloads. The one
+    honest case still refused needs a restart that lost updates: a
+    collected run re-sent over a struct the server holds pending.
   - **Cost:** one state lookup per struct. The pending structs are
     decoded only while some are held, once per change.
 - **`scripts/audit-document-loads.ts`** also converts every editor
