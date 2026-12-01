@@ -325,10 +325,12 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
       return settle(async () => {
         const row = await deps.call("getRemote", { docId: args.docId });
         if (!row || row.status === "pending") return fail("not_found");
+        // This share's row only: a reset or a new share since stays as is.
         await deps.call("setRemoteStatus", {
           docId: args.docId,
           status: args.status,
           statusReason: args.statusReason,
+          shareId: row.shareId,
         });
         return ok(null);
       });

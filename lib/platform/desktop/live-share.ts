@@ -145,6 +145,8 @@ async function uploadAndCommit(
     else detach = close;
   });
   if (synced !== null) return cancel(synced);
+  // Cancelled while the upload finished: never commit after a Cancel.
+  if (signal?.aborted) return cancel("cancelled");
   const committed = await deps.invoke("share.commit", { docId: target.docId });
   if (!committed.ok) return cancel(committed.error.code);
   return { kind: "live", shareId: committed.value.shareId };

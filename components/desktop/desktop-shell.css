@@ -370,3 +370,26 @@ body:has(.dk-sidebar[data-overlay]) [data-status-pill="shell"] {
 .dk-share-action {
   border-radius: 6px;
 }
+.dk-share-off {
+  max-width: 260px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.3;
+}
+.dk-share-confirm {
+  display: grid;
+  gap: 8px;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--border);
+}
+.dk-share-danger {
+  border-color: var(--destructive);
+  color: var(--destructive);
+}
+/* No titlebar (Linux at full width): the controls float at the top end. */
+.dk-share-floating {
+  position: fixed;
+  inset-block-start: 8px;
+  inset-inline-end: 12px;
+  z-index: 40;
+}

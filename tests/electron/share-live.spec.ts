@@ -13,6 +13,7 @@ import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type Page, test } from "@playwright/test";
+import * as Y from "yjs";
 
 import { parseLinkFragment } from "@/lib/sharing/link";
 import {
@@ -83,6 +84,22 @@ function shares(): { share_id: string; status: string }[] {
   }
 }
 
+/** The text of a document as Hocus stored it (`documents.data`). */
+function storedText(name: string): string {
+  const db = new Database(dbPath, { readonly: true });
+  try {
+    const row = db
+      .query("SELECT data FROM documents WHERE name = ?")
+      .get(name) as { data: Uint8Array } | null;
+    if (!row) return "";
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, row.data);
+    return JSON.stringify(doc.getXmlFragment("default").toJSON());
+  } finally {
+    db.close();
+  }
+}
+
 test("Share from the titlebar goes Live once the server commits; Copy link copies the edit link", async () => {
   current = await launch({ userData: newUserData(), env: ENV });
   const page = await firstPage(current.app);
@@ -107,6 +124,12 @@ test("Share from the titlebar goes Live once the server commits; Copy link copie
   await expect(chip).toHaveText("Live", { timeout: 30_000 });
   const committed = shares().filter((row) => row.status === "committed");
   expect(committed).toHaveLength(1);
+  // The server stored the document itself, with the text typed here.
+  await expect
+    .poll(() => storedText(`share:${committed[0]?.share_id}`), {
+      timeout: 15_000,
+    })
+    .toContain("Q4 plan");
 
   await chip.click();
   const popover = page.getByRole("dialog", { name: "Sharing" });

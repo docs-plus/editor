@@ -1,0 +1,285 @@
+"use client";
+
+/**
+ * One document's live sharing, owned by the shell (P4.4b, #309 review): the
+ * sync driver, the upload in flight and the share actions. It lives with
+ * the open document, not the titlebar, so resizing the window or a platform
+ * without a titlebar never stops a live document's sync.
+ *
+ * - Every await is followed by a generation check: once the document
+ *   changes (or the shell unmounts), a late answer never starts a driver
+ *   or sets state for the next one.
+ * - `online` / `offline` events reach the driver (NAV_ONLINE / NAV_OFFLINE).
+ * - Cancel aborts the upload; if the commit already went through, it says
+ *   so honestly instead of claiming nothing was published.
+ * - The Hocus provider is `import()`ed only when a document goes live.
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
+import type { LiveShareDeps } from "@/lib/platform/desktop/live-share";
+import type { DocSession } from "@/lib/platform/doc-session";
+import { LOCAL, type SyncState } from "@/lib/sync/doc-sync-state";
+import type { SyncDriver } from "@/lib/sync/sync-driver";
+import { getUserIdentity } from "@/lib/user-identity";
+
+export type ManageAction = "reset" | "viewOnly" | "stop";
+
+export type LiveShare = {
+  /** Main has sharing on (`TINYDOCY_SHARING`); otherwise nothing shows. */
+  enabled: boolean;
+  /** The server has sharing off: Share is disabled with the reason. */
+  serverOff: boolean;
+  state: SyncState;
+  /** This device shared it: Copy link and Manage sharing apply. */
+  owner: boolean;
+  links: { role: string; url: string }[];
+  notice: string | null;
+  share(): void;
+  cancel(): void;
+  copyLink(): void;
+  manage(action: ManageAction): void;
+  retry(): void;
+  keepAsLocal(): void;
+  clearNotice(): void;
+};
+
+export const SERVER_OFF_REASON =
+  "Sharing is turned off on the server right now. You can still send a copy.";
+
+async function liveDeps(bridge: TinydocyBridge): Promise<LiveShareDeps> {
+  const { hocusSyncAttachment } = await import(
+    "@/lib/platform/desktop/hocus-sync-attachment"
+  );
+  return {
+    invoke: bridge.invoke.bind(bridge) as LiveShareDeps["invoke"],
+    attachment: hocusSyncAttachment,
+    clock: {
+      now: () => performance.now(),
+      setTimer: (ms, run) => {
+        const timer = setTimeout(run, ms);
+        return () => clearTimeout(timer);
+      },
+    },
+    random: Math.random,
+  };
+}
+
+export function useLiveShare(
+  bridge: TinydocyBridge | undefined,
+  session: DocSession,
+  docId: string | null,
+): LiveShare {
+  const [enabled, setEnabled] = useState(false);
+  const [serverOff, setServerOff] = useState(false);
+  const [state, setState] = useState<SyncState>(LOCAL);
+  const [owner, setOwner] = useState(false);
+  const [links, setLinks] = useState<{ role: string; url: string }[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
+  const driver = useRef<SyncDriver | null>(null);
+  const upload = useRef<AbortController | null>(null);
+  /** Moves on with every document change: late answers check it. */
+  const generation = useRef(0);
+
+  const stopDriver = useCallback(() => {
+    driver.current?.stop();
+    driver.current = null;
+  }, []);
+
+  /** Runs the driver over the stored share, if the document has one. */
+  const goLive = useCallback(
+    async (mine: number) => {
+      if (!bridge || !docId) return;
+      stopDriver();
+      const deps = await liveDeps(bridge);
+      if (generation.current !== mine) return;
+      const stored = await bridge.invoke("share.state", { docId });
+      if (generation.current !== mine) return;
+      setOwner(stored.ok && stored.value?.owner === true);
+      const handle = session.open(docId);
+      const live = { docId, doc: handle.doc, awareness: handle.awareness };
+      const { openLive } = await import("@/lib/platform/desktop/live-share");
+      const next = await openLive(deps, live, (value) => {
+        if (generation.current === mine) setState(value);
+      });
+      if (!next || generation.current !== mine) {
+        next?.stop();
+        handle.release();
+        return;
+      }
+      const stop = next.stop.bind(next);
+      next.stop = () => {
+        stop();
+        handle.release();
+      };
+      driver.current = next;
+      setState(next.getState());
+    },
+    [bridge, docId, session, stopDriver],
+  );
+
+  useEffect(() => {
+    const mine = ++generation.current;
+    setEnabled(false);
+    setState(LOCAL);
+    setLinks([]);
+    setNotice(null);
+    setOwner(false);
+    if (!bridge || !docId) return;
+    void bridge.invoke("share.info", {}).then((info) => {
+      if (generation.current !== mine) return;
+      const on = info.ok || info.error.code !== "shares_off";
+      setEnabled(on);
+      setServerOff(info.ok && !info.value.shares);
+      if (on) void goLive(mine);
+    });
+    const online = () => driver.current?.dispatch({ type: "NAV_ONLINE" });
+    const offline = () => driver.current?.dispatch({ type: "NAV_OFFLINE" });
+    window.addEventListener("online", online);
+    window.addEventListener("offline", offline);
+    return () => {
+      generation.current++;
+      window.removeEventListener("online", online);
+      window.removeEventListener("offline", offline);
+      upload.current?.abort();
+      upload.current = null;
+      stopDriver();
+    };
+  }, [bridge, docId, goLive, stopDriver]);
+
+  const share = useCallback(async () => {
+    if (!bridge || !docId) return;
+    const mine = generation.current;
+    const controller = new AbortController();
+    upload.current = controller;
+    setNotice(null);
+    const handle = session.open(docId);
+    const live = { docId, doc: handle.doc, awareness: handle.awareness };
+    try {
+      const deps = await liveDeps(bridge);
+      const { startShare } = await import("@/lib/platform/desktop/live-share");
+      if (generation.current !== mine) return;
+      setState({ kind: "sharing" });
+      const outcome = await startShare(deps, live, {
+        identity: getUserIdentity(),
+        signal: controller.signal,
+      });
+      if (generation.current !== mine) return;
+      if (outcome.kind === "live") {
+        if (controller.signal.aborted)
+          setNotice(
+            "Sharing had already finished, so the link is live. Stop sharing to end it.",
+          );
+        await goLive(mine);
+      } else if (outcome.kind === "declined" || controller.signal.aborted)
+        setState(LOCAL);
+      else setState({ kind: "local", shareFailed: true });
+    } finally {
+      handle.release();
+      if (upload.current === controller) upload.current = null;
+    }
+  }, [bridge, docId, goLive, session]);
+
+  const copyLink = useCallback(async () => {
+    if (!bridge || !docId) return;
+    const mine = generation.current;
+    const result = await bridge.invoke("share.links", { docId });
+    if (generation.current !== mine || !result.ok) return;
+    setLinks(result.value);
+    const pick =
+      result.value.find((link) => link.role === "edit") ?? result.value[0];
+    if (!pick) return;
+    await navigator.clipboard.writeText(pick.url);
+    setNotice(
+      pick.role === "edit"
+        ? "Link copied. Anyone with it can edit."
+        : "View link copied. Anyone with it can read.",
+    );
+  }, [bridge, docId]);
+
+  const manage = useCallback(
+    async (action: ManageAction) => {
+      if (!bridge || !docId) return;
+      const mine = generation.current;
+      setNotice(null);
+      if (action === "stop") {
+        const stopped = await bridge.invoke("share.stop", { docId });
+        if (generation.current !== mine) return;
+        if (!stopped.ok) {
+          setNotice(
+            stopped.error.code === "offline"
+              ? "Connect to stop sharing. Nobody can reach your copy here, but the link still works for others."
+              : "Couldn't stop sharing. Try again.",
+          );
+          return;
+        }
+        stopDriver();
+        setState(LOCAL);
+        setLinks([]);
+        return;
+      }
+      if (action === "viewOnly") {
+        const done = await bridge.invoke("share.viewOnly", { docId });
+        if (generation.current !== mine) return;
+        if (!done.ok) {
+          setNotice("Couldn't make it view-only. Try again.");
+          return;
+        }
+        // Reconnect with the view token (#309 review).
+        await goLive(mine);
+        return;
+      }
+      // Reset: a new pending share, uploaded and committed like a first one.
+      stopDriver();
+      const handle = session.open(docId);
+      try {
+        const deps = await liveDeps(bridge);
+        const { resetShare } = await import(
+          "@/lib/platform/desktop/live-share"
+        );
+        if (generation.current !== mine) return;
+        setState({ kind: "sharing" });
+        const outcome = await resetShare(deps, {
+          docId,
+          doc: handle.doc,
+          awareness: handle.awareness,
+        });
+        if (generation.current !== mine) return;
+        setLinks([]);
+        if (outcome.kind !== "live")
+          setNotice(
+            "Couldn't reset the link. The old link still works until you try again.",
+          );
+      } finally {
+        handle.release();
+        if (generation.current === mine) await goLive(mine);
+      }
+    },
+    [bridge, docId, goLive, session, stopDriver],
+  );
+
+  const keepAsLocal = useCallback(async () => {
+    if (!bridge || !docId) return;
+    const mine = generation.current;
+    const result = await bridge.invoke("share.stopSyncing", { docId });
+    if (generation.current !== mine || !result.ok) return;
+    stopDriver();
+    setState(LOCAL);
+  }, [bridge, docId, stopDriver]);
+
+  return {
+    enabled,
+    serverOff,
+    state,
+    owner,
+    links,
+    notice,
+    share: () => void share(),
+    cancel: () => upload.current?.abort(),
+    copyLink: () => void copyLink(),
+    manage: (action) => void manage(action),
+    retry: () => driver.current?.dispatch({ type: "RETRY_NOW" }),
+    keepAsLocal: () => void keepAsLocal(),
+    clearNotice: () => setNotice(null),
+  };
+}

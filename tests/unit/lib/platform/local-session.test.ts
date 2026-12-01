@@ -14,6 +14,7 @@ import {
   createLocalSession,
   type LocalSessionOptions,
   RELEASE_DELAY_MS,
+  registerRemoteOrigin,
 } from "@/lib/platform/local-session";
 import {
   MemoryDocLibrary,
@@ -157,6 +158,22 @@ describe("local-session open", () => {
     await clock.advance(BATCH_IDLE_MS);
     expect(store.appends).toHaveLength(1);
     expect(store.appends[0]).toMatchObject({ origin: "local", title: "hello" });
+  });
+
+  it("stores a sync provider's transactions with origin remote (P4.4b)", async () => {
+    const { session, store } = makeSession();
+    const handle = session.open(DOC);
+    await settle();
+    const provider = {};
+    registerRemoteOrigin(provider);
+    handle.doc.transact(
+      () => handle.doc.getText("t").insert(0, "theirs"),
+      provider,
+    );
+    await clock.advance(BATCH_IDLE_MS);
+    handle.doc.getText("t").insert(0, "mine ");
+    await clock.advance(BATCH_IDLE_MS);
+    expect(store.appends.map((a) => a.origin)).toEqual(["remote", "local"]);
   });
 
   it("stores comment writes, so comment roots count in size_bytes (I9)", async () => {

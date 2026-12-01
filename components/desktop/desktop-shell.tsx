@@ -65,6 +65,7 @@ import { DesktopTitlebar } from "./desktop-titlebar";
 import type { ImportProblem } from "./file-actions";
 import type { OpenOutcome } from "./restore-version";
 import { ShareControl } from "./share/share-control";
+import { useLiveShare } from "./share/use-live-share";
 import {
   installSettingsKey,
   installWheelTextSize,
@@ -632,6 +633,13 @@ function ShellLayout({
     else setSidebarHidden(!sidebarHidden);
   }, [narrow, sidebarOpen, sidebarHidden, setSidebarOpen, setSidebarHidden]);
   const title = useViewTitle(view);
+  // One document's live sharing, kept by the shell, not the titlebar: a
+  // resize or a platform without a titlebar never stops its sync.
+  const live = useLiveShare(
+    bridge,
+    session,
+    view.kind === "doc" ? view.id : null,
+  );
   const platform = chrome?.platform ?? null;
 
   useEffect(() => {
@@ -695,17 +703,13 @@ function ShellLayout({
           title={platform === null || platform === "linux" ? "" : title}
           sidebarShown={showSidebar}
           onToggleSidebar={toggleSidebar}
-          trailing={
-            bridge && view.kind === "doc" ? (
-              <ShareControl
-                bridge={bridge}
-                session={session}
-                docId={view.id}
-                title={title}
-              />
-            ) : null
-          }
+          trailing={<ShareControl live={live} title={title} />}
         />
+      ) : null}
+      {!titlebar && live.enabled ? (
+        <div className="dk-share-floating">
+          <ShareControl live={live} title={title} />
+        </div>
       ) : null}
       <div className="dk-body">
         {showSidebar ? (

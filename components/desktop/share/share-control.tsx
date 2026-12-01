@@ -1,37 +1,34 @@
 "use client";
 
 /**
- * The titlebar's sharing controls (P4.4b; plan §5.4, §5.5; details spec
- * §8): the status chip and its popover, the Share button, Copy link and
- * Manage sharing, for the document the window shows.
+ * The sharing controls (P4.4b; plan §5.4, §5.5; details spec §8): the
+ * status chip and its popover, the Share button, Copy link and Manage
+ * sharing, for the document the window shows. Presentational: the live
+ * state and the actions come from `useLiveShare`, which the shell owns.
  *
- * - Renders nothing while main has sharing off (`share.info` answers
- *   `shares_off`), so a build with sharing dark shows no change.
- * - The chip is `present()` over the sync state, which comes only from the
- *   reducer: `startShare` and the `SyncDriver` (`openLive`) feed it.
- * - The Hocus provider is `import()`ed only when a document goes live or
- *   starts sharing, so a Local document never loads it.
- * - Leaving the document (another one opens, the window closes) aborts an
- *   upload in flight; main also stops a pending share when the window goes.
+ * - The chip is `present()` over the sync state.
  * - Links are shown cut short (`…/s/7f3a…`) and copied only with Copy.
+ * - Reset, Make view-only and Stop ask first, in the popover.
+ * - The popover takes focus, closes on Escape (focus back to the chip) and
+ *   on a click outside it.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import {
   type ChipAction,
   present,
 } from "@/components/desktop/status-chip/present";
-import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
-import type { LiveShareDeps } from "@/lib/platform/desktop/live-share";
-import type { DocSession } from "@/lib/platform/doc-session";
 import {
   HEALTHY,
-  LOCAL,
   readOnlyReasonOf,
   type SyncState,
 } from "@/lib/sync/doc-sync-state";
-import type { SyncDriver } from "@/lib/sync/sync-driver";
-import { getUserIdentity } from "@/lib/user-identity";
+
+import {
+  type LiveShare,
+  type ManageAction,
+  SERVER_OFF_REASON,
+} from "./use-live-share";
 
 /** A link as shown: host, path and the first 4 characters of the id. */
 export function shortLink(url: string): string {
@@ -78,212 +75,88 @@ const HANDLED: ReadonlySet<ChipAction> = new Set([
   "share_again",
 ]);
 
-async function liveDeps(bridge: TinydocyBridge): Promise<LiveShareDeps> {
-  const { hocusSyncAttachment } = await import(
-    "@/lib/platform/desktop/hocus-sync-attachment"
-  );
-  return {
-    invoke: bridge.invoke.bind(bridge) as LiveShareDeps["invoke"],
-    attachment: hocusSyncAttachment,
-    clock: {
-      now: () => performance.now(),
-      setTimer: (ms, run) => {
-        const timer = setTimeout(run, ms);
-        return () => clearTimeout(timer);
-      },
-    },
-    random: Math.random,
-  };
+const CONFIRM: Record<
+  ManageAction,
+  { label: string; question: string; go: string }
+> = {
+  reset: {
+    label: "Reset link…",
+    question:
+      "Reset the link? Both links change, and the old ones stop working for everyone.",
+    go: "Reset link",
+  },
+  viewOnly: {
+    label: "Make view-only for everyone…",
+    question:
+      "Make it view-only for everyone? People with the link can still read it.",
+    go: "Make view-only",
+  },
+  stop: {
+    label: "Stop sharing…",
+    question:
+      "Stop sharing for everyone? The link stops working. Your copy is kept here.",
+    go: "Stop sharing",
+  },
+};
+
+/** The popover's actions: a view-only owner still manages the share. */
+export function actionsFor(
+  state: SyncState,
+  owner: boolean,
+  from: readonly ChipAction[],
+): ChipAction[] {
+  const list = from.filter((action) => HANDLED.has(action));
+  if (owner && state.kind === "view_only")
+    for (const extra of ["copy_link", "manage_sharing"] as const)
+      if (!list.includes(extra)) list.push(extra);
+  return list;
 }
 
 export function ShareControl({
-  bridge,
-  session,
-  docId,
+  live,
   title,
 }: {
-  bridge: TinydocyBridge;
-  session: DocSession;
-  docId: string;
+  live: LiveShare;
   title: string;
 }) {
-  const [enabled, setEnabled] = useState(false);
-  /** The server has sharing off: Share stays visible but disabled (details §8.2). */
-  const [serverOff, setServerOff] = useState(false);
-  const [state, setState] = useState<SyncState>(LOCAL);
   const [open, setOpen] = useState(false);
   const [managing, setManaging] = useState(false);
-  const [links, setLinks] = useState<{ role: string; url: string }[]>([]);
-  const [notice, setNotice] = useState<string | null>(null);
-  const driver = useRef<SyncDriver | null>(null);
-  const upload = useRef<AbortController | null>(null);
-
-  const target = useCallback(() => {
-    const handle = session.open(docId);
-    return {
-      handle,
-      live: { docId, doc: handle.doc, awareness: handle.awareness },
-    };
-  }, [session, docId]);
-
-  /** Runs the driver over the stored share, if the document has one. */
-  const goLive = useCallback(async () => {
-    driver.current?.stop();
-    driver.current = null;
-    const { handle, live } = target();
-    const deps = await liveDeps(bridge);
-    const next = await (
-      await import("@/lib/platform/desktop/live-share")
-    ).openLive(deps, live, setState);
-    if (!next) {
-      handle.release();
-      return;
-    }
-    const stop = next.stop.bind(next);
-    next.stop = () => {
-      stop();
-      handle.release();
-    };
-    driver.current = next;
-    setState(next.getState());
-  }, [bridge, target]);
+  const [confirming, setConfirming] = useState<ManageAction | null>(null);
+  const chip = useRef<HTMLButtonElement>(null);
+  const popover = useRef<HTMLDivElement>(null);
+  const offId = useId();
+  const { clearNotice } = live;
 
   useEffect(() => {
-    let live = true;
-    void bridge.invoke("share.info", {}).then((info) => {
-      if (!live) return;
-      // Off in main (`TINYDOCY_SHARING`), or the server off: nothing shows
-      // until sharing is on (the server-off chip comes from the driver).
-      const on = info.ok || info.error.code !== "shares_off";
-      setEnabled(on);
-      setServerOff(info.ok && !info.value.shares);
-      if (on) void goLive();
-    });
-    return () => {
-      live = false;
-      upload.current?.abort();
-      upload.current = null;
-      driver.current?.stop();
-      driver.current = null;
-      setState(LOCAL);
+    if (!open) return;
+    popover.current?.querySelector<HTMLElement>("button")?.focus();
+    const shut = (focusChip: boolean) => {
       setOpen(false);
-    };
-  }, [bridge, goLive]);
-
-  const share = useCallback(async () => {
-    setOpen(false);
-    const controller = new AbortController();
-    upload.current = controller;
-    const { handle, live } = target();
-    try {
-      const deps = await liveDeps(bridge);
-      const { startShare } = await import("@/lib/platform/desktop/live-share");
-      setState({ kind: "sharing" });
-      const outcome = await startShare(deps, live, {
-        identity: getUserIdentity(),
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) return;
-      if (outcome.kind === "live") await goLive();
-      else if (outcome.kind === "declined") setState(LOCAL);
-      else setState({ kind: "local", shareFailed: true });
-    } finally {
-      handle.release();
-      if (upload.current === controller) upload.current = null;
-    }
-  }, [bridge, goLive, target]);
-
-  const copyLink = useCallback(async () => {
-    const result = await bridge.invoke("share.links", { docId });
-    if (!result.ok) return;
-    setLinks(result.value);
-    const edit =
-      result.value.find((link) => link.role === "edit") ?? result.value[0];
-    if (!edit) return;
-    await navigator.clipboard.writeText(edit.url);
-    setNotice("Link copied. Anyone with it can edit.");
-  }, [bridge, docId]);
-
-  const manage = useCallback(
-    async (action: "reset" | "viewOnly" | "stop") => {
       setManaging(false);
-      if (action === "stop") {
-        const stopped = await bridge.invoke("share.stop", { docId });
-        if (!stopped.ok) {
-          setNotice(
-            stopped.error.code === "offline"
-              ? "Connect to stop sharing. Nobody can reach your copy here, but the link still works for others."
-              : "Couldn't stop sharing. Try again.",
-          );
-          return;
-        }
-        driver.current?.stop();
-        driver.current = null;
-        setState(LOCAL);
-        return;
-      }
-      if (action === "viewOnly") {
-        const done = await bridge.invoke("share.viewOnly", { docId });
-        if (done.ok)
-          driver.current?.dispatch({ type: "ROLE_VIEW", forkedEdits: false });
-        return;
-      }
-      // Reset: a new pending share, uploaded and committed like a first one.
-      driver.current?.stop();
-      driver.current = null;
-      const { handle, live } = target();
-      try {
-        const deps = await liveDeps(bridge);
-        const { resetShare } = await import(
-          "@/lib/platform/desktop/live-share"
-        );
-        setState({ kind: "sharing" });
-        await resetShare(deps, live);
-      } finally {
-        handle.release();
-        await goLive();
-      }
-    },
-    [bridge, docId, goLive, target],
-  );
+      setConfirming(null);
+      clearNotice();
+      if (focusChip) chip.current?.focus();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      shut(true);
+    };
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!popover.current?.contains(target) && !chip.current?.contains(target))
+        shut(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onPointer, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointerdown", onPointer, true);
+    };
+  }, [open, clearNotice]);
 
-  const act = useCallback(
-    (action: ChipAction) => {
-      switch (action) {
-        case "share":
-        case "try_again":
-        case "share_again":
-          void share();
-          return;
-        case "cancel":
-          upload.current?.abort();
-          return;
-        case "copy_link":
-          void copyLink();
-          return;
-        case "manage_sharing":
-          setManaging((value) => !value);
-          return;
-        case "try_now":
-        case "retry":
-          driver.current?.dispatch({ type: "RETRY_NOW" });
-          return;
-        case "keep_as_local":
-          void bridge.invoke("share.stopSyncing", { docId }).then((result) => {
-            if (!result.ok) return;
-            driver.current?.stop();
-            driver.current = null;
-            setState(LOCAL);
-          });
-          return;
-        default:
-          return;
-      }
-    },
-    [bridge, copyLink, docId, share],
-  );
-
-  if (!enabled) return null;
+  if (!live.enabled) return null;
+  const { state } = live;
 
   const view = present({
     sync: state,
@@ -294,12 +167,44 @@ export function ShareControl({
     health: HEALTHY,
     title,
   });
-  const actions = view.actions.filter((action) => HANDLED.has(action));
-  const edit = links.find((link) => link.role === "edit");
+  const actions = actionsFor(state, live.owner, view.actions);
+  const shown =
+    live.links.find((link) => link.role === "edit") ?? live.links[0];
+
+  const act = (action: ChipAction) => {
+    switch (action) {
+      case "share":
+      case "try_again":
+      case "share_again":
+        setOpen(false);
+        live.share();
+        return;
+      case "cancel":
+        live.cancel();
+        return;
+      case "copy_link":
+        live.copyLink();
+        return;
+      case "manage_sharing":
+        setManaging((value) => !value);
+        setConfirming(null);
+        return;
+      case "try_now":
+      case "retry":
+        live.retry();
+        return;
+      case "keep_as_local":
+        live.keepAsLocal();
+        return;
+      default:
+        return;
+    }
+  };
 
   return (
     <div className="dk-share" data-state={state.kind}>
       <button
+        ref={chip}
         type="button"
         className="dk-chip"
         data-icon={view.icon}
@@ -311,31 +216,39 @@ export function ShareControl({
         {view.warn ? <span aria-hidden="true"> ⚠</span> : null}
       </button>
       {state.kind === "local" ? (
-        <button
-          type="button"
-          className="dk-share-button"
-          disabled={serverOff}
-          title={
-            serverOff
-              ? "Sharing is turned off on the server right now. You can still send a copy."
-              : undefined
-          }
-          onClick={() => void share()}
-        >
-          Share
-        </button>
+        <>
+          <button
+            type="button"
+            className="dk-share-button"
+            disabled={live.serverOff}
+            aria-describedby={live.serverOff ? offId : undefined}
+            onClick={() => live.share()}
+          >
+            Share
+          </button>
+          {live.serverOff ? (
+            <span id={offId} className="dk-share-off">
+              {SERVER_OFF_REASON}
+            </span>
+          ) : null}
+        </>
       ) : null}
       {open ? (
-        <div className="dk-share-popover" role="dialog" aria-label="Sharing">
+        <div
+          ref={popover}
+          className="dk-share-popover"
+          role="dialog"
+          aria-label="Sharing"
+        >
           <p className="dk-share-text">{view.popover}</p>
-          {edit ? (
+          {shown ? (
             <p className="dk-share-link" title="The secret part is hidden">
-              {shortLink(edit.url)}
+              {shortLink(shown.url)}
             </p>
           ) : null}
-          {notice ? (
+          {live.notice ? (
             <p className="dk-share-notice" role="status">
-              {notice}
+              {live.notice}
             </p>
           ) : null}
           <div className="dk-share-actions">
@@ -350,33 +263,53 @@ export function ShareControl({
               </button>
             ))}
           </div>
-          {managing ? (
+          {managing && live.owner ? (
             <div
               className="dk-share-actions"
               role="group"
               aria-label="Manage sharing"
             >
-              <button
-                type="button"
-                className="dk-share-action"
-                onClick={() => void manage("reset")}
-              >
-                Reset link…
-              </button>
-              <button
-                type="button"
-                className="dk-share-action"
-                onClick={() => void manage("viewOnly")}
-              >
-                Make view-only for everyone…
-              </button>
-              <button
-                type="button"
-                className="dk-share-action"
-                onClick={() => void manage("stop")}
-              >
-                Stop sharing…
-              </button>
+              {(Object.keys(CONFIRM) as ManageAction[])
+                .filter(
+                  (action) =>
+                    !(action === "viewOnly" && state.kind === "view_only"),
+                )
+                .map((action) => (
+                  <button
+                    key={action}
+                    type="button"
+                    className="dk-share-action"
+                    onClick={() => setConfirming(action)}
+                  >
+                    {CONFIRM[action].label}
+                  </button>
+                ))}
+            </div>
+          ) : null}
+          {confirming ? (
+            <div className="dk-share-confirm" role="group" aria-label="Confirm">
+              <p className="dk-share-text">{CONFIRM[confirming].question}</p>
+              <div className="dk-share-actions">
+                <button
+                  type="button"
+                  className="dk-share-action"
+                  onClick={() => setConfirming(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="dk-share-action dk-share-danger"
+                  onClick={() => {
+                    const action = confirming;
+                    setConfirming(null);
+                    setManaging(false);
+                    live.manage(action);
+                  }}
+                >
+                  {CONFIRM[confirming].go}
+                </button>
+              </div>
             </div>
           ) : null}
         </div>
