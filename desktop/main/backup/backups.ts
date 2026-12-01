@@ -95,8 +95,8 @@ export type Backups = ReturnType<typeof createBackups>;
  * to restore (UX §5.1).
  */
 export type ForeignBackups = {
-  /** The other library's id, for remembering "Start Empty". */
-  library: string;
+  /** The other libraries' ids, for remembering "Start Empty" / "Not Now". */
+  libraries: string[];
   /** When that library last brought the folder up to date, if known. */
   at: number | null;
   /** Its `.tinydoc` files still in the folder (absolute paths). */
@@ -149,6 +149,8 @@ export function createBackups(deps: BackupsDeps) {
   let releaseRequested = false;
   /** Restores reading from the folder now: passes move nothing meanwhile. */
   let movesPaused = 0;
+  /** A restore (Settings or the reinstall sheet) is running. */
+  let restoring = false;
   /** Stems in the folder a restore just brought back (adopted next pass). */
   const adoptRequested = new Set<string>();
   /** Tells main when backups start or stop failing (app health, plan §5.5). */
@@ -335,7 +337,9 @@ export function createBackups(deps: BackupsDeps) {
      * the manifest, so their date is still the old library's. Null when
      * there are none.
      */
-    async foreignBackups(): Promise<ForeignBackups | null> {
+    async foreignBackups(
+      declined: readonly string[] = [],
+    ): Promise<ForeignBackups | null> {
       while (running) await running.catch(() => undefined);
       const libraryId = deps.libraryId();
       if (libraryId === null) return null;
@@ -343,19 +347,34 @@ export function createBackups(deps: BackupsDeps) {
       const manifest = await readManifest(deps.fs, folder);
       if (!manifest.found) return null;
       const theirs = manifest.library !== libraryId;
-      const stems = [
-        ...(theirs ? [...manifest.docs.values()].map((e) => e.stem) : []),
-        ...manifest.others,
-      ];
+      // Each stem with the library that wrote it ("unknown" for an older
+      // build's record). This library's own and declined ones are left out.
+      const candidates: Array<[string, string]> = [
+        ...(theirs
+          ? [...manifest.docs.values()].map((entry): [string, string] => [
+              entry.stem,
+              manifest.library ?? "unknown",
+            ])
+          : []),
+        ...[...manifest.others].map(([stem, origin]): [string, string] => [
+          stem,
+          origin || "unknown",
+        ]),
+      ].filter(
+        ([, origin]) => origin !== libraryId && !declined.includes(origin),
+      );
       const files: string[] = [];
-      for (const stem of stems) {
+      const libraries = new Set<string>();
+      for (const [stem, origin] of candidates) {
         const path = childPath(folder, `${stem}.tinydoc`);
-        if ((await deps.fs.kind(path).catch(() => "missing")) === "other")
-          files.push(path);
+        if ((await deps.fs.kind(path).catch(() => "missing")) !== "other")
+          continue;
+        files.push(path);
+        libraries.add(origin);
       }
       if (files.length === 0) return null;
       return {
-        library: (theirs ? manifest.library : null) ?? "others",
+        libraries: [...libraries],
         at: theirs ? manifest.at : null,
         files,
       };
@@ -436,6 +455,29 @@ export function createBackups(deps: BackupsDeps) {
         return await work();
       } finally {
         movesPaused -= 1;
+      }
+    },
+
+    /** A restore is running (Settings refuses a second one before its picker). */
+    restoreBusy(): boolean {
+      return restoring;
+    },
+
+    /**
+     * One restore at a time, whichever starts it (Settings or the
+     * reinstall sheet), with file moves paused while it reads. Refused
+     * (`rate_limited`) while another runs.
+     */
+    async exclusiveRestore<T>(work: () => Promise<T>): Promise<T> {
+      if (restoring)
+        throw Object.assign(new Error("a restore is running"), {
+          code: "rate_limited",
+        });
+      restoring = true;
+      try {
+        return await this.withMovesPaused(work);
+      } finally {
+        restoring = false;
       }
     },
 

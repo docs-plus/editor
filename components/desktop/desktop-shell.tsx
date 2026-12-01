@@ -240,7 +240,8 @@ export function DesktopShell(props: DesktopShellProps) {
       if (!result.ok) {
         // `already_open`: main brought the window that has it forward.
         if (result.code === "already_open") return "already_open";
-        if (mine === serial.current && !quiet)
+        // Quiet only for one that is gone; any other failure is said.
+        if (mine === serial.current && !(quiet && result.code === "not_found"))
           announce("Couldn't open that document.");
         return mine === serial.current ? "failed" : "superseded";
       }

@@ -28,9 +28,13 @@ export type ReinstallQuestion = {
 };
 
 export type ReinstallDeps = {
-  foreignBackups: () => Promise<ForeignBackups | null>;
+  /** Another library's current files here, leaving out declined libraries. */
+  foreignBackups: (
+    declined: readonly string[],
+  ) => Promise<ForeignBackups | null>;
   adopt: (paths: readonly string[]) => void;
   call: StorageCall;
+  /** Restore from backup's pipeline, under the one-restore-at-a-time lock. */
   restore: (
     paths: readonly string[],
   ) => Promise<
@@ -38,9 +42,9 @@ export type ReinstallDeps = {
   >;
   /** The backup folder, for display (`~/TinyDocy Backups`). */
   folder: () => string;
-  /** The other library the person already declined, if any. */
-  declined: () => string | null;
-  decline: (library: string) => void;
+  /** The other libraries the person already answered for. */
+  declined: () => string[];
+  decline: (libraries: readonly string[]) => void;
   /** The native sheet; true for Restore. */
   ask: (question: ReinstallQuestion) => Promise<boolean>;
   /** "212 of 214 documents were restored." [Show Files] [OK]. */
@@ -86,8 +90,8 @@ export function reinstallQuestion(
 export async function offerReinstallRestore(
   deps: ReinstallDeps,
 ): Promise<boolean> {
-  const found = await deps.foreignBackups();
-  if (!found || deps.declined() === found.library) return false;
+  const found = await deps.foreignBackups(deps.declined());
+  if (!found) return false;
   const [sidebar, trash] = await Promise.all([
     deps.call("sidebar", {}),
     deps.call("trashList", {}),
@@ -97,7 +101,7 @@ export async function offerReinstallRestore(
   const question = reinstallQuestion(found, empty, folder, deps.day);
   deps.log("reinstall_offered", { files: found.files.length });
   if (!(await deps.ask(question))) {
-    deps.decline(found.library);
+    deps.decline(found.libraries);
     deps.log("reinstall_declined");
     return false;
   }
@@ -105,11 +109,18 @@ export async function offerReinstallRestore(
   // Restored, and already here: either way the old copies are adopted.
   deps.adopt([...report.restoredPaths, ...report.presentPaths]);
   // Files that couldn't be read aren't offered at every launch.
-  deps.decline(found.library);
+  deps.decline(found.libraries);
   const when = found.at === null ? null : deps.day(found.at);
   const from = when ? `the ${when} backup` : "your backup";
   if (report.failed.length === 0) {
-    deps.notice(`Restored ${documents(report.restored)} from ${from}.`);
+    const present = report.existing + report.inTrash;
+    deps.notice(
+      report.restored > 0
+        ? `Restored ${documents(report.restored)} from ${from}.`
+        : present === 1
+          ? "This document is already in your library, so nothing was restored."
+          : "These documents are already in your library, so nothing was restored.",
+    );
     return true;
   }
   const total = report.restored + report.failed.length;

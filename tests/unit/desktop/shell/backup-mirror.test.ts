@@ -457,7 +457,8 @@ describe("runMirror", () => {
       readFileSync(join(backupDir, MIRROR_MANIFEST), "utf8"),
     );
     expect(manifest.library).toBe("lib-b");
-    expect([...manifest.others]).toEqual([mirrorStem("Kept", id)]);
+    // Stamped with the library that wrote it.
+    expect([...manifest.others]).toEqual([[mirrorStem("Kept", id), "lib-a"]]);
     // Still kept 30 days later, on every pass.
     clock.advance(DELETED_RETENTION_MS);
     await runMirror(backupDir, [], mirrorDeps({ libraryId: "lib-b" }));
@@ -1260,17 +1261,25 @@ describe("createBackups", () => {
     });
     const before = await ours.foreignBackups();
     expect(before).toEqual({
-      library: "lib-a",
+      libraries: ["lib-a"],
       at: clock.now,
       files: [join(backupDir, `${stem}.tinydoc`)],
     });
     // The same library sees nothing foreign.
     expect(await old.foreignBackups()).toBeNull();
-    // After the new library's first pass the files are its "others".
+    // After the new library's first pass the files are its "others",
+    // still known as lib-a's (#319 review: a relaunch after the claim).
     library.trashDoc(id);
     library.purgeDoc(id);
     await ours.runNow();
-    expect((await ours.foreignBackups())?.files).toEqual(before?.files);
+    const after = await ours.foreignBackups();
+    expect(after?.libraries).toEqual(["lib-a"]);
+    expect(after?.files).toEqual(before?.files);
+    // Declined (Start Empty): not offered again, after the claim too.
+    expect(await ours.foreignBackups(["lib-a"])).toBeNull();
+    // The other library, back in a shared folder, never counts its own
+    // former files as foreign.
+    expect(await old.foreignBackups()).toBeNull();
     // Adopted: nothing foreign is left.
     ours.adopt(before?.files ?? []);
     await ours.runNow();

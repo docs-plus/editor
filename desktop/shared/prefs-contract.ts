@@ -67,14 +67,39 @@ export type MainPrefs = {
   /** The local day (`YYYY-MM-DD`) the "Backups aren't being written" pill last showed. */
   backupsPillDay?: string | null;
   /**
-   * The other library whose backups the person declined to restore
-   * ("Start Empty" / "Not Now"), so the reinstall sheet doesn't ask again.
+   * The other libraries whose backups the reinstall sheet already offered
+   * (declined with "Start Empty" / "Not Now", or restored), so it doesn't
+   * ask about them again. At most {@link MAX_DECLINED_LIBRARIES}.
    */
-  backupAdoptDeclined?: string | null;
+  backupAdoptDeclined?: string[];
 };
 
 /** Longest stored backup folder path; longer reads as the default. */
 export const MAX_BACKUP_FOLDER_LENGTH = 4096;
+
+/** Library ids the reinstall sheet remembers; the oldest go first. */
+export const MAX_DECLINED_LIBRARIES = 50;
+
+/** The reinstall sheet's answered libraries (`backupAdoptDeclined`). */
+export function parseDeclinedLibraries(json: string | null): string[] {
+  try {
+    const raw: unknown = json === null ? null : JSON.parse(json);
+    const value =
+      typeof raw === "object" && raw !== null && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>).backupAdoptDeclined
+        : null;
+    return Array.isArray(value)
+      ? value
+          .filter(
+            (id): id is string =>
+              typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id),
+          )
+          .slice(-MAX_DECLINED_LIBRARIES)
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 /** The stored backup folder, or null (the default) when absent or invalid. */
 export function parseBackupFolder(

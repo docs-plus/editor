@@ -436,8 +436,13 @@ function start(): void {
     const window = windows.latest();
     if (window?.webContents.isLoading())
       await new Promise<void>((resolve) => {
-        window.webContents.once("did-finish-load", () => resolve());
-        setTimeout(resolve, 10_000);
+        const done = () => {
+          clearTimeout(timer);
+          window.webContents.off("did-finish-load", done);
+          resolve();
+        };
+        const timer = setTimeout(done, 10_000);
+        window.webContents.once("did-finish-load", done);
       });
     return window;
   };
@@ -446,24 +451,26 @@ function start(): void {
   const offerRestore = () =>
     offerReinstallRestore({
       // Asked over the first window, once its page is there.
-      foreignBackups: async () => {
-        const found = await backups.foreignBackups();
+      foreignBackups: async (declined) => {
+        const found = await backups.foreignBackups(declined);
         if (found) await firstWindow();
         return found;
       },
       adopt: (paths) => backups.adopt(paths),
       call: storage.call,
       restore: (paths) =>
-        restoreFromBackup(paths, {
-          fs: nodeFileOpsFs,
-          inspect: (name, bytes) => backupWorker.inspect(name, bytes),
-          call: storage.call,
-          now: () => Date.now(),
-          log: (event, fields) => diagnostics.log(event, fields),
-        }),
+        backups.exclusiveRestore(() =>
+          restoreFromBackup(paths, {
+            fs: nodeFileOpsFs,
+            inspect: (name, bytes) => backupWorker.inspect(name, bytes),
+            call: storage.call,
+            now: () => Date.now(),
+            log: (event, fields) => diagnostics.log(event, fields),
+          }),
+        ),
       folder: () => displayPath(backupFolder().path),
       declined: () => prefs.backupAdoptDeclined(),
-      decline: (library) => void prefs.setBackupAdoptDeclined(library),
+      decline: (libraries) => void prefs.addBackupAdoptDeclined(libraries),
       ask: async (question) => {
         const parent = await firstWindow();
         const options: Electron.MessageBoxOptions = {

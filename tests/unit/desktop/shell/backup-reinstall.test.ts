@@ -17,7 +17,7 @@ import {
 import type { StorageCall } from "@/desktop/main/doc-handlers";
 
 const FOUND: ForeignBackups = {
-  library: "lib-old",
+  libraries: ["lib-old"],
   at: Date.UTC(2026, 10, 12),
   files: ["/b/Q4-11111111.tinydoc", "/b/Notes-22222222.tinydoc"],
 };
@@ -27,13 +27,14 @@ function harness(
 ) {
   const log: string[] = [];
   const asked: ReinstallQuestion[] = [];
-  let declined: string | null = null;
+  let declined: string[] = [];
   const call = (async (op: string) =>
     op === "sidebar"
       ? { docs: Array.from({ length: over.docs ?? 0 }, () => ({})), tags: [] }
       : { trashed: [] }) as unknown as StorageCall;
   const deps: ReinstallDeps = {
-    foreignBackups: async () => FOUND,
+    foreignBackups: async (skip) =>
+      FOUND.libraries.every((library) => skip.includes(library)) ? null : FOUND,
     adopt: (paths) => log.push(`adopt:${paths.join(",")}`),
     call,
     restore: async (paths) => ({
@@ -47,8 +48,8 @@ function harness(
     }),
     folder: () => "~/TinyDocy Backups",
     declined: () => declined,
-    decline: (library) => {
-      declined = library;
+    decline: (libraries) => {
+      declined = [...new Set([...declined, ...libraries])];
     },
     ask: async (question) => {
       asked.push(question);
@@ -82,13 +83,13 @@ describe("reinstall sheet", () => {
       "pill:Restored 2 documents from the 12 Nov backup.",
     ]);
     // Never offered again for that library.
-    expect(h.declined()).toBe("lib-old");
+    expect(h.declined()).toEqual(["lib-old"]);
   });
 
   test("Start Empty is remembered; the sheet doesn't come back", async () => {
     const h = harness({ answer: false });
     expect(await offerReinstallRestore(h.deps)).toBe(false);
-    expect(h.declined()).toBe("lib-old");
+    expect(h.declined()).toEqual(["lib-old"]);
     expect(await offerReinstallRestore(h.deps)).toBe(false);
     expect(h.asked).toHaveLength(1);
     expect(h.log).toEqual([]);
@@ -133,6 +134,24 @@ describe("reinstall sheet", () => {
       `adopt:${FOUND.files[0]},/b/Here-33333333.tinydoc`,
       "sheet:1 of 2 documents were restored. 1 backup file couldn't be read. It's still in ~/TinyDocy Backups.",
     ]);
+  });
+
+  test('everything already here: says so instead of "Restored 0"', async () => {
+    const h = harness({
+      restore: async () => ({
+        restored: 0,
+        existing: 2,
+        inTrash: 0,
+        failed: [],
+        imagesMissing: [],
+        restoredPaths: [],
+        presentPaths: [...FOUND.files],
+      }),
+    });
+    await offerReinstallRestore(h.deps);
+    expect(h.log.at(-1)).toBe(
+      "pill:These documents are already in your library, so nothing was restored.",
+    );
   });
 
   test("nothing to offer: no question", async () => {

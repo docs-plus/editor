@@ -105,7 +105,6 @@ export function createSettingsServices(deps: {
   pickExportFolder: () => Promise<string | null>;
 }): SettingsDeps {
   const { call } = deps;
-  let restoring = false;
   return {
     getPrefs: () => deps.prefs.get(),
     setPrefs: (patch) => deps.prefs.set(patch),
@@ -165,23 +164,18 @@ export function createSettingsServices(deps: {
       return { changed: picked !== current.path, problem: null };
     },
     restoreFromBackup: async () => {
-      // One at a time: a second request while one runs is refused.
-      if (restoring)
+      // One restore at a time, Settings' or the reinstall sheet's.
+      if (deps.backups.restoreBusy())
         throw Object.assign(new Error("busy"), { code: "rate_limited" });
-      restoring = true;
-      try {
-        const { path } = deps.backupFolder();
-        const paths = await deps.pickBackupFiles(path);
-        if (!paths || paths.length === 0) return { picked: false };
-        const { restoredPaths, presentPaths, ...report } =
-          await deps.backups.withMovesPaused(() => deps.restore(paths));
-        // Files restored from the backup folder itself are adopted: their
-        // old copies move to Deleted/ (no two current copies).
-        deps.backups.adopt([...restoredPaths, ...presentPaths]);
-        return { picked: true, ...report };
-      } finally {
-        restoring = false;
-      }
+      const { path } = deps.backupFolder();
+      const paths = await deps.pickBackupFiles(path);
+      if (!paths || paths.length === 0) return { picked: false };
+      const { restoredPaths, presentPaths, ...report } =
+        await deps.backups.exclusiveRestore(() => deps.restore(paths));
+      // Files restored from the backup folder itself are adopted: their
+      // old copies move to Deleted/ (no two current copies).
+      deps.backups.adopt([...restoredPaths, ...presentPaths]);
+      return { picked: true, ...report };
     },
     exportAll: () =>
       startExportAll({
