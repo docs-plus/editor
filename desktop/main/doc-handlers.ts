@@ -103,6 +103,16 @@ export type DocHandlerDeps = {
   now?: () => number;
   /** Settings, backups and About (P2.9b). Absent: those calls fail. */
   settings?: SettingsDeps;
+  /**
+   * Runs before a library call is queued (P4.4c's Trash prompts): answers
+   * with a refusal to stop it, or null to go on. Outside the window's
+   * budget queue, because it may wait on the person.
+   */
+  beforeLibrary?: (
+    windowId: number,
+    channel: LibraryChannel,
+    args: unknown,
+  ) => Promise<IpcResult<never> | null>;
   /** Sharing (P4.4a). Absent: every `share.*` call is `shares_off`. */
   sharing?: { handlers: ShareHandlers; consent: ConsentBroker };
 };
@@ -314,11 +324,13 @@ function createRawHandlers(
   const library = Object.fromEntries(
     (Object.keys(LIBRARY_OPS) as LibraryChannel[]).map((channel) => [
       channel,
-      typed(channel, async (windowId, args) =>
-        budgeted(windowId, libraryCost(args), (meter) =>
+      typed(channel, async (windowId, args) => {
+        const refused = await deps.beforeLibrary?.(windowId, channel, args);
+        if (refused) return refused;
+        return budgeted(windowId, libraryCost(args), (meter) =>
           forward(() => call(LIBRARY_OPS[channel], args as never, meter)),
-        ),
-      ),
+        );
+      }),
     ]),
   ) as Record<LibraryChannel, DocHandler>;
 
@@ -601,6 +613,9 @@ function createRawHandlers(
       sharing
         ? sharing.handlers.stopSyncing(windowId, args)
         : fail("shares_off"),
+    ),
+    "share.fork": typed("share.fork", async (windowId, args) =>
+      sharing ? sharing.handlers.fork(windowId, args) : fail("shares_off"),
     ),
     "share.setStatus": typed("share.setStatus", async (windowId, args) =>
       sharing ? sharing.handlers.setStatus(windowId, args) : fail("shares_off"),

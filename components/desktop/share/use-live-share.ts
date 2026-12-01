@@ -35,6 +35,9 @@ export type LiveShare = {
   owner: boolean;
   links: { role: string; url: string }[];
   notice: string | null;
+  /** The Local copy a downgrade forked the offline edits into (P4.4c). */
+  forkId: string | null;
+  openFork(): void;
   share(): void;
   cancel(): void;
   copyLink(): void;
@@ -69,6 +72,8 @@ export function useLiveShare(
   bridge: TinydocyBridge | undefined,
   session: DocSession,
   docId: string | null,
+  /** Opens a document in this window (the fork's "Open it"). */
+  onOpen?: (id: string) => void,
 ): LiveShare {
   const [enabled, setEnabled] = useState(false);
   const [serverOff, setServerOff] = useState(false);
@@ -76,6 +81,7 @@ export function useLiveShare(
   const [owner, setOwner] = useState(false);
   const [links, setLinks] = useState<{ role: string; url: string }[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [forkId, setForkId] = useState<string | null>(null);
   const driver = useRef<SyncDriver | null>(null);
   const upload = useRef<AbortController | null>(null);
   /** Moves on with every document change: late answers check it. */
@@ -98,18 +104,42 @@ export function useLiveShare(
       setOwner(stored.ok && stored.value?.owner === true);
       const handle = session.open(docId);
       const live = { docId, doc: handle.doc, awareness: handle.awareness };
-      const { openLive } = await import("@/lib/platform/desktop/live-share");
-      const next = await openLive(deps, live, (value) => {
-        if (generation.current === mine) setState(value);
+      const flow = await import("@/lib/platform/desktop/live-share");
+      let previous: SyncState = LOCAL;
+      let current: SyncDriver | null = null;
+      // Edits made while not online: the ones a view-only share won't take.
+      const edits = flow.trackOfflineEdits(live.doc, () => {
+        const now = current?.getState();
+        return now?.kind === "live" && now.connection === "online";
+      });
+      const next = await flow.openLive(deps, live, (value) => {
+        if (generation.current !== mine) return;
+        if (flow.shouldFork(previous, value, edits.dirty())) {
+          edits.clear();
+          // Fork on downgrade (architecture §6.1): save first, then copy.
+          void handle.flush().then(async () => {
+            const copy = await bridge.invoke("share.fork", { docId });
+            if (copy.ok && generation.current === mine)
+              setForkId(copy.value.id);
+          });
+        }
+        if (value.kind === "live" && value.connection === "online")
+          edits.clear();
+        previous = value;
+        setState(value);
       });
       if (!next || generation.current !== mine) {
         next?.stop();
+        edits.stop();
         handle.release();
         return;
       }
+      current = next;
+      previous = next.getState();
       const stop = next.stop.bind(next);
       next.stop = () => {
         stop();
+        edits.stop();
         handle.release();
       };
       driver.current = next;
@@ -121,6 +151,7 @@ export function useLiveShare(
   useEffect(() => {
     const mine = ++generation.current;
     setEnabled(false);
+    setForkId(null);
     setState(LOCAL);
     setLinks([]);
     setNotice(null);
@@ -274,6 +305,10 @@ export function useLiveShare(
     owner,
     links,
     notice,
+    forkId,
+    openFork: () => {
+      if (forkId) onOpen?.(forkId);
+    },
     share: () => void share(),
     cancel: () => upload.current?.abort(),
     copyLink: () => void copyLink(),

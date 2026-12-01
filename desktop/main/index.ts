@@ -19,7 +19,14 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 
-import { app, BrowserWindow, nativeTheme, net, safeStorage } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  nativeTheme,
+  net,
+  safeStorage,
+} from "electron";
 
 import { DEEP_LINK_SCHEME, DEFAULT_SHARE_HOST } from "../shared/app-identity";
 import { SHARE_CLIENT_SCHEMA } from "../shared/limits";
@@ -317,6 +324,22 @@ function start(): void {
         parentOf: (windowId) => windows.get(windowId) ?? null,
         forget: (windowId) => handlers.forgetWindow(windowId),
       }),
+      askPrompt: async (windowId, prompt) => {
+        const parent = windows.get(windowId);
+        const options = {
+          type: "question" as const,
+          message: prompt.message,
+          detail: prompt.detail,
+          buttons: prompt.buttons,
+          defaultId: 0,
+          cancelId: prompt.buttons.length - 1,
+          noLink: true,
+        };
+        const answer = parent
+          ? await dialog.showMessageBox(parent, options)
+          : await dialog.showMessageBox(options);
+        return answer.response;
+      },
       log: (event, fields) => diagnostics.log(event, fields),
     }),
   };
@@ -324,6 +347,8 @@ function start(): void {
   const handlers = createDocHandlers({
     registry,
     sharing,
+    beforeLibrary: (windowId, channel, args) =>
+      sharing.handlers.beforeLibrary(windowId, channel, args),
     files,
     call: storage.call,
     focusWindow: (windowId) => windows.focus(windowId),

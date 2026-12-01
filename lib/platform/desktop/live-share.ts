@@ -29,6 +29,7 @@ import type {
   CallResult,
   IpcResult,
 } from "@/desktop/shared/ipc-contract";
+import { isRemoteOrigin } from "@/lib/platform/local-session";
 import type { SyncAttachment } from "@/lib/platform/sync-attachment";
 import { type SyncState, syncStateFromRemote } from "@/lib/sync/doc-sync-state";
 import { type DriverClock, SyncDriver } from "@/lib/sync/sync-driver";
@@ -208,4 +209,42 @@ export async function openLive(
       };
     },
   });
+}
+
+/**
+ * Edits made while the document isn't online (P4.4c): the ones a view-only
+ * share will never accept. Remote and storage transactions don't count.
+ * `clear` after a sync as editor (they reached the server).
+ */
+export function trackOfflineEdits(
+  doc: Y.Doc,
+  online: () => boolean,
+): { dirty(): boolean; clear(): void; stop(): void } {
+  let dirty = false;
+  const onUpdate = (_update: Uint8Array, origin: unknown) => {
+    if (typeof origin === "symbol" || isRemoteOrigin(origin)) return;
+    if (!online()) dirty = true;
+  };
+  doc.on("update", onUpdate);
+  return {
+    dirty: () => dirty,
+    clear: () => {
+      dirty = false;
+    },
+    stop: () => doc.off("update", onUpdate),
+  };
+}
+
+/**
+ * Whether a state change must fork the offline edits into a Local copy
+ * (architecture §6.1 "Downgrade … while edits are unsynced"): the share
+ * turned view-only under a document holding edits it never sent. A reset
+ * needs no fork: an ended document stays editable, and the copy is kept.
+ */
+export function shouldFork(
+  previous: SyncState,
+  next: SyncState,
+  dirty: boolean,
+): boolean {
+  return dirty && previous.kind !== "view_only" && next.kind === "view_only";
 }

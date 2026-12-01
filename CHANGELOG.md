@@ -9,6 +9,32 @@ since the previous tag.
 
 ## [Unreleased]
 
+### P4.4c Trash prompts and forks for live documents
+
+#### Added
+
+- **Desktop sharing** (still off unless main runs with `TINYDOCY_SHARING=1`).
+  - **Trash prompts** (plan §5.3), as native dialogs from main before
+    the library call:
+    - Trashing a document you shared asks "Also stop sharing “Q4 plan”
+      for everyone?" (Stop sharing, Keep link running).
+    - Deleting it for good while the link runs warns that no one could
+      stop it (Stop sharing and delete, Delete and keep the link
+      running, Cancel).
+    - Trashing a document you joined only stops syncing.
+    - A stop that can't reach the server keeps the document out of
+      Trash.
+  - **Fork on downgrade** (architecture §6.1): when a live document
+    turns view-only while it holds edits made offline, the window saves
+    them, main copies the document to a Local one (`share.fork`), and
+    the chip says "Changes you made offline are in a Local copy" with
+    Open it.
+- **Tests:** the prompts (shared, joined, pending, ended, an offline
+  stop, Cancel), the fork channel's holder check, the fork rule and the
+  offline-edit tracker.
+
+**Deploy:** none (desktop only, off by default).
+
 ### P4.4b desktop sync driver and the titlebar share controls
 
 #### Added

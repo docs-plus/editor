@@ -50,7 +50,7 @@ export function registerRemoteOrigin(origin: object): void {
   remoteOrigins.add(origin);
 }
 
-function isRemoteOrigin(origin: unknown): boolean {
+export function isRemoteOrigin(origin: unknown): boolean {
   return (
     typeof origin === "object" && origin !== null && remoteOrigins.has(origin)
   );

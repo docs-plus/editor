@@ -64,6 +64,7 @@ const ACTION_LABELS: Record<ChipAction, string> = {
 
 /** What this component handles now; the rest arrive with their PRs. */
 const HANDLED: ReadonlySet<ChipAction> = new Set([
+  "open_fork",
   "share",
   "cancel",
   "try_again",
@@ -159,7 +160,11 @@ export function ShareControl({
   const { state } = live;
 
   const view = present({
-    sync: state,
+    // A forked downgrade says where the offline edits went (P4.4c).
+    sync:
+      state.kind === "view_only" && live.forkId
+        ? { kind: "view_only", forkedEdits: true }
+        : state,
     readOnly: readOnlyReasonOf(
       { libraryTooNew: false, docTooNew: false, unrepairable: false },
       state,
@@ -192,6 +197,9 @@ export function ShareControl({
       case "try_now":
       case "retry":
         live.retry();
+        return;
+      case "open_fork":
+        live.openFork();
         return;
       case "keep_as_local":
         live.keepAsLocal();

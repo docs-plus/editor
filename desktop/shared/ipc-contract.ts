@@ -698,6 +698,11 @@ const shareCalls = {
   "share.stop": { req: shareDoc, res: null },
   "share.stopSyncing": { req: shareDoc, res: null },
   /**
+   * Fork on downgrade (P4.4c): the document's offline edits, which a
+   * view-only share won't take, become a Local copy. Answers its id.
+   */
+  "share.fork": { req: shareDoc, res: {} as { id: string } },
+  /**
    * What the window's sync driver persists (P4.4b): the storage engine
    * checks the status and reason pair; only a live share's row changes.
    */

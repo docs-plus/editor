@@ -57,6 +57,12 @@ export type AskConsent = (
   answer: (value: ConsentAnswer) => Promise<IpcResult<null>>,
 ) => Promise<void>;
 
+/** A native question with its buttons; resolves with the chosen index (Cancel = last). */
+export type AskPrompt = (
+  windowId: number,
+  prompt: { message: string; detail?: string; buttons: string[] },
+) => Promise<number>;
+
 export type ShareHandlerDeps = {
   registry: OpenDocRegistry;
   call: StorageCall;
@@ -65,6 +71,8 @@ export type ShareHandlerDeps = {
   enabled: boolean;
   protection: () => "os_keychain" | "plain_text";
   askConsent: AskConsent;
+  /** Trash prompts (P4.4c): native dialogs over the window. */
+  askPrompt?: AskPrompt;
   log?: (event: string, fields?: SafeFields) => void;
   now?: () => number;
 };
@@ -333,6 +341,90 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
           shareId: row.shareId,
         });
         return ok(null);
+      });
+    },
+
+    /**
+     * Trash prompts (P4.4c; plan §5.3 "Live documents in Trash"), before
+     * `index.trashDoc` and `index.purgeDoc` go to storage:
+     * - trashing a document you shared asks whether to stop sharing it;
+     * - deleting one whose link still runs warns that nobody could stop
+     *   it, and offers to stop it first (Cancel keeps the document);
+     * - trashing a document you joined only stops syncing on this device.
+     * A stop that can't reach the server keeps the document out of Trash
+     * (`offline`): the link would otherwise keep running unstoppably.
+     */
+    async beforeLibrary(
+      windowId: number,
+      channel: string,
+      args: unknown,
+    ): Promise<IpcResult<never> | null> {
+      if (!deps.enabled || !deps.askPrompt) return null;
+      if (channel !== "index.trashDoc" && channel !== "index.purgeDoc")
+        return null;
+      const docId = (args as { id?: unknown }).id;
+      if (typeof docId !== "string") return null;
+      const row = await deps.call("getRemote", { docId }).catch(() => null);
+      if (!row || row.status === "ended" || row.status === "removed")
+        return null;
+      if (row.status === "pending") {
+        await deps.service.cancel(docId);
+        return null;
+      }
+      if (!row.owner) {
+        if (channel === "index.trashDoc")
+          await deps.service.stopSyncingHere(docId);
+        return null;
+      }
+      const { title } = await deps.call("shareSize", { docId });
+      const name = title || "Untitled";
+      const stop = async (): Promise<IpcResult<never> | null> => {
+        const stopped = await deps.service.stopSharing(docId);
+        return stopped.ok ? null : fail(stopped.code);
+      };
+      if (channel === "index.trashDoc") {
+        const choice = await deps.askPrompt(windowId, {
+          message: `Also stop sharing “${name}” for everyone?`,
+          detail: "Trash empties after 30 days.",
+          buttons: ["Stop sharing", "Keep link running"],
+        });
+        return choice === 0 ? stop() : null;
+      }
+      const choice = await deps.askPrompt(windowId, {
+        message: `Delete “${name}” for good?`,
+        detail:
+          "If you keep the link running, no one will be able to stop it. It keeps running as long as anyone edits it.",
+        buttons: [
+          "Stop sharing and delete",
+          "Delete, keep link running",
+          "Cancel",
+        ],
+      });
+      if (choice === 0) return stop();
+      if (choice === 1) {
+        log("share_orphaned_by_delete");
+        return null;
+      }
+      return fail("forbidden");
+    },
+
+    /**
+     * Fork on downgrade (P4.4c; architecture §6.1): the window flushed the
+     * document, which holds edits the view-only share will never accept;
+     * they become a Local copy. Holder-checked; answers the copy's id.
+     */
+    async fork(
+      windowId: number,
+      args: { docId: string },
+    ): Promise<IpcResult<{ id: string }>> {
+      const refused = gate(windowId, args.docId);
+      if (refused) return refused;
+      return settle(async () => {
+        const row = await deps.call("getRemote", { docId: args.docId });
+        if (!row) return fail("not_found");
+        const copy = await deps.call("duplicateDoc", { id: args.docId });
+        log("share_forked");
+        return ok({ id: copy.id });
       });
     },
 
