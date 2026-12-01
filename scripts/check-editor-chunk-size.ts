@@ -260,8 +260,11 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   linear URL trim in `extensions/markdown-linear` counting `)` and
  *   keeping a `(…)` group whole (+20,484 → +20,534 B on
  *   `fix/markdown-paste-blank-lines` at 216e16d, clean A/B builds).
+ * - TM1 templates: +9 B, the `recentTemplates` slot's name in the eager
+ *   `CHOICE_SLOTS` (+20,489 → +20,498 B over OB2, clean builds); the
+ *   templates themselves load with the desktop shell. 5,722 + 9 = 5,731.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 12_547;
+export const EDITOR_CHUNK_LEDGER_BYTES = 12_556;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

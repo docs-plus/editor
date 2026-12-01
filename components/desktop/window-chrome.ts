@@ -67,6 +67,11 @@ export interface ShellIntents {
   versionHistory?(): void;
   /** Document › Reset Playground… (OB1): asks first. */
   resetPlayground?(): void;
+  /** File › New from Template…, Manage Templates… (TM1). */
+  newFromTemplate?(): void;
+  manageTemplates?(): void;
+  /** Document › Save as Template… (TM1). */
+  saveAsTemplate?(): void;
 }
 
 /** The document's editor, found as Find finds it (no editor-chunk import). */
@@ -198,6 +203,15 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
     case "shortcuts.open":
       openShortcutSheet();
       break;
+    case "template.new":
+      shell.newFromTemplate?.();
+      break;
+    case "template.manage":
+      shell.manageTemplates?.();
+      break;
+    case "template.save":
+      shell.saveAsTemplate?.();
+      break;
   }
 }
 
@@ -209,6 +223,8 @@ export interface ShellMenuState {
   canImport?: boolean;
   /** The window shows the Playground (Document › Reset Playground…). */
   playground?: boolean;
+  /** Document › Save as Template… applies (TM1). */
+  canSaveTemplate?: boolean;
 }
 
 /** What the menu shows for this window now. */
@@ -221,6 +237,7 @@ export function menuStateOf(shell: ShellMenuState): MenuState {
     sidebar: shell.sidebar,
     canImport: shell.canImport === true,
     playground: shell.playground === true,
+    canSaveTemplate: shell.canSaveTemplate === true,
     outline: readChoice(OUTLINE_OPEN_CHOICE).last,
     simpleToolbar: readChoice(TOOLBAR_DENSITY_CHOICE).last === "simple",
     readingMode: isReadingMode(),

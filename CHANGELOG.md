@@ -9,6 +9,36 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Templates TM1 (desktop)
+
+#### Added
+
+- **Desktop:** File › New from Template… opens a picker of your
+  templates and four starters (Meeting notes, Project plan, Journal
+  entry, Weekly plan), with a filter and a read-only preview filled for
+  today (onboarding design §3). Create makes a new document in the
+  folder on screen, else the Library root, with `{{date}}`,
+  `{{date:iso}}` and `{{time}}` filled once (never in code), its own
+  heading ids and the template's tags, and puts the caret at the end of
+  its title. Edit a Copy makes a template of yours from a starter.
+- **Desktop:** Document › Save as Template… names a template after the
+  document (it copies the content and tags; comments stay behind) and
+  says "Saved “Client call” as a template." with Show; the first time,
+  a tip explains `{{date}}`. File › Manage Templates… lists yours, to
+  open or move to the Trash; an open template says "A template.
+  Documents made from it don't change when you edit it."
+- **Desktop:** templates are library rows with `kind = 'template'`:
+  never in Library, Recent, Pinned, Tags or Quick Open. The palette has
+  "New from template…" and "Save as template…". The recently used
+  templates live in the `tinydocy-ui` slot `recentTemplates`.
+- **Desktop:** the Playground's Your documents section names New from
+  Template again.
+
+Editor chunk group +9 B gz (the `recentTemplates` slot's name; ledger
+line recorded).
+
+**Deploy:** none.
+
 ### Comments UI, part 3: keyboard, palette and copy rows (P4.10)
 
 #### Added

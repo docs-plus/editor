@@ -179,6 +179,7 @@ describe("menu state", () => {
       sidebar: false,
       canImport: false,
       playground: false,
+      canSaveTemplate: false,
       outline: true,
       simpleToolbar: false,
       readingMode: true,

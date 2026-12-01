@@ -157,8 +157,9 @@ const docTag = obj({ docId: safeId, tagId: safeId });
  * they are typed on the renderer side, by `LibraryCall`.
  *
  * New rows a renderer creates carry UUIDs it minted (the port answers
- * synchronously); a renderer never picks a `kind` (templates) or a
- * `schema`. Rows it acts on may have any engine id ({@link safeId}): that
+ * synchronously); its `kind` is `doc` or `template` (TM1, onboarding
+ * design §3.2), never anything else, and it never picks a `schema`. Rows
+ * it acts on may have any engine id ({@link safeId}): that
  * is the engine's own bound, safe in SQL, file names and logs, and the
  * shared `LibraryIndex` contract's fixtures use such ids.
  *
@@ -180,6 +181,8 @@ const libraryCalls = {
       title: opt(str(MAX_TITLE_LENGTH)),
       folderId: opt(nullable(safeId)),
       sortKey: opt(str(MAX_SORT_KEY_LENGTH)),
+      // TM1: a template is a library row with `kind = 'template'`.
+      kind: opt(oneOf(["doc", "template"] as const)),
     }),
     res: null as unknown,
   },
@@ -337,6 +340,7 @@ const menuState: Guard<MenuState> = obj({
   spellcheck: opt(bool),
   canImport: opt(bool),
   playground: opt(bool),
+  canSaveTemplate: opt(bool),
   pageWidth: opt(oneOf(MENU_PAGE_WIDTHS)),
   pageFont: opt(oneOf(MENU_PAGE_FONTS)),
   textSize: opt(int(1, 200)),

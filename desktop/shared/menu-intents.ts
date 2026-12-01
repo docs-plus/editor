@@ -51,6 +51,10 @@ export const MENU_INTENTS = [
   "playground.reset",
   // Help (OB2)
   "shortcuts.open",
+  // Templates (TM1)
+  "template.new",
+  "template.manage",
+  "template.save",
 ] as const;
 
 export type MenuIntent = (typeof MENU_INTENTS)[number];
@@ -82,6 +86,8 @@ export type MenuState = {
   canImport?: boolean;
   /** The window shows the Playground: Document › Reset Playground… (OB1). */
   playground?: boolean;
+  /** A document (not the Playground or a template) is shown (TM1). */
+  canSaveTemplate?: boolean;
   /** The width the Page Width radios show; absent in `classic` (none checked). */
   pageWidth?: MenuPageWidth;
   /** The font the Font radios show; absent in `classic` (none checked). */

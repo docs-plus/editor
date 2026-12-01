@@ -73,6 +73,7 @@ import { subscribePrefs } from "@/lib/prefs/store-web";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { subscribeChoices } from "@/lib/remembered-choice";
 import { isMac } from "@/lib/shortcuts";
+import { TEMPLATE_EVENT } from "@/lib/templates/events";
 
 import { DesktopLinkedFrom } from "./desktop-linked-from";
 import type { DesktopLinks } from "./desktop-links";
@@ -168,6 +169,17 @@ export interface DesktopOnboarding {
   /** The pill's What's New: Help › What's New. */
   openWhatsNew?(): void;
 }
+
+type TemplateModules = [
+  typeof import("./template-dialogs"),
+  typeof import("./templates"),
+];
+
+type TemplateDialog =
+  | { kind: "picker" }
+  | { kind: "save"; docId: string; title: string }
+  | { kind: "manage"; selectedId: string | null }
+  | null;
 
 type OnboardingModules = [
   typeof import("./onboarding-dialogs"),
@@ -784,6 +796,87 @@ export function DesktopShell(props: DesktopShellProps) {
     );
   }, [loadOnboarding, openDocument, playgroundHost, playgroundId]);
 
+  // Templates (TM1): the dialogs and flows are one lazy chunk.
+  const [templateDialog, setTemplateDialog] = useState<TemplateDialog>(null);
+  const [templateUi, setTemplateUi] = useState<TemplateModules | null>(null);
+  const templateModules = useRef<Promise<TemplateModules> | null>(null);
+  const loadTemplates = useCallback(() => {
+    templateModules.current ??= Promise.all([
+      import("./template-dialogs"),
+      import("./templates"),
+    ]).then((modules) => {
+      setTemplateUi(modules);
+      return modules;
+    });
+    return templateModules.current;
+  }, []);
+  const templateDeps = useMemo(
+    () => ({ session, index, written }),
+    [session, index, written],
+  );
+  const librarySnapshot = useSyncExternalStore(
+    (onChange) => index.subscribe(onChange),
+    () => index.snapshot(),
+  );
+  const templateList = librarySnapshot.templates;
+  const templateIds = useMemo(
+    () => new Set((templateList ?? []).map((t) => t.id)),
+    [templateList],
+  );
+  const openTemplateDialog = useCallback(
+    (dialog: TemplateDialog) => {
+      void loadTemplates().then(() => setTemplateDialog(dialog));
+    },
+    [loadTemplates],
+  );
+  const startSaveAsTemplate = useCallback(() => {
+    const id = shownDoc.current;
+    if (!id || id === playgroundId || templateIds.has(id)) return;
+    const entry = index.snapshot().items.find((doc) => doc.id === id);
+    if (!entry) return;
+    openTemplateDialog({ kind: "save", docId: id, title: entryTitle(entry) });
+  }, [index, openTemplateDialog, playgroundId, templateIds]);
+  const TemplateUi = templateUi?.[0] ?? null;
+  const templateFlows = templateUi?.[1] ?? null;
+  const placeFolder =
+    view.kind === "place" && view.place.kind === "folder"
+      ? view.place.id
+      : null;
+  /** Opens a new document and puts the caret at the end of its title. */
+  const openAtTitleEnd = useCallback(
+    async (id: string) => {
+      if ((await openDocument(id)) !== "opened") return;
+      const { waitForEditor } = await import("./restore-version");
+      const editor = await waitForEditor(
+        id,
+        5_000,
+        () => shownDoc.current === id,
+      );
+      if (!editor || editor === "moved") return;
+      // A dialog opened meanwhile (the person asked for another template)
+      // keeps its focus.
+      if (document.querySelector('[role="dialog"]')) return;
+      const title = editor.state.doc.firstChild;
+      editor
+        .chain()
+        .focus()
+        .setTextSelection(1 + (title?.content.size ?? 0))
+        .run();
+    },
+    [openDocument],
+  );
+
+  // The palette's "New from template…" and "Save as template…" (TM1).
+  useEffect(() => {
+    const onTemplates = (event: Event) => {
+      const action = (event as CustomEvent<string>).detail;
+      if (action === "new") openTemplateDialog({ kind: "picker" });
+      else if (action === "save") startSaveAsTemplate();
+    };
+    window.addEventListener(TEMPLATE_EVENT, onTemplates);
+    return () => window.removeEventListener(TEMPLATE_EVENT, onTemplates);
+  }, [openTemplateDialog, startSaveAsTemplate]);
+
   const askReset = useCallback(() => {
     void loadOnboarding().then(() => setResetAsked(true));
   }, [loadOnboarding]);
@@ -822,6 +915,13 @@ export function DesktopShell(props: DesktopShellProps) {
           setSidebarHidden={setSidebarHidden}
           chrome={chrome}
           playgroundId={playgroundId}
+          templateIds={templateIds}
+          templates={{
+            newFromTemplate: () => openTemplateDialog({ kind: "picker" }),
+            manageTemplates: () =>
+              openTemplateDialog({ kind: "manage", selectedId: null }),
+            saveAsTemplate: startSaveAsTemplate,
+          }}
           openPlayground={() => {
             acted.current = true;
             if (narrow) setSidebarOpen(false);
@@ -850,6 +950,68 @@ export function DesktopShell(props: DesktopShellProps) {
             onStartWriting={startWriting}
             onExplore={explorePlayground}
             onChangeBackups={() => onboarding?.openStorageSettings()}
+          />
+        ) : null}
+        {TemplateUi && templateFlows && templateDialog?.kind === "picker" ? (
+          <TemplateUi.TemplatePicker
+            templates={index.snapshot().templates ?? []}
+            recent={templateFlows.readRecentTemplates()}
+            loadContent={(source) =>
+              templateFlows.templateContent(templateDeps, source)
+            }
+            onClose={() => setTemplateDialog(null)}
+            onManage={() =>
+              setTemplateDialog({ kind: "manage", selectedId: null })
+            }
+            onCreate={(source) => {
+              setTemplateDialog(null);
+              acted.current = true;
+              void templateFlows
+                .createFromTemplate(templateDeps, source, placeFolder)
+                .then((id) => (id ? openAtTitleEnd(id) : undefined));
+            }}
+            onEditCopy={(starterId) => {
+              setTemplateDialog(null);
+              acted.current = true;
+              void templateFlows
+                .copyStarter(templateDeps, starterId)
+                .then((id) => (id ? openAtTitleEnd(id) : undefined));
+            }}
+          />
+        ) : null}
+        {TemplateUi && templateFlows && templateDialog?.kind === "save" ? (
+          <TemplateUi.SaveTemplateDialog
+            title={templateDialog.title}
+            onClose={() => setTemplateDialog(null)}
+            onSave={(name) => {
+              void templateFlows.saveAsTemplate(
+                templateDeps,
+                templateDialog.docId,
+                name,
+                (id) => openTemplateDialog({ kind: "manage", selectedId: id }),
+              );
+            }}
+          />
+        ) : null}
+        {TemplateUi && templateDialog?.kind === "manage" ? (
+          <TemplateUi.ManageTemplatesDialog
+            templates={index.snapshot().templates ?? []}
+            selectedId={templateDialog.selectedId}
+            onClose={() => setTemplateDialog(null)}
+            onOpen={(id) => {
+              setTemplateDialog(null);
+              acted.current = true;
+              void openDocument(id);
+            }}
+            onTrash={(id) => {
+              const title =
+                index.snapshot().templates?.find((t) => t.id === id)?.title ??
+                "";
+              void index.trashTemplate?.(id).then((ok) => {
+                if (ok) announce(`Moved “${title || "Untitled"}” to Trash.`);
+                setTemplateDialog({ kind: "manage", selectedId: null });
+              });
+            }}
           />
         ) : null}
         {onboardingUi && resetAsked ? (
@@ -933,6 +1095,11 @@ function useViewTitle(view: DesktopView, playgroundId: string | null): string {
   const { snapshot } = useLibrary();
   if (view.kind === "place") return placeTitle(view.place, snapshot);
   if (view.kind === "doc" && view.id === playgroundId) return "Playground";
+  const template =
+    view.kind === "doc"
+      ? snapshot.templates?.find((t) => t.id === view.id)
+      : undefined;
+  if (template) return entryTitle(template);
   if (view.kind === "doc") {
     const entry =
       snapshot.items.find((doc) => doc.id === view.id) ??
@@ -955,8 +1122,13 @@ function useNativeMenu(
     canImport: boolean;
     /** The window shows the Playground (Document › Reset Playground…). */
     playground: boolean;
+    /** Document › Save as Template… applies here (TM1). */
+    canSaveTemplate: boolean;
     newDocument(): void;
     resetPlayground(): void;
+    newFromTemplate(): void;
+    manageTemplates(): void;
+    saveAsTemplate(): void;
     quickOpen(): void;
     importFiles(): void;
     toggleSidebar(): void;
@@ -976,11 +1148,15 @@ function useNativeMenu(
         toggleSidebar: () => latest.current.toggleSidebar(),
         versionHistory: () => latest.current.versionHistory(),
         resetPlayground: () => latest.current.resetPlayground(),
+        newFromTemplate: () => latest.current.newFromTemplate(),
+        manageTemplates: () => latest.current.manageTemplates(),
+        saveAsTemplate: () => latest.current.saveAsTemplate(),
       }),
     );
   }, [chrome]);
 
-  const { hasDoc, sidebarShown, canImport, playground } = shell;
+  const { hasDoc, sidebarShown, canImport, playground, canSaveTemplate } =
+    shell;
   useEffect(() => {
     if (!chrome) return;
     let sent = "";
@@ -990,6 +1166,7 @@ function useNativeMenu(
         sidebar: sidebarShown,
         canImport,
         playground,
+        canSaveTemplate,
       });
       const json = JSON.stringify(state);
       if (json === sent) return;
@@ -1013,7 +1190,7 @@ function useNativeMenu(
       offWidths();
       observer.disconnect();
     };
-  }, [chrome, hasDoc, sidebarShown, canImport, playground]);
+  }, [chrome, hasDoc, sidebarShown, canImport, playground, canSaveTemplate]);
 
   useEffect(() => (chrome ? installWheelTextSize() : undefined), [chrome]);
   useEffect(
@@ -1040,6 +1217,8 @@ function ShellLayout({
   setSidebarHidden,
   chrome,
   playgroundId,
+  templateIds,
+  templates,
   openPlayground,
   resetPlayground,
   bridge,
@@ -1057,12 +1236,19 @@ function ShellLayout({
   setSidebarHidden: (hidden: boolean) => void;
   chrome: WindowChrome | null;
   playgroundId: string | null;
+  /** Templates open as documents, never listed (TM1). */
+  templateIds: ReadonlySet<string>;
+  templates: {
+    newFromTemplate(): void;
+    manageTemplates(): void;
+    saveAsTemplate(): void;
+  };
   openPlayground: () => void;
   resetPlayground: () => void;
   bridge?: TinydocyBridge;
   session: DocSession;
 }) {
-  const { actions, fileActions } = useLibrary();
+  const { actions, fileActions, snapshot } = useLibrary();
   const showSidebar = narrow ? sidebarOpen : !sidebarHidden;
   const toggleSidebar = useCallback(() => {
     if (narrow) setSidebarOpen(!sidebarOpen);
@@ -1077,6 +1263,7 @@ function ShellLayout({
     session,
     view.kind === "doc" ? view.id : null,
   );
+  const showingTemplate = view.kind === "doc" && templateIds.has(view.id);
   const platform = chrome?.platform ?? null;
   /** File › and ⋯ › Version History… for the document on screen (P4.8). */
   const versionHistory = useCallback(() => {
@@ -1092,8 +1279,15 @@ function ShellLayout({
     sidebarShown: showSidebar,
     canImport: fileActions?.importFiles !== undefined,
     playground: showingPlayground,
+    // Not on the Playground, a template or a document in the Trash (§3.6).
+    canSaveTemplate:
+      view.kind === "doc" &&
+      !showingPlayground &&
+      !showingTemplate &&
+      snapshot.items.some((doc) => doc.id === view.id),
     newDocument: () => actions.createDocumentHere(),
     resetPlayground,
+    ...templates,
     quickOpen: () => actions.openQuickOpen(),
     // Into the folder on screen, else the library's top level (P2.8b).
     importFiles: () =>
@@ -1209,6 +1403,7 @@ function ShellLayout({
             loadImages={loadImages}
             links={links}
             playgroundId={playgroundId}
+            templateIds={templateIds}
           />
         </section>
       </div>
@@ -1249,12 +1444,14 @@ function MainArea({
   loadImages,
   links,
   playgroundId,
+  templateIds,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
   loadImages: (id: string) => Promise<boolean>;
   links: DesktopLinks | null | undefined;
   playgroundId: string | null;
+  templateIds: ReadonlySet<string>;
 }): ReactNode {
   const { snapshot } = useLibrary();
   if (view.kind === "place") {
@@ -1274,9 +1471,11 @@ function MainArea({
   if (view.kind === "doc") {
     // Trashed while open: still readable here, not editable (UX §5.3).
     // The Playground is never in the library's lists, nor in the Trash.
+    const template = templateIds.has(view.id);
     const trashed =
       snapshot.ready &&
       view.id !== playgroundId &&
+      !template &&
       !snapshot.items.some((doc) => doc.id === view.id);
     const entry = snapshot.trashed?.find((doc) => doc.id === view.id);
     return (
@@ -1290,6 +1489,14 @@ function MainArea({
         ) : null}
         {view.imagesBlocked ? (
           <RemoteImagesBanner onLoad={() => loadImages(view.id)} />
+        ) : null}
+        {template ? (
+          // The Template chip's words (§3.6, §5.2), as the notice for now.
+          <p className="dk-banner" role="status" data-testid="template-banner">
+            {
+              "A template. Documents made from it don't change when you edit it."
+            }
+          </p>
         ) : null}
         {/* Binds the editor to its document for Restore This Version
             (`restore-version.ts`); `display: contents` keeps the layout. */}

@@ -58,6 +58,7 @@ export const CHOICE_SLOTS = {
   rememberPlace: "ui",
   markdownPasteHint: "ui", // the one-time Markdown paste hint (P2.12)
   hints: "ui", // one-time hints seen (onboarding OB2, `lib/hints.ts`)
+  recentTemplates: "ui", // templates used last (TM1, `lib/templates/recent.ts`)
 } as const satisfies Record<string, "choices" | "ui">;
 
 export type ChoiceSlot = keyof typeof CHOICE_SLOTS;
