@@ -107,7 +107,7 @@ describe("share-admin", () => {
     const { shareId } = seedShare(db);
     storeDocument(
       shareId,
-      ["Title", "evil \u001b]0;pwned\u0007 text ‮ reversed"],
+      ["Title", "evil \u001b]0;pwned\u0007 text \u202e reversed"],
       `data:image/png;base64,${"A".repeat(500)}`,
     );
     expect(run("inspect", shareId)).toBe(0);
@@ -115,7 +115,7 @@ describe("share-admin", () => {
     expect(printed).toContain("Title");
     expect(printed).toContain("data:image/png (");
     expect(printed).not.toContain("\u001b");
-    expect(printed).not.toContain("‮");
+    expect(printed).not.toContain("\u202e");
     expect(printed).not.toContain("AAAAAAAAAA");
 
     out = [];
@@ -227,7 +227,7 @@ describe("share-admin", () => {
 describe("terminalSafe", () => {
   it("keeps newlines and tabs, replaces escapes and bidi overrides", () => {
     expect(terminalSafe("a\tb\nc")).toBe("a\tb\nc");
-    expect(terminalSafe("\u001b[31mred\u009b")).toBe("�[31mred�");
-    expect(terminalSafe("x‮y⁦z")).toBe("x�y�z");
+    expect(terminalSafe("\u001b[31mred\u009b")).toBe("\ufffd[31mred\ufffd");
+    expect(terminalSafe("x\u202ey\u2066z")).toBe("x\ufffdy\ufffdz");
   });
 });
