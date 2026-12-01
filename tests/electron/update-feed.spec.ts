@@ -75,7 +75,10 @@ test.afterEach(async () => {
 });
 
 type Bridge = {
-  invoke(c: string, a: unknown): Promise<{ ok: boolean; value?: unknown }>;
+  invoke(
+    c: string,
+    a: unknown,
+  ): Promise<{ ok: boolean; value?: unknown; error?: { code: string } }>;
 };
 
 async function openUpdates(launched: Launched, doc: Page): Promise<Page> {
@@ -93,14 +96,25 @@ async function openUpdates(launched: Launched, doc: Page): Promise<Page> {
   return page;
 }
 
-/** Main's update status, as the Settings window reads it. */
-const statusOf = (settings: Page) =>
-  settings.evaluate(async () => {
-    const result = await (
-      window as unknown as { tinydocy: Bridge }
-    ).tinydocy.invoke("update.status", {});
-    return result.value as UpdateStatus;
-  });
+/**
+ * Main's update status, as the Settings window reads it. `update.status`
+ * allows 10 calls a second per window (`SETTINGS_LIMITS`), and a few quick
+ * checks polled back to back can pass that, so a `rate_limited` answer waits
+ * and asks again; any other refusal fails the test.
+ */
+async function statusOf(settings: Page): Promise<UpdateStatus> {
+  for (;;) {
+    const result = await settings.evaluate(() =>
+      (window as unknown as { tinydocy: Bridge }).tinydocy.invoke(
+        "update.status",
+        {},
+      ),
+    );
+    if (result.ok) return result.value as UpdateStatus;
+    expect(result.error?.code).toBe("rate_limited");
+    await settings.waitForTimeout(250);
+  }
+}
 
 /**
  * Runs `start` (which begins a check) and waits until that check reached
