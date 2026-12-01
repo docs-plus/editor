@@ -9,6 +9,8 @@ import {
   useRef,
 } from "react";
 
+import { PanelLeftCloseIcon } from "@/lib/icons";
+
 import type { OutlineMode } from "./use-outline-open";
 import "./outline-panel.scss";
 
@@ -29,7 +31,16 @@ export function focusOutlineTrigger() {
 
 /** Focus on `next` is outside the overlay, its scrim and its trigger. */
 const isOutside = (panel: HTMLElement | null, next: Element) =>
-  !panel?.contains(next) && !next.closest(`.outline-scrim, ${VIEW_GROUP}`);
+  !panel?.contains(next) &&
+  !next.closest(
+    `.outline-scrim, ${VIEW_GROUP}${
+      // A row's ⋯ menu (M22) is portalled out of the panel but belongs to
+      // it. Read inline, so a build without touch organise drops it.
+      process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1"
+        ? ", [data-outline-row-menu]"
+        : ""
+    }`,
+  );
 
 /** A keyboard drag of an outline item is in progress (Esc cancels it). */
 const isDragging = (panel: HTMLElement) =>
@@ -157,6 +168,19 @@ export function OutlinePanel({ mode, onClose, children }: OutlinePanelProps) {
         {...(overlay ? OVERLAY_DIALOG : null)}
         onBlur={onBlur}
       >
+        {/* Touch organise (M22): on phones the overlay is a sheet, and every
+            sheet has a 44 px close button (§4.5). Read inline, so a build
+            without the flag drops it. */}
+        {overlay && process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1" ? (
+          <button
+            type="button"
+            className="outline-panel-close"
+            aria-label="Close outline"
+            onClick={close}
+          >
+            <PanelLeftCloseIcon aria-hidden="true" />
+          </button>
+        ) : null}
         {children}
       </div>
       {overlay && (

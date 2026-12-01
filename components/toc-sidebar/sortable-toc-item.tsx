@@ -8,6 +8,8 @@ import { memo, type RefObject } from "react";
 import { ChevronRightIcon, GripVerticalIcon } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 
+import { OutlineRowMenu, type OutlineRowMenuProps } from "./outline-row-menu";
+
 type TocItem = TableOfContentData[number];
 
 export interface SortableTocItemProps {
@@ -23,6 +25,8 @@ export interface SortableTocItemProps {
   activeRef: RefObject<HTMLButtonElement | null>;
   onToggleFold: (id: string) => void;
   onClick: (item: TocItem) => void;
+  /** Touch organise (M22): the row's ⋯ menu; absent when the flag is off. */
+  rowMenu?: Pick<OutlineRowMenuProps, "canMove" | "onMove">;
 }
 
 export const SortableTocItem = memo(function SortableTocItem({
@@ -38,6 +42,7 @@ export const SortableTocItem = memo(function SortableTocItem({
   activeRef,
   onToggleFold,
   onClick,
+  rowMenu,
 }: SortableTocItemProps) {
   const {
     attributes,
@@ -131,6 +136,16 @@ export const SortableTocItem = memo(function SortableTocItem({
             start (languages design §4.6). */}
         <bdi>{item.textContent}</bdi>
       </button>
+      {process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1" && rowMenu && !isTitle ? (
+        <OutlineRowMenu
+          id={item.id}
+          title={item.textContent}
+          foldable={isFoldable}
+          folded={isFolded}
+          onToggleFold={onToggleFold}
+          {...rowMenu}
+        />
+      ) : null}
     </div>
   );
 });

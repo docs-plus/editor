@@ -465,31 +465,36 @@ function DocumentEditorContent({
         <FilterBar {...headingFilter} />
 
         <div className="editor-with-toc">
-          {outlineOpen && !isMobile && (
-            <OutlinePanel mode={outlineView.mode} onClose={outlineView.close}>
-              <DocumentOutline
-                tocStore={tocStore}
-                editor={editor}
-                foldedIds={foldedIds}
-                onToggleFold={handleToggleFold}
-                onNavigate={
-                  outlineView.mode === "overlay"
-                    ? closeOutlineOnPick
-                    : undefined
-                }
-                filteredIds={
-                  headingFilter.hasActiveFilters
-                    ? filterState.matchedSectionIds
-                    : undefined
-                }
-                previewMatchIds={
-                  headingFilter.query.trim().length > 0
-                    ? filterState.matchedSectionIds
-                    : undefined
-                }
-              />
-            </OutlinePanel>
-          )}
+          {outlineOpen &&
+            (!isMobile ||
+              // Touch organise (M22): phones get the overlay too, from the
+              // Aa sheet; read inline so a build without it drops this.
+              (process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1" &&
+                outlineView.mode === "overlay")) && (
+              <OutlinePanel mode={outlineView.mode} onClose={outlineView.close}>
+                <DocumentOutline
+                  tocStore={tocStore}
+                  editor={editor}
+                  foldedIds={foldedIds}
+                  onToggleFold={handleToggleFold}
+                  onNavigate={
+                    outlineView.mode === "overlay"
+                      ? closeOutlineOnPick
+                      : undefined
+                  }
+                  filteredIds={
+                    headingFilter.hasActiveFilters
+                      ? filterState.matchedSectionIds
+                      : undefined
+                  }
+                  previewMatchIds={
+                    headingFilter.query.trim().length > 0
+                      ? filterState.matchedSectionIds
+                      : undefined
+                  }
+                />
+              </OutlinePanel>
+            )}
           <EditorContent
             editor={editor}
             role="region"

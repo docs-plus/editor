@@ -6,8 +6,8 @@ import {
   type DragEndEvent,
   KeyboardSensor,
   PointerSensor,
-  useSensor,
-  useSensors,
+  type SensorDescriptor,
+  type SensorOptions,
 } from "@dnd-kit/core";
 import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import {
@@ -22,6 +22,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -42,6 +43,7 @@ import {
   PlusIcon,
   RefreshCwIcon,
 } from "@/lib/icons";
+import { pressToDragSensor } from "@/lib/press-drag-sensor";
 import type { Tab } from "@/lib/tab-entry";
 import "./tab-bar.scss";
 
@@ -224,11 +226,25 @@ export function TabBar({
   onPlaygroundRegenerate,
   trailing,
 }: TabBarProps) {
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    }),
+  // Touch organise (phones and tablets §4.2, §5.4, M22; dark by default):
+  // a finger reorders a tab only after a 250 ms press within 5 px
+  // (`pressToDragSensor`), a mouse after 8 px. Chosen at build time, so a
+  // build without the flag keeps the plain `PointerSensor`.
+  const sensors = useMemo<SensorDescriptor<SensorOptions>[]>(
+    () => [
+      {
+        sensor:
+          process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1"
+            ? pressToDragSensor()
+            : PointerSensor,
+        options: { activationConstraint: { distance: 8 } },
+      },
+      {
+        sensor: KeyboardSensor,
+        options: { coordinateGetter: sortableKeyboardCoordinates },
+      },
+    ],
+    [],
   );
 
   const handleDragEnd = useCallback(

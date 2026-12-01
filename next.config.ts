@@ -61,6 +61,9 @@ const nextConfig: NextConfig = {
     // Presence (P4.7) in the sandbox: off unless `1` (lands dark), and
     // defined so a build without it drops the loader.
     NEXT_PUBLIC_PRESENCE: process.env.NEXT_PUBLIC_PRESENCE ?? "",
+    // Touch organise (M22): the outline on phones, its row ⋯ menus and
+    // long-press drag on touch. `1` turns it on; dark by default.
+    NEXT_PUBLIC_TOUCH_ORGANISE: process.env.NEXT_PUBLIC_TOUCH_ORGANISE ?? "",
     // "dev" only for a desktop-target `next dev` over the dev storage host
     // (the `local` project); defined so release builds drop that branch.
     NEXT_PUBLIC_DESKTOP_BRIDGE: process.env.NEXT_PUBLIC_DESKTOP_BRIDGE ?? "",
@@ -82,6 +85,12 @@ const nextConfig: NextConfig = {
   // Next 16.4+ rewrites AGENTS.md when it detects a coding agent; that file
   // holds curated repo conventions, so keep it hand-maintained.
   agentRules: false,
+  // Build-time switches for Sass (CSS can't be tree-shaken by an env
+  // check): `@if $touch-organise { … }` compiles touch organise's rules
+  // (M22) out of a build without `NEXT_PUBLIC_TOUCH_ORGANISE=1`.
+  sassOptions: {
+    additionalData: `$touch-organise: ${process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1"};`,
+  },
   poweredByHeader: false,
   // cmdk's unused `Command.Dialog` would carry Radix Dialog into the
   // palette chunk (contract A7: palette plus cmdk within 20 KB gz).
