@@ -281,7 +281,7 @@ export function buildDocumentEditorExtensions({
 }: BuildDocumentEditorExtensionsOptions) {
   const { extensions: linkExtensions = [], ...hyperlinkHost } = linkHost ?? {};
   return [
-    ...linkExtensions,
+    ...hostExtensions,
     StarterKit.configure({
       document: false,
       horizontalRule: false,
@@ -416,6 +416,6 @@ export function buildDocumentEditorExtensions({
     FontSize,
     EditorActionShortcuts,
     // Library documents only: `docChip` (search-linking §4.2a, C3).
-    ...(hostExtensions ?? []),
+    ...linkExtensions,
   ];
 }
