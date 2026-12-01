@@ -5,6 +5,7 @@
  * guard, the comments validator (`lib/comments/validate.ts`) and its tests
  * share it.
  */
+import * as decoding from "lib0/decoding";
 import * as Y from "yjs";
 
 /**
@@ -92,6 +93,26 @@ export function createTypeRootLookup(): TypeRootLookup {
 
 /** Every struct of a decoded update: items, GC and Skip. */
 export type UpdateStructs = ReturnType<typeof Y.decodeUpdate>["structs"];
+
+/**
+ * Whether an update writes more than one struct block for a client (or an
+ * empty block). Yjs's `readClientsStructRefs` keeps only the LAST block
+ * per client, while `Y.decodeUpdate` returns every block's structs, so a
+ * check over the decoded structs would see structs Yjs drops. Real
+ * encoders (`writeClientsStructs`, `mergeUpdates`) write one non-empty
+ * block per client, so such an update is refused as undecodable. (The
+ * delete set needs no such rule: both `readDeleteSet` and
+ * `readAndApplyDeleteSet` use every range of a repeated client.)
+ */
+export function hasRepeatedClientBlock(
+  update: Uint8Array,
+  structs: UpdateStructs,
+): boolean {
+  const blocks = decoding.readVarUint(decoding.createDecoder(update));
+  const clients = new Set<number>();
+  for (const struct of structs) clients.add(struct.id.client);
+  return blocks !== clients.size;
+}
 
 /** An update struct a hop must not use (it may never integrate as sent). */
 const UNTRUSTED = Symbol("untrusted-struct");
