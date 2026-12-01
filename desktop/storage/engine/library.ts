@@ -672,6 +672,17 @@ export class Library {
     return docsCopy.lineageStatus(this.conn, lineage);
   }
 
+  /**
+   * Restore from backup: does a document of this lineage, live or in the
+   * Trash, have the same content as `state`? Only then is the backup file a
+   * copy of it.
+   */
+  lineageMatches(lineage: string, state: Uint8Array): boolean {
+    return docsCopy
+      .lineageIds(this.conn, lineage)
+      .some((id) => docsCopy.sameContent(stateOf(load(this.conn, id)), state));
+  }
+
   /** The live document with this lineage ("This is a backup of …"). */
   findLineage(lineage: string): { id: string; title: string } | null {
     return docsCopy.findLineage(this.conn, lineage);

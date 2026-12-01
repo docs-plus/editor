@@ -183,7 +183,10 @@ export async function restoreFromBackup(
   };
   /** Files imported, for the mirror to adopt (main only, never sent). */
   const restoredPaths: string[] = [];
-  /** Files whose document was already here (live or in the Trash). */
+  /**
+   * Files whose document was already here (live or in the Trash) with
+   * the same content.
+   */
   const presentPaths: string[] = [];
   let imagesMissing = 0;
   // One file at a time, however many were picked (nothing is held at once).
@@ -205,18 +208,17 @@ export async function restoreFromBackup(
       const backup = await deps.inspect(name, bytes);
       // Here already, live or waiting in the Trash: left as it is, so a
       // second restore never adds a second copy.
+      const { lineage } = backup;
       const here =
-        backup.lineage === null
-          ? null
-          : await deps.call("lineageStatus", { lineage: backup.lineage });
-      if (here === "live") {
-        report.existing += 1;
-        presentPaths.push(path);
-        continue;
-      }
-      if (here === "trashed") {
-        report.inTrash += 1;
-        presentPaths.push(path);
+        lineage === null ? null : await deps.call("lineageStatus", { lineage });
+      if (lineage !== null && here !== null) {
+        if (here === "live") report.existing += 1;
+        else report.inTrash += 1;
+        // Adopted only when the library's copy has the same content. A
+        // different copy (newer, from another computer) stays where it is,
+        // never retired to Deleted/.
+        if (await deps.call("lineageMatches", { lineage, state: backup.state }))
+          presentPaths.push(path);
         continue;
       }
       const now = deps.now();

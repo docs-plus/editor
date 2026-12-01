@@ -225,6 +225,39 @@ describe("restoreFromBackup", () => {
     expect(target.sidebar().docs).toHaveLength(1);
   });
 
+  test("a file already here is adopted only when the library has the same content (#319 final recheck)", async () => {
+    const { id } = importInto(source, "Kept", docState("Kept", "Original."));
+    await mirror();
+    await restoreFromBackup(tinydocs(), deps(target));
+    // The same content: the file is a copy of the library's document, and
+    // of the source's own (whose Yjs history differs from the file's).
+    expect(
+      (await restoreFromBackup(tinydocs(), deps(target))).presentPaths,
+    ).toEqual(tinydocs());
+    expect(
+      (await restoreFromBackup(tinydocs(), deps(source))).presentPaths,
+    ).toEqual(tinydocs());
+    // Edited on the other computer, mirrored again: the file is newer than
+    // this library's copy, so it is counted but never adopted.
+    source.load(id, "w");
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, source.stateOf(id));
+    const before = Y.encodeStateVector(doc);
+    const added = new Y.XmlElement("paragraph");
+    added.insert(0, [new Y.XmlText("Later.")]);
+    doc.getXmlFragment("default").push([added]);
+    source.append(id, "w", {
+      origin: "local",
+      update: Y.encodeStateAsUpdate(doc, before),
+    });
+    doc.destroy();
+    source.close(id, "w");
+    await mirror();
+    const newer = await restoreFromBackup(tinydocs(), deps(target));
+    expect(newer).toMatchObject({ restored: 0, existing: 1 });
+    expect(newer.presentPaths).toEqual([]);
+  });
+
   test("links, foreign, damaged and newer files are reported by name, never written", async () => {
     importInto(source, "Real", docState("Real", "Body."));
     await mirror();

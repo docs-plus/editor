@@ -156,6 +156,11 @@ export type StorageOps = {
     args: { lineage: string };
     result: Out<"lineageStatus">;
   };
+  /** Restore from backup: has this lineage's copy the same content as `state`? */
+  lineageMatches: {
+    args: { lineage: string; state: Uint8Array };
+    result: Out<"lineageMatches">;
+  };
   docIdentity: { args: { docId: string }; result: Out<"docIdentity"> };
   /** The quit flush's last step: checkpoint, clear `unclean_exit`, close. */
   shutdown: { args: Record<string, never>; result: null };
@@ -360,6 +365,8 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.findLineage(request.args.lineage);
     case "lineageStatus":
       return library.lineageStatus(request.args.lineage);
+    case "lineageMatches":
+      return library.lineageMatches(request.args.lineage, request.args.state);
     case "docIdentity":
       return library.docIdentity(request.args.docId);
     case "shutdown":

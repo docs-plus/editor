@@ -18,8 +18,10 @@ since the previous tag.
   asks "Restore your documents from the 12 Nov backup?" [Restore]
   [Start Empty]; a library with documents is asked whether to add the
   other library's documents [Restore] [Not Now]. Restore uses Restore
-  from backup's pipeline, adopts the files (old copies move to
-  `Deleted/`) and says "Restored 214 documents from the 12 Nov backup."
+  from backup's pipeline, adopts the restored files and those whose
+  document the library already has with the same content (old copies
+  move to `Deleted/`; a different copy, such as a newer one from another
+  computer, stays) and says "Restored 214 documents from the 12 Nov backup."
   in a pill, or which files couldn't be read in a sheet with Show Files.
   The answer is remembered for that other library.
 
