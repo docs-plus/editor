@@ -13,6 +13,8 @@ export const SHARE_ALERT_METRICS = [
   "failed_tokens",
   "bans",
   "reports",
+  /** Disk watch checks that found the volume below its warning level. */
+  "disk_low",
 ] as const;
 
 export type ShareAlertMetric = (typeof SHARE_ALERT_METRICS)[number];

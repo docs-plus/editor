@@ -537,3 +537,74 @@ describe("hocus-server abuse handling (P4.2e)", () => {
     TIMEOUT_MS,
   );
 });
+
+describe("hocus-server share capacity (Gate 4 follow-ups)", () => {
+  /** Twenty readers behind one address attach a share at once. */
+  async function crowd(server: SpawnedHocus, name: string, token: string) {
+    const clients = Array.from({ length: 20 }, () =>
+      attach(server, name, token),
+    );
+    return Promise.all(clients.map((client) => client.outcome));
+  }
+
+  const PRODUCTION_THROTTLE = {
+    HOCUS_SHARES: "on",
+    HOCUS_THROTTLE: "1",
+    HOCUS_THROTTLE_MAX_ATTEMPTS: "15",
+    HOCUS_THROTTLE_WINDOW_SECONDS: "60",
+    SHARE_WS_CONNECTIONS_PER_IP: "10",
+  };
+
+  it(
+    "20 clients behind one IP: 10 sync, 10 pause as busy, none is banned, and a restart bans no one either",
+    async () => {
+      const dbPath = createTempDbPath();
+      let server = await start({ ...PRODUCTION_THROTTLE, DB_PATH: dbPath });
+      const { name, secrets } = await createShare(server);
+      try {
+        const outcomes = await crowd(server, name, secrets.authView);
+        // The soft cap holds under concurrent attaches: never more than 10.
+        expect(outcomes.filter((o) => o === "synced:readonly")).toHaveLength(
+          10,
+        );
+        expect(outcomes.filter((o) => o === "busy")).toHaveLength(10);
+        expect(server.stderr()).not.toContain("ws_throttle_ban");
+        // The sandbox allowance is untouched.
+        expect(await attach(server, crypto.randomUUID(), "", "2").outcome).toBe(
+          "synced:read-write",
+        );
+
+        for (const provider of providers.splice(0)) provider.destroy();
+        for (const socket of sockets.splice(0)) socket.destroy();
+        await server.stop();
+        servers.splice(servers.indexOf(server), 1);
+        server = await start({ ...PRODUCTION_THROTTLE, DB_PATH: dbPath });
+        const again = await crowd(server, name, secrets.authView);
+        expect(again.filter((o) => o === "synced:readonly")).toHaveLength(10);
+        expect(server.stderr()).not.toContain("ws_throttle_ban");
+      } finally {
+        rmSync(path.dirname(dbPath), { recursive: true, force: true });
+      }
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "with the share allowance as tight as the sandbox's, the same crowd is banned (the control)",
+    async () => {
+      const server = await start({
+        ...PRODUCTION_THROTTLE,
+        SHARE_THROTTLE_MAX_ATTEMPTS: "15",
+      });
+      const { name, secrets } = await createShare(server);
+      await crowd(server, name, secrets.authView);
+      expect(server.stderr()).toContain('"scope":"shares"');
+      expect(server.stderr()).toContain("ws_throttle_ban");
+      // A share ban never reaches the sandbox.
+      expect(await attach(server, crypto.randomUUID(), "", "2").outcome).toBe(
+        "synced:read-write",
+      );
+    },
+    TIMEOUT_MS,
+  );
+});
