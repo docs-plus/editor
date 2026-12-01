@@ -10,6 +10,7 @@ import {
   saveConsent,
 } from "@/lib/analytics";
 import { GA_MEASUREMENT_ID } from "@/lib/analytics-config";
+import { t } from "@/lib/i18n/t-core";
 
 /** Lets visitors grant or withdraw analytics consent from /privacy. */
 export function AnalyticsChoice() {
@@ -25,20 +26,36 @@ export function AnalyticsChoice() {
   }, []);
 
   if (!GA_MEASUREMENT_ID) {
-    return <p>Analytics is not enabled on this deployment.</p>;
+    return (
+      <p>
+        {t(
+          "consent.choice.off",
+          "Analytics is not enabled on this deployment.",
+        )}
+      </p>
+    );
   }
   if (!ready) return null;
 
   const granted = consent === "granted";
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <p>Google Analytics is {granted ? "on" : "off"} for this browser.</p>
+      <p>
+        {granted
+          ? t("consent.choice.isOn", "Google Analytics is on for this browser.")
+          : t(
+              "consent.choice.isOff",
+              "Google Analytics is off for this browser.",
+            )}
+      </p>
       <Button
         size="sm"
         variant="outline"
         onClick={() => saveConsent(granted ? "denied" : "granted")}
       >
-        {granted ? "Turn off" : "Turn on"}
+        {granted
+          ? t("consent.choice.turnOff", "Turn off")
+          : t("consent.choice.turnOn", "Turn on")}
       </Button>
     </div>
   );

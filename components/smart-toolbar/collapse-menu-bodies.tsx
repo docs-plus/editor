@@ -10,9 +10,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useActionView } from "@/hooks/use-editor-context";
 import { CODE_LANGUAGES } from "@/lib/code-language";
-import { FONT_SIZE_LABELS } from "@/lib/editor-actions/surface-actions";
 import type { ContextKind } from "@/lib/editor-actions/types";
-import { FONT_SIZE_LADDER } from "@/lib/text-style-tokens";
+import { t } from "@/lib/i18n/t-core";
+import { FONT_SIZE_LADDER, type FontSizeStep } from "@/lib/text-style-tokens";
 
 import { ActionMenuItem, ActionRadioItem } from "./row/menu-items";
 import { AlignMenuItems } from "./row/row-menu-bodies";
@@ -27,10 +27,16 @@ export function SizeMenuItems({
   editor,
   value,
   onPicked,
+  sizeName,
 }: {
   editor: Editor;
   value: string;
   onPicked: () => void;
+  /**
+   * A step's name, from the trigger (`fontSizeName`): passed in, so this
+   * lazy chunk imports no further editor-chunk module.
+   */
+  sizeName: (step: FontSizeStep) => string;
 }) {
   return (
     <DropdownMenuRadioGroup value={value}>
@@ -40,7 +46,7 @@ export function SizeMenuItems({
           id="size.set"
           value={size}
           arg={size}
-          label={FONT_SIZE_LABELS[size]}
+          label={sizeName(size)}
           editor={editor}
           onPicked={onPicked}
         />
@@ -84,7 +90,9 @@ function SlotLanguageItems({
   return (
     <DropdownMenuRadioGroup value={current?.value ?? ""}>
       <DropdownMenuSeparator />
-      <DropdownMenuLabel>Language</DropdownMenuLabel>
+      <DropdownMenuLabel>
+        {t("menus.slot.language", "Language")}
+      </DropdownMenuLabel>
       {CODE_LANGUAGES.map((option) => (
         <ActionRadioItem
           key={option.value}
@@ -170,12 +178,12 @@ export function ViewMenuItems({
   return (
     <>
       <ViewToggleItem
-        label="Outline"
+        label={t("menus.view.outline", "Outline")}
         checked={tocVisible}
         onToggle={onTocToggle}
       />
       <ViewToggleItem
-        label="Filter document"
+        label={t("menus.view.filter", "Filter document")}
         checked={filterActive}
         onToggle={onFilterToggle}
       />

@@ -40,6 +40,7 @@ import {
 } from "react";
 
 import { SkeletonDocument } from "@/components/app-skeleton";
+import type { ImageStoreHost } from "@/components/document-editor/image-store-host";
 import type { DeleteLibraryResult } from "@/components/library/delete-library-dialog";
 import { LeaseBanner } from "@/components/library/lease-banner";
 import {
@@ -53,7 +54,15 @@ import { PageFrame } from "@/components/prefs/page-frame";
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import { Button } from "@/components/ui/button";
 import { announce } from "@/lib/announce";
+import {
+  recountStoredStates,
+  withPendingRefs,
+} from "@/lib/assets/asset-recount";
 import { ExternalLinkIcon, PanelLeftIcon } from "@/lib/icons";
+import {
+  RECEIVE_WINDOW_NAME,
+  sandboxOrigin,
+} from "@/lib/library/copy-protocol";
 import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
 import { listPlaceKey } from "@/lib/library/list-view";
 import { LIBRARY_PATH, SANDBOX_HREF } from "@/lib/library/surface";
@@ -63,6 +72,7 @@ import { DocSessionProvider } from "@/lib/platform/doc-session-context";
 import type { DocStore } from "@/lib/platform/doc-store";
 import { describeDoc, setTitleText } from "@/lib/platform/doc-title";
 import { BrowserShell } from "@/lib/platform/web/library/browser-shell";
+import { IdbBlobStore } from "@/lib/platform/web/library/idb-blob-store";
 import { IdbDocStore } from "@/lib/platform/web/library/idb-doc-store";
 import { IdbDocumentIndex } from "@/lib/platform/web/library/idb-document-index";
 import {
@@ -79,11 +89,21 @@ import {
   showAndroidInstall,
   showIosFirstRunCard,
 } from "@/lib/platform/web/library/phone-storage";
+import {
+  convertCopy,
+  type ReceivedCopy,
+  receiveCopy,
+  storeCopy,
+} from "@/lib/platform/web/library/receive-copy";
 import { detectEngine } from "@/lib/platform/web/library/storage-health";
 import {
   createWebDocSession,
   type WebDocSession,
 } from "@/lib/platform/web/library/web-doc-session";
+import {
+  browserLocks,
+  withMaintenance,
+} from "@/lib/platform/web/library/web-lease";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { isMac } from "@/lib/shortcuts";
 
@@ -96,6 +116,7 @@ import {
   useFirstRunNudge,
 } from "./backup-ui";
 import { BrowserChip } from "./browser-chip";
+import { CopyDialog } from "./copy-dialog";
 import { LibraryProblem, type ProblemKind } from "./library-problem";
 import {
   InAppBanner,
@@ -253,7 +274,57 @@ type Library = {
   db: LibraryDb;
   session: WebDocSession;
   index: IdbDocumentIndex;
+  /**
+   * The image store host for the editor (W11), one object for its life.
+   * Null until its lazy chunk (the editor's media kit) arrives: the
+   * sidebar never waits for editor code.
+   */
+  images: ImageStoreHost | null | "failed";
+  /** The tab's content store (appends note their title in the index). */
+  store: DocStore;
 };
+
+type ImagesModule =
+  typeof import("@/lib/platform/web/library/web-library-images");
+let imagesHost: Promise<ImagesModule> | null = null;
+
+/** The images host's lazy chunk, loaded once; `retry` starts over. */
+function loadImagesHost(retry = false): Promise<ImagesModule> {
+  if (!imagesHost || retry)
+    imagesHost = import("@/lib/platform/web/library/web-library-images");
+  return imagesHost;
+}
+
+/** Image GC waits this long for an idle moment in browsers without `requestIdleCallback`. */
+const GC_IDLE_FALLBACK_MS = 10_000;
+
+/**
+ * Runs the image store's daily GC once the tab is idle, as this browser's
+ * maintenance tab only (§4.1): never beside another tab's run, and never
+ * without Web Locks (§4.3). Returns the cancel.
+ */
+function scheduleImageGc(store: IdbBlobStore): () => void {
+  const run = () =>
+    void withMaintenance(browserLocks(), () => store.gcIfDue()).catch(() => {});
+  if (typeof requestIdleCallback === "function") {
+    const handle = requestIdleCallback(run, { timeout: 60_000 });
+    return () => cancelIdleCallback(handle);
+  }
+  const timer = setTimeout(run, GC_IDLE_FALLBACK_MS);
+  return () => clearTimeout(timer);
+}
+
+/** The pill after a received copy could not be added. */
+function copyFailureMessage(failure: string): string {
+  switch (failure) {
+    case "too_large":
+      return "This document is too large for My documents.";
+    case "too_new":
+      return "This document was made with a newer TinyDocy. Reload, then copy it again.";
+    default:
+      return "This copy couldn’t be added. Download the document in the sandbox and import it here instead.";
+  }
+}
 
 /** Opens storage, the index and the session; closes all on unmount. */
 function useLibraryConnection() {
@@ -307,10 +378,16 @@ function useLibraryConnection() {
           close: (id) => idb.close(id),
           flush: () => idb.flush(),
         };
+        // Images (W11): every hash this tab stores is a pending reference
+        // until a stored state names it; references follow each stored
+        // state, at open and compaction (image store spec §3.4).
+        const rawBlobs = new IdbBlobStore({ library: db });
+        const blobs = withPendingRefs(rawBlobs);
         const session = createWebDocSession({
           store,
           describe: describeDoc,
           setTitle: setTitleText,
+          onStoredState: recountStoredStates(blobs),
           onHealth,
         });
         checkMarker(db.evictionSentinel);
@@ -322,7 +399,12 @@ function useLibraryConnection() {
               opened.reload();
             });
           },
+          // A purged document names no image any more.
+          onPurged: (ids) => {
+            for (const id of ids) void blobs.recount(id, []).catch(() => {});
+          },
         });
+        const cancelGc = scheduleImageGc(rawBlobs);
         const opened: IdbDocumentIndex = index;
         // Batches still queued are written before another tab's upgrade
         // closes this connection (§2.2 As built).
@@ -347,6 +429,7 @@ function useLibraryConnection() {
         window.addEventListener("pageshow", onShow);
         document.addEventListener("visibilitychange", onVisible);
         const shutdown = async () => {
+          cancelGc();
           window.removeEventListener("pageshow", onShow);
           document.removeEventListener("visibilitychange", onVisible);
           shell.dispose();
@@ -363,7 +446,24 @@ function useLibraryConnection() {
         };
         if (cancelled) close();
         else {
-          setLibrary({ db, session, index: opened });
+          setLibrary({ db, session, index: opened, images: null, store });
+          // With the editor's chunk, which needs the same media kit; a
+          // failed load is retried once, then asks for a reload.
+          loadImagesHost()
+            .catch(() => loadImagesHost(true))
+            .then(
+              ({ createWebLibraryImages }) => {
+                if (cancelled) return;
+                const images = createWebLibraryImages(blobs);
+                setLibrary((current) => current && { ...current, images });
+              },
+              () => {
+                if (cancelled) return;
+                setLibrary(
+                  (current) => current && { ...current, images: "failed" },
+                );
+              },
+            );
           // Delete my library (§6.5) closes everything first.
           setCloseLibrary(() => shutdown);
         }
@@ -391,6 +491,7 @@ export function LibraryRoot() {
   // The editor chunk starts loading at once, as the sandbox does.
   useEffect(() => {
     void import("@/components/document-editor/document-editor");
+    void loadImagesHost().catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -447,6 +548,67 @@ export function LibraryRoot() {
     [show],
   );
 
+  // A window the sandbox opened to receive a copy (§5.2): read once, so a
+  // second effect run (React's strict mode) still receives.
+  const [receiving] = useState(() => window.name === RECEIVE_WINDOW_NAME);
+  const [copy, setCopy] = useState<ReceivedCopy | null>(null);
+  const [adding, setAdding] = useState(false);
+  useEffect(() => {
+    if (!library || !receiving) return;
+    window.name = "";
+    return receiveCopy(
+      (message) => {
+        // Converted at once, in the import worker; nothing is stored
+        // until Add, and the dialog names what Add would store.
+        void (async () => {
+          const { createImportConverter } = await import(
+            "@/lib/import/convert-client"
+          );
+          const converter = createImportConverter();
+          try {
+            const result = await convertCopy(message, (name, bytes) =>
+              converter.convert(name, bytes),
+            );
+            if (result.ok) setCopy(result.received);
+            else announce(copyFailureMessage(result.failure));
+          } finally {
+            converter.dispose();
+          }
+        })().catch(() => announce(copyFailureMessage("unavailable")));
+      },
+      {
+        here: window,
+        opener: window.opener as Window | null,
+        sandboxOrigin: sandboxOrigin(),
+      },
+    );
+  }, [library, receiving]);
+
+  const addCopy = useCallback(async () => {
+    if (!library || !copy) return;
+    setAdding(true);
+    try {
+      const result = await storeCopy({
+        received: copy,
+        index: library.index,
+        store: library.store,
+      });
+      if (result.ok) {
+        announce("Copied to My documents.", {
+          action: {
+            label: "Open",
+            run: () => onOpenDocument(result.id, "current"),
+          },
+        });
+      } else announce(copyFailureMessage(result.failure));
+    } catch {
+      announce(copyFailureMessage("unavailable"));
+    } finally {
+      setAdding(false);
+      setCopy(null);
+    }
+  }, [library, copy, onOpenDocument]);
+
   if (problem === "library_unavailable") {
     return <LibraryProblem kind="library_unavailable" />;
   }
@@ -460,6 +622,12 @@ export function LibraryRoot() {
       activeDocumentId={view.kind === "doc" ? view.id : null}
       phone={phone}
     >
+      <CopyDialog
+        title={copy ? copy.title : null}
+        busy={adding}
+        onAdd={() => void addCopy()}
+        onCancel={() => setCopy(null)}
+      />
       <Shell
         library={library}
         view={view}
@@ -1051,6 +1219,7 @@ function MainArea({
       <OpenDocument
         key={view.id}
         session={library.session}
+        images={library.images}
         docId={view.id}
         readOnly={readOnly || !live}
         trashedTitle={live ? null : entryTitle(trashed ?? { title: "" })}
@@ -1146,11 +1315,13 @@ const noop = () => () => {};
  */
 const OpenDocument = memo(function OpenDocument({
   session,
+  images,
   docId,
   readOnly,
   trashedTitle,
 }: {
   session: WebDocSession;
+  images: ImageStoreHost | null | "failed";
   docId: string;
   readOnly: boolean;
   /** Set while the document is in Trash: readable, not editable (UX §5.3). */
@@ -1176,6 +1347,7 @@ const OpenDocument = memo(function OpenDocument({
     document.querySelector<HTMLElement>(".lw-doc .ProseMirror")?.focus();
   }, []);
 
+  if (images === "failed") return <LibraryProblem kind="editor_unavailable" />;
   if (state?.error) {
     return (
       <LibraryProblem
@@ -1197,13 +1369,18 @@ const OpenDocument = memo(function OpenDocument({
       </div>
       <div className="lw-doc" data-document-id={docId}>
         <PageFrame>
-          {({ readOnly: reading, outlineOverlay }) => (
-            <DocumentEditor
-              documentId={docId}
-              readOnly={reading || readOnly}
-              outlineOverlay={outlineOverlay}
-            />
-          )}
+          {({ readOnly: reading, outlineOverlay }) =>
+            images === null ? (
+              <SkeletonDocument />
+            ) : (
+              <DocumentEditor
+                documentId={docId}
+                readOnly={reading || readOnly}
+                outlineOverlay={outlineOverlay}
+                images={images}
+              />
+            )
+          }
         </PageFrame>
       </div>
     </DocSessionProvider>

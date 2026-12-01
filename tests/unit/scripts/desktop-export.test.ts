@@ -54,6 +54,8 @@ describe("desktop routes", () => {
       .sort();
     expect(files).toEqual([
       "about/page.desktop.tsx",
+      // The consent window's page (P4.4a): name and colour before sharing.
+      "consent/page.desktop.tsx",
       "error.desktop.tsx",
       "layout.desktop.tsx",
       "page.desktop.tsx",

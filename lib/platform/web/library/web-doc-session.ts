@@ -52,7 +52,11 @@ import {
   type LoadedDoc,
   type UpdateOrigin,
 } from "@/lib/platform/doc-store";
-import { RELEASE_DELAY_MS } from "@/lib/platform/local-session";
+import {
+  type LocalSessionOptions,
+  RELEASE_DELAY_MS,
+  runStoredStep,
+} from "@/lib/platform/local-session";
 
 import {
   browserChannels,
@@ -179,6 +183,15 @@ export type WebDocSessionOptions = {
   describe?: (doc: Y.Doc) => DocSummary;
   onHealth?: (docId: string, health: BatcherHealth) => void;
   scheduleIdle?: (fn: () => void) => void;
+  /**
+   * Sees each state known to be stored while this tab writes the document,
+   * as `local-session`'s hook does: the hydrated document when it becomes
+   * the writer, and the state each compaction encodes. It reads what it
+   * needs at once and may return a step to run once that state is stored
+   * (the image store recounts references, image store spec §3.4). Mirrors
+   * never call it: the writer owns the document's references.
+   */
+  onStoredState?: LocalSessionOptions["onStoredState"];
   /** Renames the open document (a `rename` from another tab's sidebar). */
   setTitle?: (doc: Y.Doc, title: string) => void;
   handoffTimeoutMs?: number;
@@ -194,6 +207,12 @@ export interface WebDocSession extends DocSession {
    * tab edits it; storage is then at most about 1 s behind.
    */
   requestFlush(docId: string, timeoutMs?: number): Promise<boolean>;
+  /**
+   * Compacts `docId` now when this tab writes it (normally it waits for
+   * 500 rows or 1 MiB, on idle): the soak and tests exercise compaction
+   * with it. Resolves once done; a no-op elsewhere.
+   */
+  compactNow(docId: string): Promise<void>;
   /**
    * Renames a document through its title heading (details spec §2.3, G4):
    * here when this tab writes it, through the writer when another tab
@@ -476,6 +495,8 @@ export function createWebDocSession(
       return;
     }
     entry.loaded = true;
+    // The hydrated document is the stored state (the rescue only adds).
+    void runStoredStep(options.onStoredState?.(entry.docId, entry.doc));
     entry.batcher = new Batcher({
       store,
       docId: entry.docId,
@@ -650,11 +671,18 @@ export function createWebDocSession(
   function compact(entry: Entry): Promise<void> {
     const batcher = entry.batcher;
     if (!batcher || entry.closed) return Promise.resolve();
+    let stored: (() => Promise<void> | void) | undefined;
     entry.compacting ??= batcher
-      .compact(() => Y.encodeStateAsUpdate(entry.doc))
+      .compact(() => {
+        const state = Y.encodeStateAsUpdate(entry.doc);
+        // Read at the moment the stored state is encoded.
+        stored = options.onStoredState?.(entry.docId, entry.doc);
+        return state;
+      })
       .then(
-        ({ foreign }) => {
+        async ({ foreign }) => {
           if (foreign) Y.applyUpdate(entry.doc, foreign, STORAGE_ORIGIN);
+          await runStoredStep(stored);
         },
         () => {},
       )
@@ -921,6 +949,12 @@ export function createWebDocSession(
     lease(docId) {
       const entry = entries.get(docId);
       return entry ? leaseFor(entry) : null;
+    },
+    async compactNow(docId) {
+      const entry = entries.get(docId);
+      if (!entry || !isWriter(entry)) return;
+      await flushEntry(entry).catch(() => {});
+      await compact(entry);
     },
     requestFlush(docId, timeoutMs = FLUSH_REQUEST_TIMEOUT_MS) {
       const local = entries.get(docId);

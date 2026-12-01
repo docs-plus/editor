@@ -104,7 +104,9 @@
   position: absolute;
   inset-block: 0;
   inset-inline-start: 0;
-  z-index: 30;
+  /* Above the phone format bar (its layer is z-40), so the footer (Trash, the
+     backups ⚠) isn't hidden behind it while the overlay is open. */
+  z-index: 50;
   width: min(280px, 85vw);
   box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
 }
@@ -334,4 +336,358 @@ body:has(.dk-sidebar:not([data-overlay])) [data-status-pill="shell"] {
 }
 body:has(.dk-sidebar[data-overlay]) [data-status-pill="shell"] {
   inset-block-end: 64px;
+}
+
+/* The welcome sheet (OB1, onboarding §1.1): one screen, two buttons. */
+.dk-welcome {
+  max-width: min(520px, calc(100% - 2rem));
+}
+.dk-welcome-folder {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 8px);
+}
+.dk-welcome-folder bdi {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.dk-welcome-privacy {
+  margin: 0;
+  color: var(--lib-muted);
+  line-height: 1.45;
+}
+
+/* Sharing (P4.4b): the chip, Share and their popover at the bar's end. */
+.dk-titlebar-end {
+  position: relative;
+  margin-inline-start: auto;
+  -webkit-app-region: no-drag;
+}
+.dk-share {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dk-chip,
+.dk-share-button,
+.dk-share-action {
+  height: 24px;
+  padding-inline: 10px;
+  border: 1px solid var(--input);
+  border-radius: 999px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+}
+.dk-share-button {
+  border-radius: 6px;
+  border-color: transparent;
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.dk-share-button:disabled {
+  opacity: 0.5;
+}
+.dk-chip[data-icon="live"]::before,
+.dk-chip[data-icon="offline"]::before,
+.dk-chip[data-icon="paused"]::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 6px;
+  border-radius: 999px;
+  vertical-align: middle;
+  background: var(--muted-foreground);
+}
+.dk-chip[data-icon="live"]::before {
+  background: #2e9d5a;
+}
+.dk-chip[data-icon="paused"]::before {
+  background: #d08a00;
+}
+.dk-chip:focus-visible,
+.dk-share-button:focus-visible,
+.dk-share-action:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.dk-share-popover {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + 6px);
+  z-index: 50;
+  display: grid;
+  gap: 8px;
+  width: min(320px, calc(100vw - 32px));
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.15);
+  font-size: 13px;
+}
+.dk-share-text,
+.dk-share-link,
+.dk-share-notice {
+  margin: 0;
+}
+.dk-share-link {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.dk-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dk-share-action {
+  border-radius: 6px;
+}
+.dk-share-off {
+  max-width: 260px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.3;
+}
+.dk-share-confirm {
+  display: grid;
+  gap: 8px;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--border);
+}
+.dk-share-danger {
+  border-color: var(--destructive);
+  color: var(--destructive);
+}
+/* No titlebar (Linux at full width): the controls float at the top end. */
+.dk-share-floating {
+  position: fixed;
+  inset-block-start: 8px;
+  inset-inline-end: 12px;
+  z-index: 40;
+}
+
+/* Templates (TM1, onboarding §3.4, §3.6). */
+.dk-tpl-picker {
+  max-width: min(760px, calc(100% - 2rem));
+}
+.dk-tpl-body {
+  display: grid;
+  grid-template-columns: minmax(200px, 240px) 1fr;
+  gap: 16px;
+  min-height: 320px;
+}
+.dk-tpl-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.dk-tpl-filter,
+.dk-tpl-name input {
+  height: 32px;
+  padding-inline: 8px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-lg, 8px);
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  outline: none;
+}
+.dk-tpl-filter:focus-visible,
+.dk-tpl-name input:focus-visible {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent);
+}
+.dk-tpl-list {
+  flex: 1;
+  min-height: 0;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.dk-tpl-group {
+  margin: 8px 0 2px;
+  padding-inline: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--lib-muted);
+}
+.dk-tpl-option {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  padding-inline: 8px;
+  border-radius: var(--radius-md, 6px);
+  cursor: default;
+}
+.dk-tpl-option:hover {
+  background: var(--muted);
+}
+.dk-tpl-option[aria-selected="true"] {
+  background: color-mix(in oklab, var(--primary) 14%, transparent);
+  font-weight: 500;
+  box-shadow: inset 2px 0 0 var(--foreground);
+}
+[dir="rtl"] .dk-tpl-option[aria-selected="true"] {
+  box-shadow: inset -2px 0 0 var(--foreground);
+}
+.dk-tpl-empty {
+  margin: 2px 0 6px;
+  padding-inline: 8px;
+  font-size: 12px;
+  color: var(--lib-muted);
+}
+.dk-tpl-preview {
+  max-height: 400px;
+  min-width: 0;
+}
+.dk-tpl-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dk-tpl-name {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 500;
+}
+.dk-tpl-error {
+  margin: -4px 0 0;
+  color: var(--destructive);
+  font-size: 12px;
+}
+.dk-tpl-note {
+  margin: 0;
+  color: var(--lib-muted);
+}
+.dk-tpl-manage {
+  max-width: min(520px, calc(100% - 2rem));
+}
+.dk-tpl-manage-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dk-tpl-manage-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding-inline: 8px;
+  border-radius: var(--radius-md, 6px);
+}
+.dk-tpl-manage-list li[data-selected] {
+  background: color-mix(in oklab, var(--primary) 14%, transparent);
+}
+.dk-tpl-manage-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dk-tpl-manage-title {
+  margin: 0 0 4px;
+  font-weight: 600;
+}
+@media (max-width: 560px) {
+  .dk-tpl-body {
+    grid-template-columns: 1fr;
+  }
+  .dk-tpl-preview {
+    max-height: 200px;
+  }
+}
+@media (forced-colors: active) {
+  .dk-tpl-option[aria-selected="true"] {
+    outline: 2px solid Highlight;
+  }
+}
+
+/* App health in the sidebar footer (plan §5.5 "Backups failing"). */
+.dk-health {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-md, 6px);
+  background: transparent;
+  color: var(--destructive);
+}
+.dk-health:hover {
+  background: var(--sidebar-accent);
+}
+.dk-health:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.dk-health svg {
+  width: 16px;
+  height: 16px;
+}
+.dk-health-popover {
+  max-width: min(320px, calc(100vw - 32px));
+}
+.dk-health-title,
+.dk-health-detail {
+  margin: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.dk-health-detail {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.dk-health-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/*
+ * File › Export All…'s sticky progress pill (UX §5.4): the shell pill's
+ * place, bottom centre of the main area, above the format bar on phones.
+ */
+.dk-export-pill {
+  position: fixed;
+  z-index: 50;
+  inset-block-end: 16px;
+  inset-inline: 0;
+  width: min(28rem, calc(100vw - 32px));
+  margin-inline: auto;
+}
+body:has(.dk-sidebar:not([data-overlay])) .dk-export-pill {
+  inset-inline-start: var(--dk-sidebar-width);
+  width: min(28rem, calc(100vw - var(--dk-sidebar-width) - 32px));
+}
+@media (max-width: 767.98px) {
+  .dk-export-pill {
+    inset-block-end: 72px;
+  }
+}
+.dk-export-progress {
+  flex: 0 0 6rem;
+  height: 6px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--muted);
+  overflow: hidden;
+  appearance: none;
+}
+.dk-export-progress::-webkit-progress-bar {
+  background: var(--muted);
+}
+.dk-export-progress::-webkit-progress-value {
+  background: var(--primary);
 }

@@ -213,6 +213,24 @@ describe("IdbDocumentIndex: web rules", () => {
     index.destroy();
   });
 
+  it("reports purged documents once their rows are gone", async () => {
+    const db = await library();
+    const purged: string[] = [];
+    const index = await IdbDocumentIndex.open({
+      library: db,
+      channel: null,
+      onPurged: (ids) => purged.push(...ids),
+    });
+    const entry = index.create({ title: "Gone" });
+    await index.trash([entry?.id ?? ""]);
+    index.purgeTrash();
+    await index.settled();
+    await Promise.resolve();
+    expect(purged).toEqual([entry?.id ?? ""]);
+    expect((await readLibraryRows(db)).docs).toEqual([]);
+    index.destroy();
+  });
+
   it("starts Untitled documents with an empty stored title", async () => {
     const db = await library();
     const index = await IdbDocumentIndex.open({ library: db, channel: null });

@@ -63,16 +63,39 @@ let frame = 0;
 /** Focus left editable content since the last settled frame. */
 let resetPending = false;
 
+/**
+ * Subscribers that need the CSS variables (sheets, the phone bar). The
+ * slash menu reads the store without them (M20a): writing a custom
+ * property on <html> restyles the whole page (about 80 ms with 1,000
+ * headings), so the variables exist only while something styles with
+ * them.
+ */
+let varUsers = 0;
+
+function writeVars(): void {
+  const style = document.documentElement.style;
+  style.setProperty(VISUAL_VIEWPORT_HEIGHT_VAR, `${viewportHeight}px`);
+  style.setProperty(KEYBOARD_INSET_VAR, `${inset}px`);
+}
+
+function clearVars(): void {
+  const style = document.documentElement.style;
+  style.removeProperty(KEYBOARD_INSET_VAR);
+  style.removeProperty(VISUAL_VIEWPORT_HEIGHT_VAR);
+}
+
 /** Writes what changed and tells the subscribers if the inset did. */
 function apply(nextInset: number, nextHeight: number, force = false): void {
   const style = document.documentElement.style;
   if (force || nextHeight !== viewportHeight) {
     viewportHeight = nextHeight;
-    style.setProperty(VISUAL_VIEWPORT_HEIGHT_VAR, `${nextHeight}px`);
+    if (varUsers > 0) {
+      style.setProperty(VISUAL_VIEWPORT_HEIGHT_VAR, `${nextHeight}px`);
+    }
   }
   if (!force && nextInset === inset) return;
   inset = nextInset;
-  style.setProperty(KEYBOARD_INSET_VAR, `${nextInset}px`);
+  if (varUsers > 0) style.setProperty(KEYBOARD_INSET_VAR, `${nextInset}px`);
   for (const listener of insetListeners) listener();
 }
 
@@ -131,22 +154,41 @@ function attach(): () => void {
     viewport.removeEventListener("resize", schedule);
     viewport.removeEventListener("scroll", schedule);
     document.removeEventListener("focusout", onFocusOut);
-    const style = document.documentElement.style;
-    style.removeProperty(KEYBOARD_INSET_VAR);
-    style.removeProperty(VISUAL_VIEWPORT_HEIGHT_VAR);
+    clearVars();
     inset = 0;
     viewportHeight = 0;
   };
 }
 
-/** Holds the listener set until the returned release runs (once). */
-function retain(): () => void {
+/** Options for a subscriber of the store. */
+export interface KeyboardInsetOptions {
+  /**
+   * Whether this subscriber needs `--keyboard-inset` and
+   * `--visual-viewport-height` on <html> (default true). A subscriber that
+   * only reads the inset passes false, so it never restyles the page.
+   */
+  vars?: boolean;
+}
+
+/**
+ * Holds the listener set (and, with `vars`, the CSS variables) until the
+ * returned release runs (once).
+ */
+function retain(vars = true): () => void {
   users += 1;
   if (users === 1) detach = attach();
+  if (vars) {
+    varUsers += 1;
+    if (varUsers === 1 && detach && window.visualViewport) writeVars();
+  }
   let released = false;
   return () => {
     if (released) return;
     released = true;
+    if (vars) {
+      varUsers -= 1;
+      if (varUsers === 0) clearVars();
+    }
     users -= 1;
     if (users > 0) return;
     detach?.();
@@ -155,9 +197,12 @@ function retain(): () => void {
 }
 
 /** `useSyncExternalStore` subscribe: `listener` runs when the inset changes. */
-export function subscribeKeyboardInset(listener: () => void): () => void {
+export function subscribeKeyboardInset(
+  listener: () => void,
+  { vars = true }: KeyboardInsetOptions = {},
+): () => void {
   insetListeners.add(listener);
-  const release = retain();
+  const release = retain(vars);
   return () => {
     insetListeners.delete(listener);
     release();
@@ -175,10 +220,13 @@ const getServerInset = () => 0;
  * Runs `listener` after the layout width changes (rotation), once the
  * frame has settled. It holds the listener set like any subscriber.
  */
-export function onViewportWidthChange(listener: () => void): () => void {
+export function onViewportWidthChange(
+  listener: () => void,
+  { vars = true }: KeyboardInsetOptions = {},
+): () => void {
   const entry = () => listener();
   widthListeners.add(entry);
-  const release = retain();
+  const release = retain(vars);
   return () => {
     widthListeners.delete(entry);
     release();

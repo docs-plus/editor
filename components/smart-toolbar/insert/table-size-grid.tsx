@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 
+import { t } from "@/lib/i18n/t-core";
 import { MAX_TABLE_SIZE, type TableSize } from "@/lib/remembered-choice";
 
 import { isCoarsePointer } from "../coarse-pointer";
@@ -80,7 +81,10 @@ export function TableSizeGrid({ initial, onPick }: TableSizeGridProps) {
           data-row={row}
           data-col={col}
           data-in-range={row <= size.rows && col <= size.cols}
-          aria-label={`${row} by ${col} table`}
+          aria-label={t("insert.table.cell", "{rows} by {cols} table", {
+            rows: row,
+            cols: col,
+          })}
           tabIndex={active ? 0 : -1}
           onPointerEnter={() => setSize({ rows: row, cols: col })}
           onClick={() => onPick({ rows: row, cols: col })}
@@ -94,7 +98,7 @@ export function TableSizeGrid({ initial, onPick }: TableSizeGridProps) {
       <div
         ref={gridRef}
         role="group"
-        aria-label="Table size"
+        aria-label={t("insert.table.size", "Table size")}
         className="st-table-grid"
         style={{ "--cols": max } as CSSProperties}
         data-roving-group=""

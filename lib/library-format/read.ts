@@ -20,10 +20,36 @@ export type LibraryJsonRead = {
   warnings: readonly string[];
 };
 
+/** UTF-8 bytes of `text`, without encoding it (a lone surrogate counts 3, as TextEncoder writes U+FFFD). */
+function utf8Length(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (
+      code >= 0xd800 &&
+      code <= 0xdbff &&
+      i + 1 < text.length &&
+      (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00
+    ) {
+      bytes += 4;
+      i++;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
 function decode(input: string | Uint8Array): string {
   const max = LIBRARY_JSON_LIMITS.maxBytes;
-  // A string's UTF-8 size is at least its length, so this bound is cheap and safe.
-  if (input.length > max)
+  // A string's UTF-8 size is at least its length (in UTF-16 units) and at
+  // most three times it, so only a string in between needs counting.
+  const tooLarge =
+    input.length > max ||
+    (typeof input === "string" &&
+      input.length * 3 > max &&
+      utf8Length(input) > max);
+  if (tooLarge)
     throw new LibraryJsonError("too_large", `larger than ${max} bytes`);
   if (typeof input === "string") return input;
   try {

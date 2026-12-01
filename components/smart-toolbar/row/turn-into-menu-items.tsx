@@ -21,6 +21,8 @@ import {
 } from "@/lib/editor-actions/key-combo";
 import type { IconComponent } from "@/lib/editor-actions/types";
 import { getEditorContextStore } from "@/lib/editor-context/store";
+import { actionLabel, reasonText } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import { isMac } from "@/lib/shortcuts";
 
 import { type StyleFace, styleFace } from "../bubble/style-face";
@@ -188,7 +190,7 @@ function TurnIntoItem({
       }}
     >
       {Icon ? <Icon aria-hidden="true" /> : <span aria-hidden="true" />}
-      <span>{action.label}</span>
+      <span>{actionLabel(action)}</span>
       {/* The item announces its keys (`aria-keyshortcuts`), not the glyphs. */}
       <span aria-hidden="true">
         <kbd
@@ -199,7 +201,7 @@ function TurnIntoItem({
         </kbd>
       </span>
       {own && !titleReasonId ? (
-        <DropdownMenuReason id={reasonId}>{own}</DropdownMenuReason>
+        <DropdownMenuReason id={reasonId}>{reasonText(own)}</DropdownMenuReason>
       ) : null}
     </DropdownMenuRadioItem>
   );
@@ -256,7 +258,7 @@ export function TurnIntoMenuItems({
     <>
       {inTitle ? (
         <p id={titleId} className="px-2 py-1 text-xs text-muted-foreground">
-          {TITLE_STYLE_REASON}
+          {reasonText(TITLE_STYLE_REASON)}
         </p>
       ) : null}
       <DropdownMenuRadioGroup value={value}>
@@ -270,7 +272,7 @@ export function TurnIntoMenuItems({
             className={SUB_ROW}
           >
             <MoreHeadingsIcon />
-            <span>More headings</span>
+            <span>{t("menus.style.moreHeadings", "More headings")}</span>
             <span aria-hidden="true" />
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent side="inline-end">

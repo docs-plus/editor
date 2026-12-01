@@ -29,6 +29,12 @@ export interface MountCommentsOptions {
   canComment: () => boolean;
   /** The sharer, or the owner of a Local or library document. */
   canManageAll?: () => boolean;
+  /**
+   * Called once when the controller attaches, however it was loaded (idle
+   * with threads, the first thread, a Comment command): the comments UI
+   * (P4.10) renders from then on.
+   */
+  onAttach?: (controller: CommentsController) => void;
 }
 
 /** What the eager loader hands over: built in the editor chunk. */
@@ -57,7 +63,7 @@ const hasThread = (keys: Iterable<string>) => {
  */
 export function hostComments(
   editor: Editor,
-  { doc, lineage, canComment, canManageAll }: MountCommentsOptions,
+  { doc, lineage, canComment, canManageAll, onAttach }: MountCommentsOptions,
   { deps, identity }: CommentsHostInput,
 ): CommentsHost {
   const map = doc.getMap(COMMENTS_ROOT);
@@ -76,14 +82,17 @@ export function hostComments(
     ])
       .then(([{ attachComments }, id]) => {
         if (unmounted || editor.isDestroyed) return null;
-        attached ??= attachComments({
-          editor,
-          doc,
-          deps,
-          canComment,
-          canManageAll,
-          identity: () => ({ ...identity(), id }),
-        });
+        if (!attached) {
+          attached = attachComments({
+            editor,
+            doc,
+            deps,
+            canComment,
+            canManageAll,
+            identity: () => ({ ...identity(), id }),
+          });
+          onAttach?.(attached);
+        }
         return attached;
       })
       .catch(() => {

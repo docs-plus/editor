@@ -54,6 +54,29 @@ export function isQuickOpenKey(event: Key, mac: boolean): boolean {
   );
 }
 
+/**
+ * Back (UX §4.2, §4.6): ⌘[ on macOS (the physical key too, for layouts
+ * where "[" needs a modifier), Alt+← elsewhere.
+ */
+export function isBackKey(event: Key, mac: boolean): boolean {
+  if (mac) {
+    return (
+      event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (event.key === "[" || event.code === "BracketLeft")
+    );
+  }
+  return (
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    event.key === "ArrowLeft"
+  );
+}
+
 /** New Folder (scoped): ⌘⇧N / Ctrl+Shift+N. The web never receives it. */
 export function isNewFolderKey(event: Key, mac: boolean): boolean {
   return (

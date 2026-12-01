@@ -24,6 +24,7 @@ import {
   PAINT_PILLS,
   PAINTING_CLASS,
 } from "@/lib/editor-actions/paint-format-ui";
+import { reasonText } from "@/lib/i18n/registry-labels";
 
 /** A document range to pick up from instead of the selection. */
 export interface PaintSource {
@@ -76,7 +77,7 @@ export function applyPaint(editor: Editor): boolean {
   if (!state) return false;
   const reason = applyDisabledReason(editor.state, state.bundle);
   if (reason !== null) {
-    announce(reason);
+    announce(reasonText(reason));
     return false;
   }
   if (!editor.commands.applyFormatBundle(state.bundle)) return false;

@@ -331,6 +331,9 @@ describe("editor chunk boundary (P2.12)", () => {
       "lib/headless/document-text.ts",
       "lib/headless/front-matter.ts",
       "lib/headless/markdown-render.ts",
+      // Dependency-free: tells a document link to drop (LK5).
+      "lib/links/scheme.ts",
+      "lib/links/slugs.ts",
       "lib/tinydoc/format.ts",
     ]);
   });

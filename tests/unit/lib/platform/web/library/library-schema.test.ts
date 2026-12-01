@@ -492,7 +492,6 @@ describe("library.json field lists (§3.6)", () => {
       "updates.writer",
       "snapshots.rev",
       "docs.mirrored_at",
-      // P4.8's Updated mark, this device's view of a shared document.
       "docs.remote_changed_at",
     ]);
     const all = [

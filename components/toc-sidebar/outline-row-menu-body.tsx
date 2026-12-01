@@ -7,6 +7,7 @@ import {
   DropdownMenuItem,
   DropdownMenuReason,
 } from "@/components/ui/dropdown-menu";
+import { t } from "@/lib/i18n/t-core";
 import { ArrowDownIcon, ArrowUpIcon, ChevronsDownUpIcon } from "@/lib/icons";
 
 /** Same reasons as the registry's `section.moveUp` / `section.moveDown`. */
@@ -71,7 +72,7 @@ export function OutlineRowMenuContent({
     <DropdownMenuContent
       align="end"
       finalFocus={finalFocus}
-      aria-label={`Section: ${title}`}
+      aria-label={t("core.toc.rowMenu", "Section: {title}", { title })}
       data-outline-row-menu=""
       className="min-w-48"
     >

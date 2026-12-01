@@ -1,5 +1,6 @@
 import { announce } from "@/lib/announce";
 import { formatKeyCombo } from "@/lib/editor-actions/key-combo";
+import { t } from "@/lib/i18n/t-core";
 import {
   type ChoiceSpec,
   readChoice,
@@ -47,10 +48,20 @@ export function hintMarkdownPaste(): void {
   if (shown || readChoice(MARKDOWN_PASTE_HINT_CHOICE).last) return;
   shown = true;
   rememberChoice(MARKDOWN_PASTE_HINT_CHOICE, true);
-  const plain = coarse()
-    ? ""
-    : ` ${formatKeyCombo(plainPasteCombo(navigator.userAgent), isMac())} pastes plain text.`;
-  announce(`Pasted as formatted text.${plain}`);
+  announce(
+    coarse()
+      ? t("core.paste.formatted", "Pasted as formatted text.")
+      : t(
+          "core.paste.formattedKey",
+          "Pasted as formatted text. {shortcut} pastes plain text.",
+          {
+            shortcut: formatKeyCombo(
+              plainPasteCombo(navigator.userAgent),
+              isMac(),
+            ),
+          },
+        ),
+  );
 }
 
 /** For tests: forget that this page showed it. */

@@ -26,6 +26,7 @@ import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { useMenuNavigation } from "@/hooks/use-menu-navigation";
 import { useTiptapEditor } from "@/hooks/use-tiptap-editor";
 // --- Icons ---
+import { t } from "@/lib/i18n/t-core";
 import { BanIcon, HighlighterIcon } from "@/lib/icons";
 
 export interface ColorHighlightPopoverContentProps {
@@ -76,8 +77,8 @@ export const ColorHighlightPopoverButton = forwardRef<
   <ToolbarButton
     type="button"
     className={className}
-    aria-label="Highlight text"
-    tooltip="Highlight"
+    aria-label={t("colour.hl.text", "Highlight text")}
+    tooltip={t("colour.hl.label", "Highlight")}
     ref={ref}
     {...props}
   >
@@ -87,12 +88,7 @@ export const ColorHighlightPopoverButton = forwardRef<
 
 ColorHighlightPopoverButton.displayName = "ColorHighlightPopoverButton";
 
-const HIGHLIGHT_GROUP_LABEL = "Highlight colours";
-
-/** "Green background" becomes "Green highlight". */
-function swatchName(label: string) {
-  return `${label.replace(/ background$/, "")} highlight`;
-}
+const highlightGroupLabel = () => t("colour.hl.group", "Highlight colours");
 
 function firstPressedIndex(container: HTMLElement | null) {
   const items = Array.from(container?.querySelectorAll("button") ?? []);
@@ -118,7 +114,10 @@ export function ColorHighlightPopoverContent({
   const isGrid = navigation === "grid";
 
   const menuItems = useMemo(
-    () => [...colors, { label: "No highlight", value: "none" }],
+    () => [
+      ...colors,
+      { label: t("colour.hl.none", "No highlight"), value: "none" },
+    ],
     [colors],
   );
 
@@ -179,7 +178,7 @@ export function ColorHighlightPopoverContent({
     <div
       ref={containerRef}
       role="group"
-      aria-label={HIGHLIGHT_GROUP_LABEL}
+      aria-label={highlightGroupLabel()}
       data-roving-group={isGrid ? "" : undefined}
       onFocus={(event) => {
         if (!isGrid) return;
@@ -199,8 +198,8 @@ export function ColorHighlightPopoverContent({
             key={color.value}
             editor={editor}
             highlightColor={useColorValue ? color.colorValue : color.value}
-            tooltip={swatchName(color.label)}
-            aria-label={swatchName(color.label)}
+            tooltip={color.swatch}
+            aria-label={color.swatch}
             tabIndex={tabIndexFor(index)}
             useColorValue={useColorValue}
             onApplied={refocusItem(index)}
@@ -213,7 +212,7 @@ export function ColorHighlightPopoverContent({
       />
       <Button
         onClick={handleRemoveHighlight}
-        aria-label="No highlight"
+        aria-label={t("colour.hl.none", "No highlight")}
         tabIndex={tabIndexFor(colors.length)}
         type="button"
         variant="ghost"
@@ -275,7 +274,7 @@ export function ColorHighlightPopover({
       </PopoverTrigger>
       <PopoverContent
         ref={popupRef}
-        aria-label={HIGHLIGHT_GROUP_LABEL}
+        aria-label={highlightGroupLabel()}
         initialFocus={() => {
           const buttons = popupRef.current?.querySelectorAll("button");
           return (

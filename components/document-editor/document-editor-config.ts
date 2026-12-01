@@ -78,6 +78,8 @@ import { TitleDocument } from "@/extensions/title-document";
 import { TokenHighlight } from "@/extensions/token-highlight";
 import { WriteGate } from "@/extensions/write-gate/write-gate";
 import { SUBSCRIPT_SHORTCUT } from "@/lib/app-shortcuts";
+import { registeredLabel } from "@/lib/editor-actions/registered-label";
+import { t } from "@/lib/i18n/t-core";
 import type { LinkHost } from "@/lib/links/link-host-types";
 import { lowlight } from "@/lib/lowlight";
 import { CODE_TYPING_ATTRIBUTES } from "@/lib/prose-typing";
@@ -154,28 +156,40 @@ export const LinkPolicyHyperlink = Hyperlink.extend({
   },
 });
 
-const PLACEHOLDER_TEXT: Record<string, string> = {
-  heading: "Heading",
-  paragraph: "Type / for blocks",
-  codeBlock: "Write code...",
-};
-
-const PARENT_PLACEHOLDER: Record<string, string> = {
-  listItem: "List",
-  taskItem: "To-do",
-  blockquote: "Quote",
-};
+/** A paragraph's placeholder inside these parents. */
+function parentPlaceholder(parentName: string): string | null {
+  switch (parentName) {
+    case "listItem":
+      return t("core.list.label", "List");
+    case "taskItem":
+      return t("core.hint.todo", "To-do");
+    case "blockquote":
+      return registeredLabel("insert.quote");
+    default:
+      return null;
+  }
+}
 
 function getPlaceholderText({
   node,
   pos,
   parentName,
 }: PlaceholderRenderProps): string {
-  if (node.type.name === "heading" && pos === 0) return "Enter document name";
-  if (node.type.name === "paragraph" && parentName in PARENT_PLACEHOLDER) {
-    return PARENT_PLACEHOLDER[parentName];
+  switch (node.type.name) {
+    case "heading":
+      return pos === 0
+        ? t("core.hint.title", "Enter document name")
+        : t("core.hint.heading", "Heading");
+    case "paragraph":
+      return (
+        parentPlaceholder(parentName) ??
+        t("core.hint.paragraph", "Type / for blocks")
+      );
+    case "codeBlock":
+      return t("core.hint.code", "Write code...");
+    default:
+      return "";
   }
-  return PLACEHOLDER_TEXT[node.type.name] ?? "";
 }
 
 /**
@@ -265,6 +279,7 @@ export function buildDocumentEditorExtensions({
   images,
   hostExtensions = [],
 }: BuildDocumentEditorExtensionsOptions) {
+  const { extensions: linkExtensions = [], ...hyperlinkHost } = linkHost ?? {};
   return [
     ...hostExtensions,
     StarterKit.configure({
@@ -299,7 +314,7 @@ export function buildDocumentEditorExtensions({
         rel: "noopener noreferrer nofollow ugc",
         class: null,
       },
-      ...linkHost,
+      ...hyperlinkHost,
     }),
     CODE_TYPING_ATTRIBUTES
       ? InlineCode.configure({ HTMLAttributes: CODE_TYPING_ATTRIBUTES })
@@ -400,5 +415,7 @@ export function buildDocumentEditorExtensions({
     TextColor,
     FontSize,
     EditorActionShortcuts,
+    // Library documents only: `docChip` (search-linking §4.2a, C3).
+    ...linkExtensions,
   ];
 }

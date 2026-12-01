@@ -95,6 +95,8 @@ export const INFORMATIONAL_JOBS: readonly string[] = [
   // emulation, and the phone budgets (first measured on a Mac).
   "Mobile WebKit (",
   "Mobile perf (",
+  // W12: the library harness specs on Gecko, until a green week.
+  "Firefox library",
 ];
 
 export function isInformationalJob(name: string): boolean {

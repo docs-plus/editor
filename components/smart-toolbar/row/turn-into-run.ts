@@ -16,6 +16,8 @@ import {
 } from "@/lib/editor-actions/style-lift";
 import type { AnyAction } from "@/lib/editor-actions/types";
 import { computeContext } from "@/lib/editor-context/snapshot";
+import { actionLabel } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import { INSERT_KIND_CHOICE, rememberChoice } from "@/lib/remembered-choice";
 
 /*
@@ -110,7 +112,7 @@ function say(editor: Editor, notes: readonly string[]): void {
   if (notes.length === 0) return;
   announceLater(notes.join(" "), {
     action: {
-      label: "Undo",
+      label: actionLabel({ id: "history.undo", label: "Undo" }),
       run: () => {
         const undo = editorActions.get("history.undo");
         if (undo) runAction(editor, undo);
@@ -133,7 +135,7 @@ export function turnInto(editor: Editor, action: AnyAction): boolean {
   const notes: string[] = [];
   if (spansPastTitle(editor.state)) {
     skipTitle(editor);
-    notes.push("The title stays a heading.");
+    notes.push(t("menus.turnInto.titleStays", "The title stays a heading."));
   }
   const found = scan(editor.state);
   const code = action.id === "insert.codeBlock";
@@ -150,18 +152,22 @@ export function turnInto(editor: Editor, action: AnyAction): boolean {
           return true;
         })
         .run();
-    if (ok) notes.push("Table cells keep their type.");
+    if (ok) {
+      notes.push(t("menus.turnInto.cells", "Table cells keep their type."));
+    }
   } else if (liftsInto(editor, action.id)) {
     // The registry refuses a code block or quote inside a list or quote:
     // Turn into lifts the selected items out first, in the same step.
     ok = wrapChain(editor, action.id, editor.chain().focus()).run();
     if (ok) {
       rememberChoice(INSERT_KIND_CHOICE, code ? "codeBlock" : "quote");
-      if (code && found.marks) notes.push("Formatting removed");
+      if (code && found.marks)
+        notes.push(t("menus.turnInto.unformatted", "Formatting removed"));
     }
   } else {
     ok = runAction(editor, action);
-    if (ok && code && found.marks) notes.push("Formatting removed");
+    if (ok && code && found.marks)
+      notes.push(t("menus.turnInto.unformatted", "Formatting removed"));
   }
   if (ok) say(editor, notes);
   return ok;

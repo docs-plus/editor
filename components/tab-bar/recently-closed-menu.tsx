@@ -16,6 +16,7 @@ import {
   fetchClosedDocuments,
   formatClosedAgo,
 } from "@/lib/closed-tabs-api";
+import { t } from "@/lib/i18n/t-core";
 import type { RestorableTab } from "@/lib/tab-restore";
 
 type ListState =
@@ -79,23 +80,35 @@ function ClosedItems({
   state: ListState;
   onRestore: RecentlyClosedMenuProps["onRestore"];
 }) {
-  if (state.status === "loading") return <Notice>Loading…</Notice>;
+  if (state.status === "loading") {
+    return <Notice>{t("tabs.closed.loading", "Loading…")}</Notice>;
+  }
   if (state.status === "error") {
-    return <Notice>{"Couldn't load. Check your connection."}</Notice>;
+    return (
+      <Notice>
+        {t("tabs.closed.loadFailed", "Couldn't load. Check your connection.")}
+      </Notice>
+    );
   }
   const { list, nowMs } = state;
   if (list.disabled) {
-    return <Notice>Recently closed is turned off on this server.</Notice>;
+    return (
+      <Notice>
+        {t("tabs.closed.off", "Recently closed is turned off on this server.")}
+      </Notice>
+    );
   }
   if (list.documents.length === 0) {
-    return <Notice>Nothing closed recently</Notice>;
+    return <Notice>{t("tabs.closed.empty", "Nothing closed recently")}</Notice>;
   }
   return list.documents.map((doc) => (
     <DropdownMenuItem
       key={doc.id}
       onClick={() => onRestore([{ id: doc.id, title: doc.title }])}
     >
-      <span className="min-w-0 flex-1 truncate">{doc.title || "Untitled"}</span>
+      <span className="min-w-0 flex-1 truncate">
+        <bdi>{doc.title || t("tabs.untitled", "Untitled")}</bdi>
+      </span>
       <span className="shrink-0 text-xs text-muted-foreground">
         {formatClosedAgo(doc.closedAt, nowMs)}
       </span>
@@ -137,18 +150,23 @@ export function RecentlyClosedMenu({
         finalFocus={anchorRef}
         align="end"
         className="w-72"
-        aria-label="Recently closed"
+        aria-label={t("tabs.recentlyClosed", "Recently closed")}
       >
         <DropdownMenuGroup>
-          <DropdownMenuLabel>Recently closed</DropdownMenuLabel>
+          <DropdownMenuLabel>
+            {t("tabs.recentlyClosed", "Recently closed")}
+          </DropdownMenuLabel>
           <ClosedItems state={state} onRestore={onRestore} />
         </DropdownMenuGroup>
         {showFooter ? (
           <>
             <DropdownMenuSeparator />
             <p className="px-1.5 py-1 text-xs text-muted-foreground">
-              Closed tabs are kept for {state.list.retentionDays} days. Anyone
-              using this sandbox can see and restore them.
+              {t(
+                "tabs.closed.retention",
+                "Closed tabs are kept for {days} days. Anyone using this sandbox can see and restore them.",
+                { days: state.list.retentionDays },
+              )}
             </p>
           </>
         ) : null}

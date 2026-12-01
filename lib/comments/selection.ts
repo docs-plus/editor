@@ -66,6 +66,9 @@ export function commentRangeFor(
   return from < to ? textBounds(doc, { from, to }, true) : wordAt(doc, from);
 }
 
-/** The thread head's quote for `range`. */
+/**
+ * The thread head's quote for `range`. A leaf (a hard break, an inline
+ * node) reads as a space, so the words beside it never run together.
+ */
 export const quoteOf = (doc: PMNode, { from, to }: CommentRange): string =>
-  cleanQuote(doc.textBetween(from, to, " "));
+  cleanQuote(doc.textBetween(from, to, " ", " "));

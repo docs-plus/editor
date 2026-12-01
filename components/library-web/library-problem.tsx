@@ -18,6 +18,7 @@ export type ProblemKind =
   | "library_too_new"
   | "not_in_browser"
   | "doc_unreadable"
+  | "editor_unavailable"
   | "library_deleted"
   | "delete_failed";
 
@@ -33,6 +34,8 @@ export const PROBLEM_COPY: Record<ProblemKind, string> = {
     "These documents were saved by a newer version of TinyDocy. Reload to update.",
   not_in_browser:
     "This document isn’t in this browser. Documents in My documents are stored only in the browser that created them.",
+  editor_unavailable:
+    "TinyDocy couldn’t load the editor. Check your connection, then reload; your documents are still stored in this browser.",
   doc_unreadable:
     "This document can’t be opened from this browser’s storage right now. Reload to try again; your other documents are unaffected.",
   // Proposed copy (W6, #283), owner to confirm.
@@ -55,7 +58,8 @@ export function LibraryProblem({
   const banner =
     kind !== "library_unavailable" &&
     kind !== "not_in_browser" &&
-    kind !== "doc_unreadable";
+    kind !== "doc_unreadable" &&
+    kind !== "editor_unavailable";
   const alert =
     kind === "library_reload" ||
     kind === "library_deleted" ||
@@ -70,6 +74,7 @@ export function LibraryProblem({
       {kind === "library_reload" ||
       kind === "library_too_new" ||
       kind === "doc_unreadable" ||
+      kind === "editor_unavailable" ||
       kind === "library_deleted" ||
       kind === "delete_failed" ? (
         <Button size="sm" variant="outline" onClick={reload}>

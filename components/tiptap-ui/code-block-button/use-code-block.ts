@@ -3,7 +3,6 @@
 import type { Editor } from "@tiptap/react";
 import { useCallback } from "react";
 
-// --- Hooks ---
 import { useTiptapEditor } from "@/hooks/use-tiptap-editor";
 // --- Lib ---
 import {
@@ -14,6 +13,8 @@ import {
   selectionWithinConvertibleTypes,
   shouldShowEditorButton,
 } from "@/lib/editor-utils";
+// --- Hooks ---
+import { t } from "@/lib/i18n/t-core";
 // --- Icons ---
 import { CodeBlockIcon } from "@/lib/icons";
 
@@ -180,7 +181,7 @@ export function useCodeBlock(config?: UseCodeBlockConfig) {
     isActive,
     handleToggle,
     canToggleCodeBlock: canToggleCodeBlockState,
-    label: "Code Block",
+    label: t("menus.codeBlock", "Code Block"),
     shortcutKeys: CODE_BLOCK_SHORTCUT_KEY,
     Icon: CodeBlockIcon,
   };

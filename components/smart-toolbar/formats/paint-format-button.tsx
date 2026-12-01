@@ -5,17 +5,19 @@ import { useRef } from "react";
 
 import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { repeatCopyAction } from "@/lib/editor-actions/v11-actions";
+import { actionLabel } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import { PaintbrushIcon } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 
 import { pressBrush, usePainting } from "./paint-pending";
 import { useEActionReason } from "./use-e-action";
 
-const TOOLTIP = (
+const tooltip = () => (
   <span className="flex flex-col">
-    Paint format
+    {actionLabel(repeatCopyAction)}
     <span className="text-background/70">
-      Select text after clicking · Esc to cancel
+      {t("menus.paint.hint", "Select text after clicking · Esc to cancel")}
     </span>
   </span>
 );
@@ -48,8 +50,8 @@ export function PaintFormatButton({
       type="button"
       data-action-id={repeatCopyAction.id}
       data-surface={phone ? "phone" : "bubble"}
-      aria-label={repeatCopyAction.label}
-      tooltip={TOOLTIP}
+      aria-label={actionLabel(repeatCopyAction)}
+      tooltip={tooltip()}
       isActive={painting}
       disabled={disabledReason !== undefined}
       disabledReason={disabledReason}
