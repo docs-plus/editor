@@ -41,6 +41,7 @@ import {
   emptyManifest,
   type MirrorEntry,
   type MirrorManifest,
+  moveRefsToDeleted,
   parseManifest,
   serializeManifest,
 } from "./manifest";
@@ -411,10 +412,15 @@ export async function runMirror(
         failed += 1;
         continue;
       }
-      for (const [hex, name] of wroteFiles.wrote)
-        if (!manifest.otherAssets.has(hex)) manifest.assets.set(hex, name);
-      manifest.refs.set(stem, wroteFiles.refs);
-      if (entry && entry.stem !== stem) manifest.refs.delete(entry.stem);
+      if (manifest.imageTracking) {
+        for (const [hex, name] of wroteFiles.wrote)
+          if (!manifest.otherAssets.has(hex)) manifest.assets.set(hex, name);
+        // Until a failed `.md` is written again, keep what the old one
+        // linked as well: never fewer links than files.
+        const before =
+          rendered.markdown === null ? (manifest.docRefs.get(id) ?? []) : [];
+        manifest.docRefs.set(id, [...new Set([...before, ...wroteFiles.refs])]);
+      }
       if (entry && entry.stem !== stem)
         try {
           await removeOldStem(fs, folder, entry.stem, stem);
@@ -480,6 +486,7 @@ export async function runMirror(
         }
         manifest.docs.delete(id);
         manifest.deleted.set(entry.stem, deps.now());
+        moveRefsToDeleted(manifest, id, entry.stem);
         moved += 1;
         unsaved += 1;
       }
@@ -496,20 +503,28 @@ export async function runMirror(
           continue;
         }
         manifest.deleted.delete(stem);
-        manifest.refs.delete(stem);
+        manifest.deletedRefs.delete(stem);
         unsaved += 1;
       }
       // Weekly: image files this library wrote that no current, held or
       // `Deleted/` copy links to any more (image store §5.4).
+      // Never after a pass that failed a file: what it links may not be on
+      // record yet. (A failed `.md` keeps its old links on record too.)
       if (
+        manifest.imageTracking &&
         failed === 0 &&
         (manifest.gcAt === null ||
           deps.now() - manifest.gcAt >= ASSETS_GC_INTERVAL_MS)
       ) {
         const linked = new Set<string>();
-        for (const refs of manifest.refs.values())
+        for (const refs of [
+          ...manifest.docRefs.values(),
+          ...manifest.deletedRefs.values(),
+        ])
           for (const hex of refs) linked.add(hex);
         const assetsDir = childPath(folder, BACKUP_ASSETS_DIR);
+        // A link where `assets/` should be: delete nothing through it.
+        await assertNotLink(fs, assetsDir);
         for (const [hex, name] of manifest.assets) {
           if (linked.has(hex) || manifest.otherAssets.has(hex)) continue;
           try {

@@ -880,6 +880,79 @@ describe("runMirror", () => {
     expect(assetFiles()).toEqual([`${c}.png`]);
   });
 
+  test("a document that comes back keeps its Deleted/ copy's images linked (#298 recheck)", async () => {
+    const [x, y] = ["d", "e"].map((ch) => ch.repeat(64));
+    let image = x;
+    const doc: MirrorDoc = {
+      id: DOC,
+      title: "Back",
+      createdAt: 0,
+      modifiedAt: 1,
+      tags: [],
+    };
+    const deps = mirrorDeps({
+      state: async () => state("Back"),
+      identity: async () => ({ lineage: DOC, schema: 0 }),
+      render: async () => ({
+        markdown: `![](asset:sha256-${image})`,
+        hexes: [image],
+      }),
+      readAsset: async () => ({
+        bytes: new Uint8Array([137, 80, 78, 71]),
+        mime: "image/png",
+      }),
+    });
+    const assetFiles = () => readdirSync(join(backupDir, "assets")).sort();
+    await runMirror(backupDir, [doc], deps, { force: true });
+    // Deleted forever: its copy (linking X) moves to Deleted/.
+    await runMirror(backupDir, [], deps, { releaseHeld: true });
+    // The same document comes back (a snapshot restore), now with Y, and
+    // its current copy has the same stem as the one in Deleted/.
+    image = y;
+    await runMirror(backupDir, [{ ...doc, modifiedAt: 2 }], deps, {
+      force: true,
+    });
+    clock.advance(ASSETS_GC_INTERVAL_MS);
+    await runMirror(backupDir, [{ ...doc, modifiedAt: 2 }], deps);
+    expect(assetFiles()).toEqual([`${x}.png`, `${y}.png`]);
+    // The Deleted/ copy is purged: X goes, Y (the current copy's) stays.
+    clock.advance(DELETED_RETENTION_MS);
+    await runMirror(backupDir, [{ ...doc, modifiedAt: 2 }], deps);
+    expect(assetFiles()).toEqual([`${y}.png`]);
+  });
+
+  test("a manifest is compact, and drops image tracking rather than outgrow the read cap (#298 recheck)", () => {
+    const manifest = parseManifest(null);
+    manifest.library = "lib-a";
+    const hex = (n: number) => n.toString(16).padStart(64, "0");
+    // 2,000 documents with 20 images each fit comfortably.
+    for (let i = 0; i < 2_000; i += 1) {
+      const id = `0f8fad5b-d9cb-469f-a165-${i.toString(16).padStart(12, "0")}`;
+      manifest.docs.set(id, {
+        stem: `Doc ${i}-${id.slice(0, 8)}`,
+        modifiedAt: i,
+      });
+      const refs = Array.from({ length: 20 }, (_, k) => hex(i * 20 + k));
+      manifest.docRefs.set(id, refs);
+      for (const ref of refs) manifest.assets.set(ref, `${ref}.png`);
+    }
+    const json = serializeManifest(manifest);
+    expect(json.length).toBeLessThan(MAX_MANIFEST_BYTES);
+    expect(json).not.toContain("\n ");
+    const back = parseManifest(json);
+    expect(back.docs.size).toBe(2_000);
+    expect(back.docRefs.size).toBe(2_000);
+    // Far more images than fit: tracking goes, the documents stay.
+    for (let i = 0; i < 60_000; i += 1)
+      manifest.assets.set(hex(1_000_000 + i), `${hex(1_000_000 + i)}.png`);
+    const big = serializeManifest(manifest);
+    expect(big.length).toBeLessThan(MAX_MANIFEST_BYTES);
+    const read = parseManifest(big);
+    expect(read.docs.size).toBe(2_000);
+    expect(read.imageTracking).toBe(false);
+    expect(read.assets.size).toBe(0);
+  });
+
   test("a new library never removes the images the old one wrote", async () => {
     const a = "a".repeat(64);
     const deps = mirrorDeps({
