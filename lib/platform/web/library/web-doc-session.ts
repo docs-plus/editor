@@ -195,6 +195,13 @@ export interface WebDocSession extends DocSession {
    */
   requestFlush(docId: string, timeoutMs?: number): Promise<boolean>;
   /**
+   * Renames a document through its title heading (details spec §2.3, G4):
+   * here when this tab writes it, through the writer when another tab
+   * does, or by opening it here (released at once; the session saves and
+   * closes it a second later). Needs `setTitle`.
+   */
+  rename(docId: string, title: string): Promise<void>;
+  /**
    * Edits not yet saved: a batch queued, in flight or failed, or a released
    * document still closing. Arms the `beforeunload` guard (§2.3).
    */
@@ -856,23 +863,53 @@ export function createWebDocSession(
     };
   }
 
+  function openDoc(docId: string): DocHandle {
+    if (disposed) throw new Error("web doc session disposed");
+    const entry = entries.get(docId) ?? createEntry(docId);
+    if (entry.releaseTimer !== null) {
+      clock.clearTimeout(entry.releaseTimer);
+      entry.releaseTimer = null;
+    }
+    entry.refs++;
+    return handleFor(entry);
+  }
+
   return {
-    open(docId) {
-      if (disposed) throw new Error("web doc session disposed");
-      const entry = entries.get(docId) ?? createEntry(docId);
-      if (entry.releaseTimer !== null) {
-        clock.clearTimeout(entry.releaseTimer);
-        entry.releaseTimer = null;
-      }
-      entry.refs++;
-      return handleFor(entry);
-    },
+    open: openDoc,
     async flush() {
       const results = await Promise.allSettled(
         [...entries.values()].map((entry) => flushEntry(entry)),
       );
       const refused = results.find((result) => result.status === "rejected");
       if (refused) throw (refused as PromiseRejectedResult).reason;
+    },
+    async rename(docId, title) {
+      if (!options.setTitle) return;
+      const handle = openDoc(docId);
+      try {
+        await new Promise<void>((resolve) => {
+          const check = () => {
+            const state = handle.getState();
+            const role = entries.get(docId)?.lease.role;
+            if (state.error || (state.ready && role !== "pending")) {
+              stop();
+              resolve();
+            }
+          };
+          const stop = handle.subscribe(check);
+          check();
+        });
+        const entry = entries.get(docId);
+        if (!entry || handle.getState().error) return;
+        if (isWriter(entry)) {
+          options.setTitle(entry.doc, title);
+          await handle.flush();
+        } else {
+          post(entry, { type: "rename", from: tabId, title });
+        }
+      } finally {
+        handle.release();
+      }
     },
     hasUnsaved() {
       if (closing.size > 0) return true;

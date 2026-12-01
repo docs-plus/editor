@@ -1,20 +1,22 @@
 "use client";
 
 /**
- * The web library's composition root (web library §7.3, W4), as
+ * The web library's composition root (web library §7.3, W4–W5), as
  * `DesktopRoot` is desktop's: it creates the library connection,
- * `IdbDocStore`, the writer-lease session (W3) and `BrowserShell` inside
- * the component, provides the `DocSession`, and prefetches the editor
- * chunk at mount. It never imports `collab-session`, the sandbox's tab
- * list, its connection state, the offline cache or analytics (the
- * import-boundary test), so the page opens no socket.
+ * `IdbDocStore`, `IdbDocumentIndex`, the writer-lease session (W3) and
+ * `BrowserShell` inside the component, provides the `DocSession`, and
+ * prefetches the editor chunk at mount. It never imports `collab-session`,
+ * the sandbox's tab list, its connection state, the offline cache or
+ * analytics (the import-boundary test), so the page opens no socket.
  *
- * The open document lives in `history.state.doc`, never in the URL
- * (§5.3): reload, Back and Forward work, and a copied address is only the
- * library home.
+ * The shell is the shared `components/library` UI (W-D7): the files
+ * sidebar, lists, Trash, tags and Quick Open, under "My documents" with
+ * a link to the public sandbox (§5.1), and the **This browser** chip.
  *
- * W4 shows a basic list of documents; W5 replaces it with the shared
- * `components/library` sidebar on `IdbDocumentIndex`.
+ * The open document or list lives in `history.state` (`doc`, `place`),
+ * never in the URL (§5.3): reload, Back and Forward work, and a copied
+ * address is only the library home. A new tab gets its document through
+ * `window.name`, which a URL never carries.
  */
 import "./library-web.css";
 // The page rules the first paint doesn't need; this root is a lazy chunk.
@@ -34,31 +36,42 @@ import {
 
 import { SkeletonDocument } from "@/components/app-skeleton";
 import { LeaseBanner } from "@/components/library/lease-banner";
+import {
+  type LibraryPlace,
+  LibraryProvider,
+  useLibrary,
+} from "@/components/library/library-context";
+import { LibraryList, placeTitle } from "@/components/library/library-list";
+import { LibrarySidebar } from "@/components/library/library-sidebar";
 import { PageFrame } from "@/components/prefs/page-frame";
+import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import { Button } from "@/components/ui/button";
-import { FilePlusIcon } from "@/lib/icons";
-import { SANDBOX_HREF } from "@/lib/library/surface";
+import { announce } from "@/lib/announce";
+import { ExternalLinkIcon, PanelLeftIcon } from "@/lib/icons";
+import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
+import { listPlaceKey } from "@/lib/library/list-view";
+import { LIBRARY_PATH, SANDBOX_HREF } from "@/lib/library/surface";
+import { entryTitle } from "@/lib/library/tree-rows";
 import type { DocHandle } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
 import type { DocStore } from "@/lib/platform/doc-store";
 import { describeDoc, setTitleText } from "@/lib/platform/doc-title";
 import { BrowserShell } from "@/lib/platform/web/library/browser-shell";
 import { IdbDocStore } from "@/lib/platform/web/library/idb-doc-store";
+import { IdbDocumentIndex } from "@/lib/platform/web/library/idb-document-index";
 import {
   type LibraryDb,
   type LibraryEvent,
   openLibraryDb,
 } from "@/lib/platform/web/library/library-db";
 import {
-  createLibraryDoc,
-  type LibraryDocSummary,
-  listLibraryDocs,
-} from "@/lib/platform/web/library/library-docs";
-import {
   createWebDocSession,
   type WebDocSession,
 } from "@/lib/platform/web/library/web-doc-session";
+import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
+import { isMac } from "@/lib/shortcuts";
 
+import { BrowserChip } from "./browser-chip";
 import { LibraryProblem, type ProblemKind } from "./library-problem";
 
 const DocumentEditor = dynamic(
@@ -69,27 +82,86 @@ const DocumentEditor = dynamic(
   { ssr: false, loading: () => <SkeletonDocument /> },
 );
 
+/** Below this width the sidebar is an overlay (UX §4.5). */
+const NARROW = 720;
+/** A new tab's document, passed as its `window.name` (never a URL). */
+const OPEN_NAME = "tinydocy-doc:";
+
 /** A document id as `crypto.randomUUID()` makes them (§5.3). */
 const DOC_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** The document in `history.state`, or null; anything malformed is `"invalid"`. */
-function docFromHistory(): string | null | "invalid" {
-  const state = history.state as { doc?: unknown } | null;
-  if (!state || state.doc === undefined) return null;
-  return typeof state.doc === "string" && DOC_ID.test(state.doc)
-    ? state.doc
-    : "invalid";
+type View =
+  | { kind: "doc"; id: string }
+  | { kind: "place"; place: LibraryPlace }
+  | { kind: "invalid" }
+  | { kind: "home" };
+
+const PLACE_KINDS = new Set([
+  "recent",
+  "pinned",
+  "library",
+  "trash",
+  "folder",
+  "tag",
+]);
+
+function isPlace(value: unknown): value is LibraryPlace {
+  const place = value as { kind?: unknown; id?: unknown } | null;
+  if (!place || typeof place.kind !== "string" || !PLACE_KINDS.has(place.kind))
+    return false;
+  const needsId = place.kind === "folder" || place.kind === "tag";
+  return !needsId || typeof place.id === "string";
+}
+
+/** The view in `history.state`; anything malformed is `invalid`. */
+function viewFromHistory(): View {
+  const state = history.state as { doc?: unknown; place?: unknown } | null;
+  if (state?.doc !== undefined) {
+    return typeof state.doc === "string" && DOC_ID.test(state.doc)
+      ? { kind: "doc", id: state.doc }
+      : { kind: "invalid" };
+  }
+  if (isPlace(state?.place)) return { kind: "place", place: state.place };
+  return { kind: "home" };
+}
+
+/** Writes `view` into a new history entry, keeping the router's keys. */
+function pushView(view: View): void {
+  const {
+    doc: _doc,
+    place: _place,
+    ...router
+  } = (history.state ?? {}) as {
+    doc?: unknown;
+    place?: unknown;
+  };
+  const next =
+    view.kind === "doc"
+      ? { ...router, doc: view.id }
+      : view.kind === "place"
+        ? { ...router, place: view.place }
+        : router;
+  // No URL argument: the App Router then treats it as state, not a
+  // navigation, and keeps our keys beside its own.
+  history.pushState(next, "");
+}
+
+/** A document handed over by the tab that opened this one (`window.name`). */
+function takeOpenedDoc(): void {
+  if (!window.name.startsWith(OPEN_NAME)) return;
+  const id = window.name.slice(OPEN_NAME.length);
+  window.name = "";
+  if (DOC_ID.test(id)) history.replaceState({ ...history.state, doc: id }, "");
 }
 
 type Library = {
   db: LibraryDb;
   session: WebDocSession;
+  index: IdbDocumentIndex;
 };
 
-/** Opens storage and the session; closes everything on unmount. */
-function useLibraryConnection(
-  onSaved: (id: string, title: string | undefined) => void,
-) {
+/** Opens storage, the index and the session; closes all on unmount. */
+function useLibraryConnection() {
   const [library, setLibrary] = useState<Library | null>(null);
   const [problem, setProblem] = useState<ProblemKind | null>(null);
   const [blocked, setBlocked] = useState(false);
@@ -104,20 +176,23 @@ function useLibraryConnection(
       else if (event === "library_reload") setProblem("library_reload");
       else if (event === "library_too_new") setProblem("library_too_new");
     };
-    openLibraryDb({ onEvent }).then(
-      (db) => {
-        if (cancelled) {
-          db.close();
-          return;
-        }
+    openLibraryDb({ onEvent })
+      .then(async (db) => {
         const idb = new IdbDocStore({ library: db });
+        let index: IdbDocumentIndex | null = null;
         const store: DocStore = {
           load: (id) => idb.load(id),
-          // The list cares only about titles; the root compares them, so
-          // ordinary typing never re-renders it.
+          // The index patches the entry from the append and tells the other
+          // tabs only when a title or snippet moved (§2.2): typing never
+          // re-reads the library.
           append: (id, record) =>
             idb.append(id, record).then((seq) => {
-              onSaved(id, record.title);
+              index?.noteContentChange({
+                id,
+                title: record.title,
+                snippet: record.snippet,
+                modifiedAt: Date.now(),
+              });
               return seq;
             }),
           compact: (id, state, upTo) => idb.compact(id, state, upTo),
@@ -129,52 +204,80 @@ function useLibraryConnection(
           describe: describeDoc,
           setTitle: setTitleText,
         });
+        index = await IdbDocumentIndex.open({
+          library: db,
+          renameTitle: (id, title) => {
+            session.rename(id, title).catch(() => {
+              announce("Couldn’t rename this document. Try again.");
+              opened.reload();
+            });
+          },
+        });
+        const opened: IdbDocumentIndex = index;
         // Batches still queued are written before another tab's upgrade
         // closes this connection (§2.2 As built).
-        const unhook = db.addCloseHook(() => session.flush());
-        const shell = new BrowserShell({
-          flush: () => session.flush(),
-          hasUnsaved: () => session.hasUnsaved(),
+        const unhook = db.addCloseHook(async () => {
+          await session.flush();
+          await opened.settled();
         });
+        // Index writes (a move, a trash) count as unsaved too.
+        const shell = new BrowserShell({
+          flush: async () => {
+            await session.flush();
+            await opened.settled();
+          },
+          hasUnsaved: () => session.hasUnsaved() || opened.hasPendingWrites,
+        });
+        const onShow = (event: PageTransitionEvent) => {
+          if (event.persisted) opened.reload();
+        };
+        const onVisible = () => {
+          if (document.visibilityState === "visible") opened.reload();
+        };
+        window.addEventListener("pageshow", onShow);
+        document.addEventListener("visibilitychange", onVisible);
         close = () => {
+          window.removeEventListener("pageshow", onShow);
+          document.removeEventListener("visibilitychange", onVisible);
           shell.dispose();
           unhook();
+          opened.destroy();
           void session.dispose().finally(() => {
             void idb.dispose();
             db.close();
           });
         };
-        setLibrary({ db, session });
-      },
-      () => {
+        if (cancelled) close();
+        else setLibrary({ db, session, index: opened });
+      })
+      .catch(() => {
         if (!cancelled) setProblem("library_unavailable");
-      },
-    );
+      });
     return () => {
       cancelled = true;
       close();
     };
-  }, [onSaved]);
+  }, []);
 
   return { library, problem, blocked };
 }
 
-export function LibraryRoot() {
-  const [revision, setRevision] = useState(0);
-  const refresh = useCallback(() => setRevision((value) => value + 1), []);
-  const [docs, setDocs] = useState<LibraryDocSummary[] | null>(null);
-  const docsRef = useRef(docs);
-  docsRef.current = docs;
-  const onSaved = useCallback(
-    (id: string, title: string | undefined) => {
-      if (title === undefined) return;
-      const listed = docsRef.current?.find((doc) => doc.id === id);
-      if (!listed || listed.title !== title) refresh();
+function useNarrow(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      window.addEventListener("resize", onChange);
+      return () => window.removeEventListener("resize", onChange);
     },
-    [refresh],
+    () => window.innerWidth < NARROW,
+    () => false,
   );
-  const { library, problem, blocked } = useLibraryConnection(onSaved);
-  const [current, setCurrent] = useState<string | null | "invalid">(null);
+}
+
+export function LibraryRoot() {
+  const { library, problem, blocked } = useLibraryConnection();
+  const [view, setView] = useState<View>({ kind: "home" });
+  const narrow = useNarrow();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   // The editor chunk starts loading at once, as the sandbox does.
   useEffect(() => {
@@ -182,171 +285,288 @@ export function LibraryRoot() {
   }, []);
 
   useEffect(() => {
-    setCurrent(docFromHistory());
-    const onPop = () => setCurrent(docFromHistory());
-    const onVisible = () => {
-      if (document.visibilityState === "visible") refresh();
-    };
+    takeOpenedDoc();
+    setView(viewFromHistory());
+    const onPop = () => setView(viewFromHistory());
     window.addEventListener("popstate", onPop);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.removeEventListener("popstate", onPop);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [refresh]);
-
-  useEffect(() => {
-    if (!library) return;
-    let cancelled = false;
-    // `revision` asks for a fresh list after a save or a return to the tab.
-    void revision;
-    listLibraryDocs(library.db).then(
-      (rows) => {
-        if (!cancelled) setDocs(rows);
-      },
-      () => {},
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [library, revision]);
-
-  const open = useCallback((id: string) => {
-    // No URL argument: the App Router then treats it as state, not a
-    // navigation, and keeps `doc` beside its own keys.
-    history.pushState({ ...history.state, doc: id }, "");
-    setCurrent(id);
+    return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  const goHome = useCallback(() => {
-    history.pushState({ ...history.state, doc: undefined }, "");
-    setCurrent(null);
-  }, []);
+  const show = useCallback(
+    (next: View) => {
+      pushView(next);
+      setView(next);
+      if (narrow) setSidebarOpen(false);
+    },
+    [narrow],
+  );
 
-  const create = useCallback(async () => {
-    if (!library) return;
-    const { id } = await createLibraryDoc(library.db);
-    // Listed at once, so the open never flashes "not in this browser".
-    setDocs((current) => [
-      { id, title: "", modifiedAt: Date.now() },
-      ...(current ?? []),
-    ]);
-    refresh();
-    open(id);
-  }, [library, open, refresh]);
+  const onOpenDocument = useCallback(
+    (id: string, target: OpenTarget) => {
+      if (target === "current") {
+        show({ kind: "doc", id });
+        return;
+      }
+      // The document goes in the new tab's name, never in its URL.
+      window.open(
+        LIBRARY_PATH,
+        `${OPEN_NAME}${id}`,
+        target === "window" ? "popup" : undefined,
+      );
+    },
+    [show],
+  );
+
+  const onOpenPlace = useCallback(
+    (place: LibraryPlace, target: OpenTarget) => {
+      // A list has no tab of its own (its place never reaches a URL):
+      // ⌘-click opens it here.
+      void target;
+      show({ kind: "place", place });
+    },
+    [show],
+  );
 
   if (problem === "library_unavailable") {
     return <LibraryProblem kind="library_unavailable" />;
   }
-
-  const known =
-    typeof current === "string" &&
-    current !== "invalid" &&
-    (docs === null || docs.some((doc) => doc.id === current));
-  const missing = current === "invalid" || (current !== null && !known);
+  if (!library) return null;
 
   return (
-    <div className="lw-shell">
-      <nav className="lw-sidebar" aria-label="My documents">
-        <div className="lw-sidebar-head">
-          <p className="lw-heading">My documents</p>
-          <p className="lw-muted">Stored in this browser</p>
-        </div>
-        <Button
-          size="sm"
-          variant="outline"
-          className="lw-new"
-          onClick={() => void create()}
-          disabled={!library || problem === "library_too_new"}
-        >
-          <FilePlusIcon aria-hidden="true" />
-          New document
-        </Button>
-        <DocList docs={docs} current={current} onOpen={open} />
-      </nav>
-      <main className="lw-main">
-        {blocked ? <LibraryProblem kind="library_upgrade_blocked" /> : null}
-        {problem === "library_reload" || problem === "library_too_new" ? (
-          <LibraryProblem kind={problem} />
-        ) : null}
-        <MainArea
-          library={library}
-          docs={docs}
-          current={known ? (current as string) : null}
-          missing={missing}
-          readOnly={problem !== null}
-          onCreate={() => void create()}
-          onHome={goHome}
-        />
-      </main>
+    <LibraryProvider
+      index={library.index}
+      onOpenDocument={onOpenDocument}
+      onOpenPlace={onOpenPlace}
+      activeDocumentId={view.kind === "doc" ? view.id : null}
+    >
+      <Shell
+        library={library}
+        view={view}
+        narrow={narrow}
+        sidebarOpen={sidebarOpen}
+        setSidebarOpen={setSidebarOpen}
+        onHome={() => show({ kind: "home" })}
+        notices={
+          <>
+            {blocked ? <LibraryProblem kind="library_upgrade_blocked" /> : null}
+            {problem === "library_reload" || problem === "library_too_new" ? (
+              <LibraryProblem kind={problem} />
+            ) : null}
+          </>
+        }
+        readOnly={problem !== null}
+      />
+    </LibraryProvider>
+  );
+}
+
+function SidebarHead() {
+  return (
+    <div className="lw-sidebar-head">
+      <p className="lw-heading">My documents</p>
+      <p className="lw-muted">Stored in this browser</p>
     </div>
   );
 }
 
-function DocList({
-  docs,
-  current,
-  onOpen,
-}: {
-  docs: LibraryDocSummary[] | null;
-  current: string | null;
-  onOpen: (id: string) => void;
-}) {
-  if (!docs || docs.length === 0) return null;
+function SandboxLink() {
   return (
-    <ul className="lw-list">
-      {docs.map((doc) => (
-        <li key={doc.id}>
-          <button
-            type="button"
-            className="lw-item"
-            aria-current={doc.id === current ? "page" : undefined}
-            onClick={() => onOpen(doc.id)}
-            dir="auto"
-          >
-            {doc.title.trim() || "Untitled"}
-          </button>
-        </li>
-      ))}
-    </ul>
+    <a
+      className="lw-sandbox"
+      href={SANDBOX_HREF}
+      aria-label="Public sandbox, opens the public site. Everyone can see and edit these."
+    >
+      <span className="lw-heading">
+        Public sandbox
+        <ExternalLinkIcon aria-hidden="true" />
+      </span>
+      <span className="lw-muted">Everyone can see and edit these</span>
+    </a>
+  );
+}
+
+function Shell({
+  library,
+  view,
+  narrow,
+  sidebarOpen,
+  setSidebarOpen,
+  onHome,
+  notices,
+  readOnly,
+}: {
+  library: Library;
+  view: View;
+  narrow: boolean;
+  sidebarOpen: boolean;
+  setSidebarOpen: (open: boolean) => void;
+  onHome: () => void;
+  notices: ReactNode;
+  readOnly: boolean;
+}) {
+  const { actions, snapshot } = useLibrary();
+
+  useEffect(() => {
+    const stop = trackRegionFocus(document.body);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "F6") {
+        event.preventDefault();
+        const label = cycleRegion(document.body, event.shiftKey);
+        if (label) announce(label);
+      } else if (isQuickOpenKey(event, isMac())) {
+        event.preventDefault();
+        actions.openQuickOpen();
+      } else if (event.key === "Escape" && narrow && sidebarOpen) {
+        setSidebarOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      stop();
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [actions, narrow, sidebarOpen, setSidebarOpen]);
+
+  // Recent stamps what this tab opens.
+  const openedId = view.kind === "doc" ? view.id : null;
+  useEffect(() => {
+    if (openedId) library.index.markOpened(openedId);
+  }, [library.index, openedId]);
+
+  const showSidebar = !narrow || sidebarOpen;
+  const overlay = narrow && sidebarOpen;
+  const sideRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  // The overlay takes focus when it opens and gives it back to its toggle
+  // when it closes (UX §4.5); the page behind it is inert meanwhile.
+  useEffect(() => {
+    if (!overlay) return;
+    sideRef.current
+      ?.querySelector<HTMLElement>("input, button, [tabindex='0']")
+      ?.focus();
+    const toggle = toggleRef.current;
+    return () => toggle?.focus();
+  }, [overlay]);
+  const place: LibraryPlace | null =
+    view.kind === "place"
+      ? view.place
+      : view.kind === "home"
+        ? { kind: "recent" }
+        : null;
+  const open =
+    view.kind === "doc"
+      ? (snapshot.items.find((doc) => doc.id === view.id) ??
+        snapshot.trashed?.find((doc) => doc.id === view.id))
+      : undefined;
+  return (
+    <div className="lw-shell" data-narrow={narrow ? "" : undefined}>
+      {showSidebar ? (
+        <div
+          ref={sideRef}
+          className="lw-side"
+          data-overlay={narrow ? "" : undefined}
+        >
+          <LibrarySidebar
+            label="My documents"
+            currentPlace={place}
+            header={<SidebarHead />}
+            footer={<SandboxLink />}
+          />
+        </div>
+      ) : null}
+      {overlay ? (
+        // Outside the overlay: a click closes it.
+        <div
+          className="lw-scrim"
+          aria-hidden="true"
+          onClick={() => setSidebarOpen(false)}
+        />
+      ) : null}
+      <div className="lw-main" inert={overlay}>
+        <header className="lw-bar">
+          {narrow ? (
+            <button
+              type="button"
+              ref={toggleRef}
+              className="lw-toggle"
+              aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+              aria-expanded={sidebarOpen}
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+            >
+              <PanelLeftIcon aria-hidden="true" />
+            </button>
+          ) : null}
+          <span className="lw-bar-title" dir="auto">
+            {open ? entryTitle(open) : place ? placeTitle(place, snapshot) : ""}
+          </span>
+          <BrowserChip />
+        </header>
+        {notices}
+        <section
+          className="lw-content"
+          data-region=""
+          aria-label="Document"
+          data-view={view.kind}
+        >
+          <MainArea
+            library={library}
+            view={view}
+            place={place}
+            readOnly={readOnly}
+            onHome={onHome}
+          />
+        </section>
+      </div>
+      {view.kind === "doc" ? null : <StatusPill placement="shell" />}
+    </div>
   );
 }
 
 function MainArea({
   library,
-  docs,
-  current,
-  missing,
+  view,
+  place,
   readOnly,
-  onCreate,
   onHome,
 }: {
-  library: Library | null;
-  docs: LibraryDocSummary[] | null;
-  current: string | null;
-  missing: boolean;
+  library: Library;
+  view: View;
+  place: LibraryPlace | null;
   readOnly: boolean;
-  onCreate: () => void;
   onHome: () => void;
 }): ReactNode {
-  if (missing && docs !== null) {
+  const { snapshot, actions } = useLibrary();
+  if (!snapshot.ready) return null;
+  if (view.kind === "invalid") {
     return <LibraryProblem kind="not_in_browser" onAction={onHome} />;
   }
-  if (!library || docs === null) return null;
-  if (current) {
+  if (view.kind === "doc") {
+    const live = snapshot.items.find((doc) => doc.id === view.id);
+    const trashed = snapshot.trashed?.find((doc) => doc.id === view.id);
+    if (!live && !trashed) {
+      return <LibraryProblem kind="not_in_browser" onAction={onHome} />;
+    }
     return (
       <OpenDocument
-        key={current}
+        key={view.id}
         session={library.session}
-        docId={current}
-        readOnly={readOnly}
+        docId={view.id}
+        readOnly={readOnly || !live}
+        trashedTitle={live ? null : entryTitle(trashed ?? { title: "" })}
       />
     );
   }
-  if (docs.length === 0) return <FirstRun onCreate={onCreate} />;
+  if (
+    view.kind === "home" &&
+    snapshot.items.length === 0 &&
+    snapshot.trashCount === 0
+  ) {
+    return <FirstRun onCreate={() => actions.createDocumentHere()} />;
+  }
+  if (!place) return null;
   return (
-    <div className="lw-empty">
-      <p dir="auto">Open a document from the list, or start a new one.</p>
+    <div className="lw-list" data-title={placeTitle(place, snapshot)}>
+      <LibraryList key={listPlaceKey(place)} place={place} />
     </div>
   );
 }
@@ -383,10 +603,13 @@ const OpenDocument = memo(function OpenDocument({
   session,
   docId,
   readOnly,
+  trashedTitle,
 }: {
   session: WebDocSession;
   docId: string;
   readOnly: boolean;
+  /** Set while the document is in Trash: readable, not editable (UX §5.3). */
+  trashedTitle: string | null;
 }) {
   const [handle, setHandle] = useState<DocHandle | null>(null);
   useEffect(() => {
@@ -420,6 +643,11 @@ const OpenDocument = memo(function OpenDocument({
   return (
     <DocSessionProvider value={session}>
       <div className="lw-banner-slot">
+        {trashedTitle !== null ? (
+          <p className="lw-problem lw-problem-banner" role="status" dir="auto">
+            {`“${trashedTitle}” is in Trash. Restore it to keep editing.`}
+          </p>
+        ) : null}
         <LeaseBanner lease={lease} onEditingHere={focusEditor} />
       </div>
       <div className="lw-doc" data-document-id={docId}>

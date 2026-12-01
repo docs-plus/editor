@@ -8,6 +8,7 @@
    adds utilities here. */
 @source not "../components/download";
 @source not "../components/library";
+@source not "../components/library-web";
 @source not "../components/prefs/page-popover";
 @source not "../components/settings";
 @source not "../components/whats-new";

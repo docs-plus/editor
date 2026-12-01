@@ -116,39 +116,3 @@ export function createLibraryDoc(
     },
   );
 }
-
-/** One row of the library route's basic list (W4); W5's index replaces it. */
-export type LibraryDocSummary = {
-  id: string;
-  title: string;
-  modifiedAt: number;
-};
-
-/**
- * Every document not in Trash, most recently modified first: the library
- * route's basic list until `IdbDocumentIndex` lands (W4). One readonly
- * transaction.
- */
-export function listLibraryDocs(
-  library: LibraryDb,
-): Promise<LibraryDocSummary[]> {
-  return library.run<LibraryDocSummary[]>(
-    [STORES.docs],
-    "readonly",
-    null,
-    (tx, { done, guard }) => {
-      const request = tx.objectStore(STORES.docs).getAll();
-      request.onsuccess = guard(() => {
-        const rows = (request.result as DocRow[])
-          .filter((row) => row.trashed_at === null && row.kind !== "template")
-          .sort((a, b) => b.modified_at - a.modified_at)
-          .map((row) => ({
-            id: row.id,
-            title: row.title,
-            modifiedAt: row.modified_at,
-          }));
-        done(rows);
-      });
-    },
-  );
-}

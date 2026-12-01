@@ -9,6 +9,34 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web library: the My documents UI (W5)
+
+#### Added
+
+- **Web library (dark):** My documents now uses the same library UI as
+  desktop, stored in this browser: the files sidebar with search,
+  Recent, Pinned, folders, tags and Trash, list views with sort, group
+  and filter, Move to…, tag rename and merge, and Quick Open (⌘O /
+  Ctrl+O). The sidebar is headed "My documents · Stored in this
+  browser" and links to the public sandbox; the header has the **This
+  browser** chip, which says what this browser promises about the
+  documents (Safari tabs always get the 7-day warning). Renaming in the
+  sidebar edits the document's title heading, in this tab, through the
+  tab that edits it, or headless. The index is `IdbDocumentIndex`, on
+  the same contract suite as desktop's.
+- **Sandbox (with `NEXT_PUBLIC_LIBRARY=1` only):** the tab bar ends with
+  a **Public** chip ("Everyone who visits tiny.docs.plus can see, edit
+  and delete the documents here…") and a My documents link. A build
+  without the flag leaves both out.
+
+#### Changed
+
+- **Library chunk** (builds with the library on): +75,599 B gz, the
+  shared library UI (ledger line). The editor chunk group is unchanged,
+  and a build with the library off ships none of it.
+
+**Deploy:** none.
+
 ### Onboarding OB3: the What's New pill (desktop)
 
 #### Added

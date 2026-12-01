@@ -20,6 +20,7 @@ import { PageFrame } from "@/components/prefs/page-frame";
 import { OfflineBanner } from "@/components/pwa/offline-banner";
 import { ShortcutSheetLoader } from "@/components/shortcut-sheet/shortcut-sheet-loader";
 import { TabBar } from "@/components/tab-bar";
+import { SandboxPlaceChip } from "@/components/tab-bar/sandbox-place-chip";
 import { useConnectionState } from "@/hooks/use-connection-state";
 import { useSyncedTabs } from "@/hooks/use-synced-tabs";
 import { trackEvent } from "@/lib/analytics";
@@ -235,12 +236,19 @@ export function EditorApp({ intro }: EditorAppProps) {
         onRestore={restoreTabs}
         onReorder={reorderTab}
         onPlaygroundRegenerate={handlePlaygroundRegenerate}
+        // W5: the Public chip and My documents, only with the library on.
+        // The flag is checked inline, so a build without it drops both.
         trailing={
-          LazyPresence ? (
-            <Suspense fallback={null}>
-              <LazyPresence />
-            </Suspense>
-          ) : undefined
+          <>
+            {process.env.NEXT_PUBLIC_LIBRARY === "1" ? (
+              <SandboxPlaceChip />
+            ) : null}
+            {LazyPresence ? (
+              <Suspense fallback={null}>
+                <LazyPresence />
+              </Suspense>
+            ) : null}
+          </>
         }
       />
       {offline && !bannerDismissed && (

@@ -1,17 +1,11 @@
 /**
  * `BrowserShell` (web library §7.2, W4): flushes on hide, `pagehide`,
  * `blur` and Ctrl/⌘S, and arms `beforeunload` only while edits are
- * unsaved. Plus the route's basic list (`listLibraryDocs`).
+ * unsaved.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 
 import { BrowserShell } from "@/lib/platform/web/library/browser-shell";
-import {
-  createLibraryDoc,
-  listLibraryDocs,
-} from "@/lib/platform/web/library/library-docs";
-import { STORES } from "@/lib/platform/web/library/library-schema";
-import { createFakeLibrary } from "@/tests/helpers/fake-idb";
 
 let shell: BrowserShell | null = null;
 afterEach(() => {
@@ -78,27 +72,5 @@ describe("BrowserShell", () => {
     window.dispatchEvent(leave);
     expect(flushes).toBe(0);
     expect(leave.defaultPrevented).toBe(false);
-  });
-});
-
-describe("listLibraryDocs", () => {
-  it("lists documents not in Trash, most recently modified first", async () => {
-    const library = await createFakeLibrary();
-    try {
-      await createLibraryDoc(library.admin, { id: "old", title: "Old" }, 1);
-      await createLibraryDoc(library.admin, { id: "new", title: "New" }, 3);
-      await createLibraryDoc(library.admin, { id: "gone", title: "Gone" }, 2);
-      await library.admin.run([STORES.docs], "readwrite", "strict", (tx) => {
-        const docs = tx.objectStore(STORES.docs);
-        const request = docs.get("gone");
-        request.onsuccess = () =>
-          docs.put({ ...request.result, trashed_at: 5 });
-      });
-      const rows = await listLibraryDocs(library.admin);
-      expect(rows.map((row) => row.id)).toEqual(["new", "old"]);
-      expect(rows[0]).toEqual({ id: "new", title: "New", modifiedAt: 3 });
-    } finally {
-      await library.dispose();
-    }
   });
 });
