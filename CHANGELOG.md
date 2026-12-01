@@ -29,6 +29,13 @@ since the previous tag.
     allowlist) and parsed on the renderer instead of staying as text.
   - **Images** a note references are found inside the import only,
     through the image pipeline; a missing one becomes "Image not found".
+    A document holds at most 32 MB of inline images; past it an image is
+    left out with a line saying so.
+  - **Bounded:** the worker refuses a file whose HTML (2 MB), draft (8 MB)
+    or reference-link expansion would pass its cap, and builds the
+    document state itself; the preflight's image scan is linear.
+    Imported documents don't fill Recent, and a long import's job doesn't
+    expire while it is read.
   - **Progress and Cancel**: a sticky pill with a progress bar. Cancel
     keeps what was imported and offers Move Them to Trash (with Undo).
   - **The report sheet** lists what changed and what wasn't imported,
