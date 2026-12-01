@@ -136,6 +136,24 @@ export function addsNoItems(update: Uint8Array, document: Y.Doc): boolean {
   }
 }
 
+/**
+ * Reported for an item that references its own client's clock at or after
+ * its own: an origin, right origin or parent written later than the item.
+ * No honest client can write one (everything an item points to existed
+ * before it). Yjs's `getMissing` never checks same-client ids, so such an
+ * item stays pending, `encodeStateAsUpdate` stores it, and the stored
+ * document then throws on every load and every fresh client's sync.
+ */
+const FORWARD_REFERENCE_NAME = "#forward-reference";
+
+/** Whether `item` points at its own client's clock at or after its own. */
+export function referencesOwnFuture(item: Y.Item): boolean {
+  const { client, clock } = item.id;
+  const later = (id: unknown) =>
+    id instanceof Y.ID && id.client === client && id.clock >= clock;
+  return later(item.origin) || later(item.rightOrigin) || later(item.parent);
+}
+
 /** Reported for content stored directly in the editor fragment. */
 const ROOT_CONTENT_NAME = "#text";
 
@@ -267,6 +285,7 @@ export function findDisallowedSchemaNames(
     const rootOf = createRootResolver(items, document);
     for (const item of items) {
       if (found.length >= limit) break;
+      if (referencesOwnFuture(item)) report(FORWARD_REFERENCE_NAME);
       const { content } = item;
       if (content instanceof Y.ContentType) {
         if (
