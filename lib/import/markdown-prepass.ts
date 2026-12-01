@@ -23,6 +23,13 @@
  */
 import type { JSONContent } from "@tiptap/core";
 
+import {
+  codeSpans,
+  replaceFootnoteRefs,
+  replaceHighlights,
+  replaceLocalLinks,
+  replaceWikilinks,
+} from "./inline-scan";
 import { IMAGE_EXTENSIONS } from "./manifest";
 
 export const HIGHLIGHT_OPEN = "\uE000";
@@ -53,14 +60,6 @@ export type PrepassResult = {
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const FOOTNOTE_DEF = /^ {0,3}\[\^([^\]\s]+)\]:[ \t]?(.*)$/;
 const CALLOUT = /^( {0,3}>[ \t]?)\[!([A-Za-z][\w-]*)\][+-]?[ \t]*(.*)$/;
-/** Code spans: a run of backticks, then the same run (CommonMark). */
-const CODE_SPAN = /(`+)[\s\S]*?\1/g;
-const WIKILINK = /(!?)\[\[([^\]\n]+)\]\]/g;
-const FOOTNOTE_REF = /\[\^([^\]\s]+)\]/g;
-const HIGHLIGHT = /==(?=\S)(.+?)(?<=\S)==/g;
-/** `[t](target)` or `[t](<target>)`, not an image. */
-const LOCAL_LINK =
-  /(?<![!\\])\[([^\]\n]*)\]\((<[^>\n]+>|[^)\s]+)(\s+"[^"\n]*")?\)/g;
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const INLINE_TAG = /(^|\s)#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu;
 const ESCAPE = /[\\`*_{}[\]()#+\-.!|<>~=]/g;
@@ -79,10 +78,10 @@ function capitalise(word: string): string {
 function outsideCode(line: string, transform: (text: string) => string) {
   let out = "";
   let last = 0;
-  for (const match of line.matchAll(CODE_SPAN)) {
-    out += transform(line.slice(last, match.index));
-    out += match[0];
-    last = (match.index ?? 0) + match[0].length;
+  for (const [start, end] of codeSpans(line)) {
+    out += transform(line.slice(last, start));
+    out += line.slice(start, end);
+    last = end;
   }
   return out + transform(line.slice(last));
 }
@@ -151,46 +150,47 @@ export function prepassMarkdown(input: string): PrepassResult {
     result.noteLinks += 1;
     result.noteLinkExample ??= written.slice(0, 80);
   };
-  const inline = (text: string): string =>
-    text
-      .replace(WIKILINK, (written, bang: string, inner: string) => {
-        const target = inner.split("|")[0].trim();
-        const ext = target.slice(target.lastIndexOf(".") + 1).toLowerCase();
-        if (bang && target.includes(".") && IMAGE_EXT.has(ext)) {
-          return `![](<${EMBED_SCHEME}${encodeURIComponent(target)}>)`;
-        }
-        noteLink(written);
-        return escapeMarkdown(written);
-      })
-      .replace(LOCAL_LINK, (written, _label: string, rawTarget: string) => {
-        const target = rawTarget.replace(/^<|>$/g, "");
-        if (SCHEME.test(target) || target.startsWith("#")) return written;
-        noteLink(written);
-        return escapeMarkdown(written);
-      })
-      .replace(FOOTNOTE_REF, (written, id: string) => {
-        if (!definitions.has(id)) return written;
-        let n = numbers.get(id);
-        if (n === undefined) {
-          n = numbers.size + 1;
-          numbers.set(id, n);
-        }
-        return `${NOTE_OPEN}${n}${NOTE_CLOSE}`;
-      })
-      .replace(
-        HIGHLIGHT,
-        (_m, inner: string) => `${HIGHLIGHT_OPEN}${inner}${HIGHLIGHT_CLOSE}`,
-      )
-      .replace(INLINE_TAG, (written, _lead: string, tag: string) => {
-        const clean = tag.replace(/[/-]+$/, "");
-        if (/^[\p{N}_/-]+$/u.test(clean)) return written;
-        const key = clean.toLocaleLowerCase();
-        if (!tagKeys.has(key)) {
-          tagKeys.add(key);
-          result.tags.push(clean);
-        }
-        return written;
-      });
+  // Linear scans, in the order the regexes ran (`inline-scan.ts`).
+  const inline = (line: string): string => {
+    let text = replaceWikilinks(line, (written, bang, inner) => {
+      const target = inner.split("|")[0].trim();
+      const ext = target.slice(target.lastIndexOf(".") + 1).toLowerCase();
+      if (bang && target.includes(".") && IMAGE_EXT.has(ext)) {
+        return `![](<${EMBED_SCHEME}${encodeURIComponent(target)}>)`;
+      }
+      noteLink(written);
+      return escapeMarkdown(written);
+    });
+    text = replaceLocalLinks(text, (written, _label, rawTarget) => {
+      const target = rawTarget.replace(/^<|>$/g, "");
+      if (SCHEME.test(target) || target.startsWith("#")) return written;
+      noteLink(written);
+      return escapeMarkdown(written);
+    });
+    text = replaceFootnoteRefs(text, (written, id) => {
+      if (!definitions.has(id)) return written;
+      let n = numbers.get(id);
+      if (n === undefined) {
+        n = numbers.size + 1;
+        numbers.set(id, n);
+      }
+      return `${NOTE_OPEN}${n}${NOTE_CLOSE}`;
+    });
+    text = replaceHighlights(
+      text,
+      (_written, inner) => `${HIGHLIGHT_OPEN}${inner}${HIGHLIGHT_CLOSE}`,
+    );
+    return text.replace(INLINE_TAG, (written, _lead: string, tag: string) => {
+      const clean = tag.replace(/[/-]+$/, "");
+      if (/^[\p{N}_/-]+$/u.test(clean)) return written;
+      const key = clean.toLocaleLowerCase();
+      if (!tagKeys.has(key)) {
+        tagKeys.add(key);
+        result.tags.push(clean);
+      }
+      return written;
+    });
+  };
 
   const out: string[] = [];
   for (const { line, code } of kept) {
