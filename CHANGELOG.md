@@ -9,6 +9,12 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tests: two load-sensitive unit tests get 30 s timeouts
+
+- `fixtures.test.ts` (library-s and library-1k sizes, 6.9 s on CI) and
+  `purge-retention.test.ts` (dated backups after 14 days, 5.3 s) took
+  over the 5 s default on loaded CI runners.
+
 ### Comments: a click survives a highlight redraw (P4.10)
 
 #### Fixed

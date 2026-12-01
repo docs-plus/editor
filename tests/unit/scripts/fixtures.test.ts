@@ -343,6 +343,7 @@ describe("libraries", () => {
     );
   });
 
+  // CI runners under load took 6.9 s here, over the 5 s default.
   it("generates library-s and library-1k at their §3.2 sizes", () => {
     const sizes = (name: string) =>
       generateSet(findSet(name), tempDir(), createRng(DEFAULT_SEED)).library;
@@ -358,7 +359,7 @@ describe("libraries", () => {
       maxFolderDepth: 4,
       tags: 30,
     });
-  });
+  }, 30_000);
 
   it.skipIf(!FULL_SIZE)(
     "replays library-1k and library-10k at full size (FIXTURES_FULL_SIZE=1)",
