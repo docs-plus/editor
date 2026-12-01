@@ -9,7 +9,6 @@ import { EventEmitter } from "node:events";
 
 import {
   CLIENT_OUTDATED_REASON,
-  COMMENT_RETRY_TRIES,
   createShareSession,
   DOCUMENT_TOO_LARGE_REASON,
   RETRY_MAX_MS,
@@ -20,6 +19,7 @@ import {
 } from "@/lib/platform/web/share-doc-session";
 import { CLIENT_OUTDATED_REASON as GATE_REASON } from "@/lib/security/client-schema-gate";
 import type { ShareEndReason } from "@/lib/sharing/share-reasons";
+import { RETRYABLE_TRIES } from "@/lib/sync/retryable-refusals";
 
 const ID = "7f3a2c1e-9b4d-4e8f-a1b2-c3d4e5f6a7b8";
 const TOKENS = { role: "edit", token: "EDIT", viewToken: "VIEW" } as const;
@@ -283,7 +283,7 @@ describe("images (P4.4d-3)", () => {
   });
 });
 
-describe("comment refusals are transient (comments design §7.3–§7.4)", () => {
+describe("retryable refusals (update_overlap)", () => {
   type Timer = { run: () => void; ms: number };
   /** Closes with `reason`; returns the timer that close scheduled, if any. */
   const closeWith = (events: EventEmitter, timers: Timer[], reason: string) => {
@@ -293,45 +293,49 @@ describe("comment refusals are transient (comments design §7.3–§7.4)", () =>
   };
   const dials = (calls: string[]) =>
     calls.filter((call) => call.startsWith("connect")).length;
+  const reason = "update_overlap";
 
-  it.each(["comments_unresolved", "comment_rate"])(
-    "%s retries 2 s doubling to 30 s, five times across syncs, then pauses",
-    (reason) => {
-      const { share, events, calls, timers } = setup();
-      const delays: number[] = [];
-      for (let tries = 1; tries <= COMMENT_RETRY_TRIES; tries++) {
-        events.emit("synced", {});
-        const timer = closeWith(events, timers, reason);
-        expect(share.getConnection()).toMatchObject({
-          kind: "retrying",
-          reason,
-        });
-        delays.push(timer?.ms ?? -1);
-        timer?.run();
-      }
-      expect(delays).toEqual([2000, 4000, 8000, 16000, RETRY_MAX_MS]);
-      const before = dials(calls);
+  it("retries 2 s doubling to 30 s, five times across syncs, then pauses", () => {
+    const { share, events, calls, timers } = setup();
+    const delays: number[] = [];
+    for (let tries = 1; tries <= RETRYABLE_TRIES; tries++) {
       events.emit("synced", {});
-      // Paused: no timer, no dial of its own.
-      expect(closeWith(events, timers, reason)).toBeUndefined();
-      expect(share.getConnection()).toEqual({ kind: "paused", reason });
-      expect(dials(calls)).toBe(before);
-      share.retry();
-      expect(share.getConnection()).toEqual({ kind: "connecting" });
-      timers.at(-1)?.run();
-      expect(dials(calls)).toBe(before + 1);
-      // Retry starts the count over.
-      expect(closeWith(events, timers, reason)?.ms).toBe(2000);
-    },
-  );
+      const timer = closeWith(events, timers, reason);
+      expect(share.getConnection()).toMatchObject({ kind: "retrying", reason });
+      delays.push(timer?.ms ?? -1);
+      timer?.run();
+    }
+    expect(delays).toEqual([2000, 4000, 8000, 16000, RETRY_MAX_MS]);
+    const before = dials(calls);
+    events.emit("synced", {});
+    // Paused: no timer, no dial of its own.
+    expect(closeWith(events, timers, reason)).toBeUndefined();
+    expect(share.getConnection()).toEqual({ kind: "paused", reason });
+    expect(dials(calls)).toBe(before);
+    share.retry();
+    expect(share.getConnection()).toEqual({ kind: "connecting" });
+    timers.at(-1)?.run();
+    expect(dials(calls)).toBe(before + 1);
+    // Retry starts the count over.
+    expect(closeWith(events, timers, reason)?.ms).toBe(2000);
+  });
+
+  it("an honest client's one refusal is followed by a live sync", () => {
+    const { share, events, timers } = setup();
+    events.emit("synced", {});
+    closeWith(events, timers, reason)?.run();
+    events.emit("authenticated", { scope: "read-write" });
+    events.emit("synced", {});
+    expect(share.getConnection()).toEqual({ kind: "live", readOnly: false });
+  });
 
   it("a stable stretch clears the count", () => {
     const { share, events, timers } = setup();
     events.emit("synced", {});
-    closeWith(events, timers, "comments_unresolved")?.run();
+    closeWith(events, timers, reason)?.run();
     events.emit("synced", {});
     timers.at(-1)?.run(); // the stable stretch
-    closeWith(events, timers, "comments_unresolved");
+    closeWith(events, timers, reason);
     expect(share.getConnection()).toMatchObject({
       kind: "retrying",
       retryInMs: 2000,
@@ -344,4 +348,21 @@ describe("comment refusals are transient (comments design §7.3–§7.4)", () =>
     share.retry();
     expect(calls).toHaveLength(before);
   });
+
+  it.each(["comments_unresolved", "comment_rate"])(
+    "%s retries and pauses the same way (comments design §7.3–§7.4)",
+    (comment) => {
+      const { share, events, timers } = setup();
+      for (let tries = 1; tries <= RETRYABLE_TRIES; tries++) {
+        events.emit("synced", {});
+        closeWith(events, timers, comment)?.run();
+      }
+      events.emit("synced", {});
+      expect(closeWith(events, timers, comment)).toBeUndefined();
+      expect(share.getConnection()).toEqual({
+        kind: "paused",
+        reason: comment,
+      });
+    },
+  );
 });

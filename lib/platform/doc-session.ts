@@ -63,7 +63,8 @@ export type ReadOnlyReason =
   | "document_deleted"
   | "offline_budget"
   | "client_outdated"
-  | "schema_rejected";
+  | "schema_rejected"
+  | "update_overlap";
 
 /** The changing part of an open document. Replaced, never mutated, on change. */
 export type DocHandleState = {

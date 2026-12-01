@@ -1401,9 +1401,11 @@ describe("partly duplicate structs (§7.1, §7.3)", () => {
         expect(verdict(update, server, mode)).toBe(
           "schema_rejected:forged_overlap",
         );
-        expect(inspectUpdate(update, { document: server })?.names).toEqual([
-          "#overlap",
-        ]);
+        // The guard closes with the retryable `update_overlap`.
+        expect(inspectUpdate(update, { document: server })).toMatchObject({
+          names: [],
+          overlap: true,
+        });
       }
     });
 
@@ -1418,8 +1420,8 @@ describe("partly duplicate structs (§7.1, §7.3)", () => {
       document: server,
       allowedRoots: new Set(["default", "comments"]),
     });
-    // Refused as a name, whatever the allowlist's mode.
-    expect(found?.names).toEqual(["#overlap"]);
+    // Refused as an overlap (`update_overlap`), whatever the allowlist's mode.
+    expect(found).toMatchObject({ names: [], overlap: true });
   });
 
   it("passes an honest overlapping re-send", () => {
@@ -2296,7 +2298,7 @@ describe("seventh review: pending overlap and caps after apply (§7.3)", () => {
                 ? [pending, unchanged]
                 : [unchanged, pending];
             expect(await send(first)).toBe("applied");
-            expect(await send(second)).toBe("refused schema_rejected");
+            expect(await send(second)).toBe("refused update_overlap");
             expect(comments(server).get(key)).toEqual(value);
             expect(comments(fresh(server)).get(key)).toEqual(value);
             expect(comments(fresh(server)).toJSON()).toEqual(

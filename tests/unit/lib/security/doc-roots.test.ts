@@ -363,7 +363,7 @@ describe("DocumentGuard root allowlist modes", () => {
         document: server,
         allowedRoots: allowedRootsFor("doc"),
       }),
-    ).toMatchObject({ names: [], roots: null });
+    ).toMatchObject({ names: [], roots: null, overlap: false });
   });
 
   it("on fails closed when the root check throws", async () => {

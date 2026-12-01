@@ -6,8 +6,6 @@
 import { describe, expect, test } from "bun:test";
 
 import {
-  COMMENT_RETRY_CAP_MS,
-  COMMENT_RETRY_TRIES,
   HEALTHY,
   healthWarns,
   JOINING,
@@ -25,6 +23,8 @@ import {
   type SyncEvent,
   type SyncState,
   syncStateFromRemote,
+  TRANSIENT_RETRY_CAP_MS,
+  TRANSIENT_RETRY_TRIES,
   wantsConnection,
 } from "@/lib/sync/doc-sync-state";
 
@@ -598,19 +598,19 @@ describe("joining (#276 review)", () => {
   });
 });
 
-describe("comments_unresolved and comment_rate are transient (comments design §7.3–§7.4)", () => {
+describe("update_overlap is transient (the guard's overlap rule)", () => {
   const online: SyncState = { kind: "live", connection: "online", attempt: 0 };
   const run = (state: SyncState, ...events: SyncEvent[]) =>
     events.reduce(reduceSync, state);
   const refused = (reason: string): SyncEvent => ({ type: "REFUSED", reason });
 
-  test.each(["comments_unresolved", "comment_rate"])(
-    "%s pauses as comments_retry and retries on its own",
+  test.each(["update_overlap", "comments_unresolved", "comment_rate"])(
+    "%s pauses as transient and retries on its own",
     (reason) => {
       const paused = run(online, refused(reason));
       expect(paused).toEqual({
         kind: "paused",
-        reason: "comments_retry",
+        reason: "transient",
         attempt: 1,
       });
       expect(retriesOnItsOwn(paused)).toBe(true);
@@ -624,11 +624,11 @@ describe("comments_unresolved and comment_rate are transient (comments design §
   test("counts across syncs, stops after five tries, and Retry starts over", () => {
     let state: SyncState = online;
     // Each try: refused right after the sync that follows the backoff.
-    for (let tries = 1; tries <= COMMENT_RETRY_TRIES + 1; tries++) {
-      state = run(state, refused("comments_unresolved"));
-      expect(state).toMatchObject({ reason: "comments_retry", attempt: tries });
-      expect(retriesOnItsOwn(state)).toBe(tries <= COMMENT_RETRY_TRIES);
-      if (tries <= COMMENT_RETRY_TRIES)
+    for (let tries = 1; tries <= TRANSIENT_RETRY_TRIES + 1; tries++) {
+      state = run(state, refused("update_overlap"));
+      expect(state).toMatchObject({ reason: "transient", attempt: tries });
+      expect(retriesOnItsOwn(state)).toBe(tries <= TRANSIENT_RETRY_TRIES);
+      if (tries <= TRANSIENT_RETRY_TRIES)
         state = run(
           state,
           { type: "BACKOFF_TICK" },
@@ -639,7 +639,7 @@ describe("comments_unresolved and comment_rate are transient (comments design §
     expect(run(state, { type: "BACKOFF_TICK" })).toBe(state);
     const retried = run(state, { type: "RETRY_NOW" });
     expect(retried).toEqual(connecting);
-    expect(run(retried, refused("comment_rate"))).toMatchObject({
+    expect(run(retried, refused("update_overlap"))).toMatchObject({
       attempt: 1,
     });
   });
@@ -647,7 +647,7 @@ describe("comments_unresolved and comment_rate are transient (comments design §
   test("a stable stretch clears the count; a socket drop keeps it", () => {
     const after = run(
       online,
-      refused("comments_unresolved"),
+      refused("update_overlap"),
       { type: "BACKOFF_TICK" },
       { type: "SYNCED", role: "edit" },
     );
@@ -655,10 +655,10 @@ describe("comments_unresolved and comment_rate are transient (comments design §
       kind: "live",
       connection: "online",
       attempt: 0,
-      commentTries: 1,
+      transientTries: 1,
     });
     expect(run(after, { type: "SOCKET_DOWN" })).toMatchObject({
-      commentTries: 1,
+      transientTries: 1,
     });
     expect(run(after, { type: "SYNC_STABLE" })).toEqual(online);
     expect(run(online, { type: "SYNC_STABLE" })).toBe(online);
@@ -667,16 +667,16 @@ describe("comments_unresolved and comment_rate are transient (comments design §
   test("backs off 2 s doubling to 30 s, under Throttle's 15 a minute", () => {
     const mid = () => 0.5;
     const delays = [1, 2, 3, 4, 5].map((attempt) =>
-      retryDelayFor({ kind: "paused", reason: "comments_retry", attempt }, mid),
+      retryDelayFor({ kind: "paused", reason: "transient", attempt }, mid),
     );
-    expect(delays).toEqual([2000, 4000, 8000, 16000, COMMENT_RETRY_CAP_MS]);
+    expect(delays).toEqual([2000, 4000, 8000, 16000, TRANSIENT_RETRY_CAP_MS]);
     // Even at the shortest jitter, five tries take 30 s: six dials in
     // half a minute.
     const fastest = [1, 2, 3, 4, 5].reduce(
       (sum, attempt) =>
         sum +
         retryDelayFor(
-          { kind: "paused", reason: "comments_retry", attempt },
+          { kind: "paused", reason: "transient", attempt },
           () => 0,
         ),
       0,
@@ -688,7 +688,7 @@ describe("comments_unresolved and comment_rate are transient (comments design §
   });
 });
 
-describe("comment retry count across other refusals and SYNC_STABLE (review)", () => {
+describe("transient retry count across other refusals and SYNC_STABLE", () => {
   const online: SyncState = { kind: "live", connection: "online", attempt: 0 };
   const run = (state: SyncState, ...events: SyncEvent[]) =>
     events.reduce(reduceSync, state);
@@ -698,20 +698,20 @@ describe("comment retry count across other refusals and SYNC_STABLE (review)", (
     { type: "SYNCED", role: "edit" },
   ];
 
-  test("alternating busy and comment refusals still reach the cap", () => {
+  test("alternating busy and transient refusals still reach the cap", () => {
     let state: SyncState = online;
-    for (let tries = 1; tries <= COMMENT_RETRY_TRIES; tries++) {
-      state = run(state, refused("comment_rate"));
-      expect(state).toMatchObject({ reason: "comments_retry", attempt: tries });
+    for (let tries = 1; tries <= TRANSIENT_RETRY_TRIES; tries++) {
+      state = run(state, refused("update_overlap"));
+      expect(state).toMatchObject({ reason: "transient", attempt: tries });
       // A busy refusal in between keeps the count.
       state = run(state, ...resync, refused("rate_limited"));
-      expect(state).toMatchObject({ reason: "busy", commentTries: tries });
+      expect(state).toMatchObject({ reason: "busy", transientTries: tries });
       state = run(state, ...resync);
     }
-    state = run(state, refused("comments_unresolved"));
+    state = run(state, refused("update_overlap"));
     expect(state).toMatchObject({
-      reason: "comments_retry",
-      attempt: COMMENT_RETRY_TRIES + 1,
+      reason: "transient",
+      attempt: TRANSIENT_RETRY_TRIES + 1,
     });
     expect(retriesOnItsOwn(state)).toBe(false);
   });
@@ -719,10 +719,10 @@ describe("comment retry count across other refusals and SYNC_STABLE (review)", (
   test("without SYNC_STABLE the count only clears on Retry (P4.4b sends it)", () => {
     // TODO(P4.4b): the driver sends SYNC_STABLE after SYNC_STABLE_MS synced.
     expect(SYNC_STABLE_MS).toBe(30_000);
-    const after = run(online, refused("comments_unresolved"), ...resync);
+    const after = run(online, refused("update_overlap"), ...resync);
     // Many quiet syncs later, the count is still there…
     const later = run(after, ...resync, ...resync);
-    expect(later).toMatchObject({ commentTries: 1 });
+    expect(later).toMatchObject({ transientTries: 1 });
     // …until the stable stretch is reported.
     expect(run(later, { type: "SYNC_STABLE" })).toEqual(online);
   });
