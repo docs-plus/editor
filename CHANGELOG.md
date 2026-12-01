@@ -23,6 +23,7 @@ since the previous tag.
   portrait gets the phone bar; `text-scale-measure.spec.ts` records the
   OS text scale and 200% zoom measurements. Android's `text-scale` meta
   stays out of v1: the touch row overflows at 130% (768 px) and at 200%.
+
 ### Phones M22: touch organise (dark)
 
 #### Added
@@ -42,6 +43,7 @@ since the previous tag.
 
   Editor chunk group +51 B gz with the flag off, +922 B with it on
   (ledger raised by 922 B, so turning it on never trips the fence).
+
 ### Desktop signing: Windows in two passes (P3.2)
 
 #### Changed
@@ -81,6 +83,7 @@ since the previous tag.
 
 **Deploy:** none for the web app. A signed Windows release asks for one
 more approval (`sign-installer`), after the installer builds.
+
 ### Web library backups: the zip archive module (W7), dark
 
 #### Added
@@ -119,6 +122,7 @@ Nothing imports it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`).
 Editor chunk +0 B.
 
 **Deploy:** none (one new dependency, installed from the lockfile).
+
 ### Presence for shared documents (P4.7), landing dark
 
 #### Added
@@ -156,6 +160,7 @@ Editor chunk +0 B.
 **Deploy:** none (`NEXT_PUBLIC_PRESENCE` stays unset). The awareness check
 ships with Hocus on deploy; watch `ws_awareness_foreign_client` in the
 abuse log for a day.
+
 ### Live shares keep to their schema floor (P4.6)
 
 #### Added
@@ -204,6 +209,7 @@ abuse log for a day.
   (`https://tiny.docs.plus`) to `HOCUS_SHARE_ORIGINS` (the page reads
   `/api/info` and images across origins), and route
   `ws.tiny.docs.plus/api/*` to Hocus.
+
 ### Desktop: Version History… in the File and ⋯ menus
 
 #### Added
@@ -312,6 +318,7 @@ abuse log for a day.
 
 **Deploy:** none (desktop only). Libraries move to format 3 on the next
 desktop build's first open, after the usual pre-migration copy.
+
 ### Desktop: reset every document's own width
 
 #### Added
@@ -378,6 +385,7 @@ desktop build's first open, after the usual pre-migration copy.
   the previous look (`classic`) keep today's fonts. First load and the
   editor chunk group are unchanged; the page-text stylesheet, which loads
   with the editor, grows 254 B gz.
+
 ### Library lists test: pinned clock for "groups by date"
 
 - **Tests:** `library-lists.spec.ts` "groups by date" pins the page's
