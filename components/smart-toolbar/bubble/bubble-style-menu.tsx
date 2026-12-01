@@ -1,6 +1,5 @@
 "use client";
 
-import { DirectionProvider } from "@base-ui/react/direction-provider";
 import type { Editor } from "@tiptap/react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
@@ -163,17 +162,8 @@ export function BubbleStyleMenu({
 }) {
   const menu = useBubbleMenuFocus(editor);
   const openMenu = useMenuGate(menu.onOpenChange);
-  // Base UI reads the direction from context, not from the page: the
-  // submenu opens on the inline-end arrow (← in RTL, spec §7.10).
-  const [direction, setDirection] = useState<"ltr" | "rtl">("ltr");
-  const onOpenChange: typeof openMenu = (next, details) => {
-    if (next) {
-      setDirection(
-        getComputedStyle(editor.view.dom).direction === "rtl" ? "rtl" : "ltr",
-      );
-    }
-    openMenu(next, details);
-  };
+  // The shared menu root sets Base UI's direction from the trigger, so
+  // the submenu opens on the inline-end arrow (← in RTL, spec §7.10).
   const wordRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const wordWidth = useFaceWordWidth(wordRef);
@@ -183,54 +173,52 @@ export function BubbleStyleMenu({
   const turnInto = t("menus.bubble.turnInto", "Turn into");
   const iconOnly = wordWidth !== null && wordWidth + FACE_CHROME > FACE_MAX;
   return (
-    <DirectionProvider direction={direction}>
-      <DropdownMenu open={menu.open} onOpenChange={onOpenChange}>
-        <DropdownMenuTrigger
-          ref={triggerRef}
-          render={
-            <ToolbarButton
-              type="button"
-              aria-haspopup="menu"
-              tooltip={turnInto}
-              size="sm"
-              className="st-bubble-style"
-              data-face={face}
-              style={{ minWidth: FACE_MIN }}
-              onPointerEnter={prefetchMenuBodies}
-              onFocus={prefetchMenuBodies}
-            />
-          }
+    <DropdownMenu open={menu.open} onOpenChange={openMenu}>
+      <DropdownMenuTrigger
+        ref={triggerRef}
+        render={
+          <ToolbarButton
+            type="button"
+            aria-haspopup="menu"
+            tooltip={turnInto}
+            size="sm"
+            className="st-bubble-style"
+            data-face={face}
+            style={{ minWidth: FACE_MIN }}
+            onPointerEnter={prefetchMenuBodies}
+            onFocus={prefetchMenuBodies}
+          />
+        }
+      >
+        <span className="sr-only">{`${turnInto} `}</span>
+        {iconOnly ? <FaceIcon face={face} /> : null}
+        <span
+          ref={wordRef}
+          className="st-bubble-style-word"
+          hidden={iconOnly}
+          style={wordWidth === null ? undefined : { width: wordWidth }}
         >
-          <span className="sr-only">{`${turnInto} `}</span>
-          {iconOnly ? <FaceIcon face={face} /> : null}
-          <span
-            ref={wordRef}
-            className="st-bubble-style-word"
-            hidden={iconOnly}
-            style={wordWidth === null ? undefined : { width: wordWidth }}
-          >
-            {word}
-          </span>
-          {iconOnly || name !== word ? (
-            <span className="sr-only">{name}</span>
-          ) : null}
-          <ChevronDownIcon className="size-3 opacity-60" aria-hidden="true" />
-        </DropdownMenuTrigger>
-        <Content
-          finalFocus={menu.finalFocus}
-          label={turnInto}
-          side={placement}
-          // With no room away from the text Base UI flips the menu toward
-          // it: then it goes past the selection's lines, never over them,
-          // capped to the room left (spec §10.4, as the colour menu does).
-          sideOffset={(data) =>
-            MENU_GAP +
-            clearOfSelection(editor, triggerRef.current, data, MENU_GAP)[1]
-          }
-        >
-          <TurnIntoMenuItems editor={editor} onPicked={menu.markPicked} />
-        </Content>
-      </DropdownMenu>
-    </DirectionProvider>
+          {word}
+        </span>
+        {iconOnly || name !== word ? (
+          <span className="sr-only">{name}</span>
+        ) : null}
+        <ChevronDownIcon className="size-3 opacity-60" aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <Content
+        finalFocus={menu.finalFocus}
+        label={turnInto}
+        side={placement}
+        // With no room away from the text Base UI flips the menu toward
+        // it: then it goes past the selection's lines, never over them,
+        // capped to the room left (spec §10.4, as the colour menu does).
+        sideOffset={(data) =>
+          MENU_GAP +
+          clearOfSelection(editor, triggerRef.current, data, MENU_GAP)[1]
+        }
+      >
+        <TurnIntoMenuItems editor={editor} onPicked={menu.markPicked} />
+      </Content>
+    </DropdownMenu>
   );
 }

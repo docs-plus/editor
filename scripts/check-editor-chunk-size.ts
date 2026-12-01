@@ -324,8 +324,14 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   field and dialog gate, repeated: importing `find-keys.ts` would split
  *   the group), and the filter field closing on the key (clean builds on
  *   fix/bubble-submenu-chevron at 4825735: +23,336 → +23,481 B).
+ * - RTL submenus (`fix/rtl-submenu-direction`): +201 B. The shared menu
+ *   root (`dropdown-menu-trigger.tsx`, eager) wraps Base UI's
+ *   `DirectionProvider`, set from the trigger's direction as the menu
+ *   opens (or the page's when opened from code); the bubble's own
+ *   provider, which was lazy, goes (clean builds on
+ *   fix/bubble-submenu-chevron at 4825735: +23,336 → +23,537 B).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 11_060;
+export const EDITOR_CHUNK_LEDGER_BYTES = 11_261;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

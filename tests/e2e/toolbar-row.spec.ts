@@ -1239,19 +1239,36 @@ test.describe("screenshots", () => {
   }
 });
 
-test.describe("submenu chevrons (bubble design §17, decision 7)", () => {
-  /**
-   * Opens ⋯ › Appearance and returns where the submenu opened (physically,
-   * from the boxes) and where the trigger's chevron points.
-   */
-  async function appearanceSides(page: Page) {
+test.describe("submenus follow the direction (bubble design §17, decision 7)", () => {
+  type Dir = "ltr" | "rtl";
+
+  /** The page in `dir`, or LTR with only the toolbar in a `dir="rtl"` block. */
+  async function openIn(page: Page, dir: Dir | "toolbar-rtl", width = 1400) {
+    await page.setViewportSize({ width, height: 800 });
+    await openDoc(page);
+    await page.evaluate((value) => {
+      if (value === "toolbar-rtl") {
+        document.querySelector('[role="toolbar"]')?.setAttribute("dir", "rtl");
+      } else document.documentElement.setAttribute("dir", value);
+    }, dir);
+    await caretIn(page, "Plain");
     await toolbarButton(page, "More formatting").click();
     const more = page.getByRole("menu", { name: "More formatting" });
     await expect(more).toBeVisible();
     const trigger = more.getByRole("menuitem", { name: "Appearance" });
     await trigger.focus();
-    await page.keyboard.press("Enter");
-    const submenu = page.getByRole("menu").filter({ hasText: "System" });
+    return { more, trigger };
+  }
+
+  const appearanceMenu = (page: Page) =>
+    page.getByRole("menu").filter({ hasText: "System" });
+
+  /**
+   * Where the open Appearance submenu sits (physically, from the boxes)
+   * and where its trigger's chevron points.
+   */
+  async function sides(page: Page, more: Locator, trigger: Locator) {
+    const submenu = appearanceMenu(page);
     await expect(submenu).toBeVisible();
     await submenu.evaluate((el) =>
       Promise.all(el.getAnimations().map((a) => a.finished)),
@@ -1261,42 +1278,80 @@ test.describe("submenu chevrons (bubble design §17, decision 7)", () => {
       submenu.boundingBox(),
     ]);
     if (!menuBox || !popupBox) throw new Error("menus not laid out");
-    const opened =
-      popupBox.x + popupBox.width / 2 < menuBox.x + menuBox.width / 2
-        ? "left"
-        : "right";
     const chevron = trigger.locator("svg[data-submenu-side]");
     // A chevron turned half a turn (Tailwind's `rotate`) points left.
     const rotate = await chevron.evaluate(
       (svg) => getComputedStyle(svg).rotate,
     );
     return {
-      opened,
+      opened:
+        popupBox.x + popupBox.width / 2 < menuBox.x + menuBox.width / 2
+          ? "left"
+          : "right",
       chevron: await chevron.getAttribute("data-submenu-side"),
       pointsLeft: rotate === "180deg",
     };
   }
 
+  // Inline end first; at 900 px ⋯ sits by the window edge on the inline-end
+  // side, so the submenu flips to the inline start.
+  const EXPECTED: Record<Dir, Record<number, "left" | "right">> = {
+    ltr: { 1400: "right", 900: "left" },
+    rtl: { 1400: "left", 900: "right" },
+  };
   for (const dir of ["ltr", "rtl"] as const) {
-    // 900 px puts ⋯ near the window's right edge: in LTR the submenu flips.
     for (const width of [1400, 900]) {
-      test(`${dir} at ${width} px: the chevron points where Appearance opens`, async ({
+      test(`${dir} at ${width} px: Appearance opens ${EXPECTED[dir][width]}, and its chevron points there`, async ({
         page,
       }) => {
-        await page.setViewportSize({ width, height: 800 });
-        await openDoc(page);
-        await page.evaluate(
-          (value) => document.documentElement.setAttribute("dir", value),
-          dir,
-        );
-        await caretIn(page, "Plain");
-        const sides = await appearanceSides(page);
-        if (dir === "ltr") {
-          expect(sides.opened).toBe(width === 900 ? "left" : "right");
-        }
-        expect(sides.chevron).toBe(sides.opened);
-        expect(sides.pointsLeft).toBe(sides.opened === "left");
+        const { more, trigger } = await openIn(page, dir, width);
+        await page.keyboard.press("Enter");
+        const found = await sides(page, more, trigger);
+        expect(found.opened).toBe(EXPECTED[dir][width]);
+        expect(found.chevron).toBe(found.opened);
+        expect(found.pointsLeft).toBe(found.opened === "left");
       });
     }
   }
+
+  for (const dir of ["ltr", "rtl"] as const) {
+    const [open, close] =
+      dir === "rtl" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
+    test(`${dir}: ${open} opens a submenu and ${close} closes it`, async ({
+      page,
+    }) => {
+      const { trigger } = await openIn(page, dir);
+      // The closed chevron already points at the inline end.
+      await expect(trigger.locator("svg[data-submenu-side]")).toHaveAttribute(
+        "data-submenu-side",
+        dir === "rtl" ? "left" : "right",
+      );
+      // The wrong way does nothing.
+      await page.keyboard.press(close);
+      await expect(appearanceMenu(page)).toHaveCount(0);
+      await page.keyboard.press(open);
+      const submenu = appearanceMenu(page);
+      await expect(submenu).toBeVisible();
+      await expect(submenu).toHaveAttribute("dir", dir);
+      await expect
+        .poll(() =>
+          submenu.evaluate((el) => el.contains(document.activeElement)),
+        )
+        .toBe(true);
+      await page.keyboard.press(close);
+      await expect(submenu).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+    });
+  }
+
+  test("a dir=rtl block around the trigger turns its menus right to left in an LTR page", async ({
+    page,
+  }) => {
+    const { more, trigger } = await openIn(page, "toolbar-rtl");
+    await expect(more).toHaveAttribute("dir", "rtl");
+    await page.keyboard.press("ArrowLeft");
+    const found = await sides(page, more, trigger);
+    expect(found.opened).toBe("left");
+    expect(found.chevron).toBe("left");
+  });
 });
