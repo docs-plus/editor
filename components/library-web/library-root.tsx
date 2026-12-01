@@ -173,8 +173,19 @@ type Library = {
    * Null until its lazy chunk (the editor's media kit) arrives: the
    * sidebar never waits for editor code.
    */
-  images: ImageStoreHost | null;
+  images: ImageStoreHost | null | "failed";
 };
+
+type ImagesModule =
+  typeof import("@/lib/platform/web/library/web-library-images");
+let imagesHost: Promise<ImagesModule> | null = null;
+
+/** The images host's lazy chunk, loaded once; `retry` starts over. */
+function loadImagesHost(retry = false): Promise<ImagesModule> {
+  if (!imagesHost || retry)
+    imagesHost = import("@/lib/platform/web/library/web-library-images");
+  return imagesHost;
+}
 
 /** Image GC waits this long for an idle moment in browsers without `requestIdleCallback`. */
 const GC_IDLE_FALLBACK_MS = 10_000;
@@ -298,13 +309,23 @@ function useLibraryConnection() {
         else {
           setLibrary({ db, session, index: opened, images: null });
           // With the editor's chunk, which needs the same media kit.
-          void import("@/lib/platform/web/library/web-library-images").then(
-            ({ createWebLibraryImages }) => {
-              if (cancelled) return;
-              const images = createWebLibraryImages(blobs);
-              setLibrary((current) => current && { ...current, images });
-            },
-          );
+          // With the editor's chunk, which needs the same media kit; a
+          // failed load is retried once, then asks for a reload.
+          loadImagesHost()
+            .catch(() => loadImagesHost(true))
+            .then(
+              ({ createWebLibraryImages }) => {
+                if (cancelled) return;
+                const images = createWebLibraryImages(blobs);
+                setLibrary((current) => current && { ...current, images });
+              },
+              () => {
+                if (cancelled) return;
+                setLibrary(
+                  (current) => current && { ...current, images: "failed" },
+                );
+              },
+            );
         }
       })
       .catch(() => {
@@ -339,6 +360,7 @@ export function LibraryRoot() {
   // The editor chunk starts loading at once, as the sandbox does.
   useEffect(() => {
     void import("@/components/document-editor/document-editor");
+    void loadImagesHost().catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -665,7 +687,7 @@ const OpenDocument = memo(function OpenDocument({
   trashedTitle,
 }: {
   session: WebDocSession;
-  images: ImageStoreHost | null;
+  images: ImageStoreHost | null | "failed";
   docId: string;
   readOnly: boolean;
   /** Set while the document is in Trash: readable, not editable (UX §5.3). */
@@ -691,6 +713,7 @@ const OpenDocument = memo(function OpenDocument({
     document.querySelector<HTMLElement>(".lw-doc .ProseMirror")?.focus();
   }, []);
 
+  if (images === "failed") return <LibraryProblem kind="editor_unavailable" />;
   if (state?.error) {
     return (
       <LibraryProblem

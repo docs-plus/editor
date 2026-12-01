@@ -19,7 +19,7 @@ since the previous tag.
   each document's references are recounted whenever its state is
   stored. Unused images are collected once a day by one tab (the
   maintenance lock), and purging a document from Trash drops its
-  references. Library chunk +4,233 B gz (ledger line); the sandbox and
+  references. Library chunk +4,377 B gz (ledger line); the sandbox and
   the editor chunk are unchanged.
 
 **Deploy:** none.

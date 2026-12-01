@@ -55,6 +55,7 @@ import {
 import {
   type LocalSessionOptions,
   RELEASE_DELAY_MS,
+  runStoredStep,
 } from "@/lib/platform/local-session";
 
 import {
@@ -293,17 +294,6 @@ export function rescueDiff(doc: Y.Doc, loaded: LoadedDoc): Uint8Array | null {
     return changed ? diff : null;
   } finally {
     stored.destroy();
-  }
-}
-
-/** Runs an `onStoredState` step; a failure waits for the next stored state. */
-async function runStoredStep(
-  step: (() => Promise<void> | void) | undefined,
-): Promise<void> {
-  try {
-    await step?.();
-  } catch {
-    // The next stored state recounts again.
   }
 }
 

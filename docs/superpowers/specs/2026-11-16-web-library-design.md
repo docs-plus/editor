@@ -646,10 +646,10 @@ Documents/<folder path>/<clean title>-<short id>.md        (front matter: tags, 
 
 **As built (W11 wiring, 2026-12-01),** dark with the rest of the library:
 - `LibraryRoot` opens `IdbBlobStore` (W11) over the tab's connection and wraps it in `withPendingRefs`; the web session's new `onStoredState` hook (the one `local-session` has) gets `recountStoredStates`, so references follow each stored state at open and at compaction, in the writer tab only (mirrors never recount).
-- The editor gets `createWebLibraryImages`, loaded lazily with the editor's media kit: the sidebar never waits for editor code, and the editor shows its skeleton until the host is in.
+- The editor gets `createWebLibraryImages`, loaded lazily with the editor's media kit: the sidebar never waits for editor code, and the editor shows its skeleton until the host is in. The host's chunk starts loading at mount beside the editor's; a failed load is retried once, then the document says the editor couldn't load, with Reload.
 - The daily image GC (`gcIfDue`) runs on idle under the maintenance lock (`withMaintenance`), so one tab runs it and never without Web Locks (§4.3).
 - `IdbDocumentIndex.purgeTrash` reports purged documents (`onPurged`), and the root recounts each with no references.
-- Library group with the library on: 100,976 B gz (+4,233 B, ledger line). `library_deleted` is wired when T19's #283 lands.
+- Library group with the library on: 101,120 B gz (+4,377 B, ledger line). `library_deleted` is wired when T19's #283 lands.
 
 ## 8. Sharing from the web (the Live milestone, in the combined v1, D6)
 
