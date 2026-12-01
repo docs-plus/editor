@@ -5,7 +5,10 @@
  */
 import { describe, expect, it } from "bun:test";
 
-import { shareReportHref } from "@/components/share/share-report";
+import {
+  shareReportFallbackProps,
+  shareReportHref,
+} from "@/components/share/share-report";
 import {
   SHARE_ENDED_COPY,
   SHARE_REFUSED_COPY,
@@ -40,6 +43,17 @@ describe("Report email fallback", () => {
 
   it("points at the privacy page's contact when no address is set", () => {
     expect(shareReportHref(ID, "")).toBe("/privacy");
+  });
+
+  it("opens the privacy page in a new tab, so the live view keeps its link", () => {
+    expect(shareReportFallbackProps(ID, "")).toEqual({
+      href: "/privacy",
+      target: "_blank",
+      rel: "noreferrer noopener",
+    });
+    expect(shareReportFallbackProps(ID, "a@b.test")).not.toHaveProperty(
+      "target",
+    );
   });
 });
 
