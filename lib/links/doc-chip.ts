@@ -25,11 +25,12 @@ import type { Editor } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { ySyncPluginKey } from "@tiptap/y-tiptap";
+import { ySyncPluginKey, yUndoPluginKey } from "@tiptap/y-tiptap";
 
 import { findTocAnchor } from "@/extensions/table-of-contents/table-of-contents-items";
 import { UNTITLED } from "@/lib/library/tree-rows";
 import { clampLabel, DOC_CHIP, DocChipNode } from "@/lib/links/doc-chip-node";
+import { parseDocLink } from "@/lib/links/doc-link";
 import { type LinkPresentation, presentationOf } from "@/lib/links/link-copy";
 import { svgFor } from "@/lib/links/link-icon";
 import type { LinkState } from "@/lib/links/resolve";
@@ -83,6 +84,11 @@ export interface DocChipDeps {
     href: string,
     pos: number,
   ): void;
+  /** Polite announcements for local actions only (§4.2a Announcements). */
+  announce?(
+    message: string,
+    options?: { pill?: string; action?: { label: string; run(): void } },
+  ): void;
   /** `NEXT_PUBLIC_DOC_CHIPS`: whether chips may be inserted (paste rule). */
   readonly insertEnabled: boolean;
 }
@@ -101,6 +107,76 @@ export interface DocChipHandle {
 }
 
 const chipKey = new PluginKey("docChip");
+
+/** Announcement copy for chips (§4.2a Announcements). */
+export const CHIP_COPY = {
+  pasted: (title: string) => `Pasted link to ${title}.`,
+  pastedFirst: "Pasted as a chip. ⌘Z keeps it as a link.",
+  keepAsLink: "Keep as Link",
+  deleted: (title: string) => `Deleted link to ${title}.`,
+  toChip: (title: string) => `Changed to chip: ${title}.`,
+  toLink: (title: string) => `Changed to text link: ${title}.`,
+  inTitle: "Chips can't go in the title.",
+  webAddress: "Web addresses insert as link text.",
+  otherHeading: "Headings in other documents insert as link text.",
+} as const;
+
+/** Cuts Yjs's undo capture, so what follows is its own undo step. */
+export function stopCapturing(editor: Editor): void {
+  const state = yUndoPluginKey.getState(editor.state) as
+    | { undoManager?: { stopCapturing(): void } }
+    | undefined;
+  state?.undoManager?.stopCapturing();
+}
+
+/** Whether `pos` is inside the document's title (its first block). */
+export function inTitle(editor: Editor, pos: number): boolean {
+  const first = editor.state.doc.firstChild;
+  return pos > 0 && pos < (first?.nodeSize ?? 0);
+}
+
+/**
+ * Inserts a chip for `href` (its label `label`) over the selection, then
+ * a space unless one follows, as one undo step (§4.2a Inserting). False
+ * in the title, or when the editor has no chips.
+ */
+export function insertDocChip(
+  editor: Editor,
+  href: string,
+  label: string,
+): boolean {
+  const { from, to } = editor.state.selection;
+  if (!editor.schema.nodes[DOC_CHIP] || inTitle(editor, from)) return false;
+  const next = editor.state.doc.resolve(to).nodeAfter;
+  const spaced = next?.isText && /^\s/.test(next.text ?? "");
+  stopCapturing(editor);
+  const ok = editor
+    .chain()
+    .focus()
+    .insertContentAt({ from, to }, [
+      { type: DOC_CHIP, attrs: { href, label: clampLabel(label) } },
+      ...(spaced ? [] : [{ type: "text", text: " " }]),
+    ])
+    .run();
+  stopCapturing(editor);
+  return ok;
+}
+
+/** The one document link a paste holds (an `<a href>` alone), if any. */
+function lonePastedLink(slice: {
+  content: { childCount: number; firstChild: PMNode | null };
+}): {
+  href: string;
+} | null {
+  let node = slice.content.childCount === 1 ? slice.content.firstChild : null;
+  // A paragraph holding only the link.
+  if (node && !node.isText && node.childCount === 1) node = node.firstChild;
+  if (!node?.isText) return null;
+  const mark = node.marks.find((each) => each.type.name === "hyperlink");
+  const href = typeof mark?.attrs.href === "string" ? mark.attrs.href : "";
+  const link = parseDocLink(href);
+  return link?.kind === "doc" ? { href } : null;
+}
 
 function headingTextIn(editor: Editor, tocId: string): string | null {
   const anchor = findTocAnchor(editor.state.doc, tocId);
@@ -259,6 +335,74 @@ export function createDocChip(deps: DocChipDeps): DocChipHandle {
             };
           },
           props: {
+            // A lone document link pasted with a collapsed selection becomes
+            // a chip in two steps, so the first ⌘Z leaves a plain link (C5).
+            handlePaste(view, _event, slice) {
+              if (!deps.insertEnabled || !view.state.selection.empty)
+                return false;
+              const pasted = lonePastedLink(slice);
+              const at = view.state.selection.from;
+              if (!pasted || inTitle(editor, at)) return false;
+              const state = deps.resolve(pasted.href);
+              const title =
+                state?.state === "resolves" || state?.state === "in_trash"
+                  ? state.title || UNTITLED
+                  : "Document";
+              const link = view.state.schema.marks.hyperlink;
+              if (!link) return false;
+              stopCapturing(editor);
+              view.dispatch(
+                view.state.tr.replaceSelectionWith(
+                  view.state.schema.text(title, [
+                    link.create({ href: pasted.href }),
+                  ]),
+                  false,
+                ),
+              );
+              stopCapturing(editor);
+              const chip = view.state.schema.nodes[DOC_CHIP].create({
+                href: pasted.href,
+                label: clampLabel(title),
+              });
+              view.dispatch(
+                view.state.tr.replaceWith(at, at + title.length, chip),
+              );
+              stopCapturing(editor);
+              deps.announce?.(CHIP_COPY.pasted(title), {
+                pill: CHIP_COPY.pastedFirst,
+                action: {
+                  label: CHIP_COPY.keepAsLink,
+                  run: () => editor.commands.undo(),
+                },
+              });
+              return true;
+            },
+            // Backspace or Delete beside a chip removes it in one press, as
+            // one undo step, and says so (§4.2a Keys).
+            handleKeyDown(view, event) {
+              if (event.key !== "Backspace" && event.key !== "Delete")
+                return false;
+              const { selection } = view.state;
+              if (!selection.empty || event.isComposing) return false;
+              const { $from } = selection;
+              const node =
+                event.key === "Backspace" ? $from.nodeBefore : $from.nodeAfter;
+              if (node?.type.name !== DOC_CHIP) return false;
+              const from =
+                event.key === "Backspace"
+                  ? $from.pos - node.nodeSize
+                  : $from.pos;
+              const shown = chipDisplay(
+                deps.resolve(String(node.attrs.href ?? "")),
+                clampLabel(node.attrs.label),
+                (tocId) => headingTextIn(editor, tocId),
+              );
+              stopCapturing(editor);
+              view.dispatch(view.state.tr.delete(from, from + node.nodeSize));
+              stopCapturing(editor);
+              deps.announce?.(CHIP_COPY.deleted(shown.text));
+              return true;
+            },
             handleClickOn(view, _pos, node, nodePos, event, direct) {
               if (!direct || node.type.name !== DOC_CHIP) return false;
               const href = String(node.attrs.href ?? "");

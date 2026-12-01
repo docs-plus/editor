@@ -16,11 +16,18 @@ import {
   openPreviewHyperlink,
   openPreviewPopover,
 } from "@docs.plus/extension-hyperlink";
-import type { Editor } from "@tiptap/core";
+import { type Editor, getMarkRange } from "@tiptap/core";
 
 import { findTocAnchor } from "@/extensions/table-of-contents/table-of-contents-items";
 import type { ScrollBlock } from "@/lib/heading-navigation";
-import { createDocChip, type DocChipHandle } from "@/lib/links/doc-chip";
+import {
+  CHIP_COPY,
+  chipDisplay,
+  createDocChip,
+  type DocChipHandle,
+  insertDocChip,
+  stopCapturing,
+} from "@/lib/links/doc-chip";
 import { DOC_CHIP } from "@/lib/links/doc-chip-node";
 import { isOurScheme, isWebLink, parseDocLink } from "@/lib/links/doc-link";
 import { trackLinkGestures } from "@/lib/links/gestures";
@@ -134,12 +141,41 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
         resolve,
         follow,
         insertEnabled: deps.chips.insert,
+        announce: (message, options) => deps.announce(message, options),
         openCard: (editor, anchor, href, pos) => {
           const card = docLinkPreview(
             { editor, attrs: { href } as never },
             {
               resolve,
               follow,
+              convert: deps.chips?.insert
+                ? {
+                    label: "Turn into Link",
+                    run: () => {
+                      const node = editor.state.doc.nodeAt(pos);
+                      if (node?.type.name !== DOC_CHIP) return;
+                      const shown = chipDisplay(
+                        resolve(href),
+                        String(node.attrs.label ?? ""),
+                        () => null,
+                      );
+                      const mark = editor.schema.marks.hyperlink;
+                      if (!mark) return;
+                      stopCapturing(editor);
+                      editor.view.dispatch(
+                        editor.state.tr.replaceWith(
+                          pos,
+                          pos + node.nodeSize,
+                          editor.schema.text(shown.text, [
+                            mark.create({ href }),
+                          ]),
+                        ),
+                      );
+                      stopCapturing(editor);
+                      deps.announce(CHIP_COPY.toLink(shown.text));
+                    },
+                  }
+                : null,
               // A chip's Remove Link leaves its label as text (§4.2a).
               remove: () => {
                 const node = editor.state.doc.nodeAt(pos);
@@ -175,6 +211,34 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
     popovers: createLinkPopovers({
       resolve,
       follow: (href, newTab) => navigate(href, { newTab }),
+      // Turn into Chip on a document link's preview (§4.2a).
+      turnIntoChip: deps.chips?.insert
+        ? ({ editor, nodePos, attrs }) => {
+            const href = String(attrs.href ?? "");
+            // Whole documents and `here#` headings (v1); a heading in
+            // another document stays link text (§4.2a C4).
+            const link = parseDocLink(href);
+            if (!link || (link.kind === "doc" && link.tocId)) return null;
+            return {
+              label: "Turn into Chip",
+              run: () => {
+                const type = editor.schema.marks.hyperlink;
+                if (!type) return;
+                const range = getMarkRange(
+                  editor.state.doc.resolve(nodePos),
+                  type,
+                  { href },
+                );
+                if (!range) return;
+                const text = editor.state.doc.textBetween(range.from, range.to);
+                editor.commands.setTextSelection(range);
+                if (insertDocChip(editor, href, text)) {
+                  deps.announce(CHIP_COPY.toChip(text));
+                }
+              },
+            };
+          }
+        : undefined,
       // ⌘K lists documents and this document's headings (LK2).
       createHyperlink: (options) =>
         createLinkPicker(options, {
@@ -193,6 +257,7 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
           announce: (message, options) => deps.announce(message, options),
           hintSeen: deps.hintSeen,
           markHintSeen: deps.markHintSeen,
+          chips: deps.chips?.insert === true,
         }),
     }),
   });

@@ -151,7 +151,10 @@ export function createDesktopLinks(options: DesktopLinksOptions): DesktopLinks {
       announce(
         message,
         opts?.pill
-          ? { pill: opts.pill, action: { label: "OK", run: () => {} } }
+          ? {
+              pill: opts.pill,
+              action: opts.action ?? { label: "OK", run: () => {} },
+            }
           : undefined,
       ),
     getSource: currentSource,

@@ -30,6 +30,18 @@ export interface LinkPopoverDeps {
    */
   remove?(): void;
   /**
+   * Turn into Chip (a text link) or Turn into Link (a chip), §4.2a: shown
+   * when editable, before Remove Link. Null: not offered.
+   */
+  convert?: { readonly label: string; run(): void } | null;
+  /**
+   * Turn into Chip for the text link a preview opened on (chips 2), when
+   * the host inserts chips.
+   */
+  turnIntoChip?(
+    options: Pick<PreviewHyperlinkOptions, "editor" | "nodePos" | "attrs">,
+  ): { readonly label: string; run(): void } | null;
+  /**
    * The ⌘K popover (`createLinkPicker`, LK2) when the host has a library;
    * the package's own create popover otherwise.
    */
@@ -146,6 +158,15 @@ export function docLinkPreview(
       void copy(href).then(close, close);
     }),
   );
+  if (editor.isEditable && deps.convert) {
+    const { label, run } = deps.convert;
+    actions.append(
+      button(label, () => {
+        close();
+        run();
+      }),
+    );
+  }
   if (editor.isEditable) {
     actions.append(
       button("Remove Link", () => {
@@ -171,7 +192,10 @@ export function createLinkPopovers(deps: LinkPopoverDeps): Popovers {
   return {
     previewHyperlink: (options) =>
       isOurScheme(options.attrs.href ?? "")
-        ? docLinkPreview(options, deps)
+        ? docLinkPreview(options, {
+            ...deps,
+            convert: deps.turnIntoChip?.(options) ?? null,
+          })
         : previewHyperlinkPopover(options),
     editHyperlink: (options) => {
       const href = options.link.getAttribute("href") ?? "";

@@ -278,6 +278,8 @@ let hintShown = false;
 const purged: ReadonlySet<string> = new Set([KEY.purged]);
 
 const matrix = new URLSearchParams(location.search).get("matrix") === "1";
+const insertChips =
+  new URLSearchParams(location.search).get("insert-chips") === "1";
 const FIRST = matrix ? MATRIX : CONTENT["d-demo"];
 
 export function LinksHarness() {
@@ -312,7 +314,8 @@ export function LinksHarness() {
       openExternal: (href) => setExternal((list) => [...list, href]),
       announce: (message) => announce(message),
       onFollow: () => setFollows((n) => n + 1),
-      chips: { insert: true },
+      // `&insert-chips=1`: NEXT_PUBLIC_DOC_CHIPS on (chips always render).
+      chips: { insert: insertChips },
       // The first document link's one-time hint (LK2), once per page.
       hintSeen: () => hintShown,
       markHintSeen: () => {
