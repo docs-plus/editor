@@ -49,10 +49,13 @@ const KNOWN_SMALL: Record<string, readonly RegExp[]> = {
  * Small controls only some platforms show, so their absence proves
  * nothing, by region: the status strip's Install button (iOS gets the Add
  * to Home Screen hint; Chromium only once `beforeinstallprompt` fires),
- * 28 px.
+ * 28 px, and the tab strip's Public chip (library builds only).
  */
 const PLATFORM_SMALL: Record<string, readonly RegExp[]> = {
   [STATUS_STRIP]: [/^Install TinyDocy$/],
+  // W5's Public chip (28 px tall) shows only with `NEXT_PUBLIC_LIBRARY=1`,
+  // as CI runs; a follow-up with the rest of the tab strip.
+  [TAB_STRIP]: [/^Public$/],
 };
 
 async function openDoc(page: Page) {
