@@ -23,12 +23,14 @@ import { pseudoLocaleAsked } from "@/lib/i18n/pseudo-request";
 
 /**
  * Dev and CI only (languages design §3.12): `?lang=en-XA` or `?lang=ar-XB`
- * applies a pseudo-locale before the shell renders. The flag is checked
- * inline so a production build, where it is never set, drops the import.
+ * applies a pseudo-locale before the shell renders; a page that didn't ask
+ * loads nothing. The flag is checked inline so a production build, where
+ * it is never set, drops the import.
  */
 const pseudoLocale: Promise<unknown> | null =
   process.env.NEXT_PUBLIC_PSEUDO_LOCALES === "1" &&
-  typeof window !== "undefined"
+  typeof window !== "undefined" &&
+  pseudoLocaleAsked()
     ? import("@/lib/i18n/pseudo-boot").then((boot) => boot.bootPseudoLocale())
     : null;
 
