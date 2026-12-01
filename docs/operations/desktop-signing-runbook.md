@@ -8,11 +8,35 @@ signing section.
 
 ## What runs where
 
-`release-desktop.yml` builds the installers in `package`, with no secrets.
-Then `sign` signs them in the `desktop-release` environment, after the owner
-approves the run. `sign` checks out nothing and installs nothing of its own:
+`release-desktop.yml` builds the installers in `package` (macOS, Linux)
+and `package-windows`, with no secrets.
+Three signing jobs run in the `desktop-release` environment, each after the
+owner approves it:
+- `sign-mac`;
+- `sign-windows-app`;
+- `sign-installer`, which comes later, after `installer-windows` builds the
+  Windows installer with no secrets.
 
-- **macOS** uses only the runner's own tools:
+None of them checks out code or installs anything of its own.
+
+**What the signing jobs trust, and what they catch.** The build jobs
+(`package`, `package-windows`, `installer-windows`) are trusted builds: they
+install dependencies with `bun install --frozen-lockfile`, and a compromised
+dependency there could build a malicious app that then gets signed. The
+signing jobs don't defend against that; the lockfile, `bun audit`,
+`minimumReleaseAge` and the SBOM do. What the signing jobs do catch is a
+file swapped or added between a build and its signing (an overwritten
+artifact, or a later job tampering with it):
+- each Windows build reports the SHA-256 of what it hands on as a **job
+  output**, outside the artifact, and the next job recomputes it before
+  doing anything;
+- `sign-windows-app` also checks the harvest is exactly `elevate.exe` and
+  one uninstaller, matching their recorded hashes;
+- `sign-installer` also checks there is exactly one `*-<version>-setup.exe`.
+
+So a stray `payload.exe` is never signed with the publisher's certificate.
+
+- **macOS** (`sign-mac`) uses only the runner's own tools:
   1. It imports the Developer ID Application certificate into a temporary
      keychain and checks there is exactly one identity for `APPLE_TEAM_ID`.
      `security import` takes the `.p12` password only as a command-line
@@ -32,8 +56,35 @@ approves the run. `sign` checks out nothing and installs nothing of its own:
      hardened runtime, and `spctl` must report "Notarized Developer ID" for
      the app and accept the DMG.
   7. It deletes the keychain, even on failure.
-- **Windows** signs `*-setup.exe` with Azure Artifact Signing over OIDC,
-  using the runner's own `signtool`:
+- **Windows** signs in **two passes**, so the installer and everything it
+  installs are signed. electron-builder never runs in a job that can sign:
+  1. `package-windows` builds the unpacked app. A throwaway NSIS build on a
+     copy of it then *harvests* the two binaries NSIS adds and would sign
+     mid-build: `elevate.exe` and the uninstaller. electron-builder's sign
+     hook (`desktop/build/windows-sign-hook.mjs`) copies them out and
+     records their SHA-256. The job reports a hash over all of it as an
+     output.
+  2. `sign-windows-app` signs every `.exe` and `.dll` of the unpacked app
+     that isn't validly signed yet (`TinyDocy.exe` and Electron's DLLs;
+     Microsoft's own keep their signatures), plus the two harvested
+     binaries.
+  3. `installer-windows` (no secrets) builds the NSIS installer from that
+     signed folder with `--prepackaged`. NSIS makes `elevate.exe` and the
+     uninstaller again, byte-identical, since NSIS output doesn't depend on
+     the app payload (checked 2026-11-30). The sign hook swaps in the signed
+     copies, and refuses any file whose bytes differ from the harvest. The
+     job then installs the result and checks that every installed `.exe`
+     and `.dll`, the uninstaller included, is validly signed. It also
+     checks the fuses and licence notices. On unsigned runs (every dry run)
+     it builds once more from a changed copy of the app, discarded, to
+     prove on Windows that NSIS output doesn't depend on the payload.
+  4. `sign-installer` signs `*-setup.exe`.
+
+  Without Windows credentials, step 2 passes the app through unsigned,
+  step 4 is skipped, and the run says "windows: unsigned".
+
+  Both signing steps use Azure Artifact Signing over OIDC with the runner's
+  own `signtool`:
   1. **Before any credential exists**, it downloads Microsoft's signing
      client (the NuGet package `Microsoft.ArtifactSigning.Client`, which
      holds the signtool "dlib"). The version and SHA-256 are pinned in the
@@ -52,10 +103,13 @@ approves the run. `sign` checks out nothing and installs nothing of its own:
   Not `azure/artifact-signing-action`: it installs a PowerShell module and
   NuGet tools at run time, after the login, which the secrets-job rule
   forbids.
-- **Both:** it rewrites `sha512` and `size` in every `latest*.yml` and
-  `beta*.yml` for the re-signed files, and deletes their block maps, so
-  updaters download the signed files whole. Linux has nothing to sign: its
-  update manifests are signed with the feed (P3.3).
+- **Afterwards, in `release` (no secrets):**
+  - For every file in `latest*.yml` and `beta*.yml` whose bytes changed in
+    signing, it rewrites `sha512` and `size` and drops its block map, so
+    updaters download the signed files whole.
+  - Unchanged files (Linux, any dry run) stay exactly as built.
+  - Linux has nothing to sign: its update manifests are signed with the
+    feed (P3.3).
 
 **Credentials are all or nothing per OS:**
 
@@ -126,8 +180,8 @@ sign only after the environment's approval.
 - So the scoping rests on the environment allowing only tags `desktop-v*`,
   on the tag ruleset (only the owner creates those tags), and on the
   required approval.
-- Both `sign` legs hold `id-token: write`, because one matrix job has one
-  token. Only the Windows leg uses it.
+- Only the two Windows signing jobs hold `id-token: write`; `sign-mac` has
+  a read-only token.
 - Want the ref in the trust as well? Customise the repository's OIDC
   subject claim to include `ref` (`gh api -X PUT
   repos/docs-plus/editor/actions/oidc/customization/sub`), then match
@@ -152,8 +206,10 @@ allowlisted action, decided in its own PR.
 
 1. Run a dry run (Actions › Release desktop › Run workflow). It never signs,
    but it proves the build still passes.
-2. Push a `desktop-v…-beta.N` tag and approve both `sign` legs. The run
-   summary must say "mac: signed" and "windows: signed".
+2. Push a `desktop-v…-beta.N` tag. Approve `sign-mac` and
+   `sign-windows-app` (together), then `sign-installer` once
+   `installer-windows` has passed. The run summary must say "mac: signed"
+   and "windows: signed".
 3. Check one download per OS by hand (below), then follow the release
    runbook.
 
@@ -193,6 +249,9 @@ meets the P3.2 exit criterion.
 
 ```powershell
 Get-AuthenticodeSignature .\TinyDocy-<v>-setup.exe | Format-List Status, SignerCertificate, TimeStamperCertificate
+# after installing: every binary, the uninstaller included
+Get-ChildItem "$env:LOCALAPPDATA\Programs\TinyDocy" -Recurse -Include *.exe, *.dll |
+  Get-AuthenticodeSignature | Format-Table Status, Path
 ```
 
 `Status` is `Valid`, and the signer's CN is `WINDOWS_PUBLISHER_NAME`.
@@ -202,12 +261,16 @@ reputation is per file hash, so every release starts cold (brand design
 
 ## Known gaps
 
-- **Windows:** only the NSIS installer is signed. The installed
-  `TinyDocy.exe` and the uninstaller inside it aren't. The installer is what
-  SmartScreen, Defender's download check and the updater verify. Signing
-  the inner files needs a two-pass build: sign the unpacked app, then let
-  NSIS pack it. That's a P3.2 follow-up, wanted before Smart App Control
-  users (Windows 11) report blocks.
+- **Windows:** a release needs two approvals: `sign-mac` with
+  `sign-windows-app`, then `sign-installer` about 10 minutes later. That's
+  the price of signing the installed app, its uninstaller and
+  `elevate.exe` without electron-builder ever running next to the signing
+  credentials.
+- **Windows, NSIS determinism:** if a future NSIS or electron-builder
+  makes the second build's `elevate.exe` or uninstaller differ from the
+  harvest, `installer-windows` fails with "<file> differs from the
+  harvested build". Nothing unsigned ships. The fix is to find what made
+  the output vary.
 - **macOS:** the update zip exists once P3.3 adds the `zip` target; its app
   is stapled; the DMG's copy is notarized
   but not stapled inside the image, because Gatekeeper checks it online on

@@ -821,7 +821,8 @@ Each client gets a unique identity token (`load-client-{i}-{docId}`).
   adds its signing actions there by name), it runs no container or service
   containers, and its shell runs none of the listed installs (Bun, Node, pip,
   system package managers, `dotnet tool`, `nuget`, `Install-Module`, piped
-  `curl | sh`). Each pattern has a self-test.
+  `curl | sh`). It may fetch a file in one step only, checked against a
+  pinned SHA-256 in that step's env. Each pattern has a self-test.
 - **Desktop release:** `tests/unit/ci/release-desktop-workflow.test.ts` (Q12)
   checks that `desktop-v*` tags start only `release-desktop.yml` and web
   `v*` tags only `release.yml`, with a matcher for GitHub's tag filters; that
@@ -835,12 +836,25 @@ Each client gets a unique identity token (`load-client-{i}-{docId}`).
   `refs/heads/main`. For signing (P3.2) it covers:
   - the all-or-none credential rule, with each credential missing on its own;
   - every signing step running only for its OS and only with credentials;
+  - Windows in two passes: the unpacked app and the harvested NSIS
+    binaries signed before the no-secrets installer build, which swaps
+    them in through `desktop/build/windows-sign-hook.mjs`, installs the
+    result and checks every installed binary
+    (`tests/unit/desktop/shell/windows-sign-hook.test.ts` covers the hook:
+    harvest, swap, and refusing a changed or unknown file);
+  - only the Windows signing jobs holding an OIDC token, `sign-mac`
+    read-only;
+  - every Windows hand-over checked against a job-output hash: it runs the
+    input checks on sample folders, and a changed tree, a missing hash, an
+    extra or edited harvested binary, a changed installer, a second
+    executable or another version's installer each fail;
   - the Windows signing client fetched (pinned version and SHA-256,
     Microsoft Authenticode) before `azure/login`, the only Azure action;
   - the signer variables set only on tag runs;
   - the one entitlement;
-  - the update-manifest rewrite (sums, sizes, dropped block maps, an unknown
-    file failing);
+  - the update-manifest rewrite in `release`, only for files whose bytes
+    changed (sums, sizes, dropped block maps; unchanged files and their
+    block maps untouched; an unknown file failing);
   - on macOS only, the real signing script signing a tiny app inside a DMG
     ad hoc (about 15 s; skipped on Linux CI).
 

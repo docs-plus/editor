@@ -16,14 +16,21 @@ name: Release desktop
 # 2. `renderer` exports `out/` once on Linux (#103) with a sha256 manifest,
 #    and writes the SBOM from bun.lock (scripts/desktop-sbom.ts).
 # 3. `package` (macOS, Windows, Linux) checks the manifest, bundles the
-#    release flavor and builds the installers. No secrets.
-# 4. `sign` (macOS, Windows; tag runs only) runs in the `desktop-release`
-#    environment, which needs the owner's approval. It checks out nothing
-#    and installs nothing beyond the two allowlisted Azure actions: it signs
-#    and notarizes the files `package` built (P3.2,
+#    release flavor and builds the installers; on Windows the unpacked app,
+#    plus the two binaries NSIS adds, harvested from a throwaway NSIS
+#    build. No secrets.
+# 4. Signing, tag runs only, in the `desktop-release` environment (owner
+#    approval). The signing jobs check out nothing and install nothing; the
+#    only allowlisted action is azure/login (P3.2,
 #    docs/operations/desktop-signing-runbook.md). Credentials are all or
-#    none per OS: none passes the files on and the run says "unsigned",
+#    none per OS: none passes the files on and the run says "unsigned";
 #    some fails.
+#    - `sign-mac` signs, notarizes and staples the DMGs.
+#    - `sign-windows-app` signs the unpacked app's binaries, elevate.exe
+#      and the uninstaller.
+#    - `installer-windows` (no secrets, also on dry runs) packs them into
+#      the NSIS installer, installs it and checks it.
+#    - `sign-installer` signs the installer.
 # 5. `release` gathers the files, writes SHA256SUMS (hex, B3) and uploads
 #    them as one artifact, with a read-only token. The update feed (P3.3)
 #    publishes from it; scripts/desktop-web-release.ts turns it into
@@ -217,9 +224,6 @@ jobs:
           - os: macos-26
             label: mac
             targets: --mac dmg --arm64 --x64
-          - os: windows-latest
-            label: windows
-            targets: --win nsis --x64
           - os: ubuntu-24.04
             label: linux
             targets: --linux deb AppImage --x64
@@ -289,13 +293,12 @@ jobs:
       # enrolment) means unsigned: the updater offers Download update.
       - name: Bundle and stage (release)
         env:
-          TINYDOCY_UPDATE_PUBLISHER_NAME: ${{ needs.prepare.outputs.release == 'true' && matrix.label == 'windows' && vars.WINDOWS_PUBLISHER_NAME || '' }}
           TINYDOCY_UPDATE_MAC_TEAM_ID: ${{ needs.prepare.outputs.release == 'true' && matrix.label == 'mac' && vars.APPLE_TEAM_ID || '' }}
         run: bun desktop/build/build.ts --flavor release
 
       # The tag names the version; extraMetadata writes it into the app's
       # package.json, so app.getVersion() and the file names agree.
-      - name: Build the installers
+      - name: Build the packages
         working-directory: desktop/build
         env:
           TARGETS: ${{ matrix.targets }}
@@ -315,7 +318,6 @@ jobs:
           root=dist/desktop-release
           case "$RUNNER_OS" in
             macOS) apps="$root/mac-arm64/TinyDocy.app $root/mac/TinyDocy.app" ;;
-            Windows) apps="$root/win-unpacked/TinyDocy.exe" ;;
             Linux) apps="$root/linux-unpacked/tinydocy" ;;
           esac
           for app in $apps; do
@@ -330,15 +332,15 @@ jobs:
           path: |
             dist/desktop-release/*.dmg
             dist/desktop-release/*.zip
-            dist/desktop-release/*.exe
             dist/desktop-release/*.deb
             dist/desktop-release/*.AppImage
             dist/desktop-release/*.blockmap
             dist/desktop-release/latest*.yml
+            dist/desktop-release/beta*.yml
           retention-days: 14
           if-no-files-found: error
 
-      # `sign` checks out nothing, so it gets the entitlements from here.
+      # `sign-mac` checks out nothing, so it gets the entitlements from here.
       - name: Upload the entitlements
         if: matrix.label == 'mac'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -348,36 +350,184 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  sign:
-    name: Sign (${{ matrix.label }})
-    needs: [prepare, package]
-    if: needs.prepare.outputs.release == 'true'
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    # The owner approves every run of this environment, and its secrets
-    # exist only here. No checkout, no install: this job runs the runner's
-    # own tools (codesign, hdiutil, notarytool, stapler, spctl,
-    # Get-AuthenticodeSignature) and, on Windows, the two allowlisted Azure
-    # actions (workflow-permissions.test.ts) on the files `package` built.
-    #
-    # Credentials are all or nothing per OS (P3.2):
-    # - none: the files pass through and the run says "unsigned";
-    # - all: they are signed, verified, and the run says "signed";
-    # - some: the job fails and names what is missing.
-    environment: desktop-release
-    # id-token: Azure Artifact Signing over OIDC (azure/login), so no
-    # Windows secret is stored. The macOS leg shares the job's token.
+  # Windows on its own job (not a matrix leg), so its outputs are reliable:
+  # the hash of the files it hands to `sign-windows-app` travels as a job
+  # output, outside the artifact, and the signing job checks it before
+  # signing anything.
+  package-windows:
+    name: Package (Windows)
+    needs: [prepare, renderer]
+    runs-on: windows-latest
+    timeout-minutes: 45
     permissions:
       contents: read
-      id-token: write
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - os: macos-26
-            label: mac
-          - os: windows-latest
-            label: windows
+    outputs:
+      inputs-sha256: ${{ steps.inputs.outputs.sha256 }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .tool-versions
+          # Never restore Bun from the Actions cache, which other workflows
+          # on main write to: a release installs a fresh, verified binary.
+          no-cache: true
+
+      - name: Install
+        run: |
+          bun install --frozen-lockfile
+          (cd desktop/build && bun install --frozen-lockfile)
+
+      - name: Audit the packaging dependencies
+        working-directory: desktop/build
+        run: bun audit --audit-level=high
+
+      - name: Download out/
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-renderer
+          path: .
+
+      - name: Check the renderer manifest
+        env:
+          MANIFEST_SHA256: ${{ needs.renderer.outputs.manifest-sha256 }}
+        run: bun scripts/sha256-manifest.ts check out renderer.sha256 --expect "$MANIFEST_SHA256"
+
+      # Everything after install runs on Bun. Windows spawns look for
+      # node.exe, so a compiled stub sits beside the sh one (spike S3).
+      - name: Block Node.js
+        run: |
+          mkdir -p "$RUNNER_TEMP/no-node"
+          cat > "$RUNNER_TEMP/no-node/node" <<'EOF'
+          #!/bin/sh
+          echo "::error::node was called: $*" >&2
+          exit 1
+          EOF
+          chmod +x "$RUNNER_TEMP/no-node/node"
+          echo "$RUNNER_TEMP/no-node" >> "$GITHUB_PATH"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cat > "$RUNNER_TEMP/node-stub.ts" <<'EOF'
+          console.error(`::error::node was called: ${process.argv.slice(2).join(" ")}`);
+          process.exit(1);
+          EOF
+            bun build --compile "$RUNNER_TEMP/node-stub.ts" --outfile "$RUNNER_TEMP/no-node/node.exe"
+          fi
+
+      # The release flavor: no test hooks (SEC-006), the inspect fuse off.
+      # On tag runs the updater learns who signs its updates (P3.2, read by
+      # P3.3): Windows checks an update's publisher (the certificate's CN)
+      # and macOS updates only between builds of the same Team ID. Both are
+      # repository variables, so this job needs no secret, and `sign` fails
+      # unless it signs with exactly these. Empty (dry runs, or before
+      # enrolment) means unsigned: the updater offers Download update.
+      - name: Bundle and stage (release)
+        env:
+          TINYDOCY_UPDATE_PUBLISHER_NAME: ${{ needs.prepare.outputs.release == 'true' && vars.WINDOWS_PUBLISHER_NAME || '' }}
+        run: bun desktop/build/build.ts --flavor release
+
+      # The tag names the version; extraMetadata writes it into the app's
+      # package.json, so app.getVersion() and the file names agree.
+      - name: Build the unpacked app
+        working-directory: desktop/build
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          bun electron-builder --config electron-builder.yml --win --x64 --dir --publish never \
+            -c.extraMetadata.version="$VERSION" 2>&1 | tee "$RUNNER_TEMP/builder.log"
+          if grep -q "node was called" "$RUNNER_TEMP/builder.log"; then
+            echo "::error::electron-builder called node"
+            exit 1
+          fi
+          ls -la ../../dist/desktop-release
+
+      - name: Check the fuses and licence notices
+        run: |
+          bun desktop/build/check-fuses.ts dist/desktop-release/win-unpacked/TinyDocy.exe --inspect off
+          bun desktop/build/check-licenses.ts dist/desktop-release/win-unpacked/TinyDocy.exe
+
+      # NSIS makes two binaries of its own and would sign them mid-build:
+      # `elevate.exe` and the uninstaller. electron-builder never runs where
+      # the signing credentials are, so this throwaway NSIS build (on a copy
+      # of the app) hands them over through the sign hook. They're
+      # byte-identical in the real build later, which swaps in the signed
+      # copies (desktop/build/windows-sign-hook.mjs).
+      - name: Harvest the NSIS binaries
+        working-directory: desktop/build
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TINYDOCY_SIGN_HOOK: harvest
+          TINYDOCY_SIGN_HOOK_DIR: ${{ github.workspace }}/dist/desktop-sign-inputs/harvest
+        run: |
+          set -euo pipefail
+          inputs=../../dist/desktop-sign-inputs
+          mkdir -p "$inputs/app"
+          cp -R ../../dist/desktop-release/win-unpacked "$RUNNER_TEMP/harvest-app"
+          bun electron-builder --config electron-builder.yml --win nsis --x64 --publish never \
+            --prepackaged "$RUNNER_TEMP/harvest-app" \
+            -c.directories.output="$RUNNER_TEMP/harvest-out" \
+            -c.extraMetadata.version="$VERSION" \
+            -c.win.signtoolOptions.sign=./windows-sign-hook.mjs 2>&1 | tee "$RUNNER_TEMP/harvest.log"
+          if grep -q "node was called" "$RUNNER_TEMP/harvest.log"; then
+            echo "::error::electron-builder called node"
+            exit 1
+          fi
+          # Exactly elevate.exe and one uninstaller, listed with their hashes.
+          (cd "$TINYDOCY_SIGN_HOOK_DIR" && ls -1 -- *.exe) > "$RUNNER_TEMP/harvested.txt"
+          cat "$RUNNER_TEMP/harvested.txt" "$TINYDOCY_SIGN_HOOK_DIR/unsigned.sha256"
+          if [ "$(grep -c . "$RUNNER_TEMP/harvested.txt")" != 2 ] ||
+            ! grep -qx elevate.exe "$RUNNER_TEMP/harvested.txt" ||
+            ! grep -q '__uninstaller\.exe$' "$RUNNER_TEMP/harvested.txt"; then
+            echo "::error::the harvest must be elevate.exe and the uninstaller"
+            exit 1
+          fi
+          # The installer build reads only the app's package.json.
+          cp ../../dist/desktop-app/package.json "$inputs/app/"
+          mv ../../dist/desktop-release/win-unpacked "$inputs/win-unpacked"
+
+      # One hash over every file handed to the signing job (each file's
+      # SHA-256 by path, hashed again). `sign-windows-app` recomputes it
+      # with the same command before it signs anything.
+      - name: Hash the signing inputs
+        id: inputs
+        working-directory: dist/desktop-sign-inputs
+        run: |
+          set -euo pipefail
+          sha256=$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d " " -f 1)
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "Signing inputs: $sha256"
+
+      - name: Upload the unpacked app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-unpacked-windows
+          path: dist/desktop-sign-inputs/
+          retention-days: 14
+          if-no-files-found: error
+
+  # --- Signing (P3.2, docs/operations/desktop-signing-runbook.md). Each
+  # signing job runs in the `desktop-release` environment: the owner
+  # approves every run, and its secrets exist only there. None checks out
+  # code or installs anything: they run the runner's own tools on files the
+  # no-secrets jobs built. Credentials are all or nothing per OS:
+  # - none: the files pass through and the run says "unsigned";
+  # - all: they are signed, verified, and the run says "signed";
+  # - some: the job fails and names what is missing.
+  sign-mac:
+    name: Sign (macOS)
+    needs: [prepare, package]
+    if: needs.prepare.outputs.release == 'true'
+    runs-on: macos-26
+    timeout-minutes: 90
+    environment: desktop-release
+    permissions:
+      contents: read
     defaults:
       run:
         shell: bash
@@ -385,31 +535,22 @@ jobs:
       - name: Download the installers
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: desktop-build-${{ matrix.label }}
+          name: desktop-build-mac
           path: files
 
-      # macOS: a Developer ID Application certificate and an App Store
-      # Connect API key (environment secrets) and the Team ID (repository
-      # variable, also baked into the build). Windows: Azure Artifact
-      # Signing over OIDC (environment variables, no secret) and the
-      # publisher name (repository variable, also baked into the build).
+      # A Developer ID Application certificate and an App Store Connect API
+      # key (environment secrets), and the Team ID (repository variable,
+      # also baked into the build).
       - name: Find the signing credentials
         id: credentials
         env:
-          LABEL: ${{ matrix.label }}
+          LABEL: mac
           APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
-          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
-          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-          AZURE_CERTIFICATE_PROFILE: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
-          WINDOWS_PUBLISHER_NAME: ${{ vars.WINDOWS_PUBLISHER_NAME }}
         run: |
           set -euo pipefail
           case "$LABEL" in
@@ -437,7 +578,7 @@ jobs:
       # (keeping the DMG's layout), sign the DMG, notarize, staple, verify.
       - name: Import the signing certificate (macOS)
         id: keychain
-        if: matrix.label == 'mac' && steps.credentials.outputs.configured == 'true'
+        if: steps.credentials.outputs.configured == 'true'
         env:
           APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -481,7 +622,7 @@ jobs:
           printf '%s\n' "$identities"
 
       - name: Download the entitlements (macOS)
-        if: matrix.label == 'mac' && steps.credentials.outputs.configured == 'true'
+        if: steps.credentials.outputs.configured == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: desktop-entitlements
@@ -492,7 +633,7 @@ jobs:
       # then the app, all with the hardened runtime and a secure timestamp.
       # IDENTITY "-" (ad hoc, no timestamp) is for the unit test only.
       - name: Sign the apps and disk images (macOS)
-        if: matrix.label == 'mac' && steps.credentials.outputs.configured == 'true'
+        if: steps.credentials.outputs.configured == 'true'
         env:
           IDENTITY: ${{ steps.keychain.outputs.identity }}
           ENTITLEMENTS: ${{ runner.temp }}/entitlements/entitlements.mac.plist
@@ -538,7 +679,7 @@ jobs:
           done
 
       - name: Notarize and staple (macOS)
-        if: matrix.label == 'mac' && steps.credentials.outputs.configured == 'true'
+        if: steps.credentials.outputs.configured == 'true'
         env:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
@@ -573,7 +714,7 @@ jobs:
       # Electron's update zip (P3.3) holds the app too: rebuild it from the
       # signed, notarized app of the DMG for the same architecture.
       - name: Rebuild the update zips (macOS)
-        if: matrix.label == 'mac' && steps.credentials.outputs.configured == 'true'
+        if: steps.credentials.outputs.configured == 'true'
         env:
           WORK: ${{ runner.temp }}/zip
         run: |
@@ -600,7 +741,7 @@ jobs:
           done
 
       - name: Verify the signatures (macOS)
-        if: matrix.label == 'mac' && steps.credentials.outputs.configured == 'true'
+        if: steps.credentials.outputs.configured == 'true'
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           WORK: ${{ runner.temp }}/verify
@@ -633,6 +774,129 @@ jobs:
           KEYCHAIN: ${{ steps.keychain.outputs.keychain }}
         run: security delete-keychain "$KEYCHAIN"
 
+      - name: Record the signing state
+        env:
+          CONFIGURED: ${{ steps.credentials.outputs.configured }}
+        run: |
+          mkdir -p signing
+          if [ "$CONFIGURED" = true ]; then state=signed; else state=unsigned; fi
+          echo "mac: $state" > signing/mac.txt
+          echo "### mac: $state" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the signed installers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-release-mac
+          path: files/
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload the signing state
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signing-mac
+          path: signing/
+          retention-days: 14
+          if-no-files-found: error
+
+  # Windows, pass 1 of 2: sign every binary of the unpacked app that isn't
+  # validly signed yet (TinyDocy.exe and Electron's DLLs), plus the
+  # `elevate.exe` and uninstaller the harvest build made. `installer-windows`
+  # then packs exactly these files, so the installed app, its helper and
+  # its uninstaller are signed. id-token: Azure Artifact Signing over OIDC
+  # (azure/login), so no Windows secret is stored.
+  sign-windows-app:
+    name: Sign the app (Windows)
+    needs: [prepare, package-windows]
+    if: needs.prepare.outputs.release == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    environment: desktop-release
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      configured: ${{ steps.credentials.outputs.configured }}
+      app-sha256: ${{ steps.signed.outputs.sha256 }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Download the unpacked app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-unpacked-windows
+          path: inputs
+
+      # Sign only what `package-windows` built: the files must hash to the
+      # value it reported as a job output (outside the artifact), and the
+      # harvest must be exactly elevate.exe and one uninstaller, each
+      # matching its recorded hash. A swapped or padded artifact stops here,
+      # before any credential is touched.
+      - name: Check the signing inputs
+        working-directory: inputs
+        env:
+          EXPECTED: ${{ needs.package-windows.outputs.inputs-sha256 }}
+        run: |
+          set -euo pipefail
+          actual=$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d " " -f 1)
+          if [ -z "$EXPECTED" ] || [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::the signing inputs hash to $actual, not ${EXPECTED:-(nothing reported)}"
+            exit 1
+          fi
+          (cd harvest && ls -1A) > "$RUNNER_TEMP/harvest.txt"
+          sort "$RUNNER_TEMP/harvest.txt"
+          uninstallers=$(grep -c '__uninstaller\.exe$' "$RUNNER_TEMP/harvest.txt" || true)
+          if [ "$(grep -c . "$RUNNER_TEMP/harvest.txt")" != 3 ] ||
+            ! grep -qx elevate.exe "$RUNNER_TEMP/harvest.txt" ||
+            ! grep -qx unsigned.sha256 "$RUNNER_TEMP/harvest.txt" ||
+            [ "$uninstallers" != 1 ]; then
+            echo "::error::the harvest must be exactly elevate.exe, one uninstaller and unsigned.sha256"
+            exit 1
+          fi
+          if [ "$(grep -c . harvest/unsigned.sha256)" != 2 ]; then
+            echo "::error::unsigned.sha256 must list exactly the two harvested binaries"
+            exit 1
+          fi
+          (cd harvest && sha256sum -c unsigned.sha256)
+
+      # Azure Artifact Signing over OIDC (environment variables, no
+      # secret) and the publisher name (repository variable, also baked
+      # into the build).
+      - name: Find the signing credentials
+        id: credentials
+        env:
+          LABEL: windows
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_CERTIFICATE_PROFILE: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+          WINDOWS_PUBLISHER_NAME: ${{ vars.WINDOWS_PUBLISHER_NAME }}
+        run: |
+          set -euo pipefail
+          case "$LABEL" in
+            mac) names="APPLE_CERTIFICATE_P12 APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_TEAM_ID" ;;
+            windows) names="AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_SIGNING_ENDPOINT AZURE_SIGNING_ACCOUNT AZURE_CERTIFICATE_PROFILE WINDOWS_PUBLISHER_NAME" ;;
+            *) echo "::error::unknown platform $LABEL"; exit 1 ;;
+          esac
+          set_names=""
+          missing=""
+          for name in $names; do
+            if [ -n "${!name:-}" ]; then set_names="$set_names $name"; else missing="$missing $name"; fi
+          done
+          if [ -z "$missing" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "Signing the $LABEL files"
+          elif [ -z "$set_names" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No $LABEL signing credentials in the desktop-release environment: the $LABEL files are unsigned"
+          else
+            echo "::error::$LABEL signing credentials are partly set. Missing:$missing (set:$set_names). Set all of them, or none for an unsigned release."
+            exit 1
+          fi
+
       # --- Windows: Azure Artifact Signing over OIDC, with the runner's own
       # signtool and Microsoft's signing client (the "dlib"). The client is
       # fetched and checked BEFORE azure/login: pinned to a version and its
@@ -643,7 +907,7 @@ jobs:
       # the new package (docs/operations/desktop-signing-runbook.md).
       - name: Fetch the signing client (Windows)
         id: client
-        if: matrix.label == 'windows' && steps.credentials.outputs.configured == 'true'
+        if: steps.credentials.outputs.configured == 'true'
         shell: pwsh
         env:
           CLIENT_VERSION: 1.0.128
@@ -672,19 +936,396 @@ jobs:
       # The federated credential's subject is this environment
       # (repo:docs-plus/editor:environment:desktop-release).
       - name: Sign in to Azure (Windows)
-        if: matrix.label == 'windows' && steps.credentials.outputs.configured == 'true'
+        if: steps.credentials.outputs.configured == 'true'
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      # The installer is what SmartScreen and the updater check. The app
-      # and uninstaller inside it stay unsigned until a two-pass build signs
-      # them before NSIS packs them (P3.2 follow-up). The dlib authenticates
-      # with the Azure CLI session azure/login left.
+      - name: Sign the app (Windows)
+        if: steps.credentials.outputs.configured == 'true'
+        shell: pwsh
+        env:
+          SIGNTOOL: ${{ steps.client.outputs.signtool }}
+          DLIB: ${{ steps.client.outputs.dlib }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_CERTIFICATE_PROFILE: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $metadata = Join-Path $env:RUNNER_TEMP 'signing-metadata.json'
+          @{
+            Endpoint = $env:AZURE_SIGNING_ENDPOINT
+            CodeSigningAccountName = $env:AZURE_SIGNING_ACCOUNT
+            CertificateProfileName = $env:AZURE_CERTIFICATE_PROFILE
+          } | ConvertTo-Json | Set-Content -Encoding utf8 $metadata
+          # Every binary without a valid signature (Microsoft's own DLLs
+          # keep theirs), and every harvested NSIS binary.
+          $binaries = @(Get-ChildItem inputs/win-unpacked -Recurse -File -Include *.exe, *.dll |
+            Where-Object { (Get-AuthenticodeSignature -FilePath $_.FullName).Status -ne 'Valid' })
+          $binaries += @(Get-ChildItem inputs/harvest -File -Filter *.exe)
+          if (-not ($binaries | Where-Object Name -eq 'TinyDocy.exe')) { throw 'TinyDocy.exe is not among the files to sign' }
+          $binaries.FullName | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'signed-by-us.txt')
+          & $env:SIGNTOOL sign /v /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 `
+            /dlib $env:DLIB /dmdf $metadata @($binaries.FullName)
+          if ($LASTEXITCODE -ne 0) { throw "signtool exited $LASTEXITCODE" }
+
+      # Every binary must now be validly signed and timestamped; the ones
+      # signed here must carry exactly the publisher the updater expects.
+      - name: Verify the app's signatures (Windows)
+        if: steps.credentials.outputs.configured == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_PUBLISHER_NAME: ${{ vars.WINDOWS_PUBLISHER_NAME }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ours = Get-Content (Join-Path $env:RUNNER_TEMP 'signed-by-us.txt')
+          $all = @(Get-ChildItem inputs/win-unpacked -Recurse -File -Include *.exe, *.dll) +
+            @(Get-ChildItem inputs/harvest -File -Filter *.exe)
+          foreach ($file in $all) {
+            $sig = Get-AuthenticodeSignature -FilePath $file.FullName
+            if ($sig.Status -ne 'Valid') { throw "$($file.Name): $($sig.Status) $($sig.StatusMessage)" }
+            if ($ours -contains $file.FullName) {
+              $cn = $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+              if ($cn -cne $env:WINDOWS_PUBLISHER_NAME) { throw "$($file.Name) is signed by '$cn', not '$env:WINDOWS_PUBLISHER_NAME'" }
+              if (-not $sig.TimeStamperCertificate) { throw "$($file.Name) has no timestamp" }
+            }
+          }
+          Write-Output "$($all.Count) binaries validly signed, $($ours.Count) of them here"
+
+      # What `installer-windows` must receive: the signed (or passed
+      # through) inputs, hashed the same way.
+      - name: Hash the signed app
+        id: signed
+        working-directory: inputs
+        run: |
+          set -euo pipefail
+          sha256=$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d " " -f 1)
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "Signed app: $sha256"
+
+      # Without credentials the app passes through, and the Windows release
+      # is unsigned: `sign-installer` doesn't run.
+      - name: Record the signing state
+        if: steps.credentials.outputs.configured != 'true'
+        run: |
+          mkdir -p signing
+          echo "windows: unsigned" > signing/windows.txt
+          echo "### windows: unsigned" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the signed app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-signed-app-windows
+          path: inputs/
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload the signing state
+        if: steps.credentials.outputs.configured != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signing-windows
+          path: signing/
+          retention-days: 14
+          if-no-files-found: error
+
+  # Windows, between the passes: build the NSIS installer from the
+  # (signed) unpacked app, in a job with no secrets. electron-builder runs
+  # here and only here; its sign hook swaps in the signed `elevate.exe`
+  # and uninstaller, refusing any file that differs from the harvest
+  # (desktop/build/windows-sign-hook.mjs). Then it installs the result and
+  # checks the installed app.
+  installer-windows:
+    name: Installer (Windows)
+    needs: [prepare, package-windows, sign-windows-app]
+    # A dry run skips signing; a tag run needs the app pass to succeed.
+    if: >-
+      always() &&
+      needs.package-windows.result == 'success' &&
+      (needs.sign-windows-app.result == 'success' ||
+      (needs.sign-windows-app.result == 'skipped' && needs.prepare.outputs.release != 'true'))
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      installer: ${{ steps.installer.outputs.name }}
+      installer-sha256: ${{ steps.installer.outputs.sha256 }}
+    env:
+      SIGNED: ${{ needs.sign-windows-app.outputs.configured == 'true' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .tool-versions
+          # Never restore Bun from the Actions cache, which other workflows
+          # on main write to: a release installs a fresh, verified binary.
+          no-cache: true
+
+      # The licence check reads lib/font-notices.ts, which needs nothing
+      # installed at the root; electron-builder and @electron/fuses come
+      # from the build folder's own lockfile.
+      - name: Install
+        working-directory: desktop/build
+        run: bun install --frozen-lockfile
+
+      - name: Audit the packaging dependencies
+        working-directory: desktop/build
+        run: bun audit --audit-level=high
+
+      - name: Download the app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.prepare.outputs.release == 'true' && 'desktop-signed-app-windows' || 'desktop-unpacked-windows' }}
+          path: inputs
+
+      # Everything after install runs on Bun. Windows spawns look for
+      # node.exe, so a compiled stub sits beside the sh one (spike S3).
+      - name: Block Node.js
+        run: |
+          mkdir -p "$RUNNER_TEMP/no-node"
+          cat > "$RUNNER_TEMP/no-node/node" <<'EOF'
+          #!/bin/sh
+          echo "::error::node was called: $*" >&2
+          exit 1
+          EOF
+          chmod +x "$RUNNER_TEMP/no-node/node"
+          echo "$RUNNER_TEMP/no-node" >> "$GITHUB_PATH"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cat > "$RUNNER_TEMP/node-stub.ts" <<'EOF'
+          console.error(`::error::node was called: ${process.argv.slice(2).join(" ")}`);
+          process.exit(1);
+          EOF
+            bun build --compile "$RUNNER_TEMP/node-stub.ts" --outfile "$RUNNER_TEMP/no-node/node.exe"
+          fi
+
+      # The app must be exactly what the previous job reported: the signed
+      # app on tag runs, `package-windows`'s on dry runs.
+      - name: Check the app's hash
+        working-directory: inputs
+        env:
+          EXPECTED: ${{ needs.prepare.outputs.release == 'true' && needs.sign-windows-app.outputs.app-sha256 || needs.package-windows.outputs.inputs-sha256 }}
+        run: |
+          set -euo pipefail
+          actual=$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d " " -f 1)
+          if [ -z "$EXPECTED" ] || [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::the app hashes to $actual, not ${EXPECTED:-(nothing reported)}"
+            exit 1
+          fi
+
+      - name: Check the app's signatures
+        if: env.SIGNED == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $all = @(Get-ChildItem inputs/win-unpacked -Recurse -File -Include *.exe, *.dll) +
+            @(Get-ChildItem inputs/harvest -File -Filter *.exe)
+          foreach ($file in $all) {
+            $sig = Get-AuthenticodeSignature -FilePath $file.FullName
+            if ($sig.Status -ne 'Valid') { throw "$($file.Name): $($sig.Status)" }
+          }
+          Write-Output "$($all.Count) binaries validly signed"
+
+      - name: Build the installer
+        working-directory: desktop/build
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TINYDOCY_SIGN_HOOK: substitute
+          TINYDOCY_SIGN_HOOK_DIR: ${{ github.workspace }}/inputs/harvest
+        run: |
+          bun electron-builder --config electron-builder.yml --win nsis --x64 --publish never \
+            --prepackaged ../../inputs/win-unpacked \
+            -c.directories.app=../../inputs/app \
+            -c.extraMetadata.version="$VERSION" \
+            -c.win.signtoolOptions.sign=./windows-sign-hook.mjs 2>&1 | tee "$RUNNER_TEMP/builder.log"
+          if grep -q "node was called" "$RUNNER_TEMP/builder.log"; then
+            echo "::error::electron-builder called node"
+            exit 1
+          fi
+          ls -la ../../dist/desktop-release
+
+      # On unsigned runs (every dry run), build once more from a changed
+      # copy of the app, discarded. The substitute hook refuses any NSIS
+      # binary that differs from the harvest, so this proves on the real
+      # Windows runner that NSIS output doesn't depend on the app payload,
+      # the property the two passes rest on.
+      - name: Prove NSIS output ignores the app (unsigned runs)
+        if: env.SIGNED != 'true'
+        working-directory: desktop/build
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TINYDOCY_SIGN_HOOK: substitute
+          TINYDOCY_SIGN_HOOK_DIR: ${{ github.workspace }}/inputs/harvest
+        run: |
+          set -euo pipefail
+          changed="$RUNNER_TEMP/changed-app"
+          cp -R ../../inputs/win-unpacked "$changed"
+          printf '\nchanged\n' >> "$changed/LICENSE.electron.txt"
+          bun electron-builder --config electron-builder.yml --win nsis --x64 --publish never \
+            --prepackaged "$changed" \
+            -c.directories.app=../../inputs/app \
+            -c.directories.output="$RUNNER_TEMP/changed-out" \
+            -c.extraMetadata.version="$VERSION" \
+            -c.win.signtoolOptions.sign=./windows-sign-hook.mjs
+
+      - name: Install and check the installed app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem dist/desktop-release/*-setup.exe | Select-Object -First 1
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exited $($p.ExitCode)" }
+          $exe = Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Filter TinyDocy.exe | Select-Object -First 1
+          if (-not $exe) { throw 'TinyDocy.exe is not installed' }
+          bun desktop/build/check-fuses.ts $exe.FullName --inspect off
+          if ($LASTEXITCODE -ne 0) { throw 'fuse check failed' }
+          bun desktop/build/check-licenses.ts $exe.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'licence check failed' }
+          if ($env:SIGNED -eq 'true') {
+            $dir = $exe.Directory.FullName
+            $installed = @(Get-ChildItem $dir -Recurse -File -Include *.exe, *.dll)
+            if (-not ($installed | Where-Object Name -eq 'Uninstall TinyDocy.exe')) { throw 'no uninstaller installed' }
+            foreach ($file in $installed) {
+              $sig = Get-AuthenticodeSignature -FilePath $file.FullName
+              if ($sig.Status -ne 'Valid') { throw "installed $($file.Name): $($sig.Status)" }
+            }
+            Write-Output "$($installed.Count) installed binaries validly signed, the uninstaller included"
+          }
+
+      # The one installer, by name and SHA-256, for `sign-installer` to
+      # check before it signs.
+      - name: Hash the installer
+        id: installer
+        working-directory: dist/desktop-release
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          installers=(*.exe)
+          if [ "${#installers[@]}" != 1 ] || [[ "${installers[0]}" != *"-$VERSION-setup.exe" ]]; then
+            echo "::error::expected one *-$VERSION-setup.exe, found: ${installers[*]}"
+            exit 1
+          fi
+          echo "name=${installers[0]}" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "${installers[0]}" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-build-windows
+          path: |
+            dist/desktop-release/*.exe
+            dist/desktop-release/*.blockmap
+            dist/desktop-release/latest*.yml
+            dist/desktop-release/beta*.yml
+          retention-days: 14
+          if-no-files-found: error
+
+  # Windows, pass 2 of 2: sign the installer itself, which SmartScreen,
+  # Defender's download scan and the updater check. Runs only when the
+  # app pass signed (all Windows credentials set).
+  sign-installer:
+    name: Sign the installer (Windows)
+    needs: [prepare, sign-windows-app, installer-windows]
+    if: needs.sign-windows-app.outputs.configured == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    environment: desktop-release
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Download the installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-build-windows
+          path: files
+
+      # Sign only the installer `installer-windows` built: exactly one
+      # executable, with the name and SHA-256 it reported as job outputs.
+      - name: Check the installer
+        working-directory: files
+        env:
+          NAME: ${{ needs.installer-windows.outputs.installer }}
+          EXPECTED: ${{ needs.installer-windows.outputs.installer-sha256 }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          installers=(*.exe)
+          if [ "${#installers[@]}" != 1 ] || [ "${installers[0]}" != "$NAME" ] ||
+            [[ "$NAME" != *"-$VERSION-setup.exe" ]]; then
+            echo "::error::expected only $NAME, found: ${installers[*]}"
+            exit 1
+          fi
+          actual=$(sha256sum "$NAME" | cut -d ' ' -f 1)
+          if [ -z "$EXPECTED" ] || [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::$NAME hashes to $actual, not ${EXPECTED:-(nothing reported)}"
+            exit 1
+          fi
+
+      # --- Windows: Azure Artifact Signing over OIDC, with the runner's own
+      # signtool and Microsoft's signing client (the "dlib"). The client is
+      # fetched and checked BEFORE azure/login: pinned to a version and its
+      # SHA-256, and its DLL must carry Microsoft's valid Authenticode
+      # signature. Nothing else is downloaded, and nothing is installed.
+      # Version 1.0.128 targets .NET 8 and rolls forward to the runner's
+      # newer runtimes. To update: bump both values together after checking
+      # the new package (docs/operations/desktop-signing-runbook.md).
+      - name: Fetch the signing client (Windows)
+        id: client
+        shell: pwsh
+        env:
+          CLIENT_VERSION: 1.0.128
+          CLIENT_SHA256: 74bd7d27e6ce1051409c38d9b46bc8df0400ecd643d51ffbf2ac00869061e40b
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'artifact-signing'
+          $zip = "$dir.zip"
+          $url = "https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/$env:CLIENT_VERSION/microsoft.artifactsigning.client.$env:CLIENT_VERSION.nupkg"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          if ($hash -ne $env:CLIENT_SHA256) { throw "signing client is $hash, expected $env:CLIENT_SHA256" }
+          Expand-Archive -Path $zip -DestinationPath $dir
+          $dlib = Join-Path $dir 'bin\x64\Azure.CodeSigning.Dlib.dll'
+          $sig = Get-AuthenticodeSignature -FilePath $dlib
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "the signing client's DLL is not validly signed by Microsoft: $($sig.Status) $($sig.SignerCertificate.Subject)"
+          }
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'signtool.exe is not on the runner' }
+          "dlib=$dlib" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          "signtool=$($signtool.FullName)" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          Write-Output "signing client $env:CLIENT_VERSION ($hash), signtool $($signtool.FullName)"
+
+      # The federated credential's subject is this environment
+      # (repo:docs-plus/editor:environment:desktop-release).
+      - name: Sign in to Azure (Windows)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # The installer, which SmartScreen, Defender's download scan and the
+      # updater check; everything inside it was signed by `sign-windows-app`.
+      # The dlib authenticates with the Azure CLI session azure/login left.
       - name: Sign the installer (Windows)
-        if: matrix.label == 'windows' && steps.credentials.outputs.configured == 'true'
         shell: pwsh
         env:
           SIGNTOOL: ${{ steps.client.outputs.signtool }}
@@ -709,7 +1350,6 @@ jobs:
       # The updater accepts an update only from this publisher name (the
       # certificate's CN), so the signature must carry exactly it.
       - name: Verify the signatures (Windows)
-        if: matrix.label == 'windows' && steps.credentials.outputs.configured == 'true'
         shell: pwsh
         env:
           WINDOWS_PUBLISHER_NAME: ${{ vars.WINDOWS_PUBLISHER_NAME }}
@@ -725,68 +1365,16 @@ jobs:
             Write-Output "$($file.Name): signed by $cn, timestamped"
           }
 
-      # Signing changes the bytes the update manifests (P3.3) describe:
-      # rewrite each listed file's sha512 and size, and drop the block maps
-      # (and their sizes) of re-signed files, so the updater downloads them
-      # whole instead of patching against stale maps.
-      - name: Refresh the update manifests
-        if: steps.credentials.outputs.configured == 'true'
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          cd files
-          table=$(mktemp)
-          for file in *; do
-            case "$file" in *.yml|*.blockmap) continue ;; esac
-            sha512=$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)
-            size=$(wc -c < "$file" | tr -d ' ')
-            printf '%s\t%s\t%s\n' "$file" "$sha512" "$size" >> "$table"
-          done
-          for signed in *.dmg *.zip *.exe; do rm -f "$signed.blockmap"; done
-          for manifest in *.yml; do
-            awk -F'\t' -v manifest="$manifest" '
-              FNR == NR { sha[$1] = $2; size[$1] = $3; next }
-              {
-                line = $0
-                if (match(line, /^ *- url: /) || match(line, /^path: /)) {
-                  current = substr(line, RLENGTH + 1)
-                  gsub(/^["\047]|["\047]$/, "", current)
-                  if (!(current in sha)) {
-                    printf "%s names %s, which is not in the release\n", manifest, current > "/dev/stderr"
-                    failed = 1
-                  }
-                } else if (current in sha && match(line, /^ *sha512: /)) {
-                  line = substr(line, 1, RLENGTH) sha[current]
-                } else if (current in sha && match(line, /^ *size: /)) {
-                  line = substr(line, 1, RLENGTH) size[current]
-                } else if (current in sha && line ~ /^ *blockMapSize: /) {
-                  next
-                } else if (line ~ /^[A-Za-z]/) {
-                  current = ""
-                }
-                print line
-              }
-              END { exit failed }
-            ' "$table" "$manifest" > "$manifest.new"
-            mv "$manifest.new" "$manifest"
-            echo "Refreshed $manifest"
-          done
-          rm -f "$table"
-
       - name: Record the signing state
-        env:
-          LABEL: ${{ matrix.label }}
-          CONFIGURED: ${{ steps.credentials.outputs.configured }}
         run: |
           mkdir -p signing
-          if [ "$CONFIGURED" = true ]; then state=signed; else state=unsigned; fi
-          echo "$LABEL: $state" > "signing/$LABEL.txt"
-          echo "### $LABEL: $state" >> "$GITHUB_STEP_SUMMARY"
+          echo "windows: signed" > signing/windows.txt
+          echo "### windows: signed" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload the signed installers
+      - name: Upload the signed installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-release-${{ matrix.label }}
+          name: desktop-release-windows
           path: files/
           retention-days: 14
           if-no-files-found: error
@@ -794,20 +1382,36 @@ jobs:
       - name: Upload the signing state
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: signing-${{ matrix.label }}
+          name: signing-windows
           path: signing/
           retention-days: 14
           if-no-files-found: error
 
   release:
     name: Collect
-    needs: [prepare, renderer, package, sign]
-    # A dry run skips `sign`; a tag run needs it to pass.
+    needs:
+      - prepare
+      - renderer
+      - package
+      - package-windows
+      - sign-mac
+      - sign-windows-app
+      - installer-windows
+      - sign-installer
+    # A dry run skips every signing job. A tag run needs both signing jobs,
+    # and `sign-installer` too unless Windows went unsigned (no
+    # credentials, so it was skipped).
     if: >-
       always() &&
       needs.package.result == 'success' &&
-      (needs.sign.result == 'success' ||
-      (needs.sign.result == 'skipped' && needs.prepare.outputs.release != 'true'))
+      needs.package-windows.result == 'success' &&
+      needs.installer-windows.result == 'success' &&
+      (needs.prepare.outputs.release != 'true' ||
+      (needs.sign-mac.result == 'success' &&
+      needs.sign-windows-app.result == 'success' &&
+      (needs.sign-installer.result == 'success' ||
+      (needs.sign-installer.result == 'skipped' &&
+      needs.sign-windows-app.outputs.configured != 'true'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Never checks out or runs repository code. A read-only token: the
@@ -818,9 +1422,11 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       RELEASE: ${{ needs.prepare.outputs.release }}
     steps:
-      # Each artifact by name: a tag run takes macOS and Windows from `sign`,
-      # a dry run from `package`. Linux has nothing to sign: its update
-      # manifests are signed with the feed (P3.3).
+      # Each artifact by name: a tag run takes macOS from `sign-mac` and
+      # Windows from `sign-installer` (or, unsigned, from
+      # `installer-windows`); a dry run takes the unsigned builds. Linux has
+      # nothing to sign: its update manifests are signed with the feed
+      # (P3.3).
       - name: Download the macOS installers
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -830,7 +1436,7 @@ jobs:
       - name: Download the Windows installers
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ env.RELEASE == 'true' && 'desktop-release-windows' || 'desktop-build-windows' }}
+          name: ${{ needs.sign-installer.result == 'success' && 'desktop-release-windows' || 'desktop-build-windows' }}
           path: release
 
       - name: Download the Linux installers
@@ -862,6 +1468,68 @@ jobs:
       # SHA-256 hex next to the files (brand spec B3): what people compare
       # with `shasum -a 256`, unlike electron-updater's base64 SHA-512.
       # scripts/desktop-web-release.ts turns it into lib/desktop-release.json.
+      # Signing changes the bytes the update manifests (P3.3) describe. For
+      # each listed file whose sha512 no longer matches, rewrite its sha512
+      # and size, and drop its block map (and `blockMapSize`), so updaters
+      # download it whole instead of patching against a stale map. Files
+      # that didn't change (Linux, any dry run) are left exactly as built.
+      - name: Refresh the update manifests
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          cd release
+          table=$(mktemp)
+          changed=$(mktemp)
+          for file in *; do
+            case "$file" in *.yml|*.blockmap) continue ;; esac
+            sha512=$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)
+            size=$(wc -c < "$file" | tr -d ' ')
+            printf '%s\t%s\t%s\n' "$file" "$sha512" "$size" >> "$table"
+          done
+          for manifest in *.yml; do
+            # Pass 1 finds the entries whose sha512 changed; pass 2 rewrites.
+            awk -F'\t' -v manifest="$manifest" -v changed="$changed" '
+              FILENAME == ARGV[1] { sha[$1] = $2; size[$1] = $3; next }
+              FNR == 1 { pass++ }
+              {
+                line = $0
+                if (match(line, /^ *- url: /) || match(line, /^path: /)) {
+                  current = substr(line, RLENGTH + 1)
+                  gsub(/^["\047]|["\047]$/, "", current)
+                  if (pass == 1 && !(current in sha)) {
+                    printf "%s names %s, which is not in the release\n", manifest, current > "/dev/stderr"
+                    failed = 1
+                  }
+                } else if (line ~ /^[A-Za-z]/ && line !~ /^(sha512|size|blockMapSize):/) {
+                  # Another top-level key; the top-level sha512 and size
+                  # belong to `path:` above them.
+                  current = ""
+                }
+                if (pass == 1) {
+                  if (current in sha && match(line, /^ *sha512: /) && substr(line, RLENGTH + 1) != sha[current])
+                    stale[current] = 1
+                  next
+                }
+                if (current in stale) {
+                  if (match(line, /^ *sha512: /)) line = substr(line, 1, RLENGTH) sha[current]
+                  else if (match(line, /^ *size: /)) line = substr(line, 1, RLENGTH) size[current]
+                  else if (line ~ /^ *blockMapSize: /) next
+                }
+                print line
+              }
+              END {
+                for (file in stale) print file >> changed
+                exit failed
+              }
+            ' "$table" "$manifest" "$manifest" > "$manifest.new"
+            mv "$manifest.new" "$manifest"
+          done
+          sort -u "$changed" | while IFS= read -r file; do
+            rm -f "$file.blockmap"
+            echo "Refreshed $file in the update manifests"
+          done
+          rm -f "$table" "$changed"
+
       - name: Write SHA256SUMS
         working-directory: release
         run: |

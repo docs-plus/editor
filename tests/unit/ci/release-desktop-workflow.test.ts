@@ -144,6 +144,8 @@ describe("release-desktop.yml", () => {
       "prepare",
       "renderer",
       "package",
+      "package-windows",
+      "installer-windows",
       "release",
       "attest",
     ]) {
@@ -152,66 +154,240 @@ describe("release-desktop.yml", () => {
     }
   });
 
+  const SIGNING = ["sign-mac", "sign-windows-app", "sign-installer"] as const;
+
   it("signs in the desktop-release environment, for tag runs only", () => {
-    const { sign } = jobs;
-    expect(sign.environment).toBe("desktop-release");
-    expect(sign.if).toBe("needs.prepare.outputs.release == 'true'");
-    expect([sign.needs].flat()).toEqual(
+    for (const name of SIGNING) {
+      expect(jobs[name].environment, name).toBe("desktop-release");
+    }
+    expect(jobs["sign-mac"].if).toBe("needs.prepare.outputs.release == 'true'");
+    expect(jobs["sign-windows-app"].if).toBe(
+      "needs.prepare.outputs.release == 'true'",
+    );
+    // Only after the app pass signed; skipped (unsigned) otherwise.
+    expect(jobs["sign-installer"].if).toBe(
+      "needs.sign-windows-app.outputs.configured == 'true'",
+    );
+    expect([jobs["sign-mac"].needs].flat()).toEqual(
       expect.arrayContaining(["prepare", "package"]),
     );
-    // id-token only for Azure Artifact Signing over OIDC (P3.2).
-    expect(sign.permissions).toEqual({ contents: "read", "id-token": "write" });
-  });
-
-  it("runs every signing step only for its OS and only with credentials", () => {
-    const signing = (jobs.sign.steps ?? []).filter((step) =>
-      / \((macOS|Windows)\)$/.test(step.name ?? ""),
+    expect([jobs["sign-windows-app"].needs].flat()).toEqual(
+      expect.arrayContaining(["prepare", "package-windows"]),
     );
-    expect(signing.length).toBeGreaterThanOrEqual(8);
-    for (const step of signing) {
-      const label = step.name?.endsWith("(macOS)") ? "mac" : "windows";
-      // The keychain cleanup runs whenever a keychain was made.
-      if (step.name === "Remove the signing keychain (macOS)") {
-        expect(step.if).toBe(
-          "always() && steps.keychain.outputs.keychain != ''",
-        );
-        continue;
-      }
-      expect(step.if, step.name).toBe(
-        `matrix.label == '${label}' && steps.credentials.outputs.configured == 'true'`,
-      );
+    expect([jobs["sign-installer"].needs].flat()).toEqual(
+      expect.arrayContaining(["sign-windows-app", "installer-windows"]),
+    );
+    // id-token only where Azure Artifact Signing (OIDC) runs: never macOS.
+    expect(jobs["sign-mac"].permissions).toEqual({ contents: "read" });
+    for (const name of ["sign-windows-app", "sign-installer"]) {
+      expect(jobs[name].permissions, name).toEqual({
+        contents: "read",
+        "id-token": "write",
+      });
     }
-    const refresh = (jobs.sign.steps ?? []).find(
-      (step) => step.name === "Refresh the update manifests",
-    );
-    expect(refresh?.if).toBe("steps.credentials.outputs.configured == 'true'");
   });
 
-  it("signs Windows with a pinned client fetched before the Azure login", () => {
-    const steps = jobs.sign.steps ?? [];
-    const azure = steps
-      .map((step) => step.uses?.split("@")[0])
-      .filter((uses) => uses?.startsWith("azure/"));
-    // No signing action: it would install tools after the login.
-    expect(azure).toEqual(["azure/login"]);
-    const names = steps.map((step) => step.name);
-    const fetch = names.indexOf("Fetch the signing client (Windows)");
-    const login = names.indexOf("Sign in to Azure (Windows)");
-    const sign = names.indexOf("Sign the installer (Windows)");
-    expect(fetch).toBeGreaterThan(-1);
-    expect(fetch).toBeLessThan(login);
-    expect(login).toBeLessThan(sign);
-    const client = steps[fetch] as Step & { env?: Record<string, string> };
-    expect(client.env?.CLIENT_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
-    expect(client.env?.CLIENT_SHA256).toMatch(/^[0-9a-f]{64}$/);
-    expect(client.run).toContain("Get-FileHash -Algorithm SHA256");
-    expect(client.run).toContain("O=Microsoft Corporation");
-    expect(steps[sign].run).toContain("/dlib $env:DLIB /dmdf $metadata");
+  it("uses one credentials check, reported per OS", () => {
+    const script = (job: string) =>
+      runOf(jobs[job], "Find the signing credentials");
+    expect(script("sign-windows-app")).toBe(script("sign-mac"));
+    const credentialsEnv = (job: string) =>
+      (
+        jobs[job].steps?.find(
+          (step) => step.name === "Find the signing credentials",
+        ) as (Step & { env?: Record<string, string> }) | undefined
+      )?.env ?? {};
+    expect(credentialsEnv("sign-mac").LABEL).toBe("mac");
+    expect(credentialsEnv("sign-windows-app").LABEL).toBe("windows");
+    // The macOS job is given no Windows settings and the reverse.
+    for (const [job, other] of [
+      ["sign-mac", /^(AZURE_|WINDOWS_)/],
+      ["sign-windows-app", /^APPLE_/],
+    ] as const) {
+      for (const step of jobs[job].steps ?? []) {
+        const env = (step as Step & { env?: Record<string, string> }).env ?? {};
+        expect(
+          Object.keys(env).filter((key) => other.test(key)),
+          `${job}: ${step.name}`,
+        ).toEqual([]);
+      }
+    }
+    // No secret reaches the Windows job: OIDC only.
+    expect(JSON.stringify(jobs["sign-windows-app"])).not.toContain("secrets.");
+    expect(JSON.stringify(jobs["sign-installer"])).not.toContain("secrets.");
+  });
+
+  it("runs every signing step only with credentials", () => {
+    for (const name of ["sign-mac", "sign-windows-app"] as const) {
+      const signing = (jobs[name].steps ?? []).filter((step) =>
+        / \((macOS|Windows)\)$/.test(step.name ?? ""),
+      );
+      expect(signing.length, name).toBeGreaterThanOrEqual(4);
+      for (const step of signing) {
+        // The keychain cleanup runs whenever a keychain was made.
+        if (step.name === "Remove the signing keychain (macOS)") {
+          expect(step.if).toBe(
+            "always() && steps.keychain.outputs.keychain != ''",
+          );
+          continue;
+        }
+        expect(step.if, step.name).toBe(
+          "steps.credentials.outputs.configured == 'true'",
+        );
+      }
+    }
+  });
+
+  it.each(["sign-windows-app", "sign-installer"] as const)(
+    "%s signs with a pinned client fetched before the Azure login",
+    (job) => {
+      const steps = jobs[job].steps ?? [];
+      const azure = steps
+        .map((step) => step.uses?.split("@")[0])
+        .filter((uses) => uses?.startsWith("azure/"));
+      // No signing action: it would install tools after the login.
+      expect(azure).toEqual(["azure/login"]);
+      const names = steps.map((step) => step.name);
+      const fetch = names.indexOf("Fetch the signing client (Windows)");
+      const login = names.indexOf("Sign in to Azure (Windows)");
+      const sign = names.findIndex(
+        (name) =>
+          name === "Sign the app (Windows)" ||
+          name === "Sign the installer (Windows)",
+      );
+      expect(fetch).toBeGreaterThan(-1);
+      expect(fetch).toBeLessThan(login);
+      expect(login).toBeLessThan(sign);
+      const client = steps[fetch] as Step & { env?: Record<string, string> };
+      expect(client.env?.CLIENT_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+      expect(client.env?.CLIENT_SHA256).toMatch(/^[0-9a-f]{64}$/);
+      expect(client.run).toContain("Get-FileHash -Algorithm SHA256");
+      expect(client.run).toContain("O=Microsoft Corporation");
+      expect(steps[sign].run).toContain("/dlib $env:DLIB /dmdf $metadata");
+    },
+  );
+
+  it("pins the same signing client in both Windows jobs", () => {
+    const env = (job: string) =>
+      (
+        jobs[job].steps?.find(
+          (step) => step.name === "Fetch the signing client (Windows)",
+        ) as (Step & { env?: Record<string, string> }) | undefined
+      )?.env;
+    expect(env("sign-installer")).toEqual(env("sign-windows-app"));
+  });
+
+  // Two passes (P3.2): the binaries NSIS packs are signed before
+  // electron-builder, which never runs in a job with credentials, packs
+  // them; then the installer is signed.
+  it("signs Windows in two passes around a no-secrets installer build", () => {
+    const pkg = jobs.package as Job & {
+      strategy?: { matrix?: { include?: Record<string, string>[] } };
+    };
+    // Windows is its own job, so its outputs are reliable.
+    expect(
+      pkg.strategy?.matrix?.include?.map((leg) => leg.label).sort(),
+    ).toEqual(["linux", "mac"]);
+    const windows = jobs["package-windows"];
+    expect(windows.environment).toBeUndefined();
+    expect(windows.permissions).toEqual({ contents: "read" });
+    expect(runOf(windows, "Build the unpacked app")).toContain(
+      "--win --x64 --dir",
+    );
+    const harvest = runOf(windows, "Harvest the NSIS binaries");
+    expect(harvest).toContain("--prepackaged");
+    expect(harvest).toContain(
+      "-c.win.signtoolOptions.sign=./windows-sign-hook.mjs",
+    );
+    const harvestStep = windows.steps?.find(
+      (step) => step.name === "Harvest the NSIS binaries",
+    ) as Step & { env?: Record<string, string> };
+    expect(harvestStep.env?.TINYDOCY_SIGN_HOOK).toBe("harvest");
+
+    const installer = jobs["installer-windows"];
+    expect(installer.environment).toBeUndefined();
+    expect(installer.permissions).toEqual({ contents: "read" });
+    expect([installer.needs].flat()).toEqual(
+      expect.arrayContaining(["package-windows", "sign-windows-app"]),
+    );
+    const build = installer.steps?.find(
+      (step) => step.name === "Build the installer",
+    ) as Step & { env?: Record<string, string> };
+    expect(build.env?.TINYDOCY_SIGN_HOOK).toBe("substitute");
+    expect(build.run).toContain("--prepackaged ../../inputs/win-unpacked");
+    expect(build.run).toContain("-c.directories.app=../../inputs/app");
+    // Unsigned runs rebuild from a changed app to prove NSIS output
+    // doesn't depend on the payload.
+    const prove = installer.steps?.find(
+      (step) =>
+        step.name === "Prove NSIS output ignores the app (unsigned runs)",
+    ) as Step & { env?: Record<string, string> };
+    expect(prove.if).toBe("env.SIGNED != 'true'");
+    expect(prove.env?.TINYDOCY_SIGN_HOOK).toBe("substitute");
+    expect(prove.run).toContain("LICENSE.electron.txt");
+    // On signed runs the installed app, uninstaller included, is checked.
+    const check = runOf(installer, "Install and check the installed app");
+    expect(check).toContain("Uninstall TinyDocy.exe");
+    expect(check).toContain("check-fuses.ts");
+
+    // The app pass signs every unsigned binary plus the harvested ones.
+    const signApp = runOf(jobs["sign-windows-app"], "Sign the app (Windows)");
+    expect(signApp).toContain(
+      "inputs/win-unpacked -Recurse -File -Include *.exe, *.dll",
+    );
+    expect(signApp).toContain("inputs/harvest -File -Filter *.exe");
+  });
+
+  // A signing job signs only what the previous job reported: the hash of
+  // its files travels as a job output, outside the artifact, and is
+  // checked before any credential is touched.
+  const TREE_HASH =
+    'find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d " " -f 1';
+
+  it("hands every Windows artifact on with its hash as a job output", () => {
+    expect(
+      (jobs["package-windows"] as Job & { outputs?: Record<string, string> })
+        .outputs?.["inputs-sha256"],
+    ).toBe(`$\{{ steps.inputs.outputs.sha256 }}`);
+    expect(
+      (jobs["sign-windows-app"] as Job & { outputs?: Record<string, string> })
+        .outputs?.["app-sha256"],
+    ).toBe(`$\{{ steps.signed.outputs.sha256 }}`);
+    expect(
+      (jobs["installer-windows"] as Job & { outputs?: Record<string, string> })
+        .outputs,
+    ).toEqual({
+      installer: `$\{{ steps.installer.outputs.name }}`,
+      "installer-sha256": `$\{{ steps.installer.outputs.sha256 }}`,
+    });
+    // One tree-hash command everywhere it is written or checked.
+    for (const [job, step] of [
+      ["package-windows", "Hash the signing inputs"],
+      ["sign-windows-app", "Check the signing inputs"],
+      ["sign-windows-app", "Hash the signed app"],
+      ["installer-windows", "Check the app's hash"],
+    ] as const) {
+      expect(runOf(jobs[job], step), `${job}: ${step}`).toContain(TREE_HASH);
+    }
+  });
+
+  it.each([
+    ["sign-windows-app", "Check the signing inputs"],
+    ["sign-installer", "Check the installer"],
+  ] as const)("%s checks its inputs before anything else", (job, check) => {
+    const names = (jobs[job].steps ?? []).map((step) => step.name);
+    const at = names.indexOf(check);
+    expect(at).toBe(1); // right after the download
+    expect(names.indexOf("Fetch the signing client (Windows)")).toBeGreaterThan(
+      at,
+    );
+    expect(jobs[job].steps?.[at].if).toBeUndefined();
   });
 
   // The updater's contract (P3.3, #240): a Windows tag build carries the
   // publisher name, a macOS tag build the Team ID, and nothing else ever
-  // does. Evaluates the step's expressions for every leg and run kind.
+  // does. Evaluates the stage step's expressions for every build and run
+  // kind.
   it.each([
     ["windows", "true", { publisher: "PUBLISHER", team: "" }],
     ["mac", "true", { publisher: "", team: "TEAM" }],
@@ -221,20 +397,24 @@ describe("release-desktop.yml", () => {
   ])(
     "gives the %s build (release %s) its signer",
     (label, release, expected) => {
-      const stage = (jobs.package.steps ?? []).find(
+      const job = label === "windows" ? "package-windows" : "package";
+      const stage = (jobs[job].steps ?? []).find(
         (step) => step.name === "Bundle and stage (release)",
       ) as Step & { env?: Record<string, string> };
       const vars: Record<string, string> = {
         WINDOWS_PUBLISHER_NAME: "PUBLISHER",
         APPLE_TEAM_ID: "TEAM",
       };
-      // `cond && cond && vars.X || ''`, the only shape these values take.
-      const evaluate = (expression = "") => {
+      // `release && [matrix.label == X &&] vars.Y || ''`, the only shapes
+      // these values take; a value the job doesn't set is empty.
+      const evaluate = (expression?: string) => {
+        if (expression === undefined) return "";
         const match = expression.match(
-          /^\$\{\{ needs\.prepare\.outputs\.release == 'true' && matrix\.label == '(\w+)' && vars\.(\w+) \|\| '' \}\}$/,
+          /^\$\{\{ needs\.prepare\.outputs\.release == 'true' && (?:matrix\.label == '(\w+)' && )?vars\.(\w+) \|\| '' \}\}$/,
         );
         if (!match) throw new Error(`unexpected expression: ${expression}`);
-        return release === "true" && label === match[1] ? vars[match[2]] : "";
+        const legMatches = match[1] === undefined || match[1] === label;
+        return release === "true" && legMatches ? vars[match[2]] : "";
       };
       expect({
         publisher: evaluate(stage.env?.TINYDOCY_UPDATE_PUBLISHER_NAME),
@@ -253,16 +433,20 @@ describe("release-desktop.yml", () => {
     ).toEqual(["com.apple.security.cs.allow-jit"]);
   });
 
-  it("never checks out code in the signing job", () => {
-    for (const step of jobs.sign.steps ?? []) {
-      expect(step.uses?.startsWith("actions/checkout@") ?? false).toBe(false);
+  it("never checks out code in a signing job", () => {
+    for (const name of SIGNING) {
+      for (const step of jobs[name].steps ?? []) {
+        expect(step.uses?.startsWith("actions/checkout@") ?? false, name).toBe(
+          false,
+        );
+      }
     }
   });
 
   it("attests provenance and the SBOM only on tag runs, without checking out", () => {
     const { attest, release } = jobs;
     // A dry run never holds an id-token: only `attest` (attestations) and
-    // `sign` (Azure OIDC, P3.2) may, and both run on tag runs only.
+    // the Windows signing jobs (Azure OIDC, P3.2) may, all on tag runs only.
     expect(release.permissions).toEqual({ contents: "read" });
     expect(attest.if).toBe("needs.prepare.outputs.release == 'true'");
     expect([attest.needs].flat()).toEqual(
@@ -274,7 +458,12 @@ describe("release-desktop.yml", () => {
       attestations: "write",
     });
     for (const [name, job] of Object.entries(jobs)) {
-      if (name === "attest" || name === "sign") continue;
+      if (
+        name === "attest" ||
+        name === "sign-windows-app" ||
+        name === "sign-installer"
+      )
+        continue;
       expect(job.permissions?.["id-token"], name).not.toBe("write");
     }
     const steps = (attest.steps ?? []).filter((step) =>
@@ -301,10 +490,15 @@ describe("release-desktop.yml", () => {
   });
 
   it("collects the release only after signing passed, or for a dry run", () => {
-    const condition = jobs.release.if ?? "";
-    expect(condition).toContain("needs.sign.result == 'success'");
+    const condition = (jobs.release.if ?? "").replace(/\s+/g, " ");
+    expect(condition).toContain("needs.installer-windows.result == 'success'");
+    expect(condition).toContain("needs.prepare.outputs.release != 'true' ||");
+    expect(condition).toContain("needs.sign-mac.result == 'success'");
+    expect(condition).toContain("needs.sign-windows-app.result == 'success'");
+    // Windows unsigned (no credentials) skips `sign-installer`; anything
+    // else must have passed.
     expect(condition).toContain(
-      "needs.sign.result == 'skipped' && needs.prepare.outputs.release != 'true'",
+      "(needs.sign-installer.result == 'success' || (needs.sign-installer.result == 'skipped' && needs.sign-windows-app.outputs.configured != 'true'))",
     );
   });
 
@@ -426,7 +620,10 @@ describe("release-desktop.yml scripts", () => {
     expect(result.output).toBe("version=0.0.0-dryrun.42 release=false");
   });
 
-  const credentials = runOf(desktop.jobs.sign, "Find the signing credentials");
+  const credentials = runOf(
+    desktop.jobs["sign-mac"],
+    "Find the signing credentials",
+  );
 
   it.each(["mac", "windows"])(
     "says %s is unsigned when no credentials are set",
@@ -566,14 +763,159 @@ describe("release-desktop.yml scripts", () => {
     );
   });
 
-  const refresh = runOf(desktop.jobs.sign, "Refresh the update manifests");
+  // The Windows signing jobs' input checks, run on sample folders.
+  const TREE =
+    'find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d " " -f 1';
+  const treeHash = (folder: string) =>
+    Bun.spawnSync(["bash", "-c", TREE], { cwd: folder })
+      .stdout.toString()
+      .trim();
+  const sha = (body: string) =>
+    new Bun.CryptoHasher("sha256").update(body).digest("hex");
+  const UNINSTALLER = "tinydocy-1.0.0-setup.__uninstaller.exe";
+
+  /** A `desktop-unpacked-windows` artifact as `package-windows` uploads it. */
+  const signingInputs = (name: string, extra: Record<string, string> = {}) => {
+    const inputs = path.join(dir, name, "inputs");
+    mkdirSync(path.join(inputs, "win-unpacked"), { recursive: true });
+    mkdirSync(path.join(inputs, "harvest"), { recursive: true });
+    mkdirSync(path.join(inputs, "app"), { recursive: true });
+    const files: Record<string, string> = {
+      "win-unpacked/TinyDocy.exe": "app",
+      "app/package.json": "{}",
+      "harvest/elevate.exe": "elevate",
+      [`harvest/${UNINSTALLER}`]: "uninstaller",
+      "harvest/unsigned.sha256": `${sha("elevate")}  elevate.exe\n${sha("uninstaller")}  ${UNINSTALLER}\n`,
+      ...extra,
+    };
+    for (const [file, body] of Object.entries(files)) {
+      writeFileSync(path.join(inputs, file), body);
+    }
+    return inputs;
+  };
+
+  const checkInputs = runOf(
+    desktop.jobs["sign-windows-app"],
+    "Check the signing inputs",
+  );
+  const runCheck = (
+    script: string,
+    cwd: string,
+    env: Record<string, string>,
+  ) => {
+    const temp = path.join(cwd, "..", "temp");
+    mkdirSync(temp, { recursive: true });
+    const result = Bun.spawnSync(["bash", "-e", "-c", script], {
+      cwd,
+      env: { PATH: process.env.PATH ?? "", RUNNER_TEMP: temp, ...env },
+    });
+    return { exitCode: result.exitCode, stdout: result.stdout.toString() };
+  };
+
+  it.skipIf(!hasSha256sum)("signs inputs that match the reported hash", () => {
+    const inputs = signingInputs("inputs-ok");
+    const result = runCheck(checkInputs, inputs, {
+      EXPECTED: treeHash(inputs),
+    });
+    expect(result.exitCode, result.stdout).toBe(0);
+  });
+
+  it.skipIf(!hasSha256sum)("refuses inputs changed after the build", () => {
+    const inputs = signingInputs("inputs-swapped");
+    const expected = treeHash(inputs);
+    writeFileSync(path.join(inputs, "win-unpacked/payload.exe"), "evil");
+    const result = runCheck(checkInputs, inputs, { EXPECTED: expected });
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stdout).toContain("::error::the signing inputs hash to");
+  });
+
+  it.skipIf(!hasSha256sum)("refuses a missing reported hash", () => {
+    const inputs = signingInputs("inputs-unreported");
+    const result = runCheck(checkInputs, inputs, { EXPECTED: "" });
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stdout).toContain("(nothing reported)");
+  });
+
+  // Even with a matching tree hash (a compromised build reports what it
+  // made), the harvest may hold only NSIS's two binaries, as recorded.
+  it.skipIf(!hasSha256sum)("refuses an extra harvested binary", () => {
+    const inputs = signingInputs("inputs-extra", {
+      "harvest/payload.exe": "evil",
+    });
+    const result = runCheck(checkInputs, inputs, {
+      EXPECTED: treeHash(inputs),
+    });
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stdout).toContain("the harvest must be exactly");
+  });
+
+  it.skipIf(!hasSha256sum)(
+    "refuses a harvested binary that isn't the recorded one",
+    () => {
+      const inputs = signingInputs("inputs-edited", {
+        "harvest/elevate.exe": "evil elevate",
+      });
+      const result = runCheck(checkInputs, inputs, {
+        EXPECTED: treeHash(inputs),
+      });
+      expect(result.exitCode).not.toBe(0);
+    },
+  );
+
+  const checkInstaller = runOf(
+    desktop.jobs["sign-installer"],
+    "Check the installer",
+  );
+  const INSTALLER = "tinydocy-1.0.0-setup.exe";
+  const installerFolder = (name: string, files: Record<string, string>) => {
+    const folder = path.join(dir, name, "files");
+    mkdirSync(folder, { recursive: true });
+    for (const [file, body] of Object.entries(files)) {
+      writeFileSync(path.join(folder, file), body);
+    }
+    return folder;
+  };
+  const installerEnv = {
+    NAME: INSTALLER,
+    EXPECTED: sha("installer"),
+    VERSION: "1.0.0",
+  };
+
+  it.skipIf(!hasSha256sum)("signs the one installer it was told about", () => {
+    const folder = installerFolder("installer-ok", {
+      [INSTALLER]: "installer",
+      "latest.yml": "version: 1.0.0",
+    });
+    expect(runCheck(checkInstaller, folder, installerEnv).exitCode).toBe(0);
+  });
+
+  it.each([
+    ["a changed installer", { [INSTALLER]: "evil" }],
+    [
+      "a second executable",
+      { [INSTALLER]: "installer", "payload.exe": "evil" },
+    ],
+    [
+      "another version's installer",
+      { "tinydocy-1.0.1-setup.exe": "installer" },
+    ],
+  ])("refuses %s", (_, files) => {
+    if (!hasSha256sum) return;
+    const folder = installerFolder(
+      `installer-${Object.keys(files).join("-")}`,
+      files,
+    );
+    expect(runCheck(checkInstaller, folder, installerEnv).exitCode).not.toBe(0);
+  });
+
+  const refresh = runOf(desktop.jobs.release, "Refresh the update manifests");
   const b64 = (body: string) =>
     new Bun.CryptoHasher("sha512").update(body).digest("base64");
 
   /** A signed folder with electron-builder's manifests (stale values). */
   const refreshIn = (name: string, manifest: string) => {
     const root = path.join(dir, name);
-    const files = path.join(root, "files");
+    const files = path.join(root, "release");
     mkdirSync(files, { recursive: true });
     writeFileSync(path.join(files, "tinydocy-1.0.0-mac-arm64.zip"), "zip!");
     writeFileSync(path.join(files, "tinydocy-1.0.0-arm64.dmg"), "dmg!!");
@@ -634,6 +976,41 @@ describe("release-desktop.yml scripts", () => {
     ).toBe(false);
   });
 
+  // A dry run, or Linux: nothing was re-signed, so the manifest and every
+  // block map stay exactly as electron-builder wrote them. Only a file
+  // whose bytes changed is rewritten.
+  it("leaves unchanged files, their sizes and block maps alone", () => {
+    const manifest = [
+      "version: 1.0.0",
+      "files:",
+      "  - url: tinydocy-1.0.0-mac-arm64.zip",
+      `    sha512: ${b64("zip!")}`,
+      "    size: 4",
+      "    blockMapSize: 99",
+      "  - url: tinydocy-1.0.0-arm64.dmg",
+      "    sha512: stale",
+      "    size: 1",
+      "    blockMapSize: 77",
+      "path: tinydocy-1.0.0-mac-arm64.zip",
+      `sha512: ${b64("zip!")}`,
+      "",
+    ].join("\n");
+    const { files, result } = refreshIn("refresh-partial", manifest);
+    expect(result.exitCode).toBe(0);
+    expect(readFileSync(path.join(files, "latest-mac.yml"), "utf8")).toBe(
+      manifest.replace(
+        "    sha512: stale\n    size: 1\n    blockMapSize: 77\n",
+        `    sha512: ${b64("dmg!!")}\n    size: 5\n`,
+      ),
+    );
+    expect(
+      existsSync(path.join(files, "tinydocy-1.0.0-mac-arm64.zip.blockmap")),
+    ).toBe(true);
+    expect(
+      existsSync(path.join(files, "tinydocy-1.0.0-arm64.dmg.blockmap")),
+    ).toBe(false);
+  });
+
   it("fails on a manifest that names a file outside the release", () => {
     const { result } = refreshIn(
       "refresh-unknown",
@@ -655,7 +1032,7 @@ describe("release-desktop.yml scripts", () => {
     "signs an app inside its DMG, inside out (macOS, ad hoc)",
     () => {
       const sign = runOf(
-        desktop.jobs.sign,
+        desktop.jobs["sign-mac"],
         "Sign the apps and disk images (macOS)",
       );
       const root = path.join(dir, "mac-sign");
