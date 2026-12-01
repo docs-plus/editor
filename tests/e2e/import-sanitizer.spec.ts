@@ -145,6 +145,18 @@ test("kept: formatting, web links, text-align and code languages; iframes become
     "table",
     "image",
   ]);
+  // A source can't name the placeholder another image crosses under: the
+  // prefix is random per call, so a guessed one stays a plain address.
+  const guessed = JSON.parse(
+    await run(
+      "blocks",
+      '<p><img src="data:image/png;base64,iVBORw0KGgo="></p><img src="https://tinydocy-import.invalid/0">',
+    ),
+  ) as { attrs?: { src?: string } }[];
+  expect(guessed.map((block) => block.attrs?.src)).toEqual([
+    "data:image/png;base64,iVBORw0KGgo=",
+    "https://tinydocy-import.invalid/0",
+  ]);
   // Word's inline images survive the parse for the image pipeline.
   expect(JSON.stringify(blocks.at(-1))).toContain("data:image/png;base64,");
   const text = JSON.stringify(blocks);

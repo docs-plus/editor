@@ -25,6 +25,7 @@ import { getHeadlessSchema } from "@/lib/headless/headless-schema";
 import { FinishError } from "./finish";
 import { MAX_HTML_FRAGMENT_DEPTH, MAX_HTML_PARSED_ITEMS } from "./manifest";
 import { HIGHLIGHT_CLOSE, HIGHLIGHT_OPEN } from "./markdown-prepass";
+import { randomToken } from "./random-token";
 
 const ALLOWED_TAGS = [
   "p",
@@ -204,6 +205,8 @@ export function htmlToBlocks(html: string): JSONContent[] {
   // a placeholder on a reserved domain (never fetched) and come back in
   // the JSON.
   const inline: string[] = [];
+  // Random per call, so no source can name another image's address.
+  const prefix = `https://${randomToken()}.invalid/`;
   for (const image of container.querySelectorAll("img")) {
     // Images are blocks in the schema; one inside a paragraph (as Word's
     // are) would be dropped by the parse, so it moves out: in place of a
@@ -219,7 +222,7 @@ export function htmlToBlocks(html: string): JSONContent[] {
     }
     const src = image.getAttribute("src") ?? "";
     if (src === "" || /^https:/i.test(src)) continue;
-    image.setAttribute("src", `${INLINE_PREFIX}${inline.length}`);
+    image.setAttribute("src", `${prefix}${inline.length}`);
     inline.push(src);
   }
   unwrapRepeatedMarks(container);
@@ -254,26 +257,27 @@ export function htmlToBlocks(html: string): JSONContent[] {
   flush();
   if (cells.length > 0) for (const block of blocks) clearWidths(block);
   return inline.length
-    ? blocks.map((block) => restoreInline(block, inline))
+    ? blocks.map((block) => restoreInline(block, inline, prefix))
     : blocks;
 }
-
-/** RFC 2606's `.invalid`: never resolves, and is replaced before storing. */
-const INLINE_PREFIX = "https://tinydocy-import.invalid/";
 
 function restoreInline(
   node: JSONContent,
   inline: readonly string[],
+  /** RFC 2606's `.invalid`: never resolves, and is replaced before storing. */
+  prefix: string,
 ): JSONContent {
   const src = node.attrs?.src;
-  if (typeof src === "string" && src.startsWith(INLINE_PREFIX)) {
-    const original = inline[Number(src.slice(INLINE_PREFIX.length))] ?? "";
+  if (typeof src === "string" && src.startsWith(prefix)) {
+    const original = inline[Number(src.slice(prefix.length))] ?? "";
     return { ...node, attrs: { ...node.attrs, src: original } };
   }
   return node.content
     ? {
         ...node,
-        content: node.content.map((child) => restoreInline(child, inline)),
+        content: node.content.map((child) =>
+          restoreInline(child, inline, prefix),
+        ),
       }
     : node;
 }
