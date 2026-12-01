@@ -14,7 +14,15 @@ export type AbuseLogLimiter = {
   size(): number;
 };
 
-type Entry = { lastLoggedAt: number; suppressed: number };
+type Entry = {
+  event: string;
+  /** The logged line's payload, reused for the summary line. */
+  payload: Record<string, unknown>;
+  lastLoggedAt: number;
+  /** The last refusal, logged or not. */
+  lastSeenAt: number;
+  suppressed: number;
+};
 
 export function createAbuseLogLimiter({
   windowMs,
@@ -34,10 +42,18 @@ export function createAbuseLogLimiter({
     if (current - lastSweep < windowMs) return;
     lastSweep = current;
     for (const [key, entry] of entries) {
-      // Quiet for a whole window and nothing left to report: forget it.
-      if (current - entry.lastLoggedAt >= windowMs && entry.suppressed === 0) {
-        entries.delete(key);
+      // Quiet for a whole window: report what was left out, then forget
+      // it, so keys that stop never hold the table (and push new keys
+      // into `overflow`) for good.
+      if (current - entry.lastSeenAt < windowMs) continue;
+      if (entry.suppressed > 0) {
+        write(entry.event, {
+          ...entry.payload,
+          suppressed: entry.suppressed,
+          summary: true,
+        });
       }
+      entries.delete(key);
     }
   }
 
@@ -52,13 +68,20 @@ export function createAbuseLogLimiter({
       const entry = entries.get(id);
       if (entry && current - entry.lastLoggedAt < windowMs) {
         entry.suppressed += 1;
+        entry.lastSeenAt = current;
         return false;
       }
       write(event, {
         ...payload,
         ...(entry?.suppressed ? { suppressed: entry.suppressed } : {}),
       });
-      entries.set(id, { lastLoggedAt: current, suppressed: 0 });
+      entries.set(id, {
+        event,
+        payload,
+        lastLoggedAt: current,
+        lastSeenAt: current,
+        suppressed: 0,
+      });
       return true;
     },
     size: () => entries.size,
