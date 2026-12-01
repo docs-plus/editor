@@ -38,18 +38,23 @@ function fileOf(entry: DropEntry): Promise<File> {
   return new Promise((resolve, reject) => entry.file?.(resolve, reject));
 }
 
-/** Every child of a folder: `readEntries` answers in batches until empty. */
-async function childrenOf(entry: DropEntry): Promise<DropEntry[]> {
+/**
+ * A folder's children, at most `max`: `readEntries` answers in batches
+ * until empty, and reading stops once `max` is reached (a huge folder is
+ * never read whole).
+ */
+async function childrenOf(entry: DropEntry, max: number): Promise<DropEntry[]> {
   const reader = entry.createReader?.();
   if (!reader) return [];
   const all: DropEntry[] = [];
-  for (;;) {
+  while (all.length < max) {
     const batch = await new Promise<DropEntry[]>((resolve, reject) =>
       reader.readEntries(resolve, reject),
     );
     if (batch.length === 0) return all;
     all.push(...batch);
   }
+  return all.slice(0, max);
 }
 
 /**
@@ -76,7 +81,8 @@ export async function collectDroppedFiles(
           // Gone, or not readable: the browser won't hand it over.
         }
       } else if (entry.isDirectory && depth < MAX_PATH_SEGMENTS - 1) {
-        for (const child of await childrenOf(entry).catch(() => []))
+        const room = limit - files.length + 1;
+        for (const child of await childrenOf(entry, room).catch(() => []))
           next.push({ entry: child, path: `${path}/${child.name}` });
       }
     }
