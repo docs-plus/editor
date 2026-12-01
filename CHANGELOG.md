@@ -9,6 +9,22 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web library: Copy to My documents (W9)
+
+#### Added
+
+- **Web library (dark):** with the library on, the sandbox's Public chip
+  offers **Copy to My documents**. The document is made into a
+  `.tinydoc` in the page and sent to the library window that the click
+  opens, only to the library's origin; the library accepts one copy,
+  only from the sandbox's origin and its own opener, asks before
+  storing it, and imports it through the `.tinydoc` import path as a new
+  private document with a new lineage. Later sandbox changes never reach
+  it. No server request; a blocked window points to Download and Import.
+
+**Deploy:** none. With the library's own origin, `LIBRARY_HOST` at build
+sets the origin the sandbox sends to (`NEXT_PUBLIC_LIBRARY_ORIGIN`).
+
 ### Web library: the My documents UI (W5)
 
 #### Added
