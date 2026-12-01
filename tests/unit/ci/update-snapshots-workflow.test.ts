@@ -2,8 +2,8 @@
  * Q9: the update-snapshots workflow makes the Linux visual baselines and
  * hands them back as an artifact. It runs only by hand, holds a read-only
  * token, never pushes, comments or opens a pull request, and the baseline
- * set stays within the test strategy's 40 images (§1.8). Once committed,
- * the baselines are exactly the images the spec compares.
+ * set stays within the test strategy's 40 images (§1.8). The baselines
+ * are committed and are exactly the images the spec compares.
  */
 import { describe, expect, it } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -87,16 +87,13 @@ describe("update-snapshots workflow", () => {
     expect(upload?.with?.["if-no-files-found"]).toBe("error");
   });
 
-  // Until the first set lands (made by this workflow on main), there is
-  // no folder and the spec skips; once there is, it must be complete.
-  it.skipIf(!existsSync(SNAPSHOTS))(
-    "commits exactly the images the spec compares, no more and no fewer",
-    () => {
-      expect(readdirSync(SNAPSHOTS).sort()).toEqual(
-        [...EXPECTED_SNAPSHOTS].sort(),
-      );
-    },
-  );
+  // The spec skips without the folder, so removing it must fail here.
+  it("commits exactly the images the spec compares, no more and no fewer", () => {
+    expect(existsSync(SNAPSHOTS)).toBe(true);
+    expect(readdirSync(SNAPSHOTS).sort()).toEqual(
+      [...EXPECTED_SNAPSHOTS].sort(),
+    );
+  });
 
   it("keeps the baseline set within 40 images", () => {
     const classic = 2 * 2; // light and dark, desktop and phone

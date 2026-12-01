@@ -9,6 +9,150 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tests: visual baselines committed; the visual spec now runs (Q9, part 2)
+
+#### Added
+
+- The 20 Linux Chromium baselines in
+  `tests/e2e/visual-baselines.spec.ts-snapshots/`, made by the Update
+  visual baselines workflow (ubuntu-24.04, run 46735297129 on the batch
+  branch). The workflow now builds with the Playwright shards' flags
+  (`NEXT_PUBLIC_LIBRARY=1`, `NEXT_PUBLIC_SHARES=1`); without them the
+  desktop images lacked the library build's Public chip and My documents
+  link, and every desktop comparison failed.
+  `tests/e2e/visual-baselines.spec.ts` stops skipping and runs in the
+  `chromium` shards, and the exact-names check in
+  `tests/unit/ci/update-snapshots-workflow.test.ts` runs too.
+
+#### Changed
+
+- **Quarantined** (`tests/quarantine.ts`, until 2026-12-16, #387): the
+  share view's schema-floor test (`share-view.spec.ts`, P4.6), which lost
+  ⌘B after Shift+Home on loaded runners twice, failing `main` and the
+  merge queue. It still runs in the non-gating `quarantine` job.
+- `tests/TESTING.md`: baselines come only from the runner image. A set
+  made in the Playwright Docker image differed in every image (inline
+  code's system monospace font), so containers can't refresh them.
+
+### Web library IM4: Import on the import engine (dark)
+
+#### Changed
+
+- **The web library's Import uses the import engine** (onboarding design
+  §4.6, PR IM4), so it does what desktop's does: preflight, duplicate
+  skip by file hash ("Import them again"), and one new folder per folder
+  or zip with its structure. It also gets footnotes, highlights,
+  callouts, links between notes kept as text, inline tags, sanitised raw
+  HTML, images found inside the import, Word `.docx` and the report.
+  - Web limits: 500 MB per import and per zip; more than 10,000 files
+    is reported as too many. A cancel's error carries what was imported.
+  - A backup with `library.json` still restores through W7's path, with
+    its folders, tags, pins and views. `.tinydoc` lineage matches and a
+    loose `.tinydoc`'s images from `assets/` work as before.
+- **Dropped folders**: `collectDroppedFiles` reads `FileSystemEntry`
+  trees with paths like `webkitdirectory`'s. Files and folders count as
+  soon as a folder lists them; past 10,000 files, 20,000 folders or
+  200,000 entries the walk stops without reading a file, and the whole
+  drop (zips included) is refused as too many files, as on desktop. It
+  never reads dot folders.
+- The library is still dark (W4/W5 add its route and UI). This changes
+  no code the public site loads.
+
+### Desktop IM2: folders, zips and Obsidian vaults
+
+#### Added
+
+- **Import a folder, a zip or an Obsidian vault on desktop** (onboarding
+  design §4.3–§4.7, PR IM2). macOS's Import… takes folders too; Windows
+  and Linux get File › Import folder….
+  - Everything lands in a new folder named after the source, with its
+    structure. Folders deeper than the library allows merge into their
+    parent, and the report says so. `![[attachments]]` are found by name
+    inside the import only.
+  - **Folders** are walked in main with `lstat`: links are never
+    followed, and dot folders (`.obsidian/`, `.trash/`, `.git/`) and
+    system litter are skipped. Walk depth is at most 32 levels, and over
+    10,000 files the import is refused with the count. The walk itself
+    is bounded (20,000 folders, 200,000 entries read, 10 s) and stops if
+    the window closes; a walk that stops early is refused as more than
+    10,000 files.
+  - **Zips** cross to the renderer as one buffer (200 MiB at most:
+    Chromium caps one IPC message near 256 MiB; main never unzips) and are read with the shared hostile zip reader
+    (`lib/archive/`, W7). All limits are checked before anything
+    inflates: entries, declared sizes, the ratio (an entry over 1 MiB
+    above 200× is refused), overlaps and unsafe names. Each document
+    inflates only when it is imported. A zip inside the zip is skipped.
+  - An export pair (`a.md` beside `a.tinydoc`) imports once. A vault's
+    documents are recorded as `obsidian` in `import_sources`.
+
+### Desktop IM3: Word `.docx` import
+
+#### Added
+
+- **Word `.docx` import on desktop** (onboarding design §4.4, PR IM3),
+  through the import engine. The title, headings, lists, tables, links,
+  images and footnotes come through; Word comments don't, and the report
+  counts them.
+  - The file is read by the hostile zip reader (2,000 entries, 256 MiB
+    inflated, ratio 200× over 1 MiB). mammoth 1.13 then converts a
+    stored zip rebuilt from the checked entries, never the file itself,
+    in the killable import worker (20 s, 50 MiB per file) with external
+    file access off.
+  - mammoth's HTML (at most 2 M characters) goes through the import
+    sanitiser on the renderer, split between its top-level elements into
+    fragments the window parses in one short task each; one element too
+    large for that (a table of about 700 rows) makes the file too large.
+    Word's images travel beside it as bytes and go through the image
+    pipeline: each distinct image once and every repeat of it resolved, at
+    most 32 MB of distinct image bytes and 128 MB read per document.
+  - The zip reader now refuses a second end record inside the archive
+    comment and a central directory with bytes past its entries.
+  - mammoth is a lazy chunk the worker loads only for a `.docx`: 378 KB,
+    113 KB gzipped. It is not in the editor, main or first-load bundles.
+- HTML in imports keeps its images: raster `data:` sources and relative
+  paths cross the schema parse and are resolved like Markdown images.
+
+### Desktop IM1: the import engine
+
+#### Added
+
+- **Multi-file import on desktop** (onboarding design §4–§5, PR IM1).
+  File › Import… now runs one engine in `lib/import/` that the web
+  library can share:
+  - **Preflight** for more than ten files: what will be imported, the
+    images the notes use, what will be skipped, and the files imported
+    before (found by the SHA-256 of their bytes, skipped unless "Import
+    them again" is checked).
+  - **Conversion** stays in the killable import worker (20 s per file,
+    the same size caps). New: footnotes become a superscript number and
+    a Notes section, `==highlights==` the highlight mark, Obsidian
+    callouts a quote with a bold title, inline `#tags` library tags.
+    `[[wikilinks]]` and links to other notes stay as text and are
+    counted for LK5. Raw HTML inside Markdown is sanitised (DOMPurify
+    allowlist) and parsed on the renderer instead of staying as text.
+  - **Images** a note references are found inside the import only,
+    through the image pipeline; a missing one becomes "Image not found".
+    A document holds at most 32 MB of inline images; past it an image is
+    left out with a line saying so.
+  - **Bounded:** the worker refuses a file whose HTML (2 MB), draft (8 MB)
+    or reference-link expansion would pass its cap, or one of whose HTML
+    elements would take the window more than one short task (128 KB,
+    3,500 tags and attributes, 64 levels; a larger block is split between
+    its top-level elements, and the window measures each parsed fragment
+    again before the schema parse), and builds the document state itself.
+    The window yields between fragments (longest task at the caps: 20 ms
+    on a laptop, about 140 ms on a CI runner). The preflight's image scan and the Markdown pre-pass are
+    linear, and three files that take too long stop the import.
+    Imported documents don't fill Recent, and a long import's job doesn't
+    expire while it is read.
+  - **Progress and Cancel**: a sticky pill with a progress bar. Cancel
+    keeps what was imported and offers Move Them to Trash (with Undo).
+  - **The report sheet** lists what changed and what wasn't imported,
+    with Copy Report. A single file imported before asks Open It or
+    Import Again.
+- `import.findSources` (desktop IPC), and `import.commit` records the
+  file's path and hash in `import_sources`.
+
 ### Security: refuse updates that overlap pending structs
 
 #### Fixed

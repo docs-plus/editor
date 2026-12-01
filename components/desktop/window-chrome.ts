@@ -81,6 +81,8 @@ export interface ShellIntents {
   importFiles(): void;
   /** File › Open Link… (P4.5): join a shared document from a pasted link. */
   openLink(): void;
+  /** File › Import Folder… (IM2), into the folder on screen. */
+  importFolder?(): void;
   toggleSidebar(): void;
   /** File › Version History… for the document on screen (P4.8). */
   versionHistory?(): void;
@@ -172,6 +174,9 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
       break;
     case "import":
       shell.importFiles();
+      break;
+    case "importFolder":
+      shell.importFolder?.();
       break;
     case "doc.versions":
       shell.versionHistory?.();

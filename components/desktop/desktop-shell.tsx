@@ -55,6 +55,7 @@ import type { LiveAssets } from "@/lib/assets/live-assets";
 import { authorIdFor } from "@/lib/comments/author-id";
 import { emitUiIntent } from "@/lib/editor-actions/ui-intents";
 import { FileTextIcon, FlaskConicalIcon } from "@/lib/icons";
+import type { ImportReport } from "@/lib/import/report";
 import {
   isBackKey,
   isQuickOpenKey,
@@ -95,7 +96,7 @@ import type { DesktopLinks } from "./desktop-links";
 import { DesktopTitlebar } from "./desktop-titlebar";
 import { DocPageFrame } from "./doc-page-frame";
 import { ExportPill } from "./export-pill";
-import type { ExportMeta, ImportProblem } from "./file-actions";
+import type { ExportMeta } from "./file-actions";
 import { revealLabel } from "./file-words";
 import {
   REMOTE_IMAGES_BANNER_COPY,
@@ -225,11 +226,9 @@ type FileActionsModule = typeof import("./file-actions");
 type FileModules = [
   typeof import("./file-actions"),
   typeof import("./file-dialogs"),
-  typeof import("@/lib/import/convert-client"),
 ];
 
 type FileDialog =
-  | { kind: "problems"; problems: ImportProblem[]; total: number }
   | { kind: "snapshots"; docId: string; title: string }
   | {
       kind: "export-comments";
@@ -239,6 +238,9 @@ type FileDialog =
       answer: (include: boolean | null) => void;
     }
   | null;
+
+/** An import waiting for, or in, the import flow (IM1). */
+type QueuedImport = { key: number; job: ImportJob; folderId: string | null };
 
 function readLastDoc(): string | null {
   try {
@@ -571,7 +573,6 @@ export function DesktopShell(props: DesktopShellProps) {
     fileModules.current ??= Promise.all([
       import("./file-actions"),
       import("./file-dialogs"),
-      import("@/lib/import/convert-client"),
     ]).then((modules) => {
       setDialogs(modules[1]);
       return modules;
@@ -579,33 +580,41 @@ export function DesktopShell(props: DesktopShellProps) {
     return fileModules.current;
   }, []);
 
+  // Imports (IM1): one at a time through the lazy import flow; a job that
+  // arrives meanwhile (Open With) waits its turn.
+  const [imports, setImports] = useState<QueuedImport[]>([]);
+  const [importFlow, setImportFlow] = useState<
+    typeof import("./desktop-import") | null
+  >(null);
+  const importKey = useRef(0);
   const runImport = useCallback(
     async (job: ImportJob, folderId: string | null) => {
       if (!files) return;
       acted.current = true;
-      const [actions, , convert] = await loadFileModules();
-      const converter = convert.createImportConverter();
-      const outcome = await actions
-        .runImportJob(files, job, folderId, converter)
-        .finally(() => converter.dispose());
-      if (outcome.problems.length > 0) {
-        setFileDialog({
-          kind: "problems",
-          problems: outcome.problems,
-          total: job.files.length,
-        });
-      } else {
-        const message = actions.importedMessage(outcome);
-        if (message) announce(message);
+      try {
+        setImportFlow(await import("./desktop-import"));
+      } catch {
+        announce("Couldn't import those files.");
+        return;
       }
+      importKey.current += 1;
+      const key = importKey.current;
+      setImports((queue) => [...queue, { key, job, folderId }]);
+    },
+    [files],
+  );
+  const onImportFinished = useCallback(
+    (report: ImportReport | null) => {
+      setImports((queue) => queue.slice(1));
+      if (!report) return;
       // One document (or the one you already had) opens in this window.
       const single =
-        outcome.imported.length + outcome.existing.length === 1
-          ? (outcome.imported[0]?.id ?? outcome.existing[0])
+        report.imported.length + report.existing.length === 1
+          ? (report.imported[0]?.id ?? report.existing[0])
           : null;
-      if (single) await openDocument(single);
+      if (single) void openDocument(single);
     },
-    [files, loadFileModules, openDocument],
+    [openDocument],
   );
 
   const fileActions = useMemo<LibraryFileActions | null>(() => {
@@ -669,6 +678,12 @@ export function DesktopShell(props: DesktopShellProps) {
           .pickImport()
           .then((job) => (job ? runImport(job, folderId) : undefined))
           .catch(() => announce("Couldn't import those files."));
+      },
+      importFolder: (folderId) => {
+        void files
+          .pickImportFolder()
+          .then((job) => (job ? runImport(job, folderId) : undefined))
+          .catch(() => announce("Couldn't import that folder."));
       },
       exportDocument: (id, format) => {
         void withDocument(id, "Export", async (actions, doc, meta) => {
@@ -1150,11 +1165,17 @@ export function DesktopShell(props: DesktopShellProps) {
             onClose={() => setResetAsked(false)}
           />
         ) : null}
-        {dialogs && files && fileDialog?.kind === "problems" ? (
-          <dialogs.ImportProblemsDialog
-            problems={fileDialog.problems}
-            total={fileDialog.total}
-            onClose={() => setFileDialog(null)}
+        {importFlow && files && imports[0] ? (
+          <importFlow.DesktopImport
+            key={imports[0].key}
+            job={imports[0].job}
+            folderId={imports[0].folderId}
+            files={files}
+            index={index}
+            written={written}
+            openDocument={(id) => void openDocument(id)}
+            showFolder={(id) => onOpenPlace({ kind: "folder", id }, "current")}
+            onFinished={onImportFinished}
           />
         ) : null}
         {dialogs && files && fileDialog?.kind === "export-comments" ? (
@@ -1328,6 +1349,7 @@ function useNativeMenu(
     quickOpen(): void;
     importFiles(): void;
     openLink(): void;
+    importFolder(): void;
     toggleSidebar(): void;
     versionHistory(): void;
     /** File › Send a Copy ▸ works here (the window has file actions). */
@@ -1345,6 +1367,7 @@ function useNativeMenu(
         quickOpen: () => latest.current.quickOpen(),
         importFiles: () => latest.current.importFiles(),
         openLink: () => latest.current.openLink(),
+        importFolder: () => latest.current.importFolder(),
         toggleSidebar: () => latest.current.toggleSidebar(),
         versionHistory: () => latest.current.versionHistory(),
         // The same path as ⋯ › Send a Copy ▸: the shell's listener acts
@@ -1530,6 +1553,12 @@ function ShellLayout({
   useBackupsPill(chrome);
   useMainNotices(chrome);
 
+  // Into the folder on screen, else the library's top level (P2.8b).
+  const placeFolder =
+    view.kind === "place" && view.place.kind === "folder"
+      ? view.place.id
+      : null;
+
   useNativeMenu(chrome, {
     hasDoc: view.kind === "doc",
     sidebarShown: showSidebar,
@@ -1546,13 +1575,8 @@ function ShellLayout({
     resetPlayground,
     ...templates,
     quickOpen: () => actions.openQuickOpen(),
-    // Into the folder on screen, else the library's top level (P2.8b).
-    importFiles: () =>
-      fileActions?.importFiles?.(
-        view.kind === "place" && view.place.kind === "folder"
-          ? view.place.id
-          : null,
-      ),
+    importFiles: () => fileActions?.importFiles?.(placeFolder),
+    importFolder: () => fileActions?.importFolder?.(placeFolder),
     openLink,
     toggleSidebar,
     versionHistory,

@@ -67,6 +67,7 @@ function fileOps() {
   const deps: FileOpsDeps = {
     call,
     fs: {
+      readdir: async () => [],
       lstat: async (path) => {
         const bytes = disk.get(path);
         if (!bytes)
@@ -193,6 +194,9 @@ async function importBack(
     modifiedAt: null,
     savedAt: converted.file.savedAt,
     folderId: null,
+    sourcePath: null,
+    sourceHash: null,
+    sourceApp: null,
   });
   if (!committed.ok || !committed.value.id) throw new Error("not imported");
   const doc = new Y.Doc();

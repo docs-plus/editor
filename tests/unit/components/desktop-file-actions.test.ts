@@ -1,6 +1,6 @@
 /**
  * The desktop window's file flows (P2.8b) over a fake `DesktopFiles`:
- * the import loop and its report, the export request, the snapshot days
+ * import through the engine's desktop host, the export request, the snapshot days
  * and the inert preview, and the row menu's file entries.
  */
 import { describe, expect, test } from "bun:test";
@@ -11,20 +11,26 @@ import {
   copyMarkdown,
   exportedMessage,
   exportRequest,
-  importedMessage,
   loadSnapshotDays,
-  problemMessage,
   renderPreview,
   revealLabel,
-  runImportJob,
   sharedMessage,
   tooLargeMessage,
 } from "@/components/desktop/file-actions";
+import {
+  desktopImportSource,
+  desktopImportTarget,
+} from "@/components/desktop/import-host";
 import { itemMenuEntries } from "@/components/library/item-menu";
 import type { LibraryActions } from "@/components/library/library-context";
 import { sha256Hex } from "@/lib/assets/hash";
 import { jsonToYDoc } from "@/lib/headless/headless-schema";
 import type { Converter } from "@/lib/import/convert-client";
+import { convertDocument } from "@/lib/import/convert-document";
+import { encodeDraftJson } from "@/lib/import/encode-draft";
+import { preflightImport, runImport } from "@/lib/import/engine";
+import { IMPORT_LIMITS } from "@/lib/import/manifest";
+import { reportLines } from "@/lib/import/report";
 import { convertImportFile } from "@/lib/import/single-file";
 import type {
   DesktopFiles,
@@ -39,6 +45,8 @@ const enc = (text: string) => new TextEncoder().encode(text);
 /** The worker's job, run here: the worker itself is covered in lib/import. */
 const inThread: Converter = {
   convert: async (name, bytes) => convertImportFile(name, bytes),
+  convertDocument: async (name, bytes) => convertDocument(name, bytes),
+  encodeDocument: async (json, title) => encodeDraftJson(json, title),
   dispose: () => undefined,
 };
 
@@ -65,6 +73,7 @@ function fakeFiles(over: Partial<DesktopFiles> = {}) {
   const commits: ImportCommit[] = [];
   const files: DesktopFiles = {
     pickImport: async () => null,
+    pickImportFolder: async () => null,
     read: async (_job, index) =>
       index === 0 ? enc("# Notes\n\nHello") : enc("\u0000binary"),
     commit: async (_job, index, doc) => {
@@ -78,6 +87,7 @@ function fakeFiles(over: Partial<DesktopFiles> = {}) {
     exportFile: async () => ({ saved: false }),
     shareFile: async () => ({ shown: false, missingImages: 0 }),
     reveal: async () => true,
+    findSources: async () => [],
     takeOffered: async () => [],
     onImportRequested: () => () => undefined,
     ...over,
@@ -85,72 +95,109 @@ function fakeFiles(over: Partial<DesktopFiles> = {}) {
   return { files, commits };
 }
 
+const file = (
+  index: number,
+  name: string,
+  size: number,
+  refused: ImportJob["files"][number]["refused"] = null,
+) => ({ index, name, path: name, size, modifiedAt: null, refused });
+
 const JOB: ImportJob = {
   jobId: "0f8fad5b-d9cb-469f-a165-70867728950e",
+  label: null,
+  total: 4,
+  totalAtLeast: false,
+  sourceApp: "file",
   files: [
-    { index: 0, name: "notes.md", size: 15, refused: null },
-    { index: 1, name: "bad.md", size: 8, refused: null },
-    { index: 2, name: "report.docx", size: 2, refused: "unsupported" },
-    { index: 3, name: "huge.md", size: 14 * 1024 * 1024, refused: "too_large" },
+    file(0, "notes.md", 15),
+    file(1, "bad.md", 8),
+    file(2, "report.docx", 2),
+    file(3, "huge.md", 14 * 1024 * 1024, "too_large"),
   ],
 };
 
-describe("runImportJob", () => {
-  test("commits what converts and reports the rest, with UX copy", async () => {
+describe("import through the engine (IM1)", () => {
+  const target = (files: DesktopFiles) =>
+    desktopImportTarget({
+      files,
+      jobId: JOB.jobId,
+      index: {
+        snapshot: () => ({ folders: [] }) as unknown as LibraryIndexSnapshot,
+        createFolder: () => null,
+      },
+      written: async () => undefined,
+    });
+
+  test("each file is read, converted in the worker, committed with its path and hash; problems are reported", async () => {
     const { files, commits } = fakeFiles();
-    const outcome = await runImportJob(files, JOB, "folder-1", inThread);
-    expect(outcome.imported).toEqual([{ id: "doc-0", name: "notes.md" }]);
+    const source = desktopImportSource(files, JOB);
+    const preflight = await preflightImport(source, target(files), {
+      limits: IMPORT_LIMITS.desktop,
+      docx: false,
+    });
+    expect(preflight.documents.map((d) => d.entry.path)).toEqual([
+      "notes.md",
+      "bad.md",
+    ]);
+    const report = await runImport({
+      source,
+      target: target(files),
+      converter: inThread,
+      preflight,
+      folderId: "folder-1",
+      reimport: false,
+    });
+    expect(commits).toHaveLength(1);
     expect(commits[0]).toMatchObject({
       title: "Notes",
       folderId: "folder-1",
       lineage: null,
+      sourcePath: "notes.md",
     });
-    expect(outcome.problems).toEqual([
-      { name: "bad.md", message: "This file couldn't be read as text." },
-      {
-        name: "report.docx",
-        message: "This file type isn't supported. Use .md, .txt or .tinydoc.",
-      },
-      {
-        name: "huge.md",
-        message: "Too large to import (14 MB; the limit is 1 MB).",
-      },
+    expect(commits[0].sourceHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(report.imported.map((d) => d.id)).toEqual(["doc-0"]);
+    expect(report.skipped.map((f) => [f.path, f.reason]).sort()).toEqual([
+      ["bad.md", "corrupt"],
+      ["huge.md", "too_large"],
+      ["report.docx", "docx_off"],
     ]);
-    expect(importedMessage(outcome)).toBe(
-      "Imported “notes.md”. The original file isn't changed.",
-    );
+    expect(reportLines(report)).toMatchObject({
+      title: "Imported 1 of 4 files.",
+      notImported: expect.arrayContaining([
+        "report.docx: Word files can't be imported yet.",
+        "huge.md: too large to import (14 MB; the limit is 1 MB).",
+        "bad.md: couldn't be read as text.",
+      ]),
+    });
   });
 
-  test("a refused commit is reported by its code; Open Current is kept apart", async () => {
-    const { files } = fakeFiles({
-      commit: async (_job, index) => {
-        if (index === 1)
-          throw Object.assign(new Error("x"), { code: "unknown_schema" });
-        return { outcome: "existing", id: "had-it" };
-      },
-      read: async () => enc("# A"),
+  test("a file imported before is found by its hash and skipped", async () => {
+    const { files, commits } = fakeFiles({
+      findSources: async (hashes) =>
+        hashes.map((hash) => ({
+          hash,
+          docId: "old",
+          title: "Notes",
+          importedAt: 0,
+        })),
     });
-    const outcome = await runImportJob(
-      files,
-      { jobId: JOB.jobId, files: JOB.files.slice(0, 2) },
-      null,
-      inThread,
-    );
-    expect(outcome.existing).toEqual(["had-it"]);
-    expect(outcome.imported).toEqual([]);
-    expect(outcome.problems).toEqual([
-      {
-        name: "bad.md",
-        message: "Made with a newer TinyDocy. Update to import it.",
-      },
-    ]);
-    expect(importedMessage(outcome)).toBeNull();
-  });
-
-  test("problem copy for a damaged .tinydoc", () => {
-    expect(problemMessage({ name: "a.tinydoc", size: 1 }, "corrupt")).toBe(
-      "This file is damaged or isn't a TinyDocy document.",
-    );
+    const job: ImportJob = { ...JOB, files: [JOB.files[0]] };
+    const source = desktopImportSource(files, job);
+    const preflight = await preflightImport(source, target(files), {
+      limits: IMPORT_LIMITS.desktop,
+      docx: false,
+    });
+    expect(preflight.duplicates).toBe(1);
+    const report = await runImport({
+      source,
+      target: target(files),
+      converter: inThread,
+      preflight,
+      folderId: null,
+      reimport: false,
+    });
+    expect(commits).toHaveLength(0);
+    expect(report.duplicates).toBe(1);
   });
 });
 

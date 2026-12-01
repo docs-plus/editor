@@ -26,9 +26,8 @@ import {
  * with `--update-snapshots=all` and uploads the PNGs as an artifact, which
  * the author commits into `visual-baselines.spec.ts-snapshots/` and names
  * in the PR. Only a checkout without that folder skips; with it, a missing
- * image fails. No baselines are committed yet, so it skips until the first
- * set is made by that workflow on main. A Playwright bump needs a baseline
- * refresh. See tests/TESTING.md.
+ * image fails. A Playwright bump needs a baseline refresh. See
+ * tests/TESTING.md.
  */
 
 const UPDATING = () =>
@@ -98,6 +97,11 @@ test.describe("visual baselines: classic page", () => {
       test(`${theme}, ${label}`, async ({ page }, testInfo) => {
         baselineOrSkip(testInfo, name);
         await openClassic(page, theme, viewport);
+        // The phone bar mounts a moment after the page; the status strip
+        // floats over the card above it. Shoot once it's there, as the
+        // baseline was (a shot before it differs by ~2,500 pixels).
+        if (label === "phone")
+          await expect(page.locator("[data-mobile-bar]")).toBeVisible();
         await expect(page).toHaveScreenshot(name, {
           animations: "disabled",
           caret: "hide",

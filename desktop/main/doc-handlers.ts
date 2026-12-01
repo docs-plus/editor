@@ -548,8 +548,8 @@ function createRawHandlers(
     ),
 
     // File operations (P2.8b): paths never cross; see `file-ops.ts`.
-    "dialog.import": typed("dialog.import", async (windowId) =>
-      files ? files.pick(windowId) : fail("forbidden"),
+    "dialog.import": typed("dialog.import", async (windowId, args) =>
+      files ? files.pick(windowId, args) : fail("forbidden"),
     ),
     "import.offered": typed("import.offered", async (windowId) =>
       files ? ok(files.takeOffered(windowId)) : fail("forbidden"),
@@ -559,6 +559,11 @@ function createRawHandlers(
     ),
     "import.commit": typed("import.commit", async (windowId, args) =>
       files ? files.commit(windowId, args) : fail("forbidden"),
+    ),
+    "import.findSources": typed(
+      "import.findSources",
+      async (_windowId, args) =>
+        files ? files.findSources(args) : fail("forbidden"),
     ),
     "restore.listDays": typed("restore.listDays", async () =>
       files ? files.listDays() : fail("forbidden"),

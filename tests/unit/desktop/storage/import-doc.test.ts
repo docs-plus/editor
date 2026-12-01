@@ -78,6 +78,10 @@ describe("importDoc", () => {
       }),
       state("Notes"),
     );
+    // Not opened by importing it: Recent lists only what was opened.
+    expect(
+      library.sidebar().docs.find((item) => item.id === created.id)?.openedAt,
+    ).toBeNull();
     const loaded = library.load(created.id, "w1");
     const doc = new Y.Doc();
     for (const update of [loaded.snapshot, ...loaded.updates])
@@ -202,5 +206,64 @@ describe("assetSizes (P2.8+ export cap)", () => {
     expect(library.assetSizes([hex, "0".repeat(64), "not-hex"])).toEqual([
       { hex, size: png.byteLength },
     ]);
+  });
+});
+
+describe("import sources (IM1 duplicate skip)", () => {
+  const HASH = "ab".repeat(32);
+
+  test("an import records its path, app and hash; findImportSources finds the live one", () => {
+    const first = library.importDoc(
+      input({
+        sourcePath: "Vault/Notes/a.md",
+        sourceHash: HASH,
+        sourceApp: "obsidian",
+      }),
+      state("A"),
+    );
+    expect(
+      library.findImportSources([HASH, "cd".repeat(32), "nothex"]),
+    ).toEqual([
+      {
+        hash: HASH,
+        docId: first.id,
+        title: "Notes",
+        importedAt: expect.any(Number),
+      },
+    ]);
+    const row = (
+      library as unknown as {
+        conn: { prepare(sql: string): { get(...a: unknown[]): unknown } };
+      }
+    ).conn
+      .prepare(
+        "SELECT relative_path, source_app, source_hash FROM import_sources WHERE doc_id = ?",
+      )
+      .get(first.id);
+    expect(row).toEqual({
+      relative_path: "Vault/Notes/a.md",
+      source_app: "obsidian",
+      source_hash: HASH,
+    });
+  });
+
+  test("a trashed document is not a duplicate; a bad hash is stored as none", () => {
+    const doc = library.importDoc(input({ sourceHash: HASH }), state("A"));
+    library.trashDoc(doc.id);
+    expect(library.findImportSources([HASH])).toEqual([]);
+    const other = library.importDoc(input({ sourceHash: "x" }), state("B"));
+    expect(other.id).toBeTruthy();
+    expect(library.findImportSources(["x"])).toEqual([]);
+  });
+
+  test("the protocol answers findImportSources", () => {
+    library.importDoc(input({ sourceHash: HASH }), state("A"));
+    expect(
+      dispatch(library, {
+        id: 3,
+        op: "findImportSources",
+        args: { hashes: [HASH] },
+      }),
+    ).toMatchObject({ ok: true, value: [{ hash: HASH, title: "Notes" }] });
   });
 });

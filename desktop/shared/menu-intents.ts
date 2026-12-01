@@ -41,6 +41,8 @@ export const MENU_INTENTS = [
   "quickOpen",
   "import",
   "openLink",
+  // File › Import Folder… (IM2; Windows and Linux)
+  "importFolder",
   // Edit (Yjs-aware undo, never the `undo` role: S1)
   "edit.undo",
   "edit.redo",

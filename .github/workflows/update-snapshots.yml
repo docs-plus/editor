@@ -32,7 +32,10 @@ jobs:
     permissions:
       contents: read
     env:
-      # The same limits as the Playwright shards in ci.yml.
+      # The same build flags and limits as the Playwright shards in ci.yml:
+      # the shards build the share view, and a flag that adds a control
+      # moves pixels.
+      NEXT_PUBLIC_SHARES: "1"
       DOC_CREATION_RATE_LIMIT: "2000"
       WS_CONNECTION_LIMIT: "200"
       WS_SOCKETS_PER_IP: "600"
@@ -57,7 +60,7 @@ jobs:
 
       - name: Start dev servers
         run: |
-          make dev > "$RUNNER_TEMP/dev.log" 2>&1 &
+          NEXT_PUBLIC_LIBRARY=1 make dev > "$RUNNER_TEMP/dev.log" 2>&1 &
           for _ in $(seq 1 120); do
             if curl -s -o /dev/null http://127.0.0.1:1234 &&
               curl -sf -o /dev/null http://localhost:3000/; then

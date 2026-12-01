@@ -379,14 +379,16 @@ describe("state (app.menuState)", () => {
 });
 
 describe("File › Open Link… (P4.5)", () => {
-  test("shows only while live sharing is on, after Import", () => {
+  test("shows only while live sharing is on, after Import (and Import Folder)", () => {
     for (const platform of ["darwin", "win32", "linux"] as const) {
       expect(byId(build(platform).template, "openLink")).toBeUndefined();
       const file = build(platform, {}, false, true).template.find(
         (item) => item.label === "File",
       );
       const ids = ((file?.submenu ?? []) as Item[]).map((item) => item.id);
-      expect(ids.indexOf("openLink")).toBe(ids.indexOf("import") + 1);
+      // Windows and Linux list Import Folder… (IM2) right after Import….
+      const last = ids.includes("importFolder") ? "importFolder" : "import";
+      expect(ids.indexOf("openLink")).toBe(ids.indexOf(last) + 1);
     }
   });
 
@@ -431,15 +433,23 @@ describe("items main runs itself", () => {
   });
 
   test("every intent the menu sends is in the contract", () => {
-    const menu = build(
-      "darwin",
-      { hasDoc: true, canImport: true },
-      false,
-      true,
-    );
-    for (const item of flatten(menu.template)) click(item);
-    for (const intent of menu.sent) expect(MENU_INTENTS).toContain(intent);
-    expect(new Set(menu.sent)).toEqual(new Set(MENU_INTENTS));
+    const sent = new Set<string>();
+    for (const platform of ["darwin", "win32"] as const) {
+      const menu = build(
+        platform,
+        { hasDoc: true, canImport: true },
+        false,
+        true,
+      );
+      for (const item of flatten(menu.template)) click(item);
+      for (const intent of menu.sent) {
+        expect(MENU_INTENTS).toContain(intent);
+        sent.add(intent);
+      }
+      // macOS's Import… dialog takes folders too (IM2).
+      expect(menu.sent.includes("importFolder")).toBe(platform !== "darwin");
+    }
+    expect(sent).toEqual(new Set(MENU_INTENTS));
   });
 });
 

@@ -108,6 +108,11 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   stacks counted apart. W8's "W7 after its line" (+366 B) is dropped:
  *   batch D's measured 627 B above already holds it. So the ledger takes
  *   85,354 + 627 + 9,956 + 2,625 = 98,562 B (budget = the measurement).
+ * - integrate/wave4-f1 reconciliation: +0 B. Clean builds with the
+ *   library on: `main` at a38a606 measures 119,703 B and batch F part 1
+ *   119,697 B (−6 B, loader-name churn). The web Import dialog's new
+ *   sanitiser and image step (IM4) load in its lazy chunk. No PR in the
+ *   batch records a line; the ledger stays 98,562 B.
  */
 export const LIBRARY_CHUNK_LEDGER_BYTES = 98_562;
 

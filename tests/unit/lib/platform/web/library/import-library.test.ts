@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 
+import type { JSONContent } from "@tiptap/core";
 import { strToU8, Zip, ZipPassThrough, zipSync } from "fflate";
 import * as Y from "yjs";
 
@@ -7,6 +8,8 @@ import { formatAssetRef } from "@/lib/assets/asset-ref";
 import { DOC_SCHEMA } from "@/lib/doc-migrations";
 import { jsonToYDoc, yDocToJSON } from "@/lib/headless/headless-schema";
 import type { Converter } from "@/lib/import/convert-client";
+import { convertDocumentAsync } from "@/lib/import/convert-document";
+import { encodeDraftJson } from "@/lib/import/encode-draft";
 import { convertImportFile } from "@/lib/import/single-file";
 import { exportAll } from "@/lib/platform/web/library/export-all";
 import { IdbBlobStore } from "@/lib/platform/web/library/idb-blob-store";
@@ -45,8 +48,26 @@ afterEach(() => {
   for (const library of libraries.splice(0)) library.close();
 });
 
-const converter: Pick<Converter, "convert"> = {
+const converter: Pick<
+  Converter,
+  "convert" | "convertDocument" | "encodeDocument"
+> = {
   convert: async (name, bytes) => convertImportFile(name, bytes),
+  // Loose files go through the import engine (IM4).
+  convertDocument: async (name, bytes) => convertDocumentAsync(name, bytes),
+  encodeDocument: async (json: JSONContent, title: string) =>
+    encodeDraftJson(json, title),
+};
+
+/**
+ * What the app passes besides the converter. The sanitiser stands in as
+ * "drop the HTML": DOMPurify can't run under happy-dom, and its corpus
+ * runs in Chromium (`import-sanitizer.spec.ts`).
+ */
+const engineDeps = {
+  converter,
+  htmlToBlocks: () => [],
+  prepareImage: async () => "data:image/png;base64,iVBORw0KGgo=",
 };
 
 function textState(title: string, body: string, src?: string): Uint8Array {
@@ -115,7 +136,7 @@ describe("import a backup zip (library.json)", () => {
       library: db,
       blobs,
       files: [{ path: "TinyDocy backup 2026-11-30.zip", blob: zip }],
-      converter,
+      ...engineDeps,
       now: () => NOW,
     });
     expect(report.failed).toEqual([]);
@@ -160,7 +181,7 @@ describe("import a backup zip (library.json)", () => {
       library: db,
       blobs,
       files: [{ path: "backup.zip", blob: zip }],
-      converter,
+      ...engineDeps,
       now: () => NOW,
     });
     expect(report.failed).toEqual([]);
@@ -198,7 +219,7 @@ describe("import a backup zip (library.json)", () => {
       library: db,
       blobs,
       files,
-      converter,
+      ...engineDeps,
     });
     expect(report.restored).toBe(1);
     expect(report.failed).toEqual([]);
@@ -237,7 +258,7 @@ describe("import a backup zip (library.json)", () => {
       library: db,
       blobs,
       files,
-      converter,
+      ...engineDeps,
     });
     expect(report.failed).toEqual([]);
     expect(await contentOf(db, "doc-1")).toContain("Q4 plan");
@@ -271,7 +292,7 @@ describe("import a backup zip (library.json)", () => {
       library: db,
       blobs,
       files,
-      converter,
+      ...engineDeps,
     });
     expect(report.failed).toEqual([
       { path: "library.json", reason: "corrupt" },
@@ -286,7 +307,7 @@ describe("import a backup zip (library.json)", () => {
       library: db,
       blobs,
       files: [file("b.zip", zip)],
-      converter,
+      ...engineDeps,
     });
     expect(report.imported).toBe(0);
     expect(report.failed).toEqual([
@@ -308,7 +329,7 @@ describe("import refuses hostile input", () => {
       library: db,
       blobs,
       files: [file("x.zip", new Uint8Array(Buffer.concat(chunks)))],
-      converter,
+      ...engineDeps,
     });
     expect(report.imported).toBe(0);
     expect(report.failed).toEqual([{ path: "x.zip", reason: "unsafe_path" }]);
@@ -321,7 +342,7 @@ describe("import refuses hostile input", () => {
       library: db,
       blobs,
       files: [file("bomb.zip", bomb)],
-      converter,
+      ...engineDeps,
     });
     expect(report.failed).toEqual([{ path: "bomb.zip", reason: "too_large" }]);
   });
@@ -336,7 +357,7 @@ describe("import refuses hostile input", () => {
         file("notes.pdf", "%PDF"),
         file("good.md", "# Good\n\nBody"),
       ],
-      converter,
+      ...engineDeps,
     });
     expect(report.imported).toBe(1);
     expect(report.failed).toEqual([
@@ -356,7 +377,7 @@ describe("import refuses hostile input", () => {
         file("b.md", "# B\n"),
         file("c.md", "# C\n"),
       ],
-      converter,
+      ...engineDeps,
       signal: controller.signal,
       onProgress: (done) => {
         if (done === 1) controller.abort();
@@ -389,7 +410,7 @@ describe("import loose files", () => {
         file("Notes/desk-1.tinydoc", tinydoc),
         file("Notes/desk-1.md", "# From desktop\n\nHello"),
       ],
-      converter,
+      ...engineDeps,
       now: () => NOW,
     });
     expect(report.failed).toEqual([]);
@@ -420,7 +441,7 @@ describe("import loose files", () => {
           }),
         ),
       ],
-      converter,
+      ...engineDeps,
     });
     expect(first.imported).toBe(1);
     const savedAt = Date.UTC(2026, 10, 12, 12);
@@ -438,7 +459,7 @@ describe("import loose files", () => {
           }),
         ),
       ],
-      converter,
+      ...engineDeps,
     });
     expect(second.imported).toBe(0);
     expect(second.matches).toHaveLength(1);
@@ -489,7 +510,7 @@ describe("import loose files", () => {
         // Named for one image, holding another: never stored under the name.
         file(`Backups/assets/${swappedHex}.png`, swapped),
       ],
-      converter,
+      ...engineDeps,
     });
     expect(report.imported).toBe(2);
     expect(report.images).toBe(1);
@@ -524,7 +545,7 @@ describe("import review round 1", () => {
       library: db,
       blobs,
       files: [file("backup.zip", damageLastEntry(bytes))],
-      converter,
+      ...engineDeps,
     });
     expect(report.imported).toBe(0);
     expect(report.failed).toEqual([{ path: "backup.zip", reason: "corrupt" }]);
@@ -544,7 +565,7 @@ describe("import review round 1", () => {
       library: db,
       blobs,
       files: [{ path: "backup.zip", blob: zip }],
-      converter,
+      ...engineDeps,
       signal: controller.signal,
       onProgress: (done) => {
         if (done === 1) controller.abort();
@@ -567,7 +588,7 @@ describe("import review round 1", () => {
       library: db,
       blobs,
       files: [{ path: "b.zip", blob: zip }],
-      converter,
+      ...engineDeps,
     });
     const views = (await readWebLibraryStores(db)).docViews;
     expect(views.find((view) => view.doc_id === "doc-1")?.remote_images).toBe(
@@ -587,7 +608,7 @@ describe("import review round 1", () => {
       library: own.db,
       blobs: own.blobs,
       files: [{ path: "b.zip", blob: zip }],
-      converter,
+      ...engineDeps,
     });
     const ownViews = (await readWebLibraryStores(own.db)).docViews;
     expect(
@@ -605,7 +626,7 @@ describe("import review round 1", () => {
       library: db,
       blobs,
       files: [file("new.zip", newer)],
-      converter,
+      ...engineDeps,
     });
     expect(report.imported).toBe(0);
     expect(report.failed).toEqual([
@@ -629,7 +650,7 @@ describe("import review round 1", () => {
       library: db,
       blobs,
       files: [file("a.tinydoc", tinydoc("v1"))],
-      converter,
+      ...engineDeps,
     });
     const second = await importIntoLibrary({
       library: db,
@@ -638,7 +659,7 @@ describe("import review round 1", () => {
         file("b/a.tinydoc", tinydoc("v0")),
         file(`b/assets/${hex}.png`, image),
       ],
-      converter,
+      ...engineDeps,
     });
     expect(second.matches).toHaveLength(1);
     expect(await blobs.has([hex])).toEqual([hex]);
