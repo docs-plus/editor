@@ -208,6 +208,9 @@ export function addsNoItems(update: Uint8Array, document: Y.Doc): boolean {
   }
 }
 
+/** Reported for a partly duplicate struct with another parent or key. */
+const OVERLAP_NAME = "#overlap";
+
 /** Reported for content stored directly in the editor fragment. */
 const ROOT_CONTENT_NAME = "#text";
 
@@ -317,6 +320,14 @@ export function inspectUpdate(
       ) {
         note(names, markNameFromKey(content.key));
       }
+      // A partly duplicate struct placed apart from the server's struct it
+      // continues: never an honest re-send.
+      if (
+        document &&
+        item.id.clock < Y.getState(document.store, item.id.client) &&
+        placeOf(item).forged
+      )
+        note(names, OVERLAP_NAME);
       // Names half: loose content placed directly in the editor fragment.
       if (isNonElementContent(item)) {
         const { root, top } = placeOf(item);
@@ -678,7 +689,8 @@ export class DocumentGuard implements Extension {
     if (
       changes.writes.length === 0 &&
       changes.unresolvedValues === 0 &&
-      changes.deletedKeys.length === 0
+      changes.deletedKeys.length === 0 &&
+      changes.forged === 0
     )
       return;
     const map = document.getMap<unknown>(COMMENTS_ROOT);

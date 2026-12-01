@@ -26,6 +26,7 @@ import {
   COMMENT_RATE,
   COMMENTS_FULL,
   DocumentGuard,
+  inspectUpdate,
   SCHEMA_REJECTED,
 } from "@/lib/security/hocus-document-guard";
 import { budget } from "@/tests/helpers/time-budget";
@@ -1316,4 +1317,152 @@ describe("forged structs a hop must not trust (§7.3)", () => {
     const update = Y.encodeStateAsUpdate(client, lost);
     expect(verdict(update, server, "off")).toBe("ok");
   });
+});
+
+/**
+ * Review probes (overlap, overlaproot, parenthop): an item whose start the
+ * server already has keeps its OWN parent and key when Yjs integrates the
+ * rest (integrate(offset) only resets `left`), so it is placed by its own
+ * fields, and one whose place differs from the server's struct is refused.
+ */
+describe("partly duplicate structs (§7.1, §7.3)", () => {
+  const V = 1001;
+  const ATK = 4004;
+
+  /** The victim's head t:abc, and the attacker's own ATK:0 elsewhere. */
+  function overlapServer(): Y.Doc {
+    const doc = new Y.Doc();
+    doc.clientID = V;
+    comments(doc).set(`t:${T1}`, head());
+    doc.clientID = ATK;
+    doc.getMap("scratch").set("k", "honest");
+    doc.clientID = 9;
+    return doc;
+  }
+
+  /** One hand-encoded ContentAny item ATK:clock of length 2. */
+  function forged(
+    clock: number,
+    place: { root: string; key: string } | { origin: Y.ID },
+  ): Uint8Array {
+    const encoder = encoding.createEncoder();
+    encoding.writeVarUint(encoder, 1);
+    encoding.writeVarUint(encoder, 1);
+    encoding.writeVarUint(encoder, ATK);
+    encoding.writeVarUint(encoder, clock);
+    // ContentAny (8) with a parentSub (32) or an origin (128).
+    encoding.writeUint8(encoder, 8 | ("origin" in place ? 128 : 32));
+    if ("origin" in place) {
+      encoding.writeVarUint(encoder, place.origin.client);
+      encoding.writeVarUint(encoder, place.origin.clock);
+    } else {
+      encoding.writeVarUint(encoder, 1);
+      encoding.writeVarString(encoder, place.root);
+      encoding.writeVarString(encoder, place.key);
+    }
+    encoding.writeVarUint(encoder, 2);
+    encoding.writeAny(encoder, "junk");
+    encoding.writeAny(encoder, { evil: "x".repeat(200_000) });
+    encoding.writeVarUint(encoder, 0);
+    return encoding.toUint8Array(encoder);
+  }
+
+  for (const mode of ["on", "readonly", "off"] as const)
+    it(`refuses an overlap with a forged parent or origin (${mode})`, () => {
+      const server = overlapServer();
+      for (const update of [
+        forged(0, { root: "comments", key: `t:${T1}` }),
+        forged(0, { origin: Y.createID(V, 0) }),
+      ]) {
+        expect(verdict(update, server, mode)).toBe(
+          "schema_rejected:forged_overlap",
+        );
+        expect(inspectUpdate(update, { document: server })?.names).toEqual([
+          "#overlap",
+        ]);
+      }
+    });
+
+  it("refuses an overlap that would open a root the allowlist refuses", () => {
+    const server = new Y.Doc();
+    server.clientID = ATK;
+    server.getXmlFragment("default").insert(0, [new Y.XmlText("a")]);
+    server.clientID = 9;
+    // ATK:0 is the text type and ATK:1 its "a": overlap from ATK:1.
+    const update = forged(1, { root: "evilroot", key: "k" });
+    const found = inspectUpdate(update, {
+      document: server,
+      allowedRoots: new Set(["default", "comments"]),
+    });
+    // Refused as a name, whatever the allowlist's mode.
+    expect(found?.names).toEqual(["#overlap"]);
+  });
+
+  it("passes an honest overlapping re-send", () => {
+    const { server, client } = pair();
+    const text = textOf(client);
+    const first = updateOf(client, () => text.insert(0, "abc"));
+    Y.applyUpdate(server, first);
+    text.insert(3, "def");
+    // The whole state again: its merged run starts where the server's does.
+    const again = Y.encodeStateAsUpdate(client);
+    const own = Y.decodeUpdate(again).structs.find(
+      (struct) =>
+        struct.id.client === client.clientID &&
+        struct.id.clock < Y.getState(server.store, client.clientID) &&
+        struct.id.clock + struct.length >
+          Y.getState(server.store, client.clientID),
+    );
+    expect(own).toBeDefined();
+    expect(verdict(again, server)).toBe("ok");
+    expect(inspectUpdate(again, { document: server })?.names).toEqual([]);
+  });
+
+  /** A forged pending holder whose real struct turns out to be another thing. */
+  for (const real of [
+    "a map value in comments",
+    "a record in comments",
+    "never sent",
+  ] as const)
+    it(`a parent hop through a pending forged holder never lands in comments: ${real}`, () => {
+      const server = new Y.Doc();
+      server.clientID = 9;
+      comments(server).set(`t:${T1}`, head());
+      const original = comments(server).get(`t:${T1}`);
+      const B = 2002;
+      const forgedDoc = new Y.Doc();
+      forgedDoc.clientID = ATK;
+      forgedDoc.getMap("scratch").set("pad", 1);
+      const nested = new Y.Map<unknown>();
+      forgedDoc.getMap("scratch").set("k", nested);
+      forgedDoc.clientID = B;
+      nested.set(`t:${T1}`, { evil: "x".repeat(1000) });
+      const svEncoder = encoding.createEncoder();
+      encoding.writeVarUint(svEncoder, 1);
+      encoding.writeVarUint(svEncoder, ATK);
+      encoding.writeVarUint(svEncoder, 1);
+      const update1 = Y.diffUpdate(
+        Y.encodeStateAsUpdate(forgedDoc),
+        encoding.toUint8Array(svEncoder),
+      );
+      for (const mode of ["on", "readonly", "off"] as const)
+        expect(verdict(update1, server, mode)).toBe("ok");
+      Y.applyUpdate(server, update1);
+      if (real !== "never sent") {
+        const honest = new Y.Doc();
+        honest.clientID = ATK;
+        honest.getMap("scratch").set("pad", 1);
+        comments(honest).set(
+          `t:${T2}`,
+          real === "a map value in comments"
+            ? new Y.Map()
+            : head({ q: "real" }),
+        );
+        const update2 = Y.encodeStateAsUpdate(honest);
+        if (checkCommentUpdate(update2, server, { now: NOW }).ok)
+          Y.applyUpdate(server, update2);
+      }
+      expect(comments(server).get(`t:${T1}`)).toEqual(original);
+      expect(findStrayValueKeys(comments(server))).toEqual([]);
+    });
 });

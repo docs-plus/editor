@@ -24,6 +24,12 @@ export type Placement = {
   root: string | null | undefined;
   top: boolean;
   key: string | null | undefined;
+  /**
+   * A partly duplicate item (the server has its start) whose own parent or
+   * key differs from the server's struct it continues: never an honest
+   * re-send, refused outright.
+   */
+  forged?: true;
 };
 
 const PLACEMENT_UNKNOWN: Placement = {
@@ -32,6 +38,12 @@ const PLACEMENT_UNKNOWN: Placement = {
   key: undefined,
 };
 const PLACEMENT_NOWHERE: Placement = { root: null, top: false, key: null };
+const PLACEMENT_FORGED: Placement = {
+  root: undefined,
+  top: false,
+  key: undefined,
+  forged: true,
+};
 /** Inside a type whose item isn't known yet: never a root's direct value. */
 const PLACEMENT_NESTED_UNKNOWN: Placement = {
   root: undefined,
@@ -185,13 +197,31 @@ export function createRootResolver(
     };
   }
 
+  /** Do two placements put an item in the same place? */
+  const samePlace = (a: Placement, b: Placement) =>
+    a.root === b.root && a.top === b.top && (!a.top || a.key === b.key);
+
   return (item) => {
     const state = serverState(item.id.client);
     // The server has it all: Yjs skips the update's copy.
     if (item.id.clock + item.length <= state) return PLACEMENT_NOWHERE;
-    // The server has its start: Yjs integrates the rest after its own part.
-    if (item.id.clock < state)
-      return placeInDocument(Y.createID(item.id.client, state - 1), false);
+    const own = resolve(item);
+    // The server has its start: Yjs integrates the rest after its own
+    // part, but with the item's OWN parent and key (integrate(offset) only
+    // resets `left`), so the item is placed by its own fields, like any new
+    // item. An honest overlap is an identical re-send: one whose place
+    // differs from the server's struct it continues is refused.
+    if (item.id.clock < state) {
+      const kept = placeInDocument(
+        Y.createID(item.id.client, state - 1),
+        false,
+      );
+      if (kept.root !== null && !samePlace(own, kept)) return PLACEMENT_FORGED;
+    }
+    return own;
+  };
+
+  function resolve(item: Y.Item): Placement {
     // Items found along origin chains; a new segment starts at each hop
     // from a nested item to the item holding its type.
     const segments: Y.Item[][] = [];
@@ -264,7 +294,7 @@ export function createRootResolver(
         for (const visited of held) memo.set(visited, nested);
     }
     return memo.get(item) ?? placement;
-  };
+  }
 }
 
 /**
