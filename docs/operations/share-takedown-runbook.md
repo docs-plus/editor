@@ -90,9 +90,8 @@ lists every thread of the share's last stored state (Hocus stores a few
 seconds after an edit) with its author name and id, time, open or
 resolved, and each message's first 80 characters, made terminal-safe the
 same way. Names and author ids are not verified: anyone with the edit link
-can write under any name. Removing one thread without ending the share
-(`delete-comment`) is not built yet; until it is, end the share (§4) if
-the thread must go.
+can write under any name. To remove one thread and keep the share, use
+`delete-comment` (§3a) instead of ending the share.
 
 `inspect` prints the share's status, dates and size, its reports, the
 document's text one block per line, and its image sources (inline images
@@ -103,9 +102,114 @@ drive the terminal. Add `--json` for machine output.
 Then decide:
 
 - **Nothing wrong:** `bun scripts/share-admin.ts dismiss <report-id>`.
-- **Remove it:** go to §4.
+- **Remove one comment thread:** go to §3a.
+- **Remove the whole share:** go to §4.
 - **Unsure or legal hold needed:** export the evidence first (§5), then
   decide.
+
+## 3a. Remove one comment thread
+
+A report with a `thread=` id, or a thread found with `comments`, can be
+removed on its own; the share and the rest of its discussion stay.
+
+### One-time setup (owner, before shares launch)
+
+Run as the user that owns `/opt/projects/editor.docs.plus` and runs PM2
+(the same user Hocus runs as):
+
+```bash
+cd /opt/projects/editor.docs.plus
+install -d -m 700 secrets run                       # owner-only; git ignores both
+( umask 077; openssl rand -base64 32 > secrets/hocus-admin-token )
+ls -ld secrets run && ls -l secrets/hocus-admin-token  # drwx------ and -rw-------
+bunx pm2@6.0.14 startOrRestart ecosystem.config.cjs --only editor-hocus --update-env
+```
+
+- `ecosystem.config.cjs` turns the socket on only when
+  `secrets/hocus-admin-token` exists: it passes Hocus the **path** of the
+  token file (`HOCUS_ADMIN_TOKEN_FILE`) and the socket path
+  (`HOCUS_ADMIN_SOCKET`, `run/hocus-admin.sock`), never the token, so the
+  token is not in PM2's environment and every deploy (which restarts with
+  `--update-env`) keeps the socket.
+- The token file is the only source of the token (there is no token
+  variable). Hocus reads it without following symlinks and checks the open
+  file itself.
+- Hocus checks before opening the socket. Any problem is logged as
+  `[hocus] admin socket refused: …` and Hocus keeps serving without the
+  socket (never a crash):
+  - the token file must be a regular file (not a symlink or a FIFO) owned
+    by its user, with no group or other bits (0600), in a directory nobody
+    else can write to;
+  - `run/` must be its own, with no group or other write (Hocus creates it
+    0700 if it is missing, but never its parents);
+  - the path must be absolute and short enough;
+  - an existing socket is replaced only if it is stale and its own;
+  - nothing else at the path is ever replaced.
+- Sharing must be on (`HOCUS_SHARES`); otherwise Hocus logs
+  `admin socket off: sharing is off` and opens nothing.
+- Only the socket's own directory is checked, not its parents: it decides
+  who can replace the socket, and its parent is the app checkout, owned by
+  the same user.
+
+### Turn the socket off
+
+Delete the token file, then restart Hocus:
+
+```bash
+rm /opt/projects/editor.docs.plus/secrets/hocus-admin-token
+bunx pm2@6.0.14 restart ecosystem.config.cjs --only editor-hocus --update-env
+```
+
+PM2's `--update-env` keeps variables the file no longer sets, so Hocus
+may still get `HOCUS_ADMIN_TOKEN_FILE`; a missing token file means off, and
+Hocus logs `admin socket off: no token file at …`, not a refusal. To clear
+PM2's stored variables as well:
+`bunx pm2@6.0.14 delete editor-hocus`, then
+`bunx pm2@6.0.14 start ecosystem.config.cjs --only editor-hocus`.
+
+### After every deploy, and before using it
+
+```bash
+export HOCUS_ADMIN_SOCKET=/opt/projects/editor.docs.plus/run/hocus-admin.sock
+export HOCUS_ADMIN_TOKEN_FILE=/opt/projects/editor.docs.plus/secrets/hocus-admin-token
+bun scripts/share-admin.ts ping      # "Hocus answered on …", exit 0
+```
+
+Every deploy runs the same `ping` when the token file exists (its result
+shows in the deploy log and never fails the deploy). If `ping` fails,
+read Hocus's log for the `admin socket refused` line.
+
+### Remove a thread
+
+```bash
+bun scripts/share-admin.ts export <share-id>               # evidence first, if it may be needed (§5)
+bun scripts/share-admin.ts delete-comment <share-id> <thread-id>
+```
+
+- **What it deletes:** the thread's head, anchors, status and every message,
+  through the running Hocus, as a server write on the share's document.
+  Every open client receives the deletion at once, and Hocus stores the
+  document right away, so the stored state no longer has it. A share
+  nobody has open is loaded, changed, stored and unloaded.
+- **Why the socket, not the database:** writing the database directly
+  would be overwritten by Hocus's next store. The **operator socket** is a
+  Unix socket, created owner-only (0600) in an owner-only directory, so
+  only the user Hocus runs as can reach it. It has no TCP port and no
+  Traefik route. Each request needs the token.
+- **Before sending the token,** the CLI checks that the socket is owned
+  by the user running it, in a directory nobody else can write to, so
+  nobody else can stand in for Hocus and collect it.
+- **Exit codes:**
+  - 0: deleted (it prints how many keys).
+  - 1: Hocus refused (`401` wrong token, `404 missing-thread`,
+    `missing-share` or `share-ended`), or the socket isn't reachable or
+    safe.
+  - 2: bad or extra arguments, or the variables are unset.
+- **Logging:** Hocus logs every request on the socket as
+  `hocus_admin_request` (method, path, status, `share_id`, `thread_id`,
+  result; never the token).
+- **Then mark the report:** `bun scripts/share-admin.ts dismiss <report-id>`
+  (the report was handled without ending the share).
 
 ## 4. Take a share down
 

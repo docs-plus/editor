@@ -85,6 +85,16 @@
   },
   "overrides": [
     {
+      "includes": ["ecosystem.config.cjs"],
+      "linter": {
+        "rules": {
+          "style": {
+            "useNodejsImportProtocol": "off"
+          }
+        }
+      }
+    },
+    {
       "includes": [
         "app/layout.tsx",
         "components/document-editor/document-editor.tsx"

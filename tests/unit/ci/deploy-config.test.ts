@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
+import * as espree from "espree";
 import { parse } from "yaml";
 
 import { DEPLOY_MARKER_NAME } from "@/scripts/purge-retention";
@@ -157,5 +158,78 @@ describe("Deploy workflow", () => {
       `\${{ (${squash(workflow.jobs.deploy.if)}) && 'deploy-production' || format('deploy-skipped-{0}', github.run_id) }}`,
     );
     expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
+  });
+});
+
+describe("ecosystem.config.cjs operator socket", () => {
+  const configPath = path.join(ROOT, "ecosystem.config.cjs");
+  /** A fresh read of the file with `env` set, as PM2 reads it on each deploy. */
+  function hocusEnv(env: Record<string, string | undefined>) {
+    const saved = { ...process.env };
+    Object.assign(process.env, env);
+    try {
+      delete require.cache[require.resolve(configPath)];
+      const { apps: fresh } = require(configPath) as { apps: App[] };
+      return fresh.find((candidate) => candidate.name === "editor-hocus")?.env;
+    } finally {
+      for (const key of Object.keys(env)) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+      delete require.cache[require.resolve(configPath)];
+    }
+  }
+
+  it("is off unless the token file exists, and never carries the token", () => {
+    const missing = hocusEnv({
+      HOCUS_ADMIN_TOKEN_FILE: path.join(ROOT, "no-such-token-file"),
+    });
+    expect(missing).not.toHaveProperty("HOCUS_ADMIN_SOCKET");
+    expect(missing).not.toHaveProperty("HOCUS_ADMIN_TOKEN");
+    const present = hocusEnv({
+      HOCUS_ADMIN_TOKEN_FILE: path.join(ROOT, "package.json"),
+    });
+    expect(present).toMatchObject({
+      HOCUS_ADMIN_SOCKET: "/opt/projects/editor.docs.plus/run/hocus-admin.sock",
+      HOCUS_ADMIN_TOKEN_FILE: path.join(ROOT, "package.json"),
+    });
+    expect(present).not.toHaveProperty("HOCUS_ADMIN_TOKEN");
+    expect(readFileSync(configPath, "utf8")).not.toMatch(
+      /HOCUS_ADMIN_TOKEN\s*:/,
+    );
+  });
+});
+
+describe("ecosystem.config.cjs runs on the host's Node 14 (PM2's CLI)", () => {
+  const source = readFileSync(path.join(ROOT, "ecosystem.config.cjs"), "utf8");
+
+  it("requires no node: modules", () => {
+    expect(source).not.toMatch(/require\(\s*["']node:/);
+  });
+
+  it("parses as ES2019", () => {
+    expect(() =>
+      espree.parse(source, { ecmaVersion: 2019, sourceType: "script" }),
+    ).not.toThrow();
+  });
+});
+
+describe("scripts/deploy.sh operator socket check", () => {
+  it("pings Hocus's socket after the restart, only with a token file, never failing", () => {
+    const ping = deployScript.indexOf(
+      "bun scripts/share-admin.ts ping || true",
+    );
+    expect(ping).toBeGreaterThan(
+      deployScript.indexOf("--only editor-hocus --update-env"),
+    );
+    const guard = deployScript.lastIndexOf(
+      'if [ -f "$admin_token_file" ]',
+      ping,
+    );
+    expect(guard).toBeGreaterThan(-1);
+    // The ping is the guarded block's last command, and it never fails.
+    expect(deployScript).toContain(
+      "bun scripts/share-admin.ts ping || true\nfi",
+    );
   });
 });

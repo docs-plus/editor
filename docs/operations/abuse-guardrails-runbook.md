@@ -211,6 +211,10 @@ Search logs for these JSON event names:
   or `HOCUS_COMMENT_MESSAGES_PER_MINUTE`; `over` names which; closed with
   `4429` `comment_rate`). A connection's first sync step 2 is exempt, so
   offline comments never trip it; honest clients stop at 6 and 20.
+- `hocus_admin_request` (a request on the operator socket, `HOCUS_ADMIN_SOCKET`:
+  `method`, `path`, `status`, and for a comment deletion `share_id`,
+  `thread_id` and `result`). Every use is logged, never the token. A `401`
+  means someone on the server holds the socket with the wrong token.
 - `comments_orphans_removed` (Hocus deleted `removed` anchor, status and
   message keys whose thread head was gone when it loaded a share).
 - `tabs_doc_repaired` (malformed entries removed from a shared tab list; repeated

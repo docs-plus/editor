@@ -15,7 +15,10 @@
 #      restart Next.js, keeping the previous build in .next.prev;
 #   4. check both answer, and put the previous build back if Next.js does not;
 #   5. register the daily retention purge (editor-purge) with PM2 without
-#      purging: the run PM2 starts exits at once, so only the cron purges.
+#      purging: the run PM2 starts exits at once, so only the cron purges;
+#   6. when the operator token file exists, ping Hocus's operator socket
+#      (share-admin ping) for the log; it never fails the deploy, and it
+#      fails as expected while HOCUS_SHARES is off (no socket then).
 # It only moves forward along main, and only to a commit whose .tool-versions
 # pins the Bun this host runs. Roll back with the runbook.
 # The body is one function, so bash has read all of it before the
@@ -153,6 +156,17 @@ if ! pm2 startOrRestart ecosystem.config.cjs --only editor-purge --update-env; t
   rm -f "$purge_marker"
   echo "deploy: the site is deployed, but editor-purge was not registered" >&2
   exit 10
+fi
+
+# The operator socket's post-deploy check (share takedown runbook §3a),
+# only when its token file exists. Its result is for this log: it never
+# fails the deploy.
+admin_token_file="${HOCUS_ADMIN_TOKEN_FILE:-$APP_DIR/secrets/hocus-admin-token}"
+if [ -f "$admin_token_file" ]; then
+  log "Checking the Hocus operator socket"
+  HOCUS_ADMIN_SOCKET="${HOCUS_ADMIN_SOCKET:-$APP_DIR/run/hocus-admin.sock}" \
+    HOCUS_ADMIN_TOKEN_FILE="$admin_token_file" \
+    bun scripts/share-admin.ts ping || true
 fi
 
 log "Deployed $(git log -1 --format='%h %s')"
