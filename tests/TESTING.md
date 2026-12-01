@@ -200,6 +200,12 @@ The §9 decisions and copy: main-area state order (off, unavailable, documents, 
 - **Names and pacing:** names decode as UTF-8 when valid, with or without bit 11, else as CP437; 65,535 entries read as too many. `zip-pacing.test.ts` (serial, wall-clock) checks the longest gap between 1 ms timer ticks while reading a maximally compressed 32 MiB entry, a 60,000-entry directory of long names and 60,000 empty entries (10–19 ms measured, bound `budget(150)`).
 - **Layout** (`backup-layout.test.ts`): the zip's local-date name, folder paths with cleaned names, same-title documents kept apart, Trash flat, folder cycles and hostile names staying inside `Documents/` within 240 characters, and `assets/<hex>.<ext>`.
 
+### `library.json` v1 (`tests/unit/lib/library-format/`, LJ1)
+
+- **Reader and writer** (`library-json-read-write.test.ts`): `read(write(x))` is `x` in canonical order and the bytes don't depend on row order; the writer refuses what the reader refuses. The reader treats the file as untrusted: size before parsing, UTF-8, `format` (`too_new` before any other check), every value, every reference (folders, tags, images), the folder forest (cycles, 4 levels), Trash consistency, unique ids, link keys and files, archive paths (`..`, absolute, backslash, control characters), list counts, at most 50 problems listed, and `__proto__`. Unknown keys and derived, platform-only and sentinel columns are dropped; bad cosmetic values read as unset with a warning.
+- **Field coverage** (`library-json-fields.test.ts`): every column of a real format 2 library and every field of a real web library is in exactly one `fields.ts` list, and the format's limits equal both engines'.
+- **Identity** (`library-json-identity.test.ts`): desktop → web → desktop and web → desktop → web through `bun:sqlite` and `fake-indexeddb`, byte-equal, for a fixture that uses every carried field and for a library built through the desktop engine; a restore is stale until derived.
+
 ### Desktop image store (`tests/unit/desktop/storage/`, P2.6b)
 
 The engine's `assets/` files and `blobs`/`doc_blobs` rows on `bun:sqlite` with real files (image store spec §3.2, §3.4):

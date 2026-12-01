@@ -9,6 +9,29 @@ since the previous tag.
 
 ## [Unreleased]
 
+### `library.json` v1, the shared library archive index (LJ1)
+
+#### Added
+
+- **Library format:** `lib/library-format/` defines `library.json`
+  version 1, the index that Export all, Restore from backup and the
+  backup mirror (desktop) and the web library's Export all and Import
+  will read and write. It carries every user-intent column: folders with
+  their list choices and Trash, documents with pins (`pin_key`), Trash,
+  templates, views and import sources, tags by name with their colours,
+  and the image rows. A pure, canonical writer gives the same bytes on
+  both platforms. A strict reader treats the file as untrusted (32 MiB
+  and per-list caps, every value and reference checked, archive paths
+  that can't leave the archive), ignores keys it doesn't know, never
+  takes derived or platform-only columns, and refuses a newer `format`
+  as "made with a newer TinyDocy". A file from another library comes in
+  with remote images off (loading them would reveal your IP address to
+  their hosts). Each platform reads its rows with one
+  call (`readLibraryTables` on desktop, `readWebLibraryStores` on the
+  web). Nothing calls it yet; no user-visible change.
+- **Tests:** a desktop → web → desktop identity round trip through
+  real SQLite and IndexedDB is byte-equal, and a coverage test fails
+  when a new column is in no `library.json` list.
 ### Phones M27: tablets with a trackpad or hardware keyboard (dark)
 
 #### Added
