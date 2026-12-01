@@ -492,6 +492,7 @@ describe("library.json field lists (§3.6)", () => {
       "updates.writer",
       "snapshots.rev",
       "docs.mirrored_at",
+      "docs.remote_changed_at",
     ]);
     const all = [
       ...platformOnly,

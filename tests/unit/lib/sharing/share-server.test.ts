@@ -58,6 +58,37 @@ function connectedTo(shareId: string, context: ShareConnectionContext) {
   return { payload, closes };
 }
 
+describe("/api/info asset fields (P4.4d-1)", () => {
+  it("are absent while assets are off, and report the limits when on", () => {
+    expect(server.info.features).toEqual({ shares: "on", comments: "off" });
+    expect(server.info.maxAssetBytes).toBeUndefined();
+    const on = createShareServer({
+      db,
+      mode: "on",
+      minClientSchema: 2,
+      serverSchema: 3,
+      serverVersion: "0.0.0",
+      maxDocBytes: 1024,
+      maxFrameBytes: 1024,
+      mutationsPerMinute: 100,
+      closeDocument: () => {},
+      assets: { mode: "on", dir: "/nonexistent", broadcast: () => {} },
+      now: () => nowMs,
+    });
+    try {
+      expect(on.info).toMatchObject({
+        features: { shares: "on", assets: "on" },
+        maxAssetBytes: 2_097_152,
+        maxShareAssetBytes: 26_214_400,
+        maxShareAssets: 300,
+        assetTypes: ["image/png", "image/jpeg", "image/webp", "image/gif"],
+      });
+    } finally {
+      on.stop();
+    }
+  });
+});
+
 describe("share connections re-check the row once connected (L3)", () => {
   it("closes a connection whose share ended while it was joining", () => {
     const { shareId } = seedShare(db);

@@ -26,10 +26,12 @@ import {
   trackEvent,
 } from "@/lib/analytics";
 import { DISCORD_INVITE_URL, GITHUB_REPO_URL } from "@/lib/constants";
+import { t } from "@/lib/i18n/t-core";
 import { DiscordIcon, GithubIcon, PencilIcon } from "@/lib/icons";
 import {
   CARET_COLORS,
   getUserIdentity,
+  IDENTITY_CHANGE_EVENT,
   type NameResult,
   saveUserIdentity,
   type UserIdentity,
@@ -161,6 +163,34 @@ function useTrackPeakPeers(count: number, connected: boolean): void {
   }, [connected, count]);
 }
 
+/**
+ * Settings › General (W13) saved a new identity: show it and tell
+ * collaborators. Dark with the dialog: a production build without
+ * NEXT_PUBLIC_WEB_SETTINGS=1 drops this component and its listener.
+ */
+const IdentitySync =
+  process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
+  process.env.NODE_ENV !== "production"
+    ? function IdentitySync({
+        editor,
+        onChange,
+      }: {
+        editor: IdentityBroadcaster | null | undefined;
+        onChange: (identity: UserIdentity) => void;
+      }) {
+        useEffect(() => {
+          const sync = () => {
+            const next = getUserIdentity();
+            onChange(next);
+            editor?.commands.updateUser(next);
+          };
+          window.addEventListener(IDENTITY_CHANGE_EVENT, sync);
+          return () => window.removeEventListener(IDENTITY_CHANGE_EVENT, sync);
+        }, [editor, onChange]);
+        return null;
+      }
+    : null;
+
 export function UserIdentityButton() {
   const { editor } = useCurrentEditor();
   const [identity, setIdentity] = useState<UserIdentity | null>(null);
@@ -223,7 +253,9 @@ export function UserIdentityButton() {
               "hover:bg-foreground/5 active:bg-foreground/10",
               "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
             )}
-            aria-label={`Edit identity: ${identity.name}`}
+            aria-label={t("core.identity.edit", "Edit identity: {name}", {
+              name: identity.name,
+            })}
           >
             <span
               className="size-2.5 rounded-full shrink-0 ring-1 ring-foreground/10"
@@ -246,16 +278,19 @@ export function UserIdentityButton() {
           <InstallAppButton />
           <CommunityIconLink
             href={DISCORD_INVITE_URL}
-            ariaLabel="Discord community"
-            tooltip="Join the Discord community"
+            ariaLabel={t("core.community.discord", "Discord community")}
+            tooltip={t(
+              "core.community.discordTip",
+              "Join the Discord community",
+            )}
             analyticsTarget="discord"
           >
             <DiscordIcon />
           </CommunityIconLink>
           <CommunityIconLink
             href={GITHUB_REPO_URL}
-            ariaLabel="Source on GitHub"
-            tooltip="View source on GitHub"
+            ariaLabel={t("core.community.github", "Source on GitHub")}
+            tooltip={t("core.community.githubTip", "View source on GitHub")}
             analyticsTarget="github"
           >
             <GithubIcon />
@@ -264,6 +299,9 @@ export function UserIdentityButton() {
         </div>
       </div>
 
+      {IdentitySync ? (
+        <IdentitySync editor={editor} onChange={setIdentity} />
+      ) : null}
       {openings > 0 && (
         <LazyIdentityDialog
           key={openings}

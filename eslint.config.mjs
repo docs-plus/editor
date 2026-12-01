@@ -53,6 +53,11 @@ const eslintConfig = defineConfig([
       "@typescript-eslint/no-require-imports": "off",
     },
   },
+  {
+    // Satori (next/og) draws <img>; next/image doesn't exist there.
+    files: ["components/brand/**"],
+    rules: { "@next/next/no-img-element": "off" },
+  },
 ]);
 
 export default eslintConfig;

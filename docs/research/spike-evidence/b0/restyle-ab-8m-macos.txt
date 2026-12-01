@@ -1,0 +1,24 @@
+Spike B0 / LD1 item 3: which style rule makes the first key in the title re-style the whole document.
+origin/main (f3f33b1) desktop app, 8 MiB document (18,202 top-level blocks), Electron 45.3.2, M5 Max, 2026-12-01, load average 40-70.
+Each line is a fresh launch: open the document, delete the rule(s) through CSSOM, trace focus + caret placement + the first key.
+"none" = nothing removed; "focus-universal" = the rule with `.focus\:\*\*\:text-accent-foreground:focus *` (dropdown-menu.tsx);
+"float-sibling" = the off-screen rule group with `> :is([style*="float: left"], [style*="float: right"]) ~ *` (document-editor.scss);
+"caret-only" = that group without its `~ *` part; "gated" = the `~ *` part only under `.has-floats` on the root (absent here).
+
+Caret in the title (the first block):
+{"variant":"none","firstKeyMs":4953,"biggestRecalcMs":3779,"elements":36438,"totalRecalcMs":3894}
+{"variant":"focus-universal","firstKeyMs":4382,"biggestRecalcMs":3401,"elements":36438,"totalRecalcMs":3499}
+{"variant":"float-sibling","firstKeyMs":961,"biggestRecalcMs":87,"elements":36438,"totalRecalcMs":137}
+{"variant":"both","firstKeyMs":1099,"biggestRecalcMs":117,"elements":36438,"totalRecalcMs":169}
+{"variant":"none","firstKeyMs":4262,"biggestRecalcMs":3356,"elements":36438,"totalRecalcMs":3455}
+{"variant":"caret-only","firstKeyMs":1029,"biggestRecalcMs":131,"elements":36438,"totalRecalcMs":190}
+{"variant":"gated","firstKeyMs":968,"biggestRecalcMs":86,"elements":36438,"totalRecalcMs":182}
+{"variant":"gated","firstKeyMs":896,"biggestRecalcMs":82,"elements":36438,"totalRecalcMs":166}
+{"variant":"caret-only","firstKeyMs":977,"biggestRecalcMs":83,"elements":36438,"totalRecalcMs":131}
+{"variant":"none","firstKeyMs":4166,"biggestRecalcMs":3271,"elements":36438,"totalRecalcMs":3354}
+
+Caret at the end of the document (no stall in any variant):
+{"variant":"none","firstKeyMs":405,"biggestRecalcMs":117,"elements":10746,"totalRecalcMs":193}
+{"variant":"focus-universal","firstKeyMs":502,"biggestRecalcMs":121,"elements":10746,"totalRecalcMs":217}
+{"variant":"float-sibling","firstKeyMs":497,"biggestRecalcMs":99,"elements":10746,"totalRecalcMs":166}
+{"variant":"both","firstKeyMs":445,"biggestRecalcMs":110,"elements":10746,"totalRecalcMs":173}

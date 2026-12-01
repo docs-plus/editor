@@ -29,7 +29,8 @@ export type DocumentActionId =
   | "document.wordCount"
   | "document.downloadTinydoc"
   | "document.downloadMarkdown"
-  | "document.print";
+  | "document.print"
+  | "document.linksToThis";
 
 export interface DocumentActionBody {
   enabled(ctx: Ctx): Enabled;
@@ -92,4 +93,17 @@ export const documentActions: readonly AnyAction[] = [
   ),
   documentAction("document.downloadMarkdown", "Download .md", "view", false),
   documentAction("document.print", "Print…", "view", false),
+  // Library hosts only (LK4): the web sandbox has no Linked from (§6). An
+  // inline check, so the web build drops the id and label (an imported
+  // constant would not fold).
+  ...(process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
+    ? [
+        documentAction(
+          "document.linksToThis",
+          "Links to This Document",
+          "view",
+          false,
+        ),
+      ]
+    : []),
 ];

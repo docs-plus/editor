@@ -44,7 +44,11 @@ function resolveLocal(from: string, specifier: string): string | null {
 }
 
 /** Every module `entry` reaches at runtime: local files and bare specifiers. */
-function reach(entries: string[]): {
+function reach(
+  entries: string[],
+  /** Files reached but not followed (a boundary owned by other rules). */
+  stopAt: (file: string) => boolean = () => false,
+): {
   files: Set<string>;
   bare: Map<string, string>;
 } {
@@ -55,6 +59,8 @@ function reach(entries: string[]): {
     const file = queue.pop() as string;
     if (files.has(file)) continue;
     files.add(file);
+    // Stylesheets (the web library reaches the editor's SCSS) import no code.
+    if (!/\.tsx?$/.test(file) || stopAt(file)) continue;
     const transpiler = file.endsWith(".tsx") ? transpilers.tsx : transpilers.ts;
     for (const { path } of transpiler.scanImports(readFileSync(file, "utf8"))) {
       const local = resolveLocal(file, path);
@@ -96,6 +102,18 @@ describe("desktop/storage/engine", () => {
     "lib/assets/asset-ref.ts",
     // Version labels are cleaned like any display text (P4.0).
     "lib/clean-text.ts",
+    // `library.json` v1 (LJ1), pure: Export all, Restore from backup and the
+    // backup mirror (P2.9b) read and write it in the worker.
+    "lib/library-format/fields.ts",
+    "lib/library-format/read.ts",
+    "lib/library-format/rows.ts",
+    "lib/library-format/schema.ts",
+    "lib/library-format/validate.ts",
+    "lib/library-format/write.ts",
+    "lib/library/folder-rules.ts",
+    // Duplicate leaves comments out and the consent window counts them
+    // (comments §6.4): Yjs only, no DOM.
+    "lib/comments/copies.ts",
   ];
 
   test("stays inside desktop/storage/engine, but for the pure key functions", () => {
@@ -115,6 +133,8 @@ const LIB_ALLOWED = [
   /^lib\/doc-migrations\//,
   /^lib\/prefs\/schema\.ts$/,
   /^lib\/comments\/validate\.ts$/,
+  // Comments left out of a Duplicate and counted for consent (Yjs only).
+  /^lib\/comments\/copies\.ts$/,
   /^lib\/assets\//,
   // Pure name lists the import guard checks against (amended in §3.3).
   /^lib\/schema-names\.ts$/,
@@ -124,13 +144,29 @@ const LIB_ALLOWED = [
   // and `identity.set` (P4.0).
   /^lib\/clean-text\.ts$/,
   /^lib\/identity-rules\.ts$/,
+  // The HKDF label registry: main derives share tokens (P4.4a, seam S1c).
+  /^lib\/crypto\/labels\.ts$/,
   /^lib\/library\/tag-rules\.ts$/,
   // The derive version, a constant (LK4a).
   /^lib\/links\/derive-version\.ts$/,
-  // The share deep link and fragment grammar the argv filter reads (S5b).
-  /^lib\/sharing\/(deep-link|link|share-name)\.ts$/,
+  // The share deep link and fragment grammar the argv filter reads (S5b),
+  // and the share asset wire contract main uploads and downloads with
+  // (P4.4d): constants and path builders, no imports.
+  /^lib\/sharing\/(deep-link|link|share-name|share-assets-contract)\.ts$/,
   // The `.tinydoc` codec (P2.8b): main wraps exports, backups write it.
-  /^lib\/tinydoc\/format\.ts$/,
+  // Its asset reader verifies an import's images (P2.8+).
+  /^lib\/tinydoc\/(format|assets)\.ts$/,
+  // Export image names, links and data URLs, pure (P2.8+).
+  /^lib\/export\/export-images\.ts$/,
+  // `library.json` v1 (LJ1), pure, and the folder depth its reader checks.
+  /^lib\/library-format\//,
+  /^lib\/library\/folder-rules\.ts$/,
+  // Safe file names for the backup folder and exports (architecture §5.4
+  // `filenames.ts`), and the text cleaner they use. Pure.
+  /^lib\/filenames\.ts$/,
+  /^lib\/clean-text\.ts$/,
+  // The app keymap (OB2): the menus' accelerators, pure data.
+  /^lib\/app-keymap\.ts$/,
 ];
 
 describe("desktop/storage", () => {
@@ -149,6 +185,34 @@ describe("desktop/storage", () => {
     expect([...bare.keys()].filter((spec) => spec.startsWith("bun:"))).toEqual(
       [],
     );
+  });
+});
+
+describe("desktop/backup-thread", () => {
+  // The readable backups' Markdown thread: the headless serializer runs
+  // here, in its own bundle, never in main (architecture §3.3).
+  const { files, bare } = reach(
+    filesUnder(join(ROOT, "desktop/backup-thread")),
+  );
+
+  test("never imports React, bun:*, Electron or the renderer's code", () => {
+    expect(
+      [...bare.keys()].filter((spec) => /^(react|bun:|electron$)/.test(spec)),
+    ).toEqual([]);
+    expect(
+      [...files]
+        .map(rel)
+        .filter((file) => /^(app|components|hooks|desktop\/main)\//.test(file)),
+    ).toEqual([]);
+  });
+
+  test("main takes only its protocol's types, never its code", () => {
+    const main = reach(filesUnder(join(ROOT, "desktop/main")));
+    expect(
+      [...main.files]
+        .map(rel)
+        .filter((file) => file.startsWith("desktop/backup-thread/")),
+    ).toEqual([]);
   });
 });
 
@@ -204,5 +268,55 @@ describe("desktop/shared", () => {
       .filter((file) => !file.startsWith("desktop/shared/"));
     expect(outside).toEqual([]);
     expect([...bare.keys()]).toEqual([]);
+  });
+});
+
+// The web library (web library §5.4, §7.3): its route, the shared library
+// UI and the web adapters never reach the sandbox's socket, tab list,
+// connection state, offline cache or analytics, so My documents opens no
+// socket and sends nothing. The shared editor is its own boundary: it
+// calls `trackEvent`, which does nothing unless gtag is loaded, and gtag
+// never loads on the library (`isLibrarySurface`, the route e2e).
+describe("web library", () => {
+  const entries = [
+    ...filesUnder(join(ROOT, "app/(library)")),
+    ...filesUnder(join(ROOT, "components/library")),
+    ...filesUnder(join(ROOT, "components/library-web")),
+    ...filesUnder(join(ROOT, "lib/platform/web/library")),
+  ];
+  const banned = [
+    /^lib\/collab-session\.ts$/,
+    /^hooks\/use-synced-tabs\.ts$/,
+    /^hooks\/use-connection-state\.ts$/,
+    /^lib\/offline\//,
+    /^lib\/analytics[^/]*\.ts$/,
+    /^components\/analytics\//,
+  ];
+
+  const editor = (file: string) =>
+    rel(file).startsWith("components/document-editor/");
+
+  test("imports no collab-session, tab list, connection state, offline cache or analytics", () => {
+    const { files } = reach(entries, editor);
+    const reached = [...files]
+      .map(rel)
+      .filter((file) => banned.some((rule) => rule.test(file)));
+    expect(reached).toEqual([]);
+  });
+
+  test("reaches no collab-session or Hocuspocus provider, through the editor too", () => {
+    const { files, bare } = reach(entries);
+    expect(
+      [...files]
+        .map(rel)
+        .filter((file) =>
+          /collab-session|use-synced-tabs|use-connection-state|lib\/offline\//.test(
+            file,
+          ),
+        ),
+    ).toEqual([]);
+    expect(
+      [...bare.keys()].filter((spec) => spec.includes("hocuspocus")),
+    ).toEqual([]);
   });
 });

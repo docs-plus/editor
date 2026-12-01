@@ -7,9 +7,12 @@ MAX_DOC_SIZE_BYTES ?= 2097152
 dev: ## Start Next.js and Hocuspocus dev servers in parallel
 	@$(MAKE) -j2 dev-next dev-hocus
 
+# Pseudo-locales (?lang=en-XA, ?lang=ar-XB) in dev and CI; never in a build.
+NEXT_PUBLIC_PSEUDO_LOCALES ?= 1
+
 dev-next: ## Start Next.js dev server
 	bun scripts/build-workers.ts
-	HOCUS_ALLOW_ISOLATED_TABS_DOCS=1 bun next dev
+	HOCUS_ALLOW_ISOLATED_TABS_DOCS=1 NEXT_PUBLIC_PSEUDO_LOCALES=$(NEXT_PUBLIC_PSEUDO_LOCALES) bun next dev
 
 dev-hocus: ## Start Hocuspocus WebSocket + SQLite server (custom bootstrap)
 	HOCUS_PORT=1234 DB_PATH=db.sqlite HOCUS_ALLOW_ISOLATED_TABS_DOCS=1 MAX_DOC_SIZE_BYTES=$(MAX_DOC_SIZE_BYTES) bun run hocus

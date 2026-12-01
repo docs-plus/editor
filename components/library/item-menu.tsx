@@ -5,6 +5,8 @@
  * folders. The desktop shell can show the same items in a native menu
  * (`Menu.popup`, UX §2.5) from `itemMenuEntries`; the web library and the
  * harness render this one. Closing it returns focus to the row (plan §5.6).
+ * On a phone the same entries open as a sheet of 48 px rows, opened from
+ * the row's ⋯ (phones and tablets §5.2, M21).
  */
 import { useRef, useState } from "react";
 
@@ -15,7 +17,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuShortcut,
 } from "@/components/ui/dropdown-menu";
-import { pinnedEntries } from "@/lib/library/tree-rows";
+import { t } from "@/lib/i18n/t-core";
+import { entryTitle, pinnedEntries } from "@/lib/library/tree-rows";
 import type {
   LibraryIndexSnapshot,
   LibraryItemRef,
@@ -27,6 +30,7 @@ import {
   type LibraryFileActions,
   useLibrary,
 } from "./library-context";
+import { LibrarySurface } from "./library-surface";
 
 /** A pointer position or the row element. */
 export type MenuAnchor = HTMLElement | { x: number; y: number };
@@ -134,6 +138,16 @@ export function itemMenuEntries(
       });
     }
   }
+  // Copy Link to Document (search-linking §4.2): pasted into another
+  // document it becomes a link to this one. Only hosts with links offer it.
+  if (doc?.linkKey && files?.copyDocumentLink) {
+    const copy = files.copyDocumentLink;
+    entries.push(null, {
+      id: "copy-link",
+      label: "Copy Link to Document",
+      run: () => copy(item.id),
+    });
+  }
   const fileEntries: ItemMenuEntry[] = [];
   if (files?.exportDocument) {
     const exportAs = files.exportDocument;
@@ -144,11 +158,40 @@ export function itemMenuEntries(
         run: () => exportAs(item.id, "md"),
       },
       {
+        id: "export-html",
+        label: t("menus.library.exportHtml", "Export as Web Page…"),
+        run: () => exportAs(item.id, "html"),
+      },
+      {
         id: "export-tinydoc",
         label: "Export as TinyDocy Document…",
         run: () => exportAs(item.id, "tinydoc"),
       },
     );
+  }
+  if (files?.copyMarkdown) {
+    const copy = files.copyMarkdown;
+    fileEntries.push({
+      id: "copy-markdown",
+      label: t("menus.library.copyMarkdown", "Copy as Markdown"),
+      run: () => copy(item.id),
+    });
+  }
+  if (files?.shareDocument) {
+    const share = files.shareDocument;
+    fileEntries.push({
+      id: "share",
+      label: t("menus.library.share", "Share…"),
+      run: () => share(item.id),
+    });
+  }
+  if (files?.revealBackup) {
+    const reveal = files.revealBackup;
+    fileEntries.push({
+      id: "reveal-backup",
+      label: reveal.label,
+      run: () => reveal.run(item.id),
+    });
   }
   if (files?.openSnapshots) {
     const open = files.openSnapshots;
@@ -206,8 +249,8 @@ export function ItemMenu({
   /** `keepFocus`: the chosen entry moves focus itself. */
   onClose: (keepFocus: boolean) => void;
 }) {
-  const { snapshot, actions, fileActions } = useLibrary();
-  const entries = itemMenuEntries(item, snapshot, actions, {
+  const { snapshot, actions, fileActions, phone } = useLibrary();
+  let entries = itemMenuEntries(item, snapshot, actions, {
     pinnedRow: pinned,
     mac: isMac(),
     fileActions,
@@ -216,14 +259,29 @@ export function ItemMenu({
     // Before the separator that precedes Move to Trash.
     entries.splice(entries.length - 2, 0, ...extra);
   }
+  // Phones have no in-app tabs (phones and tablets §4.2).
+  if (phone) entries = entries.filter((entry) => entry?.id !== "open-tab");
   return (
     <EntryMenu
       entries={entries}
       anchor={anchor}
       movesFocus={(entry) => MOVES_FOCUS.has(entry.id)}
       onClose={onClose}
+      sheetTitle={phone ? itemName(item, snapshot) : undefined}
     />
   );
+}
+
+/** The item's name, the phone sheet's title. */
+function itemName(
+  item: LibraryItemRef,
+  snapshot: LibraryIndexSnapshot,
+): string {
+  if (item.kind === "folder") {
+    return snapshot.folders.find((folder) => folder.id === item.id)?.name ?? "";
+  }
+  const doc = snapshot.items.find((entry) => entry.id === item.id);
+  return doc ? entryTitle(doc) : "";
 }
 
 /**
@@ -236,6 +294,7 @@ export function EntryMenu({
   anchor,
   movesFocus,
   onClose,
+  sheetTitle,
 }: {
   entries: readonly (ItemMenuEntry | null)[];
   anchor: MenuAnchor;
@@ -243,6 +302,8 @@ export function EntryMenu({
   movesFocus: (entry: ItemMenuEntry) => boolean;
   /** `keepFocus`: the chosen entry moves focus itself. */
   onClose: (keepFocus: boolean) => void;
+  /** Set on a phone: the entries open as a sheet with this title. */
+  sheetTitle?: string;
 }) {
   const [open, setOpen] = useState(true);
   const chosen = useRef<ItemMenuEntry | null>(null);
@@ -259,6 +320,40 @@ export function EntryMenu({
       entry?.run();
     });
   };
+  if (sheetTitle !== undefined) {
+    return open ? (
+      <LibrarySurface
+        phone
+        keyboard={false}
+        title={<bdi dir="auto">{sheetTitle || "Actions"}</bdi>}
+        className="lib-action-sheet"
+        onClose={settle}
+      >
+        <div className="lib-action-list">
+          {entries.map((entry, at) =>
+            entry ? (
+              <button
+                key={entry.id}
+                type="button"
+                className="lib-action"
+                data-variant={entry.destructive ? "destructive" : undefined}
+                data-menu-id={entry.id}
+                onClick={() => {
+                  chosen.current = entry;
+                  settle();
+                }}
+              >
+                {entry.label}
+              </button>
+            ) : (
+              // biome-ignore lint/suspicious/noArrayIndexKey: separators have no identity
+              <hr key={`sep-${at}`} className="lib-action-sep" />
+            ),
+          )}
+        </div>
+      </LibrarySurface>
+    ) : null;
+  }
   return (
     <DropdownMenu
       open={open}

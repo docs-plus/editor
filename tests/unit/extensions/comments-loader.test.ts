@@ -159,6 +159,29 @@ describe("mountComments", () => {
     expect(await mounted.controller()).toBeNull();
   });
 
+  it("reports the controller once it attaches, however it loaded (P4.10)", async () => {
+    const fixture = createCollabEditor({
+      extensions: [
+        DecorationHost.configure({ layers: [{ name: "comments", map: true }] }),
+      ],
+    });
+    const attached: unknown[] = [];
+    const mounted = mountComments(fixture.editor, {
+      doc: fixture.client,
+      lineage: LINEAGE,
+      canComment: () => true,
+      onAttach: (controller) => attached.push(controller),
+    });
+    try {
+      const controller = await mounted.controller();
+      await mounted.controller();
+      expect(attached).toEqual([controller]);
+    } finally {
+      mounted.unmount();
+      fixture.destroy();
+    }
+  });
+
   it("writes with this browser's author id for the document's lineage (SEC-002)", async () => {
     const fixture = createCollabEditor({
       extensions: [

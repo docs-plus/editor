@@ -12,6 +12,8 @@ import { join } from "node:path";
 import {
   homeEntryChunks,
   measureEditorChunk,
+  WEB_SETTINGS_ONLY_STRINGS,
+  webSettingsLeaks,
 } from "@/scripts/check-editor-chunk-size";
 
 const MARKER = "Main content area, start typing to enter text.";
@@ -104,5 +106,24 @@ describe("measureEditorChunk", () => {
       ["a.js", "b.js"],
     );
     expect(() => measureEditorChunk(next)).toThrow("different loaders");
+  });
+});
+
+describe("the web Settings dialog stays dark (W13)", () => {
+  it("finds a dialog-only string in any static file, and nothing else", () => {
+    build(
+      {
+        "a.js": "console.log('editor')",
+        "b.js": `x.setAttribute("${WEB_SETTINGS_ONLY_STRINGS[0]}","")`,
+      },
+      null,
+      { manifest: false },
+    );
+    mkdirSync(join(dir, "static", "css"), { recursive: true });
+    writeFileSync(join(dir, "static", "css", "c.css"), ".wst-dialog{}");
+    expect(webSettingsLeaks(dir).sort()).toEqual([
+      `chunks/b.js: "${WEB_SETTINGS_ONLY_STRINGS[0]}"`,
+      'css/c.css: "wst-dialog"',
+    ]);
   });
 });

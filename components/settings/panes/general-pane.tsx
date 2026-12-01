@@ -6,6 +6,8 @@
  * (`prefs.set` → `nativeTheme.themeSource`, the zoom factor), and Your
  * name (P4.0, `identity-row.tsx`), which Reset to defaults keeps.
  */
+import { useMemo } from "react";
+
 import { Button } from "@/components/ui/button";
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import {
@@ -19,7 +21,11 @@ import {
 import { announce } from "@/lib/announce";
 
 import { SettingRadios, SettingRow, SettingSelect } from "../controls";
-import { IdentityRow } from "./identity-row";
+import {
+  bridgeIdentityStore,
+  IDENTITY_HINTS,
+  IdentityRow,
+} from "./identity-row";
 
 const APPEARANCE_OPTIONS = [
   ["system", "System"],
@@ -45,6 +51,7 @@ export function GeneralPane({
 }) {
   const set = (patch: PrefsPatch) => void bridge.invoke("prefs.set", patch);
   const mod = bridge.platform === "darwin" ? "⌘" : "Ctrl";
+  const identityStore = useMemo(() => bridgeIdentityStore(bridge), [bridge]);
 
   const reset = () => {
     const before = { appearance: prefs.appearance, zoom: prefs.zoom };
@@ -91,7 +98,7 @@ export function GeneralPane({
         )}
       </SettingRow>
 
-      <IdentityRow bridge={bridge} />
+      <IdentityRow store={identityStore} hint={IDENTITY_HINTS.desktop} />
 
       <div className="st-reset">
         <Button variant="outline" size="sm" onClick={reset}>

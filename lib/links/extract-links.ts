@@ -200,7 +200,8 @@ function blockText(block: Y.XmlElement): string {
         text += typeof item.insert === "string" ? item.insert : " ";
       }
     } else {
-      text += " ";
+      // A smart chip reads as its label (§4.2a); other atoms as a space.
+      text += chipOf(child)?.label ?? " ";
     }
   }
   return text.replace(/\s+/g, " ").trim();
@@ -261,7 +262,13 @@ function collectTextBlock(
         }
       }
     } else {
-      segments.push({ text: " ", href: null });
+      // A smart chip is a link with its label as text (§4.2a).
+      const chip = chipOf(child);
+      segments.push(
+        chip
+          ? { text: chip.label, href: chip.href }
+          : { text: " ", href: null },
+      );
     }
   }
   if (!segments.some((segment) => segment.href !== null)) return;
@@ -295,6 +302,24 @@ function collectTextBlock(
       context: contextAround(text, run.start, run.end),
     });
   }
+}
+
+/** A `docChip` element's document link and label, or null. */
+function chipOf(
+  node: Y.XmlElement | Y.XmlText | Y.XmlHook,
+): { href: string | null; label: string } | null {
+  if (!(node instanceof Y.XmlElement) || node.nodeName !== "docChip") {
+    return null;
+  }
+  const href: unknown = node.getAttribute("href");
+  const label: unknown = node.getAttribute("label");
+  return {
+    href:
+      typeof href === "string" && parseDocLink(href)?.kind === "doc"
+        ? href
+        : null,
+    label: typeof label === "string" && label ? label : "Document",
+  };
 }
 
 interface DeltaItem {

@@ -11,6 +11,7 @@ import {
 } from "react";
 
 import { Button } from "@/components/ui/button";
+import { announce } from "@/lib/announce";
 import {
   docWidthOf,
   docWidthTarget,
@@ -52,6 +53,7 @@ import {
   TEXT_SIZES,
 } from "@/lib/prefs/schema";
 import { getPrefs, subscribePrefs } from "@/lib/prefs/store-web";
+import { closingSurface } from "@/lib/when-gone";
 
 import { PageSwitch, Segmented } from "./controls";
 import { LargerTextIcon, SmallerTextIcon } from "./text-size-icons";
@@ -74,14 +76,43 @@ type SettingsOpener = {
 };
 
 /**
- * "Page settings…" (§4.3): the desktop app opens Settings › Page. The web
- * has no Settings dialog until W13, so the link is desktop-only.
+ * The web Settings dialog (W13), dark: dropped without the flag. Its check
+ * and copy are inline: importing `lib/prefs/web-settings-panes` here would
+ * share it with the palette's chunk and split both.
  */
-function pageSettingsOpener(): (() => void) | null {
-  const bridge = (window as { tinydocy?: SettingsOpener }).tinydocy;
-  return bridge
-    ? () => void bridge.invoke("settings.open", { pane: "page" })
+const SETTINGS_LOAD_FAILED =
+  "Settings couldn't open. Check your connection and try again.";
+const webSettingsOn = () =>
+  process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
+  (process.env.NODE_ENV !== "production" &&
+    window.__TINYDOCY_WEB_SETTINGS === true);
+const loadWebSettings =
+  process.env.NEXT_PUBLIC_APP_TARGET !== "desktop" &&
+  (process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
+    process.env.NODE_ENV !== "production")
+    ? () => import("@/components/settings/web/settings-host")
     : null;
+
+/**
+ * "Page settings…" (§4.3): the desktop app opens Settings › Page. With the
+ * web Settings dialog on (`NEXT_PUBLIC_WEB_SETTINGS`), the web closes this
+ * surface (`onLeave`) and opens the dialog on Page, which hands focus back
+ * to where this surface returned it; off, the web has no link.
+ */
+function pageSettingsOpener(onLeave?: () => void): (() => void) | null {
+  const bridge = (window as { tinydocy?: SettingsOpener }).tinydocy;
+  if (bridge)
+    return () => void bridge.invoke("settings.open", { pane: "page" });
+  const load = loadWebSettings;
+  if (!load || !webSettingsOn()) return null;
+  return () => {
+    const closing = closingSurface();
+    onLeave?.();
+    load().then(
+      ({ openSettings }) => openSettings("page", closing),
+      () => announce(SETTINGS_LOAD_FAILED),
+    );
+  };
 }
 const SMALLEST = TEXT_SIZES[0];
 const LARGEST = TEXT_SIZES[TEXT_SIZES.length - 1];
@@ -327,6 +358,7 @@ export function PagePanel({
   editor,
   toggleOutline,
   onReadingMode,
+  onLeave,
   scope,
   afterWidth,
 }: {
@@ -336,6 +368,8 @@ export function PagePanel({
   toggleOutline?: () => void;
   /** Turning reading mode on hides the toolbar: the surface closes. */
   onReadingMode?: () => void;
+  /** Closes the surface before "Page settings…" opens Settings (web). */
+  onLeave?: () => void;
   /** Settings' scope line; leaves out the per-window rows. */
   scope?: string;
   /** Under the app-wide Width (Settings › Page: documents with their own). */
@@ -348,7 +382,9 @@ export function PagePanel({
   const classic = page.style === "classic";
   // Settings shows every row; the popover keeps the rarer ones folded.
   const [adjustOpen, setAdjustOpen] = useState(scope !== undefined);
-  const [pageSettings] = useState(() => (scope ? null : pageSettingsOpener()));
+  const [pageSettings] = useState(() =>
+    scope ? null : pageSettingsOpener(onLeave),
+  );
   const custom = !classic && Object.keys(page).length > 1;
   const width = pageWidthOf(page);
   const doc = useDocWidth();

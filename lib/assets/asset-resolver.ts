@@ -50,7 +50,7 @@ export function createAssetResolver(
     load: async (scope, hex, signal) =>
       scope.store.url(hex) ??
       (scope.store.ensure
-        ? scope.store.ensure(hex)
+        ? scope.store.ensure(hex, scope.docId)
         : cache.acquire(hex, () => scope.store.get(hex), signal)),
     track(editor) {
       if (tracked.has(editor)) return;

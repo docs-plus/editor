@@ -5,40 +5,16 @@
  * ledger line (`t-core`, the registry lookups, `lang` / `dir`).
  */
 import { describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
 import path from "node:path";
 
-const ROOT = path.resolve(import.meta.dir, "../../..");
-const ENTRY = "components/document-editor/document-editor.tsx";
-const LOADERS = {
-  ".ts": new Bun.Transpiler({ loader: "ts" }),
-  ".tsx": new Bun.Transpiler({ loader: "tsx" }),
-  ".js": new Bun.Transpiler({ loader: "js" }),
-} as Record<string, Bun.Transpiler | undefined>;
+import {
+  EDITOR_ENTRY,
+  reachable as reachableFrom,
+} from "@/scripts/i18n/import-graph";
 
-/**
- * Project files reachable through static imports (one chunk's graph).
- * Styles and JSON are recorded but not scanned.
- */
-function reachable(entry: string): Set<string> {
-  const seen = new Set<string>();
-  const visit = (file: string) => {
-    if (seen.has(file)) return;
-    seen.add(file);
-    const transpiler = LOADERS[path.extname(file)];
-    if (!transpiler) return;
-    const { imports } = transpiler.scan(readFileSync(file, "utf8"));
-    for (const { path: spec, kind } of imports) {
-      if (kind !== "import-statement") continue;
-      if (!spec.startsWith("@/") && !spec.startsWith(".")) continue;
-      if (spec.includes("node_modules/")) continue;
-      const resolved = Bun.resolveSync(spec, path.dirname(file));
-      if (!resolved.includes("/node_modules/")) visit(resolved);
-    }
-  };
-  visit(path.join(ROOT, entry));
-  return new Set([...seen].map((file) => path.relative(ROOT, file)));
-}
+const ROOT = path.resolve(import.meta.dir, "../../..");
+const ENTRY = EDITOR_ENTRY;
+const reachable = (entry: string) => reachableFrom(ROOT, entry);
 
 const FORBIDDEN = [
   /^lib\/i18n\/format\.ts$/,
@@ -51,6 +27,7 @@ const FORBIDDEN = [
 /** The only `lib/i18n` files the editor chunk may carry (L1a's ledger line). */
 const EAGER_I18N = [
   "lib/i18n/dir.ts",
+  "lib/i18n/lazy-messages.ts",
   "lib/i18n/registry-labels.ts",
   "lib/i18n/t-core.ts",
 ];
@@ -81,13 +58,25 @@ describe("the eager i18n modules", () => {
   // The editor test above passes vacuously until L1a wires `t-core` in, so
   // pin what the eager modules pull in themselves.
   it("t-core and registry-labels reach only dir.ts and each other", () => {
-    expect(i18nFilesIn(reachable("lib/i18n/registry-labels.ts"))).toEqual(
-      EAGER_I18N,
-    );
+    expect(i18nFilesIn(reachable("lib/i18n/registry-labels.ts"))).toEqual([
+      "lib/i18n/dir.ts",
+      "lib/i18n/registry-labels.ts",
+      "lib/i18n/t-core.ts",
+    ]);
     expect(i18nFilesIn(reachable("lib/i18n/t-core.ts"))).toEqual([
       "lib/i18n/dir.ts",
       "lib/i18n/t-core.ts",
     ]);
+  });
+
+  it("lazyWithMessages reaches only t-core and dir.ts; catalogs stay dynamic", () => {
+    const files = reachable("lib/i18n/lazy-messages.ts");
+    expect(i18nFilesIn(files)).toEqual([
+      "lib/i18n/dir.ts",
+      "lib/i18n/lazy-messages.ts",
+      "lib/i18n/t-core.ts",
+    ]);
+    expect(offendersIn(files)).toEqual([]);
   });
 
   it("would flag a graph that reaches the formatter (positive control)", () => {

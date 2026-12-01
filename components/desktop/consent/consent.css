@@ -1,0 +1,114 @@
+/*
+ * The consent window (P4.4a): one column, the system font, plain CSS on
+ * the shadcn tokens like the Settings window (outside Tailwind's sources,
+ * so the web stylesheet doesn't grow). Logical properties only.
+ */
+.cs-window {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 100dvh;
+  padding: 24px 28px;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.cs-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.cs-points {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-inline-start: 18px;
+}
+
+.cs-warn,
+.cs-error {
+  color: var(--destructive);
+}
+
+.cs-size,
+.cs-hint,
+.cs-terms {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.cs-size.cs-error {
+  color: var(--destructive);
+}
+
+.cs-field {
+  display: grid;
+  gap: 6px;
+}
+.cs-field label {
+  font-weight: 500;
+}
+
+.cs-input {
+  height: 28px;
+  padding-inline: 8px;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+}
+.cs-input[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+.cs-input:focus-visible,
+.cs-button:focus-visible,
+.cs-terms a:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.cs-terms a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.cs-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-block-start: auto;
+}
+
+.cs-button {
+  height: 28px;
+  padding-inline: 14px;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+}
+.cs-primary {
+  border-color: transparent;
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.cs-button:disabled {
+  opacity: 0.5;
+}
+
+/* The image pre-check (P4.4d): what goes, and what stays behind. */
+.cs-images {
+  display: grid;
+  gap: 4px;
+}
+
+.cs-size.cs-warn {
+  color: var(--foreground);
+}

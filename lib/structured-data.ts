@@ -1,5 +1,6 @@
 import {
   PARENT_ORG,
+  PRIVATE_OPTIONS,
   PRODUCT_ANSWER,
   PRODUCT_FEATURES,
   PRODUCT_OPERATING_SYSTEMS,
@@ -70,7 +71,9 @@ export function buildSiteJsonLd() {
         "@id": APP_ID,
         name: SITE_NAME,
         url: `${SITE_URL}/`,
-        description: SITE_ANSWER,
+        description: PRODUCT_PAGES
+          ? `${SITE_ANSWER} ${PRIVATE_OPTIONS}`
+          : SITE_ANSWER,
         applicationCategory: "BusinessApplication",
         applicationSubCategory: "Collaborative document editor",
         operatingSystem: "Any (web browser)",

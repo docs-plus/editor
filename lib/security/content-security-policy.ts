@@ -75,3 +75,56 @@ export function buildContentSecurityPolicy({
     "form-action 'self'",
   ].join("; ");
 }
+
+interface LibraryContentSecurityPolicyOptions {
+  nodeEnv: string | undefined;
+  /**
+   * `'sha256-…'` sources for every inline script on the prerendered
+   * library page, computed from the built HTML (`scripts/library-csp.ts`).
+   * Null when unknown. A dev server then allows inline scripts; a
+   * production server allows `'self'` only (the page won't start, which is
+   * safer than running any inline script) and `proxy.ts` logs it.
+   */
+  scriptHashes: readonly string[] | null;
+}
+
+/**
+ * My documents' CSP (web library §5.5, W-D8): no third-party script host,
+ * no GA, no X widgets (X posts render as link cards), and no socket. Any
+ * script on this origin could read every document, so inline scripts are
+ * allowed by hash only. Hashes, unlike nonces, keep working for the copy
+ * the service worker stores.
+ */
+export function buildLibraryContentSecurityPolicy({
+  nodeEnv,
+  scriptHashes,
+}: LibraryContentSecurityPolicyOptions): string {
+  const development = nodeEnv === "development";
+  const scriptSources = [
+    "'self'",
+    ...(development
+      ? ["'unsafe-inline'", "'unsafe-eval'"]
+      : (scriptHashes ?? []).map((hash) => `'${hash}'`)),
+  ];
+  const frameHosts = MEDIA_FRAME_HOSTS.filter(
+    (host) =>
+      !X_WIDGET_SCRIPT_HOSTS.includes(host) && !host.includes("twitter"),
+  );
+  return [
+    "default-src 'self'",
+    `script-src ${scriptSources.join(" ")}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "media-src 'self' blob: https:",
+    "font-src 'self' data:",
+    // Development needs the dev server's own socket (HMR) on another port.
+    `connect-src 'self'${development ? " ws: http://localhost:*" : ""}`,
+    "worker-src 'self'",
+    "manifest-src 'self'",
+    `frame-src ${frameHosts.join(" ")}`,
+    "object-src 'none'",
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join("; ");
+}

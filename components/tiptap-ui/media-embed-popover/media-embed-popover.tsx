@@ -5,7 +5,7 @@ import { useId, useState } from "react";
 
 // --- Tiptap UI ---
 import {
-  MEDIA_EMBED_HINT,
+  mediaEmbedHint,
   resolveMediaType,
   useMediaEmbed,
 } from "@/components/tiptap-ui/media-embed-popover/use-media-embed";
@@ -18,6 +18,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
+import { t } from "@/lib/i18n/t-core";
 // --- Icons ---
 import { MediaEmbedIcon } from "@/lib/icons";
 
@@ -55,8 +56,8 @@ export function MediaEmbedForm({ onEmbed, onDone }: MediaEmbedFormProps) {
           inputMode="url"
           autoFocus
           autoComplete="off"
-          placeholder="Paste a media link…"
-          aria-label="Media URL"
+          placeholder={t("insert.media.placeholder", "Paste a media link…")}
+          aria-label={t("insert.media.url", "Media URL")}
           aria-describedby={hintId}
           aria-invalid={hasError || undefined}
           value={url}
@@ -66,7 +67,7 @@ export function MediaEmbedForm({ onEmbed, onDone }: MediaEmbedFormProps) {
           }}
         />
         <Button type="submit" size="sm" disabled={!url.trim()}>
-          Embed
+          {t("insert.media.embed", "Embed")}
         </Button>
       </div>
       <p
@@ -78,8 +79,10 @@ export function MediaEmbedForm({ onEmbed, onDone }: MediaEmbedFormProps) {
         }
       >
         {hasError
-          ? `Unsupported link. Use: ${MEDIA_EMBED_HINT}.`
-          : MEDIA_EMBED_HINT}
+          ? t("insert.media.unsupported", "Unsupported link. Use: {hint}.", {
+              hint: mediaEmbedHint(),
+            })
+          : mediaEmbedHint()}
       </p>
     </form>
   );

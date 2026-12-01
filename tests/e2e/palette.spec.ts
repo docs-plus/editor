@@ -687,6 +687,62 @@ test.describe("palette design pass (§7, §8)", () => {
     await page.keyboard.press("Escape");
   });
 
+  test("RTL: the style dropdown opened from code reads right to left, and Remove a format opens left", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const formats = Array.from({ length: 20 }, (_, i) => ({
+        id: `f${i}`,
+        name: `Format ${i}`,
+        bundle: { bold: true },
+      }));
+      localStorage.setItem(
+        "tinydocy-formats",
+        JSON.stringify({ v: 1, formats }),
+      );
+    });
+    await openDoc(page);
+    await page.evaluate(() =>
+      document.documentElement.setAttribute("dir", "rtl"),
+    );
+    await select(page, "alpha");
+    await page.keyboard.press("ControlOrMeta+b");
+    await openSaveView(page);
+    await page.getByLabel("Name").fill("Another");
+    // The palette's link opens the menu through its intent, with no press
+    // on the menu's trigger.
+    await page
+      .locator(PALETTE)
+      .getByRole("button", { name: "Remove a format" })
+      .click();
+    const style = page.getByRole("menu", { name: "Text style" });
+    const remove = page.getByRole("menu", { name: "Remove a format" });
+    await expect(style).toHaveAttribute("dir", "rtl");
+    await expect(remove).toHaveAttribute("dir", "rtl");
+    await remove.evaluate((el) =>
+      Promise.all(el.getAnimations().map((a) => a.finished)),
+    );
+    const [styleBox, removeBox] = await Promise.all([
+      style.boundingBox(),
+      remove.boundingBox(),
+    ]);
+    if (!styleBox || !removeBox) throw new Error("menus not laid out");
+    // Toward the inline start of the row's dropdown: left in RTL.
+    expect(removeBox.x + removeBox.width / 2).toBeLessThan(
+      styleBox.x + styleBox.width / 2,
+    );
+    // → closes the submenu in RTL, back on its row.
+    await expect(
+      remove.getByRole("menuitem", { name: "Format 0", exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(remove).toBeHidden();
+    await expect(
+      style.getByRole("menuitem", { name: "Remove a format" }),
+    ).toBeFocused();
+    await page.keyboard.press("Escape");
+  });
+
   test("rows: leading icons and chips, bare colour names, reasons on a second line, Suggested once", async ({
     page,
     browserName,

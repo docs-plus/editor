@@ -1,11 +1,18 @@
+import type { JSONContent } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import type * as Y from "yjs";
 
+import { documentTitle } from "./document-text";
 import { yDocToProseMirror } from "./headless-schema";
 import { serializeMarkdownBody } from "./markdown";
-import { type MarkdownExportMeta, markdownFile } from "./markdown-render";
+import {
+  type MarkdownExportMeta,
+  markdownBody,
+  markdownFile,
+} from "./markdown-render";
 
 export type { MarkdownExportMeta } from "./markdown-render";
+export { withFrontMatter } from "./markdown-render";
 
 /**
  * A document as Markdown with front matter (title, tags, created and
@@ -25,4 +32,20 @@ export function documentToMarkdown(
  */
 export function exportMarkdown(ydoc: Y.Doc, meta: MarkdownExportMeta): string {
   return documentToMarkdown(yDocToProseMirror(ydoc), meta);
+}
+
+/**
+ * The document's title and Markdown body, without front matter: what the
+ * web library's `md` cache keeps, since tags and dates live in the
+ * library, not in the Y.Doc, and change without an edit.
+ */
+export function exportMarkdownBody(ydoc: Y.Doc): {
+  title: string;
+  body: string;
+} {
+  const doc = yDocToProseMirror(ydoc);
+  return {
+    title: documentTitle(doc),
+    body: markdownBody(doc, serializeMarkdownBody),
+  };
 }

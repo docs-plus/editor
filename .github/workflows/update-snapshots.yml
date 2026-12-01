@@ -1,0 +1,91 @@
+name: Update visual baselines
+
+# Makes the Linux Chromium baselines for tests/e2e/visual-baselines.spec.ts
+# (test strategy §1.8, Q9) where they are compared: ubuntu-24.04, as the
+# Playwright shards run. Start it from Actions → Update visual baselines →
+# Run workflow, on the branch whose look changed. It writes every image and
+# uploads them as the `visual-baselines` artifact; the author downloads it,
+# commits the PNGs into tests/e2e/visual-baselines.spec.ts-snapshots/ and
+# names in the pull request which images changed and why (tests/TESTING.md,
+# "Visual baselines").
+#
+# Read-only token and no secrets: it never pushes, comments or opens a pull
+# request; committing stays the author's normal path.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-snapshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  update-snapshots:
+    name: Update visual baselines
+    # Pinned, as the Playwright shards are: a new runner image can move
+    # pixels, and the classic baselines allow none.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # The same limits as the Playwright shards in ci.yml.
+      DOC_CREATION_RATE_LIMIT: "2000"
+      WS_CONNECTION_LIMIT: "200"
+      WS_SOCKETS_PER_IP: "600"
+      WS_UPGRADE_RATE_LIMIT: "6000"
+      HOCUS_THROTTLE: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .tool-versions
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Install Chromium
+        run: bun playwright install --with-deps chromium
+
+      - name: Start dev servers
+        run: |
+          make dev > "$RUNNER_TEMP/dev.log" 2>&1 &
+          for _ in $(seq 1 120); do
+            if curl -s -o /dev/null http://127.0.0.1:1234 &&
+              curl -sf -o /dev/null http://localhost:3000/; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf -o /dev/null --max-time 120 http://localhost:3000/
+
+      # Every image, made fresh; nothing else runs.
+      - name: Write baselines
+        run: >-
+          CI="" bun playwright test tests/e2e/visual-baselines.spec.ts
+          --project=chromium --update-snapshots=all --retries=0
+
+      - name: Upload baselines
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-baselines
+          path: tests/e2e/visual-baselines.spec.ts-snapshots/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload server log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-snapshots-log
+          path: ${{ runner.temp }}/dev.log
+          if-no-files-found: ignore
+          retention-days: 7

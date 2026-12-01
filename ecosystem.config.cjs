@@ -54,6 +54,9 @@ const storageEnv = {
   // Days a closed tab stays restorable: list and restore refuse older
   // closures, and the purge deletes and tombstones them.
   CLOSED_RETENTION_DAYS: "7",
+  // SHARE_EXPIRY_DAYS (default 30), if ever changed, goes here, never on
+  // editor-hocus alone: Hocus and the purge's asset sweep must agree on
+  // when a share has expired.
 };
 
 module.exports = {
@@ -118,7 +121,9 @@ module.exports = {
       max_memory_restart: "256M",
     },
     {
-      // Deletes documents idle for RETENTION_DAYS and expired tombstones.
+      // Deletes documents idle for RETENTION_DAYS and expired tombstones,
+      // then share asset files no share references any more (after
+      // ASSET_UNREFERENCED_GRACE_HOURS; nothing to do while shares are off).
       name: "editor-purge",
       cwd: __dirname,
       script: "bun",

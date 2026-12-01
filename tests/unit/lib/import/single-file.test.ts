@@ -355,4 +355,21 @@ describe("filterAddresses", () => {
     ]);
     expect(doc.content?.[0]?.content?.[1]?.marks).toEqual([{ type: "bold" }]);
   });
+
+  it("keeps an image's sha256 asset ref (a backup's images) and nothing like it", () => {
+    const hex = "a".repeat(64);
+    const { doc, removedMedia } = filterAddresses({
+      type: "doc",
+      content: [
+        { type: "image", attrs: { src: `asset:sha256-${hex}` } },
+        { type: "image", attrs: { src: `asset:sha256-${hex.slice(1)}` } },
+        { type: "image", attrs: { src: `asset:blake3-${hex}` } },
+        { type: "youtube", attrs: { src: `asset:sha256-${hex}` } },
+      ],
+    });
+    expect(removedMedia).toBe(3);
+    expect(doc.content).toEqual([
+      { type: "image", attrs: { src: `asset:sha256-${hex}` } },
+    ]);
+  });
 });

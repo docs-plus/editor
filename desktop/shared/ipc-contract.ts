@@ -51,6 +51,7 @@ import {
   MAX_DOC_SCHEMA,
   MAX_ERROR_CODE_LENGTH,
   MAX_EXPORT_BYTES,
+  MAX_EXPORT_IMAGES,
   MAX_FILE_NAME_LENGTH,
   MAX_IDENTITY_COLOR_LENGTH,
   MAX_IDENTITY_NAME_LENGTH,
@@ -62,6 +63,7 @@ import {
   MAX_NAME_LENGTH,
   MAX_PLACE_LENGTH,
   MAX_QUERY_LENGTH,
+  MAX_SHARE_FETCH_HASHES,
   MAX_SNIPPET_IDS,
   MAX_SNIPPET_LENGTH,
   MAX_SORT_KEY_LENGTH,
@@ -111,7 +113,8 @@ const appendRecordShape = obj({
 });
 
 /**
- * One renderer append: an origin the renderer produces (SEC-011), and a
+ * One renderer append: an origin the renderer produces (SEC-011; an
+ * advisory label that authorises nothing, `doc-origins.ts`), and a
  * `schemaTo` only on a migration batch, the only kind `local-session`
  * gives one (`batcher.push("migration", …, schemaTo)`).
  */
@@ -122,15 +125,31 @@ const appendRecord = ((value: unknown) =>
 
 const empty = obj({});
 
+/** An export's size with its images, and the cap it is over (bytes). */
+export type ExportTooLarge = { bytes: number; limit: number };
+
+/** What a single-document export writes (P2.8b; HTML since P2.8+). */
+export const EXPORT_FORMATS = ["md", "tinydoc", "html"] as const;
+export type ExportFormat = (typeof EXPORT_FORMATS)[number];
+
 const exportShape = obj({
   name: str(MAX_FILE_NAME_LENGTH),
-  format: oneOf(["md", "tinydoc"] as const),
+  format: oneOf(EXPORT_FORMATS),
   data: bytes(MAX_EXPORT_BYTES),
   docId: opt(safeId),
+  /**
+   * Markdown only (P2.8+): the bytes of inline (`data:`) images, which the
+   * renderer swapped for their `asset:` refs. Main checks each digest and
+   * type and writes them to the image folder with the stored ones.
+   */
+  images: opt(
+    arr(obj({ hex: hex64, bytes: bytes(MAX_ASSET_BYTES) }), MAX_EXPORT_IMAGES),
+  ),
 });
 const exportRequest = ((value: unknown) =>
   exportShape(value) &&
-  (value.format === "md" || value.docId !== undefined)) as typeof exportShape;
+  (value.format !== "tinydoc" || value.docId !== undefined) &&
+  (value.images === undefined || value.format === "md")) as typeof exportShape;
 
 const revealShape = obj({
   target: opt(oneOf(["library"] as const)),
@@ -157,8 +176,9 @@ const docTag = obj({ docId: safeId, tagId: safeId });
  * they are typed on the renderer side, by `LibraryCall`.
  *
  * New rows a renderer creates carry UUIDs it minted (the port answers
- * synchronously); a renderer never picks a `kind` (templates) or a
- * `schema`. Rows it acts on may have any engine id ({@link safeId}): that
+ * synchronously); its `kind` is `doc` or `template` (TM1, onboarding
+ * design §3.2), never anything else, and it never picks a `schema`. Rows
+ * it acts on may have any engine id ({@link safeId}): that
  * is the engine's own bound, safe in SQL, file names and logs, and the
  * shared `LibraryIndex` contract's fixtures use such ids.
  *
@@ -180,6 +200,8 @@ const libraryCalls = {
       title: opt(str(MAX_TITLE_LENGTH)),
       folderId: opt(nullable(safeId)),
       sortKey: opt(str(MAX_SORT_KEY_LENGTH)),
+      // TM1: a template is a library row with `kind = 'template'`.
+      kind: opt(oneOf(["doc", "template"] as const)),
     }),
     res: null as unknown,
   },
@@ -263,6 +285,13 @@ const libraryCalls = {
   "index.searchHeadings": { req: query, res: null as unknown },
   // LK4: Linked from, the documents linking to one link key.
   "index.linkedFrom": { req: obj({ linkKey: hex32 }), res: null as unknown },
+  // LK2: one document's headings for the ⌘K picker's heading step.
+  "index.docHeadings": { req: byId, res: null as unknown },
+  // LK4: the link card's snippet and heading for a closed document.
+  "index.linkPeek": {
+    req: obj({ id: safeId, tocId: nullable(str(MAX_DERIVED_TEXT)) }),
+    res: null as unknown,
+  },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**
@@ -301,6 +330,8 @@ export const LIBRARY_CHANNELS = {
   searchHeadings: "index.searchHeadings",
   // LK4: Linked from.
   linkedFrom: "index.linkedFrom",
+  docHeadings: "index.docHeadings",
+  linkPeek: "index.linkPeek",
   flush: "doc.flush",
 } as const satisfies Record<string, CallChannel>;
 
@@ -327,6 +358,9 @@ const menuState: Guard<MenuState> = obj({
   readingMode: opt(bool),
   spellcheck: opt(bool),
   canImport: opt(bool),
+  canExport: opt(bool),
+  playground: opt(bool),
+  canSaveTemplate: opt(bool),
   pageWidth: opt(oneOf(MENU_PAGE_WIDTHS)),
   pageFont: opt(oneOf(MENU_PAGE_FONTS)),
   textSize: opt(int(1, 200)),
@@ -368,6 +402,83 @@ export type BackupStatus = {
   failed: boolean;
   /** The library opened read-only: no copy can be taken. */
   readOnly: boolean;
+} & BackupFolderStatus;
+
+/** Why the readable backup folder isn't being written (plan §5.5). */
+export type BackupProblem =
+  | "permission"
+  | "disk_full"
+  | "missing"
+  | "unsafe"
+  | "unavailable";
+
+/** A sync service that copies the backup folder (UX §5.1, informational). */
+export type BackupCloud =
+  | "icloud"
+  | "onedrive"
+  | "dropbox"
+  | "google_drive"
+  | "box"
+  | "other";
+
+/** Why a picked backup file wasn't restored. */
+export type RestoreFailure =
+  | "unsupported"
+  | "unreadable"
+  | "damaged"
+  | "too_new"
+  | "too_large";
+
+/** What Restore from backup… did (base names only, never a path). */
+export type RestoreReport = {
+  restored: number;
+  /** Already in the library: left as they are. */
+  existing: number;
+  /** Their document is in the Trash: left there (restore it from the Trash). */
+  inTrash: number;
+  failed: { name: string; reason: RestoreFailure }[];
+  /** Restored documents some of whose images couldn't be found or stored. */
+  imagesMissing: { name: string; count: number }[];
+};
+
+/** Export all… as the Settings window follows it (`backup.exportStatus`). */
+export type ExportStatus = {
+  running: boolean;
+  /** Documents written so far, of `total`. */
+  done: number;
+  total: number;
+  /** The export folder, for display only, once made. */
+  folder: string | null;
+  result: {
+    outcome: "done" | "cancelled" | "failed";
+    exported: number;
+    total: number;
+    markdownFailed: number;
+    /** Documents whose files couldn't be written (the export went on). */
+    failed: number;
+    /** Documents deleted while the export ran. */
+    skipped: number;
+    problem: BackupProblem | null;
+  } | null;
+};
+
+/** The readable backup folder (the mirror), in `backup.status`. */
+export type BackupFolderStatus = {
+  /** The backup folder, for display only (`~` for the home folder). */
+  backupFolder: string;
+  /** The service that syncs it, if one does. */
+  backupCloud: BackupCloud | null;
+  /** When the folder was last brought up to date (epoch ms), or null. */
+  lastBackup: number | null;
+  /** A pass is writing the folder now. */
+  backupRunning: boolean;
+  /** Why the last pass failed, or null. */
+  backupProblem: BackupProblem | null;
+  /**
+   * Documents gone from the library whose backup files were kept in place
+   * because too many went at once (the brake), or 0.
+   */
+  backupHeld: number;
 };
 
 export type AboutInfo = {
@@ -469,6 +580,109 @@ const docWidthSettingsCalls = {
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**
+ * The readable backup folder (P2.9b follow-up; plan §3.2, UX §7 Storage).
+ * Main owns the path: the picker is main's own native dialog, and no
+ * call carries a path either way except the display path in the status.
+ */
+const backupFolderCalls = {
+  /**
+   * Main's native folder picker; the folder is checked (absolute, not a
+   * root, not the library or a folder around it) before it is kept, and a
+   * pass into it starts at once. `problem` says why a pick was refused.
+   */
+  "backup.chooseFolder": {
+    req: obj({}),
+    res: {} as { changed: boolean; problem: "library" | "root" | null },
+  },
+  /** Shows the backup folder in the file manager. */
+  "backup.showFolder": { req: obj({}), res: {} as { opened: boolean } },
+  /**
+   * Restore from backup… (UX §5.5 "Two meanings of restore"): main's
+   * native file picker, opening at the backup folder, then each picked
+   * `.tinydoc` read and checked in main, decoded in the backup thread and
+   * imported through the import guard. A document the library already
+   * has is left as it is. Never a single document's Restore This Version.
+   */
+  "backup.restore": {
+    req: obj({}),
+    res: {} as { picked: false } | ({ picked: true } & RestoreReport),
+  },
+  /**
+   * Export all… (UX §5.4): main's native folder picker, then every
+   * document into a new "TinyDocy Export 15 Nov" folder inside the pick,
+   * in the background. `started` is false when the picker was cancelled,
+   * the pick was refused (`problem`) or an export is already running.
+   */
+  "backup.exportAll": {
+    req: obj({}),
+    res: {} as { started: boolean; problem: "library" | "root" | null },
+  },
+  /** The running or last export's progress and result. */
+  "backup.exportStatus": { req: obj({}), res: {} as ExportStatus },
+  /** Stops the running export between documents; written files stay. */
+  "backup.exportCancel": { req: obj({}), res: null },
+  /** Shows the last export's folder in the file manager. */
+  "backup.showExport": { req: obj({}), res: {} as { opened: boolean } },
+  /**
+   * "Move to Deleted": the files the brake held (documents gone from the
+   * library while many went at once) move to `Deleted/` now.
+   */
+  "backup.releaseHeld": { req: obj({}), res: {} as { started: boolean } },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
+ * App health for the readable backup folder (plan §5.5 "Backups failing",
+ * UX §5.1): what a document window's sidebar footer and popover show.
+ * Null while backups are fine.
+ */
+export type BackupHealth = {
+  /** The backup folder, for display only (`~` for the home folder). */
+  folder: string;
+  /** When the folder was last brought up to date (epoch ms), or null. */
+  lastBackup: number | null;
+  problem: BackupProblem;
+};
+
+const BACKUP_PROBLEMS = [
+  "permission",
+  "disk_full",
+  "missing",
+  "unsafe",
+  "unavailable",
+] as const satisfies readonly BackupProblem[];
+
+const healthCalls = {
+  /** The backups' health now (a window asks once, then follows the event). */
+  "app.backupHealth": { req: obj({}), res: null as BackupHealth | null },
+  /**
+   * Show in Finder for a document (UX §5.6): main reveals its readable
+   * backup file, mirroring it first when it has none yet. `no_file`: there
+   * is none and backups are failing (main showed the sheet); `failed`:
+   * the folder is fine but this file couldn't be written; `gone`: no such
+   * document. Main finds the path itself; none crosses IPC.
+   */
+  "backup.revealDoc": {
+    req: obj({ docId: uuid }),
+    res: {} as { outcome: "shown" | "no_file" | "failed" | "gone" },
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
+ * File › Export All… in a document window (UX §5.4): main started it from
+ * the menu and sends `app.exportProgress` to that window, whose pill
+ * offers Cancel, then Show in Finder. No path crosses either way.
+ */
+const exportWindowCalls = {
+  /** A pill main kept for this window (see the `app.notice` event); taken once. */
+  "app.takeNotice": {
+    req: obj({}),
+    res: null as { message: string; done: boolean } | null,
+  },
+  "app.exportCancel": { req: obj({}), res: null },
+  "app.showExport": { req: obj({}), res: {} as { opened: boolean } },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
  * What the Settings window may call: it holds no document, so no `doc.*`,
  * `index.*` or window-chrome channel (main refuses the rest, `ipc.ts`).
  */
@@ -484,12 +698,13 @@ export const SETTINGS_WINDOW_CHANNELS: readonly string[] = [
   // Settings › General › Your name (P4.0).
   "identity.get",
   "identity.set",
+  ...Object.keys(backupFolderCalls),
 ];
 
 const SETTINGS_ONLY = new Set<string>(SETTINGS_WINDOW_CHANNELS);
 
 /** Which kind of app window sent a call. */
-export type SenderKind = "document" | "settings";
+export type SenderKind = "document" | "settings" | "consent";
 
 /** Calls only the Settings window makes (#216 review). */
 const SETTINGS_WINDOW_ONLY = new Set<string>([
@@ -504,10 +719,13 @@ const SETTINGS_WINDOW_ONLY = new Set<string>([
   "update.openDownloadPage",
   "app.whatsNew",
   ...Object.keys(docWidthSettingsCalls),
+  ...Object.keys(backupFolderCalls),
 ]);
 
 /** May this kind of window use this channel? (main's sender check) */
 export function channelAllowed(kind: SenderKind, channel: string): boolean {
+  if (kind === "consent") return CONSENT_ONLY.has(channel);
+  if (channel.startsWith("consent.")) return false;
   if (kind === "settings") return SETTINGS_ONLY.has(channel);
   return !SETTINGS_WINDOW_ONLY.has(channel);
 }
@@ -601,8 +819,36 @@ const fileCalls = {
   "dialog.export": {
     req: exportRequest,
     res: null as unknown as
-      | { saved: false }
-      | { saved: true; name: string; token: string },
+      | {
+          saved: false;
+          /** Over `MAX_EXPORT_TOTAL_BYTES`: nothing was read or written. */
+          tooLarge?: ExportTooLarge;
+        }
+      | {
+          saved: true;
+          name: string;
+          token: string;
+          /** `asset:` images the library no longer has, left out (P2.8+). */
+          missingImages: number;
+        },
+  },
+  /**
+   * Send a Copy › Share… (P2.8+; details spec §8.1), macOS only: `data` is
+   * the document as a web page (`asset:` refs kept); main inlines the
+   * images, writes it to a temp folder and opens the macOS Share menu
+   * with it. `shown: false` elsewhere, or when the menu can't open.
+   */
+  "share.file": {
+    req: obj({
+      name: str(MAX_FILE_NAME_LENGTH),
+      data: bytes(MAX_EXPORT_BYTES),
+    }),
+    res: null as unknown as {
+      shown: boolean;
+      /** `asset:` images the library no longer has, left out. */
+      missingImages: number;
+      tooLarge?: ExportTooLarge;
+    },
   },
   /**
    * Show in Finder / File Explorer / Files: the library folder, or a file
@@ -776,6 +1022,265 @@ const versionCalls = {
   },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
+/**
+ * Onboarding (OB1, onboarding design §1.1, §1.3): the Playground's
+ * document and the first-run sheet. Main makes the Playground's row the
+ * first time it is asked; the renderer writes its content.
+ */
+const onboardingCalls = {
+  /**
+   * `firstRun` is true until the welcome sheet is answered, and never for a
+   * library that already has documents. `playgroundId` is null when the
+   * library can't be written (read-only, too new).
+   */
+  "onboarding.state": {
+    req: obj({}),
+    res: {} as {
+      firstRun: boolean;
+      playgroundId: string | null;
+      /** The release the What's New pill names ("1.4"), or null (OB3). */
+      whatsNew: string | null;
+    },
+  },
+  /** The welcome sheet was answered (either button, or Esc). */
+  "onboarding.done": { req: obj({}), res: null },
+  /** The What's New pill showed: this version is seen (OB3). */
+  "onboarding.whatsNewShown": { req: obj({}), res: null },
+  /** The pill's [What's New]: opens Help › What's New (OB3). */
+  "onboarding.openWhatsNew": { req: obj({}), res: null },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/** What a document window connects a live document with (P4.4a). */
+export type ShareConnectionValue = {
+  server: string;
+  documentName: string;
+  role: "edit" | "view";
+  token: string;
+};
+
+/** A document's share as the window sees it: never a secret. */
+export type ShareStateValue = {
+  shareId: string;
+  role: "edit" | "view";
+  owner: boolean;
+  /** `joining`: joined, but no content arrived yet (it may not seed). */
+  status:
+    | "pending"
+    | "joining"
+    | "live"
+    | "paused"
+    | "view_only"
+    | "ended"
+    | "removed";
+  statusReason: string | null;
+} | null;
+
+/**
+ * The images a share would upload (P4.4d pre-check; image store spec §5.1,
+ * §7): counted from the document's referenced set, sized from the store,
+ * against the server's limits (`/api/info`).
+ */
+export type ConsentImages = {
+  count: number;
+  /** Bytes of the referenced images present on this computer. */
+  bytes: number;
+  /** Referenced images this computer doesn't have (shared without them). */
+  missing: number;
+  /** Images over the server's one-image cap. */
+  overLimit: number;
+  /** `HOCUS_ASSETS`: anything but `on` takes no new images. */
+  mode: "on" | "readonly" | "off";
+  maxAssetBytes: number;
+  maxShareAssetBytes: number;
+  maxShareAssets: number;
+};
+
+/** What the consent window shows (details spec §8.2, plan §5.4). */
+export type ConsentDetails = {
+  title: string;
+  /** The document's stored size and its images', against the server's cap. */
+  docBytes: number;
+  imageBytes: number;
+  maxDocBytes: number;
+  /** Open and resolved threads, which go live with it (comments §6.4). */
+  comments: number;
+  /** No `meta('identity')` yet: the window asks for a name. */
+  needsName: boolean;
+  /** The name the window starts from (this computer's own, until moved). */
+  name: string;
+  /** Linux without a keyring stores link secrets in plain text. */
+  protection: "os_keychain" | "plain_text";
+  /** The pre-check (P4.4d); null when the window sent no image refs. */
+  images: ConsentImages | null;
+};
+
+/** How one share image upload run went (`share.syncAssets`, P4.4d). */
+export type ShareAssetUploadValue = {
+  /** Images the server lacked when this run asked. */
+  total: number;
+  uploaded: number;
+  /** Referenced images this computer doesn't have. */
+  missingLocal: number;
+  /** Why the run stopped early, or null. */
+  refused:
+    | "asset_quota"
+    | "assets_disabled"
+    | "asset_refused"
+    | "sharing_stopped"
+    | "forbidden"
+    | "rate_limited"
+    | "offline"
+    | "server_error"
+    | null;
+};
+
+/** One image a joiner asked main to fetch (`share.fetchAssets`, P4.4d). */
+export type ShareAssetFetchValue = {
+  hex: string;
+  outcome:
+    | "stored"
+    | "not_uploaded"
+    | "removed"
+    | "ended"
+    | "offline"
+    | "rate_limited"
+    | "invalid"
+    | "unshared";
+};
+
+const shareDoc = obj({ docId: uuid });
+
+/**
+ * Sharing (P4.4a; plan §5.4, details spec §8.2). Document windows only, and
+ * every call naming a document needs the window to hold it (main's
+ * registry). Off unless main runs with `TINYDOCY_SHARING=1` (`shares_off`).
+ * Owner secrets never cross; `share.start` and `share.connection` give the
+ * holder its connection token, `share.links` the links it copies.
+ */
+const shareCalls = {
+  "share.info": {
+    req: empty,
+    res: {} as {
+      enabled: boolean;
+      shares: boolean;
+      maxDocBytes: number;
+      protection: "os_keychain" | "plain_text";
+    },
+  },
+  /**
+   * Opens the consent window over this one; on Share, moves the identity
+   * into `meta('identity')` if it isn't there, then creates the pending
+   * share. `started: false` when the person cancelled.
+   */
+  "share.start": {
+    req: obj({
+      docId: uuid,
+      /** This window's own identity (`tinydocy-user`), moved on first share. */
+      identity: opt(
+        obj({
+          name: str(MAX_IDENTITY_NAME_LENGTH),
+          color: str(MAX_IDENTITY_COLOR_LENGTH),
+        }),
+      ),
+      /** The document's referenced images, for the pre-check (P4.4d). */
+      hexes: opt(arr(hex64, MAX_ASSET_HASHES)),
+    }),
+    res: {} as { started: boolean; connection: ShareConnectionValue | null },
+  },
+  /** Waits for the server's commit after the upload; then the link exists. */
+  "share.commit": { req: shareDoc, res: {} as { shareId: string } },
+  "share.cancel": { req: shareDoc, res: null },
+  "share.state": { req: shareDoc, res: null as ShareStateValue },
+  "share.links": {
+    req: shareDoc,
+    res: [] as { role: "edit" | "view"; url: string }[],
+  },
+  "share.connection": { req: shareDoc, res: {} as ShareConnectionValue },
+  /** New secrets and a new share, pending until the window uploads and commits it. */
+  "share.reset": { req: shareDoc, res: {} as ShareConnectionValue },
+  "share.viewOnly": { req: shareDoc, res: null },
+  "share.stop": { req: shareDoc, res: null },
+  "share.stopSyncing": { req: shareDoc, res: null },
+  /**
+   * Open Link… (P4.5): a pasted share link or `tinydocy://` link. Main
+   * parses it, confirms with the person, joins, and answers the document
+   * to open (an existing one for a share the library already has).
+   */
+  "share.join": {
+    req: obj({ url: str(MAX_LINK_LENGTH) }),
+    res: {} as { docId: string },
+  },
+  /**
+   * Fork on downgrade (P4.4c): the document's offline edits, which a
+   * view-only share won't take, become a Local copy. Answers its id.
+   */
+  "share.fork": { req: shareDoc, res: {} as { id: string } },
+  /**
+   * What the window's sync driver persists (P4.4b): the storage engine
+   * checks the status and reason pair; only a live share's row changes.
+   */
+  "share.setStatus": {
+    req: obj({
+      docId: uuid,
+      status: oneOf([
+        "live",
+        "paused",
+        "view_only",
+        "ended",
+        "removed",
+      ] as const),
+      statusReason: nullable(str(32)),
+    }),
+    res: null,
+  },
+  // ── Images in live documents (P4.4d; image store spec §5) ──────────────
+  /**
+   * Uploads what the share lacks of `hexes` (the document's full
+   * referenced set): before a pending share's document upload, and on
+   * every reconcile while live. Main asks the server, PUTs two at a time
+   * with its token and sends `share.assetProgress`; an edit share only.
+   */
+  "share.syncAssets": {
+    req: obj({
+      docId: uuid,
+      hexes: arr(hex64, MAX_ASSET_HASHES),
+      /** Ask the server about every image, confirmed or not (each sync). */
+      recheck: opt(bool),
+    }),
+    res: {} as ShareAssetUploadValue,
+  },
+  /**
+   * A joiner's missing images: main fetches each with the share's token,
+   * two at a time, verifies and stores it; one outcome per hash.
+   */
+  "share.fetchAssets": {
+    req: obj({ docId: uuid, hexes: arr(hex64, MAX_SHARE_FETCH_HASHES) }),
+    res: [] as ShareAssetFetchValue[],
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/** The consent window's own calls: it holds no document (`SenderKind` `consent`). */
+const consentCalls = {
+  "consent.info": { req: empty, res: {} as ConsentDetails },
+  /** Share or Cancel. A name, when the window asked for one. */
+  "consent.answer": {
+    req: obj({ accept: bool, name: opt(str(MAX_IDENTITY_NAME_LENGTH)) }),
+    res: null,
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/** What the consent window may call (and nothing else may call `consent.*`). */
+export const CONSENT_WINDOW_CHANNELS: readonly string[] = [
+  "app.hello",
+  // Its theme and zoom (`installAppearanceSync`): a read, nothing more.
+  "prefs.get",
+  // The terms of use link.
+  "shell.openLink",
+  ...Object.keys(consentCalls),
+];
+
+const CONSENT_ONLY = new Set<string>(CONSENT_WINDOW_CHANNELS);
+
 /** renderer → main (`ipcRenderer.invoke`). `res` documents the result type. */
 export const calls = {
   /** First call from every window: build check, and which document it is for. */
@@ -809,6 +1314,20 @@ export const calls = {
   "doc.close": { req: docId, res: null },
   /** Resolves after every request this window sent before it is durable. */
   "doc.flush": { req: obj({}), res: null },
+  /**
+   * The document's frozen lineage, which keys this device's comment author
+   * id in it (comments §6.1, SEC-002), and its stored share, if any: the
+   * comment role while the live state loads or sharing is off in main
+   * (`view` for a view link or a share turned view-only). Only the window
+   * holding it.
+   */
+  "doc.lineage": {
+    req: docId,
+    res: {} as {
+      lineage: string;
+      share: { role: "edit" | "view"; owner: boolean } | null;
+    },
+  },
   /**
    * Opens an `https` link in the system browser (N2). Main accepts it from
    * the app's top frame only and rate-limits it; `window.open` itself is
@@ -889,6 +1408,12 @@ export const calls = {
   ...remoteImageCalls,
   ...identityCalls,
   ...versionCalls,
+  ...backupFolderCalls,
+  ...onboardingCalls,
+  ...shareCalls,
+  ...consentCalls,
+  ...healthCalls,
+  ...exportWindowCalls,
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;
@@ -961,6 +1486,17 @@ export const events = {
    * Another window asks this one, which holds `docId`, to rename it
    * through its session (`doc.rename`); answer with `doc.renamed`.
    */
+  /**
+   * A share this window holds stopped or was left (Trash prompts, P4.4c):
+   * its sync driver re-reads the share and stops.
+   */
+  "share.stopped": obj({ docId: uuid }),
+  /** A share's image upload moved on (P4.4d): the chip shows it. */
+  "share.assetProgress": obj({
+    docId: uuid,
+    done: int(0, MAX_ASSET_HASHES),
+    total: int(0, MAX_ASSET_HASHES),
+  }),
   "doc.renameRequested": obj({
     requestId: int(1),
     docId: uuid,
@@ -978,6 +1514,48 @@ export const events = {
    * what the window remembers and read the shown document's again.
    */
   "view.widthsChanged": obj({}),
+  /** The backups' health changed (null: fine again). */
+  "app.backupHealthChanged": obj({
+    health: nullable(
+      obj({
+        folder: str(4096),
+        lastBackup: nullable(int()),
+        problem: oneOf(BACKUP_PROBLEMS),
+      }),
+    ),
+  }),
+  /**
+   * Backups are failing: this window shows the once-a-day pill (main
+   * picks one window and remembers the day).
+   */
+  "app.backupsPill": obj({}),
+  /**
+   * Main has a pill for this window (the reinstall restore's result, UX
+   * §5.1): a nudge only, so a page not listening yet loses nothing; it
+   * takes the pill with `app.takeNotice` when it starts.
+   */
+  "app.notice": obj({}),
+  /**
+   * File › Export All… from this window: its progress, then its result
+   * (UX §5.4 "determinate progress in the pill, then a summary").
+   */
+  "app.exportProgress": obj({
+    running: bool,
+    done: int(),
+    total: int(),
+    folder: nullable(str(4096)),
+    result: nullable(
+      obj({
+        outcome: oneOf(["done", "cancelled", "failed"] as const),
+        exported: int(),
+        total: int(),
+        markdownFailed: int(),
+        failed: int(),
+        skipped: int(),
+        problem: nullable(oneOf(BACKUP_PROBLEMS)),
+      }),
+    ),
+  }),
 } as const satisfies Record<string, Guard<unknown>>;
 
 export type EventChannel = keyof typeof events;

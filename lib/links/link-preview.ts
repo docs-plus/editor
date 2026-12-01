@@ -9,6 +9,7 @@
  * chunk and passed to the editor through `linkHost.popovers`.
  */
 import {
+  type CreateHyperlinkOptions,
   createHyperlinkPopover,
   editHyperlinkPopover,
   getDefaultController,
@@ -42,6 +43,29 @@ export interface LinkPopoverDeps {
   restore?(docId: string): void;
   /** Says what happened when there is nothing to show (the link is gone). */
   announce?(message: string): void;
+  /**
+   * Turn into Chip for a text link's card (§4.2a), when the host inserts
+   * chips; null when this link can't be a chip.
+   */
+  turnIntoChip?(
+    editor: PreviewHyperlinkOptions["editor"],
+    link: HTMLAnchorElement,
+  ): { readonly label: string; run(): void } | null;
+  /**
+   * The ⌘K popover (`createLinkPicker`, LK2) when the host has a library;
+   * the package's own create popover otherwise.
+   */
+  createHyperlink?(options: CreateHyperlinkOptions): HTMLElement;
+}
+
+/** A smart chip's card (§4.2a): no anchor element, its own edits. */
+export interface ChipCardEdits {
+  /** The chip's stored label: the card's link text (its accessible name). */
+  readonly label: string;
+  /** Remove Link: the chip's label stays as plain text. */
+  remove(): void;
+  /** Turn into Link, when the host inserts chips. */
+  turnInto?: { readonly label: string; run(): void };
 }
 
 type Popovers = NonNullable<HyperlinkOptions["popovers"]>;
@@ -50,10 +74,12 @@ type Popovers = NonNullable<HyperlinkOptions["popovers"]>;
 export function docLinkPreview(
   options: Pick<PreviewHyperlinkOptions, "editor" | "attrs"> & {
     link?: HTMLAnchorElement;
+    /** A smart chip's card: its edits instead of the anchor's. */
+    chip?: ChipCardEdits;
   },
   deps: LinkPopoverDeps,
 ): HTMLElement {
-  const { editor, link } = options;
+  const { editor, link, chip } = options;
   const href = options.attrs.href ?? "";
   const state = deps.resolve(href) ?? ({ state: "invalid" } as const);
   const close = () => getDefaultController().close();
@@ -77,9 +103,21 @@ export function docLinkPreview(
       }
     );
   };
-  const editable = editor.isEditable && link !== undefined;
+  const editable =
+    editor.isEditable && (link !== undefined || chip !== undefined);
+  const linkText = link ? linkTextOf(link) : (chip?.label ?? "");
+  function turnIntoFor() {
+    const turn = chip
+      ? chip.turnInto
+      : link
+        ? deps.turnIntoChip?.(editor, link)
+        : null;
+    return turn
+      ? { label: turn.label, run: () => act(() => turn.run()) }
+      : undefined;
+  }
   const card = createLinkCard(
-    { state, linkText: link ? linkTextOf(link) : "", details: details() },
+    { state, linkText, details: details() },
     {
       open: (newTab) => act(() => deps.follow(href, newTab)),
       copy: () => {
@@ -91,14 +129,19 @@ export function docLinkPreview(
         state.state === "in_trash" && deps.restore
           ? () => act(() => deps.restore?.(state.docId))
           : undefined,
+      turnInto: editable ? turnIntoFor() : undefined,
+      // A chip shows the live title, so it never offers Use Current Title.
       useCurrentTitle:
         editable && link
           ? (title) => act(() => edited(replaceLinkText(editor, link, title)))
           : undefined,
-      removeLink:
-        editable && link
-          ? () => act(() => edited(removeLinkAt(editor, link)))
-          : undefined,
+      removeLink: !editable
+        ? undefined
+        : chip
+          ? () => act(() => chip.remove())
+          : link
+            ? () => act(() => edited(removeLinkAt(editor, link)))
+            : undefined,
     },
     { mode: "dialog", editable },
   );
@@ -110,7 +153,7 @@ export function docLinkPreview(
       if (more && card.element.isConnected) {
         card.update({
           state,
-          linkText: link ? linkTextOf(link) : "",
+          linkText,
           details: more,
         });
       }
@@ -143,6 +186,7 @@ export function createLinkPopovers(deps: LinkPopoverDeps): Popovers {
           )
         : editHyperlinkPopover(options);
     },
-    createHyperlink: (options) => createHyperlinkPopover(options),
+    createHyperlink: (options) =>
+      deps.createHyperlink?.(options) ?? createHyperlinkPopover(options),
   };
 }

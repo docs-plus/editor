@@ -18,10 +18,13 @@
  * while open) it only marks itself unauthenticated, so this reconnects
  * itself in both cases and the server says why (web library §8, W10).
  */
+
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 
+import type { AssetHex } from "@/lib/assets/asset-ref";
+import { assetAvailableHex } from "@/lib/assets/live-assets";
 import type {
   DocHandle,
   DocHandleState,
@@ -125,6 +128,13 @@ export type ShareSessionOptions = {
   }) => ShareProvider;
   setTimer?: (run: () => void, ms: number) => () => void;
   random?: () => number;
+  /**
+   * The server announced an image of this share (P4.4d `asset_available`,
+   * a server-originated stateless message; peers' are never relayed).
+   */
+  onAssetAvailable?: (hex: AssetHex) => void;
+  /** Each sync, the first and every reconnect (images retry then). */
+  onSynced?: () => void;
 };
 
 export type ShareSession = {
@@ -256,8 +266,13 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
     setConnection({ kind: "connecting" });
     reconnect(retryDelay(attempt++, options.random));
   });
+  provider.on("stateless", ({ payload }: { payload: string }) => {
+    const hex = assetAvailableHex(payload);
+    if (hex && !stopped) options.onAssetAvailable?.(hex);
+  });
   provider.on("synced", () => {
     synced = true;
+    if (!stopped) options.onSynced?.();
     cancelStable?.();
     cancelStable = setTimer(() => {
       cancelStable = null;

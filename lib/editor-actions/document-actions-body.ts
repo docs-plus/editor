@@ -23,8 +23,11 @@ import {
   FileDownIcon,
   FileTextIcon,
   LetterTextIcon,
+  LinkIcon,
   PrinterIcon,
 } from "@/lib/icons";
+import { revealLinkedFrom } from "@/lib/linked-from-events";
+import { printWhenClosed } from "@/lib/print-images";
 import { closingSurface, whenGone } from "@/lib/when-gone";
 
 /*
@@ -165,16 +168,16 @@ function download(kind: "tinydoc" | "md"): DocumentActionBody {
 }
 
 /**
- * The browser's own ⌘P (or Ctrl+P), so the web advertises it. The desktop
- * app binds it in its File menu (P2.9a); until then it shows none.
+ * ⌘P (or Ctrl+P): the page's own print key on the web (`lib/print-key.ts`),
+ * and File › Print… in the desktop app's menu.
  */
-const PRINT_SHORTCUT =
-  process.env.NEXT_PUBLIC_APP_TARGET === "desktop" ? undefined : "Mod-p";
+const PRINT_SHORTCUT = "Mod-p";
 
 /**
  * Print… (E6): the OS print dialog, once the menu, sheet or palette that
  * ran it has closed, so it never prints open (the palette hands focus back
- * before it runs). The print stylesheet does the rest.
+ * before it runs), and once every image has loaded and decoded (P2.9b+,
+ * `lib/print-images.ts`). The print stylesheet does the rest.
  */
 const print: DocumentActionBody = {
   icon: PrinterIcon,
@@ -182,9 +185,27 @@ const print: DocumentActionBody = {
   shortcut: PRINT_SHORTCUT,
   enabled: () => true,
   run() {
-    const closing =
-      closingSurface() ?? document.querySelector("[data-command-palette]");
-    void whenGone(closing).then(() => window.print());
+    void printWhenClosed();
+    return true;
+  },
+};
+
+/**
+ * Links to This Document (search-linking §5, LK4): expands the Linked
+ * from section, scrolls to it and focuses its first row, once the surface
+ * that ran it has gone. Offered in library hosts only (the sandbox has no
+ * backlinks, §6); unavailable while nothing links here.
+ */
+const linksToThis: DocumentActionBody = {
+  icon: LinkIcon,
+  keywords: ["backlinks", "linked from", "references", "mentions"],
+  enabled: () =>
+    document.getElementById("linked-from")
+      ? true
+      : { reason: "No other document links here." },
+  run() {
+    const closing = closingSurface();
+    void whenGone(closing).then(() => revealLinkedFrom());
     return true;
   },
 };
@@ -209,6 +230,8 @@ export const DOCUMENT_ACTION_BODIES: Partial<
       }
     : {}),
   "document.print": print,
+  // Library hosts only: the web sandbox has no Linked from (§6).
+  ...(WEB ? {} : { "document.linksToThis": linksToThis }),
 };
 
 setDocumentActionBodies(DOCUMENT_ACTION_BODIES);

@@ -52,6 +52,9 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_APP_TARGET: process.env.NEXT_PUBLIC_APP_TARGET ?? "web",
     // Same for Find (P2.11): a build with `0` drops the key listener.
     NEXT_PUBLIC_FIND: process.env.NEXT_PUBLIC_FIND ?? "",
+    // And the pseudo-locales (languages design §3.12): dev and CI only, so
+    // a production build drops their loader, catalogs and formatter.
+    NEXT_PUBLIC_PSEUDO_LOCALES: process.env.NEXT_PUBLIC_PSEUDO_LOCALES ?? "",
     // The desktop product pages (/releases; brand design B6): off until
     // Gate 5, read by both targets (the About pane's "All releases").
     NEXT_PUBLIC_PRODUCT_PAGES: process.env.NEXT_PUBLIC_PRODUCT_PAGES ?? "",
@@ -64,12 +67,30 @@ const nextConfig: NextConfig = {
     // Touch organise (M22): the outline on phones, its row ⋯ menus and
     // long-press drag on touch. `1` turns it on; dark by default.
     NEXT_PUBLIC_TOUCH_ORGANISE: process.env.NEXT_PUBLIC_TOUCH_ORGANISE ?? "",
+    // The web Settings dialog (W13): `1` turns on its entry points (⋯ ›
+    // Settings…, the palette, Page settings…); dark until its design review,
+    // and defined so a build without it drops them and the dialog's import.
+    NEXT_PUBLIC_WEB_SETTINGS: process.env.NEXT_PUBLIC_WEB_SETTINGS ?? "",
     // Tablets (M27, `lib/input-modality.ts`): `1` turns on tooltips for a
     // trackpad and shortcut glyphs after a hardware key press on touch.
     NEXT_PUBLIC_TABLET_INPUT: process.env.NEXT_PUBLIC_TABLET_INPUT ?? "",
+    // Comments (P4.10) land dark: a build without `on` drops their mount,
+    // and its chunks, from the editor.
+    NEXT_PUBLIC_COMMENTS: process.env.NEXT_PUBLIC_COMMENTS ?? "",
     // "dev" only for a desktop-target `next dev` over the dev storage host
     // (the `local` project); defined so release builds drop that branch.
     NEXT_PUBLIC_DESKTOP_BRIDGE: process.env.NEXT_PUBLIC_DESKTOP_BRIDGE ?? "",
+    // My documents (web library §2.8): defined, and trimmed once here, so
+    // every inline `=== "1"` check agrees and a build with it off drops
+    // the library.
+    NEXT_PUBLIC_LIBRARY: process.env.NEXT_PUBLIC_LIBRARY?.trim() ?? "",
+    // My documents' own origin, for "Copy to My documents" (W9): from
+    // LIBRARY_HOST, or set directly (tests); "" while it shares this site's.
+    NEXT_PUBLIC_LIBRARY_ORIGIN:
+      process.env.NEXT_PUBLIC_LIBRARY_ORIGIN?.trim() ||
+      (process.env.LIBRARY_HOST?.trim()
+        ? `https://${process.env.LIBRARY_HOST.trim()}`
+        : ""),
     // The Markdown paste worker's content-hashed URL (scripts/build-workers.ts).
     NEXT_PUBLIC_PASTE_WORKER_URL: workerUrl("markdownPaste"),
   },
@@ -95,6 +116,9 @@ const nextConfig: NextConfig = {
     additionalData: `$touch-organise: ${process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1"};`,
   },
   poweredByHeader: false,
+  // `next dev` only: the web library's cross-origin test serves the
+  // library on 127.0.0.1 beside the sandbox on localhost (W9).
+  allowedDevOrigins: ["127.0.0.1"],
   // cmdk's unused `Command.Dialog` would carry Radix Dialog into the
   // palette chunk (contract A7: palette plus cmdk within 20 KB gz).
   turbopack: {
@@ -171,7 +195,24 @@ async function webHeaders() {
 
 // Desktop is a static export loaded from app://tinydocy. Only the build
 // exports: `next dev` (the `local` Playwright project) serves as usual.
+/**
+ * My documents never ships on the sandbox's origin (web library W-D8, Q1):
+ * there the sandbox's `'unsafe-inline'`, X widgets and GA could read every
+ * library document. A production build with the library on needs
+ * `LIBRARY_HOST`; `LIBRARY_ALLOW_SHARED_ORIGIN=1` is for local and test
+ * builds only.
+ */
+function assertLibraryOrigin(): void {
+  if (process.env.NEXT_PUBLIC_LIBRARY?.trim() !== "1") return;
+  if (process.env.LIBRARY_HOST?.trim()) return;
+  if (process.env.LIBRARY_ALLOW_SHARED_ORIGIN === "1") return;
+  throw new Error(
+    "NEXT_PUBLIC_LIBRARY=1 needs LIBRARY_HOST (the library's own origin) in a production build. For a local or test build only, set LIBRARY_ALLOW_SHARED_ORIGIN=1.",
+  );
+}
+
 export default function config(phase: string): NextConfig {
+  if (!isDesktop && phase === PHASE_PRODUCTION_BUILD) assertLibraryOrigin();
   if (!isDesktop || phase !== PHASE_PRODUCTION_BUILD) return nextConfig;
   // The dev bridge is for `next dev` only; NODE_ENV alone can't keep it out
   // of a build (Bun), and the export check would only catch it afterwards.

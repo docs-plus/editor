@@ -330,25 +330,4 @@ export function deleteLibraryCopy(documentCount: number): StateCopy {
   return { lines: [lines], actions: documentCount === 0 ? [] : ["export_all"] };
 }
 
-/**
- * Proposed copy (not in §9; owner to confirm) for the states a delete in
- * another tab causes:
- * - `deletedElsewhere`: this tab gets `library_deleted` (`library-db.ts`);
- *   the root drops its queued edits and disarms `beforeunload`.
- * - `deleteBlocked`: the deleting tab's `onBlocked`, while another tab
- *   holds the library open.
- */
-export const DELETE_ELSEWHERE_COPY = {
-  deletedElsewhere: {
-    lines: [
-      "Your documents in this browser were deleted from another tab. Reload to start an empty library.",
-    ],
-    actions: ["reload"],
-  } satisfies StateCopy,
-  deleteBlocked: {
-    lines: [
-      "Close your other TinyDocy tabs to finish deleting. The documents are deleted as soon as they close.",
-    ],
-    actions: [],
-  } satisfies StateCopy,
-};
+export { DELETE_ELSEWHERE_COPY } from "./delete-copy";

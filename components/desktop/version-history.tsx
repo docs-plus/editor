@@ -35,6 +35,14 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { MAX_VERSION_LABEL } from "@/desktop/shared/limits";
+import {
+  type BringBackPlan,
+  deletedCommentCount,
+  type KeyedMap,
+  missingComments,
+  planBringBack,
+} from "@/lib/comments/bring-back";
+import { SERVER_RATES } from "@/lib/comments/limits";
 import { yDocToJSON } from "@/lib/headless/headless-schema";
 import type { DocVersion, DocVersions } from "@/lib/platform/doc-versions";
 
@@ -57,7 +65,46 @@ export const VERSION_COPY = {
   restore: "Restore This Version",
   keepFailed:
     "Couldn't keep the current version, so nothing was restored. Try again.",
+  /** Comments design §11.10 "Restore with comments". */
+  bringBack: (count: number) => `Also bring back deleted comments (${count})`,
+  /** §7.4: a thread by someone else comes back only for the sharer. */
+  bringBackOthers: (count: number) =>
+    `${count === 1 ? "1 deleted comment thread" : `${count} deleted comment threads`} by others won't come back: only the sharer can restore others' comments.`,
+  /** A live share takes the server's per-minute numbers (§7.4). */
+  bringBackRate: (count: number) =>
+    `A live document takes ${SERVER_RATES.threads} threads and ${SERVER_RATES.messages} comments a minute, so the ${count === 1 ? "oldest thread stays" : `${count} oldest threads stay`} deleted. Restore again in a minute to bring back more.`,
+  /** A thread longer than a minute's worth comes back in part. */
+  bringBackPartial: (count: number) =>
+    `${count === 1 ? "A long thread comes" : `${count} long threads come`} back with their newest comments. Restore again in a minute for the rest.`,
 } as const;
+
+/** The document's comments now, and who is asking (for the plan). */
+export interface CommentsNow {
+  comments: KeyedMap;
+  /** This device's author id in the document. */
+  myId: string;
+  /** The sharer, or the owner of a Local document. */
+  manageAll: boolean;
+  /** A live share: the server's rates apply. */
+  live: boolean;
+}
+
+/** What may come back from a version's entries, for whoever asks now. */
+function planFor(
+  entries: Map<string, unknown>,
+  now: CommentsNow,
+): BringBackPlan {
+  return planBringBack(
+    missingComments(entries, now.comments),
+    now.comments,
+    now,
+  );
+}
+
+/** A version's comments root, read without creating one. */
+function versionComments(doc: Y.Doc): KeyedMap {
+  return doc.share.has("comments") ? doc.getMap("comments") : new Map();
+}
 
 /** `text` in Unicode first-strong isolates (FSI … PDI). */
 const isolate = (text: string) => `\u2068${text}\u2069`;
@@ -92,17 +139,6 @@ export function versionWhen(createdAt: number, today = new Date()): string {
   return `${dayLabel(day, today)}, ${time}`;
 }
 
-/** A version's state as the editor's JSON. */
-export function versionJSON(state: Uint8Array): JSONContent {
-  const doc = new Y.Doc();
-  try {
-    Y.applyUpdate(doc, state);
-    return yDocToJSON(doc);
-  } finally {
-    doc.destroy();
-  }
-}
-
 function Preview({ json }: { json: JSONContent | null }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -129,13 +165,26 @@ export function VersionHistoryDialog({
   onClose,
   onRestore,
   beforeSave,
+  commentsNow,
 }: {
   versions: DocVersions;
   docId: string;
   title: string;
   onClose: () => void;
-  /** Restore This Version: the dialog closes first. */
-  onRestore: (version: DocVersion, json: JSONContent) => void;
+  /**
+   * Restore This Version: the dialog closes first. `comments`: the deleted
+   * comments to bring back, when the person ticked the option.
+   */
+  onRestore: (
+    version: DocVersion,
+    json: JSONContent,
+    comments: Map<string, unknown> | null,
+  ) => void;
+  /**
+   * The document's comments now, for "Also bring back deleted comments"
+   * (C8); null when they can't be read (the option then stays hidden).
+   */
+  commentsNow?: (docId: string) => Promise<CommentsNow | null>;
   /** Saves the open document's edits before a version is taken. */
   beforeSave?: () => Promise<void>;
 }) {
@@ -145,7 +194,17 @@ export function VersionHistoryDialog({
   const [preview, setPreview] = useState<{
     id: number;
     json: JSONContent | null;
+    /** What "Also bring back deleted comments" would bring back. */
+    plan: BringBackPlan | null;
+    /** The version's comment entries, to plan again on Restore. */
+    entries: Map<string, unknown> | null;
   } | null>(null);
+  const [bringBack, setBringBack] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  // A ref: the shell passes a new function each render.
+  const commentsNowRef = useRef(commentsNow);
+  commentsNowRef.current = commentsNow;
+  const bringBackId = useId();
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -175,18 +234,39 @@ export function VersionHistoryDialog({
     if (!current) return;
     let cancelled = false;
     versions.read(docId, current.id).then(
-      (state) => {
+      async (state) => {
         if (cancelled) return;
         let json: JSONContent | null = null;
+        let plan: BringBackPlan | null = null;
+        let entries: Map<string, unknown> | null = null;
+        const doc = new Y.Doc();
         try {
-          json = versionJSON(state);
+          Y.applyUpdate(doc, state);
+          try {
+            json = yDocToJSON(doc);
+          } catch {
+            json = null;
+          }
+          // Read once the version is: the document's comments now.
+          const read = new Map<string, unknown>();
+          versionComments(doc).forEach((value, key) => {
+            read.set(key, value);
+          });
+          entries = read;
+          const now = await commentsNowRef.current?.(docId);
+          if (now) plan = planFor(read, now);
         } catch {
-          json = null;
+          plan = null;
+        } finally {
+          doc.destroy();
         }
-        setPreview({ id: current.id, json });
+        if (cancelled) return;
+        setBringBack(false);
+        setPreview({ id: current.id, json, plan, entries });
       },
       () => {
-        if (!cancelled) setPreview({ id: current.id, json: null });
+        if (!cancelled)
+          setPreview({ id: current.id, json: null, plan: null, entries: null });
       },
     );
     return () => {
@@ -225,6 +305,8 @@ export function VersionHistoryDialog({
 
   const shown =
     preview && current && preview.id === current.id ? preview : null;
+  const plan = shown?.plan ?? null;
+  const deleted = plan ? deletedCommentCount(plan.keys) : 0;
   return (
     <Dialog
       open
@@ -315,6 +397,32 @@ export function VersionHistoryDialog({
             {error}
           </p>
         ) : null}
+        {deleted > 0 ? (
+          <label htmlFor={bringBackId} className="dk-export-comments">
+            <input
+              id={bringBackId}
+              type="checkbox"
+              checked={bringBack}
+              onChange={(event) => setBringBack(event.target.checked)}
+            />
+            {VERSION_COPY.bringBack(deleted)}
+          </label>
+        ) : null}
+        {plan && plan.others > 0 ? (
+          <p className="lib-muted">
+            {VERSION_COPY.bringBackOthers(plan.others)}
+          </p>
+        ) : null}
+        {plan && deleted > 0 && plan.partial > 0 ? (
+          <p className="lib-muted">
+            {VERSION_COPY.bringBackPartial(plan.partial)}
+          </p>
+        ) : null}
+        {plan && deleted > 0 && plan.overRate > 0 ? (
+          <p className="lib-muted">
+            {VERSION_COPY.bringBackRate(plan.overRate)}
+          </p>
+        ) : null}
         <p className="lib-muted dk-snap-note">{VERSION_COPY.note}</p>
         <DialogFooter className="lib-dialog-footer dk-version-footer">
           <Button
@@ -329,11 +437,20 @@ export function VersionHistoryDialog({
             Cancel
           </Button>
           <Button
-            disabled={!current || !shown?.json}
-            onClick={() => {
+            disabled={!current || !shown?.json || restoring}
+            onClick={async () => {
               if (!current || !shown?.json) return;
+              const json = shown.json;
+              let keys: Map<string, unknown> | null = null;
+              if (bringBack && deleted > 0 && shown.entries) {
+                // Planned again now: the role or the share may have
+                // changed since the preview (#372 re-review).
+                setRestoring(true);
+                const now = await commentsNowRef.current?.(docId);
+                keys = now ? planFor(shown.entries, now).keys : null;
+              }
               onClose();
-              onRestore(current, shown.json);
+              onRestore(current, json, keys);
             }}
           >
             {VERSION_COPY.restore}

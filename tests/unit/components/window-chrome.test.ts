@@ -31,6 +31,7 @@ function shell() {
       newDocument: () => calls.push("new"),
       quickOpen: () => calls.push("quickOpen"),
       importFiles: () => calls.push("import"),
+      openLink: () => calls.push("openLink"),
       toggleSidebar: () => calls.push("sidebar"),
     },
   };
@@ -66,7 +67,14 @@ describe("menu intents", () => {
     chrome.runMenuIntent("quickOpen", intents);
     chrome.runMenuIntent("sidebar.toggle", intents);
     chrome.runMenuIntent("import", intents);
-    expect(calls).toEqual(["new", "quickOpen", "sidebar", "import"]);
+    chrome.runMenuIntent("openLink", intents);
+    expect(calls).toEqual([
+      "new",
+      "quickOpen",
+      "sidebar",
+      "import",
+      "openLink",
+    ]);
   });
 
   it("View › Font sets the font through the page write path", async () => {
@@ -129,6 +137,46 @@ describe("menu intents", () => {
   });
 });
 
+describe("File › Send a Copy ▸ and Print… (P2.8+)", () => {
+  it("run the shell's send and print, as ⋯ › Send a Copy does", async () => {
+    const { chrome } = await load();
+    const calls: string[] = [];
+    const intents = {
+      ...shell().intents,
+      sendCopy: (kind: string) => calls.push(`send:${kind}`),
+      print: () => calls.push("print"),
+    };
+    for (const intent of [
+      "sendCopy.md",
+      "sendCopy.html",
+      "sendCopy.tinydoc",
+      "sendCopy.copyMarkdown",
+      "sendCopy.share",
+      "doc.print",
+    ] as const)
+      chrome.runMenuIntent(intent, intents);
+    expect(calls).toEqual([
+      "send:md",
+      "send:html",
+      "send:tinydoc",
+      "send:copyMarkdown",
+      "send:share",
+      "print",
+    ]);
+  });
+
+  it("the window reports whether it can export", async () => {
+    const { chrome } = await load();
+    expect(
+      chrome.menuStateOf({ hasDoc: true, sidebar: true, canExport: true })
+        .canExport,
+    ).toBe(true);
+    expect(chrome.menuStateOf({ hasDoc: true, sidebar: true }).canExport).toBe(
+      false,
+    );
+  });
+});
+
 describe("Edit › Undo and Redo in a text field (#203 review)", () => {
   it("act on the focused field, not the document", async () => {
     const { chrome } = await load();
@@ -178,6 +226,9 @@ describe("menu state", () => {
       hasSidebar: true,
       sidebar: false,
       canImport: false,
+      canExport: false,
+      playground: false,
+      canSaveTemplate: false,
       outline: true,
       simpleToolbar: false,
       readingMode: true,
@@ -188,6 +239,22 @@ describe("menu state", () => {
       minTextSize: 14,
       maxTextSize: 32,
     });
+  });
+
+  it("Document › Reset Playground… follows the Playground on screen (OB1)", async () => {
+    const { chrome } = await load();
+    expect(
+      chrome.menuStateOf({ hasDoc: true, sidebar: true, playground: true })
+        .playground,
+    ).toBe(true);
+    let asked = 0;
+    chrome.runMenuIntent("playground.reset", {
+      ...shell().intents,
+      resetPlayground: () => {
+        asked += 1;
+      },
+    });
+    expect(asked).toBe(1);
   });
 
   it("the previous look checks no width and shows 15 px", async () => {

@@ -3,28 +3,43 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { t } from "@/lib/i18n/t-core";
 import { clearOfflineData, OFFLINE_CACHE_ENABLED } from "@/lib/offline";
 
 type Status = "idle" | "deleting" | "deleted" | "failed";
 
-const STATUS_TEXT: Record<Exclude<Status, "idle" | "deleting">, string> = {
-  deleted: "Offline copies deleted from this browser.",
-  failed:
-    "Couldn't delete them. Clear this site's data in your browser settings.",
-};
+function statusText(status: Status): string {
+  if (status === "deleted") {
+    return t("pwa.data.deleted", "Offline copies deleted from this browser.");
+  }
+  if (status === "failed") {
+    return t(
+      "pwa.data.failed",
+      "Couldn't delete them. Clear this site's data in your browser settings.",
+    );
+  }
+  return "";
+}
 
 /** Lets visitors remove every offline document copy from this browser. */
 export function OfflineDataControl() {
   const [status, setStatus] = useState<Status>("idle");
 
   if (!OFFLINE_CACHE_ENABLED) {
-    return <p>Offline copies are turned off on this deployment.</p>;
+    return (
+      <p>
+        {t("pwa.data.off", "Offline copies are turned off on this deployment.")}
+      </p>
+    );
   }
 
   const onDelete = async () => {
     setStatus("deleting");
     try {
-      await clearOfflineData();
+      // Same rule as `prune`'s `keep` argument: what this tab has open or
+      // unsynced, which on /privacy is nothing. Every other open tab is
+      // told and saves its open documents' copies again at once.
+      await clearOfflineData(new Set());
       setStatus("deleted");
     } catch {
       setStatus("failed");
@@ -39,10 +54,10 @@ export function OfflineDataControl() {
         disabled={status === "deleting"}
         onClick={onDelete}
       >
-        Delete offline copies
+        {t("pwa.data.delete", "Delete offline copies")}
       </Button>
       <p role="status" aria-live="polite">
-        {status === "deleted" || status === "failed" ? STATUS_TEXT[status] : ""}
+        {statusText(status)}
       </p>
     </div>
   );

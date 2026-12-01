@@ -11,6 +11,7 @@ import type { Mark } from "@tiptap/pm/model";
 import type { EditorState } from "@tiptap/pm/state";
 
 import { highlightTokenFromValue } from "@/lib/highlight-tokens";
+import { t } from "@/lib/i18n/t-core";
 import {
   type FontSizeToken,
   type HighlightToken,
@@ -178,26 +179,58 @@ export function bundleFromKey(key: string): FormatBundle | null {
 const capitalize = (token: string) =>
   token.charAt(0).toUpperCase() + token.slice(1);
 
+// Getters: each label is read when a bundle is named, in the interface
+// language.
 const SIZE_LABEL: Readonly<Record<FontSizeToken, string>> = {
-  xs: "Extra small",
-  sm: "Small",
-  lg: "Large",
-  xl: "Extra large",
+  get xs() {
+    return t("menus.format.xs", "Extra small");
+  },
+  get sm() {
+    return t("menus.format.sm", "Small");
+  },
+  get lg() {
+    return t("menus.format.lg", "Large");
+  },
+  get xl() {
+    return t("menus.format.xl", "Extra large");
+  },
 };
 const BOOLEAN_LABEL: Readonly<Record<BooleanField, string>> = {
-  bold: "Bold",
-  italic: "Italic",
-  underline: "Underline",
-  strike: "Strikethrough",
+  get bold() {
+    return t("menus.format.bold", "Bold");
+  },
+  get italic() {
+    return t("menus.format.italic", "Italic");
+  },
+  get underline() {
+    return t("menus.format.underline", "Underline");
+  },
+  get strike() {
+    return t("menus.format.strike", "Strikethrough");
+  },
 };
 const CLEAR_LABEL: Readonly<Record<BundleField, string>> = {
-  bold: "no bold",
-  italic: "no italic",
-  underline: "no underline",
-  strike: "no strikethrough",
-  textColor: "no text colour",
-  highlight: "no highlight",
-  fontSize: "default size",
+  get bold() {
+    return t("menus.format.noBold", "no bold");
+  },
+  get italic() {
+    return t("menus.format.noItalic", "no italic");
+  },
+  get underline() {
+    return t("menus.format.noUnderline", "no underline");
+  },
+  get strike() {
+    return t("menus.format.noStrike", "no strikethrough");
+  },
+  get textColor() {
+    return t("menus.format.noTextColour", "no text colour");
+  },
+  get highlight() {
+    return t("menus.format.noHighlight", "no highlight");
+  },
+  get fontSize() {
+    return t("menus.format.defaultSize", "default size");
+  },
 };
 
 /** Accessible form: `"Bold, Yellow highlight, default size"`. */
@@ -211,27 +244,36 @@ export function bundleLabel(bundle: FormatBundle): string {
     } else if (isBooleanField(field)) {
       parts.push(BOOLEAN_LABEL[field]);
     } else if (field === "textColor") {
-      parts.push(`${capitalize(value as string)} text`);
+      parts.push(
+        t("menus.format.textColour", "{colour} text", {
+          colour: capitalize(value as string),
+        }),
+      );
     } else if (field === "highlight") {
-      parts.push(`${capitalize(value as string)} highlight`);
+      parts.push(
+        t("menus.format.highlight", "{colour} highlight", {
+          colour: capitalize(value as string),
+        }),
+      );
     } else {
       parts.push(SIZE_LABEL[value as FontSizeToken]);
     }
   }
-  return parts.length > 0 ? parts.join(", ") : "Plain";
+  return parts.length > 0 ? parts.join(", ") : t("menus.format.plain", "Plain");
 }
 
 /** A bundle that only clears: applying it strips the formatting. */
-export const PLAIN_SET_LABEL = "Plain (removes formatting)";
+const plainSetLabel = () =>
+  t("menus.format.plainSet", "Plain (removes formatting)");
 
 /**
  * What a bundle sets, as UI text ("Bold, Yellow highlight"): its clears
- * are left out, so it never says "default size"; `PLAIN_SET_LABEL` when it
+ * are left out, so it never says "default size"; `plainSetLabel` when it
  * sets nothing (design pass §3).
  */
 export function bundleSetLabel(bundle: FormatBundle): string {
   const set = setEntries(bundle);
-  return isEmptyBundle(set) ? PLAIN_SET_LABEL : bundleLabel(set);
+  return isEmptyBundle(set) ? plainSetLabel() : bundleLabel(set);
 }
 
 /** Every field from a set of marks: a missing mark gives `false` / `null`. */

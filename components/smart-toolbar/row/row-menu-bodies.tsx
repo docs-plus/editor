@@ -24,19 +24,28 @@ import { editorActions } from "@/lib/editor-actions";
 // keeping the block-move engine out of the editor chunk.
 import { prefetchDownload } from "@/lib/editor-actions/document-actions-body";
 import { runAction } from "@/lib/editor-actions/registry";
+import { actionLabel, reasonText } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import {
   FileDownIcon,
   HistoryIcon,
+  ShareIcon,
   SquareCheckIcon,
   SquareIcon,
 } from "@/lib/icons";
 import { VERSION_HISTORY_EVENT } from "@/lib/platform/doc-versions";
+import {
+  requestSendCopy,
+  SEND_COPY_ITEMS,
+  type SendCopyKind,
+} from "@/lib/platform/send-copy";
 import {
   PAGE_LOAD_FAILED,
   WIDTH_LABELS,
   WIDTH_ORDER,
 } from "@/lib/prefs/page-copy";
 import type { PageWidth } from "@/lib/prefs/schema";
+import { isMac } from "@/lib/shortcuts";
 import {
   readThemePreference,
   setTheme,
@@ -45,6 +54,13 @@ import {
 } from "@/lib/theme";
 
 import { lazySurface } from "../lazy-surface";
+import {
+  SEND_COPY_ICONS,
+  sendCopyLabel,
+  sendCopyNote,
+  sendCopyPrint,
+  sendCopyTitle,
+} from "../send-copy-ui";
 import { ActionMenuItem, ActionRadioItem } from "./menu-items";
 
 /*
@@ -132,7 +148,7 @@ export function AlignMenuItems({
         ))}
       </DropdownMenuRadioGroup>
       <DropdownMenuSeparator />
-      <MenuGroup label="Text direction">
+      <MenuGroup label={t("menus.more.textDirection", "Text direction")}>
         <DropdownMenuRadioGroup value={direction}>
           {DIRECTIONS.map((dir) => (
             <ActionRadioItem
@@ -162,16 +178,24 @@ const BLOCK_IDS = ["block.moveUp", "block.moveDown", "block.duplicate"];
 const DOWNLOADS =
   process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
     ? []
-    : ([
-        ["document.downloadTinydoc", "TinyDocy document (.tinydoc)"],
-        ["document.downloadMarkdown", "Markdown (.md)"],
-      ] as const);
+    : (["document.downloadTinydoc", "document.downloadMarkdown"] as const);
 
-const THEME_LABELS: Record<ThemePreference, string> = {
-  system: "System",
-  light: "Light",
-  dark: "Dark",
-};
+/** A download item's name: the format, not the action's label. */
+const downloadLabel = (id: (typeof DOWNLOADS)[number]) =>
+  id === "document.downloadTinydoc"
+    ? t("menus.download.tinydoc", "TinyDocy document (.tinydoc)")
+    : t("menus.download.markdown", "Markdown (.md)");
+
+function themeLabel(preference: ThemePreference): string {
+  switch (preference) {
+    case "light":
+      return t("menus.theme.light", "Light");
+    case "dark":
+      return t("menus.theme.dark", "Dark");
+    default:
+      return t("menus.theme.system", "System");
+  }
+}
 
 /**
  * Appearance ▸ System, Light, Dark (F3), at every width. The row button
@@ -189,7 +213,7 @@ function AppearanceMenu() {
       }}
     >
       <DropdownMenuSubTrigger inset>
-        <span>Appearance</span>
+        <span>{t("menus.more.appearance", "Appearance")}</span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="min-w-32">
         <DropdownMenuRadioGroup
@@ -206,7 +230,7 @@ function AppearanceMenu() {
               value={preference}
               closeOnClick
             >
-              {THEME_LABELS[preference]}
+              {themeLabel(preference)}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
@@ -248,7 +272,7 @@ function PageWidthMenu() {
       }}
     >
       <DropdownMenuSubTrigger inset>
-        <span>Page width</span>
+        <span>{t("menus.more.pageWidth", "Page width")}</span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="min-w-32">
         <DropdownMenuRadioGroup
@@ -305,13 +329,72 @@ function PageMenuItem({ editor }: { editor: Editor }) {
               ),
             () =>
               announceLater(PAGE_LOAD_FAILED, {
-                action: { label: "Retry", run: open },
+                action: { label: t("menus.retry", "Retry"), run: open },
               }),
           );
         open();
       }}
     >
-      Page…
+      {t("menus.more.page", "Page…")}
+    </DropdownMenuItem>
+  );
+}
+
+/**
+ * The web Settings dialog's lazy chunk (W13), fetched as ⋯ opens. Dark: a
+ * production build without `NEXT_PUBLIC_WEB_SETTINGS=1` drops it.
+ */
+const loadSettings =
+  process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
+  process.env.NODE_ENV !== "production"
+    ? () => import("@/components/settings/web/settings-host")
+    : null;
+
+/**
+ * `webSettingsOn()` inline: importing `lib/prefs/web-settings-panes` here
+ * would make it a chunk shared with the palette's, splitting both.
+ */
+/** `SETTINGS_LOAD_FAILED`, for the same reason. */
+const SETTINGS_LOAD_FAILED_TEXT =
+  "Settings couldn't open. Check your connection and try again.";
+
+const settingsOn = () =>
+  process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
+  (process.env.NODE_ENV !== "production" &&
+    window.__TINYDOCY_WEB_SETTINGS === true);
+
+/**
+ * Settings… (preferences design §4.2, §4.5), web only: the desktop app has
+ * its own Settings window. The dialog opens once this menu has closed and
+ * handed focus back to ⋯, and returns it there.
+ */
+function SettingsMenuItem({
+  load,
+}: {
+  load: () => Promise<typeof import("@/components/settings/web/settings-host")>;
+}) {
+  useEffect(() => {
+    load().catch(() => undefined);
+  }, [load]);
+  return (
+    <DropdownMenuItem
+      inset
+      aria-haspopup="dialog"
+      data-action-id="settings.open"
+      onClick={(event) => {
+        const menu = event.currentTarget.closest('[role="menu"]');
+        const open = () =>
+          load().then(
+            ({ openSettings }) => openSettings(null, menu),
+            () =>
+              announceLater(SETTINGS_LOAD_FAILED_TEXT, {
+                action: { label: t("menus.retry", "Retry"), run: open },
+              }),
+          );
+        open();
+      }}
+    >
+      {t("menus.more.settings", "Settings…")}
     </DropdownMenuItem>
   );
 }
@@ -333,7 +416,8 @@ function DensityMenuItem({ editor }: { editor: Editor }) {
   const reasonId = useId();
   const action = editorActions.get(SIMPLE_TOOLBAR);
   if (!action || !view) return null;
-  const reason = view.enabled === true ? undefined : view.enabled.reason;
+  const reason =
+    view.enabled === true ? undefined : reasonText(view.enabled.reason);
   return (
     <DropdownMenuCheckboxItem
       className={OWN_BOX}
@@ -349,7 +433,7 @@ function DensityMenuItem({ editor }: { editor: Editor }) {
       ) : (
         <SquareIcon aria-hidden="true" />
       )}
-      <span>{action.label}</span>
+      <span>{actionLabel(action)}</span>
       {reason ? (
         <DropdownMenuReason id={reasonId} className="ps-5.5">
           {reason}
@@ -379,15 +463,15 @@ function DownloadMenu({
     <DropdownMenuSub>
       <DropdownMenuSubTrigger>
         <FileDownIcon aria-hidden="true" />
-        <span>Download</span>
+        <span>{t("menus.more.download", "Download")}</span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="min-w-52">
-        {DOWNLOADS.map(([id, label]) => (
+        {DOWNLOADS.map((id) => (
           <ActionMenuItem
             key={id}
             id={id}
             editor={editor}
-            label={label}
+            label={downloadLabel(id)}
             onPicked={onPicked}
           />
         ))}
@@ -429,8 +513,72 @@ function VersionHistoryMenuItem({ onPicked }: { onPicked: () => void }) {
       }}
     >
       <HistoryIcon aria-hidden="true" />
-      <span dir="auto">Version History…</span>
+      <span dir="auto">
+        {t("menus.more.versionHistory", "Version History…")}
+      </span>
     </DropdownMenuItem>
+  );
+}
+
+/**
+ * Send a Copy ▸ (P2.8+; details spec §8.1), desktop only: folded away on
+ * the web, which has Download ▸. Each item asks the desktop shell (a
+ * window event) to export, copy or share the document on screen; Print
+ * runs the registry's action. Share… (the macOS Share menu) is offered on
+ * a Mac only. The note says a copy is a snapshot.
+ */
+function SendCopyMenu({
+  editor,
+  onPicked,
+}: {
+  editor: Editor;
+  onPicked: () => void;
+}) {
+  const send = (kind: SendCopyKind) => {
+    onPicked();
+    requestSendCopy(kind);
+  };
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger data-action-id="document.sendCopy">
+        <ShareIcon aria-hidden="true" />
+        <span>{sendCopyTitle()}</span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="min-w-60">
+        {SEND_COPY_ITEMS.map((kind) => {
+          const Icon = SEND_COPY_ICONS[kind];
+          return (
+            <DropdownMenuItem
+              key={kind}
+              data-action-id={`document.sendCopy.${kind}`}
+              onClick={() => send(kind)}
+            >
+              <Icon aria-hidden="true" />
+              <span>{sendCopyLabel(kind)}</span>
+            </DropdownMenuItem>
+          );
+        })}
+        <ActionMenuItem
+          id="document.print"
+          editor={editor}
+          label={sendCopyPrint()}
+          onPicked={onPicked}
+        />
+        {isMac() ? (
+          <DropdownMenuItem
+            data-action-id="document.sendCopy.share"
+            onClick={() => send("share")}
+          >
+            <ShareIcon aria-hidden="true" />
+            <span>{sendCopyLabel("share")}</span>
+          </DropdownMenuItem>
+        ) : null}
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="max-w-60 text-xs font-normal text-muted-foreground">
+          {sendCopyNote()}
+        </DropdownMenuLabel>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   );
 }
 
@@ -450,9 +598,10 @@ const redoInMore = () =>
 /**
  * ⋯ More formatting (spec §9.2): Text (superscript, subscript, inline code,
  * clear formatting, paint format), Block (move up, move down, duplicate),
- * View (Page width, Page…, Simplified toolbar, Appearance), Document (Word
- * count, Download ▸ on the web, Print…), Help (All actions…), then Forget my choices on its
- * own. Every row keeps
+ * View (Page width, Page…, Simplified toolbar, Appearance, Settings… on
+ * the web), Document (Word count, Download ▸ on the web, Print…, then Send
+ * a Copy ▸ and Version History… on desktop), Help (All actions…), then
+ * Forget my choices on its own. Every row keeps
  * the 16 px leading slot, so the labels line up. On a touch tablet whose
  * row hides Redo, Redo leads, on its own (`TOUCH_ROW_REDO_IN_MORE`).
  */
@@ -480,7 +629,7 @@ export function OverflowMenuItems({
           <DropdownMenuSeparator />
         </>
       ) : null}
-      <MenuGroup label="Text">
+      <MenuGroup label={t("menus.more.text", "Text")}>
         {TOGGLES.map((id) => (
           <ActionMenuItem
             key={id}
@@ -493,27 +642,40 @@ export function OverflowMenuItems({
         {TEXT_COMMANDS.filter(hasAction).map(plain)}
       </MenuGroup>
       <DropdownMenuSeparator />
-      <MenuGroup label="Block">{BLOCK_IDS.map(plain)}</MenuGroup>
+      <MenuGroup label={t("menus.more.block", "Block")}>
+        {BLOCK_IDS.map(plain)}
+      </MenuGroup>
       <DropdownMenuSeparator />
-      <MenuGroup label="View">
+      <MenuGroup label={t("menus.more.view", "View")}>
         <PageWidthMenu />
         <PageMenuItem editor={editor} />
         <DensityMenuItem editor={editor} />
         <AppearanceMenu />
+        {process.env.NEXT_PUBLIC_APP_TARGET !== "desktop" &&
+        loadSettings &&
+        settingsOn() ? (
+          <SettingsMenuItem load={loadSettings} />
+        ) : null}
       </MenuGroup>
       <DropdownMenuSeparator />
-      <MenuGroup label="Document">
+      <MenuGroup label={t("menus.more.document", "Document")}>
         {plain("document.wordCount")}
+        {plain("document.linksToThis")}
         <DownloadMenu editor={editor} onPicked={onPicked} />
         {plain("document.print")}
         {process.env.NEXT_PUBLIC_APP_TARGET === "desktop" ? (
-          <VersionHistoryMenuItem onPicked={onPicked} />
+          <>
+            <SendCopyMenu editor={editor} onPicked={onPicked} />
+            <VersionHistoryMenuItem onPicked={onPicked} />
+          </>
         ) : null}
       </MenuGroup>
       {hasAction("palette.open") ? (
         <>
           <DropdownMenuSeparator />
-          <MenuGroup label="Help">{plain("palette.open")}</MenuGroup>
+          <MenuGroup label={t("menus.more.help", "Help")}>
+            {plain("palette.open")}
+          </MenuGroup>
         </>
       ) : null}
       {hasAction("memory.forget") ? (

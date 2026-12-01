@@ -185,6 +185,7 @@ function PageHost() {
               editor={surface.editor}
               toggleOutline={surface.toggleOutline}
               onReadingMode={close}
+              onLeave={close}
             />
           </PopoverContent>
         </Popover>
@@ -209,7 +210,7 @@ function PageHost() {
                 Done
               </SheetClose>
             </SheetHeader>
-            <PagePanel editor={null} onReadingMode={close} />
+            <PagePanel editor={null} onReadingMode={close} onLeave={close} />
           </SheetContent>
         </Sheet>
       ) : null}

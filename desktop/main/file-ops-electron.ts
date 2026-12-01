@@ -5,88 +5,47 @@
  * manager window; the `electron` specs stub the dialogs from Playwright.
  */
 import { randomUUID } from "node:crypto";
-import { constants, type Stats } from "node:fs";
-import { lstat, open, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
-import { type BrowserWindow, dialog, shell } from "electron";
+import { app, type BrowserWindow, dialog, ShareMenu, shell } from "electron";
 
+import type { ExportFormat } from "../shared/ipc-contract";
 import {
   type BackupChoice,
   backupMessage,
   type FileOpsDeps,
-  type FileOpsFs,
-  type FileStat,
   IMPORT_EXTENSIONS,
 } from "./file-ops";
+import { nodeFileOpsFs } from "./node-file-ops-fs";
 import { testHooks } from "./test-hooks";
 
-const statOf = (stat: Stats): FileStat => ({
-  isFile: stat.isFile(),
-  isSymbolicLink: stat.isSymbolicLink(),
-  size: stat.size,
-  mtimeMs: stat.mtimeMs,
-  dev: stat.dev,
-  ino: stat.ino,
-});
+/** Shared copies stay this long: Mail and AirDrop read the file meanwhile. */
+const SHARE_KEEP_MS = 60 * 60 * 1000;
 
 /**
- * `O_NOFOLLOW`: a final symlink fails the open (ELOOP). `O_NONBLOCK`: a
- * FIFO swapped in never blocks main. Windows has neither flag; there the
- * dev/ino check against the pick still catches a swap.
+ * `<temp>/TinyDocy Share/<uuid>/<name>`: one folder per share, so names
+ * never collide. Folders older than {@link SHARE_KEEP_MS} go first.
  */
-const READ_FLAGS =
-  constants.O_RDONLY |
-  (constants.O_NOFOLLOW ?? 0) |
-  (constants.O_NONBLOCK ?? 0);
+async function freshSharePath(name: string): Promise<string> {
+  const root = join(app.getPath("temp"), "TinyDocy Share");
+  await mkdir(root, { recursive: true });
+  const now = Date.now();
+  for (const entry of await readdir(root).catch(() => [])) {
+    const dir = join(root, entry);
+    const info = await stat(dir).catch(() => null);
+    if (info && now - info.mtimeMs > SHARE_KEEP_MS)
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+  const dir = join(root, randomUUID());
+  await mkdir(dir);
+  return join(dir, name);
+}
 
-export const nodeFileOpsFs: FileOpsFs = {
-  lstat: async (path) => statOf(await lstat(path)),
-  async open(path) {
-    const handle = await open(path, READ_FLAGS);
-    try {
-      const stat = statOf(await handle.stat());
-      return {
-        stat,
-        async read(max) {
-          const buffer = new Uint8Array(Math.min(max, stat.size + 1));
-          let filled = 0;
-          // Reads until the end or `max`: a file that grew since the fstat
-          // fills the spare byte, and the caller refuses it.
-          while (filled < buffer.length) {
-            const { bytesRead } = await handle.read(
-              buffer,
-              filled,
-              buffer.length - filled,
-              filled,
-            );
-            if (bytesRead === 0) break;
-            filled += bytesRead;
-          }
-          return buffer.subarray(0, filled);
-        },
-        close: () => handle.close(),
-      };
-    } catch (error) {
-      await handle.close().catch(() => undefined);
-      throw error;
-    }
-  },
-  async writeFileAtomic(path, data) {
-    const temp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
-    try {
-      await writeFile(temp, data, { flag: "wx" });
-      await rename(temp, path);
-    } catch (error) {
-      await rm(temp, { force: true }).catch(() => undefined);
-      throw error;
-    }
-  },
-};
-
-const FORMAT_FILTERS: Record<"md" | "tinydoc", Electron.FileFilter> = {
+const FORMAT_FILTERS: Record<ExportFormat, Electron.FileFilter> = {
   md: { name: "Markdown", extensions: ["md"] },
   tinydoc: { name: "TinyDocy document", extensions: ["tinydoc"] },
+  html: { name: "Web page", extensions: ["html"] },
 };
 
 export function electronFileOpsDeps(
@@ -101,6 +60,8 @@ export function electronFileOpsDeps(
     ...base,
     fs: nodeFileOpsFs,
     baseName: (path) => basename(path),
+    dirName: (path) => dirname(path),
+    joinPath: (dir, name) => join(dir, name),
     now: () => Date.now(),
     async pickImportFiles(windowId) {
       const options: Electron.OpenDialogOptions = {
@@ -147,6 +108,18 @@ export function electronFileOpsDeps(
     reveal(path) {
       if (testHooks?.externalOpenLogOnly) return;
       shell.showItemInFolder(path);
+    },
+    async shareTempPath(name) {
+      if (process.platform !== "darwin") return null;
+      return freshSharePath(name);
+    },
+    async showShareMenu(windowId, path) {
+      const window = parent(windowId);
+      if (!window || process.platform !== "darwin") return false;
+      // Test builds log instead of opening a system sheet.
+      if (testHooks?.externalOpenLogOnly) return true;
+      new ShareMenu({ filePaths: [path] }).popup({ window });
+      return true;
     },
   };
 }

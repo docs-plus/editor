@@ -95,8 +95,9 @@ describe("library channels", () => {
     const refused: Array<[keyof typeof handlers, unknown]> = [
       ["index.sidebar", { all: true }],
       ["index.sidebar", undefined],
-      // A renderer never picks a kind (templates) or a schema.
-      ["index.createDoc", { id, kind: "template" }],
+      // A renderer picks `doc` or `template` (TM1), nothing else, and
+      // never a schema.
+      ["index.createDoc", { id, kind: "folder" }],
       ["index.createDoc", { id, schema: 9 }],
       // New rows carry UUIDs the renderer minted.
       ["index.createDoc", { id: "doc-a" }],

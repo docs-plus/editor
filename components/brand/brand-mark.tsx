@@ -1,37 +1,33 @@
-import type { BrandMarkVariant } from "@/lib/pwa-icons";
+import {
+  markDataUri,
+  type PlatedPaletteName,
+  type PlatedShape,
+  platedMark,
+} from "@/lib/brand/mark";
 
-/** Accent used by the generated icons and share image. */
-export const BRAND_ACCENT = "#bb4d00";
+export { BRAND_ACCENT } from "@/lib/brand/mark";
 
 /**
- * Square "T" mark for next/og ImageResponse (Satori: inline styles only).
- * `square` and `maskable` are opaque edge to edge; `maskable` shrinks the
- * glyph so it stays inside the r = 0.4 × size safe circle.
+ * The plated mark for next/og ImageResponse (Satori), drawn from
+ * `lib/brand/mark.ts` as an SVG image so its shape never depends on a
+ * font. `square` and `maskable` are opaque edge to edge; `rounded` has
+ * transparent corners.
  */
 export function BrandMark({
   size,
   variant = "rounded",
+  palette = "amber",
 }: {
   size: number;
-  variant?: BrandMarkVariant;
+  variant?: PlatedShape;
+  palette?: PlatedPaletteName;
 }) {
   return (
-    <div
-      style={{
-        width: size,
-        height: size,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        background: BRAND_ACCENT,
-        color: "#ffffff",
-        borderRadius: variant === "rounded" ? size * 0.2 : 0,
-        fontSize: size * (variant === "maskable" ? 0.5 : 0.62),
-        fontWeight: 700,
-        lineHeight: 1,
-      }}
-    >
-      T
-    </div>
+    <img
+      src={markDataUri(platedMark(variant, palette), size)}
+      width={size}
+      height={size}
+      alt=""
+    />
   );
 }

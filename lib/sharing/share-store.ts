@@ -1,5 +1,10 @@
 import { type Database, SQLiteError } from "bun:sqlite";
 
+import {
+  bootstrapShareAssetTables,
+  copyShareAssets,
+  dropShareAssets,
+} from "@/lib/sharing/share-asset-store";
 import { shareDocumentName } from "@/lib/sharing/share-name";
 import {
   SHARE_END_REASONS,
@@ -77,6 +82,8 @@ export function bootstrapSharesTable(db: Database): void {
     CREATE UNIQUE INDEX IF NOT EXISTS shares_view_hash ON shares (view_hash);
     CREATE UNIQUE INDEX IF NOT EXISTS shares_owner_hash ON shares (owner_hash);
   `);
+  // Asset links live and end with their share (P4.4d-1).
+  bootstrapShareAssetTables(db);
 }
 
 /**
@@ -199,6 +206,7 @@ function endShareInTransaction(
     )
     .run(reason, nowMs, shareId);
   if (result.changes === 0) return false;
+  dropShareAssets(db, shareId);
   const name = shareDocumentName(shareId);
   db.prepare("DELETE FROM documents WHERE name = ?").run(name);
   db.prepare(
@@ -247,8 +255,10 @@ export function resetShare(
   return db.transaction(() => {
     const old = getShare(db, oldShareId);
     if (!old || old.status === "ended") return false;
-    endShareInTransaction(db, oldShareId, "link_reset", nowMs);
     insertShare(db, { ...next, lineage: old.lineage }, nowMs);
+    // The new link keeps the images: nothing is uploaded again (§4.6).
+    copyShareAssets(db, oldShareId, next.shareId);
+    endShareInTransaction(db, oldShareId, "link_reset", nowMs);
     return true;
   })();
 }

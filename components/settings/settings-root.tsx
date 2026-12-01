@@ -34,6 +34,7 @@ import {
   type SettingsPane,
 } from "@/desktop/shared/prefs-contract";
 
+import { stepPane } from "./pane-keys";
 import { AboutPane } from "./panes/about-pane";
 import { GeneralPane } from "./panes/general-pane";
 import { PagePane } from "./panes/page-pane";
@@ -63,14 +64,7 @@ export function paneForKey(
   pane: SettingsPane,
   key: string,
 ): SettingsPane | null {
-  const index = SETTINGS_PANES.indexOf(pane);
-  const last = SETTINGS_PANES.length - 1;
-  if (key === "ArrowDown")
-    return SETTINGS_PANES[index === last ? 0 : index + 1];
-  if (key === "ArrowUp") return SETTINGS_PANES[index === 0 ? last : index - 1];
-  if (key === "Home") return SETTINGS_PANES[0];
-  if (key === "End") return SETTINGS_PANES[last];
-  return null;
+  return stepPane(SETTINGS_PANES, pane, key);
 }
 
 export function SettingsRoot() {

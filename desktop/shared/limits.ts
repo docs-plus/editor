@@ -84,6 +84,15 @@ export const MAX_FILE_NAME_LENGTH = 255;
 export const MAX_IMPORT_TAGS = 20;
 /** An export's bytes (`dialog.export`). */
 export const MAX_EXPORT_BYTES = 64 * 1024 * 1024;
+/** Inline images a Markdown export sends with its text (P2.8+). */
+export const MAX_EXPORT_IMAGES = 500;
+/**
+ * A single-file export with its images (`.tinydoc`, Web Page, Share…):
+ * the document state plus every image, at most the import cap, so every
+ * export can be imported again (P2.8+). Markdown writes images as files
+ * one at a time and has no total cap.
+ */
+export const MAX_EXPORT_TOTAL_BYTES = MAX_IMPORT_STATE_BYTES;
 /** Link rows and heading rows per document in `derive.put` (offline revision §4.3). */
 export const MAX_DERIVED_ROWS = 5000;
 /** A derived heading or link text, and a `data-toc-id` (§4.3 step 2). */
@@ -122,6 +131,8 @@ export const ASSET_MIME_TYPES = [
 ] as const;
 /** Hashes in one `asset.has` or `asset.recount` (a document's images). */
 export const MAX_ASSET_HASHES = 10_000;
+/** Hashes in one `share.fetchAssets` (P4.4d): the server's `missing` batch. */
+export const MAX_SHARE_FETCH_HASHES = 500;
 
 // The update feed (P3.3).
 /** The feed URL a build or a test may set. */
@@ -140,3 +151,7 @@ export const MAX_IDENTITY_COLOR_LENGTH = 7;
 
 /** A version's name (P4.8; mirrors the engine's `MAX_VERSION_LABEL`). */
 export const MAX_VERSION_LABEL = 100;
+
+// ── Sharing (P4.4a). Mirrors `CLIENT_SCHEMA` in `lib/schema-version.ts`
+// (a unit test compares them): the schema `POST /api/shares` declares.
+export const SHARE_CLIENT_SCHEMA = 3;

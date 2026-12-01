@@ -37,6 +37,9 @@ export const FORBIDDEN_SERVER_EVENTS = [
   "document_store_rejected",
   "ws_throttle_ban",
   "editor_root_swept",
+  // The store-time backstop behind the guard: honest traffic never trips it.
+  "document_store_refused_unloadable",
+  "document_store_dropped_pending",
 ] as const;
 
 export function sleep(ms: number): Promise<void> {

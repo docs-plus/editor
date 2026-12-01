@@ -9,6 +9,7 @@ import { Document } from "@tiptap/extension-document";
 import { Heading } from "@tiptap/extension-heading";
 import { Paragraph } from "@tiptap/extension-paragraph";
 import { Text } from "@tiptap/extension-text";
+import { Fragment, Slice } from "@tiptap/pm/model";
 import { relativePositionToAbsolutePosition } from "@tiptap/y-tiptap";
 
 import { docHref, hereHref } from "@/lib/links/doc-link";
@@ -19,6 +20,7 @@ import {
   type LinkHostDeps,
   openAtHeading,
 } from "@/lib/links/link-host";
+import type { LinkSheetRequest } from "@/lib/links/link-sheet-types";
 import type { LinkFollow } from "@/lib/links/navigate";
 import type { LinkIndexSnapshot } from "@/lib/links/resolve";
 import { createCollabEditor } from "@/tests/helpers/collab-editor";
@@ -597,5 +599,191 @@ describe("the Hyperlink mark with the link host", () => {
     expect(icon()?.getAttribute("data-link-state")).toBe("in_trash");
     expect(editor.getText()).toBe("Link text here");
     expect(hrefs(editor)).toEqual([docHref(KEY)]);
+  });
+});
+
+describe("smart chips through the link host (§4.2a)", () => {
+  function chipEditor(host: ReturnType<typeof setup>["host"], html: string) {
+    const element = document.createElement("div");
+    document.body.append(element);
+    const { extensions = [], ...hyperlink } = host;
+    const editor = new Editor({
+      element,
+      extensions: [
+        Document,
+        Paragraph,
+        Text,
+        Heading,
+        Hyperlink.configure(hyperlink),
+        ...extensions,
+      ],
+      content: html,
+    });
+    cleanups.push(() => {
+      editor.destroy();
+      element.remove();
+    });
+    return editor;
+  }
+
+  /** The card's ⋯ › Turn into Chip for the link at `pos`, if any. */
+  function turnIntoChip(
+    host: ReturnType<typeof setup>["host"],
+    editor: Editor,
+    pos: number,
+  ): HTMLElement | null {
+    const card = host.popovers?.previewHyperlink?.({
+      editor,
+      nodePos: pos,
+      attrs: { href: docHref(KEY) },
+      link: editor.view.dom.querySelector("a"),
+    } as never);
+    if (!card) return null;
+    document.body.append(card);
+    cleanups.push(() => card.remove());
+    card
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="More link actions"]',
+      )
+      ?.click();
+    const item = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ].find((node) => node.textContent?.trim() === "Turn into Chip");
+    return item ?? null;
+  }
+
+  const line = (editor: Editor) => {
+    const out: string[] = [];
+    editor.state.doc.lastChild?.forEach((child) => {
+      out.push(child.isText ? (child.text ?? "") : `[${child.type.name}]`);
+    });
+    return out.join("");
+  };
+
+  it("Turn into Chip keeps the text around the link as it was", () => {
+    const { host } = setup({ chips: { insert: true } });
+    const editor = chipEditor(
+      host,
+      `<h1>Title</h1><p>see <a href="${docHref(KEY)}">Plans</a>, ok</p>`,
+    );
+    const at = editor.state.doc.firstChild?.nodeSize ?? 0;
+    const button = turnIntoChip(host, editor, at + 1 + "see ".length);
+    expect(button).not.toBeNull();
+    button?.click();
+    expect(line(editor)).toBe("see [docChip], ok");
+  });
+
+  it("offers no Turn into Chip on a link in the title", () => {
+    const { host } = setup({ chips: { insert: true } });
+    const editor = chipEditor(
+      host,
+      `<h1>See <a href="${docHref(KEY)}">Plans</a></h1><p>body</p>`,
+    );
+    expect(turnIntoChip(host, editor, 1 + "See ".length)).toBeNull();
+  });
+
+  it("a paste waits for the loading index through subscribe", async () => {
+    const listeners = new Set<() => void>();
+    let snapshot: LinkIndexSnapshot = { items: [], ready: false };
+    const { host } = setup({
+      chips: { insert: true },
+      getSnapshot: () => snapshot,
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    });
+    const editor = chipEditor(host, "<h1>Title</h1><p>x</p>");
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    const handled = editor.view.someProp("handlePaste", (f) =>
+      f(
+        editor.view,
+        new Event("paste") as ClipboardEvent,
+        new Slice(
+          Fragment.from(
+            editor.schema.text("t", [
+              editor.schema.marks.hyperlink.create({ href: docHref(KEY) }),
+            ]),
+          ),
+          0,
+          0,
+        ),
+      ),
+    );
+    expect(handled).toBe(true);
+    expect(line(editor)).toBe("x");
+    expect(listeners.size).toBe(1);
+    snapshot = { ...LIVE, ready: true };
+    for (const listener of [...listeners]) listener();
+    await Promise.resolve();
+    expect(listeners.size).toBe(0);
+    let label = "";
+    editor.state.doc.descendants((node) => {
+      if (node.type.name === "docChip") label = String(node.attrs.label);
+    });
+    expect(label).toBe("Q4 budget");
+  });
+
+  it("the phone sheet offers Turn into Chip, as the dialog does", () => {
+    const openSheet = mock((_request: LinkSheetRequest) => {});
+    const { host } = setup({ chips: { insert: true }, openSheet });
+    const editor = chipEditor(
+      host,
+      `<h1>Title</h1><p>see <a href="${docHref(KEY)}">Plans</a>, ok</p>`,
+    );
+    const link = editor.view.dom.querySelector("p a");
+    if (!link) throw new Error("no link");
+    link.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        pointerType: "touch",
+        isPrimary: true,
+        pointerId: 1,
+      }),
+    );
+    link.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    );
+    expect(openSheet).toHaveBeenCalledTimes(1);
+    const request = openSheet.mock.calls[0][0];
+    const actions = request.actionsFor(request.model).flat();
+    const turn = actions.find((action) => action.label === "Turn into Chip");
+    expect(turn).toBeDefined();
+    turn?.run();
+    expect(line(editor)).toBe("see [docChip], ok");
+  });
+
+  it("names a chip's card by its label and announces Remove Link", () => {
+    const { host, deps } = setup({ chips: { insert: true } });
+    const editor = chipEditor(
+      host,
+      `<h1>Title</h1><p>see <a data-doc-chip href="${docHref(KEY)}">Old name</a> ok</p>`,
+    );
+    const chip = editor.view.dom.querySelector<HTMLElement>(".doc-chip");
+    if (!chip) throw new Error("no chip");
+    chip.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    let pos = -1;
+    editor.state.doc.descendants((node, at) => {
+      if (node.type.name === "docChip") pos = at;
+    });
+    // The chip's card through its own Mod-k path (the node view's anchor).
+    editor.commands.setTextSelection(pos);
+    editor.commands.keyboardShortcut("Mod-k");
+    const card = document.querySelector<HTMLElement>(".doc-link-preview");
+    if (!card) throw new Error("no card");
+    cleanups.push(() => card.closest(".floating-popover")?.remove());
+    card
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="More link actions"]',
+      )
+      ?.click();
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => item.textContent?.trim() === "Remove Link")
+      ?.click();
+    expect(line(editor)).toBe("see Old name ok");
+    // The chip showed the title, not its label: say what the text is now.
+    expect(deps.announce).toHaveBeenCalledWith(
+      "Removed link. The text is now “Old name”.",
+    );
   });
 });

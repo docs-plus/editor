@@ -36,6 +36,7 @@ import { Decoration, DecorationSet, type NodeView } from "@tiptap/pm/view";
 import { announceLater } from "@/lib/announce-later";
 import { parseAssetRef } from "@/lib/assets/asset-ref";
 import type { AssetScope } from "@/lib/assets/asset-resolver";
+import { t } from "@/lib/i18n/t-core";
 
 import { assetParseRules, isHostSrc } from "./asset-image-parse";
 import type { AssetImageDeps } from "./asset-image-view";
@@ -116,9 +117,6 @@ export function assetRefreshPlugin(): Plugin<DecorationSet> {
   });
 }
 
-/** Shown in the editor chunk when the view's chunk fails to load. */
-const UNAVAILABLE = "This image can't be shown right now.";
-
 /**
  * The first `asset:` image of a session, before the lazy chunk has loaded:
  * the kit's loading shell, then a refresh into the real view, or, if the
@@ -132,7 +130,7 @@ export function coldView(
   const dom = document.createElement("div");
   dom.className = "asset-image-state";
   dom.setAttribute("role", "img");
-  dom.setAttribute("aria-label", "Loading image");
+  dom.setAttribute("aria-label", t("core.image.loading", "Loading image"));
   const shell = wrapMediaWithLoadingShell(
     editor,
     {
@@ -145,11 +143,21 @@ export function coldView(
   dom.append(shell.dom);
   void load().then((module) => {
     if (module) return module.refresh(editor, node.attrs.src, getDeps());
-    shell.controller.markError(UNAVAILABLE);
+    // Shown in the editor chunk when the view's chunk fails to load.
+    const unavailable = t(
+      "core.image.unavailable",
+      "This image can't be shown right now.",
+    );
+    shell.controller.markError(unavailable);
     const alt = node.attrs.alt as string | null;
     dom.setAttribute(
       "aria-label",
-      alt ? `${alt}: ${UNAVAILABLE}` : UNAVAILABLE,
+      alt
+        ? t("core.image.altState", "{alt}: {state}", {
+            alt,
+            state: unavailable,
+          })
+        : unavailable,
     );
   });
   return {

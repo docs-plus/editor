@@ -253,3 +253,22 @@ describe("the chip's rules", () => {
     expect(formatMegabytes(2_300_000)).toBe("2.3 MB");
   });
 });
+
+describe("the share control's actions (#309 review)", () => {
+  test("a view-only owner keeps Copy link and Manage sharing", async () => {
+    const { actionsFor } = await import(
+      "@/components/desktop/share/share-control"
+    );
+    const view = present(input({ kind: "view_only", forkedEdits: false }));
+    expect(
+      actionsFor({ kind: "view_only", forkedEdits: false }, true, view.actions),
+    ).toEqual(["copy_link", "manage_sharing"]);
+    expect(
+      actionsFor(
+        { kind: "view_only", forkedEdits: false },
+        false,
+        view.actions,
+      ),
+    ).toEqual([]);
+  });
+});

@@ -3,6 +3,8 @@
 import { type ComponentType, useCallback, useEffect, useRef } from "react";
 
 import { announceLater } from "@/lib/announce-later";
+import { lazyWithMessages } from "@/lib/i18n/lazy-messages";
+import { t } from "@/lib/i18n/t-core";
 import { CheckIcon as Check } from "@/lib/icons";
 
 import type * as MenuBodiesModule from "./menu-bodies";
@@ -25,7 +27,11 @@ export const CheckIcon = Check;
  * browser is idle after the first server sync (`preloadSurfaces`), and at
  * the latest on the first open, which waits for it (`useMenuGate`).
  */
-const loadMenuBodies = () => import("./menu-bodies");
+// Rows are registry actions: their labels and reasons come along.
+const loadMenuBodies = lazyWithMessages(
+  ["menus", "actions", "reasons"],
+  () => import("./menu-bodies"),
+);
 
 let loaded: MenuBodies | null = null;
 let loading: Promise<MenuBodies> | null = null;
@@ -85,10 +91,6 @@ export function focusLostOnClose(): boolean {
     active.closest('[role="menu"][data-closed]') !== null
   );
 }
-
-/** Why a menu did not open (design pass §12): never stay silent. */
-const LOAD_FAILED =
-  "Couldn’t open the menu. Check your connection and try again.";
 
 /** Two frames: Base UI moves focus to a newly highlighted item in one. */
 const afterFocusMoves = () =>
@@ -200,9 +202,19 @@ export function useMenuGate(onOpenChange: (open: boolean) => void) {
         () => {
           if (cancel.current !== stop) return;
           stop();
-          announceLater(LOAD_FAILED, {
-            action: { label: "Retry", run: () => request(true) },
-          });
+          // Why a menu did not open (design pass §12): never silent.
+          announceLater(
+            t(
+              "core.load.menu",
+              "Couldn’t open the menu. Check your connection and try again.",
+            ),
+            {
+              action: {
+                label: t("core.retry", "Retry"),
+                run: () => request(true),
+              },
+            },
+          );
         },
       );
     },

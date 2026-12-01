@@ -121,14 +121,17 @@ describe("editor key bindings", () => {
     expect(keys.has("Mod-d")).toBe(false);
   });
 
-  it("leaves Print's Mod-p to the browser, and the desktop shows none (P2.12)", async () => {
+  it("never binds Print's Mod-p in the editor; both builds show it (P2.12, P2.8+)", async () => {
+    // The web page's print key (`lib/print-key.ts`) and the desktop's
+    // File › Print… own it; the editor keymap never does.
     const web = await loadEditor();
     expect(web.keys.has("Mod-p")).toBe(false);
     expect(web.actions.get("document.print")?.shortcut).toBe("Mod-p");
     resetModules();
     process.env.NEXT_PUBLIC_APP_TARGET = "desktop";
     const desktop = await loadEditor();
-    expect(desktop.actions.get("document.print")?.shortcut).toBeUndefined();
+    expect(desktop.keys.has("Mod-p")).toBe(false);
+    expect(desktop.actions.get("document.print")?.shortcut).toBe("Mod-p");
   });
 
   it("web: Subscript is Mod-, (unchanged)", async () => {
