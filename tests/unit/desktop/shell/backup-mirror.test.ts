@@ -1086,6 +1086,24 @@ describe("createBackups", () => {
     expect(await backups.runNow()).toMatchObject({ moved: 3, heldBack: 0 });
   });
 
+  test("a document deleted during a restore moves only after it (#245 recheck)", async () => {
+    const keep = importDoc("Keep");
+    const gone = importDoc("Gone");
+    const backups = backupsFor(backupDir);
+    await backups.runNow();
+    library.trashDoc(gone);
+    library.purgeDoc(gone);
+    await backups.withMovesPaused(async () => {
+      // Normally one document gone moves at once; not while restoring.
+      expect(await backups.runNow()).toMatchObject({ moved: 0 });
+      expect(files()).toHaveLength(4);
+    });
+    expect(await backups.runNow()).toMatchObject({ moved: 1 });
+    expect(
+      files().filter((name) => name.includes(keep.slice(0, 8))),
+    ).toHaveLength(2);
+  });
+
   test("passes asked for while one runs coalesce into one more", async () => {
     importDoc("Doc");
     let lists = 0;
