@@ -632,6 +632,58 @@ async function inflateEntry(
   return out;
 }
 
+/** An archive whose directory passed every check, ready to inflate. */
+type CheckedArchive = {
+  reader: Reader;
+  Inflate: typeof Fflate.Inflate;
+  breathe: () => Promise<void>;
+  /** The files to read: no directories or macOS litter, directory order. */
+  files: DirectoryEntry[];
+  /** Where an entry's data must end: the next entry by offset, or the directory. */
+  limitOf(entry: DirectoryEntry): number;
+};
+
+/** Every rule that runs before a byte is inflated (see the module comment). */
+async function checkArchive(
+  input: ZipInput,
+  limits: ZipLimits,
+): Promise<CheckedArchive> {
+  const reader = readerOf(input);
+  if (reader.size < 22) throw new ZipError("corrupt", "not a zip");
+  const { Inflate } = await loadFflate();
+  const breathe = pacer();
+  const { entries, dirOffset } = await readDirectory(reader, limits, breathe);
+  // Each entry must end where the next one (by offset) or the directory
+  // begins.
+  const byOffset = [...entries].sort((a, b) => a.offset - b.offset);
+  const entryLimits = new Map<DirectoryEntry, number>();
+  byOffset.forEach((entry, i) => {
+    const next = byOffset[i + 1];
+    if (next && next.offset === entry.offset)
+      throw new ZipError("bomb", "two entries share their data");
+    entryLimits.set(entry, next ? next.offset : dirOffset);
+  });
+  return {
+    reader,
+    Inflate,
+    breathe,
+    files: entries.filter(
+      (entry) => !entry.path.endsWith("/") && !IGNORED.test(entry.path),
+    ),
+    limitOf: (entry) => entryLimits.get(entry) ?? dirOffset,
+  };
+}
+
+/** One entry, from its checked local header, inflated and checked. */
+async function inflateChecked(
+  archive: CheckedArchive,
+  entry: DirectoryEntry,
+  breathe: () => Promise<void>,
+): Promise<Uint8Array> {
+  const start = await dataStart(archive.reader, entry, archive.limitOf(entry));
+  return inflateEntry(archive.reader, entry, start, archive.Inflate, breathe);
+}
+
 /**
  * The archive's files, in directory order, each checked and whole. Throws
  * {@link ZipError} before inflating anything when the directory breaks a
@@ -642,33 +694,13 @@ export async function* readZipEntries(
   input: ZipInput,
   limits: ZipLimits = ZIP_IMPORT_LIMITS,
 ): AsyncGenerator<ZipEntry> {
-  const reader = readerOf(input);
-  if (reader.size < 22) throw new ZipError("corrupt", "not a zip");
-  const { Inflate } = await loadFflate();
-  const breathe = pacer();
-  const { entries, dirOffset } = await readDirectory(reader, limits, breathe);
-  // Each entry must end where the next one (by offset) or the directory
-  // begins.
-  const byOffset = [...entries].sort((a, b) => a.offset - b.offset);
-  const limitOf = new Map<DirectoryEntry, number>();
-  byOffset.forEach((entry, i) => {
-    const next = byOffset[i + 1];
-    if (next && next.offset === entry.offset)
-      throw new ZipError("bomb", "two entries share their data");
-    limitOf.set(entry, next ? next.offset : dirOffset);
-  });
-  for (const entry of entries) {
+  const archive = await checkArchive(input, limits);
+  for (const entry of archive.files) {
     // Once per entry: thousands of empty entries never hold the thread.
-    await breathe();
-    if (entry.path.endsWith("/") || IGNORED.test(entry.path)) continue;
-    const start = await dataStart(
-      reader,
-      entry,
-      limitOf.get(entry) ?? dirOffset,
-    );
+    await archive.breathe();
     yield {
       path: entry.path,
-      data: await inflateEntry(reader, entry, start, Inflate, breathe),
+      data: await inflateChecked(archive, entry, archive.breathe),
     };
   }
 }
@@ -693,33 +725,16 @@ export async function openZip(
   input: ZipInput,
   limits: ZipLimits = ZIP_IMPORT_LIMITS,
 ): Promise<OpenedZip> {
-  const reader = readerOf(input);
-  if (reader.size < 22) throw new ZipError("corrupt", "not a zip");
-  const { Inflate } = await loadFflate();
-  const breathe = pacer();
-  const { entries, dirOffset } = await readDirectory(reader, limits, breathe);
-  const byOffset = [...entries].sort((a, b) => a.offset - b.offset);
-  const limitOf = new Map<DirectoryEntry, number>();
-  byOffset.forEach((entry, i) => {
-    const next = byOffset[i + 1];
-    if (next && next.offset === entry.offset)
-      throw new ZipError("bomb", "two entries share their data");
-    limitOf.set(entry, next ? next.offset : dirOffset);
-  });
-  const files = entries.filter(
-    (entry) => !entry.path.endsWith("/") && !IGNORED.test(entry.path),
-  );
+  const archive = await checkArchive(input, limits);
   return {
-    files: files.map((entry) => ({ path: entry.path, size: entry.size })),
+    files: archive.files.map((entry) => ({
+      path: entry.path,
+      size: entry.size,
+    })),
     async read(index) {
-      const entry = files[index];
+      const entry = archive.files[index];
       if (!entry) throw new ZipError("corrupt", "no such entry");
-      const start = await dataStart(
-        reader,
-        entry,
-        limitOf.get(entry) ?? dirOffset,
-      );
-      return inflateEntry(reader, entry, start, Inflate, pacer());
+      return inflateChecked(archive, entry, pacer());
     },
   };
 }
