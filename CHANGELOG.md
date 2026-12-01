@@ -28,8 +28,8 @@ since the previous tag.
 
 The boot script grows by about 130 characters in every HTML response
 (2,994 now); on the web nothing sets the slot, since only libraries have
-chips. Editor chunk group: +4 B (the `chipColor` choice slot; ledger
-raised by 4 B).
+chips. Editor chunk group: +8 B (the `chipColor` choice slot; ledger
+raised by 8 B).
 
 **Deploy:** none.
 
