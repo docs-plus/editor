@@ -67,6 +67,13 @@ This runbook covers operational handling for TinyDocy demo abuse guardrails:
   allowlist per kind, with up to 20 document names (`--limit N`, `--json`):
   those documents keep the roots, but writes to them would be refused, so
   read a few before switching to `on`.
+- `HOCUS_COMMENTS=off` (`on`, `readonly` or `off`; comments design §7.3–§7.7):
+  the comments validator for shares (`lib/comments/validate.ts`). `off` refuses
+  every comment write except deletes; `readonly` refuses new threads, replies
+  and edits; `on` accepts writes that pass the validator and the caps (320
+  threads, 120 messages per thread, 3,200 messages, 384 KiB of live comment
+  values per share). `HOCUS_COMMENT_THREADS_PER_MINUTE=10` and
+  `HOCUS_COMMENT_MESSAGES_PER_MINUTE=40` rate each connection's live writes.
 - `RETENTION_DAYS=30` (idle documents are deleted and tombstoned)
 - `TOMBSTONE_RETENTION_DAYS=90`: how long a deleted or expired document name stays
   blocked. It must outlive any offline copy a browser may still hold; otherwise that
@@ -140,7 +147,10 @@ Search logs for these JSON event names:
 - `ws_unknown_schema_name` (an update or frame named a node or mark outside
   `lib/schema-names.ts`, put non-element content at the top of a document
   (`#text`), referenced its own client's future clock (`#forward-reference`,
-  only a forged update does that), or could not be decoded, with `names: []`; that document's
+  only a forged update does that), re-sent part of a struct the server has with another parent
+  or key (`#overlap`, only a forged update does that), or could not be
+  decoded, with `names: []` (this includes an update with two struct blocks
+  for one client, which only a forged update has); that document's
   connection is closed with `4422` `schema_rejected`, while the socket and its
   other documents stay open). Alert at more than a handful per hour or any
   multi-IP burst after a deploy; see the [schema rollout runbook](schema-rollout-runbook.md).
@@ -151,7 +161,10 @@ Search logs for these JSON event names:
   pause. An honest client sees it only when its sync step 2 races a
   change to the same clocks, and recovers on the next try. Repeated lines
   from one IP are a client forging overlaps; Throttle bans it if it keeps
-  reconnecting.
+  reconnecting. The schema check and, with `HOCUS_ROOT_ALLOWLIST=on`, the
+  root check come first: an update that also names a disallowed node or
+  root closes with `schema_rejected` instead. Nothing of a refused update
+  is applied.
 - `document_store_dropped_pending` (a document's state wouldn't load with the
   structs Yjs held pending, so Hocus stored it without them and dropped them
   from the live document; honest edits are kept) and
@@ -168,6 +181,38 @@ Search logs for these JSON event names:
   is applied and the line is logged once per document per minute, `held`
   counting the rest. Before switching to `on`, any `enforced: false` line from
   an ordinary client means a root the allowlist is missing.
+- `ws_comment_rejected` (a share's update broke the comments validator;
+  `code` `schema_rejected` (4422) with a `reason` such as `head_overwrite`,
+  `message_overwrite`, `comments_off` or a value check like `body`;
+  `code` `comments_full` (4409) with the cap: `threads`, `messages`,
+  `messagesPerThread` or `bytes`; or `code` `comments_unresolved` (4425):
+  the update overwrote a value the server doesn't have, with content that
+  could land in `comments` unchecked). Never logs comment text or names.
+  `comments_full` can come from an honest client (a week of offline
+  comments). So can `comments_unresolved`, but only when a client
+  overwrites a value the server hasn't received yet: it edits a comment
+  made offline, or changes an attribute (heading level, alignment, `dir`)
+  of an element the server lacks, typically just after a resume or a
+  dropped update. Such a client is refused about once per edit, retries
+  at most five times in about 30 s and recovers. More than about six from
+  one connection in a minute, or `comments_unresolved` on a share nobody
+  edits offline, isn't that pattern and deserves a look. The other codes
+  only come from a hostile, broken or outdated client.
+- `comments_post_apply_repair` (the backstop behind the comments validator
+  changed stored comment values that failed the same checks after Yjs
+  applied an update: `removed` deleted, `restored` put back to the last value
+  the server accepted, `reasons` counted by check, never any text).
+  - `phase: "load"`: values stored before the validator.
+  - `phase: "update"`: a value got past the validator's prediction of where
+    Yjs puts a struct. Only a forged update does that, so any `update` line
+    is worth reporting as a validator bug.
+  - Logged once per document per minute, with `held` counting the rest.
+- `ws_comment_rate` (a connection passed `HOCUS_COMMENT_THREADS_PER_MINUTE`
+  or `HOCUS_COMMENT_MESSAGES_PER_MINUTE`; `over` names which; closed with
+  `4429` `comment_rate`). A connection's first sync step 2 is exempt, so
+  offline comments never trip it; honest clients stop at 6 and 20.
+- `comments_orphans_removed` (Hocus deleted `removed` anchor, status and
+  message keys whose thread head was gone when it loaded a share).
 - `tabs_doc_repaired` (malformed entries removed from a shared tab list; repeated
   events point to a client writing bad data)
 - `editor_root_swept` (Hocus deleted content that is not an element from the

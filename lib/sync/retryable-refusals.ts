@@ -15,6 +15,10 @@
  */
 export const RETRYABLE_CLOSE_REASONS: ReadonlySet<string> = new Set([
   "update_overlap",
+  // Comments design §7.3–§7.4: an edit raced its own offline comments, or
+  // it posted faster than the server's rate.
+  "comments_unresolved",
+  "comment_rate",
 ]);
 
 /** Automatic reconnects after a retryable refusal before pausing. */

@@ -13,6 +13,8 @@ import {
   LOCAL,
   RETRY_BASE_MS,
   type SyncState,
+  TRANSIENT_RETRY_CAP_MS,
+  TRANSIENT_RETRY_TRIES,
 } from "@/lib/sync/doc-sync-state";
 import {
   GRACE_MS,
@@ -247,6 +249,78 @@ describe("the sync driver", () => {
     expect(persisted.at(-1)).toEqual({
       status: "view_only",
       statusReason: null,
+    });
+  });
+});
+
+describe("transient refusals (update_overlap, comment refusals)", () => {
+  const overlap: SyncSignal = { type: "REFUSED", reason: "update_overlap" };
+
+  /** Refused, backed off, redialled and synced again. */
+  function refuseAndRecover(
+    harness: ReturnType<typeof setup>,
+    synced = true,
+  ): void {
+    harness.last().signal(overlap);
+    harness.clock.advance(TRANSIENT_RETRY_CAP_MS + MIN_REDIAL_MS);
+    if (synced) harness.last().signal({ type: "SYNCED", role: "edit" });
+  }
+
+  test("a stable stretch sends SYNC_STABLE and clears the count", () => {
+    const harness = setup(live);
+    harness.last().signal({ type: "SYNCED", role: "edit" });
+    refuseAndRecover(harness);
+    expect(harness.driver.getState()).toMatchObject({ transientTries: 1 });
+    harness.clock.advance(STABLE_MS);
+    expect(harness.driver.getState()).toEqual({
+      kind: "live",
+      connection: "online",
+      attempt: 0,
+    });
+  });
+
+  test("honest overlaps spread over a session never reach the pause", () => {
+    const harness = setup(live);
+    harness.last().signal({ type: "SYNCED", role: "edit" });
+    for (let round = 0; round < TRANSIENT_RETRY_TRIES * 3; round++) {
+      refuseAndRecover(harness);
+      harness.clock.advance(STABLE_MS);
+    }
+    expect(harness.driver.getState()).toMatchObject({
+      kind: "live",
+      connection: "online",
+    });
+  });
+
+  test("a client refused after every sync pauses after five tries", () => {
+    const harness = setup(live);
+    harness.last().signal({ type: "SYNCED", role: "edit" });
+    for (let tries = 1; tries <= TRANSIENT_RETRY_TRIES; tries++)
+      refuseAndRecover(harness);
+    harness.last().signal(overlap);
+    expect(harness.driver.getState()).toMatchObject({
+      kind: "paused",
+      reason: "transient",
+      attempt: TRANSIENT_RETRY_TRIES + 1,
+    });
+    const dials = harness.dials.length;
+    harness.clock.advance(60 * 60_000);
+    expect(harness.dials).toHaveLength(dials);
+  });
+
+  test("the transient backoff is capped at 30 s", () => {
+    const { clock, driver } = setup({
+      kind: "paused",
+      reason: "transient",
+      attempt: TRANSIENT_RETRY_TRIES,
+    });
+    // 2 s doubling would be 32 s by the fifth try; random 0.5 is no jitter.
+    clock.advance(TRANSIENT_RETRY_CAP_MS - 1);
+    expect(driver.getState()).toMatchObject({ kind: "paused" });
+    clock.advance(1);
+    expect(driver.getState()).toMatchObject({
+      kind: "live",
+      connection: "connecting",
     });
   });
 });

@@ -9,6 +9,116 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Comments P4.2f-2: server comments validator (dark)
+
+**Deploy:** none (`HOCUS_COMMENTS` defaults to `off`).
+
+#### Added
+
+- **Comments validator** (comments design §7.3, `lib/comments/validate.ts`,
+  shared with the agreement tests): every struct a share's update adds to
+  the `comments` root must be one plain value under a model key (read
+  from the origin chain for an overwrite) that passes the per-entry
+  check, as a plain record with its own fields only (a `__proto__`
+  value is refused); heads are immutable and a message overwrite keeps its
+  author and time. Refusals close with `schema_rejected` (4422), never
+  repair, and log `ws_comment_rejected` without content.
+- **Pending values fail closed:** in a share, an update is refused with
+  `comments_unresolved` (4425), in every mode, when it holds an overwrite
+  (it encodes only an origin) whose origin is in neither the update nor
+  the server's document, unless its content is the editor's own (text,
+  marks, elements, deletions). Yjs would hold such an item pending and
+  integrate it over the origin's key unchecked once the origin arrived.
+  Anything inside a type passes: element attributes, set on a new element
+  or on one the server lacks. Hops follow only what Yjs integrates:
+  - An id the server already has resolves from the server: a forged
+    duplicate changes nothing and is never a write.
+  - A struct whose start the server has is placed by its own parent and
+    key, as Yjs integrates the rest. It is refused (`#overlap`,
+    `forged_overlap`) when that differs from the server's struct it
+    continues; an honest re-send is identical.
+  - An origin hop through a struct Yjs won't integrate yet counts as
+    unknown: one after a clock gap or Skip, or after the first struct of
+    its client (a duplicate included) that needs another client's id
+    neither the server nor the update provides. This mirrors
+    `integrateStructs` and `getMissing`.
+  - A struct pointing at its own client's future clock is refused
+    (`#forward-reference`, from the production hotfix), and so is one
+    rewriting clocks the server holds, integrated or pending, elsewhere
+    (`#overlap`, from the second hotfix); the validator counts it as
+    forged.
+  - Writing back the same value is no overwrite and no change in any mode,
+    so an offline delete followed by Undo goes through.
+  - An update with more than one struct block for a client (Yjs keeps
+    only the last, while a decoder sees them all) is refused as
+    undecodable before anything is checked; real encoders write one block
+    per client.
+  - **When an honest client hits it:** only when it overwrites a value the
+    server hasn't received yet, before the update carrying that value
+    lands. That means editing a comment made offline, or changing an
+    attribute (heading level, alignment, `dir`, a task's check) of an
+    element the server doesn't have yet, typically just after a resume or
+    a dropped update. A real-Hocus test measures one refusal per such
+    edit, and one more for an edit made while it waits; the next sync
+    step 2 carries both, so it recovers.
+  - **Post-apply backstop**, independent of the resolver's predictions:
+    - **What it checks:** after every transaction that changes the
+      comments map, each changed value is checked as stored. It must pass
+      the full entry check and the overwrite rules: heads are immutable,
+      and a message keeps its author and time.
+    - **It also enforces:**
+      - `HOCUS_COMMENTS` as stored;
+      - the caps, as the validator counts them: when a transaction's net
+        change grows a count that is now past its cap, the heads and
+        messages it added or grew there are reverted (never anchors or
+        status, so a resolve at the bytes cap stays, and a head swap past
+        the cap is no growth). Writes count as live whatever the update's own
+        delete set says, since a throwing apply never reaches it.
+    - **What it does:** a failing value goes back to the last value the
+      server accepted for that key, else it is deleted. The same check
+      runs at load. An unchanged value (a losing concurrent write) is left
+      alone.
+    - **Counts:** kept per changed key from the value counted before, never
+      from Yjs's event (a forged struct can misreport an overwrite as an
+      add), so they can't drift and a repair costs no recount.
+    - **Logging:** `comments_post_apply_repair`, once per document per minute.
+    - **Cost:** it runs only when the comments map changes, so a keystroke
+      still costs about 6 µs through the guard.
+- **Clients treat `comments_unresolved` and `comment_rate` as transient,**
+  like the overlap hotfix's `update_overlap` (`lib/sync/retryable-refusals.ts`):
+  desktop pauses as `transient` and the web `/s/` view as `retrying`,
+  retrying 2 s doubling to 30 s at most five times (counted across syncs,
+  cleared after a stable stretch: desktop's sync driver now sends
+  `SYNC_STABLE` after 30 s synced), then wait for Retry. Desktop's redial
+  floor after socket drops still applies, so a retry right after drops
+  can wait longer than 30 s. A sandbox document whose offline budget runs
+  out during the wait still rejoins, instead of staying read-only. An update that
+  overlaps held clocks and also writes a disallowed root closes with
+  `schema_rejected` under `HOCUS_ROOT_ALLOWLIST=on` (roots are checked
+  first).
+- **Cost** (unit benchmark, each frame checked then applied, as Hocus
+  does): in a share with 300 threads, about 4–5 µs per keystroke and
+  7–9 µs per reply through the whole guard.
+- **Caps** on net live keys after the update (320 threads, 120 messages
+  per thread, 3,200 messages, 384 KiB), from per-document counters kept
+  by the map's own change events; over a cap closes with
+  `comments_full` (4409). Deletes, re-anchors and resolves never hit a cap.
+- **Rates** per connection on live updates: `HOCUS_COMMENT_THREADS_PER_MINUTE`
+  (10) and `HOCUS_COMMENT_MESSAGES_PER_MINUTE` (40), closing with
+  `comment_rate` (4429) and logging `ws_comment_rate`. A connection's first
+  sync step 2 (its offline work) is exempt. A message counts once any write
+  of the update gives its key a new value that isn't a delete marker, so a
+  bigger marker written first can't hide it.
+- **Load-time orphan cleanup:** anchors, status and messages whose head
+  is gone are deleted when Hocus loads a share (`comments_orphans_removed`).
+- **`HOCUS_COMMENTS`** (`on`, `readonly`, `off`; default `off`), reported
+  in `/api/info.features.comments`.
+- **`share-admin comments <share-id> [--json]`**: threads with authors,
+  times and the first 80 characters of each message, terminal-safe and
+  one line per field (a newline in an author's name can't fake the
+  output); stored values are read as unchecked, so malformed entries never
+  crash it.
+
 ### Tests: visual baselines committed; the visual spec now runs (Q9, part 2)
 
 #### Added

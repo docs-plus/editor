@@ -125,6 +125,22 @@ describe("retryable refusals (update_overlap)", () => {
     expect(hasUnsyncedCollabChanges()).toBe(true);
   });
 
+  it("rejoins a client whose offline budget ran out during the wait", () => {
+    vi.useFakeTimers();
+    const session = acquireCollabSession(unique());
+    const provider = created[0] as FakeProvider;
+    const attached = provider.attach.mock.calls.length;
+    overlap(provider);
+    // A big paste while detached: past the offline budget, so it pauses.
+    session.doc.getText("t").insert(0, "x".repeat(600 * 1024));
+    expect(session.rejectedReason).toBe(OFFLINE_BUDGET_REASON);
+    vi.advanceTimersByTime(2_000);
+    // Rejoined anyway: only a sync can lift the offline pause.
+    expect(provider.attach).toHaveBeenCalledTimes(attached + 1);
+    provider.emit("synced", {});
+    expect(session.rejectedReason).toBeNull();
+  });
+
   it("pauses a client that keeps being refused after five tries", () => {
     vi.useFakeTimers();
     const session = acquireCollabSession(unique());

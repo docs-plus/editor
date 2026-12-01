@@ -108,7 +108,11 @@ export function listReports(
   }));
 }
 
-function readDocumentState(db: Database, shareId: string): Uint8Array | null {
+/** The stored Yjs state of a share, or null. */
+export function readDocumentState(
+  db: Database,
+  shareId: string,
+): Uint8Array | null {
   const row = db
     .prepare('SELECT data FROM "documents" WHERE name = ?')
     .get(shareDocumentName(shareId)) as { data: Uint8Array } | null;

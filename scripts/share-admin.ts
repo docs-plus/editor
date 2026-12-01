@@ -23,6 +23,7 @@ import {
   listShareAssets,
 } from "../lib/sharing/share-admin-assets";
 import { HASH_PREFIX } from "../lib/sharing/share-assets";
+import { listShareComments } from "../lib/sharing/share-comments-admin";
 import { isShareId } from "../lib/sharing/share-name";
 import { getSqliteDbPath } from "../lib/sqlite-db-path";
 import { openSqlite } from "../lib/sqlite-open";
@@ -37,6 +38,7 @@ import { openSqlite } from "../lib/sqlite-open";
  *   bun scripts/share-admin.ts end <share-id> --reason removed [--preserve]
  *   bun scripts/share-admin.ts restore <share-id>
  *   bun scripts/share-admin.ts dismiss <report-id>
+ *   bun scripts/share-admin.ts comments <share-id> [--json]
  *   bun scripts/share-admin.ts assets <share-id> [--out DIR] [--json]
  *   bun scripts/share-admin.ts block-asset <hex> --reason TEXT
  *
@@ -54,6 +56,7 @@ export const SHARE_ADMIN_USAGE = `Usage: bun scripts/share-admin.ts <command>
                                               take a share down; --preserve keeps a copy in quarantine/
   restore <share-id>                          undo a takedown from its quarantine copy
   dismiss <report-id>                         close a report without action
+  comments <share-id> [--json]                threads: authors, times, first 80 characters
   assets <share-id> [--out DIR] [--json]      a share's images; --out writes the files for review
   block-asset <hex> --reason TEXT             block an image everywhere and delete its bytes
 `;
@@ -302,6 +305,42 @@ export function runShareAdmin(
         return 1;
       }
       print(`Report #${id} dismissed.`);
+      return 0;
+    }
+    case "comments": {
+      if (!needShare()) return 2;
+      const listing = listShareComments(db, shareId);
+      if (!listing) {
+        io.err("No stored document for that share.");
+        return 1;
+      }
+      if (values.json) {
+        print(JSON.stringify(listing, null, 2));
+        return 0;
+      }
+      print(
+        `Threads (${listing.threads.length})${listing.orphans ? `, ${listing.orphans} orphaned key(s)` : ""}:`,
+      );
+      for (const thread of listing.threads) {
+        const flags = [
+          thread.resolved ? "resolved" : "open",
+          thread.detached ? "detached" : "",
+        ]
+          .filter(Boolean)
+          .join(", ");
+        // Every field is stranger-written: one line each, so a newline in
+        // a name or quote can't fake the tool's own output.
+        const who = ({ name, id }: { name: string; id: string }) =>
+          `${oneLine(name)} (${oneLine(id)})`;
+        print(
+          `  ${oneLine(thread.tid)}  ${iso(thread.created)}  ${who(thread.author)}  ${flags}`,
+        );
+        print(`    on "${oneLine(thread.quote)}"`);
+        for (const message of thread.messages)
+          print(
+            `    ${iso(message.created)}  ${who(message.author)}: ${message.deleted ? "(deleted)" : oneLine(message.preview)}${message.edited ? "  (edited)" : ""}`,
+          );
+      }
       return 0;
     }
     case "assets": {

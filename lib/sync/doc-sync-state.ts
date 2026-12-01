@@ -26,13 +26,15 @@
  *   refusal.
  * - Paused reasons persist, except busy and transient, so a restart
  *   never redials a document the server refused.
- * - `update_overlap` (the guard's overlap rule) is transient for an
- *   honest client: its sync step 2 repeated clocks the server collected or
- *   holds elsewhere since, and the next one diffs against the server's new
- *   state. It pauses as `transient` and retries on its own at most
+ * - `update_overlap` (the guard's overlap rule), `comments_unresolved` and
+ *   `comment_rate` (comments design §7.3–§7.4) are transient for an honest
+ *   client: its sync step 2 repeated clocks the server collected or holds
+ *   elsewhere since, an edit raced its own offline comments, or it posted
+ *   faster than the server's rate. They pause as `transient` and retry on
+ *   their own at most
  *   {@link TRANSIENT_RETRY_TRIES} times (2 s doubling, 30 s cap), counted
  *   across syncs (the refusal comes right after each sync) until a
- *   `SYNC_STABLE`, then waits for the person. Five tries stay well under
+ *   `SYNC_STABLE`, then wait for the person. Five tries stay well under
  *   Throttle's 15 connections a minute.
  * - The driver (P4.4b) must also keep a minimum delay between dials: a
  *   server that accepts and then drops at once moves Online → Connecting
@@ -128,6 +130,8 @@ export type RefusalReason =
   | "share_unavailable"
   | "comments_full"
   | "update_overlap"
+  | "comments_unresolved"
+  | "comment_rate"
   | "sharing_stopped"
   | "link_reset"
   | "expired"
@@ -144,9 +148,7 @@ export type SyncEvent =
   | { type: "SYNCED"; role: "edit" | "view" }
   /**
    * Synced and unrefused for {@link SYNC_STABLE_MS}: clears `transientTries`.
-   * TODO(P4.4b): the desktop sync driver must send it, as the web share
-   * session does with its own 30 s timer (`STABLE_SYNC_MS`). Until a driver
-   * does, `transientTries` clears only on the person's Retry.
+   * The sync driver sends it from its stable timer (`sync-driver.ts`).
    */
   | { type: "SYNC_STABLE" }
   | { type: "SOCKET_DOWN" }
@@ -198,6 +200,8 @@ const REFUSALS: Readonly<Record<RefusalReason, Refusal>> = {
   share_unavailable: { to: "paused", reason: "busy" },
   comments_full: { to: "paused", reason: "comments_full" },
   update_overlap: { to: "paused", reason: "transient" },
+  comments_unresolved: { to: "paused", reason: "transient" },
+  comment_rate: { to: "paused", reason: "transient" },
   sharing_stopped: { to: "ended", reason: "stopped" },
   link_reset: { to: "ended", reason: "link_reset" },
   expired: { to: "ended", reason: "expired" },

@@ -108,6 +108,9 @@ const spansText = (
   return from !== null && to !== null && from < to;
 };
 
+const isObject = (_key: string, value: unknown) =>
+  typeof value === "object" && value !== null;
+
 /** Every thread in `doc`, and the orphaned keys, without changing `doc`. */
 export function listThreads(doc: Y.Doc): ThreadListing {
   if (!doc.share.has(COMMENTS_ROOT)) return { threads: [], orphans: [] };
@@ -126,7 +129,9 @@ export function listThreads(doc: Y.Doc): ThreadListing {
   } catch {
     // Not a fragment (a damaged document): every thread is Detached.
   }
-  const threads = readThreads(map).map((thread) => {
+  // Values are unchecked here (a peer, an import, or a server with
+  // `HOCUS_COMMENTS` off): a non-object head would throw in `readThreads`.
+  const threads = readThreads(map, isObject).map((thread) => {
     const a = thread.anchors;
     const attached =
       !!measured &&

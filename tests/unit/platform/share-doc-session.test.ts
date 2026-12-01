@@ -348,4 +348,21 @@ describe("retryable refusals (update_overlap)", () => {
     share.retry();
     expect(calls).toHaveLength(before);
   });
+
+  it.each(["comments_unresolved", "comment_rate"])(
+    "%s retries and pauses the same way (comments design §7.3–§7.4)",
+    (comment) => {
+      const { share, events, timers } = setup();
+      for (let tries = 1; tries <= RETRYABLE_TRIES; tries++) {
+        events.emit("synced", {});
+        closeWith(events, timers, comment)?.run();
+      }
+      events.emit("synced", {});
+      expect(closeWith(events, timers, comment)).toBeUndefined();
+      expect(share.getConnection()).toEqual({
+        kind: "paused",
+        reason: comment,
+      });
+    },
+  );
 });

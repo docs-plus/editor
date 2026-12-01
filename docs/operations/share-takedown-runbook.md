@@ -82,7 +82,17 @@ export DB_PATH=/path/to/db.sqlite   # the same file Hocus uses
 bun scripts/share-admin.ts list-reports            # open reports, newest first
 bun scripts/share-admin.ts list-reports --all      # include dismissed and actioned
 bun scripts/share-admin.ts inspect <share-id>      # status, reports, text, image list
+bun scripts/share-admin.ts comments <share-id>     # threads: authors, times, first 80 characters
 ```
+
+A report with a `thread=` id is about one comment thread: `comments`
+lists every thread of the share's last stored state (Hocus stores a few
+seconds after an edit) with its author name and id, time, open or
+resolved, and each message's first 80 characters, made terminal-safe the
+same way. Names and author ids are not verified: anyone with the edit link
+can write under any name. Removing one thread without ending the share
+(`delete-comment`) is not built yet; until it is, end the share (§4) if
+the thread must go.
 
 `inspect` prints the share's status, dates and size, its reports, the
 document's text one block per line, and its image sources (inline images
@@ -227,6 +237,11 @@ reset, expired) never come back. Log line: `share_restored_by_operator`.
   shares or edits). Reports still work.
 - **Turn sharing off:** `HOCUS_SHARES=off` and restart: every share
   refuses as before; nothing is deleted. Reports then fall back to email.
+- **Turn comments off:** `HOCUS_COMMENTS=readonly` (reading, resolving,
+  re-anchoring and deleting still work; no new threads, replies or edits)
+  or `HOCUS_COMMENTS=off` (every comment write except deletes is refused),
+  then restart Hocus with `--update-env`. `/api/info.features.comments`
+  reports the mode.
 - **A flood of reports:** the limits above hold; lower
   `SHARE_REPORT_GLOBAL_LIMIT` if needed. Reports never change a share by
   themselves.

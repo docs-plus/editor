@@ -27,7 +27,11 @@ import {
   type Struct,
 } from "@/tests/helpers/raw-yjs-update";
 
-export const FUZZ_SHARE = "share:0b0e0f6a-8c1d-4e2f-9a3b-4c5d6e7f8a9b";
+/**
+ * A regular document: its `comments` map is any map to the overlap rule
+ * (share comments have their own validator and tests).
+ */
+export const FUZZ_DOCUMENT = "pending-overlap-doc";
 
 export function syncFrame(name: string, update: Uint8Array): Uint8Array {
   const encoder = encoding.createEncoder();
@@ -166,7 +170,7 @@ export async function runOverlapEpisode(
   });
   await guard.afterLoadDocument({
     document: server,
-    documentName: FUZZ_SHARE,
+    documentName: FUZZ_DOCUMENT,
   } as never);
   const accepted: Uint8Array[] = [];
   let lateClock = 0;
@@ -212,8 +216,8 @@ export async function runOverlapEpisode(
     stats.sent++;
     try {
       await guard.beforeHandleMessage({
-        documentName: FUZZ_SHARE,
-        update: syncFrame(FUZZ_SHARE, update),
+        documentName: FUZZ_DOCUMENT,
+        update: syncFrame(FUZZ_DOCUMENT, update),
         requestHeaders: new Headers(),
         document: server,
         connection: {},
