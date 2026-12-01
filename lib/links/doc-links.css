@@ -209,6 +209,128 @@
   }
 }
 
+/*
+ * Chip colour (C10): `data-chip-color` on `<html>` (set by the boot script
+ * and the prefs runtime when the choice isn't Blue) or on any element, so
+ * the Settings swatches render their own colour. Values from search-linking
+ * §4.2a's measured table; forced colours ignore all of it.
+ */
+@media (forced-colors: none) {
+  [data-chip-color="neutral"] {
+    --doc-chip-bg: oklch(0.967 0.001 286.375);
+    --doc-chip-fg: oklch(0.145 0 0);
+    --doc-chip-border: oklch(0.556 0 0);
+    --doc-chip-icon: oklch(0.556 0 0);
+    --doc-chip-hover: oklch(0.93 0.002 286);
+    --doc-chip-active: oklch(0.9 0.003 286);
+  }
+
+  .dark[data-chip-color="neutral"],
+  .dark [data-chip-color="neutral"] {
+    --doc-chip-bg: oklch(0.274 0.006 286.033);
+    --doc-chip-fg: oklch(0.985 0 0);
+    --doc-chip-border: oklch(0.708 0 0);
+    --doc-chip-icon: oklch(0.708 0 0);
+    --doc-chip-hover: oklch(0.32 0.006 286);
+    --doc-chip-active: oklch(0.36 0.006 286);
+  }
+
+  [data-chip-color="blue"] {
+    --doc-chip-bg: oklch(0.958 0.03 255);
+    --doc-chip-fg: oklch(0.4 0.13 255);
+    --doc-chip-border: oklch(0.556 0.12 255);
+    --doc-chip-icon: oklch(0.5 0.12 255);
+    --doc-chip-hover: oklch(0.93 0.042 255);
+    --doc-chip-active: oklch(0.9 0.05 255);
+  }
+
+  .dark[data-chip-color="blue"],
+  .dark [data-chip-color="blue"] {
+    --doc-chip-bg: oklch(0.29 0.045 255);
+    --doc-chip-fg: oklch(0.92 0.05 255);
+    --doc-chip-border: oklch(0.708 0.1 255);
+    --doc-chip-icon: oklch(0.76 0.1 255);
+    --doc-chip-hover: oklch(0.33 0.053 255);
+    --doc-chip-active: oklch(0.37 0.057 255);
+  }
+
+  [data-chip-color="green"] {
+    --doc-chip-bg: oklch(0.958 0.035 152);
+    --doc-chip-fg: oklch(0.4 0.1 152);
+    --doc-chip-border: oklch(0.556 0.1 152);
+    --doc-chip-icon: oklch(0.5 0.1 152);
+    --doc-chip-hover: oklch(0.93 0.047 152);
+    --doc-chip-active: oklch(0.9 0.055 152);
+  }
+
+  .dark[data-chip-color="green"],
+  .dark [data-chip-color="green"] {
+    --doc-chip-bg: oklch(0.29 0.04 152);
+    --doc-chip-fg: oklch(0.92 0.06 152);
+    --doc-chip-border: oklch(0.708 0.1 152);
+    --doc-chip-icon: oklch(0.76 0.1 152);
+    --doc-chip-hover: oklch(0.33 0.048 152);
+    --doc-chip-active: oklch(0.37 0.052 152);
+  }
+
+  [data-chip-color="amber"] {
+    --doc-chip-bg: oklch(0.958 0.045 70);
+    --doc-chip-fg: oklch(0.4 0.09 70);
+    --doc-chip-border: oklch(0.556 0.11 70);
+    --doc-chip-icon: oklch(0.5 0.11 70);
+    --doc-chip-hover: oklch(0.93 0.057 70);
+    --doc-chip-active: oklch(0.9 0.065 70);
+  }
+
+  .dark[data-chip-color="amber"],
+  .dark [data-chip-color="amber"] {
+    --doc-chip-bg: oklch(0.29 0.04 70);
+    --doc-chip-fg: oklch(0.92 0.06 70);
+    --doc-chip-border: oklch(0.708 0.1 70);
+    --doc-chip-icon: oklch(0.76 0.1 70);
+    --doc-chip-hover: oklch(0.33 0.048 70);
+    --doc-chip-active: oklch(0.37 0.052 70);
+  }
+
+  [data-chip-color="rose"] {
+    --doc-chip-bg: oklch(0.958 0.025 12);
+    --doc-chip-fg: oklch(0.4 0.12 12);
+    --doc-chip-border: oklch(0.556 0.11 12);
+    --doc-chip-icon: oklch(0.5 0.11 12);
+    --doc-chip-hover: oklch(0.93 0.037 12);
+    --doc-chip-active: oklch(0.9 0.045 12);
+  }
+
+  .dark[data-chip-color="rose"],
+  .dark [data-chip-color="rose"] {
+    --doc-chip-bg: oklch(0.29 0.04 12);
+    --doc-chip-fg: oklch(0.92 0.05 12);
+    --doc-chip-border: oklch(0.708 0.09 12);
+    --doc-chip-icon: oklch(0.76 0.09 12);
+    --doc-chip-hover: oklch(0.33 0.048 12);
+    --doc-chip-active: oklch(0.37 0.052 12);
+  }
+
+  [data-chip-color="teal"] {
+    --doc-chip-bg: oklch(0.958 0.03 192);
+    --doc-chip-fg: oklch(0.4 0.09 192);
+    --doc-chip-border: oklch(0.556 0.09 192);
+    --doc-chip-icon: oklch(0.5 0.09 192);
+    --doc-chip-hover: oklch(0.93 0.042 192);
+    --doc-chip-active: oklch(0.9 0.05 192);
+  }
+
+  .dark[data-chip-color="teal"],
+  .dark [data-chip-color="teal"] {
+    --doc-chip-bg: oklch(0.29 0.04 192);
+    --doc-chip-fg: oklch(0.92 0.05 192);
+    --doc-chip-border: oklch(0.708 0.08 192);
+    --doc-chip-icon: oklch(0.76 0.08 192);
+    --doc-chip-hover: oklch(0.33 0.048 192);
+    --doc-chip-active: oklch(0.37 0.052 192);
+  }
+}
+
 .ProseMirror .doc-chip {
   display: inline;
   padding-inline: 0.3em 0.45em;
@@ -235,6 +357,15 @@
   .ProseMirror .doc-chip:dir(rtl) {
     padding-block-end: 0.3em;
   }
+}
+
+/* Increased contrast: the border and icon take the chip's text colour. */
+:root[data-contrast="more"] .ProseMirror .doc-chip {
+  border-color: var(--doc-chip-fg);
+}
+
+:root[data-contrast="more"] .ProseMirror .doc-chip-icon > svg {
+  color: var(--doc-chip-fg);
 }
 
 .ProseMirror .doc-chip:hover {

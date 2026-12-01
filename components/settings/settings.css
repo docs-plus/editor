@@ -307,3 +307,71 @@
     animation: none;
   }
 }
+
+/* Chip colour (search-linking §4.2a C10): swatches are mini chips. */
+.st-chip-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.st-chip-color {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 56px;
+  min-block-size: 48px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.st-chip-color-radio {
+  display: inline-flex;
+  padding: 2px;
+  border: 2px solid transparent;
+  border-radius: calc(var(--radius-sm, 0.27rem) + 4px);
+  background: none;
+  cursor: pointer;
+}
+
+.st-chip-color-radio[data-checked] {
+  border-color: var(--foreground);
+}
+
+.st-chip-color-radio:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--ring));
+  outline-offset: 2px;
+}
+
+.st-chip-color:has([data-checked]) .st-chip-color-name {
+  font-weight: 600;
+}
+
+.st-chip-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 32px;
+  block-size: 24px;
+  border: 1px solid var(--doc-chip-border);
+  border-radius: var(--radius-sm, 0.27rem);
+  background: var(--doc-chip-bg);
+  color: var(--doc-chip-icon);
+}
+
+.st-chip-swatch svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+@media (max-width: 30rem) {
+  .st-chip-colors {
+    flex-direction: column;
+  }
+
+  .st-chip-color {
+    flex-direction: row;
+    min-block-size: 44px;
+  }
+}
