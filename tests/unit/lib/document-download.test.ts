@@ -7,22 +7,26 @@ import * as Y from "yjs";
 import { buildDocumentEditorExtensions } from "@/components/document-editor/document-editor-config";
 import { createStoreImages } from "@/components/document-editor/store-images";
 import { readZipEntries } from "@/lib/archive/zip";
+import { sha256Hex } from "@/lib/assets/hash";
+import { IMPORT_MAX_BYTES } from "@/lib/doc-migrations/import-guard";
 import {
   documentFile,
   documentFileWithImages,
   downloadedMessage,
   imageRefs,
   MAX_DOWNLOAD_BYTES,
-  measureImages,
   newLineage,
   tooLargeMessage,
 } from "@/lib/document-download";
 import { yDocToJSON } from "@/lib/headless/headless-schema";
-import { convertImportFile } from "@/lib/import/single-file";
+import {
+  convertImportFile,
+  MAX_TINYDOC_FILE_BYTES,
+} from "@/lib/import/single-file";
 import { MemoryBlobStore } from "@/lib/platform/memory-blob-store";
 import { readTinydocAssets } from "@/lib/tinydoc/assets";
 import { decodeTinydoc } from "@/lib/tinydoc/format";
-import { ascii, buildPng, pngChunk } from "@/tests/helpers/image-bytes";
+import { ascii, buildPng, concat, pngChunk } from "@/tests/helpers/image-bytes";
 import {
   createClock,
   createTempDir,
@@ -228,12 +232,30 @@ describe("Download with images (P2.10+)", () => {
     return out;
   }
 
-  it("finds the store through the media kit, and measures before keeping", async () => {
-    const { editor: target, png, hex, gone, store } = await libraryEditor();
+  it("finds the store through the media kit, and reads each image once", async () => {
+    const { editor: target, hex, gone, store } = await libraryEditor();
     expect(imageRefs(target)).toEqual([hex, gone]);
-    expect(await measureImages(imageRefs(target), scopeOf(store))).toBe(
-      png.byteLength,
-    );
+    const reads: string[] = [];
+    const real = store.get.bind(store);
+    store.get = async (digest) => {
+      reads.push(digest);
+      return real(digest);
+    };
+    for (const kind of ["tinydoc", "md"] as const) {
+      reads.length = 0;
+      await documentFileWithImages(
+        target,
+        kind,
+        imageRefs(target),
+        scopeOf(store),
+      );
+      expect(reads).toEqual([hex, gone]);
+    }
+  });
+
+  it("the cap is the import's, the same constant everywhere", () => {
+    expect(MAX_DOWNLOAD_BYTES).toBe(MAX_TINYDOC_FILE_BYTES);
+    expect(MAX_DOWNLOAD_BYTES).toBe(IMPORT_MAX_BYTES);
   });
 
   it("the .tinydoc carries the bytes, and the desktop import stores them unchanged", async () => {
@@ -315,30 +337,40 @@ describe("Download with images (P2.10+)", () => {
     expect(markdown).toContain(`\`asset:sha256-${hex}\``);
   });
 
-  it("over 64 MiB with its images: refused with the size, nothing kept", async () => {
+  it("stops reading as soon as the total passes 64 MiB, and keeps nothing", async () => {
     const store = new MemoryBlobStore();
-    const { editor: target, hex } = await libraryEditor({ store });
-    const real = store.get.bind(store);
-    // The store reports a 70 MiB image (a sparse Blob: nothing allocated).
-    store.get = async (digest) =>
-      digest === hex
-        ? new Blob([new Uint8Array(70 * 1024 * 1024)])
-        : real(digest);
+    const { editor: target } = await libraryEditor({ store });
+    // Three real 35 MiB PNGs (a large text chunk), served by a stand-in
+    // store: the second takes the total past the cap.
+    const filler = new Uint8Array(35 * 1024 * 1024);
+    const pngs = ["a", "b", "c"].map((tag) =>
+      buildPng([pngChunk("tEXt", concat(ascii(`k\0${tag}`), filler))]),
+    );
+    const hexes = await Promise.all(pngs.map((png) => sha256Hex(png)));
+    const reads: string[] = [];
+    store.get = async (digest) => {
+      reads.push(digest);
+      const at = hexes.indexOf(digest);
+      return at >= 0 ? new Blob([pngs[at]]) : null;
+    };
     for (const kind of ["tinydoc", "md"] as const) {
+      reads.length = 0;
       const made = await documentFileWithImages(
         target,
         kind,
-        imageRefs(target),
+        hexes,
         scopeOf(store),
       );
       if (!made || !("tooLarge" in made)) throw new Error("not refused");
       expect(made.tooLarge.limit).toBe(MAX_DOWNLOAD_BYTES);
-      expect(made.tooLarge.bytes).toBeGreaterThan(70 * 1024 * 1024);
+      expect(made.tooLarge.bytes).toBeGreaterThan(MAX_DOWNLOAD_BYTES);
+      // Stopped at the second image: the third was never read.
+      expect(reads).toEqual(hexes.slice(0, 2));
     }
     expect(
       tooLargeMessage("Trip", { bytes: 86_402_253, limit: MAX_DOWNLOAD_BYTES }),
     ).toBe(
-      "“Trip” is too large to download with its images: 82.4 MB, 18.4 MB over the 64 MB limit. Remove some images and try again.",
+      "“Trip” is too large to download with its images: over the 64 MB limit. Remove some images and try again.",
     );
   });
 

@@ -16,7 +16,12 @@ import {
 import { fileName } from "@/lib/filenames";
 import { documentTitle } from "@/lib/headless/document-text";
 import { t } from "@/lib/i18n/t-core";
-import { encodeTinydoc, type TinydocAssetInput } from "@/lib/tinydoc/format";
+import {
+  encodedTinydocSize,
+  encodeTinydoc,
+  MAX_STATE_BYTES,
+  type TinydocAssetInput,
+} from "@/lib/tinydoc/format";
 
 /*
  * Web Download (P2.10, local-first design): the open document as a
@@ -85,28 +90,14 @@ export function imageRefs(editor: Editor): string[] {
 }
 
 /**
- * A Download with its images is at most this (the document plus every
- * image): the import cap, so every Download can be imported again.
+ * A Download with its images is at most the import's cap (the import
+ * guard's `IMPORT_MAX_BYTES`, single-file import's whole-file cap), so
+ * every Download can be imported again. The codec's constant is the one
+ * this chunk already loads; a unit test keeps the three equal.
  */
-export const MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024;
+export const MAX_DOWNLOAD_BYTES = MAX_STATE_BYTES;
 
 export type TooLarge = { bytes: number; limit: number };
-
-/**
- * First pass: each image's size, read one at a time and dropped at once,
- * so the total is known before anything is kept. A missing image counts 0.
- */
-export async function measureImages(
-  refs: readonly string[],
-  scope: AssetScope,
-): Promise<number> {
-  let bytes = 0;
-  for (const hexId of refs) {
-    const blob = await scope.store.get(hexId).catch(() => null);
-    bytes += blob?.size ?? 0;
-  }
-  return bytes;
-}
 
 /** One image, read now and checked (type and digest) as an import will. */
 async function readImage(
@@ -155,7 +146,7 @@ export function documentFile(
     return markdown === null ? null : markdownFile(name, markdown);
   }
   const ydoc = boundDoc(editor);
-  return ydoc ? tinydocFile(name, ydoc, []) : null;
+  return ydoc ? tinydocFile(name, Y.encodeStateAsUpdate(ydoc), []) : null;
 }
 
 function markdownFile(name: string, markdown: string): DocumentFile {
@@ -167,15 +158,20 @@ function markdownFile(name: string, markdown: string): DocumentFile {
 
 function tinydocFile(
   name: string,
-  ydoc: Y.Doc,
+  state: Uint8Array,
   assets: readonly TinydocAssetInput[],
+  // A Download with images measured the file with these.
+  ids: { lineage: string; savedAt: number } = {
+    lineage: newLineage(),
+    savedAt: Date.now(),
+  },
 ): DocumentFile {
   const bytes = encodeTinydoc({
-    lineage: newLineage(),
-    state: Y.encodeStateAsUpdate(ydoc),
+    lineage: ids.lineage,
+    state,
     schema: DOC_SCHEMA,
     // As the desktop export writes it.
-    savedAt: Date.now(),
+    savedAt: ids.savedAt,
     assets,
   });
   return {
@@ -206,15 +202,23 @@ export type ImagesDownload =
   | { file: DocumentFile; missing: number }
   | { tooLarge: TooLarge };
 
+/** Over the cap so far: the Download stops and keeps nothing. */
+const over = (bytes: number): { tooLarge: TooLarge } | null =>
+  bytes > MAX_DOWNLOAD_BYTES
+    ? { tooLarge: { bytes, limit: MAX_DOWNLOAD_BYTES } }
+    : null;
+
 /**
- * A web library document's Download with its stored images (P2.10+). The
- * total is measured first ({@link measureImages}); over
- * {@link MAX_DOWNLOAD_BYTES} nothing is kept and the size comes back.
- * Then the images are read one at a time:
- * - `.tinydoc`: each becomes a `TINYDOC2` asset;
+ * A web library document's Download with its stored images (P2.10+), in
+ * one pass: the images are read one at a time, a running total kept, and
+ * the Download stops (keeping nothing) as soon as the total passes
+ * {@link MAX_DOWNLOAD_BYTES}. Each image is read once:
+ * - `.tinydoc`: each becomes a `TINYDOC2` asset; the finished file's
+ *   exact size, framing included, is checked against the cap too;
  * - `.md`: a `.zip` holding `<name>.md` and `<name>-images/<n>-<hex8>.<ext>`
- *   (the desktop export's layout), each image streamed into the archive as
- *   it is read; the `.md`'s links are set on the document, never by
+ *   (the desktop export's layout), built in memory: each image goes into
+ *   the archive as it is read, so no copy of it is kept besides the
+ *   archive's. The `.md`'s links are set on the document, never by
  *   rewriting its text, so a ref quoted in code stays as written. With no
  *   image found, a plain `.md` (its refs kept, shown as missing).
  */
@@ -228,23 +232,43 @@ export async function documentFileWithImages(
   const ydoc = boundDoc(editor);
   const markdown = kind === "md" ? liveMarkdown(editor) : null;
   if (kind === "md" ? markdown === null : !ydoc) return null;
-  const own =
-    kind === "md"
-      ? new TextEncoder().encode(markdown ?? "").byteLength
-      : Y.encodeStateAsUpdate(ydoc as Y.Doc).byteLength;
-  const bytes = own + (await measureImages(refs, scope));
-  if (bytes > MAX_DOWNLOAD_BYTES)
-    return { tooLarge: { bytes, limit: MAX_DOWNLOAD_BYTES } };
   let missing = 0;
   if (kind === "tinydoc") {
+    const doc = ydoc as Y.Doc;
+    const state = Y.encodeStateAsUpdate(doc);
+    let total = state.byteLength;
     const assets: TinydocAssetInput[] = [];
     for (const hexId of refs) {
       const image = await readImage(scope, hexId);
-      if (image) assets.push(image);
-      else missing += 1;
+      if (!image) {
+        missing += 1;
+        continue;
+      }
+      total += image.bytes.byteLength;
+      const stop = over(total);
+      if (stop) return stop;
+      assets.push(image);
     }
+    const savedAt = Date.now();
+    const lineage = newLineage();
+    const exact = encodedTinydocSize({
+      stateBytes: state.byteLength,
+      lineage,
+      schema: DOC_SCHEMA,
+      savedAt,
+      assets: assets.map((asset) => ({
+        hex: asset.hex,
+        mime: asset.mime,
+        size: asset.bytes.byteLength,
+      })),
+    });
+    const framed = over(exact);
+    if (framed) return framed;
     const name = fileName(title, { extension: "tinydoc" });
-    return { file: tinydocFile(name, ydoc as Y.Doc, assets), missing };
+    return {
+      file: tinydocFile(name, state, assets, { lineage, savedAt }),
+      missing,
+    };
   }
   const mdName = fileName(title, { extension: "md" });
   const folder = imageFolderName(mdName);
@@ -252,12 +276,19 @@ export async function documentFileWithImages(
   const sink = memorySink();
   const zip = await createZipWriter(sink);
   const links = new Map<string, string>();
+  let total = new TextEncoder().encode(markdown ?? "").byteLength;
   try {
     for (const hexId of refs) {
       const image = await readImage(scope, hexId);
       if (!image) {
         missing += 1;
         continue;
+      }
+      total += image.bytes.byteLength;
+      const stop = over(total);
+      if (stop) {
+        await zip.abort();
+        return stop;
       }
       const file = exportImageFileName(
         links.size + 1,
@@ -332,17 +363,15 @@ export function downloadedMessage(name: string, missing: number): string {
   return `${done} ${note}`;
 }
 
-/** The pill when a Download would be over the cap with its images. */
+/**
+ * The pill when a Download passed the cap with its images. It stops as
+ * soon as it does, so only the limit is certain, not the full size.
+ */
 export function tooLargeMessage(title: string, size: TooLarge): string {
   return t(
     "menus.download.tooLarge",
-    "“{title}” is too large to download with its images: {size}, {over} over the {limit} limit. Remove some images and try again.",
-    {
-      title: title || "Untitled",
-      size: megabytesOf(size.bytes),
-      over: megabytesOf(size.bytes - size.limit),
-      limit: megabytesOf(size.limit),
-    },
+    "“{title}” is too large to download with its images: over the {limit} limit. Remove some images and try again.",
+    { title: title || "Untitled", limit: megabytesOf(size.limit) },
   );
 }
 

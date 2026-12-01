@@ -20,7 +20,7 @@
   "menus.download.missingMany": "{count} images couldn't be found and aren't in the copy.",
   "menus.download.missingOne": "One image couldn't be found and isn't in the copy.",
   "menus.download.tinydoc": "TinyDocy document (.tinydoc)",
-  "menus.download.tooLarge": "“{title}” is too large to download with its images: {size}, {over} over the {limit} limit. Remove some images and try again.",
+  "menus.download.tooLarge": "“{title}” is too large to download with its images: over the {limit} limit. Remove some images and try again.",
   "menus.export.copied": "Copied as Markdown.",
   "menus.export.done": "Exported “{name}”.",
   "menus.export.missingMany": "{count} images couldn't be found and aren't in the copy.",
