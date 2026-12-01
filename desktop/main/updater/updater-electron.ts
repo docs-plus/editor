@@ -175,6 +175,8 @@ function setUp(
   url: URL,
   options: {
     testBuild: boolean;
+    /** Check-only: Linux without a verified install path. */
+    manual: boolean;
     version: string;
     chosen: UpdateChannel | null;
     publicKey: KeyObject | null;
@@ -197,8 +199,12 @@ function setUp(
     }),
   );
   updater.updateConfigPath = configPath;
-  // An unpackaged test run (a test feed) must still check.
-  if (!app.isPackaged) updater.forceDevUpdateConfig = true;
+  // electron-updater's Linux updater checks nothing without `APPIMAGE`
+  // (an unpacked folder, CI's linux-unpacked test build). Force it on for
+  // an unpackaged run, a test build (its feed is a test's own) and the
+  // check-only `manual` mode, which never downloads.
+  if (!app.isPackaged || options.testBuild || options.manual)
+    updater.forceDevUpdateConfig = true;
   // The same options electron-updater opens its partition with.
   const updaterSession = session.fromPartition(UPDATER_PARTITION, {
     cache: false,
@@ -272,6 +278,7 @@ export function createUpdates(options: {
     try {
       updater = setUp(feed.url, {
         testBuild,
+        manual: feed.mode === "manual",
         version,
         chosen: options.prefs().channel,
         publicKey: process.platform === "linux" ? publicKey : null,
