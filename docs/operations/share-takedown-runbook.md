@@ -103,7 +103,8 @@ bun scripts/share-admin.ts end <share-id> --reason removed --preserve
 - `--preserve` first writes the evidence (§5) to
   `<dirname DB_PATH>/quarantine/<share-id>/` (folder 0700, files 0600,
   outside any serving path). If that write fails, nothing is ended.
-  Without `--preserve` no copy is kept and the takedown can't be undone.
+  Without `--preserve` no copy is kept (an older copy is deleted) and the
+  takedown can't be undone.
   Whether to preserve is a legal question; preserve by default until the
   owner's legal advice says otherwise.
 - The share ends as `removed`: its stored document is deleted, its name is
@@ -142,13 +143,20 @@ legal advice says; delete them when the retention period ends.
 bun scripts/share-admin.ts restore <share-id>
 ```
 
-Works only for a share ended with `end --reason removed --preserve`, from
-its `quarantine/<share-id>/document.ystate`. It puts the document back,
-lifts the tombstone and reopens the share with its old links; its 30-day
-expiry restarts. Readers reconnect on their next retry (a reader whose
-page already showed "removed" reloads). Shares ended any other way
-(stopped by the owner, reset, expired) never come back. Log line:
-`share_restored_by_operator`.
+Works only for the latest takedown of a share, made with `end --reason
+removed --preserve`, from its `quarantine/<share-id>/` copy, and only once:
+the copy's `share.json` records that takedown's `ended_at`, which must match
+the share, and the copy is deleted after a restore. A takedown without
+`--preserve` deletes any older copy, so a share removed for good can't come
+back from an earlier one.
+
+It puts the document back (a share that never stored a document comes back
+empty: `--preserve` then writes no `document.ystate`), lifts the tombstone
+and reopens the share with its old tokens; its 30-day expiry restarts.
+`removed` is final for readers who saw it, and their page no longer holds
+the link's secret, so **readers must open the original link again** (the
+owner can resend it). Shares ended any other way (stopped by the owner,
+reset, expired) never come back. Log line: `share_restored_by_operator`.
 
 ## 7. Emergencies
 

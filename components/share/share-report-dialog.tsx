@@ -32,7 +32,7 @@ import {
 } from "@/lib/sharing/share-report-reasons";
 import { PRIVACY_CONTACT } from "@/lib/site-config";
 
-import { shareReportHref } from "./share-report";
+import { shareReportFallbackProps } from "./share-report";
 
 export const SHARE_REPORT_COPY = {
   title: "Report this document",
@@ -107,8 +107,7 @@ export function ShareReportDialog({
                   ? SHARE_REPORT_COPY.failed
                   : SHARE_REPORT_COPY.rateLimited}{" "}
                 <a
-                  href={shareReportHref(shareId, PRIVACY_CONTACT.email)}
-                  rel="noreferrer"
+                  {...shareReportFallbackProps(shareId, PRIVACY_CONTACT.email)}
                 >
                   {phase === "failed"
                     ? SHARE_REPORT_COPY.email

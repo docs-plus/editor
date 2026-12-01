@@ -1,18 +1,18 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { useState } from "react";
 
 import { SHARE_REPORT_REASONS } from "@/lib/sharing/share-report-reasons";
+import { PRIVACY_CONTACT } from "@/lib/site-config";
+
+type ShareReportDialogComponent =
+  typeof import("@/components/share/share-report-dialog").ShareReportDialog;
 
 /** The form loads only when the reader asks for it. */
-const ShareReportDialog = dynamic(
-  () =>
-    import("@/components/share/share-report-dialog").then(
-      (m) => m.ShareReportDialog,
-    ),
-  { ssr: false },
-);
+const loadDialog = () =>
+  import("@/components/share/share-report-dialog").then(
+    (m) => m.ShareReportDialog,
+  );
 
 /**
  * The email fallback when the share server can't take a report (sharing
@@ -34,8 +34,26 @@ export function shareReportHref(shareId: string, email: string): string {
 }
 
 /**
+ * Link props for the fallback. A mailto never leaves the page; the
+ * privacy page opens in a new tab, because leaving `/s/` would lose the
+ * link's secret, which lives only in this page's memory.
+ */
+export function shareReportFallbackProps(shareId: string, email: string) {
+  const href = shareReportHref(shareId, email);
+  return href.startsWith("mailto:")
+    ? { href, rel: "noreferrer" }
+    : { href, target: "_blank", rel: "noreferrer noopener" };
+}
+
+export const SHARE_REPORT_EMAIL_COPY = "Email a report";
+
+/**
  * The Report button on `/s/` (P4.3, P4.2e): opens the report form, which
- * posts to the share server's report endpoint.
+ * posts to the share server's report endpoint. The form is its own chunk,
+ * loaded on the first click. If that load fails (offline, or a deploy
+ * replaced the chunks), the button turns into the email fallback in place:
+ * an uncaught chunk error would reach the app's error page and replace
+ * the live view, losing the reader's link.
  */
 export function ShareReportLink({
   shareId,
@@ -44,19 +62,40 @@ export function ShareReportLink({
   shareId: string;
   threadId?: string;
 }) {
+  const [Dialog, setDialog] = useState<ShareReportDialogComponent | null>(null);
   const [open, setOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  function openReport() {
+    setOpen(true);
+    if (Dialog) return;
+    loadDialog()
+      .then((component) => setDialog(() => component))
+      .catch(() => setFailed(true));
+  }
+
+  if (failed) {
+    return (
+      <a
+        className="share-report"
+        {...shareReportFallbackProps(shareId, PRIVACY_CONTACT.email)}
+      >
+        {SHARE_REPORT_EMAIL_COPY}
+      </a>
+    );
+  }
   return (
     <>
       <button
         type="button"
         className="share-report"
         aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
+        onClick={openReport}
       >
         Report
       </button>
-      {open && (
-        <ShareReportDialog
+      {Dialog && open && (
+        <Dialog
           shareId={shareId}
           threadId={threadId}
           open={open}

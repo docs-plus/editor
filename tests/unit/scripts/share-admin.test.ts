@@ -12,6 +12,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -203,6 +204,80 @@ describe("share-admin", () => {
       .get(shareDocumentName(shareId)) as { data: Uint8Array };
     expect(digestDocument(row.data).lines).toEqual(["Fine after all"]);
     expect(Buffer.from(row.data).equals(Buffer.from(state))).toBe(true);
+  });
+
+  it("never restores a share removed for good from an earlier preserved copy", () => {
+    const { shareId } = seedShare(db);
+    storeDocument(shareId, ["Old text"]);
+    const kept = quarantineDir(baseDir, shareId);
+    expect(run("end", shareId, "--reason", "removed", "--preserve")).toBe(0);
+    expect(run("restore", shareId)).toBe(0);
+    // A restore uses its copy once.
+    expect(existsSync(kept)).toBe(false);
+    db.prepare('UPDATE "documents" SET data = ? WHERE name = ?').run(
+      Y.encodeStateAsUpdate(new Y.Doc()),
+      shareDocumentName(shareId),
+    );
+    expect(run("end", shareId, "--reason", "removed")).toBe(0);
+    expect(run("restore", shareId)).toBe(1);
+    expect(err.at(-1)).toContain("No preserved copy for this takedown");
+    expect(getShare(db, shareId)).toMatchObject({
+      status: "ended",
+      ended_reason: "removed",
+    });
+  });
+
+  it("deletes an older copy when a takedown doesn't preserve", () => {
+    const { shareId } = seedShare(db);
+    const kept = quarantineDir(baseDir, shareId);
+    expect(run("end", shareId, "--reason", "removed", "--preserve")).toBe(0);
+    expect(existsSync(kept)).toBe(true);
+    // Reopened by hand (not through restore), then removed for good.
+    db.prepare(
+      "UPDATE shares SET status = 'committed', ended_reason = NULL, ended_at = NULL WHERE share_id = ?",
+    ).run(shareId);
+    expect(run("end", shareId, "--reason", "removed")).toBe(0);
+    expect(existsSync(kept)).toBe(false);
+  });
+
+  it("restores only from the copy made for this takedown", () => {
+    const { shareId } = seedShare(db);
+    storeDocument(shareId, ["Text"]);
+    expect(run("end", shareId, "--reason", "removed", "--preserve")).toBe(0);
+    const summaryFile = path.join(
+      quarantineDir(baseDir, shareId),
+      "share.json",
+    );
+    const summary = JSON.parse(readFileSync(summaryFile, "utf8"));
+    expect(summary.ended_at).toBe(getShare(db, shareId)?.ended_at);
+    writeFileSync(
+      summaryFile,
+      JSON.stringify({ ...summary, ended_at: summary.ended_at - 1 }),
+    );
+    expect(run("restore", shareId)).toBe(1);
+    expect(getShare(db, shareId)?.status).toBe("ended");
+  });
+
+  it("restores a preserved share that never stored its document, empty", () => {
+    const { shareId } = seedShare(db);
+    expect(run("end", shareId, "--reason", "removed", "--preserve")).toBe(0);
+    expect(
+      existsSync(path.join(quarantineDir(baseDir, shareId), "document.ystate")),
+    ).toBe(false);
+    expect(run("restore", shareId)).toBe(0);
+    expect(getShare(db, shareId)).toMatchObject({
+      status: "committed",
+      size_bytes: 0,
+    });
+    expect(isTombstoned(db, shareDocumentName(shareId))).toBe(false);
+  });
+
+  it("prints document newlines and tabs escaped, so text can't fake output", () => {
+    const { shareId } = seedShare(db);
+    storeDocument(shareId, ["Title", "a\nReports (0):\tfake"]);
+    expect(run("inspect", shareId)).toBe(0);
+    expect(out).toContain("  a\\nReports (0):\\tfake");
+    expect(out.filter((line) => line.startsWith("Reports ("))).toHaveLength(1);
   });
 
   it("never restores a share its owner stopped", () => {

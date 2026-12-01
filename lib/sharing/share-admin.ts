@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -193,19 +194,42 @@ export function exportShare(
       ? [...document.lines, "", "Images:", ...document.images].join("\n")
       : "(no stored document)\n",
   );
-  writePrivate(
-    path.join(dir, SHARE_EXPORT_FILES.share),
-    `${JSON.stringify(
-      { ...inspection.share, exported_at: new Date().toISOString() },
-      null,
-      2,
-    )}\n`,
-  );
+  writeShareSummary(db, shareId, dir);
   writePrivate(
     path.join(dir, SHARE_EXPORT_FILES.reports),
     `${JSON.stringify(inspection.reports, null, 2)}\n`,
   );
   return dir;
+}
+
+/** Writes `share.json`: the row without hashes, and when it was written. */
+function writeShareSummary(db: Database, shareId: string, dir: string): void {
+  const share = getShare(db, shareId);
+  if (!share) return;
+  writePrivate(
+    path.join(dir, SHARE_EXPORT_FILES.share),
+    `${JSON.stringify(
+      { ...summarizeShare(share), exported_at: new Date().toISOString() },
+      null,
+      2,
+    )}\n`,
+  );
+}
+
+/** The `share_id` and `ended_at` a preserved copy was made for, or null. */
+function readPreservedSummary(
+  dir: string,
+): { share_id: unknown; ended_at: unknown } | null {
+  try {
+    const parsed: unknown = JSON.parse(
+      readFileSync(path.join(dir, SHARE_EXPORT_FILES.share), "utf8"),
+    );
+    return parsed && typeof parsed === "object"
+      ? (parsed as { share_id: unknown; ended_at: unknown })
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The quarantine folder for one share (`end --preserve`, `restore`). */
@@ -233,15 +257,22 @@ export type TakedownResult =
   | { kind: "missing" };
 
 /**
- * Takes a share down: with `preserveDir`, first writes its evidence there
- * (and stops if that fails), then ends it as `removed`, which deletes the
- * stored document and tombstones its name, and marks its open reports
- * `actioned`. The Hocus process closes live connections on its next poll.
+ * Takes a share down: with `preserve`, first writes its evidence to
+ * `quarantineDir` (replacing any older copy; it stops if that fails), then
+ * ends it as `removed`, which deletes the stored document and tombstones
+ * its name, and marks its open reports `actioned`. The copy's `share.json`
+ * then records this takedown's `ended_at`, which `restore` must match.
+ * Without `preserve`, an older copy in `quarantineDir` is deleted, so a
+ * share removed for good can't be restored from an earlier takedown. The
+ * Hocus process closes live connections on its next poll.
  */
 export function takeDownShare(
   db: Database,
   shareId: string,
-  { preserveDir = null }: { preserveDir?: string | null } = {},
+  {
+    quarantineDir = null,
+    preserve = false,
+  }: { quarantineDir?: string | null; preserve?: boolean } = {},
   nowMs: number = Date.now(),
 ): TakedownResult {
   const share = getShare(db, shareId);
@@ -254,10 +285,11 @@ export function takeDownShare(
     reportsActioned: actionShareReports(db, shareId, nowMs),
   });
   if (share.status === "ended") return alreadyEnded();
-  const preservedAt = preserveDir
-    ? exportShare(db, shareId, preserveDir)
-    : null;
+  if (quarantineDir) rmSync(quarantineDir, { recursive: true, force: true });
+  const preservedAt =
+    preserve && quarantineDir ? exportShare(db, shareId, quarantineDir) : null;
   if (!endShare(db, shareId, "removed", nowMs)) return alreadyEnded();
+  if (preservedAt) writeShareSummary(db, shareId, preservedAt);
   return {
     kind: "ended",
     preservedAt,
@@ -273,10 +305,13 @@ export type RestoreResult =
 
 /**
  * Undoes a takedown made by mistake: only a share ended as `removed`, and
- * only from the copy `end --preserve` kept in `preserveDir`. Brings back
- * the stored document, lifts the tombstone and reopens the share as
- * `committed` with its old tokens, so its existing links work again. Its
- * expiry clock restarts now. Shares ended any other way never come back.
+ * only from the copy `end --preserve` kept in `preserveDir` for that same
+ * takedown (its `share.json` names the share and the row's `ended_at`).
+ * Brings back the stored document (a share that never stored one comes
+ * back empty), lifts the tombstone and reopens the share as `committed`
+ * with its old tokens, so its original link works again. Its expiry clock
+ * restarts now. The copy is deleted afterwards, so it can't be used twice.
+ * Shares ended any other way never come back.
  */
 export function restoreShare(
   db: Database,
@@ -293,26 +328,40 @@ export function restoreShare(
       reason: share.ended_reason,
     };
   }
-  const stateFile = path.join(preserveDir, SHARE_EXPORT_FILES.state);
-  if (!existsSync(stateFile)) {
-    return { kind: "no-preserved-copy", expected: stateFile };
+  const summary = readPreservedSummary(preserveDir);
+  if (
+    !summary ||
+    summary.share_id !== shareId ||
+    summary.ended_at === null ||
+    summary.ended_at !== share.ended_at
+  ) {
+    return {
+      kind: "no-preserved-copy",
+      expected: path.join(preserveDir, SHARE_EXPORT_FILES.share),
+    };
   }
-  const state = new Uint8Array(readFileSync(stateFile));
+  const stateFile = path.join(preserveDir, SHARE_EXPORT_FILES.state);
+  const state = existsSync(stateFile)
+    ? new Uint8Array(readFileSync(stateFile))
+    : null;
   // Refuses a file that isn't a Yjs update before touching the database.
-  Y.applyUpdate(new Y.Doc(), state);
+  if (state) Y.applyUpdate(new Y.Doc(), state);
   const name = shareDocumentName(shareId);
   db.transaction(() => {
-    db.prepare(
-      `INSERT INTO "documents" ("name", "data") VALUES (?, ?)
-       ON CONFLICT(name) DO UPDATE SET data = excluded.data`,
-    ).run(name, state);
+    if (state) {
+      db.prepare(
+        `INSERT INTO "documents" ("name", "data") VALUES (?, ?)
+         ON CONFLICT(name) DO UPDATE SET data = excluded.data`,
+      ).run(name, state);
+    }
     db.prepare("DELETE FROM document_tombstones WHERE name = ?").run(name);
     db.prepare(
       `UPDATE shares SET status = 'committed', ended_reason = NULL,
          ended_at = NULL, last_edit_at = ?, size_bytes = ?
        WHERE share_id = ?`,
-    ).run(nowMs, state.byteLength, shareId);
+    ).run(nowMs, state?.byteLength ?? 0, shareId);
   })();
+  rmSync(preserveDir, { recursive: true, force: true });
   return { kind: "restored" };
 }
 
