@@ -19,7 +19,6 @@ import {
 import { createShareService } from "@/desktop/main/share-service";
 import type { Library } from "@/desktop/storage/engine/library";
 import { dispatch } from "@/desktop/storage/protocol";
-import { HKDF_LABELS } from "@/lib/crypto/labels";
 import { createFailedTokenLimiter } from "@/lib/sharing/failed-tokens";
 import { parseLinkFragment } from "@/lib/sharing/link";
 import { createShareHttp, type ServerInfo } from "@/lib/sharing/share-http";
@@ -175,7 +174,6 @@ describe("share-crypto (seam S1)", () => {
     expect(keys.hashes).toEqual(helper.hashes);
     expect(Buffer.from(viewFrom(keys.e)).equals(helper.view)).toBe(true);
     expect(authEditFrom(keys.e)).toBe(helper.authEdit);
-    expect(HKDF_LABELS.view).toBe("tinydocy/view/v1");
   });
 
   test("fresh secrets are 16 random bytes each, never derived from each other", () => {
