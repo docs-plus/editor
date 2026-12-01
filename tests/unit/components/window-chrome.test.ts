@@ -129,6 +129,46 @@ describe("menu intents", () => {
   });
 });
 
+describe("File › Send a Copy ▸ and Print… (P2.8+)", () => {
+  it("run the shell's send and print, as ⋯ › Send a Copy does", async () => {
+    const { chrome } = await load();
+    const calls: string[] = [];
+    const intents = {
+      ...shell().intents,
+      sendCopy: (kind: string) => calls.push(`send:${kind}`),
+      print: () => calls.push("print"),
+    };
+    for (const intent of [
+      "sendCopy.md",
+      "sendCopy.html",
+      "sendCopy.tinydoc",
+      "sendCopy.copyMarkdown",
+      "sendCopy.share",
+      "doc.print",
+    ] as const)
+      chrome.runMenuIntent(intent, intents);
+    expect(calls).toEqual([
+      "send:md",
+      "send:html",
+      "send:tinydoc",
+      "send:copyMarkdown",
+      "send:share",
+      "print",
+    ]);
+  });
+
+  it("the window reports whether it can export", async () => {
+    const { chrome } = await load();
+    expect(
+      chrome.menuStateOf({ hasDoc: true, sidebar: true, canExport: true })
+        .canExport,
+    ).toBe(true);
+    expect(chrome.menuStateOf({ hasDoc: true, sidebar: true }).canExport).toBe(
+      false,
+    );
+  });
+});
+
 describe("Edit › Undo and Redo in a text field (#203 review)", () => {
   it("act on the focused field, not the document", async () => {
     const { chrome } = await load();
@@ -178,6 +218,7 @@ describe("menu state", () => {
       hasSidebar: true,
       sidebar: false,
       canImport: false,
+      canExport: false,
       outline: true,
       simpleToolbar: false,
       readingMode: true,

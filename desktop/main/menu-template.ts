@@ -90,6 +90,7 @@ export function buildMenuTemplate(
   /** The key shown on every OS, or on macOS only (AltGr elsewhere). */
   const macOnly = (accelerator: string) => (mac ? { accelerator } : {});
   const hasDoc = state.hasDoc === true;
+  const sendable = hasDoc && state.canExport === true;
   const size = state.textSize;
   const atMax =
     size !== undefined &&
@@ -168,6 +169,38 @@ export function buildMenuTemplate(
       item("Import…", "import", {
         ...macOnly("Alt+Cmd+O"),
         enabled: state.canImport === true,
+      }),
+      separator,
+      // P2.8+ (details spec §8.1): the ⋯ menu's Send a Copy ▸ for the
+      // document on screen, and Print… on ⌘P, the HIG's key (UX §4.6
+      // keeps it free for Print; the page binds it only on the web).
+      {
+        label: mac ? "Send a Copy" : "Send a copy",
+        id: "sendCopy",
+        enabled: sendable,
+        submenu: [
+          item("Markdown…", "sendCopy.md", { enabled: sendable }),
+          item(mac ? "Web Page…" : "Web page…", "sendCopy.html", {
+            enabled: sendable,
+          }),
+          item(
+            mac ? "TinyDocy Document…" : "TinyDocy document…",
+            "sendCopy.tinydoc",
+            { enabled: sendable },
+          ),
+          separator,
+          item("Copy as Markdown", "sendCopy.copyMarkdown", {
+            enabled: sendable,
+          }),
+          // The macOS Share menu; Windows Share needs a native add-on.
+          ...(mac
+            ? [item("Share…", "sendCopy.share", { enabled: sendable })]
+            : []),
+        ],
+      },
+      item("Print…", "doc.print", {
+        accelerator: "CmdOrCtrl+P",
+        enabled: hasDoc,
       }),
       separator,
       // P4.8: the document on screen's versions.

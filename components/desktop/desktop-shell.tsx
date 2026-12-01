@@ -59,7 +59,11 @@ import {
   VERSION_HISTORY_EVENT,
 } from "@/lib/platform/doc-versions";
 import type { LibraryIndex } from "@/lib/platform/document-index";
-import { SEND_COPY_EVENT, type SendCopyDetail } from "@/lib/platform/send-copy";
+import {
+  requestSendCopy,
+  SEND_COPY_EVENT,
+  type SendCopyDetail,
+} from "@/lib/platform/send-copy";
 import { subscribeDocWidths } from "@/lib/prefs/doc-width";
 import { subscribePrefs } from "@/lib/prefs/store-web";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
@@ -702,6 +706,8 @@ function useNativeMenu(
     importFiles(): void;
     toggleSidebar(): void;
     versionHistory(): void;
+    /** File › Send a Copy ▸ works here (the window has file actions). */
+    canExport: boolean;
   },
 ): void {
   const latest = useRef(shell);
@@ -716,11 +722,18 @@ function useNativeMenu(
         importFiles: () => latest.current.importFiles(),
         toggleSidebar: () => latest.current.toggleSidebar(),
         versionHistory: () => latest.current.versionHistory(),
+        // The same path as ⋯ › Send a Copy ▸: the shell's listener acts
+        // on the document on screen.
+        sendCopy: (kind) => requestSendCopy(kind),
+        print: () =>
+          void import("@/lib/print-images").then(({ printWithImages }) =>
+            printWithImages(),
+          ),
       }),
     );
   }, [chrome]);
 
-  const { hasDoc, sidebarShown, canImport } = shell;
+  const { hasDoc, sidebarShown, canImport, canExport } = shell;
   useEffect(() => {
     if (!chrome) return;
     let sent = "";
@@ -729,6 +742,7 @@ function useNativeMenu(
         hasDoc,
         sidebar: sidebarShown,
         canImport,
+        canExport,
       });
       const json = JSON.stringify(state);
       if (json === sent) return;
@@ -752,7 +766,7 @@ function useNativeMenu(
       offWidths();
       observer.disconnect();
     };
-  }, [chrome, hasDoc, sidebarShown, canImport]);
+  }, [chrome, hasDoc, sidebarShown, canImport, canExport]);
 
   useEffect(() => (chrome ? installWheelTextSize() : undefined), [chrome]);
   useEffect(
@@ -809,6 +823,7 @@ function ShellLayout({
     hasDoc: view.kind === "doc",
     sidebarShown: showSidebar,
     canImport: fileActions?.importFiles !== undefined,
+    canExport: fileActions?.exportDocument !== undefined,
     newDocument: () => actions.createDocumentHere(),
     quickOpen: () => actions.openQuickOpen(),
     // Into the folder on screen, else the library's top level (P2.8b).

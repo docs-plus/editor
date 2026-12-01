@@ -395,3 +395,84 @@ describe("File › Version History… (P4.8)", () => {
     ).toBe("Version history…");
   });
 });
+
+describe("File › Send a Copy ▸ and Print… (P2.8+, details spec §8.1)", () => {
+  const ready: MenuState = { hasDoc: true, canExport: true };
+
+  test("macOS: the exports, Copy as Markdown and Share…, then Print… on ⌘P", () => {
+    const mac = build("darwin", ready);
+    const sendCopy = byId(mac.template, "sendCopy");
+    expect(sendCopy?.label).toBe("Send a Copy");
+    expect(sendCopy?.enabled).toBe(true);
+    const items = sendCopy?.submenu as Item[];
+    expect(titles(items)).toEqual([
+      "Markdown…",
+      "Web Page…",
+      "TinyDocy Document…",
+      undefined,
+      "Copy as Markdown",
+      "Share…",
+    ]);
+    for (const item of items) click(item);
+    expect(mac.sent).toEqual([
+      "sendCopy.md",
+      "sendCopy.html",
+      "sendCopy.tinydoc",
+      "sendCopy.copyMarkdown",
+      "sendCopy.share",
+    ]);
+    const print = byId(mac.template, "doc.print");
+    expect(print?.label).toBe("Print…");
+    expect(print?.accelerator).toBe("CmdOrCtrl+P");
+    expect(print?.registerAccelerator).toBeUndefined();
+    click(print);
+    expect(mac.sent.at(-1)).toBe("doc.print");
+  });
+
+  test("Windows and Linux: sentence case, no Share (it needs a native add-on)", () => {
+    for (const platform of ["win32", "linux"] as const) {
+      const { template } = build(platform, ready);
+      const sendCopy = byId(template, "sendCopy");
+      expect(sendCopy?.label).toBe("Send a copy");
+      expect(titles(sendCopy?.submenu as Item[])).toEqual([
+        "Markdown…",
+        "Web page…",
+        "TinyDocy document…",
+        undefined,
+        "Copy as Markdown",
+      ]);
+      expect(byId(template, "sendCopy.share")).toBeUndefined();
+      expect(byId(template, "doc.print")?.accelerator).toBe("CmdOrCtrl+P");
+    }
+  });
+
+  test("disabled without a focused document; Send a Copy also needs file actions", () => {
+    const none = build("darwin");
+    expect(byId(none.template, "sendCopy")?.enabled).toBe(false);
+    expect(byId(none.template, "sendCopy.md")?.enabled).toBe(false);
+    expect(byId(none.template, "doc.print")?.enabled).toBe(false);
+    const devHost = build("darwin", { hasDoc: true });
+    expect(byId(devHost.template, "sendCopy")?.enabled).toBe(false);
+    expect(byId(devHost.template, "doc.print")?.enabled).toBe(true);
+  });
+
+  test("sits after Import…, inside File", () => {
+    const file = build("darwin", ready).template.find(
+      (menu) => menu.label === "File",
+    );
+    const ids = ((file?.submenu ?? []) as Item[]).map((item) => item.id ?? "-");
+    const at = ids.indexOf("import");
+    expect(ids.slice(at, at + 4)).toEqual([
+      "import",
+      "-",
+      "sendCopy",
+      "doc.print",
+    ]);
+  });
+
+  test("the window can say it exports", () => {
+    expect(calls["app.menuState"].req({ canExport: true })).toBe(true);
+    expect(events["app.menuIntent"]({ intent: "sendCopy.share" })).toBe(true);
+    expect(events["app.menuIntent"]({ intent: "doc.print" })).toBe(true);
+  });
+});

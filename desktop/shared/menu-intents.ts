@@ -26,6 +26,15 @@ export const PAGE_FONT_INTENTS = [
   "page.font.legible",
 ] as const;
 
+/** File › Send a Copy ▸, in menu order (`share` is macOS only). */
+export const SEND_COPY_INTENTS = [
+  "sendCopy.md",
+  "sendCopy.html",
+  "sendCopy.tinydoc",
+  "sendCopy.copyMarkdown",
+  "sendCopy.share",
+] as const;
+
 export const MENU_INTENTS = [
   // File
   "doc.new",
@@ -47,6 +56,10 @@ export const MENU_INTENTS = [
   "reading.toggle",
   // File › Version History… (P4.8)
   "doc.versions",
+  // File › Send a Copy ▸ and Print… (P2.8+, details spec §8.1): the
+  // same actions as the document's ⋯ › Send a Copy ▸.
+  ...SEND_COPY_INTENTS,
+  "doc.print",
 ] as const;
 
 export type MenuIntent = (typeof MENU_INTENTS)[number];
@@ -76,6 +89,8 @@ export type MenuState = {
   spellcheck?: boolean;
   /** Import exists in this build (P2.8 sets it); until then it is disabled. */
   canImport?: boolean;
+  /** The window can export the document it shows (File › Send a Copy ▸). */
+  canExport?: boolean;
   /** The width the Page Width radios show; absent in `classic` (none checked). */
   pageWidth?: MenuPageWidth;
   /** The font the Font radios show; absent in `classic` (none checked). */
