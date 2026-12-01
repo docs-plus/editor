@@ -280,7 +280,8 @@ describe("Updates (P3.3, UX §5.7, preferences rows 22–23)", () => {
     version: "1.3.2",
     available: null,
     percent: null,
-    checkedAt: new Date(2026, 10, 30, 9, 14).getTime(),
+    // Today, so "Checked today at …" holds whatever day the suite runs.
+    checkedAt: new Date(new Date().setHours(9, 14, 0, 0)).getTime(),
     channel: "stable",
     channelChosen: false,
     failed: null,
