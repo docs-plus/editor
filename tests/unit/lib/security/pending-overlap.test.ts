@@ -24,7 +24,7 @@ import { hasConflictingOverlap } from "@/lib/security/update-overlap";
 import {
   compareFreshClient,
   emptyFuzzStats,
-  FUZZ_SHARE,
+  FUZZ_DOCUMENT,
   fuzzBase,
   runOverlapEpisode,
   syncFrame,
@@ -44,14 +44,14 @@ async function guardedServer(state: Uint8Array = fuzzBase()) {
   });
   await guard.afterLoadDocument({
     document: server,
-    documentName: FUZZ_SHARE,
+    documentName: FUZZ_DOCUMENT,
   } as never);
   /** Sends `update` as one connection would: "ok" or the close reason. */
   const send = async (update: Uint8Array, origin?: unknown) => {
     try {
       await guard.beforeHandleMessage({
-        documentName: FUZZ_SHARE,
-        update: syncFrame(FUZZ_SHARE, update),
+        documentName: FUZZ_DOCUMENT,
+        update: syncFrame(FUZZ_DOCUMENT, update),
         requestHeaders: new Headers(),
         document: server,
         connection: {},
@@ -201,63 +201,73 @@ describe("updates overlapping pending structs", () => {
 
 describe("honest re-sends that overlap", () => {
   it("pass while the server holds a client's update pending", async () => {
-    // A restart lost Alice's paragraph; Bob, who has it, types in it
-    // before his sync step 2, then re-sends, then resyncs.
-    const { server, send } = await guardedServer();
-    const stored = Y.encodeStateAsUpdate(server);
-    const alice = new Y.Doc();
-    Y.applyUpdate(alice, stored);
-    const paragraph = new Y.XmlElement("paragraph");
-    paragraph.insert(0, [new Y.XmlText("lost")]);
-    alice.getXmlFragment("default").push([paragraph]);
-    const bob = new Y.Doc();
-    Y.applyUpdate(bob, Y.encodeStateAsUpdate(alice));
-    const updates: Uint8Array[] = [];
-    bob.on("update", (update: Uint8Array) => updates.push(update));
-    const text = (bob.getXmlFragment("default").get(2) as Y.XmlElement).get(
-      0,
-    ) as Y.XmlText;
-    text.insert(4, " words");
-    text.insert(10, " more");
-    expect(await send(updates[0])).toBe("ok");
-    expect(server.store.pendingStructs).not.toBeNull();
-    // The same update again, then both merged, then deleted since.
-    expect(await send(updates[0])).toBe("ok");
-    expect(await send(Y.mergeUpdates(updates))).toBe("ok");
-    text.delete(4, 11);
-    expect(compareFreshClient(server)).toBe("same");
-    // Sync step 2: everything the server lacks, Alice's paragraph too.
-    expect(
-      await send(Y.encodeStateAsUpdate(bob, Y.encodeStateVector(server))),
-    ).toBe("ok");
-    expect(server.store.pendingStructs).toBeNull();
-    expect(server.getXmlFragment("default").toString()).toBe(
-      bob.getXmlFragment("default").toString(),
-    );
-    expect(compareFreshClient(server)).toBe("same");
+    const restore = quiet();
+    try {
+      // A restart lost Alice's paragraph; Bob, who has it, types in it
+      // before his sync step 2, then re-sends, then resyncs.
+      const { server, send } = await guardedServer();
+      const stored = Y.encodeStateAsUpdate(server);
+      const alice = new Y.Doc();
+      Y.applyUpdate(alice, stored);
+      const paragraph = new Y.XmlElement("paragraph");
+      paragraph.insert(0, [new Y.XmlText("lost")]);
+      alice.getXmlFragment("default").push([paragraph]);
+      const bob = new Y.Doc();
+      Y.applyUpdate(bob, Y.encodeStateAsUpdate(alice));
+      const updates: Uint8Array[] = [];
+      bob.on("update", (update: Uint8Array) => updates.push(update));
+      const text = (bob.getXmlFragment("default").get(2) as Y.XmlElement).get(
+        0,
+      ) as Y.XmlText;
+      text.insert(4, " words");
+      text.insert(10, " more");
+      expect(await send(updates[0])).toBe("ok");
+      expect(server.store.pendingStructs).not.toBeNull();
+      // The same update again, then both merged, then deleted since.
+      expect(await send(updates[0])).toBe("ok");
+      expect(await send(Y.mergeUpdates(updates))).toBe("ok");
+      text.delete(4, 11);
+      expect(compareFreshClient(server)).toBe("same");
+      // Sync step 2: everything the server lacks, Alice's paragraph too.
+      expect(
+        await send(Y.encodeStateAsUpdate(bob, Y.encodeStateVector(server))),
+      ).toBe("ok");
+      expect(server.store.pendingStructs).toBeNull();
+      expect(server.getXmlFragment("default").toString()).toBe(
+        bob.getXmlFragment("default").toString(),
+      );
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      restore();
+    }
   });
 
   it("pass when a live update races the sync step 2 repeating it", async () => {
-    const { server, send } = await guardedServer();
-    const client = new Y.Doc();
-    Y.applyUpdate(client, Y.encodeStateAsUpdate(server));
-    const vector = Y.encodeStateVector(server);
-    const updates: Uint8Array[] = [];
-    client.on("update", (update: Uint8Array) => updates.push(update));
-    const text = (client.getXmlFragment("default").get(1) as Y.XmlElement).get(
-      0,
-    ) as Y.XmlText;
-    text.insert(0, "abc");
-    expect(await send(updates[0])).toBe("ok");
-    text.insert(3, "def");
-    client.getMap("comments").set("mine", "value");
-    // Sync step 2 against the vector from before the live update.
-    expect(await send(Y.encodeStateAsUpdate(client, vector))).toBe("ok");
-    expect(await send(Y.mergeUpdates(updates))).toBe("ok");
-    expect(server.getXmlFragment("default").toString()).toBe(
-      client.getXmlFragment("default").toString(),
-    );
-    expect(compareFreshClient(server)).toBe("same");
+    const restore = quiet();
+    try {
+      const { server, send } = await guardedServer();
+      const client = new Y.Doc();
+      Y.applyUpdate(client, Y.encodeStateAsUpdate(server));
+      const vector = Y.encodeStateVector(server);
+      const updates: Uint8Array[] = [];
+      client.on("update", (update: Uint8Array) => updates.push(update));
+      const text = (
+        client.getXmlFragment("default").get(1) as Y.XmlElement
+      ).get(0) as Y.XmlText;
+      text.insert(0, "abc");
+      expect(await send(updates[0])).toBe("ok");
+      text.insert(3, "def");
+      client.getMap("comments").set("mine", "value");
+      // Sync step 2 against the vector from before the live update.
+      expect(await send(Y.encodeStateAsUpdate(client, vector))).toBe("ok");
+      expect(await send(Y.mergeUpdates(updates))).toBe("ok");
+      expect(server.getXmlFragment("default").toString()).toBe(
+        client.getXmlFragment("default").toString(),
+      );
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      restore();
+    }
   });
 
   it("costs a state lookup per struct when nothing overlaps", () => {

@@ -841,9 +841,13 @@ describe("the value sweep backstop (§7.3)", () => {
    * own text is) whose origin is a comment value, so it would land under
    * that key once its origin arrives.
    */
-  function forgedTextOverwrite(origin: Y.Item, client: number): Uint8Array {
+  function forgedTextOverwrite(
+    origin: Y.Item,
+    client: number,
+    clock: number,
+  ): Uint8Array {
     const item = new Y.Item(
-      Y.createID(client, origin.id.clock + 1),
+      Y.createID(client, clock),
       null,
       origin.lastId,
       null,
@@ -878,7 +882,13 @@ describe("the value sweep backstop (§7.3)", () => {
     Y.applyUpdate(attacker, Y.encodeStateAsUpdate(server));
     const valid = updateOf(attacker, () => writeThread(attacker));
     const headItem = comments(attacker)._map.get(`t:${T1}`) as Y.Item;
-    const forged = forgedTextOverwrite(headItem, attacker.clientID);
+    // At the first clock after the thread: it waits for those clocks, and
+    // overlaps none of them (an overlap is refused outright).
+    const forged = forgedTextOverwrite(
+      headItem,
+      attacker.clientID,
+      Y.getState(attacker.store, attacker.clientID),
+    );
     const send = (update: Uint8Array) => {
       const encoder = encoding.createEncoder();
       encoding.writeVarString(encoder, SHARE);
