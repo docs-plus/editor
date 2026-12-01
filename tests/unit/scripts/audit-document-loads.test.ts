@@ -40,6 +40,18 @@ function bricked(): Uint8Array {
   return Y.encodeStateAsUpdate(doc);
 }
 
+/** An editor document; `extra` adds to its fragment's top level. */
+function editorDoc(extra?: (fragment: Y.XmlFragment) => void): Uint8Array {
+  const doc = new Y.Doc();
+  const heading = new Y.XmlElement("heading");
+  heading.setAttribute("level", 1 as never);
+  heading.insert(0, [new Y.XmlText("Title")]);
+  const fragment = doc.getXmlFragment("default");
+  fragment.insert(0, [heading]);
+  extra?.(fragment);
+  return Y.encodeStateAsUpdate(doc);
+}
+
 function healthy(text: string): Uint8Array {
   const doc = new Y.Doc();
   doc.getText("body").insert(0, text);
@@ -71,6 +83,16 @@ beforeAll(() => {
   insert.run("global-tabs", healthy("tabs"));
   insert.run("bricked-doc", bricked());
   insert.run("fine-doc", healthy("fine"));
+  insert.run("editor-doc", editorDoc());
+  // Stored from an update overlapping a pending struct (y-tiptap throws).
+  insert.run(
+    "loose-root-doc",
+    editorDoc((fragment) => fragment.insert(1, [new Y.XmlText("loose")])),
+  );
+  insert.run(
+    "other-build-doc",
+    editorDoc((fragment) => fragment.insert(1, [new Y.XmlElement("widget")])),
+  );
   insert.finalize();
   db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
   db.close();
@@ -79,14 +101,22 @@ beforeAll(() => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("audit-document-loads", () => {
-  it("lists the documents whose stored state no longer loads", () => {
+  it("lists the documents that no longer load or open", () => {
     const before = hashes();
     const db = openLoadAuditDatabase(dbPath);
     try {
       expect(() => db.exec("DELETE FROM documents")).toThrow();
       expect(auditDocumentLoads(db)).toEqual({
-        documents: 4,
+        documents: 7,
         unloadable: ["bricked-doc"],
+        unopenable: [
+          {
+            name: "loose-root-doc",
+            error: "Method unimplemented",
+            looseRootItems: 1,
+          },
+        ],
+        schemaMismatches: 1,
       });
     } finally {
       db.close();
@@ -112,6 +142,7 @@ describe("audit-document-loads", () => {
     ]);
     expect(code).toBe(2);
     expect(JSON.parse(out).unloadable).toEqual(["bricked-doc"]);
+    expect(JSON.parse(out).unopenable[0].name).toBe("loose-root-doc");
     expect(hashes()).toEqual(before);
   });
 });

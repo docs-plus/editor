@@ -14,6 +14,12 @@ import {
   OFFLINE_EDIT_BUDGET_BYTES,
   removeLocalCopy,
 } from "@/lib/offline";
+import {
+  RETRYABLE_CLOSE_REASONS,
+  RETRYABLE_STABLE_MS,
+  RETRYABLE_TRIES,
+  retryableDelayMs,
+} from "@/lib/sync/retryable-refusals";
 
 /** How long an unused session stays open before it detaches. */
 const RELEASE_DELAY_MS = 1000;
@@ -31,6 +37,12 @@ export const OFFLINE_BUDGET_REASON = "offline_budget";
 export const CLIENT_OUTDATED_REASON = "client_outdated";
 /** Close reason for an update naming a node or mark the server does not allow. */
 export const SCHEMA_REJECTED_REASON = "schema_rejected";
+/**
+ * Close reason for an update rewriting clocks the server holds: retried
+ * ({@link RETRYABLE_CLOSE_REASONS}), and the reason a document pauses with
+ * once the tries run out.
+ */
+export const UPDATE_OVERLAP_REASON = "update_overlap";
 
 /**
  * Close reasons after which the document stops syncing: every reconnect
@@ -77,6 +89,10 @@ type Entry = CollabSession & {
   binding: LocalBinding | null;
   listeners: Set<() => void>;
   releaseTimer?: ReturnType<typeof setTimeout>;
+  /** Retryable refusals in a row, kept across syncs until a stable stretch. */
+  retryTries: number;
+  retryTimer?: ReturnType<typeof setTimeout>;
+  stableTimer?: ReturnType<typeof setTimeout>;
 };
 
 function notify(entry: Entry): void {
@@ -152,6 +168,7 @@ export function acquireCollabSession(name: string): CollabSession {
     offlineBytes: 0,
     binding: null,
     listeners: new Set(),
+    retryTries: 0,
   };
   provider.on("synced", () => {
     // Save the first server copy now, not after the debounce: the tab list
@@ -163,6 +180,11 @@ export function acquireCollabSession(name: string): CollabSession {
     if (entry.rejectedReason === OFFLINE_BUDGET_REASON) {
       entry.rejectedReason = null;
     }
+    // Synced without another retryable refusal for a while: start over.
+    clearTimeout(entry.stableTimer);
+    entry.stableTimer = setTimeout(() => {
+      entry.retryTries = 0;
+    }, RETRYABLE_STABLE_MS);
     notify(entry);
   });
   // Local edits (y-prosemirror, seeding, tab list changes) have an origin
@@ -207,7 +229,12 @@ export function acquireCollabSession(name: string): CollabSession {
     const detached =
       entry.rejectedReason !== null &&
       entry.rejectedReason !== OFFLINE_BUDGET_REASON;
-    if (!STOP_SYNC_CLOSE_REASONS.has(reason) || detached) return;
+    if (detached) return;
+    if (RETRYABLE_CLOSE_REASONS.has(reason)) {
+      retryAfterRefusal(entry, name, reason);
+      return;
+    }
+    if (!STOP_SYNC_CLOSE_REASONS.has(reason)) return;
     provider.detach();
     setDirty(entry, false);
     reject(entry, reason);
@@ -216,6 +243,29 @@ export function acquireCollabSession(name: string): CollabSession {
   attachWithLocalCopy(entry, name);
   sessions.set(name, entry);
   return entry;
+}
+
+/**
+ * A retryable refusal ({@link RETRYABLE_CLOSE_REASONS}): the server closed
+ * this document, so rejoin after a backoff (detach, then attach, which
+ * authenticates and syncs again); past {@link RETRYABLE_TRIES} in a row,
+ * stop like a refusal, keeping the device copy, until the person reloads.
+ */
+function retryAfterRefusal(entry: Entry, name: string, reason: string): void {
+  clearTimeout(entry.stableTimer);
+  clearTimeout(entry.retryTimer);
+  entry.retryTries += 1;
+  entry.provider.detach();
+  if (entry.retryTries > RETRYABLE_TRIES) {
+    setDirty(entry, false);
+    reject(entry, reason);
+    return;
+  }
+  entry.retryTimer = setTimeout(() => {
+    entry.retryTimer = undefined;
+    if (sessions.get(name) === entry && entry.rejectedReason === null)
+      entry.provider.attach();
+  }, retryableDelayMs(entry.retryTries));
 }
 
 /**
@@ -236,6 +286,8 @@ export function releaseCollabSession(name: string): void {
       return;
     }
     sessions.delete(name);
+    clearTimeout(entry.retryTimer);
+    clearTimeout(entry.stableTimer);
     void entry.binding?.flush().finally(() => entry.binding?.destroy());
     entry.provider.destroy();
     entry.doc.destroy();

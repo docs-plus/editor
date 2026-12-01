@@ -33,6 +33,11 @@ function noticeText(reason: string): string {
         "core.notice.offline",
         "You've made a lot of changes offline. Editing resumes when you're back online; nothing is lost.",
       );
+    case "update_overlap" satisfies ReadOnlyReason:
+      return t(
+        "core.notice.overlap",
+        "The server kept turning down this document's latest changes, so syncing paused. Your changes on this device are kept; reload to try again.",
+      );
     case "schema_rejected" satisfies ReadOnlyReason:
       return t(
         "core.notice.rejected",
@@ -57,7 +62,11 @@ function noticeText(reason: string): string {
   }
 }
 
-const RELOAD_REASONS = new Set<string>([CLIENT_OUTDATED, GUARD_OUTDATED]);
+const RELOAD_REASONS = new Set<string>([
+  CLIENT_OUTDATED,
+  GUARD_OUTDATED,
+  "update_overlap" satisfies ReadOnlyReason,
+]);
 
 /** How long Reload waits for device copies before reloading anyway. */
 const RELOAD_FLUSH_TIMEOUT_MS = 2000;
