@@ -37,7 +37,6 @@ import { VERSION_HISTORY_EVENT } from "@/lib/platform/doc-versions";
 import {
   requestSendCopy,
   SEND_COPY_ITEMS,
-  SEND_COPY_NOTE,
   type SendCopyKind,
 } from "@/lib/platform/send-copy";
 import {
@@ -55,7 +54,13 @@ import {
 } from "@/lib/theme";
 
 import { lazySurface } from "../lazy-surface";
-import { SEND_COPY_ICONS } from "../send-copy-icons";
+import {
+  SEND_COPY_ICONS,
+  sendCopyLabel,
+  sendCopyNote,
+  sendCopyPrint,
+  sendCopyTitle,
+} from "../send-copy-ui";
 import { ActionMenuItem, ActionRadioItem } from "./menu-items";
 
 /*
@@ -478,10 +483,10 @@ function SendCopyMenu({
     <DropdownMenuSub>
       <DropdownMenuSubTrigger data-action-id="document.sendCopy">
         <ShareIcon aria-hidden="true" />
-        <span>Send a Copy</span>
+        <span>{sendCopyTitle()}</span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="min-w-60">
-        {SEND_COPY_ITEMS.map(([kind, label]) => {
+        {SEND_COPY_ITEMS.map((kind) => {
           const Icon = SEND_COPY_ICONS[kind];
           return (
             <DropdownMenuItem
@@ -490,14 +495,14 @@ function SendCopyMenu({
               onClick={() => send(kind)}
             >
               <Icon aria-hidden="true" />
-              <span>{label}</span>
+              <span>{sendCopyLabel(kind)}</span>
             </DropdownMenuItem>
           );
         })}
         <ActionMenuItem
           id="document.print"
           editor={editor}
-          label="Print or Save as PDF…"
+          label={sendCopyPrint()}
           onPicked={onPicked}
         />
         {isMac() ? (
@@ -506,12 +511,12 @@ function SendCopyMenu({
             onClick={() => send("share")}
           >
             <ShareIcon aria-hidden="true" />
-            <span>Share…</span>
+            <span>{sendCopyLabel("share")}</span>
           </DropdownMenuItem>
         ) : null}
         <DropdownMenuSeparator />
         <DropdownMenuLabel className="max-w-60 text-xs font-normal text-muted-foreground">
-          {SEND_COPY_NOTE}
+          {sendCopyNote()}
         </DropdownMenuLabel>
       </DropdownMenuSubContent>
     </DropdownMenuSub>
