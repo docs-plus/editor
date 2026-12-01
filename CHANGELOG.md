@@ -9,6 +9,34 @@ since the previous tag.
 
 ## [Unreleased]
 
+### P2.8+: images in exports, and Send a Copy (desktop)
+
+#### Added
+
+- **Exports carry their images** (image store spec §5.4). Markdown writes
+  `<name>.md` plus `<name>-images/<n>-<hex8>.<ext>` with relative links;
+  the new **Web Page (.html)** export is one file with each image as a
+  data URL, inert (a CSP `<meta>` with no script, no frames, no fetch;
+  only web and mail links); `.tinydoc` files are `TINYDOC2` with their
+  assets. Main reads the bytes from the library and checks every digest;
+  images the library no longer has are named in the pill. Inline `data:`
+  images are written to the image folder too. File names are fixed by
+  the image's place and digest, so the same document exports the same
+  files.
+- **Importing a `.tinydoc` keeps its images:** main verifies each asset
+  (SHA-256, type, size) and the storage worker stores the good ones
+  before the document row, in the import; a damaged one is dropped and
+  shows as missing. `asset:` image refs now survive import.
+- **Send a Copy** (details spec §8.1): ⋯ › Send a Copy ▸ (and the phone
+  bar's Text format sheet in a narrow window) with Markdown, Web Page,
+  TinyDocy Document, Copy as Markdown, Print or Save as PDF, and on a Mac
+  **Share…** (the macOS Share menu with the document as a web page), and
+  the note "A copy won't get your later changes." The library's item menu
+  gains Export as Web Page…, Copy as Markdown and Share….
+- **Tests:** an export → import round trip into an empty library (same
+  refs, same bytes, one damaged asset dropped), the Markdown folder's
+  hashes and links, and the `electron` spec `export-images.spec.ts`.
+
 ### Phones M27: tablets with a trackpad or hardware keyboard (dark)
 
 #### Added
