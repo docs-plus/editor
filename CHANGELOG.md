@@ -9,6 +9,26 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Languages L1a: `lazyWithMessages` and `bun run i18n:draft`
+
+The last two L1a pieces (languages design §3.7, §3.11). English is
+unchanged, and nothing visible changes on the site.
+
+#### Added
+
+- **`lazyWithMessages(ns, importer)`** (`lib/i18n/lazy-messages.ts`): a
+  lazy surface and its namespaces' messages load together, with no
+  waterfall. In English it is the importer alone. The "/" menu, palette,
+  colour panel, Insert steps, menu bodies, selection bubble and find bar
+  load through it.
+- **`bun run i18n:draft <locale>`** (`scripts/i18n/draft.ts`): writes a
+  work list of the language's missing and stale messages
+  (`.i18n-drafts/<locale>.json`, with notes, placeholders and the
+  glossary rules) for an agent to fill. `--apply` checks each text with
+  `i18n:check`'s rules and writes the good ones to `locales/<locale>`
+  for native review in a PR. `check.ts` now exports those rules
+  (`messageProblems`, `placeholderProblem`).
+
 ### Languages L2c: the tab strip, outline and shell notices in `t()`
 
 The fourth L2 step (languages design §9, L2c): the tab strip and Recently

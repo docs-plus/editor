@@ -283,6 +283,13 @@ What Firefox does differently, and how the specs handle it:
 
 ### Languages (i18n, `i18n-english.spec.ts`, `i18n-pseudo.spec.ts`)
 
+Unit: `tests/unit/i18n/` covers `t-core`, the formatter, the catalog
+checks, `lazyWithMessages` (`lazy-messages.test.ts`: English is the
+importer alone; catalogs load beside the chunk with no waterfall, once per
+language, and a failed one leaves English and retries) and
+`bun run i18n:draft` (`draft.test.ts`: the work list, and `--apply`'s
+rules and writes, on fixture catalogs).
+
 Languages design §8.2, for the L2 string sweep. Both open the same surfaces
 through `tests/e2e/helpers/ui-strings.ts`: the page, the tab strip, the
 outline, every row menu, popover and submenu at 1440 px (`wide:`) and at
