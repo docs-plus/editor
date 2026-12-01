@@ -217,7 +217,9 @@ async function setup() {
   const library = await browser.open();
   libraries.push(library);
   await putWebStores(library, webStoresFromLibraryJson(fixtureJson()));
-  const docs = new IdbDocStore({ library });
+  // The test's clock, not the wall clock: a mirror compares `modified_at`
+  // with the last run's start.
+  const docs = new IdbDocStore({ library, now: () => clock });
   await docs.load("doc-1");
   await docs.append("doc-1", {
     origin: "local",
