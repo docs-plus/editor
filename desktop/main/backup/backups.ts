@@ -151,6 +151,8 @@ export function createBackups(deps: BackupsDeps) {
   let movesPaused = 0;
   /** A restore (Settings or the reinstall sheet) is running. */
   let restoring = false;
+  /** A pause began at some point during the running pass. */
+  let pausedDuring = false;
   /** Stems in the folder a restore just brought back (adopted next pass). */
   const adoptRequested = new Set<string>();
   /** Tells main when backups start or stop failing (app health, plan §5.5). */
@@ -221,6 +223,7 @@ export function createBackups(deps: BackupsDeps) {
     const started = deps.now();
     const isDefault = deps.isDefaultFolder();
     dirty = false;
+    pausedDuring = movesPaused > 0;
     // Requests for this pass; given back if it fails.
     const release = releaseRequested;
     const adopt = [...adoptRequested];
@@ -241,7 +244,9 @@ export function createBackups(deps: BackupsDeps) {
           sweep: !swept.has(folder),
           requireManifest: !isDefault && deps.readyFolder() === folder,
           releaseHeld: release && movesPaused === 0,
-          holdMoves: movesPaused > 0,
+          // Checked when the pass reaches its moves (a restore may start
+          // while it renders).
+          holdMoves: () => movesPaused > 0,
           adopt: movesPaused > 0 ? [] : adopt,
         },
       );
@@ -258,7 +263,10 @@ export function createBackups(deps: BackupsDeps) {
     )
       dirty = true;
     // Not done (failed, or held back for a restore): asked again next pass.
-    if ((!result.ok || movesPaused > 0) && mine === generation) {
+    if (
+      (!result.ok || movesPaused > 0 || pausedDuring) &&
+      mine === generation
+    ) {
       releaseRequested ||= release;
       for (const stem of adopt) adoptRequested.add(stem);
     }
@@ -451,6 +459,7 @@ export function createBackups(deps: BackupsDeps) {
      */
     async withMovesPaused<T>(work: () => Promise<T>): Promise<T> {
       movesPaused += 1;
+      pausedDuring = true;
       try {
         return await work();
       } finally {

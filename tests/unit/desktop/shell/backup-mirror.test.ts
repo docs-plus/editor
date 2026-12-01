@@ -774,6 +774,31 @@ describe("runMirror", () => {
     ).toEqual(["md", "tinydoc"]);
   });
 
+  test("a render the thread fails on still writes the images the document linked (#298 final recheck)", async () => {
+    const hex = "d".repeat(64);
+    const png = new Uint8Array([137, 80, 78, 71]);
+    let fail = false;
+    const deps = mirrorDeps({
+      render: async () => {
+        if (fail) throw new BackupWorkerError("crashed");
+        return { markdown: `![](asset:sha256-${hex})\n`, hexes: [hex] };
+      },
+      readAsset: async () => ({ bytes: png, mime: "image/png" }),
+    });
+    const id = importDoc("Pictures");
+    clock.advance(MIRROR_SETTLE_MS);
+    await runMirror(backupDir, docsOf(), deps);
+    // The image goes missing from the folder, then the next render fails.
+    rmSync(join(backupDir, "assets", `${hex}.png`));
+    fail = true;
+    const result = await runMirror(backupDir, docsOf(), deps, {
+      force: true,
+      rewrite: [id],
+    });
+    expect(result).toMatchObject({ ok: true, written: 1, markdownFailed: 1 });
+    expect(readdirSync(join(backupDir, "assets"))).toEqual([`${hex}.png`]);
+  });
+
   test("a pass stopped mid-document writes nothing for it (pending)", async () => {
     importDoc("Stopped");
     clock.advance(MIRROR_SETTLE_MS);
@@ -920,6 +945,30 @@ describe("runMirror", () => {
     clock.advance(DELETED_RETENTION_MS);
     await runMirror(backupDir, [{ ...doc, modifiedAt: 2 }], deps);
     expect(assetFiles()).toEqual([`${y}.png`]);
+  });
+
+  test("the manifest's size cap counts bytes, so CJK titles never make it unreadable (#298 final recheck)", () => {
+    const manifest = parseManifest(null);
+    manifest.library = "lib-a";
+    const hex = (n: number) => n.toString(16).padStart(64, "0");
+    // 20,000 documents with CJK titles and an image each: about 6.8 M
+    // characters but about 10 MB, over the 8 MiB a read accepts.
+    for (let i = 0; i < 20_000; i += 1) {
+      const id = `0f8fad5b-d9cb-469f-a165-${i.toString(16).padStart(12, "0")}`;
+      manifest.docs.set(id, {
+        stem: `${"文".repeat(78)}${i}-${id.slice(0, 8)}`,
+        modifiedAt: i,
+      });
+      manifest.docRefs.set(id, [hex(i)]);
+      manifest.assets.set(hex(i), `${hex(i)}.png`);
+    }
+    const json = serializeManifest(manifest);
+    expect(new TextEncoder().encode(json).byteLength).toBeLessThanOrEqual(
+      MAX_MANIFEST_BYTES,
+    );
+    const read = parseManifest(json);
+    expect(read.docs.size).toBe(20_000);
+    expect(read.imageTracking).toBe(false);
   });
 
   test("a manifest is compact, and drops image tracking rather than outgrow the read cap (#298 recheck)", () => {
@@ -1284,6 +1333,60 @@ describe("createBackups", () => {
     ours.adopt(before?.files ?? []);
     await ours.runNow();
     expect(await ours.foreignBackups()).toBeNull();
+  });
+
+  test("a pass already running when a restore starts moves nothing during it (#245 final recheck)", async () => {
+    importDoc("Keep");
+    const gone = importDoc("Gone");
+    let gate: (() => void) | null = null;
+    let entered: () => void = () => undefined;
+    const inRender = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let block = false;
+    const backups = createBackups({
+      call,
+      fs: nodeBackupFs,
+      render: async () => {
+        if (block) {
+          entered();
+          await new Promise<void>((resolve) => {
+            gate = resolve;
+          });
+        }
+        return { markdown: "# md\n", hexes: [] };
+      },
+      stopRender: () => undefined,
+      folder: () => backupDir,
+      isDefaultFolder: () => false,
+      libraryId: () => "lib-a",
+      readyFolder: () => null,
+      markReady: () => undefined,
+      now: () => clock.now,
+      log: () => undefined,
+      setTimer: () => () => undefined,
+    });
+    await backups.runNow();
+    const goneStem = mirrorStem("Gone", gone);
+    // A new document makes the next pass render; Gone is deleted forever.
+    importDoc("Fresh");
+    library.trashDoc(gone);
+    library.purgeDoc(gone);
+    block = true;
+    const running = backups.runNow();
+    await inRender;
+    let movedDuringRestore = true;
+    await backups.withMovesPaused(async () => {
+      (gate as (() => void) | null)?.();
+      await running;
+      movedDuringRestore = !readdirSync(backupDir).includes(
+        `${goneStem}.tinydoc`,
+      );
+    });
+    expect(movedDuringRestore).toBe(false);
+    // After the restore, the next pass moves it.
+    block = false;
+    expect(await backups.runNow()).toMatchObject({ moved: 1 });
   });
 
   test("a document deleted during a restore moves only after it (#245 recheck)", async () => {

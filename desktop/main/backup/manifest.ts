@@ -15,6 +15,9 @@ import { assetHexOf, isSafeName } from "./names";
 const HEX64 = /^[0-9a-f]{64}$/;
 /** A library id (`meta.library_id`), as the manifest records it. */
 const LIBRARY_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const encoder = new TextEncoder();
+/** A string's size in UTF-8 (what the file and the read cap count). */
+const utf8Bytes = (text: string) => encoder.encode(text).byteLength;
 /** `MAX_ASSET_HASHES`: more refs than a document may hold are cut. */
 const MAX_REFS_PER_STEM = 10_000;
 
@@ -130,7 +133,7 @@ const recordOf = (value: unknown): Record<string, unknown> =>
 /** Parses the file; anything unreadable reads as an empty manifest. */
 export function parseManifest(text: string | null): MirrorManifest {
   const manifest = emptyManifest();
-  if (text === null || text.length > MAX_MANIFEST_BYTES) return manifest;
+  if (text === null || utf8Bytes(text) > MAX_MANIFEST_BYTES) return manifest;
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -248,7 +251,9 @@ function manifestJson(manifest: MirrorManifest): string {
  */
 export function serializeManifest(manifest: MirrorManifest): string {
   const json = manifestJson(manifest);
-  if (json.length <= MAX_MANIFEST_WRITE_BYTES || !manifest.imageTracking)
+  // Bytes, not characters: a read is capped in bytes, and CJK titles take
+  // three bytes a character.
+  if (utf8Bytes(json) <= MAX_MANIFEST_WRITE_BYTES || !manifest.imageTracking)
     return json;
   manifest.imageTracking = false;
   manifest.assets.clear();
