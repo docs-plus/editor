@@ -16,6 +16,7 @@ import {
   takeDownShare,
 } from "../lib/sharing/share-admin";
 import {
+  BLOCKED_FOLDER,
   blockAssetEverywhere,
   copyShareAssetFiles,
   listShareAssets,
@@ -78,6 +79,15 @@ export function terminalSafe(text: string): string {
  */
 export function oneLine(text: string): string {
   return terminalSafe(text).replace(/\n/g, "\\n").replace(/\t/g, "\\t");
+}
+
+function blockedFileNote(result: {
+  fileDeleted: boolean;
+  copyError: string | null;
+}): string {
+  if (result.fileDeleted) return "its file was deleted";
+  if (result.copyError) return "its file stays until the evidence copy works";
+  return "no file was on disk";
 }
 
 const iso = (ms: number | null) => (ms ? new Date(ms).toISOString() : "-");
@@ -248,7 +258,11 @@ export function runShareAdmin(
         db,
         shareId,
         quarantineDir(baseDir, shareId),
-        { assetsDir, nowMs },
+        {
+          assetsDir,
+          blockedDir: path.join(quarantineRoot(baseDir), BLOCKED_FOLDER),
+          nowMs,
+        },
       );
       switch (result.kind) {
         case "restored":
@@ -357,11 +371,18 @@ export function runShareAdmin(
       logAbuseEvent("share_asset_blocked_by_operator", {
         hash: hex.slice(0, HASH_PREFIX),
         shares: result.shares,
+        evidence_copy_failed: result.copyError !== null,
       });
       print(
-        `Blocked. ${result.shares} share(s) now show it as removed; ${result.fileDeleted ? "its file was deleted" : "no file was on disk"}. Uploads of these bytes are refused (451).`,
+        `Blocked. ${result.shares} share(s) now show it as removed; ${blockedFileNote(result)}. Uploads of these bytes are refused (451).`,
       );
       if (result.evidence) print(`Evidence kept in ${result.evidence}`);
+      if (result.copyError) {
+        io.err(
+          `The evidence copy failed (${terminalSafe(result.copyError)}): the file is kept on disk but never served. Fix the quarantine folder and run block-asset again to finish.`,
+        );
+        return 1;
+      }
       return 0;
     }
     default:

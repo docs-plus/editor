@@ -241,7 +241,6 @@ function readPreservedSummary(
   }
 }
 
-/** The quarantine folder for one share (`end --preserve`, `restore`). */
 /**
  * The quarantine root, `<dirname DB_PATH>/quarantine/`: next to `assets/`,
  * never inside it, so the asset sweep never walks it.
@@ -250,6 +249,7 @@ export function quarantineRoot(baseDir: string): string {
   return path.join(baseDir, "quarantine");
 }
 
+/** The quarantine folder for one share (`end --preserve`, `restore`). */
 export function quarantineDir(baseDir: string, shareId: string): string {
   return path.join(quarantineRoot(baseDir), shareId);
 }
@@ -357,8 +357,14 @@ export function restoreShare(
   preserveDir: string,
   {
     assetsDir,
+    blockedDir,
     nowMs = Date.now(),
-  }: { assetsDir?: string; nowMs?: number } = {},
+  }: {
+    assetsDir?: string;
+    /** `block-asset`'s evidence folder, to rebuild a blocked image's row. */
+    blockedDir?: string;
+    nowMs?: number;
+  } = {},
 ): RestoreResult {
   const share = getShare(db, shareId);
   if (!share) return { kind: "missing" };
@@ -403,7 +409,9 @@ export function restoreShare(
     ).run(nowMs, state?.byteLength ?? 0, shareId);
   })();
   const assets = assetsDir
-    ? restoreShareAssets(db, shareId, preserveDir, assetsDir, nowMs)
+    ? restoreShareAssets(db, shareId, preserveDir, assetsDir, nowMs, {
+        blockedDir,
+      })
     : { linked: 0, blocked: 0, skipped: 0 };
   rmSync(preserveDir, { recursive: true, force: true });
   return {

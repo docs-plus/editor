@@ -12,6 +12,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -28,6 +29,7 @@ import {
 } from "@/lib/sharing/share-admin";
 import {
   assetFilePath,
+  blockAssetEverywhere,
   deleteUnlinkedAssets,
   restoreShareAssets,
 } from "@/lib/sharing/share-admin-assets";
@@ -213,21 +215,15 @@ describe("share-admin assets", () => {
       blocked: 0,
       skipped: 0,
     });
+    // A lying type and size: the bytes decide both; junk entries are skipped.
     writeFileSync(
       manifest,
       JSON.stringify([probe, null, 7, { hash: "../../x" }]),
     );
     expect(restoreShareAssets(db, shareId, preserveDir, assetsDir, 1)).toEqual({
-      linked: 0,
-      blocked: 0,
-      skipped: 4,
-    });
-    // A lying type and size: the bytes decide both.
-    writeFileSync(manifest, JSON.stringify([{ ...probe, mime: "image/png" }]));
-    expect(restoreShareAssets(db, shareId, preserveDir, assetsDir, 1)).toEqual({
       linked: 1,
       blocked: 0,
-      skipped: 0,
+      skipped: 3,
     });
     expect(
       db.prepare("SELECT mime, size FROM assets WHERE hash = ?").get(hex),
@@ -239,6 +235,122 @@ describe("share-admin assets", () => {
         )
         .get(shareId, hex),
     ).toEqual({ size: bytes.byteLength });
+  });
+});
+
+describe("restore and the bytes", () => {
+  function takeDown(shareId: string) {
+    const preserveDir = quarantineDir(baseDir, shareId);
+    takeDownShare(db, shareId, {
+      quarantineDir: preserveDir,
+      preserve: true,
+      assetsDir,
+    });
+    return preserveDir;
+  }
+
+  it("takes the type from the bytes, not the file name or the manifest", () => {
+    const { shareId } = seedShare(db);
+    const bytes = pngBytes(8, 8, 16, 51);
+    const hex = addAsset(shareId, bytes);
+    const preserveDir = takeDown(shareId);
+    db.prepare("DELETE FROM assets WHERE hash = ?").run(hex);
+    // PNG bytes planted under a .gif name, with a gif type in the manifest.
+    renameSync(
+      path.join(preserveDir, "assets", `${hex}.png`),
+      path.join(preserveDir, "assets", `${hex}.gif`),
+    );
+    writeFileSync(
+      path.join(preserveDir, "assets.json"),
+      JSON.stringify([
+        { hash: hex, mime: "image/gif", size: 1, uploaded_at: 5 },
+      ]),
+    );
+    expect(
+      restoreShareAssets(db, shareId, preserveDir, assetsDir, 1),
+    ).toMatchObject({ linked: 1 });
+    expect(
+      db.prepare("SELECT mime, size FROM assets WHERE hash = ?").get(hex),
+    ).toEqual({ mime: "image/png", size: bytes.byteLength });
+  });
+
+  it("rebuilds a blocked image's swept row from the block's evidence, without the file", () => {
+    const { shareId } = seedShare(db);
+    const bytes = pngBytes(8, 8, 16, 52);
+    const hex = addAsset(shareId, bytes);
+    // Blocked first, so the takedown's copy has no file for it.
+    expect(run("block-asset", hex, "--reason", "r1")).toBe(0);
+    const preserveDir = takeDown(shareId);
+    expect(existsSync(path.join(preserveDir, "assets", `${hex}.png`))).toBe(
+      false,
+    );
+    // The sweep dropped the unlinked row.
+    db.prepare("DELETE FROM assets WHERE hash = ?").run(hex);
+    expect(
+      restoreShareAssets(db, shareId, preserveDir, assetsDir, 1, {
+        blockedDir: path.join(quarantineRoot(baseDir), "blocked"),
+      }),
+    ).toEqual({ linked: 0, blocked: 1, skipped: 0 });
+    expect(
+      db.prepare("SELECT mime, size FROM assets WHERE hash = ?").get(hex),
+    ).toEqual({ mime: "image/png", size: bytes.byteLength });
+    expect(
+      db
+        .prepare(
+          "SELECT 1 AS linked FROM share_assets WHERE share_id = ? AND hash = ?",
+        )
+        .get(shareId, hex),
+    ).toEqual({ linked: 1 });
+    expect(existsSync(assetFilePath(assetsDir, hex))).toBe(false);
+  });
+
+  it("gives relinked rows a fresh grace (unlinked_at cleared)", () => {
+    db.exec("ALTER TABLE assets ADD COLUMN unlinked_at INTEGER");
+    const { shareId } = seedShare(db);
+    const kept = addAsset(shareId, pngBytes(8, 8, 16, 53));
+    const blocked = addAsset(shareId, pngBytes(9, 9, 16, 54));
+    expect(run("block-asset", blocked, "--reason", "r2")).toBe(0);
+    const preserveDir = takeDown(shareId);
+    db.prepare("UPDATE assets SET unlinked_at = 123").run();
+    expect(
+      restoreShareAssets(db, shareId, preserveDir, assetsDir, 1),
+    ).toMatchObject({ linked: 1, blocked: 1 });
+    for (const hash of [kept, blocked]) {
+      expect(
+        db.prepare("SELECT unlinked_at FROM assets WHERE hash = ?").get(hash),
+      ).toEqual({ unlinked_at: null });
+    }
+  });
+});
+
+describe("block-asset fails closed", () => {
+  it("keeps the block and the file when the evidence copy fails, and a re-run finishes", () => {
+    const { shareId } = seedShare(db);
+    const hex = addAsset(shareId, pngBytes(8, 8, 16, 55));
+    // A quarantine root that is a file: the copy can't be made.
+    const badRoot = path.join(baseDir, "not-a-folder");
+    writeFileSync(badRoot, "x");
+    const result = blockAssetEverywhere(
+      db,
+      hex,
+      "r",
+      { assetsDir, quarantineRoot: badRoot },
+      1,
+    );
+    expect(result).toMatchObject({ kind: "blocked", fileDeleted: false });
+    expect(result.kind === "blocked" && result.copyError).toBeTruthy();
+    expect(
+      db.prepare("SELECT 1 AS b FROM blocked_assets WHERE hash = ?").get(hex),
+    ).toEqual({ b: 1 });
+    expect(existsSync(assetFilePath(assetsDir, hex))).toBe(true);
+    // Through the CLI: it says so and exits 1, then a re-run finishes.
+    writeFileSync(quarantineRoot(baseDir), "x");
+    expect(run("block-asset", hex, "--reason", "r")).toBe(1);
+    expect(out.join("\n")).toContain("evidence copy failed");
+    expect(existsSync(assetFilePath(assetsDir, hex))).toBe(true);
+    rmSync(quarantineRoot(baseDir));
+    expect(run("block-asset", hex, "--reason", "r")).toBe(0);
+    expect(existsSync(assetFilePath(assetsDir, hex))).toBe(false);
   });
 });
 
@@ -284,6 +396,32 @@ describe("a takedown racing another share's upload", () => {
     });
     expect(deleted).toBe(1);
     expect(String(linkDuringDelete)).toContain("locked");
+  });
+
+  it("commits the block before touching the file, so a crash leaves it blocked", () => {
+    const shareId = seedShare(fileDb).shareId;
+    const hex = addAsset(shareId, pngBytes(8, 8, 16, 56), fileDb);
+    let seenByOther: unknown = "not called";
+    const result = blockAssetEverywhere(
+      fileDb,
+      hex,
+      "r",
+      {
+        assetsDir,
+        quarantineRoot: quarantineRoot(baseDir),
+        copyEvidence: () => {
+          // Another process sees the block already, then this one dies.
+          seenByOther = other
+            .prepare("SELECT 1 AS b FROM blocked_assets WHERE hash = ?")
+            .get(hex);
+          throw new Error("killed");
+        },
+      },
+      1,
+    );
+    expect(seenByOther).toEqual({ b: 1 });
+    expect(result).toMatchObject({ kind: "blocked", copyError: "killed" });
+    expect(existsSync(assetFilePath(assetsDir, hex))).toBe(true);
   });
 
   it("keeps the file when the other share linked it first", () => {
