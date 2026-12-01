@@ -18,7 +18,7 @@ import {
   docxDraft,
   MAX_DOCX_HTML_CHARS,
   MAX_DOCX_IMAGE_BYTES,
-  MAX_DOCX_IMAGE_READS,
+  MAX_DOCX_IMAGE_READ_BYTES,
   rewriteNotes,
 } from "@/lib/import/docx";
 import { finishDraft, OVER_BUDGET } from "@/lib/import/finish";
@@ -433,24 +433,52 @@ describe("Word images are read within the budget (review of #363)", () => {
     return zipSync(files, { level: 0 });
   }
 
-  test("one stored image referenced 400 times is read and posted once", async () => {
+  test("a logo referenced 400 times is posted once and every reference resolves", async () => {
+    const logo = new Uint8Array(64 * 1024);
+    logo.set(PNG_1PX);
+    const result = await docxDraft(
+      "Many.docx",
+      docxFixture({
+        body: Array.from({ length: 400 }, () => drawing("rIdImg")).join(""),
+        extra: { "word/media/pic.png": logo },
+      }),
+    );
+    if (!result.ok) throw new Error(result.failure);
+    // The fixture's own image and the 400 references are the same bytes.
+    expect(result.draft.images?.map((image) => image.byteLength)).toEqual([
+      64 * 1024,
+    ]);
+    const html = result.draft.html.join("");
+    const prefix = result.draft.imagePrefix as string;
+    expect(html.match(/<img /g)).toHaveLength(401);
+    expect(html.split(`${prefix}0"`).length - 1).toBe(401);
+    expect(html).not.toContain(`${prefix}${OVER_BUDGET}`);
+  });
+
+  test("reading stops at four times the budget, repeats included", async () => {
+    // A 1 MiB image referenced 400 times: 401 MiB to read. It is kept
+    // once, and references past 128 MiB read resolve as over the budget.
     const big = new Uint8Array(MiB);
     big.set(PNG_1PX);
     const result = await docxDraft(
-      "Many.docx",
+      "Huge.docx",
       docxFixture({
         body: Array.from({ length: 400 }, () => drawing("rIdImg")).join(""),
         extra: { "word/media/pic.png": big },
       }),
     );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    // The fixture's own image and the 400 references are the same bytes.
+    if (!result.ok) throw new Error(result.failure);
     expect(result.draft.images?.map((image) => image.byteLength)).toEqual([
       MiB,
     ]);
-    const refs = result.draft.html[0].match(/<img /g) ?? [];
-    expect(refs.length).toBe(401);
+    const html = result.draft.html.join("");
+    const prefix = result.draft.imagePrefix as string;
+    expect(html.split(`${prefix}0"`).length - 1).toBe(
+      MAX_DOCX_IMAGE_READ_BYTES / MiB,
+    );
+    expect(html.split(`${prefix}${OVER_BUDGET}"`).length - 1).toBe(
+      401 - MAX_DOCX_IMAGE_READ_BYTES / MiB,
+    );
   });
 
   test("distinct images past the budget are not read", async () => {
@@ -464,22 +492,7 @@ describe("Word images are read within the budget (review of #363)", () => {
       0,
     );
     expect(total).toBeLessThanOrEqual(MAX_DOCX_IMAGE_BYTES);
-    expect(result.draft.html[0]).toContain(
-      `${result.draft.imagePrefix}${OVER_BUDGET}`,
-    );
-  });
-
-  test("past the read count, references are not read", async () => {
-    const result = await docxDraft(
-      "Count.docx",
-      distinct(MAX_DOCX_IMAGE_READS + 20, 64),
-    );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect((result.draft.images ?? []).length).toBeLessThanOrEqual(
-      MAX_DOCX_IMAGE_READS,
-    );
-    expect(result.draft.html[0]).toContain(
+    expect(result.draft.html.join("")).toContain(
       `${result.draft.imagePrefix}${OVER_BUDGET}`,
     );
   });

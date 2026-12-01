@@ -60,15 +60,18 @@ export const DOCX_ZIP_LIMITS: ZipLimits = {
 export const MAX_DOCX_HTML_CHARS = MAX_DRAFT_HTML_CHARS;
 
 /**
- * Word images a document may read (review of #363): mammoth calls
- * `convertImage` once per reference and every `read()` is a fresh copy,
- * so one stored image referenced 400 times was 400 copies. Past
- * {@link MAX_DOCX_IMAGE_READS} reads, or once the distinct images read
- * reach the document's inline image budget (raw bytes), an image is no
- * longer read: its reference resolves as over the budget.
+ * Word images a document may read (reviews of #363). mammoth calls
+ * `convertImage` once per reference, one at a time, and every `read()` is
+ * a fresh copy, so one stored image referenced 400 times was 400 copies.
+ * Each read is hashed and dropped unless its bytes are new: repeats of
+ * known bytes always resolve to the one copy kept. Distinct images stop
+ * at the document's inline image budget ({@link MAX_DOCX_IMAGE_BYTES}),
+ * and reading stops once {@link MAX_DOCX_IMAGE_READ_BYTES} were read in
+ * all (repeats included); past either a reference resolves as over the
+ * budget. A logo of 64 KiB can be used about 2,000 times.
  */
-export const MAX_DOCX_IMAGE_READS = 200;
 export const MAX_DOCX_IMAGE_BYTES = MAX_INLINE_IMAGE_CHARS_PER_DOC;
+export const MAX_DOCX_IMAGE_READ_BYTES = 4 * MAX_DOCX_IMAGE_BYTES;
 
 /** The `src` words a Word image reference can be: an index, or over budget. */
 function imageWords(prefix: string) {
@@ -82,27 +85,26 @@ type MammothImageData = ArrayBuffer | Uint8Array;
 
 /**
  * mammoth's `convertImage` for one document: identical bytes share one
- * index (posted once), and nothing is read past the count or byte budget.
+ * index (posted once), within the distinct and read byte budgets.
  */
 function budgetedImages(
   words: ReturnType<typeof imageWords>,
   images: Uint8Array[],
 ) {
-  let reads = 0;
-  let bytes = 0;
+  let read = 0;
+  let kept = 0;
   const byHash = new Map<string, number>();
   return async (image: { read(): Promise<MammothImageData> }) => {
-    if (reads >= MAX_DOCX_IMAGE_READS || bytes >= MAX_DOCX_IMAGE_BYTES)
-      return { src: words.overBudget };
-    reads += 1;
+    if (read >= MAX_DOCX_IMAGE_READ_BYTES) return { src: words.overBudget };
     const raw = await image.read();
     const data = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+    read += data.byteLength;
     const hash = await sha256Hex(data);
     const known = byHash.get(hash);
     if (known !== undefined) return { src: words.image(known) };
-    if (bytes + data.byteLength > MAX_DOCX_IMAGE_BYTES)
+    if (kept + data.byteLength > MAX_DOCX_IMAGE_BYTES)
       return { src: words.overBudget };
-    bytes += data.byteLength;
+    kept += data.byteLength;
     // Its own buffer, so it can be transferred to the window, not copied.
     images.push(
       data.byteOffset === 0 && data.byteLength === data.buffer.byteLength
