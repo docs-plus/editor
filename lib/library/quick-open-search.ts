@@ -1,23 +1,25 @@
 /**
- * Quick Open matching (UX §4.3, search-linking §3.1–3.2, D24): metadata
- * only, never body text. Every query term must match the title or a folder
- * on the document's path; title matches rank first, word prefixes before
- * substrings, and ties go to the most recently opened. Tags join with
- * P2.7b/SR1, and operators (`tag:`, `in:`) with SR1.
+ * Quick Open matching (UX §4.3, search-linking §3.1–3.3, §8, D24): metadata
+ * only, never body text. Every query term must match the title, a tag or a
+ * folder on the document's path; title matches rank first, word prefixes
+ * before substrings, and ties go to the most recently opened. Operators
+ * (`tag:`, `in:`, `in:trash`; `lib/search/query.ts`) narrow the results;
+ * operators alone list the matches newest-modified first. Trash joins with
+ * `in:trash`, or when nothing else matches the words.
  */
 import { folderPath, indexFolders } from "@/lib/library/folder-rules";
 import { entryTitle, nameCollator } from "@/lib/library/tree-rows";
-import type { DocumentEntry, FolderEntry } from "@/lib/platform/document-index";
-import {
-  findTerm,
-  queryTerms,
-  sourceRanges,
-  type TermHit,
-} from "@/lib/search/match";
+import type {
+  DocumentEntry,
+  FolderEntry,
+  TagEntry,
+} from "@/lib/platform/document-index";
+import { findTerm, sourceRanges, type TermHit } from "@/lib/search/match";
 import {
   type NormalizedText,
   normalizeWithOffsets,
 } from "@/lib/search/normalize";
+import { compileQuery } from "@/lib/search/query";
 
 export type Range = [start: number, end: number];
 
@@ -33,30 +35,64 @@ export interface QuickOpenResult {
   readonly pathRanges: readonly (readonly Range[])[];
   /** A term matched only a folder name. */
   readonly matchedFolder: boolean;
+  /** The first tag a term matched, with the match, for the row. */
+  readonly tag: {
+    readonly name: string;
+    readonly ranges: readonly Range[];
+  } | null;
+  /** In the Trash: the row says so in the path column (§8). */
+  readonly inTrash: boolean;
   readonly openedAt: number;
+}
+
+export interface QuickOpenLibrary {
+  readonly items: readonly DocumentEntry[];
+  readonly folders: readonly FolderEntry[];
+  readonly tags?: readonly TagEntry[];
+  /** Documents in the Trash (`LibraryIndexSnapshot.trashed`). */
+  readonly trashed?: readonly DocumentEntry[];
 }
 
 interface Candidate extends QuickOpenResult {
   readonly tier: number;
+  readonly modifiedAt: number;
 }
 
 export const QUICK_OPEN_LIMIT = 50;
 export const QUICK_OPEN_RECENT = 8;
 
+// Entries and folders are replaced on every change: caches by object stay right.
+const normalizedText = new WeakMap<object, NormalizedText>();
+function normalizedOf(owner: object, text: string): NormalizedText {
+  let normalized = normalizedText.get(owner);
+  if (!normalized) {
+    normalized = normalizeWithOffsets(text);
+    normalizedText.set(owner, normalized);
+  }
+  return normalized;
+}
+
 function byRecency(a: QuickOpenResult, b: QuickOpenResult): number {
   return b.openedAt - a.openedAt || nameCollator.compare(a.title, b.title);
 }
 
+function byModified(a: Candidate, b: Candidate): number {
+  return b.modifiedAt - a.modifiedAt || nameCollator.compare(a.title, b.title);
+}
+
+/** The better of two hits: a word prefix beats a substring. */
+function better<T extends { hit: TermHit }>(found: T | null, next: T): T {
+  return !found || (next.hit.prefix && !found.hit.prefix) ? next : found;
+}
+
 export function searchDocuments(
-  library: {
-    readonly items: readonly DocumentEntry[];
-    readonly folders: readonly FolderEntry[];
-  },
+  library: QuickOpenLibrary,
   query: string,
   options: { limit?: number } = {},
 ): QuickOpenResult[] {
-  const terms = queryTerms(query);
+  const compiled = compileQuery(query);
   const folders = indexFolders(library.folders);
+  const tagsById = new Map((library.tags ?? []).map((tag) => [tag.id, tag]));
   const paths = new Map<string | null, FolderEntry[]>();
   const pathOf = (id: string | null) => {
     let path = paths.get(id);
@@ -66,81 +102,119 @@ export function searchDocuments(
     }
     return path;
   };
-  const folderText = new Map<string, NormalizedText>();
-  const normalizedName = (folder: FolderEntry) => {
-    let text = folderText.get(folder.id);
-    if (!text) {
-      text = normalizeWithOffsets(folder.name);
-      folderText.set(folder.id, text);
-    }
-    return text;
-  };
+  const tagsOf = (item: DocumentEntry) =>
+    (item.tagIds ?? [])
+      .map((id) => tagsById.get(id))
+      .filter((tag): tag is TagEntry => tag !== undefined);
 
-  if (terms.length === 0) {
-    return library.items
-      .filter((item) => item.openedAt !== undefined)
-      .map((item) => {
-        const path = pathOf(item.folderId ?? null);
-        return {
-          id: item.id,
-          title: entryTitle(item),
-          titleRanges: [],
-          path: path.map((folder) => folder.name),
-          pathRanges: path.map(() => []),
-          matchedFolder: false,
-          openedAt: item.openedAt ?? 0,
-        };
-      })
-      .sort(byRecency)
-      .slice(0, options.limit ?? QUICK_OPEN_RECENT);
-  }
-
-  const results: Candidate[] = [];
-  for (const item of library.items) {
-    const title = entryTitle(item);
-    const normalizedTitle = normalizeWithOffsets(title);
+  const match = (item: DocumentEntry, inTrash: boolean): Candidate | null => {
     const path = pathOf(item.folderId ?? null);
+    const tags = tagsOf(item);
+    if (
+      compiled.narrowed &&
+      !compiled.accepts(
+        tags.map((tag) => normalizedOf(tag, tag.name).text),
+        path.map((folder) => normalizedOf(folder, folder.name).text),
+      )
+    ) {
+      return null;
+    }
+    const title = entryTitle(item);
+    const normalizedTitle = normalizedOf(item, title);
     const titleHits: TermHit[] = [];
     const folderHits: TermHit[][] = path.map(() => []);
+    const tagHits = new Map<TagEntry, TermHit[]>();
     let tier = 0;
-    let matched = true;
-    for (const term of terms) {
+    for (const term of compiled.terms) {
       const inTitle = findTerm(term, normalizedTitle.text);
       if (inTitle) {
         titleHits.push(inTitle);
         tier = Math.max(tier, inTitle.prefix ? 0 : 1);
         continue;
       }
-      let found: { at: number; hit: TermHit } | null = null;
+      let inTag: { tag: TagEntry; hit: TermHit } | null = null;
+      for (const tag of tags) {
+        const hit = findTerm(term, normalizedOf(tag, tag.name).text);
+        if (hit) inTag = better(inTag, { tag, hit });
+      }
+      let inFolder: { at: number; hit: TermHit } | null = null;
       for (let at = 0; at < path.length; at++) {
-        const hit = findTerm(term, normalizedName(path[at]).text);
-        if (hit && (!found || (hit.prefix && !found.hit.prefix))) {
-          found = { at, hit };
-        }
+        const hit = findTerm(term, normalizedOf(path[at], path[at].name).text);
+        if (hit) inFolder = better(inFolder, { at, hit });
       }
-      if (!found) {
-        matched = false;
-        break;
+      // A tag wins a tie with a folder: it is the document's own.
+      if (inTag && (!inFolder || inTag.hit.prefix || !inFolder.hit.prefix)) {
+        tagHits.set(inTag.tag, [...(tagHits.get(inTag.tag) ?? []), inTag.hit]);
+        tier = Math.max(tier, inTag.hit.prefix ? 2 : 3);
+      } else if (inFolder) {
+        folderHits[inFolder.at].push(inFolder.hit);
+        tier = Math.max(tier, inFolder.hit.prefix ? 2 : 3);
+      } else {
+        return null;
       }
-      folderHits[found.at].push(found.hit);
-      tier = Math.max(tier, found.hit.prefix ? 2 : 3);
     }
-    if (!matched) continue;
-    results.push({
+    const [tagMatch] = tagHits;
+    return {
       id: item.id,
       title,
       titleRanges: sourceRanges(normalizedTitle, titleHits),
       path: path.map((folder) => folder.name),
       pathRanges: path.map((folder, at) =>
-        sourceRanges(normalizedName(folder), folderHits[at]),
+        sourceRanges(normalizedOf(folder, folder.name), folderHits[at]),
       ),
-      matchedFolder: tier >= 2,
+      matchedFolder: folderHits.some((hits) => hits.length > 0),
+      tag: tagMatch
+        ? {
+            name: tagMatch[0].name,
+            ranges: sourceRanges(
+              normalizedOf(tagMatch[0], tagMatch[0].name),
+              tagMatch[1],
+            ),
+          }
+        : null,
+      inTrash,
       openedAt: item.openedAt ?? 0,
+      modifiedAt: item.modifiedAt ?? item.createdAt,
       tier,
-    });
+    };
+  };
+
+  const collect = (items: readonly DocumentEntry[], inTrash: boolean) =>
+    items
+      .map((item) => match(item, inTrash))
+      .filter((result): result is Candidate => result !== null);
+
+  const onlyFilters = compiled.terms.length === 0;
+  if (onlyFilters && !compiled.narrowed && !compiled.includeTrash) {
+    return recent(library.items, collect, options.limit);
+  }
+
+  let results = collect(library.items, false);
+  if (compiled.includeTrash) {
+    results.push(...collect(library.trashed ?? [], true));
+  } else if (results.length === 0 && !onlyFilters) {
+    // A trashed document still shows when nothing else matches (§3.1).
+    results = collect(library.trashed ?? [], true);
   }
   return results
-    .sort((a, b) => a.tier - b.tier || byRecency(a, b))
+    .sort(
+      onlyFilters ? byModified : (a, b) => a.tier - b.tier || byRecency(a, b),
+    )
     .slice(0, options.limit ?? QUICK_OPEN_LIMIT)
-    .map(({ tier: _tier, ...result }) => result);
+    .map(({ tier: _tier, modifiedAt: _modifiedAt, ...result }) => result);
+}
+
+/** Empty query: the most recently opened. */
+function recent(
+  items: readonly DocumentEntry[],
+  collect: (items: readonly DocumentEntry[], inTrash: boolean) => Candidate[],
+  limit = QUICK_OPEN_RECENT,
+): QuickOpenResult[] {
+  return collect(
+    items.filter((item) => item.openedAt !== undefined),
+    false,
+  )
+    .sort(byRecency)
+    .slice(0, limit)
+    .map(({ tier: _tier, modifiedAt: _modifiedAt, ...result }) => result);
 }

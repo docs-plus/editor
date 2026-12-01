@@ -1,7 +1,13 @@
 import { describe, expect, it } from "bun:test";
 
 import { searchDocuments } from "@/lib/library/quick-open-search";
-import type { DocumentEntry, FolderEntry } from "@/lib/platform/document-index";
+import type {
+  DocumentEntry,
+  FolderEntry,
+  TagEntry,
+} from "@/lib/platform/document-index";
+
+import { budget } from "../../../helpers/time-budget";
 
 const folders: FolderEntry[] = [
   { id: "w", name: "Work", parentId: null, createdAt: 0 },
@@ -70,5 +76,101 @@ describe("searchDocuments (UX §4.3, D24)", () => {
       "untitled",
     );
     expect(result.map((r) => r.title)).toEqual(["Untitled"]);
+  });
+});
+
+describe("searchDocuments: tags, operators and Trash (search-linking §3.3, §8)", () => {
+  const tags: TagEntry[] = [
+    { id: "fin", name: "Finance", color: null },
+    { id: "two", name: "two words", color: null },
+  ];
+  const library = {
+    items: [
+      doc("plan", "Q4 plan", {
+        folderId: "q",
+        tagIds: ["fin"],
+        openedAt: 10,
+        modifiedAt: 100,
+      }),
+      doc("budget", "Budget", { tagIds: ["fin", "two"], modifiedAt: 300 }),
+      doc("menu", "Menu", { folderId: "w", modifiedAt: 200 }),
+    ],
+    folders,
+    tags,
+    trashed: [doc("gone", "Old plan", { tagIds: ["fin"], modifiedAt: 400 })],
+  };
+  const search = (query: string) => searchDocuments(library, query);
+  const found = (query: string) => search(query).map((result) => result.id);
+
+  it("matches tag names after titles, and shows the matching tag", () => {
+    expect(found("financ")).toEqual(["plan", "budget"]);
+    const [plan] = search("fin");
+    expect(plan.tag).toEqual({ name: "Finance", ranges: [[0, 3]] });
+    expect(plan.matchedFolder).toBe(false);
+    expect(search("plan")[0].tag).toBeNull();
+  });
+
+  it("narrows by tag: and in:", () => {
+    expect(found("tag:finance")).toEqual(["budget", "plan"]);
+    expect(found('tag:"two words"')).toEqual(["budget"]);
+    expect(found("tag:fin")).toEqual([]);
+    expect(found("in:work")).toEqual(["menu", "plan"]);
+    expect(found('in:"Work/Q4 Cafe" plan')).toEqual(["plan"]);
+    expect(found("tag:finance in:work")).toEqual(["plan"]);
+  });
+
+  it("lists operators alone newest-modified first (§8 Only filters)", () => {
+    expect(found("tag:finance")).toEqual(["budget", "plan"]);
+    expect(found("in:work")).toEqual(["menu", "plan"]);
+  });
+
+  it("joins Trash with in:trash, marking those rows", () => {
+    expect(found("in:trash plan")).toEqual(["plan", "gone"]);
+    expect(search("in:trash plan").map((result) => result.inTrash)).toEqual([
+      false,
+      true,
+    ]);
+    expect(found("in:trash tag:finance")).toEqual(["gone", "budget", "plan"]);
+  });
+
+  it("shows a trashed document only when nothing else matches", () => {
+    expect(found("old")).toEqual(["gone"]);
+    expect(search("old")[0].inTrash).toBe(true);
+    expect(found("plan")).toEqual(["plan"]);
+    // Operators alone never reach into the Trash.
+    expect(found("tag:two in:nowhere")).toEqual([]);
+  });
+
+  it("keeps the recent list for an empty query", () => {
+    expect(found("")).toEqual(["plan"]);
+  });
+});
+
+describe("searchDocuments speed (§3.5)", () => {
+  it("answers 10,000 documents within a keystroke", () => {
+    const many: DocumentEntry[] = [];
+    for (let n = 0; n < 10_000; n++) {
+      many.push(
+        doc(`d${n}`, `Report ${n} ${n % 7 === 0 ? "budget" : "notes"}`, {
+          folderId: n % 2 ? "q" : "w",
+          tagIds: n % 3 ? ["fin"] : [],
+          modifiedAt: n,
+        }),
+      );
+    }
+    const library = {
+      items: many,
+      folders,
+      tags: [{ id: "fin", name: "Finance", color: null }],
+    };
+    searchDocuments(library, "warm");
+    const times: number[] = [];
+    for (const query of ["bud", "budget rep", "tag:finance cafe", "zz"]) {
+      const start = performance.now();
+      searchDocuments(library, query);
+      times.push(performance.now() - start);
+    }
+    // §3.5: ≤ 16 ms per keystroke; the median, so one GC pause can't fail it.
+    expect(times.sort((a, b) => a - b)[1]).toBeLessThan(budget(16));
   });
 });
