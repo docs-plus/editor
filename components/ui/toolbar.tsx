@@ -348,7 +348,7 @@ const Toolbar = forwardRef<HTMLDivElement, ToolbarProps>(
       <div
         ref={composedRef}
         role="toolbar"
-        aria-label={t("core.ui.toolbar", "Formatting")}
+        aria-label={t("core.group.marks", "Formatting")}
         data-slot="toolbar"
         data-variant={variant}
         className={cn(
