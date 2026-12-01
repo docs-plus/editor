@@ -18,8 +18,11 @@ since the previous tag.
   scripts/brand-assets.ts` now also writes `desktop/build/resources/`:
   `icon.icns` (macOS, Apple's 824 px template, 32–1024 px), `icon.ico`
   (Windows, 14 frames from 16 to 256 px, hand-tuned at 16, 20 and 24) and
-  `icons/NxN.png` (Linux, 16–512 px), all from `lib/brand/mark.ts`, and
-  `--check` covers them.
+  `icons/NxN.png` (Linux, 16–512 px, plus a scalable `tinydocy.svg`
+  that the `.deb` installs), all from `lib/brand/mark.ts`. `--check`
+  covers them and also fails on a file in `brand/masters/` or
+  `desktop/build/resources/` that the script no longer writes (a write
+  run removes it).
 - **`.tinydoc` document icons:** a white page with a folded corner and the
   app mark (`lib/brand/document-icon.ts`), as `tinydoc.icns`,
   `tinydoc.ico` and hicolor mimetype icons. The `.deb` installs its own
