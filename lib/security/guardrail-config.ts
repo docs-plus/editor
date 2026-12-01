@@ -1,6 +1,7 @@
 /**
  * A whole number from env, or `fallback` when unset, below `min`, or not
- * written as plain digits. A suffix is refused, never cut off: `1G` would
+ * written as plain digits that fit exactly (up to 2^53 - 1). A suffix is
+ * refused, never cut off, and a huge value never rounded: `1G` would
  * otherwise read as 1 (a 1-byte disk floor turns the disk watch off), so
  * it logs one `env_int_invalid` line and keeps the default.
  */
@@ -11,7 +12,9 @@ export function parseEnvInt(
 ): number {
   const raw = value?.trim();
   if (!raw) return fallback;
-  if (!/^-?\d+$/.test(raw)) {
+  const parsed = /^-?\d+$/.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
+  // Not plain digits, or too large to hold exactly: refused, never rounded.
+  if (!Number.isSafeInteger(parsed)) {
     console.warn(
       JSON.stringify({
         type: "config",
@@ -26,8 +29,6 @@ export function parseEnvInt(
     );
     return fallback;
   }
-  const parsed = Number.parseInt(raw, 10);
-  if (!Number.isSafeInteger(parsed)) return fallback;
   if (parsed < min) return fallback;
   return parsed;
 }
