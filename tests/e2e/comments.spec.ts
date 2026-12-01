@@ -523,7 +523,9 @@ test.describe("comments UI: keyboard (§11.5)", () => {
       "Resolved.",
     );
     await expect(second).toHaveCount(0);
-    await first.focus();
+    // The resolved card left the list: focus moved to its neighbour, so
+    // the keys keep working.
+    await expect(first).toBeFocused();
     await page.keyboard.press("Enter");
     await expect
       .poll(() => page.evaluate(() => window.__tiptap_editor?.view.hasFocus()))
@@ -551,8 +553,52 @@ test.describe("comments UI: keyboard (§11.5)", () => {
     expect(await caretText(page, 11)).toBe("desktop app");
     await palette(page, "Hide Comments");
     await expect(page.locator(".comment-range")).toHaveCount(0);
-    await palette(page, "Hide Comments");
+    // Hidden, the palette offers Show Comments instead.
+    await page.keyboard.press("Alt+/");
+    await page.keyboard.type("Comments");
+    const options = page
+      .locator("[data-command-palette]")
+      .getByRole("option", { name: /^(Hide|Show) Comments/ });
+    await expect(options).toHaveCount(1);
+    await expect(options).toHaveAccessibleName(/^Show Comments/);
+    await options.click();
     await expect(page.locator(".comment-range")).toHaveCount(2);
+  });
+
+  test("card keys never act inside a field: e and r type in a reply", async ({
+    page,
+  }) => {
+    await openWithComments(page);
+    await addComment(page, "desktop app", "Keys");
+    await clickCard(page, "Keys");
+    const reply = card(page, "Keys").getByRole("textbox", { name: "Reply…" });
+    await reply.focus();
+    await page.keyboard.type("error");
+    await expect(reply).toHaveValue("error");
+    await expect(page.locator("[data-comment-pill]")).toHaveCount(0);
+    await expect(card(page, "Keys")).toBeVisible();
+  });
+
+  test("Delete by keyboard moves focus to the next card", async ({ page }) => {
+    await openWithComments(page);
+    await addComment(page, "desktop app", "Gone soon");
+    await addComment(page, "some words", "Stays");
+    await palette(page, "Comments");
+    const panel = page.locator(PANEL);
+    const gone = panel
+      .locator("[data-comment-card]")
+      .filter({ hasText: "Gone soon" });
+    const stays = panel
+      .locator("[data-comment-card]")
+      .filter({ hasText: "Stays" });
+    await gone.focus();
+    await page.keyboard.press("Delete");
+    await page
+      .getByRole("dialog", { name: "Delete this comment?" })
+      .getByRole("button", { name: "Delete" })
+      .click();
+    await expect(gone).toHaveCount(0);
+    await expect(stays).toBeFocused();
   });
 });
 
@@ -647,12 +693,16 @@ test.describe("comments UI: copy rows (§11.10)", () => {
       editor.commands.deleteRange({ from, to: from + 12 });
     });
     await palette(page, "Comments");
-    const thread = card(page, "Will detach");
+    // The panel's card: once re-attached the rail shows the thread too.
+    const thread = page
+      .locator(PANEL)
+      .locator("[data-comment-card]")
+      .filter({ hasText: "Will detach" });
     await expect(thread).toContainText("Detached", { timeout: 5_000 });
     await expect(thread).toContainText(
       "The text this comment was on was deleted or changed.",
     );
-    await clickCard(page, "Will detach");
+    await thread.getByText("Will detach", { exact: true }).click();
     const reattach = thread.getByRole("button", {
       name: "Re-attach to selection",
     });
