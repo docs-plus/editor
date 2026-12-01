@@ -53,6 +53,8 @@ export type ImportReport = {
   noteLinkExample: string | null;
   droppedProperties: number;
   droppedTags: number;
+  /** Word comments left out (§4.4). */
+  wordComments: number;
   /** Documents whose folders were deeper than the library allows. */
   mergedDocuments: number;
   imagesMissing: number;
@@ -80,6 +82,7 @@ export function emptyReport(label: string | null, total: number): ImportReport {
     noteLinkExample: null,
     droppedProperties: 0,
     droppedTags: 0,
+    wordComments: 0,
     mergedDocuments: 0,
     imagesMissing: 0,
     imagesFailed: 0,
@@ -160,6 +163,10 @@ export function reportLines(report: ImportReport): ReportLines {
         : `${report.noteLinks.toLocaleString("en-US")} links between notes were kept as text${like}.`,
     );
   }
+  if (report.wordComments > 0)
+    changed.push(
+      `${count(report.wordComments, "Word comment", "Word comments")} ${report.wordComments === 1 ? "wasn't" : "weren't"} imported.`,
+    );
   if (report.droppedProperties > 0)
     changed.push(
       report.droppedProperties === 1

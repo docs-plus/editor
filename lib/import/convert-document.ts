@@ -25,7 +25,11 @@ import {
 } from "@/lib/headless/markdown-import";
 
 import { DraftTooLargeError, handOffHtml } from "./html-handoff";
-import { MAX_DRAFT_JSON_CHARS } from "./manifest";
+import {
+  entryKindOf,
+  MAX_BYTES_BY_KIND,
+  MAX_DRAFT_JSON_CHARS,
+} from "./manifest";
 import { prepassMarkdown } from "./markdown-prepass";
 import {
   type ImportFailure,
@@ -46,10 +50,12 @@ export type DraftNotes = {
   droppedProperties: number;
   /** Tags over the length or count limit. */
   droppedTags: number;
+  /** Comments in a Word file, never imported (§4.4). */
+  wordComments: number;
 };
 
 export type DocumentDraft = {
-  kind: ImportKind;
+  kind: ImportKind | "docx";
   /** Title-first JSON; may hold pre-pass sentinels and HTML placeholders. */
   json: JSONContent;
   title: string;
@@ -74,6 +80,7 @@ const NO_NOTES: DraftNotes = {
   callouts: 0,
   droppedProperties: 0,
   droppedTags: 0,
+  wordComments: 0,
 };
 
 const SENTINEL_CHARS = /[\uE000-\uE005]/g;
@@ -202,6 +209,7 @@ function markdownDraft(text: string, name: string): DraftResult {
         callouts: prepass?.callouts ?? 0,
         droppedProperties: parsed.droppedProperties.length,
         droppedTags: parsed.droppedTags + dropped,
+        wordComments: 0,
       },
     },
   };
@@ -263,4 +271,19 @@ export function convertDocument(name: string, bytes: Uint8Array): DraftResult {
       failure: error instanceof DraftTooLargeError ? "too_large" : "corrupt",
     };
   }
+}
+
+/**
+ * {@link convertDocument}, plus Word `.docx` (IM3), which reads its zip
+ * and loads mammoth asynchronously. What the import worker runs.
+ */
+export async function convertDocumentAsync(
+  name: string,
+  bytes: Uint8Array,
+): Promise<DraftResult> {
+  if (entryKindOf(name) !== "docx") return convertDocument(name, bytes);
+  if (bytes.byteLength > MAX_BYTES_BY_KIND.docx)
+    return { ok: false, failure: "too_large" };
+  const { docxDraft } = await import("./docx");
+  return docxDraft(name, bytes);
 }

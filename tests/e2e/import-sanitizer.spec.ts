@@ -135,7 +135,7 @@ test("kept: formatting, web links, text-align and code languages; iframes become
   const blocks = JSON.parse(
     await run(
       "blocks",
-      '<h2>Title</h2><p><strong>b</strong> <mark>hl</mark> <a href="https://ok.example">ok</a> <a href="mailto:a@b.example">mail</a></p><ul><li>one</li></ul><table><tr><td>cell</td></tr></table>',
+      '<h2>Title</h2><p><strong>b</strong> <mark>hl</mark> <a href="https://ok.example">ok</a> <a href="mailto:a@b.example">mail</a></p><ul><li>one</li></ul><table><tr><td>cell</td></tr></table><p><img src="data:image/png;base64,iVBORw0KGgo="></p>',
     ),
   ) as { type: string }[];
   expect(blocks.map((block) => block.type)).toEqual([
@@ -143,7 +143,10 @@ test("kept: formatting, web links, text-align and code languages; iframes become
     "paragraph",
     "bulletList",
     "table",
+    "image",
   ]);
+  // Word's inline images survive the parse for the image pipeline.
+  expect(JSON.stringify(blocks.at(-1))).toContain("data:image/png;base64,");
   const text = JSON.stringify(blocks);
   expect(text).toContain("https://ok.example");
   expect(text).toContain("mailto:a@b.example");

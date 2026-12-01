@@ -143,6 +143,8 @@ export type PreflightOptions = {
   onScan?: (done: number, total: number) => void;
 };
 
+const DATA_IMAGE = /^data:image\/(png|jpeg|gif|webp);base64,/i;
+
 function aborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
 }
@@ -479,6 +481,7 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
       return resolved;
     };
     return async (src: string): Promise<ImageResolution> => {
+      if (DATA_IMAGE.test(src)) return fit(await prepareInline(src));
       const image = images.find(src, notePath);
       if (!image) return { ok: false, reason: "missing" };
       touched.add(image.index);
@@ -517,6 +520,18 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
     }
     for (const index of touched)
       if ((usesLeft.get(index) ?? 0) <= 0) imageCache.delete(index);
+  };
+
+  /** An inline image (Word's, or a data URL in Markdown), through the pipeline. */
+  const prepareInline = async (src: string): Promise<ImageResolution> => {
+    if (!options.prepareImage) return { ok: false, reason: "failed" };
+    try {
+      const base64 = src.slice(src.indexOf(",") + 1);
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      return { ok: true, src: await options.prepareImage(bytes, "image") };
+    } catch {
+      return { ok: false, reason: "failed" };
+    }
   };
 
   let done = 0;
@@ -601,6 +616,7 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
         report.noteLinkExample ??= draft.notes.noteLinkExample;
         report.droppedProperties += draft.notes.droppedProperties;
         report.droppedTags += draft.notes.droppedTags;
+        report.wordComments += draft.notes.wordComments;
         report.imagesMissing += finished.imagesMissing;
         report.imagesFailed += finished.imagesFailed;
         report.imagesOverBudget += finished.imagesOverBudget;

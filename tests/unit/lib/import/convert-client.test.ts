@@ -11,6 +11,8 @@ import * as Y from "yjs";
 import { type Converter, createConverter } from "@/lib/import/convert-client";
 import { MAX_MARKDOWN_FILE_BYTES } from "@/lib/import/single-file";
 
+import { docxFixture } from "../../../helpers/docx-fixture";
+
 const enc = (text: string) => new TextEncoder().encode(text);
 const spawn = () =>
   new Worker(
@@ -76,6 +78,18 @@ describe("the import worker", () => {
     Y.applyUpdate(doc, result.doc.state);
     expect(doc.getXmlFragment("default").toString()).toContain("body");
     doc.destroy();
+  });
+
+  test("a Word file converts in the worker, mammoth loaded there (IM3)", async () => {
+    converter = createConverter({ createWorker: spawn });
+    const result = await converter.convertDocument(
+      "Report.docx",
+      docxFixture(),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.draft.title).toBe("Quarterly report");
+    expect(result.draft.notes.wordComments).toBe(1);
   });
 
   test("the bytes are transferred to the worker, not copied", async () => {
