@@ -25,6 +25,7 @@ import { getHeadlessSchema } from "@/lib/headless/headless-schema";
 import { FinishError } from "./finish";
 import { MAX_HTML_FRAGMENT_DEPTH, MAX_HTML_PARSED_ITEMS } from "./manifest";
 import { HIGHLIGHT_CLOSE, HIGHLIGHT_OPEN } from "./markdown-prepass";
+import { randomToken } from "./random-token";
 
 const ALLOWED_TAGS = [
   "p",
@@ -198,6 +199,32 @@ export function htmlToBlocks(html: string): JSONContent[] {
     mark.after(HIGHLIGHT_CLOSE);
     mark.replaceWith(...mark.childNodes);
   }
+  // The image node parses only https sources (a paste must not inline
+  // data or point at local files); an import keeps raster data URLs and
+  // relative paths for the image pipeline, so they cross the parse under
+  // a placeholder on a reserved domain (never fetched) and come back in
+  // the JSON.
+  const inline: string[] = [];
+  // Random per call, so no source can name another image's address.
+  const prefix = `https://${randomToken()}.invalid/`;
+  for (const image of container.querySelectorAll("img")) {
+    // Images are blocks in the schema; one inside a paragraph (as Word's
+    // are) would be dropped by the parse, so it moves out: in place of a
+    // paragraph it is alone in, else after it.
+    const parent = image.parentElement;
+    // A top-level image's parent is the fragment (no parentElement).
+    if (parent && /^(P|SPAN)$/.test(parent.tagName)) {
+      const holder = image.closest("p") ?? parent;
+      const alone = (holder.textContent ?? "").trim() === "";
+      if (alone && holder.querySelectorAll("img").length === 1)
+        holder.replaceWith(image);
+      else holder.after(image);
+    }
+    const src = image.getAttribute("src") ?? "";
+    if (src === "" || /^https:/i.test(src)) continue;
+    image.setAttribute("src", `${prefix}${inline.length}`);
+    inline.push(src);
+  }
   unwrapRepeatedMarks(container);
   // Tiptap reads each cell's width from its table's `<colgroup>` with a
   // query over the whole table (quadratic: a 512 KiB table took 4.5 s).
@@ -229,7 +256,30 @@ export function htmlToBlocks(html: string): JSONContent[] {
   });
   flush();
   if (cells.length > 0) for (const block of blocks) clearWidths(block);
-  return blocks;
+  return inline.length
+    ? blocks.map((block) => restoreInline(block, inline, prefix))
+    : blocks;
+}
+
+function restoreInline(
+  node: JSONContent,
+  inline: readonly string[],
+  /** RFC 2606's `.invalid`: never resolves, and is replaced before storing. */
+  prefix: string,
+): JSONContent {
+  const src = node.attrs?.src;
+  if (typeof src === "string" && src.startsWith(prefix)) {
+    const original = inline[Number(src.slice(prefix.length))] ?? "";
+    return { ...node, attrs: { ...node.attrs, src: original } };
+  }
+  return node.content
+    ? {
+        ...node,
+        content: node.content.map((child) =>
+          restoreInline(child, inline, prefix),
+        ),
+      }
+    : node;
 }
 
 /**

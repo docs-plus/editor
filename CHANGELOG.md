@@ -9,6 +9,33 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop IM3: Word `.docx` import
+
+#### Added
+
+- **Word `.docx` import on desktop** (onboarding design §4.4, PR IM3),
+  through the import engine. The title, headings, lists, tables, links,
+  images and footnotes come through; Word comments don't, and the report
+  counts them.
+  - The file is read by the hostile zip reader (2,000 entries, 256 MiB
+    inflated, ratio 200× over 1 MiB). mammoth 1.13 then converts a
+    stored zip rebuilt from the checked entries, never the file itself,
+    in the killable import worker (20 s, 50 MiB per file) with external
+    file access off.
+  - mammoth's HTML (at most 2 M characters) goes through the import
+    sanitiser on the renderer, split between its top-level elements into
+    fragments the window parses in one short task each; one element too
+    large for that (a table of about 3,000 rows) makes the file too large.
+    Word's images travel beside it as bytes and go through the image
+    pipeline: each distinct image once and every repeat of it resolved, at
+    most 32 MB of distinct image bytes and 128 MB read per document.
+  - The zip reader now refuses a second end record inside the archive
+    comment and a central directory with bytes past its entries.
+  - mammoth is a lazy chunk the worker loads only for a `.docx`: 378 KB,
+    113 KB gzipped. It is not in the editor, main or first-load bundles.
+- HTML in imports keeps its images: raster `data:` sources and relative
+  paths cross the schema parse and are resolved like Markdown images.
+
 ### Desktop IM1: the import engine
 
 #### Added

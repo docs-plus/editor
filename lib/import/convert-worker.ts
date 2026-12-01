@@ -11,7 +11,7 @@ import type {
   ConvertWorkerReply,
   ConvertWorkerRequest,
 } from "@/lib/import/convert-client";
-import { convertDocument } from "@/lib/import/convert-document";
+import { convertDocumentAsync } from "@/lib/import/convert-document";
 import { encodeDraftJson } from "@/lib/import/encode-draft";
 import { convertImportFile } from "@/lib/import/single-file";
 
@@ -19,11 +19,11 @@ const scope = globalThis as unknown as {
   postMessage(message: ConvertWorkerReply, transfer?: Transferable[]): void;
   addEventListener(
     type: "message",
-    listener: (event: MessageEvent<ConvertWorkerRequest>) => void,
+    listener: (event: MessageEvent<ConvertWorkerRequest>) => unknown,
   ): void;
 };
 
-scope.addEventListener("message", ({ data }) => {
+scope.addEventListener("message", async ({ data }) => {
   if (data.mode === "encode") {
     let encoded: Extract<ConvertWorkerReply, { encoded: unknown }>["encoded"];
     try {
@@ -40,11 +40,17 @@ scope.addEventListener("message", ({ data }) => {
   if (data.mode === "draft") {
     let draft: Extract<ConvertWorkerReply, { draft: unknown }>["draft"];
     try {
-      draft = convertDocument(data.name, data.bytes);
+      draft = await convertDocumentAsync(data.name, data.bytes);
     } catch {
       draft = { ok: false, failure: "corrupt" };
     }
-    scope.postMessage({ id: data.id, draft });
+    // A Word file's images move to the window (transferred, not copied).
+    scope.postMessage(
+      { id: data.id, draft },
+      draft.ok
+        ? (draft.draft.images ?? []).map((image) => image.buffer as ArrayBuffer)
+        : [],
+    );
     return;
   }
   let result: Extract<ConvertWorkerReply, { result: unknown }>["result"];

@@ -20,6 +20,7 @@ import {
   test,
 } from "@playwright/test";
 
+import { docxFixture } from "../helpers/docx-fixture";
 import { firstPage, type Launched, launch, ROOT } from "./helpers";
 
 type Bridge = {
@@ -258,4 +259,41 @@ test("Cancel stops the import; Move Them to Trash and Undo", async () => {
   await expect
     .poll(async () => (await stored(page)).length, { timeout: 15_000 })
     .toBe(before + imported);
+});
+
+test("a Word file: title, heading, table, footnote and image; its comment is counted (IM3)", async () => {
+  current = await launch();
+  const { app } = current;
+  const page = await firstPage(app);
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await expect(files(page)).toBeVisible({ timeout: 60_000 });
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  const dir = mkdtempSync(join(tmpdir(), "tinydocy-im3-"));
+  const path = join(dir, "Report.docx");
+  writeFileSync(path, docxFixture({ link: "javascript:alert(1)" }));
+  await stubOpen(app, [path]);
+  await importButton(page).click();
+
+  const report = page.getByTestId("import-report");
+  await expect(report).toBeVisible({ timeout: 30_000 });
+  await expect(report).toContainText("Imported 1 of 1 file.");
+  await expect(report).toContainText("1 Word comment wasn't imported.");
+  await shots(page, "import-docx-report");
+  await report.getByRole("button", { name: "OK" }).click();
+
+  const editor = page.locator(EDITOR).first();
+  await expect(editor.locator("h1").first()).toHaveText("Quarterly report", {
+    timeout: 15_000,
+  });
+  await expect(editor.locator("h1").nth(1)).toHaveText("Goals");
+  await expect(editor.locator("strong").first()).toHaveText("Bold");
+  await expect(editor.locator("sup")).toHaveText("1");
+  await expect(editor.locator("table td").first()).toHaveText("A1");
+  await expect(editor.locator("img")).toHaveCount(1);
+  await expect(editor.locator("h2")).toHaveText("Notes");
+  await expect(editor).toContainText("The footnote text.");
+  // mammoth's javascript: link is text only after the sanitiser.
+  await expect(editor).toContainText("the link");
+  await expect(editor.locator('a[href^="javascript"]')).toHaveCount(0);
+  await expect(editor).not.toContainText("A comment");
 });

@@ -45,8 +45,8 @@ function whenListed(index: LibraryIndex, ids: readonly string[]) {
   });
 }
 
-/** Word import (IM3) is off in this build. */
-export const DOCX_IMPORT = false;
+/** Word `.docx` import (IM3), the first import format to cut (D30). */
+export const DOCX_IMPORT = true;
 
 export function DesktopImport({
   job,

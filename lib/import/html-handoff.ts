@@ -287,6 +287,69 @@ export function fragmentTooLarge(html: string): boolean {
   );
 }
 
+/**
+ * Well-formed HTML (mammoth's: every element closed, no raw `<` in text)
+ * split at its top-level elements, each with the text before it.
+ */
+function topLevelPieces(html: string): string[] {
+  const pieces: string[] = [];
+  let depth = 0;
+  let start = 0;
+  let i = html.indexOf("<");
+  while (i !== -1) {
+    const next = html.charCodeAt(i + 1);
+    let end: number;
+    if (next === 47) {
+      end = html.indexOf(">", i);
+      if (end === -1) break;
+      depth = Math.max(0, depth - 1);
+    } else if (isLetter(next)) {
+      const name = tagName(html, i + 1);
+      [, end] = scanStartTag(html, i + 2);
+      if (!VOID.has(name) && html.charCodeAt(end - 1) !== 47) depth += 1;
+    } else {
+      i = html.indexOf("<", i + 1);
+      continue;
+    }
+    if (depth === 0) {
+      pieces.push(html.slice(start, end + 1));
+      start = end + 1;
+    }
+    i = html.indexOf("<", end + 1);
+  }
+  if (start < html.length) pieces.push(html.slice(start));
+  return pieces;
+}
+
+/**
+ * Well-formed HTML as fragments the window's thread may each parse in one
+ * task: top-level elements in order, neighbours joined while they stay
+ * within the `MAX_HTML_FRAGMENT_*` caps. Null when one element alone is
+ * past them (the file is too large).
+ */
+export function packFragments(html: string): string[] | null {
+  const fragments: string[] = [];
+  let current = "";
+  let items = 0;
+  for (const piece of topLevelPieces(html)) {
+    if (fragmentTooLarge(piece)) return null;
+    const cost = fragmentCost(piece).items;
+    if (
+      current &&
+      (current.length + piece.length > MAX_HTML_FRAGMENT_CHARS ||
+        items + cost > MAX_HTML_FRAGMENT_ITEMS)
+    ) {
+      fragments.push(current);
+      current = "";
+      items = 0;
+    }
+    current += piece;
+    items += cost;
+  }
+  if (current.trim()) fragments.push(current);
+  return fragments;
+}
+
 /** The placeholder paragraph for fragment `i`. */
 export function htmlPlaceholder(i: number): string {
   return `${HTML_OPEN}${i}${HTML_CLOSE}`;

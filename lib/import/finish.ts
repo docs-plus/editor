@@ -3,7 +3,8 @@
  * §4.6): the part of conversion that needs a DOM or the import set.
  *
  * 1. HTML placeholders become sanitised schema blocks (`htmlToBlocks`).
- * 2. Images: `https` and raster `data:` sources stay; a relative path or
+ * 2. Images: `https` sources stay; a raster `data:` source (Word's
+ *    images, or inline in Markdown) goes through the image pipeline; a relative path or
  *    an `![[embed]]` is resolved inside the import set (`resolveImage`),
  *    run through the image pipeline and stored inline as a raster data
  *    URL (the library moves it to the image store when the document is
@@ -47,6 +48,8 @@ export type FinishDeps = {
   htmlToBlocks?: (html: string) => JSONContent[];
   /** A stored source for an image reference, relative to the note. */
   resolveImage?: (src: string) => Promise<ImageResolution>;
+  /** An image that travelled as bytes (a Word file's), through the pipeline. */
+  prepareImageBytes?: (bytes: Uint8Array) => Promise<ImageResolution>;
   /**
    * The last step, finished JSON to a state: the import worker's
    * `encodeDocument` in the app (never the window's thread); in-thread
@@ -69,7 +72,7 @@ export class FinishError extends Error {
 }
 
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
-const KEPT_IMAGE = /^(https:|data:image\/(png|jpeg|gif|webp);base64,)/i;
+const DATA_IMAGE = /^data:image\/(png|jpeg|gif|webp);base64,/i;
 
 /** An image source the engine resolves inside the import set. */
 export function isLocalImageSource(src: string): boolean {
@@ -162,7 +165,10 @@ async function resolveImages(
   if (node.type === "image") {
     const src =
       typeof node.attrs?.src === "string" ? node.attrs.src.trim() : "";
-    if (KEPT_IMAGE.test(src) || !isLocalImageSource(src)) return node;
+    // Remote images stay as they are (never fetched); inline ones and
+    // ones in the import set go through the image pipeline.
+    if (!DATA_IMAGE.test(src) && !isLocalImageSource(src)) return node;
+    if (DATA_IMAGE.test(src) && !resolve) return node;
     const resolved = resolve
       ? await resolve(src)
       : ({ ok: false, reason: "missing" } as const);
@@ -178,6 +184,34 @@ async function resolveImages(
   return { ...node, content };
 }
 
+/** A Word image reference past its document's read budget (`docx.ts`). */
+export const OVER_BUDGET = "over-budget";
+
+/**
+ * How the draft's image sources resolve: its own images (bytes beside the
+ * HTML, named by its random prefix) first, then the import set.
+ */
+function resolverFor(
+  draft: DocumentDraft,
+  deps: FinishDeps,
+): FinishDeps["resolveImage"] {
+  const { images, imagePrefix } = draft;
+  if (!imagePrefix) return deps.resolveImage;
+  return async (src) => {
+    if (!src.startsWith(imagePrefix))
+      return deps.resolveImage
+        ? deps.resolveImage(src)
+        : { ok: false, reason: "missing" };
+    const word = src.slice(imagePrefix.length);
+    if (word === OVER_BUDGET) return { ok: false, reason: "over_budget" };
+    const bytes = images?.[Number(word)];
+    if (!bytes) return { ok: false, reason: "missing" };
+    return deps.prepareImageBytes
+      ? deps.prepareImageBytes(bytes)
+      : { ok: false, reason: "failed" };
+  };
+}
+
 /** The draft as a stored document. Throws when it doesn't fit the schema. */
 export async function finishDraft(
   draft: DocumentDraft,
@@ -185,7 +219,7 @@ export async function finishDraft(
 ): Promise<FinishedDocument> {
   const counts = { missing: 0, failed: 0, over_budget: 0 };
   let json = await spliceHtml(draft.json, draft.html, deps.htmlToBlocks);
-  json = await resolveImages(json, deps.resolveImage, counts);
+  json = await resolveImages(json, resolverFor(draft, deps), counts);
   const encode =
     deps.encode ??
     (async (doc: JSONContent, title: string) => encodeDraftJson(doc, title));
