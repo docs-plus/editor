@@ -16,7 +16,10 @@
  * (`canManageAll`), as for delete, so a restore can't undo a moderation
  * delete or an operator's takedown. On a live share, at most the server's
  * per-minute numbers come back in one restore (`SERVER_RATES`), newest
- * threads first.
+ * threads first; a thread longer than what's left comes back in part
+ * (its opening message and newest replies). Comments this connection
+ * posted in the same minute still count on the server, so a share can
+ * pause briefly on `comment_rate` and recover; the copy says "a minute".
  */
 import type * as Y from "yjs";
 
@@ -27,7 +30,7 @@ import {
   SERVER_RATES,
 } from "@/lib/comments/limits";
 import { countComments, overCap } from "@/lib/comments/measure";
-import { parseKey, threadKey } from "@/lib/comments/model";
+import { messageKey, parseKey, threadKey } from "@/lib/comments/model";
 
 /** Anything shaped like a comments `Y.Map`. */
 export interface KeyedMap {
@@ -44,6 +47,8 @@ export interface BringBackPlan {
   others: number;
   /** Threads left out on a live share past the server's rates. */
   overRate: number;
+  /** Long threads brought back in part (the rest on a later restore). */
+  partial: number;
 }
 
 type Head = { c?: unknown; au?: { id?: unknown } };
@@ -84,22 +89,40 @@ export function planBringBack(
   let threads = 0;
   let messages = 0;
   let overRate = 0;
-  for (const [, entries] of allowed) {
-    const newThreads = entries.filter(([k]) => k.startsWith("t:")).length;
-    const newMessages = entries.filter(([k]) => k.startsWith("m:")).length;
-    if (
-      who.live &&
-      (threads + newThreads > SERVER_RATES.threads ||
-        messages + newMessages > SERVER_RATES.messages)
-    ) {
+  let partial = 0;
+  for (const [tid, entries] of allowed) {
+    const parts = entries.filter(([k]) => !k.startsWith("m:"));
+    const msgs = entries.filter(([k]) => k.startsWith("m:"));
+    const newThreads = parts.filter(([k]) => k.startsWith("t:")).length;
+    const room = SERVER_RATES.messages - messages;
+    const fits = threads + newThreads <= SERVER_RATES.threads;
+    if (!who.live || (fits && msgs.length <= room)) {
+      threads += newThreads;
+      messages += msgs.length;
+      for (const [key, value] of entries) keys.set(key, value);
+      continue;
+    }
+    if (!fits || room < 1) {
       overRate++;
       continue;
     }
+    // A thread longer than what's left: its opening message and the newest
+    // replies now, the rest on a later restore (the head will be there).
+    const opening = messageKey(tid, tid);
+    const byNewest = msgs
+      .filter(([k]) => k !== opening)
+      .sort(
+        ([, a], [, b]) =>
+          Number((b as Head).c ?? 0) - Number((a as Head).c ?? 0),
+      );
+    const first = msgs.filter(([k]) => k === opening);
+    const taken = [...first, ...byNewest].slice(0, room);
     threads += newThreads;
-    messages += newMessages;
-    for (const [key, value] of entries) keys.set(key, value);
+    messages += taken.length;
+    partial++;
+    for (const [key, value] of [...parts, ...taken]) keys.set(key, value);
   }
-  return { keys, others, overRate };
+  return { keys, others, overRate, partial };
 }
 
 /**

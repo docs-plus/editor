@@ -62,7 +62,10 @@ afterEach(() => {
 async function render(
   withComment: boolean,
   who: { myId?: string; manageAll?: boolean } = {},
+  /** Who asks when Restore is pressed, if it changed since the preview. */
+  later?: { myId?: string; manageAll?: boolean },
 ) {
+  let asked = 0;
   const versions: DocVersions = {
     list: async () => [version],
     read: async () => versionState(withComment),
@@ -78,12 +81,15 @@ async function render(
         title: "Plan",
         onClose: () => {},
         onRestore: (_v, _json, comments) => restored.push(comments),
-        commentsNow: async () => ({
-          comments: new Map(),
-          myId: who.myId ?? author.id,
-          manageAll: who.manageAll ?? false,
-          live: false,
-        }),
+        commentsNow: async () => {
+          const now = asked++ > 0 && later ? later : who;
+          return {
+            comments: new Map(),
+            myId: now.myId ?? author.id,
+            manageAll: now.manageAll ?? false,
+            live: false,
+          };
+        },
       }),
     );
   });
@@ -129,6 +135,20 @@ describe("Version History: bring back deleted comments", () => {
     document.body.innerHTML = "";
     await render(true, { myId: "Z".repeat(22), manageAll: true });
     expect(option()?.textContent).toBe("Also bring back deleted comments (1)");
+  });
+
+  it("plans again when Restore is pressed (#372 re-review)", async () => {
+    // Allowed at preview (the sharer), not any more at Restore.
+    const restored = await render(
+      true,
+      { myId: "Z".repeat(22), manageAll: true },
+      { myId: "Z".repeat(22), manageAll: false },
+    );
+    await act(async () => option()?.querySelector("input")?.click());
+    await act(async () => restoreButton()?.click());
+    for (let i = 0; i < 5; i++)
+      await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    expect(restored[0]?.size ?? 0).toBe(0);
   });
 
   it("isn't offered when nothing is missing", async () => {

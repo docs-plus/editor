@@ -158,6 +158,31 @@ describe("who may bring back what (§7.4, #372 review)", () => {
     expect(heads).toContain(`t:${tid(SERVER_RATES.threads + 2)}`);
   });
 
+  it("brings back a thread longer than a minute's worth in part, opening first", () => {
+    const missing = new Map<string, unknown>();
+    const c = Date.UTC(2026, 10, 1);
+    missing.set(`t:${tid(1)}`, head(ME, c));
+    missing.set(messageKey(tid(1), tid(1)), message(ME, c));
+    for (let i = 0; i < SERVER_RATES.messages + 5; i++)
+      missing.set(messageKey(tid(1), tid(100 + i)), message(ME, c + 1 + i));
+    const live = planBringBack(missing, new Map(), {
+      myId: ME,
+      manageAll: true,
+      live: true,
+    });
+    expect(live.partial).toBe(1);
+    expect(live.overRate).toBe(0);
+    const messages = [...live.keys.keys()].filter((k) => k.startsWith("m:"));
+    expect(messages).toHaveLength(SERVER_RATES.messages);
+    expect(live.keys.has(`t:${tid(1)}`)).toBe(true);
+    expect(live.keys.has(messageKey(tid(1), tid(1)))).toBe(true);
+    // The newest replies, not the oldest.
+    expect(
+      live.keys.has(messageKey(tid(1), tid(100 + SERVER_RATES.messages + 4))),
+    ).toBe(true);
+    expect(live.keys.has(messageKey(tid(1), tid(100)))).toBe(false);
+  });
+
   it("drops a reply whose head went away since the plan", () => {
     const map = new Y.Doc().getMap("comments");
     const missing = new Map<string, unknown>([
