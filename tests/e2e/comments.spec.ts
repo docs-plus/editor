@@ -303,6 +303,126 @@ test.describe("comments UI: the rail (wide window)", () => {
   });
 });
 
+test.describe("comments UI: filters, count, Hide Comments, reading mode", () => {
+  test.use({ viewport: { width: 1680, height: 900 } });
+
+  test("the count button opens the panel; Open and Resolved tabs; sort", async ({
+    page,
+  }) => {
+    await openWithComments(page);
+    const count = page.locator("[data-comments-count]");
+    // No open threads: no button.
+    await expect(count).toHaveCount(0);
+    await addComment(page, "desktop app", "Older thread");
+    await addComment(page, "some words", "Newer thread");
+    await expect(count).toHaveAccessibleName("Comments (2)");
+    await count.click();
+    const panel = page.locator(PANEL);
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole("tab", { name: "Open (2)" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    // Document order, then Newest after a reply to the older thread.
+    const firstCard = panel.locator("[data-comment-card]").first();
+    await expect(firstCard).toContainText("Older thread");
+    await panel.getByLabel("Sort").selectOption("newest");
+    await expect(firstCard).toContainText("Newer thread");
+    await clickCard(page, "Older thread");
+    const reply = panel
+      .locator("[data-comment-card]")
+      .filter({ hasText: "Older thread" })
+      .getByRole("textbox", { name: "Reply…" });
+    await reply.fill("Bumped");
+    await reply.press("ControlOrMeta+Enter");
+    await expect(firstCard).toContainText("Older thread");
+    await panel.getByLabel("Sort").selectOption("document");
+
+    // Resolve moves a thread to Resolved, with who and when; Reopen undoes.
+    await expect(
+      panel.getByRole("tab", { name: "Resolved (0)" }),
+    ).toBeVisible();
+    await panel.getByRole("tab", { name: "Resolved (0)" }).click();
+    await expect(panel).toContainText("No resolved comments.");
+    await panel.getByRole("tab", { name: "Open (2)" }).click();
+    await panel
+      .locator("[data-comment-card]")
+      .filter({ hasText: "Newer thread" })
+      .getByRole("button", { name: "Resolve" })
+      .click();
+    await expect(count).toHaveAccessibleName("Comments (1)");
+    await panel.getByRole("tab", { name: "Resolved (1)" }).click();
+    const resolved = panel.locator("[data-comment-card]");
+    await expect(resolved).toHaveCount(1);
+    await expect(resolved).toContainText(/Resolved by .+ · /);
+    await resolved.getByRole("button", { name: "Reopen" }).click();
+    await expect(panel).toContainText("No resolved comments.");
+    await expect(count).toHaveAccessibleName("Comments (2)");
+  });
+
+  test("Hide Comments hides the rail and highlights for this window only", async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    const docId = `comments-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    await openWithComments(page, DOC, docId);
+    await addComment(page, "desktop app", "Hide me");
+    await page.locator("[data-comments-count]").click();
+    const hide = page.locator(`${PANEL} [data-comments-hide]`);
+    await expect(hide).toHaveText("Hide Comments");
+    await hide.click();
+    await expect(hide).toHaveText("Show Comments");
+    await expect(hide).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".comment-range")).toHaveCount(0);
+    await expect(page.locator(RAIL)).toHaveCount(0);
+    // The panel still lists the thread, and the count still shows.
+    await expect(card(page, "Hide me")).toBeVisible();
+    await expect(page.locator("[data-comments-count]")).toBeVisible();
+
+    // Remembered for this tab across a reload…
+    await page.reload();
+    await page.locator('.document-editor-wrapper[data-comments="on"]').waitFor({
+      state: "attached",
+    });
+    await expect(page.locator("[data-comments-count]")).toBeVisible();
+    await expect(page.locator(".comment-range")).toHaveCount(0);
+    // …but another window still shows them.
+    const other = await browser.newContext({
+      viewport: { width: 1680, height: 900 },
+    });
+    const peer = await other.newPage();
+    await openWithComments(peer, null, docId);
+    await expect(peer.locator(".comment-range")).toHaveText("desktop app");
+    await other.close();
+  });
+
+  test("reading mode blocks text edits but allows comments", async ({
+    page,
+  }) => {
+    await openWithComments(page);
+    await page.waitForFunction(() => window.__tinydocyPrefs !== undefined);
+    await page.evaluate(() => window.__tinydocyPrefs?.setReadingMode(true));
+    await expect(page.locator(".tiptap.ProseMirror")).toHaveAttribute(
+      "contenteditable",
+      "false",
+    );
+    await selectText(page, "desktop app");
+    // Reading mode hides the row and the bubble: the palette's Comment.
+    await paletteComment(page);
+    const field = page.getByRole("textbox", { name: "Add a comment…" });
+    await expect(field).toBeFocused();
+    await field.fill("Noted while reading");
+    await field.press("ControlOrMeta+Enter");
+    await expect(card(page, "Noted while reading")).toBeVisible();
+    await expect(page.locator(".comment-range")).toHaveText("desktop app");
+    // The text itself is untouched.
+    await expect(page.locator(".tiptap.ProseMirror p").first()).toHaveText(
+      "The desktop app keeps every document on this computer.",
+    );
+  });
+});
+
 test.describe("comments UI: markers and the panel", () => {
   // The docked outline leaves less than 280 px right of the page.
   test.use({ viewport: { width: 1100, height: 800 } });
@@ -422,6 +542,41 @@ test.describe("comments UI: design screenshots", () => {
       await expect(page.locator(PANEL)).toBeVisible();
       await settle(page);
       await page.screenshot({ path: `${SCREENS}/phone-sheet-${theme}.png` });
+    });
+
+    test(`count, tabs, Resolved and hidden (${theme})`, async ({ page }) => {
+      test.setTimeout(120_000);
+      const dir = "docs/design/feat-comments-rail-and-panel";
+      await setTheme(page, theme);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await openWithComments(page);
+      await addComment(page, "desktop app", "Is this true on Windows too?");
+      await addComment(page, "some words", "Which words?");
+      await addComment(page, "Third paragraph", "Shorten this.");
+      // At 1440 px with the outline docked the drafts open in the panel,
+      // which stays open after posting.
+      const panel = page.locator(PANEL);
+      if (!(await panel.isVisible())) {
+        await page.locator("[data-comments-count]").click();
+      }
+      await panel
+        .locator("[data-comment-card]")
+        .filter({ hasText: "Shorten this." })
+        .getByRole("button", { name: "Resolve" })
+        .click();
+      await settle(page);
+      await page.screenshot({ path: `${dir}/panel-open-tab-${theme}.png` });
+      await panel.getByRole("tab", { name: /Resolved/ }).click();
+      await settle(page);
+      await page.screenshot({ path: `${dir}/panel-resolved-tab-${theme}.png` });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await settle(page);
+      await page.screenshot({ path: `${dir}/phone-resolved-tab-${theme}.png` });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await panel.locator("[data-comments-hide]").click();
+      await panel.getByRole("button", { name: "Close comments" }).click();
+      await settle(page);
+      await page.screenshot({ path: `${dir}/hidden-${theme}.png` });
     });
   }
 });

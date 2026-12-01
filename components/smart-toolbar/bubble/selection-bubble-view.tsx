@@ -77,12 +77,7 @@ function CommentSlot({ editor }: { editor: Editor }) {
   const store = getEditorContextStore(editor);
   const offered = useSyncExternalStore(
     store.subscribe,
-    () => {
-      const action = editorActions.get(COMMENT_ID);
-      return (
-        action !== undefined && action.offered?.(store.getContext()) !== false
-      );
-    },
+    () => commentOffered(editor),
     () => false,
   );
   if (!offered) return null;
@@ -91,6 +86,15 @@ function CommentSlot({ editor }: { editor: Editor }) {
       <ToolbarSeparator />
       <ActionButton id={COMMENT_ID} editor={editor} variant="bubble" />
     </>
+  );
+}
+
+/** `comment.add` is registered and offered in this editor's context. */
+function commentOffered(editor: Editor): boolean {
+  const action = editorActions.get(COMMENT_ID);
+  return (
+    action !== undefined &&
+    action.offered?.(getEditorContextStore(editor).getContext()) !== false
   );
 }
 
@@ -219,6 +223,8 @@ export function SelectionBubbleView(props: SelectionBubbleViewProps) {
  */
 function BubbleView({ editor, scrollTarget }: SelectionBubbleViewProps) {
   const [shown, setShown] = useState(false);
+  /** Shown in a read-only editor that takes comments: 💬 alone (P5). */
+  const [commentOnly, setCommentOnly] = useState(false);
   // This chunk is client-only: creating the root at first render is safe.
   const [root] = useState(createBubbleRoot);
   const controllerRef = useRef<BubbleController | null>(null);
@@ -315,7 +321,10 @@ function BubbleView({ editor, scrollTarget }: SelectionBubbleViewProps) {
     const controller = createBubbleController(editor, scrollTarget, {
       root,
       keyboardSettleMs: KEYBOARD_SETTLE_MS,
-      shouldShow: () => shouldShowBubble(view, root, suppressedRef.current),
+      shouldShow: () =>
+        shouldShowBubble(view, root, suppressedRef.current, () =>
+          commentOffered(editor),
+        ),
       getReferenceRect: (side) =>
         bubbleReferenceRect(
           view,
@@ -325,6 +334,7 @@ function BubbleView({ editor, scrollTarget }: SelectionBubbleViewProps) {
         ),
       onShow: () => {
         window.clearTimeout(closeTimerRef.current);
+        setCommentOnly(!editor.isEditable);
         root.dataset.state = "open";
         root.dataset.placement = placementRef.current;
         setPlacement(placementRef.current);
@@ -355,6 +365,17 @@ function BubbleView({ editor, scrollTarget }: SelectionBubbleViewProps) {
       if (controllerRef.current === controller) controllerRef.current = null;
     };
   }, [editor, scrollTarget, root, syncVisibility, focusPending]);
+
+  // Reading mode toggled while shown: switch between the full bubble and
+  // the comment-only one (the controller hides it when neither applies).
+  useEffect(() => {
+    if (!shown || editor.isDestroyed) return;
+    const sync = () => setCommentOnly(!editor.isEditable);
+    editor.on("update", sync);
+    return () => {
+      editor.off("update", sync);
+    };
+  }, [shown, editor]);
 
   /**
    * Alt+F10 with a selection the bubble has not shown yet (its delay, or a
@@ -526,7 +547,19 @@ function BubbleView({ editor, scrollTarget }: SelectionBubbleViewProps) {
   }, [editor, startClose]);
 
   return createPortal(
-    shown ? (
+    shown && commentOnly ? (
+      // Reading mode with comments (spec §7.2, P5): 💬 alone, same rules.
+      <Toolbar
+        variant="floating"
+        aria-label="Comment"
+        className="st-bubble-panel"
+        data-comment-only=""
+        onEscape={onEscape}
+        onMouseDown={keepEditorFocus}
+      >
+        <ActionButton id={COMMENT_ID} editor={editor} variant="bubble" />
+      </Toolbar>
+    ) : shown ? (
       <Toolbar
         variant="floating"
         aria-label="Selection formatting"

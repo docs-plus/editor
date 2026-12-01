@@ -151,6 +151,7 @@ export function CommentsMount({
         role: comments.role,
         readOnlyReason,
         identity: IDENTITY,
+        mac: isMac(),
       } satisfies CommentsLayerProps)}
     />
   ) : null;
