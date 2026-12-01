@@ -26,6 +26,12 @@ since the previous tag.
     keep its storage again and says so when the browser agrees.
   - **Another app's browser** (Instagram, Facebook, the Google app, …): a
     banner says documents may not stay, with Copy link.
+- **My documents installs as its own app:** the library links its own
+  manifest (`/library.webmanifest`: "My documents", id `/library`, started
+  and scoped where the library is served), so Install and Add to Home
+  Screen never name or open the sandbox, whose id stays `/`.
+- **Chrome, Firefox and Edge on iOS** see their own name in the install
+  and storage copy instead of Safari's.
 - **Phone storage copy:** the storage card names Safari and the iPhone or
   iPad, or "this app" in the Home Screen app (without the deletion
   sentence until the M18 device check confirms it). Can't save adds "Stay
