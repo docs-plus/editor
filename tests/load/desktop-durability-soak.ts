@@ -1081,7 +1081,7 @@ async function caseT24(): Promise<CaseResult> {
   if (!result) failures.push(`no result: ${run.stderr.slice(0, 500)}`);
   else {
     // The 1→2 rebuild runs first; the open then finishes at this build's
-    // format (later plain steps, such as format 3's Live tables).
+    // format (later plain steps: format 3's Live tables, format 4's share_blobs).
     if (result.formatVersion !== FORMAT_VERSION || result.readOnly)
       failures.push(`ended at v${result.formatVersion} ${result.readOnly}`);
     if (result.foreignKeys !== 1)

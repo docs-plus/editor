@@ -31,6 +31,7 @@ import { checkpointTruncate, type SqliteDriver } from "./driver";
 import { StorageError } from "./errors";
 import { FORMAT_2_STEP } from "./format-2";
 import { FORMAT_3_STEP } from "./format-3";
+import { FORMAT_4_STEP } from "./format-4";
 import type { StorageHost } from "./host";
 import { readMeta, scalar, transaction, writeMeta } from "./sql";
 
@@ -56,6 +57,7 @@ export type FormatStep = {
 export const FORMAT_STEPS: readonly FormatStep[] = [
   FORMAT_2_STEP,
   FORMAT_3_STEP,
+  FORMAT_4_STEP,
 ];
 
 export type RunOptions = {

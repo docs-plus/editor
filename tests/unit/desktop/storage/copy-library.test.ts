@@ -333,9 +333,10 @@ describe("the copy contract (offline revision §3.4)", () => {
     expect(copy.rows).toEqual(live.rows);
     expect(copy.fks).toEqual(live.fks);
     expect(copy.fkCheck).toEqual([]);
+    // Format 2's three, plus format 4's `share_blobs_follow_remotes`.
     expect(
       copy.rows.filter((r) => (r as { type: string }).type === "trigger"),
-    ).toHaveLength(3);
+    ).toHaveLength(4);
   });
 
   test("a table missing from the copy order fails the copy", async () => {
