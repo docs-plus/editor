@@ -19,6 +19,7 @@ import {
 } from "@/lib/editor-actions/key-combo";
 import { runAction } from "@/lib/editor-actions/registry";
 import type { IconComponent, KeyCombo } from "@/lib/editor-actions/types";
+import { actionLabel, reasonText } from "@/lib/i18n/registry-labels";
 import { TrashIcon } from "@/lib/icons";
 import { isMac } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -168,7 +169,8 @@ export function ActionMenuItem({
   const reasonId = useId();
   const action = editorActions.get(id);
   if (!action || !view) return null;
-  const reason = view.enabled === true ? undefined : view.enabled.reason;
+  const reason =
+    view.enabled === true ? undefined : reasonText(view.enabled.reason);
   const Icon = action.icon ?? MENU_ICONS[id];
   const mac = isMac();
   const common = {
@@ -189,7 +191,7 @@ export function ActionMenuItem({
           label wraps beside its icon instead of dropping below it (the
           item wraps, for the reason line). */}
       <span dir="auto" className="min-w-0 flex-1">
-        {label ?? action.label}
+        {label ?? actionLabel(action)}
       </span>
       <Shortcut combo={action.shortcut} mac={mac} />
       <Reason id={reasonId} reason={reason} indent={Icon !== undefined} />
@@ -239,7 +241,8 @@ export function ActionRadioItem({
   const reasonId = useId();
   const action = editorActions.get(id);
   if (!action || !view) return null;
-  const reason = view.enabled === true ? undefined : view.enabled.reason;
+  const reason =
+    view.enabled === true ? undefined : reasonText(view.enabled.reason);
   const Icon = decorated ? action.icon : undefined;
   const shortcut = decorated ? action.shortcut : undefined;
   const mac = isMac();
@@ -260,7 +263,7 @@ export function ActionRadioItem({
       }}
     >
       {Icon ? <Icon aria-hidden="true" /> : null}
-      <span dir="auto">{label ?? action.label}</span>
+      <span dir="auto">{label ?? actionLabel(action)}</span>
       <Shortcut combo={shortcut} mac={mac} className="order-1 ms-0" />
       <Reason id={reasonId} reason={reason} indent={Icon !== undefined} />
     </DropdownMenuRadioItem>

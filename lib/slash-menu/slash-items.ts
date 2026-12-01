@@ -16,6 +16,13 @@ import type {
   IconComponent,
 } from "@/lib/editor-actions/types";
 import {
+  actionKeywords,
+  actionLabel,
+  optionLabel,
+  reasonText,
+} from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
+import {
   ArrowRightLeftIcon,
   BrainIcon,
   ChartPieIcon,
@@ -85,10 +92,18 @@ const TEMPLATE_ICON: Readonly<Record<string, IconComponent>> = {
 };
 
 /** Outside the submenu, a bare "Sequence" or "State" says too little. */
-const TEMPLATE_LABEL: Readonly<Record<string, string>> = {
-  sequence: "Sequence diagram",
-  state: "State diagram",
-};
+function templateLabel(id: string, name: string): string {
+  if (id === "sequence") return t("menus.slash.sequence", "Sequence diagram");
+  if (id === "state") return t("menus.slash.state", "State diagram");
+  return name;
+}
+
+/**
+ * The English words a translated row still matches (spec §3.3): none in
+ * English, so its matching stays as it was.
+ */
+const english = (shown: string, source: string) =>
+  shown === source ? [] : [source];
 
 const DIAGRAM_KEYWORDS = ["diagram", "mermaid", "chart"];
 
@@ -105,11 +120,16 @@ function actionItem(
   section: SlashSection,
   extra?: Partial<SlashItem>,
 ): SlashItem {
+  const label = actionLabel(action);
   return {
     key: action.id,
     actionId: action.id,
-    label: action.label,
-    keywords: [...(action.keywords ?? []), ...aliases(action)],
+    label,
+    keywords: [
+      ...actionKeywords(action),
+      ...aliases(action),
+      ...english(label, action.label),
+    ],
     hint: action.markdownHint?.trim() || undefined,
     icon:
       action.icon ?? (action.id === "style.paragraph" ? TypeIcon : undefined),
@@ -123,16 +143,22 @@ function templateItem(
   option: ActionOption<unknown>,
 ): SlashItem {
   const id = String(option.value);
+  const name = optionLabel(action, option);
   return {
     key: `${action.id}:${id}`,
     actionId: action.id,
     arg: option.value,
-    label: TEMPLATE_LABEL[id] ?? option.label,
+    label: templateLabel(id, name),
     // All five tie on "/dia"; the last used one leads.
-    name: option.label,
+    name,
     lead: Boolean(option.note) || undefined,
-    keywords: [...(option.keywords ?? []), ...DIAGRAM_KEYWORDS],
-    note: option.note,
+    keywords: [
+      ...(option.keywords ?? []),
+      ...DIAGRAM_KEYWORDS,
+      ...english(name, option.label),
+    ],
+    // The registry's only note: the last used template.
+    note: option.note ? t("menus.slash.lastUsed", "Last used") : undefined,
     icon: TEMPLATE_ICON[id],
     section: "Diagrams",
   };
@@ -218,7 +244,7 @@ export function buildSlashItems(
 ): SlashItem[] {
   const reason = (action: AnyAction) => {
     const enabled = availability(action, ctx);
-    return enabled === true ? undefined : enabled.reason;
+    return enabled === true ? undefined : reasonText(enabled.reason);
   };
   const template = actions.find((action) => action.id === "template.mermaid");
   const templates =
@@ -329,5 +355,10 @@ export function slashEmptyNote(
   const [best] = query.trim()
     ? matchSlashItems(items, query, { hidden: true })
     : [];
-  return best ? `${best.label}: ${best.reason}` : "No matching blocks";
+  return best
+    ? t("menus.slash.refused", "{label}: {reason}", {
+        label: best.label,
+        reason: best.reason ?? "",
+      })
+    : t("menus.slash.none", "No matching blocks");
 }

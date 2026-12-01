@@ -18,7 +18,70 @@ import { captureSurfaces, openStringsDoc } from "./helpers/ui-strings";
  * `t()`, each with the strings that rightly stay as they are. The sweep
  * adds a surface when its folder joins `MIGRATED_PATHS`.
  */
-const SWEPT: Record<string, readonly RegExp[]> = {};
+const SWEPT: Record<string, readonly RegExp[]> = toolbarSurfaces();
+
+/**
+ * The surfaces `components/smart-toolbar` draws (L2a): the row's menus and
+ * popovers at both widths, the palette, the "/" menu and the bubble. Not
+ * the list menu (`tiptap-ui`: list-0) nor ⋯ › Page width (its names are
+ * `lib/prefs`'s: more-0>0).
+ */
+function toolbarSurfaces(): Record<string, readonly RegExp[]> {
+  /**
+   * Shortcut hints and key names, as keyboards print them (languages
+   * design §3.5): "⌘⇧E", "Ctrl+Shift+E", "⇧Tab", "Tab".
+   */
+  const shortcut =
+    /^(?:[⌘⌥⇧⌃]|(?:Ctrl|Alt|Shift)\+)*(?:\S|Tab|Enter|Space|Backspace)$/;
+  /** The "A" that samples a colour or a saved format in its chip. */
+  const glyph = /^A$/;
+  /** The Insert menu's "/" aliases ("/table"): typed syntax. */
+  const alias = /^\/[a-z]+$/;
+  const both: Record<string, readonly RegExp[]> = {
+    "style-0": [shortcut],
+    "style-0>0": [shortcut],
+    "insert-0": [alias],
+    "insert-0>0": [alias],
+    "more-0": [shortcut],
+    "more-0>1": [shortcut],
+    "more-0>2": [shortcut],
+  };
+  const wide: Record<string, readonly RegExp[]> = {
+    "color-0": [glyph],
+    "color-0>0": [glyph],
+    "color-0>1": [glyph],
+    "color-1": [glyph],
+    "color-1>0": [glyph],
+    "color-1>1": [glyph],
+    "paragraph-0": [shortcut],
+  };
+  const narrow: Record<string, readonly RegExp[]> = {
+    "view-0": [],
+    "size-0": [],
+    "marks-0": [shortcut],
+    "color-2": [glyph],
+    "color-2>0": [glyph],
+    "color-2>1": [glyph],
+    "paragraph-1": [shortcut],
+  };
+  const prefixed = (
+    prefix: string,
+    surfaces: Record<string, readonly RegExp[]>,
+  ) =>
+    Object.fromEntries(
+      Object.entries(surfaces).map(([name, allowed]) => [
+        `${prefix}:${name}`,
+        allowed,
+      ]),
+    );
+  return {
+    ...prefixed("wide", { ...both, ...wide }),
+    ...prefixed("narrow", { ...both, ...narrow }),
+    palette: [shortcut, glyph],
+    slash: [/^esc$/],
+    bubble: [],
+  };
+}
 
 const htmlLangDir = (page: Page) =>
   page.evaluate(() => [

@@ -231,8 +231,19 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   the lazy menu, word count and action-body chunks, whose content hashes
  *   changed (398,371 → 398,385 B on `feat/lk4-links-to-this`, +20,483 →
  *   +20,497 B).
+ * - L2a toolbar strings (languages L2): 2,038 B, of which L1a's 400 B
+ *   line pays for `t-core`, the registry lookups (`actionLabel`,
+ *   `reasonText`, `optionLabel`, `registeredLabel`) and their render
+ *   sites, and 1,638 B over the line is added here: 62 `core` messages
+ *   (key and English at each call; where the English already ships as
+ *   registry data the boundary reads it instead) and the getters that
+ *   translate the row's tables at render. About 650 B of it is a Turbopack
+ *   chunk boundary: a shared chunk joins the group here and leaves it
+ *   again with L2b (−931 B there), so the whole sweep is +797 B. Clean
+ *   builds +20,483 B (feat/l2-foundation) → +22,521 B (feat/l2-toolbar).
+ *   5,722 + 1,638 = 7,360.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 10_664;
+export const EDITOR_CHUNK_LEDGER_BYTES = 12_302;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

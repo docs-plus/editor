@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { getSlashState } from "@/extensions/slash-trigger/slash-trigger";
+import { t } from "@/lib/i18n/t-core";
 import { PlusIcon } from "@/lib/icons";
 
 /*
@@ -264,9 +265,9 @@ export function EmptyLinePlus({
       ref={button}
       type="button"
       data-empty-line-plus=""
-      aria-label="Insert block"
+      aria-label={t("menus.plus.label", "Insert block")}
       aria-haspopup="listbox"
-      title="Insert block · or type /"
+      title={t("menus.plus.title", "Insert block · or type /")}
       tabIndex={-1}
       className="absolute z-20 flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
       style={{ display: "none" }}

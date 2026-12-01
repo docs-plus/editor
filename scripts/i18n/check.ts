@@ -50,9 +50,9 @@ import {
 } from "@/scripts/i18n/catalog";
 import {
   type ExtractableAction,
+  extractionInputs,
   extractMessages,
   loadersSource,
-  registryActions,
 } from "@/scripts/i18n/extract";
 import {
   formatFinding,
@@ -103,16 +103,19 @@ export function checkCatalogs(
   root: string,
   {
     actions,
+    boundary,
     migrated = MIGRATED_PATHS,
   }: {
     actions: readonly CheckableAction[];
+    /** Render-boundary messages (`extract.ts`'s `boundaryMessages`). */
+    boundary?: Readonly<Record<string, string>>;
     /** Paths whose interface text must be in `t()` (default: the sweep's). */
     migrated?: readonly string[];
   },
 ): CheckResult {
   const errors: string[] = [];
   const warnings: string[] = [];
-  const extraction = extractMessages(root, { actions });
+  const extraction = extractMessages(root, { actions, boundary });
   errors.push(...extraction.errors);
   const enDir = `${LOCALES_DIR}/${SOURCE_LOCALE_DIR}`;
   const rerun = "run `bun run i18n:extract`";
@@ -264,9 +267,7 @@ export function checkCatalogs(
 
 if (import.meta.main) {
   const root = join(import.meta.dir, "..", "..");
-  const { errors, warnings } = checkCatalogs(root, {
-    actions: await registryActions(),
-  });
+  const { errors, warnings } = checkCatalogs(root, await extractionInputs());
   if (warnings.length) console.warn(warnings.join("\n"));
   if (errors.length) {
     console.error(errors.join("\n"));

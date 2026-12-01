@@ -9,7 +9,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu-trigger";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
+import { editorActions } from "@/lib/editor-actions";
+import { TEXT_STYLE_LABELS } from "@/lib/editor-actions/core/blocks";
 import { READ_ONLY_REASON } from "@/lib/editor-actions/types";
+import { actionLabel, reasonText } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import { ChevronDownIcon } from "@/lib/icons";
 
 import {
@@ -20,6 +24,21 @@ import {
 } from "../lazy-menu";
 
 const Content = menuBody((bodies) => bodies.ToolbarMenuContent);
+
+/**
+ * A text style's name from the registry's English value ("Heading 2",
+ * "Text", "Title", "Mixed"): its style action's label, translated.
+ */
+export function styleName(value: string): string {
+  if (value === TEXT_STYLE_LABELS.title) return t("core.style.title", "Title");
+  if (value === TEXT_STYLE_LABELS.mixed) return t("core.style.mixed", "Mixed");
+  const action = editorActions.get(
+    value === TEXT_STYLE_LABELS.paragraph
+      ? "style.paragraph"
+      : `style.heading${value.slice("Heading ".length)}`,
+  );
+  return action?.label === value ? actionLabel(action) : value;
+}
 
 /** The editor from props, else from `EditorContext`. */
 export function useSurfaceEditor(provided?: Editor | null): Editor | null {
@@ -114,7 +133,7 @@ export function ToolbarMenu({
             size="sm"
             className={triggerClassName}
             disabled={readOnly}
-            disabledReason={readOnly ? READ_ONLY_REASON : undefined}
+            disabledReason={readOnly ? reasonText(READ_ONLY_REASON) : undefined}
             onPointerEnter={prefetchMenuBodies}
             onFocus={prefetchMenuBodies}
           />

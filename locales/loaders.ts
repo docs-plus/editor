@@ -11,5 +11,12 @@ export const CATALOG_LOADERS: Record<
 > = {
   en: {
     actions: () => import("./en/actions.json"),
+    colour: () => import("./en/colour.json"),
+    core: () => import("./en/core.json"),
+    insert: () => import("./en/insert.json"),
+    menus: () => import("./en/menus.json"),
+    palette: () => import("./en/palette.json"),
+    reasons: () => import("./en/reasons.json"),
+    slash: () => import("./en/slash.json"),
   },
 };

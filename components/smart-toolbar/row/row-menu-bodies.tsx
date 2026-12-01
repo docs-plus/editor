@@ -24,6 +24,8 @@ import { editorActions } from "@/lib/editor-actions";
 // keeping the block-move engine out of the editor chunk.
 import { prefetchDownload } from "@/lib/editor-actions/document-actions-body";
 import { runAction } from "@/lib/editor-actions/registry";
+import { actionLabel, reasonText } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import {
   FileDownIcon,
   HistoryIcon,
@@ -132,7 +134,7 @@ export function AlignMenuItems({
         ))}
       </DropdownMenuRadioGroup>
       <DropdownMenuSeparator />
-      <MenuGroup label="Text direction">
+      <MenuGroup label={t("menus.more.textDirection", "Text direction")}>
         <DropdownMenuRadioGroup value={direction}>
           {DIRECTIONS.map((dir) => (
             <ActionRadioItem
@@ -162,16 +164,24 @@ const BLOCK_IDS = ["block.moveUp", "block.moveDown", "block.duplicate"];
 const DOWNLOADS =
   process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
     ? []
-    : ([
-        ["document.downloadTinydoc", "TinyDocy document (.tinydoc)"],
-        ["document.downloadMarkdown", "Markdown (.md)"],
-      ] as const);
+    : (["document.downloadTinydoc", "document.downloadMarkdown"] as const);
 
-const THEME_LABELS: Record<ThemePreference, string> = {
-  system: "System",
-  light: "Light",
-  dark: "Dark",
-};
+/** A download item's name: the format, not the action's label. */
+const downloadLabel = (id: (typeof DOWNLOADS)[number]) =>
+  id === "document.downloadTinydoc"
+    ? t("menus.download.tinydoc", "TinyDocy document (.tinydoc)")
+    : t("menus.download.markdown", "Markdown (.md)");
+
+function themeLabel(preference: ThemePreference): string {
+  switch (preference) {
+    case "light":
+      return t("menus.theme.light", "Light");
+    case "dark":
+      return t("menus.theme.dark", "Dark");
+    default:
+      return t("menus.theme.system", "System");
+  }
+}
 
 /**
  * Appearance ▸ System, Light, Dark (F3), at every width. The row button
@@ -189,7 +199,7 @@ function AppearanceMenu() {
       }}
     >
       <DropdownMenuSubTrigger inset>
-        <span>Appearance</span>
+        <span>{t("menus.more.appearance", "Appearance")}</span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="min-w-32">
         <DropdownMenuRadioGroup
@@ -206,7 +216,7 @@ function AppearanceMenu() {
               value={preference}
               closeOnClick
             >
-              {THEME_LABELS[preference]}
+              {themeLabel(preference)}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
@@ -248,7 +258,7 @@ function PageWidthMenu() {
       }}
     >
       <DropdownMenuSubTrigger inset>
-        <span>Page width</span>
+        <span>{t("menus.more.pageWidth", "Page width")}</span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="min-w-32">
         <DropdownMenuRadioGroup
@@ -305,13 +315,13 @@ function PageMenuItem({ editor }: { editor: Editor }) {
               ),
             () =>
               announceLater(PAGE_LOAD_FAILED, {
-                action: { label: "Retry", run: open },
+                action: { label: t("menus.retry", "Retry"), run: open },
               }),
           );
         open();
       }}
     >
-      Page…
+      {t("menus.more.page", "Page…")}
     </DropdownMenuItem>
   );
 }
@@ -333,7 +343,8 @@ function DensityMenuItem({ editor }: { editor: Editor }) {
   const reasonId = useId();
   const action = editorActions.get(SIMPLE_TOOLBAR);
   if (!action || !view) return null;
-  const reason = view.enabled === true ? undefined : view.enabled.reason;
+  const reason =
+    view.enabled === true ? undefined : reasonText(view.enabled.reason);
   return (
     <DropdownMenuCheckboxItem
       className={OWN_BOX}
@@ -349,7 +360,7 @@ function DensityMenuItem({ editor }: { editor: Editor }) {
       ) : (
         <SquareIcon aria-hidden="true" />
       )}
-      <span>{action.label}</span>
+      <span>{actionLabel(action)}</span>
       {reason ? (
         <DropdownMenuReason id={reasonId} className="ps-5.5">
           {reason}
@@ -379,15 +390,15 @@ function DownloadMenu({
     <DropdownMenuSub>
       <DropdownMenuSubTrigger>
         <FileDownIcon aria-hidden="true" />
-        <span>Download</span>
+        <span>{t("menus.more.download", "Download")}</span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="min-w-52">
-        {DOWNLOADS.map(([id, label]) => (
+        {DOWNLOADS.map((id) => (
           <ActionMenuItem
             key={id}
             id={id}
             editor={editor}
-            label={label}
+            label={downloadLabel(id)}
             onPicked={onPicked}
           />
         ))}
@@ -480,7 +491,7 @@ export function OverflowMenuItems({
           <DropdownMenuSeparator />
         </>
       ) : null}
-      <MenuGroup label="Text">
+      <MenuGroup label={t("menus.more.text", "Text")}>
         {TOGGLES.map((id) => (
           <ActionMenuItem
             key={id}
@@ -493,16 +504,18 @@ export function OverflowMenuItems({
         {TEXT_COMMANDS.filter(hasAction).map(plain)}
       </MenuGroup>
       <DropdownMenuSeparator />
-      <MenuGroup label="Block">{BLOCK_IDS.map(plain)}</MenuGroup>
+      <MenuGroup label={t("menus.more.block", "Block")}>
+        {BLOCK_IDS.map(plain)}
+      </MenuGroup>
       <DropdownMenuSeparator />
-      <MenuGroup label="View">
+      <MenuGroup label={t("menus.more.view", "View")}>
         <PageWidthMenu />
         <PageMenuItem editor={editor} />
         <DensityMenuItem editor={editor} />
         <AppearanceMenu />
       </MenuGroup>
       <DropdownMenuSeparator />
-      <MenuGroup label="Document">
+      <MenuGroup label={t("menus.more.document", "Document")}>
         {plain("document.wordCount")}
         {plain("document.linksToThis")}
         <DownloadMenu editor={editor} onPicked={onPicked} />
@@ -514,7 +527,9 @@ export function OverflowMenuItems({
       {hasAction("palette.open") ? (
         <>
           <DropdownMenuSeparator />
-          <MenuGroup label="Help">{plain("palette.open")}</MenuGroup>
+          <MenuGroup label={t("menus.more.help", "Help")}>
+            {plain("palette.open")}
+          </MenuGroup>
         </>
       ) : null}
       {hasAction("memory.forget") ? (

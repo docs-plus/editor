@@ -92,6 +92,39 @@ const c = t(
     });
   });
 
+  it("writes fixed option labels, not options that read the context", () => {
+    const result = extractMessages(fixture({}), {
+      actions: [
+        {
+          id: "size.set",
+          label: "Font size",
+          options: () => [
+            { value: "sm", label: "Small text" },
+            { value: "lg", label: "Large text" },
+          ],
+        },
+        {
+          id: "formats.apply",
+          label: "Apply format",
+          options: (ctx: { formats: string[] }) =>
+            ctx.formats.map((name) => ({ value: name, label: name })),
+        },
+        {
+          id: "code.language",
+          label: "Code language",
+          options: () => [{ value: "bash", label: "Bash" }],
+        },
+      ],
+    });
+    expect(result.catalogs.get("actions")).toEqual({
+      "action.code.language.label": "Code language",
+      "action.formats.apply.label": "Apply format",
+      "action.size.set.label": "Font size",
+      "action.size.set.option.lg": "Large text",
+      "action.size.set.option.sm": "Small text",
+    });
+  });
+
   it("reports non-literal calls, unknown namespaces, bad ICU and conflicts", () => {
     const root = fixture({
       "components/bad.tsx": `${IMPORT}
@@ -161,6 +194,52 @@ t("library.d", "D");
     const result = extractMessages(root, { actions: [] });
     expect(result.errors).toEqual([]);
     expect(result.catalogs.get("library")).toEqual({ "library.d": "D" });
+  });
+});
+
+describe("extractMessages: Enabled reasons", () => {
+  it("keys reasons from fields, constants, tables and helpers", () => {
+    const root = fixture({
+      "lib/editor-actions/a.ts": `export const READ_ONLY_REASON = "Read-only.";
+const NO_CODE = "No code here.";
+const enabledIf = (ok: boolean, reason: string) => (ok ? true : { reason });
+function indentAction(id: string, reason: string) { return { id, reason }; }
+export const actions = [
+  { enabled: () => ({ reason: "Lists can't go here." }) },
+  { enabled: (ctx) => (ctx.code ? true : { reason: NO_CODE }) },
+  { enabled: (ctx) => ({ reason: ctx.up ? "First." : "Last." }) },
+  { enabled: (ctx) => enabledIf(ctx.ok, "Too big.") },
+  indentAction("indent.out", "Nothing to outdent."),
+  { enabled: () => ({ reason: TABLE_REASONS.cap }) },
+];
+`,
+      "lib/editor-actions/b.ts": `export const TABLE_REASONS = {
+  cap: "Remove one first.",
+  name: "Use 1–40 characters.",
+} as const;
+const which = "undo";
+export const x = { reason: \`Nothing to \${which}.\` };
+`,
+      "lib/elsewhere.ts": `export const OTHER_REASON = "Not collected.";\n`,
+    });
+    const result = extractMessages(root, { actions: [] });
+    expect(result.errors).toEqual([]);
+    expect(Object.keys(result.catalogs.get("reasons") ?? {}).sort()).toEqual([
+      "reason:First.",
+      "reason:Last.",
+      "reason:Lists can't go here.",
+      "reason:No code here.",
+      "reason:Nothing to outdent.",
+      "reason:Read-only.",
+      "reason:Remove one first.",
+      "reason:Too big.",
+      "reason:Use 1–40 characters.",
+    ]);
+    expect(result.catalogs.get("reasons")?.["reason:First."]).toBe("First.");
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings?.[0]).toStartWith(
+      "lib/editor-actions/b.ts:6: `Nothing to $",
+    );
   });
 });
 

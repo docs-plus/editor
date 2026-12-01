@@ -59,6 +59,7 @@ describe("scanSource", () => {
       texts(`
 const a = <p aria-label={t("core.close", "Close")}>{t("core.saved", "Saved")}</p>;
 const b = <span>TinyDocy</span>;
+const b2 = actionLabel({ id: "x", label: "No highlight" });
 const c = <span>⋯</span>;
 // i18n-ignore: a code-language name
 const d = { label: "JavaScript" };

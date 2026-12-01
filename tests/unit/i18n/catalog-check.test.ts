@@ -11,17 +11,16 @@ import { dirname, join } from "node:path";
 import { sourceHash } from "@/scripts/i18n/catalog";
 import { checkCatalogs } from "@/scripts/i18n/check";
 import {
+  extractionInputs,
   extractMessages,
   loadersSource,
-  registryActions,
 } from "@/scripts/i18n/extract";
 
 const ROOT = join(import.meta.dir, "..", "..", "..");
 
 describe("the real catalogs", () => {
   it("are fresh and valid (else run `bun run i18n:extract`)", async () => {
-    const actions = await registryActions();
-    const result = checkCatalogs(ROOT, { actions });
+    const result = checkCatalogs(ROOT, await extractionInputs());
     expect(result.errors).toEqual([]);
   });
 });

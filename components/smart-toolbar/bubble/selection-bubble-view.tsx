@@ -17,6 +17,8 @@ import { editorActions } from "@/lib/editor-actions";
 import { runAction } from "@/lib/editor-actions/registry";
 import { emitUiIntent } from "@/lib/editor-actions/ui-intents";
 import { getEditorContextStore } from "@/lib/editor-context/store";
+import { actionLabel } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 
 import { ActionButton } from "../action-button";
 import { PaintFormatButton } from "../formats/paint-format-button";
@@ -150,10 +152,15 @@ function runInlineCode(editor: Editor, run: () => boolean) {
   const link = adding && has(LINK_MARK);
   const colour = adding && COLOUR_MARKS.some(has);
   if (!run() || !(link || colour)) return;
-  const what = link && colour ? "Link and colour" : link ? "Link" : "Colour";
-  announceLater(`${what} removed`, {
+  const removed =
+    link && colour
+      ? t("menus.bubble.linkColourRemoved", "Link and colour removed")
+      : link
+        ? t("menus.bubble.linkRemoved", "Link removed")
+        : t("menus.bubble.colourRemoved", "Colour removed");
+  announceLater(removed, {
     action: {
-      label: "Undo",
+      label: actionLabel({ id: "history.undo", label: "Undo" }),
       // The registry's Undo, as the colour pill's (one path).
       run: () => {
         const undo = editorActions.get("history.undo");
@@ -562,7 +569,7 @@ function BubbleView({ editor, scrollTarget }: SelectionBubbleViewProps) {
     ) : shown ? (
       <Toolbar
         variant="floating"
-        aria-label="Selection formatting"
+        aria-label={t("menus.bubble.label", "Selection formatting")}
         className="st-bubble-panel"
         onEscape={onEscape}
         onMouseDown={keepEditorFocus}
