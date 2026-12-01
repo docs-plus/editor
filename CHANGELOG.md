@@ -26,9 +26,12 @@ since the previous tag.
   or after a thread's range in the same paragraph, the thread is no
   longer resolved from Yjs (the sync plugin's common-prefix diff puts a
   plain insertion no earlier than ProseMirror does, and deletes
-  nothing). Insertions before or inside a range are checked as before;
-  a seeded property test over runs of equal characters, the anchor fuzz
-  and the 50,000-case stress fuzz (unchanged residuals) hold the rule.
+  nothing), while the range's end anchor sits on a live character: a
+  deleted end (a tombstone behind a format item) keeps the check, which
+  repairs it. Insertions before or inside a range are checked as before;
+  the review's repro, a seeded A/B property (the skip changes no range or
+  resolution across typing, deletes and bold), the anchor fuzz and the
+  50,000-case stress fuzz (unchanged residuals) hold the rule.
 - **The comments typing case** gets a second look (extra rounds) when
   its first rounds are close, as `performance.spec.ts` does. It stays
   opt-in (`PERF_COMMENTS=1`): with the heading-size fix (#324) merged
