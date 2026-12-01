@@ -96,7 +96,7 @@ export function CommentCount({
       <Button
         size="sm"
         variant="ghost"
-        className="cm-count"
+        className="cm-count pointer-coarse:min-h-11 pointer-coarse:min-w-11"
         data-comments-count="comment"
         onMouseDown={(event) => event.preventDefault()}
         onClick={comment}
@@ -111,7 +111,7 @@ export function CommentCount({
     <Button
       size="sm"
       variant="ghost"
-      className="cm-count"
+      className="cm-count pointer-coarse:min-h-11 pointer-coarse:min-w-11"
       aria-label={tabLabel(COMMENT_COPY.panel, count)}
       aria-pressed={panelOpen}
       title={COMMENT_COPY.panel}
