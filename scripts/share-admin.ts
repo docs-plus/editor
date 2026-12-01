@@ -84,10 +84,12 @@ export function oneLine(text: string): string {
 
 function blockedFileNote(result: {
   fileDeleted: boolean;
+  evidence: string | null;
   copyError: string | null;
 }): string {
   if (result.fileDeleted) return "its file was deleted";
   if (result.copyError) return "its file stays until the evidence copy works";
+  if (result.evidence) return "its file was deleted before";
   return "no file was on disk";
 }
 
@@ -379,6 +381,12 @@ export function runShareAdmin(
         `Blocked. ${result.shares} share(s) now show it as removed; ${blockedFileNote(result)}. Uploads of these bytes are refused (451).`,
       );
       if (result.evidence) print(`Evidence kept in ${result.evidence}`);
+      if (result.evidenceMissing) {
+        io.err(
+          "Warning: neither the file nor an evidence copy in quarantine/blocked/ exists. The hash is blocked, but nothing of the image is kept (it was never stored here, or an earlier evidence copy failed and the file was deleted since).",
+        );
+        return 1;
+      }
       if (result.copyError) {
         io.err(
           `The evidence copy failed (${terminalSafe(result.copyError)}): the file is kept on disk but never served. Fix the quarantine folder and run block-asset again to finish.`,

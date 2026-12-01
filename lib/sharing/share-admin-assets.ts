@@ -54,6 +54,15 @@ export type ShareAssetListing = {
 /** The manifest an export or quarantine copy keeps next to the files. */
 export const ASSET_MANIFEST = "assets.json";
 export const ASSET_FOLDER = "assets";
+/**
+ * Every name an evidence copy can have: an allowed type's extension, or
+ * `.bin` when `block-asset` didn't know the type (its row was gone).
+ */
+const EVIDENCE_EXTENSIONS: readonly string[] = [
+  ...Object.values(EXTENSIONS),
+  "bin",
+];
+
 /** Under the quarantine root: one evidence copy per blocked hash. */
 export const BLOCKED_FOLDER = "blocked";
 
@@ -174,8 +183,9 @@ const removeFileDefault = (file: string) => rmSync(file, { force: true });
  * check, the row delete and the file delete run in one immediate
  * transaction (as the sweep's `deleteUnlinkedAsset`): a `linkAsset` for
  * another share either commits first (and the file stays) or waits and
- * puts the file back. Blocked hashes keep their `assets` row (their
- * readers' GET answers 410 from it). Returns how many files were deleted.
+ * puts the file back. Blocked hashes are left alone, row and file:
+ * readers' GET answers 410 from the row, and only `block-asset` deletes
+ * the file, after its evidence copy. Returns how many files were deleted.
  */
 export function deleteUnlinkedAssets(
   db: Database,
@@ -191,9 +201,11 @@ export function deleteUnlinkedAssets(
           .prepare("SELECT 1 FROM share_assets WHERE hash = ? LIMIT 1")
           .get(hash);
         if (linked) return false;
-        if (!isBlocked(db, hash)) {
-          db.prepare("DELETE FROM assets WHERE hash = ?").run(hash);
-        }
+        // A blocked hash's file is `block-asset`'s alone: it is evidence
+        // until that command has copied it to quarantine (its copy may
+        // have failed), and it is never served meanwhile.
+        if (isBlocked(db, hash)) return false;
+        db.prepare("DELETE FROM assets WHERE hash = ?").run(hash);
         const file = assetFilePath(assetsDir, hash);
         if (!existsSync(file)) return false;
         removeFile(file);
@@ -238,7 +250,7 @@ function readVerifiedCopy(
   hash: string,
 ): VerifiedCopy | null {
   for (const dir of dirs) {
-    for (const ext of Object.values(EXTENSIONS)) {
+    for (const ext of EVIDENCE_EXTENSIONS) {
       const file = path.join(dir, `${hash}.${ext}`);
       if (!existsSync(file)) continue;
       const bytes = new Uint8Array(readFileSync(file));
@@ -325,11 +337,12 @@ export function restoreShareAssets(
       result.skipped += 1;
       continue;
     }
+    // A time from the manifest, never later than now.
     const uploadedAt =
       typeof record.uploaded_at === "number" &&
       Number.isSafeInteger(record.uploaded_at) &&
       record.uploaded_at > 0
-        ? record.uploaded_at
+        ? Math.min(record.uploaded_at, nowMs)
         : nowMs;
     const hasRow = () =>
       db.prepare("SELECT 1 FROM assets WHERE hash = ?").get(hash) !== null;
@@ -381,6 +394,11 @@ export type BlockResult =
        * the hash is blocked); run the command again to finish.
        */
       copyError: string | null;
+      /**
+       * Neither the file nor an evidence copy exists: nothing of the image
+       * is kept (it was never stored here, or its evidence was lost).
+       */
+      evidenceMissing: boolean;
     }
   | { kind: "invalid" }
   | { kind: "no-asset-tables" };
@@ -434,10 +452,17 @@ export function blockAssetEverywhere(
     fileDeleted: false,
     evidence: null,
     copyError: null,
+    evidenceMissing: false,
   };
-  const file = assetFilePath(assetsDir, hex);
-  if (!existsSync(file)) return blocked;
   const folder = path.join(quarantineRoot, BLOCKED_FOLDER);
+  const file = assetFilePath(assetsDir, hex);
+  if (!existsSync(file)) {
+    // A re-run after the copy and delete: point at the copy, or warn.
+    const kept = EVIDENCE_EXTENSIONS.map((ext) =>
+      path.join(folder, `${hex}.${ext}`),
+    ).find((candidate) => existsSync(candidate));
+    return { ...blocked, evidence: kept ?? null, evidenceMissing: !kept };
+  }
   const evidence = path.join(folder, evidenceName(hex, mime));
   try {
     makePrivateDir(folder);

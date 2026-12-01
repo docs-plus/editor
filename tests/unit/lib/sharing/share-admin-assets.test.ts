@@ -235,6 +235,44 @@ describe("share-admin assets", () => {
         )
         .get(shareId, hex),
     ).toEqual({ size: bytes.byteLength });
+    // Nor the file name: PNG bytes saved as .gif with a gif type still
+    // come back as image/png.
+    db.prepare("DELETE FROM share_assets WHERE hash = ?").run(hex);
+    db.prepare("DELETE FROM assets WHERE hash = ?").run(hex);
+    renameSync(
+      path.join(preserveDir, "assets", `${hex}.png`),
+      path.join(preserveDir, "assets", `${hex}.gif`),
+    );
+    writeFileSync(manifest, JSON.stringify([{ ...probe, mime: "image/gif" }]));
+    expect(
+      restoreShareAssets(db, shareId, preserveDir, assetsDir, 1),
+    ).toMatchObject({ linked: 1 });
+    expect(
+      db.prepare("SELECT mime FROM assets WHERE hash = ?").get(hex),
+    ).toEqual({ mime: "image/png" });
+  });
+
+  it("never dates a restored link later than now", () => {
+    const { shareId } = seedShare(db);
+    const hex = addAsset(shareId, pngBytes(8, 8, 16, 57));
+    const preserveDir = quarantineDir(baseDir, shareId);
+    takeDownShare(db, shareId, {
+      quarantineDir: preserveDir,
+      preserve: true,
+      assetsDir,
+    });
+    writeFileSync(
+      path.join(preserveDir, "assets.json"),
+      JSON.stringify([{ hash: hex, uploaded_at: 9_000_000_000_000 }]),
+    );
+    restoreShareAssets(db, shareId, preserveDir, assetsDir, 5_000);
+    expect(
+      db
+        .prepare(
+          "SELECT uploaded_at FROM share_assets WHERE share_id = ? AND hash = ?",
+        )
+        .get(shareId, hex),
+    ).toEqual({ uploaded_at: 5_000 });
   });
 });
 
@@ -248,31 +286,6 @@ describe("restore and the bytes", () => {
     });
     return preserveDir;
   }
-
-  it("takes the type from the bytes, not the file name or the manifest", () => {
-    const { shareId } = seedShare(db);
-    const bytes = pngBytes(8, 8, 16, 51);
-    const hex = addAsset(shareId, bytes);
-    const preserveDir = takeDown(shareId);
-    db.prepare("DELETE FROM assets WHERE hash = ?").run(hex);
-    // PNG bytes planted under a .gif name, with a gif type in the manifest.
-    renameSync(
-      path.join(preserveDir, "assets", `${hex}.png`),
-      path.join(preserveDir, "assets", `${hex}.gif`),
-    );
-    writeFileSync(
-      path.join(preserveDir, "assets.json"),
-      JSON.stringify([
-        { hash: hex, mime: "image/gif", size: 1, uploaded_at: 5 },
-      ]),
-    );
-    expect(
-      restoreShareAssets(db, shareId, preserveDir, assetsDir, 1),
-    ).toMatchObject({ linked: 1 });
-    expect(
-      db.prepare("SELECT mime, size FROM assets WHERE hash = ?").get(hex),
-    ).toEqual({ mime: "image/png", size: bytes.byteLength });
-  });
 
   it("rebuilds a blocked image's swept row from the block's evidence, without the file", () => {
     const { shareId } = seedShare(db);
@@ -324,6 +337,62 @@ describe("restore and the bytes", () => {
 });
 
 describe("block-asset fails closed", () => {
+  it("never lets a takedown delete a blocked file whose evidence copy failed", () => {
+    const { shareId } = seedShare(db);
+    const hex = addAsset(shareId, pngBytes(8, 8, 16, 58));
+    writeFileSync(quarantineRoot(baseDir), "x");
+    expect(run("block-asset", hex, "--reason", "r")).toBe(1);
+    rmSync(quarantineRoot(baseDir));
+    // The operator ends the share before re-running block-asset.
+    expect(run("end", shareId, "--reason", "removed")).toBe(0);
+    expect(existsSync(assetFilePath(assetsDir, hex))).toBe(true);
+    // The re-run still finds the file, keeps the evidence and deletes it.
+    expect(run("block-asset", hex, "--reason", "r")).toBe(0);
+    expect(
+      existsSync(path.join(quarantineRoot(baseDir), "blocked", `${hex}.png`)),
+    ).toBe(true);
+    expect(existsSync(assetFilePath(assetsDir, hex))).toBe(false);
+    // Running it again points at the copy and succeeds.
+    out.length = 0;
+    expect(run("block-asset", hex, "--reason", "r")).toBe(0);
+    expect(out.join("\n")).toContain("Evidence kept in");
+  });
+
+  it("warns and fails when neither the file nor an evidence copy exists", () => {
+    const { shareId } = seedShare(db);
+    const hex = addAsset(shareId, pngBytes(8, 8, 16, 59));
+    rmSync(assetFilePath(assetsDir, hex));
+    expect(run("block-asset", hex, "--reason", "r")).toBe(1);
+    expect(out.join("\n")).toContain("nothing of the image is kept");
+    expect(
+      db.prepare("SELECT 1 AS b FROM blocked_assets WHERE hash = ?").get(hex),
+    ).toEqual({ b: 1 });
+  });
+
+  it("rebuilds a row from .bin evidence (blocked when its row was already gone)", () => {
+    const { shareId } = seedShare(db);
+    const bytes = pngBytes(8, 8, 16, 60);
+    const hex = addAsset(shareId, bytes);
+    db.prepare("DELETE FROM assets WHERE hash = ?").run(hex);
+    expect(run("block-asset", hex, "--reason", "r")).toBe(0);
+    const blockedDir = path.join(quarantineRoot(baseDir), "blocked");
+    expect(existsSync(path.join(blockedDir, `${hex}.bin`))).toBe(true);
+    const preserveDir = quarantineDir(baseDir, shareId);
+    takeDownShare(db, shareId, {
+      quarantineDir: preserveDir,
+      preserve: true,
+      assetsDir,
+    });
+    expect(
+      restoreShareAssets(db, shareId, preserveDir, assetsDir, 1, {
+        blockedDir,
+      }),
+    ).toEqual({ linked: 0, blocked: 1, skipped: 0 });
+    expect(
+      db.prepare("SELECT mime, size FROM assets WHERE hash = ?").get(hex),
+    ).toEqual({ mime: "image/png", size: bytes.byteLength });
+  });
+
   it("keeps the block and the file when the evidence copy fails, and a re-run finishes", () => {
     const { shareId } = seedShare(db);
     const hex = addAsset(shareId, pngBytes(8, 8, 16, 55));
