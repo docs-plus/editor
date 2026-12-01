@@ -37,3 +37,23 @@ export function rememberTemplateUse(key: string): void {
   );
   rememberChoice(RECENT_TEMPLATES_CHOICE, next);
 }
+
+/**
+ * The picker's selected row: the one the person moved to while it is
+ * shown, else the most recently used template that is shown (newest
+ * first, never list order), else the first row.
+ */
+export function pickSelected<Row extends { key: string }>(
+  visible: readonly Row[],
+  recent: readonly string[],
+  active: string | null,
+): Row | null {
+  return (
+    visible.find((row) => row.key === active) ??
+    recent
+      .map((key) => visible.find((row) => row.key === key))
+      .find((row): row is Row => row !== undefined) ??
+    visible[0] ??
+    null
+  );
+}

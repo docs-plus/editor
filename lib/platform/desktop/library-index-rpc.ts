@@ -299,18 +299,23 @@ function siblings(state: State, folderId: string | null): DocumentEntry[] {
   return state.docs.filter((doc) => (doc.folderId ?? null) === folderId);
 }
 
+/** Changes one document, or one template (TM1: their tags and titles). */
 function updateDoc(
   state: State,
   id: string,
   change: (entry: DocumentEntry) => DocumentEntry,
 ): State {
-  const at = state.docs.findIndex((doc) => doc.id === id);
-  if (at < 0) return state;
-  const next = change(state.docs[at]);
-  if (next === state.docs[at]) return state;
-  const docs = [...state.docs];
-  docs[at] = next;
-  return { ...state, docs };
+  for (const field of ["docs", "templates"] as const) {
+    const list = state[field];
+    const at = list.findIndex((doc) => doc.id === id);
+    if (at < 0) continue;
+    const next = change(list[at]);
+    if (next === list[at]) return state;
+    const copy = [...list];
+    copy[at] = next;
+    return { ...state, [field]: copy };
+  }
+  return state;
 }
 
 /** Sets each listed document's key in `field`; "" or undefined drops it. */
@@ -988,7 +993,9 @@ export class RpcLibraryIndex implements LibraryIndex {
   addTag(docId: string, tagId: string): boolean {
     if (!this.writable() || !this.view.tags.some((tag) => tag.id === tagId))
       return false;
-    const doc = this.view.docs.find((entry) => entry.id === docId);
+    const doc =
+      this.view.docs.find((entry) => entry.id === docId) ??
+      this.view.templates.find((entry) => entry.id === docId);
     if (!doc) return false;
     const own = doc.tagIds ?? [];
     if (own.includes(tagId)) return true;

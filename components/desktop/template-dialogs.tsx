@@ -22,6 +22,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { DocumentEntry } from "@/lib/platform/document-index";
+import { pickSelected } from "@/lib/templates/recent";
 import { STARTERS } from "@/lib/templates/starters";
 import { instantiateTemplate } from "@/lib/templates/variables";
 
@@ -90,12 +91,7 @@ export function TemplatePicker({
       : rows;
   }, [rows, query]);
   const [active, setActive] = useState<string | null>(null);
-  // The first recent template, else the first row; kept while it is shown.
-  const selected =
-    visible.find((row) => row.key === active) ??
-    visible.find((row) => recent.includes(row.key)) ??
-    visible[0] ??
-    null;
+  const selected = pickSelected(visible, recent, active);
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return;
@@ -260,12 +256,17 @@ function TemplatePreview({
       container?.replaceChildren();
       return;
     }
-    void read(current).then((json) => {
-      if (cancelled || !ref.current) return;
-      if (json)
-        renderPreview(instantiateTemplate(json, new Date()), ref.current);
-      else ref.current.replaceChildren();
-    });
+    void read(current)
+      .then((json) => {
+        if (cancelled || !ref.current) return;
+        if (json)
+          renderPreview(instantiateTemplate(json, new Date()), ref.current);
+        else ref.current.replaceChildren();
+      })
+      .catch(() => {
+        // A template that can't be read or drawn shows no preview.
+        if (!cancelled) ref.current?.replaceChildren();
+      });
     return () => {
       cancelled = true;
     };
@@ -349,7 +350,7 @@ export function SaveTemplateDialog({
             or time each time you use it.
           </DialogDescription>
           <p className="dk-tpl-note">
-            {"Text, images, tags and page width are copied. Comments aren't."}
+            {"Text, images and tags are copied. Comments aren't."}
           </p>
           <DialogFooter className="lib-dialog-footer">
             <Button type="button" variant="outline" onClick={onClose}>

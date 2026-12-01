@@ -638,9 +638,10 @@ export function DesktopShell(props: DesktopShellProps) {
     (onChange) => index.subscribe(onChange),
     () => index.snapshot(),
   );
+  const templateList = librarySnapshot.templates;
   const templateIds = useMemo(
-    () => new Set((librarySnapshot.templates ?? []).map((t) => t.id)),
-    [librarySnapshot],
+    () => new Set((templateList ?? []).map((t) => t.id)),
+    [templateList],
   );
   const openTemplateDialog = useCallback(
     (dialog: TemplateDialog) => {
@@ -1004,7 +1005,7 @@ function ShellLayout({
   openPlayground: () => void;
   resetPlayground: () => void;
 }) {
-  const { actions, fileActions } = useLibrary();
+  const { actions, fileActions, snapshot } = useLibrary();
   const showSidebar = narrow ? sidebarOpen : !sidebarHidden;
   const toggleSidebar = useCallback(() => {
     if (narrow) setSidebarOpen(!sidebarOpen);
@@ -1024,8 +1025,12 @@ function ShellLayout({
     sidebarShown: showSidebar,
     canImport: fileActions?.importFiles !== undefined,
     playground: showingPlayground,
+    // Not on the Playground, a template or a document in the Trash (§3.6).
     canSaveTemplate:
-      view.kind === "doc" && !showingPlayground && !showingTemplate,
+      view.kind === "doc" &&
+      !showingPlayground &&
+      !showingTemplate &&
+      snapshot.items.some((doc) => doc.id === view.id),
     newDocument: () => actions.createDocumentHere(),
     resetPlayground,
     ...templates,

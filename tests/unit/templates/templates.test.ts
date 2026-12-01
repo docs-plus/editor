@@ -11,6 +11,7 @@ import { withTitle } from "@/components/desktop/templates";
 import { proseMirrorFromJSON } from "@/lib/headless/headless-schema";
 import {
   MAX_RECENT_TEMPLATES,
+  pickSelected,
   readRecentTemplates,
   rememberTemplateUse,
   starterKey,
@@ -166,5 +167,22 @@ describe("recently used templates (§3.5 step 7)", () => {
     // Junk keys are never stored.
     rememberTemplateUse("../etc");
     expect(readRecentTemplates()).toEqual(recent);
+  });
+});
+
+describe("the picker's selection (TM1 review)", () => {
+  const rows = ["a", "b", "c", "starter:journal"].map((key) => ({ key }));
+
+  test("the newest recent template that is shown, not the first in the list", () => {
+    expect(pickSelected(rows, ["c", "a"], null)?.key).toBe("c");
+    expect(pickSelected(rows, ["gone", "starter:journal"], null)?.key).toBe(
+      "starter:journal",
+    );
+  });
+
+  test("the row moved to wins; with no recent, the first row", () => {
+    expect(pickSelected(rows, ["c"], "b")?.key).toBe("b");
+    expect(pickSelected(rows, [], null)?.key).toBe("a");
+    expect(pickSelected([], ["c"], null)).toBeNull();
   });
 });

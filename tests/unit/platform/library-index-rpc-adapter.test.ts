@@ -322,3 +322,34 @@ describe("templates (TM1)", () => {
     expect(again.snapshot().items).toEqual([]);
   });
 });
+
+describe("template tags (TM1 review)", () => {
+  it("a document's tags reach its template, and a template's reach a new document", async () => {
+    const t = setup();
+    const index = t.indexOn(t.transport());
+    const tag = index.createTag("Meetings");
+    const doc = index.create({ title: "Client call" });
+    if (!tag || !doc) throw new Error("not created");
+    expect(index.addTag(doc.id, tag.id)).toBe(true);
+    // Save as Template: the template gets the document's tags.
+    const template = index.createTemplate({ title: "Client call" });
+    if (!template) throw new Error("not created");
+    expect(index.addTag(template.id, tag.id)).toBe(true);
+    expect(index.snapshot().templates?.[0].tagIds).toEqual([tag.id]);
+    await index.settle();
+    const again = await t.reopen(index);
+    const stored = again.snapshot().templates?.[0];
+    expect(stored?.tagIds).toEqual([tag.id]);
+    // New from Template: the new document gets the template's tags.
+    const made = again.create({ title: "Client call, 1 Dec" });
+    if (!made) throw new Error("not created");
+    for (const id of stored?.tagIds ?? []) again.addTag(made.id, id);
+    await again.settle();
+    expect(
+      again.snapshot().items.find((d) => d.id === made.id)?.tagIds,
+    ).toEqual([tag.id]);
+    // Removing a tag from a template works the same way.
+    again.removeTag(template.id, tag.id);
+    expect(again.snapshot().templates?.[0].tagIds).toBeUndefined();
+  });
+});

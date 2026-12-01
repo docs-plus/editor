@@ -147,8 +147,9 @@ const docTag = obj({ docId: safeId, tagId: safeId });
  * they are typed on the renderer side, by `LibraryCall`.
  *
  * New rows a renderer creates carry UUIDs it minted (the port answers
- * synchronously); a renderer never picks a `kind` (templates) or a
- * `schema`. Rows it acts on may have any engine id ({@link safeId}): that
+ * synchronously); its `kind` is `doc` or `template` (TM1, onboarding
+ * design §3.2), never anything else, and it never picks a `schema`. Rows
+ * it acts on may have any engine id ({@link safeId}): that
  * is the engine's own bound, safe in SQL, file names and logs, and the
  * shared `LibraryIndex` contract's fixtures use such ids.
  *
