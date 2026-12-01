@@ -101,9 +101,6 @@ Search logs for these JSON event names:
 - `share_asset_sweep_completed` / `share_asset_sweep_failed` (the share asset
   sweep after an `on` purge; the dry run's counts are in
   `retention_purge_dry_run.assetSweep`)
-- `share_asset_hourly` (Hocus, hourly while `HOCUS_ASSETS` is on: asset bytes
-  uploaded, quota refusals, blocked-hash hits) and `share_asset_alert` (one of
-  them reached its `ASSET_ALERT_*_PER_HOUR` threshold)
 - `document_store_rejected` (document over its size cap; not persisted)
 - `document_deleted` (successful DELETE; the name is tombstoned so an open session
   cannot write it back)
@@ -199,7 +196,8 @@ reconnect.
   (24), then images that have had no link for that long (counted from the run
   that first saw them unlinked), plus files in `assets/` with no row and
   leftover uploads in `assets/tmp/`. Symlinks and unexpected entries are
-  skipped and counted (`skippedEntries`); a busy delete is skipped
+  skipped and counted (`skippedEntries`), and `assets/quarantine/` (evidence
+  kept by `share-admin`) is never touched; a busy delete is skipped
   (`skippedDeletes`) and retried the next day. A dry run counts the same set.
 - Rotate PM2 logs (`pm2-logrotate`, 14 days): abuse events contain IP addresses.
 

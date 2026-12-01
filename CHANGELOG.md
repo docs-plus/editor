@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### P4.4d-1b share asset sweep and alert counts
+### P4.4d-1b share asset sweep
 
 #### Added
 
@@ -26,7 +26,8 @@ since the previous tag.
     uploads in `assets/tmp/`, past the grace.
   - Only real folders and regular files: symlinks, a prefix that is a
     file or a 64-hex folder are skipped and counted, never followed, so
-    nothing outside the store is deleted.
+    nothing outside the store is deleted. `assets/quarantine/` (the
+    blocked images `share-admin` keeps as evidence) is never entered.
   - Race-safe: each delete re-checks for a link inside an immediate
     transaction, the same lock an upload's link step takes, which puts
     its file back if it is gone. A delete that stays busy or fails is
@@ -34,13 +35,10 @@ since the previous tag.
   - `PURGE_MODE=dry-run` counts the same set a real run acts on (in
     `retention_purge_dry_run`'s `assetSweep`) and changes nothing; `on`
     logs `share_asset_sweep_completed`.
-- **Alert counts** (§4.7): Hocus logs `share_asset_hourly` (asset bytes
-  uploaded, quota refusals, blocked-hash hits) and `share_asset_alert`
-  when one reaches its `ASSET_ALERT_*_PER_HOUR` threshold.
 - **Tests:** the sweep on real stored share states (touch, drop, keep
   within the grace, unreadable states, stray and leftover files, a dry
   run that changes nothing, and the race with an upload of the same
-  bytes), the purge CLI in dry-run and on, and the counters.
+  bytes), and the purge CLI in dry-run and on.
 
 **Deploy:** none while `HOCUS_ASSETS` is unset; `editor-purge` does
 nothing new without the asset tables. With this merged, #335's
