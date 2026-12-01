@@ -9,6 +9,39 @@ since the previous tag.
 
 ## [Unreleased]
 
+### W13: the web Settings dialog
+
+#### Added
+
+- **Settings on the web** (preferences design §4.2): ⋯ › View ›
+  Settings…, the palette ("Settings: General / Page / Writing / Privacy")
+  and the Page popover's "Page settings…" open one dialog, a lazy chunk
+  fetched on first open (on ⋯ open for the menu), nothing in the editor
+  chunk. From 640 px it is a 640 × 560 px dialog with the panes on the
+  left (↑ ↓ Home End); below, a full-height sheet that opens on the pane
+  list and drills in, with Back and Done.
+  - **General:** Appearance (System, Light, Dark), Increase contrast and
+    Reduce motion (System or Always), Your name and colour (the status
+    card and collaborators' carets follow at once), Reset to defaults
+    with Undo (the name stays).
+  - **Page** and **Writing:** the desktop Settings panes, saying "in this
+    browser".
+  - **Privacy:** Share anonymous usage statistics (the same consent as
+    the banner and /privacy; off and locked under Global Privacy Control
+    or Do Not Track; a plain line where analytics isn't configured),
+    Delete offline copies… (asks first), and the privacy policy.
+  - About, Privacy and Licences in the footer; the last pane used is
+    remembered in `tinydocy-ui` (`settingsPane`, kept by Forget); under
+    `NEXT_PUBLIC_REMEMBER_CHOICES=0` every pane says settings reset on
+    reload. Opening Settings changes nothing: a returning browser keeps
+    the classic look until it picks something.
+
+#### Fixed
+
+- The Settings window's caret swatches use their own class
+  (`st-caret-swatch`), so the colour panel's `.st-swatch` styles no longer
+  reach them when both are loaded.
+
 ### Phones M27: tablets with a trackpad or hardware keyboard (dark)
 
 #### Added
