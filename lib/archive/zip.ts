@@ -672,3 +672,54 @@ export async function* readZipEntries(
     };
   }
 }
+
+/** One file of an opened archive, before it is inflated. */
+export type ZipListing = { path: string; size: number };
+
+export type OpenedZip = {
+  /** The files (no directories or macOS litter), in directory order. */
+  files: ZipListing[];
+  /** One file, inflated and checked, by its index in `files`. */
+  read(index: number): Promise<Uint8Array>;
+};
+
+/**
+ * The archive's directory, checked as {@link readZipEntries} checks it
+ * (every rule runs before anything inflates), with each file inflated
+ * only when asked for (IM2: an import reads the documents it converts
+ * and the images they use, not every file). Throws {@link ZipError}.
+ */
+export async function openZip(
+  input: ZipInput,
+  limits: ZipLimits = ZIP_IMPORT_LIMITS,
+): Promise<OpenedZip> {
+  const reader = readerOf(input);
+  if (reader.size < 22) throw new ZipError("corrupt", "not a zip");
+  const { Inflate } = await loadFflate();
+  const breathe = pacer();
+  const { entries, dirOffset } = await readDirectory(reader, limits, breathe);
+  const byOffset = [...entries].sort((a, b) => a.offset - b.offset);
+  const limitOf = new Map<DirectoryEntry, number>();
+  byOffset.forEach((entry, i) => {
+    const next = byOffset[i + 1];
+    if (next && next.offset === entry.offset)
+      throw new ZipError("bomb", "two entries share their data");
+    limitOf.set(entry, next ? next.offset : dirOffset);
+  });
+  const files = entries.filter(
+    (entry) => !entry.path.endsWith("/") && !IGNORED.test(entry.path),
+  );
+  return {
+    files: files.map((entry) => ({ path: entry.path, size: entry.size })),
+    async read(index) {
+      const entry = files[index];
+      if (!entry) throw new ZipError("corrupt", "no such entry");
+      const start = await dataStart(
+        reader,
+        entry,
+        limitOf.get(entry) ?? dirOffset,
+      );
+      return inflateEntry(reader, entry, start, Inflate, pacer());
+    },
+  };
+}
