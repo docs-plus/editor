@@ -18,6 +18,8 @@ name: Nightly
 #   library-property  the web library's multi-writer compaction property
 #                  test (web library §2.5, W-D3) at 50,000 runs, seeded
 #                  from the run id; a failure prints the seed to replay
+#   library-copy  "Copy to My documents" across two origins (sandbox on
+#                  localhost, library on 127.0.0.1; web library §10, W9)
 #   firefox  the chromium suite on Gecko (the firefox project, test strategy
 #                  Q7) in 4 shards against next dev, on the 03:41 run only;
 #                  informational until it has a green week
@@ -638,6 +640,66 @@ jobs:
           LIBRARY_PROPERTY_RUNS: "50000"
           LIBRARY_PROPERTY_BASE_SEED: ${{ github.run_id }}
         run: bun test tests/unit/lib/platform/web/library/idb-compaction-property.test.ts
+
+  # Web library §10 "Copy from the sandbox" (W9) in the shipping mode: the
+  # sandbox and the library on two origins of one dev server (localhost and
+  # 127.0.0.1), so the postMessage origin checks run for real. PR CI runs
+  # the same spec on one origin; this needs its own server, so it runs here.
+  library-copy:
+    name: Web library copy (cross-origin)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .tool-versions
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Install Chromium
+        run: bun playwright install --with-deps chromium
+
+      - name: Start dev servers
+        env:
+          NEXT_PUBLIC_LIBRARY: "1"
+          NEXT_PUBLIC_LIBRARY_ORIGIN: http://127.0.0.1:3000
+          NEXT_PUBLIC_SITE_URL: http://localhost:3000
+        run: |
+          make dev > "$RUNNER_TEMP/dev.log" 2>&1 &
+          for _ in $(seq 1 120); do
+            if curl -s -o /dev/null http://127.0.0.1:1234 &&
+              curl -sf -o /dev/null http://localhost:3000/; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf -o /dev/null --max-time 120 http://localhost:3000/
+          curl -sf -o /dev/null --max-time 120 http://127.0.0.1:3000/library
+
+      - name: Copy across origins
+        run: >-
+          CI= bun playwright test --project=chromium library-copy.spec.ts
+          --retries=1 --trace retain-on-failure
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-library-copy
+          path: |
+            test-results/
+            ${{ runner.temp }}/dev.log
+          if-no-files-found: ignore
+          retention-days: 7
 
   # D-A12: node:sqlite, WAL, a worker thread and a custom app protocol in the
   # pinned Electron build, on the nightly schedule (no cron of its own).

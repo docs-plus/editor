@@ -53,6 +53,10 @@ import {
   withPendingRefs,
 } from "@/lib/assets/asset-recount";
 import { ExternalLinkIcon, PanelLeftIcon } from "@/lib/icons";
+import {
+  RECEIVE_WINDOW_NAME,
+  sandboxOrigin,
+} from "@/lib/library/copy-protocol";
 import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
 import { listPlaceKey } from "@/lib/library/list-view";
 import { LIBRARY_PATH, SANDBOX_HREF } from "@/lib/library/surface";
@@ -71,6 +75,12 @@ import {
   openLibraryDb,
 } from "@/lib/platform/web/library/library-db";
 import {
+  convertCopy,
+  type ReceivedCopy,
+  receiveCopy,
+  storeCopy,
+} from "@/lib/platform/web/library/receive-copy";
+import {
   createWebDocSession,
   type WebDocSession,
 } from "@/lib/platform/web/library/web-doc-session";
@@ -82,6 +92,7 @@ import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { isMac } from "@/lib/shortcuts";
 
 import { BrowserChip } from "./browser-chip";
+import { CopyDialog } from "./copy-dialog";
 import { LibraryProblem, type ProblemKind } from "./library-problem";
 
 const DocumentEditor = dynamic(
@@ -174,6 +185,8 @@ type Library = {
    * sidebar never waits for editor code.
    */
   images: ImageStoreHost | null | "failed";
+  /** The tab's content store (appends note their title in the index). */
+  store: DocStore;
 };
 
 type ImagesModule =
@@ -204,6 +217,18 @@ function scheduleImageGc(store: IdbBlobStore): () => void {
   }
   const timer = setTimeout(run, GC_IDLE_FALLBACK_MS);
   return () => clearTimeout(timer);
+}
+
+/** The pill after a received copy could not be added. */
+function copyFailureMessage(failure: string): string {
+  switch (failure) {
+    case "too_large":
+      return "This document is too large for My documents.";
+    case "too_new":
+      return "This document was made with a newer TinyDocy. Reload, then copy it again.";
+    default:
+      return "This copy couldn’t be added. Download the document in the sandbox and import it here instead.";
+  }
 }
 
 /** Opens storage, the index and the session; closes all on unmount. */
@@ -307,7 +332,7 @@ function useLibraryConnection() {
         };
         if (cancelled) close();
         else {
-          setLibrary({ db, session, index: opened, images: null });
+          setLibrary({ db, session, index: opened, images: null, store });
           // With the editor's chunk, which needs the same media kit.
           // With the editor's chunk, which needs the same media kit; a
           // failed load is retried once, then asks for a reload.
@@ -406,6 +431,67 @@ export function LibraryRoot() {
     [show],
   );
 
+  // A window the sandbox opened to receive a copy (§5.2): read once, so a
+  // second effect run (React's strict mode) still receives.
+  const [receiving] = useState(() => window.name === RECEIVE_WINDOW_NAME);
+  const [copy, setCopy] = useState<ReceivedCopy | null>(null);
+  const [adding, setAdding] = useState(false);
+  useEffect(() => {
+    if (!library || !receiving) return;
+    window.name = "";
+    return receiveCopy(
+      (message) => {
+        // Converted at once, in the import worker; nothing is stored
+        // until Add, and the dialog names what Add would store.
+        void (async () => {
+          const { createImportConverter } = await import(
+            "@/lib/import/convert-client"
+          );
+          const converter = createImportConverter();
+          try {
+            const result = await convertCopy(message, (name, bytes) =>
+              converter.convert(name, bytes),
+            );
+            if (result.ok) setCopy(result.received);
+            else announce(copyFailureMessage(result.failure));
+          } finally {
+            converter.dispose();
+          }
+        })().catch(() => announce(copyFailureMessage("unavailable")));
+      },
+      {
+        here: window,
+        opener: window.opener as Window | null,
+        sandboxOrigin: sandboxOrigin(),
+      },
+    );
+  }, [library, receiving]);
+
+  const addCopy = useCallback(async () => {
+    if (!library || !copy) return;
+    setAdding(true);
+    try {
+      const result = await storeCopy({
+        received: copy,
+        index: library.index,
+        store: library.store,
+      });
+      if (result.ok) {
+        announce("Copied to My documents.", {
+          action: {
+            label: "Open",
+            run: () => onOpenDocument(result.id, "current"),
+          },
+        });
+      } else announce(copyFailureMessage(result.failure));
+    } catch {
+      announce(copyFailureMessage("unavailable"));
+    } finally {
+      setAdding(false);
+      setCopy(null);
+    }
+  }, [library, copy, onOpenDocument]);
+
   if (problem === "library_unavailable") {
     return <LibraryProblem kind="library_unavailable" />;
   }
@@ -418,6 +504,12 @@ export function LibraryRoot() {
       onOpenPlace={onOpenPlace}
       activeDocumentId={view.kind === "doc" ? view.id : null}
     >
+      <CopyDialog
+        title={copy ? copy.title : null}
+        busy={adding}
+        onAdd={() => void addCopy()}
+        onCancel={() => setCopy(null)}
+      />
       <Shell
         library={library}
         view={view}

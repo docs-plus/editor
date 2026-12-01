@@ -40,8 +40,12 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   the sidebar never waits for editor code (clean builds with the library
  *   on: 96,743 → 101,120 B, the images host's
  *   retry and reload prompt included).
+ * - W9 Copy to My documents: +1,382 B. The receive handshake, its shape
+ *   and origin checks, and the consent dialog; the import converter
+ *   loads when a copy arrives (clean builds with the library on: 96,743
+ *   → 98,125 B).
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 79_976;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 81_358;
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
 
@@ -94,6 +98,7 @@ export const LIBRARY_ONLY_STRINGS = [
   LIBRARY_MARKER,
   "Everyone who visits",
   "Stored only in this browser",
+  "tinydocy-receive",
 ] as const;
 
 /** Every library-only string found under `.next/static`, with its file. */

@@ -9,6 +9,7 @@ import {
   useEffect,
   useState,
 } from "react";
+import { encodeStateAsUpdate } from "yjs";
 
 import {
   AppSkeleton,
@@ -25,7 +26,9 @@ import { useConnectionState } from "@/hooks/use-connection-state";
 import { useSyncedTabs } from "@/hooks/use-synced-tabs";
 import { trackEvent } from "@/lib/analytics";
 import {
+  acquireCollabSession,
   hasUnsyncedCollabChanges,
+  releaseCollabSession,
   subscribeUnsyncedChanges,
 } from "@/lib/collab-session";
 import { pseudoLocaleAsked } from "@/lib/i18n/pseudo-request";
@@ -246,7 +249,21 @@ export function EditorApp({ intro }: EditorAppProps) {
         trailing={
           <>
             {process.env.NEXT_PUBLIC_LIBRARY === "1" ? (
-              <SandboxPlaceChip />
+              <SandboxPlaceChip
+                getCopy={() => {
+                  // The open tab's Y.Doc, held while encoding (§5.2 step 1).
+                  const session = acquireCollabSession(activeTabId);
+                  try {
+                    return {
+                      state: encodeStateAsUpdate(session.doc),
+                      title:
+                        tabs.find((tab) => tab.id === activeTabId)?.title ?? "",
+                    };
+                  } finally {
+                    releaseCollabSession(activeTabId);
+                  }
+                }}
+              />
             ) : null}
             {LazyPresence ? (
               <Suspense fallback={null}>
