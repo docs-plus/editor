@@ -125,27 +125,25 @@ async function uploadAndCommit(
   const hexes = collectAssetRefs(target.doc);
   if (hexes.length > 0) {
     if (signal?.aborted) return cancel("cancelled");
-    // Cancel during the upload stops the share at once (#343 review): main
-    // ends the pending share, so its PUTs in flight answer 410 and the run
-    // stops instead of uploading the rest first.
-    let cancelling: Promise<unknown> | null = null;
-    const onAbort = () => {
-      cancelling ??= deps.invoke("share.cancel", { docId: target.docId });
-    };
-    signal?.addEventListener("abort", onAbort);
-    let uploaded: IpcResult<CallResult<"share.syncAssets">>;
-    try {
-      uploaded = await deps.invoke("share.syncAssets", {
-        docId: target.docId,
-        hexes,
-        recheck: true,
-      });
-    } finally {
-      signal?.removeEventListener("abort", onAbort);
-    }
-    if (cancelling) {
-      await cancelling;
-      return { kind: "failed", code: "cancelled" };
+    // Cancel during the upload ends it at once (#343 review): main stops
+    // the pending share, and only that is awaited. Main's run ends by
+    // itself (its in-flight PUTs answer 410, queued ones never go) and
+    // publishes nothing.
+    const upload = deps.invoke("share.syncAssets", {
+      docId: target.docId,
+      hexes,
+      recheck: true,
+    });
+    let onAbort = () => {};
+    const aborted = new Promise<"aborted">((resolve) => {
+      onAbort = () => resolve("aborted");
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+    const uploaded = await Promise.race([upload, aborted]);
+    signal?.removeEventListener("abort", onAbort);
+    if (uploaded === "aborted") {
+      void upload.catch(() => undefined);
+      return cancel("cancelled");
     }
     if (!uploaded.ok) return cancel(uploaded.error.code);
     if (uploaded.value.refused) return cancel(uploaded.value.refused);

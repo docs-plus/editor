@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   assetLimitsOf,
   createShareAssets,
+  MAX_RETRY_WAIT_MS,
   refusalOf,
   UPLOADS_AT_ONCE,
 } from "@/desktop/main/share-assets";
@@ -284,6 +285,45 @@ describe("review fixes (#343)", () => {
     const next = await storeImage(13);
     server.throttleNext = 10;
     expect((await assets().upload(docId, [next])).refused).toBe("rate_limited");
+  });
+
+  test("a long retryAfter is capped at 30 s", async () => {
+    share("pending");
+    const hex = await storeImage(15);
+    const handle = server.handle.bind(server);
+    let first = true;
+    server.handle = async (request) => {
+      if (first && request.method === "PUT") {
+        first = false;
+        return new Response(
+          JSON.stringify({ error: "rate_limited", retryAfter: 120 }),
+          { status: 429, headers: { "content-type": "application/json" } },
+        );
+      }
+      return handle(request);
+    };
+    expect((await assets().upload(docId, [hex])).uploaded).toBe(1);
+    expect(sleeps).toEqual([MAX_RETRY_WAIT_MS]);
+  });
+
+  test("queued uploads stop once the share is gone (Cancel)", async () => {
+    share("pending");
+    const hexes = await Promise.all(
+      [21, 22, 23, 24, 25].map((n) => storeImage(n)),
+    );
+    const handle = server.handle.bind(server);
+    let puts = 0;
+    server.handle = async (request) => {
+      if (request.method === "PUT") {
+        puts += 1;
+        // Cancel lands while the first uploads are in flight.
+        if (puts === 1) library.deleteRemote(docId);
+      }
+      return handle(request);
+    };
+    const report = await assets().upload(docId, hexes);
+    expect(report.refused).toBe("sharing_stopped");
+    expect(puts).toBeLessThanOrEqual(UPLOADS_AT_ONCE);
   });
 
   test("only the document's own images are uploaded", async () => {
