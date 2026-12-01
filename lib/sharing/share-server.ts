@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { isIP } from "node:net";
 
 import { ResetConnection } from "@hocuspocus/common";
 import type {
@@ -9,7 +10,7 @@ import type {
 } from "@hocuspocus/server";
 
 import { logAbuseEvent } from "@/lib/security/abuse-log";
-import { getPinnedClientIp } from "@/lib/security/client-ip";
+import { getPinnedClientIp, toIpv6Prefix64 } from "@/lib/security/client-ip";
 import {
   clientOutdatedRefusal,
   isClientOutdated,
@@ -150,6 +151,17 @@ export type ShareServer = {
   stop(): void;
 };
 
+/**
+ * The key share connection slots count under: one per IPv4 address and one
+ * per IPv6 /64, as the HTTP limiters key. The pinned client IP is already
+ * a /64 (`pinClientIp`); a raw IPv6 address is collapsed here too, so one
+ * host rotating through its /64 can never hold more than
+ * `SHARE_WS_CONNECTIONS_PER_IP` share sockets.
+ */
+export function slotKey(ip: string): string {
+  return isIP(ip) === 6 ? toIpv6Prefix64(ip) : ip;
+}
+
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
 /**
@@ -244,6 +256,8 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
         warnFreePercent: SHARE_DISK_WARN_FREE_PERCENT,
         intervalMs: SHARE_DISK_CHECK_SECONDS * 1000,
         onWarn: () => alerts.count("disk_low"),
+        onCheckFailed: () => alerts.count("disk_check_failed"),
+        logWindowMs: SHARE_ABUSE_LOG_WINDOW_SECONDS * 1000,
       })
     : null;
   const ipHashRetentionMs = SHARE_IP_HASH_RETENTION_DAYS * DAY_MS;
@@ -310,7 +324,7 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
         throw clientOutdatedRefusal();
       }
       // Last, so a slot is taken only by an attempt that goes on to auth.
-      if (!slots.reserve(ip)) {
+      if (!slots.reserve(slotKey(ip))) {
         throw guardrailRefusal(SHARE_BUSY, { ip, share_id: shareId });
       }
     },
@@ -321,7 +335,7 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
         ? authenticateShare(auth, shareId, token || null, ip, "connection")
         : ({ ok: false, reason: SHARE_UNAVAILABLE } as const);
       if (!result.ok) {
-        slots.release(ip);
+        slots.release(slotKey(ip));
         throw guardrailRefusal(result.reason, { ip, share_id: shareId });
       }
       connectionConfig.readOnly = result.readOnly;
@@ -332,7 +346,7 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
       const share = shareId ? getShare(db, shareId) : null;
       if (!share || share.status === "ended") {
         const ip = getPinnedClientIp(headers);
-        slots.release(ip);
+        slots.release(slotKey(ip));
         throw guardrailRefusal(SHARE_UNAVAILABLE, { ip, share_id: shareId });
       }
     },
@@ -343,7 +357,7 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
     onConnected({ requestHeaders, documentName, context, connection }) {
       const ip = getPinnedClientIp(requestHeaders);
       // Counted first: closing runs `onDisconnect`, which counts it down.
-      slots.promote(ip);
+      slots.promote(slotKey(ip));
       const shareId = shareIdFromDocumentName(documentName);
       const share = shareId ? getShare(db, shareId) : null;
       const stale =
@@ -354,7 +368,7 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
       if (stale) connection.close(ResetConnection);
     },
     onDisconnect(ip) {
-      slots.disconnect(ip);
+      slots.disconnect(slotKey(ip));
     },
     awareness: {
       async beforeHandleAwareness({
