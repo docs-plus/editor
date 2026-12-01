@@ -14,7 +14,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { ChevronDownIcon, MonitorIcon } from "@/lib/icons";
+import { ChevronDownIcon, CircleAlertIcon, MonitorIcon } from "@/lib/icons";
 import {
   detectEngine,
   readPersisted,
@@ -58,11 +58,14 @@ export function BrowserChip({
   card,
   open,
   onOpenChange,
+  warning,
 }: {
   card?: ReactNode;
   /** Controlled by the host when it opens the card itself (W7 reminder). */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** §9 "Can't save": the chip shows ⚠ with this text label (W6). */
+  warning?: string;
 } = {}) {
   const [guarantee, setGuarantee] = useState<BrowserGuarantee | null>(null);
   useEffect(() => {
@@ -80,6 +83,12 @@ export function BrowserChip({
       <PopoverTrigger className="lw-chip" data-testid="browser-chip">
         <MonitorIcon aria-hidden="true" />
         <span>This browser</span>
+        {warning ? (
+          <span className="lw-chip-warning">
+            <CircleAlertIcon aria-hidden="true" />
+            <span className="sr-only">{warning}</span>
+          </span>
+        ) : null}
         <ChevronDownIcon aria-hidden="true" className="lw-chip-caret" />
       </PopoverTrigger>
       <PopoverContent align="end" className="lw-chip-popover">

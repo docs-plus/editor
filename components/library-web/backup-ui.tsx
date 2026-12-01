@@ -34,6 +34,23 @@ import { isStandalone } from "./standalone";
 // ---------------------------------------------------------------------------
 // Export all
 
+/** The export run, the zip sink and the file name, loaded together. */
+const loadExport = () =>
+  Promise.all([
+    import("@/lib/platform/web/library/export-all"),
+    import("@/lib/platform/web/library/export-sink"),
+    import("@/lib/archive/backup-layout"),
+  ]);
+
+/**
+ * Starts loading the export before the click (the storage card or the
+ * delete dialog opened), so the click reaches `showSaveFilePicker` while
+ * the browser still counts it as the person's gesture.
+ */
+export function prefetchExport(): void {
+  void loadExport().catch(() => {});
+}
+
 export type ExportStatus =
   | { kind: "idle" }
   | { kind: "running"; done: number; total: number }
@@ -66,30 +83,22 @@ export function useExportAll(
         },
         { openExportSink },
         { backupZipName },
-      ] = await Promise.all([
-        import("@/lib/platform/web/library/export-all"),
-        import("@/lib/platform/web/library/export-sink"),
-        import("@/lib/archive/backup-layout"),
-      ]);
+      ] = await loadExport();
       // The picker (where there is one) comes first, from the click.
       const sink = await openExportSink(backupZipName(new Date()));
       setStatus({ kind: "running", done: 0, total: 0 });
+      // This tab's own edits first; other tabs are at most a batch (about
+      // 1 s) behind, and the done message doesn't claim otherwise.
+      await session.flush().catch(() => {});
       try {
         const result = await exportAll({
           library: db,
           sink,
           signal: abort.signal,
           onProgress: (progress) => setStatus({ kind: "running", ...progress }),
-          // This tab's own edits first; other tabs are at most a batch
-          // behind (about 1 s).
-          flushOthers: async () => {
-            await session.flush().catch(() => {});
-            return 0;
-          },
         });
-        const text = exportDoneText(result);
-        announce(text);
-        setStatus({ kind: "done", text });
+        // The pill is a `status`: it announces this once.
+        setStatus({ kind: "done", text: exportDoneText(result) });
         onExported();
       } catch (error) {
         if (error instanceof ExportTooLargeError) {

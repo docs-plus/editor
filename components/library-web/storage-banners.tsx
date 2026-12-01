@@ -26,6 +26,7 @@ const LABELS: Partial<Record<StateAction, string>> = {
   import_backup: "Import a backup…",
   start_empty: "Start empty",
   reload: "Reload",
+  import: "Import…",
 };
 
 function Actions({
@@ -99,6 +100,25 @@ export function LibraryRemoved({ handlers }: { handlers: BannerHandlers }) {
   const copy = MAIN_AREA_COPY.library_removed;
   return (
     <div className="lw-problem" role="status" data-problem="library_removed">
+      <p>{copy.lines[0]}</p>
+      <Actions copy={copy} handlers={handlers} />
+    </div>
+  );
+}
+
+/** The installed Safari app starts with a library of its own (§9). */
+export function InstalledSafariEmpty({
+  handlers,
+}: {
+  handlers: BannerHandlers;
+}) {
+  const copy = MAIN_AREA_COPY.installed_safari_empty;
+  return (
+    <div
+      className="lw-problem"
+      role="status"
+      data-problem="installed_safari_empty"
+    >
       <p>{copy.lines[0]}</p>
       <Actions copy={copy} handlers={handlers} />
     </div>

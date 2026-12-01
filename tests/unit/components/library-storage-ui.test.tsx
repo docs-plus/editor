@@ -11,6 +11,7 @@ import { createRoot, type Root } from "react-dom/client";
 
 import {
   DELETE_FAILED_TEXT,
+  DELETE_WAITS_FOR_EXPORT_TEXT,
   DeleteLibraryDialog,
   type DeleteLibraryResult,
 } from "@/components/library/delete-library-dialog";
@@ -140,6 +141,24 @@ describe("Delete my library dialog", () => {
     expect(document.body.textContent).toContain(DELETE_FAILED_TEXT);
   });
 
+  it("keeps Delete everything disabled while an export runs", async () => {
+    render(
+      <DeleteLibraryDialog
+        open
+        onOpenChange={() => {}}
+        documentCount={2}
+        onExportAll={() => {}}
+        exporting
+        onDelete={async () => "deleted"}
+      />,
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2050));
+    });
+    expect(button("Delete everything").disabled).toBe(true);
+    expect(document.body.textContent).toContain(DELETE_WAITS_FOR_EXPORT_TEXT);
+  });
+
   it("offers Export all only when the host can export", () => {
     render(
       <DeleteLibraryDialog
@@ -247,13 +266,41 @@ describe("storage health", () => {
     expect(localStorage.getItem(EVICTION_MARKER_KEY)).toBe("new-library");
   });
 
-  it("records the marker for a library that wasn't cleared", () => {
+  it("writes the marker only once the library holds a document (§3.4)", () => {
     stubBrowser(CHROME, {
       estimate: async () => ({ usage: 0, quota: 10 * 1024 ** 3 }),
     });
     render(<Probe />);
     act(() => latest.health?.checkMarker("lib-1"));
+    // Opened and never used: nothing to misread later.
+    act(() => latest.health?.noteDocuments(0));
+    expect(localStorage.getItem(EVICTION_MARKER_KEY)).toBeNull();
+    act(() => latest.health?.noteDocuments(1));
     expect(localStorage.getItem(EVICTION_MARKER_KEY)).toBe("lib-1");
+  });
+
+  it("a document arriving ends the removed notice and adopts this library", () => {
+    stubBrowser(CHROME, {
+      estimate: async () => ({ usage: 0, quota: 10 * 1024 ** 3 }),
+    });
+    localStorage.setItem(EVICTION_MARKER_KEY, "old-library");
+    const container = render(<Probe />);
+    const p = () => container.querySelector("p") as HTMLElement;
+    act(() => latest.health?.checkMarker("new-library"));
+    expect(p().dataset.removed).toBe("true");
+    act(() => latest.health?.noteDocuments(2));
+    expect(p().dataset.removed).toBe("false");
+    expect(localStorage.getItem(EVICTION_MARKER_KEY)).toBe("new-library");
+  });
+});
+
+describe("a delete that failed", () => {
+  it("is a read-only alert with Reload", () => {
+    const container = render(<LibraryProblem kind="delete_failed" />);
+    const box = container.querySelector("[data-problem]") as HTMLElement;
+    expect(box.getAttribute("role")).toBe("alert");
+    expect(box.textContent).toContain("Couldn’t delete the library.");
+    expect(button("Reload")).toBeTruthy();
   });
 });
 
