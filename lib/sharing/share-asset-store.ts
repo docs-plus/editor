@@ -87,10 +87,17 @@ export function shareAssetUsage(
   return { bytes: Number(row.bytes), count: Number(row.count) };
 }
 
-/** Distinct asset bytes on disk. */
+/**
+ * Distinct asset bytes on disk. Blocked hashes are left out: `block-asset`
+ * deletes their bytes but keeps the row (and the links), so their readers
+ * get 410.
+ */
 export function assetStoreBytes(db: Database): number {
   const row = db
-    .query("SELECT COALESCE(SUM(size), 0) AS bytes FROM assets")
+    .query(
+      `SELECT COALESCE(SUM(size), 0) AS bytes FROM assets
+        WHERE hash NOT IN (SELECT hash FROM blocked_assets)`,
+    )
     .get() as { bytes: number };
   return Number(row.bytes);
 }
@@ -147,7 +154,9 @@ export type LinkResult =
   /** The share ended while the upload ran (stopped, reset, expired). */
   | { kind: "ended"; reason: string }
   /** The share turned view-only while the upload ran. */
-  | { kind: "view_only" };
+  | { kind: "view_only" }
+  /** The operator blocked the hash while the upload ran (S-A2). */
+  | { kind: "blocked" };
 
 /**
  * Links an uploaded asset to `shareId` in one immediate transaction:
@@ -186,6 +195,9 @@ export function linkAsset(
           reason: share?.ended_reason ?? "sharing_stopped",
         };
       if (share.view_only === 1) return { kind: "view_only" };
+      // Checked again under the lock: a block that landed mid-upload must
+      // never see its file put back by `place` (S-A2).
+      if (isAssetBlocked(db, asset.hash)) return { kind: "blocked" };
       if (linkedAsset(db, shareId, asset.hash))
         return { kind: "already_linked" };
       const refused = quotaRefusal(db, shareId, asset.size, quota);
