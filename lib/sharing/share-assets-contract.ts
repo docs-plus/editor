@@ -149,7 +149,10 @@ export const SHARE_ASSET_ERRORS = {
   invalid_body: 400,
   /** `missing` without `Content-Type: application/json`. */
   json_required: 415,
-  /** Per address limits (upload bytes per hour, GETs per minute). */
+  /**
+   * Per address limits: upload bytes per hour, uploads at once, GETs per
+   * minute, download bytes per hour. Retry after `retryAfter` seconds.
+   */
   rate_limited: 429,
   /** The share database is busy; retry after `retryAfter`. */
   busy: 429,

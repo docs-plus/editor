@@ -29,8 +29,10 @@ import {
   type ShareAuthContext,
 } from "@/lib/sharing/share-auth";
 import {
+  ASSET_DOWNLOAD_BYTES_PER_IP_HOUR,
   ASSET_GETS_PER_IP_MINUTE,
   ASSET_UPLOAD_BYTES_PER_IP_HOUR,
+  ASSET_UPLOADS_PER_IP_AT_ONCE,
   HOCUS_SHARE_ORIGINS,
   MAX_ASSET_BYTES,
   MAX_ASSET_STORE_BYTES,
@@ -191,7 +193,9 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
             maxShareAssets: MAX_SHARE_ASSETS,
             maxAssetStoreBytes: MAX_ASSET_STORE_BYTES,
             uploadBytesPerIpHour: ASSET_UPLOAD_BYTES_PER_IP_HOUR,
+            uploadsPerIpAtOnce: ASSET_UPLOADS_PER_IP_AT_ONCE,
             getsPerIpMinute: ASSET_GETS_PER_IP_MINUTE,
+            downloadBytesPerIpHour: ASSET_DOWNLOAD_BYTES_PER_IP_HOUR,
           },
         })
       : null;

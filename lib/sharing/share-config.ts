@@ -170,6 +170,20 @@ export const ASSET_UPLOAD_BYTES_PER_IP_HOUR = parseEnvInt(
   1,
 );
 
+/** Uploads one address may have running at once (the desktop sends 2). */
+export const ASSET_UPLOADS_PER_IP_AT_ONCE = parseEnvInt(
+  process.env.ASSET_UPLOADS_PER_IP_AT_ONCE,
+  4,
+  1,
+);
+
+/** Asset bytes one address (IPv4, IPv6 /64) may download per hour. */
+export const ASSET_DOWNLOAD_BYTES_PER_IP_HOUR = parseEnvInt(
+  process.env.ASSET_DOWNLOAD_BYTES_PER_IP_HOUR,
+  1024 ** 3,
+  1,
+);
+
 /**
  * Asset GETs per address per minute, apart from the share API's read limit
  * and never feeding Hocuspocus Throttle bans (K4).
