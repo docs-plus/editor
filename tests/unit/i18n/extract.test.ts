@@ -264,7 +264,7 @@ describe("writeExtraction", () => {
     expect(existsSync(join(root, "locales/en/print.json"))).toBe(false);
   });
 
-  it("writes locales/loaders.ts: English from code, translations from disk", () => {
+  it("writes the loaders: English from code (its own file), translations from disk", () => {
     const root = fixture({
       "locales/fa/core.json": `{}\n`,
       "locales/fa/core.notes.json": `{}\n`,
@@ -279,10 +279,20 @@ describe("writeExtraction", () => {
       errors: [],
     });
     const loaders = readFileSync(join(root, "locales/loaders.ts"), "utf8");
+    // Translations only: every build reaches this map (lazyWithMessages).
     expect(loaders).toContain(
-      `  en: {\n    actions: () => import("./en/actions.json"),\n    core: () => import("./en/core.json"),\n  },\n  fa: {\n    core: () => import("./fa/core.json"),\n  },`,
+      `> = {\n  fa: {\n    core: () => import("./fa/core.json"),\n  },\n};`,
     );
-    expect(loaders).not.toContain("pseudo");
-    expect(loaders).not.toContain("notes");
+    expect(loaders).not.toContain("./en/");
+    expect(loaders).not.toContain("./pseudo/");
+    expect(loaders).not.toContain("notes.json");
+    // English, for the pseudo-locales only.
+    const source = readFileSync(
+      join(root, "locales/source-loaders.ts"),
+      "utf8",
+    );
+    expect(source).toContain(
+      `  actions: () => import("./en/actions.json"),\n  core: () => import("./en/core.json"),\n};`,
+    );
   });
 });

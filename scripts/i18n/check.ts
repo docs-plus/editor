@@ -45,6 +45,7 @@ import {
   namespaceOf,
   readLocale,
   readNotes,
+  SOURCE_LOADERS_FILE,
   SOURCE_LOCALE_DIR,
   sourceHash,
 } from "@/scripts/i18n/catalog";
@@ -53,6 +54,7 @@ import {
   extractionInputs,
   extractMessages,
   loadersSource,
+  sourceLoadersSource,
 } from "@/scripts/i18n/extract";
 import {
   formatFinding,
@@ -196,10 +198,14 @@ export function checkCatalogs(
       errors.push(`${enDir}/${ns}.json has no messages in code: ${rerun}`);
     }
   }
-  const loaders = join(root, LOCALES_DIR, LOADERS_FILE);
-  const loadersWant = loadersSource(root, extraction);
-  if (!existsSync(loaders) || readFileSync(loaders, "utf8") !== loadersWant) {
-    errors.push(`${LOCALES_DIR}/${LOADERS_FILE} is stale: ${rerun}`);
+  for (const [file, want] of [
+    [LOADERS_FILE, loadersSource(root)],
+    [SOURCE_LOADERS_FILE, sourceLoadersSource(extraction)],
+  ] as const) {
+    const path = join(root, LOCALES_DIR, file);
+    if (!existsSync(path) || readFileSync(path, "utf8") !== want) {
+      errors.push(`${LOCALES_DIR}/${file} is stale: ${rerun}`);
+    }
   }
   for (const finding of scanPaths(root, migrated)) {
     errors.push(
