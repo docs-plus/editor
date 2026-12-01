@@ -9,6 +9,35 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web library storage honesty UI (W6), dark
+
+#### Added
+
+- **Storage card:** the This browser chip now opens the §9 storage card:
+  what this browser promises (persistent, not persistent, refused after
+  Keep my documents, or a Safari tab), how much is used, the
+  private-window line, **Keep my documents** (`persist()` from a click),
+  and **Delete my library from this browser…**.
+- **Delete my library** (§6.5): a dialog that names how many documents
+  go, keeps [Delete everything] disabled for 2 seconds (announced), and
+  says when another tab holds the library open. It closes this tab's
+  library, deletes it with its eviction marker, and reloads empty.
+- **Deleted in another tab:** the other tabs close their connection
+  without saving into the deleted library, drop their queued edits,
+  disarm `beforeunload`, and show an alert with [Reload] (proposed copy).
+- **Banners:** Can't save (`role="alert"`, with Empty Trash and Try
+  again) while a document's saves fail, and Storage almost full (with
+  Open Trash). A library the browser cleared (the eviction marker, now
+  recorded at open) shows "Your browser removed the documents stored
+  here." with [Start empty].
+- The card, banners and dialog load only when shown. Library chunk
+  +1,349 B gz (ledger line); editor chunk unchanged.
+
+Export all… and Import a backup… join these surfaces with W7. Dark:
+`NEXT_PUBLIC_LIBRARY=0`.
+
+**Deploy:** none.
+
 ### Web library: the My documents UI (W5)
 
 #### Added
