@@ -6,6 +6,10 @@ import { useEffect, useRef } from "react";
 import type * as Y from "yjs";
 
 import { preloadSurfaces } from "@/components/smart-toolbar/lazy-surface";
+import {
+  isHeadingFilterKey,
+  isHeadingFilterTarget,
+} from "@/components/tiptap-ui/heading-filter/heading-filter-key";
 import { loadMarkdownPaste } from "@/extensions/markdown-paste";
 import { PLAYGROUND_ID } from "@/lib/constants";
 import { getUserIdentity } from "@/lib/user-identity";
@@ -107,16 +111,19 @@ export function useDocumentEditorEffects({
     });
   }, [serverSynced]);
 
+  // ⌘⇧F on any layout, wherever Find's keys work (`heading-filter-key.ts`);
+  // the filter's own field closes the bar itself.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (
-        (event.metaKey || event.ctrlKey) &&
-        event.shiftKey &&
-        event.key.toLowerCase() === "f"
+        event.defaultPrevented ||
+        !isHeadingFilterKey(event) ||
+        !isHeadingFilterTarget(event.target)
       ) {
-        event.preventDefault();
-        toggleFilterBarRef.current();
+        return;
       }
+      event.preventDefault();
+      toggleFilterBarRef.current();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);

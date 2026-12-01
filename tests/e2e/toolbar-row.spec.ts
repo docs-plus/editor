@@ -1238,3 +1238,65 @@ test.describe("screenshots", () => {
     });
   }
 });
+
+test.describe("submenu chevrons (bubble design §17, decision 7)", () => {
+  /**
+   * Opens ⋯ › Appearance and returns where the submenu opened (physically,
+   * from the boxes) and where the trigger's chevron points.
+   */
+  async function appearanceSides(page: Page) {
+    await toolbarButton(page, "More formatting").click();
+    const more = page.getByRole("menu", { name: "More formatting" });
+    await expect(more).toBeVisible();
+    const trigger = more.getByRole("menuitem", { name: "Appearance" });
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    const submenu = page.getByRole("menu").filter({ hasText: "System" });
+    await expect(submenu).toBeVisible();
+    await submenu.evaluate((el) =>
+      Promise.all(el.getAnimations().map((a) => a.finished)),
+    );
+    const [menuBox, popupBox] = await Promise.all([
+      more.boundingBox(),
+      submenu.boundingBox(),
+    ]);
+    if (!menuBox || !popupBox) throw new Error("menus not laid out");
+    const opened =
+      popupBox.x + popupBox.width / 2 < menuBox.x + menuBox.width / 2
+        ? "left"
+        : "right";
+    const chevron = trigger.locator("svg[data-submenu-side]");
+    // A chevron turned half a turn (Tailwind's `rotate`) points left.
+    const rotate = await chevron.evaluate(
+      (svg) => getComputedStyle(svg).rotate,
+    );
+    return {
+      opened,
+      chevron: await chevron.getAttribute("data-submenu-side"),
+      pointsLeft: rotate === "180deg",
+    };
+  }
+
+  for (const dir of ["ltr", "rtl"] as const) {
+    // 900 px puts ⋯ near the window's right edge: in LTR the submenu flips.
+    for (const width of [1400, 900]) {
+      test(`${dir} at ${width} px: the chevron points where Appearance opens`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 800 });
+        await openDoc(page);
+        await page.evaluate(
+          (value) => document.documentElement.setAttribute("dir", value),
+          dir,
+        );
+        await caretIn(page, "Plain");
+        const sides = await appearanceSides(page);
+        if (dir === "ltr") {
+          expect(sides.opened).toBe(width === 900 ? "left" : "right");
+        }
+        expect(sides.chevron).toBe(sides.opened);
+        expect(sides.pointsLeft).toBe(sides.opened === "left");
+      });
+    }
+  }
+});

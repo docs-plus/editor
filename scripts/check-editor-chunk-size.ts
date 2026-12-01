@@ -32,7 +32,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * The D23 editor-chunk ledger (desktop details spec §1 rule 5): every line
  * the desktop, library and v1 feature work may add to this chunk, each
  * measured in its PR. While D41's conditional 80 B undo line is
- * unconfirmed the total is 9,421 B (1,580 B, plus P2.1c's 275 B sandbox
+ * unconfirmed the total is 9,567 B (1,580 B, plus P2.1c's 275 B sandbox
  * DocSession line, K14, #134's 198 B status-chip boundary line,
  * P2.12's 152 B Markdown paste hook and the bubble and quick insert
  * work's 26 B, owner-approved 2026-11-22, P2.9c-2's 11 B page
@@ -314,8 +314,18 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   M23, 12 files both). The HTML copy's page wrapper (`html-page.ts`)
  *   holds no schema, so the editor's merged module stays whole; the 34 B
  *   come with the merged branches' shared modules.
+ * - Submenu chevrons (`fix/bubble-submenu-chevron`, bubble design §17):
+ *   +1 B. The side tracking lives in `components/ui/dropdown-menu.tsx`,
+ *   outside the editor group; the byte is chunk bookkeeping (clean builds
+ *   on main at f741112: +23,335 → +23,336 B).
+ * - ⌘⇧F heading filter key (`fix/heading-filter-key-code`): +145 B, a
+ *   window listener like Find's: `isHeadingFilterKey` (the F key by
+ *   `event.code` off Latin layouts) and `isHeadingFilterTarget` (Find's
+ *   field and dialog gate, repeated: importing `find-keys.ts` would split
+ *   the group), and the filter field closing on the key (clean builds on
+ *   fix/bubble-submenu-chevron at 4825735: +23,336 → +23,481 B).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 10_914;
+export const EDITOR_CHUNK_LEDGER_BYTES = 11_060;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

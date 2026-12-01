@@ -9,6 +9,27 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Heading filter: ⌘⇧F on every keyboard layout
+
+#### Fixed
+
+- **⌘⇧F / Ctrl+Shift+F** (the heading filter) works on Persian, Arabic
+  and other non-Latin layouts: it matches the physical F key
+  (`event.code`) when the layout's letter is not Latin, as Find does. Like
+  Find's keys, it leaves other text fields, editable areas and dialogs
+  alone, works in read-only documents (reading mode, Trash, a share view),
+  and closes the bar again when pressed in the filter's own field.
+
+### Submenu chevrons point where the submenu opens
+
+#### Fixed
+
+- **Menu submenus** (⋯ › Appearance, Page width, Download; Insert ›
+  Diagram; Remove a format): the chevron follows the side the submenu
+  actually opened on, so a submenu flipped near the window edge, or
+  opened rightwards in a right-to-left page, no longer points away from
+  itself (bubble design §17, decision 7).
+
 ### Brand B2: desktop app and document icons
 
 #### Added
