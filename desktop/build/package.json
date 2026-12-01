@@ -9,5 +9,8 @@
   "devDependencies": {
     "@electron/fuses": "1.8.0",
     "electron-builder": "26.18.0"
+  },
+  "resolutions": {
+    "tar": "7.5.21"
   }
 }

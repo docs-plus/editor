@@ -73,12 +73,20 @@ since the previous tag.
   - Restore any other listed document from an older backup (the daily
     `VACUUM INTO` copies).
 
-### Dependencies: ws security update
+### Dependencies: ws and tar security updates
 
 - **`ws` 8.23.0** (was 8.22.2, through `happy-dom` in unit tests only):
   GHSA-37g9-w4hg-h9qr, memory exhaustion from unbounded automatic pong
   replies. It failed `bun audit --audit-level=high` in CI. Hocuspocus's
   server runs on `Bun.serve`, so production never loaded this copy.
+- **`tar` pinned to 7.5.21** in `desktop/build` (was 7.5.23, through
+  electron-builder and node-gyp, packaging only): GHSA-25mm-r35j-6hgm,
+  `UnpackSync` never finishing after a failing entry, affects 7.5.22 to
+  8.0.0 and failed the desktop packaging audit. The fix is only in 8.x,
+  which electron-builder 26 doesn't accept and which is newer than the
+  install's three-day release-age floor, so `resolutions` holds 7.5.21,
+  just below the affected range. Drop the pin when electron-builder takes
+  a fixed `tar`.
 
 ### Desktop: File › Send a Copy and Print
 
