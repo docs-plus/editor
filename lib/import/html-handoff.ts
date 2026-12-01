@@ -178,7 +178,30 @@ function tagName(html: string, from: number): string {
     if (isSpace(c) || c === 47 || c === 62) break;
     end += 1;
   }
-  return html.slice(from, end).toLowerCase();
+  // HTML lowercases ASCII only; `toLowerCase()` would also fold U+212A
+  // (Kelvin) into `k` and close an element the parser keeps open.
+  return html
+    .slice(from, end)
+    .replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) | 32));
+}
+
+/**
+ * Where markup the parser never makes an element of ends: a comment
+ * (`<!-- … -->`, or `--!>`), a declaration (`<!…>`), a processing
+ * instruction or a bogus end tag (`<?…>`, `</3…>`), each skipped whole so
+ * a tag inside it is never counted. -1: it runs to the end.
+ */
+function skipMarkup(html: string, at: number): number {
+  if (html.startsWith("<!--", at)) {
+    if (html.startsWith(">", at + 4)) return at + 5;
+    if (html.startsWith("->", at + 4)) return at + 6;
+    const plain = html.indexOf("-->", at + 4);
+    const bang = html.indexOf("--!>", at + 4);
+    if (plain === -1) return bang === -1 ? -1 : bang + 4;
+    return bang === -1 || plain < bang ? plain + 3 : bang + 4;
+  }
+  const end = html.indexOf(">", at + 2);
+  return end === -1 ? -1 : end + 1;
 }
 
 export type FragmentCost = {
@@ -196,11 +219,13 @@ export type FragmentCost = {
 };
 
 /**
- * What parsing `html` costs, counted in one pass without a DOM: start
- * tags and their attributes as the HTML tokenizer makes them (never
- * fewer), and how deep they can nest (the parser and the schema parse
- * both do work per open element for every tag, so depth × tags is the
- * cost of a deep fragment).
+ * What parsing `html` costs, estimated in one pass without a DOM: start
+ * tags and their attributes as the HTML tokenizer makes them, and how
+ * deep they can nest (the parser and the schema parse both do work per
+ * open element for every tag, so depth × tags is the cost of a deep
+ * fragment). A pre-filter in the worker: the parser's own rules (raw-text
+ * elements, implied and rebuilt elements) can differ, so `htmlToBlocks`
+ * measures the parsed fragment itself before the schema parse.
  */
 export function fragmentCost(html: string): FragmentCost {
   let items = 0;
@@ -219,7 +244,15 @@ export function fragmentCost(html: string): FragmentCost {
         open.set(name, count - 1);
         depth -= 1;
       }
-      i = html.indexOf("<", i + 2);
+      const [, end] = scanStartTag(html, i + 2);
+      i = html.indexOf("<", end);
+      continue;
+    }
+    if (next === 33 || next === 63 || next === 47) {
+      // `<!`, `<?` and `</` + not a letter: no element.
+      const end = skipMarkup(html, i);
+      if (end === -1) break;
+      i = html.indexOf("<", end);
       continue;
     }
     if (!isLetter(next)) {

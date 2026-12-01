@@ -22,6 +22,8 @@ import createDOMPurify, { type DOMPurify } from "dompurify";
 
 import { getHeadlessSchema } from "@/lib/headless/headless-schema";
 
+import { FinishError } from "./finish";
+import { MAX_HTML_FRAGMENT_DEPTH, MAX_HTML_PARSED_ITEMS } from "./manifest";
 import { HIGHLIGHT_CLOSE, HIGHLIGHT_OPEN } from "./markdown-prepass";
 
 const ALLOWED_TAGS = [
@@ -187,6 +189,7 @@ function sanitizeToFragment(html: string): DocumentFragment {
  */
 export function htmlToBlocks(html: string): JSONContent[] {
   const container = sanitizeToFragment(html);
+  if (tooMuchToParse(container)) throw new FinishError("import_too_large");
   // `<mark>` carries no colour token, which the highlight mark requires;
   // the pre-pass's sentinels make it the default highlight instead
   // (`applyImportMarks`, which runs after the splice).
@@ -227,6 +230,36 @@ export function htmlToBlocks(html: string): JSONContent[] {
   flush();
   if (cells.length > 0) for (const block of blocks) clearWidths(block);
   return blocks;
+}
+
+/**
+ * The parsed fragment past the one-task caps (`MAX_HTML_FRAGMENT_DEPTH`,
+ * `MAX_HTML_PARSED_ITEMS`):
+ * its real depth and its elements and attributes, in one walk, before
+ * the schema parse pays depth × elements. The worker's string scan
+ * (`fragmentCost`) is only a pre-filter: markup it can't see as the
+ * parser does (a `</x>` inside a comment, a non-ASCII tag name) nests
+ * deeper than it counts, and the parser adds elements of its own
+ * (reviews of #359).
+ */
+function tooMuchToParse(root: DocumentFragment): boolean {
+  let items = 0;
+  const stack: Array<{ el: Element; depth: number }> = [];
+  for (let el = root.firstElementChild; el; el = el.nextElementSibling)
+    stack.push({ el, depth: 1 });
+  while (stack.length > 0) {
+    const { el, depth } = stack.pop() as { el: Element; depth: number };
+    items += 1 + el.attributes.length;
+    if (depth > MAX_HTML_FRAGMENT_DEPTH || items > MAX_HTML_PARSED_ITEMS)
+      return true;
+    for (
+      let child = el.firstElementChild;
+      child;
+      child = child.nextElementSibling
+    )
+      stack.push({ el: child, depth: depth + 1 });
+  }
+  return false;
 }
 
 /** The mark each allowed formatting element stands for. */

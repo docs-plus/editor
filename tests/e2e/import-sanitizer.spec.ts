@@ -271,8 +271,12 @@ test("a fragment at its caps parses in one task under 100 ms", async ({
       marksOverBlocks: fill("<p>x</p>", marks + "<b>".repeat(56)),
       deepQuotes: fill("<p>x</p>", "<blockquote>".repeat(63)),
       deepLists: fill("<p>x</p>", "<ul><li>".repeat(31)),
-      deepTables: fill("<p>x</p>", "<table><td>".repeat(31)),
+      // table, tbody, tr and td per level: 60 deep as parsed.
+      deepTables: fill("<p>x</p>", "<table><td>".repeat(15)),
       attributes: fill(`<p ${attrs}>x</p>`),
+      // 60 open formatting elements rebuilt in each of 320 paragraphs:
+      // few tags, about 19,500 parsed elements.
+      rebuilt: `<p>${Array.from({ length: 60 }, (_, i) => `<b a=${i}>`).join("")}x</p>${"<p>x</p>".repeat(320)}`,
     };
     const out: Record<string, { tooLarge: boolean; worst: number }> = {};
     for (const [name, html] of Object.entries(shapes)) {
@@ -293,5 +297,64 @@ test("a fragment at its caps parses in one task under 100 ms", async ({
     console.log(`htmlToBlocks ${name}: worst warm ${worst.toFixed(0)} ms`);
     expect(tooLarge, name).toBe(false);
     expect(worst, name).toBeLessThan(budget(100));
+  }
+});
+
+test("markup the worker's scan could miscount is refused before the schema parse, quickly", async ({
+  page,
+}) => {
+  await load(page);
+  // Each nests 511 deep in Chromium while hiding its depth from a naive
+  // scan: an end tag inside a comment, a non-ASCII name that lowercases
+  // to an ASCII one (U+212A Kelvin), and end tags inside bogus comments
+  // and processing instructions (re-review of #359: 576–790 ms).
+  const results = await page.evaluate(() => {
+    const api = (window as unknown as { __import: Api }).__import;
+    const shapes: Record<string, string> = {
+      comment: "<blockquote><!--</blockquote>-->".repeat(511),
+      kelvin: "<div\u212A></divk>".repeat(511),
+      bogusEnd: "<div></3 </div>>".repeat(511),
+      instruction: "<div><?x </div>>".repeat(511),
+    };
+    // Few tags, but the parser rebuilds 60 open formatting elements in
+    // each of 400 paragraphs: about 24,400 parsed elements.
+    const rebuilt = `<p>${Array.from({ length: 60 }, (_, i) => `<b a=${i}>`).join("")}x</p>${"<p>x</p>".repeat(400)}`;
+    const out: Record<
+      string,
+      { filtered: boolean; refused: boolean; ms: number }
+    > = {};
+    const all: [string, string][] = [
+      ...Object.entries(shapes).map(([name, head]): [string, string] => [
+        name,
+        head + "<p>x</p>".repeat(2000),
+      ]),
+      ["rebuilt", rebuilt],
+    ];
+    for (const [name, html] of all) {
+      const start = performance.now();
+      let refused = false;
+      try {
+        api.blocks(html);
+      } catch (error) {
+        refused = (error as { code?: string }).code === "import_too_large";
+      }
+      out[name] = {
+        filtered: api.tooLarge(html),
+        refused,
+        ms: performance.now() - start,
+      };
+    }
+    return out;
+  });
+  for (const [name, { filtered, refused, ms }] of Object.entries(results)) {
+    console.log(`refused ${name}: ${ms.toFixed(0)} ms`);
+    // The scan sees all but the rebuilt formatting, which only the
+    // parser makes. The Kelvin elements aren't allowed, so the sanitiser
+    // unwraps them and nothing is deep; the walk refuses the others.
+    expect(filtered, `${name}: the worker's scan`).toBe(name !== "rebuilt");
+    expect(refused, `${name}: the parsed-fragment walk`).toBe(
+      name !== "kelvin",
+    );
+    expect(ms, name).toBeLessThan(budget(100));
   }
 });
