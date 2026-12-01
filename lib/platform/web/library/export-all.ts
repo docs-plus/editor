@@ -34,7 +34,6 @@ import {
   createZipWriter,
   ZIP_IMPORT_LIMITS,
   type ZipSink,
-  type ZipWriter,
 } from "@/lib/archive/zip";
 import { isAssetMime } from "@/lib/assets/limits";
 import type { MarkdownExportMeta } from "@/lib/headless/markdown-export";
@@ -171,7 +170,7 @@ function abortError(): DOMException {
 }
 
 /** Tag names by document id (S8b: names, not ids). */
-function tagNamesByDoc(stores: WebLibraryStores): Map<string, string[]> {
+export function tagNamesByDoc(stores: WebLibraryStores): Map<string, string[]> {
   const names = new Map(stores.tags.map((tag) => [tag.id, tag.name]));
   const out = new Map<string, string[]>();
   for (const { doc_id, tag_id } of stores.docTags) {
@@ -190,7 +189,8 @@ async function emptyState(): Promise<Uint8Array> {
   return Y.encodeStateAsUpdate(new Y.Doc());
 }
 
-function readBlobBytes(
+/** An image's bytes, or null when they're missing or not the right size. */
+export function readBlobBytes(
   library: LibraryDb,
   hex: string,
 ): Promise<Uint8Array | null> {
@@ -213,6 +213,68 @@ function readBlobBytes(
       });
     },
   );
+}
+
+/** `library.json` for these stores, each document pointing at its file. */
+export function backupJson(
+  stores: WebLibraryStores,
+  exportedAt: number,
+  files: ReadonlyMap<string, DocumentFiles>,
+): string {
+  return writeLibraryJson(
+    libraryJsonFromWeb(stores, {
+      exportedAt,
+      fileOf: (doc) => (files.get(doc.id) as DocumentFiles).tinydoc,
+    }),
+  );
+}
+
+/** A document's backup files, made without opening it. */
+export type DocumentBytes = {
+  tinydoc: Uint8Array;
+  /** Null when its Markdown couldn't be made. */
+  md: Uint8Array | null;
+};
+
+/**
+ * One document's `.tinydoc` and `.md` (§6.1), read from storage: the
+ * Markdown body from a fresh `md` cache, else `render`; tags and dates
+ * from the library now. Null when the document was deleted for good.
+ */
+export async function documentBytes(
+  library: LibraryDb,
+  doc: DocRow,
+  tags: readonly string[],
+  render: (state: Uint8Array) => Promise<MarkdownBody> = renderStoredBody,
+): Promise<DocumentBytes | null> {
+  let state = await readStoredState(library, doc.id);
+  if (state === null) {
+    if (!(await docExists(library, doc.id))) return null;
+    state = await emptyState();
+  }
+  const tinydoc = encodeTinydoc({
+    state,
+    lineage: doc.lineage,
+    schema: doc.schema,
+    savedAt: doc.modified_at,
+    assets: "external",
+  });
+  const meta: MarkdownExportMeta = {
+    tags: [...tags],
+    createdAt: doc.created_at,
+    modifiedAt: doc.modified_at,
+  };
+  let body = freshBody(await readMdRow(library, doc.id), doc);
+  if (body === null) {
+    try {
+      body = await render(state);
+    } catch {
+      return { tinydoc, md: null };
+    }
+  }
+  // Tags and dates come from the library now, never from the cache.
+  const markdown = await markdownFile(body, meta);
+  return { tinydoc, md: new TextEncoder().encode(markdown) };
 }
 
 /** One transaction: the reminder clock and each document's `exported_at`. */
@@ -248,37 +310,10 @@ async function markExported(
  * `AbortError` when `signal` aborts (the sink is aborted, nothing is
  * recorded), or with the sink's or the library's error.
  */
-export function exportAll(options: ExportAllOptions): Promise<ExportResult> {
-  const { sink, ...rest } = options;
-  return writeBackup({
-    ...rest,
-    open: () => createZipWriter(sink),
-    changedSince: null,
-    oneArchive: true,
-  });
-}
-
-export type WriteBackupOptions = Omit<ExportAllOptions, "sink"> & {
-  /** Where the files go: a zip, or the backup folder's files (W8). */
-  open: () => Promise<ZipWriter> | ZipWriter;
-  /**
-   * Writes only documents modified after this (the backup folder's last
-   * mirror, §6.3); `library.json` and the images are always offered.
-   * Null writes every document and records a full export.
-   */
-  changedSince: number | null;
-  /** Refuse a library too big for one archive the import reads back. */
-  oneArchive: boolean;
-};
-
-/**
- * The backup's files in the §6.1 layout, through any `ZipWriter`: Export
- * all's zip, or the backup folder's mirror (`backup-folder.ts`).
- */
-export async function writeBackup(
-  options: WriteBackupOptions,
+export async function exportAll(
+  options: ExportAllOptions,
 ): Promise<ExportResult> {
-  const { library, signal, changedSince } = options;
+  const { library, sink, signal } = options;
   const now = options.now ?? Date.now;
   const render = options.render ?? renderStoredBody;
   if (signal?.aborted) throw abortError();
@@ -292,16 +327,11 @@ export async function writeBackup(
   const paths = new BackupPaths(stores.folders);
   const files = new Map<string, DocumentFiles>();
   for (const doc of stores.docs) files.set(doc.id, paths.document(doc));
-  const json = writeLibraryJson(
-    libraryJsonFromWeb(stores, {
-      exportedAt,
-      fileOf: (doc) => (files.get(doc.id) as DocumentFiles).tinydoc,
-    }),
-  );
+  const json = backupJson(stores, exportedAt, files);
   const tags = tagNamesByDoc(stores);
-  if (options.oneArchive) assertFitsOneArchive(stores);
+  assertFitsOneArchive(stores);
 
-  const writer = await options.open();
+  const writer = await createZipWriter(sink);
   const result: ExportResult = {
     exported: 0,
     markdownFailed: 0,
@@ -317,47 +347,23 @@ export async function writeBackup(
     await writer.add(LIBRARY_JSON_NAME, new TextEncoder().encode(json));
     for (const doc of stores.docs) {
       if (signal?.aborted) throw abortError();
-      if (changedSince !== null && doc.modified_at <= changedSince) continue;
       options.onProgress?.({ done: result.exported, total });
       const target = files.get(doc.id) as DocumentFiles;
-      let state = await readStoredState(library, doc.id);
-      if (state === null) {
+      const bytes = await documentBytes(
+        library,
+        doc,
+        tags.get(doc.id) ?? [],
+        render,
+      );
+      if (bytes === null) {
         // Deleted for good while the export ran: left out and counted.
         // (`library.json` lists it, so an import reports it as missing.)
-        if (!(await docExists(library, doc.id))) {
-          result.purged += 1;
-          continue;
-        }
-        state = await emptyState();
+        result.purged += 1;
+        continue;
       }
-      await writer.add(
-        target.tinydoc,
-        encodeTinydoc({
-          state,
-          lineage: doc.lineage,
-          schema: doc.schema,
-          savedAt: doc.modified_at,
-          assets: "external",
-        }),
-      );
-      const meta: MarkdownExportMeta = {
-        tags: tags.get(doc.id) ?? [],
-        createdAt: doc.created_at,
-        modifiedAt: doc.modified_at,
-      };
-      let body = freshBody(await readMdRow(library, doc.id), doc);
-      if (body === null) {
-        try {
-          body = await render(state);
-        } catch {
-          result.markdownFailed += 1;
-        }
-      }
-      if (body !== null) {
-        // Tags and dates come from the library now, never from the cache.
-        const markdown = await markdownFile(body, meta);
-        await writer.add(target.md, new TextEncoder().encode(markdown));
-      }
+      await writer.add(target.tinydoc, bytes.tinydoc);
+      if (bytes.md) await writer.add(target.md, bytes.md);
+      else result.markdownFailed += 1;
       result.exported += 1;
       exportedIds.push(doc.id);
     }
@@ -383,8 +389,6 @@ export async function writeBackup(
     await writer.abort(error);
     throw error;
   }
-  // A mirror of changed documents is not a full backup: nothing to note.
-  if (changedSince !== null) return result;
   // The zip is saved: a library that can't record it (storage full) says
   // so in the result, never as a failed export.
   try {

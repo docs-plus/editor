@@ -8,6 +8,12 @@
  */
 import { expect, type Page, test } from "@playwright/test";
 
+import { convertImportFile } from "../../lib/import/single-file";
+import { IdbBlobStore } from "../../lib/platform/web/library/idb-blob-store";
+import { importIntoLibrary } from "../../lib/platform/web/library/import-library";
+import { readWebLibraryStores } from "../../lib/platform/web/library/library-json";
+import { createFakeBrowser } from "../helpers/fake-idb";
+
 /** `FOLDER_SHOTS_DIR=<dir>` also saves the design-review screenshots. */
 const SHOTS = process.env.FOLDER_SHOTS_DIR;
 
@@ -53,6 +59,58 @@ function listFolder(page: Page, name: string): Promise<string[]> {
 }
 
 /** The header's This browser chip shows at every width (the sidebar not). */
+const row = (page: Page, title: string) =>
+  page
+    .getByRole("tree", { name: "Library" })
+    .getByRole("treeitem", { name: title, exact: true });
+
+/** Every file under the OPFS folder `name`, with its bytes. */
+function readFolder(
+  page: Page,
+  name: string,
+): Promise<{ path: string; data: number[] }[]> {
+  return page.evaluate(async (folder) => {
+    type Dir = FileSystemDirectoryHandle & {
+      entries(): AsyncIterable<[string, FileSystemHandle]>;
+    };
+    const out: { path: string; data: number[] }[] = [];
+    const walk = async (dir: Dir, prefix: string) => {
+      for await (const [entry, handle] of dir.entries()) {
+        if (handle.kind === "directory")
+          await walk(handle as Dir, `${prefix}${entry}/`);
+        else {
+          const file = await (handle as FileSystemFileHandle).getFile();
+          out.push({
+            path: `${prefix}${entry}`,
+            data: [...new Uint8Array(await file.arrayBuffer())],
+          });
+        }
+      }
+    };
+    const root = await navigator.storage.getDirectory();
+    await walk((await root.getDirectoryHandle(folder)) as Dir, "");
+    return out;
+  }, name);
+}
+
+/** The document ids this browser's library holds (Trash included). */
+function libraryDocIds(page: Page): Promise<string[]> {
+  return page.evaluate(
+    () =>
+      new Promise<string[]>((resolve) => {
+        const open = indexedDB.open("tinydocy-library");
+        open.onsuccess = () => {
+          const db = open.result;
+          const all = db.transaction("docs").objectStore("docs").getAllKeys();
+          all.onsuccess = () => {
+            db.close();
+            resolve((all.result as string[]).sort());
+          };
+        };
+      }),
+  );
+}
+
 async function openLibrary(page: Page): Promise<void> {
   await page.goto("/library");
   await expect(page.getByTestId("browser-chip")).toBeVisible({
@@ -61,6 +119,7 @@ async function openLibrary(page: Page): Promise<void> {
 }
 
 async function newDocument(page: Page, title: string): Promise<void> {
+  await expect(sidebar(page)).toBeVisible();
   await sidebar(page)
     .getByRole("button", { name: "New Document", exact: true })
     .click();
@@ -115,6 +174,116 @@ test.describe("library backup folder", () => {
     await expect(
       card(page).getByRole("button", { name: "Choose another folder…" }),
     ).toBeVisible();
+  });
+
+  test("after a move, Trash, restore and folder rename, the folder imports back whole", async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== "chromium", "Chromium has the folder picker");
+    test.setTimeout(120_000);
+    await pickerReturns(page, "Backups");
+    await openLibrary(page);
+    for (const title of ["Alpha", "Beta", "Gamma"])
+      await newDocument(page, title);
+    await sidebar(page)
+      .getByRole("button", { name: "New Folder", exact: true })
+      .click();
+    const folderName = page.getByRole("textbox", { name: "Folder name" });
+    await folderName.fill("Work");
+    await folderName.press("Enter");
+    await expect(row(page, "Work")).toBeVisible();
+
+    await page.getByTestId("browser-chip").click();
+    await card(page)
+      .getByRole("button", { name: "Back up to a folder…" })
+      .click();
+    await expect(card(page)).toContainText(/Last backup at/);
+    await page.keyboard.press("Escape");
+
+    // Move Alpha into Work (Move to…), Trash Beta, Trash and restore
+    // Gamma (⌘Z), rename Work: none of these changes a document.
+    await row(page, "Alpha").focus();
+    await page.keyboard.press("Shift+F10");
+    await page.getByRole("menuitem", { name: /^Move to…/ }).click();
+    const move = page.getByRole("dialog", { name: "Move “Alpha”" });
+    await move.getByRole("treeitem", { name: "Work" }).click();
+    await page.keyboard.press("Enter");
+    await expect(move).toBeHidden();
+    await row(page, "Beta").focus();
+    await page.keyboard.press("Delete");
+    await expect(row(page, "Beta")).toHaveCount(0);
+    await row(page, "Gamma").focus();
+    await page.keyboard.press("Delete");
+    await expect(row(page, "Gamma")).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(row(page, "Gamma")).toHaveCount(1);
+    await row(page, "Work").focus();
+    await page.keyboard.press("F2");
+    const rename = page.getByRole("textbox", { name: "Folder name" });
+    await rename.fill("Projects");
+    await rename.press("Enter");
+    await expect(row(page, "Projects")).toBeVisible();
+
+    // Opening the library mirrors again.
+    await page.reload();
+    await expect(page.getByTestId("browser-chip")).toBeVisible({
+      timeout: 30_000,
+    });
+    const ids = await libraryDocIds(page);
+    expect(ids).toHaveLength(3);
+    let files: { path: string; data: number[] }[] = [];
+    await expect
+      .poll(
+        async () => {
+          files = await readFolder(page, "Backups");
+          const json = files.find((file) => file.path === "library.json");
+          if (!json) return "no library.json";
+          const listed = JSON.parse(
+            new TextDecoder().decode(new Uint8Array(json.data)),
+          ) as { docs: { file: string }[] };
+          const paths = new Set(files.map((file) => file.path));
+          return listed.docs.every((doc) => paths.has(doc.file)) &&
+            listed.docs.some((doc) =>
+              doc.file.startsWith("Documents/Projects/"),
+            )
+            ? "ok"
+            : listed.docs.map((doc) => doc.file).join(", ");
+        },
+        { timeout: 30_000 },
+      )
+      .toBe("ok");
+    // Each document's files are in the folder once: old ones were removed.
+    expect(files.filter((file) => file.path.endsWith(".tinydoc"))).toHaveLength(
+      3,
+    );
+
+    // Import the folder into an empty library: every document comes back.
+    const browser = createFakeBrowser();
+    const fresh = await browser.open();
+    try {
+      const report = await importIntoLibrary({
+        library: fresh,
+        blobs: new IdbBlobStore({ library: fresh, keyRange: browser.keyRange }),
+        files: files
+          .filter((file) => !file.path.startsWith("."))
+          .map((file) => ({
+            path: `Backups/${file.path}`,
+            blob: new Blob([new Uint8Array(file.data)]),
+          })),
+        converter: {
+          convert: async (name, bytes) => convertImportFile(name, bytes),
+        },
+      });
+      expect(report.failed).toEqual([]);
+      const back = await readWebLibraryStores(fresh);
+      expect(back.docs.map((doc) => doc.id).sort()).toEqual(ids);
+      expect(back.docs.filter((doc) => doc.trashed_at !== null)).toHaveLength(
+        1,
+      );
+    } finally {
+      fresh.close();
+    }
   });
 
   test("a folder holding another library's backups is refused", async ({

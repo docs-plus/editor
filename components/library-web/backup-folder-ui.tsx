@@ -7,19 +7,34 @@
  * opens, every `MIRROR_INTERVAL_MS`, and when the tab is hidden. The rules
  * are `lib/platform/web/library/backup-folder.ts`, loaded only where the
  * browser can pick a folder.
+ *
+ * Choose and Reconnect start the picker or `requestPermission` first thing
+ * in the click (the browser needs the gesture), and do the rest after.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { FolderStatus } from "@/lib/platform/web/library/backup-folder";
+import type {
+  FolderHandle,
+  FolderStatus,
+} from "@/lib/platform/web/library/backup-folder";
 import type { LibraryDb } from "@/lib/platform/web/library/library-db";
 
 const loadFolder = () => import("@/lib/platform/web/library/backup-folder");
 
+/** Same as `MIRROR_INTERVAL_MS`, here so the interval starts with the effect. */
+export const MIRROR_EVERY_MS = 5 * 60_000;
+
+type PickerHost = {
+  showDirectoryPicker?: (options: {
+    id: string;
+    mode: "readwrite";
+  }) => Promise<FolderHandle>;
+};
+
 /** Chromium's folder picker (§6.3: Firefox and Safari have none). */
 export const canPickFolder = () =>
   typeof window !== "undefined" &&
-  typeof (window as { showDirectoryPicker?: unknown }).showDirectoryPicker ===
-    "function";
+  typeof (window as PickerHost).showDirectoryPicker === "function";
 
 export type BackupFolder = {
   /** False where the browser has no folder picker: nothing shows. */
@@ -35,6 +50,9 @@ export type BackupFolder = {
 export const FOLDER_PICK_FAILED_TEXT =
   "Couldn't use that folder. Choose another one.";
 
+const browserLocks = async () =>
+  (await import("@/lib/platform/web/library/web-lease")).browserLocks();
+
 export function useBackupFolder(
   db: LibraryDb,
   /** After a mirror or a change: the reminder re-reads `folderHealthy`. */
@@ -46,10 +64,14 @@ export function useBackupFolder(
   const changed = useRef(onChange);
   changed.current = onChange;
   const mirroring = useRef(false);
+  /** The chosen folder, for Reconnect's `requestPermission` in the click. */
+  const handle = useRef<FolderHandle | null>(null);
 
   const refresh = useCallback(async () => {
     const { folderStatus, metaFolderStore } = await loadFolder();
-    setStatus(await folderStatus(metaFolderStore(db)));
+    const store = metaFolderStore(db);
+    handle.current = (await store.get())?.handle ?? null;
+    setStatus(await folderStatus(store));
     changed.current?.();
   }, [db]);
 
@@ -58,13 +80,10 @@ export function useBackupFolder(
     mirroring.current = true;
     try {
       const { metaFolderStore, mirrorToFolder } = await loadFolder();
-      const { browserLocks } = await import(
-        "@/lib/platform/web/library/web-lease"
-      );
       await mirrorToFolder({
         library: db,
         store: metaFolderStore(db),
-        locks: browserLocks(),
+        locks: await browserLocks(),
       });
     } finally {
       mirroring.current = false;
@@ -75,47 +94,52 @@ export function useBackupFolder(
   useEffect(() => {
     if (!canPickFolder()) return;
     setSupported(true);
-    let idle: number | null = null;
     const start = () => void mirror().catch(() => {});
-    if (typeof window.requestIdleCallback === "function")
-      idle = window.requestIdleCallback(start, { timeout: 10_000 });
-    else idle = window.setTimeout(start, 2_000);
-    let interval: number | null = null;
-    void loadFolder().then(({ MIRROR_INTERVAL_MS }) => {
-      interval = window.setInterval(start, MIRROR_INTERVAL_MS);
-    });
+    const idle =
+      typeof window.requestIdleCallback === "function"
+        ? { id: window.requestIdleCallback(start, { timeout: 10_000 }) }
+        : null;
+    const timer = idle ? null : window.setTimeout(start, 2_000);
+    const interval = window.setInterval(start, MIRROR_EVERY_MS);
     const onHidden = () => {
       if (document.visibilityState === "hidden") start();
     };
     document.addEventListener("visibilitychange", onHidden);
     return () => {
-      if (idle !== null) {
-        if (typeof window.cancelIdleCallback === "function")
-          window.cancelIdleCallback(idle);
-        window.clearTimeout(idle);
-      }
-      if (interval !== null) window.clearInterval(interval);
+      if (idle) window.cancelIdleCallback(idle.id);
+      if (timer !== null) window.clearTimeout(timer);
+      window.clearInterval(interval);
       document.removeEventListener("visibilitychange", onHidden);
     };
   }, [mirror]);
 
   const choose = useCallback(() => {
+    // The picker first, from the click; nothing awaited before it.
+    const picker = (window as PickerHost).showDirectoryPicker;
+    if (!picker) return;
+    const picking = picker.call(window, {
+      id: "tinydocy-backup",
+      mode: "readwrite",
+    });
+    setProblem(null);
     void (async () => {
-      setProblem(null);
-      const { chooseFolder, directoryPicker, metaFolderStore, readLibraryId } =
-        await loadFolder();
-      const picker = directoryPicker(window);
-      if (!picker) return;
+      const {
+        chooseFolder,
+        metaFolderStore,
+        NOT_EMPTY_TEXT,
+        OTHER_LIBRARY_TEXT,
+        readLibraryId,
+      } = await loadFolder();
       try {
         const result = await chooseFolder({
           store: metaFolderStore(db),
-          picker,
+          picking,
           libraryId: await readLibraryId(db),
+          locks: await browserLocks(),
         });
-        if (result === "other_library") {
-          const { OTHER_LIBRARY_TEXT } = await loadFolder();
-          setProblem(OTHER_LIBRARY_TEXT);
-        } else if (result === "connected") await mirror();
+        if (result === "other_library") setProblem(OTHER_LIBRARY_TEXT);
+        else if (result === "not_empty") setProblem(NOT_EMPTY_TEXT);
+        else if (result === "connected") await mirror();
       } catch {
         setProblem(FOLDER_PICK_FAILED_TEXT);
       }
@@ -123,12 +147,16 @@ export function useBackupFolder(
   }, [db, mirror]);
 
   const reconnect = useCallback(() => {
+    // `requestPermission` first, from the click, on the handle we hold.
+    const requesting = handle.current?.requestPermission?.({
+      mode: "readwrite",
+    });
     void (async () => {
-      const { metaFolderStore, reconnectFolder } = await loadFolder();
-      if (await reconnectFolder(metaFolderStore(db))) await mirror();
+      const { reconnectFolder } = await loadFolder();
+      if (await reconnectFolder(requesting)) await mirror();
       else await refresh();
     })().catch(() => {});
-  }, [db, mirror, refresh]);
+  }, [mirror, refresh]);
 
   return { supported, status, problem, choose, reconnect };
 }

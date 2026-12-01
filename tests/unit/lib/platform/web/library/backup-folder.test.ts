@@ -1,14 +1,19 @@
 /**
  * W8: the backup folder (web library §6.3) over an in-memory folder
- * handle: choosing a folder and its conflict guard, permission states,
- * the first mirror (everything) and later ones (only changed documents,
- * images once), and a failing folder.
+ * handle: choosing a folder and its conflict guard, permission, the first
+ * mirror and later ones (changed documents, moved files, images once,
+ * nothing at all when nothing changed, `library.json` last), the round
+ * trip through Import after a move, Trash, restore and folder rename, the
+ * maintenance lock, a choice saved during a mirror, and a failing folder.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 
 import * as Y from "yjs";
 
+import { DOC_SCHEMA } from "@/lib/doc-migrations";
 import { jsonToYDoc } from "@/lib/headless/headless-schema";
+import type { Converter } from "@/lib/import/convert-client";
+import { convertImportFile } from "@/lib/import/single-file";
 import {
   BACKUP_FOLDER_META_KEY,
   chooseFolder,
@@ -23,12 +28,19 @@ import {
   mirrorToFolder,
   reconnectFolder,
 } from "@/lib/platform/web/library/backup-folder";
-import { readReminderMeta } from "@/lib/platform/web/library/backup-reminders";
 import { IdbBlobStore } from "@/lib/platform/web/library/idb-blob-store";
 import { IdbDocStore } from "@/lib/platform/web/library/idb-doc-store";
+import {
+  type ImportFile,
+  importIntoLibrary,
+} from "@/lib/platform/web/library/import-library";
 import type { LibraryDb } from "@/lib/platform/web/library/library-db";
-import { webStoresFromLibraryJson } from "@/lib/platform/web/library/library-json";
-import { type DocRow, STORES } from "@/lib/platform/web/library/library-schema";
+import {
+  readWebLibraryStores,
+  webStoresFromLibraryJson,
+} from "@/lib/platform/web/library/library-json";
+import { STORES } from "@/lib/platform/web/library/library-schema";
+import { MAINTENANCE_LOCK } from "@/lib/platform/web/library/web-lease";
 import { contractImage } from "@/tests/helpers/blob-store-contract";
 import { createFakeBrowser } from "@/tests/helpers/fake-idb";
 import {
@@ -37,19 +49,28 @@ import {
 } from "@/tests/helpers/library-json-fixture";
 import { FakeLocks } from "@/tests/helpers/web-lease-fakes";
 
-const LIBRARY_ID = richLibraryJson().library_id;
 const NOW = Date.UTC(2026, 11, 1, 12);
+
+/** The rich fixture at this build's document schema (its own is made up). */
+function fixtureJson() {
+  const json = richLibraryJson();
+  for (const doc of json.docs) doc.schema = DOC_SCHEMA;
+  return json;
+}
+const LIBRARY_ID = fixtureJson().library_id;
 
 type Permission = "granted" | "denied" | "prompt";
 
-/** A folder in memory: files by name, subfolders, writes by path. */
+/** A folder in memory: files by name, subfolders, and a write log. */
 type MemFolder = FolderHandle & {
   files: Map<string, Uint8Array>;
   dirs: Map<string, MemFolder>;
   permission: Permission;
-  /** Every completed write, as a path from the root. */
+  /** Every completed write and removal, as paths from the root. */
   log: string[];
   failWrites: boolean;
+  /** Runs before each write completes (a test's hook). */
+  onWrite: (() => Promise<void>) | null;
 };
 
 const notFound = () => new DOMException("not found", "NotFoundError");
@@ -57,18 +78,20 @@ const notFound = () => new DOMException("not found", "NotFoundError");
 function memFolder(name: string, root?: MemFolder, prefix = ""): MemFolder {
   const files = new Map<string, Uint8Array>();
   const dirs = new Map<string, MemFolder>();
+  const top = () => root ?? folder;
   const folder: MemFolder = {
     name,
     files,
     dirs,
-    permission: "granted" as Permission,
-    log: [] as string[],
+    permission: "granted",
+    log: [],
     failWrites: false,
+    onWrite: null,
     async getDirectoryHandle(child: string, options?: { create?: boolean }) {
       let dir = dirs.get(child);
       if (!dir) {
         if (!options?.create) throw notFound();
-        dir = memFolder(child, root ?? folder, `${prefix}${child}/`);
+        dir = memFolder(child, top(), `${prefix}${child}/`);
         dirs.set(child, dir);
       }
       return dir;
@@ -78,7 +101,6 @@ function memFolder(name: string, root?: MemFolder, prefix = ""): MemFolder {
       options?: { create?: boolean },
     ): Promise<FileHandleLike> {
       if (!files.has(file) && !options?.create) throw notFound();
-      const top = root ?? folder;
       return {
         getFile: async () => {
           const bytes = files.get(file) ?? new Uint8Array();
@@ -91,7 +113,7 @@ function memFolder(name: string, root?: MemFolder, prefix = ""): MemFolder {
           let pending: Uint8Array | null = null;
           return {
             write: async (data: Uint8Array | string) => {
-              if (top.failWrites)
+              if (top().failWrites)
                 throw new DOMException("full", "QuotaExceededError");
               pending =
                 typeof data === "string"
@@ -99,23 +121,45 @@ function memFolder(name: string, root?: MemFolder, prefix = ""): MemFolder {
                   : data;
             },
             close: async () => {
+              await top().onWrite?.();
               if (pending) files.set(file, pending);
-              top.log.push(`${prefix}${file}`);
+              top().log.push(`${prefix}${file}`);
             },
             abort: async () => {},
           };
         },
       };
     },
+    async removeEntry(entry: string) {
+      if (!files.delete(entry) && !dirs.delete(entry)) throw notFound();
+      top().log.push(`-${prefix}${entry}`);
+    },
+    async *keys() {
+      yield* files.keys();
+      yield* dirs.keys();
+    },
+    async isSameEntry(other: FolderHandle) {
+      return other === folder;
+    },
     async queryPermission() {
-      return (root ?? folder).permission;
+      return top().permission;
     },
     async requestPermission() {
-      (root ?? folder).permission = "granted";
-      return "granted" as Permission;
+      top().permission = "granted";
+      return "granted";
     },
   };
   return folder;
+}
+
+/** Every file under `folder`, as paths. */
+function allFiles(folder: MemFolder, prefix = ""): Map<string, Uint8Array> {
+  const out = new Map<string, Uint8Array>();
+  for (const [name, data] of folder.files) out.set(`${prefix}${name}`, data);
+  for (const [name, dir] of folder.dirs)
+    for (const [path, data] of allFiles(dir, `${prefix}${name}/`))
+      out.set(path, data);
+  return out;
 }
 
 function memStore(): FolderRecordStore & { record: FolderRecord | null } {
@@ -152,7 +196,7 @@ async function setup() {
   const browser = createFakeBrowser();
   const library = await browser.open();
   libraries.push(library);
-  await putWebStores(library, webStoresFromLibraryJson(richLibraryJson()));
+  await putWebStores(library, webStoresFromLibraryJson(fixtureJson()));
   const docs = new IdbDocStore({ library });
   await docs.load("doc-1");
   await docs.append("doc-1", {
@@ -162,33 +206,59 @@ async function setup() {
   await docs.flush?.();
   const blobs = new IdbBlobStore({ library, keyRange: browser.keyRange });
   await blobs.put("doc-1", contractImage(1), "image/png");
-  return { library };
+  return { library, browser };
 }
 
 async function connected(folder = memFolder("Backups")) {
   const store = memStore();
   const result = await chooseFolder({
     store,
-    picker: async () => folder,
+    picking: Promise.resolve(folder),
     libraryId: LIBRARY_ID,
+    locks: new FakeLocks(),
   });
+  folder.log.length = 0;
   return { folder, store, result };
 }
 
-function setModified(library: LibraryDb, id: string, at: number) {
+/** Changes one row of `name`, as the library's actions do. */
+function patchRow(
+  library: LibraryDb,
+  name: (typeof STORES)[keyof typeof STORES],
+  id: string,
+  patch: Record<string, unknown>,
+) {
   return library.run<void>(
-    [STORES.docs],
+    [name],
     "readwrite",
     "strict",
     (tx, { done, guard }) => {
-      const docs = tx.objectStore(STORES.docs);
-      const row = docs.get(id);
+      const rows = tx.objectStore(name);
+      const row = rows.get(id);
       row.onsuccess = guard(() => {
-        docs.put({ ...(row.result as DocRow), modified_at: at });
+        rows.put({ ...(row.result as object), ...patch });
         done(undefined);
       });
     },
   );
+}
+
+let clock = NOW;
+const mirror = (library: LibraryDb, store: FolderRecordStore) =>
+  mirrorToFolder({
+    library,
+    store,
+    locks: new FakeLocks(),
+    now: () => (clock += 60_000),
+  });
+
+/** `library.json`'s files are all in the folder (what Import needs). */
+function listedFilesExist(folder: MemFolder): void {
+  const files = allFiles(folder);
+  const json = JSON.parse(
+    new TextDecoder().decode(files.get("library.json")),
+  ) as { docs: { id: string; file: string }[] };
+  for (const doc of json.docs) expect(files.has(doc.file)).toBe(true);
 }
 
 describe("choosing a folder", () => {
@@ -199,14 +269,16 @@ describe("choosing a folder", () => {
   });
 
   it("writes the marker and remembers the folder", async () => {
-    const { folder, store, result } = await connected();
+    const folder = memFolder("Backups");
+    // Hidden files don't make a folder "not empty".
+    folder.files.set(".DS_Store", new Uint8Array(1));
+    const { store, result } = await connected(folder);
     expect(result).toBe("connected");
     expect(
       JSON.parse(
         new TextDecoder().decode(folder.files.get(FOLDER_MARKER_NAME)),
       ),
     ).toEqual({ library_id: LIBRARY_ID });
-    expect(store.record?.name).toBe("Backups");
     expect(await folderStatus(store)).toEqual({
       kind: "connected",
       name: "Backups",
@@ -214,40 +286,39 @@ describe("choosing a folder", () => {
     });
   });
 
-  it("refuses another library's folder and keeps the current one", async () => {
-    const foreign = memFolder("Desktop backups");
+  it("refuses another library's folder, an unreadable marker, and a folder that isn't empty", async () => {
+    const { store } = await connected();
+    const pick = (folder: MemFolder) =>
+      chooseFolder({
+        store,
+        picking: Promise.resolve(folder),
+        libraryId: LIBRARY_ID,
+        locks: null,
+      });
+    const foreign = memFolder("Other browser");
     foreign.files.set(
       FOLDER_MARKER_NAME,
       new TextEncoder().encode('{"library_id":"someone-else"}'),
     );
-    const { store } = await connected();
-    const result = await chooseFolder({
-      store,
-      picker: async () => foreign,
-      libraryId: LIBRARY_ID,
-    });
-    expect(result).toBe("other_library");
-    expect(store.record?.name).toBe("Backups");
-    // An unreadable marker counts as another library's.
+    expect(await pick(foreign)).toBe("other_library");
     const garbled = memFolder("Garbled");
     garbled.files.set(FOLDER_MARKER_NAME, new TextEncoder().encode("{"));
-    expect(
-      await chooseFolder({
-        store,
-        picker: async () => garbled,
-        libraryId: LIBRARY_ID,
-      }),
-    ).toBe("other_library");
+    expect(await pick(garbled)).toBe("other_library");
+    // A desktop backup folder writes no marker: refused as not empty.
+    const desktop = memFolder("TinyDocy Backups");
+    desktop.files.set("library.json", new TextEncoder().encode("{}"));
+    expect(await pick(desktop)).toBe("not_empty");
+    expect(desktop.files.has(FOLDER_MARKER_NAME)).toBe(false);
+    expect(store.record?.name).toBe("Backups");
   });
 
   it("a cancelled picker changes nothing", async () => {
     const store = memStore();
     const result = await chooseFolder({
       store,
-      picker: async () => {
-        throw new DOMException("cancelled", "AbortError");
-      },
+      picking: Promise.reject(new DOMException("cancelled", "AbortError")),
       libraryId: LIBRARY_ID,
+      locks: null,
     });
     expect(result).toBe("cancelled");
     expect(store.record).toBeNull();
@@ -262,7 +333,9 @@ describe("permission", () => {
       kind: "needs_permission",
       name: "Backups",
     });
-    expect(await reconnectFolder(store)).toBe(true);
+    expect(
+      await reconnectFolder(folder.requestPermission?.({ mode: "readwrite" })),
+    ).toBe(true);
     expect((await folderStatus(store)).kind).toBe("connected");
   });
 
@@ -270,82 +343,158 @@ describe("permission", () => {
     const { library } = await setup();
     const { folder, store } = await connected();
     folder.permission = "prompt";
-    folder.log.length = 0;
-    expect(
-      await mirrorToFolder({ library, store, locks: new FakeLocks() }),
-    ).toEqual({ ran: false, reason: "permission" });
+    expect(await mirror(library, store)).toEqual({
+      ran: false,
+      reason: "permission",
+    });
     expect(folder.log).toEqual([]);
   });
 });
 
 describe("mirroring", () => {
-  it("writes everything first, then only changed documents; images once", async () => {
+  it("writes everything first with library.json last, then only what changed", async () => {
     const { library } = await setup();
     const { folder, store } = await connected();
-    folder.log.length = 0;
-    const first = await mirrorToFolder({
-      library,
-      store,
-      locks: new FakeLocks(),
-      now: () => NOW,
-    });
-    expect(first).toMatchObject({ ran: true, ok: true });
-    expect(folder.log[0]).toBe("library.json");
-    const tinydocs = folder.log.filter((path) => path.endsWith(".tinydoc"));
-    expect(tinydocs.length).toBeGreaterThan(1);
+    const first = await mirror(library, store);
+    expect(first).toMatchObject({ ran: true, ok: true, skipped: false });
+    expect(folder.log.at(-1)).toBe("library.json");
     expect(folder.log.some((path) => path.startsWith("assets/"))).toBe(true);
-    expect(store.record?.lastOkAt).toBe(NOW);
-    // The first mirror is a full backup: the reminder clock moves.
-    expect((await readReminderMeta(library)).lastFullExportAt).toBe(NOW);
+    listedFilesExist(folder);
 
-    await setModified(library, "doc-1", NOW + 1_000);
+    // Nothing changed: nothing is written, not even library.json.
     folder.log.length = 0;
-    const second = await mirrorToFolder({
-      library,
-      store,
-      locks: new FakeLocks(),
-      now: () => NOW + 60_000,
+    expect(await mirror(library, store)).toMatchObject({ skipped: true });
+    expect(folder.log).toEqual([]);
+
+    // One document changed: its two files, then library.json; the image
+    // is already there and isn't read again.
+    await patchRow(library, STORES.docs, "doc-1", { modified_at: clock + 1 });
+    folder.log.length = 0;
+    const third = await mirror(library, store);
+    expect(third).toMatchObject({ written: 1, images: 0, removed: 0 });
+    expect(folder.log).toHaveLength(3);
+    expect(folder.log.at(-1)).toBe("library.json");
+  });
+
+  it("a tag change rewrites library.json alone", async () => {
+    const { library } = await setup();
+    const { folder, store } = await connected();
+    await mirror(library, store);
+    await patchRow(library, STORES.folders, "f1", { sort: "title desc" });
+    folder.log.length = 0;
+    expect(await mirror(library, store)).toMatchObject({
+      written: 0,
+      skipped: false,
     });
-    expect(second).toEqual({ ran: true, ok: true, written: 1 });
-    expect(folder.log[0]).toBe("library.json");
-    const rest = folder.log.slice(1);
-    expect(rest).toHaveLength(2);
-    expect(rest.every((path) => /doc-1|Q4 plan|Document 1/.test(path))).toBe(
-      true,
+    expect(folder.log).toEqual(["library.json"]);
+  });
+
+  it("after a move, Trash, restore and folder rename, Import brings every document back", async () => {
+    const { library, browser } = await setup();
+    const { folder, store } = await connected();
+    await mirror(library, store);
+    const stores = await readWebLibraryStores(library);
+    const [moved, trashed] = stores.docs.filter((doc) => !doc.trashed_at);
+    const restored = stores.docs.find((doc) => doc.trashed_at !== null);
+
+    // None of these changes `modified_at`.
+    await patchRow(library, STORES.docs, moved.id, { folder_id: null });
+    await patchRow(library, STORES.docs, trashed.id, {
+      trashed_at: clock,
+      trash_group: "g1",
+      trashed_from: trashed.folder_id,
+    });
+    if (restored)
+      await patchRow(library, STORES.docs, restored.id, {
+        trashed_at: null,
+        trash_group: null,
+        trashed_from: null,
+      });
+    await patchRow(library, STORES.folders, "f1", { name: "Renamed work" });
+    folder.log.length = 0;
+    const run = await mirror(library, store);
+    expect(run).toMatchObject({ ok: true });
+    expect((run as { removed: number }).removed).toBeGreaterThan(0);
+    expect(folder.log.at(-1)).toBe("library.json");
+    listedFilesExist(folder);
+    // Old files of moved documents are gone; only ours were removed.
+    const paths = [...allFiles(folder).keys()];
+    expect(paths.filter((path) => path.endsWith(".tinydoc"))).toHaveLength(
+      stores.docs.length,
     );
-    // Not a full backup: the reminder clock stays.
-    expect((await readReminderMeta(library)).lastFullExportAt).toBe(NOW);
+
+    const fresh = await createFakeBrowser().open();
+    libraries.push(fresh);
+    const files: ImportFile[] = [...allFiles(folder)]
+      .filter(([path]) => !path.startsWith("."))
+      .map(([path, data]) => ({
+        path: `Backups/${path}`,
+        blob: new Blob([data as Uint8Array<ArrayBuffer>]),
+      }));
+    const converter: Pick<Converter, "convert"> = {
+      convert: async (name, bytes) => convertImportFile(name, bytes),
+    };
+    const report = await importIntoLibrary({
+      library: fresh,
+      blobs: new IdbBlobStore({ library: fresh, keyRange: browser.keyRange }),
+      files,
+      converter,
+      now: () => clock,
+    });
+    expect(report.failed).toEqual([]);
+    const back = await readWebLibraryStores(fresh);
+    expect(back.docs.map((doc) => doc.id).sort()).toEqual(
+      stores.docs.map((doc) => doc.id).sort(),
+    );
   });
 
   it("only one tab mirrors at a time", async () => {
     const { library } = await setup();
     const { store } = await connected();
     const locks = new FakeLocks();
-    await locks.request(
-      "tinydocy-lib/maintenance",
-      { ifAvailable: true },
-      async () => {
-        expect(await mirrorToFolder({ library, store, locks })).toEqual({
-          ran: false,
-          reason: "busy",
-        });
-      },
-    );
+    await locks.request(MAINTENANCE_LOCK, { ifAvailable: true }, async () => {
+      expect(await mirrorToFolder({ library, store, locks })).toEqual({
+        ran: false,
+        reason: "busy",
+      });
+    });
+  });
+
+  it("a folder chosen while a mirror runs stays chosen", async () => {
+    const { library } = await setup();
+    const { folder, store } = await connected();
+    const other = memFolder("New backups");
+    let switched = false;
+    folder.onWrite = async () => {
+      if (switched) return;
+      switched = true;
+      // As "Choose another folder…" saving between two writes.
+      await store.set({
+        handle: other,
+        name: "New backups",
+        lastOkAt: null,
+        paths: {},
+        jsonHash: null,
+        unreadable: [],
+        failed: false,
+      });
+    };
+    await mirror(library, store);
+    expect(store.record?.name).toBe("New backups");
+    expect(store.record?.lastOkAt).toBeNull();
   });
 
   it("a failed write marks the folder failing until a mirror works", async () => {
     const { library } = await setup();
     const { folder, store } = await connected();
     folder.failWrites = true;
-    expect(
-      await mirrorToFolder({ library, store, locks: new FakeLocks() }),
-    ).toEqual({ ran: true, ok: false });
+    expect(await mirror(library, store)).toEqual({ ran: true, ok: false });
     expect(await folderStatus(store)).toEqual({
       kind: "failing",
       name: "Backups",
     });
     folder.failWrites = false;
-    await mirrorToFolder({ library, store, locks: new FakeLocks() });
+    await mirror(library, store);
     expect((await folderStatus(store)).kind).toBe("connected");
   });
 
@@ -356,22 +505,27 @@ describe("mirroring", () => {
       FOLDER_MARKER_NAME,
       new TextEncoder().encode('{"library_id":"someone-else"}'),
     );
-    expect(
-      await mirrorToFolder({ library, store, locks: new FakeLocks() }),
-    ).toEqual({ ran: true, ok: false });
+    expect(await mirror(library, store)).toEqual({ ran: true, ok: false });
   });
 });
 
 describe("the record in meta", () => {
-  it("stores and clears a structured-cloneable record", async () => {
+  it("stores and clears a record, filling fields older records lack", async () => {
     const { library } = await setup();
     const store = metaFolderStore(library);
     expect(await store.get()).toBeNull();
     // fake-indexeddb clones like a browser: a plain object stands in for
     // the handle, which a real browser clones as a handle.
     const handle = { name: "Backups" } as unknown as FolderHandle;
-    await store.set({ handle, name: "Backups", lastOkAt: 5, failed: false });
-    expect(await store.get()).toMatchObject({ name: "Backups", lastOkAt: 5 });
+    await store.set({ handle, name: "Backups", lastOkAt: 5 } as FolderRecord);
+    expect(await store.get()).toMatchObject({
+      name: "Backups",
+      lastOkAt: 5,
+      paths: {},
+      jsonHash: null,
+      unreadable: [],
+      failed: false,
+    });
     await store.set(null);
     expect(await store.get()).toBeNull();
     expect(BACKUP_FOLDER_META_KEY).toBe("backup_folder");

@@ -1,43 +1,65 @@
 /**
  * The backup folder (web library §6.3, W8), Chromium only: a folder the
  * person picks with `showDirectoryPicker()`, where the library mirrors
- * itself in the Export all layout (§6.1): `library.json`, each changed
- * document as `.tinydoc` and `.md` under `Documents/`, and each image once
- * under `assets/`. **Import…** of the folder restores everything (§6.4).
+ * itself in the Export all layout (§6.1): each document as `.tinydoc` and
+ * `.md` under `Documents/`, each image once under `assets/`, and
+ * `library.json`. **Import…** of the folder restores everything (§6.4).
  *
- * - The handle lives in `meta` (`backup_folder`), with the folder's name,
- *   when the last mirror started (`last_ok_at`, so the next one writes only
- *   documents changed since) and whether it failed.
+ * - The handle lives in `meta` (`backup_folder`) with the folder's name,
+ *   when the last mirror that worked started (`lastOkAt`), the files it
+ *   wrote for each document (`paths`), a hash of the `library.json` it
+ *   wrote (`jsonHash`), and whether the last mirror failed.
+ * - A mirror writes a document when it changed since `lastOkAt` or its
+ *   files moved (a move, Trash, restore or folder rename changes the path
+ *   without changing the document), and then removes the old files, which
+ *   `paths` says this library wrote. Images are written only when their
+ *   file is missing (content-addressed, so never stale). `library.json`
+ *   goes last, so a folder never lists a file that isn't there yet. With
+ *   nothing to write, the run writes nothing.
  * - Each start asks `queryPermission`: `granted` mirrors silently;
  *   anything else is `needs_permission`, and only a click may
  *   `requestPermission` (**Reconnect**).
  * - Each file is written through `createWritable()`, which writes a swap
  *   file and replaces the target on `close()`: a crash leaves the previous
- *   copy. Images are content-addressed, so one already there is skipped.
+ *   copy.
  * - The conflict guard: `.tinydocy-backup.json { library_id }`. A folder
- *   whose marker names another library (a desktop backup folder, another
- *   browser) is refused.
- * - Mirrors run as this browser's maintenance tab (`tinydocy-lib/
- *   maintenance`), never beside another tab's.
+ *   whose marker names another library is refused, and so is a folder
+ *   without our marker that isn't empty (a desktop backup folder writes no
+ *   marker; files starting with "." don't count).
+ * - Choosing a folder and each mirror run under the maintenance lock
+ *   (`tinydocy-lib/maintenance`), and a mirror saves its record only while
+ *   the folder is still the chosen one (`isSameEntry`).
  *
- * Known gaps, kept small on purpose (W8 is cut-first): a renamed, moved or
- * deleted document leaves its old files behind (`library.json` lists only
- * the current ones, so an import ignores them).
+ * Known gaps (W8 is cut-first): files of a document deleted for good stay
+ * in the folder, and there is no Disconnect.
  */
-import type { ZipWriter } from "@/lib/archive/zip";
+import {
+  assetArchivePath,
+  BackupPaths,
+  type DocumentFiles,
+} from "@/lib/archive/backup-layout";
+import { isAssetMime } from "@/lib/assets/limits";
+import { LIBRARY_JSON_NAME } from "@/lib/library-format/schema";
 
-import { writeBackup } from "./export-all";
+import {
+  backupJson,
+  documentBytes,
+  readBlobBytes,
+  tagNamesByDoc,
+} from "./export-all";
 import type { LibraryDb } from "./library-db";
+import { readWebLibraryStores } from "./library-json";
 import { META_KEYS, type MetaRow, STORES } from "./library-schema";
-import { type LocksLike, withMaintenance } from "./web-lease";
+import { type LocksLike, MAINTENANCE_LOCK, withMaintenance } from "./web-lease";
 
 export const FOLDER_MARKER_NAME = ".tinydocy-backup.json";
 export const BACKUP_FOLDER_META_KEY = "backup_folder";
-/** How often an open library mirrors its changes. */
-export const MIRROR_INTERVAL_MS = 5 * 60_000;
 
 export const OTHER_LIBRARY_TEXT =
   "This folder holds backups from another library. Choose an empty folder, or a folder used only by this browser.";
+/** Proposed copy (not in §6.3): owner to confirm. */
+export const NOT_EMPTY_TEXT =
+  "This folder already has files in it. Choose an empty folder, or a folder used only by this browser.";
 
 type Permission = "granted" | "denied" | "prompt";
 type PermissionDescriptor = { mode: "readwrite" };
@@ -64,6 +86,9 @@ export interface FolderHandle {
     name: string,
     options?: { create?: boolean },
   ): Promise<FileHandleLike>;
+  removeEntry(name: string): Promise<void>;
+  keys(): AsyncIterable<string>;
+  isSameEntry?(other: FolderHandle): Promise<boolean>;
   queryPermission?(descriptor: PermissionDescriptor): Promise<Permission>;
   requestPermission?(descriptor: PermissionDescriptor): Promise<Permission>;
 }
@@ -73,6 +98,12 @@ export type FolderRecord = {
   name: string;
   /** When the last mirror that worked started reading. */
   lastOkAt: number | null;
+  /** The files the last mirrors wrote, by document id. */
+  paths: Record<string, DocumentFiles>;
+  /** SHA-256 of the last `library.json` written (with `exported_at` 0). */
+  jsonHash: string | null;
+  /** Images whose bytes this browser doesn't have: not tried again. */
+  unreadable: string[];
   failed: boolean;
 };
 
@@ -96,6 +127,12 @@ export function directoryPicker(
   return typeof picker === "function" ? picker.bind(host) : null;
 }
 
+/** The picker's options: Chromium reopens it where this id last was. */
+export const PICKER_OPTIONS = {
+  id: "tinydocy-backup",
+  mode: "readwrite",
+} as const;
+
 const READWRITE: PermissionDescriptor = { mode: "readwrite" };
 
 function isRecord(value: unknown): value is FolderRecord {
@@ -106,6 +143,21 @@ function isRecord(value: unknown): value is FolderRecord {
     row.handle !== null &&
     typeof row.name === "string"
   );
+}
+
+/** A record from storage, with the fields older records lack. */
+function withDefaults(record: FolderRecord): FolderRecord {
+  return {
+    ...record,
+    lastOkAt: typeof record.lastOkAt === "number" ? record.lastOkAt : null,
+    paths:
+      typeof record.paths === "object" && record.paths !== null
+        ? record.paths
+        : {},
+    jsonHash: typeof record.jsonHash === "string" ? record.jsonHash : null,
+    unreadable: Array.isArray(record.unreadable) ? record.unreadable : [],
+    failed: record.failed === true,
+  };
 }
 
 function readMeta(library: LibraryDb, key: string): Promise<unknown> {
@@ -127,7 +179,7 @@ export function metaFolderStore(library: LibraryDb): FolderRecordStore {
   return {
     get: async () => {
       const value = await readMeta(library, BACKUP_FOLDER_META_KEY);
-      return isRecord(value) ? value : null;
+      return isRecord(value) ? withDefaults(value) : null;
     },
     set: (record) =>
       library.run<void>(
@@ -197,6 +249,13 @@ async function readMarker(folder: FolderHandle): Promise<string | null> {
   }
 }
 
+/** Anything in the folder but hidden files ("." first, as `.DS_Store`). */
+async function hasVisibleEntries(folder: FolderHandle): Promise<boolean> {
+  for await (const name of folder.keys())
+    if (!name.startsWith(".")) return true;
+  return false;
+}
+
 async function writeFile(
   folder: FolderHandle,
   name: string,
@@ -222,97 +281,266 @@ function writeMarker(folder: FolderHandle, libraryId: string): Promise<void> {
   );
 }
 
-export type ChooseResult = "connected" | "cancelled" | "other_library";
+/**
+ * Runs `fn` holding the maintenance lock, waiting for a mirror in another
+ * tab to finish. Without Web Locks it just runs.
+ */
+async function exclusive<T>(
+  locks: LocksLike | null,
+  fn: () => Promise<T>,
+): Promise<T> {
+  if (!locks) return fn();
+  return (await locks.request(MAINTENANCE_LOCK, fn)) as T;
+}
+
+export type ChooseResult =
+  | "connected"
+  | "cancelled"
+  | "other_library"
+  | "not_empty";
 
 /**
- * **Back up to a folder…** (and **Choose another folder…**): from a click,
- * so the picker may open. A folder holding another library's backups is
- * refused (§6.3 conflict guard).
+ * **Back up to a folder…** (and **Choose another folder…**). `picking` is
+ * the picker's promise, started by the click before anything else (the
+ * browser needs the gesture). A folder holding another library's backups,
+ * or files that aren't ours, is refused (§6.3 conflict guard). The choice
+ * is saved under the maintenance lock, so a mirror running meanwhile
+ * can't put the old folder back.
  */
 export async function chooseFolder(options: {
   store: FolderRecordStore;
-  picker: DirectoryPicker;
+  picking: Promise<FolderHandle>;
   libraryId: string;
+  locks: LocksLike | null;
 }): Promise<ChooseResult> {
   let folder: FolderHandle;
   try {
-    folder = await options.picker({ id: "tinydocy-backup", mode: "readwrite" });
+    folder = await options.picking;
   } catch (error) {
     if (isNamed(error, "AbortError")) return "cancelled";
     throw error;
   }
   const owner = await readMarker(folder);
   if (owner !== null && owner !== options.libraryId) return "other_library";
-  if (owner === null) await writeMarker(folder, options.libraryId);
-  await options.store.set({
-    handle: folder,
-    name: folder.name,
-    lastOkAt: null,
-    failed: false,
+  if (owner === null && (await hasVisibleEntries(folder))) return "not_empty";
+  return exclusive(options.locks, async () => {
+    if (owner === null) await writeMarker(folder, options.libraryId);
+    await options.store.set({
+      handle: folder,
+      name: folder.name,
+      lastOkAt: null,
+      paths: {},
+      jsonHash: null,
+      unreadable: [],
+      failed: false,
+    });
+    return "connected" as const;
   });
-  return "connected";
-}
-
-/** **Reconnect**: `requestPermission` needs this click (§6.3). */
-export async function reconnectFolder(
-  store: FolderRecordStore,
-): Promise<boolean> {
-  const record = await store.get();
-  if (!record) return false;
-  const permission =
-    (await record.handle.requestPermission?.(READWRITE)) ?? "granted";
-  return permission === "granted";
 }
 
 /**
- * The backup's files as files in `root`, through the `ZipWriter` shape
- * `writeBackup` writes to. An image already there is skipped: its name is
- * its content's hash.
+ * **Reconnect**: `requestPermission` needs the click, so the caller starts
+ * it on the handle it already holds and passes the promise.
  */
-export function folderWriter(root: FolderHandle): ZipWriter {
-  const dirs = new Map<string, Promise<FolderHandle>>();
-  const dirOf = (path: string): Promise<FolderHandle> => {
-    if (path === "") return Promise.resolve(root);
-    let dir = dirs.get(path);
+export async function reconnectFolder(
+  requesting: Promise<Permission> | undefined,
+): Promise<boolean> {
+  return ((await requesting) ?? "granted") === "granted";
+}
+
+/** Writes and removes files by archive path under `root`. */
+class FolderFiles {
+  private readonly dirs = new Map<string, Promise<FolderHandle>>();
+
+  constructor(private readonly root: FolderHandle) {}
+
+  private dir(path: string, create: boolean): Promise<FolderHandle> {
+    if (path === "") return Promise.resolve(this.root);
+    const key = `${create ? "+" : "-"}${path}`;
+    let dir = this.dirs.get(key);
     if (!dir) {
       const cut = path.lastIndexOf("/");
-      const parent = cut < 0 ? "" : path.slice(0, cut);
-      dir = dirOf(parent).then((handle) =>
-        handle.getDirectoryHandle(path.slice(cut + 1), { create: true }),
+      dir = this.dir(cut < 0 ? "" : path.slice(0, cut), create).then((parent) =>
+        parent.getDirectoryHandle(path.slice(cut + 1), { create }),
       );
-      dirs.set(path, dir);
+      // A failed lookup isn't cached: the folder may appear later.
+      dir.catch(() => this.dirs.delete(key));
+      this.dirs.set(key, dir);
     }
     return dir;
-  };
+  }
+
+  private split(path: string): [string, string] {
+    const cut = path.lastIndexOf("/");
+    return [cut < 0 ? "" : path.slice(0, cut), path.slice(cut + 1)];
+  }
+
+  async write(path: string, data: Uint8Array): Promise<void> {
+    const [dir, name] = this.split(path);
+    await writeFile(await this.dir(dir, true), name, data);
+  }
+
+  async has(path: string): Promise<boolean> {
+    const [dir, name] = this.split(path);
+    try {
+      await (await this.dir(dir, false)).getFileHandle(name);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async remove(path: string): Promise<void> {
+    const [dir, name] = this.split(path);
+    try {
+      await (await this.dir(dir, false)).removeEntry(name);
+    } catch (error) {
+      if (!isNamed(error, "NotFoundError")) throw error;
+    }
+  }
+}
+
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+export type MirrorRun = {
+  /** Documents written (changed, or their files moved). */
+  written: number;
+  /** Old files removed after a move, Trash, restore or rename. */
+  removed: number;
+  images: number;
+  /** Nothing had changed: nothing was written. */
+  skipped: boolean;
+};
+
+/**
+ * One mirror of `record` into its folder (§6.3): returns the record to
+ * save. Documents first, images, then `library.json`.
+ */
+async function mirrorOnce(
+  library: LibraryDb,
+  record: FolderRecord,
+  startedAt: number,
+): Promise<{ run: MirrorRun; next: FolderRecord }> {
+  const stores = await readWebLibraryStores(library);
+  const layout = new BackupPaths(stores.folders);
+  const files = new Map<string, DocumentFiles>();
+  for (const doc of stores.docs) files.set(doc.id, layout.document(doc));
+  const folder = new FolderFiles(record.handle);
+
+  const changed = stores.docs.filter((doc) => {
+    const now = files.get(doc.id) as DocumentFiles;
+    const before = record.paths[doc.id];
+    return (
+      record.lastOkAt === null ||
+      doc.modified_at > record.lastOkAt ||
+      before?.tinydoc !== now.tinydoc ||
+      before?.md !== now.md
+    );
+  });
+  const images: { hash: string; mime: string; path: string }[] = [];
+  const unreadable = new Set(record.unreadable);
+  for (const blob of stores.blobs) {
+    if (!isAssetMime(blob.mime) || unreadable.has(blob.hash)) continue;
+    const path = assetArchivePath(blob.hash, blob.mime);
+    if (!(await folder.has(path)))
+      images.push({ hash: blob.hash, mime: blob.mime, path });
+  }
+  // `exported_at` changes every run: the hash leaves it out.
+  const jsonHash = await sha256(backupJson(stores, 0, files));
+  const run: MirrorRun = { written: 0, removed: 0, images: 0, skipped: false };
+  if (
+    changed.length === 0 &&
+    images.length === 0 &&
+    jsonHash === record.jsonHash
+  ) {
+    return {
+      run: { ...run, skipped: true },
+      next: { ...record, failed: false },
+    };
+  }
+
+  const current = new Set<string>();
+  for (const target of files.values()) {
+    current.add(target.tinydoc);
+    current.add(target.md);
+  }
+  const tags = tagNamesByDoc(stores);
+  const paths: Record<string, DocumentFiles> = {};
+  for (const doc of stores.docs) {
+    const kept = record.paths[doc.id];
+    if (kept) paths[doc.id] = kept;
+  }
+  for (const doc of changed) {
+    const target = files.get(doc.id) as DocumentFiles;
+    const bytes = await documentBytes(library, doc, tags.get(doc.id) ?? []);
+    if (bytes === null) continue; // deleted for good meanwhile
+    await folder.write(target.tinydoc, bytes.tinydoc);
+    if (bytes.md) await folder.write(target.md, bytes.md);
+    const before = record.paths[doc.id];
+    paths[doc.id] = target;
+    run.written += 1;
+    // The old files, which this library wrote, once the new ones are there.
+    for (const old of before ? [before.tinydoc, before.md] : []) {
+      if (current.has(old)) continue;
+      await folder.remove(old);
+      run.removed += 1;
+    }
+  }
+  for (const image of images) {
+    const bytes = await readBlobBytes(library, image.hash);
+    if (!bytes) {
+      unreadable.add(image.hash);
+      continue;
+    }
+    await folder.write(image.path, bytes);
+    run.images += 1;
+  }
+  // Last: it lists only files that are now in the folder.
+  await folder.write(
+    LIBRARY_JSON_NAME,
+    new TextEncoder().encode(backupJson(stores, startedAt, files)),
+  );
   return {
-    async add(path, data) {
-      const cut = path.lastIndexOf("/");
-      const dir = await dirOf(cut < 0 ? "" : path.slice(0, cut));
-      const name = path.slice(cut + 1);
-      if (path.startsWith("assets/")) {
-        try {
-          const existing = await dir.getFileHandle(name);
-          if ((await existing.getFile()).size === data.byteLength) return;
-        } catch {
-          // Not there yet: written below.
-        }
-      }
-      await writeFile(dir, name, data);
+    run,
+    next: {
+      ...record,
+      lastOkAt: startedAt,
+      paths,
+      jsonHash,
+      unreadable: [...unreadable],
+      failed: false,
     },
-    async finish() {},
-    async abort() {},
   };
 }
 
 export type MirrorResult =
   | { ran: false; reason: "none" | "permission" | "busy" | "unsupported" }
-  | { ran: true; ok: true; written: number }
+  | ({ ran: true; ok: true } & MirrorRun)
   | { ran: true; ok: false };
 
+/** The record still names this folder (no other choice was saved since). */
+async function sameFolder(
+  store: FolderRecordStore,
+  handle: FolderHandle,
+): Promise<boolean> {
+  const latest = await store.get();
+  if (!latest) return false;
+  if (latest.handle === handle) return true;
+  return (await latest.handle.isSameEntry?.(handle)) ?? false;
+}
+
 /**
- * Mirrors the documents changed since the last mirror (all of them the
- * first time), as this browser's maintenance tab. A failure marks the
- * folder `failing` until a later mirror works.
+ * Mirrors what changed since the last mirror (everything the first time),
+ * as this browser's maintenance tab. A failure marks the folder `failing`
+ * until a later mirror works.
  */
 export async function mirrorToFolder(options: {
   library: LibraryDb;
@@ -326,29 +554,29 @@ export async function mirrorToFolder(options: {
   if (status.kind === "none") return { ran: false, reason: "none" };
   if (status.kind === "needs_permission")
     return { ran: false, reason: "permission" };
-  const run = await withMaintenance(options.locks, async () => {
-    const record = await store.get();
-    if (!record) return { ran: false, reason: "none" } as const;
-    const startedAt = now();
-    try {
-      const libraryId = await readLibraryId(library);
-      const owner = await readMarker(record.handle);
-      if (owner !== null && owner !== libraryId)
-        throw new Error("the folder holds another library's backups");
-      if (owner === null) await writeMarker(record.handle, libraryId);
-      const result = await writeBackup({
-        library,
-        open: () => folderWriter(record.handle),
-        changedSince: record.lastOkAt,
-        oneArchive: false,
-        now: () => startedAt,
-      });
-      await store.set({ ...record, lastOkAt: startedAt, failed: false });
-      return { ran: true, ok: true, written: result.exported } as const;
-    } catch {
-      await store.set({ ...record, failed: true }).catch(() => {});
-      return { ran: true, ok: false } as const;
-    }
-  });
-  return run.ran ? run.value : { ran: false, reason: run.reason };
+  const locked = await withMaintenance(
+    options.locks,
+    async (): Promise<MirrorResult> => {
+      const record = await store.get();
+      if (!record) return { ran: false, reason: "none" };
+      const startedAt = now();
+      try {
+        const libraryId = await readLibraryId(library);
+        const owner = await readMarker(record.handle);
+        if (owner !== null && owner !== libraryId)
+          throw new Error("the folder holds another library's backups");
+        if (owner === null) await writeMarker(record.handle, libraryId);
+        const { run, next } = await mirrorOnce(library, record, startedAt);
+        const save = !run.skipped || record.failed;
+        if (save && (await sameFolder(store, record.handle)))
+          await store.set(next);
+        return { ran: true, ok: true, ...run };
+      } catch {
+        if (await sameFolder(store, record.handle).catch(() => false))
+          await store.set({ ...record, failed: true }).catch(() => {});
+        return { ran: true, ok: false };
+      }
+    },
+  );
+  return locked.ran ? locked.value : { ran: false, reason: locked.reason };
 }
