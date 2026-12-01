@@ -388,9 +388,12 @@
 @media (max-width: 639.98px) {
   .cm-panel {
     top: auto;
+    /* Rides the keyboard (phones design §4.6): the phone bar keeps
+       --keyboard-inset live on <html>, so the reply field stays above it. */
+    bottom: var(--keyboard-inset, 0px);
     inset-inline: 0;
     width: 100%;
-    max-height: 70dvh;
+    max-height: min(70dvh, var(--visual-viewport-height, 70dvh));
     border-inline-start: none;
     border-top: 1px solid var(--border);
     border-radius: 0.75rem 0.75rem 0 0;
