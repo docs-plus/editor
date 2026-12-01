@@ -172,7 +172,7 @@ export function IdentityRow({ bridge }: { bridge: TinydocyBridge }) {
           className="st-swatches"
         >
           {CARET_COLORS.map((color, index) => (
-            <label key={color} className="st-swatch" style={{ color }}>
+            <label key={color} className="st-caret-swatch" style={{ color }}>
               <input
                 type="radio"
                 name={`${labelId}-color`}
