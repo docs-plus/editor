@@ -176,15 +176,6 @@ export const UNPLATED_SMALL = {
 
 export type SmallSize = keyof typeof UNPLATED_SMALL;
 
-/** Rounded plate radius (PWA `any`, share images, in-app): 0.2 × edge. */
-const ROUNDED_RADIUS = 0.2;
-
-/**
- * Maskable PWA icon: the page is 226 px wide on a 512 canvas, so its
- * corners stay inside the r = 0.4 × 512 safe circle (web.dev).
- */
-const MASKABLE_SCALE = 452 / PLATED_1024.page.w;
-
 function scaleRect(rect: MarkRect, k: number, about: number): MarkRect {
   return {
     x: about + (rect.x - about) * k,
@@ -222,13 +213,33 @@ function pageLayers(
   ];
 }
 
-export type PlatedShape = "square" | "rounded" | "maskable";
+export type PlatedShape = "square" | "rounded" | "maskable" | "macos";
+
+/**
+ * Each plated shape's plate (inset and corner radius on the 1024 canvas)
+ * and the page's scale about the centre.
+ * - `rounded`: radius 0.2 × edge, like the "T" it replaced.
+ * - `maskable`: the page is 226 px wide on a 512 canvas, so its corners
+ *   stay inside the r = 0.4 × 512 safe circle (web.dev).
+ * - `macos`: Apple's template, an 824 px rounded square with a 100 px
+ *   margin; macOS before Icon Composer draws no shape of its own.
+ */
+const PLATED_SHAPES = {
+  square: { inset: 0, radius: 0, scale: 1 },
+  rounded: { inset: 0, radius: 204.8, scale: 1 },
+  maskable: { inset: 0, radius: 0, scale: 452 / PLATED_1024.page.w },
+  macos: { inset: 100, radius: 185.4, scale: 824 / 1024 },
+} as const satisfies Record<
+  PlatedShape,
+  { inset: number; radius: number; scale: number }
+>;
 
 /**
  * The plated mark on a 1024 canvas: `square` is opaque edge to edge
  * (Apple touch icon, Icon Composer), `rounded` has transparent corners
  * (PWA `any`, share images, in-app), `maskable` is full bleed with the
- * page enlarged to the maskable safe zone.
+ * page enlarged to the maskable safe zone, `macos` is the desktop app's
+ * `.icns` art (Apple's 824 px template).
  */
 export function platedMark(
   shape: PlatedShape = "rounded",
@@ -236,24 +247,23 @@ export function platedMark(
 ): MarkArt {
   const palette: PlatedPalette = PLATED_PALETTES[paletteName];
   const canvas = 1024;
-  const geometry =
-    shape === "maskable"
-      ? scaleGeometry(PLATED_1024, MASKABLE_SCALE, canvas / 2)
-      : PLATED_1024;
+  const { inset, radius, scale } = PLATED_SHAPES[shape];
   const plate: MarkLayer = {
     name: "plate",
-    x: 0,
-    y: 0,
-    w: canvas,
-    h: canvas,
-    r: shape === "rounded" ? canvas * ROUNDED_RADIUS : 0,
+    x: inset,
+    y: inset,
+    w: canvas - 2 * inset,
+    h: canvas - 2 * inset,
+    r: radius,
     fill: palette.plate,
   };
   return {
     canvas,
     layers: [
       plate,
-      ...pageLayers(geometry, palette, { page: palette.pageOpacity }),
+      ...pageLayers(scaleGeometry(PLATED_1024, scale, canvas / 2), palette, {
+        page: palette.pageOpacity,
+      }),
     ],
   };
 }
@@ -327,7 +337,8 @@ function attrs(values: Record<string, string | undefined>): string {
     .join("");
 }
 
-function gradientSvg(gradient: MarkGradient, id: string): string {
+/** `<defs>` with the plate's gradient under `id`. */
+export function gradientSvg(gradient: MarkGradient, id: string): string {
   return (
     `<defs><linearGradient${attrs({ id, ...gradientVector(gradient.angle) })}>` +
     `<stop offset="0" stop-color="${gradient.from}"/>` +
@@ -337,6 +348,18 @@ function gradientSvg(gradient: MarkGradient, id: string): string {
 }
 
 const GRADIENT_ID = "plate";
+
+/** One layer as an SVG `<rect/>`; `named` adds its `data-layer`. */
+export function rectSvg(
+  layer: MarkLayer,
+  gradientId: string = GRADIENT_ID,
+  named = false,
+): string {
+  return `<rect${attrs({
+    "data-layer": named ? layer.name : undefined,
+    ...rectAttributes(layer, gradientId),
+  })}/>`;
+}
 
 /**
  * A standalone SVG document for a mark. `size` sets width and height
@@ -350,10 +373,7 @@ export function markSvg(
   const size = fmt(options.size ?? art.canvas);
   const gradient = markGradient(art);
   const body = art.layers
-    .map(
-      (layer) =>
-        `<rect${attrs({ "data-layer": options.style ? layer.name : undefined, ...rectAttributes(layer, GRADIENT_ID) })}/>`,
-    )
+    .map((layer) => rectSvg(layer, GRADIENT_ID, Boolean(options.style)))
     .join("");
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${art.canvas} ${art.canvas}">` +

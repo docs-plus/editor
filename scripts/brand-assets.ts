@@ -1,7 +1,10 @@
 /**
  * Writes every committed brand file from `lib/brand/mark.ts` (brand
- * design §2.5, B1): the SVG masters in `brand/masters/`, the browser-tab
- * icon `app/icon.svg` and `app/favicon.ico`, and the press kit's mark files.
+ * design §2.5, B1 and B2): the SVG masters in `brand/masters/`, the
+ * browser-tab icon `app/icon.svg` and `app/favicon.ico`, the press kit's
+ * mark files, and the desktop app's icons in `desktop/build/resources/`
+ * (macOS `.icns`, Windows `.ico`, Linux PNGs, and the `.tinydoc` document
+ * icons with their shared-mime-info entry).
  *
  *   bun scripts/brand-assets.ts           write them
  *   bun scripts/brand-assets.ts --check   regenerate in memory and compare
@@ -13,6 +16,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
+import { documentIconSvg } from "@/lib/brand/document-icon";
 import {
   faviconSvg,
   type MarkArt,
@@ -25,14 +29,24 @@ import {
   unplatedMark,
 } from "@/lib/brand/mark";
 
-import { decodePng, packIco, parseIco, renderPng } from "./brand/raster";
+import {
+  decodePng,
+  ICNS_TYPES,
+  type IcnsChunk,
+  icnsFromPngs,
+  packIco,
+  parseIcns,
+  parseIco,
+  renderPng,
+  renderSvgPng,
+} from "./brand/raster";
 
 const ROOT = resolve(import.meta.dir, "..");
 
 export type BrandAsset = {
   /** Repository-relative path. */
   path: string;
-  kind: "svg" | "ico" | "png";
+  kind: "text" | "ico" | "icns" | "png";
   build: () => Promise<Buffer>;
 };
 
@@ -45,11 +59,11 @@ export function faviconArt(size: 16 | 32): MarkArt {
 
 function platedMasters(): BrandAsset[] {
   const palettes: PlatedPaletteName[] = ["amber", "dark", "sandbox"];
-  const shapes: PlatedShape[] = ["square", "rounded", "maskable"];
+  const shapes: PlatedShape[] = ["square", "rounded", "maskable", "macos"];
   return palettes.flatMap((palette) =>
     shapes.map((shape) => ({
       path: `brand/masters/plated-${palette}-${shape}.svg`,
-      kind: "svg" as const,
+      kind: "text" as const,
       build: svg(markSvg(platedMark(shape, palette))),
     })),
   );
@@ -61,10 +75,130 @@ function unplatedMasters(): BrandAsset[] {
   return palettes.flatMap((palette) =>
     sizes.map((size) => ({
       path: `brand/masters/unplated-${palette}-${size ?? 48}.svg`,
-      kind: "svg" as const,
+      kind: "text" as const,
       build: svg(markSvg(unplatedMark(palette, size))),
     })),
   );
+}
+
+/**
+ * Icon Composer layers (§2.3): square, unmasked 1024 SVGs, one per group.
+ * The `.icon` bundle is built from them by hand (Icon Composer is a GUI).
+ */
+function iconComposerLayers(): BrandAsset[] {
+  const square = platedMark("square");
+  const groups = {
+    background: ["plate"],
+    page: ["page"],
+    title: ["title"],
+    lines: ["line"],
+  } as const;
+  return Object.entries(groups).map(([group, names]) => ({
+    path: `brand/masters/layer-${group}.svg`,
+    kind: "text" as const,
+    build: svg(
+      markSvg({
+        canvas: square.canvas,
+        layers: square.layers.filter((layer) =>
+          (names as readonly string[]).includes(layer.name),
+        ),
+      }),
+    ),
+  }));
+}
+
+/** Windows and Linux use the unplated mark, hand-tuned at 16, 20 and 24. */
+function unplatedArt(size: number): MarkArt {
+  return size === 16 || size === 20 || size === 24
+    ? unplatedMark("amber", size)
+    : unplatedMark("amber");
+}
+
+const RESOURCES = "desktop/build/resources";
+const ICNS_SIZES = [...new Set(ICNS_TYPES.map(({ size }) => size))];
+/** Windows 11's scale table (§2.4); 16–24 are the hand-tuned frames. */
+const WINDOWS_APP_SIZES = [
+  16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256,
+];
+const WINDOWS_DOCUMENT_SIZES = [16, 20, 24, 32, 48, 64, 256];
+const LINUX_APP_SIZES = [16, 24, 32, 48, 64, 128, 256, 512];
+const LINUX_DOCUMENT_SIZES = [16, 24, 32, 48, 64, 128, 256];
+
+async function icns(render: (size: number) => Promise<Buffer>) {
+  const pngs = new Map<number, Buffer>();
+  for (const size of ICNS_SIZES) pngs.set(size, await render(size));
+  return icnsFromPngs(pngs);
+}
+
+async function ico(
+  sizes: readonly number[],
+  render: (size: number) => Promise<Buffer>,
+) {
+  return packIco(await Promise.all(sizes.map(render)));
+}
+
+const renderDocument = (size: number) =>
+  renderSvgPng(documentIconSvg(size), size);
+
+/** `.tinydoc` on Linux: no `<icon>`, so the theme's `application-x-tinydoc` is used. */
+export const TINYDOC_MIME_XML = `<?xml version="1.0" encoding="utf-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-tinydoc">
+    <comment>TinyDocy document</comment>
+    <glob pattern="*.tinydoc"/>
+  </mime-type>
+</mime-info>
+`;
+
+function desktopIcons(): BrandAsset[] {
+  return [
+    {
+      path: `${RESOURCES}/icon.icns`,
+      kind: "icns",
+      build: () => icns((size) => renderPng(platedMark("macos"), size)),
+    },
+    {
+      path: `${RESOURCES}/icon.ico`,
+      kind: "ico",
+      build: () =>
+        ico(WINDOWS_APP_SIZES, (size) => renderPng(unplatedArt(size), size)),
+    },
+    ...LINUX_APP_SIZES.map((size) => ({
+      path: `${RESOURCES}/icons/${size}x${size}.png`,
+      kind: "png" as const,
+      build: () => renderPng(unplatedArt(size), size),
+    })),
+    {
+      path: `${RESOURCES}/tinydoc.icns`,
+      kind: "icns",
+      build: () => icns(renderDocument),
+    },
+    {
+      path: `${RESOURCES}/tinydoc.ico`,
+      kind: "ico",
+      build: () => ico(WINDOWS_DOCUMENT_SIZES, renderDocument),
+    },
+    ...LINUX_DOCUMENT_SIZES.map((size) => ({
+      path: `${RESOURCES}/linux/hicolor/${size}x${size}/mimetypes/application-x-tinydoc.png`,
+      kind: "png" as const,
+      build: () => renderDocument(size),
+    })),
+    {
+      path: `${RESOURCES}/linux/hicolor/scalable/mimetypes/application-x-tinydoc.svg`,
+      kind: "text",
+      build: svg(documentIconSvg(256)),
+    },
+    {
+      path: `${RESOURCES}/linux/tinydocy-mime.xml`,
+      kind: "text",
+      build: svg(TINYDOC_MIME_XML),
+    },
+    {
+      path: "brand/masters/document.svg",
+      kind: "text",
+      build: svg(documentIconSvg(1024)),
+    },
+  ];
 }
 
 /** The press kit's mark files (`brand/press/README.md`), 1024 px PNGs. */
@@ -76,7 +210,7 @@ function pressMarks(): BrandAsset[] {
   return Object.entries(marks).flatMap(([name, art]) => [
     {
       path: `brand/press/${name}.svg`,
-      kind: "svg" as const,
+      kind: "text" as const,
       build: svg(markSvg(art, { size: 1024 })),
     },
     {
@@ -91,7 +225,8 @@ export function brandAssets(): BrandAsset[] {
   return [
     ...platedMasters(),
     ...unplatedMasters(),
-    { path: "app/icon.svg", kind: "svg", build: svg(faviconSvg()) },
+    ...iconComposerLayers(),
+    { path: "app/icon.svg", kind: "text", build: svg(faviconSvg()) },
     ...pressMarks(),
     {
       path: "app/favicon.ico",
@@ -105,6 +240,7 @@ export function brandAssets(): BrandAsset[] {
           ),
         ),
     },
+    ...desktopIcons(),
   ];
 }
 
@@ -119,6 +255,17 @@ function sameFrames(expected: Buffer[], actual: Buffer[]): boolean {
   });
 }
 
+function sameIcns(expected: IcnsChunk[], actual: IcnsChunk[]): boolean {
+  return (
+    expected.map((chunk) => chunk.type).join() ===
+      actual.map((chunk) => chunk.type).join() &&
+    sameFrames(
+      expected.map((chunk) => chunk.data),
+      actual.map((chunk) => chunk.data),
+    )
+  );
+}
+
 /** True when the committed file matches what the master generates. */
 export function sameAsset(
   kind: BrandAsset["kind"],
@@ -128,6 +275,8 @@ export function sameAsset(
   try {
     if (kind === "ico") return sameFrames(parseIco(expected), parseIco(actual));
     if (kind === "png") return sameFrames([expected], [actual]);
+    if (kind === "icns")
+      return sameIcns(parseIcns(expected), parseIcns(actual));
     return expected.equals(actual);
   } catch {
     return false;

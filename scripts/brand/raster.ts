@@ -10,18 +10,23 @@ import { inflateSync } from "node:zlib";
 import { ImageResponse } from "next/og";
 import { createElement } from "react";
 
-import { type MarkArt, markDataUri } from "@/lib/brand/mark";
+import { type MarkArt, markSvg } from "@/lib/brand/mark";
 
-/** Renders a mark at `size` × `size` pixels. */
-export async function renderPng(art: MarkArt, size: number): Promise<Buffer> {
+/** Renders an SVG document at `size` × `size` pixels. */
+export async function renderSvgPng(svg: string, size: number): Promise<Buffer> {
   const image = createElement("img", {
-    src: markDataUri(art, size),
+    src: `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`,
     width: size,
     height: size,
     alt: "",
   });
   const response = new ImageResponse(image, { width: size, height: size });
   return Buffer.from(await response.arrayBuffer());
+}
+
+/** Renders a mark at `size` × `size` pixels. */
+export function renderPng(art: MarkArt, size: number): Promise<Buffer> {
+  return renderSvgPng(markSvg(art, { size }), size);
 }
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -121,4 +126,60 @@ export function parseIco(ico: Buffer): Buffer[] {
     const offset = ico.readUInt32LE(entry + 12);
     return ico.subarray(offset, offset + length);
   });
+}
+
+/**
+ * ICNS chunk types by pixel size, all PNG. No 1x 16 and 32 px frames:
+ * `iconutil` writes those as ARGB and reads PNG ones (`icp4`, `icp5`)
+ * as noise, so macOS scales them from the @2x frames (`ic11`, `ic12`).
+ */
+export const ICNS_TYPES = [
+  { type: "ic11", size: 32 },
+  { type: "ic12", size: 64 },
+  { type: "ic07", size: 128 },
+  { type: "ic13", size: 256 },
+  { type: "ic08", size: 256 },
+  { type: "ic14", size: 512 },
+  { type: "ic09", size: 512 },
+  { type: "ic10", size: 1024 },
+] as const;
+
+export type IcnsChunk = { type: string; data: Buffer };
+
+export function packIcns(chunks: readonly IcnsChunk[]): Buffer {
+  const body = chunks.map(({ type, data }) => {
+    const header = Buffer.alloc(8);
+    header.write(type, 0, "latin1");
+    header.writeUInt32BE(data.length + 8, 4);
+    return Buffer.concat([header, data]);
+  });
+  const header = Buffer.alloc(8);
+  header.write("icns", 0, "latin1");
+  header.writeUInt32BE(8 + body.reduce((sum, b) => sum + b.length, 0), 4);
+  return Buffer.concat([header, ...body]);
+}
+
+export function parseIcns(icns: Buffer): IcnsChunk[] {
+  if (icns.toString("latin1", 0, 4) !== "icns") throw new Error("Not ICNS");
+  const chunks: IcnsChunk[] = [];
+  for (let at = 8; at < icns.length; ) {
+    const length = icns.readUInt32BE(at + 4);
+    chunks.push({
+      type: icns.toString("latin1", at, at + 4),
+      data: icns.subarray(at + 8, at + length),
+    });
+    at += length;
+  }
+  return chunks;
+}
+
+/** An ICNS file from one PNG per size (16, 32, 64, … 1024). */
+export function icnsFromPngs(pngs: ReadonlyMap<number, Buffer>): Buffer {
+  return packIcns(
+    ICNS_TYPES.map(({ type, size }) => {
+      const png = pngs.get(size);
+      if (!png) throw new Error(`Missing the ${size} px frame`);
+      return { type, data: png };
+    }),
+  );
 }

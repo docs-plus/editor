@@ -1,8 +1,8 @@
 /**
  * The mark has one geometry source, `lib/brand/mark.ts` (brand design
- * §2.5, B1): every committed brand file is what `scripts/brand-assets.ts`
- * generates from it, and the Satori and in-app renderers draw the same
- * rectangles.
+ * §2.5, B1 and B2): every committed brand file, web and desktop, is what
+ * `scripts/brand-assets.ts` generates from it, and the Satori and in-app
+ * renderers draw the same rectangles.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -12,6 +12,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { BrandMark } from "@/components/brand";
+import { documentIconSvg } from "@/lib/brand/document-icon";
 import {
   faviconSvg,
   markSvg,
@@ -21,8 +22,18 @@ import {
   unplatedMark,
 } from "@/lib/brand/mark";
 import { TinyDocyMark } from "@/lib/icons";
-import { decodePng, packIco, parseIco } from "@/scripts/brand/raster";
-import { brandAssets, sameAsset } from "@/scripts/brand-assets";
+import {
+  decodePng,
+  ICNS_TYPES,
+  packIco,
+  parseIcns,
+  parseIco,
+} from "@/scripts/brand/raster";
+import {
+  brandAssets,
+  sameAsset,
+  TINYDOC_MIME_XML,
+} from "@/scripts/brand-assets";
 
 const ROOT = resolve(import.meta.dir, "../../..");
 
@@ -82,8 +93,8 @@ describe("drift check", () => {
 
   test("compares SVGs byte for byte", () => {
     const svg = Buffer.from(markSvg(platedMark()));
-    expect(sameAsset("svg", svg, Buffer.from(svg))).toBe(true);
-    expect(sameAsset("svg", svg, Buffer.from(`${svg} `))).toBe(false);
+    expect(sameAsset("text", svg, Buffer.from(svg))).toBe(true);
+    expect(sameAsset("text", svg, Buffer.from(`${svg} `))).toBe(false);
   });
 });
 
@@ -129,5 +140,65 @@ describe("renderers", () => {
     );
     const src = /src="data:image\/svg\+xml;base64,([^"]+)"/.exec(html)?.[1];
     expect(atob(src ?? "")).toBe(markSvg(platedMark("square"), { size: 180 }));
+  });
+});
+
+describe("desktop icons (B2)", () => {
+  const RESOURCES = join(ROOT, "desktop/build/resources");
+
+  test("icon.icns and tinydoc.icns carry every macOS size as PNG", () => {
+    for (const file of ["icon.icns", "tinydoc.icns"]) {
+      const chunks = parseIcns(readFileSync(join(RESOURCES, file)));
+      expect(chunks.map((chunk) => chunk.type)).toEqual(
+        ICNS_TYPES.map(({ type }) => type),
+      );
+      for (const [i, chunk] of chunks.entries())
+        expect(decodePng(chunk.data).width).toBe(ICNS_TYPES[i]?.size ?? 0);
+    }
+  });
+
+  test("the Windows icons hold the hand-tuned small frames and 256", () => {
+    const widths = (file: string) =>
+      parseIco(readFileSync(join(RESOURCES, file))).map(
+        (png) => decodePng(png).width,
+      );
+    expect(widths("icon.ico")).toEqual([
+      16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256,
+    ]);
+    expect(widths("tinydoc.ico")).toEqual([16, 20, 24, 32, 48, 64, 256]);
+  });
+
+  test("the macOS art is Apple's 824 px template", () => {
+    const plate = platedMark("macos").layers[0];
+    expect(plate).toMatchObject({ x: 100, y: 100, w: 824, h: 824 });
+  });
+
+  test("the document icon has a fold and the plated mark, unlike the app", () => {
+    const svg = documentIconSvg(256);
+    expect(svg).toContain('fill="#ffffff"');
+    expect(svg.match(/<path /g)).toHaveLength(2);
+    for (const rect of rects(markSvg(platedMark("rounded"))))
+      expect(rects(svg)).toContain(rect);
+  });
+
+  test("electron-builder reads the generated icons and the Linux MIME entry", () => {
+    const config = readFileSync(
+      join(ROOT, "desktop/build/electron-builder.yml"),
+      "utf8",
+    );
+    expect(config).toContain("buildResources: resources");
+    expect(config).toContain("icon: tinydoc");
+    expect(config).toContain("mimeTypes: [application/x-tinydoc]");
+    const fpm = [...config.matchAll(/- (resources\/[^=]+)=/g)].map(
+      (match) => match[1] ?? "",
+    );
+    expect(fpm.length).toBe(2);
+    for (const source of fpm)
+      expect(
+        Bun.file(join(ROOT, "desktop/build", source)).size,
+      ).toBeGreaterThan(0);
+    expect(
+      readFileSync(join(RESOURCES, "linux/tinydocy-mime.xml"), "utf8"),
+    ).toBe(TINYDOC_MIME_XML);
   });
 });
