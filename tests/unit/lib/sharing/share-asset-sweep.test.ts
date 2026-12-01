@@ -9,7 +9,15 @@
  * sweep never loses its file, also from another connection (process).
  */
 import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  type Mock,
+  spyOn,
+} from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -669,7 +677,7 @@ describe("two connections, as the Hocus and editor-purge processes", () => {
   });
 });
 
-describe("shares without a stored document (#338 final review)", () => {
+describe("shares without a stored document, and a symlinked store (#338 final review)", () => {
   it("keeps the links and files of a share with no stored document, until it ends", () => {
     const { shareId } = seedShare(db, now);
     const image = upload(shareId, 60);
@@ -714,5 +722,35 @@ describe("shares without a stored document (#338 final review)", () => {
     });
     expect(links()).toMatchObject([{ share_id: next, hash: image.hex }]);
     expect(existsSync(fileOf(image.hex))).toBe(true);
+  });
+
+  describe("an assets folder that is a symlink", () => {
+    let warn: Mock<typeof console.warn>;
+    beforeEach(() => {
+      warn = spyOn(console, "warn").mockImplementation(() => undefined);
+    });
+    afterEach(() => warn.mockRestore());
+
+    it("is never walked: counted and logged", () => {
+      const elsewhere = join(root, "elsewhere");
+      const hex = hexOf(pngBytes(62, 62));
+      mkdirSync(join(elsewhere, hex.slice(0, 2)), { recursive: true });
+      writeFileSync(join(elsewhere, hex.slice(0, 2), hex), pngBytes(62, 62));
+      age(join(elsewhere, hex.slice(0, 2), hex), 3 * GRACE);
+      rmSync(dir, { recursive: true });
+      symlinkSync(elsewhere, dir);
+      expect(sweep(true)).toMatchObject({ strayFiles: 0, skippedEntries: 1 });
+      expect(existsSync(join(elsewhere, hex.slice(0, 2), hex))).toBe(true);
+      const events = warn.mock.calls.map(
+        ([line]) => JSON.parse(String(line)).event,
+      );
+      expect(events).toEqual(["share_asset_sweep_assets_symlink"]);
+      // A real folder logs nothing.
+      warn.mockClear();
+      rmSync(dir);
+      mkdirSync(dir);
+      sweep(true);
+      expect(warn).not.toHaveBeenCalled();
+    });
   });
 });

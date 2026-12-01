@@ -5,6 +5,7 @@ import { join } from "node:path";
 import * as Y from "yjs";
 
 import { collectAssetRefs } from "@/lib/assets/doc-asset-refs";
+import { logAbuseEvent } from "@/lib/security/abuse-log";
 import { withBusyRetry } from "@/lib/security/json-body";
 import {
   deleteUnlinkedAsset,
@@ -70,7 +71,10 @@ export type AssetSweepReport = {
   unlinkedBytes: number;
   strayFiles: number;
   tmpFiles: number;
-  /** Symlinks and entries of the wrong kind on disk, left alone. */
+  /**
+   * Symlinks and entries of the wrong kind on disk, left alone, counting
+   * an `assets/` folder that is itself a symlink (its disk walk is skipped).
+   */
   skippedEntries: number;
   /** Writes (deletes, drops, marks) that stayed busy or failed; tried again tomorrow. */
   skippedDeletes: number;
@@ -323,7 +327,12 @@ export function sweepShareAssets(
     }
   }
 
-  // 4: the disk: files in ab/ with no row, and abandoned uploads.
+  // 4: the disk: files in ab/ with no row, and abandoned uploads. An
+  // `assets/` that is itself a symlink is never walked; say so.
+  if (kindOf(options.dir) === "other") {
+    report.skippedEntries += 1;
+    logAbuseEvent("share_asset_sweep_assets_symlink", {});
+  }
   const known = db.prepare("SELECT 1 FROM assets WHERE hash = ?");
   const blocked = (hash: string) => isBlockedIfTracked(db, hash);
   for (const prefix of entriesOf(options.dir)) {
