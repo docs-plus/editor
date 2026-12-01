@@ -1,0 +1,215 @@
+import type { Database } from "bun:sqlite";
+
+import type { ShareAssetType } from "@/lib/sharing/share-assets-contract";
+
+/**
+ * Share asset metadata (P4.4d-1; image store design §4.6), in the same
+ * SQLite file as `shares`. The bytes live on disk, content-addressed
+ * (`share-assets.ts`); these tables say which share may read which hash:
+ *
+ * - `assets`: one row per distinct file on disk (sniffed type and size).
+ * - `share_assets`: the links. A share sees only its own rows: `missing`
+ *   and GET answer per share, so on-disk dedupe is never observable (§4.3).
+ * - `blocked_assets`: the operator's exact-hash blocklist.
+ *
+ * Retention follows the share: ending a share drops its links (the files
+ * stay until the unreferenced sweep, a follow-up), and a reset copies them
+ * to the new share id, so nothing is uploaded again.
+ */
+export function bootstrapShareAssetTables(db: Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS assets (
+      hash TEXT PRIMARY KEY,
+      mime TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      width INTEGER,
+      height INTEGER,
+      first_seen_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS share_assets (
+      share_id TEXT NOT NULL,
+      hash TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      uploaded_at INTEGER NOT NULL,
+      referenced_at INTEGER,
+      PRIMARY KEY (share_id, hash)
+    );
+    CREATE INDEX IF NOT EXISTS share_assets_hash ON share_assets (hash);
+    CREATE TABLE IF NOT EXISTS blocked_assets (
+      hash TEXT PRIMARY KEY,
+      reason TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+  `);
+}
+
+export type LinkedAsset = { hash: string; mime: ShareAssetType; size: number };
+
+/** The hash if `shareId` may read it, with the type sniffed at upload. */
+export function linkedAsset(
+  db: Database,
+  shareId: string,
+  hash: string,
+): LinkedAsset | null {
+  const row = db
+    .query(
+      `SELECT a.hash AS hash, a.mime AS mime, a.size AS size
+         FROM share_assets s JOIN assets a ON a.hash = s.hash
+        WHERE s.share_id = ? AND s.hash = ?`,
+    )
+    .get(shareId, hash) as LinkedAsset | null;
+  return row ?? null;
+}
+
+/** Which of `hashes` are not linked to `shareId`, in their order. */
+export function missingForShare(
+  db: Database,
+  shareId: string,
+  hashes: readonly string[],
+): string[] {
+  const linked = db.prepare(
+    "SELECT 1 FROM share_assets WHERE share_id = ? AND hash = ?",
+  );
+  return hashes.filter((hash) => !linked.get(shareId, hash));
+}
+
+export type ShareAssetUsage = { bytes: number; count: number };
+
+export function shareAssetUsage(
+  db: Database,
+  shareId: string,
+): ShareAssetUsage {
+  const row = db
+    .query(
+      "SELECT COALESCE(SUM(size), 0) AS bytes, COUNT(*) AS count FROM share_assets WHERE share_id = ?",
+    )
+    .get(shareId) as ShareAssetUsage;
+  return { bytes: Number(row.bytes), count: Number(row.count) };
+}
+
+/** Distinct asset bytes on disk. */
+export function assetStoreBytes(db: Database): number {
+  const row = db
+    .query("SELECT COALESCE(SUM(size), 0) AS bytes FROM assets")
+    .get() as { bytes: number };
+  return Number(row.bytes);
+}
+
+export function isAssetBlocked(db: Database, hash: string): boolean {
+  return (
+    db.query("SELECT 1 FROM blocked_assets WHERE hash = ?").get(hash) !== null
+  );
+}
+
+export type AssetQuota = {
+  maxShareAssetBytes: number;
+  maxShareAssets: number;
+  maxAssetStoreBytes: number;
+};
+
+export type QuotaRefusal =
+  | "share_asset_quota"
+  | "share_asset_count"
+  | "asset_store_full";
+
+/**
+ * Whether `shareId` may link one more asset of `size` bytes. The share and
+ * the whole store are charged the full size even when the bytes are
+ * already on disk: a refusal that depended on that would tell an uploader
+ * the file exists (§4.3).
+ */
+export function quotaRefusal(
+  db: Database,
+  shareId: string,
+  size: number,
+  quota: AssetQuota,
+): QuotaRefusal | null {
+  const usage = shareAssetUsage(db, shareId);
+  if (usage.count + 1 > quota.maxShareAssets) return "share_asset_count";
+  if (usage.bytes + size > quota.maxShareAssetBytes) return "share_asset_quota";
+  if (assetStoreBytes(db) + size > quota.maxAssetStoreBytes)
+    return "asset_store_full";
+  return null;
+}
+
+export type NewAsset = {
+  hash: string;
+  mime: ShareAssetType;
+  size: number;
+  width: number | null;
+  height: number | null;
+};
+
+export type LinkResult =
+  | { kind: "linked" }
+  | { kind: "already_linked" }
+  | { kind: "refused"; reason: QuotaRefusal };
+
+/**
+ * Links an uploaded asset to `shareId`, checking the quotas again inside
+ * one immediate transaction, so two uploads at the edge can't both pass.
+ */
+export function linkAsset(
+  db: Database,
+  shareId: string,
+  asset: NewAsset,
+  quota: AssetQuota,
+  nowMs: number,
+): LinkResult {
+  return db
+    .transaction((): LinkResult => {
+      if (linkedAsset(db, shareId, asset.hash))
+        return { kind: "already_linked" };
+      const refused = quotaRefusal(db, shareId, asset.size, quota);
+      if (refused) return { kind: "refused", reason: refused };
+      db.prepare(
+        `INSERT OR IGNORE INTO assets (hash, mime, size, width, height, first_seen_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      ).run(
+        asset.hash,
+        asset.mime,
+        asset.size,
+        asset.width,
+        asset.height,
+        nowMs,
+      );
+      db.prepare(
+        "INSERT INTO share_assets (share_id, hash, size, uploaded_at) VALUES (?, ?, ?, ?)",
+      ).run(shareId, asset.hash, asset.size, nowMs);
+      return { kind: "linked" };
+    })
+    .immediate();
+}
+
+/** Drops a share's links (the share ended). Runs inside the caller's transaction. */
+export function dropShareAssets(db: Database, shareId: string): void {
+  db.prepare("DELETE FROM share_assets WHERE share_id = ?").run(shareId);
+}
+
+/** Reset link: the new share keeps the old one's assets. Inside the caller's transaction. */
+export function copyShareAssets(
+  db: Database,
+  fromShareId: string,
+  toShareId: string,
+): void {
+  db.prepare(
+    `INSERT OR IGNORE INTO share_assets (share_id, hash, size, uploaded_at, referenced_at)
+     SELECT ?, hash, size, uploaded_at, referenced_at FROM share_assets WHERE share_id = ?`,
+  ).run(toShareId, fromShareId);
+}
+
+/**
+ * The operator's blocklist (`share-admin block-asset`, S-A2, which also
+ * deletes the bytes). Links stay, so a share that had the image answers
+ * 410 `removed` to its readers, and only to them.
+ */
+export function blockAsset(
+  db: Database,
+  hash: string,
+  reason: string,
+  nowMs: number,
+): void {
+  db.prepare(
+    "INSERT OR IGNORE INTO blocked_assets (hash, reason, created_at) VALUES (?, ?, ?)",
+  ).run(hash, reason, nowMs);
+}
