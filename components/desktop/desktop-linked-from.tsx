@@ -30,34 +30,52 @@ const cardOf = (docId: string) =>
   );
 
 /**
- * The page card of `docId`'s editor, once it renders. While it is missing
- * (the skeleton before the first load) a `MutationObserver` watches that
- * document's `.dk-doc` subtree; once found it stops, so typing (a DOM
- * mutation per transaction) costs nothing here. A remounted editor gets a
- * new shell view (`DesktopLinkedFrom` is keyed by the document), which
- * looks again.
+ * The page card of `docId`'s editor, kept current. While it is missing
+ * (the skeleton before the first load) a `MutationObserver` searches that
+ * document's `.dk-doc` subtree. Once found, it watches only the child
+ * lists of the card's ancestors, never the editor inside it, so typing
+ * costs nothing, yet a card that is replaced or removed (the editor
+ * re-rendering its page, a session reload) re-arms the search instead of
+ * leaving the section in a detached card.
  */
-function usePageCard(docId: string): HTMLElement | null {
+export function usePageCard(docId: string): HTMLElement | null {
   const [card, setCard] = useState<HTMLElement | null>(null);
   useEffect(() => {
-    const found = cardOf(docId);
-    if (found) {
+    let observer: MutationObserver | null = null;
+    const stop = () => {
+      observer?.disconnect();
+      observer = null;
+    };
+    const hold = (found: HTMLElement) => {
       setCard(found);
-      return;
-    }
-    const root =
-      document.querySelector(
-        `.dk-doc[data-document-id="${CSS.escape(docId)}"]`,
-      ) ?? document.querySelector(".dk-main");
-    if (!root) return;
-    const observer = new MutationObserver(() => {
-      const next = cardOf(docId);
-      if (!next) return;
-      observer.disconnect();
-      setCard(next);
-    });
-    observer.observe(root, { childList: true, subtree: true });
-    return () => observer.disconnect();
+      observer = new MutationObserver(() => {
+        if (!found.isConnected) seek();
+      });
+      for (let node = found.parentElement; node; node = node.parentElement) {
+        observer.observe(node, { childList: true });
+      }
+    };
+    const seek = () => {
+      stop();
+      const found = cardOf(docId);
+      if (found) {
+        hold(found);
+        return;
+      }
+      setCard(null);
+      const root =
+        document.querySelector(
+          `.dk-doc[data-document-id="${CSS.escape(docId)}"]`,
+        ) ??
+        document.querySelector(".dk-main") ??
+        document.body;
+      observer = new MutationObserver(() => {
+        if (cardOf(docId)) seek();
+      });
+      observer.observe(root, { childList: true, subtree: true });
+    };
+    seek();
+    return stop;
   }, [docId]);
   return card?.isConnected ? card : null;
 }
