@@ -18,12 +18,14 @@ import {
 import { logAbuseEvent } from "@/lib/security/abuse-log";
 import { getPinnedClientIp } from "@/lib/security/client-ip";
 import { isTabsDocumentId } from "@/lib/security/doc-id-validator";
+import { allowedRootsFor, documentKindOf } from "@/lib/security/doc-roots";
 import {
   isNonElementContent,
   type RootSweep,
   sweepEditorRoot,
   watchEditorRoot,
 } from "@/lib/security/editor-root-sweep";
+import type { RootAllowlistMode } from "@/lib/security/guardrail-config";
 import {
   decodeFrameHeader,
   HOCUS_SYNC_MESSAGE_TYPES,
@@ -60,7 +62,12 @@ type DocumentGuardOptions = {
   sweepLogWindowMs?: number;
   /** Clock for the sweep log window (tests). */
   now?: () => number;
+  /** `HOCUS_ROOT_ALLOWLIST` (default `log`): see {@link RootAllowlistMode}. */
+  rootAllowlist?: RootAllowlistMode;
 };
+
+/** Logged for an update writing to a root its document kind doesn't allow. */
+const ROOT_REJECTED_EVENT = "ws_root_rejected";
 
 /** Sweeps of one document since its last logged line, not logged one by one. */
 type SweepLogWindow = {
@@ -139,26 +146,78 @@ export function addsNoItems(update: Uint8Array, document: Y.Doc): boolean {
 /** Reported for content stored directly in the editor fragment. */
 const ROOT_CONTENT_NAME = "#text";
 
-/** A root type's name, `null` inside a nested type, `undefined` if not known yet. */
-type RootName = string | null | undefined;
+/**
+ * Where an item lands: the name of its top-level type (`null`: nowhere,
+ * Yjs will discard it; `undefined`: not known yet, its origin is in
+ * neither the update nor the server's document) and whether it sits
+ * directly in that root rather than inside a nested type.
+ */
+type Placement = { root: string | null | undefined; top: boolean };
+
+const PLACEMENT_UNKNOWN: Placement = { root: undefined, top: false };
+const PLACEMENT_NOWHERE: Placement = { root: null, top: false };
+
+/** The decoded delete set of an update. */
+type UpdateDeleteSet = ReturnType<typeof Y.decodeUpdate>["ds"];
+
+/**
+ * The root a type of the server's document belongs to: pointer hops up its
+ * parents, memoised per type, then a lookup among the document's few roots.
+ */
+function createTypeRootLookup(): (
+  type: Y.AbstractType<unknown>,
+) => string | null {
+  const memo = new Map<Y.AbstractType<unknown>, string | null>();
+  return (type) => {
+    const visited: Y.AbstractType<unknown>[] = [];
+    let current = type;
+    let root: string | null;
+    for (;;) {
+      const known = memo.get(current);
+      if (known !== undefined) {
+        root = known;
+        break;
+      }
+      visited.push(current);
+      const item = current._item;
+      if (item === null) {
+        root = Y.findRootTypeKey(current) ?? null;
+        break;
+      }
+      const parent = item.parent;
+      if (!(parent instanceof Y.AbstractType)) {
+        root = null;
+        break;
+      }
+      current = parent;
+    }
+    for (const seen of visited) memo.set(seen, root);
+    return root;
+  };
+}
 
 /**
  * Finds the root type each item of an update lands in. An item encodes its
  * parent only when it has no origin; otherwise it inherits the parent of its
  * left (or right) origin, found among the update's own items or, failing
- * that, in the server's document.
+ * that, in the server's document. A parent encoded as an item id is a
+ * nested type: its root is the root of the item that holds it.
+ *
+ * Iterative (origin chains and nesting hops alike), so a hostile chain
+ * can't overflow the stack; memoised, so each item is walked once.
  */
 function createRootResolver(
   structs: readonly Y.Item[],
   document: Y.Doc | undefined,
-): (item: Y.Item) => RootName {
+  rootOfType: (type: Y.AbstractType<unknown>) => string | null,
+): (item: Y.Item) => Placement {
   const byClient = new Map<number, Y.Item[]>();
   for (const struct of structs) {
     const items = byClient.get(struct.id.client) ?? [];
     items.push(struct);
     byClient.set(struct.id.client, items);
   }
-  const memo = new Map<Y.Item, RootName>();
+  const memo = new Map<Y.Item, Placement>();
 
   /** Items of one client arrive in clock order: binary search the range. */
   function findInUpdate(id: Y.ID): Y.Item | undefined {
@@ -176,61 +235,156 @@ function createRootResolver(
     return undefined;
   }
 
-  function findInDocument(id: Y.ID): RootName {
-    if (!document) return undefined;
+  /**
+   * The placement of an item next to `id` (its origin) or, with `inside`,
+   * inside the type that item `id` holds, from the server's document.
+   */
+  function placeInDocument(id: Y.ID, inside: boolean): Placement {
+    if (!document) return PLACEMENT_UNKNOWN;
     let found: Y.AbstractStruct;
     try {
       found = Y.getItem(document.store, id);
     } catch {
-      return undefined;
+      return PLACEMENT_UNKNOWN;
     }
-    // Yjs discards an item whose origin was garbage collected.
-    if (!(found instanceof Y.Item)) return null;
+    // Yjs discards an item whose origin or parent was garbage collected.
+    if (!(found instanceof Y.Item)) return PLACEMENT_NOWHERE;
+    if (inside) {
+      const { content } = found;
+      if (!(content instanceof Y.ContentType)) return PLACEMENT_NOWHERE;
+      return { root: rootOfType(content.type), top: false };
+    }
     const parent = found.parent;
-    if (!(parent instanceof Y.AbstractType)) return null;
-    return parent._item === null ? Y.findRootTypeKey(parent) : null;
+    if (!(parent instanceof Y.AbstractType)) return PLACEMENT_NOWHERE;
+    return { root: rootOfType(parent), top: parent._item === null };
   }
 
   return (item) => {
-    const path: Y.Item[] = [];
-    // A Set, not `path.includes`: a hostile chain would make that quadratic.
+    // Items found along origin chains; a new segment starts at each hop
+    // from a nested item to the item holding its type.
+    const segments: Y.Item[][] = [];
+    let segment: Y.Item[] = [];
+    // A Set, not `includes`: a hostile chain would make that quadratic.
     const seen = new Set<Y.Item>();
     let current = item;
-    let root: RootName;
+    let placement: Placement;
     for (;;) {
-      if (memo.has(current)) {
-        root = memo.get(current);
+      const known = memo.get(current);
+      if (known) {
+        placement = known;
         break;
       }
+      if (seen.has(current)) {
+        placement = PLACEMENT_UNKNOWN;
+        break;
+      }
+      seen.add(current);
+      segment.push(current);
       const parent = current.parent as unknown;
       if (typeof parent === "string") {
-        root = parent;
+        placement = { root: parent, top: true };
         break;
       }
-      // An ID: the parent is an item, so a nested type.
       if (parent !== null) {
-        root = null;
+        const id = parent as Y.ID;
+        const holder = findInUpdate(id);
+        if (holder === undefined) {
+          placement = placeInDocument(id, true);
+          break;
+        }
+        segments.push(segment);
+        segment = [];
+        current = holder;
+        continue;
+      }
+      const origin = current.origin ?? current.rightOrigin;
+      if (!origin) {
+        placement = PLACEMENT_UNKNOWN;
         break;
       }
-      path.push(current);
-      seen.add(current);
-      const origin = current.origin ?? current.rightOrigin;
-      const next = origin ? findInUpdate(origin) : undefined;
-      if (!origin || next === undefined || seen.has(next)) {
-        root = origin ? findInDocument(origin) : undefined;
+      const next = findInUpdate(origin);
+      if (next === undefined || seen.has(next)) {
+        placement = placeInDocument(origin, false);
         break;
       }
       current = next;
     }
-    for (const visited of path) memo.set(visited, root);
-    return root;
+    for (const visited of segment) memo.set(visited, placement);
+    if (segments.length > 0) {
+      const nested: Placement =
+        placement.root === undefined
+          ? PLACEMENT_UNKNOWN
+          : { root: placement.root, top: false };
+      for (const held of segments)
+        for (const visited of held) memo.set(visited, nested);
+    }
+    return memo.get(item) ?? placement;
   };
 }
 
 /**
- * Node and mark names in `update` that the schema allowlist does not know, at
- * most `limit` of them (truncated for logging). Null when the update cannot
- * be decoded, so callers fail closed.
+ * Calls `report` with the root of every item the delete set newly deletes
+ * on the server (comments design §7.2), until it returns `false`. Walks the
+ * server's structs in each range as Yjs does when it applies deletes, so
+ * the cost is of the same order; items already deleted change nothing and
+ * are skipped. Items only in the update are checked as insertions.
+ */
+function forEachDeletedRoot(
+  ds: UpdateDeleteSet,
+  document: Y.Doc,
+  rootOfType: (type: Y.AbstractType<unknown>) => string | null,
+  report: (root: string) => boolean,
+): void {
+  for (const [client, deletes] of ds.clients) {
+    const structs = document.store.clients.get(client);
+    if (!structs || structs.length === 0) continue;
+    const last = structs[structs.length - 1];
+    const state = last.id.clock + last.length;
+    for (const { clock, len } of deletes) {
+      if (len <= 0 || clock >= state) continue;
+      const end = clock + len;
+      for (
+        let index = Y.findIndexSS(structs, clock);
+        index < structs.length;
+        index++
+      ) {
+        const struct = structs[index];
+        if (struct.id.clock >= end) break;
+        if (!(struct instanceof Y.Item) || struct.deleted) continue;
+        const parent = struct.parent;
+        if (!(parent instanceof Y.AbstractType)) continue;
+        const root = rootOfType(parent);
+        if (root !== null && !report(root)) return;
+      }
+    }
+  }
+}
+
+/** What {@link inspectUpdate} found; each list is capped at `limit`. */
+export type UpdateInspection = {
+  /** Node and mark names outside the schema (or `#text` in the fragment). */
+  names: string[];
+  /** Roots outside `allowedRoots` that the update inserts into or deletes from. */
+  roots: string[];
+};
+
+export type InspectOptions = {
+  /** The server's copy: resolves origins, parents and the delete set. */
+  document?: Y.Doc;
+  /** A live share's schema floor (P4.6). */
+  floor?: number;
+  /** The document kind's root allowlist; omitted, roots aren't checked. */
+  allowedRoots?: ReadonlySet<string>;
+  /** Most names (and roots) reported, for logging. Default 3. */
+  limit?: number;
+};
+
+/**
+ * Checks an update in one decode: node and mark names against the schema
+ * allowlist, and (with `allowedRoots`) the root of every inserted item and
+ * every newly deleted one against the document kind's root allowlist
+ * (comments design §7.1–§7.2). Null when the update cannot be decoded, so
+ * callers fail closed.
  *
  * Content placed directly in the editor fragment (`default`) that is not an
  * element is reported as `#text`: y-tiptap cannot project it and throws. Its
@@ -241,9 +395,72 @@ function createRootResolver(
  * (`watchEditorRoot`) deletes it in the same broadcast; the client repair
  * cannot, because y-tiptap throws before reporting invalid content.
  *
+ * Roots that aren't known yet pass the same way: a pending item lands in its
+ * origin's root, so it lands nowhere new until the update carrying that
+ * origin passes this check.
+ *
  * Known gap: element attribute keys and marks on inline atom nodes are not
  * checked. y-prosemirror stores no marks on elements, and Tiptap drops
  * unknown attributes.
+ */
+export function inspectUpdate(
+  update: Uint8Array,
+  { document, floor, allowedRoots, limit = 3 }: InspectOptions = {},
+): UpdateInspection | null {
+  const names: string[] = [];
+  const roots: string[] = [];
+  // A format run emits a start and an end item with the same key.
+  const note = (list: string[], name: string) => {
+    if (list.length >= limit) return;
+    const shown = name.slice(0, MAX_LOGGED_NAME_LENGTH);
+    if (!list.includes(shown)) list.push(shown);
+  };
+  const reportRoot = (root: string) => {
+    if (!allowedRoots?.has(root)) note(roots, root);
+    return roots.length < limit;
+  };
+  try {
+    const { structs, ds } = Y.decodeUpdate(update);
+    const items = structs.filter(
+      (struct): struct is Y.Item => struct instanceof Y.Item,
+    );
+    const rootOfType = createTypeRootLookup();
+    const placeOf = createRootResolver(items, document, rootOfType);
+    for (const item of items) {
+      if (names.length >= limit && (!allowedRoots || roots.length >= limit))
+        break;
+      const { content } = item;
+      if (content instanceof Y.ContentType) {
+        if (
+          content.type instanceof Y.XmlElement &&
+          !isAllowedNodeName(content.type.nodeName, floor)
+        )
+          note(names, content.type.nodeName);
+      } else if (
+        content instanceof Y.ContentFormat &&
+        !isAllowedMarkKey(content.key, floor)
+      ) {
+        note(names, markNameFromKey(content.key));
+      }
+      const loose = isNonElementContent(item);
+      if (!loose && !allowedRoots) continue;
+      const { root, top } = placeOf(item);
+      if (loose && top && root === EDITOR_FRAGMENT_NAME)
+        note(names, ROOT_CONTENT_NAME);
+      if (allowedRoots && typeof root === "string") reportRoot(root);
+    }
+    if (allowedRoots && document && roots.length < limit)
+      forEachDeletedRoot(ds, document, rootOfType, reportRoot);
+  } catch {
+    return null;
+  }
+  return { names, roots };
+}
+
+/**
+ * Node and mark names in `update` that the schema allowlist does not know, at
+ * most `limit` of them (truncated for logging). Null when the update cannot
+ * be decoded, so callers fail closed. See {@link inspectUpdate}.
  *
  * `floor`: a live share's schema floor (P4.6): names it doesn't know are
  * reported too, so a newer client can't write what an older one can't read.
@@ -254,40 +471,7 @@ export function findDisallowedSchemaNames(
   document?: Y.Doc,
   floor?: number,
 ): string[] | null {
-  const found: string[] = [];
-  // A format run emits a start and an end item with the same key.
-  const report = (name: string) => {
-    const shown = name.slice(0, MAX_LOGGED_NAME_LENGTH);
-    if (!found.includes(shown)) found.push(shown);
-  };
-  try {
-    const items = Y.decodeUpdate(update).structs.filter(
-      (struct): struct is Y.Item => struct instanceof Y.Item,
-    );
-    const rootOf = createRootResolver(items, document);
-    for (const item of items) {
-      if (found.length >= limit) break;
-      const { content } = item;
-      if (content instanceof Y.ContentType) {
-        if (
-          content.type instanceof Y.XmlElement &&
-          !isAllowedNodeName(content.type.nodeName, floor)
-        )
-          report(content.type.nodeName);
-      } else if (
-        content instanceof Y.ContentFormat &&
-        !isAllowedMarkKey(content.key, floor)
-      ) {
-        report(markNameFromKey(content.key));
-      }
-      if (!isNonElementContent(item)) continue;
-      const root = rootOf(item);
-      if (root === EDITOR_FRAGMENT_NAME) report(ROOT_CONTENT_NAME);
-    }
-  } catch {
-    return null;
-  }
-  return found;
+  return inspectUpdate(update, { document, floor, limit })?.names ?? null;
 }
 
 /**
@@ -351,8 +535,48 @@ function ownedElsewhere(
   return false;
 }
 
-/** Dropped foreign states for one document, logged once per window. */
-type ForeignLogWindow = { since: number; dropped: number };
+/**
+ * One abuse event per document per window: the first occurrence is logged
+ * with its fields, the rest are counted and logged as `held` when the next
+ * window opens or the document unloads. Keyed by document only: per IP,
+ * rotating addresses would bypass it.
+ */
+class WindowedEventLog {
+  private readonly windows = new Map<string, { since: number; held: number }>();
+
+  constructor(
+    private readonly event: string,
+    private readonly windowMs: number,
+    private readonly now: () => number,
+  ) {}
+
+  record(documentName: string, fields: Record<string, unknown>): void {
+    const now = this.now();
+    const current = this.windows.get(documentName);
+    if (current && now - current.since < this.windowMs) {
+      current.held += 1;
+      return;
+    }
+    logAbuseEvent(this.event, {
+      ...fields,
+      documentName,
+      held: current?.held ?? 0,
+    });
+    this.windows.set(documentName, { since: now, held: 0 });
+  }
+
+  flush(documentName: string): void {
+    const current = this.windows.get(documentName);
+    this.windows.delete(documentName);
+    if (current && current.held > 0)
+      logAbuseEvent(this.event, { documentName, held: current.held });
+  }
+
+  flushAll(): void {
+    for (const documentName of [...this.windows.keys()])
+      this.flush(documentName);
+  }
+}
 
 /**
  * Enforces document size while updates arrive, not only at save time.
@@ -373,9 +597,19 @@ export class DocumentGuard implements Extension {
     ReturnType<typeof setTimeout>
   >();
   private readonly sweepLogs = new Map<string, SweepLogWindow>();
-  private readonly foreignLogs = new Map<string, ForeignLogWindow>();
+  private readonly foreignLogs: WindowedEventLog;
+  private readonly rootLogs: WindowedEventLog;
 
-  constructor(private readonly options: DocumentGuardOptions) {}
+  constructor(private readonly options: DocumentGuardOptions) {
+    const windowMs = options.sweepLogWindowMs ?? SWEEP_LOG_WINDOW_MS;
+    const now = () => (options.now ?? Date.now)();
+    this.foreignLogs = new WindowedEventLog(
+      "ws_awareness_foreign_client",
+      windowMs,
+      now,
+    );
+    this.rootLogs = new WindowedEventLog(ROOT_REJECTED_EVENT, windowMs, now);
+  }
 
   /** Call after persistence writes `sizeBytes` for `documentName`. */
   recordStored(documentName: string, sizeBytes: number): void {
@@ -423,15 +657,46 @@ export class DocumentGuard implements Extension {
     const floor = isShareNamespace(documentName)
       ? SHARE_SCHEMA_FLOOR
       : undefined;
-    const names = findDisallowedSchemaNames(
-      payload,
-      undefined,
+    const mode = this.options.rootAllowlist ?? "log";
+    const found = inspectUpdate(payload, {
       document,
       floor,
-    );
-    if (names === null || names.length > 0) {
-      this.refuseSchema(requestHeaders, documentName, names);
+      allowedRoots: mode === "off" ? undefined : allowedRootsFor(documentName),
+    });
+    if (found === null || found.names.length > 0) {
+      this.refuseSchema(requestHeaders, documentName, found?.names ?? null);
     }
+    if (found.roots.length > 0)
+      this.refuseRoots(requestHeaders, documentName, found.roots, mode);
+  }
+
+  /**
+   * An update writing to a root its document kind doesn't allow (comments
+   * design §7.1). `on` closes with `schema_rejected` and logs every refusal,
+   * as for unknown names; `log` applies the update and logs once per
+   * document per window, so a client looping on it can't flood the log.
+   */
+  private refuseRoots(
+    requestHeaders: beforeHandleMessagePayload["requestHeaders"],
+    documentName: string,
+    roots: string[],
+    mode: RootAllowlistMode,
+  ): void {
+    const fields = {
+      ip: getPinnedClientIp(requestHeaders),
+      kind: documentKindOf(documentName),
+      roots,
+    };
+    if (mode !== "on") {
+      this.rootLogs.record(documentName, { ...fields, enforced: false });
+      return;
+    }
+    logAbuseEvent(ROOT_REJECTED_EVENT, {
+      ...fields,
+      documentName,
+      enforced: true,
+    });
+    throw SCHEMA_REJECTED;
   }
 
   /** Closes with `schema_rejected`; undecodable input logs `names: []`. */
@@ -512,7 +777,9 @@ export class DocumentGuard implements Extension {
       for (const clientId of states.keys()) {
         if (!ownedElsewhere(document, connection, clientId)) continue;
         states.delete(clientId);
-        this.logForeignState(documentName, requestHeaders);
+        this.foreignLogs.record(documentName, {
+          ip: getPinnedClientIp(requestHeaders),
+        });
       }
     }
     if (!isShareNamespace(documentName))
@@ -536,7 +803,8 @@ export class DocumentGuard implements Extension {
     const sweepLog = this.sweepLogs.get(documentName);
     if (sweepLog) logHeldSweeps(documentName, sweepLog);
     this.sweepLogs.delete(documentName);
-    this.flushForeignLog(documentName);
+    this.foreignLogs.flush(documentName);
+    this.rootLogs.flush(documentName);
     this.sizes.delete(documentName);
     clearTimeout(this.repairTimers.get(documentName));
     this.repairTimers.delete(documentName);
@@ -549,40 +817,8 @@ export class DocumentGuard implements Extension {
       logHeldSweeps(documentName, sweepLog);
     }
     this.sweepLogs.clear();
-    for (const documentName of [...this.foreignLogs.keys()])
-      this.flushForeignLog(documentName);
-  }
-
-  /**
-   * Logs the first dropped foreign state of a document per window and
-   * counts the rest (logged as `held` when the next window opens or the
-   * document unloads), so a looping client can't flood the log. Keyed by
-   * document only, as the sweep log is.
-   */
-  private logForeignState(documentName: string, requestHeaders: Headers): void {
-    const now = (this.options.now ?? Date.now)();
-    const windowMs = this.options.sweepLogWindowMs ?? SWEEP_LOG_WINDOW_MS;
-    const current = this.foreignLogs.get(documentName);
-    if (current && now - current.since < windowMs) {
-      current.dropped += 1;
-      return;
-    }
-    logAbuseEvent("ws_awareness_foreign_client", {
-      ip: getPinnedClientIp(requestHeaders),
-      documentName,
-      held: current?.dropped ?? 0,
-    });
-    this.foreignLogs.set(documentName, { since: now, dropped: 0 });
-  }
-
-  private flushForeignLog(documentName: string): void {
-    const current = this.foreignLogs.get(documentName);
-    this.foreignLogs.delete(documentName);
-    if (current && current.dropped > 0)
-      logAbuseEvent("ws_awareness_foreign_client", {
-        documentName,
-        held: current.dropped,
-      });
+    this.foreignLogs.flushAll();
+    this.rootLogs.flushAll();
   }
 
   /**

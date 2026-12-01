@@ -230,3 +230,24 @@ export function parseClientMaxTabsFromEnv(
 ): number {
   return parseEnvInt(env, 50, 1);
 }
+
+/**
+ * `HOCUS_ROOT_ALLOWLIST` (comments design §7.1, P4.2f-1): `log` (the
+ * default) logs updates that write to a root their document kind doesn't
+ * allow (`ws_root_rejected`, `enforced: false`) and applies them; `on`
+ * refuses them with `schema_rejected`; `off` skips the check. Stays `log`
+ * until the operator has run `bun scripts/audit-doc-roots.ts` against a copy
+ * of the production database.
+ */
+export type RootAllowlistMode = "off" | "log" | "on";
+
+export function parseRootAllowlistMode(
+  value: string | undefined,
+): RootAllowlistMode {
+  const raw = value?.trim().toLowerCase();
+  return raw === "on" || raw === "off" ? raw : "log";
+}
+
+export const HOCUS_ROOT_ALLOWLIST = parseRootAllowlistMode(
+  process.env.HOCUS_ROOT_ALLOWLIST,
+);

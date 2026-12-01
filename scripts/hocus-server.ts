@@ -33,6 +33,7 @@ import {
   HOCUS_HOST,
   HOCUS_MAX_PAYLOAD_BYTES,
   HOCUS_MIN_CLIENT_SCHEMA,
+  HOCUS_ROOT_ALLOWLIST,
   HTTP_MUTATION_RATE_LIMIT_PER_MINUTE,
   MAX_AWARENESS_STATE_BYTES,
   MAX_DOC_SIZE_BYTES,
@@ -145,6 +146,7 @@ const routeHttp = createHocusHttpRoutes({
 const documentGuard = new DocumentGuard({
   maxDocumentBytes: guardrails.maxDocumentBytes,
   maxAwarenessStateBytes: MAX_AWARENESS_STATE_BYTES,
+  rootAllowlist: HOCUS_ROOT_ALLOWLIST,
   isDeletedDocument: (name) => isTombstoned(db, name),
 });
 
