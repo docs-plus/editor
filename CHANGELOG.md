@@ -91,8 +91,17 @@ since the previous tag.
     a dropped update. A real-Hocus test measures one refusal per such
     edit, and one more for an edit made while it waits; the next sync
     step 2 carries both, so it recovers.
-  - **Backstop:** any `comments` value that isn't one plain record is
-    deleted, at load and whenever one lands (`comments_values_swept`).
+  - **Post-apply backstop**, independent of the resolver's predictions:
+    - **What it checks:** after every transaction that changes the
+      comments map, each changed value is checked as stored. It must pass
+      the full entry check and the overwrite rules: heads are immutable,
+      and a message keeps its author and time.
+    - **What it does:** a failing value goes back to the last value the
+      server accepted for that key, else it is deleted. The counts are then
+      recounted from the map, and the same check runs at load.
+    - **Logging:** `comments_post_apply_repair`, once per document per minute.
+    - **Cost:** it runs only when the comments map changes, so a keystroke
+      still costs about 6 µs through the guard.
 - **Clients treat `comments_unresolved` and `comment_rate` as transient:**
   desktop pauses as `comments_retry` and the web `/s/` view as
   `retrying`, retrying 2 s doubling to 30 s at most five times (counted

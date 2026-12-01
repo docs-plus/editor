@@ -168,10 +168,15 @@ Search logs for these JSON event names:
   one connection in a minute, or `comments_unresolved` on a share nobody
   edits offline, isn't that pattern and deserves a look. The other codes
   only come from a hostile, broken or outdated client.
-- `comments_values_swept` (Hocus deleted `removed` comment values that
-  weren't plain records: stored before the validator, or released by Yjs
-  from pending into `comments`; the second only happens with forged
-  updates).
+- `comments_post_apply_repair` (the backstop behind the comments validator
+  changed stored comment values that failed the same checks after Yjs
+  applied an update: `removed` deleted, `restored` put back to the last value
+  the server accepted, `reasons` counted by check, never any text).
+  - `phase: "load"`: values stored before the validator.
+  - `phase: "update"`: a value got past the validator's prediction of where
+    Yjs puts a struct. Only a forged update does that, so any `update` line
+    is worth reporting as a validator bug.
+  - Logged once per document per minute, with `held` counting the rest.
 - `ws_comment_rate` (a connection passed `HOCUS_COMMENT_THREADS_PER_MINUTE`
   or `HOCUS_COMMENT_MESSAGES_PER_MINUTE`; `over` names which; closed with
   `4429` `comment_rate`). A connection's first sync step 2 is exempt, so
