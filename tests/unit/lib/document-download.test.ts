@@ -388,7 +388,9 @@ describe("Download with images (P2.10+)", () => {
     ).toBe(
       "“Trip” is too large to download with its images: over the 64 MB limit. Remove some images and try again.",
     );
-  });
+    // Three 35 MiB images built and hashed: well over bun's 5 s default on
+    // a loaded CI runner. It checks what is read, not how fast.
+  }, 60_000);
 
   it("with every image missing, Markdown stays a plain .md", async () => {
     const store = new MemoryBlobStore();
