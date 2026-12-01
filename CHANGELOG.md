@@ -23,9 +23,12 @@ since the previous tag.
   - **Folders** are walked in main with `lstat`: links are never
     followed, and dot folders (`.obsidian/`, `.trash/`, `.git/`) and
     system litter are skipped. Walk depth is at most 32 levels, and over
-    10,000 files the import is refused with the count.
-  - **Zips** cross to the renderer as one buffer (1 GiB at most; main
-    never unzips) and are read with the shared hostile zip reader
+    10,000 files the import is refused with the count. The walk itself
+    is bounded (20,000 folders, 200,000 entries read, 10 s) and stops if
+    the window closes; a walk that stops early is refused as more than
+    10,000 files.
+  - **Zips** cross to the renderer as one buffer (200 MiB at most:
+    Chromium caps one IPC message near 256 MiB; main never unzips) and are read with the shared hostile zip reader
     (`lib/archive/`, W7). All limits are checked before anything
     inflates: entries, declared sizes, the ratio (an entry over 1 MiB
     above 200× is refused), overlaps and unsafe names. Each document
