@@ -202,10 +202,11 @@ export function applyDraft(root: string, draft: DraftFile): ApplyResult {
       );
       continue;
     }
-    const problems = [
-      ...messageProblems(draft.locale, message.key, text),
-      placeholderProblem(source, text),
-    ].filter(Boolean);
+    // Placeholders are compared only on text that parses, as check.ts does.
+    const found = messageProblems(draft.locale, message.key, text);
+    const problems = found.parse
+      ? found
+      : [...found, placeholderProblem(source, text)].filter(Boolean);
     if (problems.length) {
       skipped.push(`${message.key}: ${problems.join("; ")}`);
       continue;

@@ -158,6 +158,32 @@ describe("applyDraft", () => {
     expect(skipped).toContain("library.count: plural {count} needs zero");
   });
 
+  it("skips texts that don't parse and still applies the rest", () => {
+    const root = fixture(ENGLISH);
+    const draft = buildDraft(root, "fa");
+    const fill = (key: string, text: string) => {
+      const message = draft.messages.find((m) => m.key === key);
+      if (message) message.text = text;
+    };
+    // An unclosed placeholder, an unclosed plural and an unclosed tag.
+    fill("core.load.surface", "سلام {name");
+    fill("library.count", "{count, plural, one {# سند} other {# سند}");
+    fill("library.moved", "<b>{title} به {folder} منتقل شد.");
+    fill("library.trash.empty", "سطل زباله خالی است");
+    const result = applyDraft(root, draft);
+    expect(result.skipped.map((line) => line.split(":")[0]).sort()).toEqual([
+      "core.load.surface",
+      "library.count",
+      "library.moved",
+    ]);
+    expect(read(root, "locales/fa/library.json")).toEqual({
+      "library.trash.empty": {
+        text: "سطل زباله خالی است",
+        src: sourceHash("Trash is empty"),
+      },
+    });
+  });
+
   it("skips a text whose English changed after the draft was made", () => {
     const root = fixture(ENGLISH);
     const draft = buildDraft(root, "fa");
