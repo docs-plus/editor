@@ -138,19 +138,27 @@ bun scripts/share-admin.ts block-asset <hex> --reason "report 12"
 - **Whether and how the operator may look at reported images is a legal
   question (image store Q3).** `--out` writes the files (folder 0700,
   files 0600) only when asked; follow the legal advice before opening them.
-- `block-asset` adds the hash to the blocklist and deletes the file from
-  the serving path. Every share that had the image keeps its link, so its
-  readers get `410` and see "This image was removed by the server
-  operator."; new uploads of the same bytes get `451` and count in the
-  `blocked_hash_hits` alert. Quarantine and export copies are kept
-  (evidence). The reason is one line of at most 200 characters (a report
-  number, not the content). Log line: `share_asset_blocked_by_operator`
-  with the hash prefix and the number of shares.
+- `block-asset` adds the hash to the blocklist, copies the file to
+  `<dirname DB_PATH>/quarantine/blocked/<hex>.<ext>` (folder 0700, file
+  0600) as evidence, and deletes it from the serving path, all in one
+  transaction: an upload of the same bytes that is still streaming is
+  refused (`451`) when it tries to link, and never puts the file back.
+  Every share that had the image keeps its link, so its readers get `410`
+  and see "This image was removed by the server operator."; new uploads of
+  the same bytes get `451` and count in the `blocked_hash_hits` alert.
+  Quarantine and export copies are kept (evidence). **How long to keep
+  `quarantine/blocked/` is the owner's decision from the legal advice
+  (image store Q3);** delete copies by hand when that period ends. The
+  asset sweep only walks `assets/`, never `quarantine/`. The reason is one
+  line (no newlines or tabs) of at most 200 characters: a report number,
+  not the content. Log line: `share_asset_blocked_by_operator` with the
+  hash prefix and the number of shares.
 - **The blocklist matches exact bytes only.** Any re-encode of the image
   gets past it; perceptual matching (PhotoDNA, Safer) needs vetted access
   and is part of the Gate 4 legal advice.
-- A blocked image still counts toward `MAX_ASSET_STORE_BYTES` until the
-  asset sweep (P4.4d-1b) drops rows no share needs.
+- A blocked image no longer counts toward `MAX_ASSET_STORE_BYTES`: its
+  bytes are gone. Its row and links stay for good (the sweep keeps them,
+  since they are linked), so its readers keep getting `410`.
 
 ## 5. Export evidence
 
@@ -180,8 +188,10 @@ bun scripts/share-admin.ts restore <share-id>
 
 Works only for a share ended with `end --reason removed --preserve`, from
 its `quarantine/<share-id>/` copy. It puts the document back (a share
-that never stored one comes back empty) and its images, except blocked
-ones and any copy whose bytes no longer match its hash,
+that never stored one comes back empty) and its images. The manifest is
+not trusted: each copy must hash to its name and be a PNG, JPEG, WebP or
+GIF, and its type and size come from the bytes. A blocked image is linked
+again without its file, so readers still see it as removed (`410`). It
 lifts the tombstone and reopens the share with its old links; its 30-day
 expiry restarts. Readers reconnect on their next retry (a reader whose
 page already showed "removed" reloads). Shares ended any other way

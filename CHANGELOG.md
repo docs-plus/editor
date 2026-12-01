@@ -20,9 +20,16 @@ since the previous tag.
   on every share (readers get 410 "removed", uploads get 451) and deletes
   its file; evidence copies are kept. Logs carry an 8-character prefix.
 - **Images in takedowns:** `export` and `end --preserve` include the
-  share's images; `end` deletes the files no other share links; `restore`
-  brings back preserved images that aren't blocked and still match their
-  hash.
+  share's images; `end` deletes the files no other share links (in one
+  transaction with the link check); `restore` brings back preserved
+  images whose bytes match their hash, and a blocked one as removed (410).
+- **Blocks hold against uploads in flight:** linking an upload re-checks
+  the blocklist under the same lock, so a block that lands mid-upload
+  answers 451 and the file never comes back. `block-asset` keeps an
+  evidence copy in `quarantine/blocked/`, and blocked bytes no longer count
+  toward `MAX_ASSET_STORE_BYTES`.
+- These alerts replace P4.4d-1b's separate asset alert counts (#338): the
+  same three counts, through the share alerts and their webhook.
 - **Alerts** for image bytes uploaded (`SHARE_ALERT_ASSET_BYTES`, 1 GiB/h),
   uploads refused for quota (`SHARE_ALERT_QUOTA_REFUSALS`, 50/h) and
   blocked uploads (`SHARE_ALERT_BLOCKED_HITS`, 1/h).
