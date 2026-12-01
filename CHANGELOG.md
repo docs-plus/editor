@@ -36,8 +36,7 @@ since the previous tag.
 
 `NEXT_PUBLIC_DOC_CHIPS` defaults to off: nothing inserts a chip until it is
 `1` (desktop and the web library only; the sandbox has no chips).
-Editor chunk group: +2 B (the Download chunk's hash; ledger raised by
-2 B).
+Editor chunk group: +0 B (measured over the reviewed stack).
 
 **Deploy:** none. Older desktop builds open documents this build has
 opened read-only (schema 1).
