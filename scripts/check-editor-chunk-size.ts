@@ -140,13 +140,17 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   bytes, and the shared chunk that joined the group with L2a leaves it
  *   again. Clean builds +22,521 → +21,590 B (feat/l2-editor).
  * - L1a `lazyWithMessages` (languages §3.7, `feat/l1a-lazy-messages`):
- *   +66 B, over L1a's 400 B line (L2a spent it). The helper in
+ *   +88 B, over L1a's 400 B line (L2a spent it). The helper in
  *   `lib/i18n/lazy-messages.ts` and its wrap of the editor's surface
- *   loaders (colour, Insert, bubble, menu bodies, "/" menu, palette); the
- *   loader map and catalogs stay behind `import()`. Clean builds on
- *   feat/l2-chrome at 81c08bc: +21,280 → +21,346 B. 7,360 + 66 = 7,426.
+ *   loaders (colour, Insert, identity dialog, bubble, menu bodies, "/"
+ *   menu, palette, with `actions` and `reasons` where rows are registry
+ *   actions); the loader map and catalogs stay behind `import()`. The
+ *   English `core` catalog now ships as a lazy chunk holding
+ *   `EDITOR_MARKER` too, so the editor chunk is the largest one with it.
+ *   Clean builds on feat/l2-chrome at 81c08bc: +21,280 → +21,368 B.
+ *   7,360 + 88 = 7,448.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 7_426;
+export const EDITOR_CHUNK_LEDGER_BYTES = 7_448;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
@@ -174,19 +178,28 @@ export function measureEditorChunk(nextDir: string): EditorChunkReport {
   const sources = new Map(
     scripts.map((name) => [name, readFileSync(join(chunksDir, name), "utf8")]),
   );
-  const editor = scripts.find((name) =>
-    sources.get(name)?.includes(EDITOR_MARKER),
-  );
+  const loaderGroups: string[][] = [];
+  for (const source of sources.values()) {
+    for (const [, list] of source.matchAll(LOADER_ARRAY)) {
+      loaderGroups.push(
+        [...list.matchAll(CHUNK_PATH)].map((match) => match[1]),
+      );
+    }
+  }
+  // The English `core` catalog holds the marker too: a small lazy chunk
+  // that `lazyWithMessages` never fetches in English. The editor's own
+  // chunk is by far the largest that holds it.
+  const editor = scripts
+    .filter((name) => sources.get(name)?.includes(EDITOR_MARKER))
+    .sort(
+      (a, b) => (sources.get(b)?.length ?? 0) - (sources.get(a)?.length ?? 0),
+    )[0];
   if (!editor) throw new Error(`No chunk contains "${EDITOR_MARKER}".`);
 
   const editorPath = `static/chunks/${editor}`;
-  let group = [editorPath];
-  for (const source of sources.values()) {
-    for (const [, list] of source.matchAll(LOADER_ARRAY)) {
-      const paths = [...list.matchAll(CHUNK_PATH)].map((match) => match[1]);
-      if (paths.includes(editorPath)) group = paths;
-    }
-  }
+  const group = loaderGroups.findLast((paths) =>
+    paths.includes(editorPath),
+  ) ?? [editorPath];
   const gzipBytes = group.reduce(
     (total, path) => total + gzipSize(join(nextDir, path)),
     0,
