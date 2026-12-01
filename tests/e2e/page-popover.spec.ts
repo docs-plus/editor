@@ -293,7 +293,7 @@ test.describe("Page popover", () => {
     await expect(
       dialog.getByRole("radio", { name: "High legibility · Custom" }),
     ).toBeChecked();
-    // The web has no Settings dialog yet (W13): no "Page settings…".
+    // The web Settings dialog (W13) is dark here: no "Page settings…".
     await expect(dialog.getByText("Page settings…")).toHaveCount(0);
   });
 

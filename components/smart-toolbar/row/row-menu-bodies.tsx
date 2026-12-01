@@ -340,6 +340,65 @@ function PageMenuItem({ editor }: { editor: Editor }) {
   );
 }
 
+/**
+ * The web Settings dialog's lazy chunk (W13), fetched as ⋯ opens. Dark: a
+ * production build without `NEXT_PUBLIC_WEB_SETTINGS=1` drops it.
+ */
+const loadSettings =
+  process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
+  process.env.NODE_ENV !== "production"
+    ? () => import("@/components/settings/web/settings-host")
+    : null;
+
+/**
+ * `webSettingsOn()` inline: importing `lib/prefs/web-settings-panes` here
+ * would make it a chunk shared with the palette's, splitting both.
+ */
+/** `SETTINGS_LOAD_FAILED`, for the same reason. */
+const SETTINGS_LOAD_FAILED_TEXT =
+  "Settings couldn't open. Check your connection and try again.";
+
+const settingsOn = () =>
+  process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
+  (process.env.NODE_ENV !== "production" &&
+    window.__TINYDOCY_WEB_SETTINGS === true);
+
+/**
+ * Settings… (preferences design §4.2, §4.5), web only: the desktop app has
+ * its own Settings window. The dialog opens once this menu has closed and
+ * handed focus back to ⋯, and returns it there.
+ */
+function SettingsMenuItem({
+  load,
+}: {
+  load: () => Promise<typeof import("@/components/settings/web/settings-host")>;
+}) {
+  useEffect(() => {
+    load().catch(() => undefined);
+  }, [load]);
+  return (
+    <DropdownMenuItem
+      inset
+      aria-haspopup="dialog"
+      data-action-id="settings.open"
+      onClick={(event) => {
+        const menu = event.currentTarget.closest('[role="menu"]');
+        const open = () =>
+          load().then(
+            ({ openSettings }) => openSettings(null, menu),
+            () =>
+              announceLater(SETTINGS_LOAD_FAILED_TEXT, {
+                action: { label: "Retry", run: open },
+              }),
+          );
+        open();
+      }}
+    >
+      Settings…
+    </DropdownMenuItem>
+  );
+}
+
 /** Hides the base check: Simplified toolbar draws its own box in the icon slot. */
 const OWN_BOX = "*:data-[slot=dropdown-menu-checkbox-item-indicator]:hidden";
 
@@ -539,10 +598,10 @@ const redoInMore = () =>
 /**
  * ⋯ More formatting (spec §9.2): Text (superscript, subscript, inline code,
  * clear formatting, paint format), Block (move up, move down, duplicate),
- * View (Page width, Page…, Simplified toolbar, Appearance), Document (Word
- * count, Download ▸ on the web, Print…, then Send a Copy ▸ and Version
- * History… on desktop), Help (All actions…), then Forget my choices on its
- * own. Every row keeps
+ * View (Page width, Page…, Simplified toolbar, Appearance, Settings… on
+ * the web), Document (Word count, Download ▸ on the web, Print…, then Send
+ * a Copy ▸ and Version History… on desktop), Help (All actions…), then
+ * Forget my choices on its own. Every row keeps
  * the 16 px leading slot, so the labels line up. On a touch tablet whose
  * row hides Redo, Redo leads, on its own (`TOUCH_ROW_REDO_IN_MORE`).
  */
@@ -592,6 +651,11 @@ export function OverflowMenuItems({
         <PageMenuItem editor={editor} />
         <DensityMenuItem editor={editor} />
         <AppearanceMenu />
+        {process.env.NEXT_PUBLIC_APP_TARGET !== "desktop" &&
+        loadSettings &&
+        settingsOn() ? (
+          <SettingsMenuItem load={loadSettings} />
+        ) : null}
       </MenuGroup>
       <DropdownMenuSeparator />
       <MenuGroup label={t("menus.more.document", "Document")}>

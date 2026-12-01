@@ -21,6 +21,7 @@ export {
   clearOfflineData,
   getLocalDocStore,
   OFFLINE_CACHE_ENABLED,
+  OFFLINE_CLEARED_CHANNEL,
   OFFLINE_EDIT_BUDGET_BYTES,
   removeLocalCopy,
   sweepLocalCopies,

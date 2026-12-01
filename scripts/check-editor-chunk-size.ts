@@ -302,8 +302,16 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   that name moves by a few bytes either way with the hash. Clean builds
  *   against `feat/print-loads-images` at 4a5d36e: +24,782 → +24,782 B
  *   (an earlier head measured +4 B against 2daaa09, the same churn).
+ * - W13 web Settings dialog, dark: +10 B with `NEXT_PUBLIC_WEB_SETTINGS`
+ *   off as it ships (main f741112 401,223 → 401,233 B, clean builds). The
+ *   dialog, its entry points and the status card's identity listener
+ *   compile out; what stays is the "Delete offline copies" fix (the
+ *   `BroadcastChannel` listener that makes every tab save its open
+ *   documents' copies again, and `flush(force)`), and the `settingsPane`
+ *   slot name in `CHOICE_SLOTS`.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 10_870;
+export const EDITOR_CHUNK_LEDGER_BYTES = 10_880;
+
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
@@ -398,9 +406,51 @@ export function measureEditorChunk(nextDir: string): EditorChunkReport {
   return { files: group, gzipBytes };
 }
 
+/**
+ * Strings only the web Settings dialog (W13) ships: its host, its
+ * stylesheet, its dev hook and its own copy. A build without
+ * `NEXT_PUBLIC_WEB_SETTINGS=1` (production today, and CI's) must contain
+ * none of them, so the dialog stays dark (as the library's
+ * `LIBRARY_ONLY_STRINGS`).
+ */
+export const WEB_SETTINGS_ONLY_STRINGS = [
+  "data-settings-host",
+  "wst-dialog",
+  "__TINYDOCY_WEB_SETTINGS",
+  "Settings couldn't open",
+  // General › Your name's web hint (the Page popover shares the
+  // "doesn't save settings" line, so that one isn't dialog-only).
+  "Shown next to your cursor to people editing the same document.",
+] as const;
+
+/** Every dialog-only string found under `nextDir/static`, with its file. */
+export function webSettingsLeaks(nextDir: string): string[] {
+  const root = join(nextDir, "static");
+  const leaks: string[] = [];
+  const files = readdirSync(root, { recursive: true, encoding: "utf8" });
+  for (const file of files) {
+    if (!/\.(js|css|html)$/.test(file)) continue;
+    const source = readFileSync(join(root, file), "utf8");
+    for (const text of WEB_SETTINGS_ONLY_STRINGS)
+      if (source.includes(text)) leaks.push(`${file}: "${text}"`);
+  }
+  return leaks;
+}
+
 function main() {
   const dirFlag = process.argv.indexOf("--dir");
   const nextDir = dirFlag === -1 ? ".next" : process.argv[dirFlag + 1];
+  if (process.env.NEXT_PUBLIC_WEB_SETTINGS?.trim() !== "1") {
+    const leaks = webSettingsLeaks(nextDir);
+    if (leaks.length > 0) {
+      console.error(
+        "Web Settings dialog code in a build with NEXT_PUBLIC_WEB_SETTINGS off:",
+      );
+      for (const leak of leaks) console.error(`  ${leak}`);
+      process.exit(1);
+    }
+    console.log("Web Settings dialog: dark (no dialog string in the build).");
+  }
   const { files, gzipBytes } = measureEditorChunk(nextDir);
   const growth = gzipBytes - EDITOR_CHUNK_BASELINE_BYTES;
   const bytes = (n: number) => `${n.toLocaleString("en-US")} B`;

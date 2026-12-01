@@ -9,6 +9,65 @@ since the previous tag.
 
 ## [Unreleased]
 
+### W13: the web Settings dialog (dark)
+
+#### Added
+
+- **`NEXT_PUBLIC_WEB_SETTINGS`** (build time, off by default): `1` turns
+  on the dialog below. Off, there is no ⋯ › Settings…, no palette entry
+  and no "Page settings…" on the web, and the build leaves the dialog's
+  chunk out. In `next dev`, a test turns it on with
+  `window.__TINYDOCY_WEB_SETTINGS`.
+- **Settings on the web** (preferences design §4.2): ⋯ › View ›
+  Settings…, the palette ("Settings: General / Page / Writing / Privacy")
+  and the Page popover's "Page settings…" open one dialog, a lazy chunk
+  fetched on first open (on ⋯ open for the menu), nothing in the editor
+  chunk. From 640 px it is a 640 × 560 px dialog with the panes on the
+  left (↑ ↓ Home End); below, a full-height sheet that opens on the pane
+  list and drills in, with Back and Done.
+  - **General:** Appearance (System, Light, Dark), Increase contrast and
+    Reduce motion (System or Always), Your name and colour (the status
+    card and collaborators' carets follow at once), Reset to defaults
+    with Undo (the name stays).
+  - **Page** and **Writing:** the desktop Settings panes, saying "in this
+    browser".
+  - **Privacy:** Share anonymous usage statistics (the same consent as
+    the banner and /privacy; off and locked under Global Privacy Control
+    or Do Not Track; a plain line where analytics isn't configured),
+    Delete offline copies… (asks first, and says what happens: documents
+    open in this tab keep their copy, other open tabs save theirs again,
+    and edits made offline in documents that aren't open are lost), and
+    the privacy policy.
+  - About, Privacy and Licences in the footer; the last pane used is
+    remembered in `tinydocy-ui` (`settingsPane`, kept by Forget); under
+    `NEXT_PUBLIC_REMEMBER_CHOICES=0` every pane says settings reset on
+    reload. Opening Settings changes nothing: a returning browser keeps
+    the classic look until it picks something.
+
+#### Fixed
+
+- **Delete offline copies** (/privacy and Settings › Privacy) no longer
+  deletes the copy of a document this tab has open or holds unsynced
+  edits for (`LocalDocStore.clearExcept`, the same rule as `prune`'s
+  `keep` argument; /privacy has none open). Afterwards it tells every
+  other tab on a `BroadcastChannel`, and each writes its open documents'
+  copies again at once (`flushAllLocalCopies(true)`), pending or not.
+  Edits made offline in documents open in no tab are still deleted.
+- **Guards for the dark dialog:** `check-editor-chunk-size.ts` fails a
+  build with `NEXT_PUBLIC_WEB_SETTINGS` off that contains a dialog-only
+  string, and `tests/unit/ci/web-settings-gate.test.ts` pins every inline
+  copy of the gate and of the load-failed line, and where the dialog may
+  be imported.
+- The Settings window's caret swatches use their own class
+  (`st-caret-swatch`), so the colour panel's `.st-swatch` styles no longer
+  reach them when both are loaded.
+
+#### Deploy
+
+- Nothing to do now: the dialog ships dark. Set `NEXT_PUBLIC_WEB_SETTINGS=1`
+  in `.env.production` (a build-time value, so rebuild and deploy) after
+  the W13 design review.
+
 ### Desktop: File › Send a Copy and Print
 
 #### Added
