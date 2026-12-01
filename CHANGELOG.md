@@ -9,6 +9,35 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Brand B1: the mark drawn from one SVG geometry
+
+#### Changed
+
+- **New mark** (brand design §2, D34, PR B1): concept A, "Title page", an
+  amber page with a heavy title bar and two body lines, replaces the
+  font-rendered "T" in the favicon, the browser-tab icon, the Apple touch
+  icon, the PWA install icons and the share images. It is drawn from one
+  geometry module, `lib/brand/mark.ts`; `BrandMark` (Satori) and the new
+  `TinyDocyMark` (`lib/icons.tsx`) render its rectangles, so no icon
+  depends on a font any more.
+- **Browser-tab icon:** `app/icon.svg` (with a dark-mode palette) replaces
+  the 512 px PNG route `app/icon.tsx`; `/icon` is now `/icon.svg`.
+  `app/favicon.ico` carries a hand-tuned 16 px frame and a 32 px frame.
+- **In-app mark:** the site pages' header (`/about`, `/privacy`,
+  `/licenses`) and the desktop app's Settings › About show the mark.
+
+#### Added
+
+- **`bun scripts/brand-assets.ts`** writes `app/icon.svg`,
+  `app/favicon.ico`, every master in `brand/masters/` (amber, macOS dark
+  and the sandbox grey for Gate 5; square, rounded and maskable; the
+  unplated 48 grid and the 16, 20 and 24 px frames) and the press kit's
+  mark files; `--check` regenerates them in memory and fails on drift,
+  run by `tests/unit/brand/brand-assets.test.ts`. It replaces
+  `scripts/generate-favicon.tsx`.
+- Icons already on iOS Home Screens and installed PWAs keep the old "T"
+  until the system refreshes them.
+
 ### Phones M27: tablets with a trackpad or hardware keyboard (dark)
 
 #### Added
