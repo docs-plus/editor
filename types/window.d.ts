@@ -10,8 +10,12 @@ declare global {
     __toolbarRenderMs?: number[];
     /** Dev-only Playwright hook: set before boot to render without the toolbar. */
     __TOOLBAR_OFF?: boolean;
-    /** Dev-only Playwright hook: set before boot to mount comments (dark on the web). */
-    __COMMENTS_PERF?: boolean;
+    /**
+     * Dev-only Playwright hook: set before boot to mount comments on the
+     * sandbox's editor (dark on the web), as a Local document; `"view"`
+     * mounts them for a view-link holder.
+     */
+    __COMMENTS_TEST?: boolean | "view";
     /** Dev-only Playwright hook: load the comments controller and seed threads. */
     __comments?: {
       ready(): Promise<boolean>;

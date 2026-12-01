@@ -553,6 +553,7 @@ export function DesktopRoot() {
           <DocumentEditor
             documentId={devOpened.docId}
             readOnly={readOnly}
+            readOnlyReason={readOnly ? "reading" : null}
             outlineOverlay={outlineOverlay}
           />
         )}

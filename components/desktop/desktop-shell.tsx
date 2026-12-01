@@ -900,6 +900,9 @@ function MainArea({
                 key={view.id}
                 documentId={view.id}
                 readOnly={readOnly || trashed}
+                readOnlyReason={
+                  trashed ? "trashed" : readOnly ? "reading" : null
+                }
                 outlineOverlay={outlineOverlay}
                 images={images}
               />

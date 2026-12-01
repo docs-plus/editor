@@ -47,7 +47,9 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * P4.3 share view's 2,105 B, P4.6's 421 B, P4.7's 6 B and M22's touch
  * organise 922 B; if spike M18 confirms it, this becomes 9,501 B with
  * no further approval. P4.10's
- * 420 B line (in the details spec) is added by its own PR.
+ * 420 B line (in the details spec) is spent by the PR that turns comments
+ * on (`NEXT_PUBLIC_COMMENTS=on`): a build without the flag drops the
+ * mount, so P4.10 itself adds only its 18 B line below.
  *
  * Lines (gz): P2.2 no-provider + `WriteGate` + decoration host 300 (294
  * measured), P2.1c sandbox `DocSession` 275, #134 status-chip boundary
@@ -114,6 +116,15 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * no TinyDocy change; clean builds 397,770 → 398,372 B on main at
  * c57b825, +19,882 → +20,484 B).
  *
+ * P4.10 comments UI, part 1: +18 B (`DocumentEditor`'s `comments` and
+ * `readOnlyReason` props and the `useState` that keeps the first; the mount itself is a `require`
+ * behind a build-time constant, so a build without
+ * `NEXT_PUBLIC_COMMENTS=on` never bundles it; clean builds +20,483 →
+ * +20,501 B on main at f3f33b1). With the flag on the editor group
+ * measured +21,642 B (+1,159 B over the dark build: `mountComments`,
+ * the comment intents, ⌥⌘M and the lazy layer's loader), which the PR
+ * that turns comments on records against the 420 B D23 line.
+ *
  * Spent so far, as measured in each PR (gzipped, against `main` then):
  * - LK1 `linkHost` pass-through: −3 B of its 60 B line (1e535b4 →
  *   +16,527 B; LK1 → +16,524 B; `DocumentEditor` spreads its props).
@@ -176,7 +187,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   +21,405 B on. The 922 B are added here, so turning the flag on never
  *   trips the fence.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 9_421;
+export const EDITOR_CHUNK_LEDGER_BYTES = 9_439;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

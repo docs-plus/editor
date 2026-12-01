@@ -1,0 +1,406 @@
+/* Comments UI (comments design §11), loaded with the lazy comments layer.
+   Highlights are decorations in the editor (`.comment-range`); the rail and
+   markers sit in the scroll container (`.document-editor-wrapper`) so they
+   scroll with the text; the panel is a sheet over the right side. */
+
+.document-editor-wrapper {
+  --cm-tint: rgb(234 179 8 / 0.16);
+  --cm-tint-active: rgb(234 179 8 / 0.38);
+  --cm-line: rgb(202 138 4 / 0.85);
+  --cm-draft: rgb(59 130 246 / 0.18);
+  --cm-draft-line: rgb(37 99 235 / 0.8);
+}
+
+.dark .document-editor-wrapper {
+  --cm-tint: rgb(250 204 21 / 0.14);
+  --cm-tint-active: rgb(250 204 21 / 0.32);
+  --cm-line: rgb(250 204 21 / 0.75);
+  --cm-draft: rgb(96 165 250 / 0.2);
+  --cm-draft-line: rgb(147 197 253 / 0.85);
+}
+
+/* Underline plus tint, never colour alone (§11.4). */
+.comment-range {
+  background-color: var(--cm-tint);
+  text-decoration: underline 2px var(--cm-line);
+  text-underline-offset: 0.2em;
+  text-decoration-skip-ink: none;
+  border-radius: 1px;
+  cursor: pointer;
+}
+
+.comment-range--active {
+  background-color: var(--cm-tint-active);
+}
+
+.comment-range--draft {
+  background-color: var(--cm-draft);
+  text-decoration-color: var(--cm-draft-line);
+  text-decoration-style: dashed;
+}
+
+@media (forced-colors: active) {
+  .comment-range {
+    background-color: Mark;
+    color: MarkText;
+    text-decoration-color: MarkText;
+  }
+}
+
+@media print {
+  .comment-range {
+    background: none;
+    text-decoration: none;
+  }
+  .cm-rail,
+  .cm-markers,
+  .cm-panel,
+  .cm-pill {
+    display: none;
+  }
+}
+
+/* ---- cards ---- */
+
+.cm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 0.5rem);
+  background-color: var(--popover);
+  color: var(--popover-foreground);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  text-align: start;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+  outline: none;
+}
+
+.cm-card[data-active] {
+  border-color: var(--cm-line);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.1);
+}
+
+.cm-card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.cm-card[data-resolved] {
+  opacity: 0.85;
+}
+
+.cm-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cm-msg-head {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 1.5rem;
+}
+
+.cm-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+}
+
+.cm-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cm-time {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.cm-msg-tools {
+  display: none;
+  margin-inline-start: auto;
+}
+
+.cm-msg:hover .cm-msg-tools,
+.cm-msg:focus-within .cm-msg-tools,
+.cm-card[data-variant="panel"] .cm-msg-tools {
+  display: inline-flex;
+}
+
+.cm-body {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cm-muted {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+
+.cm-quote {
+  margin: 0;
+  padding-inline-start: 0.5rem;
+  border-inline-start: 2px solid var(--cm-line);
+  color: var(--muted-foreground);
+  font-style: italic;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.cm-detached {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.cm-badge {
+  align-self: flex-start;
+  padding: 0 0.375rem;
+  border-radius: 999px;
+  background-color: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.cm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.cm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.cm-input {
+  width: 100%;
+  min-height: 3.25rem;
+  max-height: 12rem;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid var(--input, var(--border));
+  border-radius: var(--radius-sm, 0.375rem);
+  background-color: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  resize: vertical;
+}
+
+.cm-input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
+}
+
+.cm-hint {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+
+.cm-hint[data-tone="warn"] {
+  color: var(--destructive);
+}
+
+.cm-field-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.375rem;
+}
+
+.cm-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--primary-ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+/* ---- rail and markers (in the scroll container) ---- */
+
+.cm-rail {
+  position: absolute;
+  top: 0;
+  width: 248px;
+  height: 0;
+  z-index: 5;
+}
+
+.cm-rail-slot {
+  position: absolute;
+  inset-inline: 0;
+  transition: top 120ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-rail-slot {
+    transition: none;
+  }
+}
+
+:root[data-motion="reduce"] .cm-rail-slot {
+  transition: none;
+}
+
+.cm-markers {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  z-index: 5;
+}
+
+.cm-marker {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--cm-line);
+  cursor: pointer;
+}
+
+.cm-marker:hover {
+  background-color: var(--cm-tint);
+}
+
+.cm-marker:focus-visible {
+  outline: 2px solid var(--ring);
+}
+
+.cm-marker svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* ---- panel: a sheet over the right side, never pushing the page ---- */
+
+.cm-panel {
+  position: fixed;
+  top: var(--cm-panel-top, 0px);
+  bottom: 0;
+  inset-inline-end: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  width: min(360px, 100vw);
+  border-inline-start: 1px solid var(--border);
+  background-color: var(--background);
+  color: var(--foreground);
+  box-shadow: -8px 0 24px rgb(0 0 0 / 0.08);
+  outline: none;
+}
+
+.cm-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.5rem 0.5rem 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.cm-panel-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.cm-panel-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  overflow: auto;
+}
+
+.cm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cm-empty {
+  margin: 1rem 0;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  text-align: center;
+}
+
+.cm-panel-foot {
+  padding: 0.5rem 1rem;
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+
+.cm-panel-foot p {
+  margin: 0;
+}
+
+/* Phones: a bottom sheet (§11.2, phones design §5.5). */
+@media (max-width: 639.98px) {
+  .cm-panel {
+    top: auto;
+    inset-inline: 0;
+    width: 100%;
+    max-height: 70dvh;
+    border-inline-start: none;
+    border-top: 1px solid var(--border);
+    border-radius: 0.75rem 0.75rem 0 0;
+    box-shadow: 0 -8px 24px rgb(0 0 0 / 0.12);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+/* ---- pill ---- */
+
+.cm-pill {
+  position: fixed;
+  inset-inline: 0;
+  bottom: calc(1rem + var(--mobile-bar-clearance, 0px));
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: max-content;
+  max-width: calc(100vw - 2rem);
+  margin-inline: auto;
+  padding: 0.5rem 0.75rem;
+  border-radius: 999px;
+  background-color: var(--foreground);
+  color: var(--background);
+  font-size: 0.8125rem;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
+}

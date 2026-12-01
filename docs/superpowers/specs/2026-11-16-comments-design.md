@@ -15,7 +15,12 @@
 > - **Residuals (§13), measured:** see §13's last bullet.
 > - **Undo brings threads back (§5.3, §9.1), amended after review:** a remote or undo transaction also re-resolves every thread whose anchor is failing, so undo restores a deleted thread without a comment write. Yjs follows undo's re-created text (`redone`) only on the client that undid, so that client writes fresh anchors for a thread it alone can resolve (the only remote-side anchor write, and it comes from a Yjs resolution, never from a mapping). The re-anchor after a local structural edit runs in a microtask, not the next frame, so a collaborator's update can't map the ranges first and a hidden tab can't hold it back. One re-anchor pass is one Yjs update.
 
-- **Status:** Draft for owner review (2026-11-16). P4.9 (comments core) is built; the rest is not.
+> **Built in P4.10, part 1 (2026-11-30), amending §11.2 and §8:**
+> - **Rail, markers or highlights are measured, not container queries.** The layer reads the space between the page card's right edge and the pane's once per frame on resize (`components/comments/geometry.ts`): 280 px or more is the rail, 28 px or more markers, else highlights; below 640 px of viewport highlights only. The docked outline shifts the card right, so at 1440 px with the outline open a Standard page gets markers, not the rail the §11.2 table gives for a centred card; the table's widths hold with the outline closed.
+> - **Where it mounts.** `DocumentEditor` takes a `comments` prop (`{ lineage, kind, role }`); a build without `NEXT_PUBLIC_COMMENTS=on` never bundles the mount (+18 B gz). No host passes it yet: the desktop and web library renderers don't have the document's lineage (an `index.*` or `doc.open` field, follow-up). Tests mount it on the sandbox's editor through `window.__COMMENTS_TEST`.
+> - **The draft card's tint, the active thread and Hide Comments** are the controller's own `comments` layer (`setDraft`, `setActive`, `setHidden`), so they map with the highlights and add no plugin.
+
+- **Status:** Draft for owner review (2026-11-16). P4.9 (comments core) is built. P4.10 (the UI) is in progress, dark behind `NEXT_PUBLIC_COMMENTS`: part 1 (draft card, highlights, rail, markers, the panel) is built; see the P4.10 note below.
 - **Why now:** the owner decided **D9 = comments ship with live sharing**, in the single combined release (**D6 = one release**). This document is the complete design for that.
 - **Decides:**
   - the comments data model and anchoring

@@ -67,6 +67,9 @@ const nextConfig: NextConfig = {
     // Tablets (M27, `lib/input-modality.ts`): `1` turns on tooltips for a
     // trackpad and shortcut glyphs after a hardware key press on touch.
     NEXT_PUBLIC_TABLET_INPUT: process.env.NEXT_PUBLIC_TABLET_INPUT ?? "",
+    // Comments (P4.10) land dark: a build without `on` drops their mount,
+    // and its chunks, from the editor.
+    NEXT_PUBLIC_COMMENTS: process.env.NEXT_PUBLIC_COMMENTS ?? "",
     // "dev" only for a desktop-target `next dev` over the dev storage host
     // (the `local` project); defined so release builds drop that branch.
     NEXT_PUBLIC_DESKTOP_BRIDGE: process.env.NEXT_PUBLIC_DESKTOP_BRIDGE ?? "",

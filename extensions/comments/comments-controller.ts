@@ -42,6 +42,7 @@ import {
   reanchor,
   refreshAnchors,
 } from "@/lib/comments/reanchor";
+import { isRenderableEntry } from "@/lib/comments/renderable";
 import { commentRangeFor, quoteOf } from "@/lib/comments/selection";
 import {
   type CommentResult,
@@ -103,8 +104,37 @@ export interface CommentsSnapshot {
 
 export interface CommentsController {
   readonly store: CommentStore;
-  /** A new thread on the selection (or the word at the caret). */
-  createFromSelection(body: string): CommentResult<{ tid: Id }>;
+  /**
+   * A new thread on `range` (the draft's), else on the selection (or the
+   * word at the caret).
+   */
+  createFromSelection(
+    body: string,
+    range?: CommentRange | null,
+  ): CommentResult<{ tid: Id }>;
+  /**
+   * The range a new comment on the selection would take, or `null` ("Select
+   * text to comment on."). Reads the document only.
+   */
+  selectionRange(): CommentRange | null;
+  /**
+   * The draft card's range (§11.1), drawn with the "draft" tint and mapped
+   * through every change until it is cleared; `null` clears it.
+   */
+  setDraft(range: CommentRange | null): void;
+  /** The draft's range now, mapped; `null` once its text is gone. */
+  draftRange(): CommentRange | null;
+  /** The active thread (§11.4): its highlight gets the stronger tint. */
+  setActive(tid: Id | null): void;
+  /**
+   * The innermost open, attached thread whose range holds `pos` (§5.4), or
+   * the next one after `after` among them (⌥-click cycles).
+   */
+  threadAt(pos: number, after?: Id | null): Id | null;
+  /** Hide Comments (§11.2): draws no highlight while hidden. */
+  setHidden(hidden: boolean): void;
+  /** This browser's author id in this document ("own" messages, §6.1). */
+  authorId(): Id;
   /** Re-attach to selection (§11.8): new anchors, the old pair kept. */
   reattach(tid: Id): CommentResult;
   getSnapshot(): CommentsSnapshot;
@@ -167,6 +197,17 @@ export function attachComments({
   let reanchorQueued = false;
   /** Threads still to resolve on open, parked until the binding exists. */
   let awaitingBinding: Id[] | null = null;
+  let draft: CommentRange | null = null;
+  /**
+   * The draft's range as Yjs positions: a collaborator's change reaches
+   * ProseMirror as one replace over whole top-level blocks, whose mapping
+   * would collapse a draft inside them, so it is resolved from these.
+   */
+  let draftAnchors: Pick<Anchors, "s" | "e"> | null = null;
+  /** The draft moved in a remote change: the next frame redraws. */
+  let draftMoved = false;
+  let active: Id | null = null;
+  let hidden = false;
 
   const binding = () => deps.syncBinding(editor.state);
 
@@ -191,12 +232,25 @@ export function attachComments({
     const { doc: pmDoc } = editor.state;
     const size = pmDoc.content.size;
     const decorations = [];
-    for (const [tid, { from, to }] of tracker.ranges) {
-      if (detached.has(tid) || !isOpen(tid) || to > size) continue;
+    if (!hidden) {
+      for (const [tid, { from, to }] of tracker.ranges) {
+        if (detached.has(tid) || !isOpen(tid) || to > size) continue;
+        decorations.push(
+          deps.inlineDecoration(from, to, {
+            class:
+              tid === active
+                ? "comment-range comment-range--active"
+                : "comment-range",
+            "data-comment-thread": tid,
+          }),
+        );
+      }
+    }
+    // The draft shows even while hidden: the writer just asked for it.
+    if (draft && draft.to <= size) {
       decorations.push(
-        deps.inlineDecoration(from, to, {
-          class: "comment-range",
-          "data-comment-thread": tid,
+        deps.inlineDecoration(draft.from, draft.to, {
+          class: "comment-range comment-range--draft",
         }),
       );
     }
@@ -281,6 +335,34 @@ export function attachComments({
     requestFrame();
   }
 
+  /** Keeps the draft's Yjs pair in step with its range (after local edits). */
+  function anchorDraft() {
+    const current = binding();
+    draftAnchors =
+      draft && current ? createAnchorPair(deps, current, draft) : null;
+  }
+
+  function moveDraft(transaction: Transaction) {
+    if (!draft) return;
+    const remote = deps.isChangeOrigin(transaction);
+    const current = remote ? binding() : null;
+    const resolved =
+      current && draftAnchors
+        ? resolveAnchors(deps, current, draftAnchors)
+        : null;
+    if (resolved) {
+      draft = resolved;
+    } else {
+      // Start sticks to the text after it, end to the text before it.
+      const from = transaction.mapping.map(draft.from, 1);
+      const to = transaction.mapping.map(draft.to, -1);
+      draft = from < to ? { from, to } : null;
+    }
+    if (remote) draftMoved = true;
+    // Local: the sync plugin has written Yjs by now.
+    else anchorDraft();
+  }
+
   function runFrame() {
     cancelFrame = null;
     if (destroyed || editor.isDestroyed) return;
@@ -288,7 +370,8 @@ export function attachComments({
     toResolve.clear();
     // Mapping alone moved the ranges; the layer mapped its set the same way.
     const moved = resolve(tids);
-    if (moved || commentsChanged) draw();
+    if (moved || commentsChanged || draftMoved) draw();
+    draftMoved = false;
     // Typing that only maps ranges notifies nobody (no per-keystroke work).
     if (moved || commentsChanged) notify();
     commentsChanged = false;
@@ -305,6 +388,7 @@ export function attachComments({
       resolveOnOpen(rest);
     }
     if (!transaction.docChanged) return;
+    if (draft) moveDraft(transaction);
     if (deps.isChangeOrigin(transaction)) {
       // Never re-anchor from a remote change: its mapping is one replace
       // over the changed span and would invent positions (§5.3).
@@ -356,10 +440,12 @@ export function attachComments({
   return {
     store,
 
-    createFromSelection(body) {
+    createFromSelection(body, at) {
       const current = binding();
       const { doc: pmDoc, selection } = editor.state;
-      const range = commentRangeFor(pmDoc, selection.from, selection.to);
+      const range = at
+        ? commentRangeFor(pmDoc, at.from, at.to)
+        : commentRangeFor(pmDoc, selection.from, selection.to);
       if (!range) return { ok: false, reason: "empty" };
       const anchors = current && createAnchorPair(deps, current, range);
       if (!anchors) return { ok: false, reason: "empty" };
@@ -370,9 +456,54 @@ export function attachComments({
       });
       if (result.ok) {
         tracker.ranges.set(result.tid, range);
+        draft = null;
+        draftAnchors = null;
         draw();
       }
       return result;
+    },
+
+    selectionRange() {
+      const { doc: pmDoc, selection } = editor.state;
+      return commentRangeFor(pmDoc, selection.from, selection.to);
+    },
+
+    setDraft(range) {
+      if (sameRange(draft, range)) return;
+      draft = range;
+      anchorDraft();
+      draw();
+    },
+
+    draftRange: () => draft,
+
+    setActive(tid) {
+      if (tid === active) return;
+      active = tid;
+      draw();
+    },
+
+    threadAt(pos, after = null) {
+      const found: { tid: Id; size: number }[] = [];
+      for (const [tid, { from, to }] of tracker.ranges) {
+        if (pos < from || pos > to || detached.has(tid) || !isOpen(tid)) {
+          continue;
+        }
+        found.push({ tid, size: to - from });
+      }
+      if (!found.length) return null;
+      // Innermost first; ties in id order, so cycling is stable.
+      found.sort((a, b) => a.size - b.size || (a.tid < b.tid ? -1 : 1));
+      const at = after ? found.findIndex(({ tid }) => tid === after) : -1;
+      return found[(at + 1) % found.length].tid;
+    },
+
+    authorId: () => identity().id,
+
+    setHidden(next) {
+      if (next === hidden) return;
+      hidden = next;
+      draw();
     },
 
     reattach(tid) {
@@ -397,7 +528,7 @@ export function attachComments({
 
     getSnapshot() {
       snapshot ??= {
-        threads: readThreads(store.map),
+        threads: readThreads(store.map, isRenderableEntry),
         ranges: tracker.ranges,
         detached: new Set(detached),
       };
