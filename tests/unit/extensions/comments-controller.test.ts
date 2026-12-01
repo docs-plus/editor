@@ -46,7 +46,7 @@ afterEach(() => {
   fixture = null;
 });
 
-function setup(canComment = true, server?: Y.Doc) {
+function setup(canComment = true, server?: Y.Doc, skipTypingChecks = true) {
   fixture = createCollabEditor({
     server,
     extensions: [
@@ -60,6 +60,7 @@ function setup(canComment = true, server?: Y.Doc) {
     deps: COMMENTS_DEPS,
     canComment: () => canComment,
     identity: () => IDENTITY,
+    skipTypingChecks,
     // Frames run when the test flushes; idle slices run at once.
     schedule: () => () => {},
     idle: (run) => {
@@ -685,9 +686,10 @@ describe("comments controller: typing skips the Yjs check only where it can (P4.
     };
   }
 
-  it("keeps the tracked range equal to Yjs through random typing in runs of equal characters", () => {
-    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
-      const { fixture: f, controller: ctl } = setup();
+  it("changes nothing: random typing, deletes and bold give the same ranges and anchors with and without the skip", () => {
+    /** One seeded history; returns each step's tracked and resolved ranges. */
+    function history(seed: number, skip: boolean) {
+      const { fixture: f, controller: ctl } = setup(true, undefined, skip);
       // "hello world" becomes "aaabbbaaabbb": runs on both sides of the range.
       f.editor.commands.insertContentAt({ from: 8, to: 19 }, "aaabbbaaabbb");
       ctl.flush();
@@ -696,23 +698,59 @@ describe("comments controller: typing skips the Yjs check only where it can (P4.
       const made = ctl.createFromSelection("Runs");
       if (!made.ok) throw new Error(made.reason);
       const random = lcg(seed);
-      for (let step = 0; step < 60; step++) {
-        const paragraph = f.editor.state.doc.child(1);
-        const pos = 8 + Math.floor(random() * (paragraph.content.size + 1));
+      const steps: unknown[] = [];
+      /** Where the last delete was: typing often follows there (#330 review). */
+      let deletedAt: number | null = null;
+      for (let step = 0; step < 80; step++) {
+        const size = f.editor.state.doc.child(1).content.size;
+        const roll = random();
+        const pick = random();
+        const span = random();
         const char = random() < 0.5 ? "a" : "b";
-        f.editor.commands.insertContentAt(pos, char);
+        if (roll < 0.15 && size > 2) {
+          // Delete one or two characters (a range's last one included).
+          const from = 8 + Math.floor(pick * (size - 1));
+          f.editor.commands.deleteRange({
+            from,
+            to: Math.min(8 + size, from + 1 + Math.floor(span * 2)),
+          });
+          deletedAt = from;
+        } else if (roll < 0.4 && size > 2) {
+          // Bold or unbold a span: format items between characters.
+          const from = 8 + Math.floor(pick * (size - 1));
+          f.editor.commands.setTextSelection({
+            from,
+            to: Math.min(8 + size, from + 1 + Math.floor(span * 3)),
+          });
+          f.editor.commands.toggleBold();
+          deletedAt = null;
+        } else {
+          const at =
+            deletedAt !== null && span < 0.5
+              ? deletedAt
+              : 8 + Math.floor(pick * (size + 1));
+          f.editor.commands.insertContentAt(at, char);
+          deletedAt = null;
+        }
         ctl.flush();
-        const { tracked, resolved } = agreement(f, ctl, made.tid);
-        expect({ seed, step, range: resolved }).toEqual({
-          seed,
-          step,
-          range: tracked ?? null,
-        });
+        steps.push(agreement(f, ctl, made.tid));
       }
       ctl.destroy();
       controller = null;
       f.destroy();
       fixture = null;
+      return steps;
+    }
+    for (let seed = 1; seed <= 150; seed++) {
+      const checked = history(seed, false);
+      const skipped = history(seed, true);
+      for (let step = 0; step < checked.length; step++) {
+        expect({ seed, step, ...(skipped[step] as object) }).toEqual({
+          seed,
+          step,
+          ...(checked[step] as object),
+        });
+      }
     }
   });
 
@@ -737,6 +775,56 @@ describe("comments controller: typing skips the Yjs check only where it can (P4.
     expect(
       insertionKeepsAnchors({ ...typed(20, "x"), splitsPair: true }, range),
     ).toBe(false);
+  });
+
+  for (const variant of ["bold-before-last", "bold-last", "plain"]) {
+    it(`typing at the end after its last character was deleted (${variant}, #330 review)`, () => {
+      const { fixture: f, controller: ctl } = setup();
+      f.editor.commands.insertContentAt(19, " end");
+      ctl.flush();
+      if (variant === "bold-before-last") {
+        f.editor.commands.setTextSelection({ from: 14, to: 18 });
+        f.editor.commands.toggleBold();
+      } else if (variant === "bold-last") {
+        f.editor.commands.setTextSelection({ from: 18, to: 19 });
+        f.editor.commands.toggleBold();
+      }
+      ctl.flush();
+      const tid = comment(ctl, f);
+      expect(rangeText(ctl, tid, f)).toBe("world");
+      // The end anchor's "d" becomes a tombstone, then "Z" is typed there.
+      f.editor.commands.deleteRange({ from: 18, to: 19 });
+      ctl.flush();
+      f.editor.commands.insertContentAt(18, "Z");
+      ctl.flush();
+      const { tracked, resolved } = agreement(f, ctl, tid);
+      expect(resolved).toEqual(tracked ?? null);
+      expect(rangeText(ctl, tid, f)).toBe("worl");
+    });
+  }
+
+  it("typing where a whole range was deleted keeps tracked and Yjs equal", () => {
+    for (const bold of [false, true]) {
+      const { fixture: f, controller: ctl } = setup();
+      f.editor.commands.insertContentAt(19, " end");
+      if (bold) {
+        f.editor.commands.setTextSelection({ from: 12, to: 14 });
+        f.editor.commands.toggleBold();
+      }
+      ctl.flush();
+      const tid = comment(ctl, f);
+      f.editor.commands.deleteRange({ from: 14, to: 19 });
+      ctl.flush();
+      f.editor.commands.insertContentAt(14, "Z");
+      ctl.flush();
+      const { tracked, resolved } = agreement(f, ctl, tid);
+      // Fully deleted: no range on either side, or the same one.
+      expect(resolved ?? null).toEqual(tracked ?? null);
+      ctl.destroy();
+      controller = null;
+      f.destroy();
+      fixture = null;
+    }
   });
 
   it("still re-resolves after a collaborator's edit and after undo", () => {
