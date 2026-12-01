@@ -34,8 +34,18 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   menus, as desktop loads them), `IdbDocumentIndex`, the This browser
  *   chip; clean builds with the library on 21,144 → 96,743 B. Follow-up: lazy-load Move to…
  *   and the tag dialogs (shared with desktop).
+ * - W5 after its line (feat/w5-library-ui at 4002f68, its review
+ *   fixes): +18 B, measured 96,743 → 96,761 B; recorded by W6, which
+ *   found it (T14 to confirm).
+ * - W6 storage UI: +1,349 B. The storage-health hook (saving failures,
+ *   the eviction marker, the estimate), `library_deleted` handling and
+ *   its banner copy, and the lazy loaders of the storage card, the
+ *   banners and the Delete my library dialog, whose own chunks load only
+ *   when shown; clean builds with the library on 96,761 → 98,110 B
+ *   against feat/w5-library-ui at 4002f68 (which itself measured
+ *   96,761 B, 18 B over W5's line).
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 75_599;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 76_966;
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
 

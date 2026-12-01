@@ -7,7 +7,7 @@
  * Choosing the Safari copy is the only use of the user agent, and it
  * chooses copy, never behaviour (§2.7).
  */
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import {
   Popover,
@@ -50,7 +50,11 @@ export async function browserGuarantee(): Promise<BrowserGuarantee> {
     : "best_effort";
 }
 
-export function BrowserChip() {
+/**
+ * `card` (W6's storage card) replaces the plain copy when the host gives
+ * one: the same promise, with usage and actions.
+ */
+export function BrowserChip({ card }: { card?: ReactNode } = {}) {
   const [guarantee, setGuarantee] = useState<BrowserGuarantee | null>(null);
   useEffect(() => {
     let live = true;
@@ -70,8 +74,12 @@ export function BrowserChip() {
         <ChevronDownIcon aria-hidden="true" className="lw-chip-caret" />
       </PopoverTrigger>
       <PopoverContent align="end" className="lw-chip-popover">
-        <p className="lw-chip-heading">Where these documents are</p>
-        <p>{BROWSER_CHIP_COPY[guarantee ?? "best_effort"]}</p>
+        {card ?? (
+          <>
+            <p className="lw-chip-heading">Where these documents are</p>
+            <p>{BROWSER_CHIP_COPY[guarantee ?? "best_effort"]}</p>
+          </>
+        )}
       </PopoverContent>
     </Popover>
   );

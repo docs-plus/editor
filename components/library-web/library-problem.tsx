@@ -3,11 +3,13 @@
 /**
  * The library's blocking and library-wide states (web library §9, W4):
  * storage unavailable, updated in another tab, an upgrade blocked, a
- * library saved by a newer version, and a document not in this browser.
+ * library saved by a newer version, the library deleted in another tab
+ * (W6), and a document not in this browser.
  * Errors that stop saving use `role="alert"`; the rest `role="status"`.
  */
 import { Button, buttonVariants } from "@/components/ui/button";
 import { SANDBOX_HREF } from "@/lib/library/surface";
+import { DELETE_ELSEWHERE_COPY } from "@/lib/platform/web/library/delete-copy";
 
 export type ProblemKind =
   | "library_unavailable"
@@ -15,7 +17,8 @@ export type ProblemKind =
   | "library_upgrade_blocked"
   | "library_too_new"
   | "not_in_browser"
-  | "doc_unreadable";
+  | "doc_unreadable"
+  | "library_deleted";
 
 /** §9's copy for each state. */
 export const PROBLEM_COPY: Record<ProblemKind, string> = {
@@ -31,6 +34,8 @@ export const PROBLEM_COPY: Record<ProblemKind, string> = {
     "This document isn’t in this browser. Documents in My documents are stored only in the browser that created them.",
   doc_unreadable:
     "This document can’t be opened from this browser’s storage right now. Reload to try again; your other documents are unaffected.",
+  // Proposed copy (W6, #283), owner to confirm.
+  library_deleted: DELETE_ELSEWHERE_COPY.deletedElsewhere.lines[0],
 };
 
 const reload = () => location.reload();
@@ -47,7 +52,7 @@ export function LibraryProblem({
     kind !== "library_unavailable" &&
     kind !== "not_in_browser" &&
     kind !== "doc_unreadable";
-  const alert = kind === "library_reload";
+  const alert = kind === "library_reload" || kind === "library_deleted";
   return (
     <div
       className={banner ? "lw-problem lw-problem-banner" : "lw-problem"}
@@ -57,7 +62,8 @@ export function LibraryProblem({
       <p>{PROBLEM_COPY[kind]}</p>
       {kind === "library_reload" ||
       kind === "library_too_new" ||
-      kind === "doc_unreadable" ? (
+      kind === "doc_unreadable" ||
+      kind === "library_deleted" ? (
         <Button size="sm" variant="outline" onClick={reload}>
           Reload
         </Button>
