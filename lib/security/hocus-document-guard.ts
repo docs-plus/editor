@@ -214,6 +214,23 @@ export function addsNoItems(update: Uint8Array, document: Y.Doc): boolean {
 
 /** Reported for a partly duplicate struct with another parent or key. */
 const OVERLAP_NAME = "#overlap";
+/**
+ * Reported for an item that references its own client's clock at or after
+ * its own: an origin, right origin or parent written later than the item.
+ * No honest client can write one (everything an item points to existed
+ * before it). Yjs's `getMissing` never checks same-client ids, so such an
+ * item stays pending, `encodeStateAsUpdate` stores it, and the stored
+ * document then throws on every load and every fresh client's sync.
+ */
+const FORWARD_REFERENCE_NAME = "#forward-reference";
+
+/** Whether `item` points at its own client's clock at or after its own. */
+export function referencesOwnFuture(item: Y.Item): boolean {
+  const { client, clock } = item.id;
+  const later = (id: unknown) =>
+    id instanceof Y.ID && id.client === client && id.clock >= clock;
+  return later(item.origin) || later(item.rightOrigin) || later(item.parent);
+}
 
 /** Reported for content stored directly in the editor fragment. */
 const ROOT_CONTENT_NAME = "#text";
@@ -326,6 +343,9 @@ export function inspectUpdate(
       ) {
         note(names, markNameFromKey(content.key));
       }
+      // Never honest: Yjs would hold it pending and the stored document
+      // would no longer load (the production hotfix's rule).
+      if (referencesOwnFuture(item)) note(names, FORWARD_REFERENCE_NAME);
       // A partly duplicate struct placed apart from the server's struct it
       // continues: never an honest re-send.
       if (
@@ -622,7 +642,7 @@ export class DocumentGuard implements Extension {
           restored,
           reasons,
         }),
-      { now },
+      { now, mode: () => this.commentsMode, tally },
     );
     this.commentTallies.set(documentName, {
       tally,
@@ -674,7 +694,7 @@ export class DocumentGuard implements Extension {
     if (found.roots === null || found.roots.length > 0)
       this.refuseRoots(requestHeaders, documentName, found.roots, mode);
     if (found.comments)
-      this.checkComments(found.comments, found.ds, {
+      this.checkComments(found.comments, {
         document,
         documentName,
         requestHeaders,
@@ -690,7 +710,6 @@ export class DocumentGuard implements Extension {
    */
   private checkComments(
     changes: CommentChanges,
-    ds: UpdateDeleteSet,
     {
       document,
       documentName,
@@ -719,7 +738,6 @@ export class DocumentGuard implements Extension {
     const verdict = validateCommentChanges(changes, {
       map,
       tally,
-      ds,
       mode: this.commentsMode,
       now,
     });

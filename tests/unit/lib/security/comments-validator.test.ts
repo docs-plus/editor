@@ -31,6 +31,10 @@ import {
   inspectUpdate,
   SCHEMA_REJECTED,
 } from "@/lib/security/hocus-document-guard";
+import {
+  encodeUpdate,
+  type Struct as RawStruct,
+} from "@/tests/helpers/raw-yjs-update";
 import { budget } from "@/tests/helpers/time-budget";
 
 const NOW = Date.UTC(2026, 11, 1);
@@ -1896,6 +1900,270 @@ describe("post-apply backstop without the pre-check (§7.3)", () => {
       );
       expect(tally()).toMatchObject({ threads: 5, messages: 5 });
       consistent(server, tally());
+    } finally {
+      done();
+    }
+  });
+});
+
+/**
+ * Sixth review (repro-guard, repro-throw, repro-undo, repro-noop): a struct
+ * the update calls contiguous can still be held pending by a dependency on
+ * another client (getMissing) and replaced later; an update whose apply
+ * throws never applies its delete set; Undo after an offline delete sets
+ * the head again exactly; a losing concurrent write changes nothing.
+ */
+describe("sixth review: integrability, throws, undo and no-ops (§7.3)", () => {
+  const MAL = { id: "Z".repeat(22), n: "Alice", k: "#64B5F6" };
+  const NEW = "N".repeat(22);
+
+  /** A loaded share holding a head (and its message, with `withMessage`). */
+  async function guarded(mode: CommentsMode, withMessage = false) {
+    const doc = new Y.Doc();
+    const paragraph = new Y.XmlElement("paragraph");
+    paragraph.insert(0, [new Y.XmlText("some text")]);
+    doc.getXmlFragment("default").insert(0, [paragraph]);
+    comments(doc).set(`t:${T1}`, head());
+    if (withMessage) comments(doc).set(`m:${T1}:${T1}`, message());
+    const guard = new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+      comments: mode,
+      now: () => NOW,
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    await guard.afterLoadDocument({
+      document: doc,
+      documentName: SHARE,
+    } as unknown as Parameters<DocumentGuard["afterLoadDocument"]>[0]);
+    const frameOf = (update: Uint8Array) => {
+      const encoder = encoding.createEncoder();
+      encoding.writeVarString(encoder, SHARE);
+      encoding.writeVarUint(encoder, 0);
+      encoding.writeVarUint(encoder, 2);
+      encoding.writeVarUint8Array(encoder, update);
+      return encoding.toUint8Array(encoder);
+    };
+    /** Through the guard; applied only when it passes, as Hocus does. */
+    const send = async (update: Uint8Array) => {
+      try {
+        await guard.beforeHandleMessage({
+          documentName: SHARE,
+          update: frameOf(update),
+          requestHeaders: new Headers(),
+          document: doc,
+          connection: {},
+        } as unknown as Parameters<DocumentGuard["beforeHandleMessage"]>[0]);
+      } catch (error) {
+        return `refused ${(error as { reason: string }).reason}`;
+      }
+      try {
+        Y.applyUpdate(doc, update);
+      } catch {
+        return "applied, threw";
+      }
+      return "applied";
+    };
+    const repairs = () =>
+      warn.mock.calls
+        .map((call) => JSON.parse(String(call[0])))
+        .filter((event) => event.event === "comments_post_apply_repair");
+    return { doc, send, repairs, done: () => warn.mockRestore() };
+  }
+
+  /** S at A:0 nested in B:0 (absent), T at A:1 after S, then a replacement. */
+  function replacement(key: string, overwriteOf?: Y.ID) {
+    const A = 900001;
+    const B = 900002;
+    const u1 = encodeUpdate([
+      {
+        client: A,
+        clock: 0,
+        structs: [
+          {
+            kind: "item",
+            parent: { client: B, clock: 0 },
+            parentSub: "x",
+            content: { k: "string", s: "s" },
+          },
+          {
+            kind: "item",
+            origin: { client: A, clock: 0 },
+            content: { k: "any", vals: [head({ q: "FORGED", au: MAL })] },
+          },
+        ],
+      },
+    ]);
+    const first: RawStruct = overwriteOf
+      ? {
+          kind: "item",
+          origin: { client: overwriteOf.client, clock: overwriteOf.clock },
+          content: { k: "deleted", len: 1 },
+        }
+      : {
+          kind: "item",
+          parent: "comments",
+          parentSub: key,
+          content: { k: "deleted", len: 1 },
+        };
+    const u2 = encodeUpdate([
+      { client: B, clock: 0, structs: [{ kind: "gc", len: 1 }] },
+      { client: A, clock: 0, structs: [first] },
+    ]);
+    return [u1, u2];
+  }
+
+  for (const mode of ["on", "readonly", "off"] as const) {
+    it(`refuses a struct held pending by another client's missing id (${mode})`, async () => {
+      for (const target of ["head", "new key"] as const) {
+        const { doc, send, done } = await guarded(mode);
+        try {
+          const headId = (comments(doc)._map.get(`t:${T1}`) as Y.Item).id;
+          const [u1, u2] =
+            target === "head"
+              ? replacement(`t:${T1}`, headId)
+              : replacement(`t:${NEW}`);
+          expect(await send(u1)).toBe("refused comments_unresolved");
+          await send(u2);
+          const value = comments(doc).get(
+            target === "head" ? `t:${T1}` : `t:${NEW}`,
+          ) as Record<string, unknown> | undefined;
+          expect(value?.q).not.toBe("FORGED");
+        } finally {
+          done();
+        }
+      }
+    });
+
+    it(`refuses 400 heads riding on a poison struct, and the caps hold (${mode})`, async () => {
+      const { doc, send, done } = await guarded(mode);
+      try {
+        const C = 777001;
+        const N = 400;
+        const structs: RawStruct[] = [];
+        for (let index = 0; index < N; index++)
+          structs.push({
+            kind: "item",
+            parent: "comments",
+            parentSub: `t:${String(index).padStart(22, "x")}`,
+            content: { k: "any", vals: [head({ q: "q", au: MAL })] },
+          });
+        structs.push({
+          kind: "item",
+          parent: { client: C, clock: N + 5 },
+          content: { k: "string", s: "p" },
+        });
+        const update = encodeUpdate(
+          [{ client: C, clock: 0, structs }],
+          [{ client: C, ranges: [[0, N]] }],
+        );
+        expect(await send(update)).toStartWith("refused");
+        // Its writes count as live, whatever its own delete set says.
+        expect(verdict(update, new Y.Doc(), mode)).not.toBe("ok");
+        expect(tallyComments(comments(doc)).threads).toBe(1);
+      } finally {
+        done();
+      }
+    });
+
+    it(`lets an offline delete then Undo through, as an unchanged value (${mode})`, async () => {
+      const { doc, send, repairs, done } = await guarded(mode, true);
+      try {
+        const client = new Y.Doc();
+        Y.applyUpdate(client, Y.encodeStateAsUpdate(doc));
+        const map = comments(client);
+        const removed = [...map.entries()];
+        client.transact(() => {
+          for (const [key] of removed) map.delete(key);
+        });
+        client.transact(() => {
+          for (const [key, value] of removed) map.set(key, value);
+        });
+        const step2 = Y.encodeStateAsUpdate(client, Y.encodeStateVector(doc));
+        expect(verdict(step2, doc, mode)).toBe("ok");
+        expect(await send(step2)).toBe("applied");
+        expect(comments(doc).get(`t:${T1}`)).toEqual(head());
+        expect(repairs()).toEqual([]);
+      } finally {
+        done();
+      }
+    });
+  }
+
+  it("never repairs a losing concurrent write, and the document stays small", async () => {
+    const { doc, send, repairs, done } = await guarded("on");
+    try {
+      const repairOrigins: unknown[] = [];
+      doc.on("afterTransaction", (transaction: Y.Transaction) => {
+        if (transaction.origin === COMMENT_VALUE_SWEEP_ORIGIN)
+          repairOrigins.push(transaction.origin);
+      });
+      for (let index = 0; index < 50; index++)
+        await send(
+          encodeUpdate([
+            {
+              client: 10 + index,
+              clock: 0,
+              structs: [
+                {
+                  kind: "item",
+                  parent: "comments",
+                  parentSub: `t:${T1}`,
+                  content: { k: "deleted", len: 1 },
+                },
+              ],
+            },
+          ]),
+        );
+      expect(comments(doc).get(`t:${T1}`)).toEqual(head());
+      expect(repairOrigins).toEqual([]);
+      expect(repairs()).toEqual([]);
+    } finally {
+      done();
+    }
+  });
+
+  it("enforces the mode after apply too, whatever got past the pre-check", async () => {
+    for (const mode of ["readonly", "off"] as const) {
+      const { doc, done } = await guarded(mode, true);
+      try {
+        const writer = new Y.Doc();
+        Y.applyUpdate(writer, Y.encodeStateAsUpdate(doc));
+        // Straight onto the document: no pre-check at all.
+        Y.applyUpdate(
+          doc,
+          updateOf(writer, () => {
+            comments(writer).set(`t:${NEW}`, head());
+            comments(writer).set(
+              `m:${T1}:${T1}`,
+              message({ b: "Edited", ed: NOW }),
+            );
+          }),
+        );
+        expect(comments(doc).has(`t:${NEW}`)).toBe(false);
+        expect(comments(doc).get(`m:${T1}:${T1}`)).toEqual(message());
+      } finally {
+        done();
+      }
+    }
+  });
+
+  it("caps hold after apply: an over-cap transaction is reverted", async () => {
+    const { doc, done } = await guarded("on");
+    try {
+      const writer = new Y.Doc();
+      Y.applyUpdate(writer, Y.encodeStateAsUpdate(doc));
+      Y.applyUpdate(
+        doc,
+        updateOf(writer, () => {
+          for (let index = 0; index < SERVER_LIMITS.threads + 5; index++)
+            comments(writer).set(
+              `t:${String(index).padStart(21, "0")}n`,
+              head(),
+            );
+        }),
+      );
+      expect(tallyComments(comments(doc)).threads).toBe(1);
     } finally {
       done();
     }

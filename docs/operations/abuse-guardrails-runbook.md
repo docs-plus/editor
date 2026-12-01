@@ -137,7 +137,8 @@ Search logs for these JSON event names:
 - `ws_awareness_foreign_client`: an awareness state naming a client id another connection owns was dropped (someone trying to overwrite another person's presence, P4.7). Logged once per document per minute, with `held` counting the drops since the last line. Removals of such ids are dropped silently: ordinary clients send them when another person's computer sleeps.
 - `ws_unknown_schema_name` (an update or frame named a node or mark outside
   `lib/schema-names.ts`, put non-element content at the top of a document
-  (`#text`), re-sent part of a struct the server has with another parent
+  (`#text`), referenced its own client's future clock (`#forward-reference`,
+  only a forged update does that), re-sent part of a struct the server has with another parent
   or key (`#overlap`, only a forged update does that), or could not be
   decoded, with `names: []` (this includes an update with two struct blocks
   for one client, which only a forged update has); that document's
@@ -187,6 +188,11 @@ Search logs for these JSON event names:
   means someone on the server holds the socket with the wrong token.
 - `comments_orphans_removed` (Hocus deleted `removed` anchor, status and
   message keys whose thread head was gone when it loaded a share).
+- `document_store_refused_unloadable` (Hocus didn't store a document whose
+  state wouldn't load again; the previous stored state stays). Only a forged
+  update gets a document there, so treat it as an incident: find the
+  document's `ws_unknown_schema_name` lines, and restore it from `backups/`
+  if it ever fails to load.
 - `tabs_doc_repaired` (malformed entries removed from a shared tab list; repeated
   events point to a client writing bad data)
 - `editor_root_swept` (Hocus deleted content that is not an element from the

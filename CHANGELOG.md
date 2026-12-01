@@ -9,6 +9,29 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Security: refuse updates that reference their own client's future clocks
+
+#### Fixed
+
+- **One 24-byte update could brick any document** (the Playground, tab
+  lists, regular documents and shares). It re-sent a client's last struct
+  with an unknown right origin, then added a struct whose origin was the
+  same client's future clock. Yjs held both pending and stored them, and
+  every reload and every fresh client's first sync then threw.
+- **The guard** now refuses, with `schema_rejected`, any item whose
+  origin, right origin or parent points at its own client's clock at or
+  after its own. No honest client writes one.
+- **Persistence** (defence in depth) never stores a state that wouldn't
+  load: it keeps the previously stored state and logs
+  `document_store_refused_unloadable`. The load test costs about 20 ms
+  per store for a struct-heavy document at the 2 MiB cap, and stores are
+  debounced.
+
+#### Deploy
+
+- Security fix, no configuration. If any document fails to load after
+  this deploy, restore it from `backups/` (the daily `VACUUM INTO`
+  copies).
 ### Sharing: `share-admin delete-comment` through an operator socket (dark)
 
 #### Added
@@ -77,8 +100,15 @@ since the previous tag.
     key, as Yjs integrates the rest. It is refused (`#overlap`,
     `forged_overlap`) when that differs from the server's struct it
     continues; an honest re-send is identical.
-  - An origin hop through a struct after a clock gap or Skip counts as
-    unknown.
+  - An origin hop through a struct Yjs won't integrate yet counts as
+    unknown: one after a clock gap or Skip, or after the first struct of
+    its client (a duplicate included) that needs another client's id
+    neither the server nor the update provides. This mirrors
+    `integrateStructs` and `getMissing`.
+  - A struct pointing at its own client's future clock is refused
+    (`#forward-reference`, from the production hotfix).
+  - Writing back the same value is no overwrite and no change in any mode,
+    so an offline delete followed by Undo goes through.
   - An update with more than one struct block for a client (Yjs keeps
     only the last, while a decoder sees them all) is refused as
     undecodable before anything is checked; real encoders write one block
@@ -96,9 +126,16 @@ since the previous tag.
       comments map, each changed value is checked as stored. It must pass
       the full entry check and the overwrite rules: heads are immutable,
       and a message keeps its author and time.
+    - **It also enforces:**
+      - `HOCUS_COMMENTS` as stored;
+      - the caps: a transaction that leaves the counts past one has its own
+        additions and edits reverted. Writes count as live whatever the
+        update's own delete set says, since a throwing apply never reaches
+        it.
     - **What it does:** a failing value goes back to the last value the
       server accepted for that key, else it is deleted. The counts are then
-      recounted from the map, and the same check runs at load.
+      recounted from the map, and the same check runs at load. An
+      unchanged value (a losing concurrent write) is left alone.
     - **Logging:** `comments_post_apply_repair`, once per document per minute.
     - **Cost:** it runs only when the comments map changes, so a keystroke
       still costs about 6 µs through the guard.
