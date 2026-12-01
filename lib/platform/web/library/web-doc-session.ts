@@ -444,7 +444,8 @@ export function createWebDocSession(
     entry.storeHeld = true;
     if (entry.closed || entry.generation !== generation) {
       entry.storeHeld = false;
-      await store.close(entry.docId);
+      // Superseded: a failed close is the next open's to retry.
+      await store.close(entry.docId).catch(() => {});
       return;
     }
     // Content this tab had before the load (a mirror's live updates, a
@@ -707,12 +708,14 @@ export function createWebDocSession(
     if (!persisted || !locks) return;
     for (const entry of entries.values()) {
       if (entry.lease.role !== "mirror" || entry.closed) continue;
-      void tryLock(locks, docLockName(entry.docId)).then((held) => {
-        if (!held) return void becomeMirror(entry, null);
-        if (entry.closed || entry.lease.role !== "mirror")
-          return held.release();
-        return becomeWriter(entry, held, null);
-      });
+      void tryLock(locks, docLockName(entry.docId))
+        .then((held) => {
+          if (!held) return becomeMirror(entry, null);
+          if (entry.closed || entry.lease.role !== "mirror")
+            return held.release();
+          return becomeWriter(entry, held, null);
+        })
+        .catch((error: unknown) => fail(entry, error));
     }
   }
 
