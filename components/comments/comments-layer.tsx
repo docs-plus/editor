@@ -494,6 +494,8 @@ export function CommentsLayer({
     wrapper?.setAttribute("data-comments", "on");
     return () => {
       wrapper?.removeAttribute("data-comments");
+      // The core alone draws every thread again.
+      controller.setWindow(null);
       controller.setActive(null);
       controller.setDraft(null);
     };
