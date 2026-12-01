@@ -9,6 +9,45 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Onboarding OB4: the /download page and the private options (dark)
+
+#### Added
+
+- **Web, behind `NEXT_PUBLIC_PRODUCT_PAGES` (off):** `/download`, the
+  desktop app's page (brand design §4.2, = Q16): the hero with the
+  detected OS's download (Apple Silicon by default on a Mac, Intel
+  offered; phones are sent to My documents), the three proof points,
+  what stays on your computer, every build with its size and SHA-256
+  (each with a Copy button), how to verify a download and the official
+  sources, first-launch notes per OS, system requirements and the FAQ.
+  Server-rendered from `lib/desktop-release.json` (B3) at build time; the
+  hero works without JavaScript and swaps to one button after mount.
+  Before the first release it says the app isn't out yet. Its share
+  image is B7's. Off, `/download` is a 404 and nothing below appears.
+- **Web, same flag:** `PRIVATE_OPTIONS` in `site-config.ts` ("For private
+  documents, use My documents in your browser, or the TinyDocy desktop
+  app, which keeps everything on your computer."), shown after the
+  sandbox notice in the SEO intro (with both as links), in the /about
+  FAQ, `llms.txt` and the JSON-LD description.
+
+No change on tiny.docs.plus while the flag is off; editor chunk group
+unchanged.
+
+- **Release record:** `lib/desktop-release.json` gains an optional
+  `signing` (`{ mac, windows }`: the Developer ID and the Windows
+  publisher, null while unsigned), kept from the current record by
+  `scripts/desktop-web-release.ts` like `notice`. The page's identity
+  lines and first-launch notes follow it; a record without it reads as
+  unsigned. The page refuses a record whose files aren't https on one
+  feed host.
+
+**Deploy:** none. Turning it on is the Gate 5 switch:
+`NEXT_PUBLIC_PRODUCT_PAGES=1` in `.env.production` (a build-time value),
+with `lib/desktop-release.json` from the first release (and its
+`signing` filled in once builds are signed). My documents links point to
+`NEXT_PUBLIC_LIBRARY_SITE_URL` (default `https://my.tiny.docs.plus`),
+which needs the web library (W5) live before the flag turns on.
+
 ### Bubble P5: Comment in the selection bubble
 
 #### Added

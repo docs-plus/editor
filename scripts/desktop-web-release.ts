@@ -66,7 +66,13 @@ export const DEFAULT_REQUIREMENTS: DesktopRelease["requirements"] = {
 };
 
 /** What a new record keeps from the current one: the hand-edited fields. */
-export type Previous = Pick<DesktopRelease, "notice" | "requirements">;
+export type Previous = Pick<
+  DesktopRelease,
+  "notice" | "requirements" | "signing"
+>;
+
+const isNameOrNull = (value: unknown) =>
+  value === null || (typeof value === "string" && value.trim() !== "");
 
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -74,7 +80,15 @@ const isStringArray = (value: unknown): value is string[] =>
 /** The current `lib/desktop-release.json`'s hand-edited fields, checked. */
 export function parsePrevious(text: string): Previous {
   const record = JSON.parse(text) as Partial<Record<keyof Previous, unknown>>;
-  const { notice, requirements } = record ?? {};
+  const { notice, requirements, signing } = record ?? {};
+  const sign = signing as
+    | Partial<Record<"mac" | "windows", unknown>>
+    | undefined;
+  if (
+    signing !== undefined &&
+    (!isNameOrNull(sign?.mac) || !isNameOrNull(sign?.windows))
+  )
+    throw new Error("the current record's signing is malformed");
   if (notice !== null && typeof notice !== "string")
     throw new Error("the current record's notice is not text or null");
   const r = requirements as Partial<Previous["requirements"]> | undefined;
@@ -91,6 +105,14 @@ export function parsePrevious(text: string): Previous {
       windows: r.windows,
       linuxTested: r.linuxTested,
     },
+    ...(signing === undefined
+      ? {}
+      : {
+          signing: {
+            mac: (sign?.mac as string | null) ?? null,
+            windows: (sign?.windows as string | null) ?? null,
+          },
+        }),
   };
 }
 
@@ -192,6 +214,8 @@ export function buildRelease(options: Options): DesktopRelease {
         : options.notice,
     requirements: options.previous?.requirements ?? DEFAULT_REQUIREMENTS,
     files: files.sort(compareFiles),
+    // Unsigned until the owner records who signs (OB4).
+    signing: options.previous?.signing ?? { mac: null, windows: null },
   };
 }
 

@@ -1,7 +1,9 @@
 import Link from "next/link";
 
 import {
+  LIBRARY_SITE_URL,
   PARENT_ORG,
+  PRODUCT_PAGES,
   REPO_URL,
   SANDBOX_NOTICE,
   SITE_ANSWER,
@@ -27,6 +29,7 @@ export function SiteIntro() {
         ))}
       </ul>
       <p className="site-intro-notice">{SANDBOX_NOTICE}</p>
+      {PRODUCT_PAGES ? <PrivateOptions /> : null}
       <p>
         <Link href="/about">What is TinyDocy?</Link> ·{" "}
         <a href={REPO_URL}>Source code on GitHub</a> ·{" "}
@@ -39,5 +42,19 @@ export function SiteIntro() {
         <p>Enable JavaScript to open the live editor.</p>
       </noscript>
     </article>
+  );
+}
+
+/**
+ * `PRIVATE_OPTIONS` (OB4, onboarding design §1.6) with its two places as
+ * links; `site-intro.test.ts` keeps the text equal to the constant.
+ */
+export function PrivateOptions() {
+  return (
+    <p className="site-intro-private" data-private-options="">
+      For private documents, use <a href={LIBRARY_SITE_URL}>My documents</a> in
+      your browser, or <Link href="/download">the TinyDocy desktop app</Link>,
+      which keeps everything on your computer.
+    </p>
   );
 }

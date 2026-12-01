@@ -6,6 +6,7 @@
    desktop Settings and What's New windows style themselves in plain CSS,
    and the library harness and release notes aren't app code: none of them
    adds utilities here. */
+@source not "../components/download";
 @source not "../components/library";
 @source not "../components/prefs/page-popover";
 @source not "../components/settings";
