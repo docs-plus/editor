@@ -9,6 +9,32 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Brand B2: desktop app and document icons
+
+#### Added
+
+- **App icons** (brand design §2.4, PR B2): the desktop app shows the
+  TinyDocy mark instead of Electron's default icon. `bun
+  scripts/brand-assets.ts` now also writes `desktop/build/resources/`:
+  `icon.icns` (macOS, Apple's 824 px template, 32–1024 px), `icon.ico`
+  (Windows, 14 frames from 16 to 256 px, hand-tuned at 16, 20 and 24) and
+  `icons/NxN.png` (Linux, 16–512 px), all from `lib/brand/mark.ts`, and
+  `--check` covers them.
+- **`.tinydoc` document icons:** a white page with a folded corner and the
+  app mark (`lib/brand/document-icon.ts`), as `tinydoc.icns`,
+  `tinydoc.ico` and hicolor mimetype icons. The `.deb` installs its own
+  shared-mime-info entry for `application/x-tinydoc`, so Linux file
+  managers show it instead of the generic document icon.
+- **Icon Composer layers** in `brand/masters/layer-*.svg`, for the
+  macOS 26 `.icon` bundle that is built by hand.
+
+#### Changed
+
+- `electron-builder.yml`: `directories.buildResources` is
+  `desktop/build/resources`; the `.tinydoc` association names its icon;
+  the MIME type moves from the association to `linux.mimeTypes` and the
+  deb's `fpm` inputs.
+
 ### Brand B1: the mark drawn from one SVG geometry
 
 #### Changed
