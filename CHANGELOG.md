@@ -17,9 +17,12 @@ since the previous tag.
   (`canComment()`), the selection cells' 🖌 Paint format cell becomes
   💬 Comment, which opens the draft in the bottom sheet. Paint format
   moves to the Aa sheet's new Selection section. The sandbox keeps 🖌.
+  While Paint format is armed the brush keeps its cell, so arm, select
+  and apply stay three taps; and the cell goes back to 🖌 as soon as a
+  share turns view-only.
 - **Touch tablets:** with a selection, the row's comment count button
   becomes "💬 Comment" and opens a draft for that range; with none it
-  is the count, as on desktop.
+  is the count, as on desktop. On touch both are 44 px targets.
 - **The comment sheet rides the keyboard:** on phones the sheet sits
   on `--keyboard-inset` and fits the visual viewport, so the reply
   field stays above the keyboard.
