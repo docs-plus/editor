@@ -61,6 +61,7 @@ export default defineConfig({
         "**/image-metadata.spec.ts",
         "**/image-asset-encoder.spec.ts",
         "**/image-store-idb.spec.ts",
+        "**/web-import-engine.spec.ts",
       ],
       testIgnore: ["**/toolbar-perf.spec.ts"],
       use: {
