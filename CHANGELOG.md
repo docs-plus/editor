@@ -9,6 +9,36 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Comments: a click survives a highlight redraw (P4.10)
+
+#### Fixed
+
+- **A click could be lost on a page with comments (dark):** the browser
+  moves the selection at mouseup, but ProseMirror reads it only on the
+  next `selectionchange`, which can come tens of milliseconds later on
+  a busy page. A highlight redraw in between (the click had scrolled
+  new threads into the drawn window) wrote the editor's old selection
+  back, so the caret stayed where it was. The comments controller now
+  lets ProseMirror read a pending selection before each redraw.
+- **The comments typing gate's regression was this race, not per-key
+  cost:** in the threads arm the test's click was sometimes lost and the
+  keys were typed at the end of a 750,000-position document, where
+  y-tiptap's per-keystroke selection walks cross every top-level block
+  (2.9 against 1.4 ms of dispatch per key). With the fix the caret lands
+  where clicked in every run, and the gate measures 0.946, 1.007,
+  0.928, 1.038 and 1.000 locally (median 1.000; batch E without it:
+  1.326, 1.149, 1.148; #330's head: 1.091 to 1.303, the same race).
+
+#### Changed
+
+- **The comments typing gate stays opt-in** (`PERF_COMMENTS=1` runs
+  `tests/e2e/comments-perf.spec.ts`; it doesn't run by default in the
+  `perf` project or CI's "features" perf leg). Turned on in CI in batch F
+  part 1, it failed the perf runner at 1.052 and 1.109 (limit 1.05) from
+  runner variance, while the same case's local median is 1.000.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
 ### Comments on the web share view (P4.11)
 
 #### Added

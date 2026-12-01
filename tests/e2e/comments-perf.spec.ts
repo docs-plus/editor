@@ -13,7 +13,9 @@ import { type ArmP95, pairedRatio, runTrial } from "./helpers/typing-trial";
  * (`window.__COMMENTS_TEST`), so it needs `next dev`, like the rest of
  * the `perf` project. Its own spec, so CI can run it in the `features`
  * perf leg beside the typing budget's; skipped unless `PERF_COMMENTS=1`
- * until it passes in every run (with #324: 0.957–1.082 over five runs).
+ * until it passes in every run (with #324: 0.957–1.082 over five runs;
+ * with #381's click fix, a local median of 1.000 but 1.052 and 1.109 on
+ * CI's perf runner).
  *
  * 500 headings by default, not §8's 1,000: a 1,000-heading document
  * (about 2.4 MB) is over the 2 MiB document cap every Hocus runs with, so
