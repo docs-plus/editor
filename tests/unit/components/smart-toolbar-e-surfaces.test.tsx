@@ -19,6 +19,7 @@ import {
   resetBundleMemoryForTests,
 } from "@/extensions/repeat-formatting/bundle-memory";
 import { announce, dismissNotice, getNotice } from "@/lib/announce";
+import { setCommentGate } from "@/lib/editor-actions/comment-actions";
 // The surfaces never import the engine; install it as an editor would.
 import { v11Engine } from "@/lib/editor-actions/v11-engine";
 
@@ -152,6 +153,28 @@ describe("PhoneSelectionCells", () => {
     );
     act(() => back?.click());
     expect(backs).toBe(1);
+  });
+
+  it("gives 🖌's cell to 💬 Comment where the document takes comments (M26)", () => {
+    editor = createTestEditor();
+    const unmark = setCommentGate(editor as never, () => true);
+    try {
+      const el = mount(
+        createElement(PhoneSelectionCells, {
+          editor: editor as never,
+          onBack: () => {},
+        }),
+      );
+      expect(
+        el.querySelector(
+          '[data-action-id="comment.add"][data-surface="phone"]',
+        ),
+      ).not.toBeNull();
+      expect(el.querySelector('[data-action-id="repeat.copy"]')).toBeNull();
+      expect(el.querySelectorAll("button")).toHaveLength(8);
+    } finally {
+      unmark();
+    }
   });
 });
 

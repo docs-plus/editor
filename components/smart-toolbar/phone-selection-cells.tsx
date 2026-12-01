@@ -2,13 +2,15 @@
 
 import type { Editor } from "@tiptap/react";
 import { useCurrentEditor } from "@tiptap/react";
+import { useSyncExternalStore } from "react";
 
 import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { useActionView } from "@/hooks/use-editor-context";
 import { editorActions } from "@/lib/editor-actions";
 import { runAction } from "@/lib/editor-actions/registry";
 import { colorLabel } from "@/lib/editor-actions/surface-actions";
-import { CloseIcon } from "@/lib/icons";
+import { getEditorContextStore } from "@/lib/editor-context/store";
+import { CloseIcon, MessageSquarePlusIcon } from "@/lib/icons";
 import {
   HIGHLIGHT_CHOICE,
   TEXT_COLOR_CHOICE,
@@ -97,6 +99,54 @@ function ColorCell({
   );
 }
 
+const COMMENT_ID = "comment.add";
+
+/**
+ * Whether this document takes comments from this person now: `comment.add`
+ * is offered only where `canComment()` holds (comments §6.2), never on the
+ * sandbox or the Playground. A boolean snapshot, so the cell re-renders
+ * only when the answer flips.
+ */
+export function useCommentOffered(editor: Editor): boolean {
+  const store = getEditorContextStore(editor);
+  return useSyncExternalStore(
+    store.subscribe,
+    () => {
+      const action = editorActions.get(COMMENT_ID);
+      return (
+        action !== undefined && action.offered?.(store.getContext()) !== false
+      );
+    },
+    () => false,
+  );
+}
+
+/**
+ * 💬 Comment (phones design §5.5, M26): in place of 🖌 where the document
+ * takes comments; the draft opens in the bottom sheet. The registry's
+ * action has no icon (its ledger line), so the cell brings its own.
+ */
+function CommentCell({ editor }: { editor: Editor }) {
+  const action = editorActions.get(COMMENT_ID);
+  if (!action) return null;
+  return (
+    <ToolbarButton
+      type="button"
+      data-action-id={COMMENT_ID}
+      data-surface="phone"
+      aria-label={action.label}
+      tooltip={action.label}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => runAction(editor, action)}
+    >
+      <MessageSquarePlusIcon
+        className="tiptap-button-icon"
+        aria-hidden="true"
+      />
+    </ToolbarButton>
+  );
+}
+
 /**
  * After ✕ the cells unmount under focus. Once the bar re-renders its
  * normal cells, focus its first enabled one, so focus never drops to
@@ -123,7 +173,8 @@ export const SELECTION_BAR_LABEL = "Selection formatting";
 
 /**
  * The cells in order (design pass §6): B I U, text colour, highlight,
- * link, Paint format, then ✕. Below 360px U leaves for the Aa sheet
+ * link, Paint format (💬 Comment where the document takes comments,
+ * §5.5; Paint format then lives in the Aa sheet), then ✕. Below 360px U leaves for the Aa sheet
  * (`phone.scss`), as do strikethrough, clear formatting and Your formats.
  */
 export const PHONE_SELECTION_CELL_IDS = [
@@ -153,6 +204,11 @@ export function PhoneSelectionCells({
   const { editor: contextEditor } = useCurrentEditor();
   const editor = provided ?? contextEditor ?? null;
   if (!editor) return null;
+  return <Cells editor={editor} onBack={onBack} />;
+}
+
+function Cells({ editor, onBack }: { editor: Editor; onBack: () => void }) {
+  const comments = useCommentOffered(editor);
   return (
     <>
       <ActionButton id="mark.bold" editor={editor} variant="phone" />
@@ -161,7 +217,11 @@ export function PhoneSelectionCells({
       <ColorCell kind="text" editor={editor} />
       <ColorCell kind="highlight" editor={editor} />
       <ActionButton id="mark.link" editor={editor} variant="phone" />
-      <PaintFormatButton editor={editor} phone />
+      {comments ? (
+        <CommentCell editor={editor} />
+      ) : (
+        <PaintFormatButton editor={editor} phone />
+      )}
       <ToolbarButton
         type="button"
         aria-label="Back to all tools"
