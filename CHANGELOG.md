@@ -9,6 +9,28 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Sharing S-A2: image abuse tooling (dark)
+
+#### Added
+
+- **`share-admin assets <id> [--out DIR]`**: a share's images (full hash,
+  type, size, dimensions, upload time, blocked); `--out` writes the files
+  for review into a private folder.
+- **`share-admin block-asset <hex> --reason …`**: blocks an image's bytes
+  on every share (readers get 410 "removed", uploads get 451) and deletes
+  its file; evidence copies are kept. Logs carry an 8-character prefix.
+- **Images in takedowns:** `export` and `end --preserve` include the
+  share's images; `end` deletes the files no other share links; `restore`
+  brings back preserved images that aren't blocked and still match their
+  hash.
+- **Alerts** for image bytes uploaded (`SHARE_ALERT_ASSET_BYTES`, 1 GiB/h),
+  uploads refused for quota (`SHARE_ALERT_QUOTA_REFUSALS`, 50/h) and
+  blocked uploads (`SHARE_ALERT_BLOCKED_HITS`, 1/h).
+
+#### Deploy
+
+None while `HOCUS_SHARES` and `HOCUS_ASSETS` are off (production).
+
 ### Sharing P4.2e: abuse reports, `share-admin`, alerts (dark)
 
 #### Added

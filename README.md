@@ -219,6 +219,7 @@ operational guidance is in the
 | `SHARE_REPORT_RATE_LIMIT`, `SHARE_REPORT_GLOBAL_LIMIT`, `SHARE_REPORTS_PER_SHARE` | 5/h, 100/h, 20 | Abuse reports on shares (`POST /api/shares/:id/report`): per address (an IPv6 /48 shares 8×), across the server, and open reports stored per share. See the [share takedown runbook](docs/operations/share-takedown-runbook.md). |
 | `SHARE_REPORT_CONTACT_DAYS` | 90 | Days a report's optional contact address is kept. |
 | `SHARE_ALERT_SHARES_CREATED`, `SHARE_ALERT_FAILED_TOKENS`, `SHARE_ALERT_BANS`, `SHARE_ALERT_REPORTS` | 100, 300, 10, 1 | Hourly operator alert thresholds (counts only); `0` turns one off. |
+| `SHARE_ALERT_ASSET_BYTES`, `SHARE_ALERT_QUOTA_REFUSALS`, `SHARE_ALERT_BLOCKED_HITS` | 1 GiB, 50, 1 | Hourly alert thresholds for share images: bytes uploaded, uploads refused for quota, uploads of a blocked image (451); `0` turns one off. |
 | `SHARE_ALERT_WEBHOOK_URL` | unset | Where alerts are POSTed as JSON besides the Hocus log (https, or a relay on localhost). |
 | `SHARE_ENDED_POLL_SECONDS` | 10 | How soon Hocus closes connections to a share that `share-admin` ended. |
 | `HOCUS_DELETE_ROUTE` | off | `on` serves `DELETE /api/documents/:id` from Hocuspocus too. Leave it off until the Traefik route moves (P4.1). |

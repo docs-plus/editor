@@ -52,6 +52,9 @@ every count (counts only: no share ids, addresses or contacts).
 | Failed share tokens | `SHARE_ALERT_FAILED_TOKENS` | 300 |
 | Throttle bans (all sockets) | `SHARE_ALERT_BANS` | 10 |
 | Reports on live shares | `SHARE_ALERT_REPORTS` | 1 |
+| Image bytes linked to shares | `SHARE_ALERT_ASSET_BYTES` | 1 GiB |
+| Image uploads refused for quota | `SHARE_ALERT_QUOTA_REFUSALS` | 50 |
+| Uploads of a blocked image (451) | `SHARE_ALERT_BLOCKED_HITS` | 1 |
 
 `0` turns an alert off. Each alert is one log line
 `{"type":"alert","over":[…],"counts":{…}}` in the Hocus log, and is also
@@ -107,6 +110,11 @@ bun scripts/share-admin.ts end <share-id> --reason removed --preserve
   owner's legal advice says otherwise.
 - The share ends as `removed`: its stored document is deleted, its name is
   tombstoned, and its open reports are marked `actioned`.
+- **Its images** (S-A2): with `--preserve` they are copied into the
+  quarantine folder's `assets/` first. Then every image file no other share
+  links is deleted from `<dirname DB_PATH>/assets/`. An image another share
+  also has (byte for byte) stays for that share; block it (§4a) if it must
+  go everywhere.
 - The running Hocus process notices within `SHARE_ENDED_POLL_SECONDS` (10)
   and closes every live connection. Readers then see "This document was
   removed by the server operator." The share's links never sync again.
@@ -115,6 +123,34 @@ bun scripts/share-admin.ts end <share-id> --reason removed --preserve
 A share that already ended (its owner stopped it, or it expired) is
 reported as such and its open reports are marked `actioned`; there is
 nothing left to remove.
+
+## 4a. Images: review and block
+
+```bash
+bun scripts/share-admin.ts assets <share-id>               # hash, type, size, dimensions, upload time
+bun scripts/share-admin.ts assets <share-id> --out DIR     # also write the files for review
+bun scripts/share-admin.ts block-asset <hex> --reason "report 12"
+```
+
+- `assets` prints each image's full SHA-256. Full hashes of reported images
+  are evidence: they appear only in this tool's output, never in logs
+  (logs keep the first 8 characters).
+- **Whether and how the operator may look at reported images is a legal
+  question (image store Q3).** `--out` writes the files (folder 0700,
+  files 0600) only when asked; follow the legal advice before opening them.
+- `block-asset` adds the hash to the blocklist and deletes the file from
+  the serving path. Every share that had the image keeps its link, so its
+  readers get `410` and see "This image was removed by the server
+  operator."; new uploads of the same bytes get `451` and count in the
+  `blocked_hash_hits` alert. Quarantine and export copies are kept
+  (evidence). The reason is one line of at most 200 characters (a report
+  number, not the content). Log line: `share_asset_blocked_by_operator`
+  with the hash prefix and the number of shares.
+- **The blocklist matches exact bytes only.** Any re-encode of the image
+  gets past it; perceptual matching (PhotoDNA, Safer) needs vetted access
+  and is part of the Gate 4 legal advice.
+- A blocked image still counts toward `MAX_ASSET_STORE_BYTES` until the
+  asset sweep (P4.4d-1b) drops rows no share needs.
 
 ## 5. Export evidence
 
@@ -131,6 +167,7 @@ The folder holds:
 | `document.txt` | Its text, one block per line, then its image sources |
 | `share.json` | The share row: status, dates, size, schema; never token hashes or the creator's IP hash |
 | `reports.json` | Every report on the share, contacts included |
+| `assets.json`, `assets/` | Its images: the list (hash, type, size, dimensions, upload time, blocked) and a copy of each file still on disk |
 
 Folders are 0700 and files 0600. Move exports off the server only as the
 legal advice says; delete them when the retention period ends.
@@ -142,7 +179,9 @@ bun scripts/share-admin.ts restore <share-id>
 ```
 
 Works only for a share ended with `end --reason removed --preserve`, from
-its `quarantine/<share-id>/document.ystate`. It puts the document back,
+its `quarantine/<share-id>/` copy. It puts the document back (a share
+that never stored one comes back empty) and its images, except blocked
+ones and any copy whose bytes no longer match its hash,
 lifts the tombstone and reopens the share with its old links; its 30-day
 expiry restarts. Readers reconnect on their next retry (a reader whose
 page already showed "removed" reloads). Shares ended any other way
@@ -163,6 +202,8 @@ page already showed "removed" reloads). Shares ended any other way
 ## 8. Rehearsal
 
 Gate 4 needs this runbook followed once on staging (image store S-A2 exit
-criterion): create a share, report it from `/s/`, see the alert, inspect,
-take it down with `--preserve`, watch a reader's page show "removed",
-restore it, and take it down again.
+criterion): create a share with images, report it from `/s/` with "An
+image in this document", see the alert, run `inspect` and `assets`, block
+one image (a reader sees it removed; uploading it again gets 451), take
+the share down with `--preserve`, watch a reader's page show "removed",
+restore it (the blocked image stays removed), and take it down again.
