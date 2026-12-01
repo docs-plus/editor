@@ -9,6 +9,22 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Phones M24: export, import and the share sheet on phones (dark)
+
+#### Added
+
+- **Send a copy on a phone** (phones and tablets design §3.5, PT-D7, PR
+  M24), inside `NEXT_PUBLIC_LIBRARY` (off in production): a document's
+  Share button and ⋯ › Send a copy… offer a web page (HTML), Markdown, a
+  TinyDocy document and Print…. HTML is prepared first, then shared
+  through the phone's share sheet where the browser can share the file
+  (else downloaded); Markdown shares as text, downloads or copies; a
+  TinyDocy document downloads, without comments, as a separate copy.
+- **Export all on a phone** says "Backup downloaded." and, on iPhone and
+  iPad, where to find it; the pill sits above the New button.
+- **Import on phones and tablets** hides Choose a folder… (no folder
+  picker there) and says how to bring a folder in.
+
 ### Phones M23: storage and install on phones (dark)
 
 #### Added
