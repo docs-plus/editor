@@ -100,7 +100,12 @@ Search logs for these JSON event names:
 - `retention_purge_completed_retry`
 - `share_asset_sweep_completed` / `share_asset_sweep_failed` (the share asset
   sweep after an `on` purge; the dry run's counts are in
-  `retention_purge_dry_run.assetSweep`)
+  `retention_purge_dry_run.assetSweep`). `skippedDeletes` counts writes that
+  stayed busy (tried again tomorrow); `sharesNotStored` and
+  `sharesUnreadable` count shares whose links were kept
+- `share_asset_sweep_assets_symlink` (`assets/` next to `DB_PATH` is a
+  symlink, so the sweep skipped its disk walk: files with no row and
+  `tmp/` leftovers are not cleaned up until it is a real folder)
 - `document_store_rejected` (document over its size cap; not persisted)
 - `document_deleted` (successful DELETE; the name is tombstoned so an open session
   cannot write it back)

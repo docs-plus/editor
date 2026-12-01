@@ -17,30 +17,36 @@ since the previous tag.
   §4.6), after the document purge, only where shares have run:
   - Each share's stored document is walked for image refs; referenced
     links are marked, and links unreferenced for longer than
-    `ASSET_UNREFERENCED_GRACE_HOURS` (24) are dropped.
+    `ASSET_UNREFERENCED_GRACE_HOURS` (24) are dropped. A share whose
+    document can't be read or isn't stored yet (pending, or just reset)
+    keeps all its links; ending a share drops them.
   - An asset with no link gets `unlinked_at` the first time the sweep
-    sees it so (a new link clears it) and is deleted, row and file, only
+    sees it so (never once a link exists; a new link clears it) and is
+    deleted, row and file, only
     a grace after that: an image whose link went this run (a share
     stopped at 03:16, a save still in its debounce) keeps its file. It
     also walks the disk: files in `assets/` with no row and leftover
     uploads in `assets/tmp/`, past the grace.
   - Only real folders and regular files: symlinks, a prefix that is a
     file or a 64-hex folder are skipped and counted, never followed, so
-    nothing outside the store is deleted. `assets/quarantine/` (the
+    nothing outside the store is deleted. An `assets/` that is itself a
+    symlink is never walked; it is counted and logged as
+    `share_asset_sweep_assets_symlink`. `assets/quarantine/` (the
     blocked images `share-admin` keeps as evidence) is never entered, and
     a blocked hash's row and files are never swept, so a restore can still
     answer 410 "removed".
   - Race-safe: each delete re-checks for a link inside an immediate
     transaction, the same lock an upload's link step takes, which puts
-    its file back if it is gone. A delete that stays busy or fails is
-    skipped and counted; the run goes on.
+    its file back if it is gone. A write (delete, drop or mark) that
+    stays busy or fails is skipped and counted; the run goes on.
   - `PURGE_MODE=dry-run` counts the same set a real run acts on (in
     `retention_purge_dry_run`'s `assetSweep`) and changes nothing; `on`
     logs `share_asset_sweep_completed`.
 - **Tests:** the sweep on real stored share states (touch, drop, keep
-  within the grace, unreadable states, stray and leftover files, a dry
-  run that changes nothing, and the race with an upload of the same
-  bytes), and the purge CLI in dry-run and on.
+  within the grace, unreadable and unstored states, a reset, stray and
+  leftover files, a symlinked store, a dry run that changes nothing, and
+  the race with an upload of the same bytes, across two connections),
+  and the purge CLI in dry-run and on.
 
 **Deploy:** none while `HOCUS_ASSETS` is unset; `editor-purge` does
 nothing new without the asset tables. With this merged, #335's
