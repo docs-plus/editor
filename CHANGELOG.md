@@ -9,6 +9,13 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Dependencies: ws security update
+
+- **`ws` 8.23.0** (was 8.22.2, through `happy-dom` in unit tests only):
+  GHSA-37g9-w4hg-h9qr, memory exhaustion from unbounded automatic pong
+  replies. It failed `bun audit --audit-level=high` in CI. Hocuspocus's
+  server runs on `Bun.serve`, so production never loaded this copy.
+
 ### Desktop: File › Send a Copy and Print
 
 #### Added
