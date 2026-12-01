@@ -55,6 +55,14 @@ export function terminalSafe(text: string): string {
   );
 }
 
+/**
+ * One line of stranger-written text: also shows newlines and tabs as
+ * `\\n` and `\\t`, so document text can't fake the tool's own output.
+ */
+export function oneLine(text: string): string {
+  return terminalSafe(text).replace(/\n/g, "\\n").replace(/\t/g, "\\t");
+}
+
 const iso = (ms: number | null) => (ms ? new Date(ms).toISOString() : "-");
 
 type Output = { out: (line: string) => void; err: (line: string) => void };
@@ -157,10 +165,10 @@ export function runShareAdmin(
         return 0;
       }
       print(`Document (${document.bytes} bytes):`);
-      for (const line of document.lines) print(`  ${line}`);
+      for (const line of document.lines) print(`  ${oneLine(line)}`);
       if (document.images.length > 0) {
         print(`Images (${document.images.length}):`);
-        for (const image of document.images) print(`  ${image}`);
+        for (const image of document.images) print(`  ${oneLine(image)}`);
       }
       return 0;
     }
@@ -190,7 +198,8 @@ export function runShareAdmin(
         db,
         shareId,
         {
-          preserveDir: values.preserve ? quarantineDir(baseDir, shareId) : null,
+          quarantineDir: quarantineDir(baseDir, shareId),
+          preserve: values.preserve,
         },
         nowMs,
       );
@@ -237,7 +246,7 @@ export function runShareAdmin(
           return 1;
         case "no-preserved-copy":
           io.err(
-            `No preserved copy at ${result.expected}: only takedowns made with --preserve can be restored.`,
+            `No preserved copy for this takedown at ${result.expected}: only the latest takedown, made with --preserve, can be restored, once.`,
           );
           return 1;
       }
