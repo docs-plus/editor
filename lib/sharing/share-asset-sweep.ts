@@ -22,7 +22,9 @@ import { shareDocumentName } from "@/lib/sharing/share-name";
  * 2. A link not referenced for longer than the grace (by `referenced_at`,
  *    or `uploaded_at` if never) is dropped. The uploader still has the
  *    bytes: reconciliation uploads them again if undo brings the image
- *    back.
+ *    back. A share whose document can't be read, or isn't stored yet (a
+ *    pending share, or a reset whose new document isn't saved), keeps all
+ *    its links; ending a share drops them.
  * 3. An asset with no link gets `unlinked_at = now` the first time the
  *    sweep sees it so (a link made later clears it), and is deleted, row
  *    and file, only once that is older than the grace. So an image whose
@@ -54,6 +56,12 @@ export type AssetSweepReport = {
   sharesScanned: number;
   /** Shares whose stored state could not be read: their links are kept. */
   sharesUnreadable: number;
+  /**
+   * Shares with no stored document yet (pending, or a reset whose new
+   * document isn't saved yet): their links are kept too. Ending a share
+   * drops its links.
+   */
+  sharesNotStored: number;
   linksReferenced: number;
   staleLinks: number;
   /** Assets seen without a link for the first time (their grace starts). */
@@ -111,19 +119,26 @@ function entriesOf(path: string): Dirent[] {
   }
 }
 
-/** The sha256 refs a stored share state holds, or null if unreadable. */
-function storedRefs(db: Database, shareId: string): Set<string> | null {
+/**
+ * The sha256 refs a stored share state holds; "unreadable" if it can't be
+ * decoded, "not stored" if there is no document row yet.
+ */
+function storedRefs(
+  db: Database,
+  shareId: string,
+): Set<string> | "unreadable" | "not stored" {
   const row = db
     .query("SELECT data FROM documents WHERE name = ?")
     .get(shareDocumentName(shareId)) as { data: Uint8Array } | null;
-  // Not stored yet (a pending share): nothing references its links.
-  if (!row) return new Set();
+  // A pending share, or a reset whose new document isn't saved yet: its
+  // links are kept, so nothing has to be uploaded again (§4.6).
+  if (!row) return "not stored";
   const doc = new Y.Doc();
   try {
     Y.applyUpdate(doc, row.data);
     return new Set(collectAssetRefs(doc));
   } catch {
-    return null;
+    return "unreadable";
   } finally {
     doc.destroy();
   }
@@ -136,6 +151,7 @@ export function sweepShareAssets(
   const report: AssetSweepReport = {
     sharesScanned: 0,
     sharesUnreadable: 0,
+    sharesNotStored: 0,
     linksReferenced: 0,
     staleLinks: 0,
     newlyUnlinked: 0,
@@ -193,8 +209,12 @@ export function sweepShareAssets(
   for (const shareId of shareIds) {
     report.sharesScanned += 1;
     const refs = storedRefs(db, shareId);
-    if (!refs) {
+    if (refs === "unreadable") {
       report.sharesUnreadable += 1;
+      continue;
+    }
+    if (refs === "not stored") {
+      report.sharesNotStored += 1;
       continue;
     }
     const links = db

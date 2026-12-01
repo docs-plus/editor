@@ -36,11 +36,13 @@ import {
   QUARANTINE_DIR,
   sweepShareAssets,
 } from "@/lib/sharing/share-asset-sweep";
-import { shareDocumentName } from "@/lib/sharing/share-name";
-import { endShare } from "@/lib/sharing/share-store";
+import { mintShareId, shareDocumentName } from "@/lib/sharing/share-name";
+import { endShare, resetShare } from "@/lib/sharing/share-store";
+import { parseShareHash } from "@/lib/sharing/share-token";
 import { isSqliteBusyError } from "@/lib/sqlite-open";
 import { hexOf, pngBytes } from "@/tests/helpers/share-asset-images";
 import { createShareDb, seedShare } from "@/tests/helpers/share-db";
+import { makeShareSecrets } from "@/tests/helpers/share-secrets";
 
 const HOUR = 60 * 60 * 1000;
 const GRACE = 24 * HOUR;
@@ -192,6 +194,7 @@ describe("links and the unlinked grace", () => {
     const { shareId } = seedShare(db, now);
     const image = upload(shareId, 5);
     // Its link went: the stored document didn't have it yet (save debounce).
+    storeDocument(shareId, []);
     expect(sweep(true)).toMatchObject({ staleLinks: 1, newlyUnlinked: 1 });
     // The uploader's reconciliation links it again within the day.
     expect(
@@ -663,5 +666,53 @@ describe("two connections, as the Hocus and editor-purge processes", () => {
     }
     expect(sweep(true).newlyUnlinked).toBe(1);
     expect(linkedRow(image.hex)).toEqual({ unlinked_at: now });
+  });
+});
+
+describe("shares without a stored document (#338 final review)", () => {
+  it("keeps the links and files of a share with no stored document, until it ends", () => {
+    const { shareId } = seedShare(db, now);
+    const image = upload(shareId, 60);
+    // Never stored (pending), long past the grace.
+    expect(sweep(true, now + 10 * GRACE)).toMatchObject({
+      sharesNotStored: 1,
+      staleLinks: 0,
+      newlyUnlinked: 0,
+    });
+    expect(links().map((row) => row.hash)).toEqual([image.hex]);
+    // Ending it drops the links; the asset's grace starts then.
+    endShare(db, shareId, "sharing_stopped", now + 10 * GRACE);
+    expect(sweep(true, now + 10 * GRACE).newlyUnlinked).toBe(1);
+    expect(existsSync(fileOf(image.hex))).toBe(true);
+  });
+
+  it("keeps the links a reset copied while the new document isn't stored yet", () => {
+    const { shareId } = seedShare(db, now);
+    const image = upload(shareId, 61);
+    storeDocument(shareId, [image.hex]);
+    const secrets = makeShareSecrets();
+    const next = mintShareId();
+    expect(
+      resetShare(
+        db,
+        shareId,
+        {
+          shareId: next,
+          editHash: parseShareHash(secrets.hashes.edit_hash) as Buffer,
+          viewHash: parseShareHash(secrets.hashes.view_hash) as Buffer,
+          ownerHash: parseShareHash(secrets.hashes.owner_hash) as Buffer,
+          schema: 3,
+          createdIpHash: "ip-hash",
+        },
+        now,
+      ),
+    ).toBe(true);
+    expect(sweep(true, now + 10 * GRACE)).toMatchObject({
+      sharesNotStored: 1,
+      staleLinks: 0,
+      unlinkedAssets: 0,
+    });
+    expect(links()).toMatchObject([{ share_id: next, hash: image.hex }]);
+    expect(existsSync(fileOf(image.hex))).toBe(true);
   });
 });
