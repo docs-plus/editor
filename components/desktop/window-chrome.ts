@@ -21,6 +21,7 @@ import type {
   MenuPageWidth,
   MenuState,
 } from "@/desktop/shared/menu-intents";
+import type { SendCopyKind } from "@/lib/platform/send-copy";
 import {
   choosePageKnob,
   choosePageWidth,
@@ -83,6 +84,10 @@ export interface ShellIntents {
   toggleSidebar(): void;
   /** File › Version History… for the document on screen (P4.8). */
   versionHistory?(): void;
+  /** File › Send a Copy ▸ for the document on screen (P2.8+). */
+  sendCopy?(kind: SendCopyKind): void;
+  /** File › Print… (E6): the document, once its images have loaded. */
+  print?(): void;
   /** Document › Reset Playground… (OB1): asks first. */
   resetPlayground?(): void;
   /** File › New from Template…, Manage Templates… (TM1). */
@@ -218,6 +223,16 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
     case "reading.toggle":
       setReadingMode(!isReadingMode());
       break;
+    case "doc.print":
+      shell.print?.();
+      break;
+    case "sendCopy.md":
+    case "sendCopy.html":
+    case "sendCopy.tinydoc":
+    case "sendCopy.copyMarkdown":
+    case "sendCopy.share":
+      shell.sendCopy?.(intent.slice("sendCopy.".length) as SendCopyKind);
+      break;
     case "playground.reset":
       shell.resetPlayground?.();
       break;
@@ -242,6 +257,8 @@ export interface ShellMenuState {
   sidebar: boolean;
   /** File › Import… works in this window. */
   canImport?: boolean;
+  /** File › Send a Copy ▸ works in this window. */
+  canExport?: boolean;
   /** The window shows the Playground (Document › Reset Playground…). */
   playground?: boolean;
   /** Document › Save as Template… applies (TM1). */
@@ -257,6 +274,7 @@ export function menuStateOf(shell: ShellMenuState): MenuState {
     hasSidebar: true,
     sidebar: shell.sidebar,
     canImport: shell.canImport === true,
+    canExport: shell.canExport === true,
     playground: shell.playground === true,
     canSaveTemplate: shell.canSaveTemplate === true,
     outline: readChoice(OUTLINE_OPEN_CHOICE).last,

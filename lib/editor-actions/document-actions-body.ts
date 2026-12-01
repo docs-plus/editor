@@ -27,7 +27,7 @@ import {
   PrinterIcon,
 } from "@/lib/icons";
 import { revealLinkedFrom } from "@/lib/linked-from-events";
-import { printWithImages } from "@/lib/print-images";
+import { printWhenClosed } from "@/lib/print-images";
 import { closingSurface, whenGone } from "@/lib/when-gone";
 
 /*
@@ -168,11 +168,10 @@ function download(kind: "tinydoc" | "md"): DocumentActionBody {
 }
 
 /**
- * The browser's own ⌘P (or Ctrl+P), so the web advertises it. The desktop
- * app binds it in its File menu (P2.9a); until then it shows none.
+ * ⌘P (or Ctrl+P): the page's own print key on the web (`lib/print-key.ts`),
+ * and File › Print… in the desktop app's menu.
  */
-const PRINT_SHORTCUT =
-  process.env.NEXT_PUBLIC_APP_TARGET === "desktop" ? undefined : "Mod-p";
+const PRINT_SHORTCUT = "Mod-p";
 
 /**
  * Print… (E6): the OS print dialog, once the menu, sheet or palette that
@@ -186,9 +185,7 @@ const print: DocumentActionBody = {
   shortcut: PRINT_SHORTCUT,
   enabled: () => true,
   run() {
-    const closing =
-      closingSurface() ?? document.querySelector("[data-command-palette]");
-    void whenGone(closing).then(() => printWithImages());
+    void printWhenClosed();
     return true;
   },
 };

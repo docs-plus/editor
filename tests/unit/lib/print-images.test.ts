@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import {
   eagerImages,
   loadImagesForPrint,
+  printWhenClosed,
   printWithImages,
 } from "@/lib/print-images";
 import { watchPrintImages } from "@/lib/print-key";
@@ -106,6 +107,21 @@ describe("print loads every image first", () => {
       performance.now() + 150,
     );
     expect(settled).toBe(false);
+  });
+});
+
+describe("printWhenClosed (Print…, File › Print…)", () => {
+  it("prints with images once no surface is open", async () => {
+    const { decodeAll, pending } = editorWith(1);
+    let printed = 0;
+    window.print = () => {
+      printed += 1;
+    };
+    const done = printWhenClosed();
+    await until(() => pending() > 0);
+    decodeAll();
+    await done;
+    expect(printed).toBe(1);
   });
 });
 

@@ -73,7 +73,11 @@ import {
   VERSION_HISTORY_EVENT,
 } from "@/lib/platform/doc-versions";
 import type { LibraryIndex } from "@/lib/platform/document-index";
-import { SEND_COPY_EVENT, type SendCopyDetail } from "@/lib/platform/send-copy";
+import {
+  requestSendCopy,
+  SEND_COPY_EVENT,
+  type SendCopyDetail,
+} from "@/lib/platform/send-copy";
 import { subscribeDocWidths } from "@/lib/prefs/doc-width";
 import { subscribePrefs } from "@/lib/prefs/store-web";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
@@ -1326,6 +1330,8 @@ function useNativeMenu(
     openLink(): void;
     toggleSidebar(): void;
     versionHistory(): void;
+    /** File › Send a Copy ▸ works here (the window has file actions). */
+    canExport: boolean;
   },
 ): void {
   const latest = useRef(shell);
@@ -1341,6 +1347,14 @@ function useNativeMenu(
         openLink: () => latest.current.openLink(),
         toggleSidebar: () => latest.current.toggleSidebar(),
         versionHistory: () => latest.current.versionHistory(),
+        // The same path as ⋯ › Send a Copy ▸: the shell's listener acts
+        // on the document on screen.
+        sendCopy: (kind) => requestSendCopy(kind),
+        // As ⋯ › Print… runs it: once any open surface has gone.
+        print: () =>
+          void import("@/lib/print-images").then(({ printWhenClosed }) =>
+            printWhenClosed(),
+          ),
         resetPlayground: () => latest.current.resetPlayground(),
         newFromTemplate: () => latest.current.newFromTemplate(),
         manageTemplates: () => latest.current.manageTemplates(),
@@ -1349,8 +1363,14 @@ function useNativeMenu(
     );
   }, [chrome]);
 
-  const { hasDoc, sidebarShown, canImport, playground, canSaveTemplate } =
-    shell;
+  const {
+    hasDoc,
+    sidebarShown,
+    canImport,
+    canExport,
+    playground,
+    canSaveTemplate,
+  } = shell;
   useEffect(() => {
     if (!chrome) return;
     let sent = "";
@@ -1359,6 +1379,7 @@ function useNativeMenu(
         hasDoc,
         sidebar: sidebarShown,
         canImport,
+        canExport,
         playground,
         canSaveTemplate,
       });
@@ -1384,7 +1405,15 @@ function useNativeMenu(
       offWidths();
       observer.disconnect();
     };
-  }, [chrome, hasDoc, sidebarShown, canImport, playground, canSaveTemplate]);
+  }, [
+    chrome,
+    hasDoc,
+    sidebarShown,
+    canImport,
+    canExport,
+    playground,
+    canSaveTemplate,
+  ]);
 
   useEffect(() => (chrome ? installWheelTextSize() : undefined), [chrome]);
   useEffect(
@@ -1505,6 +1534,7 @@ function ShellLayout({
     hasDoc: view.kind === "doc",
     sidebarShown: showSidebar,
     canImport: fileActions?.importFiles !== undefined,
+    canExport: fileActions?.exportDocument !== undefined,
     playground: showingPlayground,
     // Not on the Playground, a template or a document in the Trash (§3.6).
     canSaveTemplate:

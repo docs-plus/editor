@@ -358,6 +358,7 @@ const menuState: Guard<MenuState> = obj({
   readingMode: opt(bool),
   spellcheck: opt(bool),
   canImport: opt(bool),
+  canExport: opt(bool),
   playground: opt(bool),
   canSaveTemplate: opt(bool),
   pageWidth: opt(oneOf(MENU_PAGE_WIDTHS)),

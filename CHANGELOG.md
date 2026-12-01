@@ -9,6 +9,21 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: File › Send a Copy and Print
+
+#### Added
+
+- **File › Send a Copy ▸** (details spec §8.1, UX §2.4): Markdown…, Web
+  Page…, TinyDocy Document…, Copy as Markdown and, on macOS, Share…, the
+  same actions as the document's ⋯ › Send a Copy ▸, for the document on
+  screen. **File › Print…** on ⌘P / Ctrl+P (the HIG's key; UX §4.6 kept
+  it free) prints once every image has loaded. Both are disabled while
+  the window shows a list instead of a document; Send a Copy also needs
+  the window's file actions. ⋯ › Print… now shows ⌘P on desktop too.
+- **Tests:** the menu per OS (labels, order, accelerator, enablement),
+  the intents in the window, and the `electron` spec
+  `file-send-copy.spec.ts`.
+
 ### P2.10+: web Download includes images
 
 #### Added
