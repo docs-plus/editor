@@ -16,9 +16,11 @@ import type {
   JSONContent,
   TiptapEditorHTMLElement,
 } from "@tiptap/core";
-import { yUndoPluginKey } from "@tiptap/y-tiptap";
+import { ySyncPluginKey, yUndoPluginKey } from "@tiptap/y-tiptap";
+import type * as Y from "yjs";
 
 import { announce } from "@/lib/announce";
+import { bringBackComments } from "@/lib/comments/bring-back";
 
 import { dayLabel } from "./file-words";
 
@@ -66,7 +68,11 @@ export function waitForEditor(
   });
 }
 
-type UndoManagerLike = { undoStack: unknown[]; stopCapturing(): void };
+type UndoManagerLike = {
+  undoStack: unknown[];
+  stopCapturing(): void;
+  addToScope(type: Y.AbstractType<Y.YEvent<never>>): void;
+};
 
 function undoManagerOf(editor: Editor): UndoManagerLike | null {
   try {
@@ -84,21 +90,69 @@ function undoManagerOf(editor: Editor): UndoManagerLike | null {
  * Replaces the editor's content with `json` as one undo step: capture
  * stops before and after, so it never merges with typing around it.
  * Content that doesn't fit the schema throws instead of emptying the
- * document (`errorOnInvalidContent`).
+ * document (`errorOnInvalidContent`). `alsoInStep` runs after the text
+ * changed and inside the same step (bringing back deleted comments).
  */
-export function applyVersion(editor: Editor, json: JSONContent): boolean {
+export function applyVersion(
+  editor: Editor,
+  json: JSONContent,
+  alsoInStep?: () => void,
+): boolean {
   const manager = undoManagerOf(editor);
   manager?.stopCapturing();
   try {
-    return editor.commands.setContent(json, {
+    const applied = editor.commands.setContent(json, {
       emitUpdate: true,
       errorOnInvalidContent: true,
     });
+    if (applied) alsoInStep?.();
+    return applied;
   } catch {
     return false;
   } finally {
     manager?.stopCapturing();
   }
+}
+
+export const BRING_BACK_COPY = {
+  notAllowed:
+    "Comments can't be changed in this document, so only the text was restored.",
+  overCap:
+    "The deleted comments weren't brought back: this document would have more comments than it can hold.",
+} as const;
+
+/**
+ * "Also bring back deleted comments" (comments C8): the keys go back in
+ * the restore's own undo step, so ⌘Z and the pill's Undo take back the
+ * text and the comments together. Only where `canComment()` holds (the
+ * comments mount marks the pane) and within the caps; it only adds.
+ * Returns the step's work, or why it can't run.
+ */
+export function commentsStep(
+  editor: Editor,
+  missing: Map<string, unknown>,
+  onOverCap: () => void,
+): (() => void) | string {
+  const pane = editor.view.dom.closest(".document-editor-wrapper");
+  if (pane?.getAttribute("data-can-comment") !== "true")
+    return BRING_BACK_COPY.notAllowed;
+  const doc = (
+    ySyncPluginKey.getState(editor.state) as { doc?: Y.Doc } | undefined
+  )?.doc;
+  const manager = undoManagerOf(editor);
+  if (!doc || !manager) return BRING_BACK_COPY.notAllowed;
+  return () => {
+    const map = doc.getMap("comments");
+    // Tracked like the text: the sync plugin's origin, on a scope that
+    // includes the comments for this step (other comment writes carry
+    // their own origin, which the undo manager ignores).
+    manager.addToScope(map as unknown as Y.AbstractType<Y.YEvent<never>>);
+    const outcome: { result: string[] | "over_cap" } = { result: [] };
+    doc.transact(() => {
+      outcome.result = bringBackComments(map, missing);
+    }, ySyncPluginKey);
+    if (outcome.result === "over_cap") onOverCap();
+  };
 }
 
 export type RestoreRequest = {
@@ -115,6 +169,11 @@ export type RestoreRequest = {
    * stops the restore; it says why itself.
    */
   beforeApply?: () => Promise<boolean>;
+  /**
+   * Deleted comments to bring back with the text (C8), when the person
+   * ticked "Also bring back deleted comments".
+   */
+  comments?: Map<string, unknown> | null;
   /** Opens the document in this window (or finds it already shown). */
   open: (docId: string) => Promise<OpenOutcome>;
   /** The window still shows the document (the person hasn't moved on). */
@@ -164,7 +223,20 @@ export async function restoreVersion(
   }
   const manager = undoManagerOf(editor);
   const before = manager?.undoStack.length;
-  if (!applyVersion(editor, request.json)) {
+  let commentsNote: string | null = null;
+  const step = request.comments?.size
+    ? commentsStep(editor, request.comments, () => {
+        commentsNote = BRING_BACK_COPY.overCap;
+      })
+    : null;
+  if (typeof step === "string") commentsNote = step;
+  if (
+    !applyVersion(
+      editor,
+      request.json,
+      typeof step === "function" ? step : undefined,
+    )
+  ) {
     announce(
       "That version couldn't be restored: it doesn't fit this document.",
     );
@@ -177,14 +249,16 @@ export async function restoreVersion(
     return true;
   }
   // Undo reverts the restore only while it is still the last step.
-  const step = manager?.undoStack.at(-1);
-  announce(request.message ?? restoredMessage(request.title, request.date), {
+  const last = manager?.undoStack.at(-1);
+  const message =
+    request.message ?? restoredMessage(request.title, request.date);
+  announce(commentsNote ? `${message} ${commentsNote}` : message, {
     done: true,
     action: {
       label: "Undo",
       run: () => {
         if (editor.isDestroyed) return;
-        if (manager && manager.undoStack.at(-1) !== step) {
+        if (manager && manager.undoStack.at(-1) !== last) {
           announce(
             "The document changed after the restore. Use Edit › Undo to step back.",
           );

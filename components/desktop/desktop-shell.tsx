@@ -1140,8 +1140,9 @@ export function DesktopShell(props: DesktopShellProps) {
             docId={historyDialog.docId}
             title={historyDialog.title}
             beforeSave={() => session.flush()}
+            commentsNow={(docId) => commentsNow(session, docId)}
             onClose={() => setHistoryDialog(null)}
-            onRestore={(version, json) => {
+            onRestore={(version, json, comments) => {
               const { docId, title } = historyDialog;
               acted.current = true;
               void import("./restore-version").then(({ restoreVersion }) =>
@@ -1150,6 +1151,7 @@ export function DesktopShell(props: DesktopShellProps) {
                   title,
                   date: "",
                   json,
+                  comments,
                   message: history.restoredVersionMessage(title, version),
                   open: openDocument,
                   isCurrent: () => shownDoc.current === docId,
@@ -1173,6 +1175,44 @@ export function DesktopShell(props: DesktopShellProps) {
       </LibraryProvider>
     </DocSessionProvider>
   );
+}
+
+/**
+ * The document's comments as they are now, for Version History's "Also
+ * bring back deleted comments" (C8): read from this window's open copy
+ * (opened briefly if it isn't on screen), or null when it can't be.
+ */
+async function commentsNow(
+  session: DocSession,
+  docId: string,
+): Promise<Map<string, unknown> | null> {
+  const handle = session.open(docId);
+  try {
+    const ready = await new Promise<boolean>((resolve) => {
+      const check = () => {
+        const state = handle.getState();
+        if (state.error) resolve(false);
+        else if (state.ready) resolve(true);
+        else return false;
+        return true;
+      };
+      if (check()) return;
+      const off = handle.subscribe(() => {
+        if (check()) off();
+      });
+      setTimeout(() => {
+        off();
+        resolve(false);
+      }, 10_000);
+    });
+    if (!ready) return null;
+    const { doc } = handle;
+    return doc.share.has("comments")
+      ? new Map(doc.getMap("comments").entries())
+      : new Map();
+  } finally {
+    handle.release();
+  }
 }
 
 /** The window's title: the document's, or the list's. */
