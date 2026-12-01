@@ -6,13 +6,17 @@ import * as Y from "yjs";
 
 import { buildDocumentEditorExtensions } from "@/components/document-editor/document-editor-config";
 import { createStoreImages } from "@/components/document-editor/store-images";
+import { readZipEntries } from "@/lib/archive/zip";
 import {
   documentFile,
-  downloadImages,
+  documentFileWithImages,
+  downloadedMessage,
   imageRefs,
+  MAX_DOWNLOAD_BYTES,
+  measureImages,
   newLineage,
+  tooLargeMessage,
 } from "@/lib/document-download";
-import { imageDataUrl } from "@/lib/export/export-images";
 import { yDocToJSON } from "@/lib/headless/headless-schema";
 import { convertImportFile } from "@/lib/import/single-file";
 import { MemoryBlobStore } from "@/lib/platform/memory-blob-store";
@@ -159,12 +163,15 @@ describe("newLineage", () => {
 /**
  * P2.10+: a web library document's images travel with its Download. The
  * `.tinydoc` carries them as `TINYDOC2` assets (the desktop import stores
- * the same bytes); the `.md` carries each as a data URL. A ref the store
- * lacks is counted missing and kept.
+ * the same bytes); Markdown becomes a `.zip` with `<name>.md` and
+ * `<name>-images/`. A ref the store lacks is counted missing and kept; the
+ * total is capped at 64 MiB, measured before anything is kept.
  */
 describe("Download with images (P2.10+)", () => {
-  async function libraryEditor() {
-    const store = new MemoryBlobStore();
+  async function libraryEditor(
+    over: { codeRef?: boolean; store?: MemoryBlobStore } = {},
+  ) {
+    const store = over.store ?? new MemoryBlobStore();
     const png = buildPng([pngChunk("tEXt", ascii("k\0web"))]);
     const { hex } = await store.put("lib-doc", png, "image/png");
     ydoc = new Y.Doc();
@@ -193,31 +200,53 @@ describe("Download with images (P2.10+)", () => {
         },
         { type: "image", attrs: { src: `asset:sha256-${hex}`, alt: "map" } },
         { type: "image", attrs: { src: `asset:sha256-${gone}`, alt: "" } },
+        ...(over.codeRef
+          ? [
+              {
+                type: "paragraph",
+                content: [
+                  {
+                    type: "text",
+                    text: `asset:sha256-${hex}`,
+                    marks: [{ type: "inlineCode" }],
+                  },
+                ],
+              },
+            ]
+          : []),
       ],
     });
     return { editor, store, png, hex, gone };
   }
 
-  it("finds the store through the media kit and reads each image once", async () => {
+  const scopeOf = (store: MemoryBlobStore) => ({ store, docId: "lib-doc" });
+
+  async function unzip(blob: Blob) {
+    const out = new Map<string, Uint8Array>();
+    for await (const entry of readZipEntries(blob))
+      out.set(entry.path, entry.data);
+    return out;
+  }
+
+  it("finds the store through the media kit, and measures before keeping", async () => {
     const { editor: target, png, hex, gone, store } = await libraryEditor();
     expect(imageRefs(target)).toEqual([hex, gone]);
-    const images = await downloadImages(imageRefs(target), {
-      store,
-      docId: "lib-doc",
-    });
-    expect(images.missing).toBe(1);
-    expect(images.found.map((image) => image.hex)).toEqual([hex]);
-    expect(images.found[0].bytes).toEqual(png);
+    expect(await measureImages(imageRefs(target), scopeOf(store))).toBe(
+      png.byteLength,
+    );
   });
 
   it("the .tinydoc carries the bytes, and the desktop import stores them unchanged", async () => {
     const { editor: target, png, hex, store } = await libraryEditor();
-    const { found } = await downloadImages(imageRefs(target), {
-      store,
-      docId: "lib-doc",
-    });
-    const file = documentFile(target, "tinydoc", found);
-    if (!file) throw new Error("no file");
+    const made = await documentFileWithImages(
+      target,
+      "tinydoc",
+      imageRefs(target),
+      scopeOf(store),
+    );
+    if (!made || !("file" in made)) throw new Error("no file");
+    expect(made.missing).toBe(1);
+    const { file } = made;
     const decoded = decodeTinydoc(await bytesOf(file.blob));
     if (!decoded.ok) throw new Error(decoded.error);
     const read = await readTinydocAssets(decoded.file);
@@ -255,18 +284,81 @@ describe("Download with images (P2.10+)", () => {
     }
   });
 
-  it("the .md inlines each image as a data URL and keeps a missing ref", async () => {
-    const { editor: target, png, hex, gone, store } = await libraryEditor();
-    const { found } = await downloadImages(imageRefs(target), {
+  it("Markdown is a .zip with <name>.md and <name>-images/, as on desktop", async () => {
+    const {
+      editor: target,
+      png,
+      hex,
+      gone,
       store,
-      docId: "lib-doc",
+    } = await libraryEditor({
+      codeRef: true,
     });
-    const file = documentFile(target, "md", found);
-    if (!file) throw new Error("no file");
-    const markdown = await file.blob.text();
-    expect(markdown).toContain(`![map](${imageDataUrl(png, "image/png")})`);
-    expect(markdown).not.toContain(`asset:sha256-${hex}`);
+    const made = await documentFileWithImages(
+      target,
+      "md",
+      imageRefs(target),
+      scopeOf(store),
+    );
+    if (!made || !("file" in made)) throw new Error("no file");
+    expect(made.file.name).toBe("Trip.zip");
+    expect(made.missing).toBe(1);
+    const entries = await unzip(made.file.blob);
+    const image = `Trip-images/1-${hex.slice(0, 8)}.png`;
+    expect([...entries.keys()].sort()).toEqual([image, "Trip.md"]);
+    expect(entries.get(image)).toEqual(png);
+    const markdown = new TextDecoder().decode(entries.get("Trip.md"));
+    expect(markdown).toContain(`![map](${image})`);
+    expect(markdown).not.toContain("data:");
+    // A missing image keeps its ref; a ref quoted in code is left as written.
     expect(markdown).toContain(`asset:sha256-${gone}`);
+    expect(markdown).toContain(`\`asset:sha256-${hex}\``);
+  });
+
+  it("over 64 MiB with its images: refused with the size, nothing kept", async () => {
+    const store = new MemoryBlobStore();
+    const { editor: target, hex } = await libraryEditor({ store });
+    const real = store.get.bind(store);
+    // The store reports a 70 MiB image (a sparse Blob: nothing allocated).
+    store.get = async (digest) =>
+      digest === hex
+        ? new Blob([new Uint8Array(70 * 1024 * 1024)])
+        : real(digest);
+    for (const kind of ["tinydoc", "md"] as const) {
+      const made = await documentFileWithImages(
+        target,
+        kind,
+        imageRefs(target),
+        scopeOf(store),
+      );
+      if (!made || !("tooLarge" in made)) throw new Error("not refused");
+      expect(made.tooLarge.limit).toBe(MAX_DOWNLOAD_BYTES);
+      expect(made.tooLarge.bytes).toBeGreaterThan(70 * 1024 * 1024);
+    }
+    expect(
+      tooLargeMessage("Trip", { bytes: 86_402_253, limit: MAX_DOWNLOAD_BYTES }),
+    ).toBe(
+      "“Trip” is too large to download with its images: 82.4 MB, 18.4 MB over the 64 MB limit. Remove some images and try again.",
+    );
+  });
+
+  it("with every image missing, Markdown stays a plain .md", async () => {
+    const store = new MemoryBlobStore();
+    const { editor: target, hex } = await libraryEditor({ store });
+    store.get = async () => null;
+    const made = await documentFileWithImages(
+      target,
+      "md",
+      imageRefs(target),
+      scopeOf(store),
+    );
+    if (!made || !("file" in made)) throw new Error("no file");
+    expect(made.file.name).toBe("Trip.md");
+    expect(made.missing).toBe(2);
+    expect(await made.file.blob.text()).toContain(`asset:sha256-${hex}`);
+    expect(downloadedMessage("Trip.md", 2)).toBe(
+      "Downloaded “Trip.md”. 2 images couldn't be found and aren't in the copy.",
+    );
   });
 
   it("the sandbox (no store) downloads at once, with no assets", async () => {

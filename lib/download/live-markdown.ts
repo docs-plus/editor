@@ -1,5 +1,6 @@
 import type { AnyExtension, Editor, JSONContent } from "@tiptap/core";
 import type { MarkdownManager } from "@tiptap/markdown";
+import type { Node as PMNode } from "@tiptap/pm/model";
 
 import {
   escapeHighlightSyntax,
@@ -77,10 +78,12 @@ function exportManager(editor: Editor): MarkdownManager | null {
 export function liveMarkdown(
   editor: Editor,
   meta: MarkdownExportMeta = { tags: [] },
+  /** Another reading of the document (a Download's rewritten images). */
+  doc: PMNode = editor.state.doc,
 ): string | null {
   const manager = exportManager(editor);
   if (!manager) return null;
-  return markdownFile(editor.state.doc, meta, (json: JSONContent) =>
+  return markdownFile(doc, meta, (json: JSONContent) =>
     manager.serialize(json),
   );
 }

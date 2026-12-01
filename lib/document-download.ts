@@ -1,4 +1,4 @@
-import type { Editor } from "@tiptap/core";
+import type { Editor, JSONContent } from "@tiptap/core";
 import * as Y from "yjs";
 
 import { announce } from "@/lib/announce";
@@ -8,9 +8,14 @@ import type { AssetMime } from "@/lib/assets/limits";
 import { checkImageBytes } from "@/lib/assets/sniff";
 import { DOC_SCHEMA } from "@/lib/doc-migrations";
 import { liveMarkdown } from "@/lib/download/live-markdown";
-import { imageDataUrl } from "@/lib/export/export-images";
+import {
+  exportImageFileName,
+  imageFolderName,
+  relativeImageLink,
+} from "@/lib/export/export-images";
 import { fileName } from "@/lib/filenames";
 import { documentTitle } from "@/lib/headless/document-text";
+import { t } from "@/lib/i18n/t-core";
 import { encodeTinydoc, type TinydocAssetInput } from "@/lib/tinydoc/format";
 
 /*
@@ -67,7 +72,6 @@ function assetScope(editor: Editor): AssetScope | null {
  * chunk sharing a module with it splits the editor group.
  */
 const ASSET_SRC = /^asset:sha256-([0-9a-f]{64})$/;
-const ASSET_REF_IN_TEXT = /asset:sha256-([0-9a-f]{64})(?![A-Za-z0-9_-])/g;
 
 /** Each digest an image of the open document refers to, once, in order. */
 export function imageRefs(editor: Editor): string[] {
@@ -80,31 +84,41 @@ export function imageRefs(editor: Editor): string[] {
   return [...seen];
 }
 
-export type DownloadImages = {
-  found: TinydocAssetInput[];
-  /** Refs the store no longer has: left as they are (missing). */
-  missing: number;
-};
+/**
+ * A Download with its images is at most this (the document plus every
+ * image): the import cap, so every Download can be imported again.
+ */
+export const MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024;
+
+export type TooLarge = { bytes: number; limit: number };
 
 /**
- * The images `refs` names, in that order, read from the store and checked
- * (type and digest) as an import will check them.
+ * First pass: each image's size, read one at a time and dropped at once,
+ * so the total is known before anything is kept. A missing image counts 0.
  */
-export async function downloadImages(
+export async function measureImages(
   refs: readonly string[],
   scope: AssetScope,
-): Promise<DownloadImages> {
-  const found: TinydocAssetInput[] = [];
-  let missing = 0;
+): Promise<number> {
+  let bytes = 0;
   for (const hexId of refs) {
     const blob = await scope.store.get(hexId).catch(() => null);
-    const bytes = blob ? new Uint8Array(await blob.arrayBuffer()) : null;
-    const check = bytes ? checkImageBytes(bytes) : null;
-    if (bytes && check?.ok && (await sha256Hex(bytes)) === hexId)
-      found.push({ hex: hexId, mime: check.mime, bytes });
-    else missing += 1;
+    bytes += blob?.size ?? 0;
   }
-  return { found, missing };
+  return bytes;
+}
+
+/** One image, read now and checked (type and digest) as an import will. */
+async function readImage(
+  scope: AssetScope,
+  hexId: string,
+): Promise<TinydocAssetInput | null> {
+  const blob = await scope.store.get(hexId).catch(() => null);
+  if (!blob) return null;
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const check = checkImageBytes(bytes);
+  if (!check.ok || (await sha256Hex(bytes)) !== hexId) return null;
+  return { hex: hexId, mime: check.mime, bytes };
 }
 
 const hex = (bytes: Uint8Array) =>
@@ -125,54 +139,156 @@ export function newLineage(): string {
 
 /**
  * The file for `kind`, named from the title by the shared filename rule
- * (`lib/filenames.ts`). The `.tinydoc` is the shared `TINYDOC2` codec
- * (`lib/tinydoc/format.ts`, seam S8) around the whole Yjs state, with a
- * new lineage (the sandbox has none; an import is a copy, web library
- * §5.2), and `images` as its assets. The `.md` is P2.8a's Markdown export
- * with its front matter, each image a data URL.
+ * (`lib/filenames.ts`), without stored images (the sandbox's inline images
+ * are in the document itself). The `.tinydoc` is the shared `TINYDOC2`
+ * codec (`lib/tinydoc/format.ts`, seam S8) around the whole Yjs state,
+ * with a new lineage (the sandbox has none; an import is a copy, web
+ * library §5.2). The `.md` is P2.8a's Markdown export with front matter.
  */
 export function documentFile(
   editor: Editor,
   kind: DownloadKind,
-  images: readonly TinydocAssetInput[] = [],
 ): DocumentFile | null {
   const name = fileName(documentTitle(editor.state.doc), { extension: kind });
   if (kind === "md") {
     const markdown = liveMarkdown(editor);
-    if (markdown === null) return null;
-    const urls = new Map(
-      images.map((image) => [
-        image.hex,
-        imageDataUrl(image.bytes, image.mime as AssetMime),
-      ]),
-    );
-    const inline =
-      urls.size === 0
-        ? markdown
-        : markdown.replace(
-            ASSET_REF_IN_TEXT,
-            (ref, digest: string) => urls.get(digest) ?? ref,
-          );
-    return {
-      name,
-      blob: new Blob([inline], { type: "text/markdown;charset=utf-8" }),
-    };
+    return markdown === null ? null : markdownFile(name, markdown);
   }
   const ydoc = boundDoc(editor);
-  if (!ydoc) return null;
+  return ydoc ? tinydocFile(name, ydoc, []) : null;
+}
+
+function markdownFile(name: string, markdown: string): DocumentFile {
+  return {
+    name,
+    blob: new Blob([markdown], { type: "text/markdown;charset=utf-8" }),
+  };
+}
+
+function tinydocFile(
+  name: string,
+  ydoc: Y.Doc,
+  assets: readonly TinydocAssetInput[],
+): DocumentFile {
   const bytes = encodeTinydoc({
     lineage: newLineage(),
     state: Y.encodeStateAsUpdate(ydoc),
     schema: DOC_SCHEMA,
     // As the desktop export writes it.
     savedAt: Date.now(),
-    assets: images,
+    assets,
   });
   return {
     name,
     blob: new Blob([bytes as Uint8Array<ArrayBuffer>], {
       type: "application/octet-stream",
     }),
+  };
+}
+
+/** The document with each image in `links` pointing at its new address. */
+function withImageLinks(editor: Editor, links: ReadonlyMap<string, string>) {
+  const visit = (node: JSONContent): JSONContent => {
+    let next = node;
+    if (node.type === "image") {
+      const digest = ASSET_SRC.exec(String(node.attrs?.src ?? ""))?.[1];
+      const link = digest ? links.get(digest) : undefined;
+      if (link) next = { ...node, attrs: { ...node.attrs, src: link } };
+    }
+    return next.content ? { ...next, content: next.content.map(visit) } : next;
+  };
+  return editor.schema.nodeFromJSON(
+    visit(editor.state.doc.toJSON() as JSONContent),
+  );
+}
+
+export type ImagesDownload =
+  | { file: DocumentFile; missing: number }
+  | { tooLarge: TooLarge };
+
+/**
+ * A web library document's Download with its stored images (P2.10+). The
+ * total is measured first ({@link measureImages}); over
+ * {@link MAX_DOWNLOAD_BYTES} nothing is kept and the size comes back.
+ * Then the images are read one at a time:
+ * - `.tinydoc`: each becomes a `TINYDOC2` asset;
+ * - `.md`: a `.zip` holding `<name>.md` and `<name>-images/<n>-<hex8>.<ext>`
+ *   (the desktop export's layout), each image streamed into the archive as
+ *   it is read; the `.md`'s links are set on the document, never by
+ *   rewriting its text, so a ref quoted in code stays as written. With no
+ *   image found, a plain `.md` (its refs kept, shown as missing).
+ */
+export async function documentFileWithImages(
+  editor: Editor,
+  kind: DownloadKind,
+  refs: readonly string[],
+  scope: AssetScope,
+): Promise<ImagesDownload | null> {
+  const title = documentTitle(editor.state.doc);
+  const ydoc = boundDoc(editor);
+  const markdown = kind === "md" ? liveMarkdown(editor) : null;
+  if (kind === "md" ? markdown === null : !ydoc) return null;
+  const own =
+    kind === "md"
+      ? new TextEncoder().encode(markdown ?? "").byteLength
+      : Y.encodeStateAsUpdate(ydoc as Y.Doc).byteLength;
+  const bytes = own + (await measureImages(refs, scope));
+  if (bytes > MAX_DOWNLOAD_BYTES)
+    return { tooLarge: { bytes, limit: MAX_DOWNLOAD_BYTES } };
+  let missing = 0;
+  if (kind === "tinydoc") {
+    const assets: TinydocAssetInput[] = [];
+    for (const hexId of refs) {
+      const image = await readImage(scope, hexId);
+      if (image) assets.push(image);
+      else missing += 1;
+    }
+    const name = fileName(title, { extension: "tinydoc" });
+    return { file: tinydocFile(name, ydoc as Y.Doc, assets), missing };
+  }
+  const mdName = fileName(title, { extension: "md" });
+  const folder = imageFolderName(mdName);
+  const { createZipWriter, memorySink } = await import("@/lib/archive/zip");
+  const sink = memorySink();
+  const zip = await createZipWriter(sink);
+  const links = new Map<string, string>();
+  try {
+    for (const hexId of refs) {
+      const image = await readImage(scope, hexId);
+      if (!image) {
+        missing += 1;
+        continue;
+      }
+      const file = exportImageFileName(
+        links.size + 1,
+        image.hex,
+        image.mime as AssetMime,
+      );
+      // Images are compressed already.
+      await zip.add(`${folder}/${file}`, image.bytes, { compress: false });
+      links.set(hexId, relativeImageLink(folder, file));
+    }
+    if (links.size === 0) {
+      await zip.abort();
+      return { file: markdownFile(mdName, markdown ?? ""), missing };
+    }
+    const linked = liveMarkdown(
+      editor,
+      { tags: [] },
+      withImageLinks(editor, links),
+    );
+    await zip.add(mdName, new TextEncoder().encode(linked ?? ""));
+    await zip.finish();
+  } catch (error) {
+    await zip.abort().catch(() => undefined);
+    throw error;
+  }
+  return {
+    file: {
+      name: fileName(title, { extension: "zip" }),
+      blob: new Blob(sink.chunks as BlobPart[], { type: "application/zip" }),
+    },
+    missing,
   };
 }
 
@@ -193,16 +309,46 @@ function save(file: DocumentFile): void {
 
 const FAILED = "Couldn’t make the file. Try again.";
 
+/** "82.4 MB": megabytes with one decimal, as the pill shows sizes. */
+function megabytesOf(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, "")} MB`;
+}
+
+/** The pill after a Download; it names images the store no longer has. */
+export function downloadedMessage(name: string, missing: number): string {
+  const done = t("menus.download.done", "Downloaded “{name}”.", { name });
+  if (missing === 0) return done;
+  const note =
+    missing === 1
+      ? t(
+          "menus.download.missingOne",
+          "One image couldn't be found and isn't in the copy.",
+        )
+      : t(
+          "menus.download.missingMany",
+          "{count} images couldn't be found and aren't in the copy.",
+          { count: missing },
+        );
+  return `${done} ${note}`;
+}
+
+/** The pill when a Download would be over the cap with its images. */
+export function tooLargeMessage(title: string, size: TooLarge): string {
+  return t(
+    "menus.download.tooLarge",
+    "“{title}” is too large to download with its images: {size}, {over} over the {limit} limit. Remove some images and try again.",
+    {
+      title: title || "Untitled",
+      size: megabytesOf(size.bytes),
+      over: megabytesOf(size.bytes - size.limit),
+      limit: megabytesOf(size.limit),
+    },
+  );
+}
+
 function saved(file: DocumentFile, missing: number): void {
   save(file);
-  announce(
-    missing === 0
-      ? `Downloaded “${file.name}”.`
-      : missing === 1
-        ? `Downloaded “${file.name}”. One image couldn't be found and isn't in the copy.`
-        : `Downloaded “${file.name}”. ${missing} images couldn't be found and aren't in the copy.`,
-    { done: true },
-  );
+  announce(downloadedMessage(file.name, missing), { done: true });
 }
 
 function failed(editor: Editor, kind: DownloadKind): false {
@@ -222,11 +368,14 @@ export function downloadDocument(editor: Editor, kind: DownloadKind): boolean {
   const scope = assetScope(editor);
   const refs = scope ? imageRefs(editor) : [];
   if (scope && refs.length > 0) {
-    void downloadImages(refs, scope)
-      .then(({ found, missing }) => {
-        const file = documentFile(editor, kind, found);
-        if (!file) throw new Error("No file");
-        saved(file, missing);
+    void documentFileWithImages(editor, kind, refs, scope)
+      .then((made) => {
+        if (!made) throw new Error("No file");
+        if ("tooLarge" in made)
+          announce(
+            tooLargeMessage(documentTitle(editor.state.doc), made.tooLarge),
+          );
+        else saved(made.file, made.missing);
       })
       .catch(() => failed(editor, kind));
     return true;

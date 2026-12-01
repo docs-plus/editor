@@ -338,6 +338,10 @@ describe("editor chunk boundary (P2.12)", () => {
       "lib/headless/document-text.ts",
       "lib/headless/front-matter.ts",
       "lib/headless/markdown-render.ts",
+      // The pills' messages (P2.10+), as Find and Word count read them:
+      // the eager lookup the editor chunk already holds.
+      "lib/i18n/dir.ts",
+      "lib/i18n/t-core.ts",
       // Dependency-free: tells a document link to drop (LK5).
       "lib/links/scheme.ts",
       "lib/links/slugs.ts",
