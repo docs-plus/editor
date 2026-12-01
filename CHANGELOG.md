@@ -9,6 +9,30 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop IM2: folders, zips and Obsidian vaults
+
+#### Added
+
+- **Import a folder, a zip or an Obsidian vault on desktop** (onboarding
+  design §4.3–§4.7, PR IM2). macOS's Import… takes folders too; Windows
+  and Linux get File › Import folder….
+  - Everything lands in a new folder named after the source, with its
+    structure. Folders deeper than the library allows merge into their
+    parent, and the report says so. `![[attachments]]` are found by name
+    inside the import only.
+  - **Folders** are walked in main with `lstat`: links are never
+    followed, and dot folders (`.obsidian/`, `.trash/`, `.git/`) and
+    system litter are skipped. Walk depth is at most 32 levels, and over
+    10,000 files the import is refused with the count.
+  - **Zips** cross to the renderer as one buffer (1 GiB at most; main
+    never unzips) and are read with the shared hostile zip reader
+    (`lib/archive/`, W7). All limits are checked before anything
+    inflates: entries, declared sizes, the ratio (an entry over 1 MiB
+    above 200× is refused), overlaps and unsafe names. Each document
+    inflates only when it is imported. A zip inside the zip is skipped.
+  - An export pair (`a.md` beside `a.tinydoc`) imports once. A vault's
+    documents are recorded as `obsidian` in `import_sources`.
+
 ### Desktop IM3: Word `.docx` import
 
 #### Added
