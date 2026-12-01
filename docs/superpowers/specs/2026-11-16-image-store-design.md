@@ -330,13 +330,15 @@ Cross-user dedupe that the client can observe lets an attacker test whether a kn
 
 | Env | Default | Notes |
 |---|---|---|
-| `HOCUS_ASSETS` | `on` | `on` \| `readonly` (GET only) \| `off`. Reported in `/api/info.features`, so installed apps hide image upload on live documents. |
+| `HOCUS_ASSETS` | `off` | `on` \| `readonly` (GET only) \| `off`. Lands dark like the rest of P4 (owner decision, #335): off until the operator turns it on, and only after the asset sweep (§4.6) is deployed. Reported in `/api/info.features`, so installed apps hide image upload on live documents. |
 | `MAX_ASSET_BYTES` | 2,097,152 | One asset |
-| `MAX_SHARE_ASSET_BYTES` | 26,214,400 (25 MiB) | **Owner question Q2** |
+| `MAX_SHARE_ASSET_BYTES` | 26,214,400 (25 MiB) | Owner question Q2: kept at this default as an env setting (#335). |
 | `MAX_SHARE_ASSETS` | 300 | Per share |
-| `MAX_ASSET_STORE_BYTES` | 10 GiB | Global. **Owner question Q1** (free disk). New uploads are then refused with `asset_store_full`. |
+| `MAX_ASSET_STORE_BYTES` | 10 GiB | Global. Owner question Q1 (free disk): kept at this default as an env setting (#335). New uploads are then refused with `asset_store_full`. |
 | `ASSET_UPLOAD_BYTES_PER_IP_HOUR` | 200 MiB | Per /64 |
+| `ASSET_UPLOADS_PER_IP_AT_ONCE` | 4 | Uploads one address runs at once (the desktop sends 2) |
 | `ASSET_GETS_PER_IP_MINUTE` | 600 | Separate from the WS throttle. **Asset traffic never feeds Hocuspocus Throttle bans** (K4). |
+| `ASSET_DOWNLOAD_BYTES_PER_IP_HOUR` | 1 GiB | Per /64 |
 | `ASSET_UNREFERENCED_GRACE_HOURS` | 24 | Sweep (§4.6) |
 
 `/api/info` gains `maxAssetBytes`, `maxShareAssetBytes`, `maxShareAssets` and `assetTypes`, so the client can pre-check before it shares.

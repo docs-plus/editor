@@ -33,8 +33,14 @@ since the previous tag.
     token, an unknown share and an unlinked hash answer the same 404;
     every upload sends its full body and is charged in full.
   - Limits: 2 MiB per asset, 25 MiB and 300 assets per share, a 10 GiB
-    store, 200 MiB of uploads per address an hour and 600 downloads per
-    address a minute, apart from the WebSocket limits.
+    store; per address 200 MiB of uploads an hour, 4 uploads at once,
+    600 downloads a minute and 1 GiB of downloads an hour, apart from the
+    WebSocket limits.
+  - An upload is linked in one immediate transaction that re-checks the
+    share (stopped, reset or view-only meanwhile: 410 or 403) and the
+    quotas, and only then puts the file in place, so every file on disk
+    has its row. Writes are async; the folder is fsynced after the
+    rename; `tmp/` is cleared at start.
   - Links end with their share; a reset link keeps them.
   - `/api/info` reports `features.assets` and the limits while on.
 - **Wire contract** `lib/sharing/share-assets-contract.ts` for the
@@ -44,7 +50,9 @@ since the previous tag.
   image sniffer, the config, and a real Hocus process delivering
   `asset_available` to a provider and not relaying a client's own.
 
-**Deploy:** none while `HOCUS_ASSETS` is unset. Before turning it on:
+**Deploy:** none while `HOCUS_ASSETS` is unset. **Do not turn
+`HOCUS_ASSETS=on` until the asset sweep (`feat/p4-4d-1b-asset-sweep`)
+lands:** without it the store total only grows. Before turning it on:
 route `ws.tiny.docs.plus/api/shares/*` (PUT included) to Hocus in
 Traefik, make sure `dirname(DB_PATH)/assets` is on a disk with room for
 `MAX_ASSET_STORE_BYTES`, and back the folder up with `db.sqlite`
