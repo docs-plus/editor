@@ -19,8 +19,8 @@ name: Nightly
 #                  test (web library §2.5, W-D3) at 50,000 runs, seeded
 #                  from the run id; a failure prints the seed to replay
 #   library-soak  three tabs on one web library document for 30 minutes
-#                  (random typing, handoffs, reloads, kills; web library
-#                  §10, W12) on the library harness
+#                  (random typing, compactions, handoffs, reloads, kills;
+#                  web library §10, W12) on the library harness, 03:41 only
 #   library-firefox  the library harness specs on Gecko (W12), on the 03:41
 #                  run only; informational until it has a green week
 #   library-copy  "Copy to My documents" across two origins (sandbox on
@@ -532,6 +532,8 @@ jobs:
   # replay it with LIBRARY_SOAK_SEED.
   library-soak:
     name: Web library soak (3 tabs, 30 min)
+    # Once a night (the 03:41 run, or by hand), to spare runner capacity.
+    if: github.event_name != 'schedule' || github.event.schedule == '41 3 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
