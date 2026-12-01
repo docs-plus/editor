@@ -155,3 +155,48 @@
   color: var(--muted-foreground);
   font-size: 12px;
 }
+
+/* Phones (M26): one avatar and a count, a 44 px target, opening the People
+   sheet; its Go to buttons are 44 px too. */
+.presence-row--phone {
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+}
+
+.presence-sheet-title {
+  flex: 1;
+}
+
+.presence-sheet-done {
+  min-height: 44px;
+  padding-inline: 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.presence-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+.presence-sheet .presence-list {
+  max-height: none;
+}
+
+.presence-sheet .presence-person {
+  min-height: 44px;
+}
+
+.presence-sheet .presence-go {
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 12px;
+  font-size: 14px;
+}
