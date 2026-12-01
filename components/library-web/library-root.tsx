@@ -93,6 +93,7 @@ import {
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { isMac } from "@/lib/shortcuts";
 
+import { useBackupFolder } from "./backup-folder-ui";
 import {
   ExportPill,
   prefetchExport,
@@ -718,6 +719,8 @@ function Shell({
   // Backups (W7): the reminder pill and card, Export all and its pill.
   const reminder = useBackupReminder(library.db);
   const exporter = useExportAll(library.db, library.session, reminder.refresh);
+  // The backup folder (W8, Chromium only): mirrors on its own schedule.
+  const folder = useBackupFolder(library.db, reminder.refresh);
   useFirstRunNudge(
     library.db,
     snapshot.items.length,
@@ -837,7 +840,13 @@ function Shell({
             {open ? entryTitle(open) : place ? placeTitle(place, snapshot) : ""}
           </span>
           <BrowserChip
-            warning={storage.failing ? "Can’t save" : undefined}
+            warning={
+              storage.failing
+                ? "Can’t save"
+                : folder.status.kind === "needs_permission"
+                  ? "Reconnect backups"
+                  : undefined
+            }
             open={cardOpen}
             onOpenChange={setCardOpen}
             card={
@@ -858,6 +867,7 @@ function Shell({
                       }
                     : undefined
                 }
+                folder={folder}
                 reminder={
                   reminder.card
                     ? {

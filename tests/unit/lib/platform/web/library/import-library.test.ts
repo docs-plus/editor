@@ -205,6 +205,45 @@ describe("import a backup zip (library.json)", () => {
     expect(report.images).toBe(1);
   });
 
+  it("two files that differ only in case each restore their own document", async () => {
+    const { zip } = await backupZip();
+    const { readZipEntries } = await import("@/lib/archive/zip");
+    const entries = new Map<string, Uint8Array>();
+    for await (const entry of readZipEntries(zip))
+      entries.set(entry.path, entry.data);
+    const json = JSON.parse(
+      new TextDecoder().decode(entries.get("library.json")),
+    ) as { docs: { id: string; file: string }[] };
+    // doc-1 holds "Q4 plan"; doc-3 is empty. Their files now differ only
+    // in case, as `library.json` allows.
+    const renamed: Record<string, string> = {
+      "doc-1": "Documents/Notes.tinydoc",
+      "doc-3": "Documents/notes.tinydoc",
+    };
+    const files: ImportFile[] = [];
+    for (const doc of json.docs) {
+      const bytes = entries.get(doc.file) as Uint8Array;
+      entries.delete(doc.file);
+      doc.file = renamed[doc.id] ?? doc.file;
+      files.push(file(`Backup/${doc.file}`, bytes));
+    }
+    for (const [path, data] of entries)
+      if (path !== "library.json" && !path.endsWith(".md"))
+        files.push(file(`Backup/${path}`, data));
+    files.push(file("Backup/library.json", JSON.stringify(json)));
+
+    const { db, blobs } = await library();
+    const report = await importIntoLibrary({
+      library: db,
+      blobs,
+      files,
+      converter,
+    });
+    expect(report.failed).toEqual([]);
+    expect(await contentOf(db, "doc-1")).toContain("Q4 plan");
+    expect(await contentOf(db, "doc-3")).not.toContain("Q4 plan");
+  });
+
   it("reports a damaged library.json and imports nothing from it", async () => {
     const zip = zipSync({ "library.json": strToU8("{not json") });
     const { db, blobs } = await library();

@@ -67,8 +67,20 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   import dialog (the import, the converter worker, the zip reader and
  *   Restore this version load when it opens); clean builds with the
  *   library on 100,320 → 100,739 B.
+ * - W7 after its line (feat/w7-backup-ui at 3cdd69d, its later merges of
+ *   W6 and the import, and the Export all / Delete race fix): +366 B,
+ *   measured 100,320 → 100,686 B; recorded by W8, which found it (T14 to
+ *   confirm).
+ * - W8 backup folder: +918 B. The folder hook (`backup-folder-ui.tsx`:
+ *   mirror on open, every 5 minutes and when hidden; Back up to a folder…
+ *   and Reconnect, which start the picker or `requestPermission` in the
+ *   click), the storage card's folder row and its CSS; the folder rules
+ *   and the mirror (`backup-folder.ts`, 5.4 KB gz with the Export all
+ *   helpers it shares) load only where `showDirectoryPicker` exists;
+ *   clean builds with the library on 100,686 → 101,604 B (the last 29 B:
+ *   the reminder re-reads only when the folder's health changes).
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 85_354;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 86_638;
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
 

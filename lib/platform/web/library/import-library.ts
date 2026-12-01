@@ -182,6 +182,24 @@ function filesSource(
   };
 }
 
+/**
+ * `files` by `nameKey`, leaving out every key two paths share, so a
+ * case-insensitive match never picks one of two look-alike files.
+ */
+export function uniqueByNameKey<T>(
+  files: ReadonlyMap<string, T>,
+): Map<string, T> {
+  const out = new Map<string, T>();
+  const shared = new Set<string>();
+  for (const [path, value] of files) {
+    const key = nameKey(path);
+    if (out.has(key)) shared.add(key);
+    else out.set(key, value);
+  }
+  for (const key of shared) out.delete(key);
+  return out;
+}
+
 class ImportReadError extends Error {
   constructor(readonly reason: ImportProblem["reason"]) {
     super(reason);
@@ -526,10 +544,16 @@ async function restoreBackup(
     },
   );
 
-  // Documents, as their `.tinydoc`s stream past.
+  // Documents, as their `.tinydoc`s stream past: by exact path first, then
+  // by `nameKey`, as macOS and Windows match names (a folder there keeps
+  // the case it was made with, so a backup folder whose library folder was
+  // renamed "work" → "Work" still holds "work/"). The `nameKey` fallback
+  // is used only when one document has that key: a `library.json` may
+  // list two files that differ only in case, and each must get its own.
   const byFile = new Map(
     json.docs.map((doc) => [join(root, doc.file), doc] as const),
   );
+  const byKey = uniqueByNameKey(byFile);
   const rowById = new Map(rows.docs.map((row) => [row.id, row]));
   const tagsByDoc = new Map<string, string[]>();
   for (const link of rows.docTags) {
@@ -554,7 +578,7 @@ async function restoreBackup(
   try {
     for await (const entry of source.entries()) {
       if (options.signal?.aborted) throw abortError();
-      const doc = byFile.get(entry.path);
+      const doc = byFile.get(entry.path) ?? byKey.get(nameKey(entry.path));
       if (!doc || done.has(doc.id)) continue;
       done.add(doc.id);
       const converted = await convertEntry(options, entry);

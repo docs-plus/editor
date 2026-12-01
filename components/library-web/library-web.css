@@ -382,3 +382,15 @@
   display: inline-flex;
   color: var(--destructive);
 }
+
+/* W8: the backup folder row in the storage card (Chromium only). */
+.lw-folder {
+  display: grid;
+  gap: 0.5rem;
+  padding-block-start: 0.5rem;
+  border-block-start: 1px solid var(--border);
+}
+
+.lw-folder p {
+  margin: 0;
+}

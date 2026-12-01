@@ -9,6 +9,27 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web library backup folder (W8), dark
+
+#### Added
+
+- **Back up to a folder…** (web library §6.3), Chromium only, behind
+  `NEXT_PUBLIC_LIBRARY` (off): the storage card picks a folder with
+  `showDirectoryPicker()`, and the library mirrors itself there in the
+  Export all layout on open, every 5 minutes and when the tab is hidden,
+  as the maintenance tab. A document is written when it changed or its
+  path moved (move, Trash, restore, folder rename), and its old files are
+  removed once `library.json` no longer lists them (a rename that only
+  changes capitals removes the old name first, as macOS and Windows match
+  names); images are written once; a run with nothing new writes nothing.
+  Import matches `library.json`'s files by exact path, then by `nameKey`
+  (case-insensitive) when only one listed file has that key, since a
+  folder there keeps the case it was made with. The handle lives in the library's `meta`; a
+  lost grant shows **Reconnect** (and "Reconnect backups" on the This
+  browser chip); a folder holding another library's backups, or files
+  that aren't ours, is refused. A healthy folder turns the backup
+  reminders off.
+
 ### W13: the web Settings dialog (dark)
 
 #### Added

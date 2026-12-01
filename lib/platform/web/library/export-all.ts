@@ -170,7 +170,7 @@ function abortError(): DOMException {
 }
 
 /** Tag names by document id (S8b: names, not ids). */
-function tagNamesByDoc(stores: WebLibraryStores): Map<string, string[]> {
+export function tagNamesByDoc(stores: WebLibraryStores): Map<string, string[]> {
   const names = new Map(stores.tags.map((tag) => [tag.id, tag.name]));
   const out = new Map<string, string[]>();
   for (const { doc_id, tag_id } of stores.docTags) {
@@ -189,7 +189,8 @@ async function emptyState(): Promise<Uint8Array> {
   return Y.encodeStateAsUpdate(new Y.Doc());
 }
 
-function readBlobBytes(
+/** An image's bytes, or null when they're missing or not the right size. */
+export function readBlobBytes(
   library: LibraryDb,
   hex: string,
 ): Promise<Uint8Array | null> {
@@ -212,6 +213,68 @@ function readBlobBytes(
       });
     },
   );
+}
+
+/** `library.json` for these stores, each document pointing at its file. */
+export function backupJson(
+  stores: WebLibraryStores,
+  exportedAt: number,
+  files: ReadonlyMap<string, DocumentFiles>,
+): string {
+  return writeLibraryJson(
+    libraryJsonFromWeb(stores, {
+      exportedAt,
+      fileOf: (doc) => (files.get(doc.id) as DocumentFiles).tinydoc,
+    }),
+  );
+}
+
+/** A document's backup files, made without opening it. */
+export type DocumentBytes = {
+  tinydoc: Uint8Array;
+  /** Null when its Markdown couldn't be made. */
+  md: Uint8Array | null;
+};
+
+/**
+ * One document's `.tinydoc` and `.md` (§6.1), read from storage: the
+ * Markdown body from a fresh `md` cache, else `render`; tags and dates
+ * from the library now. Null when the document was deleted for good.
+ */
+export async function documentBytes(
+  library: LibraryDb,
+  doc: DocRow,
+  tags: readonly string[],
+  render: (state: Uint8Array) => Promise<MarkdownBody> = renderStoredBody,
+): Promise<DocumentBytes | null> {
+  let state = await readStoredState(library, doc.id);
+  if (state === null) {
+    if (!(await docExists(library, doc.id))) return null;
+    state = await emptyState();
+  }
+  const tinydoc = encodeTinydoc({
+    state,
+    lineage: doc.lineage,
+    schema: doc.schema,
+    savedAt: doc.modified_at,
+    assets: "external",
+  });
+  const meta: MarkdownExportMeta = {
+    tags: [...tags],
+    createdAt: doc.created_at,
+    modifiedAt: doc.modified_at,
+  };
+  let body = freshBody(await readMdRow(library, doc.id), doc);
+  if (body === null) {
+    try {
+      body = await render(state);
+    } catch {
+      return { tinydoc, md: null };
+    }
+  }
+  // Tags and dates come from the library now, never from the cache.
+  const markdown = await markdownFile(body, meta);
+  return { tinydoc, md: new TextEncoder().encode(markdown) };
 }
 
 /** One transaction: the reminder clock and each document's `exported_at`. */
@@ -264,12 +327,7 @@ export async function exportAll(
   const paths = new BackupPaths(stores.folders);
   const files = new Map<string, DocumentFiles>();
   for (const doc of stores.docs) files.set(doc.id, paths.document(doc));
-  const json = writeLibraryJson(
-    libraryJsonFromWeb(stores, {
-      exportedAt,
-      fileOf: (doc) => (files.get(doc.id) as DocumentFiles).tinydoc,
-    }),
-  );
+  const json = backupJson(stores, exportedAt, files);
   const tags = tagNamesByDoc(stores);
   assertFitsOneArchive(stores);
 
@@ -291,44 +349,21 @@ export async function exportAll(
       if (signal?.aborted) throw abortError();
       options.onProgress?.({ done: result.exported, total });
       const target = files.get(doc.id) as DocumentFiles;
-      let state = await readStoredState(library, doc.id);
-      if (state === null) {
+      const bytes = await documentBytes(
+        library,
+        doc,
+        tags.get(doc.id) ?? [],
+        render,
+      );
+      if (bytes === null) {
         // Deleted for good while the export ran: left out and counted.
         // (`library.json` lists it, so an import reports it as missing.)
-        if (!(await docExists(library, doc.id))) {
-          result.purged += 1;
-          continue;
-        }
-        state = await emptyState();
+        result.purged += 1;
+        continue;
       }
-      await writer.add(
-        target.tinydoc,
-        encodeTinydoc({
-          state,
-          lineage: doc.lineage,
-          schema: doc.schema,
-          savedAt: doc.modified_at,
-          assets: "external",
-        }),
-      );
-      const meta: MarkdownExportMeta = {
-        tags: tags.get(doc.id) ?? [],
-        createdAt: doc.created_at,
-        modifiedAt: doc.modified_at,
-      };
-      let body = freshBody(await readMdRow(library, doc.id), doc);
-      if (body === null) {
-        try {
-          body = await render(state);
-        } catch {
-          result.markdownFailed += 1;
-        }
-      }
-      if (body !== null) {
-        // Tags and dates come from the library now, never from the cache.
-        const markdown = await markdownFile(body, meta);
-        await writer.add(target.md, new TextEncoder().encode(markdown));
-      }
+      await writer.add(target.tinydoc, bytes.tinydoc);
+      if (bytes.md) await writer.add(target.md, bytes.md);
+      else result.markdownFailed += 1;
       result.exported += 1;
       exportedIds.push(doc.id);
     }
