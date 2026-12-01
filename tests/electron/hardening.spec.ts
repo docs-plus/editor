@@ -131,8 +131,8 @@ test("downloads are refused", async () => {
   const page = await firstPage(app);
   await page.evaluate(() => {
     const link = document.createElement("a");
-    link.href = "/icon";
-    link.download = "icon.png";
+    link.href = "/icon.svg";
+    link.download = "icon.svg";
     document.body.append(link);
     link.click();
     link.remove();
@@ -151,7 +151,7 @@ test("non-HTML responses carry a CSP too", async () => {
     const paths = [
       script ? new URL(script.src).pathname : null,
       css ? new URL(css.href).pathname : null,
-      "/icon",
+      "/icon.svg",
       "/no-such-file.js",
     ].filter((p): p is string => p !== null);
     return Promise.all(

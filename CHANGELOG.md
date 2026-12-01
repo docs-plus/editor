@@ -61,8 +61,8 @@ since the previous tag.
   mark files; `--check` regenerates them in memory and fails on drift,
   run by `tests/unit/brand/brand-assets.test.ts`. It replaces
   `scripts/generate-favicon.tsx`.
-- Icons already on iOS Home Screens and installed PWAs keep the old "T"
-  until the system refreshes them.
+- Installed iOS Home Screen icons keep the old "T" until the app is
+  removed and added again; Android updates its installed icon itself.
 
 ### Phones M27: tablets with a trackpad or hardware keyboard (dark)
 
