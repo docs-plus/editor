@@ -23,6 +23,7 @@ import {
 } from "@/lib/import/docx";
 import { finishDraft, OVER_BUDGET } from "@/lib/import/finish";
 import { fragmentTooLarge, htmlPlaceholder } from "@/lib/import/html-handoff";
+import { MAX_HTML_FRAGMENT_ITEMS } from "@/lib/import/manifest";
 import { emptyReport, reportLines, skipMessage } from "@/lib/import/report";
 
 import { docxFixture, PNG_1PX } from "../../../helpers/docx-fixture";
@@ -85,11 +86,16 @@ describe("docxDraft", () => {
       `<w:tc><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:tc>`;
     const table = (rows: number) =>
       `<w:tbl>${Array.from({ length: rows }, (_, i) => `<w:tr>${cell(`a${i}`)}${cell("b")}</w:tr>`).join("")}</w:tbl>`;
-    // Each row is tr, two td and two p: 5 tags.
-    const ok = await docxDraft("t.docx", docxFixture({ body: table(3000) }));
+    // Each row is tr, two td and two p: 5 tags, so a table of
+    // MAX_HTML_FRAGMENT_ITEMS / 5 rows is one fragment's worth.
+    const rows = Math.floor(MAX_HTML_FRAGMENT_ITEMS / 5);
+    const ok = await docxDraft(
+      "t.docx",
+      docxFixture({ body: table(rows - 10) }),
+    );
     expect(ok.ok).toBe(true);
     expect(
-      await docxDraft("t.docx", docxFixture({ body: table(3300) })),
+      await docxDraft("t.docx", docxFixture({ body: table(rows + 10) })),
     ).toEqual({ ok: false, failure: "too_large" });
   });
 

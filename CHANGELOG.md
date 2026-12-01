@@ -122,7 +122,7 @@ since the previous tag.
   - mammoth's HTML (at most 2 M characters) goes through the import
     sanitiser on the renderer, split between its top-level elements into
     fragments the window parses in one short task each; one element too
-    large for that (a table of about 3,000 rows) makes the file too large.
+    large for that (a table of about 700 rows) makes the file too large.
     Word's images travel beside it as bytes and go through the image
     pipeline: each distinct image once and every repeat of it resolved, at
     most 32 MB of distinct image bytes and 128 MB read per document.
@@ -157,11 +157,12 @@ since the previous tag.
     left out with a line saying so.
   - **Bounded:** the worker refuses a file whose HTML (2 MB), draft (8 MB)
     or reference-link expansion would pass its cap, or one of whose HTML
-    fragments would take the window more than one short task (512 KB,
-    16,000 tags and attributes, 64 levels; the window measures the parsed
-    fragment again before the schema parse), and builds the document state
-    itself. The window yields between fragments (longest task at the caps:
-    84 ms). The preflight's image scan and the Markdown pre-pass are
+    elements would take the window more than one short task (128 KB,
+    3,500 tags and attributes, 64 levels; a larger block is split between
+    its top-level elements, and the window measures each parsed fragment
+    again before the schema parse), and builds the document state itself.
+    The window yields between fragments (longest task at the caps: 20 ms
+    on a laptop, about 140 ms on a CI runner). The preflight's image scan and the Markdown pre-pass are
     linear, and three files that take too long stop the import.
     Imported documents don't fill Recent, and a long import's job doesn't
     expire while it is read.

@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 import { expect, type Page, test } from "@playwright/test";
 
-import { budget } from "../helpers/time-budget";
+import { CI_SLOWDOWN } from "../helpers/time-budget";
 
 const ROOT = join(__dirname, "../..");
 
@@ -29,6 +29,13 @@ test.beforeAll(async () => {
 });
 
 type Api = {
+  caps: {
+    chars: number;
+    items: number;
+    attributes: number;
+    depth: number;
+    parsed: number;
+  };
   sanitize(html: string): string;
   blocks(html: string): string;
   cost(html: string): { items: number; maxAttributes: number };
@@ -248,32 +255,65 @@ test("the fragment cost never counts fewer tags or attributes than Chromium pars
   expect(misses).toEqual([]);
 });
 
-test("a fragment at its caps parses in one task under 100 ms", async ({
-  page,
-}) => {
+/**
+ * The longest task the splice may run. The caps hold every shape near
+ * 20 ms on a developer machine, so 40 ms there catches drift. CI runners
+ * parse these 6–7× slower (batch F: the rich shape took 330 ms there and
+ * 50 ms here at the old caps), so on CI the bound is the 300 ms freeze
+ * line itself, about twice the 140 ms the caps cost there.
+ */
+const ONE_TASK_MS = CI_SLOWDOWN > 1 ? 300 : 40;
+
+/** Every shape's time in the failure message, so CI shows them all. */
+function expectAllUnder(
+  times: Record<string, number>,
+  limit: number,
+  what: string,
+) {
+  const report = Object.entries(times)
+    .map(([name, ms]) => `${name} ${ms.toFixed(1)} ms`)
+    .join(", ");
+  console.log(`${what}: ${report}`);
+  test.info().annotations.push({ type: what, description: report });
+  const over = Object.entries(times)
+    .filter(([, ms]) => ms >= limit)
+    .map(([name]) => name);
+  expect(over, `${what} over ${limit} ms: ${report}`).toEqual([]);
+}
+
+test("a fragment at its caps parses in one short task", async ({ page }) => {
   await load(page);
   // The window's thread parses one fragment per task and yields between
   // them, so this is the longest task the splice runs. Each shape is built
-  // to the caps (512 KiB, 16,000 tags and attributes, 256 attributes on
-  // one element, 64 deep). Before the review fixes, tables (Tiptap's
-  // per-cell colgroup query), nested formatting and formatting around
-  // blocks took from 0.3 to 4.5 s here.
+  // to the caps (characters, tags and attributes, attributes on one
+  // element, depth, parsed elements). Before the review fixes, tables
+  // (Tiptap's per-cell colgroup query), nested formatting and formatting
+  // around blocks took from 0.3 to 4.5 s here.
   const results = await page.evaluate(() => {
     const api = (window as unknown as { __import: Api }).__import;
+    const { caps } = api;
     const fill = (unit: string, head = "", tail = "") => {
       const per = api.cost(unit).items;
-      const room = 16_000 - api.cost(head).items;
+      const room = caps.items - api.cost(head).items;
       let body = unit.repeat(Math.floor(room / per));
-      while (head.length + body.length + tail.length > 512 * 1024)
+      while (head.length + body.length + tail.length > caps.chars)
         body = body.slice(unit.length);
       return head + body + tail;
     };
-    const attrs = Array.from({ length: 256 }, (_, i) => `a${i}=1`).join(" ");
+    const attrs = Array.from(
+      { length: caps.attributes },
+      (_, i) => `a${i}=1`,
+    ).join(" ");
     const marks = "<b><i><u><s><code><sub><sup>";
+    const levels = caps.depth - 1;
+    // Open formatting rebuilt in each paragraph: 61 parsed elements each.
+    const rebuilt = (paragraphs: number) =>
+      `<p>${Array.from({ length: 60 }, (_, i) => `<b a=${i}>`).join("")}x</p>${"<p>x</p>".repeat(paragraphs)}`;
     const shapes: Record<string, string> = {
       rich: fill(
         '<p>Some text with <b>bold</b>, <i>italic</i> and a <a href="https://example.com">link</a>.</p>',
       ),
+      text: `<p>${"word ".repeat(Math.floor((caps.chars - 8) / 5))}</p>`,
       inlineMarks: fill("<b>a</b><i>b</i><mark>c</mark>"),
       tables: fill("<table><tr><td>a</td><td><b>b</b></td></tr></table>"),
       oneTable: fill(
@@ -283,15 +323,19 @@ test("a fragment at its caps parses in one task under 100 ms", async ({
       ),
       lists: fill("<ul><li>a<ul><li>b</li></ul></li></ul>"),
       breaks: fill("a<br>"),
-      marksOverBlocks: fill("<p>x</p>", marks + "<b>".repeat(56)),
-      deepQuotes: fill("<p>x</p>", "<blockquote>".repeat(63)),
-      deepLists: fill("<p>x</p>", "<ul><li>".repeat(31)),
-      // table, tbody, tr and td per level: 60 deep as parsed.
-      deepTables: fill("<p>x</p>", "<table><td>".repeat(15)),
+      marksOverBlocks: fill(
+        "<p>x</p>",
+        marks + "<b>".repeat(levels - marks.split("<").length + 1),
+      ),
+      deepQuotes: fill("<p>x</p>", "<blockquote>".repeat(levels)),
+      deepLists: fill("<p>x</p>", "<ul><li>".repeat(Math.floor(levels / 2))),
+      // table, tbody, tr and td per level as parsed.
+      deepTables: fill(
+        "<p>x</p>",
+        "<table><td>".repeat(Math.floor(levels / 4)),
+      ),
       attributes: fill(`<p ${attrs}>x</p>`),
-      // 60 open formatting elements rebuilt in each of 320 paragraphs:
-      // few tags, about 19,500 parsed elements.
-      rebuilt: `<p>${Array.from({ length: 60 }, (_, i) => `<b a=${i}>`).join("")}x</p>${"<p>x</p>".repeat(320)}`,
+      rebuilt: rebuilt(Math.floor(caps.parsed / 61) - 2),
     };
     const out: Record<string, { tooLarge: boolean; worst: number }> = {};
     for (const [name, html] of Object.entries(shapes)) {
@@ -308,11 +352,15 @@ test("a fragment at its caps parses in one task under 100 ms", async ({
     }
     return out;
   });
-  for (const [name, { tooLarge, worst }] of Object.entries(results)) {
-    console.log(`htmlToBlocks ${name}: worst warm ${worst.toFixed(0)} ms`);
+  for (const [name, { tooLarge }] of Object.entries(results))
     expect(tooLarge, name).toBe(false);
-    expect(worst, name).toBeLessThan(budget(100));
-  }
+  expectAllUnder(
+    Object.fromEntries(
+      Object.entries(results).map(([name, { worst }]) => [name, worst]),
+    ),
+    ONE_TASK_MS,
+    "htmlToBlocks worst warm task at the caps",
+  );
 });
 
 test("markup the worker's scan could miscount is refused before the schema parse, quickly", async ({
@@ -332,8 +380,8 @@ test("markup the worker's scan could miscount is refused before the schema parse
       instruction: "<div><?x </div>>".repeat(511),
     };
     // Few tags, but the parser rebuilds 60 open formatting elements in
-    // each of 400 paragraphs: about 24,400 parsed elements.
-    const rebuilt = `<p>${Array.from({ length: 60 }, (_, i) => `<b a=${i}>`).join("")}x</p>${"<p>x</p>".repeat(400)}`;
+    // each paragraph: past the parsed-element cap.
+    const rebuilt = `<p>${Array.from({ length: 60 }, (_, i) => `<b a=${i}>`).join("")}x</p>${"<p>x</p>".repeat(Math.floor(api.caps.parsed / 61) + 20)}`;
     const out: Record<
       string,
       { filtered: boolean; refused: boolean; ms: number }
@@ -341,7 +389,7 @@ test("markup the worker's scan could miscount is refused before the schema parse
     const all: [string, string][] = [
       ...Object.entries(shapes).map(([name, head]): [string, string] => [
         name,
-        head + "<p>x</p>".repeat(2000),
+        head + "<p>x</p>".repeat(500),
       ]),
       ["rebuilt", rebuilt],
     ];
@@ -361,8 +409,7 @@ test("markup the worker's scan could miscount is refused before the schema parse
     }
     return out;
   });
-  for (const [name, { filtered, refused, ms }] of Object.entries(results)) {
-    console.log(`refused ${name}: ${ms.toFixed(0)} ms`);
+  for (const [name, { filtered, refused }] of Object.entries(results)) {
     // The scan sees all but the rebuilt formatting, which only the
     // parser makes. The Kelvin elements aren't allowed, so the sanitiser
     // unwraps them and nothing is deep; the walk refuses the others.
@@ -370,6 +417,12 @@ test("markup the worker's scan could miscount is refused before the schema parse
     expect(refused, `${name}: the parsed-fragment walk`).toBe(
       name !== "kelvin",
     );
-    expect(ms, name).toBeLessThan(budget(100));
   }
+  expectAllUnder(
+    Object.fromEntries(
+      Object.entries(results).map(([name, { ms }]) => [name, ms]),
+    ),
+    ONE_TASK_MS,
+    "htmlToBlocks on markup the scan could miscount",
+  );
 });

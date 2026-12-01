@@ -365,8 +365,11 @@ export function placeholderIndex(text: string): number | null {
 /**
  * Replaces each top-level block with raw HTML by a placeholder and
  * returns the blocks as HTML strings, in order. A body without raw HTML
- * comes back unchanged. A block `marked` can't render stays text; past
- * `MAX_DRAFT_HTML_CHARS` in all it throws {@link DraftTooLargeError}.
+ * comes back unchanged. A block `marked` can't render stays text. A
+ * block past the one-fragment caps ({@link fragmentTooLarge}) is split
+ * between its top-level elements ({@link packFragments}); past
+ * `MAX_DRAFT_HTML_CHARS` in all, or when one element alone is past the
+ * caps, it throws {@link DraftTooLargeError}.
  */
 export function handOffHtml(body: string): HtmlHandoff {
   if (!/<[A-Za-z!/?]/.test(body)) return { text: body, html: [] };
@@ -393,11 +396,19 @@ export function handOffHtml(body: string): HtmlHandoff {
       continue;
     }
     total += rendered.length;
-    if (total > MAX_DRAFT_HTML_CHARS || fragmentTooLarge(rendered))
-      throw new DraftTooLargeError();
+    if (total > MAX_DRAFT_HTML_CHARS) throw new DraftTooLargeError();
+    // A block past the one-task caps is split between its top-level
+    // elements; one element past them alone makes the file too large.
+    const parts = fragmentTooLarge(rendered)
+      ? packFragments(rendered)
+      : [rendered];
+    if (!parts) throw new DraftTooLargeError();
+    if (html.length + parts.length > MAX_HTML_FRAGMENTS) continue;
     text = trimNewlines(text + body.slice(cursor, at));
-    text += `\n\n${htmlPlaceholder(html.length)}\n\n`;
-    html.push(rendered);
+    for (const part of parts) {
+      text += `\n\n${htmlPlaceholder(html.length)}\n\n`;
+      html.push(part);
+    }
     cursor = at + token.raw.length;
     while (body[cursor] === "\n") cursor += 1;
   }

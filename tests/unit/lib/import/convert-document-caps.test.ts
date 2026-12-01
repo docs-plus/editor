@@ -106,7 +106,7 @@ test("HTML fragments at and over the total cap", () => {
   // links inside paragraphs with raw HTML, each paragraph one fragment
   // under the one-fragment cap.
   const def = `[r]: https://example.com/${"x".repeat(900)}`;
-  const para = `<b>b</b> ${"[a][r] ".repeat(400)}`;
+  const para = `<b>b</b> ${"[a][r] ".repeat(100)}`;
   const doc = (paras: number) =>
     `# T\n\n${def}\n\n${Array(paras).fill(para).join("\n\n")}\n`;
   const one = convertDocument("one.md", enc(doc(1)));
@@ -127,7 +127,7 @@ describe("one fragment at and over its caps", () => {
   // Each is one HTML block (one line), so one fragment.
   const block = (html: string) => enc(`# T\n\n${html}\n`);
   const cases: Record<string, (n: number) => string> = {
-    characters: (n) => `<div>${"x".repeat(n - 12)}</div>`, // marked adds a newline,
+    characters: (n) => `<div>${"x".repeat(n - 11)}</div>`, // the element alone,
     "tags and attributes": (n) => `<div>${"<b>x</b>".repeat(n - 1)}</div>`,
     "attributes on one element": (n) =>
       `<div ${Array.from({ length: n }, (_, i) => `a${i}=1`).join(" ")}>x</div>`,
@@ -144,13 +144,37 @@ describe("one fragment at and over its caps", () => {
       const at = convertDocument("at.md", block(make(caps[name])));
       if (!at.ok) throw new Error(at.failure);
       expect(at.draft.html).toHaveLength(1);
-      expect(fragmentTooLarge(at.draft.html[0])).toBe(false);
+      expect(fragmentTooLarge(at.draft.html[0].trim())).toBe(false);
       expect(convertDocument("over.md", block(make(caps[name] + 1)))).toEqual({
         ok: false,
         failure: "too_large",
       });
     });
   }
+});
+
+test("a block past the caps is split between its top-level elements, in order", () => {
+  // One HTML block (one line) of paragraphs: more tags than one fragment
+  // takes, but no single element past the caps.
+  const paragraphs = MAX_HTML_FRAGMENT_ITEMS * 2;
+  const html = Array.from(
+    { length: paragraphs },
+    (_, i) => `<p>p${i}</p>`,
+  ).join("");
+  const result = convertDocument(
+    "split.md",
+    enc(`# T\n\n<div></div>${html}\n`),
+  );
+  if (!result.ok) throw new Error(result.failure);
+  const { html: fragments } = result.draft;
+  expect(fragments.length).toBeGreaterThan(1);
+  for (const fragment of fragments)
+    expect(fragmentTooLarge(fragment)).toBe(false);
+  const joined = fragments.join("");
+  expect(joined.match(/<p>p\d+<\/p>/g)).toHaveLength(paragraphs);
+  expect(joined.indexOf("<p>p0</p>")).toBeLessThan(
+    joined.indexOf(`<p>p${paragraphs - 1}</p>`),
+  );
 });
 
 test("the fragment cost is one linear pass on hostile tags", () => {
