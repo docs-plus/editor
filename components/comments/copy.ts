@@ -39,6 +39,7 @@ export const COMMENT_COPY = {
   emptyOpenMac: "No comments yet. Select text and press ⌥⌘M to comment.",
   emptyOpen: "No comments yet. Select text and choose Comment.",
   emptyResolved: "No resolved comments.",
+  noOpen: "No open comments.",
   detached: "Detached",
   detachedLine: "The text this comment was on was deleted or changed.",
   reattach: "Re-attach to selection",

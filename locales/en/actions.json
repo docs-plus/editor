@@ -24,6 +24,7 @@
   "action.comment.next.label": "Next comment",
   "action.comment.panel.label": "Comments",
   "action.comment.prev.label": "Previous comment",
+  "action.comment.show.label": "Show Comments",
   "action.dir.auto.keywords": "text direction, bidi, auto, first letter",
   "action.dir.auto.label": "Automatic direction",
   "action.dir.ltr.keywords": "text direction, bidi, ltr",

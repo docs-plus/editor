@@ -120,6 +120,19 @@ describe("Next and Previous comment", () => {
     expect(stepFrom(order, ranges, 60, 1)).toBe("a");
   });
 
+  it("visits threads that share a start, by their place in the order", () => {
+    const shared = new Map([
+      ["a", { from: 10, to: 15 }],
+      ["b", { from: 10, to: 20 }],
+      ["c", { from: 50, to: 55 }],
+    ]);
+    expect(stepFrom(["a", "b", "c"], shared, 10, 1, "a")).toBe("b");
+    expect(stepFrom(["a", "b", "c"], shared, 10, 1, "b")).toBe("c");
+    expect(stepFrom(["a", "b", "c"], shared, 10, -1, "b")).toBe("a");
+    // The caret elsewhere: by position, as before.
+    expect(stepFrom(["a", "b", "c"], shared, 30, 1, "a")).toBe("c");
+  });
+
   it("moves to the previous one before the caret, wrapping", () => {
     expect(stepFrom(order, ranges, 40, -1)).toBe("b");
     expect(stepFrom(order, ranges, 30, -1)).toBe("a");
