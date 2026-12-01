@@ -111,30 +111,52 @@ export function readWebLibraryStores(
     null,
     (tx, { done, fail }) => {
       const out: Partial<Record<StoreName, unknown[]>> = {};
+      const finish = () => {
+        if (Object.keys(out).length < CARRIED_STORES.length) return;
+        const libraryId = (out.meta as MetaRow[]).find(
+          (row) => row.key === META_KEYS.libraryId,
+        )?.value;
+        if (typeof libraryId !== "string") {
+          fail(new Error("no library_id"));
+          return;
+        }
+        done({
+          libraryId,
+          folders: out.folders,
+          docs: out.docs,
+          tags: out.tags,
+          docTags: out.doc_tags,
+          docViews: out.doc_view,
+          importSources: out.import_sources,
+          blobs: out.blobs,
+          docBlobs: out.doc_blobs,
+        } as WebLibraryStores);
+      };
       for (const name of CARRIED_STORES) {
+        if (name === STORES.blobs) continue;
         tx.objectStore(name).getAll().onsuccess = (event) => {
           out[name] = (event.target as IDBRequest<unknown[]>).result;
-          if (Object.keys(out).length < CARRIED_STORES.length) return;
-          const libraryId = (out.meta as MetaRow[]).find(
-            (row) => row.key === META_KEYS.libraryId,
-          )?.value;
-          if (typeof libraryId !== "string") {
-            fail(new Error("no library_id"));
-            return;
-          }
-          done({
-            libraryId,
-            folders: out.folders,
-            docs: out.docs,
-            tags: out.tags,
-            docTags: out.doc_tags,
-            docViews: out.doc_view,
-            importSources: out.import_sources,
-            blobs: out.blobs,
-            docBlobs: out.doc_blobs,
-          } as WebLibraryStores);
+          finish();
         };
       }
+      // A `blobs` row also holds the image's bytes (W11): read one row at a
+      // time and keep only the metadata, so the library's images never sit
+      // in memory together.
+      const blobs: BlobRow[] = [];
+      const cursor = tx.objectStore(STORES.blobs).openCursor();
+      cursor.onsuccess = () => {
+        const at = cursor.result;
+        if (at) {
+          const { data: _bytes, ...row } = at.value as BlobRow & {
+            data?: unknown;
+          };
+          blobs.push(row);
+          at.continue();
+          return;
+        }
+        out[STORES.blobs] = blobs;
+        finish();
+      };
     },
   );
 }

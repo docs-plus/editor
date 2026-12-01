@@ -207,6 +207,10 @@ The §9 decisions and copy: main-area state order (off, unavailable, documents, 
 - **Field coverage** (`library-json-fields.test.ts`): every column of a real format 2 library and every field of a real web library is in exactly one `fields.ts` list, and the format's limits equal both engines'.
 - **Identity** (`library-json-identity.test.ts`): desktop → web → desktop and web → desktop → web through `bun:sqlite` and `fake-indexeddb`, byte-equal, for a fixture that uses every carried field and for a library built through the desktop engine; a restore is stale until derived.
 
+### Web library Export all (`export-all.test.ts`, W7)
+
+On fake-indexeddb, with the LJ1 rich fixture (nested and trashed folders, tags, templates, Trash) plus a document with content and a stored image: `library.json` comes first and validates, every document has its `.tinydoc` and `.md` at the listed path, the content round-trips through `TINYDOC2` (`assets: "external"`), the Markdown carries the front matter, tags and body, the image is in `assets/` byte for byte, and fixture images without bytes are counted as missing. Also: the reminder clock and `exported_at` recorded on success; a fresh cached body used (with a tag added after it was cached still in the front matter) and a stale one re-rendered; a document purged mid-export left out and counted; a library too big for one archive refused before writing; a failed Markdown keeping its `.tinydoc`; a cancel aborting the sink and recording nothing; a failing sink; the "exported from their last save" count; the stored-state reader; the progress and done copy; and the download and save-picker sinks.
+
 ### Desktop image store (`tests/unit/desktop/storage/`, P2.6b)
 
 The engine's `assets/` files and `blobs`/`doc_blobs` rows on `bun:sqlite` with real files (image store spec §3.2, §3.4):

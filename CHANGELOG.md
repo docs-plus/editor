@@ -9,6 +9,46 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web library: Export all (W7), dark
+
+#### Added
+
+- **Export all** (`lib/platform/web/library/export-all.ts`): the whole
+  web library as one zip, `TinyDocy backup <date>.zip`. It holds
+  `library.json` first (LJ1); each document, Trash included, as a
+  `.tinydoc` (images `"external"`) and a `.md` with front matter; and
+  each image once in `assets/`. Documents are read straight from
+  storage, so no editor mounts and no tab's lease is taken. The Markdown
+  body comes from the new `md` cache when it is fresh, else from the
+  headless serializer, and the front matter (tags, dates) always comes
+  from the library at export time, so a tag change without an edit is
+  never missed. A document whose Markdown fails still gets its
+  `.tinydoc`; one deleted for good while the export runs is left out
+  and counted. A library too big for one archive the import could read
+  back is refused before anything is written. Files stream to the sink one at a time: a picked file
+  where the browser has a save picker (Chromium), else a download.
+  Cancel aborts the file and records nothing. Success records
+  `last_full_export_at` (the reminder clock) and each document's
+  `exported_at`. Copy: "Exporting 34 of 120…" and "Exported 120
+  documents." (with the "exported from their last save" sentence only
+  when it applies).
+- **`md` cache** (`md-cache.ts`): each document's title and Markdown
+  body with the `modified_at` they reflect, for the editing tab to write
+  on idle and on release. The headless renderer now exposes the body
+  and the front matter separately (`markdownBody`, `withFrontMatter`).
+
+#### Changed
+
+- **`library.json` web reader:** image rows are read one at a time and
+  only their metadata is kept, now that a `blobs` row also holds the
+  image's bytes (W11).
+
+Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
+the menu items, the storage card and the progress pill are W5/W6's.
+Editor chunk +0 B.
+
+**Deploy:** none.
+
 ### Spike B0: long documents measured, T20's marks set
 
 #### Added
@@ -22,6 +62,7 @@ since the previous tag.
   where a keystroke's time goes in a long document, and T20's marks.
   The scripts are in `scripts/spike-b0/` (`electron.ts`, `web.ts`,
   `storage.ts`, `profile.ts`); nothing ships to users.
+
 ### Link card on phones: the long-press sheet (LK4, part 3)
 
 #### Added
@@ -46,6 +87,7 @@ since the previous tag.
 - The link card's and Linked from's right-to-left rules use an ancestor's
   `dir` instead of `:dir()`, which CSS builds lower to a list of
   languages.
+
 ### Onboarding OB1: the teaching Playground and the welcome sheet (desktop)
 
 #### Added
@@ -79,6 +121,7 @@ since the previous tag.
 
 Editor chunk group unchanged (everything here loads with the desktop
 shell or on demand). The web sandbox is unchanged.
+
 ### Languages L2: the string sweep's tooling (hard-coded string guard, pseudo-locales in dev, English snapshot)
 
 The first step of L2 (languages design §8.2, §9), which moves the web
@@ -112,6 +155,7 @@ unchanged.
   `t()` can't change a byte of English; `i18n-pseudo.spec.ts` checks the
   pseudo-locales and is the en-XA hard-coded string detector for swept
   surfaces.
+
 ### Document links: ⌘K picker and the desktop link host (LK2, part 1)
 
 #### Added
@@ -147,6 +191,7 @@ Editor chunk group: +0 B (everything is in the desktop shell's lazy
 chunk; the web sandbox has no link host).
 
 **Deploy:** none (desktop only; the web sandbox is unchanged).
+
 ### Comments UI, part 1: draft card, rail, markers and panel (P4.10)
 
 #### Added
@@ -192,6 +237,7 @@ chunk; the web sandbox has no link host).
   unit tests for the layout rules, the copy and the controller's tints.
 
 **Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
 ### Web library: one writer tab per document (W3)
 
 #### Added
@@ -208,6 +254,7 @@ chunk; the web sandbox has no link host).
   writes. The maintenance lock runs Trash purge and backup-folder work
   in one tab only. Nothing in the web app imports it yet
   (`NEXT_PUBLIC_LIBRARY` stays off); the web build is unchanged.
+
 ### Desktop: the readable backup folder
 
 #### Added
@@ -263,6 +310,7 @@ chunk; the web sandbox has no link host).
   instead of being filled again.
 
 **Deploy:** none (desktop only; ships in the next desktop build).
+
 ### `library.json` v1, the shared library archive index (LJ1)
 
 #### Added
@@ -286,6 +334,7 @@ chunk; the web sandbox has no link host).
 - **Tests:** a desktop → web → desktop identity round trip through
   real SQLite and IndexedDB is byte-equal, and a coverage test fails
   when a new column is in no `library.json` list.
+
 ### Phones M27: tablets with a trackpad or hardware keyboard (dark)
 
 #### Added
@@ -1374,6 +1423,7 @@ runbook's names and renewal dates.
   share one version.
 
 **Deploy:** none (dependencies install from the lockfile as usual).
+
 ### Markdown paste: the replay's slice in a named helper
 
 - **Refactor:** the replayed paste's slice (the worker's, or a main-thread
@@ -1387,6 +1437,7 @@ runbook's names and renewal dates.
   (`EDITOR_CHUNK_LEDGER_BYTES` 5,117 → 5,120 B).
 
 **Deploy:** none.
+
 ### Docs: Phase 2 status after v0.3.0
 
 Documentation only; no app or server change.
@@ -1944,7 +1995,6 @@ without it, over `integrate/wave-1-batch` at bcaf3d6).
 - **Desktop:** IPC `app.menuState` and `app.popupMenu` (calls), and
   `app.menuIntent` and `app.windowState` (events), each with its guard.
 
-
 ### Desktop: import, daily snapshots and Show in Finder (P2.8b)
 
 The packaged app can bring files into the library, look at a document's
@@ -2108,6 +2158,7 @@ links and their caps (#70) work as before. The editor chunk group shrinks
 - **Tests:** `heading-extensions-boundary.test.ts` fails on any import
   that leaves the heading folders or `extensions/shared` (an `@/` alias, an
   app module or an undeclared package).
+
 ### CI: nightly starts again, the docs.plus update gets its desktop check
 
 - **Fixed:** Nightly failed with `startup_failure` on every run since
@@ -2130,6 +2181,7 @@ links and their caps (#70) work as before. The editor chunk group shrinks
   `.claude/agent-memory/`.
 
 **Deploy:** none.
+
 ### Docs: plans and specs brought in line with `main` after batches #139–#190
 
 Documentation only; no app or server change.
@@ -2160,6 +2212,7 @@ Documentation only; no app or server change.
 - **Docs:** `AGENTS.md` records that the merge queue is on, the three
   required checks (`Desktop shell (gate)` included), `blob-store.ts` among
   the port files, and shard timings smoothed with the previous timings.
+
 ### Links between documents LK4a: the headless derive and the derive queue
 
 Linked from, headings, title and snippet for documents no editor has open
@@ -2226,6 +2279,7 @@ start come next. Editor chunk group unchanged.
   the queue running in Electron.
 
 **Deploy:** none.
+
 ### Sharing: the HKDF label registry (seam S1c)
 
 - **Sharing:** `lib/crypto/labels.ts` lists every key-derivation label
@@ -2239,6 +2293,7 @@ start come next. Editor chunk group unchanged.
   versioned and never reused; a seam audit fails if a label appears
   anywhere outside the registry. The share test helper now reads its
   labels from the registry.
+
 ### Desktop: share deep links keep their server (seam S5b)
 
 - **Sharing:** `lib/sharing/deep-link.ts` reads and writes
@@ -2269,6 +2324,7 @@ start come next. Editor chunk group unchanged.
   agreement with the server's base64url decoder, unknown keys with
   percent-laden values in any order, truncation and one-character
   mutations never opening a link).
+
 ### Desktop quit: a regression test for #106 with a 500-heading document
 
 Spike S5 saw Electron never exit after typing into a 500-heading document
@@ -2283,6 +2339,7 @@ ignored unload veto already fix it; this pins it on all three OSes.
 - **Tests:** the `electron` specs read the Hocus port from `E2E_HOCUS_PORT`
   (default 1234), so a renderer exported for another port can be tested
   beside other local servers.
+
 ### Desktop: Linux spellcheck, offline with a bundled dictionary
 
 Linux spellcheck was off because Chromium downloads its Hunspell dictionary
@@ -2310,6 +2367,7 @@ from Google at startup (#100). It is now on, with no network.
   OS. The offline net-log spec proves it while spellcheck is on. Unit tests
   cover the copy (once, atomic, a truncated copy replaced) and the build
   check.
+
 ### Page controls P2.9c-2: the Page popover and ⋯ › Page width
 
 The page engine (P2.9c-1) gets its on-screen controls on the web
@@ -2354,6 +2412,7 @@ from ⋯, or 10,856 B of JS from the phone's Aa sheet, which doesn't share
 - **Prefs:** `startPrefsRuntime()` starts once per page, so a control
   used before the idle load starts the runtime itself. The store gains
   `clearPage()`, which is the Undo for leaving the previous look.
+
 ### Desktop: embeds and remote images wait for a click (OF2)
 
 Opening a document on desktop no longer reaches the network by itself
@@ -2420,6 +2479,7 @@ measurement ID would ask for consent and then load gtag.js
 - **Tests:** `tests/unit/lib/analytics.test.ts` sets the GA ID through env
   and a fresh import instead of `mock.module`, whose mock outlived the file
   and leaked the ID into later files.
+
 ### Desktop: the library in the packaged app
 
 The packaged app opens on the SQLite library instead of one default
@@ -2728,6 +2788,7 @@ that noise, so a shard could carry 16% more than planned.
   pins that the publish step reads the timings the run packed by.
 
 **Deploy:** none.
+
 ### CI: four shards, two perf jobs and parallel unit tests
 
 The suite has grown to 627 browser tests (about 3,500 s), so three packed
@@ -2776,6 +2837,7 @@ The condition on D-A6's amendment (derived rows commit at
   and points to the test.
 
 **Deploy:** none.
+
 ### Desktop P2.6f: repair and rebuild the library
 
 Repair and rebuild for the format-2 library (offline data-model revision
@@ -2828,8 +2890,6 @@ idempotent: a second run changes nothing.
     than 4, and that a malformed file made open throw instead of opening
     read-only as `corrupt`. P2.6d fixes both, and the folder case runs here
     as an ordinary test.
-
-
 
 ### P2.12 part 2: plain-text Markdown pastes as formatting
 
@@ -3196,6 +3256,7 @@ desktop release (N2).
   the always-denied `window.open`, and the release fuses pinned in
   `electron-builder.yml` (SEC-001). `codesign --verify` on the installed
   Mac app is now a hard check.
+
 ### CI: draft pull requests run the checks job only
 
 About a dozen agent sessions keep draft pull requests open, and each CI run
@@ -7027,6 +7088,7 @@ it restarts, so pulling without building puts the server half live first.
 - **Focus no longer drops to the page** when a toolbar control disappears.
 - **Undo no longer wipes a new document:** the empty-document seed is kept
   out of the undo history.
+
 ### Security
 - **Top-level content can no longer lock a document:** content other than an
   element directly in a document's editor fragment made y-tiptap throw before
@@ -7052,7 +7114,6 @@ it restarts, so pulling without building puts the server half live first.
 4. Leave `HOCUS_MIN_CLIENT_SCHEMA` unset. Read the `client_schema` counts.
 5. From now on, never roll back below this release, and never lower the gate
    once raised (see the runbook). `NEXT_PUBLIC_BUILD_ID` is optional.
-
 ## 2026-11-11 · #23 Unit tests on bun test, advisory gate in CI
 
 ### Changed

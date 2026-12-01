@@ -186,8 +186,13 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   Sass). Clean builds on main at f3f33b1: +20,483 → +20,534 B off,
  *   +21,405 B on. The 922 B are added here, so turning the flag on never
  *   trips the fence.
+ * - Web library Export all (#270): +1 B with no editor code; the editor's
+ *   loader list names the lazy headless Markdown chunk, whose content hash
+ *   changed when `markdownFile` became `markdownBody` plus
+ *   `withFrontMatter` (+20,483 → +20,484 B against main at f3f33b1,
+ *   clean builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 9_439;
+export const EDITOR_CHUNK_LEDGER_BYTES = 9_440;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
