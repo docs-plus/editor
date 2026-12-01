@@ -10,18 +10,96 @@
  * validator's per-entry half) come back, only for threads whose head the
  * result has (no orphans), and only when the result stays within the
  * client caps (`overCap`), which sit below the server's.
+ *
+ * Who may (#372 review, §7.4): a thread whose head someone else wrote
+ * comes back only for the sharer or the owner of a Local document
+ * (`canManageAll`), as for delete, so a restore can't undo a moderation
+ * delete or an operator's takedown. On a live share, at most the server's
+ * per-minute numbers come back in one restore (`SERVER_RATES`), newest
+ * threads first.
  */
 import type * as Y from "yjs";
 
 import { checkEntry } from "@/lib/comments/entry-check";
-import { CLIENT_LIMITS, type CommentLimits } from "@/lib/comments/limits";
+import {
+  CLIENT_LIMITS,
+  type CommentLimits,
+  SERVER_RATES,
+} from "@/lib/comments/limits";
 import { countComments, overCap } from "@/lib/comments/measure";
 import { parseKey, threadKey } from "@/lib/comments/model";
 
 /** Anything shaped like a comments `Y.Map`. */
 export interface KeyedMap {
   has(key: string): boolean;
+  get(key: string): unknown;
   forEach(fn: (value: unknown, key: string) => void): void;
+}
+
+/** What may come back for this person in this document. */
+export interface BringBackPlan {
+  /** The entries to set again. */
+  keys: Map<string, unknown>;
+  /** Threads by others left out: only the sharer restores those. */
+  others: number;
+  /** Threads left out on a live share past the server's rates. */
+  overRate: number;
+}
+
+type Head = { c?: unknown; au?: { id?: unknown } };
+
+/**
+ * `missing` narrowed to what this person may bring back: their own
+ * threads (any thread with `manageAll`), and on a `live` share no more
+ * threads and messages than the server takes in a minute.
+ */
+export function planBringBack(
+  missing: Map<string, unknown>,
+  now: KeyedMap,
+  who: { myId: string; manageAll: boolean; live: boolean },
+): BringBackPlan {
+  const groups = new Map<string, [string, unknown][]>();
+  for (const [key, value] of missing) {
+    const parsed = parseKey(key);
+    if (!parsed) continue;
+    const group = groups.get(parsed.tid) ?? [];
+    group.push([key, value]);
+    groups.set(parsed.tid, group);
+  }
+  const headOf = (tid: string) =>
+    (missing.get(threadKey(tid)) ?? now.get(threadKey(tid))) as
+      | Head
+      | undefined;
+  let others = 0;
+  const allowed: [string, [string, unknown][]][] = [];
+  for (const [tid, entries] of groups) {
+    if (!who.manageAll && headOf(tid)?.au?.id !== who.myId) others++;
+    else allowed.push([tid, entries]);
+  }
+  // Newest first, so a capped restore brings back the latest discussion.
+  allowed.sort(
+    ([a], [b]) => Number(headOf(b)?.c ?? 0) - Number(headOf(a)?.c ?? 0),
+  );
+  const keys = new Map<string, unknown>();
+  let threads = 0;
+  let messages = 0;
+  let overRate = 0;
+  for (const [, entries] of allowed) {
+    const newThreads = entries.filter(([k]) => k.startsWith("t:")).length;
+    const newMessages = entries.filter(([k]) => k.startsWith("m:")).length;
+    if (
+      who.live &&
+      (threads + newThreads > SERVER_RATES.threads ||
+        messages + newMessages > SERVER_RATES.messages)
+    ) {
+      overRate++;
+      continue;
+    }
+    threads += newThreads;
+    messages += newMessages;
+    for (const [key, value] of entries) keys.set(key, value);
+  }
+  return { keys, others, overRate };
 }
 
 /**
@@ -61,15 +139,26 @@ export function deletedCommentCount(missing: Map<string, unknown>): number {
 
 /**
  * Sets `missing` in `map`, inside the caller's transaction, if the result
- * stays within `limits`; keys that appeared meanwhile are skipped. Returns
- * the keys it set, or `"over_cap"` and sets nothing.
+ * stays within `limits`. Checked again against the map as it is now: keys
+ * that appeared meanwhile are skipped, and so is an entry whose thread
+ * head is no longer in the map or the adds (no orphans). Returns the keys
+ * it set, or `"over_cap"` and sets nothing.
  */
 export function bringBackComments(
   map: Y.Map<unknown>,
   missing: Map<string, unknown>,
   limits: CommentLimits = CLIENT_LIMITS,
 ): string[] | "over_cap" {
-  const adds = [...missing].filter(([key]) => !map.has(key));
+  const fresh = [...missing].filter(([key]) => !map.has(key));
+  const heads = new Set(
+    fresh.filter(([key]) => key.startsWith("t:")).map(([key]) => key),
+  );
+  const adds = fresh.filter(([key]) => {
+    const parsed = parseKey(key);
+    if (!parsed || parsed.kind === "t") return true;
+    const head = threadKey(parsed.tid);
+    return heads.has(head) || map.has(head);
+  });
   const after = countComments({
     forEach(fn) {
       map.forEach((value, key) => {

@@ -12,9 +12,10 @@ import {
   bringBackComments,
   deletedCommentCount,
   missingComments,
+  planBringBack,
 } from "@/lib/comments/bring-back";
 import { checkEntry } from "@/lib/comments/entry-check";
-import { CLIENT_LIMITS } from "@/lib/comments/limits";
+import { CLIENT_LIMITS, SERVER_RATES } from "@/lib/comments/limits";
 import { COMMENT_ORIGIN, messageKey, statusKey } from "@/lib/comments/model";
 
 import { createHarnessClient } from "../../../helpers/comment-harness";
@@ -96,5 +97,72 @@ describe("bring back deleted comments", () => {
     );
     expect(result).toBe("over_cap");
     expect(client.store.map.size).toBe(before);
+  });
+});
+
+describe("who may bring back what (§7.4, #372 review)", () => {
+  const head = (id: string, c: number) => ({
+    v: 1,
+    q: "q",
+    c,
+    au: { id, n: "N", k: "#E57373" },
+  });
+  const message = (id: string, c: number) => ({
+    au: { id, n: "N", k: "#E57373" },
+    b: "b",
+    c,
+  });
+  const ME = "M".repeat(22);
+  const THEM = "T".repeat(22);
+  const tid = (n: number) => String(n).padStart(22, "x");
+  function missingOf(count: number, author: (i: number) => string) {
+    const missing = new Map<string, unknown>();
+    for (let i = 0; i < count; i++) {
+      const c = Date.UTC(2026, 10, 1) + i;
+      missing.set(`t:${tid(i)}`, head(author(i), c));
+      missing.set(messageKey(tid(i), tid(i)), message(author(i), c));
+    }
+    return missing;
+  }
+
+  it("brings back your own threads, others' only for the sharer", () => {
+    const missing = missingOf(4, (i) => (i % 2 ? THEM : ME));
+    const now = new Map<string, unknown>();
+    const mine = planBringBack(missing, now, {
+      myId: ME,
+      manageAll: false,
+      live: false,
+    });
+    expect(mine.others).toBe(2);
+    expect(deletedCommentCount(mine.keys)).toBe(2);
+    const sharer = planBringBack(missing, now, {
+      myId: ME,
+      manageAll: true,
+      live: false,
+    });
+    expect(sharer.others).toBe(0);
+    expect(deletedCommentCount(sharer.keys)).toBe(4);
+  });
+
+  it("on a live share, stays within the server's rates, newest first", () => {
+    const missing = missingOf(SERVER_RATES.threads + 3, () => ME);
+    const who = { myId: ME, manageAll: true };
+    const local = planBringBack(missing, new Map(), { ...who, live: false });
+    expect(local.overRate).toBe(0);
+    const live = planBringBack(missing, new Map(), { ...who, live: true });
+    expect(live.overRate).toBe(3);
+    const heads = [...live.keys.keys()].filter((k) => k.startsWith("t:"));
+    expect(heads).toHaveLength(SERVER_RATES.threads);
+    // The newest threads came back; the 3 oldest stay deleted.
+    expect(heads).not.toContain(`t:${tid(0)}`);
+    expect(heads).toContain(`t:${tid(SERVER_RATES.threads + 2)}`);
+  });
+
+  it("drops a reply whose head went away since the plan", () => {
+    const map = new Y.Doc().getMap("comments");
+    const missing = new Map<string, unknown>([
+      [messageKey(tid(1), tid(2)), message(ME, Date.UTC(2026, 10, 1))],
+    ]);
+    expect(bringBackComments(map, missing)).toEqual([]);
   });
 });
