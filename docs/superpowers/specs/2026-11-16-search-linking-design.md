@@ -140,6 +140,7 @@ One pure function, versioned as `NORMALIZER_VERSION`, applied to every indexed s
 - **Only filters, no words:** lists the matching documents sorted by Modified.
 - **Property test:** 50,000 random strings, including quotes, colons, parentheses and RTL marks. The compiler never throws.
 - **Later, with metadata only:** `before:` / `after:` on dates, `is:pinned`. With body text: phrases and `-exclude` (not planned).
+- **As built (SR1, `feat/sr1-search-operators`):** `lib/search/query.ts` (`parseQuery`, `compileQuery`, `formatOperator`, and `takeOperators` / `pendingOperator` for chips). Operator names ignore case; `in:"trash"` (quoted) is a folder named trash; `tag:` and `in:` with nothing after the colon are words; quotes around plain words are dropped (no phrases) and a value never holds a quote; `in:"Work/Q4"` needs those folders next to each other on the path, anywhere along it. `tag:` matches the whole tag name (normalized), so `tag:fin` alone matches nothing while autocomplete offers "finance". `is:live` stays plain text until the index knows which documents are live (Live milestone). The list filter applies `tag:` and `in:` to its own list (in the Trash too) and ignores `in:trash`; its sort stays the one the list shows.
 
 ### 3.4 Where it runs
 
@@ -162,7 +163,7 @@ No extractor, no background pass, no `search.sqlite` and no `text` store. Search
 
 **Quick Open (⌘O)** keeps the UX §4.3 layout. Additions:
 - A row whose match is in a **tag or folder name** rather than the title shows the matching tag or the folder path with the match bold.
-- Operators show as removable chips in the field, with `tag:` autocompleting tag names.
+- Operators show as removable chips in the field, with `tag:` autocompleting tag names. *(As built: an operator becomes a chip once a space follows it or it is picked from the autocomplete, which lists tags for `tag:` and folder paths plus Trash for `in:`; Backspace at the start of the field removes the last chip; a word matching a tag shows "tagged finance" in the row.)*
 - The no-match line reads: "Search looks at titles, tags and folders, not inside documents."
 - There is no "In documents" group and no "All results" (⇧↵).
 
@@ -1152,7 +1153,7 @@ Grouped by source document. The `here#` count is excluded.
   - cmdk listbox, as UX §4.3. A row matched by a tag or folder has the accessible name "Q4 budget, tagged finance" or "Q4 budget, in Work › Q4".
   - Matches use `<mark>` plus bold, never colour alone (UX §8.5).
   - When results settle, a polite live region says "5 documents". It is not announced per keystroke.
-  - Operator chips are buttons with `aria-haspopup="listbox"` (organize review §739).
+  - Operator chips are buttons with `aria-haspopup="listbox"` (organize review §739). *(As built in SR1: each chip is a list item with a "Remove filter tag:finance" button, the list filter's tag chip pattern; changing a chip in place, which `aria-haspopup` would announce, is not built. Owner decision.)*
   - Titles are `<bdi dir="auto">`.
 - **Document links in the editor.**
   - For a link that opens (resolves, `here#`) the icon has `aria-hidden`. For the other states it is `role="img"` with the §4.6 label ("In Trash", "Not available", "Not a valid link", "Needs a newer version") as its `aria-label`, so the state starts the link's accessible name and a screen reader says more than "link".
