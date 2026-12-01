@@ -9,6 +9,21 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Long documents: the outline finds its headings in one pass (LD1)
+
+#### Changed
+
+- **Performance:** the outline's rebuild no longer costs headings ×
+  blocks. It looked up each heading's element with ProseMirror's
+  `nodeDOM`, which scans the document's top-level blocks from the start;
+  it now maps every heading to its element in one pass (nested headings
+  and a repeated id still use `nodeDOM`). In the desktop app at 8 MiB,
+  typing p95 at the end of the document drops from 829 to 262 ms (spike
+  B0's scripts, interleaved with `main`). Editor chunk +85 B gz (ledger
+  line recorded).
+
+**Deploy:** none.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
