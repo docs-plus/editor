@@ -1177,6 +1177,49 @@ request which images changed and why. Never commit images made on another
 OS: `VISUAL_BASELINES_ANY_OS=1` runs the spec elsewhere only to check its
 mechanics (it writes `-chromium-darwin` images).
 
+## Golden libraries (desktop formats)
+
+Test strategy §1.9, Q11. `tests/fixtures/libraries/<format>-<release>/`
+holds one small desktop library per `format_version`, named after the
+release that shipped that format, or `unreleased`: `1-unreleased` (no tag
+shipped format 1), `2-v0.3.0`, `3-unreleased`. Each holds:
+
+- 20 documents (one trashed, one pinned), three folders (one nested),
+  tags (`Café` and `cafe`, which format 2 merges), one comment thread and
+  3 images: inline `data:` images at format 1, `asset:` refs with their
+  files from format 2;
+- `doc.tinydoc`, one document exported as a `TINYDOC2` file;
+- `manifest.json`: which engine wrote it (`madeWith`), the summary as
+  written, and as the current engine upgrades it.
+
+**Which engine made them.** `2-v0.3.0` was written by v0.3.0's own storage
+engine (`git worktree add` at the tag, the generator copied in and run
+there), and its manifest by today's. The unreleased ones are written by
+`scripts/fixtures/make-golden-library.ts` with today's engine, following a
+fresh library's path (format 1 written directly, then the real steps up to
+N), which is how every release has created one. The limit: a golden made by
+today's engine proves the migration from what today's code writes at that
+format, not from what an old build wrote.
+
+`tests/unit/desktop/storage/golden-libraries.test.ts` (every PR) opens a
+copy of each with the current engine: it must reach `FORMAT_VERSION`,
+writable, with the manifest's documents, folders, tags, images and thread,
+every `docs.link_key` set, and the `.tinydoc` read back with the same
+content. Released goldens are **frozen**: their files' sha256 is pinned in
+the test (`FROZEN_SHA256`), and every folder name must be a release or
+`unreleased`.
+
+- **A new format** needs its golden in the same PR (the test fails for any
+  format up to `FORMAT_VERSION` without one):
+  `bun scripts/fixtures/make-golden-library.ts --format <n>`, then
+  `bun biome check --write tests/fixtures/libraries`, and commit the folder
+  (`--force` replaces one).
+- **When a release ships an unreleased format**, rename its folder after
+  the release (or make it with that release's engine, then
+  `--manifest-only <dir> --format <n> --release <tag>`), and pin its sha256.
+- An unreleased golden may be regenerated; a released one never is, and
+  never to make a migration pass.
+
 ## Key Conventions
 
 - **Rich document content** — `generateLargeDocument` produces 3-5 paragraphs + mixed structured blocks per heading section by default. Pass `{ richContent: false }` for lightweight documents. Playground content includes tables, syntax-highlighted code blocks (multi-language), and highlighted text.
