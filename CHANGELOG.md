@@ -9,6 +9,18 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Dependencies: cross-spawn and fflate security updates
+
+- **`cross-spawn` 7.1.2** (was 7.0.6, through ESLint, the shadcn CLI and
+  electron-builder): fixes GHSA-ghv9-86vm-4v8m (critical, command
+  injection on Windows when spawning batch files). Development and
+  packaging tools only; nothing the app ships runs it.
+- **`fflate` 0.8.3** (was 0.8.2, the zip module for web library backups):
+  the patch release `bun audit fix` moved to. The archive tests pass on it.
+- **Tests:** the phone tap-target audit lists W5's Public place chip
+  (28 px in the 38 px tab strip, library builds only) until M21 moves it
+  out of the strip on phones.
+
 ### P4.5 join a shared document on desktop
 
 #### Added
