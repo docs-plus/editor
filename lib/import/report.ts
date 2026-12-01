@@ -62,7 +62,7 @@ export type ImportReport = {
   removedLinks: number;
   removedMedia: number;
   cancelled: boolean;
-  /** Stopped because files in a row took too long to convert. */
+  /** Stopped because files took too long to convert. */
   stoppedSlow: boolean;
 };
 
@@ -269,7 +269,7 @@ export function cancelledLines(report: ImportReport): {
   const planned = report.documents;
   return {
     title: report.stoppedSlow
-      ? "Import stopped: 3 files in a row took too long to convert."
+      ? "Import stopped: 3 files took too long to convert."
       : "Import stopped.",
     message: `${n.toLocaleString("en-US")} of ${count(Math.max(planned, n), "document", "documents")} ${n === 1 ? "was" : "were"} imported${into}.`,
   };

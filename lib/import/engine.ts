@@ -397,11 +397,12 @@ function reasonOfError(error: unknown): SkippedFile["reason"] {
 }
 
 /**
- * Conversions that time out in a row before the import stops: each costs
- * the worker's full 20 s, so a folder of crafted files would otherwise
- * hold the import for minutes (review of #359).
+ * Conversions that time out before the import stops: each costs the
+ * worker's full 20 s, so a folder of crafted files would otherwise hold
+ * the import for minutes. Counted over the whole import, so trivial files
+ * between crafted ones don't reset it (reviews of #359).
  */
-export const MAX_SLOW_IN_A_ROW = 3;
+export const MAX_SLOW_FILES = 3;
 
 /**
  * Imports the preflight's documents (§5.1 step 3). Never throws for one
@@ -519,10 +520,10 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
   };
 
   let done = 0;
-  let slowInARow = 0;
+  let slow = 0;
   options.onProgress?.(0, plan.length);
   for (const doc of plan) {
-    if (slowInARow >= MAX_SLOW_IN_A_ROW) {
+    if (slow >= MAX_SLOW_FILES) {
       report.cancelled = true;
       report.stoppedSlow = true;
       break;
@@ -550,10 +551,9 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
       }
       if (!converted.ok) {
         skip(failureReason(converted.failure), size);
-        slowInARow = converted.failure === "too_slow" ? slowInARow + 1 : 0;
+        if (converted.failure === "too_slow") slow += 1;
         continue;
       }
-      slowInARow = 0;
       const { draft } = converted;
       const finished = await finishDraft(draft, {
         htmlToBlocks: options.htmlToBlocks,

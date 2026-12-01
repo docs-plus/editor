@@ -341,7 +341,7 @@ describe("duplicates, cancel and stops", () => {
     expect(report.imported).toHaveLength(1);
   });
 
-  test("3 files in a row that take too long stop the import; one between resets the count", async () => {
+  test("3 files that take too long stop the import, with trivial files between them", async () => {
     // Files named slow-* time out in the worker.
     const converter: DocumentConverter = {
       convertDocument: async (name, bytes) =>
@@ -354,33 +354,28 @@ describe("duplicates, cancel and stops", () => {
     const run = (names: string[]) =>
       importAll(files(names), target().target, { converter });
 
+    // Alternating with trivial files doesn't get around it.
     const stopped = await run([
-      "a.md",
       "slow-1.md",
+      "a.md",
       "slow-2.md",
-      "slow-3.md",
       "b.md",
+      "slow-3.md",
       "c.md",
+      "d.md",
     ]);
     expect(stopped).toMatchObject({ cancelled: true, stoppedSlow: true });
-    expect(stopped.imported.map((d) => d.path)).toEqual(["a.md"]);
+    expect(stopped.imported.map((d) => d.path)).toEqual(["a.md", "b.md"]);
     expect(stopped.skipped.map((f) => [f.path, f.reason])).toEqual([
       ["slow-1.md", "too_slow"],
       ["slow-2.md", "too_slow"],
       ["slow-3.md", "too_slow"],
     ]);
     expect(cancelledLines(stopped).title).toBe(
-      "Import stopped: 3 files in a row took too long to convert.",
+      "Import stopped: 3 files took too long to convert.",
     );
 
-    const kept = await run([
-      "slow-1.md",
-      "slow-2.md",
-      "a.md",
-      "slow-3.md",
-      "slow-4.md",
-      "b.md",
-    ]);
+    const kept = await run(["slow-1.md", "a.md", "slow-2.md", "b.md"]);
     expect(kept).toMatchObject({ cancelled: false, stoppedSlow: false });
     expect(kept.imported.map((d) => d.path)).toEqual(["a.md", "b.md"]);
   });
