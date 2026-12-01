@@ -1251,9 +1251,10 @@ function useNativeMenu(
         // The same path as ⋯ › Send a Copy ▸: the shell's listener acts
         // on the document on screen.
         sendCopy: (kind) => requestSendCopy(kind),
+        // As ⋯ › Print… runs it: once any open surface has gone.
         print: () =>
-          void import("@/lib/print-images").then(({ printWithImages }) =>
-            printWithImages(),
+          void import("@/lib/print-images").then(({ printWhenClosed }) =>
+            printWhenClosed(),
           ),
         resetPlayground: () => latest.current.resetPlayground(),
         newFromTemplate: () => latest.current.newFromTemplate(),

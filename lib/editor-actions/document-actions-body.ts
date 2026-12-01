@@ -27,7 +27,7 @@ import {
   PrinterIcon,
 } from "@/lib/icons";
 import { revealLinkedFrom } from "@/lib/linked-from-events";
-import { printWithImages } from "@/lib/print-images";
+import { printWhenClosed } from "@/lib/print-images";
 import { closingSurface, whenGone } from "@/lib/when-gone";
 
 /*
@@ -185,9 +185,7 @@ const print: DocumentActionBody = {
   shortcut: PRINT_SHORTCUT,
   enabled: () => true,
   run() {
-    const closing =
-      closingSurface() ?? document.querySelector("[data-command-palette]");
-    void whenGone(closing).then(() => printWithImages());
+    void printWhenClosed();
     return true;
   },
 };

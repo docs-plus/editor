@@ -24,6 +24,7 @@
  * Lazy: the print action's chunk and the web's ⌘P listener import it.
  */
 import { announce } from "@/lib/announce";
+import { closingSurface, whenGone } from "@/lib/when-gone";
 
 /** The longest a print waits for images before it opens anyway. */
 export const PRINT_IMAGE_WAIT_MS = 10_000;
@@ -103,4 +104,15 @@ export function printWithImages(): Promise<void> {
     inFlight = null;
   });
   return inFlight;
+}
+
+/**
+ * Print from a menu, sheet or palette (Print…, File › Print…): once the
+ * surface that ran it has gone, so it never prints open (the palette hands
+ * focus back before it runs), then {@link printWithImages}.
+ */
+export function printWhenClosed(): Promise<void> {
+  const closing =
+    closingSurface() ?? document.querySelector("[data-command-palette]");
+  return whenGone(closing).then(() => printWithImages());
 }
