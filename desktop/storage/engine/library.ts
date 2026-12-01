@@ -698,14 +698,22 @@ export class Library {
   /**
    * A single file's import (P2.8b): the import guard, then a new document
    * with its content, tags and `import_sources` row in one transaction.
+   * A `.tinydoc`'s images (P2.8+) are verified and made durable first, and
+   * their rows join that transaction, so no reference precedes its bytes.
    */
-  importDoc(input: docsCopy.ImportDocInput, state: Uint8Array) {
+  importDoc(
+    input: docsCopy.ImportDocInput,
+    state: Uint8Array,
+    images: readonly assets.ImportAssetInput[] = [],
+  ) {
     this.assertWritable();
-    const created = docsCopy.importDoc(
-      this.conn,
-      input,
-      state,
-      this.host.now(),
+    const now = this.host.now();
+    const prepared =
+      images.length > 0
+        ? assets.prepareImportAssets(this.host, this.assetsRoot, images, now)
+        : null;
+    const created = docsCopy.importDoc(this.conn, input, state, now, (id) =>
+      prepared?.rows(this.conn, id),
     );
     this.wrote();
     this.changed("doc", created.id);

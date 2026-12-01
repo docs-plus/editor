@@ -165,6 +165,75 @@ function writeFile(
   trace?.(`ASSET_DIR_SYNCED ${hex}`);
 }
 
+/** A verified asset whose file is durable, ready for its rows. */
+export type StoredAssetFile = {
+  hex: string;
+  mime: string;
+  size: number;
+  width: number;
+  height: number;
+};
+
+/**
+ * Verifies `input` and makes its file durable (unless the same bytes are
+ * already there). No row yet: the caller adds them in its transaction.
+ */
+function storeAssetFile(
+  host: StorageHost,
+  root: string,
+  input: PutAssetInput,
+  trace?: AssetTrace,
+): StoredAssetFile {
+  const { hex, check } = verify(host, input);
+  const size = input.bytes.byteLength;
+  // Dedupe when the same bytes are already stored; a file that was lost
+  // or damaged (external damage) is written again.
+  if (!fileHolds(host, assetFile(host, root, hex), hex, size))
+    writeFile(host, root, hex, input.bytes, trace);
+  return {
+    hex,
+    mime: check.mime,
+    size,
+    width: check.width,
+    height: check.height,
+  };
+}
+
+/**
+ * The `blobs` row (once per hash) and a provisional `doc_blobs` row for
+ * `docId`, for files {@link storeAssetFile} made durable. Inside the
+ * caller's transaction.
+ */
+function insertAssetRows(
+  db: SqliteDriver,
+  docId: string,
+  files: readonly StoredAssetFile[],
+  origin: AssetOrigin,
+  now: number,
+): void {
+  const blob = db.prepare(
+    `INSERT OR IGNORE INTO blobs (hash, mime, size, width, height, created_at, origin)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const use = db.prepare(
+    `INSERT INTO doc_blobs (doc_id, hash, kind, dropped_at)
+     VALUES (?, ?, 'provisional', NULL)
+     ON CONFLICT (doc_id, hash, kind) DO UPDATE SET dropped_at = NULL`,
+  );
+  for (const file of files) {
+    blob.run(
+      file.hex,
+      file.mime,
+      file.size,
+      file.width,
+      file.height,
+      now,
+      origin,
+    );
+    use.run(docId, file.hex);
+  }
+}
+
 /**
  * Stores `input.bytes` (unless present) and marks them used by its
  * document with a provisional row. Returns the verified digest.
@@ -177,25 +246,64 @@ export function putAsset(
   now: number,
   trace?: AssetTrace,
 ): { hex: string } {
-  const { hex, check } = verify(host, input);
-  const size = input.bytes.byteLength;
-  // Dedupe when the same bytes are already stored; a file that was lost
-  // or damaged (external damage) is written again.
-  if (!fileHolds(host, assetFile(host, root, hex), hex, size))
-    writeFile(host, root, hex, input.bytes, trace);
+  const file = storeAssetFile(host, root, input, trace);
   transaction(db, () => {
-    db.prepare(
-      `INSERT OR IGNORE INTO blobs (hash, mime, size, width, height, created_at, origin)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    ).run(hex, check.mime, size, check.width, check.height, now, input.origin);
-    db.prepare(
-      `INSERT INTO doc_blobs (doc_id, hash, kind, dropped_at)
-       VALUES (?, ?, 'provisional', NULL)
-       ON CONFLICT (doc_id, hash, kind) DO UPDATE SET dropped_at = NULL`,
-    ).run(input.docId, hex);
+    insertAssetRows(db, input.docId, [file], input.origin, now);
   });
-  trace?.(`ASSET_ROW ${hex}`);
-  return { hex };
+  trace?.(`ASSET_ROW ${file.hex}`);
+  return { hex: file.hex };
+}
+
+/** The checks refused the image itself (not the disk or the library). */
+function isRefusedImage(error: unknown): boolean {
+  return (
+    error instanceof StorageError &&
+    (error.code === "invalid_image" ||
+      error.code === "too_large" ||
+      error.code === "invalid_argument")
+  );
+}
+
+/** One image an import brings (a `.tinydoc`'s verified assets). */
+export type ImportAssetInput = { hex: string; mime: string; bytes: Uint8Array };
+
+/**
+ * An import's images (P2.8+): each is verified again and its file made
+ * durable **before** the document that references it exists. One that
+ * fails the checks is skipped (its image shows as missing); the import
+ * goes on. `rows(docId)` then adds the rows inside the import's own
+ * transaction, with origin `import`.
+ */
+export function prepareImportAssets(
+  host: StorageHost,
+  root: string,
+  inputs: readonly ImportAssetInput[],
+  now: number,
+): { stored: number; rows(db: SqliteDriver, docId: string): void } {
+  const files: StoredAssetFile[] = [];
+  const seen = new Set<string>();
+  for (const input of inputs) {
+    if (seen.has(input.hex)) continue;
+    try {
+      files.push(
+        storeAssetFile(host, root, {
+          docId: "",
+          bytes: input.bytes,
+          mime: input.mime,
+          hex: input.hex,
+          origin: "import",
+        }),
+      );
+      seen.add(input.hex);
+    } catch (error) {
+      // A full disk fails the import; a bad image is only left out.
+      if (!isRefusedImage(error)) throw error;
+    }
+  }
+  return {
+    stored: files.length,
+    rows: (db, docId) => insertAssetRows(db, docId, files, "import", now),
+  };
 }
 
 /** Which of `hexes` have a row and a complete file, in the order given. */
