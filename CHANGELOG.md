@@ -31,10 +31,21 @@ since the previous tag.
   banned, and a share ban never reaches the sandbox. Ban log lines now
   carry `scope` (`sandbox` or `shares`).
 
+- **Abuse lines are bounded:** a key quiet for a whole window is
+  forgotten after one summary line (`summary: true`, `suppressed`), so
+  addresses that stop never fill the table and push new ones into
+  `overflow`.
+- **Share connection slots** count per IPv4 address and per IPv6 /64.
+- **Numeric env values must be plain digits** (every `parseEnvInt` limit,
+  sandbox ones too): `1G` used to read as 1; now it logs
+  `env_int_invalid` and keeps the default. A failing disk check logs once
+  per window and counts in `SHARE_ALERT_DISK_CHECK_FAILED`.
+
 #### Deploy
 
 None while `HOCUS_SHARES` is off (production); nothing changes for the
-sandbox Throttle then.
+sandbox Throttle then. The production env (`ecosystem.config.cjs`) uses
+plain digits, so the stricter number parsing changes nothing there.
 
 ### Sharing P4.2e: abuse reports, `share-admin`, alerts (dark)
 

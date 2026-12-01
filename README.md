@@ -187,7 +187,8 @@ building; setting them at runtime has no effect.
 ### Runtime settings (server processes)
 
 These are read when the Next.js app, Hocuspocus or the retention script
-starts. The full list, with defaults, is in `lib/security/guardrail-config.ts`;
+starts. Numbers are plain digits: a value such as `1G` or `1e3` is refused
+with an `env_int_invalid` log line and the default is used. The full list, with defaults, is in `lib/security/guardrail-config.ts`;
 operational guidance is in the
 [abuse guardrails runbook](docs/operations/abuse-guardrails-runbook.md).
 
@@ -215,7 +216,7 @@ operational guidance is in the
 | `SHARE_WS_CONNECTIONS_PER_IP`, `SHARE_WS_PENDING_SECONDS` | 10, 15 | Share connections per IP (apart from `WS_CONNECTION_LIMIT`); an attach holds a slot from its first check, freed when it connects, is refused, or after `SHARE_WS_PENDING_SECONDS`. More are refused as `busy` (the client retries), never banned. |
 | `SHARE_THROTTLE_MAX_ATTEMPTS`, `SHARE_THROTTLE_WINDOW_SECONDS`, `SHARE_THROTTLE_BAN_MINUTES` | 120, 60 s, 5 min | Throttle for share documents, separate from the sandbox's `HOCUS_THROTTLE_*`, so readers of a share behind one address reconnecting after a restart aren't banned. Off with `HOCUS_THROTTLE=0`. |
 | `SHARE_ABUSE_LOG_WINDOW_SECONDS` | 60 | Refused share HTTP requests (429, refused origins, errors) write one abuse line per address and event per window, with a count of the ones left out. |
-| `SHARE_DISK_MIN_FREE_BYTES`, `SHARE_DISK_WARN_FREE_PERCENT`, `SHARE_DISK_CHECK_SECONDS` | 1 GiB, 10%, 60 s | Disk watch on the database volume: below the minimum, new shares answer `503 shares_full` (existing ones keep working); below the percentage, the hourly alert fires (`SHARE_ALERT_DISK_LOW`, 1; `0` turns it off). |
+| `SHARE_DISK_MIN_FREE_BYTES`, `SHARE_DISK_WARN_FREE_PERCENT`, `SHARE_DISK_CHECK_SECONDS` | 1 GiB, 10%, 60 s | Disk watch on the database volume: below the minimum, new shares answer `503 shares_full` (existing ones keep working); below the percentage, the hourly alert fires (`SHARE_ALERT_DISK_LOW`, 1; `0` turns it off). A failing check keeps the last state, logs once per `SHARE_ABUSE_LOG_WINDOW_SECONDS` and fires `SHARE_ALERT_DISK_CHECK_FAILED` (1). |
 | `SHARE_ENDED_POLL_SECONDS` | 10 | How soon Hocus closes connections to a share that `share-admin` ended. |
 | `HOCUS_DELETE_ROUTE` | off | `on` serves `DELETE /api/documents/:id` from Hocuspocus too. Leave it off until the Traefik route moves (P4.1). |
 
