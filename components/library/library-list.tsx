@@ -688,8 +688,14 @@ function PlaceList(props: LibraryListProps) {
   const spokenText =
     filtering && result.shown === 0 ? "No documents match." : countText;
   const [spokenCount, setSpokenCount] = useState("");
+  // Opening a list says nothing (its title does); only changes are said.
+  const spokenBefore = useRef(spokenText);
   useEffect(() => {
-    const timer = setTimeout(() => setSpokenCount(spokenText), COUNT_SETTLE_MS);
+    if (spokenText === spokenBefore.current) return;
+    const timer = setTimeout(() => {
+      spokenBefore.current = spokenText;
+      setSpokenCount(spokenText);
+    }, COUNT_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [spokenText]);
   const sortTags = [...snapshot.tags].sort((a, b) =>
