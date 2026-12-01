@@ -9,12 +9,13 @@
  */
 import type { AnyExtension } from "@tiptap/core";
 import dynamic from "next/dynamic";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import {
   SkeletonDocument,
   SkeletonEditorBody,
 } from "@/components/app-skeleton";
+import type { DocumentComments } from "@/components/document-editor/comments-mount";
 import type { ImageStoreHost } from "@/components/document-editor/image-store-host";
 import { PageFrame } from "@/components/prefs/page-frame";
 import { createShareImages } from "@/components/share/share-images";
@@ -113,6 +114,38 @@ export function shareStatusCopy(
   }
 }
 
+/** The server's comments switch, as `/api/info` reports it. */
+type CommentsMode = "on" | "readonly" | "off";
+
+/**
+ * Comments on the `/s/` view (P4.11; comments design §6.3): on in a build
+ * with `NEXT_PUBLIC_COMMENTS=on` where the server has them (`HOCUS_COMMENTS`
+ * `on`, or `readonly`: read only). Mounted once the share has gone live,
+ * so the role is the server's, never a guess. A view link reads them; an
+ * edit link comments, and once the share is view-only for everyone the
+ * session's `view_only` reason makes them read-only with their own copy
+ * (they hold an edit link: not "ask for an edit link"). The author id is
+ * keyed by the share id (SEC-002: unrelated across shares). The web keeps
+ * no `seen_sv`, so no New dot. Null: no comments mounted (yet).
+ */
+export function shareCommentRole({
+  build,
+  server,
+  role,
+  wentLive,
+}: {
+  build: boolean;
+  server: CommentsMode;
+  role: JoinLink["role"];
+  wentLive: boolean;
+}): "view" | "edit" | null {
+  if (!build || server === "off" || !wentLive) return null;
+  return role === "view" ? "view" : "edit";
+}
+
+/** Read inline: a module the editor chunk shares would split it. */
+const COMMENTS_BUILD = process.env.NEXT_PUBLIC_COMMENTS === "on";
+
 type Phase =
   | { kind: "starting" }
   | { kind: "message"; text: string }
@@ -122,6 +155,7 @@ type Phase =
       images: ImageStoreHost;
       /** The editor's host extensions: the share's `SchemaFloor`. */
       extensions: readonly AnyExtension[];
+      comments: CommentsMode;
     };
 
 function ShareBar({
@@ -169,16 +203,39 @@ function LiveShare({
   share,
   images,
   extensions,
+  commentsMode,
 }: {
   link: JoinLink;
   share: ShareSession;
   images: ImageStoreHost;
   extensions: readonly AnyExtension[];
+  commentsMode: CommentsMode;
 }) {
   const connection = useSyncExternalStore(
     share.subscribe,
     share.getConnection,
     share.getConnection,
+  );
+  // Once live, stays mounted (a later retry or pause keeps the comments).
+  const [wentLive, setWentLive] = useState(false);
+  if (connection.kind === "live" && !wentLive) setWentLive(true);
+  const role = shareCommentRole({
+    build: COMMENTS_BUILD,
+    server: commentsMode,
+    role: link.role,
+    wentLive,
+  });
+  const comments = useMemo<DocumentComments | undefined>(
+    () =>
+      role
+        ? {
+            lineage: `share:${link.shareId}`,
+            kind: "share",
+            role,
+            feature: commentsMode,
+          }
+        : undefined,
+    [role, commentsMode, link.shareId],
   );
   const stopped =
     connection.kind === "ended" ||
@@ -193,9 +250,12 @@ function LiveShare({
             session={share.session}
             documentId={share.docId}
             readOnly={readOnly || stopped}
+            // Reading mode still allows comments (comments §6.2).
+            readOnlyReason={stopped ? "stopped" : readOnly ? "reading" : null}
             outlineOverlay={outlineOverlay}
             images={images}
             extensions={extensions}
+            comments={comments}
           />
         )}
       </PageFrame>
@@ -278,6 +338,7 @@ export function ShareView({ link }: { link: JoinLink }) {
               info.kind === "ok" ? info.minDesktopSchema : SHARE_SCHEMA_FLOOR,
           }),
         ],
+        comments: info.kind === "ok" ? info.comments : "off",
       });
     })();
     return () => {
@@ -294,6 +355,7 @@ export function ShareView({ link }: { link: JoinLink }) {
         share={phase.share}
         images={phase.images}
         extensions={phase.extensions}
+        commentsMode={phase.comments}
       />
     );
   }

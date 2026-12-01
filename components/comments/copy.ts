@@ -35,6 +35,11 @@ export const COMMENT_COPY = {
   newerDocument: "Update TinyDocy to comment on this document.",
   sizeLimit: "This document reached its size limit, so comments are read-only.",
   serverReadOnly: "Comments are read-only on the server right now.",
+  /** An edit link on a share made view-only for everyone. */
+  shareViewOnly:
+    "Editing was turned off for everyone, so comments are read-only too.",
+  /** A share that stopped syncing (ended, out of date, refused). */
+  stopped: "This document stopped syncing, so comments are read-only.",
   playground: "Comments aren't available in the Playground.",
   emptyOpenMac: "No comments yet. Select text and press ⌥⌘M to comment.",
   emptyOpen: "No comments yet. Select text and choose Comment.",
@@ -162,8 +167,14 @@ export function refusalCopy(reason: CommentRefusal): string {
 export function blockedCopy(
   role: "edit" | "view" | "owner",
   readOnlyReason: string | null,
+  serverReadOnly = false,
 ): string | null {
   if (role === "view") return COMMENT_COPY.viewLink;
+  if (serverReadOnly) return COMMENT_COPY.serverReadOnly;
+  // An edit link on a share made view-only for everyone (the session's
+  // reason), not "ask for an edit link": they have one.
+  if (readOnlyReason === "view_only") return COMMENT_COPY.shareViewOnly;
+  if (readOnlyReason === "stopped") return COMMENT_COPY.stopped;
   if (readOnlyReason === "document_too_large") return COMMENT_COPY.sizeLimit;
   if (readOnlyReason === "outdated") {
     return COMMENT_COPY.newerDocument;

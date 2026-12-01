@@ -9,6 +9,34 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Comments on the web share view (P4.11)
+
+#### Added
+
+- **Comments on `/s/` (dark):** in a build with `NEXT_PUBLIC_COMMENTS=on`,
+  where the server has them (`/api/info.features.comments`, P4.2f-2's
+  `HOCUS_COMMENTS`), the share view mounts comments once the share has
+  gone live: an edit link comments, a view link (or an edit link on a
+  share made view-only for everyone) reads them with "You can read this
+  document and its comments. Ask for an edit link to comment.", and with
+  `HOCUS_COMMENTS=readonly` everyone reads them with "Comments are
+  read-only on the server right now." Reading mode still allows comments.
+  The author id is keyed by the share id. The web keeps no New dot.
+- **Refusals:** the new `comment_rate` and `comments_unresolved` closes
+  use the share session's bounded retry and pause from P4.2f-2 (no
+  second retry path).
+
+#### Fixed
+
+- **A draft opened by the first Comment could be dropped:** the comments
+  layer cleared the draft whenever its teardown ran, including React's
+  development double mount right after the first Comment mounted it, so
+  posting said "Select text to comment on." It now clears only when the
+  layer is really gone, and a destroyed controller draws nothing.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset; the
+server needs `HOCUS_COMMENTS=on` for them anyway).
+
 ### Sharing: `share-admin delete-comment` through an operator socket (dark)
 
 #### Added
