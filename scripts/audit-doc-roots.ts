@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import { constants, Database } from "bun:sqlite";
 import { existsSync, statSync } from "node:fs";
 
 import * as Y from "yjs";
@@ -215,7 +215,12 @@ export function openAuditDatabase(path: string): Database {
     throw new Error(
       `${wal} holds changes not yet in ${path}. Audit a copy instead: sqlite3 ${path} ".backup audit.sqlite"`,
     );
-  const db = new Database(immutableUri(path), { readonly: true });
+  // URI filenames need SQLITE_OPEN_URI: Linux builds of SQLite don't
+  // accept them by default (macOS's does).
+  const db = new Database(
+    immutableUri(path),
+    constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI,
+  );
   db.exec("PRAGMA query_only = ON;");
   return db;
 }
