@@ -913,6 +913,43 @@ running. A new step in a gating workflow must be classified as setup
 (`SETUP_STEPS` in the script) or test (`TEST_STEPS` in its unit test), or
 the test fails.
 
+## Visual baselines (Linux Chromium)
+
+Test strategy §1.8, Q9. `tests/e2e/visual-baselines.spec.ts` compares
+stored screenshots, on Linux Chromium only (rendering differs by OS, fonts
+and hardware, so baselines are made where they are compared). 20 images,
+under the strategy's cap of 40:
+
+- **classic**: a returning browser's page on the page-engine fixture, light
+  and dark, desktop (the whole viewport) and phone (the document card;
+  the phone's tab title and floating bars settle late), `maxDiffPixels: 0`.
+- **page matrix**: each page style at each width, light, desktop,
+  `threshold: 0.2`, `maxDiffPixels: 50`.
+
+It runs in the `chromium` shards, which are pinned to `ubuntu-24.04` (as is
+the update workflow): a new runner image can move pixels, and the classic
+baselines allow none. Only a checkout without the snapshot folder skips;
+with it, a missing image fails. `tests/unit/ci/update-snapshots-workflow.test.ts`
+checks that the folder, once it exists, holds exactly the 20 expected names.
+
+**Landing in two steps.** No baselines are committed yet, so the spec
+skips. A workflow started by hand must be on `main` before it can run, so
+the first set comes after the workflow lands: run it on `main`, commit its
+artifact's PNGs in a follow-up pull request, and the spec turns on there.
+Baselines are only ever made on the runner image that compares them,
+never locally or in a container.
+**A Playwright bump needs a baseline refresh** in the same PR (Chromium's
+rendering moves with it): run the workflow on the branch.
+
+**Updating them.** Actions → Update visual baselines → Run workflow, on
+your branch (`.github/workflows/update-snapshots.yml`, read-only, no
+secrets). It writes every image on ubuntu-24.04 and uploads the
+`visual-baselines` artifact. Download it, commit the PNGs into
+`tests/e2e/visual-baselines.spec.ts-snapshots/`, and say in the pull
+request which images changed and why. Never commit images made on another
+OS: `VISUAL_BASELINES_ANY_OS=1` runs the spec elsewhere only to check its
+mechanics (it writes `-chromium-darwin` images).
+
 ## Key Conventions
 
 - **Rich document content** — `generateLargeDocument` produces 3-5 paragraphs + mixed structured blocks per heading section by default. Pass `{ richContent: false }` for lightweight documents. Playground content includes tables, syntax-highlighted code blocks (multi-language), and highlighted text.

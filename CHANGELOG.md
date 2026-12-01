@@ -9,6 +9,25 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tests: Linux visual baselines and the update-snapshots workflow (Q9)
+
+#### Added
+
+- `tests/e2e/visual-baselines.spec.ts`: stored screenshots, Linux
+  Chromium only. The classic page (light and dark, desktop and phone,
+  pixel-identical) and every page style at every width (threshold 0.2,
+  50 pixels), 20 images in all. No images are committed yet, so it skips;
+  the first set follows from the workflow below, run on `main`. Once the
+  folder exists, a missing image fails. The Playwright shards and the
+  update workflow run on `ubuntu-24.04`, pinned.
+- `.github/workflows/update-snapshots.yml` (Actions → Update visual
+  baselines): run by hand on a branch, it writes the baselines on
+  ubuntu-24.04 and uploads them as the `visual-baselines` artifact for
+  the author to commit. Read-only token, no secrets, never pushes.
+- `tests/unit/ci/update-snapshots-workflow.test.ts` pins that, the exact
+  image names once the folder exists, and the 40-image cap;
+  `tests/TESTING.md` says how to make and update baselines.
+
 ### Phones M27: tablets with a trackpad or hardware keyboard (dark)
 
 #### Added
