@@ -166,7 +166,7 @@ describe("doc-handlers", () => {
     registry.claim(docId, A);
     expect(await handlers["doc.lineage"](A, { docId })).toEqual({
       ok: true,
-      value: { lineage: "lineage-1" },
+      value: { lineage: "lineage-1", share: null },
     });
   });
 

@@ -1187,9 +1187,18 @@ export const calls = {
   "doc.flush": { req: obj({}), res: null },
   /**
    * The document's frozen lineage, which keys this device's comment author
-   * id in it (comments §6.1, SEC-002). Only the window holding it.
+   * id in it (comments §6.1, SEC-002), and its stored share, if any: the
+   * comment role while the live state loads or sharing is off in main
+   * (`view` for a view link or a share turned view-only). Only the window
+   * holding it.
    */
-  "doc.lineage": { req: docId, res: {} as { lineage: string } },
+  "doc.lineage": {
+    req: docId,
+    res: {} as {
+      lineage: string;
+      share: { role: "edit" | "view"; owner: boolean } | null;
+    },
+  },
   /**
    * Opens an `https` link in the system browser (N2). Main accepts it from
    * the app's top frame only and rate-limits it; `window.open` itself is
