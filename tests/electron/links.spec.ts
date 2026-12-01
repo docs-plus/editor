@@ -201,10 +201,13 @@ test("Copy Link to Document copies a link that pastes as a link", async () => {
   await row.locator(".lib-row").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy Link to Document" }).click();
   // The plain-text flavour is the href; the HTML one makes the paste a link.
-  const text = await current.app.evaluate(({ clipboard }) =>
-    (clipboard as unknown as { readText(): Promise<string> }).readText(),
-  );
-  expect(text).toMatch(/^tinydocy:doc\/[0-9a-f]{32}$/);
+  // The copy is written after the menu closes: poll until it lands.
+  const readText = () =>
+    (current as Launched).app.evaluate(({ clipboard }) =>
+      (clipboard as unknown as { readText(): Promise<string> }).readText(),
+    );
+  await expect.poll(readText).toMatch(/^tinydocy:doc\/[0-9a-f]{32}$/);
+  const text = await readText();
 
   // The clipboard's HTML, pasted as the editor would paste it (a hidden
   // window has no Edit menu to run ⌘V's native paste).
