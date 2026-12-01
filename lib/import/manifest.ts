@@ -66,6 +66,24 @@ export const MAX_BYTES_BY_KIND: Record<
   image: 20 * MiB,
 };
 
+/**
+ * A document's inline images, in data-URL characters: past it, an image is
+ * left out with a line saying so, and the document still imports (review
+ * of #359). The import guard caps a whole state at 64 MiB.
+ */
+export const MAX_INLINE_IMAGE_CHARS_PER_DOC = 32 * MiB;
+
+/**
+ * What the import worker hands the window's thread per document (review
+ * of #359): HTML fragments in all, and the draft's JSON. Markdown can
+ * expand (one long reference link used 150,000 times rendered 155 MB of
+ * HTML), and both are parsed on the window's thread, so past these a
+ * file is too large. Ordinary text, at the 1 MiB Markdown cap, stays well
+ * under both.
+ */
+export const MAX_DRAFT_HTML_CHARS = 2 * MiB;
+export const MAX_DRAFT_JSON_CHARS = 8 * MiB;
+
 const KINDS: Record<string, Exclude<EntryKind, "unsupported">> = {
   md: "markdown",
   markdown: "markdown",

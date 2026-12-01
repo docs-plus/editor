@@ -23,7 +23,8 @@ import {
   TAGS_PER_DOCUMENT,
 } from "@/lib/headless/markdown-import";
 
-import { handOffHtml } from "./html-handoff";
+import { DraftTooLargeError, handOffHtml } from "./html-handoff";
+import { MAX_DRAFT_JSON_CHARS } from "./manifest";
 import { prepassMarkdown } from "./markdown-prepass";
 import {
   type ImportFailure,
@@ -106,7 +107,36 @@ function mergeTags(
   return { tags, dropped };
 }
 
+/** A link reference definition line: `[label]: destination "title"`. */
+const DEFINITION = /^ {0,3}\[[^\]\n]{1,999}\]:[ \t]*(\S.*)$/;
+
+/**
+ * An upper bound on what reference links can add when expanded: every use
+ * needs a `]`, and none adds more than the longest definition. One long
+ * definition used 150,000 times rendered 155 MB (review of #359); this
+ * refuses such a file before anything is parsed or rendered.
+ */
+export function referenceExpansionBound(text: string): number {
+  let longest = 0;
+  let closes = 0;
+  let lineStart = 0;
+  for (let i = 0; i <= text.length; i += 1) {
+    const code = i < text.length ? text.charCodeAt(i) : 10;
+    if (code === 93) closes += 1; // ]
+    if (code !== 10) continue;
+    const line = text.slice(lineStart, i);
+    if (line.trimStart().startsWith("[")) {
+      const definition = DEFINITION.exec(line);
+      if (definition) longest = Math.max(longest, definition[1].length);
+    }
+    lineStart = i + 1;
+  }
+  return closes * longest;
+}
+
 function markdownDraft(text: string, name: string): DraftResult {
+  if (referenceExpansionBound(text) > MAX_DRAFT_JSON_CHARS)
+    throw new DraftTooLargeError();
   let pre: ReturnType<typeof prepassMarkdown> | null = null;
   let html: string[] = [];
   const parsed = importMarkdown(text, {
@@ -118,6 +148,10 @@ function markdownDraft(text: string, name: string): DraftResult {
       return handed.text;
     },
   });
+  // Markdown can expand far past its source (reference links); the JSON
+  // crosses to the window's thread, so it is capped too (review of #359).
+  if (JSON.stringify(parsed.doc).length > MAX_DRAFT_JSON_CHARS)
+    throw new DraftTooLargeError();
   const prepass = pre as ReturnType<typeof prepassMarkdown> | null;
   const { tags, dropped } = mergeTags(parsed.tags, prepass?.tags ?? []);
   return {
@@ -194,7 +228,10 @@ export function convertDocument(name: string, bytes: Uint8Array): DraftResult {
   }
   try {
     return markdownDraft(text, name);
-  } catch {
-    return { ok: false, failure: "corrupt" };
+  } catch (error) {
+    return {
+      ok: false,
+      failure: error instanceof DraftTooLargeError ? "too_large" : "corrupt",
+    };
   }
 }

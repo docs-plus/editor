@@ -8,44 +8,62 @@
  *    run through the image pipeline and stored inline as a raster data
  *    URL (the library moves it to the image store when the document is
  *    first opened, `inline-image-migration.ts`). One that isn't in the set
- *    becomes the line *Image not found: x.png*.
- * 3. Pre-pass sentinels become highlight and superscript marks.
- * 4. Addresses filtered, heading ids given, then a fresh Y.Doc encoded:
- *    the same end as single-file import (`single-file.ts`).
+ *    becomes the line *Image not found: x.png*; one that can't be read,
+ *    or that would take the document past its image budget, gets a line
+ *    saying so.
+ * 3. The rest runs in the import worker (`encode-draft.ts`): marks from
+ *    the pre-pass sentinels, filtered addresses, heading ids and a fresh
+ *    Y.Doc, as single-file import does.
+ *
+ * Both steps here are bounded: the worker caps the HTML and the draft
+ * (`convert-document.ts`), and the engine caps each document's images.
  */
 import type { JSONContent } from "@tiptap/core";
-import * as Y from "yjs";
 
 import { cleanText } from "@/lib/clean-text";
-import { DOC_SCHEMA } from "@/lib/doc-migrations";
-import { jsonToYDoc } from "@/lib/headless/headless-schema";
 
 import type { DocumentDraft } from "./convert-document";
+import {
+  type EncodedDocument,
+  type EncodeResult,
+  encodeDraftJson,
+} from "./encode-draft";
 import { placeholderIndex } from "./html-handoff";
-import { applyImportMarks, EMBED_SCHEME } from "./markdown-prepass";
-import { assignHeadingIds, filterAddresses } from "./single-file";
+import { EMBED_SCHEME } from "./markdown-prepass";
 
 export type ImageResolution =
   | { ok: true; src: string }
-  /** Not in the import set. */
-  | { ok: false; reason: "missing" | "failed" };
+  /**
+   * `missing`: not in the import set; `failed`: not a usable image;
+   * `over_budget`: past the document's inline image budget.
+   */
+  | { ok: false; reason: "missing" | "failed" | "over_budget" };
 
 export type FinishDeps = {
   /** Sanitised blocks for an HTML fragment (renderer: `htmlToBlocks`). */
   htmlToBlocks?: (html: string) => JSONContent[];
   /** A stored source for an image reference, relative to the note. */
   resolveImage?: (src: string) => Promise<ImageResolution>;
+  /**
+   * The last step, finished JSON to a state: the import worker's
+   * `encodeDocument` in the app (never the window's thread); in-thread
+   * when absent (tests).
+   */
+  encode?: (json: JSONContent, title: string) => Promise<EncodeResult>;
 };
 
-export type FinishedDocument = {
-  title: string;
-  state: Uint8Array;
-  schema: number;
-  removedLinks: number;
-  removedMedia: number;
+export type FinishedDocument = EncodedDocument & {
   imagesMissing: number;
   imagesFailed: number;
+  imagesOverBudget: number;
 };
+
+/** An encode failure, as the engine reads errors (`code`). */
+export class FinishError extends Error {
+  constructor(readonly code: "corrupt" | "import_too_large") {
+    super(code);
+  }
+}
 
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const KEPT_IMAGE = /^(https:|data:image\/(png|jpeg|gif|webp);base64,)/i;
@@ -93,13 +111,20 @@ function spliceHtml(
   return { ...doc, content };
 }
 
-function missingLine(label: string): JSONContent {
+const MARKER: Record<"missing" | "failed" | "over_budget", string> = {
+  missing: "Image not found",
+  failed: "Image couldn't be read",
+  over_budget: "Image left out (this document's images are over the limit)",
+};
+
+/** The italic line that marks where an image wasn't imported, and why. */
+function markerLine(label: string, reason: keyof typeof MARKER): JSONContent {
   return {
     type: "paragraph",
     content: [
       {
         type: "text",
-        text: `Image not found: ${label}`,
+        text: `${MARKER[reason]}: ${label}`,
         marks: [{ type: "italic" }],
       },
     ],
@@ -109,7 +134,7 @@ function missingLine(label: string): JSONContent {
 async function resolveImages(
   node: JSONContent,
   resolve: FinishDeps["resolveImage"],
-  counts: { missing: number; failed: number },
+  counts: { missing: number; failed: number; over_budget: number },
 ): Promise<JSONContent> {
   if (node.type === "image") {
     const src =
@@ -120,9 +145,8 @@ async function resolveImages(
       : ({ ok: false, reason: "missing" } as const);
     if (resolved.ok)
       return { ...node, attrs: { ...node.attrs, src: resolved.src } };
-    if (resolved.reason === "failed") counts.failed += 1;
-    else counts.missing += 1;
-    return missingLine(imageLabel(src));
+    counts[resolved.reason] += 1;
+    return markerLine(imageLabel(src), resolved.reason);
   }
   if (!node.content) return node;
   const content: JSONContent[] = [];
@@ -131,39 +155,26 @@ async function resolveImages(
   return { ...node, content };
 }
 
-function titleOf(doc: JSONContent): string {
-  const first = doc.content?.[0];
-  if (first?.type !== "heading") return "";
-  return cleanText(
-    (first.content ?? [])
-      .map((child) => (child.type === "hardBreak" ? " " : (child.text ?? "")))
-      .join(""),
-  );
-}
-
 /** The draft as a stored document. Throws when it doesn't fit the schema. */
 export async function finishDraft(
   draft: DocumentDraft,
   deps: FinishDeps = {},
 ): Promise<FinishedDocument> {
-  const counts = { missing: 0, failed: 0 };
+  const counts = { missing: 0, failed: 0, over_budget: 0 };
   let json = spliceHtml(draft.json, draft.html, deps.htmlToBlocks);
   json = await resolveImages(json, deps.resolveImage, counts);
-  json = applyImportMarks(json);
-  const filtered = filterAddresses(json);
-  const doc = assignHeadingIds(filtered.doc);
-  const ydoc = jsonToYDoc(doc);
-  try {
-    return {
-      title: draft.title || titleOf(doc),
-      state: Y.encodeStateAsUpdate(ydoc),
-      schema: DOC_SCHEMA,
-      removedLinks: filtered.removedLinks,
-      removedMedia: filtered.removedMedia,
-      imagesMissing: counts.missing,
-      imagesFailed: counts.failed,
-    };
-  } finally {
-    ydoc.destroy();
-  }
+  const encode =
+    deps.encode ??
+    (async (doc: JSONContent, title: string) => encodeDraftJson(doc, title));
+  const encoded = await encode(json, draft.title);
+  if (!encoded.ok)
+    throw new FinishError(
+      encoded.failure === "too_large" ? "import_too_large" : "corrupt",
+    );
+  return {
+    ...encoded.doc,
+    imagesMissing: counts.missing,
+    imagesFailed: counts.failed,
+    imagesOverBudget: counts.over_budget,
+  };
 }

@@ -53,6 +53,31 @@ describe("the import worker", () => {
     expect(result.draft.notes.noteLinks).toBe(1);
   });
 
+  test("the last step (finished JSON to a state) runs in the worker", async () => {
+    converter = createConverter({ createWorker: spawn });
+    const result = await converter.encodeDocument(
+      {
+        type: "doc",
+        content: [
+          {
+            type: "heading",
+            attrs: { level: 1 },
+            content: [{ type: "text", text: "T" }],
+          },
+          { type: "paragraph", content: [{ type: "text", text: "body" }] },
+        ],
+      },
+      "",
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.doc.title).toBe("T");
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, result.doc.state);
+    expect(doc.getXmlFragment("default").toString()).toContain("body");
+    doc.destroy();
+  });
+
   test("the bytes are transferred to the worker, not copied", async () => {
     converter = createConverter({ createWorker: spawn });
     const bytes = enc("# Moved");

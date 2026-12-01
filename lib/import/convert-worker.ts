@@ -12,6 +12,7 @@ import type {
   ConvertWorkerRequest,
 } from "@/lib/import/convert-client";
 import { convertDocument } from "@/lib/import/convert-document";
+import { encodeDraftJson } from "@/lib/import/encode-draft";
 import { convertImportFile } from "@/lib/import/single-file";
 
 const scope = globalThis as unknown as {
@@ -23,6 +24,19 @@ const scope = globalThis as unknown as {
 };
 
 scope.addEventListener("message", ({ data }) => {
+  if (data.mode === "encode") {
+    let encoded: Extract<ConvertWorkerReply, { encoded: unknown }>["encoded"];
+    try {
+      encoded = encodeDraftJson(data.json, data.title);
+    } catch {
+      encoded = { ok: false, failure: "corrupt" };
+    }
+    scope.postMessage(
+      { id: data.id, encoded },
+      encoded.ok ? [encoded.doc.state.buffer as ArrayBuffer] : [],
+    );
+    return;
+  }
   if (data.mode === "draft") {
     let draft: Extract<ConvertWorkerReply, { draft: unknown }>["draft"];
     try {

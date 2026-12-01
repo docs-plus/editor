@@ -16,6 +16,7 @@ import type { Token } from "marked";
 
 import { createLinearMarked } from "@/extensions/markdown-linear";
 
+import { MAX_DRAFT_HTML_CHARS } from "./manifest";
 import { HTML_CLOSE, HTML_OPEN } from "./markdown-prepass";
 
 /** Fragments one document may hand over; past it, HTML stays text. */
@@ -43,6 +44,20 @@ function containsHtml(token: Token): boolean {
 
 export type HtmlHandoff = { text: string; html: string[] };
 
+/** A draft past `MAX_DRAFT_HTML_CHARS` or `MAX_DRAFT_JSON_CHARS`. */
+export class DraftTooLargeError extends Error {
+  constructor() {
+    super("draft too large");
+  }
+}
+
+/** Trailing newlines off, without a regex scanning the whole text. */
+function trimNewlines(text: string): string {
+  let end = text.length;
+  while (end > 0 && text.charCodeAt(end - 1) === 10) end -= 1;
+  return text.slice(0, end);
+}
+
 let marked: ReturnType<typeof createLinearMarked> | null = null;
 
 /**
@@ -69,8 +84,8 @@ export function placeholderIndex(text: string): number | null {
 /**
  * Replaces each top-level block with raw HTML by a placeholder and
  * returns the blocks as HTML strings, in order. A body without raw HTML
- * comes back unchanged (and unlexed by the caller's parse twice only when
- * it has some). Never throws: a block `marked` can't render stays text.
+ * comes back unchanged. A block `marked` can't render stays text; past
+ * `MAX_DRAFT_HTML_CHARS` in all it throws {@link DraftTooLargeError}.
  */
 export function handOffHtml(body: string): HtmlHandoff {
   if (!/<[A-Za-z!/?]/.test(body)) return { text: body, html: [] };
@@ -84,6 +99,7 @@ export function handOffHtml(body: string): HtmlHandoff {
   const html: string[] = [];
   let text = "";
   let cursor = 0;
+  let total = 0;
   for (const token of tokens) {
     if (!containsHtml(token) || html.length >= MAX_HTML_FRAGMENTS) continue;
     const at = body.indexOf(token.raw, cursor);
@@ -95,7 +111,9 @@ export function handOffHtml(body: string): HtmlHandoff {
     } catch {
       continue;
     }
-    text = (text + body.slice(cursor, at)).replace(/\n+$/, "");
+    total += rendered.length;
+    if (total > MAX_DRAFT_HTML_CHARS) throw new DraftTooLargeError();
+    text = trimNewlines(text + body.slice(cursor, at));
     text += `\n\n${htmlPlaceholder(html.length)}\n\n`;
     html.push(rendered);
     cursor = at + token.raw.length;

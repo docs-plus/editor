@@ -22,6 +22,7 @@ import type { LibraryActions } from "@/components/library/library-context";
 import { jsonToYDoc } from "@/lib/headless/headless-schema";
 import type { Converter } from "@/lib/import/convert-client";
 import { convertDocument } from "@/lib/import/convert-document";
+import { encodeDraftJson } from "@/lib/import/encode-draft";
 import { preflightImport, runImport } from "@/lib/import/engine";
 import { IMPORT_LIMITS } from "@/lib/import/manifest";
 import { reportLines } from "@/lib/import/report";
@@ -39,6 +40,7 @@ const enc = (text: string) => new TextEncoder().encode(text);
 const inThread: Converter = {
   convert: async (name, bytes) => convertImportFile(name, bytes),
   convertDocument: async (name, bytes) => convertDocument(name, bytes),
+  encodeDocument: async (json, title) => encodeDraftJson(json, title),
   dispose: () => undefined,
 };
 
