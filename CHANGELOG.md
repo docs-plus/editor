@@ -9,6 +9,29 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Security: refuse updates that reference their own client's future clocks
+
+#### Fixed
+
+- **One 24-byte update could brick any document** (the Playground, tab
+  lists, regular documents and shares). It re-sent a client's last struct
+  with an unknown right origin, then added a struct whose origin was the
+  same client's future clock. Yjs held both pending and stored them, and
+  every reload and every fresh client's first sync then threw.
+- **The guard** now refuses, with `schema_rejected`, any item whose
+  origin, right origin or parent points at its own client's clock at or
+  after its own. No honest client writes one.
+- **Persistence** (defence in depth) never stores a state that wouldn't
+  load: it keeps the previously stored state and logs
+  `document_store_refused_unloadable`. The load test costs about 20 ms
+  per store for a struct-heavy document at the 2 MiB cap, and stores are
+  debounced.
+
+#### Deploy
+
+- Security fix, no configuration. If any document fails to load after
+  this deploy, restore it from `backups/` (the daily `VACUUM INTO`
+  copies).
 ### Comments P4.2f-2: server comments validator (dark)
 
 #### Added
