@@ -257,6 +257,11 @@ export type IdbDocumentIndexOptions = {
         onmessage: ((event: { data: unknown }) => void) | null;
       })
     | null;
+  /**
+   * Documents purged from the Trash, once their rows are gone: the image
+   * store drops their references (image store spec §3.4).
+   */
+  onPurged?: (ids: readonly string[]) => void;
   /** A write failed: the index reloads the rows; the host may say so. */
   onError?: (error: unknown) => void;
   now?: () => number;
@@ -817,6 +822,10 @@ export class IdbDocumentIndex implements LibraryIndex {
     for (const id of dropFolders) this.folders.delete(id);
     this.order = this.order.filter((id) => this.docs.has(id));
     this.commit({ dropDocs, dropFolders });
+    if (dropDocs.length > 0 && this.options.onPurged) {
+      const purged = this.options.onPurged;
+      void this.writes.then(() => purged(dropDocs));
+    }
   }
 
   destroy(): void {
