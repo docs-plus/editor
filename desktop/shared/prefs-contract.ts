@@ -180,7 +180,7 @@ export function mergePrefs(
   const merged: Record<string, unknown> = { ...raw, ...patch, v: version };
   // One level deep: a patch of `auto` keeps the stored `channel` (and a
   // newer build's unknown keys inside `updates`).
-  if (patch.updates)
+  if ("updates" in patch && patch.updates)
     merged.updates = { ...asRecord(raw.updates), ...patch.updates };
   return JSON.stringify(merged);
 }
