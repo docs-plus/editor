@@ -9,6 +9,39 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Sharing S-A2: image abuse tooling (dark)
+
+#### Added
+
+- **`share-admin assets <id> [--out DIR]`**: a share's images (full hash,
+  type, size, dimensions, upload time, blocked); `--out` writes the files
+  for review into a private folder.
+- **`share-admin block-asset <hex> --reason …`**: blocks an image's bytes
+  on every share (readers get 410 "removed", uploads get 451) and deletes
+  its file; evidence copies are kept. Logs carry an 8-character prefix.
+- **Images in takedowns:** `export` and `end --preserve` include the
+  share's images; `end` deletes the files no other share links (in one
+  transaction with the link check); `restore` brings back preserved
+  images whose bytes match their hash, and a blocked one as removed (410).
+- **Blocks hold against uploads in flight:** linking an upload re-checks
+  the blocklist under the same lock, so a block that lands mid-upload
+  answers 451 and the file never comes back. `block-asset` commits the
+  block before it copies and deletes the file, so a failed copy or a crash
+  leaves the hash blocked (a re-run finishes, and `end` never deletes a
+  blocked file meanwhile; a re-run that finds no file and no copy warns); it keeps an evidence copy in
+  `quarantine/blocked/`, and blocked bytes no longer count toward
+  `MAX_ASSET_STORE_BYTES`. `restore` rebuilds a blocked image's swept row
+  from that copy (still 410) and gives relinked rows a fresh sweep grace.
+- These alerts replace P4.4d-1b's separate asset alert counts (#338): the
+  same three counts, through the share alerts and their webhook.
+- **Alerts** for image bytes uploaded (`SHARE_ALERT_ASSET_BYTES`, 1 GiB/h),
+  uploads refused for quota (`SHARE_ALERT_QUOTA_REFUSALS`, 50/h) and
+  blocked uploads (`SHARE_ALERT_BLOCKED_HITS`, 1/h).
+
+#### Deploy
+
+None while `HOCUS_SHARES` and `HOCUS_ASSETS` are off (production).
+
 ### Sharing: Gate 4 hardening (dark)
 
 #### Changed
@@ -184,7 +217,6 @@ is created only when sharing is on.
 **Deploy:** none while `HOCUS_ASSETS` is unset; `editor-purge` does
 nothing new without the asset tables. With this merged, #335's
 condition for turning `HOCUS_ASSETS=on` is met.
-
 ### P4.4d-1 share asset endpoints in Hocus
 
 #### Added

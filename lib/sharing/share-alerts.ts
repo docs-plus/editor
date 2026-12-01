@@ -17,6 +17,10 @@ export const SHARE_ALERT_METRICS = [
   "disk_low",
   /** Disk watch checks that failed (the watch then keeps its last state). */
   "disk_check_failed",
+  /** S-A2: asset bytes linked to shares, uploads refused for quota, 451s. */
+  "asset_bytes_uploaded",
+  "quota_refusals",
+  "blocked_hash_hits",
 ] as const;
 
 export type ShareAlertMetric = (typeof SHARE_ALERT_METRICS)[number];
@@ -33,6 +37,29 @@ export type ShareAlert = {
   over: ShareAlertMetric[];
   text: string;
 };
+
+/** What the operator runs for each alert, in the takedown runbook's words. */
+const NEXT_STEP: Record<ShareAlertMetric, string> = {
+  shares_created: "Check the Hocus log for share_created lines.",
+  failed_tokens:
+    "Check the Hocus log for ws_guardrail_rejected lines with reason share_unavailable.",
+  bans: "Check the Hocus log for ws_throttle_ban lines.",
+  reports: "Run `bun scripts/share-admin.ts list-reports` on the server.",
+  disk_low:
+    "Free space on the database's volume: check the Hocus log for share_disk_low lines.",
+  disk_check_failed: "Check the Hocus log for share_disk_check_failed lines.",
+  asset_bytes_uploaded:
+    "Find the shares in the Hocus log's share_asset_stored lines, then run `bun scripts/share-admin.ts assets <share-id>` on the server.",
+  quota_refusals:
+    "Find the shares in the Hocus log's share_asset_quota lines, then run `bun scripts/share-admin.ts assets <share-id>` on the server.",
+  blocked_hash_hits:
+    "Find the shares in the Hocus log's share_asset_blocked lines, then run `bun scripts/share-admin.ts assets <share-id>` on the server.",
+};
+
+/** The distinct next steps for the metrics over their thresholds. */
+export function alertNextSteps(over: readonly ShareAlertMetric[]): string {
+  return [...new Set(over.map((metric) => NEXT_STEP[metric]))].join(" ");
+}
 
 export type ShareAlerts = {
   count(metric: ShareAlertMetric, amount?: number): void;
@@ -83,9 +110,7 @@ export function createShareAlerts(options: ShareAlertOptions): ShareAlerts {
       over,
       text: `TinyDocy share alert: ${over
         .map((metric) => `${metric} ${snapshot[metric]}`)
-        .join(
-          ", ",
-        )} in the last hour. Run \`bun scripts/share-admin.ts list-reports\` on the server.`,
+        .join(", ")} in the last hour. ${alertNextSteps(over)}`,
     };
     options.send(alert);
     return alert;

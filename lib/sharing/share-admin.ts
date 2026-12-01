@@ -12,6 +12,12 @@ import path from "node:path";
 
 import * as Y from "yjs";
 
+import {
+  copyShareAssetFiles,
+  deleteUnlinkedAssets,
+  restoreShareAssets,
+  shareAssetHashes,
+} from "@/lib/sharing/share-admin-assets";
 import { shareDocumentName } from "@/lib/sharing/share-name";
 import {
   actionShareReports,
@@ -180,6 +186,8 @@ export function exportShare(
   db: Database,
   shareId: string,
   dir: string,
+  /** The asset store (`dirname(DB_PATH)/assets`); its files join the export. */
+  assetsDir?: string,
 ): string | null {
   const inspection = inspectShare(db, shareId);
   if (!inspection) return null;
@@ -200,6 +208,7 @@ export function exportShare(
     path.join(dir, SHARE_EXPORT_FILES.reports),
     `${JSON.stringify(inspection.reports, null, 2)}\n`,
   );
+  if (assetsDir) copyShareAssetFiles(db, shareId, assetsDir, dir);
   return dir;
 }
 
@@ -242,9 +251,17 @@ function readPreservedSummary(
   }
 }
 
+/**
+ * The quarantine root, `<dirname DB_PATH>/quarantine/`: next to `assets/`,
+ * never inside it, so the asset sweep never walks it.
+ */
+export function quarantineRoot(baseDir: string): string {
+  return path.join(baseDir, "quarantine");
+}
+
 /** The quarantine folder for one share (`end --preserve`, `restore`). */
 export function quarantineDir(baseDir: string, shareId: string): string {
-  return path.join(baseDir, "quarantine", shareId);
+  return path.join(quarantineRoot(baseDir), shareId);
 }
 
 /** Where `restore` keeps the copy it used: `exports/<id>-restored-<time>/`. */
@@ -268,7 +285,13 @@ export function exportDir(
 }
 
 export type TakedownResult =
-  | { kind: "ended"; preservedAt: string | null; reportsActioned: number }
+  | {
+      kind: "ended";
+      preservedAt: string | null;
+      reportsActioned: number;
+      /** Image files deleted from the serving path (no other share links them). */
+      assetsDeleted: number;
+    }
   | {
       kind: "already-ended";
       reason: string | null;
@@ -283,8 +306,11 @@ export type TakedownResult =
  * its name, and marks its open reports `actioned`. The copy's `share.json`
  * then records this takedown's `ended_at`, which `restore` must match.
  * Without `preserve`, an older copy in `quarantineDir` is deleted, so a
- * share removed for good can't be restored from an earlier takedown. The
- * Hocus process closes live connections on its next poll.
+ * share removed for good can't be restored from an earlier takedown. With
+ * `assetsDir`, its images go too (S-A2): copied into the evidence first
+ * when preserving, then deleted from the serving path unless another
+ * share links the same bytes. The Hocus process closes live connections
+ * on its next poll.
  */
 export function takeDownShare(
   db: Database,
@@ -292,7 +318,12 @@ export function takeDownShare(
   {
     quarantineDir = null,
     preserve = false,
-  }: { quarantineDir?: string | null; preserve?: boolean } = {},
+    assetsDir,
+  }: {
+    quarantineDir?: string | null;
+    preserve?: boolean;
+    assetsDir?: string;
+  } = {},
   nowMs: number = Date.now(),
 ): TakedownResult {
   const share = getShare(db, shareId);
@@ -307,7 +338,9 @@ export function takeDownShare(
   if (share.status === "ended") return alreadyEnded();
   if (quarantineDir) rmSync(quarantineDir, { recursive: true, force: true });
   const preservedAt =
-    preserve && quarantineDir ? exportShare(db, shareId, quarantineDir) : null;
+    preserve && quarantineDir
+      ? exportShare(db, shareId, quarantineDir, assetsDir)
+      : null;
   // The copy records the takedown it belongs to before the share ends
   // (`endShare` stamps `ended_at` with this same `nowMs`), so no write after
   // the end can fail and leave a takedown that can't be restored.
@@ -318,16 +351,19 @@ export function takeDownShare(
       ended_at: nowMs,
     });
   }
+  // Read before ending: ending drops the share's links.
+  const hashes = shareAssetHashes(db, shareId);
   if (!endShare(db, shareId, "removed", nowMs)) return alreadyEnded();
   return {
     kind: "ended",
     preservedAt,
     reportsActioned: actionShareReports(db, shareId, nowMs),
+    assetsDeleted: assetsDir ? deleteUnlinkedAssets(db, hashes, assetsDir) : 0,
   };
 }
 
 export type RestoreResult =
-  | { kind: "restored" }
+  | { kind: "restored"; assetsLinked: number; assetsBlocked: number }
   | { kind: "missing" }
   | { kind: "not-removed"; status: ShareRow["status"]; reason: string | null }
   | { kind: "no-preserved-copy"; expected: string };
@@ -340,17 +376,23 @@ export type RestoreResult =
  * back empty), lifts the tombstone and reopens the share as `committed`
  * with its old tokens, so its original link works again. Its expiry clock
  * restarts now. The copy then leaves quarantine (moved to `keepCopyAt`,
- * or deleted without it), so it can't be used twice.
- * Shares ended any other way never come back.
+ * or deleted without it), so it can't be used twice. With `assetsDir`, its
+ * preserved images come back too; blocked ones are linked without their
+ * bytes (410). Shares ended any other way never come back.
  */
 export function restoreShare(
   db: Database,
   shareId: string,
   preserveDir: string,
   {
+    assetsDir,
+    blockedDir,
     keepCopyAt,
     nowMs = Date.now(),
   }: {
+    assetsDir?: string;
+    /** `block-asset`'s evidence folder, to rebuild a blocked image's row. */
+    blockedDir?: string;
     /** Where the used copy goes (kept as a record); deleted when unset. */
     keepCopyAt?: string;
     nowMs?: number;
@@ -398,13 +440,22 @@ export function restoreShare(
        WHERE share_id = ?`,
     ).run(nowMs, state?.byteLength ?? 0, shareId);
   })();
+  const assets = assetsDir
+    ? restoreShareAssets(db, shareId, preserveDir, assetsDir, nowMs, {
+        blockedDir,
+      })
+    : { linked: 0, blocked: 0, skipped: 0 };
   if (keepCopyAt) {
     mkdirSync(path.dirname(keepCopyAt), { recursive: true, mode: 0o700 });
     renameSync(preserveDir, keepCopyAt);
   } else {
     rmSync(preserveDir, { recursive: true, force: true });
   }
-  return { kind: "restored" };
+  return {
+    kind: "restored",
+    assetsLinked: assets.linked,
+    assetsBlocked: assets.blocked,
+  };
 }
 
 export function dismissReport(

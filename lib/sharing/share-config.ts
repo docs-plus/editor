@@ -185,6 +185,16 @@ export const ASSET_DOWNLOAD_BYTES_PER_IP_HOUR = parseEnvInt(
 );
 
 /**
+ * Asset GETs per address per minute, apart from the share API's read limit
+ * and never feeding Hocuspocus Throttle bans (K4).
+ */
+export const ASSET_GETS_PER_IP_MINUTE = parseEnvInt(
+  process.env.ASSET_GETS_PER_IP_MINUTE,
+  600,
+  1,
+);
+
+/**
  * Abuse reports (P4.2e). Reports one address (IPv4, IPv6 /64; a /48
  * shares eight times this) may send per hour; more answer 429.
  */
@@ -198,16 +208,6 @@ export const SHARE_REPORT_RATE_LIMIT_PER_HOUR = parseEnvInt(
 export const SHARE_REPORT_GLOBAL_LIMIT_PER_HOUR = parseEnvInt(
   process.env.SHARE_REPORT_GLOBAL_LIMIT,
   SHARE_REPORT_DEFAULTS.reportsPerHour,
-  1,
-);
-
-/**
- * Asset GETs per address per minute, apart from the share API's read limit
- * and never feeding Hocuspocus Throttle bans (K4).
- */
-export const ASSET_GETS_PER_IP_MINUTE = parseEnvInt(
-  process.env.ASSET_GETS_PER_IP_MINUTE,
-  600,
   1,
 );
 
@@ -254,6 +254,13 @@ export const SHARE_ALERT_THRESHOLDS = {
     1,
     0,
   ),
+  asset_bytes_uploaded: parseEnvInt(
+    process.env.SHARE_ALERT_ASSET_BYTES,
+    1024 ** 3,
+    0,
+  ),
+  quota_refusals: parseEnvInt(process.env.SHARE_ALERT_QUOTA_REFUSALS, 50, 0),
+  blocked_hash_hits: parseEnvInt(process.env.SHARE_ALERT_BLOCKED_HITS, 1, 0),
 };
 
 /**

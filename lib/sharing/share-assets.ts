@@ -92,6 +92,14 @@ export type ShareAssetsOptions = {
   broadcast: (documentName: string, payload: string) => void;
   now?: () => number;
   maxKeys?: number;
+  /**
+   * Counts for the hourly operator alerts (S-A2): asset bytes uploaded,
+   * uploads refused for quota, and uploads of a blocked hash (451).
+   */
+  onMetric?: (
+    metric: "asset_bytes_uploaded" | "quota_refusals" | "blocked_hash_hits",
+    amount?: number,
+  ) => void;
 };
 
 /** What the share API's dispatcher hands an asset route. */
@@ -132,8 +140,13 @@ const MINUTE_MS = 60 * 1000;
 /** `missing` bodies: 500 hashes of 64 hex in JSON, with room to spare. */
 const MAX_MISSING_BODY_BYTES = 40 * 1024;
 /** Logs name an asset by this many hex characters (§4.7). */
-const HASH_PREFIX = 8;
-const EXTENSIONS: Record<ShareAssetType, string> = {
+export const HASH_PREFIX = 8;
+/** A stored asset's file: `<dir>/<ab>/<hex>` (also used by `share-admin`). */
+export function assetFilePath(dir: string, hex: string): string {
+  return join(dir, hex.slice(0, 2), hex);
+}
+
+export const EXTENSIONS: Record<ShareAssetType, string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
   "image/webp": "webp",
@@ -205,7 +218,18 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
     maxShareAssets: limits.maxShareAssets,
     maxAssetStoreBytes: limits.maxAssetStoreBytes,
   };
-  const filePath = (hex: string) => join(options.dir, hex.slice(0, 2), hex);
+  const filePath = (hex: string) => assetFilePath(options.dir, hex);
+  /** Alert counts never fail a request, committed or not. */
+  const metric: NonNullable<ShareAssetsOptions["onMetric"]> = (
+    name,
+    amount,
+  ) => {
+    try {
+      options.onMetric?.(name, amount);
+    } catch {
+      // A broken counter costs an alert, never an upload.
+    }
+  };
 
   const fail = (
     kit: AssetReplyKit,
@@ -401,6 +425,7 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
     // 4: the quotas (checked again when linking).
     const over = withBusyRetry(() => quotaRefusal(db, shareId, length, quota));
     if (over) {
+      metric("quota_refusals");
       logAbuseEvent("share_asset_quota", {
         ip,
         share_id: shareId,
@@ -410,6 +435,7 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
     }
     // 5: the operator's blocklist.
     if (withBusyRetry(() => isAssetBlocked(db, hex))) {
+      metric("blocked_hash_hits");
       logAbuseEvent("share_asset_blocked", {
         ip,
         share_id: shareId,
@@ -470,7 +496,17 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
       );
       if (result.kind === "ended") return fail(kit, result.reason, 410);
       if (result.kind === "view_only") return fail(kit, "forbidden", 403);
+      if (result.kind === "blocked") {
+        metric("blocked_hash_hits");
+        logAbuseEvent("share_asset_blocked", {
+          ip,
+          share_id: shareId,
+          hash: hex.slice(0, HASH_PREFIX),
+        });
+        return fail(kit, "asset_blocked", 451);
+      }
       if (result.kind === "refused") {
+        metric("quota_refusals");
         logAbuseEvent("share_asset_quota", {
           ip,
           share_id: shareId,
@@ -495,6 +531,8 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
         h: hex,
       };
       options.broadcast(shareDocumentName(shareId), JSON.stringify(message));
+      // After the broadcast: the upload is committed whatever the hook does.
+      metric("asset_bytes_uploaded", received.size);
       return kit.json(201, reply);
     } finally {
       const left = (running.get(key) ?? 1) - 1;

@@ -11,10 +11,18 @@ import {
   listReports,
   prepareShareAdmin,
   quarantineDir,
+  quarantineRoot,
   restoredCopyDir,
   restoreShare,
   takeDownShare,
 } from "../lib/sharing/share-admin";
+import {
+  BLOCKED_FOLDER,
+  blockAssetEverywhere,
+  copyShareAssetFiles,
+  listShareAssets,
+} from "../lib/sharing/share-admin-assets";
+import { HASH_PREFIX } from "../lib/sharing/share-assets";
 import { isShareId } from "../lib/sharing/share-name";
 import { getSqliteDbPath } from "../lib/sqlite-db-path";
 import { openSqlite } from "../lib/sqlite-open";
@@ -29,6 +37,11 @@ import { openSqlite } from "../lib/sqlite-open";
  *   bun scripts/share-admin.ts end <share-id> --reason removed [--preserve]
  *   bun scripts/share-admin.ts restore <share-id>
  *   bun scripts/share-admin.ts dismiss <report-id>
+ *   bun scripts/share-admin.ts assets <share-id> [--out DIR] [--json]
+ *   bun scripts/share-admin.ts block-asset <hex> --reason TEXT
+ *
+ * Images (S-A2) live in `<dirname DB_PATH>/assets/`; `export`, `end
+ * --preserve` and `restore` carry them along.
  *
  * See docs/operations/share-takedown-runbook.md.
  */
@@ -41,7 +54,12 @@ export const SHARE_ADMIN_USAGE = `Usage: bun scripts/share-admin.ts <command>
                                               take a share down; --preserve keeps a copy in quarantine/
   restore <share-id>                          undo a takedown from its quarantine copy
   dismiss <report-id>                         close a report without action
+  assets <share-id> [--out DIR] [--json]      a share's images; --out writes the files for review
+  block-asset <hex> --reason TEXT             block an image everywhere and delete its bytes
 `;
+
+/** A block reason: short, one line, printable. */
+const BLOCK_REASON_MAX = 200;
 
 /**
  * Document text and reports are written by strangers: control characters
@@ -62,6 +80,17 @@ export function terminalSafe(text: string): string {
  */
 export function oneLine(text: string): string {
   return terminalSafe(text).replace(/\n/g, "\\n").replace(/\t/g, "\\t");
+}
+
+function blockedFileNote(result: {
+  fileDeleted: boolean;
+  evidence: string | null;
+  copyError: string | null;
+}): string {
+  if (result.fileDeleted) return "its file was deleted";
+  if (result.copyError) return "its file stays until the evidence copy works";
+  if (result.evidence) return "its file was deleted before";
+  return "no file was on disk";
 }
 
 const iso = (ms: number | null) => (ms ? new Date(ms).toISOString() : "-");
@@ -93,6 +122,7 @@ export function runShareAdmin(
     },
   });
   const [command, target] = positionals;
+  const assetsDir = path.join(baseDir, "assets");
   const print = (line: string) => io.out(terminalSafe(line));
   const shareId = target ?? "";
   const needShare = () => {
@@ -178,7 +208,7 @@ export function runShareAdmin(
       const dir = values.out
         ? path.resolve(values.out)
         : exportDir(baseDir, shareId, new Date(nowMs));
-      const written = exportShare(db, shareId, dir);
+      const written = exportShare(db, shareId, dir, assetsDir);
       if (!written) {
         io.err("No such share.");
         return 1;
@@ -201,6 +231,7 @@ export function runShareAdmin(
         {
           quarantineDir: quarantineDir(baseDir, shareId),
           preserve: values.preserve,
+          assetsDir,
         },
         nowMs,
       );
@@ -219,7 +250,7 @@ export function runShareAdmin(
         preserved: result.preservedAt !== null,
       });
       print(
-        `Removed. ${result.reportsActioned} report(s) marked actioned. Live connections close within a few seconds.`,
+        `Removed. ${result.reportsActioned} report(s) marked actioned, ${result.assetsDeleted} image file(s) deleted. Live connections close within a few seconds.`,
       );
       if (result.preservedAt) print(`Evidence kept in ${result.preservedAt}`);
       return 0;
@@ -231,6 +262,8 @@ export function runShareAdmin(
         shareId,
         quarantineDir(baseDir, shareId),
         {
+          assetsDir,
+          blockedDir: path.join(quarantineRoot(baseDir), BLOCKED_FOLDER),
           keepCopyAt: restoredCopyDir(baseDir, shareId, new Date(nowMs)),
           nowMs,
         },
@@ -238,7 +271,9 @@ export function runShareAdmin(
       switch (result.kind) {
         case "restored":
           logAbuseEvent("share_restored_by_operator", { share_id: shareId });
-          print("Restored. Its links work again.");
+          print(
+            `Restored with ${result.assetsLinked} image(s)${result.assetsBlocked ? ` (${result.assetsBlocked} blocked image(s) still shown as removed)` : ""}. Its links work again.`,
+          );
           return 0;
         case "missing":
           io.err("No such share.");
@@ -267,6 +302,97 @@ export function runShareAdmin(
         return 1;
       }
       print(`Report #${id} dismissed.`);
+      return 0;
+    }
+    case "assets": {
+      if (!needShare()) return 2;
+      const listing = listShareAssets(db, shareId, assetsDir);
+      if (values.json) {
+        print(JSON.stringify(listing, null, 2));
+      } else {
+        if (listing.length === 0) print("No images.");
+        for (const asset of listing) {
+          print(
+            [
+              asset.hash,
+              asset.mime ?? "unknown",
+              `${asset.size} bytes`,
+              asset.width && asset.height
+                ? `${asset.width}×${asset.height}`
+                : "",
+              iso(asset.uploaded_at),
+              asset.blocked ? "BLOCKED" : "",
+              asset.on_disk ? "" : "no file",
+            ]
+              .filter(Boolean)
+              .join("  "),
+          );
+        }
+      }
+      if (values.out) {
+        // Whether and how reported images may be viewed is a legal
+        // question (image store Q3): the files are written only on request.
+        const dir = path.resolve(values.out);
+        const copied = copyShareAssetFiles(db, shareId, assetsDir, dir);
+        logAbuseEvent("share_assets_exported_by_operator", {
+          share_id: shareId,
+          files: copied,
+        });
+        print(`Wrote ${copied} file(s) to ${path.join(dir, "assets")}`);
+      }
+      return 0;
+    }
+    case "block-asset": {
+      const hex = (target ?? "").toLowerCase();
+      const reason = values.reason?.trim() ?? "";
+      if (
+        !reason ||
+        reason.length > BLOCK_REASON_MAX ||
+        /[\n\t]/.test(reason) ||
+        reason !== terminalSafe(reason)
+      ) {
+        io.err(
+          `block-asset needs --reason: one line of at most ${BLOCK_REASON_MAX} characters.`,
+        );
+        return 2;
+      }
+      const result = blockAssetEverywhere(
+        db,
+        hex,
+        reason,
+        { assetsDir, quarantineRoot: quarantineRoot(baseDir) },
+        nowMs,
+      );
+      if (result.kind === "invalid") {
+        io.err("block-asset needs a 64-character hex SHA-256 (from assets).");
+        return 2;
+      }
+      if (result.kind === "no-asset-tables") {
+        io.err("This database has no share images.");
+        return 1;
+      }
+      // The full hash of a reported image is evidence: logs keep a prefix.
+      logAbuseEvent("share_asset_blocked_by_operator", {
+        hash: hex.slice(0, HASH_PREFIX),
+        shares: result.shares,
+        evidence_copy_failed: result.copyError !== null,
+      });
+      print(
+        `Blocked. ${result.shares} share(s) now show it as removed; ${blockedFileNote(result)}. Uploads of these bytes are refused (451).`,
+      );
+      if (result.evidence) print(`Evidence kept in ${result.evidence}`);
+      if (result.evidenceMissing) {
+        io.err(
+          "Warning: neither the file nor an evidence copy in quarantine/blocked/ exists. The hash is blocked, but nothing of the image is kept (it was never stored here, or an earlier evidence copy failed and the file was deleted since).",
+        );
+        return 1;
+      }
+      if (result.copyError) {
+        io.err(
+          `The evidence copy failed (${terminalSafe(result.copyError)}): the file is kept on disk but never served. Fix the quarantine folder and run block-asset again to finish.`,
+        );
+        return 1;
+      }
       return 0;
     }
     default:

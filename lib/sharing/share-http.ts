@@ -725,8 +725,7 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
       }
       const origin = request.headers.get("origin");
       if (origin && !allowedOrigins.has(origin)) {
-        logAbuseEvent("share_origin_rejected", {
-          ip,
+        logRefusal("share_origin_rejected", ip, {
           origin: origin.slice(0, MAX_LOGGED_ORIGIN_CHARS),
         });
         return error(request, 403, "origin_not_allowed");
@@ -743,8 +742,7 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
           return await assets.get(request, ip, route.shareId, route.hex, kit);
       }
     } catch (err) {
-      logAbuseEvent("share_http_failed", {
-        ip,
+      logRefusal("share_http_failed", ip, {
         route: route.kind,
         error: err instanceof Error ? err.message : "unknown_error",
       });
