@@ -156,7 +156,7 @@ export const LinearUnderline = Underline.extend({
 });
 
 /** Trailing punctuation marked trims from a URL, one character per pass. */
-const TRIMMED = /[?!.,:;*_'"~]/;
+const TRIMMED = /[?!.,:;*_'"~)]/;
 /** Runs up to this long go to marked's own trim. */
 const MAX_TRAILING_RUN = 32;
 
@@ -244,7 +244,18 @@ const url = function (this: { rules: Rules }, src: string) {
   while (run < cap[0].length && TRIMMED.test(cap[0][cap[0].length - 1 - run]))
     run++;
   if (run <= MAX_TRAILING_RUN) return false;
-  let text = cap[0].slice(0, cap[0].length - run + MAX_TRAILING_RUN);
+  // marked keeps a `(…)` group whole: from a `(` to the first `)` after it.
+  // Every `(` comes before the run, so only its first `)` can close one,
+  // and does when no `)` comes between the last `(` and the run.
+  const from = cap[0].length - run;
+  const before = cap[0].slice(0, from);
+  const close = cap[0].indexOf(")", from);
+  const kept =
+    close >= 0 && before.lastIndexOf("(") > before.lastIndexOf(")")
+      ? close - from + 1 + MAX_TRAILING_RUN
+      : MAX_TRAILING_RUN;
+  if (kept >= run) return false;
+  let text = cap[0].slice(0, from + kept);
   let previous: string;
   do {
     previous = text;

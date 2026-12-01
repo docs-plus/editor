@@ -16,8 +16,11 @@ export const STATIC_CACHE = `${CACHE_PREFIX}static`;
 
 export const OFFLINE_URL = "/offline";
 
-/** Pages whose last good copy is served when the network fails. */
-export const SHELL_PATHS = ["/", "/about", "/privacy"] as const;
+/**
+ * Pages whose last good copy is served when the network fails. `/library`
+ * is My documents (web library §5.5): it must open offline.
+ */
+export const SHELL_PATHS = ["/", "/about", "/privacy", "/library"] as const;
 
 export const NAVIGATION_TIMEOUT_MS = 3_000;
 export const STATIC_CACHE_MAX_ENTRIES = 300;

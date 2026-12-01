@@ -271,6 +271,56 @@ describe("fetchMetadata and render", () => {
   });
 });
 
+describe("Turn into Chip (§4.2a)", () => {
+  it("is in the hover card's ⋯ while editing, and runs the host's action", async () => {
+    const run = mock(() => {});
+    const turnIntoChip = mock((_editor: Editor, _link: HTMLAnchorElement) => ({
+      label: "Turn into Chip",
+      run,
+    }));
+    const hovercard = createDocLinkHovercard({
+      resolve: () => resolves,
+      details: async () => ({ path: [] }),
+      follow: () => {},
+      turnIntoChip,
+    });
+    cleanups.push(hovercard.dispose);
+    const editor = editorWith(`<p><a href='${HREF}'>plans</a></p>`, true);
+    const link = editor.view.dom.querySelector("a");
+    if (!link) throw new Error("no link");
+    const data = (await hovercard.options.fetchMetadata({
+      href: HREF,
+      editor,
+    })) as DocLinkCardData;
+    const view = hovercard.options.render?.({
+      href: HREF,
+      link,
+      editor,
+      open() {},
+      copy: async () => true,
+      state: "data",
+      data,
+    });
+    const element = view && "element" in view ? view.element : view;
+    if (!(element instanceof HTMLElement)) throw new Error("no card");
+    document.body.append(element);
+    cleanups.push(() => element.remove());
+    expect(turnIntoChip).toHaveBeenCalledWith(editor, link);
+    element
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="More link actions"]',
+      )
+      ?.click();
+    const item = [
+      ...document.querySelectorAll<HTMLElement>("[role=menuitem]"),
+    ].find((node) => node.textContent === "Turn into Chip");
+    expect(item).toBeDefined();
+    item?.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("link details", () => {
   const snapshot: LinkIndexSnapshot = {
     items: [

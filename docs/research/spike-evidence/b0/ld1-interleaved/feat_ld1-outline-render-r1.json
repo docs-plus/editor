@@ -1,0 +1,126 @@
+{
+  "machine": {
+    "platform": "darwin",
+    "release": "27.2.0",
+    "arch": "arm64",
+    "cpu": "Apple M5 Max",
+    "cores": 18,
+    "memoryGiB": 48,
+    "loadAverage": [
+      30.6,
+      31.7,
+      38.5
+    ],
+    "bun": "1.4.5",
+    "date": "2026-11-30T21:17:24.764Z"
+  },
+  "electron": "45.3.2",
+  "hidden": true,
+  "runs": 1,
+  "results": [
+    {
+      "mib": 0,
+      "stateBytes": 15877,
+      "headings": 11,
+      "blocks": 35,
+      "rounds": 1,
+      "openMs": 184.09999999403954,
+      "openRangeMs": [
+        184.09999999403954,
+        184.09999999403954
+      ],
+      "settleMs": 184.09999999403954,
+      "longestTaskMs": 63,
+      "heapMib": 14.656913757324219,
+      "domNodes": 865,
+      "keyP50Ms": 2.2000000178813934,
+      "keyP95Ms": 3,
+      "keyMaxMs": 5.700000017881393,
+      "keyP95MedianMs": 3,
+      "titleKeyP50Ms": 2.0999999940395355,
+      "titleKeyP95Ms": 7.100000023841858,
+      "titleKeyMaxMs": 8.199999988079071,
+      "titleKeyP95MedianMs": 7.100000023841858,
+      "mainMib": 220.4375,
+      "rendererMib": 336.671875
+    },
+    {
+      "mib": 2,
+      "stateBytes": 2103906,
+      "headings": 1344,
+      "blocks": 4551,
+      "rounds": 1,
+      "openMs": 476.7999999821186,
+      "openRangeMs": [
+        476.7999999821186,
+        476.7999999821186
+      ],
+      "settleMs": 534,
+      "longestTaskMs": 272,
+      "heapMib": 48.88840103149414,
+      "domNodes": 39336,
+      "keyP50Ms": 25.799999982118607,
+      "keyP95Ms": 29.599999994039536,
+      "keyMaxMs": 42.900000005960464,
+      "keyP95MedianMs": 29.599999994039536,
+      "titleKeyP50Ms": 25.80000001192093,
+      "titleKeyP95Ms": 30.299999982118607,
+      "titleKeyMaxMs": 297.60000002384186,
+      "titleKeyP95MedianMs": 30.299999982118607,
+      "mainMib": 222.828125,
+      "rendererMib": 430.5
+    },
+    {
+      "mib": 4,
+      "stateBytes": 4229730,
+      "headings": 2687,
+      "blocks": 9101,
+      "rounds": 1,
+      "openMs": 1265.5,
+      "openRangeMs": [
+        1265.5,
+        1265.5
+      ],
+      "settleMs": 1655.7999999821186,
+      "longestTaskMs": 940,
+      "heapMib": 89.78206253051758,
+      "domNodes": 78237,
+      "keyP50Ms": 68.2000000178814,
+      "keyP95Ms": 73.2000000178814,
+      "keyMaxMs": 113.69999998807907,
+      "keyP95MedianMs": 73.2000000178814,
+      "titleKeyP50Ms": 64.80000001192093,
+      "titleKeyP95Ms": 75.5,
+      "titleKeyMaxMs": 987.8999999761581,
+      "titleKeyP95MedianMs": 75.5,
+      "mainMib": 223.21875,
+      "rendererMib": 530.484375
+    },
+    {
+      "mib": 8,
+      "stateBytes": 8492167,
+      "headings": 5373,
+      "blocks": 18202,
+      "rounds": 1,
+      "openMs": 3760.5999999940395,
+      "openRangeMs": [
+        3760.5999999940395,
+        3760.5999999940395
+      ],
+      "settleMs": 4945.9000000059605,
+      "longestTaskMs": 3200,
+      "heapMib": 191.80916213989258,
+      "domNodes": 155361,
+      "keyP50Ms": 687.0999999940395,
+      "keyP95Ms": 1012.6999999880791,
+      "keyMaxMs": 1023.4000000059605,
+      "keyP95MedianMs": 1012.6999999880791,
+      "titleKeyP50Ms": 637.3999999761581,
+      "titleKeyP95Ms": 976.5999999940395,
+      "titleKeyMaxMs": 4347.0999999940395,
+      "titleKeyP95MedianMs": 976.5999999940395,
+      "mainMib": 227.234375,
+      "rendererMib": 763.671875
+    }
+  ]
+}

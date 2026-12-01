@@ -2,15 +2,17 @@ import type { JSONContent } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import type * as Y from "yjs";
 
+import { documentTitle } from "./document-text";
 import { yDocToProseMirror } from "./headless-schema";
 import { serializeMarkdownBody } from "./markdown";
 import {
   type MarkdownExportMeta,
+  markdownBody,
   markdownFile,
-  prepareForMarkdown,
 } from "./markdown-render";
 
 export type { MarkdownExportMeta } from "./markdown-render";
+export { withFrontMatter } from "./markdown-render";
 
 /**
  * A document as Markdown with front matter (title, tags, created and
@@ -33,14 +35,17 @@ export function exportMarkdown(ydoc: Y.Doc, meta: MarkdownExportMeta): string {
 }
 
 /**
- * Copy as Markdown (details spec E7): the body only, no front matter.
- * `asset:` images keep their refs (image store §5.4): they paste back into
- * TinyDocy on the same device and show as missing elsewhere.
+ * The document's title and Markdown body, without front matter: what the
+ * web library's `md` cache keeps, since tags and dates live in the
+ * library, not in the Y.Doc, and change without an edit.
  */
-export function exportMarkdownBody(ydoc: Y.Doc): string {
+export function exportMarkdownBody(ydoc: Y.Doc): {
+  title: string;
+  body: string;
+} {
   const doc = yDocToProseMirror(ydoc);
-  const body = serializeMarkdownBody(
-    prepareForMarkdown(doc.toJSON() as JSONContent),
-  ).replace(/\n+$/, "");
-  return body ? `${body}\n` : "";
+  return {
+    title: documentTitle(doc),
+    body: markdownBody(doc, serializeMarkdownBody),
+  };
 }

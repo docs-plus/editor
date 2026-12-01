@@ -9,8 +9,9 @@ import { ShortcutBadge } from "@/components/tiptap-ui/shortcut-badge";
 // --- UI Primitives ---
 import type { ToolbarButtonProps } from "@/components/ui/toolbar-button";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
-// --- Hooks ---
 import { useTiptapEditor } from "@/hooks/use-tiptap-editor";
+// --- Hooks ---
+import { t } from "@/lib/i18n/t-core";
 
 export interface BlockquoteButtonProps
   extends Omit<ToolbarButtonProps, "type">,
@@ -84,7 +85,7 @@ export const BlockquoteButton = forwardRef<
         disabled={!canToggle}
         aria-label={label}
         aria-pressed={isActive}
-        tooltip="Blockquote"
+        tooltip={t("menus.blockquote", "Blockquote")}
         onClick={handleClick}
         {...buttonProps}
         ref={ref}

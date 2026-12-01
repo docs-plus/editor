@@ -134,6 +134,16 @@ export function itemMenuEntries(
       });
     }
   }
+  // Copy Link to Document (search-linking §4.2): pasted into another
+  // document it becomes a link to this one. Only hosts with links offer it.
+  if (doc?.linkKey && files?.copyDocumentLink) {
+    const copy = files.copyDocumentLink;
+    entries.push(null, {
+      id: "copy-link",
+      label: "Copy Link to Document",
+      run: () => copy(item.id),
+    });
+  }
   const fileEntries: ItemMenuEntry[] = [];
   if (files?.exportDocument) {
     const exportAs = files.exportDocument;
@@ -169,6 +179,14 @@ export function itemMenuEntries(
       id: "share",
       label: "Share…",
       run: () => share(item.id),
+    });
+  }
+  if (files?.revealBackup) {
+    const reveal = files.revealBackup;
+    fileEntries.push({
+      id: "reveal-backup",
+      label: reveal.label,
+      run: () => reveal.run(item.id),
     });
   }
   if (files?.openSnapshots) {

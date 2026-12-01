@@ -11,7 +11,7 @@
     "postinstall": "bun scripts/build-workers.ts",
     "dev": "bun scripts/build-workers.ts && next dev",
     "hocus": "bun scripts/hocus-server.ts",
-    "build": "bun scripts/build-workers.ts && next build",
+    "build": "bun scripts/build-workers.ts && next build && bun scripts/library-csp.ts",
     "build:desktop": "bun scripts/build-desktop.ts",
     "start": "next start",
     "lint": "eslint .",
@@ -44,6 +44,7 @@
     "i18n:extract": "bun scripts/i18n/extract.ts",
     "i18n:check": "bun scripts/i18n/check.ts",
     "i18n:pseudo": "bun scripts/i18n/pseudo.ts",
+    "i18n:hardcoded": "bun scripts/i18n/hardcoded.ts",
     "build:desktop-app": "bun desktop/build/build.ts"
   },
   "lint-staged": {
@@ -107,7 +108,7 @@
     "clsx": "^2.1.1",
     "cmdk": "1.1.1",
     "dompurify": "^3.4.17",
-    "fflate": "0.8.2",
+    "fflate": "0.8.3",
     "lodash.throttle": "^4.1.1",
     "lowlight": "^3.3.0",
     "lucide-react": "^1.72.0",

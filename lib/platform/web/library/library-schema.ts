@@ -194,6 +194,50 @@ export type HeadingRow = {
   text_key: string;
 };
 
+/** A `tags` row: the desktop `tags` table (format 2). */
+export type TagRow = {
+  id: string;
+  /** Cleaned (`cleanTagName`), at most 40 characters. */
+  name: string;
+  /** `tagNameKey(name)`: unique, so "Café" and "cafe" are one tag. */
+  name_key: string;
+  color: string | null;
+  created_at: number;
+};
+
+/** A `doc_tags` row. */
+export type DocTagRow = { doc_id: string; tag_id: string };
+
+/** A `doc_view` row (preferences design §5.2); `remote_images` is a boolean, as `pinned` is. */
+export type DocViewRow = {
+  doc_id: string;
+  width: "narrow" | "standard" | "wide" | "full" | null;
+  /** The continue position: a heading's `data-toc-id`. */
+  place: string | null;
+  remote_images: boolean;
+};
+
+/** An `import_sources` row (onboarding §4.6; `root_id` from format 2). */
+export type ImportSourceRow = {
+  doc_id: string;
+  relative_path: string | null;
+  source_app: string | null;
+  source_hash: string | null;
+  imported_at: number | null;
+  root_id: string | null;
+};
+
+/** A `blobs` row (image store §3.2): the image's metadata. */
+export type BlobRow = {
+  hash: string;
+  mime: string;
+  size: number;
+  width: number | null;
+  height: number | null;
+  created_at: number;
+  origin: string;
+};
+
 /** A `doc_blobs` row (§3.2; snake_case, as on desktop). */
 export type DocBlobRow = {
   doc_id: string;

@@ -12,6 +12,7 @@ import {
   DropdownMenu,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu-trigger";
+import { t } from "@/lib/i18n/t-core";
 import { MoreHorizontalIcon } from "@/lib/icons";
 
 /** The popup and items are in the menu chunk (`outline-row-menu-body.tsx`). */
@@ -71,7 +72,7 @@ export function OutlineRowMenu({
           <button
             type="button"
             className="toc-sidebar-row-menu"
-            aria-label={`More for “${title}”`}
+            aria-label={t("core.toc.rowMore", "More for “{title}”", { title })}
             onPointerEnter={prefetchMenuBodies}
             onFocus={prefetchMenuBodies}
           >

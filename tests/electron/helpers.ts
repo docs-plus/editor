@@ -46,6 +46,9 @@ export function appEnv(userData: string): Record<string, string> {
     TINYDOCY_USER_DATA: userData,
     TINYDOCY_DIAGNOSTICS_STDOUT: "1",
     TINYDOCY_EXTERNAL_OPEN: "log",
+    // Specs about other things start in an empty library, without the
+    // Playground or the welcome sheet; onboarding.spec.ts turns them on.
+    TINYDOCY_ONBOARDING: "off",
   };
 }
 

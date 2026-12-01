@@ -5,10 +5,11 @@ import { useCallback } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 
 import { useIsBreakpoint } from "@/hooks/use-is-breakpoint";
-// --- Hooks ---
 import { useTiptapEditor } from "@/hooks/use-tiptap-editor";
 // --- Lib ---
 import { isExtensionAvailable } from "@/lib/editor-utils";
+// --- Hooks ---
+import { t } from "@/lib/i18n/t-core";
 // --- Icons ---
 import { ImagePlusIcon } from "@/lib/icons";
 
@@ -174,7 +175,7 @@ export function useImageUpload(config?: UseImageUploadConfig) {
     isActive,
     handleImage,
     canInsert,
-    label: "Add image",
+    label: t("menus.addImage", "Add image"),
     shortcutKeys: IMAGE_UPLOAD_SHORTCUT_KEY,
     Icon: ImagePlusIcon,
   };

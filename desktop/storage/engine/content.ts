@@ -127,6 +127,15 @@ export function isDeleteOnly(update: Uint8Array): boolean {
 }
 
 /**
+ * An update with no inserts and no deletes (`Y.encodeStateAsUpdate` of an
+ * empty doc: two zero bytes), as a migration that only records its schema
+ * appends.
+ */
+export function isEmptyUpdate(update: Uint8Array): boolean {
+  return update.byteLength === 2 && update[0] === 0 && update[1] === 0;
+}
+
+/**
  * Each client's clock after this update (`parseUpdateMeta(...).to`), from
  * the update's header, whatever clock it starts at. A malformed update is
  * `invalid_argument`.
@@ -166,7 +175,9 @@ export function append(
   validateAppend(input);
   return transaction(db, () => {
     const current = db
-      .prepare("SELECT size_bytes, title FROM docs WHERE id = ?")
+      .prepare(
+        "SELECT size_bytes, title, head_seq, derived_seq FROM docs WHERE id = ?",
+      )
       .get(docId);
     const migration = input.origin === "migration";
     const cap = DOC_CAP_BYTES + (migration ? MIGRATION_CAP_HEADROOM_BYTES : 0);
@@ -219,7 +230,20 @@ export function append(
         "INSERT INTO updates (doc_id, data, origin, created_at) VALUES (?, ?, ?, ?)",
       )
       .run(docId, input.update, input.origin, now).lastInsertRowid;
-    db.prepare("UPDATE docs SET head_seq = ? WHERE id = ?").run(seq, docId);
+    // A migration that changed nothing (it only records `schemaTo`) leaves
+    // derived rows that were current as they are: the content is the same, so
+    // the derive queue has nothing to redo (C8's no-op schema step).
+    const stillDerived =
+      migration &&
+      isEmptyUpdate(input.update) &&
+      current?.derived_seq !== null &&
+      current?.derived_seq !== undefined &&
+      Number(current.derived_seq) === Number(current.head_seq);
+    db.prepare(
+      `UPDATE docs SET head_seq = ?1,
+         derived_seq = CASE WHEN ?2 THEN ?1 ELSE derived_seq END
+       WHERE id = ?3`,
+    ).run(seq, stillDerived ? 1 : 0, docId);
     return seq;
   });
 }

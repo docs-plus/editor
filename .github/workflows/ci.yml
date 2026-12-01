@@ -197,6 +197,10 @@ jobs:
       - name: Editor chunk size
         run: bun scripts/check-editor-chunk-size.ts
 
+      # My documents' lazy root (web library §7.3): fenced like the editor.
+      - name: Library chunk size
+        run: bun scripts/check-library-chunk-size.ts
+
       # Desktop branches fold away on the web: no desktop-only code (the
       # remote media gate, the X link card) may reach the web build.
       - name: No desktop-only code in the web build
@@ -243,10 +247,12 @@ jobs:
       # `make dev` runs next dev and Hocuspocus on one db.sqlite (the DELETE
       # route and Hocuspocus must read the same tombstones) with isolated
       # tab lists allowed. Pages are compiled once before the tests start.
+      # My documents is on for the tests (`/library`); production keeps
+      # `NEXT_PUBLIC_LIBRARY` off until the web library ships.
       - &start-dev-servers
         name: Start dev servers
         run: |
-          make dev > "$RUNNER_TEMP/dev.log" 2>&1 &
+          NEXT_PUBLIC_LIBRARY=1 make dev > "$RUNNER_TEMP/dev.log" 2>&1 &
           for _ in $(seq 1 120); do
             if curl -s -o /dev/null http://127.0.0.1:1234 &&
               curl -sf -o /dev/null http://localhost:3000/; then
@@ -254,7 +260,7 @@ jobs:
             fi
             sleep 1
           done
-          for path in / /about /privacy /offline; do
+          for path in / /about /privacy /offline /library; do
             curl -sf -o /dev/null --max-time 120 "http://localhost:3000$path"
           done
 
@@ -292,6 +298,7 @@ jobs:
           SHARD_ARGS: ${{ steps.plan.outputs.args }}
         run: >-
           CI="" bun playwright test --project=chromium --project=library
+          --project=mobile
           "$SHARD_ARGS" --retries=1 --trace off --reporter=list,blob
 
       - name: Upload blob report

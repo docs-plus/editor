@@ -18,6 +18,12 @@ import type {
 } from "@/lib/editor-actions/types";
 import { templateMermaidAction } from "@/lib/editor-actions/v11-actions";
 import {
+  actionLabel,
+  optionLabel,
+  reasonText,
+} from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
+import {
   ArrowRightLeftIcon,
   BrainIcon,
   ChartPieIcon,
@@ -45,22 +51,41 @@ const TEMPLATE_ICON: Readonly<Record<string, IconComponent>> = {
   pie: ChartPieIcon,
 };
 
-/** Where the caret is, for the one note that replaces per-row reasons. */
-const WHERE: Partial<Record<ContextKind, string>> = {
-  mermaid: "inside a diagram",
-  code: "inside a code block",
-  media: "on an image",
-  title: "in the title",
-};
-
 /**
- * Why no template can go here, said once above the rows (design pass §9):
- * "Can’t insert inside a diagram. Move the cursor to a paragraph."
+ * Why no template can go here, said once above the rows (design pass §9),
+ * by where the caret is: "Can’t insert inside a diagram. Move the cursor
+ * to a paragraph."
  */
 export function diagramNote(ctx: Ctx, reason: string): string {
-  if (!ctx.editable) return reason;
-  const where = WHERE[ctx.isTitle ? "title" : ctx.kind] ?? "here";
-  return `Can’t insert ${where}. Move the cursor to a paragraph.`;
+  if (!ctx.editable) return reasonText(reason);
+  const where: ContextKind = ctx.isTitle ? "title" : ctx.kind;
+  switch (where) {
+    case "mermaid":
+      return t(
+        "insert.diagram.inDiagram",
+        "Can’t insert inside a diagram. Move the cursor to a paragraph.",
+      );
+    case "code":
+      return t(
+        "insert.diagram.inCode",
+        "Can’t insert inside a code block. Move the cursor to a paragraph.",
+      );
+    case "media":
+      return t(
+        "insert.diagram.onImage",
+        "Can’t insert on an image. Move the cursor to a paragraph.",
+      );
+    case "title":
+      return t(
+        "insert.diagram.inTitle",
+        "Can’t insert in the title. Move the cursor to a paragraph.",
+      );
+    default:
+      return t(
+        "insert.diagram.here",
+        "Can’t insert here. Move the cursor to a paragraph.",
+      );
+  }
 }
 
 /**
@@ -95,7 +120,7 @@ export function DiagramTemplates({
         data-last={last ? "" : undefined}
       >
         {Icon ? <Icon aria-hidden="true" /> : null}
-        <span>{diagram.label}</span>
+        <span>{actionLabel(diagram)}</span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent
         collisionAvoidance={COLLISION}
@@ -126,14 +151,14 @@ export function DiagramTemplates({
               }
             >
               {TemplateIcon ? <TemplateIcon aria-hidden="true" /> : null}
-              <span>{template.label}</span>
+              <span>{optionLabel(templateMermaidAction, template)}</span>
               {template.note ? (
                 <span
                   id={`${id}-last`}
                   className="ms-auto ps-3 text-xs text-muted-foreground"
                   aria-hidden="true"
                 >
-                  {template.note}
+                  {t("insert.diagram.lastUsed", "Last used")}
                 </span>
               ) : null}
             </DropdownMenuItem>

@@ -8,6 +8,8 @@ import {
   type A11yPrefs,
   type BooleanPref,
   type BootStorage,
+  type ChipColor,
+  isChipColor,
   MAX_UI_PAYLOAD_CHARS,
   type PageKnob,
   type PageKnobs,
@@ -39,7 +41,7 @@ import { THEME_STORAGE_KEY } from "@/lib/theme";
 /** `NEXT_PUBLIC_REMEMBER_CHOICES`: 0 keeps every choice in memory only. */
 const REMEMBER = process.env.NEXT_PUBLIC_REMEMBER_CHOICES !== "0";
 
-type Slot = "page" | "a11y" | BooleanPref;
+type Slot = "page" | "a11y" | BooleanPref | "chipColor";
 
 const session: Partial<Record<Slot, unknown>> = {};
 const listeners = new Set<() => void>();
@@ -75,6 +77,7 @@ function resolve(): WebPrefs {
   for (const name of ["spellcheck", "smartQuotes", "rememberPlace"] as const) {
     if (typeof session[name] === "boolean") prefs[name] = session[name];
   }
+  if (isChipColor(session.chipColor)) prefs.chipColor = session.chipColor;
   if (!REMEMBER) prefs.rememberPlace = false;
   return prefs;
 }
@@ -190,4 +193,9 @@ export function setBooleanPref(name: BooleanPref, value: boolean): void {
       // Nothing could be stored either.
     }
   }
+}
+
+/** Smart chips' colour on this device (C10); chips repaint through CSS. */
+export function setChipColor(color: ChipColor): void {
+  writeSlot("chipColor", color);
 }

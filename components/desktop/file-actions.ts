@@ -274,7 +274,8 @@ export async function exportRequest(
 
 /** Copy as Markdown (details spec E7): the body, `asset:` refs kept. */
 export async function copyMarkdown(doc: Y.Doc): Promise<void> {
-  await navigator.clipboard.writeText(exportMarkdownBody(doc));
+  const { body } = exportMarkdownBody(doc);
+  await navigator.clipboard.writeText(body ? `${body}\n` : "");
 }
 
 /** The sentence a copy adds for images the library no longer has. */

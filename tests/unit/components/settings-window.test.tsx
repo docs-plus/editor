@@ -58,6 +58,7 @@ function fakeBridge(initial: Partial<DesktopPrefs> = {}) {
             running: false,
             failed: false,
             readOnly: false,
+            ...FOLDER_STATUS,
           },
         };
       return { ok: true, value: null };
@@ -71,6 +72,16 @@ function fakeBridge(initial: Partial<DesktopPrefs> = {}) {
   } as unknown as TinydocyBridge;
   return { bridge, calls, emit, prefs: () => prefs };
 }
+
+/** The readable backup folder's part of `backup.status`. */
+const FOLDER_STATUS = {
+  backupFolder: "~/TinyDocy Backups",
+  backupCloud: null,
+  lastBackup: null,
+  backupRunning: false,
+  backupProblem: null,
+  backupHeld: 0,
+} as const;
 
 const html = document.documentElement;
 let mounted: { root: Root; container: HTMLElement } | null = null;
@@ -249,6 +260,8 @@ describe("Storage › Back up now (#216 review)", () => {
             running: false,
             failed: false,
             readOnly: false,
+            ...FOLDER_STATUS,
+            lastBackup: taken ? Date.now() : null,
           },
         };
       return invoke(channel as never, args as never);
@@ -263,7 +276,7 @@ describe("Storage › Back up now (#216 review)", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     const announce = await import("@/lib/announce");
-    expect(announce.getNotice()?.text).toBe("Snapshot taken.");
+    expect(announce.getNotice()?.text).toBe("Backed up.");
     expect(button.getAttribute("aria-busy")).toBeNull();
     expect(container.querySelector(".st-spinner")).toBeNull();
     // The status line is not a second live region.
@@ -473,6 +486,7 @@ describe("pane helpers", () => {
       running: false,
       failed: false,
       readOnly: false,
+      ...FOLDER_STATUS,
     };
     expect(snapshotLine(status, now)).toBe("7 kept · last taken today.");
     expect(snapshotLine({ ...status, lastCopy: "2026-11-29" }, now)).toBe(
@@ -490,6 +504,46 @@ describe("pane helpers", () => {
     expect(snapshotLine({ ...status, lastCopy: "2026-11-12" }, now)).toMatch(
       /^7 kept · last taken \w{3} 12 Nov\.$|^7 kept · last taken [^.]*12[^.]*\.$/,
     );
+  });
+
+  it("backup folder lines (UX §5.1)", async () => {
+    const { backupLine, cloudNote } = await import(
+      "@/components/settings/panes/storage-pane"
+    );
+    const now = new Date(2026, 10, 30, 12);
+    const status = {
+      libraryPath: "~",
+      lastCopy: null,
+      copies: 0,
+      running: false,
+      failed: false,
+      readOnly: false,
+      ...FOLDER_STATUS,
+    };
+    expect(backupLine(status, now)).toBe(
+      "No backup yet. TinyDocy writes one in a minute or two.",
+    );
+    const at = new Date(2026, 10, 30, 9, 12).getTime();
+    expect(backupLine({ ...status, lastBackup: at }, now)).toMatch(
+      /^Last backup: today, 0?9[:.]12/,
+    );
+    expect(backupLine({ ...status, backupRunning: true }, now)).toBe(
+      "Backing up…",
+    );
+    const failing = backupLine(
+      { ...status, lastBackup: at, backupProblem: "permission" },
+      now,
+    );
+    expect(failing).toStartWith(
+      "Backups aren't being written to ~/TinyDocy Backups. Your documents are safe in the library. Last backup: today,",
+    );
+    expect(failing).toEndWith(
+      "Reason: TinyDocy isn't allowed to write to this folder.",
+    );
+    expect(cloudNote("icloud")).toBe(
+      "Backups in this folder will also be copied to iCloud Drive.",
+    );
+    expect(cloudNote(null)).toBeNull();
   });
 
   it("version lines", async () => {

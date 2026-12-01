@@ -59,7 +59,7 @@ const DOCUMENT_IDS = [
   // Touch organise (phones and tablets §2, M22): the outline on phones.
   ...(process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1" ? ["view.outline"] : []),
   ...(process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
-    ? ["document.wordCount", "document.print"]
+    ? ["document.wordCount", "document.linksToThis", "document.print"]
     : [
         "document.wordCount",
         "document.downloadTinydoc",

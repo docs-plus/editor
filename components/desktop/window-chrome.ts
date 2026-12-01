@@ -13,6 +13,8 @@
  */
 import type { Editor, TiptapEditorHTMLElement } from "@tiptap/core";
 
+import { openShortcutSheet } from "@/components/shortcut-sheet/open-shortcut-sheet";
+import type { BackupHealth, ExportStatus } from "@/desktop/shared/ipc-contract";
 import type {
   MenuIntent,
   MenuPageFont,
@@ -49,8 +51,23 @@ export interface WindowChrome {
   onMenuIntent(listener: (intent: MenuIntent) => void): () => void;
   onFullScreen(listener: (fullScreen: boolean) => void): () => void;
   reportMenuState(state: MenuState): void;
-  /** Opens Settings (⌘,), or brings it forward. */
-  openSettings(): void;
+  /** Opens Settings (⌘,), or brings it forward, on a pane if one is named. */
+  openSettings(pane?: "storage"): void;
+  /**
+   * The backups' app health now and whenever it changes (plan §5.5
+   * "Backups failing"); null while backups are fine. Returns unsubscribe.
+   */
+  onBackupHealth?(listener: (health: BackupHealth | null) => void): () => void;
+  /** Main picked this window for the once-a-day "Backups aren't being written" pill. */
+  onBackupsPill?(listener: () => void): () => void;
+  /** A pill main asks this window to show (the reinstall restore's result). */
+  onNotice?(listener: (message: string, done: boolean) => void): () => void;
+  /** File › Export All… from this window: its progress, then its result. */
+  onExportProgress?(listener: (status: ExportStatus) => void): () => void;
+  /** Stops this window's Export All between documents. */
+  cancelExport?(): void;
+  /** Shows the finished export's folder in the file manager. */
+  showExport?(): void;
   /** Windows: pops the application menu at a point in the window. */
   popupMenu(x: number, y: number): void;
 }
@@ -61,9 +78,18 @@ export interface ShellIntents {
   quickOpen(): void;
   /** File › Import… (P2.8b's picker, into the folder on screen). */
   importFiles(): void;
+  /** File › Open Link… (P4.5): join a shared document from a pasted link. */
+  openLink(): void;
   toggleSidebar(): void;
   /** File › Version History… for the document on screen (P4.8). */
   versionHistory?(): void;
+  /** Document › Reset Playground… (OB1): asks first. */
+  resetPlayground?(): void;
+  /** File › New from Template…, Manage Templates… (TM1). */
+  newFromTemplate?(): void;
+  manageTemplates?(): void;
+  /** Document › Save as Template… (TM1). */
+  saveAsTemplate?(): void;
 }
 
 /** The document's editor, found as Find finds it (no editor-chunk import). */
@@ -145,6 +171,9 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
     case "doc.versions":
       shell.versionHistory?.();
       break;
+    case "openLink":
+      shell.openLink();
+      break;
     case "edit.undo":
       runHistory("undo");
       break;
@@ -189,6 +218,21 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
     case "reading.toggle":
       setReadingMode(!isReadingMode());
       break;
+    case "playground.reset":
+      shell.resetPlayground?.();
+      break;
+    case "shortcuts.open":
+      openShortcutSheet();
+      break;
+    case "template.new":
+      shell.newFromTemplate?.();
+      break;
+    case "template.manage":
+      shell.manageTemplates?.();
+      break;
+    case "template.save":
+      shell.saveAsTemplate?.();
+      break;
   }
 }
 
@@ -198,6 +242,10 @@ export interface ShellMenuState {
   sidebar: boolean;
   /** File › Import… works in this window. */
   canImport?: boolean;
+  /** The window shows the Playground (Document › Reset Playground…). */
+  playground?: boolean;
+  /** Document › Save as Template… applies (TM1). */
+  canSaveTemplate?: boolean;
 }
 
 /** What the menu shows for this window now. */
@@ -209,6 +257,8 @@ export function menuStateOf(shell: ShellMenuState): MenuState {
     hasSidebar: true,
     sidebar: shell.sidebar,
     canImport: shell.canImport === true,
+    playground: shell.playground === true,
+    canSaveTemplate: shell.canSaveTemplate === true,
     outline: readChoice(OUTLINE_OPEN_CHOICE).last,
     simpleToolbar: readChoice(TOOLBAR_DENSITY_CHOICE).last === "simple",
     readingMode: isReadingMode(),

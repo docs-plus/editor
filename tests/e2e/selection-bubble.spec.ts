@@ -1152,7 +1152,7 @@ test.describe("selection bubble", () => {
     // The dev hook mounts comments with `canComment: () => true`, which
     // sets the gate that offers `comment.add` (spec §7.6).
     await page.addInitScript(() => {
-      (window as Window & { __COMMENTS_PERF?: boolean }).__COMMENTS_PERF = true;
+      window.__COMMENTS_TEST = true;
     });
     await openDoc(page);
     // The hook mounts from an async import, and its gate does not notify
