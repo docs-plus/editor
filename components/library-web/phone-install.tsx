@@ -203,12 +203,12 @@ export function InAppBanner({ copy }: { copy: string }) {
     }
   };
   return (
+    // The words are a live status; the buttons stay out of it.
     <div
       className="lw-problem lw-problem-banner lwp-inapp"
-      role="status"
       data-problem="in_app_browser"
     >
-      <p>{copy}</p>
+      <p role="status">{copy}</p>
       <Button size="sm" variant="outline" onClick={() => void copyLink()}>
         Copy link
       </Button>
