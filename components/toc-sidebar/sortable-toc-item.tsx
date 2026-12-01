@@ -2,26 +2,23 @@
 
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import type { TableOfContentData } from "@tiptap/extension-table-of-contents";
 import { memo, type RefObject } from "react";
 
+import { dndSortableAttributes } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import { ChevronRightIcon, GripVerticalIcon } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 
 import { OutlineRowMenu, type OutlineRowMenuProps } from "./outline-row-menu";
-
-type TocItem = TableOfContentData[number];
+import {
+  type OutlineRowStore,
+  type TocItem,
+  useOutlineRow,
+} from "./outline-rows";
 
 export interface SortableTocItemProps {
-  item: TocItem;
-  idx: number;
-  isTitle: boolean;
-  isFoldable: boolean;
-  isFolded: boolean;
-  isFiltering: boolean;
-  isPreviewing: boolean;
-  filteredIds?: Set<string>;
-  previewMatchIds?: Set<string>;
+  id: string;
+  rows: OutlineRowStore;
   activeRef: RefObject<HTMLButtonElement | null>;
   onToggleFold: (id: string) => void;
   onClick: (item: TocItem) => void;
@@ -29,21 +26,20 @@ export interface SortableTocItemProps {
   rowMenu?: Pick<OutlineRowMenuProps, "canMove" | "onMove">;
 }
 
+/**
+ * One outline row. Its props never change while the outline is up; it
+ * reads what it shows from the row store, so a heading's change
+ * re-renders only its own row (`outline-rows.ts`).
+ */
 export const SortableTocItem = memo(function SortableTocItem({
-  item,
-  idx,
-  isTitle,
-  isFoldable,
-  isFolded,
-  isFiltering,
-  isPreviewing,
-  filteredIds,
-  previewMatchIds,
+  id,
+  rows,
   activeRef,
   onToggleFold,
   onClick,
   rowMenu,
 }: SortableTocItemProps) {
+  const row = useOutlineRow(rows, id);
   const {
     attributes,
     listeners,
@@ -55,7 +51,14 @@ export const SortableTocItem = memo(function SortableTocItem({
     isOver,
     activeIndex,
     index,
-  } = useSortable({ id: item.id, disabled: isTitle });
+  } = useSortable({
+    id,
+    disabled: row?.isTitle ?? false,
+    attributes: dndSortableAttributes(),
+  });
+  if (!row) return null;
+  const { item, idx, isTitle, isFoldable, isFolded, isDimmed, isPreviewMatch } =
+    row;
 
   const style = {
     transform: CSS.Translate.toString(transform),
@@ -91,7 +94,7 @@ export const SortableTocItem = memo(function SortableTocItem({
           {...listeners}
           role="button"
           tabIndex={0}
-          aria-label="Drag to reorder"
+          aria-label={t("core.toc.drag", "Drag to reorder")}
         >
           <GripVerticalIcon size={12} />
         </span>
@@ -107,7 +110,11 @@ export const SortableTocItem = memo(function SortableTocItem({
             e.stopPropagation();
             onToggleFold(item.id);
           }}
-          aria-label={isFolded ? "Expand section" : "Collapse section"}
+          aria-label={
+            isFolded
+              ? t("core.toc.expand", "Expand section")
+              : t("core.toc.collapse", "Collapse section")
+          }
         >
           <ChevronRightIcon className="toc-sidebar-fold-icon" />
         </button>
@@ -121,13 +128,8 @@ export const SortableTocItem = memo(function SortableTocItem({
           "toc-sidebar-item",
           item.isActive && "toc-sidebar-item--active",
           item.isScrolledOver && "toc-sidebar-item--scrolled",
-          isFiltering &&
-            filteredIds &&
-            !filteredIds.has(item.id) &&
-            "toc-sidebar-item--dimmed",
-          isPreviewing &&
-            previewMatchIds?.has(item.id) &&
-            "toc-sidebar-item--preview-match",
+          isDimmed && "toc-sidebar-item--dimmed",
+          isPreviewMatch && "toc-sidebar-item--preview-match",
         )}
         style={{ paddingLeft: `${(item.level - 1) * 12}px` }}
         onClick={() => onClick(item)}

@@ -87,8 +87,8 @@ export const PLATFORM_ONLY_FIELDS = {
     snapshots: ["rev"],
   },
   desktop: {
-    // P4.8: when a collaborator last changed a shared document (this
-    // device's Updated mark), never part of a backup.
+    // `remote_changed_at`: the Updated marker's clock for live documents
+    // (P4.8, format 3), local bookkeeping like `mirrored_at`.
     docs: ["mirrored_at", "remote_changed_at"],
   },
 } as const;
@@ -113,14 +113,16 @@ export const DERIVED_FIELDS = {
   doc_headings: "*",
 } as const;
 
-/** Stores whose rows never appear in `library.json` (web `md` and `remotes` included). */
+/**
+ * Stores whose rows never appear in `library.json` (web `md` and `remotes`
+ * included, and desktop's saved `versions`, P4.8: a document's history stays
+ * with its library).
+ */
 export const CONTENT_STORES = {
   meta: "*",
   updates: "*",
   snapshots: "*",
   md: "*",
   remotes: "*",
-  // P4.8 saved versions: document content, like `snapshots`; a backup
-  // carries each document's current state only.
   versions: "*",
 } as const;

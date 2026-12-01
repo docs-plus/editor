@@ -110,7 +110,6 @@ const fail = (failure: ImportFailure): ConvertResult => ({
 
 /** Images may be https or an inline raster data URL; never SVG. */
 const ALLOWED_IMAGE_DATA = /^data:image\/(png|jpeg|gif|webp);base64,/i;
-
 /**
  * Images may also be an image store ref (`asset:sha256-<hex>`): a backup's
  * `.tinydoc` names its images that way, and the ref resolves only to bytes

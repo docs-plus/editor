@@ -12,7 +12,13 @@
  *
  * The row shows the window's title until window tabs take its place.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { MenuIcon, PanelLeftIcon } from "@/lib/icons";
 
@@ -29,6 +35,8 @@ export interface DesktopTitlebarProps {
   title: string;
   sidebarShown: boolean;
   onToggleSidebar(): void;
+  /** The end of the bar: the sharing chip and Share (P4.4b). */
+  trailing?: ReactNode;
 }
 
 export function DesktopTitlebar({
@@ -37,6 +45,7 @@ export function DesktopTitlebar({
   title,
   sidebarShown,
   onToggleSidebar,
+  trailing = null,
 }: DesktopTitlebarProps) {
   const [fullScreen, setFullScreen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -88,6 +97,7 @@ export function DesktopTitlebar({
       <div className="dk-titlebar-title" dir="auto" aria-hidden="true">
         {title}
       </div>
+      {trailing ? <div className="dk-titlebar-end">{trailing}</div> : null}
     </div>
   );
 }

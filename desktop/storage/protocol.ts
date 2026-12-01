@@ -120,6 +120,7 @@ export type StorageOps = {
   snippets: { args: { ids: string[] }; result: Out<"snippets"> };
   searchTitles: { args: { query: string }; result: Out<"searchTitles"> };
   searchHeadings: { args: { query: string }; result: Out<"searchHeadings"> };
+  docHeadings: { args: { id: string }; result: Out<"docHeadings"> };
   // Derived rows (LK4a's `derive.put`; T21 times them).
   putDerived: {
     args: { docId: string; atSeq: number; rows: DerivedRows };
@@ -131,6 +132,11 @@ export type StorageOps = {
    */
   nextDerive: { args: { skip: string[] }; result: Out<"nextDerive"> };
   backlinks: { args: { linkKey: string }; result: Out<"backlinks"> };
+  /** The link card's snippet and heading for a closed document (LK4). */
+  linkPeek: {
+    args: { id: string; tocId: string | null };
+    result: Out<"linkPeek">;
+  };
   /** Linked from (LK4): capped rows, the document count, `capped`. */
   linkedFrom: { args: { linkKey: string }; result: Out<"linkedFrom"> };
   trashDoc: { args: { id: string }; result: number };
@@ -172,6 +178,16 @@ export type StorageOps = {
     result: Out<"importDoc">;
   };
   findLineage: { args: { lineage: string }; result: Out<"findLineage"> };
+  /** Restore from backup: is a document of this lineage here, live or trashed? */
+  lineageStatus: {
+    args: { lineage: string };
+    result: Out<"lineageStatus">;
+  };
+  /** Restore from backup: has this lineage's copy the same content as `state`? */
+  lineageMatches: {
+    args: { lineage: string; state: Uint8Array };
+    result: Out<"lineageMatches">;
+  };
   docIdentity: { args: { docId: string }; result: Out<"docIdentity"> };
   /**
    * The quit flush's last step: checkpoint, clear `unclean_exit`, close.
@@ -179,6 +195,13 @@ export type StorageOps = {
    * worker to exit; a stopped copy's cleanup never runs past it (#223).
    */
   shutdown: { args: { deadlineAt?: number }; result: null };
+  // Onboarding (OB1): the Playground's row and the first-run flag.
+  onboarding: {
+    args: { ensurePlayground: boolean };
+    result: Out<"onboarding">;
+  };
+  setFirstRunDone: { args: None; result: null };
+  setLastSeenVersion: { args: { version: string }; result: null };
   // Images (P2.6b): main has checked the window holds `docId`.
   putAsset: {
     args: { owner: string; input: PutAssetInput };
@@ -207,13 +230,20 @@ export type StorageOps = {
   writeIdentity: { args: { json: string }; result: null };
   putRemote: { args: PutRemoteInput; result: Out<"putRemote"> };
   getRemote: { args: { docId: string }; result: Out<"getRemote"> };
+  shareSize: { args: { docId: string }; result: Out<"shareSize"> };
+  sharesInFolder: { args: { folderId: string }; result: Out<"sharesInFolder"> };
   findRemote: {
     args: { server: string; shareId: string };
     result: Out<"findRemote">;
   };
   listRemotes: { args: None; result: Out<"listRemotes"> };
   setRemoteStatus: {
-    args: { docId: string; status: RemoteStatus; statusReason: string | null };
+    args: {
+      docId: string;
+      status: RemoteStatus;
+      statusReason: string | null;
+      shareId?: string;
+    };
     result: Out<"setRemoteStatus">;
   };
   remoteSecrets: { args: { docId: string }; result: Out<"remoteSecrets"> };
@@ -221,7 +251,7 @@ export type StorageOps = {
     args: { docId: string; kind: SecretKind; sealed: Uint8Array | null };
     result: null;
   };
-  deleteRemote: { args: { docId: string }; result: boolean };
+  deleteRemote: { args: { docId: string; shareId?: string }; result: boolean };
   saveVersion: {
     args: { docId: string; input: SaveVersionInput };
     result: Out<"saveVersion">;
@@ -361,6 +391,8 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.searchTitles(request.args.query);
     case "searchHeadings":
       return library.searchHeadings(request.args.query);
+    case "docHeadings":
+      return library.docHeadings(request.args.id);
     case "putDerived":
       return library.putDerived(
         request.args.docId,
@@ -371,6 +403,8 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.nextDerive(request.args.skip);
     case "backlinks":
       return library.backlinks(request.args.linkKey);
+    case "linkPeek":
+      return library.linkPeek(request.args.id, request.args.tocId);
     case "linkedFrom":
       return library.linkedFrom(request.args.linkKey);
     case "trashDoc":
@@ -420,6 +454,10 @@ function run(library: Library, request: StorageRequest): unknown {
     }
     case "findLineage":
       return library.findLineage(request.args.lineage);
+    case "lineageStatus":
+      return library.lineageStatus(request.args.lineage);
+    case "lineageMatches":
+      return library.lineageMatches(request.args.lineage, request.args.state);
     case "docIdentity":
       return library.docIdentity(request.args.docId);
     case "shutdown":
@@ -451,6 +489,10 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.writeIdentity(request.args.json);
     case "putRemote":
       return library.putRemote(request.args);
+    case "sharesInFolder":
+      return library.sharesInFolder(request.args.folderId);
+    case "shareSize":
+      return library.shareSize(request.args.docId);
     case "getRemote":
       return library.getRemote(request.args.docId);
     case "findRemote":
@@ -462,6 +504,7 @@ function run(library: Library, request: StorageRequest): unknown {
         request.args.docId,
         request.args.status,
         request.args.statusReason,
+        request.args.shareId,
       );
     case "remoteSecrets":
       return library.remoteSecrets(request.args.docId);
@@ -472,13 +515,19 @@ function run(library: Library, request: StorageRequest): unknown {
         request.args.sealed,
       );
     case "deleteRemote":
-      return library.deleteRemote(request.args.docId);
+      return library.deleteRemote(request.args.docId, request.args.shareId);
     case "saveVersion":
       return library.saveVersion(request.args.docId, request.args.input);
     case "listVersions":
       return library.listVersions(request.args.docId);
     case "readVersion":
       return library.readVersion(request.args.docId, request.args.id);
+    case "onboarding":
+      return library.onboarding(request.args.ensurePlayground === true);
+    case "setFirstRunDone":
+      return library.setFirstRunDone();
+    case "setLastSeenVersion":
+      return library.setLastSeenVersion(request.args.version);
   }
 }
 

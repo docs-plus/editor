@@ -11,6 +11,8 @@ import { editorActions } from "@/lib/editor-actions";
 import { availability, runAction } from "@/lib/editor-actions/registry";
 import type { AnyAction } from "@/lib/editor-actions/types";
 import { computeContext } from "@/lib/editor-context/snapshot";
+import { reasonText } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import {
   isPlusSlash,
   removePlusSlash,
@@ -24,7 +26,12 @@ import type { SlashItem } from "@/lib/slash-menu/slash-items";
  */
 function refusal(editor: Editor, item: SlashItem, action: AnyAction) {
   const enabled = availability(action, computeContext(editor));
-  return enabled === true ? null : `${item.label}: ${enabled.reason}`;
+  return enabled === true
+    ? null
+    : t("menus.slash.refused", "{label}: {reason}", {
+        label: item.label,
+        reason: reasonText(enabled.reason),
+      });
 }
 
 /**

@@ -3,6 +3,7 @@
 import { type ComponentType, useCallback, useEffect, useRef } from "react";
 
 import { announceLater } from "@/lib/announce-later";
+import { t } from "@/lib/i18n/t-core";
 import { CheckIcon as Check } from "@/lib/icons";
 
 import type * as MenuBodiesModule from "./menu-bodies";
@@ -85,10 +86,6 @@ export function focusLostOnClose(): boolean {
     active.closest('[role="menu"][data-closed]') !== null
   );
 }
-
-/** Why a menu did not open (design pass §12): never stay silent. */
-const LOAD_FAILED =
-  "Couldn’t open the menu. Check your connection and try again.";
 
 /** Two frames: Base UI moves focus to a newly highlighted item in one. */
 const afterFocusMoves = () =>
@@ -200,9 +197,19 @@ export function useMenuGate(onOpenChange: (open: boolean) => void) {
         () => {
           if (cancel.current !== stop) return;
           stop();
-          announceLater(LOAD_FAILED, {
-            action: { label: "Retry", run: () => request(true) },
-          });
+          // Why a menu did not open (design pass §12): never silent.
+          announceLater(
+            t(
+              "core.load.menu",
+              "Couldn’t open the menu. Check your connection and try again.",
+            ),
+            {
+              action: {
+                label: t("core.retry", "Retry"),
+                run: () => request(true),
+              },
+            },
+          );
         },
       );
     },

@@ -27,7 +27,19 @@ export type UiIntent =
    * design §11.1; the card is P4.10's). Emitted only where the document
    * takes comments (`setCommentGate`).
    */
-  | { type: "comment.add" };
+  | { type: "comment.add" }
+  /**
+   * Open the Comments panel and focus the active thread, or the first
+   * (comments design §11.2; ⌥⌘⇧M, View › Comments, the count button).
+   */
+  | { type: "comments.panel" }
+  /** Hide Comments, or show them again (§11.2): this window only. */
+  | { type: "comments.hide" }
+  /**
+   * Next (1) or previous (-1) comment (§11.5): the caret to that thread's
+   * start, which becomes active.
+   */
+  | { type: "comments.step"; dir: 1 | -1 };
 
 /**
  * Return `true` only for an intent this listener handled. D1, D2 and E all

@@ -6,6 +6,7 @@ import {
   CARET_BLOCK_CLASS,
   CaretBlockVisible,
   caretBlockPluginKey,
+  HAS_FLOATS_CLASS,
 } from "@/extensions/render-once";
 import {
   createTestEditor,
@@ -91,5 +92,76 @@ describe("CaretBlockVisible", () => {
     editor.view.dispatch(editor.state.tr.setMeta("noop", true));
     editor.commands.setTextSelection(blockStart(2) + 2); // same block
     expect(caretBlockPluginKey.getState(editor.state)).toBe(before);
+  });
+});
+
+describe("has-floats on the editor root (spike B0, LD1)", () => {
+  const image = (float: string | null) => ({
+    type: "image",
+    attrs: { src: "https://example.com/a.png", float },
+  });
+  const title = {
+    type: "heading",
+    attrs: { level: 1 },
+    content: [{ type: "text", text: "Title" }],
+  };
+  const rootHasFloats = () =>
+    editor.view.dom.classList.contains(HAS_FLOATS_CLASS);
+  const imagePos = () => {
+    let at = -1;
+    editor.state.doc.forEach((node, offset) => {
+      if (node.type.name === "image") at = offset;
+    });
+    return at;
+  };
+
+  function setupWith(...content: object[]): Editor {
+    editor = createTestEditor({
+      content: { type: "doc", content },
+      extensions: [...DEFAULT_EXTENSIONS, CaretBlockVisible as Extension],
+    });
+    return editor;
+  }
+
+  it("is off without a floated block, typing included", () => {
+    setupWith(title, image(null), paragraph("after"));
+    expect(rootHasFloats()).toBe(false);
+    editor.commands.insertContentAt(2, "x");
+    expect(rootHasFloats()).toBe(false);
+  });
+
+  it("is on while a top-level block floats left or right", () => {
+    setupWith(title, image("left"), paragraph("after"));
+    expect(rootHasFloats()).toBe(true);
+    editor.commands.insertContentAt(2, "x");
+    expect(rootHasFloats()).toBe(true);
+  });
+
+  it("follows a float set, unset and deleted", () => {
+    setupWith(title, image(null), paragraph("after"));
+    const setFloat = (float: string) =>
+      editor.view.dispatch(
+        editor.state.tr.setNodeAttribute(imagePos(), "float", float),
+      );
+    setFloat("right");
+    expect(rootHasFloats()).toBe(true);
+    setFloat("none");
+    expect(rootHasFloats()).toBe(false);
+    setFloat("left");
+    expect(rootHasFloats()).toBe(true);
+    const at = imagePos();
+    editor.view.dispatch(
+      editor.state.tr.delete(at, at + editor.state.doc.nodeAt(at)!.nodeSize),
+    );
+    expect(rootHasFloats()).toBe(false);
+  });
+
+  it("sees a floated block that arrives in a paste or a remote change", () => {
+    setupWith(title, paragraph("after"));
+    editor.commands.insertContentAt(
+      editor.state.doc.content.size,
+      image("left"),
+    );
+    expect(rootHasFloats()).toBe(true);
   });
 });

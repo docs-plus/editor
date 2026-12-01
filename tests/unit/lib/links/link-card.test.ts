@@ -7,6 +7,7 @@ import {
   editedLabel,
   type LinkCardHandlers,
   type LinkCardModel,
+  sheetGroups,
 } from "@/lib/links/link-card";
 import type { LinkState } from "@/lib/links/resolve";
 
@@ -311,6 +312,55 @@ describe("the ⋯ menu", () => {
     ]);
     const remove = menu?.lastElementChild;
     expect(remove?.className).not.toContain("destructive");
+  });
+});
+
+describe("the phone sheet's rows (§4.5a Phone)", () => {
+  const handlers = {
+    open() {},
+    copy() {},
+    restore() {},
+    useCurrentTitle() {},
+    removeLink() {},
+  };
+  const labels = (state: LinkState, editable: boolean, linkText = "budget") =>
+    sheetGroups(
+      { state, linkText, details: { path: [] } },
+      handlers,
+      editable,
+    ).map((group) => group.map((action) => action.label));
+
+  it("lists every action as rows in the spec's order and groups", () => {
+    expect(
+      labels(
+        { state: "in_trash", docId: "d", title: "Q4 budget", tocId: null },
+        true,
+      ),
+    ).toEqual([
+      ["Open", "Copy Link", "Open in New Tab", "Restore"],
+      ["Use Current Title"],
+      ["Remove Link"],
+    ]);
+  });
+
+  it("keeps only the ways to open when read-only", () => {
+    expect(labels(resolves, false)).toEqual([
+      ["Open", "Copy Link", "Open in New Tab"],
+    ]);
+  });
+
+  it("goes to a section on here# links", () => {
+    expect(labels({ state: "here", tocId: "t" }, true)).toEqual([
+      ["Go to Section", "Copy Link"],
+      ["Remove Link"],
+    ]);
+  });
+
+  it("offers only Remove Link on a not-available link, and nothing read-only", () => {
+    expect(labels({ state: "not_in_library" }, true)).toEqual([
+      ["Remove Link"],
+    ]);
+    expect(labels({ state: "not_in_library" }, false)).toEqual([]);
   });
 });
 

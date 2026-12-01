@@ -187,16 +187,25 @@ export function getRemote(db: SqliteDriver, docId: string): RemoteRow | null {
   return row ? toRow(row) : null;
 }
 
-/** The document holding a share, for "joining a document you already have". */
+/**
+ * The document holding a share, for "joining a document you already have",
+ * and whether it is in Trash (a join puts it back, #333 review).
+ */
 export function findRemote(
   db: SqliteDriver,
   server: string,
   shareId: string,
-): string | null {
+): { docId: string; trashed: boolean } | null {
   const row = db
-    .prepare("SELECT doc_id FROM remotes WHERE server = ? AND share_id = ?")
+    .prepare(
+      `SELECT r.doc_id AS doc_id, d.trashed_at AS trashed_at
+         FROM remotes r JOIN docs d ON d.id = r.doc_id
+        WHERE r.server = ? AND r.share_id = ?`,
+    )
     .get(server, shareId);
-  return row ? String(row.doc_id) : null;
+  return row
+    ? { docId: String(row.doc_id), trashed: row.trashed_at !== null }
+    : null;
 }
 
 /** Every remote, without secrets (the sidebar's Live marker, `is:live`). */
@@ -214,13 +223,22 @@ export function setRemoteStatus(
   status: RemoteStatus,
   statusReason: string | null,
   now: number,
+  /** Only this share's row: a late call for an earlier share changes nothing. */
+  shareId?: string,
 ): RemoteRow {
   checkStatus(status, statusReason);
-  const { changes } = db
-    .prepare(
-      "UPDATE remotes SET status = ?, status_reason = ?, modified_at = ? WHERE doc_id = ?",
-    )
-    .run(status, statusReason, now, docId);
+  const { changes } =
+    shareId === undefined
+      ? db
+          .prepare(
+            "UPDATE remotes SET status = ?, status_reason = ?, modified_at = ? WHERE doc_id = ?",
+          )
+          .run(status, statusReason, now, docId)
+      : db
+          .prepare(
+            "UPDATE remotes SET status = ?, status_reason = ?, modified_at = ? WHERE doc_id = ? AND share_id = ?",
+          )
+          .run(status, statusReason, now, docId, shareId);
   if (changes === 0) throw new StorageError("not_found", "no such remote");
   return getRemote(db, docId) as RemoteRow;
 }
@@ -282,8 +300,91 @@ export function setRemoteSecret(
 }
 
 /** The document is Local again (Stop sharing, Keep as Local): its secrets go too. */
-export function deleteRemote(db: SqliteDriver, docId: string): boolean {
-  return (
-    db.prepare("DELETE FROM remotes WHERE doc_id = ?").run(docId).changes > 0
+export function deleteRemote(
+  db: SqliteDriver,
+  docId: string,
+  /** Only this share's row: a late call for an earlier share deletes nothing. */
+  shareId?: string,
+): boolean {
+  const run =
+    shareId === undefined
+      ? db.prepare("DELETE FROM remotes WHERE doc_id = ?").run(docId)
+      : db
+          .prepare("DELETE FROM remotes WHERE doc_id = ? AND share_id = ?")
+          .run(docId, shareId);
+  return run.changes > 0;
+}
+
+/**
+ * What the consent window shows before a share (details spec §8.2): the
+ * document's stored size and its current images' bytes. The server's caps
+ * are the real check.
+ */
+export function shareSize(
+  db: SqliteDriver,
+  docId: string,
+): { title: string; docBytes: number; imageBytes: number } {
+  const doc = db
+    .prepare("SELECT title, size_bytes FROM docs WHERE id = ?")
+    .get(docId);
+  if (!doc) throw new StorageError("not_found", "no such document");
+  const images = db
+    .prepare(
+      `SELECT COALESCE(SUM(b.size), 0) AS bytes FROM blobs b
+       WHERE b.hash IN (SELECT hash FROM doc_blobs
+         WHERE doc_id = ? AND kind = 'current' AND dropped_at IS NULL)`,
+    )
+    .get(docId);
+  return {
+    title: String(doc.title),
+    docBytes: Number(doc.size_bytes),
+    imageBytes: Number(images?.bytes ?? 0),
+  };
+}
+
+/** A share this device can still stop: it holds the owner secret and the share runs. */
+const RUNNING = "('pending', 'live', 'paused', 'view_only')";
+
+/**
+ * Documents with a share only this device can stop (P4.4c, #323 review):
+ * the automatic Trash purge keeps them, because deleting the row would
+ * delete the owner secret and leave the link running unstoppably.
+ */
+export function stoppableShares(db: SqliteDriver): Set<string> {
+  return new Set(
+    db
+      .prepare(
+        `SELECT doc_id FROM remotes
+         WHERE owner_secret IS NOT NULL AND status IN ${RUNNING}`,
+      )
+      .all()
+      .map((row) => String(row.doc_id)),
   );
+}
+
+/**
+ * The shared documents inside a folder and its subfolders (in it or
+ * trashed from it), for the folder Trash prompt and the purge guard.
+ */
+export function sharesInFolder(
+  db: SqliteDriver,
+  folderId: string,
+): { docId: string; owner: boolean; title: string }[] {
+  return db
+    .prepare(
+      `WITH RECURSIVE tree(id) AS (
+         SELECT ?
+         UNION SELECT f.id FROM folders f JOIN tree ON f.parent_id = tree.id)
+       SELECT r.doc_id, r.owner_secret IS NOT NULL AS owner, d.title
+       FROM remotes r JOIN docs d ON d.id = r.doc_id
+       WHERE r.status IN ${RUNNING}
+         AND (d.folder_id IN (SELECT id FROM tree)
+           OR d.trashed_from IN (SELECT id FROM tree))`,
+    )
+    .all(folderId)
+    .map((row) => ({
+      docId: String(row.doc_id),
+      owner: row.owner === 1,
+      title: String(row.title),
+    }));
 }

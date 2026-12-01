@@ -20,6 +20,8 @@ import {
   readBundleAt,
   setEntries,
 } from "@/extensions/repeat-formatting/bundle";
+import { reasonText } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import {
   FORMAT_REASONS,
   MAX_FORMAT_NAME,
@@ -77,10 +79,12 @@ export function SaveFormatForm({
   };
 
   const save = () => {
-    if (!cleanName) return fail(FORMAT_REASONS.name);
-    if (isEmptyBundle(bundle)) return fail(FORMAT_REASONS.empty);
-    if (atCap) return fail(FORMAT_REASONS.cap);
-    if (!onSave(cleanName)) fail("This format could not be saved.");
+    if (!cleanName) return fail(reasonText(FORMAT_REASONS.name));
+    if (isEmptyBundle(bundle)) return fail(reasonText(FORMAT_REASONS.empty));
+    if (atCap) return fail(reasonText(FORMAT_REASONS.cap));
+    if (!onSave(cleanName)) {
+      fail(t("palette.save.failed", "This format could not be saved."));
+    }
   };
 
   return (
@@ -91,27 +95,34 @@ export function SaveFormatForm({
         save();
       }}
     >
-      <DialogTitle>Save selection as format</DialogTitle>
+      <DialogTitle>
+        {t("palette.save.title", "Save selection as format")}
+      </DialogTitle>
       <DialogDescription>
-        Reuse this style anywhere. Saved on this device.
+        {t(
+          "palette.save.description",
+          "Reuse this style anywhere. Saved on this device.",
+        )}
       </DialogDescription>
       <div
         data-format-preview=""
         className="mt-2 flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm"
       >
-        <FormatPreview bundle={bundle}>Sample text</FormatPreview>
+        <FormatPreview bundle={bundle}>
+          {t("palette.save.sample", "Sample text")}
+        </FormatPreview>
         <span className="ms-auto truncate text-xs text-muted-foreground">
           {bundleLabel(bundle)}
         </span>
       </div>
       <label htmlFor={`${id}-name`} className="pt-2 text-sm font-medium">
-        Name
+        {t("palette.save.name", "Name")}
       </label>
       <Input
         id={`${id}-name`}
         autoFocus
         maxLength={MAX_FORMAT_NAME}
-        placeholder="e.g. Warning"
+        placeholder={t("palette.save.placeholder", "e.g. Warning")}
         value={name}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
@@ -122,16 +133,20 @@ export function SaveFormatForm({
         className="pointer-coarse:h-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring focus-visible:outline-solid"
       />
       <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-        Up to {MAX_FORMAT_NAME} characters
+        {t("palette.save.max", "Up to {max} characters", {
+          max: MAX_FORMAT_NAME,
+        })}
       </p>
       {replaces ? (
         <p id={`${id}-note`} className="text-sm">
-          Replaces your format ‘{replaces.name}’.
+          {t("palette.save.replaces", "Replaces your format ‘{name}’.", {
+            name: replaces.name,
+          })}
         </p>
       ) : null}
       {atCap ? (
         <p id={`${id}-cap`} className="text-sm">
-          {FORMAT_REASONS.cap}{" "}
+          {reasonText(FORMAT_REASONS.cap)}{" "}
           <Button
             type="button"
             variant="link"
@@ -140,7 +155,7 @@ export function SaveFormatForm({
               if (onRemoveFormat()) onClose();
             }}
           >
-            Remove a format
+            {t("palette.save.remove", "Remove a format")}
           </Button>
         </p>
       ) : null}
@@ -161,14 +176,14 @@ export function SaveFormatForm({
           className="pointer-coarse:min-h-11"
           onClick={onClose}
         >
-          Cancel
+          {t("palette.save.cancel", "Cancel")}
         </Button>
         <Button
           type="submit"
           className="pointer-coarse:min-h-11"
           disabled={!cleanName || atCap}
         >
-          Save
+          {t("palette.save.save", "Save")}
         </Button>
       </div>
     </form>

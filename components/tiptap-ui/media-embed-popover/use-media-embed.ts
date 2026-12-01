@@ -14,6 +14,7 @@ import { useTiptapEditor } from "@/hooks/use-tiptap-editor";
 // --- Lib ---
 import { trackEvent } from "@/lib/analytics";
 import { isNodeInSchema } from "@/lib/editor-utils";
+import { t } from "@/lib/i18n/t-core";
 
 /**
  * Desktop builds embed no X post (no X script may run there; a pasted X
@@ -22,9 +23,17 @@ import { isNodeInSchema } from "@/lib/editor-utils";
  */
 const EMBEDS_X = process.env.NEXT_PUBLIC_APP_TARGET !== "desktop";
 
-export const MEDIA_EMBED_HINT = EMBEDS_X
-  ? "Image, video or audio file, YouTube, Vimeo, Loom, SoundCloud, Spotify or X"
-  : "Image, video or audio file, YouTube, Vimeo, Loom, SoundCloud or Spotify";
+/** What the Embed dialog accepts, in the interface language. */
+export const mediaEmbedHint = (): string =>
+  EMBEDS_X
+    ? t(
+        "insert.media.hint",
+        "Image, video or audio file, YouTube, Vimeo, Loom, SoundCloud, Spotify or X",
+      )
+    : t(
+        "insert.media.hintDesktop",
+        "Image, video or audio file, YouTube, Vimeo, Loom, SoundCloud or Spotify",
+      );
 
 type MediaInserter = (chain: ChainedCommands, src: string) => ChainedCommands;
 
@@ -118,6 +127,6 @@ export function useMediaEmbed(providedEditor?: Editor | null) {
     isVisible: Boolean(editor?.isEditable),
     canEmbed: canEmbedMedia(editor),
     handleEmbed,
-    label: "Embed media",
+    label: t("insert.media.label", "Embed media"),
   };
 }

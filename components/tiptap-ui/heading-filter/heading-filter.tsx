@@ -4,6 +4,7 @@ import type { KeyboardEvent } from "react";
 
 import type { UseHeadingFilterReturn } from "@/components/tiptap-ui/heading-filter/use-heading-filter";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
+import { t } from "@/lib/i18n/t-core";
 import { CloseIcon, FilterIcon, SearchIcon } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 
@@ -51,7 +52,7 @@ export function FilterBar({
           isBarOpen ? "min-w-72 max-w-96 flex-col" : "flex-row items-center",
         )}
         role="search"
-        aria-label="Document filter"
+        aria-label={t("core.filter.label", "Document filter")}
       >
         {isBarOpen && (
           <div className="flex items-center gap-1.5 px-2 py-1.5">
@@ -60,17 +61,24 @@ export function FilterBar({
               ref={inputRef}
               type="text"
               className="flex-1 min-w-0 h-6 border-none bg-transparent text-[0.8125rem] text-foreground outline-none placeholder:text-muted-foreground"
-              placeholder="Find in document..."
+              placeholder={t("core.filter.placeholder", "Find in document...")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={handleKeyDown}
-              aria-label="Filter term"
+              aria-label={t("core.filter.term", "Filter term")}
             />
             <span
               role="status"
               className="shrink-0 px-1 rounded-sm text-[0.6875rem] tabular-nums text-muted-foreground whitespace-nowrap"
               aria-live="polite"
-              aria-label={`${filterState.matchedSectionIds.size} of ${filterState.totalSections} sections match`}
+              aria-label={t(
+                "core.filter.count",
+                "{count} of {total} sections match",
+                {
+                  count: filterState.matchedSectionIds.size,
+                  total: filterState.totalSections,
+                },
+              )}
             >
               {filterState.matchedSectionIds.size}/{filterState.totalSections}
             </span>
@@ -78,7 +86,7 @@ export function FilterBar({
               type="button"
               className="flex items-center justify-center size-5.5 shrink-0 border-none rounded bg-transparent text-muted-foreground cursor-pointer transition-colors hover:bg-muted hover:text-foreground [&_svg]:size-3"
               onClick={closeBar}
-              aria-label="Close filter"
+              aria-label={t("core.filter.close", "Close filter")}
             >
               <CloseIcon />
             </button>
@@ -102,7 +110,9 @@ export function FilterBar({
                   type="button"
                   className="inline-flex items-center justify-center size-3 p-0 border-none rounded-full bg-transparent text-muted-foreground cursor-pointer transition-colors hover:text-foreground [&_svg]:size-2"
                   onClick={() => removeFilter(slug)}
-                  aria-label={`Remove filter: ${slug}`}
+                  aria-label={t("core.filter.remove", "Remove filter: {term}", {
+                    term: slug,
+                  })}
                 >
                   <CloseIcon />
                 </button>
@@ -117,18 +127,24 @@ export function FilterBar({
                   : "text-muted-foreground border-border hover:text-foreground hover:border-foreground",
               )}
               onClick={() => setMode(isAnd ? "or" : "and")}
-              aria-label={`Filter mode: ${isAnd ? "match all" : "match any"}`}
+              aria-label={
+                isAnd
+                  ? t("core.filter.modeAll", "Filter mode: match all")
+                  : t("core.filter.modeAny", "Filter mode: match any")
+              }
               aria-pressed={isAnd}
             >
-              {isAnd ? "ALL" : "ANY"}
+              {isAnd
+                ? t("core.filter.all", "ALL")
+                : t("core.filter.any", "ANY")}
             </button>
             <button
               type="button"
               className="ml-auto inline-flex items-center h-5 px-1 border-none rounded bg-transparent text-[0.6875rem] text-muted-foreground cursor-pointer transition-colors hover:text-foreground"
               onClick={clearAllFilters}
-              aria-label="Clear all filters"
+              aria-label={t("core.filter.clearLabel", "Clear all filters")}
             >
-              Clear
+              {t("core.filter.clearShort", "Clear")}
             </button>
           </div>
         )}
@@ -149,10 +165,10 @@ export function FilterToolbarButton({
   return (
     <ToolbarButton
       onClick={onClick}
-      tooltip="Filter document"
+      tooltip={t("core.filter.tooltip", "Filter document")}
       shortcutKeys="mod+shift+f"
       isActive={isActive}
-      aria-label="Toggle document filter"
+      aria-label={t("core.filter.toggle", "Toggle document filter")}
     >
       <FilterIcon />
     </ToolbarButton>

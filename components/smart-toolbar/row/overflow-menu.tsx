@@ -2,6 +2,7 @@
 
 import type { Editor } from "@tiptap/react";
 
+import { t } from "@/lib/i18n/t-core";
 import { MoreHorizontalIcon } from "@/lib/icons";
 
 import { menuBody } from "../lazy-menu";
@@ -17,17 +18,18 @@ export function OverflowMenu({ editor: provided }: { editor?: Editor | null }) {
   const editor = useSurfaceEditor(provided);
   const menu = useMenuFocus(editor);
   if (!editor) return null;
+  const more = t("core.row.more", "More formatting");
   return (
     <ToolbarMenu
-      label="More formatting"
-      tooltip="More formatting"
+      label={more}
+      tooltip={more}
       readOnly={false}
       icon={<MoreHorizontalIcon aria-hidden="true" />}
       showLabel={false}
       open={menu.open}
       onOpenChange={menu.onOpenChange}
       finalFocus={menu.finalFocus}
-      contentLabel="More formatting"
+      contentLabel={more}
     >
       <OverflowMenuItems editor={editor} onPicked={menu.markPicked} />
     </ToolbarMenu>

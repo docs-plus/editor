@@ -34,10 +34,13 @@ import { useEffect, useRef, useState } from "react";
 import { LibraryProvider } from "@/components/library/library-context";
 import { LibrarySidebar } from "@/components/library/library-sidebar";
 import { LinkedFrom } from "@/components/library/linked-from";
+import { openLinkSheet } from "@/components/links/link-sheet";
+import { SlashTrigger } from "@/extensions/slash-trigger/slash-trigger";
 import { announce } from "@/lib/announce";
 import { docHref, hereHref } from "@/lib/links/doc-link";
 import { createIconRefresher } from "@/lib/links/icon-refresh";
 import { createLinkHost, openAtHeading } from "@/lib/links/link-host";
+import { installLinkTrigger } from "@/lib/links/link-trigger";
 import type { DocumentEntry, FolderEntry } from "@/lib/platform/document-index";
 import { MemoryDocumentIndex } from "@/tests/helpers/memory-document-index";
 
@@ -106,6 +109,10 @@ const link = (text: string, href: string): JSONContent => ({
   text,
   marks: [{ type: "hyperlink", attrs: { href } }],
 });
+const chip = (href: string, label: string): JSONContent => ({
+  type: "docChip",
+  attrs: { href, label },
+});
 const line = (label: string, text: string, href: string): JSONContent => ({
   type: "paragraph",
   content: [{ type: "text", text: `${label}: ` }, link(text, href)],
@@ -130,6 +137,23 @@ const CONTENT: Record<string, JSONContent> = {
       line("Newer version", "From the future", "tinydocy:board/next"),
       line("Here", "Second section", hereHref(TOC.demoSecond)),
       line("External", "example.com", "https://example.com/"),
+      // Smart chips (LK2, §4.2a): one per state.
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Chips: " },
+          chip(docHref(KEY.budget), "Old budget title"),
+          // Punctuation right after: converting in place keeps it there.
+          { type: "text", text: ", " },
+          chip(docHref(KEY.old), "Old plan"),
+          { type: "text", text: " " },
+          chip(docHref(KEY.stranger), "Someone else's"),
+          { type: "text", text: " " },
+          chip(hereHref(TOC.demoSecond), "Second section"),
+          { type: "text", text: " " },
+          chip("tinydocy:board/next", "From the future"),
+        ],
+      },
       heading(TOC.demoSecond, "Second section"),
       { type: "paragraph", content: [{ type: "text", text: "The end." }] },
     ],
@@ -271,6 +295,17 @@ const TocHeading = Heading.extend({
   },
 });
 
+/** A document's top-level headings, as `index.docHeadings` lists them. */
+function headingsOf(doc: JSONContent | undefined) {
+  return (doc?.content ?? [])
+    .filter((node) => node.type === "heading")
+    .map((node) => ({
+      tocId: String(node.attrs?.["data-toc-id"] ?? ""),
+      level: Number(node.attrs?.level ?? 1),
+      text: (node.content ?? []).map((child) => child.text ?? "").join(""),
+    }));
+}
+
 /** The harness's `goToHeading`: the app's needs the fold and outline. */
 function goToHeading(editor: Editor, id: string): boolean {
   let at = -1;
@@ -322,10 +357,15 @@ function createLinksLibrary(): MemoryDocumentIndex {
   return index;
 }
 
+/** The one-time link hint, per page load (the app keeps it per device). */
+let hintShown = false;
+
 /** A key a purge left behind; no index records these yet. */
 const purged: ReadonlySet<string> = new Set([KEY.purged]);
 
 const matrix = new URLSearchParams(location.search).get("matrix") === "1";
+const insertChips =
+  new URLSearchParams(location.search).get("insert-chips") === "1";
 const FIRST = matrix ? MATRIX : CONTENT["d-demo"];
 
 export function LinksHarness() {
@@ -351,6 +391,8 @@ export function LinksHarness() {
       peek: async (id, tocId) => ({
         heading: tocId ? headingIn(CONTENT[id], tocId) : null,
       }),
+      // A long-press on a touch screen opens the card as a sheet.
+      openSheet: openLinkSheet,
       restore: (id) => {
         const entry = index.snapshot().trashed?.find((doc) => doc.id === id);
         if (entry) void index.restore([{ id, title: entry.title }]);
@@ -368,11 +410,25 @@ export function LinksHarness() {
       openExternal: (href) => setExternal((list) => [...list, href]),
       announce: (message) => announce(message),
       onFollow: () => setFollows((n) => n + 1),
+      // `&insert-chips=1`: NEXT_PUBLIC_DOC_CHIPS on (chips always render).
+      chips: { insert: insertChips },
+      // The first document link's one-time hint (LK2), once per page.
+      hintSeen: () => hintShown,
+      markHintSeen: () => {
+        hintShown = true;
+      },
+      // The ⌘K picker's heading step (LK2): a closed document's headings,
+      // answered a moment later, as storage would.
+      loadHeadings: (id) =>
+        new Promise((resolve) =>
+          setTimeout(() => resolve(headingsOf(CONTENT[id])), 50),
+        ),
     }),
   );
 
   useEffect(() => {
     if (!mount.current) return;
+    const { extensions: chipExtensions, ...hyperlinkOptions } = handle.host;
     const editor = new Editor({
       element: mount.current,
       extensions: [
@@ -389,11 +445,20 @@ export function LinksHarness() {
         TableRow,
         TableHeader,
         TableCell,
-        Hyperlink.configure({ ...handle.host }),
+        Hyperlink.configure(hyperlinkOptions),
+        ...(chipExtensions ?? []),
+        SlashTrigger,
       ],
       content: FIRST,
     });
     editorRef.current = editor;
+    // `[[` (LK3): the inline menu over the same library.
+    const trigger = installLinkTrigger(editor, {
+      docId: "d-demo",
+      getLibrary: () => index.snapshot(),
+      loadHeadings: (id) => Promise.resolve(headingsOf(CONTENT[id])),
+      announce: (message) => announce(message),
+    });
     // The extension draws icons once per link: redraw, debounced, when a
     // key or Trash state changes.
     const refresher = createIconRefresher({
@@ -401,7 +466,11 @@ export function LinksHarness() {
       getSnapshot: () => index.snapshot(),
       refresh: () => handle.refreshIcons(editor.view.dom),
     });
+    // A rename repaints chips (their titles), not link icons.
+    const unsubscribeChips = index.subscribe(() => handle.chips?.refresh());
     return () => {
+      unsubscribeChips();
+      trigger.dispose();
       refresher.dispose();
       editor.destroy();
       handle.dispose();

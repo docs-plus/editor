@@ -20,6 +20,10 @@ import type { AnchorBinding, CommentsDeps } from "@/lib/comments/deps";
 import { type Anchors, anchorKey, type Id } from "@/lib/comments/model";
 import { textBounds } from "@/lib/comments/selection";
 import type { CommentStore } from "@/lib/comments/store";
+import {
+  COMMENT_APPLY_META,
+  type CommentApply,
+} from "@/lib/comments/suggestion";
 
 /**
  * The meta `moveSection` sets: the moved slice `[from, to)` of the old
@@ -72,6 +76,80 @@ function mapRange(tr: Transaction, { from, to }: CommentRange): CommentRange {
   return { from: start, to: Math.max(start, tr.mapping.map(to, -1)) };
 }
 
+/** One run of plain text inserted, nothing deleted (typing). */
+interface Insertion {
+  /** Where it starts, in the new document (the same as in the old). */
+  at: number;
+  /** Where it ends, in the new document. */
+  end: number;
+  text: string;
+  /** The character before it is a high surrogate (never in practice). */
+  splitsPair: boolean;
+}
+
+/** The transaction is one plain text insertion: what typing produces. */
+function plainInsertion(tr: Transaction): Insertion | null {
+  if (tr.steps.length !== 1) return null;
+  const step = tr.steps[0] as unknown as {
+    from?: number;
+    to?: number;
+    gapFrom?: number;
+    slice?: {
+      openStart: number;
+      openEnd: number;
+      content: { childCount: number; firstChild: PMNode | null };
+    };
+  };
+  const { from, to, slice } = step;
+  if (
+    from === undefined ||
+    from !== to ||
+    step.gapFrom !== undefined ||
+    !slice ||
+    slice.openStart !== 0 ||
+    slice.openEnd !== 0 ||
+    slice.content.childCount !== 1
+  ) {
+    return null;
+  }
+  const node = slice.content.firstChild;
+  if (!node?.isText || !node.text) return null;
+  const end = from + node.text.length;
+  const before = tr.doc.resolve(from).nodeBefore;
+  const last = before?.isText ? (before.text ?? "") : "";
+  return {
+    at: from,
+    end,
+    text: node.text,
+    splitsPair: /[\uD800-\uDBFF]$/.test(last),
+  };
+}
+
+/**
+ * Whether a typed insertion leaves a thread's anchors where ProseMirror's
+ * mapping puts them, so the Yjs check after it can be skipped (it runs on
+ * every keystroke in a commented paragraph). The sync plugin writes a
+ * block's text with `lib0`'s `simpleDiffString`, a common-prefix scan: a
+ * pure insertion lands at ProseMirror's index or later in a run of equal
+ * characters, never earlier, and nothing is deleted. So an insertion at
+ * or after the range's end stays outside it, and the end anchor (on the
+ * last character, `assoc −1`) and the start anchor don't move. Insertions
+ * before or inside the range are checked as before: the anchor fuzz found
+ * a history where one at the start, even with a different next character,
+ * ended up inside the range.
+ *
+ * This holds only while the end anchor's character is live: when it was
+ * deleted (a tombstone, perhaps behind a formatting item), Yjs inserts
+ * before the tombstone and the `assoc −1` end resolves past the typed
+ * text (#330 review). The tracker's caller passes `endIsLive` for that.
+ */
+export function insertionKeepsAnchors(
+  typed: Insertion,
+  range: CommentRange,
+): boolean {
+  return !typed.splitsPair && typed.at >= range.to;
+}
+
 export interface RangeTracker {
   /** Each thread's current highlight range. Detached threads have none. */
   readonly ranges: Map<Id, CommentRange>;
@@ -84,7 +162,7 @@ export interface RangeTracker {
    * may delete other (equal) characters than ProseMirror did, and an
    * anchor nearby drifts by a character.
    */
-  local(tr: Transaction): void;
+  local(tr: Transaction, endIsLive?: (tid: Id) => boolean): void;
   /** A remote change: maps every range; returns the threads to re-resolve. */
   remote(tr: Transaction): Set<Id>;
   /** The threads marked by `local` since the last call. */
@@ -98,15 +176,24 @@ export function createRangeTracker(deps: CommentsDeps): RangeTracker {
   /** Maps every range; returns the zones to compare with, or `null` (all). */
   function mapAll(tr: Transaction, zones: CommentRange[] | null): Set<Id> {
     const move = tr.getMeta(SECTION_MOVE_META) as SectionMove | undefined;
+    // An Apply (§9.2): its thread now spans the new text, which mapping
+    // alone would collapse (a replace maps both ends past the insert).
+    const apply = tr.getMeta(COMMENT_APPLY_META) as CommentApply | undefined;
     const hit = new Set<Id>();
     for (const [tid, range] of ranges) {
       let next: CommentRange;
-      if (move && range.from >= move.from && range.to <= move.to) {
+      if (apply && tid === apply.tid) {
+        next = { from: apply.from, to: apply.to };
+        hit.add(tid);
+      } else if (move && range.from >= move.from && range.to <= move.to) {
         const shift = move.insertAt - move.from;
         next = { from: range.from + shift, to: range.to + shift };
         hit.add(tid);
       } else next = mapRange(tr, range);
-      ranges.set(tid, next);
+      // Most ranges sit outside the change: keep their object.
+      if (next.from !== range.from || next.to !== range.to) {
+        ranges.set(tid, next);
+      } else next = range;
       if (!zones || zones.some((zone) => overlaps(zone, next))) hit.add(tid);
     }
     return hit;
@@ -115,7 +202,7 @@ export function createRangeTracker(deps: CommentsDeps): RangeTracker {
   return {
     ranges,
 
-    local(tr) {
+    local(tr, endIsLive) {
       if (!tr.docChanged || !ranges.size) return;
       const changed = deps.changedRanges([tr]);
       const top = isStructural(deps, tr);
@@ -124,7 +211,19 @@ export function createRangeTracker(deps: CommentsDeps): RangeTracker {
           from: blockStart(tr.doc, from, top),
           to: blockEnd(tr.doc, to, top),
         })) ?? null;
-      for (const tid of mapAll(tr, zones)) pending.add(tid);
+      const typed = top || !endIsLive ? null : plainInsertion(tr);
+      for (const tid of mapAll(tr, zones)) {
+        const range = ranges.get(tid);
+        if (
+          typed &&
+          range &&
+          insertionKeepsAnchors(typed, range) &&
+          endIsLive?.(tid)
+        ) {
+          continue;
+        }
+        pending.add(tid);
+      }
     },
 
     remote(tr) {
@@ -149,7 +248,8 @@ export function createRangeTracker(deps: CommentsDeps): RangeTracker {
  * brings it back. Writes go through the store, so `canComment()` gates
  * them, and all of them leave as ONE Yjs update (`store.batch`): a paste
  * or a section move over many threads is one message, not one per thread
- * (Throttle bans bursts). Returns the threads re-anchored.
+ * (Throttle bans bursts). Returns the threads re-anchored; `verified`
+ * collects those whose anchors already resolve to their tracked range.
  *
  * Run it before any remote change is applied: `tracker.ranges` must still
  * be the local transaction's mapping, which matches `binding` and `doc`.
@@ -161,6 +261,7 @@ export function reanchor(
   store: CommentStore,
   tracker: RangeTracker,
   tids: Iterable<Id>,
+  verified?: Set<Id>,
 ): Id[] {
   const writes: AnchorWrite[] = [];
   for (const tid of tids) {
@@ -171,7 +272,12 @@ export function reanchor(
     const mapped = tracked && textBounds(doc, tracked);
     if (!mapped || !anchors) continue;
     const current = resolvePair(deps, binding, anchors.s, anchors.e);
-    if (sameRange(current, mapped)) continue;
+    if (sameRange(current, mapped)) {
+      // Yjs agrees with the mapped range: nothing for the frame to resolve
+      // again (typing in a commented paragraph checks on every keystroke).
+      if (sameRange(tracked, mapped)) verified?.add(tid);
+      continue;
+    }
     const pair = createAnchorPair(deps, binding, mapped);
     if (pair) writes.push([tid, pair]);
   }

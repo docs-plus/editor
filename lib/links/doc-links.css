@@ -32,3 +32,499 @@
   text-decoration-style: dashed;
   text-decoration-thickness: max(1px, 0.07em);
 }
+
+/*
+ * The ⌘K link picker (search-linking §4.2, LK2) inside the extension's
+ * create popover. The active row is `--accent` plus an inset ring, so it
+ * never rests on colour alone; logical properties only, so it mirrors in
+ * a right-to-left field.
+ */
+.hyperlink-create-popover.doc-link-picker {
+  display: block;
+  inline-size: min(460px, calc(100vw - 16px));
+  box-sizing: border-box;
+  padding: 6px;
+}
+
+.hyperlink-create-popover.doc-link-picker form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.doc-link-picker .doc-link-picker-field input {
+  inline-size: 100%;
+}
+
+.doc-link-picker-list {
+  max-block-size: min(320px, 50vh);
+  overflow-y: auto;
+  padding-block: 2px;
+}
+
+.doc-link-picker-group-label {
+  padding: 6px 8px 2px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.doc-link-picker-option {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-block-size: 28px;
+  padding: 4px 8px;
+  border-radius: var(--radius-md, 6px);
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--popover-foreground, var(--foreground));
+  cursor: pointer;
+}
+
+.doc-link-picker-option > bdi:first-child,
+.doc-link-picker-option > span:first-child {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-link-picker-option:hover {
+  background: var(--accent);
+}
+
+.doc-link-picker-option[aria-selected="true"] {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--focus-ring, var(--ring));
+}
+
+.doc-link-picker-option mark {
+  background: none;
+  color: inherit;
+  font-weight: 600;
+}
+
+.doc-link-picker-path {
+  margin-inline-start: auto;
+  flex: none;
+  max-inline-size: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+/* ⇥ lists a document's headings: a chevron with no accessible text. */
+.doc-link-picker-option[data-kind="doc"]::after {
+  content: "›" / "";
+  flex: none;
+  color: var(--muted-foreground);
+}
+
+.doc-link-picker-option[data-kind="doc"]:not(
+  :has(.doc-link-picker-path)
+)::after {
+  margin-inline-start: auto;
+}
+
+/* Muted text on the accent fill falls under 4.5:1: take the row's colour. */
+.doc-link-picker-option:hover .doc-link-picker-path,
+.doc-link-picker-option:hover::after,
+.doc-link-picker-option[aria-selected="true"] .doc-link-picker-path,
+.doc-link-picker-option[aria-selected="true"]::after {
+  color: var(--accent-foreground, var(--foreground));
+}
+
+.doc-link-picker-option[data-kind="whole"] {
+  font-weight: 500;
+}
+
+.doc-link-picker-note {
+  margin: 0;
+  padding: 6px 8px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+.doc-link-picker-footer {
+  border-block-start: 1px solid var(--border);
+  padding: 6px 8px 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted-foreground);
+  white-space: pre;
+}
+
+@media (forced-colors: active) {
+  .doc-link-picker-option[aria-selected="true"] {
+    box-shadow: none;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
+/* The `[[` menu (LK3): the picker's list under the caret, no field. */
+.hyperlink-create-popover.doc-link-trigger {
+  max-block-size: min(360px, 60vh);
+  overflow: hidden;
+}
+
+/*
+ * Smart chips (search-linking §4.2a). Inline, so the line box never grows;
+ * sizes in em; tokens are `--doc-chip-*` (Blue, the default colour, C10;
+ * the colour preference maps `data-chip-color` here in its own PR). Broken
+ * states are always Neutral and dashed: the tint means "a link you can
+ * follow". Only logical properties.
+ */
+@media (forced-colors: none) {
+  :root {
+    --doc-chip-bg: oklch(0.958 0.03 255);
+    --doc-chip-fg: oklch(0.4 0.13 255);
+    --doc-chip-border: oklch(0.556 0.12 255);
+    --doc-chip-icon: oklch(0.5 0.12 255);
+    --doc-chip-hover: oklch(0.93 0.042 255);
+    --doc-chip-active: oklch(0.9 0.05 255);
+    --doc-chip-broken-bg: oklch(0.967 0.001 286.375);
+    --doc-chip-broken-fg: oklch(0.145 0 0);
+    --doc-chip-broken-border: oklch(0.556 0 0);
+    --doc-chip-broken-hover: oklch(0.93 0.002 286);
+    --doc-chip-border-strong: var(--foreground);
+  }
+
+  .dark {
+    --doc-chip-bg: oklch(0.29 0.045 255);
+    --doc-chip-fg: oklch(0.92 0.05 255);
+    --doc-chip-border: oklch(0.708 0.1 255);
+    --doc-chip-icon: oklch(0.76 0.1 255);
+    --doc-chip-hover: oklch(0.33 0.053 255);
+    --doc-chip-active: oklch(0.37 0.057 255);
+    --doc-chip-broken-bg: oklch(0.274 0.006 286.033);
+    --doc-chip-broken-fg: oklch(0.985 0 0);
+    --doc-chip-broken-border: oklch(0.708 0 0);
+    --doc-chip-broken-hover: oklch(0.32 0.006 286);
+  }
+}
+
+/*
+ * Chip colour (C10): `data-chip-color` on `<html>` (set by the boot script
+ * and the prefs runtime when the choice isn't Blue) or on any element, so
+ * the Settings swatches render their own colour. Values from search-linking
+ * §4.2a's measured table; forced colours ignore all of it.
+ */
+@media (forced-colors: none) {
+  [data-chip-color="neutral"] {
+    --doc-chip-bg: oklch(0.967 0.001 286.375);
+    --doc-chip-fg: oklch(0.145 0 0);
+    --doc-chip-border: oklch(0.556 0 0);
+    --doc-chip-icon: oklch(0.556 0 0);
+    --doc-chip-hover: oklch(0.93 0.002 286);
+    --doc-chip-active: oklch(0.9 0.003 286);
+  }
+
+  .dark[data-chip-color="neutral"],
+  .dark [data-chip-color="neutral"] {
+    --doc-chip-bg: oklch(0.274 0.006 286.033);
+    --doc-chip-fg: oklch(0.985 0 0);
+    --doc-chip-border: oklch(0.708 0 0);
+    --doc-chip-icon: oklch(0.708 0 0);
+    --doc-chip-hover: oklch(0.32 0.006 286);
+    --doc-chip-active: oklch(0.36 0.006 286);
+  }
+
+  [data-chip-color="blue"] {
+    --doc-chip-bg: oklch(0.958 0.03 255);
+    --doc-chip-fg: oklch(0.4 0.13 255);
+    --doc-chip-border: oklch(0.556 0.12 255);
+    --doc-chip-icon: oklch(0.5 0.12 255);
+    --doc-chip-hover: oklch(0.93 0.042 255);
+    --doc-chip-active: oklch(0.9 0.05 255);
+  }
+
+  .dark[data-chip-color="blue"],
+  .dark [data-chip-color="blue"] {
+    --doc-chip-bg: oklch(0.29 0.045 255);
+    --doc-chip-fg: oklch(0.92 0.05 255);
+    --doc-chip-border: oklch(0.708 0.1 255);
+    --doc-chip-icon: oklch(0.76 0.1 255);
+    --doc-chip-hover: oklch(0.33 0.053 255);
+    --doc-chip-active: oklch(0.37 0.057 255);
+  }
+
+  [data-chip-color="green"] {
+    --doc-chip-bg: oklch(0.958 0.035 152);
+    --doc-chip-fg: oklch(0.4 0.1 152);
+    --doc-chip-border: oklch(0.556 0.1 152);
+    --doc-chip-icon: oklch(0.5 0.1 152);
+    --doc-chip-hover: oklch(0.93 0.047 152);
+    --doc-chip-active: oklch(0.9 0.055 152);
+  }
+
+  .dark[data-chip-color="green"],
+  .dark [data-chip-color="green"] {
+    --doc-chip-bg: oklch(0.29 0.04 152);
+    --doc-chip-fg: oklch(0.92 0.06 152);
+    --doc-chip-border: oklch(0.708 0.1 152);
+    --doc-chip-icon: oklch(0.76 0.1 152);
+    --doc-chip-hover: oklch(0.33 0.048 152);
+    --doc-chip-active: oklch(0.37 0.052 152);
+  }
+
+  [data-chip-color="amber"] {
+    --doc-chip-bg: oklch(0.958 0.045 70);
+    --doc-chip-fg: oklch(0.4 0.09 70);
+    --doc-chip-border: oklch(0.556 0.11 70);
+    --doc-chip-icon: oklch(0.5 0.11 70);
+    --doc-chip-hover: oklch(0.93 0.057 70);
+    --doc-chip-active: oklch(0.9 0.065 70);
+  }
+
+  .dark[data-chip-color="amber"],
+  .dark [data-chip-color="amber"] {
+    --doc-chip-bg: oklch(0.29 0.04 70);
+    --doc-chip-fg: oklch(0.92 0.06 70);
+    --doc-chip-border: oklch(0.708 0.1 70);
+    --doc-chip-icon: oklch(0.76 0.1 70);
+    --doc-chip-hover: oklch(0.33 0.048 70);
+    --doc-chip-active: oklch(0.37 0.052 70);
+  }
+
+  [data-chip-color="rose"] {
+    --doc-chip-bg: oklch(0.958 0.025 12);
+    --doc-chip-fg: oklch(0.4 0.12 12);
+    --doc-chip-border: oklch(0.556 0.11 12);
+    --doc-chip-icon: oklch(0.5 0.11 12);
+    --doc-chip-hover: oklch(0.93 0.037 12);
+    --doc-chip-active: oklch(0.9 0.045 12);
+  }
+
+  .dark[data-chip-color="rose"],
+  .dark [data-chip-color="rose"] {
+    --doc-chip-bg: oklch(0.29 0.04 12);
+    --doc-chip-fg: oklch(0.92 0.05 12);
+    --doc-chip-border: oklch(0.708 0.09 12);
+    --doc-chip-icon: oklch(0.76 0.09 12);
+    --doc-chip-hover: oklch(0.33 0.048 12);
+    --doc-chip-active: oklch(0.37 0.052 12);
+  }
+
+  [data-chip-color="teal"] {
+    --doc-chip-bg: oklch(0.958 0.03 192);
+    --doc-chip-fg: oklch(0.4 0.09 192);
+    --doc-chip-border: oklch(0.556 0.09 192);
+    --doc-chip-icon: oklch(0.5 0.09 192);
+    --doc-chip-hover: oklch(0.93 0.042 192);
+    --doc-chip-active: oklch(0.9 0.05 192);
+  }
+
+  .dark[data-chip-color="teal"],
+  .dark [data-chip-color="teal"] {
+    --doc-chip-bg: oklch(0.29 0.04 192);
+    --doc-chip-fg: oklch(0.92 0.05 192);
+    --doc-chip-border: oklch(0.708 0.08 192);
+    --doc-chip-icon: oklch(0.76 0.08 192);
+    --doc-chip-hover: oklch(0.33 0.048 192);
+    --doc-chip-active: oklch(0.37 0.052 192);
+  }
+}
+
+.ProseMirror .doc-chip {
+  display: inline;
+  padding-inline: 0.3em 0.45em;
+  border: max(1px, 0.0625em) solid var(--doc-chip-border);
+  border-radius: var(--radius-sm, 0.27rem);
+  background: var(--doc-chip-bg);
+  color: var(--doc-chip-fg);
+  font-weight: inherit;
+  box-decoration-break: slice;
+  -webkit-box-decoration-break: slice;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+@supports (text-box: trim-both cap alphabetic) {
+  .ProseMirror .doc-chip {
+    text-box: trim-both cap alphabetic;
+    padding-block: 0.06em 0.22em;
+  }
+
+  .ProseMirror .doc-chip:dir(rtl) {
+    padding-block-end: 0.3em;
+  }
+}
+
+/* Increased contrast: the border and icon take the chip's text colour. */
+:root[data-contrast="more"] .ProseMirror .doc-chip {
+  border-color: var(--doc-chip-fg);
+}
+
+:root[data-contrast="more"] .ProseMirror .doc-chip-icon > svg {
+  color: var(--doc-chip-fg);
+}
+
+.ProseMirror .doc-chip:hover {
+  background: var(--doc-chip-hover);
+}
+
+.ProseMirror .doc-chip bdi {
+  word-break: keep-all;
+}
+
+/* The icon is out of flow so it is never stranded at a line's end. */
+.ProseMirror .doc-chip-icon {
+  position: relative;
+  padding-inline-end: 1.25em;
+  white-space: nowrap;
+}
+
+.ProseMirror .doc-chip-icon > svg {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  inline-size: 1em;
+  block-size: 1em;
+  color: var(--doc-chip-icon);
+}
+
+/* In the name ("Q4 budget, document"), never on screen. */
+.ProseMirror .doc-chip-suffix {
+  font-size: 0;
+  line-height: 0;
+  white-space: nowrap;
+}
+
+.ProseMirror .doc-chip[data-link-state="not_available"],
+.ProseMirror .doc-chip[data-link-state="invalid"],
+.ProseMirror .doc-chip[data-link-state="unknown_form"] {
+  border-style: dashed;
+  border-color: var(--doc-chip-broken-border);
+  background: var(--doc-chip-broken-bg);
+  color: var(--doc-chip-broken-fg);
+}
+
+.ProseMirror .doc-chip[data-link-state="not_available"]:hover,
+.ProseMirror .doc-chip[data-link-state="invalid"]:hover,
+.ProseMirror .doc-chip[data-link-state="unknown_form"]:hover {
+  background: var(--doc-chip-broken-hover);
+}
+
+.ProseMirror .doc-chip[data-link-state="not_available"] .doc-chip-icon > svg,
+.ProseMirror .doc-chip[data-link-state="invalid"] .doc-chip-icon > svg,
+.ProseMirror .doc-chip[data-link-state="unknown_form"] .doc-chip-icon > svg {
+  color: var(--muted-foreground);
+}
+
+.ProseMirror .doc-chip:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--ring));
+  outline-offset: 2px;
+}
+
+/* In the selection: its fill, Neutral text and a strong border. */
+.ProseMirror .doc-chip.is-in-selection {
+  background: var(--tt-selection-color, Highlight);
+  color: var(--foreground);
+  border-color: var(--doc-chip-border-strong);
+}
+
+.ProseMirror .doc-chip.is-in-selection .doc-chip-icon > svg {
+  color: var(--muted-foreground);
+}
+
+.ProseMirror .doc-chip.is-after-chip {
+  margin-inline-start: 0.25em;
+}
+
+@media (forced-colors: active) {
+  .ProseMirror .doc-chip {
+    background: Canvas;
+    color: LinkText;
+    border-color: LinkText;
+  }
+
+  .ProseMirror .doc-chip .doc-chip-icon > svg {
+    color: LinkText;
+  }
+
+  .ProseMirror .doc-chip[data-link-state="not_available"],
+  .ProseMirror .doc-chip[data-link-state="invalid"],
+  .ProseMirror .doc-chip[data-link-state="unknown_form"] {
+    border-style: dashed;
+    border-color: CanvasText;
+    color: CanvasText;
+  }
+
+  .ProseMirror .doc-chip.is-in-selection {
+    background: Highlight;
+    color: HighlightText;
+    border-color: HighlightText;
+  }
+
+  .ProseMirror .doc-chip:focus-visible {
+    outline-color: Highlight;
+  }
+}
+
+@media print {
+  .ProseMirror .doc-chip {
+    border: 0;
+    padding: 0;
+    background: none;
+    color: inherit;
+    text-box: normal;
+  }
+
+  .ProseMirror .doc-chip-icon {
+    display: none;
+  }
+}
+
+.doc-link-picker-keys {
+  white-space: pre;
+}
+
+/* Insert as: Chip | Link text (§4.2a C4), in the picker's footer. */
+.doc-link-picker-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.doc-link-picker-insert-as {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-inline-start: auto;
+  white-space: normal;
+}
+
+.doc-link-picker-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-block-size: 28px;
+  color: var(--popover-foreground, var(--foreground));
+  cursor: pointer;
+}
+
+.doc-link-picker-radio:has(input[aria-disabled="true"]) {
+  color: var(--muted-foreground);
+  cursor: default;
+}
+
+.doc-link-picker-reason {
+  flex-basis: 100%;
+  color: var(--muted-foreground);
+}
+
+.doc-link-picker-reason:empty {
+  display: none;
+}
