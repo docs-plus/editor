@@ -14,6 +14,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { trackEvent } from "@/lib/analytics";
+import { t } from "@/lib/i18n/t-core";
 import { InstallAppIcon, ShareIcon } from "@/lib/icons";
 import {
   getInstallAvailability,
@@ -22,7 +23,6 @@ import {
   subscribeInstall,
 } from "@/lib/pwa/install-prompt";
 
-const LABEL = "Install TinyDocy";
 const ICON_CLASS = "size-3.5";
 
 const getServerAvailability = (): InstallAvailability => "none";
@@ -51,7 +51,7 @@ export function InstallAppButton() {
       variant="ghost"
       size="icon-sm"
       className="text-muted-foreground"
-      aria-label={LABEL}
+      aria-label={t("pwa.install.label", "Install TinyDocy")}
     >
       <InstallAppIcon className={ICON_CLASS} />
     </Button>
@@ -62,7 +62,7 @@ export function InstallAppButton() {
       <Tooltip>
         <TooltipTrigger render={trigger} onClick={() => void handleInstall()} />
         <TooltipContent side="top" sideOffset={6}>
-          Install TinyDocy as an app
+          {t("pwa.install.tooltip", "Install TinyDocy as an app")}
         </TooltipContent>
       </Tooltip>
     );
@@ -73,13 +73,15 @@ export function InstallAppButton() {
       <PopoverTrigger render={trigger} />
       <PopoverContent side="top" align="end" className="w-60 text-xs">
         <p>
+          {/* i18n-ignore: rich text (an icon and <strong> inside one sentence), L1b */}
           Tap{" "}
           <ShareIcon
             className="inline size-3.5 align-text-bottom"
             role="img"
-            aria-label="Share"
+            aria-label={t("pwa.install.share", "Share")}
           />
-          , then <strong>Add to Home Screen</strong>.
+          {/* i18n-ignore: rich text, L1b */}, then{" "}
+          <strong>{t("pwa.install.addToHome", "Add to Home Screen")}</strong>.
         </p>
       </PopoverContent>
     </Popover>

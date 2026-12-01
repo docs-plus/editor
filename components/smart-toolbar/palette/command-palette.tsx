@@ -12,6 +12,7 @@ import type { Editor } from "@tiptap/core";
 import { defaultFilter } from "cmdk";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
+import { openShortcutSheet } from "@/components/shortcut-sheet/open-shortcut-sheet";
 import {
   Command,
   CommandEmpty,
@@ -28,13 +29,17 @@ import {
   ariaKeyShortcuts,
   formatKeyCombo,
 } from "@/lib/editor-actions/key-combo";
+import { loadPrefsActions } from "@/lib/editor-actions/prefs-actions";
 import { runAction } from "@/lib/editor-actions/registry";
+import type { AnyAction } from "@/lib/editor-actions/types";
 import {
   formatsSaveAction,
   getV11Engine,
   loadV11Engine,
 } from "@/lib/editor-actions/v11-actions";
 import { computeContext } from "@/lib/editor-context/snapshot";
+import { t } from "@/lib/i18n/format";
+import { requestTemplateAction } from "@/lib/templates/events";
 import "./command-palette.scss";
 import { isMac } from "@/lib/shortcuts";
 
@@ -44,7 +49,9 @@ import { readPaletteRecent, rememberPaletteRecent } from "./palette-recent";
 import {
   buildPaletteSections,
   type PaletteItem,
+  paletteHeading,
   recentKeyOf,
+  SHORTCUT_SHEET_ITEM,
 } from "./palette-sections";
 import type { PaletteMode } from "./palette-store";
 // Installs the per-item lift behind the text styles (spec §7.2) in the
@@ -52,6 +59,8 @@ import type { PaletteMode } from "./palette-store";
 import "@/lib/editor-actions/style-lift";
 // Installs Block and Document's checks and runs (P2.12) in the registry.
 import "@/lib/editor-actions/document-actions-body";
+// The page and view preferences (preferences design §4.5) come from
+// `prefs-actions.ts` (`usePrefsActions`), listed after the registry's.
 
 export interface CommandPaletteProps {
   editor: Editor;
@@ -87,8 +96,11 @@ const labelFirst = (value: string, search: string, keywords?: string[]) =>
 const STATUS_DELAY_MS = 300;
 
 function resultStatus(count: number): string {
-  if (count === 0) return "No matching actions";
-  return count === 1 ? "1 action" : `${count} actions`;
+  return t(
+    "palette.status.count",
+    "{count, plural, =0 {No matching actions} one {# action} other {# actions}}",
+    { count },
+  );
 }
 
 /**
@@ -150,13 +162,42 @@ function useEngineReady(): boolean {
 }
 
 /**
+ * The page and view preferences (`prefs-actions.ts`). Their store is the
+ * one `PageFrame` loads on idle, so they are usually there at once; until
+ * then (or offline) the palette lists the registry's actions alone.
+ */
+let loadedPrefs: readonly AnyAction[] = [];
+function usePrefsActions(): readonly AnyAction[] {
+  const [actions, setActions] = useState(loadedPrefs);
+  useEffect(() => {
+    if (actions.length > 0) return;
+    let live = true;
+    loadPrefsActions().then(
+      (loaded) => {
+        loadedPrefs = loaded;
+        if (live) setActions(loaded);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [actions]);
+  return actions;
+}
+
+/**
  * The rows for this open. `engineReady` is only a revision: when a late
  * engine lands, E's "still loading" rows are read again as real ones.
  */
-function readSections(editor: Editor, _engineReady: boolean) {
+function readSections(
+  editor: Editor,
+  _engineReady: boolean,
+  prefs: readonly AnyAction[],
+) {
   return buildPaletteSections({
     ctx: computeContext(editor),
-    actions: editorActions.list(),
+    actions: [...editorActions.list(), ...prefs],
     recentKeys: readPaletteRecent(),
   });
 }
@@ -172,6 +213,7 @@ function Lead({ item }: { item: PaletteItem }) {
     <span aria-hidden="true" className="flex size-4 shrink-0 items-center">
       {bundle ? (
         <span className="st-chip">
+          {/* i18n-ignore: a glyph that samples the format */}
           <FormatPreview bundle={bundle}>A</FormatPreview>
         </span>
       ) : swatch ? (
@@ -179,7 +221,10 @@ function Lead({ item }: { item: PaletteItem }) {
           className={`st-chip st-chip--${swatch.kind}`}
           data-token={swatch.token ?? "none"}
         >
-          {swatch.kind === "text" ? "A" : null}
+          {
+            // i18n-ignore: a glyph that samples the colour
+            swatch.kind === "text" ? "A" : null
+          }
         </span>
       ) : Icon ? (
         <Icon />
@@ -221,8 +266,16 @@ function PaletteRow({
           {item.label}
           {/* cmdk forces aria-disabled="false" on items it keeps
               navigable (spec §6.5), so the state is part of the name. */}
-          {item.current ? <span className="sr-only">, current</span> : null}
-          {reason ? <span className="sr-only">, unavailable</span> : null}
+          {item.current ? (
+            <span className="sr-only">
+              {t("palette.row.current", ", current")}
+            </span>
+          ) : null}
+          {reason ? (
+            <span className="sr-only">
+              {t("palette.row.unavailable", ", unavailable")}
+            </span>
+          ) : null}
         </span>
         {second ? (
           <span className="truncate text-xs text-muted-foreground in-data-[selected=true]:text-foreground/70">
@@ -255,9 +308,10 @@ export function CommandPalette({
   const [notice, setNotice] = useState("");
   const mac = useMemo(() => isMac(), []);
   const engineReady = useEngineReady();
+  const prefs = usePrefsActions();
   const sections = useMemo(
-    () => readSections(editor, engineReady),
-    [editor, engineReady],
+    () => readSections(editor, engineReady, prefs),
+    [editor, engineReady, prefs],
   );
   // cmdk highlights its first item on open; make that one Enter can run.
   const firstRunnable = useMemo(
@@ -283,15 +337,31 @@ export function CommandPalette({
   const select = (item: PaletteItem) => {
     if (item.disabledReason) {
       // A trailing no-break space toggles, so the same reason is read again.
-      const text = `${item.label}: ${item.disabledReason}`;
+      const text = t("palette.notice", "{label}: {reason}", {
+        label: item.label,
+        reason: item.disabledReason,
+      });
       setNotice((last) => (last === text ? `${text}\u00a0` : text));
+      return;
+    }
+    if (item.actionId === "template.new" || item.actionId === "template.save") {
+      close();
+      requestTemplateAction(item.actionId === "template.new" ? "new" : "save");
+      return;
+    }
+    if (item.actionId === SHORTCUT_SHEET_ITEM.actionId) {
+      close();
+      rememberPaletteRecent(recentKeyOf(item));
+      openShortcutSheet();
       return;
     }
     if (item.actionId === formatsSaveAction.id && item.arg === undefined) {
       setView("save-format");
       return;
     }
-    const action = editorActions.get(item.actionId);
+    const action =
+      editorActions.get(item.actionId) ??
+      prefs.find(({ id }) => id === item.actionId);
     close();
     if (!action || editor.isDestroyed) return;
     if (runAction(editor, action, item.arg)) {
@@ -330,7 +400,9 @@ export function CommandPalette({
         finalFocus={false}
       >
         {view === "save-format" ? null : (
-          <DialogTitle className="sr-only">All actions</DialogTitle>
+          <DialogTitle className="sr-only">
+            {t("palette.title", "All actions")}
+          </DialogTitle>
         )}
         {view === "save-format" ? (
           <Suspense fallback={<div className="h-80" />}>
@@ -344,18 +416,26 @@ export function CommandPalette({
         ) : (
           <Command
             loop
-            label="Search actions"
+            label={t("palette.search", "Search actions")}
             value={value}
             onValueChange={setValue}
             filter={labelFirst}
           >
             {/* Back from the save view: focus returns here. */}
-            <CommandInput autoFocus placeholder="Search actions…" />
+            <CommandInput
+              autoFocus
+              placeholder={t("palette.placeholder", "Search actions…")}
+            />
             <ResultStatus notice={notice} />
-            <CommandList label="Actions">
-              <CommandEmpty>No matching actions.</CommandEmpty>
+            <CommandList label={t("palette.list", "Actions")}>
+              <CommandEmpty>
+                {t("palette.empty", "No matching actions.")}
+              </CommandEmpty>
               {sections.map((section) => (
-                <CommandGroup key={section.heading} heading={section.heading}>
+                <CommandGroup
+                  key={section.heading}
+                  heading={paletteHeading(section.heading)}
+                >
                   {section.items.map((item) => (
                     <PaletteRow
                       key={item.key}

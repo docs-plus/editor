@@ -119,6 +119,66 @@ test.describe("right-to-left blocks", () => {
     );
   });
 
+  test("smart quotes follow the script: « » in Persian, “ ” in English and Hebrew (§6.5)", async ({
+    page,
+  }) => {
+    await openDoc(page, paragraph("English first"), paragraph("שלום"));
+    await caretAtEndOf(page, "English first");
+    await page.keyboard.type(' "a"');
+    await caretAtEndOf(page, "שלום");
+    await page.keyboard.type(' "b"');
+    // An empty line after Persian takes its script before its first letter.
+    await page.keyboard.press("Enter");
+    await page.keyboard.type(`${PERSIAN} "c"`);
+    await page.keyboard.press("Enter");
+    await page.keyboard.type('"Next.js" است');
+
+    await expect(page.locator(".tiptap > p")).toHaveText([
+      "English first “a”",
+      "שלום “b”",
+      `${PERSIAN} «c»`,
+      "«Next.js» است",
+    ]);
+  });
+
+  test("the heading drag handle sits on the start side of each heading", async ({
+    page,
+  }) => {
+    await openDoc(
+      page,
+      { type: "heading", attrs: { level: 2 }, content: [text("English")] },
+      paragraph("a"),
+      { type: "heading", attrs: { level: 2 }, content: [text("سرفصل")] },
+      paragraph("b"),
+      {
+        type: "heading",
+        attrs: { level: 2, dir: "rtl" },
+        content: [text("Override")],
+      },
+      paragraph("c"),
+    );
+    const handle = page.locator(".heading-drag-handle");
+    for (const [name, side] of [
+      ["English", "left"],
+      ["سرفصل", "right"],
+      ["Override", "right"],
+    ] as const) {
+      const heading = page.locator(".tiptap > h2", { hasText: name });
+      await heading.hover();
+      await expect(handle).toBeVisible();
+      // The handle sits outside the heading's box, on its start side.
+      await expect
+        .poll(async () => {
+          const box = await heading.boundingBox();
+          const grip = await handle.boundingBox();
+          if (!box || !grip) return null;
+          if (grip.x + grip.width <= box.x) return "left";
+          return grip.x >= box.x + box.width ? "right" : "inside";
+        })
+        .toBe(side);
+    }
+  });
+
   test("Right to left from the Align menu stores an override; Automatic clears it", async ({
     page,
   }) => {

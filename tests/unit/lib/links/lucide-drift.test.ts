@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
-import { createLinkIcon } from "@/lib/links/link-icon";
+import { CARD_ICONS } from "@/lib/links/card-icons";
+import { buildIconSvg, createLinkIcon } from "@/lib/links/link-icon";
 import type { LinkState } from "@/lib/links/resolve";
 
 /**
@@ -51,6 +52,22 @@ describe("link icons match lucide-react", () => {
   for (const [name, state] of GLYPHS) {
     it(`${state.state} draws lucide's ${name}`, async () => {
       expect(drawn(state)).toEqual(await lucideNode(name));
+    });
+  }
+});
+
+/** The card's action icons (`card-icons.ts`), same rule. */
+describe("link card icons match lucide-react", () => {
+  for (const [name, node] of Object.entries(CARD_ICONS)) {
+    it(`${name} is lucide's ${name}`, async () => {
+      const svg = buildIconSvg(node);
+      const drawnNode: LucideNode = [...svg.children].map((child) => [
+        child.localName,
+        Object.fromEntries(
+          [...child.attributes].map((attr) => [attr.name, attr.value]),
+        ),
+      ]);
+      expect(drawnNode).toEqual(await lucideNode(name));
     });
   }
 });

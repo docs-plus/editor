@@ -52,6 +52,7 @@ import {
   sweepPartialCopies,
 } from "./daily-copy";
 import * as derive from "./derive";
+import * as docView from "./doc-view";
 import * as docsCopy from "./docs-copy";
 import type { OpenSqlite, SqliteDriver, SqlRow } from "./driver";
 import { checkpointTruncate, storageErrorFrom } from "./driver";
@@ -67,6 +68,7 @@ import {
   runFormatSteps,
 } from "./migrations";
 import * as queries from "./queries";
+import * as remote from "./remote-images";
 import * as remotes from "./remotes";
 import * as repair from "./repair";
 import { FORMAT_VERSION, SCHEMA_V1, YJS_ENCODING } from "./schema";
@@ -78,6 +80,12 @@ export const LIBRARY_FILE = "library.sqlite";
 /** Idle jobs (daily copy, Trash purge) wait for this long without a write. */
 export const IDLE_MS = 30_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The Playground row's title until its content says otherwise: the
+ * teaching document's title (`PLAYGROUND_TITLE`, playground-teaching.ts).
+ */
+export const PLAYGROUND_ROW_TITLE = "Welcome to TinyDocy";
 
 /** `meta('prefs')` is a few hundred bytes; this caps a hostile write. */
 export const MAX_PREFS_CHARS = 16 * 1024;
@@ -228,6 +236,28 @@ function withoutSync<T>(db: SqliteDriver, body: () => T): T {
     db.exec(`PRAGMA synchronous = ${level}`);
   }
 }
+
+/** The index of the row last in `backlinks`' pick order (source, ord). */
+function lastPicked(rows: readonly Record<string, unknown>[]): number {
+  let last = 0;
+  rows.forEach((row, i) => {
+    const best = rows[last] as Record<string, unknown>;
+    const src = String(row.src_doc_id);
+    const bestSrc = String(best.src_doc_id);
+    if (
+      src > bestSrc ||
+      (src === bestSrc && Number(row.ord) > Number(best.ord))
+    )
+      last = i;
+  });
+  return last;
+}
+/**
+ * Whether a hold is a window's: main names window owners `w<windowId>`
+ * (`ownerOf` in `desktop/main/doc-handlers.ts`; a unit test keeps the two
+ * in step).
+ */
+export const isWindowOwner = (owner: string) => /^w\d+$/.test(owner);
 
 export class Library {
   readonly dir: string;
@@ -500,13 +530,35 @@ export class Library {
   }
 
   close(docId: string, owner: string): void {
-    if (this.holders.get(docId) === owner) this.holders.delete(docId);
+    if (this.holders.get(docId) !== owner) return;
+    this.holders.delete(docId);
+    if (isWindowOwner(owner)) this.leftDocument(docId);
   }
 
   /** A window closed or its renderer died: every hold it had is released. */
   releaseOwner(owner: string): void {
     for (const [docId, holder] of this.holders)
-      if (holder === owner) this.holders.delete(docId);
+      if (holder === owner) {
+        this.holders.delete(docId);
+        if (isWindowOwner(owner)) this.leftDocument(docId);
+      }
+  }
+
+  /**
+   * A window stopped showing `docId` (closed it, switched away, or went
+   * away): what it watched there, someone else's changes included, is seen,
+   * so the Updated marker (P4.8) compares against now. Only a window's
+   * hold counts (`isWindowOwner`): a background writer (Live's sync, a
+   * tool) shows nothing to anyone. Never fails a close.
+   */
+  private leftDocument(docId: string): void {
+    if (this.status.readOnly) return;
+    try {
+      index.markOpened(this.conn, docId, this.host.now());
+      this.changed("doc", docId);
+    } catch {
+      // A read-only or busy library keeps the open time it had.
+    }
   }
 
   isOpen(docId: string): boolean {
@@ -669,6 +721,22 @@ export class Library {
   /** Lineage and schema, for a `.tinydoc` export's header. */
   docIdentity(id: string): { lineage: string; schema: number } {
     return docsCopy.docIdentity(this.conn, id);
+  }
+
+  /** Live, only in the Trash, or absent (Restore from backup). */
+  lineageStatus(lineage: string): "live" | "trashed" | null {
+    return docsCopy.lineageStatus(this.conn, lineage);
+  }
+
+  /**
+   * Restore from backup: does a document of this lineage, live or in the
+   * Trash, have the same content as `state`? Only then is the backup file a
+   * copy of it.
+   */
+  lineageMatches(lineage: string, state: Uint8Array): boolean {
+    return docsCopy
+      .lineageIds(this.conn, lineage)
+      .some((id) => docsCopy.sameContent(stateOf(load(this.conn, id)), state));
   }
 
   /** The live document with this lineage ("This is a backup of …"). */
@@ -835,6 +903,11 @@ export class Library {
     return queries.searchHeadings(this.conn, query);
   }
 
+  /** One document's headings, for the ⌘K picker's heading step (LK2). */
+  docHeadings(docId: string) {
+    return queries.docHeadings(this.conn, docId);
+  }
+
   // Derived rows (derive.ts; LK4a's derive.put)
 
   putDerived(
@@ -880,6 +953,37 @@ export class Library {
     return derive.backlinks(this.conn, linkKey);
   }
 
+  /** The link card's details for a closed document (LK4, Q10). */
+  linkPeek(docId: string, tocId: string | null) {
+    return derive.linkPeek(this.conn, docId, tocId);
+  }
+
+  /**
+   * Linked from's one read (LK4): the capped rows, how many documents
+   * link here in all, and whether the rows were cut at the cap.
+   */
+  linkedFrom(linkKey: string) {
+    // One past the cap tells "exactly 2,000" from "more".
+    const rows = derive.backlinks(
+      this.conn,
+      linkKey,
+      derive.MAX_BACKLINK_ROWS + 1,
+    );
+    const capped = rows.length > derive.MAX_BACKLINK_ROWS;
+    if (!capped) {
+      // Every link is here: count their sources, no second walk.
+      const documents = new Set(rows.map((row) => row.src_doc_id)).size;
+      return { rows, documents, capped };
+    }
+    // The extra row is the pick's last, by (source, link order): drop it.
+    const extra = lastPicked(rows);
+    return {
+      rows: rows.filter((_, i) => i !== extra),
+      documents: derive.backlinkCount(this.conn, linkKey),
+      capped,
+    };
+  }
+
   // ── Images (P2.6b; image store spec §3.2, §3.4) ────────────────────────
 
   /**
@@ -916,6 +1020,16 @@ export class Library {
     this.assertWritable();
     this.assertWriter(docId, owner);
     assets.recountAssets(this.conn, docId, hexes, this.host.now());
+  }
+
+  /** The document's "Load images" consent (`doc_view.remote_images`). */
+  remoteImages(docId: string): boolean {
+    return remote.remoteImages(this.conn, docId);
+  }
+
+  setRemoteImages(docId: string, on: boolean): void {
+    this.assertWritable();
+    remote.setRemoteImages(this.conn, docId, on);
   }
 
   /** Runs GC passes until done (tests; the worker spreads them over idle passes). */
@@ -1150,6 +1264,37 @@ export class Library {
     return readMeta(this.conn, "prefs");
   }
 
+  // Per-document view (P2.9c-2, preferences §5.8)
+
+  /** The document's own page width, or null (it follows the default). */
+  docWidth(docId: string): docView.DocViewWidth | null {
+    return docView.readDocWidth(this.conn, docId);
+  }
+
+  /** Sets, or with `null` clears, the document's own page width. */
+  setDocWidth(docId: string, width: docView.DocViewWidth | null): null {
+    this.assertWritable();
+    docView.writeDocWidth(this.conn, docId, width);
+    return null;
+  }
+
+  /** How many documents have their own width (Settings › Page). */
+  docWidthCount(): number {
+    return docView.countDocWidths(this.conn);
+  }
+
+  /** "Reset them": clears every document's width; returns them for Undo. */
+  clearDocWidths(): docView.DocWidthRow[] {
+    this.assertWritable();
+    return docView.clearDocWidths(this.conn);
+  }
+
+  /** Undo of "Reset them". */
+  restoreDocWidths(rows: readonly docView.DocWidthRow[]): number {
+    this.assertWritable();
+    return docView.restoreDocWidths(this.conn, rows);
+  }
+
   writePrefs(json: string): null {
     this.assertWritable();
     if (json.length > MAX_PREFS_CHARS)
@@ -1275,6 +1420,79 @@ export class Library {
 
   readVersion(docId: string, id: number): Uint8Array {
     return versions.readVersion(this.conn, docId, id);
+  }
+
+  // ── Onboarding (OB1) ──────────────────────────────────────────────────
+
+  /**
+   * The Playground's document and whether the first run is over
+   * (onboarding design §1.1, §1.3). With `ensurePlayground`, a writable
+   * library gets the Playground's row the first time (or again if its row
+   * is gone): an ordinary document whose id `meta('playground_id')` keeps,
+   * left out of the sidebar's lists. Its content is the renderer's to
+   * write (`buildTeachingPlayground`). A library that already has
+   * documents counts as past its first run, so an upgrade never shows the
+   * welcome sheet.
+   */
+  onboarding(ensurePlayground: boolean): {
+    playgroundId: string | null;
+    firstRunDone: boolean;
+    /** `meta('last_seen_version')` (OB3), main's to compare. */
+    lastSeenVersion: string | null;
+  } {
+    const db = this.conn;
+    let playgroundId = readMeta(db, "playground_id");
+    const live =
+      playgroundId !== null &&
+      scalar(
+        db,
+        "SELECT 1 FROM docs WHERE id = ? AND trashed_at IS NULL",
+        playgroundId,
+      ) === 1;
+    if (!live) playgroundId = null;
+    const others = Number(
+      scalar(
+        db,
+        "SELECT COUNT(*) FROM docs WHERE id IS NOT ?",
+        playgroundId ?? "",
+      ) ?? 0,
+    );
+    const firstRunDone = readMeta(db, "first_run_done") === "1" || others > 0;
+    if (!playgroundId && ensurePlayground && !this.status.readOnly) {
+      const created = index.createDoc(
+        db,
+        { title: PLAYGROUND_ROW_TITLE },
+        this.host.now(),
+      );
+      writeMeta(db, "playground_id", created.id);
+      this.wrote();
+      playgroundId = created.id;
+    }
+    return {
+      playgroundId,
+      firstRunDone,
+      lastSeenVersion: readMeta(db, "last_seen_version"),
+    };
+  }
+
+  /** `meta('last_seen_version')`: the What's New pill showed for it (OB3). */
+  setLastSeenVersion(version: string): null {
+    this.assertWritable();
+    if (
+      typeof version !== "string" ||
+      version.length === 0 ||
+      version.length > 64
+    )
+      throw new StorageError("invalid_argument", "bad version");
+    writeMeta(this.conn, "last_seen_version", version);
+    return null;
+  }
+
+  /** `meta('first_run_done')`: the welcome sheet was answered (§1.1). */
+  setFirstRunDone(): null {
+    this.assertWritable();
+    writeMeta(this.conn, "first_run_done", "1");
+    return null;
   }
 
   /** Forces today's daily copy now, ignoring idle (diagnostics, tests). */

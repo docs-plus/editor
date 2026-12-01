@@ -1,0 +1,77 @@
+// The `/s/[id]` handoff page and the share view's header bar (P4.3).
+
+.share-handoff {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: max(1rem, var(--safe-area-top)) max(1rem, var(--safe-area-right))
+    max(1rem, var(--safe-area-bottom)) max(1rem, var(--safe-area-left));
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans), system-ui, sans-serif;
+}
+
+.share-handoff-card {
+  width: 100%;
+  max-width: 28rem;
+  padding: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--card-foreground);
+
+  h1 {
+    margin: 0 0 0.75rem;
+    font-size: 1.25rem;
+    font-weight: 600;
+  }
+
+  p {
+    margin: 0 0 1rem;
+    line-height: 1.5;
+    color: var(--muted-foreground);
+  }
+}
+
+.share-handoff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.share-handoff-footer {
+  font-size: 0.875rem;
+}
+
+.share-report {
+  color: var(--muted-foreground);
+  text-underline-offset: 3px;
+
+  &:hover {
+    color: var(--foreground);
+    text-decoration: underline;
+  }
+}
+
+.share-bar {
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+
+  p {
+    margin: 0;
+  }
+}
+
+.share-bar-status {
+  color: var(--foreground);
+}
+
+.share-message {
+  max-width: 40rem;
+  margin: 2rem auto;
+  padding: 0 1rem;
+}

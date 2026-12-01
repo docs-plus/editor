@@ -1,6 +1,7 @@
 import type { Editor } from "@tiptap/core";
 
 import {
+  ABOVE_FLOOR_REASON,
   type ActionGroup,
   type AnyAction,
   type ContextKind,
@@ -55,14 +56,22 @@ export function createRegistry(actions: readonly AnyAction[]): ActionRegistry {
 }
 
 const READ_ONLY: Enabled = { reason: READ_ONLY_REASON };
+const ABOVE_FLOOR: Enabled = { reason: ABOVE_FLOOR_REASON };
 const OFFERED_ELSEWHERE: Enabled = { reason: "Not available here." };
 
 /**
  * The one availability gate every surface and `runAction` share, in order:
- * read-only (mutating actions only), not offered in this kind, `enabled()`.
+ * read-only (mutating actions only), above the schema floor, not offered
+ * in this kind, `enabled()`.
  */
 export function availability(action: AnyAction, ctx: Ctx): Enabled {
   if (action.mutates !== false && !ctx.editable) return READ_ONLY;
+  if (
+    action.minSchema !== undefined &&
+    ctx.schemaFloor !== undefined &&
+    action.minSchema > ctx.schemaFloor
+  )
+    return ABOVE_FLOOR;
   if (!isOfferedIn(action, ctx.kind)) return OFFERED_ELSEWHERE;
   return action.enabled(ctx);
 }

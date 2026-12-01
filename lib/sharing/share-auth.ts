@@ -4,6 +4,11 @@ import { randomBytes } from "node:crypto";
 import type { FailedTokenLimiter } from "@/lib/sharing/failed-tokens";
 import type { SharesMode } from "@/lib/sharing/share-config";
 import {
+  SHARE_BUSY,
+  SHARE_UNAVAILABLE,
+  SHARE_VIEW_ONLY,
+} from "@/lib/sharing/share-reasons";
+import {
   endShare,
   getShare,
   isShareExpired,
@@ -18,20 +23,8 @@ import {
   tokenMatchesHash,
 } from "@/lib/sharing/share-token";
 
-/**
- * Refusal for an unknown share and for a wrong token alike, so only token
- * holders ever learn a share's state (ended, expired, view-only).
- */
-export const SHARE_UNAVAILABLE = "share_unavailable";
-
-/**
- * The caller's address is over a limit (failed tokens, share connections):
- * the client pauses and retries. Never about a specific share.
- */
-export const SHARE_BUSY = "busy";
-
-/** An edit token on a share made view-only for everyone. */
-export const SHARE_VIEW_ONLY = "view_only";
+// Defined in `share-reasons` (shared with the clients); re-exported here.
+export { SHARE_BUSY, SHARE_UNAVAILABLE, SHARE_VIEW_ONLY };
 
 export type ShareRefusalReason =
   | typeof SHARE_UNAVAILABLE

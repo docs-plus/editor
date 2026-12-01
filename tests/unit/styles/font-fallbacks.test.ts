@@ -5,8 +5,10 @@
  * either side can't drift silently.
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+
+import { compileString } from "sass";
 
 type Metrics = {
   ascent: number;
@@ -123,5 +125,105 @@ describe("page font fallbacks", () => {
       ["Atkinson Hyperlegible Next Variable", "Atkinson Hyperlegible Fallback"],
     ])
       expect(scss.replace(/\s+/g, " ")).toContain(`"${font}", "${fallback}"`);
+  });
+});
+
+/**
+ * The Arabic-script and Hebrew faces (preferences design §5.13 "Script
+ * fallbacks", languages design §5.2): only their script's subset file,
+ * their script's range, a baseline matched to the page font, and first in
+ * every new style's stack.
+ */
+describe("page script fallbacks", () => {
+  const scripts = readFileSync(
+    join(ROOT, "styles/_page-script-fonts.scss"),
+    "utf8",
+  );
+  const ARABIC =
+    "U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFC";
+  const HEBREW = "U+0590-05FF, U+FB1D-FB4F";
+
+  function scriptFace(family: string) {
+    const block = new RegExp(
+      `@font-face \\{\\s*font-family: "${family}";([^}]*)\\}`,
+    ).exec(scripts);
+    if (!block) throw new Error(`no @font-face for ${family}`);
+    return Object.fromEntries(
+      [...block[1].matchAll(/([a-z-]+):\s*([^;]+);/g)].map(([, k, v]) => [
+        k,
+        v.replace(/\s+/g, " ").trim(),
+      ]),
+    );
+  }
+
+  const metric = (name: string) => {
+    const m = capsize[name];
+    return [m.ascent / m.unitsPerEm, Math.abs(m.descent) / m.unitsPerEm];
+  };
+
+  test.each([
+    ["Vazirmatn Variable", "vazirmatn", "arabic", "arial"],
+    ["Noto Naskh Arabic Variable", "notoNaskhArabic", "arabic", "sourceSerif4"],
+    ["Noto Sans Hebrew Variable", "notoSansHebrew", "hebrew", "arial"],
+    ["Noto Serif Hebrew Variable", "notoSerifHebrew", "hebrew", "sourceSerif4"],
+  ] as const)(
+    "%s: one subset, its range, a matched baseline",
+    (family, font, subset, page) => {
+      const declared = scriptFace(family);
+      const file = /url\("\.\.\/(node_modules\/[^"]+)"\)/.exec(
+        declared.src,
+      )?.[1];
+      expect(file).toMatch(new RegExp(`-${subset}-wght-normal\\.woff2$`));
+      expect(existsSync(join(ROOT, file ?? ""))).toBe(true);
+      expect(declared["unicode-range"]).toBe(
+        subset === "arabic" ? "$arabic" : "$hebrew",
+      );
+      // Its own height (ascent + descent), the page font's baseline (ascent
+      // − descent).
+      const [a, d] = metric(font);
+      const [pa, pd] = metric(page);
+      expect(declared["ascent-override"]).toBe(
+        percent((a + d + (pa - pd)) / 2),
+      );
+      expect(declared["descent-override"]).toBe(
+        percent((a + d - (pa - pd)) / 2),
+      );
+      expect(declared["line-gap-override"]).toBe("0%");
+    },
+  );
+
+  test("the ranges are §5.13's", () => {
+    expect(scripts.replace(/\s+/g, " ")).toContain(`$arabic: ${ARABIC};`);
+    expect(scripts.replace(/\s+/g, " ")).toContain(`$hebrew: ${HEBREW};`);
+  });
+
+  test("they lead every new style's stack, and classic keeps its own", () => {
+    const css = compileString(scss, {
+      loadPaths: [join(ROOT, "styles")],
+    }).css.replace(/\s+/g, " ");
+    const stack = (selector: string) =>
+      new RegExp(
+        `${selector.replace(/[[\]]/g, "\\$&")} \\{ --page-font: ([^;]+);`,
+      ).exec(css)?.[1];
+    const SANS = '"Vazirmatn Variable", "Noto Sans Hebrew Variable", ';
+    const SERIF =
+      '"Noto Naskh Arabic Variable", "Noto Serif Hebrew Variable", ';
+    expect(stack(":root")).toStartWith(`${SANS}Arial,`);
+    expect(stack(":root[data-page-font=serif]")).toStartWith(
+      `${SERIF}"Source Serif 4 Variable",`,
+    );
+    expect(stack(":root[data-page-font=mono]")).toStartWith(
+      `${SANS}"JetBrains Mono Variable",`,
+    );
+    expect(stack(":root[data-page-font=legible]")).toStartWith(
+      `${SANS}"Atkinson Hyperlegible Next Variable",`,
+    );
+    expect(stack(":root[data-page-font=sans] body")).toStartWith(
+      `${SANS}var(--font-sans),`,
+    );
+    // `classic` names Arial directly, never the variable.
+    expect(css).toMatch(
+      /\.tiptap\.ProseMirror \{ font-family: Arial, sans-serif;/,
+    );
   });
 });

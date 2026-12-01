@@ -10,6 +10,8 @@ import type {
   LibraryItemRef,
 } from "@/lib/platform/document-index";
 
+import { isUpdated } from "./updated";
+
 export interface TreeRow {
   /** `folder:<id>` or `doc:<id>` (`itemKey`). */
   readonly key: string;
@@ -25,6 +27,8 @@ export interface TreeRow {
   readonly expanded?: boolean;
   /** Folders only: no folders or documents inside. */
   readonly empty?: boolean;
+  /** Documents only: someone else changed it since you opened it (P4.8). */
+  readonly updated?: boolean;
 }
 
 export const UNTITLED = "Untitled";
@@ -127,6 +131,7 @@ export function buildTreeRows(
         posInSet: ++position,
         setSize,
         parentId,
+        ...(isUpdated(doc) ? { updated: true } : {}),
       });
     }
   };

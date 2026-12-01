@@ -159,6 +159,47 @@ Release N itself: restart `editor-hocus` first, then rebuild and restart
   unsynced edits stay hidden until the device runs N again (within the 14-day
   copy expiry).
 
+## Desktop builds
+
+The desktop app (plan P3.4; test and release strategy §5.6) changes the
+rollout maths: a web bundle is replaced within a day of a deploy, but an
+installed desktop build updates only when its owner quits it after the feed
+offers a newer one, and a stable rollout takes 7 days (10 → 30 → 60 → 100%).
+Some users stay on an old build for weeks.
+
+**Today** desktop builds open no collaboration socket: documents are local,
+and the Playground makes no network request. These rules apply from Phase 4,
+when sharing connects desktop builds to Hocus, and are written now so the
+floors are never raised the web way by habit.
+
+- **Floors follow the oldest supported desktop build, not the newest
+  bundle.** Before raising `HOCUS_MIN_CLIENT_SCHEMA`, or the share floor
+  (`CLIENT_SCHEMA` 3 for shares from day one), ship a desktop release that
+  sends the new schema, let it reach 100% on stable, and wait 14 more days.
+  Check the `client_schema` log's `builds` counts for desktop build ids
+  first. The supported desktop builds are the latest on each channel (see
+  [SECURITY.md](../../SECURITY.md#supported-versions)); anything older is
+  asked to update.
+- **The allowlist rule is unchanged:** a new mark or node reaches Hocus
+  before any client, web or desktop, writes it.
+- **A refused desktop build must stop, not loop.** `client_outdated` and
+  `schema_rejected` show the update prompt and never reconnect, the same as
+  on the web (reconnect loops get IPs banned by Throttle).
+- **Desktop `format_version` is separate.** It versions the local library,
+  not documents on the server, and ships in two steps (the
+  [desktop release runbook](desktop-release-runbook.md#format_version-bumps-ship-in-two-steps)).
+- **Every release note states** `format_version`, `DOC_SCHEMA` and
+  `CLIENT_SCHEMA`, so a floor change can be matched to the builds that know it.
+- **Stable 1.0 needs a schema-floor rehearsal** (strategy §5.3): raise a
+  floor on staging with a mix of an older and a current desktop build
+  connected, confirm the older one shows the update prompt and writes
+  nothing, then lower staging back (staging only: never lower a production
+  floor). Record it here:
+
+  | Date | Floor raised | Builds connected | Result |
+  |---|---|---|---|
+  | | | | |
+
 ## Allowlist rule
 
 Every new mark or node name ships in `lib/schema-names.ts` in a Hocus restart

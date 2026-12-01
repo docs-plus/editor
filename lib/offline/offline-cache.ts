@@ -1,4 +1,5 @@
 import { getHocuspocusWsUrl } from "@/lib/hocuspocus";
+import { deleteShareAssetCache } from "@/lib/sharing/share-asset-db";
 
 import { createIndexedDbBackend, LocalDocStore } from "./local-doc-store";
 
@@ -35,6 +36,7 @@ export function getLocalDocStore(): LocalDocStore | null {
     } catch {
       // Nothing stored, or storage blocked.
     }
+    void deleteShareAssetCache();
     return store;
   }
   const backend = createIndexedDbBackend();
@@ -62,7 +64,10 @@ export function sweepLocalCopies(
     .catch(() => {});
 }
 
-/** Deletes every offline copy on this device ("Delete offline data"). */
+/**
+ * Deletes every offline copy on this device ("Delete offline data"),
+ * including the images cached by shared-document pages (`/s/`, P4.3+).
+ */
 export async function clearOfflineData(): Promise<void> {
-  await getLocalDocStore()?.clear();
+  await Promise.all([getLocalDocStore()?.clear(), deleteShareAssetCache()]);
 }

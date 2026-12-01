@@ -23,6 +23,9 @@ import {
   transferablesOf,
 } from "./protocol";
 
+/** The end of the shutdown budget that a replied close never waits into. */
+export const EXIT_MARGIN_MS = 100;
+
 export class StorageCallError extends Error {
   readonly code: StorageErrorEnvelope["code"];
   readonly retryable: boolean;
@@ -159,28 +162,37 @@ export class StorageClient {
 
   /**
    * The quit flush's last step (architecture §8.2): every call already sent
-   * commits first, then the worker checkpoints, clears `unclean_exit` and
-   * closes. After `timeoutMs` it is terminated; WAL keeps every committed
-   * row, and the next open runs `quick_check`.
+   * commits first, then the worker checkpoints, clears `unclean_exit`,
+   * closes and replies. Its reply means the library is closed and its lock
+   * released ("clean"); the worker then deletes a stopped copy's partial
+   * file before it exits, and is waited for only while `timeoutMs` lasts
+   * (#223: a copy thread stuck in one native call can't hold the quit).
+   * Without a reply by then it is terminated; WAL keeps every committed
+   * row, and the next open runs `quick_check`. Never waits past
+   * `timeoutMs` (plus timer slack); the wait for the exit ends
+   * {@link EXIT_MARGIN_MS} early, so a replied close stays inside it.
    */
   async shutdown(timeoutMs = 2000): Promise<"clean" | "terminated"> {
     if (this.closing) return "clean";
     this.closing = true;
-    const exited = new Promise<void>((resolve) =>
-      this.worker.once("exit", () => resolve()),
+    const deadline = performance.now() + timeoutMs;
+    const exited = new Promise<"exited">((resolve) =>
+      this.worker.once("exit", () => resolve("exited")),
     );
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<"terminated">((resolve) => {
-      timer = setTimeout(() => resolve("terminated"), timeoutMs);
-    });
-    const clean = this.call("shutdown", {})
-      .then(() => exited)
-      .then(() => "clean" as const);
-    const outcome = await Promise.race([clean, timeout]).catch(
+    const replied = this.call("shutdown", {
+      deadlineAt: Date.now() + timeoutMs - EXIT_MARGIN_MS,
+    }).then(
+      () => "clean" as const,
       () => "terminated" as const,
     );
-    clearTimeout(timer);
-    if (outcome === "terminated") await this.worker.terminate();
+    const outcome = await within(replied, timeoutMs, "terminated" as const);
+    if (outcome === "clean") {
+      const remaining = deadline - EXIT_MARGIN_MS - performance.now();
+      if ((await within(exited, remaining, "running" as const)) === "exited")
+        return "clean";
+    }
+    // Not awaited: `terminate()` resolves only once the thread is joined.
+    this.worker.terminate().catch(() => {});
     return outcome;
   }
 
@@ -194,5 +206,22 @@ export class StorageClient {
         }),
       );
     this.pending.clear();
+  }
+}
+
+/** `promise`'s value, or `fallback` once `ms` have passed. */
+async function within<T, F>(
+  promise: Promise<T>,
+  ms: number,
+  fallback: F,
+): Promise<T | F> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<F>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), Math.max(0, ms));
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
   }
 }

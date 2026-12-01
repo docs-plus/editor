@@ -16,9 +16,30 @@ type CollectOptions = {
 };
 
 /**
+ * Each top-level anchor's element by its `data-toc-id`, in one pass over
+ * the editor's children. `view.nodeDOM(pos)` resolves a position by
+ * scanning the top-level children from the start, so resolving every
+ * heading that way costs headings × blocks: 5,373 × 18,202 lookups per
+ * rebuild at 8 MiB (spike B0). Anchors have no node view, so the element
+ * that carries the id is the one `nodeDOM` would return.
+ */
+function topLevelAnchors(dom: Element): Map<string, HTMLElement> {
+  const byId = new Map<string, HTMLElement>();
+  for (const child of dom.children) {
+    const id = child.getAttribute("data-toc-id");
+    if (id && !byId.has(id)) byId.set(id, child as HTMLElement);
+  }
+  return byId;
+}
+
+/**
  * Table of contents items from the document alone: no layout reads, so it
  * is safe to run after every change. Text blocks that are not anchors are
- * skipped without walking their inline content.
+ * skipped without walking their inline content. A top-level anchor's
+ * element comes from one pass over the editor's children; a nested anchor,
+ * or one whose id an earlier anchor already uses (the id plugin repairs
+ * that in the same dispatch, but not during IME composition), falls back
+ * to `nodeDOM`.
  */
 export function collectTocItems(
   editor: Editor,
@@ -29,9 +50,15 @@ export function collectTocItems(
   }: CollectOptions,
 ): TableOfContentData {
   const items: TableOfContentDataItem[] = [];
-  editor.state.doc.descendants((node, pos) => {
+  const { doc } = editor.state;
+  const anchors = topLevelAnchors(editor.view.dom);
+  const seen = new Set<string>();
+  doc.descendants((node, pos, parent) => {
     if (!anchorTypes.includes(node.type.name)) return !node.isTextblock;
     if (node.textContent.length > 0) {
+      const id = node.attrs["data-toc-id"] as string | null;
+      const unique = id !== null && !seen.has(id);
+      if (id !== null) seen.add(id);
       const headline = { node, pos };
       const level = getLevel(headline, items);
       items.push({
@@ -45,7 +72,8 @@ export function collectTocItems(
         isActive: false,
         isScrolledOver: false,
         node,
-        dom: editor.view.nodeDOM(pos) as HTMLHeadingElement,
+        dom: ((parent === doc && unique ? anchors.get(id) : undefined) ??
+          editor.view.nodeDOM(pos)) as HTMLHeadingElement,
       });
     }
     return false;

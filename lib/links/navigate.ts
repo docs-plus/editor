@@ -50,7 +50,11 @@ export interface LinkNavigatorDeps {
   /** Goes to a heading in the open document; false when it is gone. */
   goToHeadingHere(tocId: string): boolean;
   openExternal(href: string, opts: { newTab: boolean }): void;
-  announce(message: string): void;
+  /** `pill`: the status pill's text when it differs from what is said. */
+  announce(
+    message: string,
+    options?: { pill?: string; action?: { label: string; run(): void } },
+  ): void;
   /**
    * Shows the preview card for a followed link that can't open; true when
    * it did, and then nothing is announced (the card says it). Absent or
@@ -75,7 +79,14 @@ export interface LinkNavigatorDeps {
   onFollow?(event: LinkFollow): void;
 }
 
-export type LinkNavigator = (href: string, ctx: { newTab: boolean }) => void;
+/**
+ * `exact`: `newTab` is what was asked (the card's Open in New Tab), not
+ * the extension's Mod-or-middle flag, which the last gesture refines.
+ */
+export type LinkNavigator = (
+  href: string,
+  ctx: { newTab: boolean; exact?: boolean },
+) => void;
 
 /** What a link that can't be followed says; null when it can be. */
 function brokenMessage(to: LinkState): string | null {
@@ -173,7 +184,7 @@ export function createLinkNavigator(deps: LinkNavigatorDeps): LinkNavigator {
       // In Trash opens too: the editor shows the In Trash banner (§4.4).
       deps.openDocument(to.docId, {
         // The extension's newTab means Mod or middle; Mod alone stays here.
-        newTab: ctx.newTab && deps.wantsNewTab(),
+        newTab: ctx.newTab && (ctx.exact === true || deps.wantsNewTab()),
         tocId: to.tocId,
         title: to.title,
       });

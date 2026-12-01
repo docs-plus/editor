@@ -46,6 +46,16 @@ export const MENU_INTENTS = [
   "text.smaller",
   "text.reset",
   "reading.toggle",
+  // File › Version History… (P4.8)
+  "doc.versions",
+  // Document (OB1)
+  "playground.reset",
+  // Help (OB2)
+  "shortcuts.open",
+  // Templates (TM1)
+  "template.new",
+  "template.manage",
+  "template.save",
 ] as const;
 
 export type MenuIntent = (typeof MENU_INTENTS)[number];
@@ -75,6 +85,10 @@ export type MenuState = {
   spellcheck?: boolean;
   /** Import exists in this build (P2.8 sets it); until then it is disabled. */
   canImport?: boolean;
+  /** The window shows the Playground: Document › Reset Playground… (OB1). */
+  playground?: boolean;
+  /** A document (not the Playground or a template) is shown (TM1). */
+  canSaveTemplate?: boolean;
   /** The width the Page Width radios show; absent in `classic` (none checked). */
   pageWidth?: MenuPageWidth;
   /** The font the Font radios show; absent in `classic` (none checked). */

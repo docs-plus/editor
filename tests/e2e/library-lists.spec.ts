@@ -323,6 +323,12 @@ test.describe("list views (P2.7b)", () => {
   });
 
   test("groups by date", async ({ page }) => {
+    // The harness seeds dates relative to "now" (one document an hour
+    // ago): pin "now" to midday, or before 01:00 that document falls on
+    // yesterday and there is no Today group.
+    const midday = new Date();
+    midday.setHours(12, 0, 0, 0);
+    await page.clock.setFixedTime(midday);
     await page.goto("/");
     await files(page)
       .getByRole("button", { name: "Library", exact: true })

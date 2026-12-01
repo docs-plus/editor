@@ -29,10 +29,12 @@ import {
   resolvedImageBlob,
 } from "@/extensions/hyper-multimedia/asset-media-actions";
 import {
+  isProxiedPath,
   isRemoteSrc,
   REMOTE_MEDIA_COPY,
   withoutRemoteDownload,
 } from "@/extensions/hyper-multimedia/remote-media-gate";
+import { isRemoteImagePath } from "@/lib/assets/remote-image";
 import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
 
 type KitModule =
@@ -608,6 +610,251 @@ describe("desktop build, library kit (AssetHyperMultimediaKit)", () => {
     expect(actions.map((action) => action.id)).toContain("alt-text");
     expect(wrapped?.isVisible?.(ctx(PHOTO))).toBe(false);
     expect(wrapped?.isVisible?.(ctx("asset:sha256-abc"))).toBe(true);
+  });
+});
+
+describe("desktop build, remote images with the host's access", () => {
+  const SECOND = "https://images.example.com/b.png";
+
+  function fakeAccess(consent = false) {
+    const loaded = new Set<string>();
+    const listeners = new Set<() => void>();
+    const access = {
+      consent,
+      refuse: false,
+      asked: [] as string[],
+      allows: (src: string) => access.consent || loaded.has(src),
+      urlOf: (src: string) => `/_remote/doc/${encodeURIComponent(src)}`,
+      allowOne: async (src: string) => {
+        access.asked.push(src);
+        if (access.refuse) return false;
+        loaded.add(src);
+        for (const listener of listeners) listener();
+        return true;
+      },
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      grantAll: () => {
+        access.consent = true;
+        for (const listener of listeners) listener();
+      },
+      listeners,
+    };
+    return access;
+  }
+
+  async function imageEditor(
+    content: JSONContent[],
+    access: ReturnType<typeof fakeAccess>,
+  ) {
+    process.env.NEXT_PUBLIC_APP_TARGET = "desktop";
+    const assetKit = await importFresh<AssetKitModule>(
+      "@/extensions/hyper-multimedia/asset-kit",
+    );
+    const kit = assetKit.AssetHyperMultimediaKit.configure({
+      assets: () => null,
+      remoteImages: () => access,
+    });
+    return createEditor(content, "desktop", [Indent], kit);
+  }
+
+  const images = () => [...dom().querySelectorAll("img")];
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("draws a placeholder with Load, named for screen readers, and fetches nothing", async () => {
+    const access = fakeAccess();
+    await imageEditor(
+      [{ type: "image", attrs: { src: PHOTO, alt: "A lake" } }],
+      access,
+    );
+
+    const [card] = placeholders();
+    expect(card?.getAttribute("role")).toBe("group");
+    expect(card?.getAttribute("aria-label")).toBe(
+      "Image from picsum.photos: A lake",
+    );
+    expect(loadButton()?.textContent).toBe(REMOTE_MEDIA_COPY.load);
+    expect(loadButton()?.getAttribute("aria-label")).toBe(
+      "Load image from picsum.photos",
+    );
+    expect(loadButton()?.title).toBe(REMOTE_MEDIA_COPY.hint("picsum.photos"));
+    expect(images()).toHaveLength(0);
+    expect(fetchCalls).toEqual([]);
+  });
+
+  it("Load draws that image from the app origin, leaving the document and undo alone", async () => {
+    const access = fakeAccess();
+    const ed = await imageEditor(
+      [
+        { type: "image", attrs: { src: PHOTO } },
+        { type: "image", attrs: { src: SECOND } },
+      ],
+      access,
+    );
+    const doc = ed.state.doc;
+
+    loadButton(0)?.click();
+    await settle();
+
+    expect(access.asked).toEqual([PHOTO]);
+    expect(images().map((img) => img.getAttribute("src"))).toEqual([
+      access.urlOf(PHOTO),
+    ]);
+    expect(placeholders().map((card) => card.dataset.remoteMedia)).toEqual([
+      "image",
+    ]);
+    expect(ed.state.doc).toBe(doc);
+    expect(ed.getJSON().content?.[0]?.attrs?.src).toBe(PHOTO);
+    expect(ed.can().undo()).toBe(false);
+    expect(fetchCalls).toEqual([]);
+  });
+
+  it("the document's consent loads every remote image", async () => {
+    const access = fakeAccess();
+    await imageEditor(
+      [
+        { type: "image", attrs: { src: PHOTO } },
+        { type: "image", attrs: { src: SECOND } },
+        { type: "image", attrs: { src: PHOTO } },
+      ],
+      access,
+    );
+    loadButton(1)?.click();
+    await settle();
+    expect(images()).toHaveLength(1);
+
+    access.grantAll();
+
+    expect(placeholders()).toHaveLength(0);
+    expect(images().map((img) => img.getAttribute("src"))).toEqual([
+      access.urlOf(PHOTO),
+      access.urlOf(SECOND),
+      access.urlOf(PHOTO),
+    ]);
+  });
+
+  it("draws allowed images at once when the document opens with consent", async () => {
+    const access = fakeAccess(true);
+    await imageEditor([{ type: "image", attrs: { src: PHOTO } }], access);
+
+    expect(placeholders()).toHaveLength(0);
+    expect(images()[0]?.getAttribute("src")).toBe(access.urlOf(PHOTO));
+  });
+
+  it("keeps the app-origin URL through an attribute change, and the placeholder for a new src", async () => {
+    const access = fakeAccess(true);
+    const ed = await imageEditor(
+      [{ type: "image", attrs: { src: PHOTO, alt: "" } }],
+      access,
+    );
+    ed.commands.command(({ tr }) => {
+      tr.setNodeAttribute(0, "alt", "A lake");
+      return true;
+    });
+    expect(images()[0]?.getAttribute("src")).toBe(access.urlOf(PHOTO));
+
+    access.consent = false;
+    ed.commands.command(({ tr }) => {
+      tr.setNodeAttribute(0, "src", SECOND);
+      return true;
+    });
+    expect(images()).toHaveLength(0);
+    expect(placeholders()).toHaveLength(1);
+  });
+
+  it("a refused Load keeps the placeholder", async () => {
+    const access = fakeAccess();
+    access.refuse = true;
+    await imageEditor([{ type: "image", attrs: { src: PHOTO } }], access);
+
+    loadButton()?.click();
+    await settle();
+
+    expect(access.asked).toEqual([PHOTO]);
+    expect(placeholders()).toHaveLength(1);
+    expect(images()).toHaveLength(0);
+  });
+
+  it("Enter on a selected image placeholder loads it", async () => {
+    const access = fakeAccess();
+    const ed = await imageEditor(
+      [{ type: "image", attrs: { src: PHOTO } }],
+      access,
+    );
+    ed.view.dispatch(
+      ed.state.tr.setSelection(NodeSelection.create(ed.state.doc, 0)),
+    );
+    const doc = ed.state.doc;
+
+    dom().dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await settle();
+
+    expect(access.asked).toEqual([PHOTO]);
+    expect(images()).toHaveLength(1);
+    expect(ed.state.doc).toBe(doc);
+  });
+
+  it("isProxiedPath agrees with the shared route check", () => {
+    for (const path of [
+      "/_remote",
+      "/_remote/",
+      "/_remote/a/b",
+      "/_remoteX",
+      "/_asset/a",
+      "/",
+      "",
+    ])
+      expect(isProxiedPath(path)).toBe(isRemoteImagePath(path));
+  });
+
+  it("a stored copy of the route's URL is remote and never loads, even with consent", async () => {
+    const access = fakeAccess(true);
+    const stored = `${window.location.origin}/_remote/${"a".repeat(32)}/aGk`;
+    await imageEditor(
+      [
+        { type: "image", attrs: { src: stored } },
+        { type: "image", attrs: { src: "/_remote/x/y" } },
+      ],
+      access,
+    );
+    expect(isRemoteSrc(stored)).toBe(true);
+    expect(isOnDeviceUrl(stored)).toBe(false);
+    expect(placeholders()).toHaveLength(2);
+    expect(loadButton(0)).toBeNull();
+    expect(images()).toHaveLength(0);
+    expect(fetchCalls).toEqual([]);
+  });
+
+  it("video and audio stay placeholders with no Load", async () => {
+    const access = fakeAccess(true);
+    await imageEditor(
+      [{ type: "video", attrs: { src: "https://example.com/a.mp4" } }],
+      access,
+    );
+    expect(placeholders()).toHaveLength(1);
+    expect(loadButton()).toBeNull();
+  });
+
+  it("stops listening when the editor is destroyed", async () => {
+    const access = fakeAccess();
+    const ed = await imageEditor(
+      [{ type: "image", attrs: { src: PHOTO } }],
+      access,
+    );
+    expect(access.listeners.size).toBe(1);
+    ed.destroy();
+    editor = undefined;
+    expect(access.listeners.size).toBe(0);
   });
 });
 

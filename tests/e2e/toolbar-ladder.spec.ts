@@ -12,6 +12,25 @@ import { CHUNK_MARKERS, holdChunk } from "./helpers/lazy-chunk";
 const MOUSE_WIDTHS = [1440, 1280, 1128, 1024, 1008, 900, 860, 840, 768];
 const TOUCH_WIDTHS = [1440, 1224, 1096, 920, 824, 768];
 const CONTEXTS = ["paragraph", "heading", "codeBlock", "table"] as const;
+/**
+ * Real iPad windows (phones and tablets §4.4, M27), portrait then
+ * landscape: iPad 10th gen / Air 11" (820×1180), Pro 11" (834×1194),
+ * Pro 12.9" (1024×1366), Pro 13" M4 / Air 13" (1032×1376), the 9.7"
+ * class in landscape (1024×768) and iPad mini in landscape (1133×744).
+ * iPad mini portrait (744) gets the phone bar (§4.1), checked below.
+ */
+const IPAD_SIZES: readonly (readonly [number, number])[] = [
+  [820, 1180],
+  [834, 1194],
+  [1024, 1366],
+  [1032, 1376],
+  [1180, 820],
+  [1194, 834],
+  [1366, 1024],
+  [1376, 1032],
+  [1024, 768],
+  [1133, 744],
+];
 
 const row = (page: Page) =>
   page.locator('[role="toolbar"][data-variant="fixed"]');
@@ -133,14 +152,19 @@ async function rememberSimplified(page: Page) {
   });
 }
 
-async function sweep(page: Page, widths: number[], tag: string) {
+async function sweep(
+  page: Page,
+  widths: readonly (number | readonly [number, number])[],
+  tag: string,
+) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openToolbarTestDoc(page);
   await seedContexts(page);
   for (const context of CONTEXTS) {
     await caretIn(page, context);
-    for (const width of widths) {
-      await page.setViewportSize({ width, height: 900 });
+    for (const size of widths) {
+      const [width, height] = typeof size === "number" ? [size, 900] : size;
+      await page.setViewportSize({ width, height });
       // The ladder is pure CSS; the stamp pass runs on the next frame.
       await page.evaluate(
         () => new Promise((resolve) => requestAnimationFrame(resolve)),
@@ -148,7 +172,7 @@ async function sweep(page: Page, widths: number[], tag: string) {
       await page.evaluate(
         () => new Promise((resolve) => requestAnimationFrame(resolve)),
       );
-      await expectRowFits(page, `${tag} ${context} @${width}`);
+      await expectRowFits(page, `${tag} ${context} @${width}×${height}`);
     }
     await page.setViewportSize({ width: 1440, height: 900 });
   }
@@ -189,6 +213,46 @@ test.describe("touch", () => {
   }) => {
     await rememberWidestInsertFace(page);
     await sweep(page, [1600, 1560, ...TOUCH_WIDTHS], "touch+face");
+  });
+
+  test("iPad sizes: the row fits in both orientations and every context", async ({
+    page,
+  }) => {
+    await sweep(page, IPAD_SIZES, "iPad");
+  });
+
+  test("iPad sizes, simplified: the row fits in both orientations", async ({
+    page,
+  }) => {
+    await rememberSimplified(page);
+    await sweep(page, IPAD_SIZES, "iPad simplified");
+  });
+
+  // §4.1: iPad mini portrait is below 768px, so it gets the phone bar.
+  test("iPad mini portrait (744): the docked bar, 44px cells, no overflow", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 744, height: 1133 });
+    await openToolbarTestDoc(page);
+    const bar = page.getByRole("toolbar", { name: "Formatting" });
+    await expect(bar).toHaveAttribute("data-variant", "docked");
+    await expect(page.locator('[data-variant="fixed"]')).toHaveCount(0);
+    const small = await bar.evaluate((el) =>
+      Array.from(el.querySelectorAll<HTMLElement>("[data-toolbar-item]"))
+        .filter((item) => item.checkVisibility())
+        .map((item) => ({
+          name: item.getAttribute("aria-label") ?? item.textContent ?? "",
+          ...item.getBoundingClientRect().toJSON(),
+        }))
+        .filter(
+          (rect) => rect.width < 44 || rect.height < 44 || rect.right > 744,
+        )
+        .map((rect) => `${rect.name} ${rect.width}×${rect.height}`),
+    );
+    expect(small, "every cell 44×44 and on screen").toEqual([]);
+    expect(
+      await bar.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
   });
 
   test("tablet: the stand-ins show one fixed word at every tablet width (O8 a, option b)", async ({
