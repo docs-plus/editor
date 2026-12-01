@@ -737,6 +737,28 @@ describe("PUT …/assets/:hex", () => {
     ).toBe(201);
   });
 
+  it("a 429 for too many uploads at once charges no upload bytes", async () => {
+    // Room for the two uploads that run (326 bytes), not for the refused ones.
+    const api = http({
+      limits: { uploadsPerIpAtOnce: 1, uploadBytesPerIpHour: 330 },
+    });
+    const { shareId, secrets } = await newShare(api);
+    const held = heldPut(api, shareId, secrets.authEdit, 44);
+    await Bun.sleep(5);
+    // Refused while the first one runs: 429, and nothing charged.
+    for (let i = 0; i < 3; i++)
+      await expectError(
+        await put(api, shareId, pngBytes(45, 45, 60), secrets.authEdit),
+        "rate_limited",
+      );
+    held.release();
+    expect((await held.response).status).toBe(201);
+    // The budget still has room for this one.
+    expect(
+      (await put(api, shareId, pngBytes(45, 45, 60), secrets.authEdit)).status,
+    ).toBe(201);
+  });
+
   it("clears tmp/ left over from a crash when it starts", () => {
     const leftover = join(dir, "tmp", "crashed-upload");
     mkdirSync(join(dir, "tmp"), { recursive: true });

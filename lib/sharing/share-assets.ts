@@ -382,6 +382,18 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
     )
       return fail(kit, "length_required", 411);
     if (length > limits.maxAssetBytes) return fail(kit, "asset_too_large", 413);
+    // At most this many uploads at once per address, checked before the
+    // byte budget: a refused upload is never charged.
+    const key = addressKeys(ip)[0] as string;
+    const inFlight = running.get(key) ?? 0;
+    if (inFlight >= limits.uploadsPerIpAtOnce) {
+      logAbuseEvent("share_asset_uploads_at_once", { ip });
+      return kit.json(
+        429,
+        { error: "rate_limited", retryAfter: 1 },
+        { "Retry-After": "1" },
+      );
+    }
     // The address's upload budget pays for the declared bytes.
     const budget = uploads.charge(ip, length);
     if (!budget.allowed)
@@ -404,17 +416,6 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
         hash: hex.slice(0, HASH_PREFIX),
       });
       return fail(kit, "asset_blocked", 451);
-    }
-    // At most this many uploads at once per address.
-    const key = addressKeys(ip)[0] as string;
-    const inFlight = running.get(key) ?? 0;
-    if (inFlight >= limits.uploadsPerIpAtOnce) {
-      logAbuseEvent("share_asset_uploads_at_once", { ip });
-      return kit.json(
-        429,
-        { error: "rate_limited", retryAfter: 1 },
-        { "Retry-After": "1" },
-      );
     }
     const tmp = join(tmpDir, `${hex}.${crypto.randomUUID()}`);
     // Counted inside the try, so any failure (even making tmp/) frees it.
