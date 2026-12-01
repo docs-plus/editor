@@ -964,10 +964,24 @@ nightly jobs.
    `quarantine` project and CI job, whose job summary lists each entry with
    its issue, its expiry (days left, or **EXPIRED** with a warning
    annotation) and this run's outcome. Run it locally with
-   `CI= bun playwright test --project=quarantine`; an Electron spec with
-   `-c playwright.electron.config.ts --grep @quarantine --grep-invert '^$'`.
+   `CI= bun playwright test --project=quarantine`.
+   - Only specs the `quarantine` project runs can be quarantined: the
+     chromium suite's. Library, perf, local, desktop, PWA and Electron
+     specs would run nowhere, so the policy test refuses them; fix the
+     test or mark it `test.fixme` with an issue instead.
+   - The word `@quarantine` in a test's title counts as the tag
+     (Playwright matches titles too), and so does the `QUARANTINE_TAG`
+     constant: the policy test lists what Playwright itself selects.
+   - To list or run every tagged test by hand, lift the gating filter:
+     `QUARANTINE_LIST=1 CI= bun playwright test --list --grep @quarantine`
+     (add `-c playwright.electron.config.ts` for Electron). A CLI
+     `--grep-invert` can't do it: a project's own `grepInvert` still
+     applies.
 4. **At most 5 tests, at most 14 days each.** Then the test is fixed or
-   deleted; a deletion goes in the CHANGELOG entry.
+   deleted; a deletion goes in the CHANGELOG entry. `until` is at most 14
+   days after `since`, and **an entry's dates can't be pushed forward**:
+   a quarantine that runs out needs a new issue, a new entry and a review,
+   not a new `until`.
 5. **Never quarantined:** unit, property, contract, refusal-matrix and
    IPC-fuzz tests (`tests/unit/`), the durability soaks T1–T24
    (`tests/load/`, any title naming one), the e2e soaks, and the Electron
@@ -975,9 +989,12 @@ nightly jobs.
 6. **"Fixed"** means 30 consecutive passes under `--repeat-each=30` on the
    runner type where it flaked, with the output attached to the PR.
 
-`tests/unit/ci/quarantine.test.ts` enforces 3–5: every tag has an entry and
-every entry its tag, the limits, the never-quarantine list, and the
-`grepInvert` on every gating project.
+`tests/unit/ci/quarantine.test.ts` enforces 3–5. It lists every test
+Playwright selects for `@quarantine` in both configs (`QUARANTINE_LIST=1
+… --list --grep @quarantine --reporter=json`) and checks: each has an entry
+and each entry a tagged test, at most 5 tests (counted as tests, not
+files), the 14 days, the never-quarantine list, the `quarantine` project's
+scope, and the `grepInvert` on every gating project.
 
 ## Key Conventions
 
