@@ -24,7 +24,10 @@ export function bootstrapShareAssetTables(db: Database): void {
       size INTEGER NOT NULL,
       width INTEGER,
       height INTEGER,
-      first_seen_at INTEGER NOT NULL
+      first_seen_at INTEGER NOT NULL,
+      -- Set by the sweep when it first sees no link (P4.4d-1b), cleared when
+      -- a link is made: the asset is deleted only past the grace after it.
+      unlinked_at INTEGER
     );
     CREATE TABLE IF NOT EXISTS share_assets (
       share_id TEXT NOT NULL,
@@ -41,6 +44,16 @@ export function bootstrapShareAssetTables(db: Database): void {
       created_at INTEGER NOT NULL
     );
   `);
+  addUnlinkedAt(db);
+}
+
+/** Tables made before `unlinked_at` (P4.4d-1b) gain it. */
+function addUnlinkedAt(db: Database): void {
+  const columns = db.query("PRAGMA table_info(assets)").all() as {
+    name: string;
+  }[];
+  if (!columns.some((column) => column.name === "unlinked_at"))
+    db.exec("ALTER TABLE assets ADD COLUMN unlinked_at INTEGER");
 }
 
 export type LinkedAsset = { hash: string; mime: ShareAssetType; size: number };
@@ -202,6 +215,10 @@ export function linkAsset(
         asset.height,
         nowMs,
       );
+      // Linked again: no longer on its way out (the sweep's grace).
+      db.prepare("UPDATE assets SET unlinked_at = NULL WHERE hash = ?").run(
+        asset.hash,
+      );
       db.prepare(
         "INSERT INTO share_assets (share_id, hash, size, uploaded_at) VALUES (?, ?, ?, ?)",
       ).run(shareId, asset.hash, asset.size, nowMs);
@@ -241,4 +258,44 @@ export function blockAsset(
   db.prepare(
     "INSERT OR IGNORE INTO blocked_assets (hash, reason, created_at) VALUES (?, ?, ?)",
   ).run(hash, reason, nowMs);
+}
+
+/** True when `hash` is on the blocklist; false where no blocklist exists. */
+export function isBlockedIfTracked(db: Database, hash: string): boolean {
+  const table = db
+    .query(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'blocked_assets'",
+    )
+    .get();
+  return table !== null && isAssetBlocked(db, hash);
+}
+
+/**
+ * Deletes an asset no share links (the sweep, P4.4d-1b): inside one
+ * immediate transaction it re-checks that no link exists and that
+ * `stillStale` holds (for a row: unlinked for longer than the grace) and
+ * that the hash isn't blocked, then drops the row and calls `removeFile`. A link being made holds the same
+ * lock, clears `unlinked_at` and puts the file back if it is missing
+ * (`linkAsset`'s `place`), so the two can't interleave. False when the
+ * asset was linked or refreshed meanwhile.
+ */
+export function deleteUnlinkedAsset(
+  db: Database,
+  hash: string,
+  stillStale: () => boolean,
+  removeFile: () => void,
+): boolean {
+  return db
+    .transaction((): boolean => {
+      const linked =
+        db.query("SELECT 1 FROM share_assets WHERE hash = ?").get(hash) !==
+        null;
+      // A blocked hash keeps its row (and any file, which block-asset
+      // removes itself): a restore must still answer 410 "removed".
+      if (linked || isBlockedIfTracked(db, hash) || !stillStale()) return false;
+      db.prepare("DELETE FROM assets WHERE hash = ?").run(hash);
+      removeFile();
+      return true;
+    })
+    .immediate();
 }

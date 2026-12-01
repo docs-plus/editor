@@ -109,7 +109,9 @@ Production has one, defined in `ecosystem.config.cjs` and run by PM2:
   hand) and `pm2 resurrect` after a host reboot.
 - It shares `storageEnv` (`DB_PATH` and any retention variables) with
   `editor-next` and `editor-hocus`, so it purges the database they use with
-  the same windows. Put new retention settings in `storageEnv`.
+  the same windows. Put new retention settings in `storageEnv`, and
+  `SHARE_EXPIRY_DAYS` too: Hocus and the asset sweep must agree on when a
+  share has expired.
 - Its output is in `bunx pm2@6.0.14 logs editor-purge`.
 - After it is first started, run `bunx pm2@6.0.14 save`, so it survives a
   host reboot with the other apps.

@@ -192,3 +192,14 @@ export const ASSET_GETS_PER_IP_MINUTE = parseEnvInt(
   600,
   1,
 );
+
+/**
+ * Hours an asset link may go unreferenced by its share's stored document,
+ * and an unlinked file may sit on disk, before the daily sweep removes it
+ * (image store design §4.6).
+ */
+export const ASSET_UNREFERENCED_GRACE_HOURS = parseEnvInt(
+  process.env.ASSET_UNREFERENCED_GRACE_HOURS,
+  24,
+  1,
+);

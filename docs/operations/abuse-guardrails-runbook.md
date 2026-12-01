@@ -98,6 +98,15 @@ Search logs for these JSON event names:
   run's backup; a failed backup deletes nothing)
 - `retention_purge_completed`
 - `retention_purge_completed_retry`
+- `share_asset_sweep_completed` / `share_asset_sweep_failed` (the share asset
+  sweep after an `on` purge; the dry run's counts are in
+  `retention_purge_dry_run.assetSweep`). `skippedDeletes` counts writes that
+  stayed busy (tried again tomorrow); `sharesNotStored` (live
+  shares with no stored document yet) and `sharesUnreadable` count shares
+  whose links were kept
+- `share_asset_sweep_assets_symlink` (`assets/` next to `DB_PATH` is a
+  symlink, so the sweep skipped its disk walk: files with no row and
+  `tmp/` leftovers are not cleaned up until it is a real folder)
 - `document_store_rejected` (document over its size cap; not persisted)
 - `document_deleted` (successful DELETE; the name is tombstoned so an open session
   cannot write it back)
@@ -198,6 +207,20 @@ reconnect.
   closed documents are hidden after the window but never deleted.
   `CLOSED_RETENTION_DAYS` sits in the shared `storageEnv`, so Next.js and the purge
   agree. See "Scheduled jobs" in `deploy-runbook.md`.
+  The same run then sweeps share images (only where shares have run): links a
+  share's stored document hasn't referenced for `ASSET_UNREFERENCED_GRACE_HOURS`
+  (24), then images that have had no link for that long (counted from the run
+  that first saw them unlinked), plus files in `assets/` with no row and
+  leftover uploads in `assets/tmp/`. Symlinks and unexpected entries are
+  skipped and counted (`skippedEntries`), and `assets/quarantine/` (evidence
+  kept by `share-admin`) is never touched; a busy delete is skipped
+  (`skippedDeletes`) and retried the next day. A dry run counts the same set.
+  A live share with no stored document yet keeps its links; once it is past
+  its expiry, it doesn't, even if nobody connected to end it. The sweep and
+  Hocus judge expiry with the same check and `SHARE_EXPIRY_DAYS` (30), so set
+  that only in the shared `storageEnv` (used by `editor-hocus` and
+  `editor-purge`), never on Hocus alone: otherwise the sweep could drop the
+  links of a share Hocus still serves, or keep an expired one's.
 - Rotate PM2 logs (`pm2-logrotate`, 14 days): abuse events contain IP addresses.
 
 ## Client IP Extraction Policy
