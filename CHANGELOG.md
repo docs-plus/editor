@@ -9,6 +9,17 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Menus follow the page's direction
+
+#### Fixed
+
+- **Right-to-left menus:** in a right-to-left page (or inside a
+  right-to-left block), menu submenus open to the left, ← opens them and
+  → closes them, and the menu itself reads right to left. Every menu built
+  on the shared dropdown gets it (⋯ › Appearance, Page width, Download;
+  Insert › Diagram; Remove a format; the bubble's Turn into).
+
+
 ### Submenu chevrons point where the submenu opens
 
 #### Fixed
