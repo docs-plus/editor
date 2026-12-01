@@ -16,12 +16,15 @@ since the previous tag.
 - **Back up to a folder…** (web library §6.3), Chromium only, behind
   `NEXT_PUBLIC_LIBRARY` (off): the storage card picks a folder with
   `showDirectoryPicker()`, and the library mirrors itself there in the
-  Export all layout (`library.json`, each changed document as `.tinydoc`
-  and `.md`, images once), on open, every 5 minutes and when the tab is
-  hidden, as the maintenance tab. The handle lives in the library's
-  `meta`; a lost grant shows **Reconnect** (and "Reconnect backups" on the
-  This browser chip); a folder holding another library's backups is
-  refused. A healthy folder turns the backup reminders off.
+  Export all layout on open, every 5 minutes and when the tab is hidden,
+  as the maintenance tab. A document is written when it changed or its
+  path moved (move, Trash, restore, folder rename), and its old files are
+  removed; images are written once; `library.json` goes last; a run with
+  nothing new writes nothing. The handle lives in the library's `meta`; a
+  lost grant shows **Reconnect** (and "Reconnect backups" on the This
+  browser chip); a folder holding another library's backups, or files
+  that aren't ours, is refused. A healthy folder turns the backup
+  reminders off.
 
 ### Web library backups UI: Export all and reminders (W7), dark
 

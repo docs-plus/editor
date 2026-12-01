@@ -538,10 +538,15 @@ Documents/<folder path>/<clean title>-<short id>.md        (front matter: tags, 
   - Writes `.tinydocy-backup.json { library_id }` in the folder.
   - If it finds another `library_id` (for example, a desktop backup folder or another browser): "This folder holds backups from another library. Choose an empty folder, or a folder used only by this browser."
 - *As built (W8, 2026-12-01), dark:* `lib/platform/web/library/backup-folder.ts` (lazy) and `components/library-web/backup-folder-ui.tsx`.
-  - **Where:** the storage card in the This browser popover (there is no web Settings › Storage yet). It offers **Back up to a folder…**, then shows "Backing up to the folder "Backups". Last backup at 14:02." with **Choose another folder…**. A lost grant shows **Reconnect**, and the chip says "Reconnect backups". A failing folder shows the §9 copy.
-  - **Writing:** the mirror is Export all's writer (`writeBackup` in `export-all.ts`) with a folder `ZipWriter`, so the layout is §6.1's exactly. `library.json` is rewritten each time. Documents are written only when changed since the last mirror (`meta.backup_folder.lastOkAt`). An image already in `assets/` is skipped. The first mirror is a full backup, so it records `last_full_export_at`.
-  - **When:** on open (idle), every 5 minutes, and when the tab is hidden, as the maintenance tab. A connected, allowed folder whose last mirror worked makes reminders moot (`folderHealthy`).
-  - **Not yet (cut-first scope):** files of a renamed, moved or deleted document stay behind (`library.json` lists only current files, so an import ignores them); there is no Disconnect.
+  - **Where:** the storage card in the This browser popover (there is no web Settings › Storage yet). It offers **Back up to a folder…**, then shows "Backing up to the folder "Backups". Last backup at 14:02." with **Choose another folder…**. A lost grant shows **Reconnect**, and the chip says "Reconnect backups". A failing folder shows the §9 copy. The picker and `requestPermission` start first thing in the click.
+  - **Conflict guard:** besides another library's marker, a folder without our marker that has any visible file in it is refused ("This folder already has files in it…"), since a desktop backup folder writes no marker. Hidden files such as `.DS_Store` don't count.
+  - **Writing:** the §6.1 layout, through the Export all helpers (`documentBytes`, `backupJson`). The record in `meta.backup_folder` keeps the files each document was last written to:
+    - A document is written when it changed since the last mirror or its path changed (a move, Trash, restore or folder rename changes the path without changing the document). Its old files, which the record says this library wrote, are then removed.
+    - An image is written only when its file is missing.
+    - `library.json` goes last, so the folder never lists a file that isn't there.
+    - A run with no changed document, no new image and the same `library.json` (hashed without `exported_at`) writes nothing.
+  - **When:** on open (idle), every 5 minutes, and when the tab is hidden, as the maintenance tab. Choosing a folder saves under the same lock, and a mirror saves its record only while the folder is still the chosen one (`isSameEntry`). A connected, allowed folder whose last mirror worked makes reminders moot (`folderHealthy`).
+  - **Not yet (cut-first scope):** files of a document deleted for good stay in the folder; there is no Disconnect, so the only ways to stop backups are choosing another folder or deleting the library.
 
 ### 6.4 Import
 
