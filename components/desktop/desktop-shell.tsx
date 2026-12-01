@@ -51,6 +51,7 @@ import { ShortcutSheetLoader } from "@/components/shortcut-sheet/shortcut-sheet-
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { announce } from "@/lib/announce";
+import { authorIdFor } from "@/lib/comments/author-id";
 import { emitUiIntent } from "@/lib/editor-actions/ui-intents";
 import { FileTextIcon, FlaskConicalIcon } from "@/lib/icons";
 import {
@@ -99,6 +100,7 @@ import type { OpenLinkDialog as OpenLinkDialogType } from "./share/open-link-dia
 import { ShareControl } from "./share/share-control";
 import { useDocComments } from "./share/use-doc-comments";
 import { useLiveShare } from "./share/use-live-share";
+import type { CommentsNow } from "./version-history";
 import {
   installSettingsKey,
   installWheelTextSize,
@@ -1140,7 +1142,7 @@ export function DesktopShell(props: DesktopShellProps) {
             docId={historyDialog.docId}
             title={historyDialog.title}
             beforeSave={() => session.flush()}
-            commentsNow={(docId) => commentsNow(session, docId)}
+            commentsNow={(docId) => commentsNow(session, bridge, docId)}
             onClose={() => setHistoryDialog(null)}
             onRestore={(version, json, comments) => {
               const { docId, title } = historyDialog;
@@ -1179,14 +1181,20 @@ export function DesktopShell(props: DesktopShellProps) {
 
 /**
  * The document's comments as they are now, for Version History's "Also
- * bring back deleted comments" (C8): read from this window's open copy
- * (opened briefly if it isn't on screen), or null when it can't be.
+ * bring back deleted comments" (C8), and who is asking: this device's
+ * author id, whether it manages every thread (the sharer, or a Local
+ * document's owner) and whether the document is a live share. Read from
+ * this window's open copy (opened briefly if it isn't on screen), or null
+ * when it can't be.
  */
 async function commentsNow(
   session: DocSession,
+  bridge: TinydocyBridge | undefined,
   docId: string,
-): Promise<Map<string, unknown> | null> {
+): Promise<CommentsNow | null> {
+  if (!bridge) return null;
   const handle = session.open(docId);
+  let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     const ready = await new Promise<boolean>((resolve) => {
       const check = () => {
@@ -1200,17 +1208,27 @@ async function commentsNow(
       const off = handle.subscribe(() => {
         if (check()) off();
       });
-      setTimeout(() => {
+      timer = setTimeout(() => {
         off();
         resolve(false);
       }, 10_000);
     });
     if (!ready) return null;
+    // The window holds it now, so main answers its lineage and share.
+    const identity = await bridge.invoke("doc.lineage", { docId });
+    if (!identity.ok) return null;
+    const { share } = identity.value;
     const { doc } = handle;
-    return doc.share.has("comments")
-      ? new Map(doc.getMap("comments").entries())
-      : new Map();
+    return {
+      comments: doc.share.has("comments")
+        ? new Map(doc.getMap("comments").entries())
+        : new Map(),
+      myId: await authorIdFor(identity.value.lineage),
+      manageAll: share === null || share.owner,
+      live: share !== null,
+    };
   } finally {
+    if (timer) clearTimeout(timer);
     handle.release();
   }
 }

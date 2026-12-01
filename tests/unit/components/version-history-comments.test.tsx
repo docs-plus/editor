@@ -59,7 +59,10 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-async function render(withComment: boolean) {
+async function render(
+  withComment: boolean,
+  who: { myId?: string; manageAll?: boolean } = {},
+) {
   const versions: DocVersions = {
     list: async () => [version],
     read: async () => versionState(withComment),
@@ -75,7 +78,12 @@ async function render(withComment: boolean) {
         title: "Plan",
         onClose: () => {},
         onRestore: (_v, _json, comments) => restored.push(comments),
-        commentsNow: async () => new Map(),
+        commentsNow: async () => ({
+          comments: new Map(),
+          myId: who.myId ?? author.id,
+          manageAll: who.manageAll ?? false,
+          live: false,
+        }),
       }),
     );
   });
@@ -108,6 +116,19 @@ describe("Version History: bring back deleted comments", () => {
     expect([...(restored[0]?.keys() ?? [])].sort()).toEqual(
       [`m:${TID}:${TID}`, `t:${TID}`].sort(),
     );
+  });
+
+  it("leaves out someone else's thread unless you manage all (§7.4)", async () => {
+    await render(true, { myId: "Z".repeat(22) });
+    expect(option()).toBeUndefined();
+    expect(document.body.textContent).toContain(
+      "1 deleted comment thread by others won't come back: only the sharer can restore others' comments.",
+    );
+    act(() => root?.unmount());
+    root = null;
+    document.body.innerHTML = "";
+    await render(true, { myId: "Z".repeat(22), manageAll: true });
+    expect(option()?.textContent).toBe("Also bring back deleted comments (1)");
   });
 
   it("isn't offered when nothing is missing", async () => {

@@ -245,7 +245,9 @@ export async function restoreVersion(
   // The same content adds no undo step: there is nothing to undo, and
   // Undo would remove the person's own last edit (#216 review).
   if (manager && manager.undoStack.length === before) {
-    announce(`“${name}” already matches that version.`, { done: true });
+    const same = `“${name}” already matches that version.`;
+    // Why the comments didn't come back still matters (#372 review).
+    announce(commentsNote ? `${same} ${commentsNote}` : same, { done: true });
     return true;
   }
   // Undo reverts the restore only while it is still the last step.

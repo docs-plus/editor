@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 
 import {
+  BRING_BACK_COPY,
   restoredMessage,
   restoreVersion,
   waitForEditor,
@@ -238,6 +239,31 @@ describe("Restore This Version", () => {
     expect(notice?.text).toBe("“Q4 plan” already matches that version.");
     expect(notice?.action).toBeUndefined();
     expect(editor.calls).not.toContain("undo");
+  });
+
+  it("already matching text still says why comments didn't come back (#372 review)", async () => {
+    const editor = mountEditor("doc-a", {
+      undoStack: [{ mine: "last edit" }],
+      addsStep: false,
+    });
+    // The pane doesn't allow comments (no `data-can-comment="true"`).
+    (editor as unknown as { view: { dom: Element } }).view = {
+      dom: document.querySelector(
+        '[data-document-id="doc-a"] .ProseMirror',
+      ) as Element,
+    };
+    await restoreVersion({
+      docId: "doc-a",
+      title: "Q4 plan",
+      date: iso(today),
+      json,
+      comments: new Map([["t:x", {}]]),
+      open: async () => "opened",
+      waitMs: 50,
+    });
+    expect(getNotice()?.text).toBe(
+      `“Q4 plan” already matches that version. ${BRING_BACK_COPY.notAllowed}`,
+    );
   });
 
   it("Undo after a restore that added a step reverts it", async () => {

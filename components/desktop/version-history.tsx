@@ -36,10 +36,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { MAX_VERSION_LABEL } from "@/desktop/shared/limits";
 import {
+  type BringBackPlan,
   deletedCommentCount,
   type KeyedMap,
   missingComments,
+  planBringBack,
 } from "@/lib/comments/bring-back";
+import { SERVER_RATES } from "@/lib/comments/limits";
 import { yDocToJSON } from "@/lib/headless/headless-schema";
 import type { DocVersion, DocVersions } from "@/lib/platform/doc-versions";
 
@@ -64,7 +67,24 @@ export const VERSION_COPY = {
     "Couldn't keep the current version, so nothing was restored. Try again.",
   /** Comments design §11.10 "Restore with comments". */
   bringBack: (count: number) => `Also bring back deleted comments (${count})`,
+  /** §7.4: a thread by someone else comes back only for the sharer. */
+  bringBackOthers: (count: number) =>
+    `${count === 1 ? "1 deleted comment thread" : `${count} deleted comment threads`} by others won't come back: only the sharer can restore others' comments.`,
+  /** A live share takes the server's per-minute numbers at a time. */
+  bringBackRate: (count: number) =>
+    `A live document takes ${SERVER_RATES.threads} threads and ${SERVER_RATES.messages} comments at a time, so the ${count === 1 ? "oldest thread stays" : `${count} oldest threads stay`} deleted. Restore again to bring back more.`,
 } as const;
+
+/** The document's comments now, and who is asking (for the plan). */
+export interface CommentsNow {
+  comments: KeyedMap;
+  /** This device's author id in the document. */
+  myId: string;
+  /** The sharer, or the owner of a Local document. */
+  manageAll: boolean;
+  /** A live share: the server's rates apply. */
+  live: boolean;
+}
 
 /** A version's comments root, read without creating one. */
 function versionComments(doc: Y.Doc): KeyedMap {
@@ -102,17 +122,6 @@ export function versionWhen(createdAt: number, today = new Date()): string {
     minute: "2-digit",
   });
   return `${dayLabel(day, today)}, ${time}`;
-}
-
-/** A version's state as the editor's JSON. */
-export function versionJSON(state: Uint8Array): JSONContent {
-  const doc = new Y.Doc();
-  try {
-    Y.applyUpdate(doc, state);
-    return yDocToJSON(doc);
-  } finally {
-    doc.destroy();
-  }
 }
 
 function Preview({ json }: { json: JSONContent | null }) {
@@ -160,7 +169,7 @@ export function VersionHistoryDialog({
    * The document's comments now, for "Also bring back deleted comments"
    * (C8); null when they can't be read (the option then stays hidden).
    */
-  commentsNow?: (docId: string) => Promise<KeyedMap | null>;
+  commentsNow?: (docId: string) => Promise<CommentsNow | null>;
   /** Saves the open document's edits before a version is taken. */
   beforeSave?: () => Promise<void>;
 }) {
@@ -170,8 +179,8 @@ export function VersionHistoryDialog({
   const [preview, setPreview] = useState<{
     id: number;
     json: JSONContent | null;
-    /** Comment keys the version has and the document lacks now. */
-    missing: Map<string, unknown> | null;
+    /** What "Also bring back deleted comments" would bring back. */
+    plan: BringBackPlan | null;
   } | null>(null);
   const [bringBack, setBringBack] = useState(false);
   // A ref: the shell passes a new function each render.
@@ -210,7 +219,7 @@ export function VersionHistoryDialog({
       async (state) => {
         if (cancelled) return;
         let json: JSONContent | null = null;
-        let missing: Map<string, unknown> | null = null;
+        let plan: BringBackPlan | null = null;
         const doc = new Y.Doc();
         try {
           Y.applyUpdate(doc, state);
@@ -221,19 +230,23 @@ export function VersionHistoryDialog({
           }
           // Read once the version is: the document's comments now.
           const now = await commentsNowRef.current?.(docId);
-          if (now) missing = missingComments(versionComments(doc), now);
+          if (now)
+            plan = planBringBack(
+              missingComments(versionComments(doc), now.comments),
+              now.comments,
+              now,
+            );
         } catch {
-          missing = null;
+          plan = null;
         } finally {
           doc.destroy();
         }
         if (cancelled) return;
         setBringBack(false);
-        setPreview({ id: current.id, json, missing });
+        setPreview({ id: current.id, json, plan });
       },
       () => {
-        if (!cancelled)
-          setPreview({ id: current.id, json: null, missing: null });
+        if (!cancelled) setPreview({ id: current.id, json: null, plan: null });
       },
     );
     return () => {
@@ -272,7 +285,8 @@ export function VersionHistoryDialog({
 
   const shown =
     preview && current && preview.id === current.id ? preview : null;
-  const deleted = shown?.missing ? deletedCommentCount(shown.missing) : 0;
+  const plan = shown?.plan ?? null;
+  const deleted = plan ? deletedCommentCount(plan.keys) : 0;
   return (
     <Dialog
       open
@@ -374,6 +388,16 @@ export function VersionHistoryDialog({
             {VERSION_COPY.bringBack(deleted)}
           </label>
         ) : null}
+        {plan && plan.others > 0 ? (
+          <p className="lib-muted">
+            {VERSION_COPY.bringBackOthers(plan.others)}
+          </p>
+        ) : null}
+        {plan && deleted > 0 && plan.overRate > 0 ? (
+          <p className="lib-muted">
+            {VERSION_COPY.bringBackRate(plan.overRate)}
+          </p>
+        ) : null}
         <p className="lib-muted dk-snap-note">{VERSION_COPY.note}</p>
         <DialogFooter className="lib-dialog-footer dk-version-footer">
           <Button
@@ -395,7 +419,7 @@ export function VersionHistoryDialog({
               onRestore(
                 current,
                 shown.json,
-                bringBack && deleted > 0 ? (shown.missing ?? null) : null,
+                bringBack && deleted > 0 && plan ? plan.keys : null,
               );
             }}
           >
