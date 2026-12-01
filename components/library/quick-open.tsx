@@ -135,6 +135,16 @@ export function Highlighted({
   return <>{parts}</>;
 }
 
+/**
+ * The query's words: the operator being typed narrows nothing until it is
+ * picked or ended. Its own parse, so `pending` (passed on to the
+ * suggestions) never feeds the results' memo.
+ */
+function typedWords(query: string): string {
+  const pending = pendingOperator(query);
+  return pending ? query.slice(0, pending.start) : query;
+}
+
 export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
   const { snapshot, actions, index, phone } = useLibrary();
   const [query, setQuery] = useState("");
@@ -143,8 +153,7 @@ export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
   const [spoken, setSpoken] = useState("");
   const statusId = useId();
   const pending = pendingOperator(query);
-  // The operator being typed narrows nothing until it is picked or ended.
-  const words = pending ? query.slice(0, pending.start) : query;
+  const words = typedWords(query);
   // Chips go to the compiler as they are, never re-parsed from text: a
   // tag `5" screws` or a folder "A/B" stays whole.
   const results = useMemo(
