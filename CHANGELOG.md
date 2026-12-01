@@ -15,8 +15,9 @@ since the previous tag.
 
 - **Single-document exports drop document links** (search-linking §4.7):
   Markdown export (desktop Export as Markdown, backups' renderer and web
-  Download, which share `prepareForMarkdown`) keeps a `tinydocy:` link's
-  text and drops the link; web links are unchanged.
+  Download, which share `prepareForMarkdown`) makes a `here#` link
+  `#slug` of its heading and keeps any other `tinydocy:` link's text,
+  dropping the link; web links are unchanged.
 - **Export all's link rewrite** (`lib/links/export-links.ts`, for P2.9b's
   Export all and W7): document links become relative paths to the exported
   files with GitHub-style heading slugs (`-1`, `-2` for duplicates),
@@ -32,8 +33,8 @@ since the previous tag.
   Y.Doc as a forward edit outside undo. Lands dark: IM1's import report,
   which offers the action, doesn't exist yet.
 
-Editor chunk group: +1 B (the Download chunk's hash; ledger raised by
-1 B).
+Editor chunk group: −1 B (the Download chunk's hash changed; no editor
+code).
 
 **Deploy:** none.
 
