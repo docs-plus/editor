@@ -27,6 +27,8 @@ export function docxFixture(
     link?: string;
     comments?: boolean;
     extra?: Record<string, Uint8Array>;
+    /** More body XML, after the fixture's own paragraphs. */
+    body?: string;
   } = {},
 ): Uint8Array {
   const link = options.link ?? "https://example.com/spec";
@@ -38,6 +40,7 @@ export function docxFixture(
     '<w:p><w:hyperlink r:id="rIdLink"><w:r><w:t>the link</w:t></w:r></w:hyperlink></w:p>',
     "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc></w:tr></w:tbl>",
     '<w:p><w:r><w:drawing><wp:inline><wp:extent cx="9525" cy="9525"/><wp:docPr id="1" name="pic"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="pic.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/></pic:blipFill><pic:spPr/></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>',
+    options.body ?? "",
   ].join("");
   const rels = [
     '<Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/pic.png"/>',

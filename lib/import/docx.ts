@@ -1,17 +1,19 @@
 /**
  * Word `.docx` import (IM3; onboarding design §4.4), in the import worker.
  *
- * 1. **The archive is checked first** by the hostile zip reader
- *    (`lib/archive/zip.ts`) with Word limits: entries, declared and actual
- *    sizes, the inflate ratio, overlapping entries, CRCs. mammoth unzips
- *    with JSZip, which has no such limits, so it only ever sees an archive
- *    that already inflated within them.
+ * 1. **The archive is read by the hostile zip reader** (`lib/archive/zip.ts`)
+ *    with Word limits: entries, declared and actual sizes, the inflate
+ *    ratio, overlapping entries, CRCs. mammoth (JSZip inside, no limits,
+ *    looser parsing) then reads a stored zip **rebuilt from those checked
+ *    entries**, never the file.
  * 2. **mammoth** (1.13, loaded on first use: its own chunk, never in the
  *    editor or main bundle) maps Word's semantic styles to HTML.
  *    `externalFileAccess` stays off (its default; a test pins it), so a
  *    linked image or file is never read.
  * 3. Its HTML is **never parsed here**: it goes to the renderer as one
- *    fragment, through the sanitiser and the schema parse like any HTML.
+ *    fragment (at most {@link MAX_DOCX_HTML_CHARS}), through the sanitiser
+ *    and the schema parse like any HTML. Images travel beside it as bytes,
+ *    for the image pipeline.
  *    Footnotes and endnotes become a superscript number and a **Notes**
  *    section; the first heading is the title.
  * 4. Comments are never imported (mammoth's default); when the file has
@@ -21,12 +23,14 @@
  * slow is reported as "took too long to convert".
  */
 import type { JSONContent } from "@tiptap/core";
+import { zipSync } from "fflate";
 
 import { readZipEntries, ZipError, type ZipLimits } from "@/lib/archive/zip";
 import { cleanText } from "@/lib/clean-text";
 
 import type { DraftResult } from "./convert-document";
 import { htmlPlaceholder } from "./html-handoff";
+import { randomToken } from "./random-token";
 
 /**
  * A `.docx` is a few dozen entries; its text is XML, its weight images.
@@ -40,17 +44,40 @@ export const DOCX_ZIP_LIMITS: ZipLimits = {
   ratioFloorBytes: 1024 * 1024,
 };
 
+/**
+ * The HTML mammoth may hand to the renderer, in UTF-16 code units. It
+ * crosses to the window's thread for the sanitiser, the schema parse and
+ * Yjs, so it is capped like Markdown's source (1 MiB) with room for the
+ * markup HTML adds around the same text; images never count, they travel
+ * as bytes beside it.
+ */
+export const MAX_DOCX_HTML_CHARS = 2 * 1024 * 1024;
+
+/** The parts of a `.docx` mammoth reads; nothing else is rebuilt for it. */
+const MAMMOTH_PARTS = /^(\[Content_Types\]\.xml|_rels\/[^/]+\.rels|word\/.+)$/;
+
 /** Word's own style names for the title (Title) and headings. */
 const STYLE_MAP = [
   "p[style-name='Title'] => h1:fresh",
   "p[style-name='Subtitle'] => p:fresh",
 ];
 
+type MammothImage = { read(): Promise<ArrayBuffer | Uint8Array> };
+
 type Mammoth = {
   convertToHtml(
     input: { arrayBuffer: ArrayBuffer; buffer?: Uint8Array },
-    options: { styleMap: string[]; externalFileAccess?: boolean },
+    options: {
+      styleMap: string[];
+      externalFileAccess?: boolean;
+      convertImage?: unknown;
+    },
   ): Promise<{ value: string }>;
+  images: {
+    imgElement(
+      convert: (image: MammothImage) => Promise<{ src: string }>,
+    ): unknown;
+  };
 };
 
 let mammoth: Promise<Mammoth> | null = null;
@@ -124,11 +151,18 @@ export async function docxDraft(
 ): Promise<DraftResult> {
   let comments = 0;
   let hasDocument = false;
+  // What the pre-check inflated and checked (sizes, CRCs, limits). mammoth
+  // reads a stored zip rebuilt from these, never the file itself: JSZip
+  // parses archives more loosely than our reader (the last end record
+  // anywhere, a directory read while signatures match, no CRC checks), so
+  // a crafted file could show it entries the pre-check never saw.
+  const parts: Record<string, Uint8Array> = {};
   try {
     for await (const entry of readZipEntries(bytes, DOCX_ZIP_LIMITS)) {
       if (entry.path === "word/document.xml") hasDocument = true;
       if (entry.path === "word/comments.xml")
         comments = countComments(entry.data);
+      if (MAMMOTH_PARTS.test(entry.path)) parts[entry.path] = entry.data;
     }
   } catch (error) {
     const code = error instanceof ZipError ? error.code : "corrupt";
@@ -143,21 +177,33 @@ export async function docxDraft(
   if (!hasDocument) return { ok: false, failure: "corrupt" };
 
   let html: string;
+  // Images leave as bytes, never as data URLs in the HTML: each `<img>`
+  // names its index under a prefix no source can guess.
+  const images: Uint8Array[] = [];
+  const imagePrefix = `tinydocy-word-image-${randomToken()}/`;
   try {
     const converter = await loadMammoth();
-    const buffer = bytes.buffer.slice(
-      bytes.byteOffset,
-      bytes.byteOffset + bytes.byteLength,
-    ) as ArrayBuffer;
+    const rebuilt = zipSync(parts, { level: 0 });
+    const buffer = rebuilt.buffer as ArrayBuffer;
     const result = await converter.convertToHtml(
       // `arrayBuffer` for the browser build, `buffer` for Node's (tests).
-      { arrayBuffer: buffer, buffer: new Uint8Array(buffer) },
-      { styleMap: STYLE_MAP, externalFileAccess: false },
+      { arrayBuffer: buffer, buffer: rebuilt },
+      {
+        styleMap: STYLE_MAP,
+        externalFileAccess: false,
+        convertImage: converter.images.imgElement(async (image) => {
+          const data = await image.read();
+          images.push(data instanceof Uint8Array ? data : new Uint8Array(data));
+          return { src: `${imagePrefix}${images.length - 1}` };
+        }),
+      },
     );
     html = result.value;
   } catch {
     return { ok: false, failure: "corrupt" };
   }
+  if (html.length > MAX_DOCX_HTML_CHARS)
+    return { ok: false, failure: "too_large" };
 
   // The first heading is the title, as for Markdown's leading H1.
   let title = fileStem(name);
@@ -195,6 +241,8 @@ export async function docxDraft(
       lineage: null,
       savedAt: null,
       html: html.trim() ? [html] : [],
+      images,
+      imagePrefix,
       notes: {
         noteLinks: 0,
         noteLinkExample: null,
