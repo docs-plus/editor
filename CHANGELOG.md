@@ -39,6 +39,19 @@ since the previous tag.
   stop, Cancel), the fork channel's holder check, the fork rule and the
   offline-edit tracker.
 
+#### Fixed
+
+- **Desktop:** a live document now stores the updates it receives from
+  the server (the IPC guard refused the `remote` origin, so a reopened
+  document lost them); main accepts `remote` only for a document with a
+  share.
+- **Desktop:** only Trash and Delete wait for the sharing prompts; other
+  library calls queue in the order they arrive again, so a reloaded
+  page's `doc.open` never overtakes an earlier call.
+- **Tests:** the live-share attachment tests use the real Hocus
+  provider in a single-process run, the consent page is in the desktop
+  route allowlist, and no test writes an HKDF label inline.
+
 **Deploy:** none (desktop only, off by default).
 
 ### P4.4b desktop sync driver and the titlebar share controls
