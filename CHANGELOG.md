@@ -9,6 +9,18 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Markdown paste: closing parentheses after a URL
+
+#### Fixed
+
+- **Markdown paste:** marked trims closing parentheses after a URL one
+  per pass over the whole URL, so a URL followed by 15,000 `)` took
+  55 ms to parse in Chromium, on the main thread when the paste also had
+  inline HTML. The linear URL trim (`extensions/markdown-linear`) now
+  treats `)` like the other trailing punctuation and keeps a `(…)` group
+  whole, as marked does: 0.3 ms. Editor chunk +50 B gz (ledger line
+  recorded).
+
 ### Web library: the My documents UI (W5)
 
 #### Added

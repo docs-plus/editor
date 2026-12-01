@@ -249,8 +249,12 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   5,722 + 1,638 = 7,360.
  * - canMapDecorations refuses whole top-level block deletes: +3 B
  *   (398,646 → 398,649 B on #310, clean builds).
+ * - URL parenthesis trim (`fix/markdown-paste-url-parens`): +50 B, the
+ *   linear URL trim in `extensions/markdown-linear` counting `)` and
+ *   keeping a `(…)` group whole (+20,484 → +20,534 B on
+ *   `fix/markdown-paste-blank-lines` at 216e16d, clean A/B builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 12_305;
+export const EDITOR_CHUNK_LEDGER_BYTES = 12_355;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
