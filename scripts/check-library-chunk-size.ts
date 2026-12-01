@@ -34,8 +34,13 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   menus, as desktop loads them), `IdbDocumentIndex`, the This browser
  *   chip; clean builds with the library on 21,144 → 96,082 B. Follow-up: lazy-load Move to…
  *   and the tag dialogs (shared with desktop).
+ * - W11 wiring: +4,335 B. `IdbBlobStore` and the reference recount
+ *   (`withPendingRefs`, `recountStoredStates`), which run at every open;
+ *   the editor's images host loads lazily with the editor's media kit, so
+ *   the sidebar never waits for editor code (clean builds with the library
+ *   on: 96,082 → 100,417 B).
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 74_938;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 79_273;
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
 
