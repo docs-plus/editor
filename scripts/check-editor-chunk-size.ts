@@ -198,8 +198,10 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   is +141 B (399,537 → 399,678 B), spent with P4.10's line when comments
  *   turn on; a `require` of the icon barrel there kept every icon
  *   (+6,136 B), so never `require` it.
+ * - LD1 heading sizes (HeadingScale on the editor root, exceptions only):
+ *   +275 B (398,371 → 398,646 B on main at f3f33b1, clean builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 9_453;
+export const EDITOR_CHUNK_LEDGER_BYTES = 9_728;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
