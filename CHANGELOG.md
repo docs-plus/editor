@@ -9,6 +9,19 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Presence on phones (M26)
+
+#### Added
+
+- **Phones (dark, with presence):** below 768 px the avatar row collapses
+  to one avatar and a count ("+2"), a 44 px target that opens the People
+  list as a bottom sheet: "Names aren't verified.", you first, and 44 px
+  Go to buttons; Go to closes the sheet and scrolls to that person's
+  caret. Wider windows keep the row and popover. The toolbar still never
+  subscribes to presence.
+
+**Deploy:** none (presence stays off: `NEXT_PUBLIC_PRESENCE` is unset).
+
 ### Comments on phones and tablets (M26)
 
 #### Added
