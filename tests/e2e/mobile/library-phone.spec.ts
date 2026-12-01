@@ -231,4 +231,98 @@ test.describe("library on a phone (M21)", () => {
     ].map((t) => `${t.name} ${t.width}×${t.height}`);
     expect(small).toEqual([]);
   });
+
+  test("a Back gesture closes the Rename sheet for good", async ({ page }) => {
+    await openLibrary(page);
+    await newDocument(page, "First");
+    await back(page);
+    await newDocument(page, "Second");
+    await page.getByRole("button", { name: "Second, Rename" }).click();
+    await expect(sheet(page)).toBeVisible();
+    // Android's Back gesture: a popstate under the open sheet.
+    await page.evaluate(() => history.back());
+    await expect(home(page)).toBeVisible();
+    await expect(sheet(page)).toHaveCount(0);
+    // Neither the next document nor the same one again brings it back.
+    await page
+      .getByRole("region", { name: "Library" })
+      .getByRole("button", { name: /^First/ })
+      .click();
+    await expect(headerTitle(page)).toHaveText("First");
+    await expect(sheet(page)).toHaveCount(0);
+    await back(page);
+    await page.evaluate(() => history.forward());
+    await expect(headerTitle(page)).toHaveText("First");
+    await expect(sheet(page)).toHaveCount(0);
+  });
+
+  test("the phone's arrows point the reading way under ar-XB", async ({
+    page,
+  }) => {
+    const response = await page.goto("/library?lang=ar-XB");
+    expect(response?.status()).toBe(200);
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.dir))
+      .toBe("rtl");
+    await newDocument(page, "RTL");
+    const flipped = (selector: string) =>
+      page
+        .locator(selector)
+        .first()
+        .evaluate((el) => getComputedStyle(el).transform);
+    // ‹ Back points right in a right-to-left interface.
+    expect(await flipped(".lwp-bar .lwp-flip")).toBe(
+      "matrix(-1, 0, 0, 1, 0, 0)",
+    );
+    await back(page);
+    await page.getByRole("button", { name: "Show sidebar" }).click();
+    const drawer = page.getByRole("navigation", { name: "My documents" });
+    await drawer.getByRole("button", { name: "New Folder" }).click();
+    await page.keyboard.type("Folder");
+    await page.keyboard.press("Enter");
+    await drawer.getByRole("button", { name: "Hide sidebar" }).click();
+    // A folder's drill-in chevron too.
+    expect(await flipped(".lwp-chevron")).toBe("matrix(-1, 0, 0, 1, 0, 0)");
+  });
+
+  test("every phone sheet keeps 44 px targets (§5.3)", async ({ page }) => {
+    await openLibrary(page);
+    await newDocument(page, "Sheets");
+    const label = (t: { name: string; width: number; height: number }) =>
+      `${t.name} ${t.width}×${t.height}`;
+    const auditSheet = async () =>
+      expect(
+        (await smallTargets(page, '[data-slot="sheet-content"]')).map(label),
+      ).toEqual([]);
+    // Rename, from the title.
+    await page.getByRole("button", { name: "Sheets, Rename" }).click();
+    await expect(sheet(page)).toBeVisible();
+    await auditSheet();
+    await page.keyboard.press("Escape");
+    await expect(sheet(page)).toHaveCount(0);
+    await back(page);
+    // Move to…, from a row's ⋯.
+    await page
+      .getByRole("region", { name: "Library" })
+      .getByRole("button", { name: "More for Sheets" })
+      .click();
+    await sheet(page).getByRole("button", { name: "Move to…" }).click();
+    await expect(sheet(page)).toHaveAttribute("data-phone-sheet", "bottom");
+    await auditSheet();
+    await page.keyboard.press("Escape");
+    await expect(sheet(page)).toHaveCount(0);
+    // Quick Open.
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(sheet(page)).toHaveAttribute("data-phone-sheet", "full");
+    await auditSheet();
+    await page.keyboard.press("Escape");
+    await expect(sheet(page)).toHaveCount(0);
+    // The storage card.
+    await page
+      .getByRole("button", { name: /^Stored in this browser/ })
+      .first()
+      .click();
+    await expect(sheet(page)).toBeVisible();
+    await auditSheet();
+  });
 });
