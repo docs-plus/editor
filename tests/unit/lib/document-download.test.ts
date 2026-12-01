@@ -8,6 +8,7 @@ import { buildDocumentEditorExtensions } from "@/components/document-editor/docu
 import { createStoreImages } from "@/components/document-editor/store-images";
 import { readZipEntries } from "@/lib/archive/zip";
 import {
+  documentCopy,
   documentFile,
   documentFileWithImages,
   downloadedMessage,
@@ -359,6 +360,34 @@ describe("Download with images (P2.10+)", () => {
     expect(downloadedMessage("Trip.md", 2)).toBe(
       "Downloaded “Trip.md”. 2 images couldn't be found and aren't in the copy.",
     );
+  });
+
+  it("Send a copy's HTML inlines each stored image; a missing one keeps its ref (M24)", async () => {
+    const { editor: target, png, gone } = await libraryEditor();
+    const made = await documentCopy(target, "html");
+    if (!made || !("file" in made)) throw new Error("no file");
+    expect(made.file.name).toBe("Trip.html");
+    expect(made.missing).toBe(1);
+    const page = await made.file.blob.text();
+    const inlined = `data:image/png;base64,${Buffer.from(png).toString("base64")}`;
+    expect(page).toContain(inlined);
+    expect(page).toContain(`asset:sha256-${gone}`);
+    expect(page).not.toContain("<script");
+  });
+
+  it("Send a copy's .tinydoc and Markdown are Download's own files (M24)", async () => {
+    const { editor: target, png } = await libraryEditor();
+    const tinydoc = await documentCopy(target, "tinydoc");
+    if (!tinydoc || !("file" in tinydoc)) throw new Error("no file");
+    const decoded = decodeTinydoc(await bytesOf(tinydoc.file.blob));
+    expect(decoded.ok && decoded.file.header.assets.length).toBe(1);
+    const md = await documentCopy(target, "md");
+    if (!md || !("file" in md)) throw new Error("no file");
+    expect(md.file.name).toBe("Trip.zip");
+    expect(png.byteLength).toBeGreaterThan(0);
+    // The sandbox, with no store: the plain files, at once.
+    const plain = await documentCopy(openEditor(), "md");
+    expect(plain && "file" in plain && plain.file.name).toBe("Title.md");
   });
 
   it("the sandbox (no store) downloads at once, with no assets", async () => {

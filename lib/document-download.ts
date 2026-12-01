@@ -10,6 +10,7 @@ import { DOC_SCHEMA } from "@/lib/doc-migrations";
 import { liveMarkdown } from "@/lib/download/live-markdown";
 import {
   exportImageFileName,
+  imageDataUrl,
   imageFolderName,
   relativeImageLink,
 } from "@/lib/export/export-images";
@@ -292,8 +293,67 @@ export async function documentFileWithImages(
   };
 }
 
+/** What Send a copy can make (phones and tablets §3.5, M24). */
+export type CopyKind = DownloadKind | "html";
+
+/**
+ * The open document as a page that opens anywhere (P2.8+'s HTML export,
+ * `documentToHtml`), each stored image inlined as a data URL, which the
+ * page's own policy allows. Measured against the Download cap first; an
+ * image the store no longer has keeps its `asset:` ref and counts as
+ * missing.
+ */
+async function htmlFileWithImages(
+  editor: Editor,
+  refs: readonly string[],
+  scope: AssetScope | null,
+): Promise<ImagesDownload> {
+  const title = documentTitle(editor.state.doc);
+  const links = new Map<string, string>();
+  let missing = 0;
+  if (scope && refs.length > 0) {
+    const bytes = await measureImages(refs, scope);
+    if (bytes > MAX_DOWNLOAD_BYTES)
+      return { tooLarge: { bytes, limit: MAX_DOWNLOAD_BYTES } };
+    for (const hexId of refs) {
+      const image = await readImage(scope, hexId);
+      if (image)
+        links.set(hexId, imageDataUrl(image.bytes, image.mime as AssetMime));
+      else missing += 1;
+    }
+  }
+  const { documentToHtml } = await import("@/lib/export/html-export");
+  const doc = links.size > 0 ? withImageLinks(editor, links) : editor.state.doc;
+  const page = documentToHtml(doc.toJSON() as JSONContent, title);
+  return {
+    file: {
+      name: fileName(title, { extension: "html" }),
+      blob: new Blob([page], { type: "text/html" }),
+    },
+    missing,
+  };
+}
+
+/**
+ * The open document as `kind`, with its stored images where it has any:
+ * the one path Download and Send a copy share (M24). Null when the file
+ * can't be made; `tooLarge` past {@link MAX_DOWNLOAD_BYTES}.
+ */
+export async function documentCopy(
+  editor: Editor,
+  kind: CopyKind,
+): Promise<ImagesDownload | null> {
+  const scope = assetScope(editor);
+  const refs = scope ? imageRefs(editor) : [];
+  if (kind === "html") return htmlFileWithImages(editor, refs, scope);
+  if (scope && refs.length > 0)
+    return documentFileWithImages(editor, kind, refs, scope);
+  const file = documentFile(editor, kind);
+  return file ? { file, missing: 0 } : null;
+}
+
 /** Saves `file` through the browser's own download. */
-function save(file: DocumentFile): void {
+export function saveDocumentFile(file: DocumentFile): void {
   const url = URL.createObjectURL(file.blob);
   const link = document.createElement("a");
   link.href = url;
@@ -347,7 +407,7 @@ export function tooLargeMessage(title: string, size: TooLarge): string {
 }
 
 function saved(file: DocumentFile, missing: number): void {
-  save(file);
+  saveDocumentFile(file);
   announce(downloadedMessage(file.name, missing), { done: true });
 }
 
