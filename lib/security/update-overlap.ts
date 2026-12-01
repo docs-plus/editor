@@ -23,7 +23,9 @@ import * as Y from "yjs";
  * back as deleted content. So an overlap is allowed when both sides place
  * every shared clock the same way, and for pending structs (which Yjs may
  * still integrate either way) also hold the same content there, deleted
- * content matching anything.
+ * content matching anything. A refusal closes with `schema_rejected`, which
+ * stops the client's sync until it reloads (`STOP_SYNC_CLOSE_REASONS`), so
+ * the rule must never refuse an honest re-send it can let through.
  */
 
 type Raw = Y.Item | Y.GC;
@@ -129,6 +131,33 @@ function pendingByClient(document: Y.Doc): Map<number, Raw[]> | null {
   return byClient;
 }
 
+/** The ids an item references, as encoded. */
+const referencedIds = (item: Y.Item): Y.ID[] =>
+  [item.origin, item.rightOrigin, item.parent].filter(
+    (id): id is Y.ID => id instanceof Y.ID,
+  );
+
+/** Every id `item` references is below its client's state on the server. */
+const referencesHeld = (item: Y.Item, document: Y.Doc) =>
+  referencedIds(item).every(
+    (id) => id.clock < Y.getState(document.store, id.client),
+  );
+
+/**
+ * Whether Yjs collects `item` whole on arrival: its origin, right origin
+ * or parent item is a collected struct on the server (`getMissing` then
+ * drops its parent, and it integrates as GC).
+ */
+function anchoredOnCollected(item: Y.Item, document: Y.Doc): boolean {
+  return referencedIds(item).some((id) => {
+    try {
+      return Y.getItem(document.store, id) instanceof Y.GC;
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** Whether `incoming` agrees with the server's integrated structs. */
 function agreesWithIntegrated(
   incoming: Y.Item,
@@ -148,12 +177,22 @@ function agreesWithIntegrated(
     const server = structs[index];
     if (server.id.clock >= shared) break;
     const at = Math.max(clock, server.id.clock);
-    // Collected: no anchor to compare. Even a full repeat counts: one
-    // that waits on a missing id holds its client's later structs pending
-    // live, while `mergeUpdates` drops it as covered and fresh clients
-    // integrate them. Honest clients overlap integrated clocks only in a
-    // race with their own sync step 2, so this costs one reconnect.
-    if (!(server instanceof Y.Item)) return false;
+    // Collected: no anchor to compare. An honest re-send lands here when
+    // the server collected what the client sent before (its sync step 2
+    // racing a delete, or a restart that lost updates). It passes when
+    // every id it references is held, so Yjs never holds it pending, and
+    // either it repeats held clocks only (Yjs skips it) or its own anchor
+    // is collected too (Yjs collects it whole). Anything else would wait
+    // pending while `mergeUpdates` drops the covered part for fresh
+    // clients, or integrate its remainder next to a collected struct.
+    if (!(server instanceof Y.Item)) {
+      if (
+        referencesHeld(incoming, document) &&
+        (end <= state || anchoredOnCollected(incoming, document))
+      )
+        continue;
+      return false;
+    }
     if (
       !sameAnchor(
         anchorAt(incoming, at, encodedParent(incoming)),
@@ -173,6 +212,10 @@ function agreesWithPending(incoming: Raw, pending: readonly Raw[]): boolean {
     const from = Math.max(clock, held.id.clock);
     const to = Math.min(end, held.id.clock + held.length);
     if (from >= to) continue;
+    // Collected against pending: refused, even from an honest client (a
+    // restart that lost updates, then one client re-sends a run another
+    // collected), since letting it through breaks what fresh clients see.
+    // `schema_rejected` stops that client's sync until it reloads.
     if (incoming instanceof Y.GC || held instanceof Y.GC) {
       if (incoming instanceof Y.GC && held instanceof Y.GC) continue;
       return false;
