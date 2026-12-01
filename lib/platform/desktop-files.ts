@@ -40,7 +40,9 @@ export interface DesktopFiles {
    * made first when it has none yet. `no_file`: main showed the "no backup
    * file yet" sheet; `gone`: no such document.
    */
-  revealBackup?(docId: string): Promise<"shown" | "no_file" | "gone">;
+  revealBackup?(
+    docId: string,
+  ): Promise<"shown" | "no_file" | "failed" | "gone">;
   /** Import jobs from files opened with the app (Open With, argv); taken once. */
   takeOffered(): Promise<ImportJob[]>;
   /** Main has new offered jobs. */

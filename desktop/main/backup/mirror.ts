@@ -41,6 +41,7 @@ import {
   emptyManifest,
   type MirrorEntry,
   type MirrorManifest,
+  moveRefsToDeleted,
   parseManifest,
   serializeManifest,
 } from "./manifest";
@@ -116,6 +117,17 @@ export type MirrorOptions = {
    */
   partial?: boolean;
   /**
+   * Documents written even when the manifest says their files are current
+   * (Show in Finder found them missing: deleted by hand, or a failed write).
+   */
+  rewrite?: readonly string[];
+  /**
+   * Move, hold or purge nothing (a restore is reading files from the
+   * folder): documents are still written, and gone ones are looked at again
+   * next pass.
+   */
+  holdMoves?: boolean;
+  /**
    * Stems a restore just brought back into this library: their files move
    * to `Deleted/` (the restored documents are written under new stems).
    */
@@ -127,6 +139,8 @@ export const ASSETS_GC_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Held documents move to `Deleted/` after this many stable passes. */
 export const HELD_RELEASE_PASSES = 3;
+/** …and only once they have been held this long. */
+export const HELD_RELEASE_MS = 24 * 60 * 60 * 1000;
 
 export type MirrorResult =
   | {
@@ -261,8 +275,10 @@ export async function runMirror(
     sweep = true,
     requireManifest = false,
     releaseHeld = false,
+    holdMoves = false,
     adopt = [],
     partial = false,
+    rewrite = [],
   }: MirrorOptions = {},
 ): Promise<MirrorResult> {
   const { fs } = deps;
@@ -340,7 +356,8 @@ export async function runMirror(
         entry &&
         entry.modifiedAt === doc.modifiedAt &&
         entry.stem === stem &&
-        entry.md !== false
+        entry.md !== false &&
+        !rewrite.includes(id)
       )
         continue;
       if (!force && deps.now() - doc.modifiedAt < MIRROR_SETTLE_MS) {
@@ -395,10 +412,15 @@ export async function runMirror(
         failed += 1;
         continue;
       }
-      for (const [hex, name] of wroteFiles.wrote)
-        if (!manifest.otherAssets.has(hex)) manifest.assets.set(hex, name);
-      manifest.refs.set(stem, wroteFiles.refs);
-      if (entry && entry.stem !== stem) manifest.refs.delete(entry.stem);
+      if (manifest.imageTracking) {
+        for (const [hex, name] of wroteFiles.wrote)
+          if (!manifest.otherAssets.has(hex)) manifest.assets.set(hex, name);
+        // Until a failed `.md` is written again, keep what the old one
+        // linked as well: never fewer links than files.
+        const before =
+          rendered.markdown === null ? (manifest.docRefs.get(id) ?? []) : [];
+        manifest.docRefs.set(id, [...new Set([...before, ...wroteFiles.refs])]);
+      }
       if (entry && entry.stem !== stem)
         try {
           await removeOldStem(fs, folder, entry.stem, stem);
@@ -436,13 +458,22 @@ export async function runMirror(
         else if (entry.held === undefined) {
           if (braked) {
             entry.held = 1;
+            entry.heldSince = deps.now();
             unsaved += 1;
           } else toMove.push([id, entry]);
         } else if (live.size > 0 && !braked) {
-          // Stable: nothing more went missing this pass.
+          // Stable: nothing more went missing this pass. Released only
+          // after a few such passes *and* a day, so Back up now pressed
+          // three times can't release them; sooner is Settings' button.
           entry.held += 1;
           unsaved += 1;
-          if (entry.held > HELD_RELEASE_PASSES) toMove.push([id, entry]);
+          const since = entry.heldSince ?? deps.now();
+          entry.heldSince = since;
+          if (
+            entry.held > HELD_RELEASE_PASSES &&
+            deps.now() - since >= HELD_RELEASE_MS
+          )
+            toMove.push([id, entry]);
         }
       }
       for (const [id, entry] of toMove) {
@@ -455,6 +486,7 @@ export async function runMirror(
         }
         manifest.docs.delete(id);
         manifest.deleted.set(entry.stem, deps.now());
+        moveRefsToDeleted(manifest, id, entry.stem);
         moved += 1;
         unsaved += 1;
       }
@@ -471,20 +503,28 @@ export async function runMirror(
           continue;
         }
         manifest.deleted.delete(stem);
-        manifest.refs.delete(stem);
+        manifest.deletedRefs.delete(stem);
         unsaved += 1;
       }
       // Weekly: image files this library wrote that no current, held or
       // `Deleted/` copy links to any more (image store §5.4).
+      // Never after a pass that failed a file: what it links may not be on
+      // record yet. (A failed `.md` keeps its old links on record too.)
       if (
+        manifest.imageTracking &&
         failed === 0 &&
         (manifest.gcAt === null ||
           deps.now() - manifest.gcAt >= ASSETS_GC_INTERVAL_MS)
       ) {
         const linked = new Set<string>();
-        for (const refs of manifest.refs.values())
+        for (const refs of [
+          ...manifest.docRefs.values(),
+          ...manifest.deletedRefs.values(),
+        ])
           for (const hex of refs) linked.add(hex);
         const assetsDir = childPath(folder, BACKUP_ASSETS_DIR);
+        // A link where `assets/` should be: delete nothing through it.
+        await assertNotLink(fs, assetsDir);
         for (const [hex, name] of manifest.assets) {
           if (linked.has(hex) || manifest.otherAssets.has(hex)) continue;
           try {

@@ -537,6 +537,8 @@ function start(): void {
         if (!testHooks?.externalOpenLogOnly) shell.showItemInFolder(found.path);
         return "shown";
       }
+      // No file, but the folder is fine (one file failed): a plain pill.
+      if (!found.problem) return "failed";
       // UX §5.6 "Backups failing": a sheet over the window.
       const window = windows.get(windowId);
       const options: Electron.MessageBoxOptions = {

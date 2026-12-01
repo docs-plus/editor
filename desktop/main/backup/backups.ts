@@ -15,6 +15,7 @@
  *   itself is never affected (architecture §5.4 "Backup failures").
  */
 
+import { realpathSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 
 import type { RenderedMarkdown } from "../../backup-thread/protocol";
@@ -96,6 +97,11 @@ export type DocBackup = {
   title: string | null;
   /** The document isn't in the library. */
   gone: boolean;
+  /**
+   * Why there is no file when the folder itself is failing (the §5.6
+   * "Backups failing" sheet); null when it isn't (one file failed: a pill).
+   */
+  problem: BackupProblem | null;
 };
 
 const defaultTimer = (ms: number, run: () => void) => {
@@ -103,6 +109,15 @@ const defaultTimer = (ms: number, run: () => void) => {
   timer.unref?.();
   return () => clearTimeout(timer);
 };
+
+/** A folder's real path (links resolved), or its resolved path when it can't be. */
+function realOf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
 
 export function createBackups(deps: BackupsDeps) {
   const setTimer = deps.setTimer ?? defaultTimer;
@@ -118,6 +133,8 @@ export function createBackups(deps: BackupsDeps) {
   let heldBack = 0;
   /** Settings asked to move the held documents' files to `Deleted/`. */
   let releaseRequested = false;
+  /** Restores reading from the folder now: passes move nothing meanwhile. */
+  let movesPaused = 0;
   /** Stems in the folder a restore just brought back (adopted next pass). */
   const adoptRequested = new Set<string>();
   /** Tells main when backups start or stop failing (app health, plan §5.5). */
@@ -207,8 +224,9 @@ export function createBackups(deps: BackupsDeps) {
           force,
           sweep: !swept.has(folder),
           requireManifest: !isDefault && deps.readyFolder() === folder,
-          releaseHeld: release,
-          adopt,
+          releaseHeld: release && movesPaused === 0,
+          holdMoves: movesPaused > 0,
+          adopt: movesPaused > 0 ? [] : adopt,
         },
       );
       swept.add(folder);
@@ -223,7 +241,8 @@ export function createBackups(deps: BackupsDeps) {
       result.markdownFailed > 0
     )
       dirty = true;
-    if (!result.ok && mine === generation) {
+    // Not done (failed, or held back for a restore): asked again next pass.
+    if ((!result.ok || movesPaused > 0) && mine === generation) {
       releaseRequested ||= release;
       for (const stem of adopt) adoptRequested.add(stem);
     }
@@ -304,7 +323,13 @@ export function createBackups(deps: BackupsDeps) {
      */
     async mirrorDoc(docId: string): Promise<DocBackup> {
       while (running) await running.catch(() => undefined);
-      let answer: DocBackup = { path: null, title: null, gone: false };
+      const mine = generation;
+      let answer: DocBackup = {
+        path: null,
+        title: null,
+        gone: false,
+        problem: null,
+      };
       const op = (async (): Promise<MirrorResult> => {
         const folder = deps.folder();
         const libraryId = deps.libraryId();
@@ -313,30 +338,38 @@ export function createBackups(deps: BackupsDeps) {
         const id = docId.toLowerCase();
         const doc = (await docs()).find((entry) => entry.id === id);
         if (!doc) {
-          answer = { path: null, title: null, gone: true };
+          answer = { ...answer, gone: true };
           return { ok: false, problem: "unavailable" } as const;
         }
         answer = {
+          ...answer,
           path: await fileOf(folder, id),
           title: doc.title,
-          gone: false,
         };
         if (answer.path) return { ok: false, problem: "unavailable" } as const;
         if (deps.isDefaultFolder()) await deps.fs.mkdir(folder);
         const result = await runMirror(
           folder,
           [doc],
-          mirrorDeps(libraryId, () => stopped),
+          // Like a pass: quitting or a new folder stops it.
+          mirrorDeps(libraryId, () => stopped || mine !== generation),
           {
             force: true,
             partial: true,
             sweep: false,
+            // Its files are missing although the manifest lists them
+            // (deleted by hand, or a write that failed): write them again.
+            rewrite: [id],
             requireManifest:
               !deps.isDefaultFolder() && deps.readyFolder() === folder,
           },
         );
-        if (!result.ok) setProblem(result.problem);
-        answer = { ...answer, path: await fileOf(folder, id) };
+        if (!result.ok && mine === generation) setProblem(result.problem);
+        answer = {
+          ...answer,
+          path: await fileOf(folder, id),
+          problem: result.ok ? null : result.problem,
+        };
         return result;
       })();
       running = op.finally(() => {
@@ -344,6 +377,20 @@ export function createBackups(deps: BackupsDeps) {
       });
       await running.catch(() => undefined);
       return answer;
+    },
+
+    /**
+     * Runs `work` (a restore reading backup files) with no file moved,
+     * released or purged by a pass meanwhile, so a file it hasn't read yet
+     * can't move to `Deleted/` under it.
+     */
+    async withMovesPaused<T>(work: () => Promise<T>): Promise<T> {
+      movesPaused += 1;
+      try {
+        return await work();
+      } finally {
+        movesPaused -= 1;
+      }
     },
 
     /** Settings' "Move to Deleted": the held documents' files go now. */
@@ -361,7 +408,7 @@ export function createBackups(deps: BackupsDeps) {
       const folder = deps.folder();
       for (const path of paths) {
         const name = basename(path);
-        if (resolve(dirname(path)) !== resolve(folder)) continue;
+        if (realOf(dirname(path)) !== realOf(folder)) continue;
         if (!name.endsWith(".tinydoc")) continue;
         adoptRequested.add(name.slice(0, -".tinydoc".length));
       }

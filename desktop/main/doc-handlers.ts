@@ -106,7 +106,7 @@ export type DocHandlerDeps = {
   revealBackup?: (
     windowId: number,
     docId: string,
-  ) => Promise<"shown" | "no_file" | "gone">;
+  ) => Promise<"shown" | "no_file" | "failed" | "gone">;
   /** The backups' app health (`app.backupHealth`); absent: always fine. */
   backupHealth?: () => Promise<BackupHealth | null>;
   /** A document's content is being written (the backup folder's next pass looks). */

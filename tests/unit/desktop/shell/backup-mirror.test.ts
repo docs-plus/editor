@@ -36,6 +36,7 @@ import {
 } from "@/desktop/main/backup/manifest";
 import {
   ASSETS_GC_INTERVAL_MS,
+  HELD_RELEASE_MS,
   HELD_RELEASE_PASSES,
   MIRROR_SETTLE_MS,
   type MirrorDeps,
@@ -477,12 +478,18 @@ describe("runMirror", () => {
       heldBack: 12,
     });
     expect(files()).toEqual(before);
-    // Nothing more goes missing: released after a few stable passes,
-    // even with Back up now's force.
-    for (let pass = 0; pass < HELD_RELEASE_PASSES - 1; pass += 1)
+    // Back up now pressed many times at once releases nothing: it takes
+    // a few stable passes *and* a day (#238 recheck).
+    for (let pass = 0; pass < HELD_RELEASE_PASSES + 3; pass += 1)
       expect(
         await runMirror(backupDir, kept, mirrorDeps(), { force: true }),
       ).toMatchObject({ moved: 0, heldBack: 12 });
+    clock.advance(HELD_RELEASE_MS - 1);
+    expect(await runMirror(backupDir, kept, mirrorDeps())).toMatchObject({
+      moved: 0,
+      heldBack: 12,
+    });
+    clock.advance(1);
     expect(await runMirror(backupDir, kept, mirrorDeps())).toMatchObject({
       moved: 12,
       heldBack: 0,
@@ -873,6 +880,79 @@ describe("runMirror", () => {
     expect(assetFiles()).toEqual([`${c}.png`]);
   });
 
+  test("a document that comes back keeps its Deleted/ copy's images linked (#298 recheck)", async () => {
+    const [x, y] = ["d", "e"].map((ch) => ch.repeat(64));
+    let image = x;
+    const doc: MirrorDoc = {
+      id: DOC,
+      title: "Back",
+      createdAt: 0,
+      modifiedAt: 1,
+      tags: [],
+    };
+    const deps = mirrorDeps({
+      state: async () => state("Back"),
+      identity: async () => ({ lineage: DOC, schema: 0 }),
+      render: async () => ({
+        markdown: `![](asset:sha256-${image})`,
+        hexes: [image],
+      }),
+      readAsset: async () => ({
+        bytes: new Uint8Array([137, 80, 78, 71]),
+        mime: "image/png",
+      }),
+    });
+    const assetFiles = () => readdirSync(join(backupDir, "assets")).sort();
+    await runMirror(backupDir, [doc], deps, { force: true });
+    // Deleted forever: its copy (linking X) moves to Deleted/.
+    await runMirror(backupDir, [], deps, { releaseHeld: true });
+    // The same document comes back (a snapshot restore), now with Y, and
+    // its current copy has the same stem as the one in Deleted/.
+    image = y;
+    await runMirror(backupDir, [{ ...doc, modifiedAt: 2 }], deps, {
+      force: true,
+    });
+    clock.advance(ASSETS_GC_INTERVAL_MS);
+    await runMirror(backupDir, [{ ...doc, modifiedAt: 2 }], deps);
+    expect(assetFiles()).toEqual([`${x}.png`, `${y}.png`]);
+    // The Deleted/ copy is purged: X goes, Y (the current copy's) stays.
+    clock.advance(DELETED_RETENTION_MS);
+    await runMirror(backupDir, [{ ...doc, modifiedAt: 2 }], deps);
+    expect(assetFiles()).toEqual([`${y}.png`]);
+  });
+
+  test("a manifest is compact, and drops image tracking rather than outgrow the read cap (#298 recheck)", () => {
+    const manifest = parseManifest(null);
+    manifest.library = "lib-a";
+    const hex = (n: number) => n.toString(16).padStart(64, "0");
+    // 2,000 documents with 20 images each fit comfortably.
+    for (let i = 0; i < 2_000; i += 1) {
+      const id = `0f8fad5b-d9cb-469f-a165-${i.toString(16).padStart(12, "0")}`;
+      manifest.docs.set(id, {
+        stem: `Doc ${i}-${id.slice(0, 8)}`,
+        modifiedAt: i,
+      });
+      const refs = Array.from({ length: 20 }, (_, k) => hex(i * 20 + k));
+      manifest.docRefs.set(id, refs);
+      for (const ref of refs) manifest.assets.set(ref, `${ref}.png`);
+    }
+    const json = serializeManifest(manifest);
+    expect(json.length).toBeLessThan(MAX_MANIFEST_BYTES);
+    expect(json).not.toContain("\n ");
+    const back = parseManifest(json);
+    expect(back.docs.size).toBe(2_000);
+    expect(back.docRefs.size).toBe(2_000);
+    // Far more images than fit: tracking goes, the documents stay.
+    for (let i = 0; i < 60_000; i += 1)
+      manifest.assets.set(hex(1_000_000 + i), `${hex(1_000_000 + i)}.png`);
+    const big = serializeManifest(manifest);
+    expect(big.length).toBeLessThan(MAX_MANIFEST_BYTES);
+    const read = parseManifest(big);
+    expect(read.docs.size).toBe(2_000);
+    expect(read.imageTracking).toBe(false);
+    expect(read.assets.size).toBe(0);
+  });
+
   test("a new library never removes the images the old one wrote", async () => {
     const a = "a".repeat(64);
     const deps = mirrorDeps({
@@ -1043,6 +1123,7 @@ describe("createBackups", () => {
       path: join(backupDir, `${stem}.md`),
       title: "Fresh",
       gone: false,
+      problem: null,
     });
     expect(files()).toEqual([`${stem}.md`, `${stem}.tinydoc`]);
     // "Last backup" didn't move for a one-document pass.
@@ -1061,8 +1142,101 @@ describe("createBackups", () => {
       path: null,
       title: "Doc",
       gone: false,
+      problem: "missing",
     });
     expect((await backups.status()).problem).toBe("missing");
+  });
+
+  test("Show in Finder rewrites files deleted by hand; one file failing is not a folder problem (#297 review)", async () => {
+    const id = importDoc("Gone by hand");
+    const stem = mirrorStem("Gone by hand", id);
+    const backups = backupsFor(backupDir);
+    await backups.runNow();
+    rmSync(join(backupDir, `${stem}.md`));
+    rmSync(join(backupDir, `${stem}.tinydoc`));
+    // The manifest still lists them: they are written again.
+    expect(await backups.mirrorDoc(id)).toMatchObject({
+      path: join(backupDir, `${stem}.md`),
+      problem: null,
+    });
+    // Its write fails but the folder is fine: no path, and no problem.
+    rmSync(join(backupDir, `${stem}.md`));
+    rmSync(join(backupDir, `${stem}.tinydoc`));
+    const refusing = backupsFor(backupDir, false, {
+      ...nodeBackupFs,
+      writeAtomic: async (path, data) => {
+        if (path.includes(stem))
+          throw Object.assign(new Error("locked"), { code: "EPERM" });
+        return nodeBackupFs.writeAtomic(path, data);
+      },
+    });
+    expect(await refusing.mirrorDoc(id)).toMatchObject({
+      path: null,
+      problem: null,
+    });
+    expect((await refusing.status()).problem).toBeNull();
+  });
+
+  test("Show in Finder waits for a running pass, never beside it", async () => {
+    importDoc("A");
+    const id = importDoc("B");
+    let release: () => void = () => undefined;
+    let held = true;
+    const backups = createBackups({
+      call,
+      fs: nodeBackupFs,
+      render: async () => {
+        if (held)
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        return { markdown: "# md\n", hexes: [] };
+      },
+      stopRender: () => undefined,
+      folder: () => backupDir,
+      isDefaultFolder: () => false,
+      libraryId: () => "lib-a",
+      readyFolder: () => null,
+      markReady: () => undefined,
+      now: () => clock.now,
+      log: () => undefined,
+      setTimer: () => () => undefined,
+    });
+    const pass = backups.runNow();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    let revealed = false;
+    const shown = backups.mirrorDoc(id).then((found) => {
+      revealed = true;
+      return found;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(revealed).toBe(false);
+    held = false;
+    release();
+    await pass;
+    expect((await shown).path).toBe(
+      join(backupDir, `${mirrorStem("B", id)}.md`),
+    );
+  });
+
+  test("while a restore reads the folder, no pass moves or releases files (#245 recheck)", async () => {
+    const ids = ["A", "B", "C"].map((title) => importDoc(title));
+    const backups = backupsFor(backupDir);
+    await backups.runNow();
+    for (const id of ids) {
+      library.trashDoc(id);
+      library.purgeDoc(id);
+    }
+    expect(await backups.runNow()).toMatchObject({ heldBack: 3 });
+    const before = files();
+    await backups.withMovesPaused(async () => {
+      // Move to Deleted, or any pass, while restoring: nothing moves.
+      expect(await backups.releaseHeld()).toMatchObject({ moved: 0 });
+      expect(await backups.runNow()).toMatchObject({ moved: 0 });
+      expect(files()).toEqual(before);
+    });
+    // The request still stands: the next pass does it.
+    expect(await backups.runNow()).toMatchObject({ moved: 3, heldBack: 0 });
   });
 
   test("passes asked for while one runs coalesce into one more", async () => {

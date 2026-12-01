@@ -425,6 +425,10 @@ export function DesktopShell(props: DesktopShellProps) {
                   .then((outcome) => {
                     if (outcome === "gone")
                       announce("That document isn't in your library.");
+                    if (outcome === "failed")
+                      announce(
+                        "The backup file couldn't be made. TinyDocy tries again soon.",
+                      );
                   })
                   .catch(() => announce("The backup file couldn't be shown."))
                   .finally(() => window.clearTimeout(slow));
