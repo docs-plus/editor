@@ -358,9 +358,11 @@ test.describe("keyboard checklist (plan §5.6, UX §8.3)", () => {
       "In: work",
     ]);
     await expect(options).toHaveText([/^Q4 plan/]);
-    // Backspace at the start removes the last chip, then the next.
-    await page.keyboard.press("Backspace");
+    // The chip's button removes it, and focus returns to the field.
+    await chips.getByRole("button", { name: "Remove filter in:work" }).click();
+    await expect(field).toBeFocused();
     await expect(options).toHaveCount(2);
+    // Backspace at the start removes the last chip.
     await page.keyboard.press("Backspace");
     await expect(chips).toHaveCount(0);
 

@@ -1,11 +1,13 @@
 import { describe, expect, it } from "bun:test";
 
+import { operatorSuggestions } from "@/components/library/quick-open";
 import { searchDocuments } from "@/lib/library/quick-open-search";
 import type {
   DocumentEntry,
   FolderEntry,
   TagEntry,
 } from "@/lib/platform/document-index";
+import { parseQuery, type QueryOperator } from "@/lib/search/query";
 
 import { budget } from "../../../helpers/time-budget";
 
@@ -143,6 +145,58 @@ describe("searchDocuments: tags, operators and Trash (search-linking §3.3, §8)
 
   it("keeps the recent list for an empty query", () => {
     expect(found("")).toEqual(["plan"]);
+  });
+});
+
+describe("searchDocuments with chips (§3.6)", () => {
+  const library = {
+    items: [
+      doc("screws", "Hardware list", { tagIds: ["quote"], folderId: "ab" }),
+      doc("five", "Five", { tagIds: ["five"] }),
+    ],
+    folders: [
+      { id: "ab", name: "A/B tests", parentId: null, createdAt: 0 },
+      { id: "best", name: 'My "best" docs', parentId: null, createdAt: 0 },
+    ],
+    tags: [
+      { id: "quote", name: '5" screws', color: null },
+      { id: "five", name: "5", color: null },
+    ],
+  };
+  const withChips = (words: string, operators: QueryOperator[]) =>
+    searchDocuments(library, {
+      ...parseQuery(words),
+      operators: [...operators, ...parseQuery(words).operators],
+    }).map((result) => result.id);
+
+  it("keeps a chip's tag or folder name whole, quotes and slashes included", () => {
+    expect(withChips("", [{ kind: "tag", value: '5" screws' }])).toEqual([
+      "screws",
+    ]);
+    expect(withChips("", [{ kind: "in", segments: ["A/B tests"] }])).toEqual([
+      "screws",
+    ]);
+    expect(withChips("list", [{ kind: "tag", value: '5" screws' }])).toEqual([
+      "screws",
+    ]);
+  });
+
+  it("suggests folders as their names, never split on /", () => {
+    const [ab] = operatorSuggestions(library, {
+      kind: "in",
+      prefix: "a/b",
+      start: 0,
+    });
+    expect(ab).toEqual({
+      operator: { kind: "in", segments: ["A/B tests"] },
+      label: "A/B tests",
+    });
+    const [best] = operatorSuggestions(library, {
+      kind: "in",
+      prefix: "my",
+      start: 0,
+    });
+    expect(best.operator).toEqual({ kind: "in", segments: ['My "best" docs'] });
   });
 });
 

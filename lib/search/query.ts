@@ -21,7 +21,11 @@ import { normalizeSearchText } from "./normalize";
 
 export type QueryOperator =
   | { readonly kind: "tag"; readonly value: string }
-  | { readonly kind: "in"; readonly value: string }
+  /**
+   * The folder names on the path, as written: a chip picked from the
+   * folder list keeps a name with "/" or quotes whole.
+   */
+  | { readonly kind: "in"; readonly segments: readonly string[] }
   | { readonly kind: "trash" };
 
 export interface QueryToken {
@@ -43,12 +47,14 @@ export interface ParsedQuery {
 const OPERATOR_NAME = /^(tag|in):/i;
 const SPACE = /\s/u;
 
-/** Normalized, non-empty segments of an `in:` path ("Work/Q4"). */
+const normalizedName = (name: string) => normalizeSearchText(name).trim();
+
+/** The folder names of a typed `in:` path ("Work/Q4"), empty ones dropped. */
 export function folderSegments(value: string): string[] {
   return value
     .split("/")
-    .map((segment) => normalizeSearchText(segment).trim())
-    .filter((segment) => segment.length > 0);
+    .map((segment) => segment.trim())
+    .filter((segment) => normalizedName(segment).length > 0);
 }
 
 function toOperator(
@@ -64,7 +70,8 @@ function toOperator(
   if (!quoted && normalizeSearchText(value) === "trash") {
     return { kind: "trash" };
   }
-  return folderSegments(value).length > 0 ? { kind: "in", value } : null;
+  const segments = folderSegments(value);
+  return segments.length > 0 ? { kind: "in", segments } : null;
 }
 
 function wordEnd(input: string, from: number): number {
@@ -124,7 +131,8 @@ export function parseQuery(input: string): ParsedQuery {
 /** The operator as it is typed: `tag:finance`, `in:"Work/Q4"`, `in:trash`. */
 export function formatOperator(operator: QueryOperator): string {
   if (operator.kind === "trash") return "in:trash";
-  const { value } = operator;
+  const value =
+    operator.kind === "tag" ? operator.value : operator.segments.join("/");
   const quote =
     SPACE.test(value) ||
     (operator.kind === "in" && normalizeSearchText(value) === "trash");
@@ -159,9 +167,8 @@ export function compileQuery(input: string | ParsedQuery): CompiledQuery {
   let includeTrash = false;
   for (const operator of parsed.operators) {
     if (operator.kind === "trash") includeTrash = true;
-    else if (operator.kind === "tag")
-      tags.push(normalizeSearchText(operator.value).trim());
-    else folders.push(folderSegments(operator.value));
+    else if (operator.kind === "tag") tags.push(normalizedName(operator.value));
+    else folders.push(operator.segments.map(normalizedName));
   }
   return {
     terms: parsed.terms,
@@ -189,8 +196,8 @@ export function takeOperators(text: string): {
     if (!token.operator || token.end >= text.length) continue;
     operators.push(token.operator);
     rest += text.slice(at, token.start);
-    // Its space goes too, so "tag:a b" leaves "b".
-    at = token.end + 1;
+    // Its space goes too, so "tag:a b" leaves "b" (and 'tag:"a"b' keeps b).
+    at = token.end + (SPACE.test(text[token.end]) ? 1 : 0);
   }
   return operators.length === 0
     ? { operators, text }

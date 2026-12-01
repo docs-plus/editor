@@ -25,14 +25,14 @@ describe("parseQuery (search-linking §3.3)", () => {
       operators: [{ kind: "tag", value: "two words" }],
     });
     expect(parseQuery('in:Drafts in:"Work/Q4"').operators).toEqual([
-      { kind: "in", value: "Drafts" },
-      { kind: "in", value: "Work/Q4" },
+      { kind: "in", segments: ["Drafts"] },
+      { kind: "in", segments: ["Work", "Q4"] },
     ]);
     expect(parseQuery("in:trash").operators).toEqual([{ kind: "trash" }]);
     expect(parseQuery("IN:Trash").operators).toEqual([{ kind: "trash" }]);
     // Quoted, it is a folder named trash.
     expect(parseQuery('in:"trash"').operators).toEqual([
-      { kind: "in", value: "trash" },
+      { kind: "in", segments: ["trash"] },
     ]);
   });
 
@@ -84,11 +84,30 @@ describe("parseQuery (search-linking §3.3)", () => {
         operator,
       ]);
     }
-    expect(formatOperator({ kind: "in", value: "Work/Q4" })).toBe("in:Work/Q4");
+    expect(formatOperator({ kind: "in", segments: ["Work", "Q4"] })).toBe(
+      "in:Work/Q4",
+    );
   });
 });
 
 describe("compileQuery", () => {
+  it("takes operators as they are, for chips: quotes and slashes stay in a name", () => {
+    const query = compileQuery({
+      ...parseQuery("plan"),
+      operators: [
+        { kind: "tag", value: '5" screws' },
+        { kind: "in", segments: ['My "best" docs', "A/B"] },
+      ],
+    });
+    expect(query.terms).toEqual(["plan"]);
+    expect(query.accepts(['5" screws'], ['my "best" docs', "a/b"])).toBe(true);
+    // A typed in: path splits on "/"; a chip's segment never does.
+    expect(query.accepts(['5" screws'], ['my "best" docs', "a", "b"])).toBe(
+      false,
+    );
+    expect(query.accepts(["5"], ['my "best" docs', "a/b"])).toBe(false);
+  });
+
   it("needs every tag and every folder", () => {
     const query = compileQuery("tag:a tag:b in:work/q4 plan");
     expect(query.terms).toEqual(["plan"]);
@@ -168,7 +187,7 @@ describe("takeOperators and pendingOperator (chips, §3.6)", () => {
       text: "",
     });
     expect(takeOperators('q4 in:"Work/Q4" plan')).toEqual({
-      operators: [{ kind: "in", value: "Work/Q4" }],
+      operators: [{ kind: "in", segments: ["Work", "Q4"] }],
       text: "q4 plan",
     });
     // Still being typed: it stays.
@@ -177,6 +196,11 @@ describe("takeOperators and pendingOperator (chips, §3.6)", () => {
       text: "plan tag:fin",
     });
     expect(takeOperators("foo:bar ").operators).toEqual([]);
+    // A word right after a closing quote stays.
+    expect(takeOperators('tag:"a"b c')).toEqual({
+      operators: [{ kind: "tag", value: "a" }],
+      text: "b c",
+    });
   });
 
   it("finds the operator being typed at the end", () => {

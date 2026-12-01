@@ -10,7 +10,7 @@
  * what search looks at. Enter opens, ⌘Enter opens in a new tab, ⌥⌘Enter
  * (Shift+Enter off macOS) in a new window, Esc closes and returns focus.
  */
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import {
   Command,
@@ -94,7 +94,7 @@ export function operatorSuggestions(
   ).map((folder) => {
     const names = folderPath(folders, folder.id).map((entry) => entry.name);
     return {
-      operator: { kind: "in", value: names.join("/") },
+      operator: { kind: "in", segments: names },
       label: names.join(" › "),
     };
   });
@@ -109,7 +109,7 @@ function operatorLabel(operator: QueryOperator): string {
     ? "In Trash"
     : operator.kind === "tag"
       ? `Tag: ${operator.value}`
-      : `In: ${operator.value.split("/").join(" › ")}`;
+      : `In: ${operator.segments.join(" › ")}`;
 }
 
 /** `text` with `ranges` in <mark> (bold, never colour alone). */
@@ -142,14 +142,18 @@ export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
   const pending = pendingOperator(query);
   // The operator being typed narrows nothing until it is picked or ended.
   const words = pending ? query.slice(0, pending.start) : query;
-  const search = [...chips.map(formatOperator), words].join(" ");
-  const results = useMemo(
-    () => searchDocuments(snapshot, search),
-    [snapshot, search],
-  );
+  // Chips go to the compiler as they are, never re-parsed from text: a
+  // tag `5" screws` or a folder "A/B" stays whole.
+  const results = useMemo(() => {
+    const parsed = parseQuery(words);
+    return searchDocuments(snapshot, {
+      ...parsed,
+      operators: [...chips, ...parsed.operators],
+    });
+  }, [snapshot, chips, words]);
   // Tags and folders are few: no memo needed.
   const suggestions = pending ? operatorSuggestions(snapshot, pending) : [];
-  const trimmed = search.trim();
+  const searching = chips.length > 0 || words.trim() !== "";
   // Create only from words: a title is never "tag:finance".
   const createTitle =
     chips.length === 0 && parseQuery(words).operators.length === 0
@@ -159,7 +163,7 @@ export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (!trimmed) setSpoken("");
+      if (!searching) setSpoken("");
       else if (results.length === 0) setSpoken("No documents match.");
       else
         setSpoken(
@@ -167,7 +171,7 @@ export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
         );
     }, SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [results, trimmed]);
+  }, [results, searching]);
 
   const open = (id: string, target: ReturnType<typeof openTarget>) => {
     onClose(true);
@@ -197,8 +201,12 @@ export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
     } else if (selected) open(selected, target);
   };
 
-  const removeChip = (at: number) =>
+  const inputRef = useRef<HTMLInputElement>(null);
+  const removeChip = (at: number) => {
     setChips((current) => current.filter((_, k) => k !== at));
+    // The chip's button goes with it: focus returns to the field.
+    inputRef.current?.focus();
+  };
 
   const mac = isMac();
   return (
@@ -229,6 +237,7 @@ export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
           }}
         >
           <CommandInput
+            ref={inputRef}
             value={query}
             onValueChange={(next) => {
               const taken = takeOperators(next);
@@ -314,7 +323,7 @@ export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
                 <ResultPlace result={result} />
               </CommandItem>
             ))}
-            {trimmed && results.length === 0 && !pending ? (
+            {searching && results.length === 0 && !pending ? (
               <>
                 {createTitle ? (
                   <CommandItem
@@ -336,7 +345,7 @@ export function QuickOpen({ onClose }: { onClose: (opened: boolean) => void }) {
                 </p>
               </>
             ) : null}
-            {!trimmed && libraryEmpty ? (
+            {!searching && libraryEmpty ? (
               <p className="lib-qo-note">
                 No documents yet. Type a title to create one.
               </p>

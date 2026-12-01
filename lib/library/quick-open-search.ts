@@ -19,7 +19,7 @@ import {
   type NormalizedText,
   normalizeWithOffsets,
 } from "@/lib/search/normalize";
-import { compileQuery } from "@/lib/search/query";
+import { compileQuery, type ParsedQuery } from "@/lib/search/query";
 
 export type Range = [start: number, end: number];
 
@@ -87,7 +87,7 @@ function better<T extends { hit: TermHit }>(found: T | null, next: T): T {
 
 export function searchDocuments(
   library: QuickOpenLibrary,
-  query: string,
+  query: string | ParsedQuery,
   options: { limit?: number } = {},
 ): QuickOpenResult[] {
   const compiled = compileQuery(query);
