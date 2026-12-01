@@ -65,9 +65,18 @@ export function sweepLocalCopies(
 }
 
 /**
- * Deletes every offline copy on this device ("Delete offline data"),
- * including the images cached by shared-document pages (`/s/`, P4.3+).
+ * Deletes the offline copies on this device ("Delete offline copies"),
+ * including the images cached by shared-document pages (`/s/`, P4.3+),
+ * except `keep`: the documents this tab has open or holds unsynced edits
+ * for (`liveSessionNames()`), whose copy may be the only one of those
+ * edits. Documents open in other tabs write their copy again on their next
+ * save.
  */
-export async function clearOfflineData(): Promise<void> {
-  await Promise.all([getLocalDocStore()?.clear(), deleteShareAssetCache()]);
+export async function clearOfflineData(
+  keep: ReadonlySet<string>,
+): Promise<void> {
+  await Promise.all([
+    getLocalDocStore()?.clearExcept(keep),
+    deleteShareAssetCache(),
+  ]);
 }

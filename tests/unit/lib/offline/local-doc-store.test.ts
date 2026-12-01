@@ -75,6 +75,34 @@ describe("LocalDocStore", () => {
 });
 
 describe("bindLocalCopy", () => {
+  it("clearExcept keeps only this server's copies of kept documents", async () => {
+    const { store, backend } = makeStore();
+    for (const name of ["open", "unsynced", "closed"])
+      await store.save(name, Uint8Array.from([1]));
+    // A legacy copy of a kept document is kept too; another server's goes.
+    await backend.put({
+      key: legacyStoreKey("ws.example", "open"),
+      name: "open",
+      update: Uint8Array.from([2]),
+      updatedAt: 1_000_000,
+    });
+    await new LocalDocStore(backend, "other.host", () => 1_000_000).save(
+      "open",
+      Uint8Array.from([3]),
+    );
+    await store.clearExcept(new Set(["open", "unsynced"]));
+    expect((await backend.all()).map((doc) => doc.key).sort()).toEqual(
+      [
+        legacyStoreKey("ws.example", "open"),
+        storeKey("ws.example", "open"),
+        storeKey("ws.example", "unsynced"),
+      ].sort(),
+    );
+    // Nothing kept: everything goes.
+    await store.clearExcept(new Set());
+    expect(await backend.all()).toEqual([]);
+  });
+
   it("restores a saved copy before the network and saves later changes", async () => {
     const { store } = makeStore();
     const first = new Y.Doc();

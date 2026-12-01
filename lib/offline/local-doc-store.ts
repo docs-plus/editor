@@ -268,6 +268,24 @@ export class LocalDocStore {
   }
 
   /**
+   * "Delete offline copies": every copy except this server's copies of the
+   * documents in `keep` (open, or with edits not yet on the server; the
+   * same set `prune` never touches). Other servers' copies go too.
+   */
+  async clearExcept(keep: ReadonlySet<string>): Promise<void> {
+    if (keep.size === 0) return this.clear();
+    const prefixes = [
+      storeKey(this.serverHost, ""),
+      legacyStoreKey(this.serverHost, ""),
+    ];
+    for (const doc of await this.backend.all()) {
+      const ours = prefixes.some((prefix) => doc.key.startsWith(prefix));
+      if (ours && keep.has(doc.name)) continue;
+      await this.backend.delete(doc.key);
+    }
+  }
+
+  /**
    * Deletes expired and other-epoch copies, copies whose names `isWanted`
    * rejects, and the least recently saved documents beyond `maxDocs` (both
    * keys of a document count once and go together). Names in `keep` (open
