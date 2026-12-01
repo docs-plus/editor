@@ -9,6 +9,17 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Heading filter: ⌘⇧F on every keyboard layout, only in the editor
+
+#### Fixed
+
+- **⌘⇧F / Ctrl+Shift+F** (the heading filter) works on Persian, Arabic
+  and other non-Latin layouts: it matches the physical F key
+  (`event.code`) when the layout's letter is not Latin, as Find does. It
+  now belongs to the editor (`EditorActionShortcuts`, through the
+  `filter.toggle` UI intent) instead of a window listener, so it no
+  longer fires from the tab bar, dialogs or other text fields.
+
 ### Submenu chevrons point where the submenu opens
 
 #### Fixed

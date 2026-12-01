@@ -343,7 +343,6 @@ function DocumentEditorContent({
     documentId,
     playgroundRegenerateTrigger,
     serverSynced,
-    toggleFilterBar: headingFilter.toggleBar,
     generatePlaygroundContent,
     defaultContent: DEFAULT_EDITOR_CONTENT,
   });

@@ -17,7 +17,6 @@ interface UseDocumentEditorEffectsOptions {
   playgroundRegenerateTrigger?: number;
   /** The server has confirmed the document (seeding waits for it). */
   serverSynced: boolean;
-  toggleFilterBar: () => void;
   generatePlaygroundContent: () => JSONContent;
   defaultContent: JSONContent;
 }
@@ -28,16 +27,9 @@ export function useDocumentEditorEffects({
   documentId,
   playgroundRegenerateTrigger,
   serverSynced,
-  toggleFilterBar,
   generatePlaygroundContent,
   defaultContent,
 }: UseDocumentEditorEffectsOptions) {
-  const toggleFilterBarRef = useRef(toggleFilterBar);
-
-  useEffect(() => {
-    toggleFilterBarRef.current = toggleFilterBar;
-  }, [toggleFilterBar]);
-
   // Dev-only Playwright hooks. Production builds keep an empty effect (the
   // branch is constant-false), and make no chunk for the dynamic import.
   useEffect(() => {
@@ -119,19 +111,4 @@ export function useDocumentEditorEffects({
       void loadMarkdownPaste();
     });
   }, [serverSynced]);
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        event.shiftKey &&
-        event.key.toLowerCase() === "f"
-      ) {
-        event.preventDefault();
-        toggleFilterBarRef.current();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
 }

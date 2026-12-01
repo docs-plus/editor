@@ -2,7 +2,8 @@
  * Every advertised shortcut is bound, each advertised combo by one editor
  * extension (unless chained by design), and none of the tab bar's window
  * keys is also an editor key: ⌘⇧R once aligned right *and* regenerated the
- * Playground. Other window listeners (⌘⇧F, Alt+/) and non-advertised
+ * Playground. ⌘⇧F (a ProseMirror `handleKeyDown`, not a keymap entry), window
+ * listeners (Alt+/) and non-advertised
  * combos are not checked here; action-vs-action uniqueness lives in
  * `contract.test.ts`.
  */

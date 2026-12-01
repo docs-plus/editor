@@ -886,7 +886,7 @@ Each design doc holds the full rows: exit criteria, dependencies, cut order.
 | Languages (D26) | **L0**, **L1a** (`t()` core, ledger line 400 B), **L2a–c** extraction sweep (cuttable, D30), **U-L**, the document half of **L4**, and the P2.13 extras in v1. **L1b**, **L3**, **L5**–**L7** and the first **L8.x** languages in v1.1. | [languages design](2026-11-16-languages-rtl-design.md) §9 |
 | Search and links (D24, D25) | **SR1** metadata search (normalizer, operators, Quick Open and list filters; SR2–SR4 removed by D24) · **LK1**–**LK5** document links, with the links-only pass and `links` table for backlinks (LK3 `[[` cut first). About 17 agent-days, down from about 30. | [search-linking design](2026-11-16-search-linking-design.md) §10 |
 | Test and release (D31, D32) | **Q1**–**Q17** CI, fixtures, beta and release tasks (Q7 defines the `firefox` Playwright project once) | [test strategy](2026-11-16-test-release-strategy.md) §7.3 |
-| Keymap | One keymap module merging `APP_KEYMAP`, `matchShortcut` / `visualStep`, `formatKeyCombo` and `lib/shortcuts.ts` (which today only formats keys and binds nothing). Owner PR: **L3**. **Timing open:** L3 is v1.1 (D26), but the ⌘⇧F fix needs `matchShortcut` in v1. | UX spec §4.6, languages design §4.5 |
+| Keymap | One keymap module merging `APP_KEYMAP`, `matchShortcut` / `visualStep`, `formatKeyCombo` and `lib/shortcuts.ts` (which today only formats keys and binds nothing). Owner PR: **L3**. L3 is v1.1 (D26); the ⌘⇧F fix shipped in v1 without `matchShortcut` (UX spec §4.6). | UX spec §4.6, languages design §4.5 |
 
 **Added in v8** (each design holds the full rows):
 
