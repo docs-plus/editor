@@ -26,9 +26,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { announce } from "@/lib/announce";
-import { MAX_ARCHIVE_PATH_DEPTH, ZIP_IMPORT_LIMITS } from "@/lib/archive/zip";
 import { createImportConverter } from "@/lib/import/convert-client";
+import { prepareImportImage } from "@/lib/import/image-step";
 import { restoreVersion } from "@/lib/import/restore-version";
+import { htmlToBlocks } from "@/lib/import/sanitize-html";
+import {
+  collectDroppedFiles,
+  type DropEntry,
+  MAX_DROPPED_FILES,
+} from "@/lib/platform/web/library/dropped-files";
 import { IdbBlobStore } from "@/lib/platform/web/library/idb-blob-store";
 import {
   type ImportFile,
@@ -63,6 +69,7 @@ export const PROBLEM_TEXT: Record<ImportProblem["reason"], string> = {
   unreadable: "couldn't be read",
   unsafe_path: "has an unsafe name",
   missing_file: "missing from the backup",
+  too_many_files: `too many files (more than ${MAX_DROPPED_FILES.toLocaleString("en-US")})`,
 };
 
 /** Proposed copy (not in §6.4): owner to confirm. */
@@ -79,42 +86,16 @@ type Phase =
   | { kind: "summary"; report: ImportReport; details: boolean }
   | { kind: "match"; matches: LineageMatch[]; confirm: boolean };
 
-/** At most this many files are taken from a dropped folder tree. */
-const MAX_DROPPED_FILES = ZIP_IMPORT_LIMITS.maxEntries;
-
 /**
- * The files under dropped entries, with their paths relative to the
- * drop (`Backups/Documents/a.tinydoc`), as a picked folder gives them.
- * Bounded in count and depth; unreadable entries are skipped.
+ * The files under dropped entries (IM4's bounded walk), with their paths
+ * relative to the drop (`Backups/Documents/a.tinydoc`), as a picked folder
+ * gives them. `stopped`: past a bound, nothing was read and the import
+ * refuses the drop as too many files.
  */
-export async function filesOfEntries(
+export function filesOfEntries(
   entries: readonly FileSystemEntry[],
-): Promise<ImportFile[]> {
-  const out: ImportFile[] = [];
-  const walk = async (entry: FileSystemEntry, depth: number) => {
-    if (out.length >= MAX_DROPPED_FILES || depth > MAX_ARCHIVE_PATH_DEPTH)
-      return;
-    if (entry.isFile) {
-      const file = await new Promise<File | null>((resolve) =>
-        (entry as FileSystemFileEntry).file(resolve, () => resolve(null)),
-      );
-      if (file)
-        out.push({ path: entry.fullPath.replace(/^\/+/, ""), blob: file });
-      return;
-    }
-    if (!entry.isDirectory) return;
-    const reader = (entry as FileSystemDirectoryEntry).createReader();
-    for (;;) {
-      // `readEntries` hands out a batch at a time until it returns none.
-      const batch = await new Promise<FileSystemEntry[]>((resolve) =>
-        reader.readEntries(resolve, () => resolve([])),
-      );
-      if (batch.length === 0) return;
-      for (const child of batch) await walk(child, depth + 1);
-    }
-  };
-  for (const entry of entries) await walk(entry, 0);
-  return out;
+): Promise<{ files: ImportFile[]; stopped: boolean }> {
+  return collectDroppedFiles(entries as unknown as readonly DropEntry[]);
 }
 
 export function filesOf(list: FileList | readonly File[]): ImportFile[] {
@@ -214,8 +195,8 @@ export function ImportDialog({
   );
 
   const run = useCallback(
-    async (files: ImportFile[]) => {
-      if (files.length === 0 || controller.current) return;
+    async (files: ImportFile[], stopped = false) => {
+      if ((files.length === 0 && !stopped) || controller.current) return;
       const abort = new AbortController();
       controller.current = abort;
       setPhase({ kind: "running", imported: 0 });
@@ -227,6 +208,10 @@ export function ImportDialog({
           blobs: new IdbBlobStore({ library: db }),
           files,
           converter,
+          // The import engine's sanitiser and image step (IM4), as on desktop.
+          htmlToBlocks,
+          prepareImage: (bytes) => prepareImportImage(bytes),
+          stopped,
           signal: abort.signal,
           onProgress: (imported) => setPhase({ kind: "running", imported }),
         });
@@ -261,7 +246,9 @@ export function ImportDialog({
   useEffect(() => {
     if (initialFiles?.length) void run(initialFiles);
     else if (initialEntries?.length)
-      void filesOfEntries(initialEntries).then(run);
+      void filesOfEntries(initialEntries).then(({ files, stopped }) =>
+        run(files, stopped),
+      );
   }, [initialFiles, initialEntries, run]);
 
   const nextMatch = (matches: LineageMatch[]) => {

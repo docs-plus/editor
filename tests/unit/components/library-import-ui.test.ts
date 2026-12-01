@@ -9,8 +9,11 @@ import { filesOfEntries } from "@/components/library-web/import-dialog";
 
 type Fake = FileSystemEntry;
 
+const nameOf = (fullPath: string) => fullPath.split("/").pop() ?? "f";
+
 function file(fullPath: string, readable = true): Fake {
   return {
+    name: nameOf(fullPath),
     isFile: true,
     isDirectory: false,
     fullPath,
@@ -23,6 +26,7 @@ function file(fullPath: string, readable = true): Fake {
 
 function folder(fullPath: string, batches: Fake[][]): Fake {
   return {
+    name: nameOf(fullPath),
     isFile: false,
     isDirectory: true,
     fullPath,
@@ -44,11 +48,13 @@ describe("filesOfEntries", () => {
       ],
       [file("/Backups/Documents2.md"), file("/Backups/broken.md", false)],
     ]);
-    const files = await filesOfEntries([tree, file("/loose.md")]);
-    expect(files.map((f) => f.path)).toEqual([
-      "Backups/library.json",
+    const { files, stopped } = await filesOfEntries([tree, file("/loose.md")]);
+    expect(stopped).toBe(false);
+    // IM4's walk reads level by level: a folder's files after the level above.
+    expect(files.map((f) => f.path).sort()).toEqual([
       "Backups/Documents/a.tinydoc",
       "Backups/Documents2.md",
+      "Backups/library.json",
       "loose.md",
     ]);
   });

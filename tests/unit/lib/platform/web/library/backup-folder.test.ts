@@ -8,11 +8,14 @@
  */
 import { afterEach, describe, expect, it } from "bun:test";
 
+import type { JSONContent } from "@tiptap/core";
 import * as Y from "yjs";
 
 import { DOC_SCHEMA } from "@/lib/doc-migrations";
 import { jsonToYDoc } from "@/lib/headless/headless-schema";
 import type { Converter } from "@/lib/import/convert-client";
+import { convertDocumentAsync } from "@/lib/import/convert-document";
+import { encodeDraftJson } from "@/lib/import/encode-draft";
 import { convertImportFile } from "@/lib/import/single-file";
 import {
   BACKUP_FOLDER_META_KEY,
@@ -285,6 +288,23 @@ function listedFilesExist(folder: MemFolder, caseless = false): void {
   for (const doc of json.docs) expect(paths.has(key(doc.file))).toBe(true);
 }
 
+/**
+ * The import engine's dependencies (IM4). A restore with `library.json`
+ * never reaches the sanitiser or the image pipeline, so they stand in.
+ */
+const engineDeps = {
+  converter: {
+    convert: async (name: string, bytes: Uint8Array) =>
+      convertImportFile(name, bytes),
+    convertDocument: async (name: string, bytes: Uint8Array) =>
+      convertDocumentAsync(name, bytes),
+    encodeDocument: async (json: JSONContent, title: string) =>
+      encodeDraftJson(json, title),
+  } satisfies Pick<Converter, "convert" | "convertDocument" | "encodeDocument">,
+  htmlToBlocks: () => [],
+  prepareImage: async () => "data:image/png;base64,iVBORw0KGgo=",
+};
+
 /** Imports every file of `folder` into an empty library: the doc ids back. */
 async function importFolder(
   folder: MemFolder,
@@ -298,14 +318,11 @@ async function importFolder(
       path: `Backups/${path}`,
       blob: new Blob([data as Uint8Array<ArrayBuffer>]),
     }));
-  const converter: Pick<Converter, "convert"> = {
-    convert: async (name, bytes) => convertImportFile(name, bytes),
-  };
   const report = await importIntoLibrary({
     library: fresh,
     blobs: new IdbBlobStore({ library: fresh, keyRange }),
     files,
-    converter,
+    ...engineDeps,
     now: () => clock,
   });
   const back = await readWebLibraryStores(fresh);
@@ -486,14 +503,11 @@ describe("mirroring", () => {
         path: `Backups/${path}`,
         blob: new Blob([data as Uint8Array<ArrayBuffer>]),
       }));
-    const converter: Pick<Converter, "convert"> = {
-      convert: async (name, bytes) => convertImportFile(name, bytes),
-    };
     const report = await importIntoLibrary({
       library: fresh,
       blobs: new IdbBlobStore({ library: fresh, keyRange: browser.keyRange }),
       files,
-      converter,
+      ...engineDeps,
       now: () => clock,
     });
     expect(report.failed).toEqual([]);

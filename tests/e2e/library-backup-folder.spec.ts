@@ -8,6 +8,8 @@
  */
 import { expect, type Page, test } from "@playwright/test";
 
+import { convertDocumentAsync } from "../../lib/import/convert-document";
+import { encodeDraftJson } from "../../lib/import/encode-draft";
 import { convertImportFile } from "../../lib/import/single-file";
 import { IdbBlobStore } from "../../lib/platform/web/library/idb-blob-store";
 import { importIntoLibrary } from "../../lib/platform/web/library/import-library";
@@ -291,7 +293,13 @@ test.describe("library backup folder", () => {
           })),
         converter: {
           convert: async (name, bytes) => convertImportFile(name, bytes),
+          convertDocument: (name, bytes) => convertDocumentAsync(name, bytes),
+          encodeDocument: async (json, title) => encodeDraftJson(json, title),
         },
+        // A backup with `library.json` never reaches the import engine's
+        // sanitiser or image step (IM4): stand-ins.
+        htmlToBlocks: () => [],
+        prepareImage: async () => "data:image/png;base64,iVBORw0KGgo=",
       });
       expect(report.failed).toEqual([]);
       const back = await readWebLibraryStores(fresh);
