@@ -15,6 +15,7 @@
  *   itself is never affected (architecture §5.4 "Backup failures").
  */
 
+import { realpathSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 
 import type { RenderedMarkdown } from "../../backup-thread/protocol";
@@ -90,6 +91,15 @@ const defaultTimer = (ms: number, run: () => void) => {
   timer.unref?.();
   return () => clearTimeout(timer);
 };
+
+/** A folder's real path (links resolved), or its resolved path when it can't be. */
+function realOf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
 
 export function createBackups(deps: BackupsDeps) {
   const setTimer = deps.setTimer ?? defaultTimer;
@@ -277,7 +287,7 @@ export function createBackups(deps: BackupsDeps) {
       const folder = deps.folder();
       for (const path of paths) {
         const name = basename(path);
-        if (resolve(dirname(path)) !== resolve(folder)) continue;
+        if (realOf(dirname(path)) !== realOf(folder)) continue;
         if (!name.endsWith(".tinydoc")) continue;
         adoptRequested.add(name.slice(0, -".tinydoc".length));
       }

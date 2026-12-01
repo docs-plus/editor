@@ -172,7 +172,7 @@ export function heldNote(held: number): string | null {
     held === 1
       ? "1 document is gone from the library, but its backup files were kept in place"
       : `${held} documents are gone from the library, but their backup files were kept in place`;
-  return `${files} because many went at once. TinyDocy moves them to Deleted after a few more backups if nothing else goes missing.`;
+  return `${files} because many went at once. TinyDocy moves them to Deleted after a day if nothing else goes missing.`;
 }
 
 const isBusy = (status: BackupStatus | null) =>

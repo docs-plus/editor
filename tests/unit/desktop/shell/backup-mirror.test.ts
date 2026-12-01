@@ -35,6 +35,7 @@ import {
   serializeManifest,
 } from "@/desktop/main/backup/manifest";
 import {
+  HELD_RELEASE_MS,
   HELD_RELEASE_PASSES,
   MIRROR_SETTLE_MS,
   type MirrorDeps,
@@ -476,12 +477,18 @@ describe("runMirror", () => {
       heldBack: 12,
     });
     expect(files()).toEqual(before);
-    // Nothing more goes missing: released after a few stable passes,
-    // even with Back up now's force.
-    for (let pass = 0; pass < HELD_RELEASE_PASSES - 1; pass += 1)
+    // Back up now pressed many times at once releases nothing: it takes
+    // a few stable passes *and* a day (#238 recheck).
+    for (let pass = 0; pass < HELD_RELEASE_PASSES + 3; pass += 1)
       expect(
         await runMirror(backupDir, kept, mirrorDeps(), { force: true }),
       ).toMatchObject({ moved: 0, heldBack: 12 });
+    clock.advance(HELD_RELEASE_MS - 1);
+    expect(await runMirror(backupDir, kept, mirrorDeps())).toMatchObject({
+      moved: 0,
+      heldBack: 12,
+    });
+    clock.advance(1);
     expect(await runMirror(backupDir, kept, mirrorDeps())).toMatchObject({
       moved: 12,
       heldBack: 0,
