@@ -191,14 +191,10 @@ test.describe("library backup folder", () => {
     await openLibrary(page);
     for (const title of ["Alpha", "Beta", "Gamma"])
       await newDocument(page, title);
+    await sidebar(page)
+      .getByRole("button", { name: "New Folder", exact: true })
+      .click();
     const folderName = page.getByRole("textbox", { name: "Folder name" });
-    // Under load a press can land before the tree is ready: retry it.
-    await expect(async () => {
-      await sidebar(page)
-        .getByRole("button", { name: "New Folder", exact: true })
-        .click();
-      await expect(folderName).toBeVisible({ timeout: 2_000 });
-    }).toPass({ timeout: 20_000 });
     await folderName.fill("Work");
     await folderName.press("Enter");
     await expect(row(page, "Work")).toBeVisible();
@@ -226,16 +222,24 @@ test.describe("library backup folder", () => {
     await page.keyboard.press("Delete");
     await expect(row(page, "Gamma")).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+z");
-    await expect(row(page, "Gamma")).toHaveCount(1);
+    // ⌘Z returns focus to the restored row once the restore is stored (as
+    // library-sidebar.spec asserts); renaming Work waits for that, or F2
+    // would land on Gamma.
+    await expect(row(page, "Gamma")).toBeFocused();
+    await row(page, "Work").focus();
+    await page.keyboard.press("F2");
     const rename = page.getByRole("textbox", { name: "Folder name" });
-    await expect(async () => {
-      await row(page, "Work").focus();
-      await page.keyboard.press("F2");
-      await expect(rename).toBeVisible({ timeout: 2_000 });
-    }).toPass({ timeout: 20_000 });
     await rename.fill("Projects");
     await rename.press("Enter");
     await expect(row(page, "Projects")).toBeVisible();
+    // Nothing was made by a stray press: no "New Folder", no other rename.
+    await expect(
+      page.getByRole("tree", { name: "Library" }).getByRole("treeitem", {
+        name: /^New Folder/,
+      }),
+    ).toHaveCount(0);
+    for (const title of ["Alpha", "Gamma"])
+      await expect(row(page, title)).toHaveCount(1);
 
     // Opening the library mirrors again.
     await page.reload();
