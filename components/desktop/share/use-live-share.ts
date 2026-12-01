@@ -13,10 +13,16 @@
  * - Cancel aborts the upload; if the commit already went through, it says
  *   so honestly instead of claiming nothing was published.
  * - The Hocus provider is `import()`ed only when a document goes live.
+ * - Images (P4.4d): a share uploads them first, with progress on the chip
+ *   (`share.assetProgress`); while live, every sync and every local edit
+ *   that adds an image (2 s later) reconciles them with the server, and a
+ *   joiner fetches what it lacks (`LiveAssets`, retried on
+ *   `asset_available`). A refusal leaves a notice, never an error.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
+import type { LiveAssets } from "@/lib/platform/desktop/live-assets";
 import type { LiveShareDeps } from "@/lib/platform/desktop/live-share";
 import type { DocSession } from "@/lib/platform/doc-session";
 import { LOCAL, type SyncState } from "@/lib/sync/doc-sync-state";
@@ -24,6 +30,12 @@ import type { SyncDriver } from "@/lib/sync/sync-driver";
 import { getUserIdentity } from "@/lib/user-identity";
 
 export type ManageAction = "reset" | "viewOnly" | "stop";
+
+/** A share's image upload: `done` of `total` (P4.4d). */
+export type ImageProgress = { done: number; total: number };
+
+/** After a local edit that adds an image, the reconcile waits this long. */
+export const IMAGE_SYNC_DEBOUNCE_MS = 2_000;
 
 export type LiveShare = {
   /** Main has sharing on (`TINYDOCY_SHARING`); otherwise nothing shows. */
@@ -37,6 +49,8 @@ export type LiveShare = {
   notice: string | null;
   /** The Local copy a downgrade forked the offline edits into (P4.4c). */
   forkId: string | null;
+  /** Images uploading for this document, or null (P4.4d). */
+  progress: ImageProgress | null;
   openFork(): void;
   share(): void;
   cancel(): void;
@@ -74,6 +88,8 @@ export function useLiveShare(
   docId: string | null,
   /** Opens a document in this window (the fork's "Open it"). */
   onOpen?: (id: string) => void,
+  /** The window's live image fetcher (P4.4d). */
+  liveAssets?: LiveAssets,
 ): LiveShare {
   const [enabled, setEnabled] = useState(false);
   const [serverOff, setServerOff] = useState(false);
@@ -82,6 +98,7 @@ export function useLiveShare(
   const [links, setLinks] = useState<{ role: string; url: string }[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [forkId, setForkId] = useState<string | null>(null);
+  const [progress, setProgress] = useState<ImageProgress | null>(null);
   const driver = useRef<SyncDriver | null>(null);
   const upload = useRef<AbortController | null>(null);
   /** Moves on with every document change: late answers check it. */
@@ -130,45 +147,88 @@ export function useLiveShare(
         const now = current?.getState();
         return now?.kind === "live" && now.connection === "online";
       });
-      const next = await flow.openLive(deps, live, (value) => {
+      /** Uploads what the share lacks of this document's images. */
+      const reconcile = async () => {
+        const refused = await flow.syncLiveAssets(deps.invoke, live);
         if (generation.current !== mine) return;
-        if (flow.shouldFork(previous, value, edits.dirty())) {
-          // Fork on downgrade (architecture §6.1): save first, then copy;
-          // the edits count as kept only once the copy exists.
-          void (async () => {
-            try {
-              await handle.flush();
-              const copy = await bridge.invoke("share.fork", { docId });
-              if (generation.current !== mine) return;
-              if (!copy.ok) throw new Error(copy.error.code);
-              edits.clear();
-              setForkId(copy.value.id);
-              setNotice(
-                "Your offline edits are in a Local copy. This document keeps them too, but they won't sync.",
-              );
-            } catch {
-              if (generation.current === mine)
+        setProgress(null);
+        const message = flow.imageRefusalNotice(refused);
+        if (message) setNotice(message);
+      };
+      let imageTimer: ReturnType<typeof setTimeout> | null = null;
+      // A local edit that adds an image: reconcile 2 s later (spec §5.2).
+      const onUpdate = (update: Uint8Array, origin: unknown) => {
+        if (!flow.isLocalEdit(origin) || !flow.mayAddImage(update)) return;
+        if (imageTimer) clearTimeout(imageTimer);
+        imageTimer = setTimeout(() => {
+          imageTimer = null;
+          const now = current?.getState();
+          if (now?.kind === "live" && now.connection === "online")
+            void reconcile();
+        }, IMAGE_SYNC_DEBOUNCE_MS);
+      };
+      live.doc.on("update", onUpdate);
+      liveAssets?.attach(docId);
+      const stopImages = () => {
+        live.doc.off("update", onUpdate);
+        if (imageTimer) clearTimeout(imageTimer);
+        liveAssets?.detach(docId);
+      };
+      const next = await flow.openLive(
+        deps,
+        live,
+        (value) => {
+          if (generation.current !== mine) return;
+          if (flow.shouldFork(previous, value, edits.dirty())) {
+            // Fork on downgrade (architecture §6.1): save first, then copy;
+            // the edits count as kept only once the copy exists.
+            void (async () => {
+              try {
+                await handle.flush();
+                const copy = await bridge.invoke("share.fork", { docId });
+                if (generation.current !== mine) return;
+                if (!copy.ok) throw new Error(copy.error.code);
+                edits.clear();
+                setForkId(copy.value.id);
                 setNotice(
-                  "Couldn't copy your offline edits. They're still in this document here; copy them out before closing it.",
+                  "Your offline edits are in a Local copy. This document keeps them too, but they won't sync.",
                 );
-            }
-          })();
-        }
-        if (value.kind === "live" && value.connection === "online")
-          edits.clear();
-        // A join's first sync is over: the document may be seeded now.
-        if (flow.leftJoining(previous, value)) session.markSynced?.(docId);
-        previous = value;
-        // View-only refuses edits in the editor too (#323 review).
-        session.setReadOnly?.(
-          docId,
-          value.kind === "view_only" ? "view_only" : null,
-        );
-        setState(value);
-      });
+              } catch {
+                if (generation.current === mine)
+                  setNotice(
+                    "Couldn't copy your offline edits. They're still in this document here; copy them out before closing it.",
+                  );
+              }
+            })();
+          }
+          if (value.kind === "live" && value.connection === "online")
+            edits.clear();
+          // A join's first sync is over: the document may be seeded now.
+          if (flow.leftJoining(previous, value)) session.markSynced?.(docId);
+          previous = value;
+          // View-only refuses edits in the editor too (#323 review).
+          session.setReadOnly?.(
+            docId,
+            value.kind === "view_only" ? "view_only" : null,
+          );
+          setState(value);
+        },
+        {
+          // Each sync: upload what the share lacks (an editor), then fetch
+          // what this computer lacks, in document order (spec §5.2, §5.3).
+          onSynced: (role) => {
+            if (generation.current !== mine) return;
+            if (role === "edit") void reconcile();
+            liveAssets?.reconnected(docId);
+            liveAssets?.prefetch(docId, flow.collectAssetRefs(live.doc));
+          },
+          onAssetAvailable: (hex) => liveAssets?.available(hex),
+        },
+      );
       if (!next || generation.current !== mine) {
         next?.stop();
         edits.stop();
+        stopImages();
         handle.release();
         return;
       }
@@ -182,13 +242,14 @@ export function useLiveShare(
       next.stop = () => {
         stop();
         edits.stop();
+        stopImages();
         session.setReadOnly?.(docId, null);
         handle.release();
       };
       driver.current = next;
       setState(next.getState());
     },
-    [bridge, docId, session, stopDriver],
+    [bridge, docId, liveAssets, session, stopDriver],
   );
 
   useEffect(() => {
@@ -199,6 +260,7 @@ export function useLiveShare(
     setLinks([]);
     setNotice(null);
     setOwner(false);
+    setProgress(null);
     if (!bridge || !docId) return;
     void bridge.invoke("share.info", {}).then((info) => {
       if (generation.current !== mine) return;
@@ -216,6 +278,15 @@ export function useLiveShare(
       setState(LOCAL);
       void goLive(mine);
     });
+    // Main's image upload moved on (a share, or a reconcile).
+    const offProgress = bridge.on("share.assetProgress", (payload) => {
+      if (payload.docId !== docId || generation.current !== mine) return;
+      setProgress(
+        payload.done < payload.total
+          ? { done: payload.done, total: payload.total }
+          : null,
+      );
+    });
     const online = () => driver.current?.dispatch({ type: "NAV_ONLINE" });
     const offline = () => driver.current?.dispatch({ type: "NAV_OFFLINE" });
     window.addEventListener("online", online);
@@ -223,6 +294,7 @@ export function useLiveShare(
     return () => {
       generation.current++;
       offStopped();
+      offProgress();
       window.removeEventListener("online", online);
       window.removeEventListener("offline", offline);
       upload.current?.abort();
@@ -241,14 +313,19 @@ export function useLiveShare(
     const live = { docId, doc: handle.doc, awareness: handle.awareness };
     try {
       const deps = await liveDeps(bridge);
-      const { startShare } = await import("@/lib/platform/desktop/live-share");
+      const flow = await import("@/lib/platform/desktop/live-share");
       if (generation.current !== mine) return;
       setState({ kind: "sharing" });
-      const outcome = await startShare(deps, live, {
+      const outcome = await flow.startShare(deps, live, {
         identity: getUserIdentity(),
         signal: controller.signal,
       });
       if (generation.current !== mine) return;
+      setProgress(null);
+      if (outcome.kind === "failed") {
+        const message = flow.shareFailedNotice(outcome.code);
+        if (message) setNotice(message);
+      }
       if (outcome.kind === "live") {
         if (controller.signal.aborted)
           setNotice(
@@ -368,6 +445,7 @@ export function useLiveShare(
     links,
     notice,
     forkId,
+    progress,
     openFork: () => {
       if (forkId) onOpen?.(forkId);
     },

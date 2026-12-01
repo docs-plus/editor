@@ -102,3 +102,13 @@
 .cs-button:disabled {
   opacity: 0.5;
 }
+
+/* The image pre-check (P4.4d): what goes, and what stays behind. */
+.cs-images {
+  display: grid;
+  gap: 4px;
+}
+
+.cs-size.cs-warn {
+  color: var(--foreground);
+}

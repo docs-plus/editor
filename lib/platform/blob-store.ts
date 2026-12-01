@@ -69,7 +69,20 @@ export interface BlobStore {
    * Live document, fetches the bytes, P4.4) and resolves with `url(hex)`,
    * or `null` when missing. The resolver prefers it to `get`.
    */
-  ensure?(hex: AssetHex): Promise<string | null>;
+  ensure?(hex: AssetHex, docId?: string): Promise<string | null>;
+  /**
+   * Optional, live documents (P4.4d): why `hex` isn't here yet, for the
+   * placeholder's copy, or null when nothing is known (spec §7).
+   */
+  missingReason?(hex: AssetHex): MissingReason | null;
+  /**
+   * Optional, live documents: calls `listener` each time a fetch of `hex`
+   * settles (`present` once its bytes are stored); returns the removal.
+   */
+  watchMissing?(
+    hex: AssetHex,
+    listener: (present: boolean) => void,
+  ): () => void;
   /** The bytes, typed with their sniffed type, or `null` when missing. */
   get(hex: AssetHex): Promise<Blob | null>;
   /** Which of `hexes` are present, in the order given. */
@@ -87,6 +100,21 @@ export interface BlobStore {
   /** Deletes collectable blobs (see the module comment). */
   gc(now: number): Promise<{ deleted: number; bytes: number }>;
 }
+
+/** Why a live document's image isn't on this computer yet (spec §7). */
+export type MissingReason =
+  /** The server doesn't have it yet (404): its author is offline. */
+  | "not_uploaded"
+  /** Not downloaded yet: the server can't be reached. */
+  | "offline"
+  /** The server operator removed it (410 `removed`). */
+  | "removed"
+  /** Sharing ended before it was downloaded. */
+  | "ended"
+  /** The bytes weren't the image they claimed to be. */
+  | "invalid"
+  /** No share to fetch it from. */
+  | "unshared";
 
 export const BLOB_STORE_ERROR_CODES = [
   /** Not one of the four types, a mismatched type, or an unreadable header. */

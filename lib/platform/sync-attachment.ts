@@ -43,6 +43,12 @@ export type SyncAttachOptions = {
   role: SyncRole;
   /** What happened on the connection; the driver feeds it to the reducer. */
   onSignal: (signal: SyncSignal) => void;
+  /**
+   * A server-originated stateless message's payload (P4.4d:
+   * `asset_available`). Hocuspocus never relays clients' stateless
+   * messages to peers, so only the server can send one.
+   */
+  onStateless?: (payload: string) => void;
 };
 
 /** Connection facts, in the reducer's vocabulary (`SyncEvent`). */

@@ -52,6 +52,7 @@ import { announce } from "@/lib/announce";
 import { FileTextIcon } from "@/lib/icons";
 import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
 import { entryTitle } from "@/lib/library/tree-rows";
+import type { LiveAssets } from "@/lib/platform/desktop/live-assets";
 import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
@@ -112,6 +113,8 @@ export interface DesktopShellProps {
   images?: ImageStoreHost;
   /** The preload's bridge (the packaged app only): sharing (P4.4b). */
   bridge?: TinydocyBridge;
+  /** Live documents' image fetching (P4.4d; the packaged app only). */
+  liveAssets?: LiveAssets;
 }
 
 type FileModules = [
@@ -206,6 +209,7 @@ export function DesktopShell(props: DesktopShellProps) {
     showDocument,
     images,
     bridge,
+    liveAssets,
   } = props;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -479,6 +483,7 @@ export function DesktopShell(props: DesktopShellProps) {
           setSidebarHidden={setSidebarHidden}
           chrome={chrome}
           bridge={bridge}
+          liveAssets={liveAssets}
           session={session}
         />
         {dialogs && files && fileDialog?.kind === "problems" ? (
@@ -616,10 +621,12 @@ function ShellLayout({
   setSidebarHidden,
   chrome,
   bridge,
+  liveAssets,
   session,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
+  liveAssets?: LiveAssets;
   narrow: boolean;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
@@ -643,6 +650,7 @@ function ShellLayout({
     session,
     view.kind === "doc" ? view.id : null,
     (id) => actions.open(id),
+    liveAssets,
   );
   const platform = chrome?.platform ?? null;
   // File › Open Link… (P4.5): its dialog loads on first use.

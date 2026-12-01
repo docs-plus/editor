@@ -62,8 +62,13 @@ export function withPendingRefs(store: BlobStore): PendingRefsStore {
     },
     gc: (now) => store.gc(now),
   };
-  const ensure = store.ensure;
-  if (ensure) wrapped.ensure = (hex) => ensure.call(store, hex);
+  const { ensure, missingReason, watchMissing } = store;
+  if (ensure) wrapped.ensure = (hex, docId) => ensure.call(store, hex, docId);
+  if (missingReason)
+    wrapped.missingReason = (hex) => missingReason.call(store, hex);
+  if (watchMissing)
+    wrapped.watchMissing = (hex, listener) =>
+      watchMissing.call(store, hex, listener);
   return wrapped;
 }
 

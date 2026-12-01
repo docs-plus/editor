@@ -26,6 +26,7 @@ import type { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { NoticeOptions } from "@/lib/announce";
 import type { parseAssetRef } from "@/lib/assets/asset-ref";
 import { type AssetScope, assetResolver } from "@/lib/assets/asset-resolver";
+import type { MissingReason } from "@/lib/platform/blob-store";
 
 export const ASSET_IMAGE_COPY = {
   loading: "Loading image",
@@ -35,6 +36,25 @@ export const ASSET_IMAGE_COPY = {
   unavailable: "This image can't be shown right now.",
   pasteRefused: "Library images can't be pasted here.",
 } as const;
+
+/**
+ * A live document's image that isn't here yet (P4.4d; spec §7), by the
+ * reason the store gives; anything else reads as missing.
+ */
+export const LIVE_IMAGE_COPY: Record<MissingReason, string> = {
+  not_uploaded:
+    "This image hasn't been shared yet. It appears when the person who added it is back online.",
+  offline: "Image not downloaded yet. It will appear when you're back online.",
+  removed: "This image was removed by the server operator.",
+  ended: "This image wasn't downloaded before sharing ended.",
+  invalid: ASSET_IMAGE_COPY.missing,
+  unshared: ASSET_IMAGE_COPY.missing,
+};
+
+/** The placeholder copy for a missing image, live or not. */
+export function missingCopy(reason: MissingReason | null): string {
+  return reason ? LIVE_IMAGE_COPY[reason] : ASSET_IMAGE_COPY.missing;
+}
 
 /**
  * The public sandbox dropped pasted `asset:` images (no asset scope, I7):
@@ -234,10 +254,21 @@ export function assetImageView(
   if (ref?.alg !== "sha256") show(ASSET_IMAGE_COPY.newer, true);
   else if (!scope) show(ASSET_IMAGE_COPY.missing, true);
   else {
+    const { store } = scope;
     void assetResolver.load(scope, ref.hex, controller.signal).then((url) => {
       if (controller.signal.aborted) return;
-      if (url) refreshAssetViews(props.editor, src, deps);
-      else show(ASSET_IMAGE_COPY.missing, true);
+      if (url) {
+        refreshAssetViews(props.editor, src, deps);
+        return;
+      }
+      show(missingCopy(store.missingReason?.(ref.hex) ?? null), true);
+      // A live document keeps trying (retries, `asset_available`): the
+      // copy follows the reason, and the view refreshes once it's here.
+      const stop = store.watchMissing?.(ref.hex, (present) => {
+        if (present) refreshAssetViews(props.editor, src, deps);
+        else show(missingCopy(store.missingReason?.(ref.hex) ?? null), true);
+      });
+      if (stop) controller.signal.addEventListener("abort", stop);
     });
   }
   return view;
