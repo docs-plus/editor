@@ -134,7 +134,7 @@ export type ImportOptions = {
   reimport?: boolean;
   /**
    * The files came from a drop that stopped at a bound
-   * (`collectDroppedFiles`): the preflight refuses them as too many.
+   * (`collectDroppedFiles`): the whole drop is refused as too many files.
    */
   stopped?: boolean;
   /** The renderer's sanitiser for HTML in Markdown and Word files. */
@@ -197,7 +197,6 @@ function stripSharedTop(paths: readonly string[]): (path: string) => string {
 function filesSource(
   files: readonly ImportFile[],
   problems: ImportProblem[],
-  stopped = false,
 ): Source {
   const paths = files.map((file) => file.path);
   const strip = stripSharedTop(paths);
@@ -231,14 +230,6 @@ function filesSource(
       return {
         label: folder,
         entries,
-        // A drop that stopped at a bound is refused as too many files,
-        // whatever it holds (as the desktop walk).
-        ...(stopped
-          ? {
-              total: Math.max(entries.length, IMPORT_LIMITS.web.maxEntries),
-              totalAtLeast: true,
-            }
-          : {}),
         sourceApp: entries.some((entry) => entry.path.startsWith(".obsidian/"))
           ? "obsidian"
           : "file",
@@ -1054,14 +1045,18 @@ export async function importIntoLibrary(
     images: 0,
     restored: 0,
   };
+  // A drop that stopped at a bound is refused whole, zips and all, as too
+  // many files (as the desktop walk), before anything is read.
+  if (options.stopped) {
+    report.failed.push({ path: "files", reason: "too_many_files" });
+    return report;
+  }
   const existing = await readExisting(options.library);
   const zips = options.files.filter((file) => /\.zip$/i.test(file.path));
   const others = options.files.filter((file) => !/\.zip$/i.test(file.path));
   const sources = [
     ...zips.map(zipSource),
-    ...(others.length > 0 || options.stopped
-      ? [filesSource(others, report.failed, options.stopped)]
-      : []),
+    ...(others.length > 0 ? [filesSource(others, report.failed)] : []),
   ];
   for (const source of sources) {
     if (options.signal?.aborted) throw Object.assign(abortError(), { report });

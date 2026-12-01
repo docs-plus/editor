@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 
 import type { JSONContent } from "@tiptap/core";
-import { strToU8 } from "fflate";
+import { strToU8, zipSync } from "fflate";
 
 import { convertDocumentAsync } from "@/lib/import/convert-document";
 import { encodeDraftJson } from "@/lib/import/encode-draft";
@@ -248,29 +248,9 @@ describe("dropped folders", () => {
     expect(gitRead).toBe(false);
   });
 
-  it("a huge folder is read only as far as the limit", async () => {
-    let handed = 0;
-    const huge: DropEntry = {
-      name: "Huge",
-      isFile: false,
-      isDirectory: true,
-      createReader: () => ({
-        readEntries: (ok) => {
-          // Batches of 100, forever: only the limit stops it.
-          handed += 100;
-          ok(Array.from({ length: 100 }, (_, i) => entry(`${handed + i}.md`)));
-        },
-      }),
-    };
-    const { files, stopped } = await collectDroppedFiles([huge], 250, 10);
-    expect(stopped).toBe(true);
-    expect(files).toHaveLength(250);
-    expect(handed).toBeLessThanOrEqual(400);
-  });
-
-  it("files waiting in other folders count: 200 folders under a limit of 250 read a few hundred entries, not 60,000", async () => {
-    let read = 0;
-    const counted = (name: string, children: DropEntry[]): DropEntry => ({
+  /** A folder that counts every entry it hands out. */
+  const counting = (read: { n: number }) => {
+    const folder = (name: string, children: DropEntry[]): DropEntry => ({
       name,
       isFile: false,
       isDirectory: true,
@@ -279,45 +259,118 @@ describe("dropped folders", () => {
         return {
           readEntries: (ok) => {
             const batch = given ? [] : children;
-            read += batch.length;
+            read.n += batch.length;
             given = true;
             ok(batch);
           },
         };
       },
     });
+    return folder;
+  };
+
+  it("a huge folder is read only as far as the limit, and no file is read", async () => {
+    let handed = 0;
+    let opened = 0;
+    const huge: DropEntry = {
+      name: "Huge",
+      isFile: false,
+      isDirectory: true,
+      createReader: () => ({
+        readEntries: (ok) => {
+          // Batches of 100, forever: only the limit stops it.
+          handed += 100;
+          ok(
+            Array.from({ length: 100 }, (_, i) => ({
+              ...entry(`${handed + i}.md`),
+              file: (done: (file: File) => void) => {
+                opened += 1;
+                done(new File(["x"], "x.md"));
+              },
+            })),
+          );
+        },
+      }),
+    };
+    const { files, stopped } = await collectDroppedFiles([huge], {
+      files: 250,
+      folders: 10,
+    });
+    expect(stopped).toBe(true);
+    expect(files).toEqual([]);
+    expect(opened).toBe(0);
+    expect(handed).toBeLessThanOrEqual(400);
+  });
+
+  it("files waiting in other folders count: 200 folders of 300 files under a limit of 250", async () => {
+    const read = { n: 0 };
+    const folder = counting(read);
     const folders = Array.from({ length: 200 }, (_, f) =>
-      counted(
+      folder(
         `f${f}`,
         Array.from({ length: 300 }, (_, i) => entry(`${i}.md`)),
       ),
     );
-    const { files, stopped } = await collectDroppedFiles(
-      [counted("Vault", folders)],
-      250,
-      1000,
-    );
+    const { stopped } = await collectDroppedFiles([folder("Vault", folders)], {
+      files: 250,
+      folders: 1000,
+    });
     expect(stopped).toBe(true);
-    expect(files).toHaveLength(250);
-    expect(read).toBeLessThanOrEqual(200 + 300);
+    expect(read.n).toBeLessThanOrEqual(200 + 300);
   });
 
-  it("too many folders stop the walk too", async () => {
+  it("folders waiting their turn count: 200 folders of 300 empty sub-folders read about the folder bound, not 60,200", async () => {
+    const read = { n: 0 };
+    const folder = counting(read);
+    const folders = Array.from({ length: 200 }, (_, f) =>
+      folder(
+        `f${f}`,
+        Array.from({ length: 300 }, (_, i) => folder(`s${i}`, [])),
+      ),
+    );
+    const { stopped } = await collectDroppedFiles([folder("Vault", folders)], {
+      files: 250,
+      folders: 1000,
+    });
+    expect(stopped).toBe(true);
+    // At most what is left of the files and folders bounds, plus the one
+    // more that notices a folder past them.
+    expect(read.n).toBeLessThanOrEqual(250 + 1000 + 1);
+  });
+
+  it("the entries bound stops a wide tree too", async () => {
+    const read = { n: 0 };
+    const folder = counting(read);
+    const wide = Array.from({ length: 50 }, (_, f) =>
+      folder(
+        `f${f}`,
+        Array.from({ length: 50 }, (_, i) => entry(`${i}.txt`)),
+      ),
+    );
+    const { stopped } = await collectDroppedFiles([folder("Wide", wide)], {
+      files: 100_000,
+      folders: 100_000,
+      entries: 500,
+    });
+    expect(stopped).toBe(true);
+    expect(read.n).toBeLessThanOrEqual(501);
+  });
+
+  it("too many folders stop the walk", async () => {
     const empty = Array.from({ length: 50 }, (_, i) => entry(`d${i}`, []));
-    const { stopped } = await collectDroppedFiles(
-      [entry("Many", empty)],
-      1000,
-      20,
-    );
+    const { stopped } = await collectDroppedFiles([entry("Many", empty)], {
+      folders: 20,
+    });
     expect(stopped).toBe(true);
   });
 
-  it("a stopped drop is refused as too many files, whatever it holds", async () => {
+  it("a stopped drop is refused whole as too many files, its zips too", async () => {
     const { db, blobs } = await library();
+    const zip = file("Big/notes.zip", zipSync({ "a.md": strToU8("# A") }));
     const report = await importIntoLibrary({
       library: db,
       blobs,
-      files: [file("Big/a.md", "# A")],
+      files: [file("Big/a.md", "# A"), zip],
       stopped: true,
       ...engineDeps,
     });
@@ -325,5 +378,6 @@ describe("dropped folders", () => {
     expect(report.failed).toEqual([
       { path: "files", reason: "too_many_files" },
     ]);
+    expect((await readWebLibraryStores(db)).docs).toEqual([]);
   });
 });
