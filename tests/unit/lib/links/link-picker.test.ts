@@ -60,10 +60,20 @@ afterEach(() => {
 });
 
 function setup(
-  options: { content?: string; deps?: Partial<LinkPickerDeps> } = {},
+  options: {
+    content?: string;
+    deps?: Partial<LinkPickerDeps>;
+    /** The editor in the document, so it can take focus. */
+    attached?: boolean;
+  } = {},
 ) {
+  const element = document.createElement("div");
+  if (options.attached) {
+    document.body.append(element);
+    roots.push(element);
+  }
   const editor = new Editor({
-    element: document.createElement("div"),
+    element,
     extensions: [
       Document,
       Paragraph,
@@ -189,6 +199,39 @@ describe("createLinkPicker", () => {
       `${PICKER_COPY.linked("Q4 budget")} ${PICKER_COPY.firstHint}`,
     );
     expect(announce.mock.calls[0][1]).toEqual({ pill: PICKER_COPY.firstHint });
+  });
+
+  it("puts the caret back in the text at once after a pick, right after the link", async () => {
+    const { editor, root, input, type, submit } = setup({ attached: true });
+    // The extension shows the picker in this task; it takes focus after it.
+    await Promise.resolve();
+    expect(document.activeElement).toBe(input);
+    type("q4");
+    submit();
+    // Now, not on a later frame: keys typed next must reach the text.
+    expect(document.activeElement).toBe(editor.view.dom);
+    const end = editor.state.doc.content.size - 1;
+    expect(editor.state.selection.empty).toBe(true);
+    expect(editor.state.selection.from).toBe(end);
+    expect(editor.state.doc.textBetween(end - 9, end)).toBe("Q4 budget");
+    // Fading out, it is out of the focus order and the accessibility tree.
+    expect(root.inert).toBe(true);
+    expect(root.getAttribute("aria-hidden")).toBe("true");
+    // No frame left pending that would take focus back from a picker
+    // opened again in the meantime.
+    const next = document.createElement("input");
+    document.body.append(next);
+    roots.push(next);
+    next.focus();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(document.activeElement).toBe(next);
+  });
+
+  it("Escape puts the caret back in the text at once", () => {
+    const { editor, input, press } = setup({ attached: true });
+    input.focus();
+    press("Escape");
+    expect(document.activeElement).toBe(editor.view.dom);
   });
 
   it("links the selection without changing its text", () => {

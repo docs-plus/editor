@@ -185,6 +185,18 @@ since the previous tag.
   Work.", or why it couldn't), through one shared helper
   (`lib/library/restore-trashed.ts`).
 
+#### Fixed
+
+- **Typing right after a ⌘K pick lands after the link.** Picking a
+  document, linking a web address or pressing Esc now puts the caret back
+  in the text at once. Before, focus came back a frame later: until then,
+  keys went to the closing picker and were lost with it when it left. On
+  macOS, where the window's frames could come late, a second ⌘K never
+  opened. A query typed right after ⌘K also reaches the picker's field
+  now, not the text. A closing picker leaves the focus order and the
+  accessibility tree at once. The first-time notice is still announced and
+  never takes focus.
+
 **Deploy:** none.
 
 ### Web library storage honesty UI (W6), dark

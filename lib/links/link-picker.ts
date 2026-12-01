@@ -156,6 +156,20 @@ function rowContent(row: PickerRow): HTMLElement[] {
   }
 }
 
+/**
+ * Puts the caret back in the text now, with it in view. Tiptap's
+ * `focus()` waits for the next frame, and until then keys go to the
+ * picker's field, which leaves the DOM 150 ms after it closes: in a
+ * window that gets frames late (macOS CI) the text typed right after a
+ * pick was lost, and the late frame could take focus back from a picker
+ * opened again in the meantime.
+ */
+function focusText(editor: Editor): void {
+  if (editor.isDestroyed) return;
+  editor.view.focus();
+  editor.commands.scrollIntoView();
+}
+
 /** Cuts Yjs's undo capture, so the pick is its own undo step. */
 function stopCapturing(editor: Editor): void {
   const state = yUndoPluginKey.getState(editor.state) as
@@ -397,6 +411,11 @@ export function createLinkPicker(
 
   const close = () => {
     clearTimeout(countTimer);
+    // It fades out for up to 150 ms before it leaves the DOM: out of the
+    // focus order and the accessibility tree now, so its field and rows
+    // are never found next to a picker opened again in that time.
+    root.inert = true;
+    root.setAttribute("aria-hidden", "true");
     getDefaultController().close();
   };
 
@@ -407,11 +426,18 @@ export function createLinkPicker(
     const wantChip = deps.chips === true && (form_ === "chip") !== other;
     const asChip = wantChip && !chipRefusal(row, titleCaret);
     const { href, text } = linkFor(row);
+    // In the text before the insert, so its `focus()` has nothing to put
+    // off to the next frame (`focusText`).
+    editor.view.focus();
     const ok = asChip
       ? insertDocChip(editor, href, text)
       : insertDocLink(editor, row);
-    if (!ok) return;
+    if (!ok) {
+      input.focus({ preventScroll: true });
+      return;
+    }
     close();
+    focusText(editor);
     const first = deps.hintSeen ? !deps.hintSeen() : false;
     if (first) deps.markHintSeen?.();
     deps.announce(
@@ -480,7 +506,7 @@ export function createLinkPicker(
     }
     if (!chain.run()) return;
     close();
-    editor.commands.focus();
+    focusText(editor);
   };
 
   const rtl = () => getComputedStyle(input).direction === "rtl";
@@ -531,7 +557,7 @@ export function createLinkPicker(
       case "Escape":
         event.preventDefault();
         close();
-        editor.commands.focus();
+        focusText(editor);
         return;
       case "Enter":
         // ⇧↵ inserts the other form; ↵ submits the form.
@@ -557,9 +583,10 @@ export function createLinkPicker(
   });
 
   render();
-  // The extension focuses the field 100 ms after it shows; take it on the
-  // first frame, so a query typed right after ⌘K lands here, not in the text.
-  requestAnimationFrame(() => {
+  // The extension focuses the field 100 ms after it shows, and a frame is
+  // already too late for a query typed right after ⌘K. It shows the picker
+  // in the task that called us, so take focus once that task is done.
+  queueMicrotask(() => {
     if (root.isConnected && document.activeElement !== input) {
       input.focus({ preventScroll: true });
     }

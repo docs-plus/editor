@@ -122,9 +122,13 @@ test("⌘K links another document; following it and Back return to the link", as
   expect(await link.getAttribute("href")).toMatch(
     /^tinydocy:doc\/[0-9a-f]{32}$/,
   );
+  // The caret is back in the text, right after the link; the first-time
+  // notice is announced, never focused.
+  await expect(page.locator(EDITOR).first()).toBeFocused();
 
   // And to its section, through the heading step.
   await page.keyboard.type(" and ");
+  await expect(link.locator("xpath=..")).toHaveText(/^See Travel plan and\s*$/);
   await page.keyboard.press("ControlOrMeta+k");
   await expect(picker(page)).toBeFocused();
   await page.keyboard.type("travel");
