@@ -217,6 +217,7 @@ operational guidance is in the
 | `ASSET_UPLOADS_PER_IP_AT_ONCE` | 4 | Share image uploads one address may run at once (the desktop sends 2). |
 | `ASSET_DOWNLOAD_BYTES_PER_IP_HOUR` | 1073741824 | Share image bytes one address (IPv4, IPv6 /64) may download per hour. |
 | `ASSET_UNREFERENCED_GRACE_HOURS` | 24 | The daily `editor-purge` run drops share image links and files unreferenced for this long (dry-run only counts). |
+| `SHARE_EXPIRY_DAYS` | 30 | A live share ends this many days after its last stored edit (a share never stored ends after an hour). Hocus ends it when someone next connects, and the `editor-purge` asset sweep lets an expired share's image links age out, both with the same check. Set it only in the shared `storageEnv` in `ecosystem.config.cjs` (used by `editor-hocus` and `editor-purge`), never on Hocus alone, or the sweep and Hocus disagree on when a share has expired. |
 | `HOCUS_DELETE_ROUTE` | off | `on` serves `DELETE /api/documents/:id` from Hocuspocus too. Leave it off until the Traefik route moves (P4.1). |
 
 ## Deploying

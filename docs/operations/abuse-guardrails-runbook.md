@@ -205,6 +205,12 @@ reconnect.
   skipped and counted (`skippedEntries`), and `assets/quarantine/` (evidence
   kept by `share-admin`) is never touched; a busy delete is skipped
   (`skippedDeletes`) and retried the next day. A dry run counts the same set.
+  A live share with no stored document yet keeps its links; once it is past
+  its expiry, it doesn't, even if nobody connected to end it. The sweep and
+  Hocus judge expiry with the same check and `SHARE_EXPIRY_DAYS` (30), so set
+  that only in the shared `storageEnv` (used by `editor-hocus` and
+  `editor-purge`), never on Hocus alone: otherwise the sweep could drop the
+  links of a share Hocus still serves, or keep an expired one's.
 - Rotate PM2 logs (`pm2-logrotate`, 14 days): abuse events contain IP addresses.
 
 ## Client IP Extraction Policy

@@ -31,6 +31,9 @@ const storageEnv = {
   // Days a closed tab stays restorable: list and restore refuse older
   // closures, and the purge deletes and tombstones them.
   CLOSED_RETENTION_DAYS: "7",
+  // SHARE_EXPIRY_DAYS (default 30), if ever changed, goes here, never on
+  // editor-hocus alone: Hocus and the purge's asset sweep must agree on
+  // when a share has expired.
 };
 
 module.exports = {
