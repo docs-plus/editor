@@ -9,6 +9,23 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tests: visual baselines committed; the visual spec now runs (Q9, part 2)
+
+#### Added
+
+- The 20 Linux Chromium baselines in
+  `tests/e2e/visual-baselines.spec.ts-snapshots/`, made by the Update
+  visual baselines workflow on `main` (ubuntu-24.04, run 46705969014).
+  `tests/e2e/visual-baselines.spec.ts` stops skipping and runs in the
+  `chromium` shards, and the exact-names check in
+  `tests/unit/ci/update-snapshots-workflow.test.ts` runs too.
+
+#### Changed
+
+- `tests/TESTING.md`: baselines come only from the runner image. A set
+  made in the Playwright Docker image differed in every image (inline
+  code's system monospace font), so containers can't refresh them.
+
 ### Desktop: File › Send a Copy and Print
 
 #### Added

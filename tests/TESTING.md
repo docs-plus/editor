@@ -1168,14 +1168,17 @@ It runs in the `chromium` shards, which are pinned to `ubuntu-24.04` (as is
 the update workflow): a new runner image can move pixels, and the classic
 baselines allow none. Only a checkout without the snapshot folder skips;
 with it, a missing image fails. `tests/unit/ci/update-snapshots-workflow.test.ts`
-checks that the folder, once it exists, holds exactly the 20 expected names.
+checks that the folder holds exactly the 20 expected names.
 
-**Landing in two steps.** No baselines are committed yet, so the spec
-skips. A workflow started by hand must be on `main` before it can run, so
-the first set comes after the workflow lands: run it on `main`, commit its
-artifact's PNGs in a follow-up pull request, and the spec turns on there.
-Baselines are only ever made on the runner image that compares them,
-never locally or in a container.
+The committed set was made by the workflow on `main` (run 46705969014).
+**Baselines are only ever made on the runner image that compares them,
+never locally or in a container.** A set made in the official Playwright
+image (`mcr.microsoft.com/playwright:v1.65.0-noble`, linux/amd64) differed
+from the runner's in all 20 images, by 1,900 to 7,700 pixels each, so
+every comparison would have failed: inline code is set in a system
+monospace font (the code font's fallback resolves through `local()`
+fonts), the two images have different ones installed, and the wider text
+re-wraps its line. All other text matched.
 **A Playwright bump needs a baseline refresh** in the same PR (Chromium's
 rendering moves with it): run the workflow on the branch.
 
