@@ -76,6 +76,10 @@ const nextConfig: NextConfig = {
     // "dev" only for a desktop-target `next dev` over the dev storage host
     // (the `local` project); defined so release builds drop that branch.
     NEXT_PUBLIC_DESKTOP_BRIDGE: process.env.NEXT_PUBLIC_DESKTOP_BRIDGE ?? "",
+    // My documents (web library §2.8): defined, and trimmed once here, so
+    // every inline `=== "1"` check agrees and a build with it off drops
+    // the library.
+    NEXT_PUBLIC_LIBRARY: process.env.NEXT_PUBLIC_LIBRARY?.trim() ?? "",
     // The Markdown paste worker's content-hashed URL (scripts/build-workers.ts).
     NEXT_PUBLIC_PASTE_WORKER_URL: workerUrl("markdownPaste"),
   },
@@ -177,7 +181,24 @@ async function webHeaders() {
 
 // Desktop is a static export loaded from app://tinydocy. Only the build
 // exports: `next dev` (the `local` Playwright project) serves as usual.
+/**
+ * My documents never ships on the sandbox's origin (web library W-D8, Q1):
+ * there the sandbox's `'unsafe-inline'`, X widgets and GA could read every
+ * library document. A production build with the library on needs
+ * `LIBRARY_HOST`; `LIBRARY_ALLOW_SHARED_ORIGIN=1` is for local and test
+ * builds only.
+ */
+function assertLibraryOrigin(): void {
+  if (process.env.NEXT_PUBLIC_LIBRARY?.trim() !== "1") return;
+  if (process.env.LIBRARY_HOST?.trim()) return;
+  if (process.env.LIBRARY_ALLOW_SHARED_ORIGIN === "1") return;
+  throw new Error(
+    "NEXT_PUBLIC_LIBRARY=1 needs LIBRARY_HOST (the library's own origin) in a production build. For a local or test build only, set LIBRARY_ALLOW_SHARED_ORIGIN=1.",
+  );
+}
+
 export default function config(phase: string): NextConfig {
+  if (!isDesktop && phase === PHASE_PRODUCTION_BUILD) assertLibraryOrigin();
   if (!isDesktop || phase !== PHASE_PRODUCTION_BUILD) return nextConfig;
   // The dev bridge is for `next dev` only; NODE_ENV alone can't keep it out
   // of a build (Bun), and the export check would only catch it afterwards.

@@ -206,8 +206,17 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   +85 B (398,371 → 398,456 B on main at f3f33b1, clean builds).
  * - LD1 outline rows (per-id row store, memoized dnd-kit tree):
  *   +658 B (398,371 → 399,029 B on main at f3f33b1, clean builds).
+ *
+ * W4 library route: +24 B (the heading filter keeps `history.state`,
+ * where the library keeps its open document, and `DocumentNotice` leaves
+ * `open_elsewhere` to the lease banner; clean builds with the library off,
+ * as production builds: 398,371 → 398,395 B on main at f3f33b1). With
+ * `NEXT_PUBLIC_LIBRARY=1` the library becomes the editor's second
+ * importer and the group grows about 680 B more (the sandbox wrapper
+ * moves into a file of its own); the PR that turns the flag on in
+ * production records that line.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 10_606;
+export const EDITOR_CHUNK_LEDGER_BYTES = 10_630;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.

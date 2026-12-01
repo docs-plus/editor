@@ -93,6 +93,8 @@ function ReloadButton() {
  * outdated client, schema) or the schema guard (`outdated`, `unrepairable`).
  */
 export function DocumentNotice({ reason }: { reason: string }) {
+  // The web library's lease banner explains it, with Edit here (§9).
+  if (reason === ("open_elsewhere" satisfies ReadOnlyReason)) return null;
   return (
     <div role="alert" className="document-size-notice">
       <p>{NOTICES[reason] ?? "New changes to this document can't be saved."}</p>

@@ -20,11 +20,13 @@ import {
   GA_MEASUREMENT_ID,
   isAnalyticsExcludedPath,
 } from "@/lib/analytics-config";
+import { isLibrarySurface } from "@/lib/library/surface";
 
 type TagState = "idle" | "ask" | "loaded";
 
 function resolveTagState(): TagState {
-  if (!GA_MEASUREMENT_ID) return "idle";
+  // No analytics and no consent prompt in My documents (web library §5.3).
+  if (!GA_MEASUREMENT_ID || isLibrarySurface()) return "idle";
   if (isAutomatedBrowser(navigator) || hasPrivacySignal(navigator)) {
     return "idle";
   }
