@@ -15,7 +15,7 @@ import { join } from "node:path";
 
 import { app, shell } from "electron";
 
-import type { BackupCloud } from "../shared/ipc-contract";
+import type { BackupCloud, RestoreReport } from "../shared/ipc-contract";
 import type { SettingsPane } from "../shared/prefs-contract";
 import { cloudFolderOf } from "../storage/engine/cloud-folder";
 import type { Backups } from "./backup/backups";
@@ -65,8 +65,15 @@ export function createSettingsServices(deps: {
   setBackupFolder: (path: string | null) => Promise<void>;
   /** Main's native folder picker, opening at `current`; null when cancelled. */
   pickFolder: (current: string) => Promise<string | null>;
+  /** Main's native `.tinydoc` picker, opening at `folder`; null when cancelled. */
+  pickBackupFiles: (folder: string) => Promise<string[] | null>;
+  /** Restores the picked files (`backup/restore.ts`). */
+  restore: (
+    paths: readonly string[],
+  ) => Promise<RestoreReport & { restoredPaths: string[] }>;
 }): SettingsDeps {
   const { call } = deps;
+  let restoring = false;
   return {
     getPrefs: () => deps.prefs.get(),
     setPrefs: (patch) => deps.prefs.set(patch),
@@ -125,6 +132,28 @@ export function createSettingsServices(deps: {
       deps.log("backup_folder_changed");
       deps.backups.folderChanged();
       return { changed: picked !== current.path, problem: null };
+    },
+    restoreFromBackup: async () => {
+      // One at a time: a second request while one runs is refused.
+      if (restoring)
+        throw Object.assign(new Error("busy"), { code: "rate_limited" });
+      restoring = true;
+      try {
+        // Paused from before the picker opens until the restore ends, so no
+        // pass moves a file the person is about to pick.
+        return await deps.backups.withMovesPaused(async () => {
+          const { path } = deps.backupFolder();
+          const paths = await deps.pickBackupFiles(path);
+          if (!paths || paths.length === 0) return { picked: false } as const;
+          const { restoredPaths, ...report } = await deps.restore(paths);
+          // Files restored from the backup folder itself are adopted: their
+          // old copies move to Deleted/ (no two current copies).
+          deps.backups.adopt(restoredPaths);
+          return { picked: true as const, ...report };
+        });
+      } finally {
+        restoring = false;
+      }
     },
     releaseHeldBackups: async () => {
       if (!deps.backups.canRun()) return false;

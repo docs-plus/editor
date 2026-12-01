@@ -214,6 +214,7 @@ describe("Settings channels", () => {
       "view.undoResetWidths",
       "backup.chooseFolder",
       "backup.showFolder",
+      "backup.restore",
       "backup.releaseHeld",
     ];
     for (const channel of CALL_CHANNELS)
@@ -252,6 +253,7 @@ describe("Settings channels", () => {
           problem: "library",
         }),
         showBackupFolder: async () => false,
+        restoreFromBackup: async () => ({ picked: false }),
         releaseHeldBackups: async () => true,
         about: async () => ({
           version: "1",
@@ -296,6 +298,14 @@ describe("Settings channels", () => {
     // The picker takes no path from the page.
     expect(
       (await handlers["backup.chooseFolder"](1, { path: "/tmp" })).ok,
+    ).toBe(false);
+    expect(await handlers["backup.restore"](1, {})).toEqual({
+      ok: true,
+      value: { picked: false },
+    });
+    // No path from the page: the picker is main's.
+    expect(
+      (await handlers["backup.restore"](1, { paths: ["/etc/passwd"] })).ok,
     ).toBe(false);
     expect(await handlers["backup.showFolder"](1, {})).toEqual({
       ok: true,

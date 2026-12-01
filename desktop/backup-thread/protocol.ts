@@ -15,7 +15,44 @@ export type RenderRequest = {
   modifiedAt: number;
 };
 
-export type BackupWorkerRequest = RenderRequest;
+/**
+ * Restore from backup… (P2.9b follow-up): a `.tinydoc` file's bytes, read
+ * by main and converted here exactly as an import is (`convertImportFile`:
+ * the import guard, migrations, address filtering, heading ids, a fresh
+ * document), keeping only `asset:sha256-…` image refs besides, so main
+ * never parses a file it didn't write.
+ */
+export type InspectRequest = {
+  id: number;
+  op: "inspect";
+  /** The file's base name (its kind, and the title of last resort). */
+  name: string;
+  bytes: Uint8Array;
+};
+
+export type BackupWorkerRequest = RenderRequest | InspectRequest;
+
+/** What a backup file holds, as far as a restore needs it. */
+export type InspectedBackup = {
+  /** One update of a fresh document (no history), at `DOC_SCHEMA`. */
+  state: Uint8Array;
+  lineage: string | null;
+  schema: number;
+  savedAt: number | null;
+  /** The document's own title (its first block), "" when it has none. */
+  title: string;
+  /** Images it references (`asset:sha256-<hex>`), each once. */
+  hexes: string[];
+};
+
+export type BackupWorkerFailure =
+  /** Not a TinyDocy file, or a damaged one. */
+  | "corrupt"
+  /** Made with a newer TinyDocy (format or schema). */
+  | "too_new"
+  | "too_large"
+  /** Content the headless schema doesn't know. */
+  | "schema";
 
 /**
  * A rendered document: its Markdown (null when the headless schema can't
@@ -26,4 +63,5 @@ export type RenderedMarkdown = { markdown: string | null; hexes: string[] };
 
 export type BackupWorkerReply =
   | { id: number; ok: true; rendered: RenderedMarkdown }
-  | { id: number; ok: false; code: "corrupt" };
+  | { id: number; ok: true; inspected: InspectedBackup }
+  | { id: number; ok: false; code: BackupWorkerFailure };

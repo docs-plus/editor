@@ -47,6 +47,7 @@ import {
   defaultBackupFolder,
 } from "./backup/names";
 import { nodeBackupFs } from "./backup/node-backup-fs";
+import { restoreFromBackup } from "./backup/restore";
 import { createAskConsent } from "./consent-window";
 import {
   DEEP_LINK_PROBES,
@@ -64,6 +65,7 @@ import { installIpc } from "./ipc";
 import { type LaunchIntent, parseLaunchArgs, userArgs } from "./launch-args";
 import { AppMenu } from "./menu";
 import { menuTarget } from "./menu-target";
+import { nodeFileOpsFs } from "./node-file-ops-fs";
 import { PopupGuard } from "./popup-guard";
 import { PrefsStore } from "./prefs-store";
 import { QuitCoordinator } from "./quit-coordinator";
@@ -455,6 +457,29 @@ function start(): void {
             : await dialog.showOpenDialog(options);
         return result.canceled ? null : (result.filePaths[0] ?? null);
       },
+      pickBackupFiles: async (folder) => {
+        const options: Electron.OpenDialogOptions = {
+          title: "Restore from Backup",
+          buttonLabel: "Restore",
+          defaultPath: folder,
+          properties: ["openFile", "multiSelections"],
+          filters: [{ name: "TinyDocy backup", extensions: ["tinydoc"] }],
+        };
+        const parent = settingsWindow.get();
+        const result =
+          parent && !parent.isDestroyed()
+            ? await dialog.showOpenDialog(parent, options)
+            : await dialog.showOpenDialog(options);
+        return result.canceled ? null : result.filePaths;
+      },
+      restore: (paths) =>
+        restoreFromBackup(paths, {
+          fs: nodeFileOpsFs,
+          inspect: (name, bytes) => backupWorker.inspect(name, bytes),
+          call: storage.call,
+          now: () => Date.now(),
+          log: (event, fields) => diagnostics.log(event, fields),
+        }),
     }),
     updates: {
       status: () => requireUpdates().status(),

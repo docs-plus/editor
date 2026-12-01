@@ -115,6 +115,10 @@ export function createBackups(deps: BackupsDeps) {
   let heldBack = 0;
   /** Settings asked to move the held documents' files to `Deleted/`. */
   let releaseRequested = false;
+  /** Restores reading from the folder now: passes move nothing meanwhile. */
+  let movesPaused = 0;
+  /** A pause began at some point during the running pass. */
+  let pausedDuring = false;
   /** Stems in the folder a restore just brought back (adopted next pass). */
   const adoptRequested = new Set<string>();
   /** Folders swept for temp files this session (the first pass only). */
@@ -156,6 +160,7 @@ export function createBackups(deps: BackupsDeps) {
     const started = deps.now();
     const isDefault = deps.isDefaultFolder();
     dirty = false;
+    pausedDuring = movesPaused > 0;
     // Requests for this pass; given back if it fails.
     const release = releaseRequested;
     const adopt = [...adoptRequested];
@@ -184,8 +189,11 @@ export function createBackups(deps: BackupsDeps) {
           force,
           sweep: !swept.has(folder),
           requireManifest: !isDefault && deps.readyFolder() === folder,
-          releaseHeld: release,
-          adopt,
+          releaseHeld: release && movesPaused === 0,
+          // Checked when the pass reaches its moves (a restore may start
+          // while it renders).
+          holdMoves: () => movesPaused > 0,
+          adopt: movesPaused > 0 ? [] : adopt,
         },
       );
       swept.add(folder);
@@ -200,7 +208,11 @@ export function createBackups(deps: BackupsDeps) {
       result.markdownFailed > 0
     )
       dirty = true;
-    if (!result.ok && mine === generation) {
+    // Not done (failed, or held back for a restore): asked again next pass.
+    if (
+      (!result.ok || movesPaused > 0 || pausedDuring) &&
+      mine === generation
+    ) {
       releaseRequested ||= release;
       for (const stem of adopt) adoptRequested.add(stem);
     }
@@ -270,6 +282,21 @@ export function createBackups(deps: BackupsDeps) {
       cancelTimer?.();
       cancelTimer = null;
       deps.stopRender();
+    },
+
+    /**
+     * Runs `work` (a restore reading backup files) with no file moved,
+     * released or purged by a pass meanwhile, so a file it hasn't read yet
+     * can't move to `Deleted/` under it.
+     */
+    async withMovesPaused<T>(work: () => Promise<T>): Promise<T> {
+      movesPaused += 1;
+      pausedDuring = true;
+      try {
+        return await work();
+      } finally {
+        movesPaused -= 1;
+      }
     },
 
     /** Settings' "Move to Deleted": the held documents' files go now. */

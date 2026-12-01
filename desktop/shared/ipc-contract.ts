@@ -391,6 +391,26 @@ export type BackupCloud =
   | "box"
   | "other";
 
+/** Why a picked backup file wasn't restored. */
+export type RestoreFailure =
+  | "unsupported"
+  | "unreadable"
+  | "damaged"
+  | "too_new"
+  | "too_large";
+
+/** What Restore from backup… did (base names only, never a path). */
+export type RestoreReport = {
+  restored: number;
+  /** Already in the library: left as they are. */
+  existing: number;
+  /** Their document is in the Trash: left there (restore it from the Trash). */
+  inTrash: number;
+  failed: { name: string; reason: RestoreFailure }[];
+  /** Restored documents some of whose images couldn't be found or stored. */
+  imagesMissing: { name: string; count: number }[];
+};
+
 /** The readable backup folder (the mirror), in `backup.status`. */
 export type BackupFolderStatus = {
   /** The backup folder, for display only (`~` for the home folder). */
@@ -525,6 +545,17 @@ const backupFolderCalls = {
   },
   /** Shows the backup folder in the file manager. */
   "backup.showFolder": { req: obj({}), res: {} as { opened: boolean } },
+  /**
+   * Restore from backup… (UX §5.5 "Two meanings of restore"): main's
+   * native file picker, opening at the backup folder, then each picked
+   * `.tinydoc` read and checked in main, decoded in the backup thread and
+   * imported through the import guard. A document the library already
+   * has is left as it is. Never a single document's Restore This Version.
+   */
+  "backup.restore": {
+    req: obj({}),
+    res: {} as { picked: false } | ({ picked: true } & RestoreReport),
+  },
   /**
    * "Move to Deleted": the files the brake held (documents gone from the
    * library while many went at once) move to `Deleted/` now.

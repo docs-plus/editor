@@ -321,6 +321,22 @@ describe("assignHeadingIds", () => {
 });
 
 describe("filterAddresses", () => {
+  it("keeps an asset: image ref only when a backup restore asks", () => {
+    const ref = `asset:sha256-${"a".repeat(64)}`;
+    const doc = {
+      type: "doc",
+      content: [
+        { type: "image", attrs: { src: ref } },
+        { type: "image", attrs: { src: `${ref}0` } },
+        { type: "youtube", attrs: { src: ref } },
+      ],
+    };
+    expect(filterAddresses(doc).doc.content).toEqual([]);
+    const kept = filterAddresses(doc, { allowAssetRefs: true });
+    expect(kept.doc.content).toEqual([{ type: "image", attrs: { src: ref } }]);
+    expect(kept.removedMedia).toBe(2);
+  });
+
   it("keeps web links and https media, and nothing else", () => {
     const { doc, removedLinks, removedMedia } = filterAddresses({
       type: "doc",

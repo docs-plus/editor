@@ -8,8 +8,10 @@
 import { Worker } from "node:worker_threads";
 
 import type {
+  BackupWorkerFailure,
   BackupWorkerReply,
   BackupWorkerRequest,
+  InspectedBackup,
   RenderedMarkdown,
 } from "../../backup-thread/protocol";
 
@@ -18,7 +20,9 @@ export const RENDER_TIMEOUT_MS = 20_000;
 const IDLE_MS = 30_000;
 
 export class BackupWorkerError extends Error {
-  constructor(readonly code: "timeout" | "stopped" | "crashed" | "corrupt") {
+  constructor(
+    readonly code: "timeout" | "stopped" | "crashed" | BackupWorkerFailure,
+  ) {
     super(code);
   }
 }
@@ -59,7 +63,19 @@ export class BackupWorkerClient {
     modifiedAt: number;
   }): Promise<RenderedMarkdown> {
     const reply = await this.request({ op: "render", ...input });
+    if (!("rendered" in reply)) throw new BackupWorkerError("crashed");
     return reply.rendered;
+  }
+
+  /**
+   * A backup file's contents (Restore from backup…), converted as an import
+   * is; main never parses it. The bytes are transferred: the caller must
+   * not use them afterwards.
+   */
+  async inspect(name: string, bytes: Uint8Array): Promise<InspectedBackup> {
+    const reply = await this.request({ op: "inspect", name, bytes });
+    if (!("inspected" in reply)) throw new BackupWorkerError("crashed");
+    return reply.inspected;
   }
 
   /** Terminates the thread; anything waiting rejects with `stopped`. */
@@ -94,8 +110,15 @@ export class BackupWorkerClient {
         this.options.timeoutMs ?? RENDER_TIMEOUT_MS,
       );
       this.waiting.set(id, { resolve, reject, timer });
-      // Copied: the mirror still writes the same state to the `.tinydoc`.
-      worker.postMessage({ ...message, id });
+      // A render's state is copied (the mirror still writes it to the
+      // `.tinydoc`); an inspect's file bytes are the caller's to give.
+      const transfer =
+        message.op === "inspect" &&
+        message.bytes.byteOffset === 0 &&
+        message.bytes.byteLength === message.bytes.buffer.byteLength
+          ? [message.bytes.buffer as ArrayBuffer]
+          : [];
+      worker.postMessage({ ...message, id }, transfer);
     });
   }
 

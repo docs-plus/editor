@@ -17,6 +17,8 @@ import type {
   BackupCloud,
   BackupProblem,
   BackupStatus,
+  RestoreFailure,
+  RestoreReport,
   TinydocyBridge,
 } from "@/desktop/shared/ipc-contract";
 import { announce } from "@/lib/announce";
@@ -105,6 +107,64 @@ export function cloudNote(cloud: BackupCloud | null): string | null {
     : "Backups in this folder will also be copied by your sync app.";
 }
 
+const FAILURE_WORDS: Record<RestoreFailure, string> = {
+  unsupported: "not a TinyDocy backup",
+  unreadable: "couldn't be read",
+  damaged: "damaged",
+  too_new: "made with a newer TinyDocy",
+  too_large: "too large",
+};
+
+const documents = (n: number) => `${n} document${n === 1 ? "" : "s"}`;
+
+/**
+ * What Restore from backup… did (UX §5.1's reinstall copy). Never the
+ * words of a single document's Restore This Version (UX §5.5).
+ */
+export function restoreLine(report: RestoreReport): string {
+  const { restored, existing, inTrash, failed } = report;
+  const total = restored + existing + inTrash + failed.length;
+  const parts: string[] = [];
+  if (failed.length > 0) {
+    parts.push(
+      restored > 0
+        ? `${restored} of ${documents(total - existing - inTrash)} were restored.`
+        : "Nothing was restored.",
+    );
+    const list = failed
+      .map(({ name, reason }) => `${name} (${FAILURE_WORDS[reason]})`)
+      .join(", ");
+    parts.push(
+      `${failed.length === 1 ? "1 backup file" : `${failed.length} backup files`} couldn't be restored: ${list}.`,
+    );
+  } else if (restored > 0) {
+    parts.push(`Restored ${documents(restored)} from your backup.`);
+  }
+  if (existing > 0)
+    parts.push(
+      restored === 0 && failed.length === 0 && inTrash === 0
+        ? existing === 1
+          ? "This document is already in your library, so nothing was restored."
+          : "These documents are already in your library, so nothing was restored."
+        : existing === 1
+          ? "1 was already in your library and was left as it is."
+          : `${existing} were already in your library and were left as they are.`,
+    );
+  if (report.imagesMissing.length > 0)
+    parts.push(
+      `Some images couldn't be restored: ${report.imagesMissing
+        .map(({ name, count }) => `${name} (${count})`)
+        .join(", ")}.`,
+    );
+  if (inTrash > 0)
+    parts.push(
+      inTrash === 1
+        ? "1 is in the Trash. Restore it from there."
+        : `${inTrash} are in the Trash. Restore them from there.`,
+    );
+  return parts.join(" ");
+}
+
 /** The brake's note: files kept in place when many documents went at once. */
 export function heldNote(held: number): string | null {
   if (held === 0) return null;
@@ -122,6 +182,10 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
   const [status, setStatus] = useState<BackupStatus | null>(null);
   const [spinner, setSpinner] = useState(false);
   const [folderError, setFolderError] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState<"idle" | "busy" | "spinner">(
+    "idle",
+  );
+  const [restoreResult, setRestoreResult] = useState<string | null>(null);
   const waiting = useRef(false);
   const lineId = useId();
   const backupLineId = useId();
@@ -222,6 +286,29 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
     const result = await bridge.invoke("shell.reveal", { target: "library" });
     if (!result.ok || !result.value.shown)
       announce("The library folder couldn't be opened.");
+  };
+
+  const restore = async () => {
+    setRestoreResult(null);
+    setRestoring("busy");
+    const spin = window.setTimeout(
+      () => setRestoring((now) => (now === "busy" ? "spinner" : now)),
+      SPINNER_AFTER_MS,
+    );
+    const result = await bridge.invoke("backup.restore", {});
+    window.clearTimeout(spin);
+    setRestoring("idle");
+    if (!result.ok) {
+      const line =
+        "The backup couldn't be restored. Your library hasn't changed.";
+      setRestoreResult(line);
+      announce(line);
+      return;
+    }
+    if (!result.value.picked) return;
+    const line = restoreLine(result.value);
+    setRestoreResult(line);
+    announce(line, { done: result.value.failed.length === 0 });
   };
 
   const showSnapshots = async () => {
@@ -350,6 +437,36 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
             {status?.readOnly ? (
               <p className="st-hint">
                 The library is read-only, so no snapshot can be taken.
+              </p>
+            ) : null}
+          </>
+        )}
+      </SettingRow>
+
+      <SettingRow
+        label="Restore and export"
+        hint="Restore from backup brings documents back from backup files (.tinydoc). Documents already in your library are left as they are."
+      >
+        {({ hintId }) => (
+          <>
+            <div className="st-buttons">
+              <Button
+                variant="outline"
+                size="sm"
+                aria-describedby={hintId}
+                disabled={restoring !== "idle"}
+                aria-busy={restoring === "spinner" || undefined}
+                onClick={() => void restore()}
+              >
+                {restoring === "spinner" ? (
+                  <span className="st-spinner" aria-hidden="true" />
+                ) : null}
+                Restore from backup…
+              </Button>
+            </div>
+            {restoreResult ? (
+              <p className="st-status" data-testid="restore-status">
+                {restoreResult}
               </p>
             ) : null}
           </>

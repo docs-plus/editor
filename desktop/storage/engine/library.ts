@@ -723,6 +723,11 @@ export class Library {
     return docsCopy.docIdentity(this.conn, id);
   }
 
+  /** Live, only in the Trash, or absent (Restore from backup). */
+  lineageStatus(lineage: string): "live" | "trashed" | null {
+    return docsCopy.lineageStatus(this.conn, lineage);
+  }
+
   /** The live document with this lineage ("This is a backup of …"). */
   findLineage(lineage: string): { id: string; title: string } | null {
     return docsCopy.findLineage(this.conn, lineage);

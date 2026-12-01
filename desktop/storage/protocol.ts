@@ -173,6 +173,11 @@ export type StorageOps = {
     result: Out<"importDoc">;
   };
   findLineage: { args: { lineage: string }; result: Out<"findLineage"> };
+  /** Restore from backup: is a document of this lineage here, live or trashed? */
+  lineageStatus: {
+    args: { lineage: string };
+    result: Out<"lineageStatus">;
+  };
   docIdentity: { args: { docId: string }; result: Out<"docIdentity"> };
   /**
    * The quit flush's last step: checkpoint, clear `unclean_exit`, close.
@@ -435,6 +440,8 @@ function run(library: Library, request: StorageRequest): unknown {
     }
     case "findLineage":
       return library.findLineage(request.args.lineage);
+    case "lineageStatus":
+      return library.lineageStatus(request.args.lineage);
     case "docIdentity":
       return library.docIdentity(request.args.docId);
     case "shutdown":
