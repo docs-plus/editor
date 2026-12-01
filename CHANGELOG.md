@@ -25,10 +25,11 @@ since the previous tag.
     its folders, tags, pins and views. `.tinydoc` lineage matches and a
     loose `.tinydoc`'s images from `assets/` work as before.
 - **Dropped folders**: `collectDroppedFiles` reads `FileSystemEntry`
-  trees with paths like `webkitdirectory`'s. A file counts as soon as a
-  folder lists it; past 10,000 files or 20,000 folders the walk stops and
-  the import is refused as too many files, as on desktop. It never reads
-  dot folders.
+  trees with paths like `webkitdirectory`'s. Files and folders count as
+  soon as a folder lists them; past 10,000 files, 20,000 folders or
+  200,000 entries the walk stops without reading a file, and the whole
+  drop (zips included) is refused as too many files, as on desktop. It
+  never reads dot folders.
 - The library is still dark (W4/W5 add its route and UI). This changes
   no code the public site loads.
 
