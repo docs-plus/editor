@@ -15,6 +15,8 @@ name: CI
 #   quarantine  the tests tagged @quarantine (tests/quarantine.ts); never
 #             fails, lists each with its expiry in the summary; not a
 #             required check
+#   browsers  the web library's specs on WebKit and Firefox (one leg each);
+#             not a required check
 #   e2e-gate  "Playwright (Chromium)": merges the shard reports and passes
 #             only if every shard and perf passed, or if the pull request
 #             changes docs only
@@ -399,6 +401,61 @@ jobs:
           path: |
             test-results/
             ${{ runner.temp }}/dev.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The web library's specs on Safari's and Firefox's engines (test strategy
+  # Q7): the `library-webkit` and `library-firefox` projects on the library
+  # harness, no Next.js or Hocus. Pull requests only (not the merge queue or
+  # main), to save runners. Not a required check, and no gate waits on it; a
+  # red leg says a browser broke the library UI.
+  browsers:
+    name: Browsers (${{ matrix.browser }})
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [webkit, firefox]
+    steps:
+      - *checkout
+      - *setup-bun
+      - *install
+      - *block-node
+
+      - name: Install the browser
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: bun playwright install --with-deps "$BROWSER"
+
+      - name: Start library harness
+        run: |
+          bun tests/harness/library/serve.ts > "$RUNNER_TEMP/library.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl -sf -o /dev/null http://127.0.0.1:3871/; then break; fi
+            sleep 1
+          done
+          curl -sf -o /dev/null http://127.0.0.1:3871/
+
+      - name: Run Playwright
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: >-
+          CI="" bun playwright test --project="library-$BROWSER"
+          --retries=1 --trace retain-on-failure
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browsers-results-${{ matrix.browser }}
+          path: |
+            test-results/
+            ${{ runner.temp }}/library.log
           if-no-files-found: ignore
           retention-days: 7
 

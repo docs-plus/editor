@@ -230,6 +230,28 @@ describe("CI workflow", () => {
         expect(step.if).toBe("steps.count.outputs.count != '0'");
   });
 
+  it("runs the library specs on WebKit and Firefox in a job no gate waits on (Q7)", () => {
+    const job = jobs.browsers;
+    expect(job?.name).toStartWith("Browsers (");
+    expect(job?.name).toContain("matrix.browser");
+    expect((job?.strategy?.matrix as { browser?: string[] })?.browser).toEqual([
+      "webkit",
+      "firefox",
+    ]);
+    expect(job?.strategy?.["fail-fast"]).toBe(false);
+    for (const browser of ["webkit", "firefox"])
+      expect(REQUIRED_CHECKS).not.toContain(`Browsers (${browser})`);
+    for (const other of Object.values(jobs))
+      expect(needsOf(other)).not.toContain("browsers");
+    expect(runOf(job, "Run Playwright")).toContain(
+      '--project="library-$BROWSER"',
+    );
+    // Pull requests only: never the merge queue or main.
+    expect(job?.if).toBe(
+      "github.event_name == 'pull_request' && needs.changes.outputs.e2e == 'true'",
+    );
+  });
+
   it("skips the browser suites only through the changes job", () => {
     for (const name of ["e2e", "perf", "desktop", "quarantine"]) {
       expect(needsOf(jobs[name])).toContain("changes");
