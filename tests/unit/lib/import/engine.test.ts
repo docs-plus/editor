@@ -145,7 +145,7 @@ describe("preflight", () => {
         Array.from({ length: 11 }, (_, i) => [`${i}.md`, "x"]),
       ),
     );
-    const limits = { maxEntries: 10, maxTotalBytes: 5 };
+    const limits = { maxEntries: 10, maxTotalBytes: 5, maxArchiveBytes: 5 };
     expect(
       (await preflightImport(many, target().target, { limits, docx: false }))
         .refused,

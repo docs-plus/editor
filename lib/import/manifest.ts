@@ -22,6 +22,8 @@ export type EntryKind =
   | "tinydoc"
   | "docx"
   | "image"
+  /** A zip: the import's source itself, never an entry inside one (IM2). */
+  | "archive"
   | "unsupported";
 
 /** One file the source can read, by `index`. */
@@ -39,6 +41,8 @@ export type ImportLimits = {
   maxEntries: number;
   /** Bytes of every importable file together. */
   maxTotalBytes: number;
+  /** A zip file's own size. */
+  maxArchiveBytes: number;
 };
 
 const MiB = 1024 * 1024;
@@ -46,8 +50,12 @@ const GiB = 1024 * MiB;
 
 /** Onboarding §4.5: 10,000 entries; 2 GiB on desktop, 500 MiB on the web. */
 export const IMPORT_LIMITS = {
-  desktop: { maxEntries: 10_000, maxTotalBytes: 2 * GiB },
-  web: { maxEntries: 10_000, maxTotalBytes: 500 * MiB },
+  desktop: { maxEntries: 10_000, maxTotalBytes: 2 * GiB, maxArchiveBytes: GiB },
+  web: {
+    maxEntries: 10_000,
+    maxTotalBytes: 500 * MiB,
+    maxArchiveBytes: 500 * MiB,
+  },
 } as const satisfies Record<string, ImportLimits>;
 
 /**
@@ -64,6 +72,8 @@ export const MAX_BYTES_BY_KIND: Record<
   tinydoc: 64 * MiB,
   docx: 50 * MiB,
   image: 20 * MiB,
+  // §4.5: a zip is held once as bytes (desktop; the web caps it lower).
+  archive: 1 * GiB,
 };
 
 /**
@@ -119,6 +129,7 @@ const KINDS: Record<string, Exclude<EntryKind, "unsupported">> = {
   jpeg: "image",
   gif: "image",
   webp: "image",
+  zip: "archive",
 };
 
 /** Image extensions an import resolves references to. */

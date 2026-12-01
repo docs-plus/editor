@@ -346,7 +346,8 @@ export function preflightLines(counts: PreflightCounts): {
 }
 
 export type ImportRefusal =
-  | { reason: "too_many_files"; count: number; max: number }
+  /** `atLeast`: the count stopped there (a zip's directory). */
+  | { reason: "too_many_files"; count: number; max: number; atLeast?: boolean }
   | { reason: "too_large"; max: number }
   | { reason: "nothing" }
   | { reason: "damaged" };
@@ -361,7 +362,7 @@ export function refusalLines(
     case "too_many_files":
       return {
         title: `${quoted(label)} is too large to import at once.`,
-        message: `It has ${refusal.count.toLocaleString("en-US")} files; TinyDocy imports up to ${refusal.max.toLocaleString("en-US")} at a time. Import its folders one by one.`,
+        message: `It has ${refusal.atLeast ? "more than " : ""}${refusal.count.toLocaleString("en-US")} files; TinyDocy imports up to ${refusal.max.toLocaleString("en-US")} at a time. Import its folders one by one.`,
       };
     case "too_large":
       return {
