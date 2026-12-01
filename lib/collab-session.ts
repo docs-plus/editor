@@ -328,12 +328,12 @@ export async function flushAllLocalCopies(force = false): Promise<void> {
   );
 }
 
-if (typeof BroadcastChannel !== "undefined") {
-  new BroadcastChannel(OFFLINE_CLEARED_CHANNEL).onmessage = () =>
-    void flushAllLocalCopies(true);
-}
-
 if (typeof window !== "undefined") {
+  // Another tab deleted the offline copies: write ours again at once.
+  if (typeof BroadcastChannel !== "undefined") {
+    new BroadcastChannel(OFFLINE_CLEARED_CHANNEL).onmessage = () =>
+      void flushAllLocalCopies(true);
+  }
   window.addEventListener("pagehide", () => void flushAllLocalCopies());
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") void flushAllLocalCopies();

@@ -40,6 +40,7 @@ declare global {
  * `window.__TINYDOCY_WEB_SETTINGS`. Each entry point also guards its
  * `import()` with the inline `process.env` check, so a production build
  * without the flag drops the entry and the dialog's chunk.
+ * Client-only: it reads `window`, so in development it throws on the server.
  */
 export function webSettingsOn(): boolean {
   return (
