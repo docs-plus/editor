@@ -300,13 +300,21 @@ export function createShareBlobStore(
       );
     },
     url: () => null,
-    async get(hex) {
-      const cached = await readCached(hex, true);
-      if (cached)
-        return new Blob([new Uint8Array(cached.bytes)], { type: cached.type });
+    get(hex) {
+      // Registered before the first await, so a second call for the same
+      // hash joins this one even if the cache read is slow; registering
+      // after it let a finished fetch clear its entry and a late caller
+      // fetch again.
       let pending = inFlight.get(hex);
       if (!pending) {
-        pending = fetchVerified(hex).finally(() => inFlight.delete(hex));
+        pending = (async () => {
+          const cached = await readCached(hex, true);
+          if (cached)
+            return new Blob([new Uint8Array(cached.bytes)], {
+              type: cached.type,
+            });
+          return fetchVerified(hex);
+        })().finally(() => inFlight.delete(hex));
         inFlight.set(hex, pending);
       }
       return pending;
