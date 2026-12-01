@@ -19,6 +19,7 @@ import {
   type CommentRole,
   canComment,
 } from "@/lib/comments/permissions";
+import type { SeenStorage } from "@/lib/comments/seen";
 import { onUiIntent } from "@/lib/editor-actions/ui-intents";
 import { isMac } from "@/lib/shortcuts";
 import {
@@ -39,6 +40,12 @@ export interface DocumentComments {
   role: CommentRole;
   /** Test hook only: stands in for `NEXT_PUBLIC_COMMENTS`. */
   feature?: "on" | "off";
+  /**
+   * Where the New dot's record lives (§11.9): the desktop passes one per
+   * document; the web `/s/` view has none and shows no dot. Keep one
+   * object per document.
+   */
+  seen?: SeenStorage;
 }
 
 const loadLayer = () =>
@@ -171,6 +178,7 @@ export function CommentsMount({
         readOnlyReason,
         identity: IDENTITY,
         mac: isMac(),
+        seen: comments.seen,
       } satisfies CommentsLayerProps)}
     />
   ) : null;

@@ -41,6 +41,8 @@ export const COMMENT_COPY = {
   emptyResolved: "No resolved comments.",
   noOpen: "No open comments.",
   detached: "Detached",
+  /** The New dot's name for assistive tech (§11.9). */
+  newThread: "New",
   detachedLine: "The text this comment was on was deleted or changed.",
   reattach: "Re-attach to selection",
   reattachNoSelection: "Select text, then re-attach.",

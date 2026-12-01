@@ -19,6 +19,7 @@ import type { CommentsController } from "@/extensions/comments/comments-controll
 import type { CommentRange } from "@/lib/comments/anchors";
 import type { Id } from "@/lib/comments/model";
 import type { CommentRole } from "@/lib/comments/permissions";
+import type { SeenStorage } from "@/lib/comments/seen";
 import { isOpen, type Thread } from "@/lib/comments/threads";
 import type { UiIntent } from "@/lib/editor-actions/ui-intents";
 import { MessageSquareIcon } from "@/lib/icons";
@@ -36,6 +37,7 @@ import {
 } from "./geometry";
 import { readHidden, writeHidden } from "./hidden";
 import { markerLines, placeCards, stepFrom, surfaceFor } from "./layout";
+import { useNewThreads } from "./new-threads";
 import { type CardContext, ThreadCard } from "./thread-card";
 
 import "./comments.css";
@@ -70,6 +72,8 @@ export interface CommentsLayerProps {
   identity: CommentsIdentity;
   /** macOS: ⌥⌘M is bound, so the copy names it. */
   mac: boolean;
+  /** Where the New dot's record lives (§11.9): desktop only. */
+  seen?: SeenStorage;
 }
 
 /** Threads placed beyond the viewport on each side (§8: one screen). */
@@ -140,6 +144,7 @@ export function CommentsLayer({
   readOnlyReason,
   identity,
   mac,
+  seen,
 }: CommentsLayerProps) {
   const snapshot = useSyncExternalStore(
     controller.subscribe,
@@ -202,12 +207,15 @@ export function CommentsLayer({
     return () => wrapper?.removeAttribute("data-comments-hidden");
   }, [controller, hidden, wrapper]);
 
+  const news = useNewThreads(controller, snapshot.threads, seen);
+  const openedNew = news?.opened;
   const setActive = useCallback(
     (tid: Id | null) => {
       setActiveState(tid);
       controller.setActive(tid);
+      if (tid) openedNew?.(tid);
     },
-    [controller],
+    [controller, openedNew],
   );
 
   // A thread deleted (or resolved) while active stops being active; a
@@ -516,6 +524,8 @@ export function CommentsLayer({
     replyChanged: (tid, body) => {
       replyDrafts.current.set(tid, body);
     },
+    fresh: news?.fresh,
+    watchNew: news?.watch,
   };
 
   const identityDone = useCallback(

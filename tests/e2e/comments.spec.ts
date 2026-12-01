@@ -303,6 +303,54 @@ test.describe("comments UI: the rail (wide window)", () => {
   });
 });
 
+test.describe("comments in shares: the New dot (P4.11)", () => {
+  test.use({ viewport: { width: 1680, height: 900 } });
+
+  test("a collaborator's thread is New until it has been on screen", async ({
+    page,
+    browser,
+  }) => {
+    const docId = `comments-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    await page.addInitScript(() => {
+      window.__COMMENTS_SEEN = true;
+    });
+    await openWithComments(page, DOC, docId);
+    await addComment(page, "desktop app", "My own note");
+    const other = await browser.newContext({
+      viewport: { width: 1680, height: 900 },
+    });
+    const peer = await other.newPage();
+    await openWithComments(peer, null, docId);
+    await addComment(peer, "some words", "From a collaborator");
+
+    const theirs = card(page, "From a collaborator");
+    await expect(theirs).toHaveAttribute("data-new", "true");
+    await expect(theirs).toHaveAccessibleName(/^New: /);
+    // Mine is never New.
+    await expect(card(page, "My own note")).not.toHaveAttribute(
+      "data-new",
+      /.*/,
+    );
+    // Shown for a second, it is seen, and the record says so.
+    await expect(theirs).not.toHaveAttribute("data-new", /.*/, {
+      timeout: 5_000,
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    const record = await page.evaluate(() => window.__commentsSeenRecord);
+    expect(record?.pending).toEqual([]);
+
+    // A later reply makes it New again.
+    await clickCard(peer, "From a collaborator");
+    const reply = card(peer, "From a collaborator").getByRole("textbox", {
+      name: "Reply…",
+    });
+    await reply.fill("One more thing");
+    await reply.press("ControlOrMeta+Enter");
+    await expect(theirs).toHaveAttribute("data-new", "true");
+    await other.close();
+  });
+});
+
 test.describe("comments UI: filters, count, Hide Comments, reading mode", () => {
   test.use({ viewport: { width: 1680, height: 900 } });
 
@@ -751,6 +799,11 @@ test.describe("comments UI: copy rows (§11.10)", () => {
       0,
     );
     await expect(thread.getByRole("textbox")).toHaveCount(0);
+    // The viewer wrote nothing to the comments map (§6.2, §10).
+    await clickCard(viewer, "For readers");
+    expect(
+      await viewer.evaluate(() => window.__comments?.localCommentWrites()),
+    ).toBe(0);
     await other.close();
   });
 
@@ -990,6 +1043,55 @@ test.describe("comments UI: design screenshots", () => {
       await panel.getByRole("button", { name: "Close comments" }).click();
       await settle(page);
       await page.screenshot({ path: `${dir}/hidden-${theme}.png` });
+    });
+  }
+});
+
+test.describe("comments in shares: design screenshots (P4.11)", () => {
+  test.skip(
+    process.env.COMMENTS_SCREENSHOTS !== "1",
+    "design evidence: COMMENTS_SCREENSHOTS=1 writes docs/design screenshots",
+  );
+
+  for (const theme of ["light", "dark"] as const) {
+    test(`the New dot on the rail and in the phone sheet (${theme})`, async ({
+      page,
+      browser,
+    }) => {
+      test.setTimeout(120_000);
+      const dir = "docs/design/feat-p4-11-comments-in-shares";
+      const docId = `comments-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      await setTheme(page, theme);
+      await page.addInitScript(() => {
+        window.__COMMENTS_SEEN = true;
+      });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await openWithComments(page, DOC, docId);
+      const other = await browser.newContext({
+        viewport: { width: 1680, height: 900 },
+      });
+      const peer = await other.newPage();
+      await openWithComments(peer, null, docId);
+      await addComment(peer, "desktop app", "Is this true on Windows too?");
+      await addComment(peer, "Third paragraph", "Shorten this.");
+      await expect(page.locator(".comment-range")).toHaveCount(2);
+      await palette(page, "Comments");
+      await expect(page.locator(PANEL)).toBeVisible();
+      // The panel opens on the first thread, which counts as opened; the
+      // second is still New.
+      await expect(card(page, "Shorten this.")).toHaveAttribute(
+        "data-new",
+        "true",
+      );
+      await page.screenshot({ path: `${dir}/phone-sheet-new-${theme}.png` });
+      await page.keyboard.press("Escape");
+
+      await page.setViewportSize({ width: 1680, height: 900 });
+      await addComment(peer, "some words", "Which words?");
+      const fresh = card(page, "Which words?");
+      await expect(fresh).toHaveAttribute("data-new", "true");
+      await page.screenshot({ path: `${dir}/rail-new-${theme}.png` });
+      await other.close();
     });
   }
 });

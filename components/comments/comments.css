@@ -76,6 +76,18 @@
   text-align: start;
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
   outline: none;
+  position: relative;
+}
+
+/* The New dot (§11.9): a thread with messages you haven't seen. */
+.cm-new {
+  position: absolute;
+  inset-block-start: 0.5rem;
+  inset-inline-end: 0.5rem;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background-color: var(--primary);
 }
 
 .cm-card[data-active] {
