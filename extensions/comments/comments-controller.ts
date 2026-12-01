@@ -492,8 +492,10 @@ export function attachComments({
       const range = at
         ? commentRangeFor(pmDoc, at.from, at.to)
         : commentRangeFor(pmDoc, selection.from, selection.to);
+      // i18n-ignore: a result code, not text
       if (!range) return { ok: false, reason: "empty" };
       const anchors = current && createAnchorPair(deps, current, range);
+      // i18n-ignore: a result code, not text
       if (!anchors) return { ok: false, reason: "empty" };
       if (suggestion !== undefined && !suggestableText(pmDoc, range).ok) {
         return { ok: false, reason: "empty" };
@@ -625,6 +627,7 @@ export function attachComments({
           : null;
       const anchors =
         range && current && createAnchorPair(deps, current, range);
+      // i18n-ignore: a result code, not text
       if (!range || !anchors) return { ok: false, reason: "empty" };
       const result = store.setAnchors(tid, anchors, "reattach");
       if (result.ok) {

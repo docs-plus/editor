@@ -9,6 +9,31 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Languages L2b: the editor's strings in `t()`
+
+The third L2 step (languages design §9, L2b): every interface string in
+`components/document-editor` (except `mobile-toolbar-content.tsx`, which
+the phones work owns), `components/tiptap-ui`, `components/tiptap-node`,
+`extensions`, `components/find` and `components/word-count` now goes
+through `t()`. English is unchanged (the English snapshot matches), and
+nothing visible changes on the site.
+
+#### Changed
+
+- **i18n:** the editor shell, continue chip, status strip, image and media
+  states, list menu, identity dialog, word count and find bar read their
+  text from `t()`: `core` grows to 158 messages, with `find` 17 and more in
+  `menus`, `colour` and `insert`. The main editor's `aria-label` is a
+  getter, so it reads the locale when Tiptap creates the view (its English
+  stays the editor-chunk check's marker). The alt-text Save button is
+  built with `textContent` rather than `innerHTML`, so no catalog can
+  inject markup.
+- **Tests:** the find bar and the list menu join the en-XA detector, and
+  the swept folders join `MIGRATED_PATHS`.
+- **Editor chunk:** −931 B gz (clean builds +22,521 → +21,590 B): a shared
+  chunk that joined the group with L2a leaves it again; no ledger line.
+  First-load JS is unchanged (+3 B).
+
 ### Templates TM1 (desktop)
 
 #### Added

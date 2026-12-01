@@ -75,6 +75,7 @@ import { useIsBreakpoint } from "@/hooks/use-is-breakpoint";
 import { useToolbarDensity } from "@/hooks/use-toolbar-density";
 import { useYjsDocument } from "@/hooks/use-yjs-document";
 import { SCROLL_CLEARANCE } from "@/lib/editor-scroll-clearance";
+import { t } from "@/lib/i18n/t-core";
 import type { LinkHost } from "@/lib/links/link-host-types";
 import { PROSE_TYPING_ATTRIBUTES } from "@/lib/prose-typing";
 import { createSchemaGuard, type SchemaGuardState } from "@/lib/schema-guard";
@@ -221,7 +222,14 @@ const EDITOR_PROPS = {
     autocomplete: "off",
     // Phone keyboards (M19): autocorrect and capitalisation, per build.
     ...PROSE_TYPING_ATTRIBUTES,
-    "aria-label": "Main content area, start typing to enter text.",
+    // A getter: Tiptap spreads these when it creates the view, after the
+    // locale is set. This English is `check-editor-chunk-size`'s marker.
+    get "aria-label"() {
+      return t(
+        "core.editor.area",
+        "Main content area, start typing to enter text.",
+      );
+    },
     class: "document-editor",
   },
   // ProseMirror ignores CSS scroll-padding when it scrolls the caret, so keep
@@ -545,7 +553,7 @@ function DocumentEditorContent({
           <EditorContent
             editor={editor}
             role="region"
-            aria-label="Document editor"
+            aria-label={t("core.editor.label", "Document editor")}
             className="document-editor-content"
             // The editor opens editable from the device copy before the
             // server answers; this marks the first real server sync.
@@ -554,13 +562,15 @@ function DocumentEditorContent({
           {headingFilter.hasActiveFilters &&
             filterState.matchedSectionIds.size === 0 && (
               <div className="flex flex-col items-center justify-center gap-3 py-12 px-4 text-muted-foreground text-sm text-center">
-                <p className="m-0">No sections match your filter.</p>
+                <p className="m-0">
+                  {t("core.filter.none", "No sections match your filter.")}
+                </p>
                 <button
                   type="button"
                   className="px-3 py-1.5 border border-border rounded-md bg-transparent text-foreground text-[0.8125rem] cursor-pointer transition-colors hover:bg-muted"
                   onClick={headingFilter.clearAllFilters}
                 >
-                  Clear filters
+                  {t("core.filter.clear", "Clear filters")}
                 </button>
               </div>
             )}

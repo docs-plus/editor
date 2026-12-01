@@ -263,6 +263,10 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - TM1 templates: +9 B, the `recentTemplates` slot's name in the eager
  *   `CHOICE_SLOTS` (+20,489 → +20,498 B over OB2, clean builds); the
  *   templates themselves load with the desktop shell. 5,722 + 9 = 5,731.
+ * - L2b editor strings (languages L2): −931 B, so no line: the shell's,
+ *   continue chip's, status strip's and image states' `core` messages add
+ *   bytes, and the shared chunk that joined the group with L2a leaves it
+ *   again. Clean builds +22,521 → +21,590 B (feat/l2-editor).
  */
 export const EDITOR_CHUNK_LEDGER_BYTES = 12_556;
 /**

@@ -5,6 +5,13 @@
   "insert.diagram.inTitle": "Can’t insert in the title. Move the cursor to a paragraph.",
   "insert.diagram.lastUsed": "Last used",
   "insert.diagram.onImage": "Can’t insert on an image. Move the cursor to a paragraph.",
+  "insert.media.embed": "Embed",
+  "insert.media.hint": "Image, video or audio file, YouTube, Vimeo, Loom, SoundCloud, Spotify or X",
+  "insert.media.hintDesktop": "Image, video or audio file, YouTube, Vimeo, Loom, SoundCloud or Spotify",
+  "insert.media.label": "Embed media",
+  "insert.media.placeholder": "Paste a media link…",
+  "insert.media.unsupported": "Unsupported link. Use: {hint}.",
+  "insert.media.url": "Media URL",
   "insert.table.cell": "{rows} by {cols} table",
   "insert.table.size": "Table size"
 }
