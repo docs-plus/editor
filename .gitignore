@@ -44,6 +44,9 @@ db.sqlite-wal
 db.sqlite-shm
 # Retention purge backups and deploy marker (scripts/purge-retention.ts)
 /backups/
+# The Hocus operator socket and its token (share-takedown runbook §3a).
+/run/
+/secrets/
 /.purge-skip-next
 
 # test results and reports (local-only)

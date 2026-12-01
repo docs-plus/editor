@@ -73,6 +73,10 @@ On the host, `scripts/deploy.sh`:
    [Scheduled jobs](#scheduled-jobs)). If that fails, the run fails, but the
    new build stays live.
 
+After a deploy, if shares are on and the operator socket is set up, check it
+answers: `bun scripts/share-admin.ts ping` with `HOCUS_ADMIN_SOCKET` and
+`HOCUS_ADMIN_TOKEN_FILE` set (share takedown runbook §3a).
+
 PM2 restarts use `ecosystem.config.cjs --only <app> --update-env`, so the env
 in that file applies on every deploy. Keep production env changes in the file
 on `main`, never only in the PM2 dump.

@@ -159,3 +159,42 @@ describe("Deploy workflow", () => {
     expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
   });
 });
+
+describe("ecosystem.config.cjs operator socket", () => {
+  const configPath = path.join(ROOT, "ecosystem.config.cjs");
+  /** A fresh read of the file with `env` set, as PM2 reads it on each deploy. */
+  function hocusEnv(env: Record<string, string | undefined>) {
+    const saved = { ...process.env };
+    Object.assign(process.env, env);
+    try {
+      delete require.cache[require.resolve(configPath)];
+      const { apps: fresh } = require(configPath) as { apps: App[] };
+      return fresh.find((candidate) => candidate.name === "editor-hocus")?.env;
+    } finally {
+      for (const key of Object.keys(env)) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+      delete require.cache[require.resolve(configPath)];
+    }
+  }
+
+  it("is off unless the token file exists, and never carries the token", () => {
+    const missing = hocusEnv({
+      HOCUS_ADMIN_TOKEN_FILE: path.join(ROOT, "no-such-token-file"),
+    });
+    expect(missing).not.toHaveProperty("HOCUS_ADMIN_SOCKET");
+    expect(missing).not.toHaveProperty("HOCUS_ADMIN_TOKEN");
+    const present = hocusEnv({
+      HOCUS_ADMIN_TOKEN_FILE: path.join(ROOT, "package.json"),
+    });
+    expect(present).toMatchObject({
+      HOCUS_ADMIN_SOCKET: "/opt/projects/editor.docs.plus/run/hocus-admin.sock",
+      HOCUS_ADMIN_TOKEN_FILE: path.join(ROOT, "package.json"),
+    });
+    expect(present).not.toHaveProperty("HOCUS_ADMIN_TOKEN");
+    expect(readFileSync(configPath, "utf8")).not.toMatch(
+      /HOCUS_ADMIN_TOKEN\s*:/,
+    );
+  });
+});

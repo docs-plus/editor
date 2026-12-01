@@ -18,21 +18,29 @@ since the previous tag.
   The running Hocus deletes it as a server write on the share's document,
   so every open client receives the deletion and the stored state loses
   it at once. The takedown runbook uses it instead of ending the share.
-- **Operator socket** (`HOCUS_ADMIN_SOCKET`, `HOCUS_ADMIN_TOKEN`): a Unix
-  socket created owner-only (0600), never a TCP port, opened only when
-  shares are on and both variables are set (the token at least 32
-  characters); bearer token compared in constant time; every request
-  logged as `hocus_admin_request`, never the token.
+- **Operator socket** (`HOCUS_ADMIN_SOCKET`, `HOCUS_ADMIN_TOKEN_FILE` or
+  `HOCUS_ADMIN_TOKEN`): a Unix socket created owner-only (0600) in an
+  owner-only directory, never a TCP port, opened only when shares are on
+  and both are set (the token at least 32 characters, from a 0600 file);
+  bearer token compared in constant time; every request logged as
+  `hocus_admin_request`, never the token. Any setup problem (a missing
+  directory, a loose one, a file or a live socket at the path, a long or
+  relative path) is logged and refused; Hocus keeps serving.
+- **`share-admin ping`**: the post-deploy check that Hocus answers on the
+  socket. The CLI checks the socket is its own, in a private directory,
+  before sending the token.
+- `ecosystem.config.cjs` turns the socket on when
+  `/opt/projects/editor.docs.plus/secrets/hocus-admin-token` exists,
+  passing the file's path (never the token), so every deploy keeps it.
 
 #### Deploy
 
-- Nothing changes until shares launch: without both variables Hocus opens
-  no socket. To use `delete-comment` in production, set
-  `HOCUS_ADMIN_SOCKET` (a path only the Hocus user can reach, for example
-  `/opt/projects/editor.docs.plus/run/hocus-admin.sock`) and
-  `HOCUS_ADMIN_TOKEN` (`openssl rand -base64 32`) in the Hocus process's
-  environment from a root-only file, not in `ecosystem.config.cjs`, and
-  restart Hocus with `--update-env`.
+- Nothing changes on deploy: without the token file Hocus opens no
+  socket. Before shares launch, follow the share takedown runbook §3a
+  once, as the PM2 user: `install -d -m 700 secrets run`, write the token
+  with `( umask 077; openssl rand -base64 32 > secrets/hocus-admin-token )`,
+  restart `editor-hocus` with `--update-env`, then
+  `bun scripts/share-admin.ts ping`.
 
 ### Comments P4.2f-2: server comments validator (dark)
 

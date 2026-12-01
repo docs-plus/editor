@@ -46,6 +46,13 @@ const eslintConfig = defineConfig([
       "prefer-rest-params": "off",
     },
   },
+  {
+    // CommonJS by design (PM2 reads ecosystem.config.cjs with require).
+    files: ["**/*.cjs"],
+    rules: {
+      "@typescript-eslint/no-require-imports": "off",
+    },
+  },
 ]);
 
 export default eslintConfig;
