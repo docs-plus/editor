@@ -5,10 +5,26 @@ import type { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 
 import { buildDocumentEditorExtensions } from "@/components/document-editor/document-editor-config";
-import { documentFile, newLineage } from "@/lib/document-download";
+import { createStoreImages } from "@/components/document-editor/store-images";
+import {
+  documentFile,
+  downloadImages,
+  imageRefs,
+  newLineage,
+} from "@/lib/document-download";
+import { imageDataUrl } from "@/lib/export/export-images";
 import { yDocToJSON } from "@/lib/headless/headless-schema";
 import { convertImportFile } from "@/lib/import/single-file";
+import { MemoryBlobStore } from "@/lib/platform/memory-blob-store";
+import { readTinydocAssets } from "@/lib/tinydoc/assets";
 import { decodeTinydoc } from "@/lib/tinydoc/format";
+import { ascii, buildPng, pngChunk } from "@/tests/helpers/image-bytes";
+import {
+  createClock,
+  createTempDir,
+  createTestHost,
+  openTestLibrary,
+} from "@/tests/helpers/storage-library";
 
 /**
  * Web Download (P2.10): the files made in the page from the production
@@ -137,5 +153,128 @@ describe("newLineage", () => {
         configurable: true,
       });
     }
+  });
+});
+
+/**
+ * P2.10+: a web library document's images travel with its Download. The
+ * `.tinydoc` carries them as `TINYDOC2` assets (the desktop import stores
+ * the same bytes); the `.md` carries each as a data URL. A ref the store
+ * lacks is counted missing and kept.
+ */
+describe("Download with images (P2.10+)", () => {
+  async function libraryEditor() {
+    const store = new MemoryBlobStore();
+    const png = buildPng([pngChunk("tEXt", ascii("k\0web"))]);
+    const { hex } = await store.put("lib-doc", png, "image/png");
+    ydoc = new Y.Doc();
+    editor = new Editor({
+      element: document.createElement("div"),
+      extensions: buildDocumentEditorExtensions({
+        documentId: "lib-doc",
+        ydoc,
+        awareness: {} as Awareness,
+        getProvider: () => null,
+        canWrite: () => true,
+        onFoldChange() {},
+        onFilterChange() {},
+        onTocUpdate() {},
+        images: createStoreImages(store),
+      }).filter((extension) => extension.name !== "collaborationCaret"),
+    });
+    const gone = "e".repeat(64);
+    editor.commands.setContent({
+      type: "doc",
+      content: [
+        {
+          type: "heading",
+          attrs: { level: 1 },
+          content: [{ type: "text", text: "Trip" }],
+        },
+        { type: "image", attrs: { src: `asset:sha256-${hex}`, alt: "map" } },
+        { type: "image", attrs: { src: `asset:sha256-${gone}`, alt: "" } },
+      ],
+    });
+    return { editor, store, png, hex, gone };
+  }
+
+  it("finds the store through the media kit and reads each image once", async () => {
+    const { editor: target, png, hex, gone, store } = await libraryEditor();
+    expect(imageRefs(target)).toEqual([hex, gone]);
+    const images = await downloadImages(imageRefs(target), {
+      store,
+      docId: "lib-doc",
+    });
+    expect(images.missing).toBe(1);
+    expect(images.found.map((image) => image.hex)).toEqual([hex]);
+    expect(images.found[0].bytes).toEqual(png);
+  });
+
+  it("the .tinydoc carries the bytes, and the desktop import stores them unchanged", async () => {
+    const { editor: target, png, hex, store } = await libraryEditor();
+    const { found } = await downloadImages(imageRefs(target), {
+      store,
+      docId: "lib-doc",
+    });
+    const file = documentFile(target, "tinydoc", found);
+    if (!file) throw new Error("no file");
+    const decoded = decodeTinydoc(await bytesOf(file.blob));
+    if (!decoded.ok) throw new Error(decoded.error);
+    const read = await readTinydocAssets(decoded.file);
+    expect(read.dropped).toBe(0);
+    expect(read.assets.map((asset) => asset.hex)).toEqual([hex]);
+
+    // The import (P2.8b + P2.8+): the ref survives, the worker stores the bytes.
+    const converted = convertImportFile(file.name, await bytesOf(file.blob));
+    if (!converted.ok) throw new Error(converted.failure);
+    const back = new Y.Doc();
+    Y.applyUpdate(back, converted.file.state);
+    expect(JSON.stringify(yDocToJSON(back))).toContain(`asset:sha256-${hex}`);
+    back.destroy();
+    const temp = createTempDir();
+    const library = openTestLibrary(temp.dir, createTestHost(createClock()));
+    try {
+      library.importDoc(
+        {
+          title: converted.file.title,
+          folderId: null,
+          schema: converted.file.schema,
+          lineage: converted.file.lineage,
+          tags: [],
+          createdAt: null,
+          modifiedAt: null,
+          sourceName: file.name,
+        },
+        converted.file.state,
+        read.assets,
+      );
+      expect(library.readAsset(hex)?.bytes).toEqual(png);
+    } finally {
+      library.shutdown();
+      temp.cleanUp();
+    }
+  });
+
+  it("the .md inlines each image as a data URL and keeps a missing ref", async () => {
+    const { editor: target, png, hex, gone, store } = await libraryEditor();
+    const { found } = await downloadImages(imageRefs(target), {
+      store,
+      docId: "lib-doc",
+    });
+    const file = documentFile(target, "md", found);
+    if (!file) throw new Error("no file");
+    const markdown = await file.blob.text();
+    expect(markdown).toContain(`![map](${imageDataUrl(png, "image/png")})`);
+    expect(markdown).not.toContain(`asset:sha256-${hex}`);
+    expect(markdown).toContain(`asset:sha256-${gone}`);
+  });
+
+  it("the sandbox (no store) downloads at once, with no assets", async () => {
+    const target = openEditor();
+    expect(imageRefs(target)).toEqual([]);
+    const file = documentFile(target, "tinydoc");
+    if (!file) throw new Error("no file");
+    const decoded = decodeTinydoc(await bytesOf(file.blob));
+    expect(decoded.ok && decoded.file.header.assets).toEqual([]);
   });
 });
