@@ -9,6 +9,20 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Floated images: an end-to-end wrap check
+
+#### Added
+
+- **Tests:** `tests/e2e/float-wrap.spec.ts` checks that text wraps
+  around a floated image with the off-screen block rules on (in the
+  document, after the float is unset and set again, and when a
+  collaborator floats it), and that the editor root carries
+  `has-floats` only while a block floats. The spec records the known
+  limit: a long document with a floated image still pays the restyle
+  when a block is inserted near the top.
+
+**Deploy:** none.
+
 ### Heading sizes stay right after deleting a whole heading
 
 #### Fixed
