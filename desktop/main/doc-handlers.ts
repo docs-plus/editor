@@ -124,6 +124,8 @@ export type DocHandlerDeps = {
   appFocused?: () => boolean;
   /** The clock of the library budget (tests pass their own). */
   now?: () => number;
+  /** A document's content is being written (the backup folder's next pass looks). */
+  onContentWrite?: () => void;
   /** Settings, backups and About (P2.9b). Absent: those calls fail. */
   settings?: SettingsDeps;
   /** Test builds: the one `host:port` remote images may come from anyway. */
@@ -154,6 +156,11 @@ export type SettingsDeps = {
   about: () => Promise<AboutInfo>;
   /** Opens Help › What's New, or brings it forward (P3.4). */
   openWhatsNew: () => void;
+  /** The readable backup folder (the mirror): main's picker and Show. */
+  chooseBackupFolder: () => Promise<CallResult<"backup.chooseFolder">>;
+  showBackupFolder: () => Promise<boolean>;
+  /** Moves the brake's held files to `Deleted/` now. */
+  releaseHeldBackups: () => Promise<boolean>;
 };
 
 export type DocHandler = (
@@ -419,6 +426,7 @@ function createRawHandlers(
     "doc.append": typed("doc.append", async (windowId, { docId, record }) => {
       const refused = requireHolder(docId, windowId);
       if (refused) return refused;
+      deps.onContentWrite?.();
       return forward(() =>
         call("append", { docId, owner: ownerOf(windowId), record }),
       );
@@ -735,6 +743,26 @@ function createRawHandlers(
         updates
           ? ok({ opened: updates.openDownloadPage(windowId) })
           : fail("forbidden"),
+    ),
+
+    "backup.chooseFolder": typed("backup.chooseFolder", async () =>
+      settings
+        ? forward(() => settings.chooseBackupFolder())
+        : fail("library_unavailable"),
+    ),
+
+    "backup.releaseHeld": typed("backup.releaseHeld", async () =>
+      settings
+        ? forward(async () => ({
+            started: await settings.releaseHeldBackups(),
+          }))
+        : fail("library_unavailable"),
+    ),
+
+    "backup.showFolder": typed("backup.showFolder", async () =>
+      settings
+        ? forward(async () => ({ opened: await settings.showBackupFolder() }))
+        : fail("library_unavailable"),
     ),
     "derive.next": derive["derive.next"],
     "derive.put": derive["derive.put"],

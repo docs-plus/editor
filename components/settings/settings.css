@@ -102,6 +102,16 @@
   color: var(--foreground);
   font-size: 13px;
 }
+.st-grow {
+  flex: 1 1 14em;
+  min-width: min(14em, 100%);
+}
+.st-error {
+  margin: 0;
+  color: var(--destructive);
+  font-size: 12px;
+  line-height: 1.4;
+}
 
 .st-version {
   margin: 0;
@@ -124,8 +134,9 @@
 }
 
 .st-path {
-  flex: 1;
-  min-width: 0;
+  /* Its own line once the buttons would squeeze it (a narrow window). */
+  flex: 1 1 14em;
+  min-width: min(14em, 100%);
   overflow-wrap: anywhere;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 12px;

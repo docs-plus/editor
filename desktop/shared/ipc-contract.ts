@@ -368,6 +368,42 @@ export type BackupStatus = {
   failed: boolean;
   /** The library opened read-only: no copy can be taken. */
   readOnly: boolean;
+} & BackupFolderStatus;
+
+/** Why the readable backup folder isn't being written (plan §5.5). */
+export type BackupProblem =
+  | "permission"
+  | "disk_full"
+  | "missing"
+  | "unsafe"
+  | "unavailable";
+
+/** A sync service that copies the backup folder (UX §5.1, informational). */
+export type BackupCloud =
+  | "icloud"
+  | "onedrive"
+  | "dropbox"
+  | "google_drive"
+  | "box"
+  | "other";
+
+/** The readable backup folder (the mirror), in `backup.status`. */
+export type BackupFolderStatus = {
+  /** The backup folder, for display only (`~` for the home folder). */
+  backupFolder: string;
+  /** The service that syncs it, if one does. */
+  backupCloud: BackupCloud | null;
+  /** When the folder was last brought up to date (epoch ms), or null. */
+  lastBackup: number | null;
+  /** A pass is writing the folder now. */
+  backupRunning: boolean;
+  /** Why the last pass failed, or null. */
+  backupProblem: BackupProblem | null;
+  /**
+   * Documents gone from the library whose backup files were kept in place
+   * because too many went at once (the brake), or 0.
+   */
+  backupHeld: number;
 };
 
 export type AboutInfo = {
@@ -469,6 +505,30 @@ const docWidthSettingsCalls = {
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**
+ * The readable backup folder (P2.9b follow-up; plan §3.2, UX §7 Storage).
+ * Main owns the path: the picker is main's own native dialog, and no
+ * call carries a path either way except the display path in the status.
+ */
+const backupFolderCalls = {
+  /**
+   * Main's native folder picker; the folder is checked (absolute, not a
+   * root, not the library or a folder around it) before it is kept, and a
+   * pass into it starts at once. `problem` says why a pick was refused.
+   */
+  "backup.chooseFolder": {
+    req: obj({}),
+    res: {} as { changed: boolean; problem: "library" | "root" | null },
+  },
+  /** Shows the backup folder in the file manager. */
+  "backup.showFolder": { req: obj({}), res: {} as { opened: boolean } },
+  /**
+   * "Move to Deleted": the files the brake held (documents gone from the
+   * library while many went at once) move to `Deleted/` now.
+   */
+  "backup.releaseHeld": { req: obj({}), res: {} as { started: boolean } },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
  * What the Settings window may call: it holds no document, so no `doc.*`,
  * `index.*` or window-chrome channel (main refuses the rest, `ipc.ts`).
  */
@@ -484,6 +544,7 @@ export const SETTINGS_WINDOW_CHANNELS: readonly string[] = [
   // Settings › General › Your name (P4.0).
   "identity.get",
   "identity.set",
+  ...Object.keys(backupFolderCalls),
 ];
 
 const SETTINGS_ONLY = new Set<string>(SETTINGS_WINDOW_CHANNELS);
@@ -504,6 +565,7 @@ const SETTINGS_WINDOW_ONLY = new Set<string>([
   "update.openDownloadPage",
   "app.whatsNew",
   ...Object.keys(docWidthSettingsCalls),
+  ...Object.keys(backupFolderCalls),
 ]);
 
 /** May this kind of window use this channel? (main's sender check) */
@@ -889,6 +951,7 @@ export const calls = {
   ...remoteImageCalls,
   ...identityCalls,
   ...versionCalls,
+  ...backupFolderCalls,
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;

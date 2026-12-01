@@ -2,17 +2,20 @@
 
 /**
  * Settings › Storage (UX §7; preferences design §4.1): where the library
- * is, and its daily snapshots (D-A6), the Local release's restore points.
- * "Back up now" takes today's snapshot at once in the storage worker's
- * copy thread; the pane follows it until it lands. The readable backup
- * folder and "Restore from backup…" arrive with P2.8b's files; a single
- * document is restored from its Document menu (UX §5.5).
+ * is, the readable backup folder (plan §3.2: a `.md` and `.tinydoc` of
+ * each document, rewritten when it changes) and the daily snapshots
+ * (D-A6), the Local release's restore points. "Back up now" brings the
+ * folder up to date and takes today's snapshot at once; the pane follows
+ * both until they land. A single document is restored from its Document
+ * menu (UX §5.5).
  */
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { dayLabel, revealLabel } from "@/components/desktop/file-words";
 import { Button } from "@/components/ui/button";
 import type {
+  BackupCloud,
+  BackupProblem,
   BackupStatus,
   TinydocyBridge,
 } from "@/desktop/shared/ipc-contract";
@@ -39,11 +42,89 @@ export function snapshotLine(status: BackupStatus, now = new Date()): string {
     : kept;
 }
 
+/** "today, 09:12", "yesterday, 18:40" or "Wed 12 Nov, 09:12". */
+export function backupTime(at: number, now = new Date()): string {
+  const date = new Date(at);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const day = dayLabel(
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
+    now,
+  );
+  const time = date.toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return `${/^(Today|Yesterday)$/.test(day) ? day.toLowerCase() : day}, ${time}`;
+}
+
+const PROBLEM_REASONS: Record<BackupProblem, string> = {
+  permission: "TinyDocy isn't allowed to write to this folder.",
+  disk_full: "The disk is full.",
+  missing:
+    "The folder can't be found, or it isn't the one TinyDocy was backing up to. If it's back, choose it again with Change Folder….",
+  unsafe:
+    "Its Deleted or assets folder links to somewhere else, so TinyDocy won't write there.",
+  unavailable: "TinyDocy couldn't read the library.",
+};
+
+/** The backup folder's status line (UX §5.1 "Backups failing"). */
+export function backupLine(status: BackupStatus, now = new Date()): string {
+  const last =
+    status.lastBackup === null
+      ? null
+      : `Last backup: ${backupTime(status.lastBackup, now)}.`;
+  if (status.backupProblem) {
+    const reason = PROBLEM_REASONS[status.backupProblem];
+    return [
+      `Backups aren't being written to ${status.backupFolder}. Your documents are safe in the library.`,
+      last,
+      `Reason: ${reason}`,
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
+  if (status.backupRunning) return "Backing up…";
+  return last ?? "No backup yet. TinyDocy writes one in a minute or two.";
+}
+
+const CLOUD_NAMES: Record<BackupCloud, string | null> = {
+  icloud: "iCloud Drive",
+  onedrive: "OneDrive",
+  dropbox: "Dropbox",
+  google_drive: "Google Drive",
+  box: "Box",
+  other: null,
+};
+
+/** "Backups in this folder will also be copied to iCloud Drive." (UX §5.1) */
+export function cloudNote(cloud: BackupCloud | null): string | null {
+  if (!cloud) return null;
+  const name = CLOUD_NAMES[cloud];
+  return name
+    ? `Backups in this folder will also be copied to ${name}.`
+    : "Backups in this folder will also be copied by your sync app.";
+}
+
+/** The brake's note: files kept in place when many documents went at once. */
+export function heldNote(held: number): string | null {
+  if (held === 0) return null;
+  const files =
+    held === 1
+      ? "1 document is gone from the library, but its backup files were kept in place"
+      : `${held} documents are gone from the library, but their backup files were kept in place`;
+  return `${files} because many went at once. TinyDocy moves them to Deleted after a day if nothing else goes missing.`;
+}
+
+const isBusy = (status: BackupStatus | null) =>
+  Boolean(status && (status.running || status.backupRunning));
+
 export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
   const [status, setStatus] = useState<BackupStatus | null>(null);
   const [spinner, setSpinner] = useState(false);
+  const [folderError, setFolderError] = useState<string | null>(null);
   const waiting = useRef(false);
   const lineId = useId();
+  const backupLineId = useId();
 
   const refresh = useCallback(async () => {
     const result = await bridge.invoke("backup.status", {});
@@ -57,43 +138,84 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
 
   /** Back up now ended (it may end before the first status check). */
   const settle = useCallback((next: BackupStatus | null) => {
-    if (!next || next.running || !waiting.current) return;
+    if (!next || isBusy(next) || !waiting.current) return;
     waiting.current = false;
     setSpinner(false);
-    // The one announcement: the status line isn't a live region.
+    // The one announcement: the status lines aren't live regions.
+    const failed = next.failed || next.backupProblem !== null;
     announce(
-      next.failed
-        ? "The snapshot couldn't be taken. TinyDocy tries again soon."
-        : "Snapshot taken.",
-      { done: !next.failed },
+      next.backupProblem
+        ? "Backups aren't being written. Your documents are safe."
+        : next.failed
+          ? "The snapshot couldn't be taken. TinyDocy tries again soon."
+          : "Backed up.",
+      { done: !failed },
     );
   }, []);
 
-  // Follow a running copy until it lands, then say so.
+  // Follow a running backup until it lands, then say so.
+  const busy = isBusy(status);
   useEffect(() => {
-    if (!status?.running) return;
+    if (!busy) return;
     const timer = window.setInterval(() => {
       void refresh().then(settle);
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [status?.running, refresh, settle]);
+  }, [busy, refresh, settle]);
 
   const backUpNow = async () => {
-    const spin = window.setTimeout(() => setSpinner(true), SPINNER_AFTER_MS);
+    waiting.current = true;
+    const spin = window.setTimeout(() => {
+      if (waiting.current) setSpinner(true);
+    }, SPINNER_AFTER_MS);
     const result = await bridge.invoke("backup.now", {});
-    window.clearTimeout(spin);
     if (!result.ok || !result.value.started) {
+      window.clearTimeout(spin);
+      waiting.current = false;
       setSpinner(false);
-      announce(
-        status?.running
-          ? "A snapshot is already being taken."
-          : "The snapshot couldn't be started.",
+      announce("The backup couldn't be started.");
+      return;
+    }
+    const next = await refresh();
+    if (isBusy(next)) return;
+    window.clearTimeout(spin);
+    settle(next);
+  };
+
+  const changeFolder = async () => {
+    setFolderError(null);
+    const result = await bridge.invoke("backup.chooseFolder", {});
+    if (!result.ok) {
+      announce("The backup folder couldn't be changed.");
+      return;
+    }
+    if (result.value.problem) {
+      setFolderError(
+        result.value.problem === "library"
+          ? "Choose a folder outside TinyDocy's library."
+          : "Choose a folder inside another folder, not the top of a disk.",
       );
       return;
     }
+    // A new folder, or the same one taken again: follow its first pass.
     waiting.current = true;
-    setSpinner(true);
     settle(await refresh());
+  };
+
+  const releaseHeld = async () => {
+    const result = await bridge.invoke("backup.releaseHeld", {});
+    if (!result.ok || !result.value.started) {
+      announce("The backup files couldn't be moved.");
+      return;
+    }
+    waiting.current = true;
+    settle(await refresh());
+  };
+
+  const showFolder = async () => {
+    const result = await bridge.invoke("backup.showFolder", {});
+    if (!result.ok || !result.value.opened)
+      announce("The backup folder couldn't be opened.");
   };
 
   const showLibrary = async () => {
@@ -128,12 +250,90 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
       </SettingRow>
 
       <SettingRow
+        label="Backups"
+        hint="A readable copy of each document you change, as Markdown and a .tinydoc file. Uninstalling TinyDocy doesn't delete it."
+      >
+        {({ hintId }) => {
+          const note = status ? cloudNote(status.backupCloud) : null;
+          return (
+            <>
+              <div className="st-path-row">
+                <span className="st-path" data-testid="backup-folder">
+                  {status?.backupFolder ?? "…"}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!status}
+                  onClick={() => void showFolder()}
+                >
+                  {show}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-describedby={hintId}
+                  disabled={!status}
+                  onClick={() => void changeFolder()}
+                >
+                  {status?.backupProblem ? "Change Folder…" : "Change…"}
+                </Button>
+              </div>
+              {folderError ? (
+                <p className="st-error" role="alert">
+                  {folderError}
+                </p>
+              ) : null}
+              {note ? <p className="st-hint">{note}</p> : null}
+              {status && heldNote(status.backupHeld) ? (
+                <div className="st-path-row">
+                  <p className="st-hint st-grow" data-testid="backup-held">
+                    {heldNote(status.backupHeld)}
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void releaseHeld()}
+                  >
+                    Move to Deleted
+                  </Button>
+                </div>
+              ) : null}
+              <p
+                className="st-status"
+                id={backupLineId}
+                data-testid="backup-status"
+                data-problem={status?.backupProblem ?? undefined}
+              >
+                {status ? backupLine(status) : "…"}
+              </p>
+              <div className="st-buttons">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-describedby={`${backupLineId} ${hintId}`}
+                  disabled={!status || busy}
+                  aria-busy={spinner || undefined}
+                  onClick={() => void backUpNow()}
+                >
+                  {spinner ? (
+                    <span className="st-spinner" aria-hidden="true" />
+                  ) : null}
+                  {status?.backupProblem ? "Try Again" : "Back up now"}
+                </Button>
+              </div>
+            </>
+          );
+        }}
+      </SettingRow>
+
+      <SettingRow
         label="Daily snapshots"
         hint="TinyDocy keeps one snapshot a day for the last 7 days, inside the library folder."
       >
         {({ hintId }) => (
           <>
-            <p className="st-status" id={lineId}>
+            <p className="st-status" id={lineId} data-testid="snapshot-status">
               {status ? snapshotLine(status) : "…"}
             </p>
             <div className="st-buttons">
@@ -141,18 +341,6 @@ export function StoragePane({ bridge }: { bridge: TinydocyBridge }) {
                 variant="outline"
                 size="sm"
                 aria-describedby={`${lineId} ${hintId}`}
-                disabled={!status || status.readOnly || status.running}
-                aria-busy={spinner || undefined}
-                onClick={() => void backUpNow()}
-              >
-                {spinner ? (
-                  <span className="st-spinner" aria-hidden="true" />
-                ) : null}
-                Back up now
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
                 disabled={!status || status.copies === 0}
                 onClick={() => void showSnapshots()}
               >

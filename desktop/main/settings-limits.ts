@@ -23,6 +23,10 @@ export const SETTINGS_LIMITS: Readonly<Record<string, [number, number]>> = {
   "app.whatsNew": [3, 10_000],
   "identity.get": [10, 1_000],
   "identity.set": [20, 1_000],
+  // The readable backup folder: a picker and a file manager each.
+  "backup.chooseFolder": [3, 10_000],
+  "backup.showFolder": [3, 10_000],
+  "backup.releaseHeld": [3, 10_000],
 };
 
 export class SettingsLimits {

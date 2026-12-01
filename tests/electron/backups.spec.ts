@@ -1,0 +1,283 @@
+/**
+ * The readable backup folder in the packaged app (P2.9b follow-up; plan
+ * §3.2, UX §5.1 and §7 Storage): Back up now writes a `.md` and a
+ * `.tinydoc` of each document into the folder, Change… takes a folder
+ * only from main's own picker (stubbed here, in main) and refuses the
+ * library's, and a folder that goes missing shows the failing copy with
+ * Try Again and Change Folder…. A test userData keeps the default folder
+ * inside it (`<userData>/TinyDocy Backups`), never in the home folder.
+ *
+ * Screenshots for the design review land in `test-results-electron/`
+ * (`backups-*.png`); `DESIGN_SHOTS=<dir>` also copies them there.
+ */
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  type ElectronApplication,
+  expect,
+  type Page,
+  test,
+} from "@playwright/test";
+
+import { firstPage, type Launched, launch, ROOT } from "./helpers";
+
+const EDITOR = '.tiptap[contenteditable="true"]';
+const RESULTS = join(ROOT, "test-results-electron");
+
+type Bridge = {
+  invoke(
+    channel: string,
+    args: unknown,
+  ): Promise<{ ok: boolean; value?: unknown; error?: { code: string } }>;
+};
+
+let current: Launched | null = null;
+test.afterEach(async () => {
+  const launched = current;
+  current = null;
+  if (!launched || launched.hasExited()) return;
+  await launched.app.close().catch(() => undefined);
+});
+
+async function shot(page: Page, name: string): Promise<void> {
+  const path = join(RESULTS, `${name}.png`);
+  mkdirSync(RESULTS, { recursive: true });
+  await page.screenshot({ path });
+  const design = process.env.DESIGN_SHOTS;
+  if (design) {
+    mkdirSync(design, { recursive: true });
+    copyFileSync(path, join(design, `${name}.png`));
+  }
+}
+
+/** The next folder picker answers with `path` (main's `dialog`, stubbed). */
+function stubFolder(app: ElectronApplication, path: string) {
+  return app.evaluate(({ dialog }, picked) => {
+    dialog.showOpenDialog = (async () => ({
+      canceled: false,
+      filePaths: [picked],
+    })) as typeof dialog.showOpenDialog;
+  }, path);
+}
+
+async function documentWindow(launched: Launched): Promise<Page> {
+  const page = await firstPage(launched.app);
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  return page;
+}
+
+async function openStorage(launched: Launched): Promise<Page> {
+  const opened = launched.app.waitForEvent("window", {
+    predicate: (page) => page.url().includes("/settings"),
+  });
+  await launched.app.evaluate(({ Menu }) => {
+    Menu.getApplicationMenu()?.getMenuItemById("settings.open")?.click();
+  });
+  const page = await opened;
+  await page.getByRole("tablist", { name: "Settings" }).waitFor();
+  await page.getByRole("tab", { name: "Storage" }).click();
+  await expect(page.getByTestId("backup-status")).not.toHaveText("…");
+  return page;
+}
+
+/** Types a title and a line, and waits until storage has them. */
+async function write(page: Page, title: string, line: string) {
+  await page.locator(`${EDITOR} h1`).first().click();
+  await page.keyboard.type(title);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type(line);
+  // Stored, with the title the library lists (the mirror names files by it).
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+          await t.invoke("doc.flush", {});
+          const answer = await t.invoke("index.sidebar", {});
+          return answer.ok
+            ? (answer.value as { docs: { title: string }[] }).docs.map(
+                (doc) => doc.title,
+              )
+            : [];
+        }),
+      { timeout: 20_000 },
+    )
+    .toContain(title);
+}
+
+/** The Settings window at 390 px, with no sideways scroll. */
+async function phoneWidth(launched: Launched, settings: Page) {
+  await launched.app.evaluate(({ BrowserWindow }) => {
+    for (const window of BrowserWindow.getAllWindows())
+      if (window.webContents.getURL().includes("/settings")) {
+        window.setMinimumSize(300, 400);
+        window.setSize(390, 844);
+      }
+  });
+  await expect
+    .poll(() => settings.evaluate(() => window.innerWidth))
+    .toBeLessThanOrEqual(390);
+  expect(
+    await settings.evaluate(
+      () =>
+        document.scrollingElement !== null &&
+        document.scrollingElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+}
+
+const backupFiles = (folder: string) =>
+  existsSync(folder)
+    ? readdirSync(folder).filter((name) => !name.startsWith("."))
+    : [];
+
+test("Back up now writes a readable copy of each document", async () => {
+  current = await launch();
+  const launched = current;
+  const doc = await documentWindow(launched);
+  await write(doc, "Q4 plan", "Ship the desktop app.");
+  const settings = await openStorage(launched);
+  const folder = join(launched.userData, "TinyDocy Backups");
+  await expect(settings.getByTestId("backup-folder")).toHaveText(
+    /TinyDocy Backups$/,
+  );
+  await settings.getByRole("button", { name: "Back up now" }).click();
+  await expect(settings.getByTestId("backup-status")).toHaveText(
+    /^Last backup: today, /,
+    { timeout: 30_000 },
+  );
+  const files = backupFiles(folder);
+  const md = files.find((name) => /^Q4 plan-[0-9a-f]{8}\.md$/.test(name));
+  expect(md).toBeTruthy();
+  expect(files).toContain(md?.replace(/\.md$/, ".tinydoc"));
+  const text = readFileSync(join(folder, md as string), "utf8");
+  expect(text).toContain('title: "Q4 plan"');
+  expect(text).toContain("Ship the desktop app.");
+  expect(
+    readFileSync(join(folder, (md as string).replace(/\.md$/, ".tinydoc")))
+      .subarray(0, 8)
+      .toString(),
+  ).toBe("TINYDOC2");
+  await shot(settings, "backups-storage-light");
+
+  // Dark, then a phone-width window (the pane reflows; no sideways scroll).
+  await settings.getByRole("tab", { name: "General" }).click();
+  await settings.getByRole("radio", { name: "Dark" }).click();
+  await settings.getByRole("tab", { name: "Storage" }).click();
+  await expect(settings.getByTestId("backup-status")).toHaveText(
+    /^Last backup/,
+  );
+  await shot(settings, "backups-storage-dark");
+  await phoneWidth(launched, settings);
+  await shot(settings, "backups-storage-dark-390");
+  await settings.getByRole("tab", { name: "General" }).click();
+  await settings.getByRole("radio", { name: "Light" }).click();
+  await settings.getByRole("tab", { name: "Storage" }).click();
+  await expect(settings.getByTestId("backup-status")).toHaveText(
+    /^Last backup/,
+  );
+  await phoneWidth(launched, settings);
+  await shot(settings, "backups-storage-light-390");
+});
+
+test("Change… takes main's picker only, refuses the library, and shows a failing folder", async () => {
+  current = await launch();
+  const launched = current;
+  const doc = await documentWindow(launched);
+  await write(doc, "Moved", "To a new folder.");
+  const settings = await openStorage(launched);
+
+  // The library's own folder is refused.
+  await stubFolder(launched.app, join(launched.userData, "library"));
+  await settings.getByRole("button", { name: "Change…" }).click();
+  await expect(settings.locator(".st-error")).toHaveText(
+    "Choose a folder outside TinyDocy's library.",
+  );
+
+  const chosen = mkdtempSync(join(tmpdir(), "tinydocy-backups-"));
+  await stubFolder(launched.app, chosen);
+  await settings.getByRole("button", { name: "Change…" }).click();
+  await expect(settings.getByTestId("backup-folder")).toHaveText(
+    /tinydocy-backups-/,
+  );
+  await expect
+    .poll(() => backupFiles(chosen).filter((n) => n.startsWith("Moved-")), {
+      timeout: 30_000,
+    })
+    .toHaveLength(2);
+  await expect(settings.getByTestId("backup-status")).toHaveText(
+    /^Last backup: today, /,
+  );
+
+  // The folder goes away (an unplugged drive): the pane says so.
+  rmSync(chosen, { recursive: true, force: true });
+  await settings.getByRole("button", { name: "Back up now" }).click();
+  const status = settings.getByTestId("backup-status");
+  await expect(status).toHaveAttribute("data-problem", "missing", {
+    timeout: 30_000,
+  });
+  await expect(status).toContainText("Backups aren't being written to");
+  await expect(status).toContainText("Your documents are safe in the library.");
+  await expect(status).toContainText(
+    "Reason: The folder can't be found, or it isn't the one TinyDocy was backing up to.",
+  );
+  // A chosen folder is never re-created.
+  expect(existsSync(chosen)).toBe(false);
+  await expect(
+    settings.getByRole("button", { name: "Change Folder…" }),
+  ).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Try Again" })).toBeEnabled(
+    {
+      timeout: 30_000,
+    },
+  );
+  await shot(settings, "backups-storage-failing-light");
+
+  // The choice survives a restart (main's own prefs, `meta('prefs')`).
+  await launched.app.close();
+  current = await launch({ userData: launched.userData });
+  await documentWindow(current);
+  const again = await openStorage(current);
+  await expect(again.getByTestId("backup-folder")).toHaveText(
+    /tinydocy-backups-/,
+  );
+});
+
+test("the page can't name a backup folder", async () => {
+  current = await launch();
+  const launched = current;
+  await documentWindow(launched);
+  const settings = await openStorage(launched);
+  const answers = await settings.evaluate(async () => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    const code = async (channel: string, args: unknown) => {
+      const result = await t.invoke(channel, args);
+      return result.ok ? "ok" : result.error?.code;
+    };
+    return {
+      path: await code("backup.chooseFolder", { path: "/tmp" }),
+      prefs: await code("prefs.set", { backupFolder: "/tmp" }),
+    };
+  });
+  expect(answers).toEqual({
+    path: "invalid_argument",
+    prefs: "invalid_argument",
+  });
+  const doc = await firstPage(launched.app);
+  const fromDocument = await doc.evaluate(async () => {
+    const t = (window as unknown as { tinydocy: Bridge }).tinydocy;
+    const result = await t.invoke("backup.chooseFolder", {});
+    return result.ok ? "ok" : result.error?.code;
+  });
+  expect(fromDocument).toBe("forbidden");
+});

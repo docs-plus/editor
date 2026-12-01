@@ -211,6 +211,9 @@ describe("Settings channels", () => {
       "view.widthCount",
       "view.resetWidths",
       "view.undoResetWidths",
+      "backup.chooseFolder",
+      "backup.showFolder",
+      "backup.releaseHeld",
     ];
     for (const channel of CALL_CHANNELS)
       expect(channelAllowed("document", channel)).toBe(
@@ -243,6 +246,12 @@ describe("Settings channels", () => {
         },
         backupNow: async () => ({ started: true }),
         showSnapshots: async () => true,
+        chooseBackupFolder: async () => ({
+          changed: false,
+          problem: "library",
+        }),
+        showBackupFolder: async () => false,
+        releaseHeldBackups: async () => true,
         about: async () => ({
           version: "1",
           electron: "e",
@@ -278,6 +287,18 @@ describe("Settings channels", () => {
     expect(await handlers["backup.now"](1, {})).toEqual({
       ok: true,
       value: { started: true },
+    });
+    expect(await handlers["backup.chooseFolder"](1, {})).toEqual({
+      ok: true,
+      value: { changed: false, problem: "library" },
+    });
+    // The picker takes no path from the page.
+    expect(
+      (await handlers["backup.chooseFolder"](1, { path: "/tmp" })).ok,
+    ).toBe(false);
+    expect(await handlers["backup.showFolder"](1, {})).toEqual({
+      ok: true,
+      value: { opened: false },
     });
   });
 });

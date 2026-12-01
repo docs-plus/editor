@@ -19,7 +19,7 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 
-import { app, BrowserWindow, nativeTheme } from "electron";
+import { app, BrowserWindow, dialog, nativeTheme } from "electron";
 
 import { MAX_ASSET_BYTES } from "@/lib/assets/limits";
 
@@ -28,6 +28,13 @@ import { StorageClient } from "../storage/client";
 import { ASSETS_DIR } from "../storage/engine/assets";
 import { createAppFocus } from "./app-focus";
 import { installAppProtocol, registerAppScheme } from "./app-protocol";
+import { BackupWorkerClient } from "./backup/backup-worker-client";
+import { createBackups } from "./backup/backups";
+import {
+  DEFAULT_BACKUP_FOLDER_NAME,
+  defaultBackupFolder,
+} from "./backup/names";
+import { nodeBackupFs } from "./backup/node-backup-fs";
 import {
   DEEP_LINK_PROBES,
   DEEP_LINK_WINDOW_MS,
@@ -79,6 +86,17 @@ function libraryDir(): string {
   return join(app.getPath("userData"), "library");
 }
 
+/**
+ * The readable backups' default folder: `~/TinyDocy Backups` (plan §3.2).
+ * A test userData keeps it inside, so a spec never writes to the home
+ * folder.
+ */
+function defaultBackupDir(): string {
+  return testHooks?.userData
+    ? join(testHooks.userData, DEFAULT_BACKUP_FOLDER_NAME)
+    : defaultBackupFolder(app.getPath("home"));
+}
+
 /** Set by the build (`desktop/build/build.ts`) from the renderer's build env. */
 const SYNC_URL = process.env.TINYDOCY_SYNC_URL ?? "ws://127.0.0.1:1234";
 const RUNTIME_STYLE_HASHES: string[] = JSON.parse(
@@ -118,6 +136,8 @@ function start(): void {
   const remoteImageGrants = new RemoteImageGrants();
   /** The library opened read-only (too new, or a lock it can't write). */
   let libraryReadOnly = false;
+  /** The open library's `meta.library_id` (whose backups the folder lists). */
+  let libraryId: string | null = null;
   let ready = false;
   const pending: Array<{ args: string[]; cwd: string }> = [];
 
@@ -138,6 +158,7 @@ function start(): void {
         events,
       ).then((client) => {
         libraryReadOnly = Boolean(client.status.readOnly);
+        libraryId = client.status.libraryId;
         diagnostics.log("storage_started", {
           readyMs: Math.round(client.timings.readyMs),
           readOnly: client.status.readOnly ?? "no",
@@ -145,7 +166,10 @@ function start(): void {
         return client;
       }),
     log: (event, fields) => diagnostics.log(event, fields),
-    onIndexChanged: (rev, changes) => indexFanout.changed(rev, changes),
+    onIndexChanged: (rev, changes) => {
+      indexFanout.changed(rev, changes);
+      backups.noteChange();
+    },
   });
 
   const quit = new QuitCoordinator({
@@ -273,6 +297,30 @@ function start(): void {
     log: (event) => diagnostics.log(event),
   });
 
+  // The readable backup folder (the mirror): Markdown in its own thread.
+  const backupWorker = new BackupWorkerClient(
+    join(appPath, "backup-worker.cjs"),
+  );
+  const backupFolder = () => {
+    const chosen = prefs.backupFolder();
+    return chosen
+      ? { path: chosen, isDefault: false }
+      : { path: defaultBackupDir(), isDefault: true };
+  };
+  const backups = createBackups({
+    call: storage.call,
+    fs: nodeBackupFs,
+    render: (input) => backupWorker.render(input),
+    stopRender: () => backupWorker.stop(),
+    folder: () => backupFolder().path,
+    isDefaultFolder: () => backupFolder().isDefault,
+    libraryId: () => libraryId,
+    readyFolder: () => prefs.backupFolderReady(),
+    markReady: (folder) => void prefs.setBackupFolderReady(folder),
+    now: () => Date.now(),
+    log: (event, fields) => diagnostics.log(event, fields),
+  });
+
   const popupGuard = new PopupGuard();
   const menu = new AppMenu({
     // Never a document behind a focused Settings window (#216 review).
@@ -329,6 +377,24 @@ function start(): void {
       openSettings: (pane) => settingsWindow.open(pane),
       openWhatsNew: () => whatsNewWindow.open(),
       log: (event) => diagnostics.log(event),
+      backups,
+      backupFolder,
+      setBackupFolder: (path) =>
+        prefs.setBackupFolder(path === defaultBackupDir() ? null : path),
+      pickFolder: async (current) => {
+        const options: Electron.OpenDialogOptions = {
+          title: "Choose a Backup Folder",
+          buttonLabel: "Choose",
+          defaultPath: current,
+          properties: ["openDirectory", "createDirectory"],
+        };
+        const parent = settingsWindow.get();
+        const result =
+          parent && !parent.isDestroyed()
+            ? await dialog.showOpenDialog(parent, options)
+            : await dialog.showOpenDialog(options);
+        return result.canceled ? null : (result.filePaths[0] ?? null);
+      },
     }),
     updates: {
       status: () => requireUpdates().status(),
@@ -369,6 +435,7 @@ function start(): void {
       return outcome === "opened" || outcome === "focused";
     },
     log: (event, fields) => diagnostics.log(event, fields),
+    onContentWrite: () => backups.noteChange(),
     appFocused: isAppFocused,
     showDocument: (windowId, docId) => windows.setDoc(windowId, docId),
     sendRenameRequest: (windowId, request) => {
@@ -518,6 +585,7 @@ function start(): void {
     // Main owns quitting: hold it until every window flushed (or 3 s) and
     // the worker checkpointed (or 2 s). Re-entrant calls are ignored.
     event.preventDefault();
+    backups.stop();
     void quit.quit();
   });
 
@@ -589,6 +657,7 @@ function start(): void {
     // Checks start once the channel preference is known.
     void storageReady
       .then(() => prefs.load())
+      .then(() => backups.start())
       .catch(() => undefined)
       .then(() => {
         if (!testHooks?.updateManualOnly) updates?.start();

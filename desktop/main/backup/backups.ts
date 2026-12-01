@@ -1,0 +1,346 @@
+/**
+ * The readable backup folder's scheduler and status (P2.9b; plan §3.2,
+ * §5.5 "Backups failing"; UX §7 Storage). Electron-free: storage, the file
+ * system, the Markdown thread and the clock are injected.
+ *
+ * - A pass runs a minute after launch, then every few minutes, and at
+ *   once for Back up now and after the folder changes. Only documents
+ *   changed since their last copy are written (`mirror.ts`).
+ * - One pass at a time. A pass asked for while one runs waits for it,
+ *   then runs once more.
+ * - The default folder is created if missing; a folder the person chose
+ *   is never created (an unplugged drive's mount point stays empty), and
+ *   reads as missing instead.
+ * - A failing folder is reported in the status, never thrown: the library
+ *   itself is never affected (architecture §5.4 "Backup failures").
+ */
+
+import { realpathSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
+
+import type { RenderedMarkdown } from "../../backup-thread/protocol";
+import type { StorageCall } from "../doc-handlers";
+import { type BackupFs, folderProblemOf } from "./doc-files";
+import {
+  type MirrorDoc,
+  type MirrorResult,
+  readManifest,
+  runMirror,
+} from "./mirror";
+
+/** The first pass, after launch settles. */
+export const MIRROR_FIRST_PASS_MS = 60_000;
+/** Then one pass this often. */
+export const MIRROR_INTERVAL_MS = 5 * 60_000;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type BackupProblem =
+  /** The folder can't be written (EACCES, EPERM, a read-only volume). */
+  | "permission"
+  | "disk_full"
+  /** The chosen folder isn't there (an unplugged drive, a deleted folder). */
+  | "missing"
+  /** Its `Deleted/` or `assets/` is a link or junction: never written through. */
+  | "unsafe"
+  /** The library couldn't be read, or anything else. */
+  | "unavailable";
+
+export type MirrorStatus = {
+  folder: string;
+  lastBackup: number | null;
+  running: boolean;
+  problem: BackupProblem | null;
+  /** Documents gone from the library whose files the brake kept in place. */
+  heldBack: number;
+};
+
+export type BackupsDeps = {
+  call: StorageCall;
+  fs: BackupFs;
+  render: (input: {
+    state: Uint8Array;
+    tags: readonly string[];
+    createdAt: number;
+    modifiedAt: number;
+  }) => Promise<RenderedMarkdown>;
+  /** Stops the Markdown thread (quit, folder changed). */
+  stopRender: () => void;
+  /** The folder now (the person's choice, or the default). */
+  folder: () => string;
+  /** True while `folder()` is the default one, which may be created. */
+  isDefaultFolder: () => boolean;
+  /** The open library's id, once storage is ready. */
+  libraryId: () => string | null;
+  /**
+   * The chosen folder a pass has already written a manifest to (main's
+   * prefs), so an empty mount point in its place is "missing", not a new
+   * folder to fill; `markReady` records it after the first good pass.
+   */
+  readyFolder: () => string | null;
+  markReady: (folder: string) => void;
+  now: () => number;
+  log: (event: string, fields?: Record<string, string | number>) => void;
+  setTimer?: (ms: number, run: () => void) => () => void;
+};
+
+export type Backups = ReturnType<typeof createBackups>;
+
+const defaultTimer = (ms: number, run: () => void) => {
+  const timer = setTimeout(run, ms);
+  timer.unref?.();
+  return () => clearTimeout(timer);
+};
+
+/** A folder's real path (links resolved), or its resolved path when it can't be. */
+function realOf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+export function createBackups(deps: BackupsDeps) {
+  const setTimer = deps.setTimer ?? defaultTimer;
+  let running: Promise<MirrorResult> | null = null;
+  let followUp: Promise<MirrorResult> | null = null;
+  let followUpForce = false;
+  let generation = 0;
+  let stopped = false;
+  let cancelTimer: (() => void) | null = null;
+  let lastBackup: number | null = null;
+  let lastBackupFolder: string | null = null;
+  let problem: BackupProblem | null = null;
+  let heldBack = 0;
+  /** Settings asked to move the held documents' files to `Deleted/`. */
+  let releaseRequested = false;
+  /** Stems in the folder a restore just brought back (adopted next pass). */
+  const adoptRequested = new Set<string>();
+  /** Folders swept for temp files this session (the first pass only). */
+  const swept = new Set<string>();
+  /**
+   * Something may have changed since the last good pass: a metadata
+   * change (`index.changed`) or a content write. A scheduled pass with
+   * nothing new skips listing the library at all.
+   */
+  let dirty = true;
+
+  const docs = async (): Promise<MirrorDoc[]> => {
+    const [sidebar, trash] = await Promise.all([
+      deps.call("sidebar", {}),
+      deps.call("trashList", {}),
+    ]);
+    const tagNames = new Map(sidebar.tags.map((tag) => [tag.id, tag.name]));
+    return [
+      ...sidebar.docs.map((doc) => ({
+        id: doc.id,
+        title: doc.title,
+        createdAt: doc.createdAt,
+        modifiedAt: doc.modifiedAt,
+        tags: doc.tagIds.flatMap((id) => tagNames.get(id) ?? []),
+      })),
+      ...trash.trashed.map((doc) => ({
+        id: doc.id,
+        title: doc.title,
+        createdAt: doc.createdAt,
+        modifiedAt: doc.modifiedAt,
+        tags: [],
+      })),
+    ].filter((doc) => UUID.test(doc.id));
+  };
+
+  const pass = async (force: boolean): Promise<MirrorResult> => {
+    const mine = generation;
+    const folder = deps.folder();
+    const started = deps.now();
+    const isDefault = deps.isDefaultFolder();
+    dirty = false;
+    // Requests for this pass; given back if it fails.
+    const release = releaseRequested;
+    const adopt = [...adoptRequested];
+    releaseRequested = false;
+    adoptRequested.clear();
+    let result: MirrorResult;
+    try {
+      const libraryId = deps.libraryId();
+      if (libraryId === null) throw new Error("library not open");
+      if (isDefault) await deps.fs.mkdir(folder);
+      const list = await docs();
+      result = await runMirror(
+        folder,
+        list,
+        {
+          fs: deps.fs,
+          state: (docId) => deps.call("stateOf", { docId }),
+          identity: (docId) => deps.call("docIdentity", { docId }),
+          readAsset: (hex) => deps.call("readAsset", { hex }),
+          render: deps.render,
+          now: deps.now,
+          stopped: () => stopped || mine !== generation,
+          libraryId,
+        },
+        {
+          force,
+          sweep: !swept.has(folder),
+          requireManifest: !isDefault && deps.readyFolder() === folder,
+          releaseHeld: release,
+          adopt,
+        },
+      );
+      swept.add(folder);
+    } catch (error) {
+      result = { ok: false, problem: folderProblemOf(error) ?? "unavailable" };
+    }
+    // Anything not finished is looked at again next time.
+    if (
+      !result.ok ||
+      result.pending > 0 ||
+      result.failed > 0 ||
+      result.markdownFailed > 0
+    )
+      dirty = true;
+    if (!result.ok && mine === generation) {
+      releaseRequested ||= release;
+      for (const stem of adopt) adoptRequested.add(stem);
+    }
+    // A pass for a folder that has since changed says nothing about the new one.
+    if (mine !== generation) return result;
+    if (result.ok) {
+      problem = null;
+      heldBack = result.heldBack;
+      lastBackup = result.lastBackup;
+      lastBackupFolder = folder;
+      if (!isDefault && deps.readyFolder() !== folder) deps.markReady(folder);
+      deps.log("mirror_pass", {
+        written: result.written,
+        markdown_failed: result.markdownFailed,
+        failed: result.failed,
+        moved: result.moved,
+        held: result.heldBack,
+        pending: result.pending,
+        ms: Math.round(deps.now() - started),
+      });
+    } else {
+      if (problem !== result.problem)
+        deps.log("mirror_failed", { problem: result.problem });
+      problem = result.problem;
+    }
+    return result;
+  };
+
+  const run = (force: boolean): Promise<MirrorResult> => {
+    if (running) {
+      // One more pass after this one, forced if any caller asked.
+      followUpForce ||= force;
+      followUp ??= running.then(() => {
+        const next = followUpForce;
+        followUp = null;
+        followUpForce = false;
+        return run(next);
+      });
+      return followUp;
+    }
+    running = pass(force).finally(() => {
+      running = null;
+    });
+    return running;
+  };
+
+  const schedule = (ms: number) => {
+    cancelTimer?.();
+    if (stopped) return;
+    cancelTimer = setTimer(ms, () => {
+      // Nothing changed since the last good pass: skip listing the library.
+      const next = dirty ? run(false) : Promise.resolve();
+      void next.finally(() => schedule(MIRROR_INTERVAL_MS));
+    });
+  };
+
+  return {
+    /** Starts the passes (after storage is ready and prefs are loaded). */
+    start(): void {
+      stopped = false;
+      schedule(MIRROR_FIRST_PASS_MS);
+    },
+
+    /** Quit: no new pass, and the running one stops between documents. */
+    stop(): void {
+      stopped = true;
+      cancelTimer?.();
+      cancelTimer = null;
+      deps.stopRender();
+    },
+
+    /** Settings' "Move to Deleted": the held documents' files go now. */
+    releaseHeld(): Promise<MirrorResult> {
+      releaseRequested = true;
+      return run(true);
+    },
+
+    /**
+     * A restore imported these files. Those directly in the backup folder
+     * are adopted: their files move to `Deleted/`, since the restored
+     * documents are written under new stems (no two current copies).
+     */
+    adopt(paths: readonly string[]): void {
+      const folder = deps.folder();
+      for (const path of paths) {
+        const name = basename(path);
+        if (realOf(dirname(path)) !== realOf(folder)) continue;
+        if (!name.endsWith(".tinydoc")) continue;
+        adoptRequested.add(name.slice(0, -".tinydoc".length));
+      }
+      if (adoptRequested.size > 0) void run(true);
+    },
+
+    /** Something in the library changed (metadata or content): the next pass looks. */
+    noteChange(): void {
+      dirty = true;
+    },
+
+    /** True when a pass can run (the library is open and not quitting). */
+    canRun(): boolean {
+      return !stopped && deps.libraryId() !== null;
+    },
+
+    /** One pass now; `force` takes documents being edited too (Back up now). */
+    runNow(force = true): Promise<MirrorResult> {
+      return run(force);
+    },
+
+    /** The folder changed: the running pass stops; a new one starts at once. */
+    folderChanged(): void {
+      generation += 1;
+      dirty = true;
+      problem = null;
+      heldBack = 0;
+      lastBackup = null;
+      lastBackupFolder = null;
+      void run(true);
+    },
+
+    /** Creates the default folder (Show before the first pass). */
+    async ensureDefaultFolder(): Promise<void> {
+      if (deps.isDefaultFolder())
+        await deps.fs.mkdir(deps.folder()).catch(() => undefined);
+    },
+
+    async status(): Promise<MirrorStatus> {
+      const folder = deps.folder();
+      if (lastBackupFolder !== folder) {
+        // Before this launch's first pass: the folder's own record.
+        lastBackup =
+          (await readManifest(deps.fs, folder).catch(() => null))?.at ?? null;
+        lastBackupFolder = folder;
+      }
+      return {
+        folder,
+        lastBackup,
+        running: running !== null,
+        problem,
+        heldBack,
+      };
+    },
+  };
+}

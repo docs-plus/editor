@@ -4,8 +4,8 @@
  *   bun run build:desktop        # the renderer, into out/ (Linux in CI, #103)
  *   bun desktop/build/build.ts [--flavor release|test]   # into dist/desktop-app/
  *
- * 1. Bundles `main.cjs`, `preload.cjs` and `worker.cjs` (and
- *    `copy-worker.cjs` once #128 adds it) with `Bun.build`: CJS, `node:*` and
+ * 1. Bundles `main.cjs`, `preload.cjs`, `worker.cjs`, `copy-worker.cjs`
+ *    and `backup-worker.cjs` with `Bun.build`: CJS, `node:*` and
  *    `electron` external. CJS because a sandboxed preload must be CJS (S1).
  * 2. Checks them: the preload requires only `electron`; main and the
  *    workers require no `bun:*` module and no React; a release bundle
@@ -189,6 +189,8 @@ async function main(): Promise<number> {
   ];
   if (existsSync(join(ROOT, "desktop/storage/copy-worker.ts")))
     entries.push(["desktop/storage/copy-worker.ts", "copy-worker.cjs", false]);
+  // The readable backups' Markdown thread (P2.9b follow-up).
+  entries.push(["desktop/backup-thread/worker.ts", "backup-worker.cjs", false]);
 
   const problems: string[] = [];
   for (const [entry, name, preload] of entries) {

@@ -1,25 +1,54 @@
 /**
  * What the Settings window's calls do in main (P2.9b; UX §7 Storage and
  * About; preferences design §4.1). Backups are the library's daily
- * snapshots (D-A6), taken by the storage worker's copy thread; "Back up
- * now" takes today's at once. The readable backup folder and "Restore from
- * backup…" arrive with P2.8b's files.
+ * snapshots (D-A6), taken by the storage worker's copy thread, and the
+ * readable backup folder (`backup/backups.ts`); "Back up now" takes
+ * today's snapshot and brings the folder up to date at once.
  *
  * No path comes from a renderer. The library folder is P2.8b's
- * `shell.reveal`; this only reveals the snapshots' folder.
+ * `shell.reveal`; this reveals the snapshots' folder and the backup
+ * folder, which only main's own folder picker changes.
  */
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { app, shell } from "electron";
 
+import type { BackupCloud } from "../shared/ipc-contract";
 import type { SettingsPane } from "../shared/prefs-contract";
+import { cloudFolderOf } from "../storage/engine/cloud-folder";
+import type { Backups } from "./backup/backups";
+import { backupFolderProblem } from "./backup/names";
 import { displayPath } from "./display-path";
 import type { SettingsDeps, StorageCall } from "./doc-handlers";
 import type { PrefsStore } from "./prefs-store";
 
 /** The daily snapshots' folder inside the library (`DAILY_DIR`). */
 const SNAPSHOTS_DIR = "daily";
+
+/** A path's real path, or the path itself when it can't be resolved. */
+function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+/** The sync service that copies `folder` (the note under the folder line). */
+function cloudOf(folder: string): BackupCloud | null {
+  try {
+    return cloudFolderOf(folder, {
+      platform: process.platform,
+      env: process.env,
+      realpath: realPath,
+      homeDir: homedir(),
+    });
+  } catch {
+    return null;
+  }
+}
 
 export function createSettingsServices(deps: {
   call: StorageCall;
@@ -29,6 +58,13 @@ export function createSettingsServices(deps: {
   openSettings: (pane: SettingsPane | undefined) => void;
   openWhatsNew: () => void;
   log: (event: string) => void;
+  backups: Backups;
+  /** The backup folder now, and whether it is the default one. */
+  backupFolder: () => { path: string; isDefault: boolean };
+  /** Keeps a picked folder (null: back to the default). */
+  setBackupFolder: (path: string | null) => Promise<void>;
+  /** Main's native folder picker, opening at `current`; null when cancelled. */
+  pickFolder: (current: string) => Promise<string | null>;
 }): SettingsDeps {
   const { call } = deps;
   return {
@@ -37,9 +73,10 @@ export function createSettingsServices(deps: {
     openSettings: deps.openSettings,
     openWhatsNew: deps.openWhatsNew,
     backupStatus: async () => {
-      const [stats, copies] = await Promise.all([
+      const [stats, copies, mirror] = await Promise.all([
         call("stats", {}),
         call("listDailyCopies", {}),
+        deps.backups.status(),
       ]);
       return {
         libraryPath: displayPath(deps.libraryDir()),
@@ -48,12 +85,59 @@ export function createSettingsServices(deps: {
         running: stats.dailyCopyRunning,
         failed: stats.lastDailyCopyError !== null,
         readOnly: deps.readOnly(),
+        backupFolder: displayPath(mirror.folder),
+        backupCloud: cloudOf(mirror.folder),
+        lastBackup: mirror.lastBackup,
+        backupRunning: mirror.running,
+        backupProblem: mirror.problem,
+        backupHeld: mirror.heldBack,
       };
     },
     backupNow: async () => {
-      const result = await call("backupNow", {});
+      // The readable folder too; its pass reports through the status.
+      const mirroring = deps.backups.canRun();
+      if (mirroring) void deps.backups.runNow(true);
+      const result = await call("backupNow", {}).catch(() => ({
+        started: false,
+      }));
       deps.log(result.started ? "backup_now_started" : "backup_now_skipped");
-      return result;
+      return { started: mirroring || result.started };
+    },
+    chooseBackupFolder: async () => {
+      const current = deps.backupFolder();
+      const picked = await deps.pickFolder(current.path);
+      if (picked === null) return { changed: false, problem: null };
+      // Compared by real path, so a link into the library is refused too.
+      const real = realPath(picked);
+      const problem =
+        backupFolderProblem(real, realPath(deps.libraryDir())) ??
+        backupFolderProblem(picked, deps.libraryDir());
+      if (problem) {
+        deps.log("backup_folder_refused");
+        return {
+          changed: false,
+          problem: problem === "library" ? "library" : "root",
+        };
+      }
+      // The same folder again (say, a drive plugged back in, or its
+      // manifest gone): it is taken as new and filled from scratch.
+      await deps.setBackupFolder(picked);
+      deps.log("backup_folder_changed");
+      deps.backups.folderChanged();
+      return { changed: picked !== current.path, problem: null };
+    },
+    releaseHeldBackups: async () => {
+      if (!deps.backups.canRun()) return false;
+      deps.log("backup_held_released");
+      void deps.backups.releaseHeld();
+      return true;
+    },
+    showBackupFolder: async () => {
+      const { path, isDefault } = deps.backupFolder();
+      if (isDefault) await deps.backups.ensureDefaultFolder();
+      if (!existsSync(path)) return false;
+      deps.log("folder_revealed");
+      return (await shell.openPath(path)) === "";
     },
     showSnapshots: async () => {
       const folder = join(deps.libraryDir(), SNAPSHOTS_DIR);
