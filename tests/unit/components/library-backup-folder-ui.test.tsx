@@ -51,15 +51,17 @@ function stub(name: string, value: unknown) {
 function Probe({
   db,
   onRender,
+  onChange,
 }: {
   db: LibraryDb;
   onRender: (value: BackupFolder) => void;
+  onChange?: () => void;
 }) {
-  onRender(useBackupFolder(db));
+  onRender(useBackupFolder(db, onChange));
   return null;
 }
 
-async function mountHook(): Promise<{
+async function mountHook(onChange?: () => void): Promise<{
   seen: () => BackupFolder | null;
   unmount: () => void;
 }> {
@@ -68,6 +70,7 @@ async function mountHook(): Promise<{
   let latest: BackupFolder | null = null;
   const probe = createElement(Probe, {
     db: library,
+    onChange,
     onRender: (value: BackupFolder) => {
       latest = value;
     },
@@ -128,6 +131,28 @@ describe("useBackupFolder", () => {
     const hook = await mountHook();
     expect(hook.seen()?.supported).toBe(false);
     expect(hook.seen()?.status).toEqual({ kind: "none" });
+    hook.unmount();
+  });
+
+  it("doesn't wake the reminder after mirrors that change nothing", async () => {
+    // Idle callbacks run at once, so every start mirrors (no folder here).
+    stub("showDirectoryPicker", async () => {
+      throw new DOMException("cancelled", "AbortError");
+    });
+    stub("requestIdleCallback", (run: () => void) => setTimeout(run, 0));
+    stub("cancelIdleCallback", (id: number) => clearTimeout(id));
+    let woken = 0;
+    const hook = await mountHook(() => woken++);
+    for (let i = 0; i < 3; i++) {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+    expect(hook.seen()?.status).toEqual({ kind: "none" });
+    // Typing must cause no library reads: the reminder re-reads only when
+    // the folder's health changes, which it never did.
+    expect(woken).toBe(0);
     hook.unmount();
   });
 });

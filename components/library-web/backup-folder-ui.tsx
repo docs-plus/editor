@@ -67,12 +67,22 @@ export function useBackupFolder(
   /** The chosen folder, for Reconnect's `requestPermission` in the click. */
   const handle = useRef<FolderHandle | null>(null);
 
+  /** Whether the reminder last heard the folder was healthy. */
+  const healthy = useRef(false);
+
   const refresh = useCallback(async () => {
     const { folderStatus, metaFolderStore } = await loadFolder();
     const store = metaFolderStore(db);
     handle.current = (await store.get())?.handle ?? null;
-    setStatus(await folderStatus(store));
-    changed.current?.();
+    const next = await folderStatus(store);
+    setStatus(next);
+    // The reminder re-reads the library only when the answer it depends on
+    // changes, not after every mirror (typing must cause no library reads).
+    const now = next.kind === "connected";
+    if (now !== healthy.current) {
+      healthy.current = now;
+      changed.current?.();
+    }
   }, [db]);
 
   const mirror = useCallback(async () => {
