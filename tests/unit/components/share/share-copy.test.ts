@@ -6,7 +6,7 @@
 import { describe, expect, it } from "bun:test";
 
 import {
-  SHARE_REPORT_REASONS,
+  shareReportFallbackProps,
   shareReportHref,
 } from "@/components/share/share-report";
 import {
@@ -16,6 +16,7 @@ import {
 } from "@/components/share/share-view";
 import { isAnalyticsExcludedPath } from "@/lib/analytics-config";
 import { SHARE_END_REASONS } from "@/lib/sharing/share-reasons";
+import { SHARE_REPORT_REASONS } from "@/lib/sharing/share-report-reasons";
 
 const ID = "7f3a2c1e-9b4d-4e8f-a1b2-c3d4e5f6a7b8";
 
@@ -29,18 +30,30 @@ describe("analytics on /s/", () => {
   });
 });
 
-describe("Report link", () => {
+describe("Report email fallback", () => {
   it("emails the operator the share id and the reasons, never a secret", () => {
     const href = shareReportHref(ID, "abuse@example.test");
     expect(href.startsWith("mailto:abuse@example.test?")).toBe(true);
     const body = decodeURIComponent(href.split("body=")[1]);
     expect(body).toContain(ID);
-    for (const reason of SHARE_REPORT_REASONS) expect(body).toContain(reason);
+    for (const reason of SHARE_REPORT_REASONS)
+      expect(body).toContain(reason.label);
     expect(href).not.toContain("#");
   });
 
   it("points at the privacy page's contact when no address is set", () => {
     expect(shareReportHref(ID, "")).toBe("/privacy");
+  });
+
+  it("opens the privacy page in a new tab, so the live view keeps its link", () => {
+    expect(shareReportFallbackProps(ID, "")).toEqual({
+      href: "/privacy",
+      target: "_blank",
+      rel: "noreferrer noopener",
+    });
+    expect(shareReportFallbackProps(ID, "a@b.test")).not.toHaveProperty(
+      "target",
+    );
   });
 });
 

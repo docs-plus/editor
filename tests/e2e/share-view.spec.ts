@@ -5,6 +5,7 @@
  * preview never connects; the page never touches `global-tabs`. Needs the
  * Next.js dev server built with `NEXT_PUBLIC_SHARES=1` (CI sets it).
  */
+import { execFileSync } from "node:child_process";
 import { createHash, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 
 import {
@@ -116,6 +117,8 @@ test.beforeAll(async ({ baseURL }) => {
   hocus = await spawnHocus({
     HOCUS_SHARES: "on",
     HOCUS_SHARE_ORIGINS: appOrigin,
+    // share-admin ends a share from another process; Hocus notices it here.
+    SHARE_ENDED_POLL_SECONDS: "1",
   });
   httpOrigin = hocus.url.replace(/^ws/, "http");
 });
@@ -369,4 +372,88 @@ test("design shots", async ({ browser }) => {
       await opened.context.close();
     }
   }
+});
+
+test("Report sends the reason to the share server, never the secret, and opens no socket", async ({
+  browser,
+}) => {
+  const share = await createShare();
+  const opened = await open(browser, `/s/${share.id}#e=${share.e}`);
+  const { page } = opened;
+  const posted = page.waitForRequest(
+    (request) =>
+      request.url() === `${httpOrigin}/api/shares/${share.id}/report` &&
+      request.method() === "POST",
+  );
+  await page.getByRole("button", { name: "Report" }).click();
+  const dialog = page.getByRole("dialog", { name: "Report this document" });
+  await expect(dialog).toBeVisible();
+  const send = dialog.getByRole("button", { name: "Send report" });
+  await expect(send).toBeDisabled();
+  await dialog
+    .getByRole("radio", { name: "An image in this document" })
+    .check();
+  await dialog.getByLabel("Your email (optional)").fill("not an email");
+  await send.click();
+  await expect(dialog.getByText("Enter an email address")).toBeVisible();
+  await dialog.getByLabel("Your email (optional)").fill("reader@example.test");
+  await send.click();
+  await expect(
+    dialog.getByText("Thanks. The operator will review"),
+  ).toBeVisible();
+  const request = await posted;
+  expect(request.postDataJSON()).toEqual({
+    reason: "image",
+    contact: "reader@example.test",
+  });
+  expect(request.headers().referer ?? "").toBe("");
+  expect(
+    `${JSON.stringify(request.headers())}${request.postData()}`,
+  ).not.toContain(share.e);
+  expect(opened.sockets).toEqual([]);
+  await opened.context.close();
+});
+
+test("if the Report form's chunk can't load, the live view stays and the email link appears", async ({
+  browser,
+}) => {
+  const share = await createShare();
+  const reader = await open(browser, `/s/${share.id}#e=${share.e}`);
+  await continueInBrowser(reader);
+  const { page } = reader;
+  // Offline, or a deploy replaced the chunks: every new script fails.
+  await page.route("**/_next/static/**/*.js", (route) => route.abort());
+  await page.getByRole("button", { name: "Report" }).click();
+  await expect(
+    page.getByRole("link", { name: "Email a report" }),
+  ).toBeVisible();
+  // Focus moves from the button that vanished to the link that replaced it.
+  await expect(
+    page.getByRole("link", { name: "Email a report" }),
+  ).toBeFocused();
+  // Still the same live document: no error page, editing still on.
+  await expect(page.locator(".tiptap")).toBeVisible();
+  await expect(page.locator(".tiptap")).toHaveAttribute(
+    "contenteditable",
+    "true",
+  );
+  await reader.context.close();
+});
+
+test("a takedown from share-admin reaches a reader within seconds", async ({
+  browser,
+}) => {
+  const share = await createShare();
+  const reader = await open(browser, `/s/${share.id}#e=${share.e}`);
+  await continueInBrowser(reader);
+  execFileSync(
+    "bun",
+    ["scripts/share-admin.ts", "end", share.id, "--reason", "removed"],
+    { env: { ...process.env, DB_PATH: hocus.dbPath }, stdio: "pipe" },
+  );
+  await expect(reader.page.locator(".share-bar-status")).toContainText(
+    "removed by the server operator",
+    { timeout: 20_000 },
+  );
+  await reader.context.close();
 });

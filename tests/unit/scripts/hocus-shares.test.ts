@@ -6,6 +6,7 @@ import path from "node:path";
 import * as Y from "yjs";
 
 import { mintShareId, shareDocumentName } from "@/lib/sharing/share-name";
+import { runShareAdmin } from "@/scripts/share-admin";
 import {
   makeShareSecrets,
   rawSecretForms,
@@ -457,6 +458,81 @@ describe("hocus-server delete route (P4.1, HOCUS_DELETE_ROUTE=on)", () => {
         (await fetch(httpUrl(server, "/api/documents/x"), { method: "GET" }))
           .status,
       ).toBe(405);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("hocus-server abuse handling (P4.2e)", () => {
+  it(
+    "stores a report, and share-admin's takedown closes live connections from another process; restore brings the link back",
+    async () => {
+      const server = await start({
+        HOCUS_SHARES: "on",
+        SHARE_ENDED_POLL_SECONDS: "1",
+      });
+      const { name, secrets, shareId } = await createShare(server);
+      const editor = attach(server, name, secrets.authEdit);
+      expect(await editor.outcome).toBe("synced:read-write");
+      writeParagraph(editor.document, "reported text");
+      await waitFor(() => !editor.provider.hasUnsyncedChanges, "editor sent");
+
+      const report = await fetch(
+        httpUrl(server, `/api/shares/${shareId}/report`),
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ reason: "illegal" }),
+        },
+      );
+      expect(report.status).toBe(202);
+
+      // The operator's tool runs in its own process against the same file.
+      const db = new Database(server.dbPath);
+      const lines: string[] = [];
+      const io = {
+        out: (l: string) => lines.push(l),
+        err: (l: string) => lines.push(l),
+      };
+      const baseDir = path.dirname(server.dbPath);
+      try {
+        expect(runShareAdmin(db, ["list-reports"], baseDir, io)).toBe(0);
+        expect(lines.join("\n")).toContain("reason=illegal");
+        // Wait for the debounced store before the takedown preserves it.
+        await waitFor(() => {
+          const row = db
+            .prepare('SELECT 1 FROM "documents" WHERE name = ?')
+            .get(name);
+          return row !== null;
+        }, "document stored");
+        expect(
+          runShareAdmin(
+            db,
+            ["end", shareId, "--reason", "removed", "--preserve"],
+            baseDir,
+            io,
+          ),
+        ).toBe(0);
+      } finally {
+        db.close();
+      }
+      await waitFor(() => editor.closes.length > 0, "editor closed by poll");
+      expect(await attach(server, name, secrets.authEdit).outcome).toBe(
+        "removed",
+      );
+
+      const again = new Database(server.dbPath);
+      try {
+        expect(runShareAdmin(again, ["restore", shareId], baseDir, io)).toBe(0);
+      } finally {
+        again.close();
+      }
+      const back = attach(server, name, secrets.authView);
+      expect(await back.outcome).toBe("synced:readonly");
+      await waitFor(
+        () => textOf(back.document).includes("reported text"),
+        "restored text",
+      );
     },
     TIMEOUT_MS,
   );

@@ -3,6 +3,7 @@ import {
   SHARE_ASSET_DEFAULTS,
   type ShareAssetsMode,
 } from "@/lib/sharing/share-assets-contract";
+import { SHARE_REPORT_DEFAULTS } from "@/lib/sharing/share-http";
 
 /**
  * Share server settings (plan §6, P4.2a–d). Everything here is read by the
@@ -184,12 +185,46 @@ export const ASSET_DOWNLOAD_BYTES_PER_IP_HOUR = parseEnvInt(
 );
 
 /**
+ * Abuse reports (P4.2e). Reports one address (IPv4, IPv6 /64; a /48
+ * shares eight times this) may send per hour; more answer 429.
+ */
+export const SHARE_REPORT_RATE_LIMIT_PER_HOUR = parseEnvInt(
+  process.env.SHARE_REPORT_RATE_LIMIT,
+  SHARE_REPORT_DEFAULTS.reportsPerHourPerIp,
+  1,
+);
+
+/** Reports the whole server stores per hour; more answer 429. */
+export const SHARE_REPORT_GLOBAL_LIMIT_PER_HOUR = parseEnvInt(
+  process.env.SHARE_REPORT_GLOBAL_LIMIT,
+  SHARE_REPORT_DEFAULTS.reportsPerHour,
+  1,
+);
+
+/**
  * Asset GETs per address per minute, apart from the share API's read limit
  * and never feeding Hocuspocus Throttle bans (K4).
  */
 export const ASSET_GETS_PER_IP_MINUTE = parseEnvInt(
   process.env.ASSET_GETS_PER_IP_MINUTE,
   600,
+  1,
+);
+
+/**
+ * Open reports stored per share. Past it, reports on that share are still
+ * accepted (the answer is the same) and counted in alerts, but not stored.
+ */
+export const SHARE_REPORTS_PER_SHARE = parseEnvInt(
+  process.env.SHARE_REPORTS_PER_SHARE,
+  SHARE_REPORT_DEFAULTS.reportsPerShare,
+  1,
+);
+
+/** Days a report's optional contact address is kept before it is cleared. */
+export const SHARE_REPORT_CONTACT_DAYS = parseEnvInt(
+  process.env.SHARE_REPORT_CONTACT_DAYS,
+  90,
   1,
 );
 
@@ -201,5 +236,33 @@ export const ASSET_GETS_PER_IP_MINUTE = parseEnvInt(
 export const ASSET_UNREFERENCED_GRACE_HOURS = parseEnvInt(
   process.env.ASSET_UNREFERENCED_GRACE_HOURS,
   24,
+  1,
+);
+
+/**
+ * Hourly alert thresholds (plan §6 "Alerts"). An alert is sent when a
+ * count reaches its threshold within the hour; 0 turns that alert off.
+ */
+export const SHARE_ALERT_THRESHOLDS = {
+  shares_created: parseEnvInt(process.env.SHARE_ALERT_SHARES_CREATED, 100, 0),
+  failed_tokens: parseEnvInt(process.env.SHARE_ALERT_FAILED_TOKENS, 300, 0),
+  bans: parseEnvInt(process.env.SHARE_ALERT_BANS, 10, 0),
+  reports: parseEnvInt(process.env.SHARE_ALERT_REPORTS, 1, 0),
+};
+
+/**
+ * Where alerts are POSTed as JSON besides the log (https, or a relay on
+ * localhost). Unset, alerts are log lines only.
+ */
+export const SHARE_ALERT_WEBHOOK_URL =
+  process.env.SHARE_ALERT_WEBHOOK_URL?.trim() ?? "";
+
+/**
+ * How often the Hocus process looks for loaded shares that `share-admin`
+ * ended from another process, and closes their connections.
+ */
+export const SHARE_ENDED_POLL_SECONDS = parseEnvInt(
+  process.env.SHARE_ENDED_POLL_SECONDS,
+  10,
   1,
 );

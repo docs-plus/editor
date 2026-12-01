@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import { DOCUMENTS_SCHEMA } from "@/lib/hocus-persistence";
 import { bootstrapDocumentActivityTable } from "@/lib/security/activity-store";
 import { mintShareId } from "@/lib/sharing/share-name";
+import { bootstrapShareReportsTable } from "@/lib/sharing/share-reports";
 import {
   bootstrapSharesTable,
   createShareRow,
@@ -23,6 +24,7 @@ export function createShareDb(path = ":memory:"): Database {
   db.exec(DOCUMENTS_SCHEMA);
   bootstrapDocumentActivityTable(db);
   bootstrapSharesTable(db);
+  bootstrapShareReportsTable(db);
   return db;
 }
 

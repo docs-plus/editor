@@ -9,6 +9,36 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Sharing P4.2e: abuse reports, `share-admin`, alerts (dark)
+
+#### Added
+
+- **Report endpoint** `POST /api/shares/:id/report` on the Hocus server
+  (only with `HOCUS_SHARES` on): JSON `{reason, contact?, thread_id?}`,
+  reasons `illegal`, `spam`, `image`, `other`. Stores no IP address,
+  token or free text; the optional contact is cleared after
+  `SHARE_REPORT_CONTACT_DAYS` (90). Limited per address
+  (`SHARE_REPORT_RATE_LIMIT`, 5/h), across the server
+  (`SHARE_REPORT_GLOBAL_LIMIT`, 100/h) and per share
+  (`SHARE_REPORTS_PER_SHARE`, 20 open). Every well-formed report answers
+  the same `202`, so it reveals nothing about a share.
+- **The `/s/` Report button** opens a small form (reason, optional email)
+  that posts to the endpoint, loaded only when clicked; if the server
+  can't take it, it offers the old email link.
+- **`bun scripts/share-admin.ts`**: `list-reports`, `inspect`, `export`,
+  `end --reason removed [--preserve]`, `restore` (only the latest
+  takedown made with `--preserve`, once) and `dismiss`. Hocus closes the connections of a share ended
+  from the tool within `SHARE_ENDED_POLL_SECONDS` (10).
+- **Hourly alerts** for shares created, failed share tokens, Throttle bans
+  and reports, with `SHARE_ALERT_*` thresholds, as one log line and
+  optionally a JSON POST to `SHARE_ALERT_WEBHOOK_URL`.
+- [Share takedown runbook](docs/operations/share-takedown-runbook.md).
+
+#### Deploy
+
+None while `HOCUS_SHARES` is off (production). The `share_reports` table
+is created only when sharing is on.
+
 ### P4.4d-3 images in the web share view
 
 #### Added

@@ -218,6 +218,11 @@ operational guidance is in the
 | `ASSET_DOWNLOAD_BYTES_PER_IP_HOUR` | 1073741824 | Share image bytes one address (IPv4, IPv6 /64) may download per hour. |
 | `ASSET_UNREFERENCED_GRACE_HOURS` | 24 | The daily `editor-purge` run drops share image links and files unreferenced for this long (dry-run only counts). |
 | `SHARE_EXPIRY_DAYS` | 30 | A live share ends this many days after its last stored edit (a share never stored ends after an hour). Hocus ends it when someone next connects, and the `editor-purge` asset sweep lets an expired share's image links age out, both with the same check. Set it only in the shared `storageEnv` in `ecosystem.config.cjs` (used by `editor-hocus` and `editor-purge`), never on Hocus alone, or the sweep and Hocus disagree on when a share has expired. |
+| `SHARE_REPORT_RATE_LIMIT`, `SHARE_REPORT_GLOBAL_LIMIT`, `SHARE_REPORTS_PER_SHARE` | 5/h, 100/h, 20 | Abuse reports on shares (`POST /api/shares/:id/report`): per address (an IPv6 /48 shares 8×), across the server, and open reports stored per share. See the [share takedown runbook](docs/operations/share-takedown-runbook.md). |
+| `SHARE_REPORT_CONTACT_DAYS` | 90 | Days a report's optional contact address is kept. |
+| `SHARE_ALERT_SHARES_CREATED`, `SHARE_ALERT_FAILED_TOKENS`, `SHARE_ALERT_BANS`, `SHARE_ALERT_REPORTS` | 100, 300, 10, 1 | Hourly operator alert thresholds (counts only); `0` turns one off. |
+| `SHARE_ALERT_WEBHOOK_URL` | unset | Where alerts are POSTed as JSON besides the Hocus log (https, or a relay on localhost). |
+| `SHARE_ENDED_POLL_SECONDS` | 10 | How soon Hocus closes connections to a share that `share-admin` ended. |
 | `HOCUS_DELETE_ROUTE` | off | `on` serves `DELETE /api/documents/:id` from Hocuspocus too. Leave it off until the Traefik route moves (P4.1). |
 
 ## Deploying
@@ -323,6 +328,7 @@ version it blocks.
 |---|---|
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each release, with deploy steps. |
 | [Abuse guardrails runbook](docs/operations/abuse-guardrails-runbook.md) | Limits, abuse events, alerts, scheduled jobs, content takedown. |
+| [Share takedown runbook](docs/operations/share-takedown-runbook.md) | Abuse reports on live shares, alerts, `share-admin`, takedown, evidence and restore. |
 | [Schema rollout runbook](docs/operations/schema-rollout-runbook.md) | Client version gate, ingress allowlist, release order, rollback rules, update banners. |
 | [Service worker runbook](docs/operations/service-worker-runbook.md) | Caching rules, kill switch, deployment checks. |
 | [Deploy runbook](docs/operations/deploy-runbook.md) | The Deploy workflow, its one-time SSH setup, and rollback. |
