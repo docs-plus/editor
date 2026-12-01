@@ -15,7 +15,10 @@
 #      restart Next.js, keeping the previous build in .next.prev;
 #   4. check both answer, and put the previous build back if Next.js does not;
 #   5. register the daily retention purge (editor-purge) with PM2 without
-#      purging: the run PM2 starts exits at once, so only the cron purges.
+#      purging: the run PM2 starts exits at once, so only the cron purges;
+#   6. when the operator token file exists, ping Hocus's operator socket
+#      (share-admin ping) for the log; it never fails the deploy, and it
+#      fails as expected while HOCUS_SHARES is off (no socket then).
 # It only moves forward along main, and only to a commit whose .tool-versions
 # pins the Bun this host runs. Roll back with the runbook.
 # The body is one function, so bash has read all of it before the
