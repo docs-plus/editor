@@ -62,6 +62,12 @@ export function writeJSON(
   }, LINK_IMPORT_ORIGIN);
 }
 
+function addCounts(total: ImportLinkCounts, more: ImportLinkCounts): void {
+  for (const key of Object.keys(total) as (keyof ImportLinkCounts)[]) {
+    total[key] += more[key];
+  }
+}
+
 export async function linkImportedNotes(
   notes: readonly ImportedNote[],
   access: LinkImportAccess,
@@ -77,15 +83,17 @@ export async function linkImportedNotes(
       continue;
     }
     try {
-      const result = linkImportedNote(
-        yDocToJSON(opened.ydoc),
-        { notes: map, self: note },
-        counts,
-      );
+      // This note's counts join the total only once its write succeeded,
+      // so the sheet never counts links in a note the schema refused.
+      const result = linkImportedNote(yDocToJSON(opened.ydoc), {
+        notes: map,
+        self: note,
+      });
       if (result.changed) {
         writeJSON(opened.ydoc, result.doc);
         changed.push(note.docId);
       }
+      addCounts(counts, result.counts);
     } catch {
       // Content from a newer build, or a rewrite the schema refuses.
       skipped.push(note.docId);
