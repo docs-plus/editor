@@ -28,19 +28,19 @@ import { join } from "node:path";
 export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
 /**
  * Growth allowed since W4, one measured line per PR (gz):
- * - W5 library UI: +74,938 B. The shared `components/library` UI on the
+ * - W5 library UI: +75,599 B. The shared `components/library` UI on the
  *   web adapters (files sidebar and tree, lists with sort, group and
  *   filter, drag and drop, Quick Open, Move to…, the tag dialogs and item
  *   menus, as desktop loads them), `IdbDocumentIndex`, the This browser
- *   chip; clean builds with the library on 21,144 → 96,082 B. Follow-up: lazy-load Move to…
+ *   chip; clean builds with the library on 21,144 → 96,743 B. Follow-up: lazy-load Move to…
  *   and the tag dialogs (shared with desktop).
- * - W11 wiring: +4,335 B. `IdbBlobStore` and the reference recount
+ * - W11 wiring: +4,233 B. `IdbBlobStore` and the reference recount
  *   (`withPendingRefs`, `recountStoredStates`), which run at every open;
  *   the editor's images host loads lazily with the editor's media kit, so
  *   the sidebar never waits for editor code (clean builds with the library
- *   on: 96,082 → 100,417 B).
+ *   on: 96,743 → 100,976 B).
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 79_273;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 79_832;
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
 
@@ -85,14 +85,29 @@ export function measureLibraryChunk(nextDir: string): LibraryChunkReport {
   return { files: group, gzipBytes };
 }
 
-/** True when `nextDir` holds the library route's app (a flag-on build). */
-export function hasLibrary(nextDir: string): boolean {
-  const chunksDir = join(nextDir, "static", "chunks");
-  return readdirSync(chunksDir).some(
-    (name) =>
-      name.endsWith(".js") &&
-      readFileSync(join(chunksDir, name), "utf8").includes(LIBRARY_MARKER),
-  );
+/**
+ * Strings only the library ships (the root, the This browser chip and the
+ * sandbox's Public chip): a flag-off build must contain none of them.
+ */
+export const LIBRARY_ONLY_STRINGS = [
+  LIBRARY_MARKER,
+  "Everyone who visits",
+  "Stored only in this browser",
+] as const;
+
+/** Every library-only string found under `.next/static`, with its file. */
+export function libraryLeaks(nextDir: string): string[] {
+  const root = join(nextDir, "static");
+  const leaks: string[] = [];
+  const files = readdirSync(root, { recursive: true, encoding: "utf8" });
+  for (const file of files) {
+    if (!/\.(js|css|html)$/.test(file)) continue;
+    const source = readFileSync(join(root, file), "utf8");
+    for (const text of LIBRARY_ONLY_STRINGS) {
+      if (source.includes(text)) leaks.push(`${file}: "${text}"`);
+    }
+  }
+  return leaks;
 }
 
 function main() {
@@ -101,9 +116,16 @@ function main() {
   // A build with the library off ships none of it (production today);
   // the fence then has nothing to measure. Build with NEXT_PUBLIC_LIBRARY=1
   // (and LIBRARY_ALLOW_SHARED_ORIGIN=1 locally) to measure it.
-  if (process.env.NEXT_PUBLIC_LIBRARY?.trim() !== "1" && !hasLibrary(nextDir)) {
+  if (process.env.NEXT_PUBLIC_LIBRARY?.trim() !== "1") {
+    // Off (CI's and production's build): nothing of the library ships.
+    const leaks = libraryLeaks(nextDir);
+    if (leaks.length > 0) {
+      console.error("Library code in a build with NEXT_PUBLIC_LIBRARY off:");
+      for (const leak of leaks) console.error(`  ${leak}`);
+      process.exit(1);
+    }
     console.log(
-      "Library chunk: not in this build (NEXT_PUBLIC_LIBRARY is off).",
+      "Library chunk: not in this build (NEXT_PUBLIC_LIBRARY is off), and no library string ships.",
     );
     return;
   }

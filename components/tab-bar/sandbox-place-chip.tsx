@@ -13,10 +13,10 @@ import {
 } from "@/components/ui/popover";
 import { ChevronDownIcon, UsersIcon } from "@/lib/icons";
 import { LIBRARY_PATH } from "@/lib/library/surface";
+import { SITE_URL } from "@/lib/site-config";
 
 /** §5.1's popover copy. */
-export const PUBLIC_CHIP_COPY =
-  "Everyone who visits tiny.docs.plus can see, edit and delete the documents here. For private documents, use My documents.";
+export const PUBLIC_CHIP_COPY = `Everyone who visits ${new URL(SITE_URL).host} can see, edit and delete the documents here. For private documents, use My documents.`;
 
 export function SandboxPlaceChip() {
   return (
