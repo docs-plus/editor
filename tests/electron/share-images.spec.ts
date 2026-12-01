@@ -135,11 +135,18 @@ async function pastePng(page: Page, seed: number): Promise<void> {
           parent: { type: { name: string }; content: { size: number } };
         };
         const root = document.querySelector(selector) as unknown as {
-          editor: { state: { selection: { empty: boolean; $from: Pos } } };
+          editor: {
+            state: { selection: { empty: boolean; $from: Pos } };
+            view: { hasFocus(): boolean };
+          };
         };
         const { empty, $from } = root.editor.state.selection;
-        // Collapsed at the end of the first block, the title.
+        // Collapsed at the end of the first block, the title, and the
+        // editor focused: Tiptap focuses a frame after the selection moves,
+        // and Enter before then goes to whatever had focus (the chip,
+        // after its popover closed on Escape, which then opens it again).
         return (
+          root.editor.view.hasFocus() &&
           empty &&
           $from.depth === 1 &&
           $from.index(0) === 0 &&
