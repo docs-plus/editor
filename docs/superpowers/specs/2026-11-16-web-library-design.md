@@ -644,6 +644,13 @@ Documents/<folder path>/<clean title>-<short id>.md        (front matter: tags, 
 - **Bundle:** with the library on, the library group grows to 96,082 B gz (+74,938 B, ledger line in `check-library-chunk-size.ts`): the shared library UI as desktop loads it. The editor group is unchanged, and a build with the library off ships none of it. 1,000 documents list in the sidebar about 420 ms after navigation on a production build (the §10 target is 600 ms).
 - **Not in W5:** the per-document width (`doc_view`, D10) is T3's P2.9c-2 follow-up; the page preferences popover works as in the sandbox. W-D7's host flag for the phone list-first layout is the phones work (M18–M28). Copy to My documents is W9.
 
+**As built (W11 wiring, 2026-12-01),** dark with the rest of the library:
+- `LibraryRoot` opens `IdbBlobStore` (W11) over the tab's connection and wraps it in `withPendingRefs`; the web session's new `onStoredState` hook (the one `local-session` has) gets `recountStoredStates`, so references follow each stored state at open and at compaction, in the writer tab only (mirrors never recount).
+- The editor gets `createWebLibraryImages`, loaded lazily with the editor's media kit: the sidebar never waits for editor code, and the editor shows its skeleton until the host is in.
+- The daily image GC (`gcIfDue`) runs on idle under the maintenance lock (`withMaintenance`), so one tab runs it and never without Web Locks (§4.3).
+- `IdbDocumentIndex.purgeTrash` reports purged documents (`onPurged`), and the root recounts each with no references.
+- Library group with the library on: 100,417 B gz (+4,335 B, ledger line). `library_deleted` is wired when T19's #283 lands.
+
 ## 8. Sharing from the web (the Live milestone, in the combined v1, D6)
 
 ### 8.1 Flow

@@ -100,7 +100,7 @@ tests/
 │   ├── tabs.spec.ts                      # Tab bar: regenerate, Mod+Shift+R on the Playground aligns right, Alt+/ › Regenerate Playground (Playground only), new tab, close-all
 │   ├── identity-dialog.spec.ts           # Identity dialog: inline name errors, Persian name saved, fresh draft on reopen, opens offline after the idle prefetch
 │   ├── security-headers.spec.ts          # Hardening headers + CSP media-embed host allowlist
-│   ├── library-route.spec.ts             # My documents on /library (NEXT_PUBLIC_LIBRARY=1): first run, no socket or third-party request, its own CSP, reload, Back/Forward, unknown id, two tabs; the W5 shell (two places, This browser, folders and Trash across a reload, rename through the title, Quick Open) and the sandbox's Public chip
+│   ├── library-route.spec.ts             # My documents on /library (NEXT_PUBLIC_LIBRARY=1): first run, no socket or third-party request, its own CSP, reload, Back/Forward, unknown id, two tabs; the W5 shell (two places, This browser, folders and Trash across a reload, rename through the title, Quick Open) and the sandbox's Public chip; a pasted image stored in the library's `blobs` and decoded again after a reload (W11 wiring)
 │   ├── theme-system.spec.ts              # System theme: first frame, legacy Light, live OS changes, ⋯ › Appearance, palette, phone Aa cycle
 │   ├── soak.spec.ts                      # Single-user soak (journeys + bot + memory tracking)
 │   ├── soak-collab.spec.ts               # N-user collaboration soak (dynamic, configurable)
