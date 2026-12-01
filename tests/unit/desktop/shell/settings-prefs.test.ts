@@ -196,7 +196,8 @@ describe("Settings channels", () => {
       "app.menuState",
     ])
       expect(channelAllowed("settings", channel)).toBe(false);
-    // A document window gets every channel but the Settings window's own.
+    // A document window gets every channel but the Settings window's own
+    // and the consent window's (P4.4a).
     const settingsOnly = [
       "backup.status",
       "backup.now",
@@ -211,15 +212,24 @@ describe("Settings channels", () => {
       "view.widthCount",
       "view.resetWidths",
       "view.undoResetWidths",
+      "backup.chooseFolder",
+      "backup.showFolder",
+      "backup.restore",
+      "backup.exportAll",
+      "backup.exportStatus",
+      "backup.exportCancel",
+      "backup.showExport",
+      "backup.releaseHeld",
     ];
     for (const channel of CALL_CHANNELS)
       expect(channelAllowed("document", channel)).toBe(
-        !settingsOnly.includes(channel),
+        !settingsOnly.includes(channel) && !channel.startsWith("consent."),
       );
   });
 
   test("handlers forward to main's services, or fail without them", async () => {
     const opened: unknown[] = [];
+    let cancels = 0;
     const base = {
       registry: new OpenDocRegistry(),
       call: (async () => null) as never,
@@ -243,6 +253,25 @@ describe("Settings channels", () => {
         },
         backupNow: async () => ({ started: true }),
         showSnapshots: async () => true,
+        chooseBackupFolder: async () => ({
+          changed: false,
+          problem: "library",
+        }),
+        showBackupFolder: async () => false,
+        restoreFromBackup: async () => ({ picked: false }),
+        exportAll: async () => ({ started: false, problem: "library" }),
+        exportStatus: () => ({
+          running: false,
+          done: 0,
+          total: 0,
+          folder: null,
+          result: null,
+        }),
+        cancelExport: () => {
+          cancels += 1;
+        },
+        showExport: async () => false,
+        releaseHeldBackups: async () => true,
         about: async () => ({
           version: "1",
           electron: "e",
@@ -278,6 +307,39 @@ describe("Settings channels", () => {
     expect(await handlers["backup.now"](1, {})).toEqual({
       ok: true,
       value: { started: true },
+    });
+    expect(await handlers["backup.chooseFolder"](1, {})).toEqual({
+      ok: true,
+      value: { changed: false, problem: "library" },
+    });
+    // The picker takes no path from the page.
+    expect(
+      (await handlers["backup.chooseFolder"](1, { path: "/tmp" })).ok,
+    ).toBe(false);
+    expect(await handlers["backup.restore"](1, {})).toEqual({
+      ok: true,
+      value: { picked: false },
+    });
+    // No path from the page: the picker is main's.
+    expect(
+      (await handlers["backup.restore"](1, { paths: ["/etc/passwd"] })).ok,
+    ).toBe(false);
+    expect(await handlers["backup.exportAll"](1, {})).toEqual({
+      ok: true,
+      value: { started: false, problem: "library" },
+    });
+    expect((await handlers["backup.exportAll"](1, { to: "/tmp" })).ok).toBe(
+      false,
+    );
+    expect(await handlers["backup.exportStatus"](1, {})).toMatchObject({
+      ok: true,
+      value: { running: false, result: null },
+    });
+    await handlers["backup.exportCancel"](1, {});
+    expect(cancels).toBe(1);
+    expect(await handlers["backup.showFolder"](1, {})).toEqual({
+      ok: true,
+      value: { opened: false },
     });
   });
 });

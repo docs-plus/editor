@@ -111,6 +111,8 @@ export type LibraryOp =
   | "searchTitles"
   | "searchHeadings"
   | "linkedFrom"
+  | "docHeadings"
+  | "linkPeek"
   | "flush";
 
 export type LibraryCall = <K extends LibraryOp>(
@@ -198,6 +200,8 @@ interface State {
   readonly trashCount: number;
   /** Documents in the Trash, alone or in a folder, with their link keys. */
   readonly trashed: readonly DocumentEntry[];
+  /** Templates (TM1), by title. */
+  readonly templates: readonly DocumentEntry[];
 }
 
 /** A change to a state; returns the same object when nothing changes. */
@@ -211,6 +215,7 @@ const EMPTY: State = {
   trash: [],
   trashCount: 0,
   trashed: [],
+  templates: [],
 };
 
 const NAME_CAP = 200;
@@ -282,7 +287,10 @@ function parseView(json: string): Partial<ListViewPrefs> {
   }
 }
 
-/** The snapshot state a load describes. Templates aren't listed. */
+const byTitle = (a: DocumentEntry, b: DocumentEntry) =>
+  a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
+
+/** The snapshot state a load describes. Templates are kept apart (TM1). */
 export function stateFromLoad(load: LibraryLoad): State {
   const listViews: Record<string, Partial<ListViewPrefs>> = {};
   for (const [place, json] of Object.entries(load.placeViews)) {
@@ -307,6 +315,10 @@ export function stateFromLoad(load: LibraryLoad): State {
     trash: load.trash.items.map((item) => ({ ...item })),
     trashCount: load.trash.docCount,
     trashed: load.trash.trashed.map((doc) => ({ ...doc })),
+    templates: load.sidebar.docs
+      .filter((row) => row.kind === "template")
+      .map(toEntry)
+      .sort(byTitle),
   };
 }
 
@@ -314,18 +326,23 @@ function siblings(state: State, folderId: string | null): DocumentEntry[] {
   return state.docs.filter((doc) => (doc.folderId ?? null) === folderId);
 }
 
+/** Changes one document, or one template (TM1: their tags and titles). */
 function updateDoc(
   state: State,
   id: string,
   change: (entry: DocumentEntry) => DocumentEntry,
 ): State {
-  const at = state.docs.findIndex((doc) => doc.id === id);
-  if (at < 0) return state;
-  const next = change(state.docs[at]);
-  if (next === state.docs[at]) return state;
-  const docs = [...state.docs];
-  docs[at] = next;
-  return { ...state, docs };
+  for (const field of ["docs", "templates"] as const) {
+    const list = state[field];
+    const at = list.findIndex((doc) => doc.id === id);
+    if (at < 0) continue;
+    const next = change(list[at]);
+    if (next === list[at]) return state;
+    const copy = [...list];
+    copy[at] = next;
+    return { ...state, [field]: copy };
+  }
+  return state;
 }
 
 /** Sets each listed document's key in `field`; "" or undefined drops it. */
@@ -513,6 +530,21 @@ export class RpcLibraryIndex implements LibraryIndex {
   }
 
   /**
+   * The link card's snippet and heading for a closed document (LK4, Q10):
+   * the host's `peek` (`createLinkHost`), local storage only.
+   */
+  async linkPeek(
+    id: string,
+    tocId: string | null,
+  ): Promise<{ snippet?: string; heading: string | null }> {
+    const peek = await this.call("linkPeek", { id, tocId });
+    return {
+      ...(peek.snippet !== null ? { snippet: peek.snippet } : {}),
+      heading: peek.heading,
+    };
+  }
+
+  /**
    * The documents linking to `linkKey` (Linked from, LK4): the derived
    * `links` rows with each source's title and section heading.
    */
@@ -523,6 +555,14 @@ export class RpcLibraryIndex implements LibraryIndex {
       documents: page.documents,
       capped: page.capped,
     };
+  }
+
+  /**
+   * One document's headings in order, from the derived table (the ⌘K
+   * picker's heading step for a closed document, LK2).
+   */
+  docHeadings(id: string) {
+    return this.call("docHeadings", { id });
   }
 
   // ── DocumentIndex ───────────────────────────────────────────────────
@@ -572,6 +612,49 @@ export class RpcLibraryIndex implements LibraryIndex {
         }),
     );
     return entry;
+  }
+
+  createTemplate(init: { title: string }): DocumentEntry | null {
+    if (!this.writable()) return null;
+    const now = Date.now();
+    const entry: DocumentEntry = {
+      id: crypto.randomUUID(),
+      title: init.title,
+      createdAt: now,
+      modifiedAt: now,
+      linkKey: newLinkKey(),
+    };
+    this.commit(
+      (state) => ({
+        ...state,
+        templates: [...state.templates, entry].sort(byTitle),
+      }),
+      "createDoc",
+      () =>
+        this.call("createDoc", {
+          id: entry.id,
+          linkKey: entry.linkKey,
+          title: entry.title,
+          kind: "template",
+        }),
+    );
+    return entry;
+  }
+
+  async trashTemplate(id: string): Promise<boolean> {
+    if (!this.writable()) return false;
+    return this.run(async () => {
+      if (!this.view.templates.some((template) => template.id === id))
+        return false;
+      try {
+        await this.send("trashDoc", { id });
+      } catch (error) {
+        this.report(error, "trashDoc");
+        return false;
+      }
+      await this.reload("change");
+      return true;
+    });
   }
 
   rename(id: string, title: string): void {
@@ -973,7 +1056,9 @@ export class RpcLibraryIndex implements LibraryIndex {
   addTag(docId: string, tagId: string): boolean {
     if (!this.writable() || !this.view.tags.some((tag) => tag.id === tagId))
       return false;
-    const doc = this.view.docs.find((entry) => entry.id === docId);
+    const doc =
+      this.view.docs.find((entry) => entry.id === docId) ??
+      this.view.templates.find((entry) => entry.id === docId);
     if (!doc) return false;
     const own = doc.tagIds ?? [];
     if (own.includes(tagId)) return true;
@@ -1175,6 +1260,7 @@ export class RpcLibraryIndex implements LibraryIndex {
       listViews: view.listViews,
       trash: view.trash,
       trashed: view.trashed,
+      templates: view.templates,
     };
   }
 

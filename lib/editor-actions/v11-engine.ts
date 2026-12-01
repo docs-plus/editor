@@ -62,6 +62,7 @@ import {
 } from "@/lib/editor-actions/v11-actions";
 import { V11_ENGINE_LANDED } from "@/lib/editor-actions/v11-engine-ready";
 import { computeContext } from "@/lib/editor-context/snapshot";
+import { reasonText } from "@/lib/i18n/registry-labels";
 import {
   getMermaidTemplate,
   isMermaidTemplateId,
@@ -225,7 +226,7 @@ function repeatKey(editor: Editor): true {
   if (isPainting(editor)) applyPaint(editor);
   else if (!runAction(editor, repeatApplyAction)) {
     const enabled = availability(repeatApplyAction, computeContext(editor));
-    if (enabled !== true) announce(enabled.reason);
+    if (enabled !== true) announce(reasonText(enabled.reason));
   }
   return true;
 }

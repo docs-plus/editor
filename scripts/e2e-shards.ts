@@ -153,7 +153,8 @@ const listSpecFiles = (projects: string[]) => {
   return report.suites.flatMap((suite) => (suite.file ? [suite.file] : []));
 };
 
-export const PROJECTS = ["chromium", "library"];
+/** The PR shards' projects; `mobile` is the phone ring (phones and tablets M28). */
+export const PROJECTS = ["chromium", "library", "mobile"];
 
 const plan = (shardArg: string, timingsPath: string, listPath: string) => {
   const match = shardArg.match(/^(\d+)\/(\d+)$/);

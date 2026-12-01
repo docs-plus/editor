@@ -170,6 +170,15 @@ export class LibraryDb {
     return this.keyRange.bound([docId, 0], [docId, Number.POSITIVE_INFINITY]);
   }
 
+  /**
+   * Every key starting with `docId` in a store keyed `[doc_id, …]`
+   * (`doc_tags`, `links`, `headings`, `doc_blobs`): an array sorts after
+   * every string and number, so `[docId, []]` closes the range.
+   */
+  docKeysRange(docId: string): IDBKeyRange {
+    return this.keyRange.bound([docId], [docId, []]);
+  }
+
   /** Rejects a write when this bundle may not write the library. */
   assertWritable(): void {
     if (this.readOnly) {

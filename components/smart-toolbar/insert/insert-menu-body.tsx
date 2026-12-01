@@ -12,6 +12,7 @@ import { useEditorContext } from "@/hooks/use-editor-context";
 import { editorActions } from "@/lib/editor-actions";
 import { availability, runAction } from "@/lib/editor-actions/registry";
 import type { AnyAction } from "@/lib/editor-actions/types";
+import { actionLabel, reasonText } from "@/lib/i18n/registry-labels";
 import {
   INSERT_KIND_CHOICE,
   useRememberedChoice,
@@ -66,7 +67,7 @@ function DiagramItem() {
       onClick={() => runAction(editor, action)}
     >
       {Icon ? <Icon aria-hidden="true" /> : null}
-      <span>{action.label}</span>
+      <span>{actionLabel(action)}</span>
       <AliasHint action={action} />
     </DropdownMenuItem>
   ) : null;
@@ -108,11 +109,11 @@ function InsertMenuItems({ editor }: { editor: Editor }) {
         onClick={() => runAction(editor, action)}
       >
         {Icon ? <Icon aria-hidden="true" /> : null}
-        <span>{action.label}</span>
+        <span>{actionLabel(action)}</span>
         <AliasHint action={action} />
         {reason ? (
           <DropdownMenuReason id={`${action.id}-reason`} className="ps-5.5">
-            {reason}
+            {reasonText(reason)}
           </DropdownMenuReason>
         ) : null}
       </DropdownMenuItem>

@@ -1,0 +1,59 @@
+{
+  "version": "0.4.0-beta.2",
+  "channel": "beta",
+  "date": "2027-03-08",
+  "notesUrl": "/releases#0-4-0-beta-2",
+  "notice": null,
+  "requirements": {
+    "macos": "13",
+    "windows": "10 or 11 (64-bit)",
+    "linuxTested": ["Ubuntu 24.04 LTS", "Fedora 41"]
+  },
+  "files": [
+    {
+      "os": "mac",
+      "arch": "arm64",
+      "format": "dmg",
+      "name": "TinyDocy-0.4.0-beta.2-arm64.dmg",
+      "bytes": 148897792,
+      "sha256": "3b7d4bdfa2f2ef94d6b4c0c3e1e8a9f2b5c0d7e6a1f4c3b2a9d8e7f6c5b4a392",
+      "url": "https://releases.example.test/desktop/beta/TinyDocy-0.4.0-beta.2-arm64.dmg"
+    },
+    {
+      "os": "mac",
+      "arch": "x64",
+      "format": "dmg",
+      "name": "TinyDocy-0.4.0-beta.2-x64.dmg",
+      "bytes": 153092096,
+      "sha256": "9a1c2b3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+      "url": "https://releases.example.test/desktop/beta/TinyDocy-0.4.0-beta.2-x64.dmg"
+    },
+    {
+      "os": "windows",
+      "arch": "x64",
+      "format": "exe",
+      "name": "TinyDocy-0.4.0-beta.2-setup.exe",
+      "bytes": 102760448,
+      "sha256": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
+      "url": "https://releases.example.test/desktop/beta/TinyDocy-0.4.0-beta.2-setup.exe"
+    },
+    {
+      "os": "linux",
+      "arch": "x64",
+      "format": "deb",
+      "name": "TinyDocy_0.4.0-beta.2_amd64.deb",
+      "bytes": 98566144,
+      "sha256": "aa11bb22cc33dd44ee55ff6600778899aa11bb22cc33dd44ee55ff6600778899",
+      "url": "https://releases.example.test/desktop/beta/TinyDocy_0.4.0-beta.2_amd64.deb"
+    },
+    {
+      "os": "linux",
+      "arch": "x64",
+      "format": "AppImage",
+      "name": "TinyDocy-0.4.0-beta.2-x86_64.AppImage",
+      "bytes": 131072000,
+      "sha256": "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
+      "url": "https://releases.example.test/desktop/beta/TinyDocy-0.4.0-beta.2-x86_64.AppImage"
+    }
+  ]
+}

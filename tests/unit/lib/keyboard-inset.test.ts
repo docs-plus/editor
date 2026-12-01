@@ -201,6 +201,39 @@ describe("the page-wide CSS variables", () => {
     expect(cssVar(KEYBOARD_INSET_VAR)).toBe("");
   });
 
+  // M20a: the slash menu reads the inset without restyling the page.
+  it("are never written for a subscriber that doesn't need them", async () => {
+    viewport.height = 500;
+    let calls = 0;
+    const stop = subscribeKeyboardInset(() => calls++, { vars: false });
+    const stopWidth = onViewportWidthChange(() => {}, { vars: false });
+    try {
+      expect(getKeyboardInset()).toBe(300);
+      expect(cssVar(KEYBOARD_INSET_VAR)).toBe("");
+      viewport.height = 600;
+      viewport.dispatchEvent(new Event("resize"));
+      await nextFrame();
+      expect(getKeyboardInset()).toBe(200);
+      expect(calls).toBeGreaterThan(0);
+      expect(cssVar(KEYBOARD_INSET_VAR)).toBe("");
+      // A consumer that styles with them gets them at once, current...
+      const root = await mount(VarsOnly);
+      expect(cssVar(KEYBOARD_INSET_VAR)).toBe("200px");
+      expect(cssVar(VISUAL_VIEWPORT_HEIGHT_VAR)).toBe("600px");
+      // ...and they go with it, while the plain subscriber keeps reading.
+      await act(async () => root.unmount());
+      expect(cssVar(KEYBOARD_INSET_VAR)).toBe("");
+      viewport.height = 700;
+      viewport.dispatchEvent(new Event("resize"));
+      await nextFrame();
+      expect(getKeyboardInset()).toBe(100);
+      expect(cssVar(KEYBOARD_INSET_VAR)).toBe("");
+    } finally {
+      stop();
+      stopWidth();
+    }
+  });
+
   it("are written at most once per frame", async () => {
     await mount();
     const style = document.documentElement.style;

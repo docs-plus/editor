@@ -3,6 +3,7 @@
 import { forwardRef, useEffect, useRef } from "react";
 
 import { useComposedRef } from "@/hooks/use-composed-ref";
+import { t } from "@/lib/i18n/t-core";
 import { cn } from "@/lib/utils";
 
 type BaseProps = React.HTMLAttributes<HTMLDivElement>;
@@ -347,7 +348,7 @@ const Toolbar = forwardRef<HTMLDivElement, ToolbarProps>(
       <div
         ref={composedRef}
         role="toolbar"
-        aria-label="Formatting"
+        aria-label={t("core.group.marks", "Formatting")}
         data-slot="toolbar"
         data-variant={variant}
         className={cn(

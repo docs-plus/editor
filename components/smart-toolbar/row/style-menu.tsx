@@ -7,9 +7,15 @@ import { useActionView } from "@/hooks/use-editor-context";
 import { TEXT_STYLE_LABELS } from "@/lib/editor-actions/core/blocks";
 import { READ_ONLY_REASON } from "@/lib/editor-actions/types";
 import { onUiIntent } from "@/lib/editor-actions/ui-intents";
+import { t } from "@/lib/i18n/t-core";
 
 import { menuBody, useMenuGate } from "../lazy-menu";
-import { ToolbarMenu, useMenuFocus, useSurfaceEditor } from "./action-menu";
+import {
+  styleName,
+  ToolbarMenu,
+  useMenuFocus,
+  useSurfaceEditor,
+} from "./action-menu";
 
 const TurnIntoMenuItems = menuBody((bodies) => bodies.TurnIntoMenuItems);
 
@@ -54,14 +60,16 @@ export function StyleMenu({ editor: provided }: { editor?: Editor | null }) {
     [editor, openRemoving],
   );
   if (!editor || !view) return null;
-  const label = view.value ?? TEXT_STYLE_LABELS.paragraph;
+  const value = view.value ?? TEXT_STYLE_LABELS.paragraph;
+  const label = styleName(value);
   const readOnly =
     view.enabled !== true && view.enabled.reason === READ_ONLY_REASON;
+  const textStyle = t("core.row.textStyle", "Text style");
   return (
     <ToolbarMenu
       label={label}
-      short={shortStyle(label)}
-      tooltip="Text style"
+      short={value.startsWith("Heading ") ? shortStyle(value) : label}
+      tooltip={textStyle}
       readOnly={readOnly}
       open={menu.open}
       onOpenChange={(next) => {
@@ -69,7 +77,7 @@ export function StyleMenu({ editor: provided }: { editor?: Editor | null }) {
         onOpenChange(next);
       }}
       finalFocus={menu.finalFocus}
-      contentLabel="Text style"
+      contentLabel={textStyle}
     >
       <TurnIntoMenuItems
         editor={editor}

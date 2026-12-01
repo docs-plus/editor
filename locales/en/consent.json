@@ -1,0 +1,11 @@
+{
+  "consent.choice.isOff": "Google Analytics is off for this browser.",
+  "consent.choice.isOn": "Google Analytics is on for this browser.",
+  "consent.choice.off": "Analytics is not enabled on this deployment.",
+  "consent.choice.turnOff": "Turn off",
+  "consent.choice.turnOn": "Turn on",
+  "consent.prompt.allow": "Allow",
+  "consent.prompt.decline": "Decline",
+  "consent.prompt.label": "Analytics consent",
+  "consent.prompt.text": "Can we count visits and feature use with Google Analytics? It never sees what you write. Google sets a cookie for up to 13 months."
+}

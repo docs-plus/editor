@@ -41,6 +41,15 @@ export const SCHEMA_NODE_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Nodes only library documents hold: the smart chip (search-linking §4.2a),
+ * from the library host's schema (`tests/fixtures/schema-snapshot-host.json`).
+ * Local imports accept them (`import-guard.ts`); the sandbox's Hocus never
+ * does, so a hostile update can't freeze `playground` with one. Shares get
+ * them through the share schema floor (P4.2).
+ */
+export const LIBRARY_NODE_NAMES: ReadonlySet<string> = new Set(["docChip"]);
+
+/**
  * Every mark the editor schema can write, plus legacy marks. New marks are
  * added with the server half of the release that ships them, deployed
  * before its clients: allowing a name earlier lets anyone freeze documents

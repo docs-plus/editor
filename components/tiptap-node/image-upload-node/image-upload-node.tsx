@@ -9,6 +9,7 @@ import { CloseIcon, CloudUploadIcon } from "@/lib/icons";
 import "@/components/tiptap-node/image-upload-node/image-upload-node.scss";
 
 import { focusNextNode, isValidPosition } from "@/lib/editor-utils";
+import { t } from "@/lib/i18n/t-core";
 import { formatBytes } from "@/lib/utils";
 
 export interface FileItem {
@@ -418,11 +419,19 @@ const DropZoneContent: React.FC<{ maxSize: number; limit: number }> = ({
 
     <div className="tiptap-image-upload-content">
       <span className="tiptap-image-upload-text">
-        <em>Click to upload</em> or drag and drop
+        <em>{t("core.upload.click", "Click to upload")}</em>{" "}
+        {t("core.upload.drop", "or drag and drop")}
       </span>
       <span className="tiptap-image-upload-subtext">
-        Maximum {limit} file{limit === 1 ? "" : "s"}, {maxSize / 1024 / 1024}MB
-        each.
+        {limit === 1
+          ? t("core.upload.limitOne", "Maximum {limit} file, {size}MB each.", {
+              limit,
+              size: maxSize / 1024 / 1024,
+            })
+          : t("core.upload.limit", "Maximum {limit} files, {size}MB each.", {
+              limit,
+              size: maxSize / 1024 / 1024,
+            })}
       </span>
     </div>
   </>
@@ -515,7 +524,11 @@ export const ImageUploadNode: React.FC<NodeViewProps> = (props) => {
         <div className="tiptap-image-upload-previews">
           {fileItems.length > 1 && (
             <div className="tiptap-image-upload-header">
-              <span>Uploading {fileItems.length} files</span>
+              <span>
+                {t("core.upload.many", "Uploading {count} files", {
+                  count: fileItems.length,
+                })}
+              </span>
               <Button
                 type="button"
                 variant="ghost"
@@ -524,7 +537,7 @@ export const ImageUploadNode: React.FC<NodeViewProps> = (props) => {
                   clearAllFiles();
                 }}
               >
-                Clear All
+                {t("core.upload.clear", "Clear All")}
               </Button>
             </div>
           )}

@@ -285,3 +285,71 @@ describe("RpcLibraryIndex", () => {
     expect(lib.errors).toEqual([]);
   });
 });
+
+describe("templates (TM1)", () => {
+  it("a template is its own row: listed in templates, never in items", async () => {
+    const t = setup();
+    const index = t.indexOn(t.transport());
+    const doc = index.create({ title: "Q4 plan" });
+    const template = index.createTemplate({ title: "Client call" });
+    if (!doc || !template) throw new Error("not created");
+    expect(index.snapshot().items.map((e) => e.id)).toEqual([doc.id]);
+    expect(index.snapshot().templates?.map((e) => e.title)).toEqual([
+      "Client call",
+    ]);
+    await index.settle();
+    // Stored as `kind = 'template'`, and still apart after a reopen.
+    const stored = t.library
+      .sidebar()
+      .docs.find((row) => row.id === template.id);
+    expect(stored?.kind).toBe("template");
+    const again = await t.reopen(index);
+    expect(again.snapshot().items.map((e) => e.id)).toEqual([doc.id]);
+    expect(again.snapshot().templates?.map((e) => e.id)).toEqual([template.id]);
+  });
+
+  it("trashTemplate moves it to the Trash, and Restore brings it back as a template", async () => {
+    const t = setup();
+    const index = t.indexOn(t.transport());
+    const template = index.createTemplate({ title: "Weekly" });
+    await index.settle();
+    expect(await index.trashTemplate(template?.id ?? "")).toBe(true);
+    expect(index.snapshot().templates).toEqual([]);
+    expect(await index.trashTemplate("not-a-template")).toBe(false);
+    t.library.restoreDoc(template?.id ?? "");
+    const again = await t.reopen(index);
+    expect(again.snapshot().templates?.map((e) => e.title)).toEqual(["Weekly"]);
+    expect(again.snapshot().items).toEqual([]);
+  });
+});
+
+describe("template tags (TM1 review)", () => {
+  it("a document's tags reach its template, and a template's reach a new document", async () => {
+    const t = setup();
+    const index = t.indexOn(t.transport());
+    const tag = index.createTag("Meetings");
+    const doc = index.create({ title: "Client call" });
+    if (!tag || !doc) throw new Error("not created");
+    expect(index.addTag(doc.id, tag.id)).toBe(true);
+    // Save as Template: the template gets the document's tags.
+    const template = index.createTemplate({ title: "Client call" });
+    if (!template) throw new Error("not created");
+    expect(index.addTag(template.id, tag.id)).toBe(true);
+    expect(index.snapshot().templates?.[0].tagIds).toEqual([tag.id]);
+    await index.settle();
+    const again = await t.reopen(index);
+    const stored = again.snapshot().templates?.[0];
+    expect(stored?.tagIds).toEqual([tag.id]);
+    // New from Template: the new document gets the template's tags.
+    const made = again.create({ title: "Client call, 1 Dec" });
+    if (!made) throw new Error("not created");
+    for (const id of stored?.tagIds ?? []) again.addTag(made.id, id);
+    await again.settle();
+    expect(
+      again.snapshot().items.find((d) => d.id === made.id)?.tagIds,
+    ).toEqual([tag.id]);
+    // Removing a tag from a template works the same way.
+    again.removeTag(template.id, tag.id);
+    expect(again.snapshot().templates?.[0].tagIds).toBeUndefined();
+  });
+});

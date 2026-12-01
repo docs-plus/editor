@@ -27,12 +27,17 @@ import {
   useState,
 } from "react";
 
-import { OFFLINE_TAB_ACTION_HINT } from "@/components/pwa/offline-banner";
+import { offlineTabActionHint } from "@/components/pwa/offline-banner";
 import type { RecentlyClosedMenuProps } from "@/components/tab-bar/recently-closed-menu";
 import { TabContent } from "@/components/tab-bar/tab-content";
 import type { RestorableTab } from "@/hooks/use-synced-tabs";
 import { matchTabBarShortcut } from "@/lib/app-shortcuts";
 import { PLAYGROUND_ID } from "@/lib/constants";
+import {
+  dndInstructions,
+  dndSortableAttributes,
+} from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import {
   CloseIcon,
   FileTextIcon,
@@ -67,7 +72,10 @@ interface TabBarProps {
   /** Restores tabs picked from Recently closed. */
   onRestore: (tabs: readonly RestorableTab[]) => void;
   onPlaygroundRegenerate?: () => void;
-  /** At the row's end: the presence avatar row (P4.7), when it's on. */
+  /**
+   * At the row's end: the Public chip and My documents (W5), then the
+   * presence avatar row (P4.7), each when it's on.
+   */
   trailing?: ReactNode;
 }
 
@@ -98,10 +106,14 @@ function RecentlyClosedButton({
         onPointerEnter={prefetch}
         onFocus={prefetch}
         disabled={offline}
-        aria-label="Recently closed"
+        aria-label={t("tabs.recentlyClosed", "Recently closed")}
         aria-haspopup="menu"
         aria-expanded={open}
-        title={offline ? OFFLINE_TAB_ACTION_HINT : "Recently closed"}
+        title={
+          offline
+            ? offlineTabActionHint()
+            : t("tabs.recentlyClosed", "Recently closed")
+        }
       >
         <HistoryIcon size={14} />
       </button>
@@ -117,9 +129,17 @@ function RecentlyClosedButton({
   );
 }
 
+/** The shortcut shown in the New tab button's name. */
+const NEW_TAB_SHORTCUT = "⌘T";
+
+const newTabWithShortcut = () =>
+  t("tabs.newTab", "New tab ({shortcut})", { shortcut: NEW_TAB_SHORTCUT });
+
 function newTabLabel(canCreateTab: boolean, offline: boolean): string {
-  if (offline) return "New tab (offline)";
-  return canCreateTab ? "New tab (⌘T)" : "New tab (limit reached)";
+  if (offline) return t("tabs.newTabOffline", "New tab (offline)");
+  return canCreateTab
+    ? newTabWithShortcut()
+    : t("tabs.newTabLimit", "New tab (limit reached)");
 }
 
 function newTabTitle(
@@ -127,8 +147,8 @@ function newTabTitle(
   offline: boolean,
   limitMessage: string,
 ): string {
-  if (offline) return OFFLINE_TAB_ACTION_HINT;
-  return canCreateTab ? "New tab (⌘T)" : limitMessage;
+  if (offline) return offlineTabActionHint();
+  return canCreateTab ? newTabWithShortcut() : limitMessage;
 }
 
 function SortableTab({
@@ -153,7 +173,11 @@ function SortableTab({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: tab.id });
+  } = useSortable({
+    id: tab.id,
+    attributes: dndSortableAttributes(),
+  });
+  const title = tab.title || t("tabs.untitled", "Untitled");
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -169,7 +193,7 @@ function SortableTab({
     >
       <TabContent
         isActive={isActive}
-        title={tab.title || "Untitled"}
+        title={title}
         onSwitch={() => onSwitch(tab.id)}
         onAuxClick={(e) => {
           if (e.button === 1 && tabsLength > 1 && !offline) {
@@ -193,8 +217,8 @@ function SortableTab({
             <button
               type="button"
               tabIndex={-1}
-              aria-label={`Close ${tab.title || "Untitled"}`}
-              title={offline ? OFFLINE_TAB_ACTION_HINT : undefined}
+              aria-label={t("tabs.closeTab", "Close {title}", { title })}
+              title={offline ? offlineTabActionHint() : undefined}
               disabled={offline}
               className="tab-bar-tab-close"
               onClick={(e) => {
@@ -215,7 +239,7 @@ export function TabBar({
   tabs,
   activeTabId,
   canCreateTab = true,
-  createTabLimitMessage = "Maximum tabs reached",
+  createTabLimitMessage,
   offline = false,
   onSwitch,
   onCreate,
@@ -252,8 +276,8 @@ export function TabBar({
       const { active, over } = event;
       if (!over || active.id === over.id) return;
       const current = tabs;
-      const oldIndex = current.findIndex((t) => t.id === active.id);
-      const newIndex = current.findIndex((t) => t.id === over.id);
+      const oldIndex = current.findIndex((tab) => tab.id === active.id);
+      const newIndex = current.findIndex((tab) => tab.id === over.id);
       if (
         oldIndex < 0 ||
         newIndex < 0 ||
@@ -271,7 +295,7 @@ export function TabBar({
       const command = matchTabBarShortcut(e);
       if (!command) return;
       e.preventDefault();
-      const idx = tabs.findIndex((t) => t.id === activeTabId);
+      const idx = tabs.findIndex((tab) => tab.id === activeTabId);
       switch (command) {
         case "newTab":
           if (canCreateTab && !offline) onCreate();
@@ -296,15 +320,15 @@ export function TabBar({
     return () => window.removeEventListener("keydown", handleKeyboard);
   }, [handleKeyboard]);
 
-  const userTabs = tabs.filter((t) => t.id !== PLAYGROUND_ID);
-  const userTabIds = userTabs.map((t) => t.id);
-  const playgroundTab = tabs.find((t) => t.id === PLAYGROUND_ID);
+  const userTabs = tabs.filter((tab) => tab.id !== PLAYGROUND_ID);
+  const userTabIds = userTabs.map((tab) => tab.id);
+  const playgroundTab = tabs.find((tab) => tab.id === PLAYGROUND_ID);
 
   return (
     <div
       className="tab-bar"
       role="tablist"
-      aria-label="Document tabs"
+      aria-label={t("tabs.list", "Document tabs")}
       data-nosnippet
     >
       <DndContext
@@ -312,6 +336,7 @@ export function TabBar({
         collisionDetection={closestCenter}
         modifiers={[restrictToHorizontalAxis]}
         onDragEnd={handleDragEnd}
+        accessibility={{ screenReaderInstructions: dndInstructions() }}
       >
         <div className="tab-bar-tabs">
           {playgroundTab && (
@@ -319,7 +344,9 @@ export function TabBar({
               <div className="tab-bar-tab-wrapper" data-tab-id={PLAYGROUND_ID}>
                 <TabContent
                   isActive={activeTabId === PLAYGROUND_ID}
-                  title={playgroundTab.title || "Playground"}
+                  title={
+                    playgroundTab.title || t("tabs.playground", "Playground")
+                  }
                   onSwitch={() => onSwitch(PLAYGROUND_ID)}
                   tabClassName="tab-bar-tab--playground"
                   icon={<FlaskConicalIcon size={14} />}
@@ -328,8 +355,8 @@ export function TabBar({
                       <button
                         type="button"
                         tabIndex={-1}
-                        aria-label="Regenerate content"
-                        title="Regenerate content"
+                        aria-label={t("tabs.regenerate", "Regenerate content")}
+                        title={t("tabs.regenerate", "Regenerate content")}
                         className="tab-bar-tab-regenerate"
                         onClick={(e) => {
                           e.stopPropagation();
@@ -368,7 +395,12 @@ export function TabBar({
           onClick={onCreate}
           disabled={!canCreateTab || offline}
           aria-label={newTabLabel(canCreateTab, offline)}
-          title={newTabTitle(canCreateTab, offline, createTabLimitMessage)}
+          title={newTabTitle(
+            canCreateTab,
+            offline,
+            createTabLimitMessage ??
+              t("tabs.limitReached", "Maximum tabs reached"),
+          )}
         >
           <PlusIcon size={14} />
         </button>
@@ -377,8 +409,12 @@ export function TabBar({
           className="tab-bar-close-all"
           onClick={onCloseAll}
           disabled={userTabs.length === 0 || offline}
-          aria-label="Close all tabs"
-          title={offline ? OFFLINE_TAB_ACTION_HINT : "Close all tabs"}
+          aria-label={t("tabs.closeAll", "Close all tabs")}
+          title={
+            offline
+              ? offlineTabActionHint()
+              : t("tabs.closeAll", "Close all tabs")
+          }
         >
           <PanelLeftCloseIcon size={14} />
         </button>

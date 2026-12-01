@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { ToolbarButton } from "@/components/ui/toolbar-button";
+import { t } from "@/lib/i18n/t-core";
 import { MonitorIcon, MoonStarIcon, SunIcon } from "@/lib/icons";
 import {
   nextThemePreference,
@@ -12,18 +13,32 @@ import {
   type ThemePreference,
 } from "@/lib/theme";
 
-const THEME_NAMES: Record<ThemePreference, string> = {
-  system: "System",
-  light: "Light",
-  dark: "Dark",
-};
-
 /** What a tap switches to, as the visible label. */
-const NEXT_LABELS: Record<ThemePreference, string> = {
-  system: "Use system theme",
-  light: "Switch to light mode",
-  dark: "Switch to dark mode",
-};
+function nextLabel(next: ThemePreference): string {
+  switch (next) {
+    case "system":
+      return t("core.theme.toSystem", "Use system theme");
+    case "light":
+      return t("core.theme.toLight", "Switch to light mode");
+    default:
+      return t("core.theme.toDark", "Switch to dark mode");
+  }
+}
+
+/**
+ * The cycling button's name: the current theme, then what a tap does
+ * (`nextThemePreference`: System → Light → Dark → System), as one sentence.
+ */
+function cycleName(current: ThemePreference): string {
+  switch (current) {
+    case "system":
+      return t("core.theme.fromSystem", "Theme: System, switch to light mode");
+    case "light":
+      return t("core.theme.fromLight", "Theme: Light, switch to dark mode");
+    default:
+      return t("core.theme.fromDark", "Theme: Dark, use system theme");
+  }
+}
 
 const THEME_ICONS = {
   system: MonitorIcon,
@@ -57,11 +72,11 @@ export function ThemeToggle({ cycle = false }: { cycle?: boolean }) {
   if (cycle) {
     const next = nextThemePreference(preference);
     const Icon = THEME_ICONS[preference];
-    const label = NEXT_LABELS[next];
+    const label = nextLabel(next);
     return (
       <ToolbarButton
         onClick={() => setTheme(next)}
-        aria-label={`Theme: ${THEME_NAMES[preference]}, ${label.toLowerCase()}`}
+        aria-label={cycleName(preference)}
         size="sm"
       >
         <Icon aria-hidden="true" />
@@ -75,12 +90,9 @@ export function ThemeToggle({ cycle = false }: { cycle?: boolean }) {
     setTheme(next ? "dark" : "light");
   };
 
+  const label = nextLabel(isDarkMode ? "light" : "dark");
   return (
-    <ToolbarButton
-      onClick={toggleDarkMode}
-      aria-label={`Switch to ${isDarkMode ? "light" : "dark"} mode`}
-      tooltip={`Switch to ${isDarkMode ? "light" : "dark"} mode`}
-    >
+    <ToolbarButton onClick={toggleDarkMode} aria-label={label} tooltip={label}>
       {isDarkMode ? <MoonStarIcon /> : <SunIcon />}
     </ToolbarButton>
   );

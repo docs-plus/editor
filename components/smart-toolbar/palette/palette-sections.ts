@@ -18,6 +18,13 @@ import type {
   Ctx,
   IconComponent,
 } from "@/lib/editor-actions/types";
+import {
+  actionKeywords,
+  actionLabel,
+  optionLabel,
+  reasonText,
+} from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 
 export type PaletteHeading =
   | "Recent"
@@ -39,6 +46,28 @@ export const PALETTE_HEADINGS: readonly PaletteHeading[] = [
   "View",
   "History",
 ];
+
+/** A heading's text, in the interface language (the id stays English). */
+export function paletteHeading(heading: PaletteHeading): string {
+  switch (heading) {
+    case "Recent":
+      return t("palette.heading.recent", "Recent");
+    case "Suggested here":
+      return t("palette.heading.suggested", "Suggested here");
+    case "Format":
+      return t("palette.heading.format", "Format");
+    case "Your formats":
+      return t("palette.heading.formats", "Your formats");
+    case "Insert":
+      return t("palette.heading.insert", "Insert");
+    case "Section":
+      return t("palette.heading.section", "Section");
+    case "View":
+      return t("palette.heading.view", "View");
+    default:
+      return t("palette.heading.history", "History");
+  }
+}
 
 type GroupHeading = Exclude<PaletteHeading, "Recent" | "Suggested here">;
 
@@ -151,31 +180,53 @@ function swatchOf(action: AnyAction, token: unknown): Swatch | undefined {
   return { kind, token: typeof token === "string" ? token : null } as Swatch;
 }
 
+/**
+ * The English words a translated row still matches (spec §3.3: people who
+ * learned the English names find them): none in English, so its search
+ * and ranking stay as they were.
+ */
+const english = (shown: string, source: string) =>
+  shown === source ? [] : [source];
+
 function itemsOf(action: AnyAction, ctx: Ctx): PaletteItem[] {
   const enabled = availability(action, ctx);
-  const disabledReason = enabled === true ? undefined : enabled.reason;
+  const disabledReason =
+    enabled === true ? undefined : reasonText(enabled.reason);
   const base = {
     actionId: action.id,
     shortcut: action.shortcut,
     disabledReason,
     icon: action.icon,
   };
-  const keywords = [...(action.keywords ?? [])];
+  const name = actionLabel(action);
+  const keywords = [...actionKeywords(action), ...english(name, action.label)];
   const options = action.options?.(ctx) ?? [];
   const bare =
     BARE_OPTION_GROUPS.has(action.group) || action.id.startsWith(FORMATS);
   if (options.length > 0) {
-    return options.map((option) => ({
-      ...base,
-      key: `${action.id}:${String(option.value)}`,
-      arg: option.value,
-      label: bare ? option.label : `${action.label}: ${option.label}`,
-      keywords: [...keywords, ...(option.keywords ?? [])],
-      shortcut: undefined,
-      swatch: swatchOf(action, option.value),
-      bundle: option.bundle,
-      ...(option.current ? { current: true as const } : {}),
-    }));
+    return options.map((option) => {
+      const choice = optionLabel(action, option);
+      return {
+        ...base,
+        key: `${action.id}:${String(option.value)}`,
+        arg: option.value,
+        label: bare
+          ? choice
+          : t("palette.row.option", "{action}: {option}", {
+              action: name,
+              option: choice,
+            }),
+        keywords: [
+          ...keywords,
+          ...(option.keywords ?? []),
+          ...english(choice, option.label),
+        ],
+        shortcut: undefined,
+        swatch: swatchOf(action, option.value),
+        bundle: option.bundle,
+        ...(option.current ? { current: true as const } : {}),
+      };
+    });
   }
   const value =
     action.id === VALUE_IN_LABEL || action.id === REPEAT
@@ -189,7 +240,9 @@ function itemsOf(action: AnyAction, ctx: Ctx): PaletteItem[] {
     {
       ...base,
       key: action.id,
-      label: inLabel ? `${action.label}: ${value}` : action.label,
+      label: inLabel
+        ? t("palette.row.value", "{action}: {value}", { action: name, value })
+        : name,
       keywords,
       swatch: swatchOf(action, null),
       ...(value && !inLabel ? { detail: value } : {}),
@@ -208,6 +261,49 @@ function runnableFirst(items: PaletteItem[]): PaletteItem[] {
     ...items.filter((item) => item.disabledReason),
   ];
 }
+
+/**
+ * "Keyboard shortcuts" (onboarding design §2.2): opens the shortcut sheet
+ * through `openShortcutSheet()`, never `runAction`.
+ */
+export const SHORTCUT_SHEET_ITEM: PaletteItem = {
+  key: "shortcuts.open",
+  actionId: "shortcuts.open",
+  get label() {
+    return t("palette.item.shortcuts", "Keyboard shortcuts");
+  },
+  keywords: ["keys", "hotkeys", "help", "keyboard"],
+  shortcut: "Mod-/",
+};
+
+/** The template rows (onboarding design §3.4, §3.6), desktop only. */
+export const TEMPLATE_ITEMS: readonly PaletteItem[] = [
+  {
+    key: "template.new",
+    actionId: "template.new",
+    get label() {
+      return t("palette.item.templateNew", "New from template…");
+    },
+    keywords: ["template", "meeting", "journal", "weekly", "plan"],
+  },
+  {
+    key: "template.save",
+    actionId: "template.save",
+    get label() {
+      return t("palette.item.templateSave", "Save as template…");
+    },
+    keywords: ["template"],
+  },
+];
+
+/**
+ * Rows the shell runs, not `runAction`. The build target folds at build
+ * time, so the web palette has no template rows.
+ */
+const SHELL_ITEMS: readonly PaletteItem[] =
+  process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
+    ? [SHORTCUT_SHEET_ITEM, ...TEMPLATE_ITEMS]
+    : [SHORTCUT_SHEET_ITEM];
 
 export function buildPaletteSections(input: {
   ctx: Ctx;
@@ -245,6 +341,15 @@ export function buildPaletteSections(input: {
       items.some((i) => !i.disabledReason && !i.detail?.startsWith("Plain"));
     if (offeredHere || always) offered.push(...items);
   }
+  // Keyboard shortcuts (OB2): the sheet is the shell's, not an action, so
+  // the registry (and the editor chunk) never carries it. Templates (TM1)
+  // are the desktop shell's too.
+  const view = byHeading.get("View") ?? [];
+  for (const item of SHELL_ITEMS) {
+    view.push(item);
+    all.set(item.key, item);
+  }
+  byHeading.set("View", view);
   // Only the runnable ones are worth suggesting; each shows once.
   const suggested = runnableFirst(offered).slice(0, MAX_SUGGESTED);
   const shown = new Set(suggested);

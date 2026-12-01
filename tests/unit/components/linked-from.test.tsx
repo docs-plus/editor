@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 import { LinkedFrom, linkedFromRows } from "@/components/library/linked-from";
+import { REVEAL_LINKED_FROM } from "@/lib/linked-from-events";
 import type { Backlink } from "@/lib/platform/backlinks";
 import { MemoryDocumentIndex } from "@/tests/helpers/memory-document-index";
 
@@ -188,6 +189,30 @@ describe("LinkedFrom", () => {
     expect(host.querySelector(".linked-from-capped")?.textContent).toBe(
       "Showing 1 of the links.",
     );
+  });
+
+  it("Links to This Document expands it and focuses its first row", async () => {
+    const index = library();
+    index.setLinks("src", [
+      { targetKey: KEY, srcTocId: "h1", text: "Q4 budget", context: "c" },
+    ]);
+    const { host } = mount(index);
+    await flush();
+    const section = host.querySelector<HTMLElement>("section");
+    expect(section?.dataset.count).toBe("1");
+    const scrolled: ScrollIntoViewOptions[] = [];
+    if (section)
+      section.scrollIntoView = (options) => {
+        scrolled.push(options as ScrollIntoViewOptions);
+      };
+    act(() => {
+      window.dispatchEvent(new CustomEvent(REVEAL_LINKED_FROM));
+    });
+    expect(host.querySelector("h2 button")?.getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    expect(scrolled).toEqual([{ block: "start" }]);
+    expect(document.activeElement).toBe(host.querySelector(".linked-from-row"));
   });
 
   it("updates after the index changes, once per burst", async () => {

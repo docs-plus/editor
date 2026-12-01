@@ -4,6 +4,8 @@ import {
 } from "@docs.plus/extension-hypermultimedia";
 import type { NodeViewRenderer } from "@tiptap/core";
 
+import { t } from "@/lib/i18n/t-core";
+
 import { applyMediaLayout, element, lucideIcon } from "./stand-in-dom";
 
 /** What the card can show without asking X: the URL itself. */
@@ -60,7 +62,11 @@ const EXTERNAL_LINK_PATHS = [
  * the desktop shell opens in the system browser.
  */
 function openButton(href: string): HTMLButtonElement {
-  const button = element("button", "x-link-card__open", "Open on X");
+  const button = element(
+    "button",
+    "x-link-card__open",
+    t("core.xCard.open", "Open on X"),
+  );
   button.type = "button";
   button.title = href;
   button.dataset.href = href;
@@ -79,14 +85,23 @@ function renderCard(frame: HTMLElement, src: unknown): void {
     element(
       "span",
       "x-link-card__title",
-      post?.author ? `Post by ${post.author}` : "Post on X",
+      post?.author
+        ? t("core.xCard.postBy", "Post by {author}", { author: post.author })
+        : t("core.xCard.post", "Post on X"),
     ),
   );
   if (post) {
     body.append(element("span", "x-link-card__url", post.label));
     frame.replaceChildren(body, openButton(post.href));
   } else {
-    body.append(element("span", "x-link-card__url", "Unsupported link"));
+    body.append(
+      element(
+        "span",
+        "x-link-card__url",
+        t("core.xCard.unsupported", "Unsupported link"),
+      ),
+    );
+
     frame.replaceChildren(body);
   }
 }

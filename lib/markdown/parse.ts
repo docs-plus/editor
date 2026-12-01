@@ -26,11 +26,46 @@ export interface MarkdownParser {
 }
 
 /** A marked token, as far as the raw HTML check reads it. */
-interface MarkdownToken {
+export interface MarkdownToken {
   type: string;
   block?: boolean;
   tokens?: MarkdownToken[];
   items?: MarkdownToken[];
+  /** A table's header cells and body rows. */
+  header?: { tokens?: MarkdownToken[] }[];
+  rows?: { tokens?: MarkdownToken[] }[][];
+}
+
+/** The tokens inside `token`: its own, a list's items, a table's cells. */
+export function childTokens(token: MarkdownToken): MarkdownToken[] {
+  const children = [...(token.tokens ?? []), ...(token.items ?? [])];
+  for (const cell of token.header ?? []) children.push(...(cell.tokens ?? []));
+  for (const row of token.rows ?? [])
+    for (const cell of row) children.push(...(cell.tokens ?? []));
+  return children;
+}
+
+/**
+ * Most HTML tokens a paste may hold (tags, comments, declarations). The
+ * worker hands a paste with any of them to the main thread, which reads
+ * each with a `DOMParser`: 9,900 `<!-->` comments in list items took
+ * 177–227 ms there. Past this the paste is plain text.
+ */
+export const MARKDOWN_PASTE_MAX_HTML_TOKENS = 1_000;
+
+/** HTML tokens in `tokens`, at any depth, counting stops past `limit`. */
+export function htmlTokenCount(
+  tokens: readonly MarkdownToken[],
+  limit = MARKDOWN_PASTE_MAX_HTML_TOKENS,
+): number {
+  let count = 0;
+  const stack = [...tokens];
+  while (stack.length > 0 && count <= limit) {
+    const token = stack.pop() as MarkdownToken;
+    if (token.type === "html") count++;
+    stack.push(...childTokens(token));
+  }
+  return count;
 }
 
 /**
@@ -52,6 +87,8 @@ export interface MarkdownPasteParser extends MarkdownParser {
 /** The part of marked's `Lexer` the cost estimate drives. */
 interface InlineRunLexer {
   lex(markdown: string): unknown;
+  /** Queues a run for inline lexing after the block pass. */
+  inline(src: string, tokens?: unknown[]): unknown[];
   inlineTokens(src: string, tokens?: unknown[]): unknown[];
 }
 
@@ -66,11 +103,15 @@ export const MARKDOWN_PASTE_MAX_CHARS = 64 * 1024;
  * Most inline work the paste rule allows on the main thread, in
  * {@link markdownParseCost} units: at most about 25 ns each in Chromium in
  * the shapes measured, so about 25 ms on a desktop and under ~100 ms on a
- * slower phone. Worst measured at the cap (2026-11-30, Apple M5 Max, best
- * of 5): nested emphasis pairs (`*a ` … ` a*`), 18 ms in Chromium and 61 ms
- * in Bun; unmatched `_` or `*` spread through one paragraph, 12 ms and
- * 24 ms; hard breaks, 10 ms and 27 ms. The specs' first 64 KiB cost at
- * most 68% of it and parse in under 5 ms.
+ * slower phone. Worst measured at the cap in Chromium (2026-12-01, Apple
+ * M5 Max, best of 5): inline `<span>` tags in list items, 22 ms to parse
+ * (the whole main-thread replay, inserting the 339 items too, 30–74 ms);
+ * nested emphasis pairs (`*a ` … ` a*`), 15–18 ms (61 ms in Bun);
+ * unmatched `_` or `*` spread through one paragraph, 12–13 ms; hard breaks
+ * and a long email local part, about 10 ms; closing parentheses after a
+ * URL, 0.3 ms (55 ms before `extensions/markdown-linear` trimmed them in
+ * one step). The specs' first 64 KiB cost at most 69% of it and parse in
+ * under 5 ms.
  */
 export const MARKDOWN_PASTE_MAX_COST = 1_000_000;
 
@@ -189,15 +230,26 @@ const LENGTH_SQUARED_DIVISOR = 250;
 /**
  * The block pass with inline lexing stubbed out: marked's block tokens
  * (enough for the raw HTML check) and, exactly, the inline runs it would
- * tokenize. The block tokenizers are linear (`extensions/markdown-linear`),
- * so this is one cheap pass.
+ * tokenize (`inlineTokens`, whether a tokenizer calls it at once or marked
+ * drains its queue after the pass). `watch` sees each run marked queues
+ * (`inline`) while the pass is still running: the queue only grows, and a
+ * lazy continuation line only lengthens its last run, so what `watch` sees
+ * is a lower bound, and a `watch` that throws stops the pass there. The
+ * block tokenizers are linear (`extensions/markdown-linear`).
  */
 export function lexBlocks(
   parser: MarkdownPasteParser,
   text: string,
+  watch: (queued: string) => void = () => {},
 ): { tokens: MarkdownToken[]; runs: string[] } {
   const runs: string[] = [];
   const lexer = new parser.instance.Lexer(parser.instance.defaults as never);
+  const queue = lexer.inline.bind(lexer);
+  lexer.inline = (src, tokens) => {
+    const queued = queue(src, tokens);
+    watch(src);
+    return queued;
+  };
   lexer.inlineTokens = (src, tokens = []) => {
     runs.push(src);
     return tokens;
@@ -222,12 +274,67 @@ function delimiterReach(run: string): number {
   return reach;
 }
 
+/**
+ * Characters marked's GFM text rule reads as an email's local part, in
+ * maximal runs (greedy and global, so finding them is linear).
+ */
+const LOCAL_PART_RUN = /[\w.!#$%&'*+/=?`{|}~-]+/g;
+
+/** A local part's charge, in delimiter units (calibrated, see below). */
+const LOCAL_PART_DIVISOR = 10;
+
+/**
+ * What the local parts ending in `@` in `run` cost: marked's text rule
+ * stops after every character of one, and at each stop its lookahead (and
+ * the URL rule's email branch) reads on to the `@` and the start hooks
+ * read the rest of the run. So each costs its length times the rest of
+ * the run from it. A run without an `@` after it is read once.
+ */
+function localPartRescan(run: string): number {
+  let work = 0;
+  for (const match of run.matchAll(LOCAL_PART_RUN))
+    if (run[match.index + match[0].length] === "@")
+      work += match[0].length * (run.length - match.index);
+  return work;
+}
+
+/**
+ * What may start an inline HTML token: `<` and a letter (`<b>`), `/`
+ * (`</b>`), `!` (`<!-->`, `<!a >`) or `?` (`<?x?>`).
+ */
+const INLINE_TAG = /<[A-Za-z!?/]/g;
+
+/**
+ * What one inline HTML token costs, in delimiter units: `@tiptap/markdown`
+ * reads each with a `DOMParser` and ProseMirror's DOM parser, about 18 µs
+ * in Chromium (`<span>`; about 20 µs for `<!-->`), and inline HTML makes
+ * the paste worker hand the parse to the main thread. 700 a token admits
+ * about 1,430 at the cap; the worker also answers plain text past
+ * {@link MARKDOWN_PASTE_MAX_HTML_TOKENS} exact tokens. The main-thread
+ * replay of `<span>` list items at the cap, parse and insertion, took
+ * 30–74 ms on an Apple M5 Max.
+ */
+export const MARKDOWN_PASTE_TAG_COST = 700;
+
+/** Inline HTML tags (or what could start one) in `run`. */
+function inlineTags(run: string): number {
+  return run.match(INLINE_TAG)?.length ?? 0;
+}
+
+/** {@link markdownParseCost} of one inline run. */
+function runCost(run: string): number {
+  return (
+    delimiterReach(run) +
+    (run.length * run.length) / LENGTH_SQUARED_DIVISOR +
+    localPartRescan(run) / LOCAL_PART_DIVISOR +
+    inlineTags(run) * MARKDOWN_PASTE_TAG_COST
+  );
+}
+
 /** {@link markdownParseCost} of a set of inline runs. */
 function runsCost(runs: readonly string[]): number {
   let cost = 0;
-  for (const run of runs)
-    cost +=
-      delimiterReach(run) + (run.length * run.length) / LENGTH_SQUARED_DIVISOR;
+  for (const run of runs) cost += runCost(run);
   return cost;
 }
 
@@ -246,7 +353,14 @@ function runsCost(runs: readonly string[]): number {
  * - at every inline stop marked copies the rest of the run for the start
  *   hooks (`src.slice(1)`), so a long run is quadratic even without
  *   delimiters (hard breaks, `Http ` repeated). Charged as the run's
- *   length squared over {@link LENGTH_SQUARED_DIVISOR}.
+ *   length squared over {@link LENGTH_SQUARED_DIVISOR};
+ * - a run of email local-part characters ending in `@` (`"a."` repeated,
+ *   then `@`) is read again from every character in it: 15 KB took 195 ms
+ *   in Chromium. Charged as its length times the rest of the run from
+ *   it, over {@link LOCAL_PART_DIVISOR};
+ * - each inline HTML tag is parsed on its own (a `DOMParser` and a
+ *   ProseMirror parse), on the main thread: 15,600 `<b>` in list items
+ *   took 145 ms in Chromium. Charged {@link MARKDOWN_PASTE_TAG_COST} each.
  */
 export function markdownParseCost(
   parser: MarkdownPasteParser,
@@ -381,12 +495,11 @@ export function parseMarkdownFragment(
  * empty one for `<img>`), where an HTML paste fits it to the caret.
  * Inline HTML keeps only its inline content and is fine.
  */
-function hasHtmlBlock(tokens: readonly MarkdownToken[]): boolean {
+export function hasHtmlBlock(tokens: readonly MarkdownToken[]): boolean {
   return tokens.some(
     (token) =>
       (token.type === "html" && token.block === true) ||
-      hasHtmlBlock(token.tokens ?? []) ||
-      hasHtmlBlock(token.items ?? []),
+      hasHtmlBlock(childTokens(token)),
   );
 }
 
@@ -415,12 +528,30 @@ export function markdownPasteSlice(
   if (!hasMarkdownSyntax(text)) return null;
   let fragment: Fragment;
   try {
+    // Blank lines count towards the runs cap on their own, so past it the
+    // text is declined before the block pass, which on 64 KiB of short
+    // paragraphs takes most of the paste's time budget.
+    const blanks = blankLines(text);
+    if (blanks > MARKDOWN_PASTE_MAX_RUNS) return null;
     if (maxNestingDepth(text) > MARKDOWN_PASTE_MAX_DEPTH) return null;
     if (tableCellWork(text) > MARKDOWN_PASTE_MAX_TABLE_CELLS) return null;
-    const { tokens, runs } = lexBlocks(parser, text);
     // Text that would keep the parser busy pastes as plain text instead.
+    // The queued runs are a lower bound, so the pass stops as soon as they
+    // cross a cap (the throw lands in the catch below): 64 KiB of headings
+    // is never read to its end. The exact check follows the pass.
+    let queued = blanks;
+    let queuedCost = 0;
+    const { tokens, runs } = lexBlocks(parser, text, (run) => {
+      queued++;
+      queuedCost += runCost(run);
+      if (
+        queued > MARKDOWN_PASTE_MAX_RUNS ||
+        queuedCost > MARKDOWN_PASTE_MAX_COST
+      )
+        throw new Error("over the paste caps");
+    });
     if (
-      runs.length + blankLines(text) > MARKDOWN_PASTE_MAX_RUNS ||
+      runs.length + blanks > MARKDOWN_PASTE_MAX_RUNS ||
       runsCost(runs) > MARKDOWN_PASTE_MAX_COST
     )
       return null;

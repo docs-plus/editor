@@ -1,4 +1,6 @@
 import { announce } from "@/lib/announce";
+import { actionLabel } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import {
   removeFormat,
   restoreFormat,
@@ -11,15 +13,25 @@ import {
  */
 export function removeFormatWithUndo(format: SavedFormat, index: number): void {
   removeFormat(format.id);
-  announce(`Removed ‘${format.name}’`, {
-    done: true,
-    action: {
-      label: "Undo",
-      run: () => {
-        if (restoreFormat(format, index)) {
-          announce(`Restored ‘${format.name}’`, { done: true });
-        }
+  announce(
+    t("menus.formats.removed", "Removed ‘{name}’", { name: format.name }),
+    {
+      done: true,
+      action: {
+        label: actionLabel({ id: "history.undo", label: "Undo" }),
+        run: () => {
+          if (restoreFormat(format, index)) {
+            announce(
+              t("menus.formats.restored", "Restored ‘{name}’", {
+                name: format.name,
+              }),
+              {
+                done: true,
+              },
+            );
+          }
+        },
       },
     },
-  });
+  );
 }

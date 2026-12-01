@@ -10,7 +10,7 @@ import {
   messageArguments,
   parseMessage,
 } from "@/lib/i18n/format";
-import { printMessage, pseudoMessage } from "@/scripts/i18n/pseudo";
+import { printMessage, pseudoMessage } from "@/lib/i18n/pseudo";
 
 const RLO = "\u202E";
 const PDF = "\u202C";
