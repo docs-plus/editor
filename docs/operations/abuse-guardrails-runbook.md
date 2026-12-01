@@ -194,9 +194,12 @@ reconnect.
   `CLOSED_RETENTION_DAYS` sits in the shared `storageEnv`, so Next.js and the purge
   agree. See "Scheduled jobs" in `deploy-runbook.md`.
   The same run then sweeps share images (only where shares have run): links a
-  share's stored document no longer references, and files no share links, both
-  past `ASSET_UNREFERENCED_GRACE_HOURS` (24), plus files in `assets/` with no row
-  and leftover uploads in `assets/tmp/`. A dry run only counts them.
+  share's stored document hasn't referenced for `ASSET_UNREFERENCED_GRACE_HOURS`
+  (24), then images that have had no link for that long (counted from the run
+  that first saw them unlinked), plus files in `assets/` with no row and
+  leftover uploads in `assets/tmp/`. Symlinks and unexpected entries are
+  skipped and counted (`skippedEntries`); a busy delete is skipped
+  (`skippedDeletes`) and retried the next day. A dry run counts the same set.
 - Rotate PM2 logs (`pm2-logrotate`, 14 days): abuse events contain IP addresses.
 
 ## Client IP Extraction Policy

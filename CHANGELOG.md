@@ -18,14 +18,22 @@ since the previous tag.
   - Each share's stored document is walked for image refs; referenced
     links are marked, and links unreferenced for longer than
     `ASSET_UNREFERENCED_GRACE_HOURS` (24) are dropped.
-  - Past the same grace it deletes assets no share links, files in
-    `assets/` with no row (it walks the disk, not only the tables) and
-    leftover uploads in `assets/tmp/`.
+  - An asset with no link gets `unlinked_at` the first time the sweep
+    sees it so (a new link clears it) and is deleted, row and file, only
+    a grace after that: an image whose link went this run (a share
+    stopped at 03:16, a save still in its debounce) keeps its file. It
+    also walks the disk: files in `assets/` with no row and leftover
+    uploads in `assets/tmp/`, past the grace.
+  - Only real folders and regular files: symlinks, a prefix that is a
+    file or a 64-hex folder are skipped and counted, never followed, so
+    nothing outside the store is deleted.
   - Race-safe: each delete re-checks for a link inside an immediate
     transaction, the same lock an upload's link step takes, which puts
-    its file back if it is gone.
-  - `PURGE_MODE=dry-run` only counts (in `retention_purge_dry_run`'s
-    `assetSweep`); `on` logs `share_asset_sweep_completed`.
+    its file back if it is gone. A delete that stays busy or fails is
+    skipped and counted; the run goes on.
+  - `PURGE_MODE=dry-run` counts the same set a real run acts on (in
+    `retention_purge_dry_run`'s `assetSweep`) and changes nothing; `on`
+    logs `share_asset_sweep_completed`.
 - **Alert counts** (§4.7): Hocus logs `share_asset_hourly` (asset bytes
   uploaded, quota refusals, blocked-hash hits) and `share_asset_alert`
   when one reaches its `ASSET_ALERT_*_PER_HOUR` threshold.

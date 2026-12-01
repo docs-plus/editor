@@ -463,7 +463,7 @@ describe("purge-retention CLI", () => {
     );
   });
 
-  /** An unlinked share asset two days old, as Hocus would have left it. */
+  /** A share asset the sweep found unlinked two days ago. */
   const withOldAsset = (dbPath: string) => {
     const target = new Database(dbPath);
     bootstrapSharesTable(target);
@@ -471,9 +471,9 @@ describe("purge-retention CLI", () => {
     const twoDaysAgo = Date.now() - 2 * DAY;
     target
       .prepare(
-        "INSERT INTO assets (hash, mime, size, width, height, first_seen_at) VALUES (?, 'image/png', 3, 1, 1, ?)",
+        "INSERT INTO assets (hash, mime, size, width, height, first_seen_at, unlinked_at) VALUES (?, 'image/png', 3, 1, 1, ?, ?)",
       )
-      .run(hex, twoDaysAgo);
+      .run(hex, twoDaysAgo, twoDaysAgo);
     target.close();
     const file = path.join(dir, "assets", "ab", hex);
     mkdirSync(path.dirname(file), { recursive: true });

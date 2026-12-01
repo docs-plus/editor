@@ -1,10 +1,12 @@
 /**
  * P4.4d-1b: the daily asset sweep (image store design §4.6) on a real
- * database, a temporary assets folder and real stored share states. A link
- * the stored document references is kept and touched; one unreferenced
- * past the grace is dropped; an unlinked file past the grace is deleted;
- * a dry run changes nothing; and the sweep can't delete a file under an
- * upload of the same bytes.
+ * database, a temporary assets folder and real stored share states.
+ * Referenced links are kept and touched; links unreferenced past the grace
+ * are dropped; an asset is deleted only a grace after the sweep first saw
+ * it unlinked; a dry run counts the same set and changes nothing; the disk
+ * walk never follows a symlink or trips on an unexpected entry; a busy
+ * delete is skipped, not fatal; and an upload of the same bytes racing the
+ * sweep never loses its file.
  */
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -15,6 +17,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -30,6 +33,7 @@ import {
 } from "@/lib/sharing/share-asset-store";
 import { sweepShareAssets } from "@/lib/sharing/share-asset-sweep";
 import { shareDocumentName } from "@/lib/sharing/share-name";
+import { endShare } from "@/lib/sharing/share-store";
 import { hexOf, pngBytes } from "@/tests/helpers/share-asset-images";
 import { createShareDb, seedShare } from "@/tests/helpers/share-db";
 
@@ -42,17 +46,20 @@ const QUOTA = {
 };
 
 let db: Database;
+let root: string;
 let dir: string;
 let now: number;
 
 beforeEach(() => {
   db = createShareDb();
-  dir = mkdtempSync(join(tmpdir(), "asset-sweep-"));
+  root = mkdtempSync(join(tmpdir(), "asset-sweep-"));
+  dir = join(root, "assets");
+  mkdirSync(dir);
   now = Date.UTC(2026, 11, 1, 3, 17);
 });
 afterEach(() => {
   db.close();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true });
 });
 
 const fileOf = (hex: string) => join(dir, hex.slice(0, 2), hex);
@@ -105,6 +112,15 @@ function storeDocument(shareId: string, hexes: string[]) {
   doc.destroy();
 }
 
+/** Marks an asset as unlinked since `ageMs` ago (as an earlier run did). */
+function unlinkedFor(hex: string, ageMs: number) {
+  db.prepare("DELETE FROM share_assets WHERE hash = ?").run(hex);
+  db.prepare("UPDATE assets SET unlinked_at = ? WHERE hash = ?").run(
+    now - ageMs,
+    hex,
+  );
+}
+
 const links = () =>
   db
     .query(
@@ -116,32 +132,30 @@ const links = () =>
     referenced_at: number | null;
   }[];
 
-const sweep = (apply: boolean) =>
-  sweepShareAssets(db, { dir, nowMs: now, graceMs: GRACE, apply });
+const sweep = (apply: boolean, at = now) =>
+  sweepShareAssets(db, { dir, nowMs: at, graceMs: GRACE, apply });
 
 const snapshot = () =>
   JSON.stringify({
     links: links(),
     assets: db.query("SELECT * FROM assets ORDER BY hash").all(),
-    files: readdirSync(dir, { recursive: true }).map(String).sort(),
+    files: readdirSync(root, { recursive: true }).map(String).sort(),
   });
 
-describe("sweepShareAssets", () => {
-  it("keeps and touches referenced links; drops ones unreferenced past the grace; keeps recent ones", () => {
+describe("links and the unlinked grace", () => {
+  it("keeps and touches referenced links, drops stale ones, and deletes their asset only a grace later", () => {
     const { shareId } = seedShare(db, now);
     const kept = upload(shareId, 1);
     const dropped = upload(shareId, 2);
     const recent = upload(shareId, 3, HOUR);
     storeDocument(shareId, [kept.hex]);
 
-    const report = sweep(true);
-    expect(report).toMatchObject({
+    expect(sweep(true)).toMatchObject({
       sharesScanned: 1,
       linksReferenced: 1,
       staleLinks: 1,
-      // The dropped link's asset now has no link and is old: deleted too.
-      unlinkedAssets: 1,
-      unlinkedBytes: dropped.size,
+      newlyUnlinked: 1,
+      unlinkedAssets: 0,
     });
     expect(
       links()
@@ -149,56 +163,85 @@ describe("sweepShareAssets", () => {
         .sort(),
     ).toEqual([kept.hex, recent.hex].sort());
     expect(links().find((l) => l.hash === kept.hex)?.referenced_at).toBe(now);
+    // Still on disk: its grace started now.
+    expect(existsSync(fileOf(dropped.hex))).toBe(true);
+    expect(sweep(true, now + GRACE - HOUR).unlinkedAssets).toBe(0);
+    expect(sweep(true, now + GRACE + HOUR)).toMatchObject({
+      unlinkedAssets: 1,
+      unlinkedBytes: dropped.size,
+    });
     expect(existsSync(fileOf(dropped.hex))).toBe(false);
     expect(existsSync(fileOf(kept.hex))).toBe(true);
-    expect(existsSync(fileOf(recent.hex))).toBe(true);
   });
 
-  it("a dry run counts the same and changes nothing at all", () => {
+  it("a share stopped just before the run keeps its images for the grace", () => {
     const { shareId } = seedShare(db, now);
-    const kept = upload(shareId, 1);
-    upload(shareId, 2);
+    const image = upload(shareId, 4);
+    storeDocument(shareId, [image.hex]);
+    endShare(db, shareId, "sharing_stopped", now - 60_000);
+    expect(sweep(true)).toMatchObject({ newlyUnlinked: 1, unlinkedAssets: 0 });
+    expect(existsSync(fileOf(image.hex))).toBe(true);
+  });
+
+  it("an image linked again within the grace (restored, re-uploaded) is never deleted", () => {
+    const { shareId } = seedShare(db, now);
+    const image = upload(shareId, 5);
+    // Its link went: the stored document didn't have it yet (save debounce).
+    expect(sweep(true)).toMatchObject({ staleLinks: 1, newlyUnlinked: 1 });
+    // The uploader's reconciliation links it again within the day.
+    expect(
+      linkAsset(
+        db,
+        shareId,
+        {
+          hash: image.hex,
+          mime: "image/png",
+          size: image.size,
+          width: 5,
+          height: 5,
+        },
+        QUOTA,
+        now + HOUR,
+        () => undefined,
+      ).kind,
+    ).toBe("linked");
+    storeDocument(shareId, [image.hex]);
+    expect(sweep(true, now + 2 * GRACE).unlinkedAssets).toBe(0);
+    expect(existsSync(fileOf(image.hex))).toBe(true);
+  });
+
+  it("a dry run counts the same set a real run acts on, and changes nothing", () => {
+    const { shareId } = seedShare(db, now);
+    const kept = upload(shareId, 6);
+    upload(shareId, 7);
+    const old = upload(shareId, 8);
+    unlinkedFor(old.hex, 2 * GRACE);
     storeDocument(shareId, [kept.hex]);
-    mkdirSync(join(dir, "tmp"), { recursive: true });
+    mkdirSync(join(dir, "tmp"));
     writeFileSync(join(dir, "tmp", "left-over"), "x");
     age(join(dir, "tmp", "left-over"), 2 * GRACE);
     const before = snapshot();
     const dry = sweep(false);
     expect(snapshot()).toBe(before);
+    expect(sweep(true)).toEqual(dry);
     expect(dry).toMatchObject({
       linksReferenced: 1,
       staleLinks: 1,
+      newlyUnlinked: 1,
+      unlinkedAssets: 1,
       tmpFiles: 1,
     });
-    // The real run then drops the link; its asset goes on the next day's run.
-    expect(sweep(true)).toMatchObject({ staleLinks: 1, tmpFiles: 1 });
   });
 
   it("an unreadable stored state keeps every link of that share", () => {
     const { shareId } = seedShare(db, now);
-    const asset = upload(shareId, 4);
+    const asset = upload(shareId, 9);
     db.prepare("INSERT INTO documents (name, data) VALUES (?, ?)").run(
       shareDocumentName(shareId),
       new Uint8Array([0xff, 0x00, 0x13]),
     );
     expect(sweep(true)).toMatchObject({ sharesUnreadable: 1, staleLinks: 0 });
     expect(links().map((l) => l.hash)).toEqual([asset.hex]);
-  });
-
-  it("deletes stray files (no row) and leftover uploads only past the grace", () => {
-    const stray = hexOf(pngBytes(9, 9));
-    mkdirSync(join(dir, stray.slice(0, 2)), { recursive: true });
-    writeFileSync(fileOf(stray), pngBytes(9, 9));
-    age(fileOf(stray), 2 * GRACE);
-    const fresh = hexOf(pngBytes(8, 8));
-    mkdirSync(join(dir, fresh.slice(0, 2)), { recursive: true });
-    writeFileSync(fileOf(fresh), pngBytes(8, 8));
-    mkdirSync(join(dir, "tmp"), { recursive: true });
-    writeFileSync(join(dir, "tmp", "in-progress"), "x");
-    expect(sweep(true)).toMatchObject({ strayFiles: 1, tmpFiles: 0 });
-    expect(existsSync(fileOf(stray))).toBe(false);
-    expect(existsSync(fileOf(fresh))).toBe(true);
-    expect(existsSync(join(dir, "tmp", "in-progress"))).toBe(true);
   });
 
   it("does nothing where shares never ran", () => {
@@ -210,24 +253,120 @@ describe("sweepShareAssets", () => {
   });
 });
 
+describe("the disk walk (#338 review)", () => {
+  it("deletes stray files (no row) and leftover uploads only past the grace", () => {
+    const stray = hexOf(pngBytes(20, 20));
+    mkdirSync(join(dir, stray.slice(0, 2)), { recursive: true });
+    writeFileSync(fileOf(stray), pngBytes(20, 20));
+    age(fileOf(stray), 2 * GRACE);
+    const fresh = hexOf(pngBytes(21, 21));
+    mkdirSync(join(dir, fresh.slice(0, 2)), { recursive: true });
+    writeFileSync(fileOf(fresh), pngBytes(21, 21));
+    mkdirSync(join(dir, "tmp"));
+    writeFileSync(join(dir, "tmp", "in-progress"), "x");
+    expect(sweep(true)).toMatchObject({ strayFiles: 1, tmpFiles: 0 });
+    expect(existsSync(fileOf(stray))).toBe(false);
+    expect(existsSync(fileOf(fresh))).toBe(true);
+    expect(existsSync(join(dir, "tmp", "in-progress"))).toBe(true);
+  });
+
+  it("never follows a symlinked prefix: a file outside the store survives", () => {
+    const outside = join(root, "outside");
+    mkdirSync(outside);
+    const hex = `ab${"0".repeat(62)}`;
+    writeFileSync(join(outside, hex), "precious");
+    age(join(outside, hex), 2 * GRACE);
+    symlinkSync(outside, join(dir, "ab"));
+    // A row for it too, unlinked long ago: the row's file path also runs
+    // through the symlink.
+    db.prepare(
+      "INSERT INTO assets (hash, mime, size, width, height, first_seen_at, unlinked_at) VALUES (?, 'image/png', 8, 1, 1, ?, ?)",
+    ).run(hex, now - 3 * GRACE, now - 2 * GRACE);
+    const report = sweep(true);
+    expect(existsSync(join(outside, hex))).toBe(true);
+    expect(report.skippedEntries).toBeGreaterThanOrEqual(1);
+    expect(report.unlinkedAssets).toBe(0);
+  });
+
+  it("skips a prefix that is a file, a 64-hex folder and symlinks in tmp/, and keeps going", () => {
+    writeFileSync(join(dir, "cd"), "a file where a folder should be");
+    const hexDir = `ef${"1".repeat(62)}`;
+    mkdirSync(join(dir, "ef", hexDir), { recursive: true });
+    mkdirSync(join(dir, "tmp"));
+    const outside = join(root, "outside-tmp");
+    writeFileSync(outside, "keep me");
+    age(outside, 2 * GRACE);
+    symlinkSync(outside, join(dir, "tmp", "link"));
+    mkdirSync(join(dir, "tmp", "folder"));
+    // A real stray next to them is still deleted.
+    const stray = hexOf(pngBytes(22, 22));
+    mkdirSync(join(dir, stray.slice(0, 2)), { recursive: true });
+    writeFileSync(fileOf(stray), pngBytes(22, 22));
+    age(fileOf(stray), 2 * GRACE);
+    const report = sweep(true);
+    expect(report.skippedEntries).toBe(4);
+    expect(report.strayFiles).toBe(1);
+    expect(existsSync(outside)).toBe(true);
+    expect(existsSync(join(dir, "ef", hexDir))).toBe(true);
+  });
+
+  it("a delete that stays busy is skipped and counted; the rest of the run goes on", () => {
+    const { shareId } = seedShare(db, now);
+    const first = upload(shareId, 23);
+    const second = upload(shareId, 24);
+    unlinkedFor(first.hex, 2 * GRACE);
+    unlinkedFor(second.hex, 2 * GRACE);
+    // Another connection holds the write lock while the sweep runs.
+    const path = join(root, "db.sqlite");
+    db.close();
+    db = new Database(path);
+    db.exec("PRAGMA busy_timeout = 0");
+    // Rebuild the state in the file database.
+    db.exec(
+      "CREATE TABLE share_assets (share_id TEXT, hash TEXT, size INTEGER, uploaded_at INTEGER, referenced_at INTEGER, PRIMARY KEY (share_id, hash))",
+    );
+    db.exec(
+      "CREATE TABLE assets (hash TEXT PRIMARY KEY, mime TEXT, size INTEGER, width INTEGER, height INTEGER, first_seen_at INTEGER, unlinked_at INTEGER)",
+    );
+    for (const asset of [first, second])
+      db.prepare(
+        "INSERT INTO assets VALUES (?, 'image/png', ?, 1, 1, ?, ?)",
+      ).run(asset.hex, asset.size, now - 3 * GRACE, now - 2 * GRACE);
+    const other = new Database(path);
+    other.exec("BEGIN IMMEDIATE");
+    try {
+      const report = sweep(true);
+      expect(report.skippedDeletes).toBe(2);
+      expect(existsSync(fileOf(first.hex))).toBe(true);
+    } finally {
+      other.exec("ROLLBACK");
+      other.close();
+    }
+    expect(sweep(true).unlinkedAssets).toBe(2);
+  });
+});
+
 describe("race safety against an upload of the same bytes", () => {
-  it("a link made after the sweep decided puts the file back, inside its transaction", () => {
+  it("a link made after the sweep deleted puts the file back, inside its transaction", () => {
     const { shareId } = seedShare(db, now);
     const { shareId: other } = seedShare(db, now);
-    const old = upload(shareId, 5);
-    db.prepare("DELETE FROM share_assets WHERE hash = ?").run(old.hex);
-    // An upload of the same bytes has its verified copy in tmp/.
+    const old = upload(shareId, 30);
+    unlinkedFor(old.hex, 2 * GRACE);
     const tmp = join(dir, "tmp", "incoming");
-    mkdirSync(join(dir, "tmp"), { recursive: true });
-    writeFileSync(tmp, pngBytes(5, 5));
-    // The sweep deletes the unlinked asset first…
+    mkdirSync(join(dir, "tmp"));
+    writeFileSync(tmp, pngBytes(30, 30));
     expect(sweep(true).unlinkedAssets).toBe(1);
     expect(existsSync(fileOf(old.hex))).toBe(false);
-    // …then the upload's link step finds the file gone and places its copy.
     const result = linkAsset(
       db,
       other,
-      { hash: old.hex, mime: "image/png", size: old.size, width: 5, height: 5 },
+      {
+        hash: old.hex,
+        mime: "image/png",
+        size: old.size,
+        width: 30,
+        height: 30,
+      },
       QUOTA,
       now,
       () => {
@@ -239,11 +378,15 @@ describe("race safety against an upload of the same bytes", () => {
     );
     expect(result.kind).toBe("linked");
     expect(existsSync(fileOf(old.hex))).toBe(true);
+    // Linked again: its grace is reset.
+    expect(
+      db.query("SELECT unlinked_at FROM assets WHERE hash = ?").get(old.hex),
+    ).toEqual({ unlinked_at: null });
   });
 
   it("a sweep delete re-checks for a link inside its transaction", () => {
     const { shareId } = seedShare(db, now);
-    const asset = upload(shareId, 6);
+    const asset = upload(shareId, 31);
     let removed = false;
     expect(
       deleteUnlinkedAsset(
@@ -256,16 +399,6 @@ describe("race safety against an upload of the same bytes", () => {
       ),
     ).toBe(false);
     expect(removed).toBe(false);
-    expect(existsSync(fileOf(asset.hex))).toBe(true);
-  });
-
-  it("a file the link step refreshed within the grace is kept", () => {
-    const { shareId } = seedShare(db, now);
-    const asset = upload(shareId, 7);
-    db.prepare("DELETE FROM share_assets WHERE hash = ?").run(asset.hex);
-    // Touched (re-placed) an hour ago: not stale yet.
-    age(fileOf(asset.hex), HOUR);
-    expect(sweep(true).unlinkedAssets).toBe(0);
     expect(existsSync(fileOf(asset.hex))).toBe(true);
   });
 });
