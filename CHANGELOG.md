@@ -46,6 +46,15 @@ since the previous tag.
   the latest backup in `backups/`. Restore any document it lists from an
   older backup (the daily `VACUUM INTO` copies).
 
+### Dependencies: cross-spawn and fflate security updates
+
+- **`cross-spawn` 7.1.2** (was 7.0.6, through ESLint, the shadcn CLI and
+  electron-builder): fixes GHSA-ghv9-86vm-4v8m (critical, command
+  injection on Windows when spawning batch files). Development and
+  packaging tools only; nothing the app ships runs it.
+- **`fflate` 0.8.3** (was 0.8.2, the zip module for web library backups):
+  the patch release `bun audit fix` moved to. The archive tests pass on it.
+
 ### Phones M27: tablets with a trackpad or hardware keyboard (dark)
 
 #### Added
