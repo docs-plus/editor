@@ -13,6 +13,7 @@ import {
   readdir,
   rename,
   rm,
+  rmdir,
   stat,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -32,6 +33,12 @@ const READ_FLAGS =
 export const nodeBackupFs: BackupFs = {
   async mkdir(path) {
     await mkdir(path, { recursive: true });
+  },
+  async makeDir(path) {
+    await mkdir(path);
+  },
+  async removeEmptyDir(path) {
+    await rmdir(path);
   },
   async isDirectory(path) {
     try {

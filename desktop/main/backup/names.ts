@@ -11,7 +11,7 @@
  */
 import { isAbsolute, join, normalize, relative, resolve } from "node:path";
 
-import { fileName, MAX_PATH_CHARS } from "@/lib/filenames";
+import { fileName, MAX_PATH_CHARS, nameKey, uniqueName } from "@/lib/filenames";
 
 /** The mirror's own record of what it wrote (one JSON file per folder). */
 export const MIRROR_MANIFEST = ".tinydocy-backup.json";
@@ -137,4 +137,43 @@ export function backupFolderProblem(
 /** The default backup folder: `~/TinyDocy Backups` (plan §3.2). */
 export function defaultBackupFolder(home: string): string {
   return join(home, DEFAULT_BACKUP_FOLDER_NAME);
+}
+
+/**
+ * Export all's stem for a document: the clean title, then ` (2)`, ` (3)`…
+ * when another document already took it (`taken` holds the `nameKey`s of
+ * names given so far; the answer is added).
+ */
+export function exportStem(title: string, taken: Set<string>): string {
+  const unique = uniqueName(fileName(title, { extension: "tinydoc" }), taken);
+  taken.add(nameKey(unique));
+  return unique.slice(0, -".tinydoc".length);
+}
+
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+/**
+ * Export all's folder: "TinyDocy Export 15 Nov" (UX §5.4), or
+ * "TinyDocy Export 15 Nov (2)"… when the picked folder already has one.
+ */
+export function exportFolderName(
+  now: number,
+  taken: readonly string[] = [],
+): string {
+  const date = new Date(now);
+  const name = `TinyDocy Export ${date.getDate()} ${MONTHS[date.getMonth()]}`;
+  return uniqueName(name, new Set(taken.map(nameKey)), { folder: true });
 }

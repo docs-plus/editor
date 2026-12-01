@@ -166,6 +166,11 @@ export type SettingsDeps = {
   showBackupFolder: () => Promise<boolean>;
   /** Restore from backup…: main's picker, then the picked files. */
   restoreFromBackup: () => Promise<CallResult<"backup.restore">>;
+  /** Export all…: main's folder picker, then a background export. */
+  exportAll: () => Promise<CallResult<"backup.exportAll">>;
+  exportStatus: () => CallResult<"backup.exportStatus">;
+  cancelExport: () => void;
+  showExport: () => Promise<boolean>;
   /** Moves the brake's held files to `Deleted/` now. */
   releaseHeldBackups: () => Promise<boolean>;
 };
@@ -776,6 +781,27 @@ function createRawHandlers(
     "backup.restore": typed("backup.restore", async () =>
       settings
         ? forward(() => settings.restoreFromBackup())
+        : fail("library_unavailable"),
+    ),
+
+    "backup.exportAll": typed("backup.exportAll", async () =>
+      settings
+        ? forward(() => settings.exportAll())
+        : fail("library_unavailable"),
+    ),
+
+    "backup.exportStatus": typed("backup.exportStatus", async () =>
+      settings ? ok(settings.exportStatus()) : fail("library_unavailable"),
+    ),
+
+    "backup.exportCancel": typed("backup.exportCancel", async () => {
+      settings?.cancelExport();
+      return ok(null);
+    }),
+
+    "backup.showExport": typed("backup.showExport", async () =>
+      settings
+        ? forward(async () => ({ opened: await settings.showExport() }))
         : fail("library_unavailable"),
     ),
     "derive.next": derive["derive.next"],

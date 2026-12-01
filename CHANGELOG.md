@@ -9,6 +9,34 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: Export all…
+
+#### Added
+
+- **Settings › Storage › Export all… (desktop):** every document (not
+  the Trash) as `<title>.md` and `.tinydoc`, with images once in
+  `assets/`, into a new "TinyDocy Export 15 Nov" folder inside a folder
+  picked in main's own dialog (UX §5.4; plan §5.2 "Moving to a new
+  computer"). It runs in main with its own Markdown thread, never on the
+  window's thread; the row shows a determinate progress bar,
+  "Exporting 37 of 214…" and Cancel (stops between documents, keeps what
+  was written), then "Exported 214 documents to …" with Show in Finder.
+  A new folder every time (created on its own, so an existing one is
+  never written into), so nothing is overwritten; the library's folder
+  is refused. Long and CJK titles fit the name limit; a document whose
+  files can't be written, or that was deleted meanwhile, is counted in
+  the summary and the export goes on. Cancel stops before the next
+  document is rendered or written, and before the first leaves no
+  folder. Quitting cancels a running export; it can leave a hidden
+  `.tdy-<uuid>.tmp` file in the export folder, safe to delete.
+
+#### Fixed
+
+- Settings status lines wrap a long path instead of scrolling the pane
+  sideways in a narrow window.
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
 ### Floated images: an end-to-end wrap check
 
 #### Added

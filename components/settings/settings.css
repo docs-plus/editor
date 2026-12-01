@@ -101,6 +101,35 @@
 .st-status {
   color: var(--foreground);
   font-size: 13px;
+  /* A path in the line (the export folder) breaks rather than overflow. */
+  overflow-wrap: anywhere;
+}
+.st-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.st-progress {
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--muted);
+  overflow: hidden;
+  appearance: none;
+}
+.st-progress::-webkit-progress-bar {
+  background: var(--muted);
+}
+.st-progress::-webkit-progress-value {
+  background: var(--primary);
+  transition: width 0.2s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .st-progress::-webkit-progress-value {
+    transition: none;
+  }
 }
 .st-grow {
   flex: 1 1 14em;
@@ -374,6 +403,12 @@
   border-inline-end-color: transparent;
   border-radius: 999px;
   animation: st-spin 0.8s linear infinite;
+}
+/* Inside a status line it is inline, before the words. */
+.st-status .st-spinner {
+  display: inline-block;
+  margin-inline-end: 8px;
+  vertical-align: -1px;
 }
 @keyframes st-spin {
   to {

@@ -215,6 +215,10 @@ describe("Settings channels", () => {
       "backup.chooseFolder",
       "backup.showFolder",
       "backup.restore",
+      "backup.exportAll",
+      "backup.exportStatus",
+      "backup.exportCancel",
+      "backup.showExport",
       "backup.releaseHeld",
     ];
     for (const channel of CALL_CHANNELS)
@@ -225,6 +229,7 @@ describe("Settings channels", () => {
 
   test("handlers forward to main's services, or fail without them", async () => {
     const opened: unknown[] = [];
+    let cancels = 0;
     const base = {
       registry: new OpenDocRegistry(),
       call: (async () => null) as never,
@@ -254,6 +259,18 @@ describe("Settings channels", () => {
         }),
         showBackupFolder: async () => false,
         restoreFromBackup: async () => ({ picked: false }),
+        exportAll: async () => ({ started: false, problem: "library" }),
+        exportStatus: () => ({
+          running: false,
+          done: 0,
+          total: 0,
+          folder: null,
+          result: null,
+        }),
+        cancelExport: () => {
+          cancels += 1;
+        },
+        showExport: async () => false,
         releaseHeldBackups: async () => true,
         about: async () => ({
           version: "1",
@@ -307,6 +324,19 @@ describe("Settings channels", () => {
     expect(
       (await handlers["backup.restore"](1, { paths: ["/etc/passwd"] })).ok,
     ).toBe(false);
+    expect(await handlers["backup.exportAll"](1, {})).toEqual({
+      ok: true,
+      value: { started: false, problem: "library" },
+    });
+    expect((await handlers["backup.exportAll"](1, { to: "/tmp" })).ok).toBe(
+      false,
+    );
+    expect(await handlers["backup.exportStatus"](1, {})).toMatchObject({
+      ok: true,
+      value: { running: false, result: null },
+    });
+    await handlers["backup.exportCancel"](1, {});
+    expect(cancels).toBe(1);
     expect(await handlers["backup.showFolder"](1, {})).toEqual({
       ok: true,
       value: { opened: false },

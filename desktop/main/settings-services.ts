@@ -19,6 +19,7 @@ import type { BackupCloud, RestoreReport } from "../shared/ipc-contract";
 import type { SettingsPane } from "../shared/prefs-contract";
 import { cloudFolderOf } from "../storage/engine/cloud-folder";
 import type { Backups } from "./backup/backups";
+import type { ExportAll } from "./backup/export-all";
 import { backupFolderProblem } from "./backup/names";
 import { displayPath } from "./display-path";
 import type { SettingsDeps, StorageCall } from "./doc-handlers";
@@ -71,6 +72,9 @@ export function createSettingsServices(deps: {
   restore: (
     paths: readonly string[],
   ) => Promise<RestoreReport & { restoredPaths: string[] }>;
+  exports: ExportAll;
+  /** Main's native folder picker for Export all…; null when cancelled. */
+  pickExportFolder: () => Promise<string | null>;
 }): SettingsDeps {
   const { call } = deps;
   let restoring = false;
@@ -154,6 +158,37 @@ export function createSettingsServices(deps: {
       } finally {
         restoring = false;
       }
+    },
+    exportAll: async () => {
+      if (deps.exports.status().running)
+        return { started: false, problem: null };
+      const parent = await deps.pickExportFolder();
+      if (parent === null) return { started: false, problem: null };
+      const problem =
+        backupFolderProblem(realPath(parent), realPath(deps.libraryDir())) ??
+        backupFolderProblem(parent, deps.libraryDir());
+      if (problem) {
+        deps.log("export_folder_refused");
+        return {
+          started: false,
+          problem: problem === "library" ? "library" : "root",
+        };
+      }
+      return { started: deps.exports.start(parent), problem: null };
+    },
+    exportStatus: () => {
+      const state = deps.exports.status();
+      return {
+        ...state,
+        folder: state.folder === null ? null : displayPath(state.folder),
+      };
+    },
+    cancelExport: () => deps.exports.cancel(),
+    showExport: async () => {
+      const { folder } = deps.exports.status();
+      if (folder === null || !existsSync(folder)) return false;
+      deps.log("folder_revealed");
+      return (await shell.openPath(folder)) === "";
     },
     releaseHeldBackups: async () => {
       if (!deps.backups.canRun()) return false;
