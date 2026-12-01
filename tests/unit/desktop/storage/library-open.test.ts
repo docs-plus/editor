@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import type { SqliteDriver } from "@/desktop/storage/engine/driver";
 import { StorageError } from "@/desktop/storage/engine/errors";
-import { TABLES_V3 } from "@/desktop/storage/engine/format-3";
+import { TABLES_V4 } from "@/desktop/storage/engine/format-4";
 import { LIBRARY_FILE, quickCheck } from "@/desktop/storage/engine/library";
 import { LOCK_FILE } from "@/desktop/storage/engine/lock";
 import type { FormatStep } from "@/desktop/storage/engine/migrations";
@@ -44,7 +44,7 @@ function rejectsWith(code: string, run: () => unknown) {
 }
 
 describe("creating a library", () => {
-  test("creates every format-3 table and the meta rows", () => {
+  test("creates every format-4 table and the meta rows", () => {
     const library = openTestLibrary(temp.dir, createTestHost(clock));
     library.shutdown();
     const db = raw();
@@ -54,7 +54,7 @@ describe("creating a library", () => {
       )
       .all()
       .map((row) => (row as { name: string }).name);
-    expect(tables).toEqual([...TABLES_V3].sort());
+    expect(tables).toEqual([...TABLES_V4].sort());
     const meta = Object.fromEntries(
       db
         .query("SELECT key, value FROM meta")
@@ -269,28 +269,30 @@ describe("format_version guard (T6)", () => {
 });
 
 describe("format migrations (T5)", () => {
-  // Fresh libraries are format 3; these test steps go above it.
+  // These test steps go above the current format, and move with it.
+  const FIRST = FORMAT_VERSION + 1;
+  const SECOND = FORMAT_VERSION + 2;
   const addColumn: FormatStep = {
-    to: 4,
+    to: FIRST,
     up: (db) => db.exec("ALTER TABLE docs ADD COLUMN extra TEXT"),
   };
   const addTable: FormatStep = {
-    to: 5,
+    to: SECOND,
     up: (db) => db.exec("CREATE TABLE later (x INTEGER) STRICT"),
   };
 
   test("takes a pre-migration copy, then runs each step", () => {
     openTestLibrary(temp.dir, createTestHost(clock)).shutdown();
     const library = openTestLibrary(temp.dir, createTestHost(clock), {
-      formatVersion: 5,
+      formatVersion: SECOND,
       formatSteps: [addColumn, addTable],
     });
-    expect(library.status.formatVersion).toBe(5);
+    expect(library.status.formatVersion).toBe(SECOND);
     expect(library.status.readOnly).toBeNull();
     library.shutdown();
     const copies = createTestHost(clock)
       .list(temp.dir)
-      .filter((f) => f.startsWith("library.pre-v3-"));
+      .filter((f) => f.startsWith(`library.pre-v${FORMAT_VERSION}-`));
     expect(copies).toHaveLength(1);
     const copy = new Database(join(temp.dir, copies[0] ?? ""));
     expect(
@@ -299,18 +301,18 @@ describe("format migrations (T5)", () => {
           .query("SELECT value FROM meta WHERE key = 'format_version'")
           .get() as { value: string }
       ).value,
-    ).toBe("3");
+    ).toBe(String(FORMAT_VERSION));
     copy.close();
   });
 
   test("a failed step leaves the library read-only at the last good version", () => {
     openTestLibrary(temp.dir, createTestHost(clock)).shutdown();
     const library = openTestLibrary(temp.dir, createTestHost(clock), {
-      formatVersion: 5,
+      formatVersion: SECOND,
       formatSteps: [
         addColumn,
         {
-          to: 5,
+          to: SECOND,
           up: (db) => {
             db.exec("CREATE TABLE half (x)");
             throw new Error("boom");
@@ -319,7 +321,7 @@ describe("format migrations (T5)", () => {
       ],
     });
     expect(library.status.readOnly).toBe("migration_failed");
-    expect(library.status.formatVersion).toBe(4);
+    expect(library.status.formatVersion).toBe(FIRST);
     rejectsWith("library_read_only", () => library.createDoc());
     library.shutdown();
     const db = raw();
@@ -331,15 +333,15 @@ describe("format migrations (T5)", () => {
 
   test("keeps the newest two pre-migration copies", () => {
     openTestLibrary(temp.dir, createTestHost(clock)).shutdown();
-    for (const to of [4, 5, 6]) {
+    const steps = [1, 2, 3].map((k) => ({
+      to: FORMAT_VERSION + k,
+      up: () => {},
+    }));
+    for (const { to } of steps) {
       clock.advance(60_000);
       openTestLibrary(temp.dir, createTestHost(clock), {
         formatVersion: to,
-        formatSteps: [
-          { to: 4, up: () => {} },
-          { to: 5, up: () => {} },
-          { to: 6, up: () => {} },
-        ],
+        formatSteps: steps,
       }).shutdown();
     }
     const copies = createTestHost(clock)
@@ -347,8 +349,8 @@ describe("format migrations (T5)", () => {
       .filter((f) => f.startsWith("library.pre-v"))
       .sort();
     expect(copies).toHaveLength(2);
-    expect(copies[0]).toStartWith("library.pre-v4-");
-    expect(copies[1]).toStartWith("library.pre-v5-");
+    expect(copies[0]).toStartWith(`library.pre-v${FORMAT_VERSION + 1}-`);
+    expect(copies[1]).toStartWith(`library.pre-v${FORMAT_VERSION + 2}-`);
   });
 });
 

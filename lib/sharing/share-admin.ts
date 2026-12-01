@@ -4,12 +4,20 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
 
 import * as Y from "yjs";
 
+import {
+  copyShareAssetFiles,
+  deleteUnlinkedAssets,
+  restoreShareAssets,
+  shareAssetHashes,
+} from "@/lib/sharing/share-admin-assets";
 import { shareDocumentName } from "@/lib/sharing/share-name";
 import {
   actionShareReports,
@@ -182,6 +190,8 @@ export function exportShare(
   db: Database,
   shareId: string,
   dir: string,
+  /** The asset store (`dirname(DB_PATH)/assets`); its files join the export. */
+  assetsDir?: string,
 ): string | null {
   const inspection = inspectShare(db, shareId);
   if (!inspection) return null;
@@ -197,24 +207,75 @@ export function exportShare(
       ? [...document.lines, "", "Images:", ...document.images].join("\n")
       : "(no stored document)\n",
   );
-  writePrivate(
-    path.join(dir, SHARE_EXPORT_FILES.share),
-    `${JSON.stringify(
-      { ...inspection.share, exported_at: new Date().toISOString() },
-      null,
-      2,
-    )}\n`,
-  );
+  writeShareSummary(db, shareId, dir);
   writePrivate(
     path.join(dir, SHARE_EXPORT_FILES.reports),
     `${JSON.stringify(inspection.reports, null, 2)}\n`,
   );
+  if (assetsDir) copyShareAssetFiles(db, shareId, assetsDir, dir);
   return dir;
+}
+
+/** Writes `share.json`: the row without hashes, and when it was written. */
+function writeShareSummary(
+  db: Database,
+  shareId: string,
+  dir: string,
+  overrides: Partial<ShareSummary> = {},
+): void {
+  const share = getShare(db, shareId);
+  if (!share) return;
+  writePrivate(
+    path.join(dir, SHARE_EXPORT_FILES.share),
+    `${JSON.stringify(
+      {
+        ...summarizeShare(share),
+        ...overrides,
+        exported_at: new Date().toISOString(),
+      },
+      null,
+      2,
+    )}\n`,
+  );
+}
+
+/** The `share_id` and `ended_at` a preserved copy was made for, or null. */
+function readPreservedSummary(
+  dir: string,
+): { share_id: unknown; ended_at: unknown } | null {
+  try {
+    const parsed: unknown = JSON.parse(
+      readFileSync(path.join(dir, SHARE_EXPORT_FILES.share), "utf8"),
+    );
+    return parsed && typeof parsed === "object"
+      ? (parsed as { share_id: unknown; ended_at: unknown })
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The quarantine root, `<dirname DB_PATH>/quarantine/`: next to `assets/`,
+ * never inside it, so the asset sweep never walks it.
+ */
+export function quarantineRoot(baseDir: string): string {
+  return path.join(baseDir, "quarantine");
 }
 
 /** The quarantine folder for one share (`end --preserve`, `restore`). */
 export function quarantineDir(baseDir: string, shareId: string): string {
-  return path.join(baseDir, "quarantine", shareId);
+  return path.join(quarantineRoot(baseDir), shareId);
+}
+
+/** Where `restore` keeps the copy it used: `exports/<id>-restored-<time>/`. */
+export function restoredCopyDir(
+  baseDir: string,
+  shareId: string,
+  at: Date = new Date(),
+): string {
+  const stamp = at.toISOString().replace(/[:.]/g, "-");
+  return path.join(baseDir, "exports", `${shareId}-restored-${stamp}`);
 }
 
 /** A timestamped folder for `export` under `baseDir/exports/`. */
@@ -228,7 +289,13 @@ export function exportDir(
 }
 
 export type TakedownResult =
-  | { kind: "ended"; preservedAt: string | null; reportsActioned: number }
+  | {
+      kind: "ended";
+      preservedAt: string | null;
+      reportsActioned: number;
+      /** Image files deleted from the serving path (no other share links them). */
+      assetsDeleted: number;
+    }
   | {
       kind: "already-ended";
       reason: string | null;
@@ -237,15 +304,30 @@ export type TakedownResult =
   | { kind: "missing" };
 
 /**
- * Takes a share down: with `preserveDir`, first writes its evidence there
- * (and stops if that fails), then ends it as `removed`, which deletes the
- * stored document and tombstones its name, and marks its open reports
- * `actioned`. The Hocus process closes live connections on its next poll.
+ * Takes a share down: with `preserve`, first writes its evidence to
+ * `quarantineDir` (replacing any older copy; it stops if that fails), then
+ * ends it as `removed`, which deletes the stored document and tombstones
+ * its name, and marks its open reports `actioned`. The copy's `share.json`
+ * then records this takedown's `ended_at`, which `restore` must match.
+ * Without `preserve`, an older copy in `quarantineDir` is deleted, so a
+ * share removed for good can't be restored from an earlier takedown. With
+ * `assetsDir`, its images go too (S-A2): copied into the evidence first
+ * when preserving, then deleted from the serving path unless another
+ * share links the same bytes. The Hocus process closes live connections
+ * on its next poll.
  */
 export function takeDownShare(
   db: Database,
   shareId: string,
-  { preserveDir = null }: { preserveDir?: string | null } = {},
+  {
+    quarantineDir = null,
+    preserve = false,
+    assetsDir,
+  }: {
+    quarantineDir?: string | null;
+    preserve?: boolean;
+    assetsDir?: string;
+  } = {},
   nowMs: number = Date.now(),
 ): TakedownResult {
   const share = getShare(db, shareId);
@@ -258,35 +340,67 @@ export function takeDownShare(
     reportsActioned: actionShareReports(db, shareId, nowMs),
   });
   if (share.status === "ended") return alreadyEnded();
-  const preservedAt = preserveDir
-    ? exportShare(db, shareId, preserveDir)
-    : null;
+  if (quarantineDir) rmSync(quarantineDir, { recursive: true, force: true });
+  const preservedAt =
+    preserve && quarantineDir
+      ? exportShare(db, shareId, quarantineDir, assetsDir)
+      : null;
+  // The copy records the takedown it belongs to before the share ends
+  // (`endShare` stamps `ended_at` with this same `nowMs`), so no write after
+  // the end can fail and leave a takedown that can't be restored.
+  if (preservedAt) {
+    writeShareSummary(db, shareId, preservedAt, {
+      status: "ended",
+      ended_reason: "removed",
+      ended_at: nowMs,
+    });
+  }
+  // Read before ending: ending drops the share's links.
+  const hashes = shareAssetHashes(db, shareId);
   if (!endShare(db, shareId, "removed", nowMs)) return alreadyEnded();
   return {
     kind: "ended",
     preservedAt,
     reportsActioned: actionShareReports(db, shareId, nowMs),
+    assetsDeleted: assetsDir ? deleteUnlinkedAssets(db, hashes, assetsDir) : 0,
   };
 }
 
 export type RestoreResult =
-  | { kind: "restored" }
+  | { kind: "restored"; assetsLinked: number; assetsBlocked: number }
   | { kind: "missing" }
   | { kind: "not-removed"; status: ShareRow["status"]; reason: string | null }
   | { kind: "no-preserved-copy"; expected: string };
 
 /**
  * Undoes a takedown made by mistake: only a share ended as `removed`, and
- * only from the copy `end --preserve` kept in `preserveDir`. Brings back
- * the stored document, lifts the tombstone and reopens the share as
- * `committed` with its old tokens, so its existing links work again. Its
- * expiry clock restarts now. Shares ended any other way never come back.
+ * only from the copy `end --preserve` kept in `preserveDir` for that same
+ * takedown (its `share.json` names the share and the row's `ended_at`).
+ * Brings back the stored document (a share that never stored one comes
+ * back empty), lifts the tombstone and reopens the share as `committed`
+ * with its old tokens, so its original link works again. Its expiry clock
+ * restarts now. The copy then leaves quarantine (moved to `keepCopyAt`,
+ * or deleted without it), so it can't be used twice. With `assetsDir`, its
+ * preserved images come back too; blocked ones are linked without their
+ * bytes (410). Shares ended any other way never come back.
  */
 export function restoreShare(
   db: Database,
   shareId: string,
   preserveDir: string,
-  nowMs: number = Date.now(),
+  {
+    assetsDir,
+    blockedDir,
+    keepCopyAt,
+    nowMs = Date.now(),
+  }: {
+    assetsDir?: string;
+    /** `block-asset`'s evidence folder, to rebuild a blocked image's row. */
+    blockedDir?: string;
+    /** Where the used copy goes (kept as a record); deleted when unset. */
+    keepCopyAt?: string;
+    nowMs?: number;
+  } = {},
 ): RestoreResult {
   const share = getShare(db, shareId);
   if (!share) return { kind: "missing" };
@@ -297,27 +411,55 @@ export function restoreShare(
       reason: share.ended_reason,
     };
   }
-  const stateFile = path.join(preserveDir, SHARE_EXPORT_FILES.state);
-  if (!existsSync(stateFile)) {
-    return { kind: "no-preserved-copy", expected: stateFile };
+  const summary = readPreservedSummary(preserveDir);
+  if (
+    !summary ||
+    summary.share_id !== shareId ||
+    summary.ended_at === null ||
+    summary.ended_at !== share.ended_at
+  ) {
+    return {
+      kind: "no-preserved-copy",
+      expected: path.join(preserveDir, SHARE_EXPORT_FILES.share),
+    };
   }
-  const state = new Uint8Array(readFileSync(stateFile));
+  const stateFile = path.join(preserveDir, SHARE_EXPORT_FILES.state);
+  const state = existsSync(stateFile)
+    ? new Uint8Array(readFileSync(stateFile))
+    : null;
   // Refuses a file that isn't a Yjs update before touching the database.
-  Y.applyUpdate(new Y.Doc(), state);
+  if (state) Y.applyUpdate(new Y.Doc(), state);
   const name = shareDocumentName(shareId);
   db.transaction(() => {
-    db.prepare(
-      `INSERT INTO "documents" ("name", "data") VALUES (?, ?)
-       ON CONFLICT(name) DO UPDATE SET data = excluded.data`,
-    ).run(name, state);
+    if (state) {
+      db.prepare(
+        `INSERT INTO "documents" ("name", "data") VALUES (?, ?)
+         ON CONFLICT(name) DO UPDATE SET data = excluded.data`,
+      ).run(name, state);
+    }
     db.prepare("DELETE FROM document_tombstones WHERE name = ?").run(name);
     db.prepare(
       `UPDATE shares SET status = 'committed', ended_reason = NULL,
          ended_at = NULL, last_edit_at = ?, size_bytes = ?
        WHERE share_id = ?`,
-    ).run(nowMs, state.byteLength, shareId);
+    ).run(nowMs, state?.byteLength ?? 0, shareId);
   })();
-  return { kind: "restored" };
+  const assets = assetsDir
+    ? restoreShareAssets(db, shareId, preserveDir, assetsDir, nowMs, {
+        blockedDir,
+      })
+    : { linked: 0, blocked: 0, skipped: 0 };
+  if (keepCopyAt) {
+    mkdirSync(path.dirname(keepCopyAt), { recursive: true, mode: 0o700 });
+    renameSync(preserveDir, keepCopyAt);
+  } else {
+    rmSync(preserveDir, { recursive: true, force: true });
+  }
+  return {
+    kind: "restored",
+    assetsLinked: assets.linked,
+    assetsBlocked: assets.blocked,
+  };
 }
 
 export function dismissReport(

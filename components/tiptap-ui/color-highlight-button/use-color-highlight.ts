@@ -12,66 +12,118 @@ import { useTiptapEditor } from "@/hooks/use-tiptap-editor";
 import { isMarkInSchema, isNodeTypeSelected } from "@/lib/editor-utils";
 import { highlightTokenFromValue } from "@/lib/highlight-tokens";
 // --- Icons ---
+import { t } from "@/lib/i18n/t-core";
 import { HighlighterIcon } from "@/lib/icons";
 
 export const COLOR_HIGHLIGHT_SHORTCUT_KEY = "mod+shift+h";
+/** Labels are getters, read at render in the interface language. */
 export const HIGHLIGHT_COLORS = [
   {
-    label: "Default background",
+    get label() {
+      return t("colour.hl.default", "Default background");
+    },
+    get swatch() {
+      return t("colour.hl.defaultSwatch", "Default highlight");
+    },
     value: "var(--background)",
     colorValue: "#ffffff",
     border: "var(--border)",
   },
   {
-    label: "Gray background",
+    get label() {
+      return t("colour.hl.gray", "Gray background");
+    },
+    get swatch() {
+      return t("colour.hl.graySwatch", "Gray highlight");
+    },
     value: "var(--tt-color-highlight-gray)",
     colorValue: "#f8f8f7",
     border: "var(--tt-color-highlight-gray-contrast)",
   },
   {
-    label: "Brown background",
+    get label() {
+      return t("colour.hl.brown", "Brown background");
+    },
+    get swatch() {
+      return t("colour.hl.brownSwatch", "Brown highlight");
+    },
     value: "var(--tt-color-highlight-brown)",
     colorValue: "#f4eeee",
     border: "var(--tt-color-highlight-brown-contrast)",
   },
   {
-    label: "Orange background",
+    get label() {
+      return t("colour.hl.orange", "Orange background");
+    },
+    get swatch() {
+      return t("colour.hl.orangeSwatch", "Orange highlight");
+    },
     value: "var(--tt-color-highlight-orange)",
     colorValue: "#fbecdd",
     border: "var(--tt-color-highlight-orange-contrast)",
   },
   {
-    label: "Yellow background",
+    get label() {
+      return t("colour.hl.yellow", "Yellow background");
+    },
+    get swatch() {
+      return t("colour.hl.yellowSwatch", "Yellow highlight");
+    },
     value: "var(--tt-color-highlight-yellow)",
     colorValue: "#fef9c3",
     border: "var(--tt-color-highlight-yellow-contrast)",
   },
   {
-    label: "Green background",
+    get label() {
+      return t("colour.hl.green", "Green background");
+    },
+    get swatch() {
+      return t("colour.hl.greenSwatch", "Green highlight");
+    },
     value: "var(--tt-color-highlight-green)",
     colorValue: "#dcfce7",
     border: "var(--tt-color-highlight-green-contrast)",
   },
   {
-    label: "Blue background",
+    get label() {
+      return t("colour.hl.blue", "Blue background");
+    },
+    get swatch() {
+      return t("colour.hl.blueSwatch", "Blue highlight");
+    },
     value: "var(--tt-color-highlight-blue)",
     colorValue: "#e0f2fe",
     border: "var(--tt-color-highlight-blue-contrast)",
   },
   {
-    label: "Purple background",
+    get label() {
+      return t("colour.hl.purple", "Purple background");
+    },
+    get swatch() {
+      return t("colour.hl.purpleSwatch", "Purple highlight");
+    },
     value: "var(--tt-color-highlight-purple)",
     colorValue: "#f3e8ff",
     border: "var(--tt-color-highlight-purple-contrast)",
   },
   {
-    label: "Pink background",
+    get label() {
+      return t("colour.hl.pink", "Pink background");
+    },
+    get swatch() {
+      return t("colour.hl.pinkSwatch", "Pink highlight");
+    },
     value: "var(--tt-color-highlight-pink)",
     colorValue: "#fcf1f6",
     border: "var(--tt-color-highlight-pink-contrast)",
   },
   {
-    label: "Red background",
+    get label() {
+      return t("colour.hl.red", "Red background");
+    },
+    get swatch() {
+      return t("colour.hl.redSwatch", "Red highlight");
+    },
     value: "var(--tt-color-highlight-red)",
     colorValue: "#ffe4e6",
     border: "var(--tt-color-highlight-red-contrast)",
@@ -317,7 +369,11 @@ export function useColorHighlight(config: UseColorHighlightConfig) {
   const handleRemoveHighlight = useCallback(() => {
     const success = removeHighlight(editor, mode);
     if (success) {
-      onApplied?.({ color: "", label: "Remove highlight", mode });
+      onApplied?.({
+        color: "",
+        label: t("colour.hl.remove", "Remove highlight"),
+        mode,
+      });
     }
     return success;
   }, [editor, onApplied, mode]);
@@ -341,7 +397,7 @@ export function useColorHighlight(config: UseColorHighlightConfig) {
     handleColorHighlight,
     handleRemoveHighlight,
     canColorHighlight: canColorHighlightState,
-    label: label || `Highlight`,
+    label: label || t("colour.hl.label", "Highlight"),
     shortcutKeys: COLOR_HIGHLIGHT_SHORTCUT_KEY,
     Icon: HighlighterIcon,
     mode,

@@ -8,7 +8,15 @@ import { ActionButton } from "@/components/smart-toolbar/action-button";
 import { ColorPanel } from "@/components/smart-toolbar/color/color-panel";
 import { useSlotTarget } from "@/components/smart-toolbar/context-slot/use-slot-target";
 import { FontSizeStepper } from "@/components/smart-toolbar/font-size-stepper";
+import { PaintFormatButton } from "@/components/smart-toolbar/formats/paint-format-button";
 import { SheetFormats } from "@/components/smart-toolbar/formats/sheet-formats";
+import { useCommentOffered } from "@/components/smart-toolbar/phone-selection-cells";
+import {
+  SEND_COPY_ICONS,
+  sendCopyLabel,
+  sendCopyNote,
+  sendCopySection,
+} from "@/components/smart-toolbar/send-copy-ui";
 import { useActionView } from "@/hooks/use-editor-context";
 import { announceLater } from "@/lib/announce-later";
 import { CODE_LANGUAGES } from "@/lib/code-language";
@@ -18,11 +26,19 @@ import { prefetchDownload } from "@/lib/editor-actions/document-actions-body";
 import { runAction } from "@/lib/editor-actions/registry";
 import type { ContextKind } from "@/lib/editor-actions/types";
 import { ChevronRightIcon, FileTextIcon } from "@/lib/icons";
+import {
+  requestSendCopy,
+  SEND_COPY_ITEMS,
+  type SendCopyKind,
+} from "@/lib/platform/send-copy";
 import { PAGE_LOAD_FAILED } from "@/lib/prefs/page-copy";
 import type { RecentColor } from "@/lib/remembered-choice";
+import { isMac } from "@/lib/shortcuts";
 // Installs the per-item lift behind the text styles (spec §7.2) in the
 // registry, keeping it out of the editor chunk (`core/blocks.ts`).
 import "@/lib/editor-actions/style-lift";
+
+import { PlaceRow } from "./place-row";
 
 /**
  * Style (spec §13.1): Text and H1–H3, More headings ▸ (H4–H6), then the
@@ -52,7 +68,7 @@ const DOCUMENT_IDS = [
   // Touch organise (phones and tablets §2, M22): the outline on phones.
   ...(process.env.NEXT_PUBLIC_TOUCH_ORGANISE === "1" ? ["view.outline"] : []),
   ...(process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
-    ? ["document.wordCount", "document.print"]
+    ? ["document.wordCount", "document.linksToThis", "document.print"]
     : [
         "document.wordCount",
         "document.downloadTinydoc",
@@ -296,6 +312,28 @@ function SlotSection({
 }
 
 /**
+ * Where the selection cells' 🖌 went (phones design §5.5, M26): in a
+ * document that takes comments, 💬 Comment has its cell, so Paint format
+ * is here. Arming it closes the sheet, so the next tap paints.
+ */
+function SelectionSection({
+  editor,
+  onClose,
+}: {
+  editor: Editor;
+  onClose: () => void;
+}) {
+  if (!useCommentOffered(editor)) return null;
+  return (
+    <Section title="Selection">
+      <div className="st-sheet-grid" onClickCapture={onClose}>
+        <PaintFormatButton editor={editor} phone />
+      </div>
+    </Section>
+  );
+}
+
+/**
  * Page (preferences design §4.3): the Page panel (text size, spacing,
  * reading mode) as a sheet of its own, from the Page popover's lazy chunk.
  * It opens once this sheet has closed and handed focus back to Aa, and
@@ -339,7 +377,8 @@ function PageRow({ onClose }: { onClose: () => void }) {
  * tools (below 360px), Your formats, Size, Align, Block (move up, move
  * down, duplicate), More (Redo below 404px, Outdent, underline,
  * strikethrough, clear formatting, Link, Theme, Page) and Document (Word
- * count, Download as .tinydoc and .md on the web, Print). Every formatting control is a registry action (`ActionButton`,
+ * count, Download as .tinydoc and .md on the web, Print), then Send a copy
+ * on desktop (P2.8+: the ⋯ submenu's exports and copy). Every formatting control is a registry action (`ActionButton`,
  * `FontSizeStepper` over `size.*`, `ColorPanel` over `color.*`), so the
  * reasons (title, headings, code, read-only) and `aria-pressed` states are
  * the row's. Part of the phone bar's lazy chunk (contract A9).
@@ -362,6 +401,9 @@ export function FormatSheetBody({
   useEffect(prefetchDownload, []);
   return (
     <div className="st-sheet-body">
+      {/* The sandbox's place on a phone (M21); the flag is read inline, so
+          a build without the library drops it. */}
+      {process.env.NEXT_PUBLIC_LIBRARY === "1" ? <PlaceRow /> : null}
       <StyleSection editor={editor} />
       {/* A pick keeps the sheet open: writers try colours (O4). */}
       <Section title="Colours">
@@ -375,6 +417,7 @@ export function FormatSheetBody({
         />
       </Section>
       <SlotSection editor={editor} onClose={onClose} />
+      <SelectionSection editor={editor} onClose={onClose} />
       <Section title="Your formats">
         <SheetFormats editor={editor} onClose={onClose} removing={removing} />
       </Section>
@@ -430,6 +473,32 @@ export function FormatSheetBody({
           ))}
         </div>
       </Section>
+      {process.env.NEXT_PUBLIC_APP_TARGET === "desktop" ? (
+        <Section title={sendCopySection()}>
+          <div className="st-sheet-list" onClickCapture={onClose}>
+            {[...SEND_COPY_ITEMS, ...(isMac() ? (["share"] as const) : [])].map(
+              (kind: SendCopyKind) => {
+                const Icon = SEND_COPY_ICONS[kind];
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    className="st-sheet-disclosure"
+                    data-action-id={`document.sendCopy.${kind}`}
+                    onClick={() => requestSendCopy(kind)}
+                  >
+                    <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>{sendCopyLabel(kind)}</span>
+                  </button>
+                );
+              },
+            )}
+          </div>
+          <p className="px-1 pt-2 text-xs text-muted-foreground">
+            {sendCopyNote()}
+          </p>
+        </Section>
+      ) : null}
     </div>
   );
 }

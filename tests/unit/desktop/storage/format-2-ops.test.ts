@@ -283,6 +283,30 @@ describe("duplicate and backup restore (§4.2, I5)", () => {
     ).toEqual({ stale: 1 });
   });
 
+  test("duplicate leaves comments out unless the caller keeps them (comments C7)", () => {
+    const { id } = library.createDoc({ title: "Reviewed" });
+    library.load(id, "w1");
+    const doc = new Y.Doc();
+    const paragraph = new Y.XmlElement("paragraph");
+    paragraph.insert(0, [new Y.XmlText("kept text")]);
+    doc.getXmlFragment("default").insert(0, [paragraph]);
+    doc.getMap("comments").set(`t:${"A".repeat(22)}`, { q: "secret note" });
+    library.append(id, "w1", {
+      origin: "local",
+      update: Y.encodeStateAsUpdate(doc),
+    });
+    const read = (docId: string) => {
+      const state = new Y.Doc();
+      Y.applyUpdate(state, library.stateOf(docId));
+      return state;
+    };
+    const copy = read(library.duplicateDoc(id).id);
+    expect(copy.share.has("comments")).toBe(false);
+    expect(copy.getXmlFragment("default").toString()).toContain("kept text");
+    const fork = read(library.duplicateDoc(id, { keepComments: true }).id);
+    expect(fork.getMap("comments").size).toBe(1);
+  });
+
   test("a restore keeps identity, and a collision inserts a new row instead", () => {
     const state = (() => {
       const doc = new Y.Doc();
@@ -427,6 +451,24 @@ describe("derive.put (§4.3)", () => {
     expect(page).toMatchObject({ documents: 3, capped: false });
   });
 
+  test("linkPeek names a closed document's heading and snippet (Q10)", () => {
+    const { id } = library.createDoc();
+    expect(library.putDerived(id, write(id, "x"), rows("Travel"))).toBe("ok");
+    expect(library.linkPeek(id, "h1")).toEqual({
+      snippet: "snippet",
+      heading: "Travel",
+    });
+    expect(library.linkPeek(id, "gone")).toEqual({
+      snippet: "snippet",
+      heading: null,
+    });
+    expect(library.linkPeek(id, null).heading).toBeNull();
+    expect(library.linkPeek("no-such-doc", "h1")).toEqual({
+      snippet: null,
+      heading: null,
+    });
+  });
+
   test("Linked from under the cap says so", () => {
     const target = library.createDoc({ title: "Target" });
     const { id } = library.createDoc();
@@ -436,6 +478,75 @@ describe("derive.put (§4.3)", () => {
       capped: false,
     });
     expect(library.linkedFrom(target.linkKey).rows).toHaveLength(1);
+  });
+
+  test("docHeadings lists one live document's headings in order (LK2)", () => {
+    const { id } = library.createDoc();
+    const headings: DerivedRows["headings"] = [
+      { ord: 0, toc_id: "h-title", level: 1, text: "Title" },
+      { ord: 1, toc_id: "h-b", level: 2, text: "Budget" },
+      { ord: 2, toc_id: "h-a", level: 3, text: "Approvals" },
+    ];
+    library.putDerived(id, write(id, "x"), { ...rows(), headings });
+    expect(library.docHeadings(id)).toEqual([
+      { tocId: "h-title", level: 1, text: "Title" },
+      { tocId: "h-b", level: 2, text: "Budget" },
+      { tocId: "h-a", level: 3, text: "Approvals" },
+    ]);
+    expect(library.docHeadings("missing")).toEqual([]);
+    library.trashDoc(id);
+    expect(library.docHeadings(id)).toEqual([]);
+  });
+
+  test("docHeadings of an Untitled document starts at its first section, and templates have none", () => {
+    // A blank title has no data-toc-id, so the derive pass stores no row.
+    const { id } = library.createDoc();
+    library.putDerived(id, write(id, "x"), {
+      ...rows(),
+      headings: [{ ord: 0, toc_id: "h-intro", level: 2, text: "Intro" }],
+    });
+    expect(library.docHeadings(id)).toEqual([
+      { tocId: "h-intro", level: 2, text: "Intro" },
+    ]);
+    const template = library.createDoc({ kind: "template", title: "Weekly" });
+    library.putDerived(template.id, write(template.id, "t"), {
+      ...rows(),
+      headings: [{ ord: 0, toc_id: "h-week", level: 1, text: "Weekly" }],
+    });
+    expect(library.docHeadings(template.id)).toEqual([]);
+  });
+
+  test("a no-op migration (schema only) keeps a derived document fresh (C8)", () => {
+    const stale = (docId: string) =>
+      Number(
+        (
+          row(
+            "SELECT derived_seq IS NOT head_seq AS stale FROM docs WHERE id = ?",
+            docId,
+          ).get() as { stale: number }
+        ).stale,
+      );
+    const { id } = library.createDoc();
+    library.putDerived(id, write(id, "x"), rows());
+    expect(stale(id)).toBe(0);
+    library.append(id, "w1", {
+      origin: "migration",
+      update: Y.encodeStateAsUpdate(new Y.Doc()),
+      schemaTo: 1,
+    });
+    expect(stale(id)).toBe(0);
+    expect(row("SELECT schema FROM docs WHERE id = ?", id).get()).toEqual({
+      schema: 1,
+    });
+    // A migration that changes content still makes it stale.
+    const doc = new Y.Doc();
+    doc.getText("t").insert(0, "moved");
+    library.append(id, "w1", {
+      origin: "migration",
+      update: Y.encodeStateAsUpdate(doc),
+      schemaTo: 2,
+    });
+    expect(stale(id)).toBe(1);
   });
 
   test("a derive from an older state is stale and writes nothing; one from the future is refused", () => {

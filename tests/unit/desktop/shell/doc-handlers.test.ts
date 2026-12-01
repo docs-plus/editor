@@ -10,7 +10,12 @@ import { StorageCallError } from "@/desktop/storage/client";
 const A = 1;
 const B = 2;
 
-function setup(opts: { windowDocs?: Record<number, string> } = {}) {
+function setup(
+  opts: {
+    windowDocs?: Record<number, string>;
+    shared?: { value: boolean };
+  } = {},
+) {
   const registry = new OpenDocRegistry();
   const calls: Array<{ op: string; args: unknown }> = [];
   const focused: number[] = [];
@@ -32,10 +37,14 @@ function setup(opts: { windowDocs?: Record<number, string> } = {}) {
         return { snapshot: null, updates: [], maxSeq: 0, schema: 0 };
       case "append":
         return 7;
+      case "getRemote":
+        return opts.shared?.value ? { docId, status: "live" } : null;
       case "compact":
         return { foreign: null };
       case "createDoc":
         return { id: crypto.randomUUID(), lineage: "l", linkKey: "k", rev: 1 };
+      case "docIdentity":
+        return { lineage: "lineage-1", schema: 0 };
       default:
         return null;
     }
@@ -148,6 +157,19 @@ describe("doc-handlers", () => {
     expect(opened.registry.holder(docId)).toBe(A);
   });
 
+  test("lineage answers only the window holding the document", async () => {
+    const { handlers, registry } = setup();
+    expect(await handlers["doc.lineage"](B, { docId })).toMatchObject({
+      ok: false,
+      error: { code: "forbidden" },
+    });
+    registry.claim(docId, A);
+    expect(await handlers["doc.lineage"](A, { docId })).toEqual({
+      ok: true,
+      value: { lineage: "lineage-1", share: null },
+    });
+  });
+
   test("append, compact and close need the window to hold the document", async () => {
     const { handlers, calls } = setup();
     const forbidden = {
@@ -176,6 +198,30 @@ describe("doc-handlers", () => {
       op: "append",
       args: { docId, owner: "w1", record },
     });
+  });
+
+  test("a `remote` batch after the share is gone is stored as `local`, and later edits follow (#323 review)", async () => {
+    const remote = { origin: "remote", update: new Uint8Array([1]) };
+    const local = { origin: "local", update: new Uint8Array([2]) };
+    const shared = { value: true };
+    const h = setup({ shared });
+    await h.handlers["doc.open"](A, { docId });
+    expect(
+      await h.handlers["doc.append"](A, { docId, record: remote }),
+    ).toEqual({ ok: true, value: 7 });
+    // Stop sharing (or Keep as Local, or leaving from Trash) deletes the
+    // row while the provider's last batch is still queued.
+    shared.value = false;
+    expect(
+      await h.handlers["doc.append"](A, { docId, record: remote }),
+    ).toEqual({ ok: true, value: 7 });
+    expect(await h.handlers["doc.append"](A, { docId, record: local })).toEqual(
+      { ok: true, value: 7 },
+    );
+    const stored = h.calls
+      .filter((c) => c.op === "append")
+      .map((c) => (c.args as { record: { origin: string } }).record.origin);
+    expect(stored).toEqual(["remote", "local", "local"]);
   });
 
   test("close releases the claim, so another window can open it", async () => {

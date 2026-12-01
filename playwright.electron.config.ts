@@ -1,5 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
+import { QUARANTINE_TAG } from "./tests/quarantine";
+
 /**
  * The `electron` project (desktop architecture §11; test and release
  * strategy L4): Playwright `_electron` drives the packaged app.
@@ -13,6 +15,13 @@ import { defineConfig } from "@playwright/test";
  */
 export default defineConfig({
   testDir: "tests/electron",
+  // Flake quarantine (tests/TESTING.md): Electron specs can't be
+  // quarantined (no job runs them), but the tag is still skipped here.
+  // `QUARANTINE_LIST=1` lifts it, for the policy test's listing.
+  grepInvert:
+    process.env.QUARANTINE_LIST === "1"
+      ? undefined
+      : new RegExp(QUARANTINE_TAG),
   timeout: 120_000,
   workers: 1,
   fullyParallel: false,

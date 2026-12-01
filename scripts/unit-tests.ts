@@ -28,6 +28,7 @@ export const SERIAL_FILES = [
   "tests/unit/helpers/spawn-hocus.test.ts",
   "tests/unit/lib/archive/zip-pacing.test.ts",
   "tests/unit/lib/import/convert-client.test.ts",
+  "tests/unit/lib/library/quick-open-search.test.ts",
   "tests/unit/lib/links/extract-perf.test.ts",
   "tests/unit/lib/markdown-parse.test.ts",
   "tests/unit/lib/markdown-paste-budget.test.ts",

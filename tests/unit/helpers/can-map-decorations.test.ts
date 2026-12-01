@@ -122,4 +122,27 @@ describe("canMapDecorations", () => {
     expect(canMapDecorations(tr, oldDoc)).toBe(false);
     editor.destroy();
   });
+
+  it("whole top-level blocks deleted in one step → returns false", () => {
+    const editor = createTestEditor({
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "heading",
+            attrs: { level: 1 },
+            content: [{ type: "text", text: "Title" }],
+          },
+          { type: "paragraph", content: [{ type: "text", text: "One" }] },
+          { type: "paragraph", content: [{ type: "text", text: "Two" }] },
+        ],
+      },
+    });
+    const oldDoc = editor.state.doc;
+    const from = oldDoc.child(0).nodeSize;
+    const tr = editor.state.tr.delete(from, from + oldDoc.child(1).nodeSize);
+    expect(tr.steps).toHaveLength(1);
+    expect(canMapDecorations(tr, oldDoc)).toBe(false);
+    editor.destroy();
+  });
 });

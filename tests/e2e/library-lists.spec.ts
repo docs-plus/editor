@@ -216,6 +216,41 @@ test.describe("list views (P2.7b)", () => {
     ).toBe("Minutes");
   });
 
+  test("the list filter takes tag: and in: (search-linking §3.3); Clear Filter empties it", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await files(page)
+      .getByRole("button", { name: "Recent", exact: true })
+      .click();
+    await grid(page).locator('[role="row"][data-key]').first().focus();
+    await page.keyboard.press("ControlOrMeta+f");
+    const filter = page.getByRole("textbox", {
+      name: "Filter by title, tag or folder",
+    });
+    await filter.fill("tag:finance");
+    await expect
+      .poll(() => rowKeys(page))
+      .toEqual(["doc:d-plan", "doc:d-budget"]);
+    await filter.fill("tag:finance in:work");
+    await expect.poll(() => rowKeys(page)).toEqual(["doc:d-plan"]);
+    await filter.fill('in:"work/q4" retro');
+    await expect.poll(() => rowKeys(page)).toEqual(["doc:d-retro"]);
+    await filter.fill("tag:travel");
+    await expect(
+      page.getByText("No documents match “tag:travel”."),
+    ).toBeVisible();
+    // Said once settled, politely; the empty state itself is not live.
+    await expect(
+      page.locator('.lib-list-head .sr-only[aria-live="polite"]'),
+    ).toHaveText("No documents match.");
+    await expect(page.locator('.lib-empty[role="status"]')).toHaveCount(0);
+    await page.getByRole("button", { name: "Clear Filter" }).click();
+    await expect(filter).toHaveValue("");
+    await expect(filter).toBeFocused();
+    await expect.poll(async () => (await rowKeys(page)).length).toBe(4);
+  });
+
   test("⌘F filters the focused list by title, tag and folder, not body text", async ({
     page,
   }) => {
@@ -241,7 +276,7 @@ test.describe("list views (P2.7b)", () => {
       .toEqual(["doc:d-plan", "doc:d-retro"]);
     await filter.fill("quarter");
     // Only the snippet says "quarter": no match (D24).
-    await expect(page.getByText("No matches")).toBeVisible();
+    await expect(page.getByText("No documents match “quarter”.")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(filter).toHaveValue("");
     await page.keyboard.press("ArrowDown");

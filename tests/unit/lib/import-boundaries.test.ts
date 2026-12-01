@@ -323,14 +323,29 @@ describe("editor chunk boundary (P2.12)", () => {
     expect([...packages]).toEqual(["yjs"]);
     expect([...files].sort()).toEqual([
       "lib/announce.ts",
+      // P2.10+ images: the lazy asset modules (never in the editor group,
+      // `LAZY_ASSET_MODULES` below), their limits and the export's data
+      // URL helper; measured +0 B on the editor chunk group.
+      "lib/assets/hash.ts",
+      "lib/assets/limits.ts",
+      "lib/assets/sniff.ts",
       "lib/clean-text.ts",
+      "lib/comments/copies.ts",
       "lib/doc-migrations/index.ts",
       "lib/document-download.ts",
       "lib/download/live-markdown.ts",
+      "lib/export/export-images.ts",
       "lib/filenames.ts",
       "lib/headless/document-text.ts",
       "lib/headless/front-matter.ts",
       "lib/headless/markdown-render.ts",
+      // The pills' messages (P2.10+), as Find and Word count read them:
+      // the eager lookup the editor chunk already holds.
+      "lib/i18n/dir.ts",
+      "lib/i18n/t-core.ts",
+      // Dependency-free: tells a document link to drop (LK5).
+      "lib/links/scheme.ts",
+      "lib/links/slugs.ts",
       "lib/tinydoc/format.ts",
     ]);
   });
@@ -419,12 +434,17 @@ describe("image store import boundaries", () => {
   }
 });
 
-// The web library lands dark (web library §2.8): nothing the web app builds
-// may import it, statically or through `import()` (a lazy chunk still
-// ships), from any folder, by alias or relative path. W4 removes this when
-// it adds the route.
-describe("web library lands dark", () => {
+// The web library stays on its route (web library §2.8, §7.3): only the
+// library page and its components may import the storage, lease and shell
+// adapters, statically or through `import()` (a lazy chunk still ships),
+// from any folder, by alias or relative path. The sandbox never does.
+describe("web library stays on its route", () => {
   const LIBRARY_DIR = "lib/platform/web/library/";
+  const LIBRARY_ROUTE = [
+    "app/(library)/",
+    "components/library-web/",
+    "components/library/",
+  ];
   const WEB_APP_DIRS = [
     "app",
     "components",
@@ -446,11 +466,15 @@ describe("web library lands dark", () => {
       .map((name) => path.join(dir, name));
   }
 
-  it("is imported by nothing in the web app or its scripts", () => {
+  it("is imported only by the library route", () => {
     const files = [
       ...WEB_APP_DIRS.flatMap(sourceFiles),
       ...WEB_APP_FILES,
-    ].filter((file) => !file.startsWith(LIBRARY_DIR));
+    ].filter(
+      (file) =>
+        !file.startsWith(LIBRARY_DIR) &&
+        !LIBRARY_ROUTE.some((dir) => file.startsWith(dir)),
+    );
     expect(files.length).toBeGreaterThan(100);
     const importers: string[] = [];
     for (const file of files) {

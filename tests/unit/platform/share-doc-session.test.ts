@@ -28,6 +28,10 @@ function setup(
   tokens:
     | typeof TOKENS
     | { role: "view"; token: string; viewToken: string } = TOKENS,
+  hooks: {
+    onAssetAvailable?: (hex: string) => void;
+    onSynced?: () => void;
+  } = {},
 ) {
   const events = new EventEmitter();
   const calls: string[] = [];
@@ -53,6 +57,7 @@ function setup(
     shareId: ID,
     tokens,
     random: () => 1,
+    ...hooks,
     setTimer: (run, ms) => {
       timers.push({ run, ms });
       return () => {};
@@ -248,6 +253,33 @@ describe("closes the server would repeat (no reconnect loop)", () => {
     const sandbox = await import("@/lib/collab-session");
     expect(DOCUMENT_TOO_LARGE_REASON).toBe(sandbox.DOCUMENT_TOO_LARGE_REASON);
     expect(SCHEMA_REJECTED_REASON).toBe(sandbox.SCHEMA_REJECTED_REASON);
+  });
+});
+
+describe("images (P4.4d-3)", () => {
+  it("passes the server's asset_available on, and nothing else", () => {
+    const seen: string[] = [];
+    const { events } = setup(TOKENS, { onAssetAvailable: (h) => seen.push(h) });
+    const hex = "a".repeat(64);
+    events.emit("stateless", {
+      payload: JSON.stringify({ t: "asset_available", h: hex }),
+    });
+    events.emit("stateless", { payload: "not json" });
+    events.emit("stateless", {
+      payload: JSON.stringify({ t: "asset_available", h: "../x" }),
+    });
+    expect(seen).toEqual([hex]);
+  });
+
+  it("tells the images about every sync, never after it stopped", () => {
+    let synced = 0;
+    const { events } = setup(TOKENS, { onSynced: () => synced++ });
+    events.emit("synced", {});
+    events.emit("synced", {});
+    expect(synced).toBe(2);
+    events.emit("authenticationFailed", { reason: "sharing_stopped" });
+    events.emit("synced", {});
+    expect(synced).toBe(2);
   });
 });
 

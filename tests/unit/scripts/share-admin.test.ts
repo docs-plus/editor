@@ -9,9 +9,11 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -19,7 +21,11 @@ import path from "node:path";
 import * as Y from "yjs";
 
 import { isTombstoned } from "@/lib/security/activity-store";
-import { digestDocument, quarantineDir } from "@/lib/sharing/share-admin";
+import {
+  digestDocument,
+  quarantineDir,
+  takeDownShare,
+} from "@/lib/sharing/share-admin";
 import { shareDocumentName } from "@/lib/sharing/share-name";
 import {
   insertShareReport,
@@ -107,7 +113,7 @@ describe("share-admin", () => {
     const { shareId } = seedShare(db);
     storeDocument(
       shareId,
-      ["Title", "evil \u001b]0;pwned\u0007 text ‮ reversed"],
+      ["Title", "evil \u001b]0;pwned\u0007 text \u202e reversed"],
       `data:image/png;base64,${"A".repeat(500)}`,
     );
     expect(run("inspect", shareId)).toBe(0);
@@ -115,7 +121,7 @@ describe("share-admin", () => {
     expect(printed).toContain("Title");
     expect(printed).toContain("data:image/png (");
     expect(printed).not.toContain("\u001b");
-    expect(printed).not.toContain("‮");
+    expect(printed).not.toContain("\u202e");
     expect(printed).not.toContain("AAAAAAAAAA");
 
     out = [];
@@ -205,6 +211,108 @@ describe("share-admin", () => {
     expect(Buffer.from(row.data).equals(Buffer.from(state))).toBe(true);
   });
 
+  it("never restores a share removed for good from an earlier preserved copy", () => {
+    const { shareId } = seedShare(db);
+    storeDocument(shareId, ["Old text"]);
+    const kept = quarantineDir(baseDir, shareId);
+    expect(run("end", shareId, "--reason", "removed", "--preserve")).toBe(0);
+    expect(run("restore", shareId)).toBe(0);
+    // A restore uses its copy once, and keeps it as a record in exports/.
+    expect(existsSync(kept)).toBe(false);
+    const records = readdirSync(path.join(baseDir, "exports"));
+    expect(records).toHaveLength(1);
+    expect(records[0].startsWith(`${shareId}-restored-`)).toBe(true);
+    expect(
+      existsSync(path.join(baseDir, "exports", records[0], "share.json")),
+    ).toBe(true);
+    db.prepare('UPDATE "documents" SET data = ? WHERE name = ?').run(
+      Y.encodeStateAsUpdate(new Y.Doc()),
+      shareDocumentName(shareId),
+    );
+    expect(run("end", shareId, "--reason", "removed")).toBe(0);
+    expect(run("restore", shareId)).toBe(1);
+    expect(err.at(-1)).toContain("No preserved copy for this takedown");
+    expect(getShare(db, shareId)).toMatchObject({
+      status: "ended",
+      ended_reason: "removed",
+    });
+  });
+
+  it("deletes an older copy when a takedown doesn't preserve", () => {
+    const { shareId } = seedShare(db);
+    const kept = quarantineDir(baseDir, shareId);
+    expect(run("end", shareId, "--reason", "removed", "--preserve")).toBe(0);
+    expect(existsSync(kept)).toBe(true);
+    // Reopened by hand (not through restore), then removed for good.
+    db.prepare(
+      "UPDATE shares SET status = 'committed', ended_reason = NULL, ended_at = NULL WHERE share_id = ?",
+    ).run(shareId);
+    expect(run("end", shareId, "--reason", "removed")).toBe(0);
+    expect(existsSync(kept)).toBe(false);
+  });
+
+  it("writes the takedown's ended_at into the copy before the share ends", () => {
+    const { shareId } = seedShare(db);
+    const kept = quarantineDir(baseDir, shareId);
+    const result = takeDownShare(
+      db,
+      shareId,
+      { quarantineDir: kept, preserve: true },
+      1_234_567,
+    );
+    expect(result.kind).toBe("ended");
+    const summary = JSON.parse(
+      readFileSync(path.join(kept, "share.json"), "utf8"),
+    );
+    expect(summary).toMatchObject({
+      share_id: shareId,
+      status: "ended",
+      ended_reason: "removed",
+      ended_at: 1_234_567,
+    });
+    expect(getShare(db, shareId)?.ended_at).toBe(1_234_567);
+  });
+
+  it("restores only from the copy made for this takedown", () => {
+    const { shareId } = seedShare(db);
+    storeDocument(shareId, ["Text"]);
+    expect(run("end", shareId, "--reason", "removed", "--preserve")).toBe(0);
+    const summaryFile = path.join(
+      quarantineDir(baseDir, shareId),
+      "share.json",
+    );
+    const summary = JSON.parse(readFileSync(summaryFile, "utf8"));
+    expect(summary.ended_at).toBe(getShare(db, shareId)?.ended_at);
+    writeFileSync(
+      summaryFile,
+      JSON.stringify({ ...summary, ended_at: summary.ended_at - 1 }),
+    );
+    expect(run("restore", shareId)).toBe(1);
+    expect(getShare(db, shareId)?.status).toBe("ended");
+  });
+
+  it("restores a preserved share that never stored its document, empty", () => {
+    const { shareId } = seedShare(db);
+    expect(run("end", shareId, "--reason", "removed", "--preserve")).toBe(0);
+    expect(
+      existsSync(path.join(quarantineDir(baseDir, shareId), "document.ystate")),
+    ).toBe(false);
+    expect(run("restore", shareId)).toBe(0);
+    expect(getShare(db, shareId)).toMatchObject({
+      status: "committed",
+      size_bytes: 0,
+    });
+    expect(isTombstoned(db, shareDocumentName(shareId))).toBe(false);
+  });
+
+  it("prints document newlines and tabs escaped, so text can't fake output", () => {
+    const { shareId } = seedShare(db);
+    storeDocument(shareId, ["Title", "a\nReports (0):\tfake"]);
+    expect(run("inspect", shareId)).toBe(0);
+    expect(out).toContain("  a\\nReports (0):\\tfake");
+    expect(out.filter((line) => line.startsWith("Reports ("))).toHaveLength(1);
+  });
+
   it("never restores a share its owner stopped", () => {
     const { shareId } = seedShare(db);
     db.prepare(
@@ -227,7 +335,7 @@ describe("share-admin", () => {
 describe("terminalSafe", () => {
   it("keeps newlines and tabs, replaces escapes and bidi overrides", () => {
     expect(terminalSafe("a\tb\nc")).toBe("a\tb\nc");
-    expect(terminalSafe("\u001b[31mred\u009b")).toBe("�[31mred�");
-    expect(terminalSafe("x‮y⁦z")).toBe("x�y�z");
+    expect(terminalSafe("\u001b[31mred\u009b")).toBe("\ufffd[31mred\ufffd");
+    expect(terminalSafe("x\u202ey\u2066z")).toBe("x\ufffdy\ufffdz");
   });
 });

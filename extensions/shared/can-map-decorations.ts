@@ -19,6 +19,9 @@ import { ReplaceStep } from "@tiptap/pm/transform";
  *    removed at the old position, not created at the new one.
  *  - **Heading insertion** (paste): new headings need new decorations that
  *    `map()` cannot create.
+ *  - **Whole-block deletion** (a node selection, e.g. on a heading): both
+ *    ends sit in the document itself, so they share a parent, yet a block
+ *    is gone; deleting a heading can merge two sections and resize both.
  *
  * Returns true only for single-step content-only edits where `map()` is
  * guaranteed to produce correct decoration boundaries.
@@ -36,6 +39,8 @@ export function canMapDecorations(tr: Transaction, oldDoc: PMNode): boolean {
     const $from = oldDoc.resolve(step.from);
     const $to = oldDoc.resolve(step.to);
     if (!$from.sameParent($to)) return false;
+    // A range between top-level blocks removes whole blocks.
+    if ($from.depth === 0) return false;
   }
 
   for (let i = 0; i < slice.content.childCount; i++) {

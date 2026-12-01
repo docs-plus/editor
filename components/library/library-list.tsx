@@ -192,6 +192,9 @@ export interface LibraryListProps {
   weekStart?: number;
 }
 
+/** The count is said once the filter settles, not per keystroke. */
+const COUNT_SETTLE_MS = 500;
+
 /** The list for `place`; its filter and selection reset with the place. */
 export function LibraryList(props: LibraryListProps) {
   return <PlaceList key={listPlaceKey(props.place)} {...props} />;
@@ -677,6 +680,24 @@ function PlaceList(props: LibraryListProps) {
   const groups = groupOptions(place);
   const filtering =
     filterText.trim() !== "" || filterTags.length > 0 || since !== "any";
+  const countText = filtering
+    ? `${result.shown} of ${result.total}`
+    : place.kind === "trash"
+      ? `${result.total} ${result.total === 1 ? "item" : "items"}`
+      : "";
+  const spokenText =
+    filtering && result.shown === 0 ? "No documents match." : countText;
+  const [spokenCount, setSpokenCount] = useState("");
+  // Opening a list says nothing (its title does); only changes are said.
+  const spokenBefore = useRef(spokenText);
+  useEffect(() => {
+    if (spokenText === spokenBefore.current) return;
+    const timer = setTimeout(() => {
+      spokenBefore.current = spokenText;
+      setSpokenCount(spokenText);
+    }, COUNT_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [spokenText]);
   const sortTags = [...snapshot.tags].sort((a, b) =>
     nameCollator.compare(a.name, b.name),
   );
@@ -731,12 +752,12 @@ function PlaceList(props: LibraryListProps) {
           {placeIcon(place)}
           <bdi dir="auto">{title}</bdi>
         </h1>
-        <span className="lib-list-count" aria-live="polite" dir="auto">
-          {filtering
-            ? `${result.shown} of ${result.total}`
-            : place.kind === "trash"
-              ? `${result.total} ${result.total === 1 ? "item" : "items"}`
-              : null}
+        <span className="lib-list-count" dir="auto">
+          {countText}
+        </span>
+        {/* Said once the filter settles, never per keystroke (§8). */}
+        <span className="sr-only" aria-live="polite">
+          {spokenCount}
         </span>
         {place.kind === "trash" ? (
           <Button
@@ -1084,6 +1105,13 @@ function PlaceList(props: LibraryListProps) {
             <EmptyState
               place={place}
               filtering={filtering}
+              filterText={filterText.trim()}
+              onClearFilter={() => {
+                setFilterText("");
+                setFilterTags([]);
+                setSince("any");
+                filterRef.current?.focus();
+              }}
               title={title}
               onCreate={() =>
                 actions.createDocument(
@@ -1135,12 +1163,17 @@ function PlaceList(props: LibraryListProps) {
 function EmptyState({
   place,
   filtering,
+  filterText,
+  onClearFilter,
   title,
   onCreate,
   onImport,
 }: {
   place: LibraryPlace;
   filtering: boolean;
+  /** The filter's words and operators, for "No documents match “…”." (§8). */
+  filterText: string;
+  onClearFilter: () => void;
   title: string;
   onCreate: () => void;
   /** Import… beside New Document (UX §5.2), where the host has files. */
@@ -1148,12 +1181,26 @@ function EmptyState({
 }) {
   if (filtering) {
     return (
-      <div className="lib-empty" role="status">
+      // Not a live region: the count beside the title says it, once settled.
+      <div className="lib-empty">
         <SearchIcon aria-hidden="true" />
-        <p className="lib-empty-title">No matches</p>
+        <p className="lib-empty-title">
+          {filterText ? (
+            <>
+              No documents match “<bdi dir="auto">{filterText}</bdi>”.
+            </>
+          ) : (
+            "No documents match."
+          )}
+        </p>
         <p className="lib-empty-text">
           The filter looks at titles, tags and folders, not inside documents.
         </p>
+        <div className="lib-empty-actions">
+          <Button variant="outline" onClick={onClearFilter}>
+            Clear Filter
+          </Button>
+        </div>
       </div>
     );
   }

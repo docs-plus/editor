@@ -8,6 +8,9 @@
  *   library, and a read-only preview of this document on the chosen day.
  *   "Restore This Version" joins it in P2.9b; the preview is a static
  *   render, never a second editor.
+ * - **Export with comments?** (comments §6.4, §11.10): Send a copy ›
+ *   TinyDocy document strips comments unless "Include comments (12)" is
+ *   ticked. Asked only when the document has threads.
  */
 import type { JSONContent } from "@tiptap/core";
 import { useEffect, useId, useRef, useState } from "react";
@@ -85,6 +88,63 @@ export function ImportProblemsDialog({
           )}
           <Button autoFocus onClick={onClose}>
             OK
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The checkbox's label (§11.10 "Send a copy"). */
+export function includeCommentsLabel(threads: number): string {
+  return `Include comments (${threads})`;
+}
+
+export function ExportCommentsDialog({
+  title,
+  threads,
+  onAnswer,
+}: {
+  title: string;
+  threads: number;
+  /** `true` with comments, `false` without, `null` cancelled. */
+  onAnswer: (include: boolean | null) => void;
+}) {
+  const [include, setInclude] = useState(false);
+  const boxId = useId();
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onAnswer(null);
+      }}
+    >
+      <DialogContent
+        className="lib-dialog"
+        showCloseButton={false}
+        data-testid="export-comments"
+      >
+        <DialogTitle>
+          <bdi dir="auto">Export “{title || "Untitled"}”</bdi>
+        </DialogTitle>
+        <DialogDescription>
+          A copy leaves out its comments unless you include them.
+        </DialogDescription>
+        <label htmlFor={boxId} className="dk-export-comments">
+          <input
+            id={boxId}
+            type="checkbox"
+            checked={include}
+            onChange={(event) => setInclude(event.target.checked)}
+          />
+          {includeCommentsLabel(threads)}
+        </label>
+        <DialogFooter className="lib-dialog-footer">
+          <Button variant="outline" onClick={() => onAnswer(null)}>
+            Cancel
+          </Button>
+          <Button autoFocus onClick={() => onAnswer(include)}>
+            Export…
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -31,6 +31,19 @@ export interface BubbleView {
   state: EditorState;
   readonly editable: boolean;
   hasFocus(): boolean;
+  /** The editor's DOM: a read-only one never has focus, only a selection. */
+  readonly dom?: Element;
+}
+
+/**
+ * A read-only editor (reading mode) can't take focus, so its "focus" is a
+ * document selection inside it (ProseMirror still tracks that selection).
+ */
+function hasSelectionIn(view: BubbleView): boolean {
+  if (!view.dom || typeof document === "undefined") return false;
+  const selection = document.getSelection();
+  const node = selection?.anchorNode;
+  return !!node && view.dom.contains(node);
 }
 
 const CODE_BLOCK = "codeBlock";
@@ -66,7 +79,8 @@ function insideOneLink(state: EditorState, from: number, to: number) {
  * Whether the bubble shows for this view. An empty selection exits before
  * anything else is read: that is every keystroke while typing.
  *
- * Hidden when read-only, suppressed (a keystroke or Esc dismissed it),
+ * Hidden when read-only (unless `commentOnly`: reading mode with comments,
+ * where 💬 shows alone), suppressed (a keystroke or Esc dismissed it),
  * unfocused (neither the editor nor the bubble), on a node selection, on a
  * range with no text or only whitespace, with either end in a code block
  * (code and Mermaid), or with both ends inside one hyperlink (its own
@@ -76,11 +90,24 @@ export function shouldShowBubble(
   view: BubbleView,
   root: HTMLElement,
   suppressed: boolean,
+  /**
+   * A read-only editor that still takes comments (reading mode): the
+   * comment-only bubble (spec §7.2, P5). Read lazily: only a non-empty
+   * selection in a read-only editor asks.
+   */
+  commentOnly: () => boolean = () => false,
 ): boolean {
   const { selection } = view.state;
   if (selection.empty) return false;
-  if (!view.editable || suppressed) return false;
-  if (!isFocusWithBubble(view, root)) return false;
+  if (suppressed) return false;
+  if (view.editable) {
+    if (!isFocusWithBubble(view, root)) return false;
+  } else if (
+    !commentOnly() ||
+    !(isFocusWithBubble(view, root) || hasSelectionIn(view))
+  ) {
+    return false;
+  }
   if (selection instanceof NodeSelection) return false;
   // Select all (⌘A) is an `AllSelection` (spec §7.2: it shows).
   if (

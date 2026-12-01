@@ -208,7 +208,7 @@ describe("POST /api/shares/:id/report", () => {
       );
       expect(response.status).toBe(202);
     }
-    expect(reportsForShare(db, shareId)).toHaveLength(LIMITS.reportsPerShare);
+    expect(reportsForShare(db, shareId)).toHaveLength(3);
     expect(metrics).toHaveLength(5);
   });
 

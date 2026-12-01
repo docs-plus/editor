@@ -1,17 +1,19 @@
 /**
- * Dev-only Playwright hooks for the comments typing case (comments design
- * §8, "Typing"; `tests/e2e/performance.spec.ts`). Comments are dark, so
- * nothing on the web mounts them; a test that set `window.__COMMENTS_PERF`
- * before boot gets them mounted here, and `window.__comments` to load the
- * controller and seed threads. Production builds never reach this module:
- * its only import is a dynamic one behind a `NODE_ENV` check.
+ * Dev-only Playwright hooks for comments (P4.10's e2e and the typing case
+ * of comments design §8). Comments are dark, so the web sandbox mounts
+ * none; a test that sets `window.__COMMENTS_TEST` before boot gets them
+ * mounted on the sandbox's editor (`document-editor.tsx`), and
+ * `window.__comments` to load the controller and seed threads. Production
+ * builds never reach this module: its only import is a dynamic one behind
+ * a `NODE_ENV` check.
  */
 import type { Editor } from "@tiptap/core";
 import type * as Y from "yjs";
 
 import { COMMENTS_DEPS } from "@/extensions/comments/comments-deps";
-import { mountComments } from "@/extensions/comments/comments-loader";
+import type { MountedComments } from "@/extensions/comments/comments-loader";
 import { type CommentRange, createAnchorPair } from "@/lib/comments/anchors";
+import { COMMENTS_ROOT } from "@/lib/comments/model";
 import { quoteOf } from "@/lib/comments/selection";
 import { createCommentStore } from "@/lib/comments/store";
 
@@ -51,19 +53,25 @@ function seedThreads(editor: Editor, doc: Y.Doc, count: number): number {
   return made;
 }
 
-/** Mounts comments on `editor` for a test; returns the unmount. */
-export function mountCommentsForTests(editor: Editor, doc: Y.Doc): () => void {
-  const mounted = mountComments(editor, {
-    doc,
-    lineage: "00000000-0000-4000-8000-000000000000",
-    canComment: () => true,
-  });
+/** Installs `window.__comments` for `mounted`; returns the uninstall. */
+export function installCommentsTestHooks(
+  editor: Editor,
+  doc: Y.Doc,
+  mounted: MountedComments,
+): () => void {
+  let localWrites = 0;
+  const comments = doc.getMap(COMMENTS_ROOT);
+  const countLocal = (_event: unknown, transaction: Y.Transaction) => {
+    if (transaction.local) localWrites++;
+  };
+  comments.observe(countLocal);
   window.__comments = {
     ready: async () => (await mounted.controller()) !== null,
     seed: (count) => seedThreads(editor, doc, count),
+    localCommentWrites: () => localWrites,
   };
   return () => {
-    mounted.unmount();
+    comments.unobserve(countLocal);
     delete window.__comments;
   };
 }

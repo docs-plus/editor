@@ -10,7 +10,9 @@ import * as Y from "yjs";
 
 import { StorageError } from "@/desktop/storage/engine/errors";
 import { IDLE_MS, type Library } from "@/desktop/storage/engine/library";
+import { TRASH_RETENTION_MS } from "@/desktop/storage/engine/library-index";
 import type { PutRemoteInput } from "@/desktop/storage/engine/remotes";
+import { FORMAT_VERSION } from "@/desktop/storage/engine/schema";
 import {
   MAX_AUTO_VERSIONS,
   MAX_LABELLED_VERSIONS,
@@ -93,14 +95,14 @@ function textOf(state: Uint8Array): string {
 }
 
 describe("format 3", () => {
-  test("a format-1 library migrates through 2 to 3 and keeps its content", () => {
+  test("a format-1 library migrates through 2 and 3 and keeps its content", () => {
     library.shutdown();
     const older = createTempDir();
     try {
       writeFormat1Library(older.dir, { docs: 3, folders: 1 });
       const migrated = openTestLibrary(older.dir, createTestHost(clock));
       expect(migrated.status).toMatchObject({
-        formatVersion: 3,
+        formatVersion: FORMAT_VERSION,
         readOnly: null,
       });
       expect(migrated.listRemotes()).toEqual([]);
@@ -128,7 +130,16 @@ describe("remotes", () => {
       modifiedAt: clock.now,
     });
     expect(JSON.stringify(library.getRemote(id))).not.toContain("secret");
-    expect(library.findRemote(SERVER, SHARE)).toBe(id);
+    expect(library.findRemote(SERVER, SHARE)).toEqual({
+      docId: id,
+      trashed: false,
+    });
+    library.trashDoc(id);
+    expect(library.findRemote(SERVER, SHARE)).toEqual({
+      docId: id,
+      trashed: true,
+    });
+    library.restoreDoc(id);
     expect(
       library.findRemote(SERVER, "1b0c5f0e-6a4b-4c1d-9e2f-3a4b5c6d7e8f"),
     ).toBeNull();
@@ -551,6 +562,36 @@ describe("remote secrets after the #276 review", () => {
     expect(
       codeOf(() => library.setRemoteSecret(viewer.id, "owner", sealed(1))),
     ).toBe("invalid_argument");
+  });
+});
+
+describe("the Trash purge never orphans a link (#323 review)", () => {
+  test("a document whose share only this device can stop stays in Trash; others go", async () => {
+    const shared = library.createDoc();
+    const plain = library.createDoc();
+    library.putRemote(sharedInput(shared.id));
+    library.trashDoc(shared.id);
+    library.trashDoc(plain.id);
+    clock.advance(TRASH_RETENTION_MS + IDLE_MS + 1000);
+    await library.runIdleJobs();
+    expect(library.trashList().items.map((item) => item.id)).toEqual([
+      shared.id,
+    ]);
+    expect(library.remoteSecrets(shared.id)?.owner).not.toBeNull();
+  });
+
+  test("a folder holding such a document stays too, and sharesInFolder finds it", async () => {
+    const folder = library.createFolder({ name: "Plans" });
+    const { id } = library.createDoc({ folderId: folder?.id ?? null });
+    library.putRemote(sharedInput(id));
+    expect(library.sharesInFolder(folder?.id ?? "")).toEqual([
+      { docId: id, owner: true, title: "" },
+    ]);
+    library.trashFolder(folder?.id ?? "");
+    clock.advance(TRASH_RETENTION_MS + IDLE_MS + 1000);
+    await library.runIdleJobs();
+    expect(library.getRemote(id)).not.toBeNull();
+    expect(library.sharesInFolder(folder?.id ?? "")).toHaveLength(1);
   });
 });
 

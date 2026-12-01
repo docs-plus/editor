@@ -1,7 +1,7 @@
 /**
  * The rows of a list view (details spec §6.3, UX §4.1): what a place lists,
  * the filter bar (metadata only, D24: titles, tags and folder names, never
- * the snippet), sort, and grouping by date or folder. One flat array with
+ * the snippet; the `tag:` and `in:` operators of search-linking §3.3), sort, and grouping by date or folder. One flat array with
  * group headers, so the list can window it. Pure, with the clock passed in.
  */
 import { folderPath, indexFolders } from "@/lib/library/folder-rules";
@@ -16,16 +16,12 @@ import type {
   TagEntry,
   TrashedItem,
 } from "@/lib/platform/document-index";
-import {
-  findTerm,
-  queryTerms,
-  sourceRanges,
-  type TermHit,
-} from "@/lib/search/match";
+import { findTerm, sourceRanges, type TermHit } from "@/lib/search/match";
 import {
   type NormalizedText,
   normalizeWithOffsets,
 } from "@/lib/search/normalize";
+import { compileQuery } from "@/lib/search/query";
 
 export type Range = [start: number, end: number];
 
@@ -335,7 +331,9 @@ function placeFolders(
 
 export function buildListRows(input: ListRowsInput): ListRowsResult {
   const { snapshot, place, prefs, filter, now } = input;
-  const terms = queryTerms(filter.text);
+  // `in:trash` means nothing here: the Trash is its own place.
+  const query = compileQuery(filter.text);
+  const { terms } = query;
   const folders = indexFolders(snapshot.folders);
   const pathCache = new Map<string | null, FolderEntry[]>();
   const pathOf = (id: string | null) => {
@@ -352,27 +350,6 @@ export function buildListRows(input: ListRowsInput): ListRowsResult {
       ? LIBRARY_LABEL
       : path.map((folder) => folder.name).join(PATH_SEPARATOR);
   };
-
-  if (place.kind === "trash") {
-    const rows: ListRow[] = [];
-    for (const item of [...snapshot.trash].sort(
-      (a, b) => b.trashedAt - a.trashedAt,
-    )) {
-      const label = item.kind === "doc" ? entryTitle(item) : item.name;
-      const labelRanges = matchName(label, terms);
-      if (!labelRanges) continue;
-      const from = item.kind === "doc" ? item.folderId : item.parentId;
-      rows.push({
-        kind: "trash",
-        key: `trash:${item.kind}:${item.id}`,
-        item,
-        label,
-        labelRanges,
-        location: pathLabel(from),
-      });
-    }
-    return { rows, total: snapshot.trash.length, shown: rows.length };
-  }
 
   const tagsById = new Map(snapshot.tags.map((tag) => [tag.id, tag]));
   const tagTextCache = new Map<string, string>();
@@ -396,8 +373,51 @@ export function buildListRows(input: ListRowsInput): ListRowsResult {
     return names;
   };
 
+  /** The `tag:` and `in:` operators (§3.3); the rest of the filter is apart. */
+  const accepts = (entry: {
+    readonly tagIds?: readonly string[];
+    readonly folderId?: string | null;
+  }) =>
+    !query.narrowed ||
+    query.accepts(
+      (entry.tagIds ?? []).map(tagText),
+      pathText(entry.folderId ?? null),
+    );
+
+  if (place.kind === "trash") {
+    const rows: ListRow[] = [];
+    const trashed = new Map(
+      (snapshot.trashed ?? []).map((entry) => [entry.id, entry]),
+    );
+    for (const item of [...snapshot.trash].sort(
+      (a, b) => b.trashedAt - a.trashedAt,
+    )) {
+      // A trashed folder has no tags or place to filter on.
+      if (
+        query.narrowed &&
+        (item.kind === "folder" || !accepts(trashed.get(item.id) ?? item))
+      ) {
+        continue;
+      }
+      const label = item.kind === "doc" ? entryTitle(item) : item.name;
+      const labelRanges = matchName(label, terms);
+      if (!labelRanges) continue;
+      const from = item.kind === "doc" ? item.folderId : item.parentId;
+      rows.push({
+        kind: "trash",
+        key: `trash:${item.kind}:${item.id}`,
+        item,
+        label,
+        labelRanges,
+        location: pathLabel(from),
+      });
+    }
+    return { rows, total: snapshot.trash.length, shown: rows.length };
+  }
+
   const docs = placeDocs(snapshot, place);
-  const narrowed = filter.tagIds.length > 0 || filter.since != null;
+  const narrowed =
+    filter.tagIds.length > 0 || filter.since != null || query.narrowed;
   const folderRows: ListRow[] = [];
   if (!narrowed) {
     const sign = prefs.sort === "title" && prefs.descending ? -1 : 1;
@@ -432,6 +452,7 @@ export function buildListRows(input: ListRowsInput): ListRowsResult {
     ) {
       continue;
     }
+    if (!accepts(entry)) continue;
     const match = matchDoc(entry, terms, tagText, pathText);
     if (match) matched.push({ entry, match });
   }

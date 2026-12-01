@@ -25,6 +25,15 @@
  * - `TINYDOCY_UPDATE_TEST_PUBLISHER` / `TINYDOCY_UPDATE_TEST_MAC_TEAM_ID`:
  *   a Windows publisher or an Apple Team ID, so a spec runs as a signed
  *   Windows or macOS build (in-app mode).
+ * - `TINYDOCY_ONBOARDING=off`: no Playground and no welcome sheet (OB1),
+ *   so specs about other things start in an empty library as before.
+ * - `TINYDOCY_TEST_SECRETS=1`: share secrets sealed by {@link testSafeStorage}
+ *   instead of `safeStorage`, whose first use on an unsigned macOS build
+ *   asks for Keychain access (a dialog a hidden run can't answer).
+ * - `TINYDOCY_NOTES_VERSIONS_TEST`: a JSON list of versions to treat as
+ *   having bundled notes, for the What's New pill (OB3).
+ * - `TINYDOCY_SHARE_LINK_HOST`: the link host paired with a local sync
+ *   server, so sharing can run against it (`share-endpoint.ts`).
  */
 declare const __TINYDOCY_TEST_HOOKS__: boolean | undefined;
 
@@ -41,6 +50,10 @@ export type TestHooks = {
   updateManualOnly: boolean;
   updateTestPublisher: string | undefined;
   updateTestMacTeamId: string | undefined;
+  onboardingOff: boolean;
+  testSecrets: boolean;
+  notesVersions: string[] | undefined;
+  shareLinkHost: string | undefined;
 };
 
 export const testHooks: TestHooks | null =
@@ -64,6 +77,29 @@ export const testHooks: TestHooks | null =
           process.env.TINYDOCY_UPDATE_TEST_PUBLISHER || undefined,
         updateTestMacTeamId:
           process.env.TINYDOCY_UPDATE_TEST_MAC_TEAM_ID || undefined,
+        onboardingOff: process.env.TINYDOCY_ONBOARDING === "off",
+        notesVersions: process.env.TINYDOCY_NOTES_VERSIONS_TEST
+          ? (JSON.parse(process.env.TINYDOCY_NOTES_VERSIONS_TEST) as string[])
+          : undefined,
+        testSecrets: process.env.TINYDOCY_TEST_SECRETS === "1",
+        shareLinkHost: process.env.TINYDOCY_SHARE_LINK_HOST || undefined,
+      }
+    : null;
+
+/**
+ * Test builds only: a reversible stand-in for `safeStorage` (not
+ * encryption). Folds to `null` in the release flavor, like {@link testHooks}.
+ */
+export const testSafeStorage =
+  typeof __TINYDOCY_TEST_HOOKS__ === "undefined" || __TINYDOCY_TEST_HOOKS__
+    ? {
+        isEncryptionAvailable: () => true,
+        encryptString: (plain: string) =>
+          Buffer.from(`test-sealed:${[...plain].reverse().join("")}`),
+        decryptString: (sealed: Buffer) =>
+          [...sealed.toString().slice("test-sealed:".length)]
+            .reverse()
+            .join(""),
       }
     : null;
 

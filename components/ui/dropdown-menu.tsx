@@ -1,8 +1,16 @@
 "use client";
 
+import { useDirection } from "@base-ui/react/direction-provider";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { CheckIcon, ChevronRightIcon } from "lucide-react";
 import type * as React from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -31,6 +39,9 @@ function DropdownMenuContent({
     | "collisionAvoidance"
     | "anchor"
   >) {
+  // The menu's direction (its root sets it from the trigger), so a menu
+  // opened from a right-to-left block reads right to left in any page.
+  const direction = useDirection();
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner
@@ -44,6 +55,7 @@ function DropdownMenuContent({
       >
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"
+          dir={direction}
           className={cn(
             "z-50 max-h-(--available-height) w-(--anchor-width) min-w-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 outline-none data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:overflow-hidden data-closed:fade-out-0 data-closed:zoom-out-95",
             className,
@@ -102,8 +114,38 @@ function DropdownMenuItem({
   );
 }
 
+/** The physical side a submenu opened on: its trigger's chevron points there. */
+type SubmenuSide = "left" | "right";
+
+const SubmenuSideContext = createContext<{
+  side: SubmenuSide | null;
+  setSide: (side: SubmenuSide | null) => void;
+} | null>(null);
+
+/**
+ * Base UI's resolved side (`data-side`) in physical terms. Logical sides
+ * follow Base UI's direction (its provider, not the document's `dir`), as
+ * its positioning does.
+ */
+function physicalSide(
+  side: string | undefined,
+  direction: "ltr" | "rtl",
+): SubmenuSide | null {
+  if (side === "left" || side === "right") return side;
+  if (side === "inline-end") return direction === "rtl" ? "left" : "right";
+  if (side === "inline-start") return direction === "rtl" ? "right" : "left";
+  return null;
+}
+
 function DropdownMenuSub({ ...props }: MenuPrimitive.SubmenuRoot.Props) {
-  return <MenuPrimitive.SubmenuRoot data-slot="dropdown-menu-sub" {...props} />;
+  const [side, setSide] = useState<SubmenuSide | null>(null);
+  // One value per side, so the submenu's items don't re-render with the row.
+  const value = useMemo(() => ({ side, setSide }), [side]);
+  return (
+    <SubmenuSideContext.Provider value={value}>
+      <MenuPrimitive.SubmenuRoot data-slot="dropdown-menu-sub" {...props} />
+    </SubmenuSideContext.Provider>
+  );
 }
 
 function DropdownMenuSubTrigger({
@@ -114,6 +156,12 @@ function DropdownMenuSubTrigger({
 }: MenuPrimitive.SubmenuTrigger.Props & {
   inset?: boolean;
 }) {
+  const direction = useDirection();
+  // Closed, it points where the submenu opens by default (inline end);
+  // open, where Floating UI put it, flipped near the window edge (§17).
+  const side =
+    useContext(SubmenuSideContext)?.side ??
+    physicalSide("inline-end", direction);
   return (
     <MenuPrimitive.SubmenuTrigger
       data-slot="dropdown-menu-sub-trigger"
@@ -125,7 +173,10 @@ function DropdownMenuSubTrigger({
       {...props}
     >
       {children}
-      <ChevronRightIcon className="ms-auto rtl:rotate-180" />
+      <ChevronRightIcon
+        data-submenu-side={side}
+        className={cn("ms-auto", side === "left" && "rotate-180")}
+      />
     </MenuPrimitive.SubmenuTrigger>
   );
 }
@@ -138,8 +189,30 @@ function DropdownMenuSubContent({
   className,
   ...props
 }: React.ComponentProps<typeof DropdownMenuContent>) {
+  const setSide = useContext(SubmenuSideContext)?.setSide;
+  const direction = useDirection();
+  // Follows the popup's resolved side while it is open (it may flip later,
+  // on scroll or resize), and forgets it on close.
+  const watchSide = useCallback(
+    (popup: HTMLElement | null) => {
+      if (!popup || !setSide) return;
+      const read = () => setSide(physicalSide(popup.dataset.side, direction));
+      read();
+      const observer = new MutationObserver(read);
+      observer.observe(popup, {
+        attributes: true,
+        attributeFilter: ["data-side"],
+      });
+      return () => {
+        observer.disconnect();
+        setSide(null);
+      };
+    },
+    [setSide, direction],
+  );
   return (
     <DropdownMenuContent
+      ref={watchSide}
       data-slot="dropdown-menu-sub-content"
       className={cn(
         "w-auto min-w-[96px] rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10 duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",

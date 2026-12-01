@@ -33,8 +33,21 @@ export interface DesktopFiles {
   listDays(): Promise<string[]>;
   readDay(date: string, docId: string): Promise<Uint8Array>;
   exportFile(request: ExportRequest): Promise<ExportResult>;
+  /**
+   * Send a Copy › Share… (macOS): the document as a web page, `asset:`
+   * refs kept. `shown` is false when there is no Share menu here.
+   */
+  shareFile(request: CallArgs<"share.file">): Promise<CallResult<"share.file">>;
   /** Show in Finder: the library folder, or an export by its token. */
   reveal(target: { library: true } | { token: string }): Promise<boolean>;
+  /**
+   * Show in Finder for a document (UX §5.6): its readable backup file,
+   * made first when it has none yet. `no_file`: main showed the "no backup
+   * file yet" sheet; `gone`: no such document.
+   */
+  revealBackup?(
+    docId: string,
+  ): Promise<"shown" | "no_file" | "failed" | "gone">;
   /** Import jobs from files opened with the app (Open With, argv); taken once. */
   takeOffered(): Promise<ImportJob[]>;
   /** Main has new offered jobs. */

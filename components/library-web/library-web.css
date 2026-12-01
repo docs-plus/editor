@@ -1,0 +1,861 @@
+/*
+ * The web library page (W4): the shell frame, the basic list and the
+ * library-wide states. Plain CSS on the shadcn tokens, imported only by the
+ * library route, so the sandbox's CSS is unchanged. Logical properties, so
+ * a right-to-left interface mirrors.
+ */
+
+.lw-surface {
+  height: 100dvh;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.lw-shell {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+}
+
+/* The files sidebar column; an overlay below 720 px (UX §4.5). */
+.lw-side {
+  display: flex;
+  flex: 0 0 auto;
+  width: 260px;
+  min-height: 0;
+}
+
+.lw-side > .lib-sidebar {
+  flex: 1;
+}
+
+.lw-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 39;
+  background: rgb(0 0 0 / 0.35);
+}
+
+.lw-side[data-overlay] {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  z-index: 40;
+  width: min(300px, 85vw);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 0.25);
+}
+
+/* The skeleton's frame (server-rendered, before LibraryRoot). */
+.lw-sidebar {
+  display: flex;
+  flex: 0 0 260px;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 16px 12px;
+  background: var(--sidebar);
+  color: var(--sidebar-foreground);
+  border-inline-end: 1px solid var(--sidebar-border);
+  font-size: 13px;
+}
+
+.lw-sidebar-head {
+  display: grid;
+  gap: 2px;
+  padding: 4px 8px 6px;
+}
+
+.lw-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.lw-heading svg {
+  width: 12px;
+  height: 12px;
+}
+
+.lw-muted {
+  margin: 0;
+  color: color-mix(in oklab, var(--muted-foreground) 78%, var(--foreground));
+  font-size: 12px;
+}
+
+/* "Public sandbox ↗" in the sidebar footer (§5.1), under Trash. */
+.lw-side .lib-foot {
+  flex-wrap: wrap;
+}
+
+.lw-sandbox {
+  flex: 1 0 100%;
+  display: grid;
+  gap: 2px;
+  margin-block-start: 6px;
+  padding: 8px;
+  border-block-start: 1px solid var(--sidebar-border);
+  border-radius: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.lw-sandbox:hover {
+  background: var(--sidebar-accent);
+}
+
+.lw-sandbox:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+/* The header row: sidebar toggle, title and the This browser chip. */
+.lw-bar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 12px;
+  border-block-end: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.lw-bar-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lw-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.lw-toggle:hover {
+  background: var(--accent);
+}
+
+.lw-toggle svg {
+  width: 16px;
+  height: 16px;
+}
+
+.lw-chip {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.lw-chip:hover {
+  background: var(--accent);
+}
+
+.lw-chip:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.lw-chip svg {
+  width: 14px;
+  height: 14px;
+}
+
+.lw-chip-caret {
+  opacity: 0.6;
+}
+
+.lw-chip-popover {
+  max-width: 20rem;
+  line-height: 1.45;
+}
+
+.lw-chip-popover p {
+  margin: 0;
+}
+
+.lw-chip-heading {
+  font-weight: 600;
+}
+
+.lw-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+.lw-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.lw-main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.lw-message,
+.lw-empty,
+.lw-first-run {
+  max-width: 34rem;
+  margin: 15vh auto 0;
+  padding-inline: 16px;
+  line-height: 1.5;
+}
+
+.lw-first-run h1 {
+  margin: 0 0 12px;
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.lw-first-run p {
+  margin: 0 0 12px;
+}
+
+.lw-first-run a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.lw-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 16px;
+}
+
+.lw-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  max-width: 34rem;
+  margin: 15vh auto 0;
+  padding-inline: 16px;
+  line-height: 1.5;
+}
+
+.lw-problem p {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+
+.lw-problem-banner {
+  max-width: none;
+  margin: 8px 12px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--muted);
+  font-size: 13px;
+}
+
+.lw-problem[role="alert"] {
+  border-color: var(--destructive);
+}
+
+.lw-banner-slot:not(:empty) {
+  padding: 8px 12px 0;
+}
+
+.lw-doc {
+  display: contents;
+}
+
+@media (max-width: 719px) {
+  .lw-sidebar {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .lw-problem-banner,
+  .lw-chip {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* W6: the storage card in the This browser popover, and its delete link. */
+.lw-storage-card {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.lw-storage-card p {
+  margin: 0;
+}
+
+.lw-link-danger {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--destructive);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.lw-link-danger:focus-visible {
+  outline: 2px solid var(--focus-ring, currentColor);
+  outline-offset: 2px;
+}
+
+/* W7: the reminder pill (sidebar footer) and the export pill. */
+.lw-reminder-pill {
+  margin: 0 0.5rem 0.5rem;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 0.8125rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.lw-reminder-pill:focus-visible {
+  outline: 2px solid var(--focus-ring, currentColor);
+  outline-offset: 2px;
+}
+
+.lw-reminder-card {
+  padding-block-end: 0.75rem;
+  margin-block-end: 0.75rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.lw-export-pill {
+  position: fixed;
+  inset-block-end: 1rem;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  z-index: 40;
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  max-inline-size: calc(100vw - 2rem);
+  padding: 0.5rem 0.5rem 0.5rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+}
+
+/* W6: the chip's ⚠ while saving fails (it has a text label for readers). */
+.lw-chip-warning {
+  display: inline-flex;
+  color: var(--destructive);
+}
+
+/* W8: the backup folder row in the storage card (Chromium only). */
+.lw-folder {
+  display: grid;
+  gap: 0.5rem;
+  padding-block-start: 0.5rem;
+  border-block-start: 1px solid var(--border);
+}
+
+.lw-folder p {
+  margin: 0;
+}
+/* =====================
+     PHONES (phones and tablets §4.2, §4.5, §4.7, §5.2, §5.3, M21): the
+     header, the home list, 48 px rows with a 44 px ⋯, the drawer and the
+     New button. Only the phone shell renders `lwp-*`.
+     ===================== */
+.lwp-bar {
+  gap: 4px;
+  min-height: calc(52px + var(--safe-area-top));
+  padding-block: var(--safe-area-top) 0;
+  padding-inline: calc(4px + var(--safe-area-left))
+    calc(4px + var(--safe-area-right));
+  font-size: 16px;
+}
+
+.lwp-title {
+  margin: 0;
+  padding-inline: 4px;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.lwp-title-button {
+  min-height: 44px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 17px;
+  font-weight: 600;
+  text-align: start;
+}
+
+.lwp-icon {
+  position: relative;
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+}
+
+.lwp-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.lwp-icon:active,
+.lwp-title-button:active,
+.lwp-open:active {
+  background: var(--accent);
+}
+
+.lwp-icon:focus-visible,
+.lwp-title-button:focus-visible,
+.lwp-open:focus-visible,
+.lwp-fab:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.lwp-warning-dot {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 10px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--destructive);
+}
+
+.lwp-home {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  /* Room under the last row for the New button. */
+  padding-block: 8px calc(96px + var(--safe-area-bottom));
+  padding-inline: var(--safe-area-left) var(--safe-area-right);
+}
+
+.lwp-home > .lw-reminder-pill {
+  align-self: flex-start;
+  min-height: 44px;
+  margin: 4px 16px 0;
+  padding-inline: 16px;
+}
+
+.lwp-section-title {
+  margin: 12px 16px 4px;
+  color: color-mix(in oklab, var(--muted-foreground) 78%, var(--foreground));
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.lwp-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lwp-place {
+  padding-block: 4px calc(24px + var(--safe-area-bottom));
+  padding-inline: var(--safe-area-left) var(--safe-area-right);
+}
+
+/* §5.2: a long press on a row neither selects nor calls out. */
+.lwp-row {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding-inline-end: 4px;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.lwp-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 48px;
+  padding-inline: 16px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  text-align: start;
+  touch-action: manipulation;
+}
+
+.lwp-open > svg {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  color: color-mix(in oklab, var(--muted-foreground) 78%, var(--foreground));
+}
+
+.lwp-static {
+  cursor: default;
+}
+
+.lwp-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lwp-meta {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  color: color-mix(in oklab, var(--muted-foreground) 78%, var(--foreground));
+  font-size: 13px;
+}
+
+.lwp-meta svg {
+  width: 16px;
+  height: 16px;
+}
+
+.lwp-empty {
+  margin: 15vh auto 0;
+  padding-inline: 16px;
+  color: color-mix(in oklab, var(--muted-foreground) 78%, var(--foreground));
+  text-align: center;
+}
+
+/* [ + New ]: 56 px, above the home indicator, never over the editor. */
+.lwp-fab {
+  position: fixed;
+  inset-block-end: calc(16px + var(--safe-area-bottom));
+  inset-inline-end: calc(16px + var(--safe-area-right));
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 56px;
+  padding-inline: 20px 24px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.2);
+}
+
+.lwp-fab svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* The drawer (§4.5): 85% wide up to 320 px, clear of a landscape notch. */
+.lw-shell[data-phone] .lw-side[data-overlay] {
+  width: min(320px, 85vw);
+  padding-inline-start: var(--safe-area-left);
+  background: var(--sidebar);
+}
+
+.lw-shell[data-phone] .lw-side .lib-sidebar {
+  padding-block: var(--safe-area-top) var(--safe-area-bottom);
+  font-size: 15px;
+}
+
+.lwp-drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+/* 44 px targets in the sidebar on a touch screen, docked (tablets) or a
+   drawer (§5.3). A mouse keeps the compact rows. */
+@media (pointer: coarse) {
+  .lw-side :is(.lib-item, .lib-item-sub, .lib-row, .lib-search, .lw-sandbox) {
+    min-height: 44px;
+  }
+  .lw-side .lib-head button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* The sheet bodies (rename, storage). */
+.lwp-sheet-body {
+  display: grid;
+  gap: 12px;
+  padding: 8px 16px 16px;
+  overflow-y: auto;
+}
+
+.lwp-sheet-body.lw-chip-popover {
+  max-width: none;
+}
+
+.lwp-field {
+  height: 44px;
+  padding-inline: 12px;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 16px;
+}
+
+.lwp-field:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.lwp-sheet-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.lwp-sheet-actions button,
+.lwp-storage button {
+  min-height: 44px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lwp-icon,
+  .lwp-open {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .lwp-fab {
+    border: 1px solid ButtonText;
+  }
+}
+
+/* The drawer's footer on a phone: Trash, Storage, then the sandbox. */
+.lw-shell[data-phone] .lib-foot .lib-item {
+  flex: 1 0 100%;
+}
+
+/* Tablets on touch (§4.1, §5.3): the header's toggle and chip at 44 px. */
+@media (pointer: coarse) {
+  .lw-toggle {
+    width: 44px;
+    height: 44px;
+  }
+  .lw-chip {
+    height: 44px;
+  }
+}
+
+/* =====================
+     STORAGE AND INSTALL ON PHONES (phones and tablets §3.2, §3.3, §7,
+     M23): the iOS first-run choice card, the install steps, the Android
+     Install row and the in-app browser banner.
+     ===================== */
+.lwp-choice {
+  display: grid;
+  gap: 8px;
+  margin-block: 16px 4px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--muted);
+}
+
+.lwp-choice h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.lwp-choice p {
+  margin: 0;
+}
+
+.lwp-choice .lw-actions {
+  margin-block: 4px 0;
+}
+
+.lwp-choice button,
+.lwp-install button,
+.lwp-install-row button,
+.lwp-inapp button,
+.lw-first-run .lw-actions > * {
+  min-height: 44px;
+}
+
+.lwp-install-first {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--muted);
+}
+
+.lwp-install-first p,
+.lwp-install p {
+  margin: 0;
+}
+
+.lwp-steps {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  list-style: decimal;
+  padding-inline-start: 1.5em;
+  line-height: 1.5;
+}
+
+.lwp-steps svg {
+  display: inline;
+  width: 18px;
+  height: 18px;
+  vertical-align: -3px;
+}
+
+.lwp-install-row {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.lwp-install-row p {
+  margin: 0;
+}
+
+.lwp-install-row button {
+  justify-self: start;
+}
+
+.lwp-inapp {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.lwp-inapp p {
+  flex: 1 1 auto;
+}
+
+@media (max-width: 479px) {
+  .lwp-inapp {
+    flex-wrap: wrap;
+  }
+}
+
+/* The first run sits near the top on a phone, under the header. */
+.lw-shell[data-phone] .lw-first-run {
+  margin-block-start: 24px;
+}
+
+/* ==============
+
+     SEND A COPY ON PHONES (phones and tablets §3.5, §7, M24): one row per
+     kind, its state line and its 44 px actions.
+     ===================== */
+.lwp-send-note {
+  margin: 0;
+}
+
+.lwp-send-row {
+  display: grid;
+  gap: 6px;
+  padding-block: 12px;
+  border-block-start: 1px solid var(--border);
+}
+
+.lwp-send-row h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.lwp-send-row p {
+  margin: 0;
+}
+
+.lwp-send-row p[role="alert"] {
+  color: var(--destructive);
+}
+
+.lwp-send-row .lw-actions {
+  margin: 0;
+}
+
+.lwp-send-row button {
+  min-height: 44px;
+}
+
+/* The export pill on a phone: full width, above the New button (§4.2). */
+.lw-shell[data-phone] .lw-export-pill {
+  inset-inline: calc(16px + var(--safe-area-left))
+    calc(16px + var(--safe-area-right));
+  inset-block-end: calc(88px + var(--safe-area-bottom));
+  translate: none;
+  justify-content: space-between;
+  max-inline-size: none;
+  border-radius: 16px;
+}
+
+.lw-shell[data-phone] .lw-export-pill button {
+  min-height: 44px;
+}
+
+/* Arrows point the way the reading goes: mirrored right to left, as the
+   tree's chevrons are (`library.css`). */
+[dir="rtl"] .lwp-flip {
+  transform: scaleX(-1);
+}

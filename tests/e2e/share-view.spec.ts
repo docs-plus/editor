@@ -414,6 +414,32 @@ test("Report sends the reason to the share server, never the secret, and opens n
   await opened.context.close();
 });
 
+test("if the Report form's chunk can't load, the live view stays and the email link appears", async ({
+  browser,
+}) => {
+  const share = await createShare();
+  const reader = await open(browser, `/s/${share.id}#e=${share.e}`);
+  await continueInBrowser(reader);
+  const { page } = reader;
+  // Offline, or a deploy replaced the chunks: every new script fails.
+  await page.route("**/_next/static/**/*.js", (route) => route.abort());
+  await page.getByRole("button", { name: "Report" }).click();
+  await expect(
+    page.getByRole("link", { name: "Email a report" }),
+  ).toBeVisible();
+  // Focus moves from the button that vanished to the link that replaced it.
+  await expect(
+    page.getByRole("link", { name: "Email a report" }),
+  ).toBeFocused();
+  // Still the same live document: no error page, editing still on.
+  await expect(page.locator(".tiptap")).toBeVisible();
+  await expect(page.locator(".tiptap")).toHaveAttribute(
+    "contenteditable",
+    "true",
+  );
+  await reader.context.close();
+});
+
 test("a takedown from share-admin reaches a reader within seconds", async ({
   browser,
 }) => {

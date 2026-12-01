@@ -1,0 +1,220 @@
+/**
+ * Library route bundle fence (web library §7.3, W4): the lazy `LibraryRoot`
+ * chunk group (`components/library-web`, the web adapters, the lease and
+ * everything only the library loads) may not grow past
+ * `LIBRARY_CHUNK_BASELINE_BYTES` plus the ledger, gzipped. The editor's own
+ * group is fenced by `check-editor-chunk-size.ts`; this one never counts it.
+ *
+ * As with the editor fence, the budget is a tripwire, not a gate on
+ * features (AGENTS.md): a PR that grows the group measures it with clean
+ * builds, adds a ledger line below and raises `LIBRARY_CHUNK_LEDGER_BYTES`
+ * by the same amount. Keep lazy what is cheap to keep lazy (the spec names
+ * `fflate`, import, tag dialogs, Settings › Storage and the backup folder).
+ *
+ * Usage: `NEXT_PUBLIC_LIBRARY=1 LIBRARY_ALLOW_SHARED_ORIGIN=1 bun run build`,
+ * then `NEXT_PUBLIC_LIBRARY=1 bun scripts/check-library-chunk-size.ts
+ * [--dir .next]`. Exits 1 when over budget, or when the flag says the
+ * library is in the build and its chunk isn't. A flag-off build (CI's,
+ * production's) carries no library: the check says so and passes.
+ */
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+/**
+ * Gzipped bytes of the `LibraryRoot` group when W4 set the fence (5 files:
+ * the root, the lease session and banner, the basic list, its CSS; clean
+ * build on f3f33b1 plus W3 and W4).
+ */
+export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
+/**
+ * Growth allowed since W4, one measured line per PR (gz):
+ * - W5 library UI: +75,599 B. The shared `components/library` UI on the
+ *   web adapters (files sidebar and tree, lists with sort, group and
+ *   filter, drag and drop, Quick Open, Move to…, the tag dialogs and item
+ *   menus, as desktop loads them), `IdbDocumentIndex`, the This browser
+ *   chip; clean builds with the library on 21,144 → 96,743 B. Follow-up: lazy-load Move to…
+ *   and the tag dialogs (shared with desktop).
+ * - W11 wiring: +4,377 B. `IdbBlobStore` and the reference recount
+ *   (`withPendingRefs`, `recountStoredStates`), which run at every open;
+ *   the editor's images host loads lazily with the editor's media kit, so
+ *   the sidebar never waits for editor code (clean builds with the library
+ *   on: 96,743 → 101,120 B, the images host's
+ *   retry and reload prompt included).
+ * - W9 Copy to My documents: +1,382 B. The receive handshake, its shape
+ *   and origin checks, and the consent dialog; the import converter
+ *   loads when a copy arrives (clean builds with the library on: 96,743
+ *   → 98,125 B).
+ * - W5 after its line (feat/w5-library-ui at 4002f68, its review
+ *   fixes): +18 B, measured 96,743 → 96,761 B; recorded by W6, which
+ *   found it (T14 to confirm).
+ * - W6 storage UI: +1,349 B. The storage-health hook (saving failures,
+ *   the eviction marker, the estimate), `library_deleted` handling and
+ *   its banner copy, and the lazy loaders of the storage card, the
+ *   banners and the Delete my library dialog, whose own chunks load only
+ *   when shown; clean builds with the library on 96,761 → 98,110 B
+ *   against feat/w5-library-ui at 4002f68 (which itself measured
+ *   96,761 B, 18 B over W5's line).
+ * - W7 library stack merged (#260, #236, #255, #264, #270, #278): +36 B
+ *   with no UI of its own; clean builds with the library on 98,110 →
+ *   98,146 B.
+ * - W7 backup UI: +2,174 B. The Export all controller and its progress
+ *   pill, the reminder hook and pill, the first-run nudge and their CSS;
+ *   the export run, the zip writer, `fflate`, the reminder rules and the
+ *   card's copy load when used; clean builds with the library on
+ *   98,146 → 100,320 B.
+ * - W7 import UI: +419 B. Import… in the first run, Library removed and
+ *   the storage card, drop on the library, and the lazy loader of the
+ *   import dialog (the import, the converter worker, the zip reader and
+ *   Restore this version load when it opens); clean builds with the
+ *   library on 100,320 → 100,739 B.
+ * - W8 backup folder: +918 B. The folder hook (`backup-folder-ui.tsx`:
+ *   mirror on open, every 5 minutes and when hidden; Back up to a folder…
+ *   and Reconnect, which start the picker or `requestPermission` in the
+ *   click), the storage card's folder row and its CSS; the folder rules
+ *   and the mirror (`backup-folder.ts`, 5.4 KB gz with the Export all
+ *   helpers it shares) load only where `showDirectoryPicker` exists;
+ *   clean builds with the library on 100,686 → 101,604 B (the last 29 B:
+ *   the reminder re-reads only when the folder's health changes).
+ * - Batch D as integrated (`integrate/wave3-d` at afaae84): +627 B over
+ *   the lines above with no line of its own, found by M21's clean build
+ *   with the library on (106,498 B budget, 107,125 B measured); recorded
+ *   here so the fence holds, the batch's owners to confirm.
+ * - M21 the library on phones and tablets: +5,585 B. The phone shell
+ *   (`phone-shell.tsx`: header, home list, rows, New, the rename and
+ *   storage sheets, the drawer head), `LibrarySurface` (the shared
+ *   dialogs as sheets), the layout band and docking rule, their CSS;
+ *   clean builds with the library on 107,125 → 112,710 B. Follow-up:
+ *   load the phone shell only on phones (desktop widths never use it).
+ * - M23 storage and install on phones: +2,635 B. The phone platform and
+ *   in-app browser checks and copy (`phone-storage.ts`), the iOS
+ *   first-run card, the install steps, the Android Install row and
+ *   `persist()` after `appinstalled`, the in-app banner, the iOS card's
+ *   `meta` flag and their CSS; clean builds with the library on
+ *   112,710 → 115,345 B. The manifest is a route, not in the chunk.
+ * - M24 export, import and the share sheet on phones: +818 B, with T30's
+ *   #348, #352 and #362 merged in. The Send a copy sheet's lazy loader,
+ *   the share and Export all copy (`phone-share.ts`) and folder import's
+ *   phone note; the sheet, the exporters and the print path load when
+ *   used. Clean builds with the library on 115,345 → 116,163 B; T30's
+ *   stack alone measured +111 B over batch D (107,125 → 107,236 B at
+ *   290d9ac), so if #362 records its own line this one drops by 111 B.
+ * - integrate/wave4-e reconciliation: +2,625 B. Clean builds with the
+ *   library on: `main` at b070217 measures 107,125 B (the batch D line
+ *   above) and the merged batch 119,706 B, +12,581 B. Batch E's lines
+ *   (W8 918, M21 5,585, M23 2,635, M24 818) sum to 9,956 B, each measured
+ *   on its own stack; the rest is batch E's PRs that recorded no library
+ *   line (SR1's operators and chips in Quick Open, the comments and
+ *   presence work on phones, web Settings) and chunk boundaries the
+ *   stacks counted apart. W8's "W7 after its line" (+366 B) is dropped:
+ *   batch D's measured 627 B above already holds it. So the ledger takes
+ *   85,354 + 627 + 9,956 + 2,625 = 98,562 B (budget = the measurement).
+ */
+export const LIBRARY_CHUNK_LEDGER_BYTES = 98_562;
+
+export const LIBRARY_CHUNK_BUDGET_BYTES =
+  LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
+
+/** Only `library-root.tsx` renders this string (the sandbox link). */
+const LIBRARY_MARKER = "Everyone can see and edit these";
+const LOADER_ARRAY = /Promise\.all\(\[([^\]]*)\]/g;
+const CHUNK_PATH = /"(static\/chunks\/[^"]+)"/g;
+
+export interface LibraryChunkReport {
+  files: string[];
+  gzipBytes: number;
+}
+
+const gzipSize = (path: string) =>
+  Bun.gzipSync(new Uint8Array(readFileSync(path))).byteLength;
+
+/** Measures the `LibraryRoot` chunk group of a `next build` output. */
+export function measureLibraryChunk(nextDir: string): LibraryChunkReport {
+  const chunksDir = join(nextDir, "static", "chunks");
+  const scripts = readdirSync(chunksDir).filter((name) => name.endsWith(".js"));
+  const sources = new Map(
+    scripts.map((name) => [name, readFileSync(join(chunksDir, name), "utf8")]),
+  );
+  const root = scripts.find((name) =>
+    sources.get(name)?.includes(LIBRARY_MARKER),
+  );
+  if (!root) throw new Error(`No chunk contains "${LIBRARY_MARKER}".`);
+
+  const rootPath = `static/chunks/${root}`;
+  let group = [rootPath];
+  for (const source of sources.values()) {
+    for (const [, list] of source.matchAll(LOADER_ARRAY)) {
+      const paths = [...list.matchAll(CHUNK_PATH)].map((match) => match[1]);
+      if (paths.includes(rootPath) && paths.length > group.length)
+        group = paths;
+    }
+  }
+  const gzipBytes = group.reduce(
+    (total, path) => total + gzipSize(join(nextDir, path)),
+    0,
+  );
+  return { files: group, gzipBytes };
+}
+
+/**
+ * Strings only the library ships (the root, the This browser chip and the
+ * sandbox's Public chip): a flag-off build must contain none of them.
+ */
+export const LIBRARY_ONLY_STRINGS = [
+  LIBRARY_MARKER,
+  "Everyone who visits",
+  "Stored only in this browser",
+  "tinydocy-receive",
+] as const;
+
+/** Every library-only string found under `.next/static`, with its file. */
+export function libraryLeaks(nextDir: string): string[] {
+  const root = join(nextDir, "static");
+  const leaks: string[] = [];
+  const files = readdirSync(root, { recursive: true, encoding: "utf8" });
+  for (const file of files) {
+    if (!/\.(js|css|html)$/.test(file)) continue;
+    const source = readFileSync(join(root, file), "utf8");
+    for (const text of LIBRARY_ONLY_STRINGS) {
+      if (source.includes(text)) leaks.push(`${file}: "${text}"`);
+    }
+  }
+  return leaks;
+}
+
+function main() {
+  const dirFlag = process.argv.indexOf("--dir");
+  const nextDir = dirFlag === -1 ? ".next" : process.argv[dirFlag + 1];
+  // A build with the library off ships none of it (production today);
+  // the fence then has nothing to measure. Build with NEXT_PUBLIC_LIBRARY=1
+  // (and LIBRARY_ALLOW_SHARED_ORIGIN=1 locally) to measure it.
+  if (process.env.NEXT_PUBLIC_LIBRARY?.trim() !== "1") {
+    // Off (CI's and production's build): nothing of the library ships.
+    const leaks = libraryLeaks(nextDir);
+    if (leaks.length > 0) {
+      console.error("Library code in a build with NEXT_PUBLIC_LIBRARY off:");
+      for (const leak of leaks) console.error(`  ${leak}`);
+      process.exit(1);
+    }
+    console.log(
+      "Library chunk: not in this build (NEXT_PUBLIC_LIBRARY is off), and no library string ships.",
+    );
+    return;
+  }
+  const { files, gzipBytes } = measureLibraryChunk(nextDir);
+  const bytes = (n: number) => `${n.toLocaleString("en-US")} B`;
+  console.log(
+    `Library chunk group (${files.length} files): ${bytes(gzipBytes)} gz`,
+  );
+  for (const file of files) console.log(`  ${file}`);
+  console.log(
+    `Budget ${bytes(LIBRARY_CHUNK_BUDGET_BYTES)} (${bytes(LIBRARY_CHUNK_BUDGET_BYTES - gzipBytes)} left)`,
+  );
+  if (gzipBytes > LIBRARY_CHUNK_BUDGET_BYTES) {
+    console.error(
+      "The library chunk is over budget: lazy-load the new surface, or record a ledger line.",
+    );
+    process.exit(1);
+  }
+}
+
+if (import.meta.main) main();

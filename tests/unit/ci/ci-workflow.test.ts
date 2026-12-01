@@ -5,6 +5,8 @@ import path from "node:path";
 
 import { parse } from "yaml";
 
+import { PROJECTS } from "../../../scripts/e2e-shards";
+
 // The CI workflow's shape that branch protection, the merge queue and the
 // Deploy workflow depend on (docs/operations/deploy-runbook.md).
 
@@ -101,6 +103,11 @@ describe("CI workflow", () => {
     const run = runOf(e2e, "Run Playwright");
     expect(run).toContain("--project=chromium");
     expect(run).toContain("--project=library");
+    // The shard plan lists PROJECTS' files and the run selects the same
+    // projects, exactly: one without the other would silently drop specs
+    // (the phone ring, M28, rides in these shards).
+    const flags = [...run.matchAll(/--project=(\S+)/g)].map((m) => m[1]);
+    expect(flags.sort()).toEqual([...PROJECTS].sort());
     expect(run).toContain('"$SHARD_ARGS"');
     expect(run).toContain("--retries=1");
     expect(run).toContain("blob");
@@ -197,8 +204,56 @@ describe("CI workflow", () => {
     expect(verdict?.if).toBe("always()");
   });
 
+  it("runs quarantined tests in their own job that can never gate (Q6)", () => {
+    const job = jobs.quarantine;
+    expect(job?.name).toBe("Playwright quarantine (non-gating)");
+    expect(REQUIRED_CHECKS).not.toContain(job?.name);
+    // The required gate never waits on it.
+    for (const other of Object.values(jobs))
+      expect(needsOf(other)).not.toContain("quarantine");
+    // Only the quarantine project, no retries, and the run can't fail it.
+    const run = runOf(job, "Run quarantined tests");
+    expect(run).toContain("--project=quarantine");
+    expect(run).toContain("--retries=0");
+    expect(run).toMatch(/\|\|/);
+    expect(
+      job.steps?.find((step) => step.name === "Quarantine summary")?.if,
+    ).toBe("always()");
+    // Nothing installs or starts while nothing is quarantined.
+    for (const step of job.steps ?? [])
+      if (
+        step.run &&
+        !["Count quarantined tests", "Quarantine summary"].includes(
+          step.name ?? "",
+        )
+      )
+        expect(step.if).toBe("steps.count.outputs.count != '0'");
+  });
+
+  it("runs the library specs on WebKit and Firefox in a job no gate waits on (Q7)", () => {
+    const job = jobs.browsers;
+    expect(job?.name).toStartWith("Browsers (");
+    expect(job?.name).toContain("matrix.browser");
+    expect((job?.strategy?.matrix as { browser?: string[] })?.browser).toEqual([
+      "webkit",
+      "firefox",
+    ]);
+    expect(job?.strategy?.["fail-fast"]).toBe(false);
+    for (const browser of ["webkit", "firefox"])
+      expect(REQUIRED_CHECKS).not.toContain(`Browsers (${browser})`);
+    for (const other of Object.values(jobs))
+      expect(needsOf(other)).not.toContain("browsers");
+    expect(runOf(job, "Run Playwright")).toContain(
+      '--project="library-$BROWSER"',
+    );
+    // Pull requests only: never the merge queue or main.
+    expect(job?.if).toBe(
+      "github.event_name == 'pull_request' && needs.changes.outputs.e2e == 'true'",
+    );
+  });
+
   it("skips the browser suites only through the changes job", () => {
-    for (const name of ["e2e", "perf", "desktop"]) {
+    for (const name of ["e2e", "perf", "desktop", "quarantine"]) {
       expect(needsOf(jobs[name])).toContain("changes");
       expect(jobs[name].if).toBe("needs.changes.outputs.e2e == 'true'");
     }

@@ -38,6 +38,7 @@ import {
   loadV11Engine,
 } from "@/lib/editor-actions/v11-actions";
 import { useV11EngineReady } from "@/lib/editor-actions/v11-engine-ready";
+import { t } from "@/lib/i18n/t-core";
 
 /** The text the brush was pressed on. */
 interface Pressed {
@@ -270,7 +271,7 @@ function wait(editor: Editor, pressed: Pressed, touch: boolean): void {
   entry.stop = listen(editor, entry);
   pending.set(editor, entry);
   emit();
-  announce("Paint format on. Select text to apply.", {
+  announce(t("menus.paint.on", "Paint format on. Select text to apply."), {
     pill: touch ? PAINT_PILLS.touch : PAINT_PILLS.pointer,
   });
   loadV11Engine().then(
@@ -281,7 +282,7 @@ function wait(editor: Editor, pressed: Pressed, touch: boolean): void {
       // Retry presses again on the same text (§5).
       announce(ENGINE_LOAD_FAILED, {
         action: {
-          label: "Retry",
+          label: t("menus.retry", "Retry"),
           run: () => {
             if (!editor.isDestroyed && !pending.has(editor)) {
               wait(editor, entry, touch);

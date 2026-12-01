@@ -16,6 +16,7 @@ import { OpenDocRegistry } from "@/desktop/main/registry";
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { Library } from "@/desktop/storage/engine/library";
 import { createNodeHost } from "@/desktop/storage/node-host";
+import { linkDetails } from "@/lib/links/link-details";
 import { createIpcLibraryCall } from "@/lib/platform/desktop/ipc-library-index";
 import { RpcLibraryIndex } from "@/lib/platform/desktop/library-index-rpc";
 import { inProcessTransport } from "@/tests/helpers/library-index-harness";
@@ -128,4 +129,38 @@ test("a link before the first heading has no section", async () => {
 test("main refuses a key that isn't 32 hex characters", async () => {
   const { index } = await setup();
   await expect(index.backlinks("not-a-key")).rejects.toThrow();
+});
+
+test("linkPeek reads a closed document's heading through main's guard", async () => {
+  const { library, index, seen } = await setup();
+  const id = linkFrom(library, "Decisions");
+  expect(await index.linkPeek(id, "h1")).toEqual({
+    snippet: "",
+    heading: "Decisions",
+  });
+  expect(await index.linkPeek(id, "missing")).toEqual({
+    snippet: "",
+    heading: null,
+  });
+  expect(seen).toContain("index.linkPeek");
+});
+
+test("a heading link's card names the closed document's heading (Q10)", async () => {
+  const { library, index } = await setup();
+  const id = linkFrom(library, "Decisions");
+  await index.load();
+  const entry = index.snapshot().items.find((doc) => doc.id === id);
+  if (!entry?.linkKey) throw new Error("no link key");
+  const details = await linkDetails(
+    index.snapshot(),
+    {
+      state: "resolves",
+      docId: id,
+      title: "Board notes",
+      path: [],
+      tocId: "h1",
+    },
+    (docId, tocId) => index.linkPeek(docId, tocId),
+  );
+  expect(details?.heading).toBe("Decisions");
 });

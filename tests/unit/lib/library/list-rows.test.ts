@@ -266,6 +266,65 @@ describe("buildListRows: filter (metadata only, D24)", () => {
     expect(row.kind === "doc" && row.titleRanges).toEqual([[3, 7]]);
     expect(result.total).toBe(4);
   });
+
+  it("applies the tag: and in: operators (search-linking §3.3)", () => {
+    expect(keys(filtered({ text: "tag:finance" }).rows)).toEqual([
+      "doc:menu",
+      "doc:fa",
+    ]);
+    expect(keys(filtered({ text: "tag:finance in:cafe" }).rows)).toEqual([
+      "doc:menu",
+    ]);
+    expect(keys(filtered({ text: 'in:"work/q4" plan' }).rows)).toEqual([
+      "doc:plan",
+    ]);
+    // In this folder or below it.
+    expect(keys(filtered({ text: "in:Work" }).rows)).toEqual(["doc:plan"]);
+    // An operator hides folder rows, as the tag menu does.
+    expect(
+      keys(filtered({ text: "in:cafe" }, { kind: "library" }).rows),
+    ).toEqual([]);
+    // Unknown operators are words.
+    expect(keys(filtered({ text: "foo:bar" }).rows)).toEqual([]);
+  });
+
+  it("filters the Trash by operators too", () => {
+    const result = buildListRows({
+      snapshot: snapshot([], {
+        trash: [
+          {
+            kind: "doc",
+            id: "a",
+            title: "Old plan",
+            trashedAt: 2,
+            folderId: null,
+          },
+          {
+            kind: "doc",
+            id: "b",
+            title: "Old menu",
+            trashedAt: 1,
+            folderId: null,
+          },
+          {
+            kind: "folder",
+            id: "f",
+            name: "Old folder",
+            trashedAt: 3,
+            parentId: null,
+            docCount: 0,
+            trashGroup: "g",
+          },
+        ],
+        trashed: [doc("a", "Old plan", { tagIds: ["t-plan"] })],
+      }),
+      place: { kind: "trash" },
+      prefs: view(),
+      filter: { text: "tag:planning old", tagIds: [] },
+      now: NOW,
+    });
+    expect(keys(result.rows)).toEqual(["trash:doc:a"]);
+  });
 });
 
 describe("dateBucket", () => {

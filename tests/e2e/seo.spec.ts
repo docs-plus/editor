@@ -66,8 +66,11 @@ test.describe("SEO surfaces", () => {
     const manifest = await page.request.get("/manifest.webmanifest");
     expect((await manifest.json()).name).toBe("TinyDocy");
 
+    const icon = await page.request.get("/icon.svg");
+    expect(icon.headers()["content-type"]).toContain("image/svg+xml");
+    expect(await icon.text()).toContain("prefers-color-scheme: dark");
+
     for (const path of [
-      "/icon",
       "/apple-icon",
       "/pwa-icons/any-192",
       "/opengraph-image",

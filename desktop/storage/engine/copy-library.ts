@@ -31,7 +31,7 @@
  */
 import type { OpenSqlite, SqliteDriver } from "./driver";
 import { StorageError } from "./errors";
-import { TABLES_V3 } from "./format-3";
+import { TABLES_V4 } from "./format-4";
 import { scalar } from "./sql";
 
 /** What the copy is doing; one native call at a time within a step. */
@@ -84,11 +84,11 @@ type SchemaObject = { type: string; name: string; sql: string };
 /**
  * Tables in the explicit copy order (offline revision §3.4), not
  * `sqlite_master` rowid order: `ALTER … RENAME` keeps the old rowid. A table
- * missing from {@link TABLES_V3} fails the copy loudly, so a new table
+ * missing from {@link TABLES_V4} fails the copy loudly, so a new table
  * can't be left out of the daily copies by accident.
  */
 function inCopyOrder(tables: SchemaObject[]): SchemaObject[] {
-  const order: readonly string[] = TABLES_V3;
+  const order: readonly string[] = TABLES_V4;
   for (const table of tables)
     if (!order.includes(table.name))
       throw new StorageError(

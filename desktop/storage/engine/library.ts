@@ -27,6 +27,7 @@
  * after a worker restart); main's own content writes (purge, and P2.8's
  * import-into and restore) refuse an open document with `document_open`.
  */
+import { countThreadsInState } from "@/lib/comments/copies";
 import { DERIVE_VERSION } from "@/lib/links/derive-version";
 
 import * as assets from "./assets";
@@ -72,6 +73,7 @@ import * as remote from "./remote-images";
 import * as remotes from "./remotes";
 import * as repair from "./repair";
 import { FORMAT_VERSION, SCHEMA_V1, YJS_ENCODING } from "./schema";
+import * as shareBlobs from "./share-blobs";
 import { readMeta, readRev, scalar, transaction, writeMeta } from "./sql";
 import * as tags from "./tags";
 import * as versions from "./versions";
@@ -80,6 +82,12 @@ export const LIBRARY_FILE = "library.sqlite";
 /** Idle jobs (daily copy, Trash purge) wait for this long without a write. */
 export const IDLE_MS = 30_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The Playground row's title until its content says otherwise: the
+ * teaching document's title (`PLAYGROUND_TITLE`, playground-teaching.ts).
+ */
+export const PLAYGROUND_ROW_TITLE = "Welcome to TinyDocy";
 
 /** `meta('prefs')` is a few hundred bytes; this caps a hostile write. */
 export const MAX_PREFS_CHARS = 16 * 1024;
@@ -673,9 +681,14 @@ export class Library {
     return rev;
   }
 
-  duplicateDoc(id: string) {
+  duplicateDoc(id: string, options?: { keepComments?: boolean }) {
     this.assertWritable();
-    const created = docsCopy.duplicateDoc(this.conn, id, this.host.now());
+    const created = docsCopy.duplicateDoc(
+      this.conn,
+      id,
+      this.host.now(),
+      options,
+    );
     this.wrote();
     this.changed("doc", created.id);
     return created;
@@ -698,14 +711,22 @@ export class Library {
   /**
    * A single file's import (P2.8b): the import guard, then a new document
    * with its content, tags and `import_sources` row in one transaction.
+   * A `.tinydoc`'s images (P2.8+) are verified and made durable first, and
+   * their rows join that transaction, so no reference precedes its bytes.
    */
-  importDoc(input: docsCopy.ImportDocInput, state: Uint8Array) {
+  importDoc(
+    input: docsCopy.ImportDocInput,
+    state: Uint8Array,
+    images: readonly assets.ImportAssetInput[] = [],
+  ) {
     this.assertWritable();
-    const created = docsCopy.importDoc(
-      this.conn,
-      input,
-      state,
-      this.host.now(),
+    const now = this.host.now();
+    const prepared =
+      images.length > 0
+        ? assets.prepareImportAssets(this.host, this.assetsRoot, images, now)
+        : null;
+    const created = docsCopy.importDoc(this.conn, input, state, now, (id) =>
+      prepared?.rows(this.conn, id),
     );
     this.wrote();
     this.changed("doc", created.id);
@@ -715,6 +736,22 @@ export class Library {
   /** Lineage and schema, for a `.tinydoc` export's header. */
   docIdentity(id: string): { lineage: string; schema: number } {
     return docsCopy.docIdentity(this.conn, id);
+  }
+
+  /** Live, only in the Trash, or absent (Restore from backup). */
+  lineageStatus(lineage: string): "live" | "trashed" | null {
+    return docsCopy.lineageStatus(this.conn, lineage);
+  }
+
+  /**
+   * Restore from backup: does a document of this lineage, live or in the
+   * Trash, have the same content as `state`? Only then is the backup file a
+   * copy of it.
+   */
+  lineageMatches(lineage: string, state: Uint8Array): boolean {
+    return docsCopy
+      .lineageIds(this.conn, lineage)
+      .some((id) => docsCopy.sameContent(stateOf(load(this.conn, id)), state));
   }
 
   /** The live document with this lineage ("This is a backup of …"). */
@@ -881,6 +918,11 @@ export class Library {
     return queries.searchHeadings(this.conn, query);
   }
 
+  /** One document's headings, for the ⌘K picker's heading step (LK2). */
+  docHeadings(docId: string) {
+    return queries.docHeadings(this.conn, docId);
+  }
+
   // Derived rows (derive.ts; LK4a's derive.put)
 
   putDerived(
@@ -924,6 +966,11 @@ export class Library {
 
   backlinks(linkKey: string) {
     return derive.backlinks(this.conn, linkKey);
+  }
+
+  /** The link card's details for a closed document (LK4, Q10). */
+  linkPeek(docId: string, tocId: string | null) {
+    return derive.linkPeek(this.conn, docId, tocId);
   }
 
   /**
@@ -1118,10 +1165,23 @@ export class Library {
     if (!this.isIdle()) return 0;
     const now = this.host.now();
     let purged = 0;
+    // A share only this device can stop stays in Trash (#323 review): the
+    // purge would delete its owner secret and leave the link running.
+    const stoppable =
+      this.status.formatVersion >= 3
+        ? remotes.stoppableShares(this.conn)
+        : null;
     for (const id of folders.expiredFolders(
       this.conn,
       now - index.TRASH_RETENTION_MS,
     )) {
+      if (
+        stoppable &&
+        remotes
+          .sharesInFolder(this.conn, id)
+          .some((row) => stoppable.has(row.docId))
+      )
+        continue;
       try {
         const result = folders.purgeFolder(this.conn, id, now, (docId) =>
           this.holders.has(docId),
@@ -1136,7 +1196,7 @@ export class Library {
       }
     }
     for (const id of index.expiredTrash(this.conn, now)) {
-      if (this.holders.has(id)) continue;
+      if (this.holders.has(id) || stoppable?.has(id)) continue;
       index.purgeDoc(this.conn, id, now);
       this.changed("doc", id);
       purged += 1;
@@ -1298,11 +1358,76 @@ export class Library {
     return null;
   }
 
+  sharesInFolder(folderId: string) {
+    return remotes.sharesInFolder(this.conn, folderId);
+  }
+
+  /** The consent window's facts, with its comment count (comments §6.4). */
+  shareSize(docId: string) {
+    const size = remotes.shareSize(this.conn, docId);
+    return { ...size, comments: countThreadsInState(this.stateOf(docId)) };
+  }
+
+  // ── Share images (P4.4d, format 4) ─────────────────────────────────────
+
+  /** Which of `hashes` the server has confirmed for `shareId`. */
+  confirmedShareBlobs(shareId: string, hashes: readonly string[]): string[] {
+    return shareBlobs.confirmedShareBlobs(this.conn, shareId, hashes);
+  }
+
+  /** The server has `hashes` for `shareId` (a PUT, or `missing` left them out). */
+  confirmShareBlobs(shareId: string, hashes: readonly string[]): number {
+    this.assertWritable();
+    return shareBlobs.confirmShareBlobs(
+      this.conn,
+      shareId,
+      hashes,
+      this.host.now(),
+    );
+  }
+
+  /** The server answered 404 after all: ask about these again. */
+  forgetShareBlobs(shareId: string, hashes: readonly string[]): number {
+    this.assertWritable();
+    return shareBlobs.forgetShareBlobs(this.conn, shareId, hashes);
+  }
+
+  /** Which of `hashes` the document has `doc_blobs` rows for. */
+  docBlobHashes(docId: string, hashes: readonly string[]): string[] {
+    return shareBlobs.docBlobHashes(this.conn, docId, hashes);
+  }
+
+  /**
+   * Each present image's stored size, from its row (no image is read): an
+   * export's total before it reads (P2.8+) and the share pre-check (P4.4d).
+   */
+  assetSizes(hexes: readonly string[]): { hex: string; size: number }[] {
+    return assets.assetSizes(this.conn, this.hasAssets(hexes));
+  }
+
+  /** A joiner's verified download, stored with its share's row. */
+  putSharedAsset(
+    input: Omit<assets.PutAssetInput, "origin">,
+    shareId: string,
+  ): { hex: string } {
+    this.assertWritable();
+    const stored = shareBlobs.putSharedAsset(
+      this.conn,
+      this.host,
+      this.assetsRoot,
+      input,
+      shareId,
+      this.host.now(),
+    );
+    this.wrote();
+    return stored;
+  }
+
   getRemote(docId: string): remotes.RemoteRow | null {
     return remotes.getRemote(this.conn, docId);
   }
 
-  findRemote(server: string, shareId: string): string | null {
+  findRemote(server: string, shareId: string) {
     return remotes.findRemote(this.conn, server, shareId);
   }
 
@@ -1314,6 +1439,7 @@ export class Library {
     docId: string,
     status: remotes.RemoteStatus,
     statusReason: string | null,
+    shareId?: string,
   ): remotes.RemoteRow {
     this.assertWritable();
     const row = remotes.setRemoteStatus(
@@ -1322,6 +1448,7 @@ export class Library {
       status,
       statusReason,
       this.host.now(),
+      shareId,
     );
     this.wrote();
     return row;
@@ -1336,9 +1463,9 @@ export class Library {
    * The document is Local again. Its sealed secrets go with the row, and
    * the WAL is truncated as after a purge, so they don't linger there.
    */
-  deleteRemote(docId: string): boolean {
+  deleteRemote(docId: string, shareId?: string): boolean {
     this.assertWritable();
-    const deleted = remotes.deleteRemote(this.conn, docId);
+    const deleted = remotes.deleteRemote(this.conn, docId, shareId);
     if (deleted) this.afterPurge();
     return deleted;
   }
@@ -1365,6 +1492,79 @@ export class Library {
 
   readVersion(docId: string, id: number): Uint8Array {
     return versions.readVersion(this.conn, docId, id);
+  }
+
+  // ── Onboarding (OB1) ──────────────────────────────────────────────────
+
+  /**
+   * The Playground's document and whether the first run is over
+   * (onboarding design §1.1, §1.3). With `ensurePlayground`, a writable
+   * library gets the Playground's row the first time (or again if its row
+   * is gone): an ordinary document whose id `meta('playground_id')` keeps,
+   * left out of the sidebar's lists. Its content is the renderer's to
+   * write (`buildTeachingPlayground`). A library that already has
+   * documents counts as past its first run, so an upgrade never shows the
+   * welcome sheet.
+   */
+  onboarding(ensurePlayground: boolean): {
+    playgroundId: string | null;
+    firstRunDone: boolean;
+    /** `meta('last_seen_version')` (OB3), main's to compare. */
+    lastSeenVersion: string | null;
+  } {
+    const db = this.conn;
+    let playgroundId = readMeta(db, "playground_id");
+    const live =
+      playgroundId !== null &&
+      scalar(
+        db,
+        "SELECT 1 FROM docs WHERE id = ? AND trashed_at IS NULL",
+        playgroundId,
+      ) === 1;
+    if (!live) playgroundId = null;
+    const others = Number(
+      scalar(
+        db,
+        "SELECT COUNT(*) FROM docs WHERE id IS NOT ?",
+        playgroundId ?? "",
+      ) ?? 0,
+    );
+    const firstRunDone = readMeta(db, "first_run_done") === "1" || others > 0;
+    if (!playgroundId && ensurePlayground && !this.status.readOnly) {
+      const created = index.createDoc(
+        db,
+        { title: PLAYGROUND_ROW_TITLE },
+        this.host.now(),
+      );
+      writeMeta(db, "playground_id", created.id);
+      this.wrote();
+      playgroundId = created.id;
+    }
+    return {
+      playgroundId,
+      firstRunDone,
+      lastSeenVersion: readMeta(db, "last_seen_version"),
+    };
+  }
+
+  /** `meta('last_seen_version')`: the What's New pill showed for it (OB3). */
+  setLastSeenVersion(version: string): null {
+    this.assertWritable();
+    if (
+      typeof version !== "string" ||
+      version.length === 0 ||
+      version.length > 64
+    )
+      throw new StorageError("invalid_argument", "bad version");
+    writeMeta(this.conn, "last_seen_version", version);
+    return null;
+  }
+
+  /** `meta('first_run_done')`: the welcome sheet was answered (§1.1). */
+  setFirstRunDone(): null {
+    this.assertWritable();
+    writeMeta(this.conn, "first_run_done", "1");
+    return null;
   }
 
   /** Forces today's daily copy now, ignoring idle (diagnostics, tests). */

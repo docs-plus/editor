@@ -1,6 +1,7 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
 
 import { generateLargeDocument } from "@/tests/helpers/document-generators";
+import { writeReport } from "@/tests/helpers/report-writer";
 
 import { EditorPage } from "./helpers/editor-page";
 import {
@@ -150,5 +151,14 @@ test("typing in the Default page costs the same as in classic", async ({
   console.log(
     `page-engine typing p95 classic=${p95.classic.map((v) => v.toFixed(1))} default=${p95.new.map((v) => v.toFixed(1))} median classic=${median(p95.classic).toFixed(1)} default=${median(p95.new).toFixed(1)}`,
   );
+  // For the trend report (scripts/perf-trend.ts, Q15).
+  writeReport(`page-engine-perf-${Date.now()}.json`, {
+    timestamp: new Date().toISOString(),
+    // The trend keeps only a retried test's last attempt.
+    retry: test.info().retry,
+    classicMedianMs: median(p95.classic),
+    defaultMedianMs: median(p95.new),
+    p95,
+  });
   expect(median(p95.new)).toBeLessThanOrEqual(median(p95.classic) * 1.1 + 1);
 });

@@ -72,9 +72,56 @@ describe("LocalDocStore", () => {
       "c",
     ]);
   });
+  it("clearExcept keeps only this server's copies of kept documents", async () => {
+    const { store, backend } = makeStore();
+    for (const name of ["open", "unsynced", "closed"])
+      await store.save(name, Uint8Array.from([1]));
+    // A legacy copy of a kept document is kept too; another server's goes.
+    await backend.put({
+      key: legacyStoreKey("ws.example", "open"),
+      name: "open",
+      update: Uint8Array.from([2]),
+      updatedAt: 1_000_000,
+    });
+    await new LocalDocStore(backend, "other.host", () => 1_000_000).save(
+      "open",
+      Uint8Array.from([3]),
+    );
+    await store.clearExcept(new Set(["open", "unsynced"]));
+    expect((await backend.all()).map((doc) => doc.key).sort()).toEqual(
+      [
+        legacyStoreKey("ws.example", "open"),
+        storeKey("ws.example", "open"),
+        storeKey("ws.example", "unsynced"),
+      ].sort(),
+    );
+    // Nothing kept: everything goes.
+    await store.clearExcept(new Set());
+    expect(await backend.all()).toEqual([]);
+  });
 });
 
 describe("bindLocalCopy", () => {
+  it("flush(true) writes the copy again with nothing pending", async () => {
+    const { backend, store } = makeStore();
+    const doc = new Y.Doc();
+    const binding = bindLocalCopy(doc, "open-doc", store, { debounceMs: 5 });
+    await binding.hydrated;
+    doc.getText("t").insert(0, "offline edit");
+    await binding.flush();
+    expect(await backend.all()).toHaveLength(1);
+    // Another tab deleted every copy: nothing is pending here.
+    await store.clearExcept(new Set());
+    await binding.flush();
+    expect(await backend.all()).toEqual([]);
+    await binding.flush(true);
+    const loaded = await store.load("open-doc");
+    const back = new Y.Doc();
+    if (loaded?.current) Y.applyUpdate(back, loaded.current);
+    expect(back.getText("t").toString()).toBe("offline edit");
+    binding.destroy();
+  });
+
   it("restores a saved copy before the network and saves later changes", async () => {
     const { store } = makeStore();
     const first = new Y.Doc();

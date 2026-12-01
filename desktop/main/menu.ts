@@ -48,6 +48,10 @@ export type AppMenuDeps = {
   updateReady: () => boolean;
   /** Help › What's New: the bundled release notes. */
   openWhatsNew: () => void;
+  /** Live sharing is on (P4.5): File › Open Link… shows. */
+  sharing?: boolean;
+  /** File › Export All…, over the window the menu acts on. */
+  exportAll?: (window: BrowserWindow | null) => void;
 };
 
 /** At most one menu rebuild per this many ms from `app.menuState`. */
@@ -185,6 +189,10 @@ export class AppMenu {
       send: (intent) => this.send(intent),
       newWindow: () => this.deps.newWindow(),
       openSettings: () => this.deps.openSettings(),
+      sharing: this.deps.sharing,
+      ...(this.deps.exportAll
+        ? { exportAll: () => this.deps.exportAll?.(this.deps.focusedWindow()) }
+        : {}),
       openHelp: () => {
         diagnostics.log("help_opened");
         openFromMain(HELP_URL);

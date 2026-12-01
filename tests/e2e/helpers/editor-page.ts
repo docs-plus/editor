@@ -20,10 +20,14 @@ export class EditorPage {
   /**
    * Opens `docId` (or a fresh test document). `waitForEditor: false` skips
    * the `.tiptap` waits, for clients that never render an editor (refused).
+   * `lang` opens it in a pseudo-locale (`en-XA`, `ar-XB`; dev servers only).
    */
   async goto(
     docId?: string,
-    { waitForEditor = true }: { waitForEditor?: boolean } = {},
+    {
+      waitForEditor = true,
+      lang,
+    }: { waitForEditor?: boolean; lang?: string } = {},
   ): Promise<void> {
     const nonce = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const id = docId ?? `test-${nonce}`;
@@ -53,7 +57,7 @@ export class EditorPage {
       localStorage.setItem("tinydocy-tabs", JSON.stringify(state));
     }, tabsState);
 
-    await this.page.goto("/");
+    await this.page.goto(lang ? `/?lang=${encodeURIComponent(lang)}` : "/");
 
     if (id === "playground") {
       if (waitForEditor) {

@@ -11,7 +11,7 @@
  */
 import { checkImport } from "@/lib/doc-migrations/import-guard";
 
-import type { PutAssetInput } from "./engine/assets";
+import type { ImportAssetInput, PutAssetInput } from "./engine/assets";
 import type { AppendInput, LoadedContent } from "./engine/content";
 import type { DerivedRows } from "./engine/derive";
 import type { ImportDocInput } from "./engine/docs-copy";
@@ -98,7 +98,10 @@ export type StorageOps = {
   trashFolder: { args: ById; result: Out<"trashFolder"> };
   restoreFolder: { args: ById; result: Out<"restoreFolder"> };
   purgeFolder: { args: ById; result: Out<"purgeFolder"> };
-  duplicateDoc: { args: ById; result: Out<"duplicateDoc"> };
+  duplicateDoc: {
+    args: ById & { keepComments?: boolean };
+    result: Out<"duplicateDoc">;
+  };
   markOpened: { args: ById; result: number };
   renameTag: { args: { id: string; name: string }; result: Out<"renameTag"> };
   mergeTags: {
@@ -120,6 +123,7 @@ export type StorageOps = {
   snippets: { args: { ids: string[] }; result: Out<"snippets"> };
   searchTitles: { args: { query: string }; result: Out<"searchTitles"> };
   searchHeadings: { args: { query: string }; result: Out<"searchHeadings"> };
+  docHeadings: { args: { id: string }; result: Out<"docHeadings"> };
   // Derived rows (LK4a's `derive.put`; T21 times them).
   putDerived: {
     args: { docId: string; atSeq: number; rows: DerivedRows };
@@ -131,6 +135,11 @@ export type StorageOps = {
    */
   nextDerive: { args: { skip: string[] }; result: Out<"nextDerive"> };
   backlinks: { args: { linkKey: string }; result: Out<"backlinks"> };
+  /** The link card's snippet and heading for a closed document (LK4). */
+  linkPeek: {
+    args: { id: string; tocId: string | null };
+    result: Out<"linkPeek">;
+  };
   /** Linked from (LK4): capped rows, the document count, `capped`. */
   linkedFrom: { args: { linkKey: string }; result: Out<"linkedFrom"> };
   trashDoc: { args: { id: string }; result: number };
@@ -168,10 +177,25 @@ export type StorageOps = {
   backupNow: { args: None; result: { started: boolean } };
   // Single-file import (P2.8b).
   importDoc: {
-    args: { input: ImportDocInput; state: Uint8Array };
+    /** `images`: a `.tinydoc`'s assets main verified (P2.8+); checked again. */
+    args: {
+      input: ImportDocInput;
+      state: Uint8Array;
+      images?: ImportAssetInput[];
+    };
     result: Out<"importDoc">;
   };
   findLineage: { args: { lineage: string }; result: Out<"findLineage"> };
+  /** Restore from backup: is a document of this lineage here, live or trashed? */
+  lineageStatus: {
+    args: { lineage: string };
+    result: Out<"lineageStatus">;
+  };
+  /** Restore from backup: has this lineage's copy the same content as `state`? */
+  lineageMatches: {
+    args: { lineage: string; state: Uint8Array };
+    result: Out<"lineageMatches">;
+  };
   docIdentity: { args: { docId: string }; result: Out<"docIdentity"> };
   /**
    * The quit flush's last step: checkpoint, clear `unclean_exit`, close.
@@ -179,6 +203,13 @@ export type StorageOps = {
    * worker to exit; a stopped copy's cleanup never runs past it (#223).
    */
   shutdown: { args: { deadlineAt?: number }; result: null };
+  // Onboarding (OB1): the Playground's row and the first-run flag.
+  onboarding: {
+    args: { ensurePlayground: boolean };
+    result: Out<"onboarding">;
+  };
+  setFirstRunDone: { args: None; result: null };
+  setLastSeenVersion: { args: { version: string }; result: null };
   // Images (P2.6b): main has checked the window holds `docId`.
   putAsset: {
     args: { owner: string; input: PutAssetInput };
@@ -188,6 +219,11 @@ export type StorageOps = {
   recountAssets: {
     args: { docId: string; owner: string; hexes: string[] };
     result: null;
+  };
+  /** Stored sizes of present images: an export's total (P2.8+), the share pre-check (P4.4d). */
+  assetSizes: {
+    args: { hexes: string[] };
+    result: { hex: string; size: number }[];
   };
   /** Tests and the dev host; the worker collects on its own idle passes. */
   readAsset: {
@@ -207,13 +243,20 @@ export type StorageOps = {
   writeIdentity: { args: { json: string }; result: null };
   putRemote: { args: PutRemoteInput; result: Out<"putRemote"> };
   getRemote: { args: { docId: string }; result: Out<"getRemote"> };
+  shareSize: { args: { docId: string }; result: Out<"shareSize"> };
+  sharesInFolder: { args: { folderId: string }; result: Out<"sharesInFolder"> };
   findRemote: {
     args: { server: string; shareId: string };
     result: Out<"findRemote">;
   };
   listRemotes: { args: None; result: Out<"listRemotes"> };
   setRemoteStatus: {
-    args: { docId: string; status: RemoteStatus; statusReason: string | null };
+    args: {
+      docId: string;
+      status: RemoteStatus;
+      statusReason: string | null;
+      shareId?: string;
+    };
     result: Out<"setRemoteStatus">;
   };
   remoteSecrets: { args: { docId: string }; result: Out<"remoteSecrets"> };
@@ -221,7 +264,28 @@ export type StorageOps = {
     args: { docId: string; kind: SecretKind; sealed: Uint8Array | null };
     result: null;
   };
-  deleteRemote: { args: { docId: string }; result: boolean };
+  deleteRemote: { args: { docId: string; shareId?: string }; result: boolean };
+  // Share images (P4.4d, format 4): main's uploader and downloader only.
+  confirmedShareBlobs: {
+    args: { shareId: string; hashes: string[] };
+    result: string[];
+  };
+  confirmShareBlobs: {
+    args: { shareId: string; hashes: string[] };
+    result: number;
+  };
+  forgetShareBlobs: {
+    args: { shareId: string; hashes: string[] };
+    result: number;
+  };
+  docBlobHashes: {
+    args: { docId: string; hashes: string[] };
+    result: string[];
+  };
+  putSharedAsset: {
+    args: { input: Omit<PutAssetInput, "origin">; shareId: string };
+    result: { hex: string };
+  };
   saveVersion: {
     args: { docId: string; input: SaveVersionInput };
     result: Out<"saveVersion">;
@@ -330,7 +394,9 @@ function run(library: Library, request: StorageRequest): unknown {
     case "purgeFolder":
       return library.purgeFolder(request.args.id);
     case "duplicateDoc":
-      return library.duplicateDoc(request.args.id);
+      return library.duplicateDoc(request.args.id, {
+        keepComments: request.args.keepComments === true,
+      });
     case "markOpened":
       return library.markOpened(request.args.id);
     case "renameTag":
@@ -361,6 +427,8 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.searchTitles(request.args.query);
     case "searchHeadings":
       return library.searchHeadings(request.args.query);
+    case "docHeadings":
+      return library.docHeadings(request.args.id);
     case "putDerived":
       return library.putDerived(
         request.args.docId,
@@ -371,6 +439,8 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.nextDerive(request.args.skip);
     case "backlinks":
       return library.backlinks(request.args.linkKey);
+    case "linkPeek":
+      return library.linkPeek(request.args.id, request.args.tocId);
     case "linkedFrom":
       return library.linkedFrom(request.args.linkKey);
     case "trashDoc":
@@ -416,10 +486,18 @@ function run(library: Library, request: StorageRequest): unknown {
       // and only node, mark and root names this build knows.
       const verdict = checkImport(request.args.state);
       if (!verdict.ok) throw new StorageError(verdict.code, verdict.code);
-      return library.importDoc(request.args.input, request.args.state);
+      return library.importDoc(
+        request.args.input,
+        request.args.state,
+        request.args.images,
+      );
     }
     case "findLineage":
       return library.findLineage(request.args.lineage);
+    case "lineageStatus":
+      return library.lineageStatus(request.args.lineage);
+    case "lineageMatches":
+      return library.lineageMatches(request.args.lineage, request.args.state);
     case "docIdentity":
       return library.docIdentity(request.args.docId);
     case "shutdown":
@@ -438,6 +516,8 @@ function run(library: Library, request: StorageRequest): unknown {
       return null;
     case "readAsset":
       return library.readAsset(request.args.hex);
+    case "assetSizes":
+      return library.assetSizes(request.args.hexes);
     case "gcAssets":
       return library.gcAssets(request.args.now, request.args.graceMs);
     case "remoteImages":
@@ -451,6 +531,10 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.writeIdentity(request.args.json);
     case "putRemote":
       return library.putRemote(request.args);
+    case "sharesInFolder":
+      return library.sharesInFolder(request.args.folderId);
+    case "shareSize":
+      return library.shareSize(request.args.docId);
     case "getRemote":
       return library.getRemote(request.args.docId);
     case "findRemote":
@@ -462,6 +546,7 @@ function run(library: Library, request: StorageRequest): unknown {
         request.args.docId,
         request.args.status,
         request.args.statusReason,
+        request.args.shareId,
       );
     case "remoteSecrets":
       return library.remoteSecrets(request.args.docId);
@@ -472,13 +557,38 @@ function run(library: Library, request: StorageRequest): unknown {
         request.args.sealed,
       );
     case "deleteRemote":
-      return library.deleteRemote(request.args.docId);
+      return library.deleteRemote(request.args.docId, request.args.shareId);
+    case "confirmedShareBlobs":
+      return library.confirmedShareBlobs(
+        request.args.shareId,
+        request.args.hashes,
+      );
+    case "confirmShareBlobs":
+      return library.confirmShareBlobs(
+        request.args.shareId,
+        request.args.hashes,
+      );
+    case "forgetShareBlobs":
+      return library.forgetShareBlobs(
+        request.args.shareId,
+        request.args.hashes,
+      );
+    case "docBlobHashes":
+      return library.docBlobHashes(request.args.docId, request.args.hashes);
+    case "putSharedAsset":
+      return library.putSharedAsset(request.args.input, request.args.shareId);
     case "saveVersion":
       return library.saveVersion(request.args.docId, request.args.input);
     case "listVersions":
       return library.listVersions(request.args.docId);
     case "readVersion":
       return library.readVersion(request.args.docId, request.args.id);
+    case "onboarding":
+      return library.onboarding(request.args.ensurePlayground === true);
+    case "setFirstRunDone":
+      return library.setFirstRunDone();
+    case "setLastSeenVersion":
+      return library.setLastSeenVersion(request.args.version);
   }
 }
 

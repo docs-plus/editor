@@ -10,10 +10,12 @@
  * storage host (P2.4b) runs this same core over a WebSocket.
  */
 
+import { DEFAULT_SHARE_HOST } from "../shared/app-identity";
 import type { IpcResult } from "../shared/errors";
 import { type ErrorCode, fail, isErrorCode, ok } from "../shared/errors";
 import {
   type AboutInfo,
+  type BackupHealth,
   type BackupStatus,
   type CallArgs,
   type CallChannel,
@@ -51,6 +53,7 @@ import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
 import type { SafeFields } from "./diagnostics";
 import type { FileOps } from "./file-ops";
 import { createIdentityHandlers } from "./identity-handlers";
+import { parseJoinText } from "./join-link";
 import type { OpenDocRegistry } from "./registry";
 import { isFetchableUrl } from "./remote-image-net";
 import type { RemoteImageGrants } from "./remote-image-route";
@@ -59,6 +62,16 @@ import {
   type RenameAnswer,
   type RenameRequest,
 } from "./rename-forwarding";
+import {
+  type ConsentBroker,
+  PROMPTED_LIBRARY_CHANNELS,
+  type ShareHandlers,
+} from "./share-handlers";
+import {
+  bundledNotesVersions,
+  parseVersion,
+  whatsNewDecision,
+} from "./whats-new-pill";
 import { REFUSED, TIMED_OUT, WindowWork, type WorkMeter } from "./window-work";
 
 /**
@@ -124,8 +137,44 @@ export type DocHandlerDeps = {
   appFocused?: () => boolean;
   /** The clock of the library budget (tests pass their own). */
   now?: () => number;
+  /** A pill main kept for a window (`app.takeNotice`), taken once. */
+  takeNotice?: (windowId: number) => { message: string; done: boolean } | null;
+  /** File › Export All… from a document window: Cancel and Show in Finder. */
+  windowExport?: {
+    cancel: (windowId: number) => void;
+    show: (windowId: number) => Promise<boolean>;
+  };
+  /** Show in Finder for a document's readable backup (UX §5.6). */
+  revealBackup?: (
+    windowId: number,
+    docId: string,
+  ) => Promise<"shown" | "no_file" | "failed" | "gone">;
+  /** The backups' app health (`app.backupHealth`); absent: always fine. */
+  backupHealth?: () => Promise<BackupHealth | null>;
+  /** A document's content is being written (the backup folder's next pass looks). */
+  onContentWrite?: () => void;
   /** Settings, backups and About (P2.9b). Absent: those calls fail. */
   settings?: SettingsDeps;
+  /**
+   * Runs before a library call is queued (P4.4c's Trash prompts): answers
+   * with a refusal to stop it, or null to go on. Outside the window's
+   * budget queue, because it may wait on the person.
+   */
+  beforeLibrary?: (
+    windowId: number,
+    channel: LibraryChannel,
+    args: unknown,
+  ) => Promise<IpcResult<never> | null>;
+  /** The share host links point at (`tiny.docs.plus`); tests pass their own. */
+  shareHost?: string;
+  /** Sharing (P4.4a). Absent: every `share.*` call is `shares_off`. */
+  sharing?: { handlers: ShareHandlers; consent: ConsentBroker };
+  /** Tests (`TINYDOCY_ONBOARDING=off`): no Playground, no welcome sheet. */
+  onboardingOff?: boolean;
+  /** `app.getVersion()`, for the What's New pill (OB3). */
+  appVersion?: () => string;
+  /** Versions with bundled notes (OB3); default: what the build lists. */
+  notesVersions?: () => readonly string[];
   /** Test builds: the one `host:port` remote images may come from anyway. */
   exemptAuthority?: string;
   /** The update feed (P3.3). Absent (the dev storage host): `forbidden`. */
@@ -154,6 +203,18 @@ export type SettingsDeps = {
   about: () => Promise<AboutInfo>;
   /** Opens Help › What's New, or brings it forward (P3.4). */
   openWhatsNew: () => void;
+  /** The readable backup folder (the mirror): main's picker and Show. */
+  chooseBackupFolder: () => Promise<CallResult<"backup.chooseFolder">>;
+  showBackupFolder: () => Promise<boolean>;
+  /** Restore from backup…: main's picker, then the picked files. */
+  restoreFromBackup: () => Promise<CallResult<"backup.restore">>;
+  /** Export all…: main's folder picker, then a background export. */
+  exportAll: () => Promise<CallResult<"backup.exportAll">>;
+  exportStatus: () => CallResult<"backup.exportStatus">;
+  cancelExport: () => void;
+  showExport: () => Promise<boolean>;
+  /** Moves the brake's held files to `Deleted/` now. */
+  releaseHeldBackups: () => Promise<boolean>;
 };
 
 export type DocHandler = (
@@ -270,8 +331,12 @@ function createRawHandlers(
   generations: Map<number, number> = new Map(),
   widthReset: WidthReset = { current: null },
 ): Record<CallChannel, DocHandler> {
-  const { registry, call, focusWindow, files, settings, updates } = deps;
+  const { registry, call, focusWindow, files, settings, updates, sharing } =
+    deps;
   const build = deps.build ?? IPC_BUILD;
+
+  /** The What's New pill went to a window this launch (OB3). */
+  let whatsNewHandedOut = false;
 
   const forward = async <T>(run: () => Promise<T>): Promise<IpcResult<T>> => {
     try {
@@ -362,11 +427,18 @@ function createRawHandlers(
   const library = Object.fromEntries(
     (Object.keys(LIBRARY_OPS) as LibraryChannel[]).map((channel) => [
       channel,
-      typed(channel, async (windowId, args) =>
-        budgeted(windowId, libraryCost(args), (meter) =>
+      typed(channel, async (windowId, args) => {
+        // Only Trash and Delete may wait on a prompt. Any other call must
+        // not yield first, or a later call (a reset page's doc.open) could
+        // take its place in the window's queue.
+        if (deps.beforeLibrary && PROMPTED_LIBRARY_CHANNELS.has(channel)) {
+          const refused = await deps.beforeLibrary(windowId, channel, args);
+          if (refused) return refused;
+        }
+        return budgeted(windowId, libraryCost(args), (meter) =>
           forward(() => call(LIBRARY_OPS[channel], args as never, meter)),
-        ),
-      ),
+        );
+      }),
     ]),
   ) as Record<LibraryChannel, DocHandler>;
 
@@ -419,8 +491,19 @@ function createRawHandlers(
     "doc.append": typed("doc.append", async (windowId, { docId, record }) => {
       const refused = requireHolder(docId, windowId);
       if (refused) return refused;
+      deps.onContentWrite?.();
+      // `remote` is an advisory label (SEC-011): it authorises nothing.
+      // Once the share is gone (stopped, left, kept as Local) a batch the
+      // provider queued earlier is still the person's content: it is
+      // stored as `local`, never refused, so later edits are not stuck
+      // behind it.
+      const stored =
+        record.origin === "remote" &&
+        (await call("getRemote", { docId }).catch(() => null)) === null
+          ? { ...record, origin: "local" as const }
+          : record;
       return forward(() =>
-        call("append", { docId, owner: ownerOf(windowId), record }),
+        call("append", { docId, owner: ownerOf(windowId), record: stored }),
       );
     }),
 
@@ -488,6 +571,9 @@ function createRawHandlers(
     ),
     "shell.reveal": typed("shell.reveal", async (windowId, args) =>
       files ? files.reveal(windowId, args) : fail("forbidden"),
+    ),
+    "share.file": typed("share.file", async (windowId, args) =>
+      files ? files.share(windowId, args) : fail("forbidden"),
     ),
 
     // Images (P2.6b): the guard capped size and type; the worker sniffs and
@@ -610,6 +696,29 @@ function createRawHandlers(
     "doc.flush": typed("doc.flush", async (windowId) =>
       budgeted(windowId, 1, (meter) => forward(() => call("flush", {}, meter))),
     ),
+
+    "doc.lineage": typed("doc.lineage", async (windowId, { docId }) => {
+      const refused = requireHolder(docId, windowId);
+      if (refused) return refused;
+      return forward(async () => {
+        const [identity, remote] = await Promise.all([
+          call("docIdentity", { docId }),
+          call("getRemote", { docId }),
+        ]);
+        return {
+          lineage: identity.lineage,
+          share: remote
+            ? {
+                role:
+                  remote.role === "view" || remote.status === "view_only"
+                    ? ("view" as const)
+                    : ("edit" as const),
+                owner: remote.owner,
+              }
+            : null,
+        };
+      });
+    }),
 
     "app.menuState": typed("app.menuState", async (windowId, state) => {
       deps.onMenuState?.(windowId, state);
@@ -736,6 +845,82 @@ function createRawHandlers(
           ? ok({ opened: updates.openDownloadPage(windowId) })
           : fail("forbidden"),
     ),
+
+    "app.backupHealth": typed("app.backupHealth", async () =>
+      forward(async () => (deps.backupHealth ? deps.backupHealth() : null)),
+    ),
+
+    "backup.revealDoc": typed(
+      "backup.revealDoc",
+      async (windowId, { docId }) =>
+        deps.revealBackup
+          ? forward(async () => ({
+              outcome: (await deps.revealBackup?.(windowId, docId)) ?? "gone",
+            }))
+          : fail("library_unavailable"),
+    ),
+
+    "app.takeNotice": typed("app.takeNotice", async (windowId) =>
+      ok(deps.takeNotice?.(windowId) ?? null),
+    ),
+
+    "app.exportCancel": typed("app.exportCancel", async (windowId) => {
+      deps.windowExport?.cancel(windowId);
+      return ok(null);
+    }),
+
+    "app.showExport": typed("app.showExport", async (windowId) =>
+      forward(async () => ({
+        opened: (await deps.windowExport?.show(windowId)) ?? false,
+      })),
+    ),
+
+    "backup.chooseFolder": typed("backup.chooseFolder", async () =>
+      settings
+        ? forward(() => settings.chooseBackupFolder())
+        : fail("library_unavailable"),
+    ),
+
+    "backup.releaseHeld": typed("backup.releaseHeld", async () =>
+      settings
+        ? forward(async () => ({
+            started: await settings.releaseHeldBackups(),
+          }))
+        : fail("library_unavailable"),
+    ),
+
+    "backup.showFolder": typed("backup.showFolder", async () =>
+      settings
+        ? forward(async () => ({ opened: await settings.showBackupFolder() }))
+        : fail("library_unavailable"),
+    ),
+
+    "backup.restore": typed("backup.restore", async () =>
+      settings
+        ? forward(() => settings.restoreFromBackup())
+        : fail("library_unavailable"),
+    ),
+
+    "backup.exportAll": typed("backup.exportAll", async () =>
+      settings
+        ? forward(() => settings.exportAll())
+        : fail("library_unavailable"),
+    ),
+
+    "backup.exportStatus": typed("backup.exportStatus", async () =>
+      settings ? ok(settings.exportStatus()) : fail("library_unavailable"),
+    ),
+
+    "backup.exportCancel": typed("backup.exportCancel", async () => {
+      settings?.cancelExport();
+      return ok(null);
+    }),
+
+    "backup.showExport": typed("backup.showExport", async () =>
+      settings
+        ? forward(async () => ({ opened: await settings.showExport() }))
+        : fail("library_unavailable"),
+    ),
     "derive.next": derive["derive.next"],
     "derive.put": derive["derive.put"],
     "derive.release": derive["derive.release"],
@@ -765,12 +950,123 @@ function createRawHandlers(
       return asked.answer ?? fail("forbidden");
     }),
 
+    // Onboarding (OB1): the Playground's row and the first-run flag.
+    "onboarding.state": typed("onboarding.state", async () => {
+      if (deps.onboardingOff)
+        return ok({ firstRun: false, playgroundId: null, whatsNew: null });
+      return forward(async () => {
+        const state = await call("onboarding", { ensurePlayground: true });
+        const firstRun = !state.firstRunDone && state.playgroundId !== null;
+        const current = deps.appVersion?.() ?? "";
+        const decision = whatsNewDecision({
+          current,
+          lastSeen: state.lastSeenVersion,
+          firstRun,
+          notes: (deps.notesVersions ?? bundledNotesVersions)(),
+        });
+        if (decision.markSeen && current !== state.lastSeenVersion)
+          await call("setLastSeenVersion", { version: current }).catch(
+            () => null,
+          );
+        // One pill per launch: only the first window to ask gets it.
+        const whatsNew = whatsNewHandedOut ? null : decision.release;
+        if (whatsNew) whatsNewHandedOut = true;
+        return { firstRun, playgroundId: state.playgroundId, whatsNew };
+      });
+    }),
+
+    "onboarding.whatsNewShown": typed("onboarding.whatsNewShown", async () => {
+      const current = deps.appVersion?.() ?? "";
+      if (!parseVersion(current)) return fail("invalid_argument");
+      return forward(() => call("setLastSeenVersion", { version: current }));
+    }),
+
+    "onboarding.openWhatsNew": typed("onboarding.openWhatsNew", async () => {
+      if (!settings) return fail("library_unavailable");
+      settings.openWhatsNew();
+      return ok(null);
+    }),
+
+    "onboarding.done": typed("onboarding.done", async () =>
+      forward(() => call("setFirstRunDone", {})),
+    ),
+
     "doc.renamed": typed(
       "doc.renamed",
       async (windowId, { requestId, ok: done, code }) =>
         renames.answer(windowId, requestId, done, code)
           ? ok(null)
           : fail("forbidden"),
+    ),
+
+    // Sharing (P4.4a, `share-handlers.ts`): holder-checked, rate-limited.
+    "share.info": typed("share.info", async (windowId) =>
+      sharing ? sharing.handlers.info(windowId) : fail("shares_off"),
+    ),
+    "share.start": typed("share.start", async (windowId, args) =>
+      sharing ? sharing.handlers.start(windowId, args) : fail("shares_off"),
+    ),
+    "share.commit": typed("share.commit", async (windowId, args) =>
+      sharing ? sharing.handlers.commit(windowId, args) : fail("shares_off"),
+    ),
+    "share.cancel": typed("share.cancel", async (windowId, args) =>
+      sharing ? sharing.handlers.cancel(windowId, args) : fail("shares_off"),
+    ),
+    "share.state": typed("share.state", async (windowId, args) =>
+      sharing ? sharing.handlers.state(windowId, args) : fail("shares_off"),
+    ),
+    "share.links": typed("share.links", async (windowId, args) =>
+      sharing ? sharing.handlers.links(windowId, args) : fail("shares_off"),
+    ),
+    "share.connection": typed("share.connection", async (windowId, args) =>
+      sharing
+        ? sharing.handlers.connection(windowId, args)
+        : fail("shares_off"),
+    ),
+    "share.reset": typed("share.reset", async (windowId, args) =>
+      sharing ? sharing.handlers.reset(windowId, args) : fail("shares_off"),
+    ),
+    "share.viewOnly": typed("share.viewOnly", async (windowId, args) =>
+      sharing ? sharing.handlers.viewOnly(windowId, args) : fail("shares_off"),
+    ),
+    "share.stop": typed("share.stop", async (windowId, args) =>
+      sharing ? sharing.handlers.stop(windowId, args) : fail("shares_off"),
+    ),
+    "share.stopSyncing": typed("share.stopSyncing", async (windowId, args) =>
+      sharing
+        ? sharing.handlers.stopSyncing(windowId, args)
+        : fail("shares_off"),
+    ),
+    "share.join": typed("share.join", async (windowId, { url }) =>
+      sharing
+        ? sharing.handlers.join(
+            windowId,
+            parseJoinText(url, deps.shareHost ?? DEFAULT_SHARE_HOST),
+          )
+        : fail("shares_off"),
+    ),
+    "share.fork": typed("share.fork", async (windowId, args) =>
+      sharing ? sharing.handlers.fork(windowId, args) : fail("shares_off"),
+    ),
+    // Images in live documents (P4.4d, `share-assets.ts`).
+    "share.syncAssets": typed("share.syncAssets", async (windowId, args) =>
+      sharing
+        ? sharing.handlers.syncAssets(windowId, args)
+        : fail("shares_off"),
+    ),
+    "share.fetchAssets": typed("share.fetchAssets", async (windowId, args) =>
+      sharing
+        ? sharing.handlers.fetchAssets(windowId, args)
+        : fail("shares_off"),
+    ),
+    "share.setStatus": typed("share.setStatus", async (windowId, args) =>
+      sharing ? sharing.handlers.setStatus(windowId, args) : fail("shares_off"),
+    ),
+    "consent.info": typed("consent.info", async (windowId) =>
+      sharing ? sharing.consent.info(windowId) : fail("forbidden"),
+    ),
+    "consent.answer": typed("consent.answer", async (windowId, args) =>
+      sharing ? sharing.consent.answer(windowId, args) : fail("forbidden"),
     ),
 
     // Identity (P4.0): F2-checked in main, stored in `meta('identity')`.

@@ -11,10 +11,18 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { loadV11Engine } from "@/lib/editor-actions/v11-actions";
+import { lazyWithMessages } from "@/lib/i18n/lazy-messages";
+import { t } from "@/lib/i18n/t-core";
 import { CircleAlertIcon } from "@/lib/icons";
 import { stylesApplied } from "@/lib/styles-applied";
 
 import { prefetchMenuBodies } from "./lazy-menu";
+
+/**
+ * Surfaces that list registry actions show their labels (`actions`) and
+ * why one is off (`reasons`) beside their own `menus` text.
+ */
+const ACTION_MENUS = ["menus", "actions", "reasons"];
 
 let colorPanelModule: typeof import("./color/color-panel") | undefined;
 
@@ -22,30 +30,37 @@ let colorPanelModule: typeof import("./color/color-panel") | undefined;
  * Surface chunks that are not on screen at first paint (owner decision
  * O1): the colour popover body and the Insert steps.
  */
-export const loadColorPanel = () =>
-  import("./color/color-panel").then((module) => (colorPanelModule = module));
+export const loadColorPanel = lazyWithMessages("colour", () =>
+  import("./color/color-panel").then((module) => (colorPanelModule = module)),
+);
 /**
  * The colour chunk once loaded, for code that must run synchronously (the
  * popover's offset functions); hovering or focusing a trigger loads it.
  */
 export const loadedColorPanel = () => colorPanelModule;
-export const loadInsertStep = () => import("./insert/insert-step");
+export const loadInsertStep = lazyWithMessages(
+  "insert",
+  () => import("./insert/insert-step"),
+);
 /**
  * The identity dialog (`user-identity-button.tsx`), needed only after "Edit
  * identity" is clicked.
  */
-export const loadIdentityDialog = () =>
+export const loadIdentityDialog = lazyWithMessages("menus", () =>
   import("@/components/tiptap-ui/user-identity-dialog").then(
     (module) => module.UserIdentityDialog,
-  );
+  ),
+);
 
 /**
  * The desktop selection bubble, which carries the desktop status pill
  * (`selection-bubble.tsx`). Phones never fetch it: below `DESKTOP_QUERY`
  * the phone bar carries its own pill.
  */
-export const loadSelectionBubble = () =>
-  import("./bubble/selection-bubble-view");
+export const loadSelectionBubble = lazyWithMessages(
+  ACTION_MENUS,
+  () => import("./bubble/selection-bubble-view"),
+);
 export const DESKTOP_QUERY = "(min-width: 768px)";
 
 /**
@@ -124,7 +139,10 @@ export class SurfaceBoundary extends Component<
           aria-hidden="true"
           className="size-4 shrink-0 text-muted-foreground"
         />
-        Couldn’t load {name}.
+        {
+          // i18n: {name} names the part that failed, such as “colours” or “the table picker”.
+          t("core.load.surface", "Couldn’t load {name}.", { name })
+        }
         <Button
           size="sm"
           variant="outline"
@@ -134,7 +152,7 @@ export class SurfaceBoundary extends Component<
             onRetry?.();
           }}
         >
-          Retry
+          {t("core.retry", "Retry")}
         </Button>
       </p>
     ) : (

@@ -28,11 +28,13 @@ import {
   type ShareConnection,
   type ShareSession,
 } from "@/lib/platform/web/share-doc-session";
+import { withShareRetries } from "@/lib/platform/web/share-image-retries";
 import type { HandoffLink } from "@/lib/sharing/handoff";
 import { SHARE_HEADER_COPY } from "@/lib/sharing/handoff";
 import { hocusHttpOrigin } from "@/lib/sharing/hocus-http-origin";
 import { fetchShareServerInfo } from "@/lib/sharing/server-info-client";
 import { deleteShareAssetCache } from "@/lib/sharing/share-asset-db";
+import { shareDocumentName } from "@/lib/sharing/share-name";
 import type { ShareEndReason } from "@/lib/sharing/share-reasons";
 import { SHARE_SCHEMA_FLOOR } from "@/lib/sharing/share-schema";
 import { deriveJoinTokens } from "@/lib/sharing/share-web-tokens";
@@ -207,6 +209,7 @@ export function ShareView({ link }: { link: JoinLink }) {
   useEffect(() => {
     const controller = new AbortController();
     let share: ShareSession | null = null;
+    let stopImages = () => {};
     void (async () => {
       const wsUrl = getHocuspocusWsUrl();
       const origin = hocusHttpOrigin(wsUrl);
@@ -241,7 +244,6 @@ export function ShareView({ link }: { link: JoinLink }) {
         return;
       }
       if (controller.signal.aborted) return;
-      share = createShareSession({ wsUrl, shareId: link.shareId, tokens });
       if (!OFFLINE_CACHE_ENABLED) void deleteShareAssetCache();
       const store = createShareBlobStore({
         cache: OFFLINE_CACHE_ENABLED,
@@ -250,10 +252,26 @@ export function ShareView({ link }: { link: JoinLink }) {
         // Either token reads images; the view one survives "view only".
         token: () => tokens.viewToken,
       });
+      // Images not here yet retry like the desktop joiner's (P4.4d-3): on
+      // a backoff, at once on the server's asset_available and each sync.
+      const retries = withShareRetries(store, shareDocumentName(link.shareId));
+      stopImages = retries.destroy;
+      share = createShareSession({
+        wsUrl,
+        shareId: link.shareId,
+        tokens,
+        onAssetAvailable: retries.available,
+        onSynced: retries.reconnected,
+      });
+      // The share ended: no more retries, but cached images still show.
+      const ended = share;
+      ended.subscribe(() => {
+        if (ended.getConnection().kind === "ended") retries.stop();
+      });
       setPhase({
         kind: "ready",
         share,
-        images: createShareImages(store),
+        images: createShareImages(retries.store),
         extensions: [
           SchemaFloor.configure({
             floor:
@@ -265,6 +283,7 @@ export function ShareView({ link }: { link: JoinLink }) {
     return () => {
       controller.abort();
       share?.destroy();
+      stopImages();
     };
   }, [link]);
 

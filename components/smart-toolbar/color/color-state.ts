@@ -5,6 +5,8 @@ import type { Editor } from "@tiptap/react";
 import { useActionView } from "@/hooks/use-editor-context";
 import { editorActions } from "@/lib/editor-actions";
 import { runAction } from "@/lib/editor-actions/registry";
+import { reasonText } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
 import { type ColorTheme, isLowContrastPair } from "@/lib/text-style-contrast";
 import { HIGHLIGHT_TOKENS, isTextColorToken } from "@/lib/text-style-tokens";
 
@@ -46,11 +48,14 @@ export function swatchTitle(
   reason: string,
   low: boolean,
 ): string {
-  if (reason) return `${name}: ${reason}`;
-  return low ? `${name}: low contrast` : name;
+  if (reason)
+    return t("colour.title.reason", "{name}: {reason}", { name, reason });
+  return low ? t("colour.title.low", "{name}: low contrast", { name }) : name;
 }
 
-export const LOW_CONTRAST = "Low contrast with the current text colour";
+/** Why a highlight swatch is dotted, for its `aria-describedby`. */
+export const lowContrast = () =>
+  t("colour.lowContrast", "Low contrast with the current text colour");
 
 /**
  * The visible line under Highlight while any swatch is dotted: "Dotted:
@@ -58,8 +63,10 @@ export const LOW_CONTRAST = "Low contrast with the current text colour";
  */
 export function lowContrastNote(text: string | null | undefined): string {
   const token = paletteToken(text);
-  const name = token ? swatchName({ kind: "text", token }) : "default text";
-  return `Dotted: hard to read with ${name}`;
+  const name = token
+    ? swatchName({ kind: "text", token })
+    : t("colour.defaultTextLower", "default text");
+  return t("colour.dotted", "Dotted: hard to read with {name}", { name });
 }
 
 /**
@@ -113,10 +120,13 @@ export function useColorState(editor: Editor): ColorState {
       : tokenOf(highlightView?.value ?? null),
   };
   const reasons = {
-    text: textView && textView.enabled !== true ? textView.enabled.reason : "",
+    text:
+      textView && textView.enabled !== true
+        ? reasonText(textView.enabled.reason)
+        : "",
     highlight:
       highlightView && highlightView.enabled !== true
-        ? highlightView.enabled.reason
+        ? reasonText(highlightView.enabled.reason)
         : "",
   };
   const theme = currentTheme();

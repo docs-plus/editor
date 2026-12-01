@@ -1,6 +1,5 @@
 "use client";
 
-import { DirectionProvider } from "@base-ui/react/direction-provider";
 import type { Editor } from "@tiptap/react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
@@ -10,6 +9,7 @@ import {
 } from "@/components/ui/dropdown-menu-trigger";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { editorActions } from "@/lib/editor-actions";
+import { t } from "@/lib/i18n/t-core";
 import { ChevronDownIcon } from "@/lib/icons";
 
 import { clearOfSelection } from "../color/clear-of-selection";
@@ -22,7 +22,8 @@ import {
 import { TypeIcon } from "../type-icon";
 import type { BubblePlacement } from "./bubble-rules";
 import {
-  STYLE_FACE_NAMES,
+  faceName,
+  faceWord,
   STYLE_FACES,
   type StyleFace,
   useStyleFace,
@@ -72,7 +73,7 @@ function widestFaceWord(host: HTMLElement): number {
   host.append(probe);
   let widest = 0;
   for (const face of STYLE_FACES) {
-    probe.textContent = face;
+    probe.textContent = faceWord(face);
     // `offsetWidth`, not the client rect: the panel scales in on show.
     widest = Math.max(widest, probe.offsetWidth);
   }
@@ -161,72 +162,63 @@ export function BubbleStyleMenu({
 }) {
   const menu = useBubbleMenuFocus(editor);
   const openMenu = useMenuGate(menu.onOpenChange);
-  // Base UI reads the direction from context, not from the page: the
-  // submenu opens on the inline-end arrow (← in RTL, spec §7.10).
-  const [direction, setDirection] = useState<"ltr" | "rtl">("ltr");
-  const onOpenChange: typeof openMenu = (next, details) => {
-    if (next) {
-      setDirection(
-        getComputedStyle(editor.view.dom).direction === "rtl" ? "rtl" : "ltr",
-      );
-    }
-    openMenu(next, details);
-  };
+  // The shared menu root sets Base UI's direction from the trigger, so
+  // the submenu opens on the inline-end arrow (← in RTL, spec §7.10).
   const wordRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const wordWidth = useFaceWordWidth(wordRef);
   const face = useStyleFace(editor);
-  const name = STYLE_FACE_NAMES[face];
+  const name = faceName(face);
+  const word = faceWord(face);
+  const turnInto = t("menus.bubble.turnInto", "Turn into");
   const iconOnly = wordWidth !== null && wordWidth + FACE_CHROME > FACE_MAX;
   return (
-    <DirectionProvider direction={direction}>
-      <DropdownMenu open={menu.open} onOpenChange={onOpenChange}>
-        <DropdownMenuTrigger
-          ref={triggerRef}
-          render={
-            <ToolbarButton
-              type="button"
-              aria-haspopup="menu"
-              tooltip="Turn into"
-              size="sm"
-              className="st-bubble-style"
-              data-face={face}
-              style={{ minWidth: FACE_MIN }}
-              onPointerEnter={prefetchMenuBodies}
-              onFocus={prefetchMenuBodies}
-            />
-          }
+    <DropdownMenu open={menu.open} onOpenChange={openMenu}>
+      <DropdownMenuTrigger
+        ref={triggerRef}
+        render={
+          <ToolbarButton
+            type="button"
+            aria-haspopup="menu"
+            tooltip={turnInto}
+            size="sm"
+            className="st-bubble-style"
+            data-face={face}
+            style={{ minWidth: FACE_MIN }}
+            onPointerEnter={prefetchMenuBodies}
+            onFocus={prefetchMenuBodies}
+          />
+        }
+      >
+        <span className="sr-only">{`${turnInto} `}</span>
+        {iconOnly ? <FaceIcon face={face} /> : null}
+        <span
+          ref={wordRef}
+          className="st-bubble-style-word"
+          hidden={iconOnly}
+          style={wordWidth === null ? undefined : { width: wordWidth }}
         >
-          <span className="sr-only">Turn into </span>
-          {iconOnly ? <FaceIcon face={face} /> : null}
-          <span
-            ref={wordRef}
-            className="st-bubble-style-word"
-            hidden={iconOnly}
-            style={wordWidth === null ? undefined : { width: wordWidth }}
-          >
-            {face}
-          </span>
-          {iconOnly || name !== face ? (
-            <span className="sr-only">{name}</span>
-          ) : null}
-          <ChevronDownIcon className="size-3 opacity-60" aria-hidden="true" />
-        </DropdownMenuTrigger>
-        <Content
-          finalFocus={menu.finalFocus}
-          label="Turn into"
-          side={placement}
-          // With no room away from the text Base UI flips the menu toward
-          // it: then it goes past the selection's lines, never over them,
-          // capped to the room left (spec §10.4, as the colour menu does).
-          sideOffset={(data) =>
-            MENU_GAP +
-            clearOfSelection(editor, triggerRef.current, data, MENU_GAP)[1]
-          }
-        >
-          <TurnIntoMenuItems editor={editor} onPicked={menu.markPicked} />
-        </Content>
-      </DropdownMenu>
-    </DirectionProvider>
+          {word}
+        </span>
+        {iconOnly || name !== word ? (
+          <span className="sr-only">{name}</span>
+        ) : null}
+        <ChevronDownIcon className="size-3 opacity-60" aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <Content
+        finalFocus={menu.finalFocus}
+        label={turnInto}
+        side={placement}
+        // With no room away from the text Base UI flips the menu toward
+        // it: then it goes past the selection's lines, never over them,
+        // capped to the room left (spec §10.4, as the colour menu does).
+        sideOffset={(data) =>
+          MENU_GAP +
+          clearOfSelection(editor, triggerRef.current, data, MENU_GAP)[1]
+        }
+      >
+        <TurnIntoMenuItems editor={editor} onPicked={menu.markPicked} />
+      </Content>
+    </DropdownMenu>
   );
 }
