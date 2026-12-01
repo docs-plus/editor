@@ -17,6 +17,8 @@
  * - `TINYDOCY_TEST_SECRETS=1`: share secrets sealed by {@link testSafeStorage}
  *   instead of `safeStorage`, whose first use on an unsigned macOS build
  *   asks for Keychain access (a dialog a hidden run can't answer).
+ * - `TINYDOCY_SHARE_LINK_HOST`: the link host paired with a local sync
+ *   server, so sharing can run against it (`share-endpoint.ts`).
  */
 declare const __TINYDOCY_TEST_HOOKS__: boolean | undefined;
 
@@ -28,6 +30,7 @@ export type TestHooks = {
   hidden: boolean;
   rateWindowMs: number | undefined;
   testSecrets: boolean;
+  shareLinkHost: string | undefined;
 };
 
 export const testHooks: TestHooks | null =
@@ -43,6 +46,7 @@ export const testHooks: TestHooks | null =
             ? Number(process.env.TINYDOCY_RATE_WINDOW_MS)
             : undefined,
         testSecrets: process.env.TINYDOCY_TEST_SECRETS === "1",
+        shareLinkHost: process.env.TINYDOCY_SHARE_LINK_HOST || undefined,
       }
     : null;
 

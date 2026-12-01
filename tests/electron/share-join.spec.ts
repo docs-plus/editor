@@ -34,7 +34,12 @@ import {
 
 const EDITOR = '.tiptap[contenteditable="true"]';
 const RESULTS = join(ROOT, "test-results-electron");
-const ENV = { TINYDOCY_SHARING: "1", TINYDOCY_TEST_SECRETS: "1" };
+const ENV = {
+  TINYDOCY_SHARING: "1",
+  TINYDOCY_TEST_SECRETS: "1",
+  // Pairs the local test server with the link host (share-endpoint.ts).
+  TINYDOCY_SHARE_LINK_HOST: "tiny.docs.plus",
+};
 
 const running: Launched[] = [];
 let hocus: SpawnedHocus | null = null;

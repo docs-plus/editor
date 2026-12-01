@@ -21,6 +21,7 @@ export const TEST_HOOK_MARKERS = [
   "TINYDOCY_HIDDEN",
   "TINYDOCY_RATE_WINDOW_MS",
   "TINYDOCY_TEST_SECRETS",
+  "TINYDOCY_SHARE_LINK_HOST",
   "test-sealed:",
   "__tinydocyDiagnostics",
 ] as const;
