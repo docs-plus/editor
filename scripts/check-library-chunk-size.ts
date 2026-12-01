@@ -34,8 +34,12 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   menus, as desktop loads them), `IdbDocumentIndex`, the This browser
  *   chip; clean builds with the library on 21,144 → 96,743 B. Follow-up: lazy-load Move to…
  *   and the tag dialogs (shared with desktop).
+ * - W9 Copy to My documents: +1,305 B. The receive handshake, its shape
+ *   and origin checks, and the consent dialog; the import converter
+ *   loads only on Add (clean builds with the library on: 96,743 →
+ *   98,048 B).
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 75_599;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 76_904;
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
 
@@ -88,6 +92,7 @@ export const LIBRARY_ONLY_STRINGS = [
   LIBRARY_MARKER,
   "Everyone who visits",
   "Stored only in this browser",
+  "tinydocy-receive",
 ] as const;
 
 /** Every library-only string found under `.next/static`, with its file. */

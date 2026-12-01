@@ -48,6 +48,11 @@ import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import { Button } from "@/components/ui/button";
 import { announce } from "@/lib/announce";
 import { ExternalLinkIcon, PanelLeftIcon } from "@/lib/icons";
+import {
+  type CopyMessage,
+  RECEIVE_WINDOW_NAME,
+  sandboxOrigin,
+} from "@/lib/library/copy-protocol";
 import { isQuickOpenKey, type OpenTarget } from "@/lib/library/library-keys";
 import { listPlaceKey } from "@/lib/library/list-view";
 import { LIBRARY_PATH, SANDBOX_HREF } from "@/lib/library/surface";
@@ -65,6 +70,10 @@ import {
   openLibraryDb,
 } from "@/lib/platform/web/library/library-db";
 import {
+  receiveCopy,
+  storeCopy,
+} from "@/lib/platform/web/library/receive-copy";
+import {
   createWebDocSession,
   type WebDocSession,
 } from "@/lib/platform/web/library/web-doc-session";
@@ -72,6 +81,7 @@ import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { isMac } from "@/lib/shortcuts";
 
 import { BrowserChip } from "./browser-chip";
+import { CopyDialog } from "./copy-dialog";
 import { LibraryProblem, type ProblemKind } from "./library-problem";
 
 const DocumentEditor = dynamic(
@@ -158,7 +168,21 @@ type Library = {
   db: LibraryDb;
   session: WebDocSession;
   index: IdbDocumentIndex;
+  /** The tab's content store (appends note their title in the index). */
+  store: DocStore;
 };
+
+/** The pill after a received copy could not be added. */
+function copyFailureMessage(failure: string): string {
+  switch (failure) {
+    case "too_large":
+      return "This document is too large for My documents.";
+    case "too_new":
+      return "This document was made with a newer TinyDocy. Reload, then copy it again.";
+    default:
+      return "This copy couldn’t be added. Download the document in the sandbox and import it here instead.";
+  }
+}
 
 /** Opens storage, the index and the session; closes all on unmount. */
 function useLibraryConnection() {
@@ -248,7 +272,7 @@ function useLibraryConnection() {
           });
         };
         if (cancelled) close();
-        else setLibrary({ db, session, index: opened });
+        else setLibrary({ db, session, index: opened, store });
       })
       .catch(() => {
         if (!cancelled) setProblem("library_unavailable");
@@ -327,6 +351,46 @@ export function LibraryRoot() {
     [show],
   );
 
+  // A window the sandbox opened to receive a copy (§5.2): read once, so a
+  // second effect run (React's strict mode) still receives.
+  const [receiving] = useState(() => window.name === RECEIVE_WINDOW_NAME);
+  const [copy, setCopy] = useState<CopyMessage | null>(null);
+  const [adding, setAdding] = useState(false);
+  useEffect(() => {
+    if (!library || !receiving) return;
+    window.name = "";
+    return receiveCopy(setCopy, {
+      here: window,
+      opener: window.opener as Window | null,
+      sandboxOrigin: sandboxOrigin(),
+    });
+  }, [library, receiving]);
+
+  const addCopy = useCallback(async () => {
+    if (!library || !copy) return;
+    setAdding(true);
+    const { createImportConverter } = await import(
+      "@/lib/import/convert-client"
+    );
+    const converter = createImportConverter();
+    const result = await storeCopy({
+      copy,
+      index: library.index,
+      store: library.store,
+      convert: (name, bytes) => converter.convert(name, bytes),
+    }).finally(() => converter.dispose());
+    setAdding(false);
+    setCopy(null);
+    if (result.ok) {
+      announce("Copied to My documents.", {
+        action: {
+          label: "Open",
+          run: () => onOpenDocument(result.id, "current"),
+        },
+      });
+    } else announce(copyFailureMessage(result.failure));
+  }, [library, copy, onOpenDocument]);
+
   if (problem === "library_unavailable") {
     return <LibraryProblem kind="library_unavailable" />;
   }
@@ -339,6 +403,12 @@ export function LibraryRoot() {
       onOpenPlace={onOpenPlace}
       activeDocumentId={view.kind === "doc" ? view.id : null}
     >
+      <CopyDialog
+        title={copy ? copy.title : null}
+        busy={adding}
+        onAdd={() => void addCopy()}
+        onCancel={() => setCopy(null)}
+      />
       <Shell
         library={library}
         view={view}
