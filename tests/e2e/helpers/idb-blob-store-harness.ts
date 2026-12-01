@@ -20,6 +20,8 @@ declare global {
       put(side: number): Promise<PutResult>;
       has(hexes: string[]): Promise<string[]>;
       totals(): Promise<{ count: number; bytes: number }>;
+      /** The `doc_blobs` rows of the harness's document. */
+      rows(): Promise<unknown[]>;
       /** Draws `hex` through the resolver; resolves with the natural width. */
       render(hex: string): Promise<number>;
       /** Removes every rendered image and destroys the "editor". */
@@ -82,6 +84,7 @@ window.__blobs = {
   },
   has: (hexes) => store.has(hexes),
   totals: () => store.totals(),
+  rows: () => store.rows("doc"),
   async render(hex) {
     const controller = new AbortController();
     views.push(controller);
