@@ -64,6 +64,9 @@ const nextConfig: NextConfig = {
     // Touch organise (M22): the outline on phones, its row ⋯ menus and
     // long-press drag on touch. `1` turns it on; dark by default.
     NEXT_PUBLIC_TOUCH_ORGANISE: process.env.NEXT_PUBLIC_TOUCH_ORGANISE ?? "",
+    // Tablets (M27, `lib/input-modality.ts`): `1` turns on tooltips for a
+    // trackpad and shortcut glyphs after a hardware key press on touch.
+    NEXT_PUBLIC_TABLET_INPUT: process.env.NEXT_PUBLIC_TABLET_INPUT ?? "",
     // "dev" only for a desktop-target `next dev` over the dev storage host
     // (the `local` project); defined so release builds drop that branch.
     NEXT_PUBLIC_DESKTOP_BRIDGE: process.env.NEXT_PUBLIC_DESKTOP_BRIDGE ?? "",

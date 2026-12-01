@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 
 import { GoogleAnalytics } from "@/components/analytics";
+import { InputModality } from "@/components/input-modality";
 import { ServiceWorkerRegistration } from "@/components/pwa";
 import { ThemeRuntime } from "@/components/theme/theme-runtime";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -98,6 +99,9 @@ export default function RootLayout({
           <GoogleAnalytics />
         )}
         <ServiceWorkerRegistration />
+        {/* Tablets (M27): tooltips for a trackpad, glyphs after a hardware
+            key press. Dark until NEXT_PUBLIC_TABLET_INPUT=1 (read inside). */}
+        <InputModality />
         <ThemeRuntime />
       </body>
     </html>

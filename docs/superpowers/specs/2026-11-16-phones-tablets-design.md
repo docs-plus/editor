@@ -236,6 +236,7 @@ Library home (phone)                    Document (phone)
 
 - The touch ladder already collapses the row to fit at every width down to 768 px. M27 adds the real iPad widths (744, 820, 834, 1024, 1032, 1180, 1194, 1366) to `toolbar-ladder.spec.ts`, in portrait and landscape, with the simplified toolbar on and off.
 - **iPadOS 26 windows** can be resized freely (Split View and Slide Over were removed). Resizing crosses the 768 px boundary; `useToolbarFocusHandoff` already keeps focus in the toolbar that replaces the other.
+- **As built (M27):** `toolbar-ladder.spec.ts` sweeps 820×1180, 834×1194, 1024×1366, 1032×1376 and their landscapes, 1024×768 and 1133×744, in every context, with the simplified toolbar off and on, and checks iPad mini portrait (744×1133) gets the docked bar with 44 px cells and no overflow. All pass on `main` as it stands.
 
 ### 4.5 Sheets
 
@@ -403,6 +404,7 @@ Keep today's behaviour: opens on a typed "/", taps keep the keyboard up, 44 px r
   - The **⌘/ shortcut sheet** (onboarding §2.2) is on the web too, from ⋯ › Keyboard shortcuts.
   - **Shortcut glyphs in menus come back after the first hardware key press** with ⌘, Ctrl or Alt in a session: a `data-hardware-keyboard` attribute on `<html>`, set once by a passive `keydown` listener, unhides the glyphs that the coarse-pointer rule hides today. Tooltips stay hidden on touch. **D41: the listener lives outside the editor chunk** (in the lazy shell code), and the glyphs are on D41's cut-first list.
 - **Trackpad and mouse on iPad:** iPadOS reports `pointerType === "mouse"` for the trackpad. Hover-only affordances (tooltips, the outline drag handle reveal, link hovercards) key on the event's `pointerType`, not on `(hover: hover)` media queries, so a finger never triggers them and a trackpad does (PT-D2).
+- **As built (M27), dark behind `NEXT_PUBLIC_TABLET_INPUT=1`:** `lib/input-modality.ts`, installed by the root layout (`components/input-modality.tsx`, never the editor chunk) and only on a `pointer: coarse` device, keeps `data-pointer` on `<html>` at the last `pointerover`/`pointerdown`'s `pointerType` and sets `data-hardware-keyboard` once on the first `keydown` with ⌘, Ctrl or Alt (then drops that listener). `app/globals.css`'s coarse rule hides tooltips only while the last pointer wasn't a mouse (an iPad trackpad shows them, a finger doesn't) and shortcut glyphs only until that key press. Without the flag nothing sets either attribute, so touch devices keep today's rule. The outline handle's reveal is M22's (visible on touch); hovercards don't exist yet (LK4).
 
 ---
 
@@ -493,6 +495,7 @@ Phone-specific states only; everything else uses the web library §9 and plan §
   - **Pinch zoom and browser text zoom** (Safari's aA › text size, Chrome's text scaling) must work: no `maximum-scale`, no fixed-height text containers, the bar and sheets reflow at 200%. M27 adds a 200% browser-zoom pass at 375 px to the visual checks.
   - **iOS Dynamic Type** reaches web pages only through `font: -apple-system-body`, which would replace our type scale. Not adopted in v1.
   - **Android OS text scale:** Chrome 146 ships `<meta name="text-scale" content="scale">`, which makes `rem` follow the OS font slider. **Adopt it in v1 only if the touch ladder and the phone bar pass at 130% and 200%** (M27 measures; the ladder's thresholds are in px while its contents are in rem). Otherwise v1.1.
+  - **Measured (M27, `tests/e2e/text-scale-measure.spec.ts`, `TEXT_SCALE_MEASURE=1`, root font size standing in for the OS scale, Chromium touch):** at 130% the row overflows at 768 px (28 px, one cell); at 200% it overflows at every touch width (188–402 px). The phone bar holds at 390 px at both. **So `text-scale` is not adopted in v1** (v1.1, once the ladder's thresholds follow `rem`). At 200% browser zoom on a 375 px phone (a 188 px layout viewport) the phone bar overflows by 124 px and 3 cells are off screen; the page itself doesn't scroll sideways. That is below WCAG 1.4.10's 320 px, so it's a follow-up (the bar scrolls or wraps), not a v1 blocker.
 - **Reduced motion:** sheets, drawers, the Move announcements and comment cards don't animate under the OS setting or D22's Motion = Reduce.
 - **Contrast:** D22's Increase contrast applies to sheets and the bar. Forced colours don't exist on iOS or Android browsers; no extra work.
 - **Targets:** §5.3. Spacing ≥ 8 px between adjacent targets on coarse pointers.
