@@ -107,8 +107,12 @@ const setDark = (page: Page, dark: boolean) =>
  * images that differ only there the same image).
  */
 async function pastePng(page: Page, seed: number): Promise<void> {
-  // A new paragraph under the title: never over a selected image.
-  await page.locator(`${EDITOR} h1`).first().click();
+  // A new paragraph under the title, never over a selected image. The
+  // caret moves by keyboard: clicks at one spot within 500 ms of each
+  // other are a triple click to ProseMirror (it counts them itself), which
+  // selects the title, and Enter would then replace it.
+  await page.locator(EDITOR).first().focus();
+  await page.keyboard.press("ControlOrMeta+Home");
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
   await page.evaluate(
@@ -137,15 +141,10 @@ async function pastePng(page: Page, seed: number): Promise<void> {
   );
 }
 
-/** Types the title until it took (the editor may not take keys at first). */
+/** Types the title into the new document's empty heading. */
 async function typeTitle(page: Page, title: string) {
-  const heading = page.locator(`${EDITOR} h1`).first();
-  await expect(async () => {
-    await heading.click();
-    await page.keyboard.press("End");
-    if (!(await heading.textContent())) await page.keyboard.type(title);
-    await expect(heading).toHaveText(title, { timeout: 1_000 });
-  }).toPass({ timeout: 30_000 });
+  await page.locator(`${EDITOR} h1`).first().click();
+  await page.keyboard.type(title);
 }
 
 /** How many images are drawn and decoded. */
@@ -223,11 +222,12 @@ test("images go up first with progress, a joiner gets them, and a late one arriv
   const owner = await start();
   const page = await firstPage(owner.app);
   await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  await typeTitle(page, "Site photos");
   await pastePng(page, 101);
   await expect.poll(() => drawn(page), { timeout: 30_000 }).toBe(1);
   await pastePng(page, 102);
   await expect.poll(() => drawn(page), { timeout: 30_000 }).toBe(2);
-  await typeTitle(page, "Site photos");
+  await expect(page.locator(`${EDITOR} h1`).first()).toHaveText("Site photos");
 
   // The pre-check sheet: the images and their size.
   const consentOpened = owner.app.waitForEvent("window", {
