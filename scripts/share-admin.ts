@@ -328,13 +328,17 @@ export function runShareAdmin(
         ]
           .filter(Boolean)
           .join(", ");
+        // Every field is stranger-written: one line each, so a newline in
+        // a name or quote can't fake the tool's own output.
+        const who = ({ name, id }: { name: string; id: string }) =>
+          `${oneLine(name)} (${oneLine(id)})`;
         print(
-          `  ${thread.tid}  ${iso(thread.created)}  ${thread.author.name} (${thread.author.id})  ${flags}`,
+          `  ${oneLine(thread.tid)}  ${iso(thread.created)}  ${who(thread.author)}  ${flags}`,
         );
-        print(`    on "${thread.quote}"`);
+        print(`    on "${oneLine(thread.quote)}"`);
         for (const message of thread.messages)
           print(
-            `    ${iso(message.created)}  ${message.author.name} (${message.author.id}): ${message.deleted ? "(deleted)" : message.preview}${message.edited ? "  (edited)" : ""}`,
+            `    ${iso(message.created)}  ${who(message.author)}: ${message.deleted ? "(deleted)" : oneLine(message.preview)}${message.edited ? "  (edited)" : ""}`,
           );
       }
       return 0;

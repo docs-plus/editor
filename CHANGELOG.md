@@ -94,7 +94,10 @@ since the previous tag.
 - **`HOCUS_COMMENTS`** (`on`, `readonly`, `off`; default `off`), reported
   in `/api/info.features.comments`.
 - **`share-admin comments <share-id> [--json]`**: threads with authors,
-  times and the first 80 characters of each message, terminal-safe.
+  times and the first 80 characters of each message, terminal-safe and
+  one line per field (a newline in an author's name can't fake the
+  output); stored values are read as unchecked, so malformed entries never
+  crash it.
 
 ### Desktop: File › Send a Copy and Print
 
