@@ -148,9 +148,7 @@ export type SyncEvent =
   | { type: "SYNCED"; role: "edit" | "view" }
   /**
    * Synced and unrefused for {@link SYNC_STABLE_MS}: clears `transientTries`.
-   * TODO(P4.4b): the desktop sync driver must send it, as the web share
-   * session does with its own 30 s timer (`STABLE_SYNC_MS`). Until a driver
-   * does, `transientTries` clears only on the person's Retry.
+   * The sync driver sends it from its stable timer (`sync-driver.ts`).
    */
   | { type: "SYNC_STABLE" }
   | { type: "SOCKET_DOWN" }

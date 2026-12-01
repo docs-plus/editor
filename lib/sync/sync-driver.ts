@@ -5,9 +5,10 @@
  *
  * - **State** comes only from `reduceSync` (`doc-sync-state.ts`); the
  *   driver never sets one itself.
- * - **Retries** are jittered (`retryDelayMs`: 2 s base, doubling, 5 min
- *   cap, ±50%) and happen only where the reducer says a state retries on
- *   its own (Offline, Paused busy).
+ * - **Retries** are jittered (`retryDelayFor`: 2 s base, doubling, 5 min
+ *   cap, 30 s for a transient pause, ±50%) and happen only where the
+ *   reducer says a state retries on its own (Offline, Paused busy, the
+ *   first tries of Paused transient).
  * - **Redials back off** (#309 review): at least {@link MIN_REDIAL_MS}
  *   between any two dials, and after a drop at least `retryDelayMs(drops)`,
  *   where `drops` counts drops since a connection last stayed up for
@@ -35,7 +36,9 @@ import {
   persistedRemote,
   reduceSync,
   retriesOnItsOwn,
+  retryDelayFor,
   retryDelayMs,
+  SYNC_STABLE_MS,
   type SyncEvent,
   type SyncState,
   wantsConnection,
@@ -46,9 +49,11 @@ export const MIN_REDIAL_MS = 4_000;
 /**
  * How long a connection must stay up before its drop counts as a fresh
  * start: until then every drop backs off further (`retryDelayMs`), so an
- * accept-then-drop server is dialled less and less often.
+ * accept-then-drop server is dialled less and less often. Then the driver
+ * also sends `SYNC_STABLE`, which clears the reducer's transient retry
+ * count (`update_overlap`, comment refusals).
  */
-export const STABLE_MS = 30_000;
+export const STABLE_MS = SYNC_STABLE_MS;
 /** How long a dial may take to sync before it counts as Offline. */
 export const GRACE_MS = 10_000;
 
@@ -138,10 +143,8 @@ export class SyncDriver {
     this.cancelRetry?.();
     this.cancelRetry = null;
     if (retriesOnItsOwn(this.state)) {
-      const attempt =
-        "attempt" in this.state ? Math.max(1, this.state.attempt) : 1;
       this.cancelRetry = this.deps.clock.setTimer(
-        retryDelayMs(attempt, this.deps.random),
+        retryDelayFor(this.state, this.deps.random),
         () => {
           this.cancelRetry = null;
           this.dispatch({ type: "BACKOFF_TICK" });
@@ -186,6 +189,7 @@ export class SyncDriver {
         this.cancelStable = this.deps.clock.setTimer(STABLE_MS, () => {
           this.cancelStable = null;
           this.drops = 0;
+          this.dispatch({ type: "SYNC_STABLE" });
         });
       }
       if (
