@@ -9,6 +9,26 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Comments: highlights only near the viewport (P4.10 typing gate)
+
+#### Changed
+
+- **Typing with many comments costs less (dark):** the comments layer
+  draws highlights only for the threads near the viewport (visible plus
+  two on each side), the active thread and the draft, and moves that
+  window on scroll. ProseMirror's `DecorationSet.forChild` scans the
+  decorated top-level blocks once per top-level block on every view
+  update, so 300 highlights added about 10% to a keystroke's dispatch in
+  a 500-heading document; with the window the dispatch costs the same
+  as with none (in-page A/B, CPU ×4: 5.6 → 5.5 ms median against 5.5 ms
+  without threads).
+- **The comments typing case** gets a second look (extra rounds) when
+  its first rounds are close, as `performance.spec.ts` does. It stays
+  opt-in (`PERF_COMMENTS=1`): it measures 1.045–1.065 locally, still
+  over the 5% gate (see the PR).
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
 ### Comments UI, part 3: keyboard, palette and copy rows (P4.10)
 
 #### Added
