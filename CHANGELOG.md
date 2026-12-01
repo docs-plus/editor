@@ -9,6 +9,27 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Document links: LK2 meets LK4 in the desktop window
+
+#### Added
+
+- **The desktop link host gets LK4's card wiring:** `peek`
+  (`index.linkPeek`, a closed document's snippet and heading), the card's
+  Restore and `openSheet` (the phone sheet on a long-press), next to LK2's
+  picker, `[[`, chips and Back.
+- **Turn into Chip / Turn into Link** sit in the link card's ⋯ menu (the
+  dialog and the hover card) and the phone sheet's edits group, before Use
+  Current Title (search-linking §4.2a, §4.5a). A chip's card has no Use
+  Current Title (it shows the live title), is named by the chip's label
+  when it has no title of its own, and its Remove Link leaves the label as
+  text and says so ("Removed link to X", or "Removed link. The text is now
+  “label”." when the chip showed another title).
+- **The card's Restore announces** like the Trash list's ("Restored “X” to
+  Work.", or why it couldn't), through one shared helper
+  (`lib/library/restore-trashed.ts`).
+
+**Deploy:** none.
+
 ### Web library Import UI (W7), dark
 
 #### Added

@@ -128,6 +128,10 @@ test("⌘K links another document; following it and Back return to the link", as
   await page.keyboard.press("ControlOrMeta+k");
   await expect(picker(page)).toBeFocused();
   await page.keyboard.type("travel");
+  // Tab steps into the highlighted row's headings: wait for that row.
+  await expect(
+    page.getByRole("option", { name: /^Travel plan/ }),
+  ).toBeVisible();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("option")).toHaveText([
     "Whole document",

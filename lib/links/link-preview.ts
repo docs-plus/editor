@@ -31,28 +31,6 @@ import type { LinkState } from "@/lib/links/resolve";
 
 export interface LinkPopoverDeps {
   resolve(href: string): LinkState | null;
-  /**
-   * Remove Link for a chip: its label stays as plain text (§4.2a). Without
-   * it, the link mark around the caret is removed.
-   */
-  remove?(): void;
-  /**
-   * Turn into Chip (a text link) or Turn into Link (a chip), §4.2a: shown
-   * when editable, before Remove Link. Null: not offered.
-   */
-  convert?: { readonly label: string; run(): void } | null;
-  /**
-   * Turn into Chip for the text link a preview opened on (chips 2), when
-   * the host inserts chips.
-   */
-  turnIntoChip?(
-    options: Pick<PreviewHyperlinkOptions, "editor" | "nodePos" | "attrs">,
-  ): { readonly label: string; run(): void } | null;
-  /**
-   * The ⌘K popover (`createLinkPicker`, LK2) when the host has a library;
-   * the package's own create popover otherwise.
-   */
-  createHyperlink?(options: CreateHyperlinkOptions): HTMLElement;
   /** Follows the link through the host's `navigate`, exactly as asked. */
   follow(href: string, newTab: boolean): void;
   /** Writes the link to the clipboard; the default uses the Clipboard API. */
@@ -65,6 +43,29 @@ export interface LinkPopoverDeps {
   restore?(docId: string): void;
   /** Says what happened when there is nothing to show (the link is gone). */
   announce?(message: string): void;
+  /**
+   * Turn into Chip for a text link's card (§4.2a), when the host inserts
+   * chips; null when this link can't be a chip.
+   */
+  turnIntoChip?(
+    editor: PreviewHyperlinkOptions["editor"],
+    link: HTMLAnchorElement,
+  ): { readonly label: string; run(): void } | null;
+  /**
+   * The ⌘K popover (`createLinkPicker`, LK2) when the host has a library;
+   * the package's own create popover otherwise.
+   */
+  createHyperlink?(options: CreateHyperlinkOptions): HTMLElement;
+}
+
+/** A smart chip's card (§4.2a): no anchor element, its own edits. */
+export interface ChipCardEdits {
+  /** The chip's stored label: the card's link text (its accessible name). */
+  readonly label: string;
+  /** Remove Link: the chip's label stays as plain text. */
+  remove(): void;
+  /** Turn into Link, when the host inserts chips. */
+  turnInto?: { readonly label: string; run(): void };
 }
 
 type Popovers = NonNullable<HyperlinkOptions["popovers"]>;
@@ -73,10 +74,12 @@ type Popovers = NonNullable<HyperlinkOptions["popovers"]>;
 export function docLinkPreview(
   options: Pick<PreviewHyperlinkOptions, "editor" | "attrs"> & {
     link?: HTMLAnchorElement;
+    /** A smart chip's card: its edits instead of the anchor's. */
+    chip?: ChipCardEdits;
   },
   deps: LinkPopoverDeps,
 ): HTMLElement {
-  const { editor, link } = options;
+  const { editor, link, chip } = options;
   const href = options.attrs.href ?? "";
   const state = deps.resolve(href) ?? ({ state: "invalid" } as const);
   const close = () => getDefaultController().close();
@@ -100,17 +103,21 @@ export function docLinkPreview(
       }
     );
   };
-  // A chip has no anchor: it can still be removed (`deps.remove`).
   const editable =
-    editor.isEditable && (link !== undefined || deps.remove !== undefined);
-  const removeLink = (): (() => void) | undefined => {
-    if (!editable) return undefined;
-    if (deps.remove) return () => act(() => deps.remove?.());
-    if (link) return () => act(() => edited(removeLinkAt(editor, link)));
-    return undefined;
-  };
+    editor.isEditable && (link !== undefined || chip !== undefined);
+  const linkText = link ? linkTextOf(link) : (chip?.label ?? "");
+  function turnIntoFor() {
+    const turn = chip
+      ? chip.turnInto
+      : link
+        ? deps.turnIntoChip?.(editor, link)
+        : null;
+    return turn
+      ? { label: turn.label, run: () => act(() => turn.run()) }
+      : undefined;
+  }
   const card = createLinkCard(
-    { state, linkText: link ? linkTextOf(link) : "", details: details() },
+    { state, linkText, details: details() },
     {
       open: (newTab) => act(() => deps.follow(href, newTab)),
       copy: () => {
@@ -122,18 +129,19 @@ export function docLinkPreview(
         state.state === "in_trash" && deps.restore
           ? () => act(() => deps.restore?.(state.docId))
           : undefined,
+      turnInto: editable ? turnIntoFor() : undefined,
+      // A chip shows the live title, so it never offers Use Current Title.
       useCurrentTitle:
         editable && link
           ? (title) => act(() => edited(replaceLinkText(editor, link, title)))
           : undefined,
-      removeLink: removeLink(),
-      convert:
-        editor.isEditable && deps.convert
-          ? {
-              label: deps.convert.label,
-              run: () => act(() => deps.convert?.run()),
-            }
-          : undefined,
+      removeLink: !editable
+        ? undefined
+        : chip
+          ? () => act(() => chip.remove())
+          : link
+            ? () => act(() => edited(removeLinkAt(editor, link)))
+            : undefined,
     },
     { mode: "dialog", editable },
   );
@@ -145,7 +153,7 @@ export function docLinkPreview(
       if (more && card.element.isConnected) {
         card.update({
           state,
-          linkText: link ? linkTextOf(link) : "",
+          linkText,
           details: more,
         });
       }
@@ -163,10 +171,7 @@ export function createLinkPopovers(deps: LinkPopoverDeps): Popovers {
   return {
     previewHyperlink: (options) =>
       isOurScheme(options.attrs.href ?? "")
-        ? docLinkPreview(options, {
-            ...deps,
-            convert: deps.turnIntoChip?.(options) ?? null,
-          })
+        ? docLinkPreview(options, deps)
         : previewHyperlinkPopover(options),
     editHyperlink: (options) => {
       const href = options.link.getAttribute("href") ?? "";

@@ -474,6 +474,7 @@ async function startPackaged(
     backlinks: index,
     versions: ipcVersions.createIpcVersions(bridge),
     docHeadings: (id) => index.docHeadings(id),
+    linkPeek: (id, tocId) => index.linkPeek(id, tocId),
     onboarding: {
       ...onboardingState,
       done: () => {

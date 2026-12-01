@@ -62,6 +62,11 @@ export interface DocLinkHovercardDeps {
   follow(href: string, newTab: boolean): void;
   /** Brings a document back from the Trash. */
   restore?(docId: string): void;
+  /** Turn into Chip for the link (§4.2a), as the dialog has it. */
+  turnIntoChip?(
+    editor: Editor,
+    link: HTMLAnchorElement,
+  ): { readonly label: string; run(): void } | null;
   /** Says what happened when there is nothing to show (the link is gone). */
   announce?(message: string): void;
   /** The window the key listeners go on (tests pass their own). */
@@ -171,6 +176,7 @@ export function createDocLinkHovercard(
     const edited = (done: boolean) => {
       if (!done) deps.announce?.(LINK_COPY.linkGone);
     };
+    const turn = editable ? deps.turnIntoChip?.(editor, link) : null;
     const card = createLinkCard(
       model,
       {
@@ -183,6 +189,9 @@ export function createDocLinkHovercard(
           state.state === "in_trash" && deps.restore
             ? () => act(() => deps.restore?.(state.docId))
             : undefined,
+        turnInto: turn
+          ? { label: turn.label, run: () => act(() => turn.run()) }
+          : undefined,
         useCurrentTitle: editable
           ? (title) => act(() => edited(replaceLinkText(editor, link, title)))
           : undefined,

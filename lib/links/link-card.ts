@@ -58,12 +58,15 @@ export interface LinkCardHandlers {
   copy(): void;
   /** In Trash, editable: brings the target back. */
   restore?(): void;
+  /**
+   * Editable: Turn into Chip (a text link) or Turn into Link (a chip),
+   * §4.2a; ⋯'s edits group, before Use Current Title.
+   */
+  turnInto?: { readonly label: string; run(): void };
   /** Editable: replaces the link's text with `title`, one undo step. */
   useCurrentTitle?(title: string): void;
   /** Editable: removes the link, keeping its text. */
   removeLink?(): void;
-  /** Editable: Turn into Chip, or a chip's Turn into Link (§4.2a). */
-  convert?: { readonly label: string; run(): void };
   /** Esc on the card (no menu open). */
   dismiss?(): void;
 }
@@ -185,6 +188,14 @@ function menuGroups(
     ways.push({ label: "Restore", icon: "undo-2", run: () => restore() });
   }
   const edits: MenuItem[] = [];
+  const turnInto = handlers.turnInto;
+  if (turnInto) {
+    edits.push({
+      label: turnInto.label,
+      icon: "arrow-right-left",
+      run: () => turnInto.run(),
+    });
+  }
   const title = currentTitleFor(model);
   const replaceTitle = handlers.useCurrentTitle;
   if (title && replaceTitle) {
@@ -192,14 +203,6 @@ function menuGroups(
       label: "Use Current Title",
       icon: "refresh-cw",
       run: () => replaceTitle(title),
-    });
-  }
-  const convert = handlers.convert;
-  if (convert) {
-    edits.push({
-      label: convert.label,
-      icon: "refresh-cw",
-      run: () => convert.run(),
     });
   }
   const remove = handlers.removeLink;

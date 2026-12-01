@@ -18,7 +18,7 @@ import {
   openPreviewHyperlink,
   openPreviewPopover,
 } from "@docs.plus/extension-hyperlink";
-import { type Editor, getMarkRange } from "@tiptap/core";
+import type { Editor } from "@tiptap/core";
 
 import { findTocAnchor } from "@/extensions/table-of-contents/table-of-contents-items";
 import type { ScrollBlock } from "@/lib/heading-navigation";
@@ -41,7 +41,11 @@ import {
   type PeekLink,
   snapshotDetails,
 } from "@/lib/links/link-details";
-import { removeLinkAt, replaceLinkText } from "@/lib/links/link-edits";
+import {
+  linkRangeAt,
+  removeLinkAt,
+  replaceLinkText,
+} from "@/lib/links/link-edits";
 import type { LinkHost } from "@/lib/links/link-host-types";
 import {
   createDocLinkHovercard,
@@ -51,7 +55,11 @@ import {
 import { createLinkIcon, refreshLinkIcons } from "@/lib/links/link-icon";
 import { trackLinkLongPress } from "@/lib/links/link-long-press";
 import { createLinkPicker, type LinkPickerDeps } from "@/lib/links/link-picker";
-import { createLinkPopovers, docLinkPreview } from "@/lib/links/link-preview";
+import {
+  createLinkPopovers,
+  docLinkPreview,
+  type LinkPopoverDeps,
+} from "@/lib/links/link-preview";
 import type { OpenLinkSheet } from "@/lib/links/link-sheet-types";
 import {
   createLinkNavigator,
@@ -183,11 +191,37 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
   const moreDetails = (state: LinkState) =>
     linkDetails(deps.getSnapshot(), state, deps.peek);
   const restore = deps.restore && ((docId: string) => deps.restore?.(docId));
+  // Turn into Chip on a document link's card, hover card and sheet
+  // (§4.2a): whole documents and `here#` headings (v1); a heading in
+  // another document stays link text (C4).
+  const turnIntoChip: LinkPopoverDeps["turnIntoChip"] = deps.chips?.insert
+    ? (editor, link) => {
+        const href = link.getAttribute("href") ?? "";
+        const parsed = parseDocLink(href);
+        if (!parsed || (parsed.kind === "doc" && parsed.tocId)) return null;
+        // Chips can't go in the title (C-model).
+        const range = linkRangeAt(editor, link);
+        if (range && inTitle(editor, range.from)) return null;
+        return {
+          label: "Turn into Chip",
+          run: () => {
+            const range = linkRangeAt(editor, link);
+            if (!range) return deps.announce(LINK_COPY.linkGone);
+            const text = editor.state.doc.textBetween(range.from, range.to);
+            editor.commands.setTextSelection(range);
+            if (insertDocChip(editor, href, text, { spaceAfter: false })) {
+              deps.announce(CHIP_COPY.toChip(text));
+            }
+          },
+        };
+      }
+    : undefined;
   const hovercard = createDocLinkHovercard({
     resolve,
     details: moreDetails,
     follow,
     restore,
+    turnIntoChip,
     announce: (message) => deps.announce(message),
   });
   const openSheet = deps.openSheet;
@@ -201,6 +235,7 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
             resolve,
             follow,
             restore,
+            turnIntoChip,
             announce: (message) => deps.announce(message),
             snapshotDetails: (state) =>
               snapshotDetails(deps.getSnapshot(), state),
@@ -228,6 +263,8 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
         });
       }
     : undefined;
+  // Smart chips (§4.2a): the node, its view and its card, with the card's
+  // Remove Link and Turn into Link acting on the chip.
   const chips = deps.chips
     ? createDocChip({
         resolve,
@@ -238,55 +275,76 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
         markPasteHintSeen: deps.markPasteHintSeen,
         announce: (message, options) => deps.announce(message, options),
         openCard: (editor, anchor, href, pos) => {
+          const chipAt = () => {
+            const node = editor.state.doc.nodeAt(pos);
+            return node?.type.name === DOC_CHIP && node.attrs.href === href
+              ? node
+              : null;
+          };
           const card = docLinkPreview(
-            { editor, attrs: { href } as never },
+            {
+              editor,
+              attrs: { href } as never,
+              chip: {
+                label: String(chipAt()?.attrs.label ?? ""),
+                // The label stays as text; says so when it differs from
+                // the title the chip showed (§4.2a Announcements).
+                remove: () => {
+                  const node = chipAt();
+                  if (!node) return deps.announce(LINK_COPY.linkGone);
+                  const label = String(node.attrs.label || "Document");
+                  const shown = chipDisplay(resolve(href), label, () => null);
+                  editor
+                    .chain()
+                    .insertContentAt(
+                      { from: pos, to: pos + node.nodeSize },
+                      { type: "text", text: label },
+                    )
+                    .run();
+                  deps.announce(
+                    shown.text === label
+                      ? CHIP_COPY.removed(label)
+                      : CHIP_COPY.removedRelabel(label),
+                  );
+                },
+                turnInto: deps.chips?.insert
+                  ? {
+                      label: "Turn into Link",
+                      run: () => {
+                        const node = chipAt();
+                        const mark = editor.schema.marks.hyperlink;
+                        if (!node || !mark) {
+                          return deps.announce(LINK_COPY.linkGone);
+                        }
+                        const shown = chipDisplay(
+                          resolve(href),
+                          String(node.attrs.label ?? ""),
+                          () => null,
+                        );
+                        stopCapturing(editor);
+                        editor.view.dispatch(
+                          editor.state.tr.replaceWith(
+                            pos,
+                            pos + node.nodeSize,
+                            editor.schema.text(shown.text, [
+                              mark.create({ href }),
+                            ]),
+                          ),
+                        );
+                        stopCapturing(editor);
+                        deps.announce(CHIP_COPY.toLink(shown.text));
+                      },
+                    }
+                  : undefined,
+              },
+            },
             {
               resolve,
               follow,
-              convert: deps.chips?.insert
-                ? {
-                    label: "Turn into Link",
-                    run: () => {
-                      const node = editor.state.doc.nodeAt(pos);
-                      if (node?.type.name !== DOC_CHIP) return;
-                      const shown = chipDisplay(
-                        resolve(href),
-                        String(node.attrs.label ?? ""),
-                        () => null,
-                      );
-                      const mark = editor.schema.marks.hyperlink;
-                      if (!mark) return;
-                      stopCapturing(editor);
-                      editor.view.dispatch(
-                        editor.state.tr.replaceWith(
-                          pos,
-                          pos + node.nodeSize,
-                          editor.schema.text(shown.text, [
-                            mark.create({ href }),
-                          ]),
-                        ),
-                      );
-                      stopCapturing(editor);
-                      deps.announce(CHIP_COPY.toLink(shown.text));
-                    },
-                  }
-                : null,
-              // A chip's Remove Link leaves its label as text (§4.2a).
-              remove: () => {
-                const node = editor.state.doc.nodeAt(pos);
-                if (node?.type.name !== DOC_CHIP || node.attrs.href !== href) {
-                  return;
-                }
-                const label = String(node.attrs.label || "Document");
-                editor
-                  .chain()
-                  .focus()
-                  .insertContentAt(
-                    { from: pos, to: pos + node.nodeSize },
-                    { type: "text", text: label },
-                  )
-                  .run();
-              },
+              details: (state) => snapshotDetails(deps.getSnapshot(), state),
+              moreDetails: deps.peek ? moreDetails : undefined,
+              restore,
+              announce: (message) => deps.announce(message),
             },
           );
           openPreviewPopover(anchor, card);
@@ -296,6 +354,7 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
         },
       })
     : null;
+
   const host: LinkHost = Object.freeze({
     ...(chips ? { extensions: [chips.extension] } : {}),
     isAllowedUri: isAllowedLinkUri,
@@ -310,36 +369,7 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
       moreDetails: deps.peek ? moreDetails : undefined,
       restore,
       announce: (message) => deps.announce(message),
-      // Turn into Chip on a document link's preview (§4.2a).
-      turnIntoChip: deps.chips?.insert
-        ? ({ editor, nodePos, attrs }) => {
-            const href = String(attrs.href ?? "");
-            // Whole documents and `here#` headings (v1); a heading in
-            // another document stays link text (§4.2a C4).
-            const link = parseDocLink(href);
-            if (!link || (link.kind === "doc" && link.tocId)) return null;
-            // Chips can't go in the title (C-model).
-            if (inTitle(editor, nodePos)) return null;
-            return {
-              label: "Turn into Chip",
-              run: () => {
-                const type = editor.schema.marks.hyperlink;
-                if (!type) return;
-                const range = getMarkRange(
-                  editor.state.doc.resolve(nodePos),
-                  type,
-                  { href },
-                );
-                if (!range) return;
-                const text = editor.state.doc.textBetween(range.from, range.to);
-                editor.commands.setTextSelection(range);
-                if (insertDocChip(editor, href, text, { spaceAfter: false })) {
-                  deps.announce(CHIP_COPY.toChip(text));
-                }
-              },
-            };
-          }
-        : undefined,
+      turnIntoChip,
       // ⌘K lists documents and this document's headings (LK2).
       createHyperlink: (options) =>
         createLinkPicker(options, {
@@ -393,6 +423,7 @@ interface SheetDeps {
   resolve(href: string): LinkState | null;
   follow(href: string, newTab: boolean): void;
   restore?(docId: string): void;
+  turnIntoChip?: LinkPopoverDeps["turnIntoChip"];
   snapshotDetails(state: LinkState): ReturnType<typeof snapshotDetails>;
   moreDetails?(state: LinkState): ReturnType<typeof linkDetails>;
 }
@@ -422,6 +453,7 @@ function sheetRequest(link: HTMLAnchorElement, deps: SheetDeps) {
       state.state === "in_trash" && restore
         ? () => restore(state.docId)
         : undefined,
+    turnInto: (editable && deps.turnIntoChip?.(editor, link)) || undefined,
     useCurrentTitle: editable
       ? (title: string) => {
           if (!replaceLinkText(editor, link, title))

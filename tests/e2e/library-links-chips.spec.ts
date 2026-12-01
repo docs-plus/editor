@@ -56,28 +56,29 @@ test("a click opens the card on its first action; Esc returns to the text", asyn
   await expect(editor(page)).toBeFocused();
 });
 
-test("a Not available chip's card never focuses Remove Link", async ({
+test("a Not available chip's card never acts on Enter, and Remove Link waits in ⋯", async ({
   page,
 }) => {
   await chips(page).nth(2).click();
   const card = page.locator(".doc-link-preview");
   await expect(card).toBeVisible();
-  await expect(
-    card.getByRole("button", { name: "Remove Link" }),
-  ).not.toBeFocused();
-  await expect(card.getByRole("button", { name: "Copy Link" })).toBeFocused();
-  // Enter on the focused action leaves the document unchanged.
+  // §4.5a: Not available focuses the card itself; Remove Link is in ⋯.
+  await expect(card.getByRole("button", { name: "Open" })).toHaveCount(0);
   const before = await editor(page).innerHTML();
-  await page.keyboard.press("Escape");
+  await page.keyboard.press("Enter");
   expect(await editor(page).innerHTML()).toBe(before);
+  await expect(page.getByRole("menuitem", { name: "Remove Link" })).toHaveCount(
+    0,
+  );
 });
 
 test("Remove Link leaves the label as text", async ({ page }) => {
   await chips(page).nth(2).click();
   await page
     .locator(".doc-link-preview")
-    .getByRole("button", { name: "Remove Link" })
+    .getByRole("button", { name: "More link actions" })
     .click();
+  await page.getByRole("menuitem", { name: "Remove Link" }).click();
   await expect(chips(page)).toHaveCount(4);
   await expect(editor(page)).toContainText("Someone else's");
 });
@@ -206,11 +207,14 @@ test.describe("inserting chips (NEXT_PUBLIC_DOC_CHIPS on)", () => {
   }) => {
     const before = await chipsLine(page);
     expect(before).toMatch(/^Chips: \[Old budget title\], \[/);
+    const more = () =>
+      page
+        .locator(".doc-link-preview")
+        .getByRole("button", { name: "More link actions" })
+        .click();
     await chips(page).first().click();
-    await page
-      .locator(".doc-link-preview")
-      .getByRole("button", { name: "Turn into Link" })
-      .click();
+    await more();
+    await page.getByRole("menuitem", { name: "Turn into Link" }).click();
     await expect(chips(page)).toHaveCount(4);
     await expect(said(page)).toContainText("Changed to text link: Q4 budget.");
     const link = editor(page)
@@ -218,10 +222,8 @@ test.describe("inserting chips (NEXT_PUBLIC_DOC_CHIPS on)", () => {
       .locator("a")
       .first();
     await link.click();
-    await page
-      .locator(".doc-link-preview")
-      .getByRole("button", { name: "Turn into Chip" })
-      .click();
+    await more();
+    await page.getByRole("menuitem", { name: "Turn into Chip" }).click();
     await expect(chips(page)).toHaveCount(5);
     await expect(said(page)).toContainText("Changed to chip: Q4 budget.");
     // No space added before the comma: the text around it is unchanged.

@@ -58,6 +58,7 @@ import {
 } from "@/lib/library/library-keys";
 import { entryTitle } from "@/lib/library/tree-rows";
 import { docHref } from "@/lib/links/doc-link";
+import type { PeekLink } from "@/lib/links/link-details";
 import type { PickerHeading } from "@/lib/links/link-picker-model";
 import type { BacklinkSource } from "@/lib/platform/backlinks";
 import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
@@ -148,6 +149,8 @@ export interface DesktopShellProps {
   showDocument?(id: string | null): void;
   /** The library's image store (P2.6b): `asset:` images and stored uploads. */
   images?: ImageStoreHost;
+  /** The link card's details for a closed document (`index.linkPeek`, LK4). */
+  linkPeek?: PeekLink;
   /** Linked from's rows (LK4): the library's derived `links`. */
   backlinks?: BacklinkSource;
   /** Version history (P4.8): each document's saved versions. */
@@ -267,6 +270,7 @@ export function loadThrough(
 function useDesktopLinks(
   index: LibraryIndex,
   docHeadings: DesktopShellProps["docHeadings"],
+  peek: DesktopShellProps["linkPeek"],
   openDocument: (id: string) => Promise<OpenOutcome>,
 ): DesktopLinks | null | undefined {
   const [links, setLinks] = useState<DesktopLinks | null | undefined>();
@@ -281,6 +285,7 @@ function useDesktopLinks(
         made = createDesktopLinks({
           index,
           docHeadings,
+          peek,
           open: async (id) => (await open.current(id)) === "opened",
         });
         setLinks(made);
@@ -293,7 +298,7 @@ function useDesktopLinks(
       live = false;
       made?.dispose();
     };
-  }, [index, docHeadings]);
+  }, [index, docHeadings, peek]);
   return links;
 }
 
@@ -349,6 +354,7 @@ export function DesktopShell(props: DesktopShellProps) {
     backlinks,
     versions,
     docHeadings,
+    linkPeek,
     onboarding,
     bridge,
   } = props;
@@ -424,7 +430,7 @@ export function DesktopShell(props: DesktopShellProps) {
     [images],
   );
 
-  const links = useDesktopLinks(index, docHeadings, openDocument);
+  const links = useDesktopLinks(index, docHeadings, linkPeek, openDocument);
 
   // The Playground's chunk (the teaching document, the dialogs) loads
   // only in a window that has a Playground.
