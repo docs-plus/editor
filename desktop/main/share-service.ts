@@ -37,7 +37,7 @@ import type {
   ShareResult,
   ShareServerInfo,
 } from "@/lib/platform/share-service";
-import { formatLinkFragment } from "@/lib/sharing/link";
+import { formatLinkFragment, isLinkSecret } from "@/lib/sharing/link";
 import { isShareId, shareDocumentName } from "@/lib/sharing/share-name";
 
 import type { SafeFields } from "./diagnostics";
@@ -610,9 +610,83 @@ export function createShareService(deps: ShareServiceDeps) {
     return ok(null);
   }
 
+  /**
+   * Join (P4.5; plan §5.4 "Joining"): a share this library already has
+   * opens that document; otherwise the link's token is checked against
+   * the share's status, then a new document records it with the link's
+   * own secret only, sealed (an edit link keeps `e`, a view link only
+   * `v`). It syncs from the server on first open (`joining`). Never a
+   * pending or ended share.
+   */
+  async function join(link: {
+    shareId: string;
+    role: "edit" | "view";
+    secret: string;
+  }): Promise<ShareResult<{ docId: string; existing: boolean }>> {
+    if (!isShareId(link.shareId) || !isLinkSecret(link.role, link.secret))
+      return fail("not_found");
+    const existing = await deps.call("findRemote", {
+      server: deps.server,
+      shareId: link.shareId,
+    });
+    if (existing) return ok({ docId: existing, existing: true });
+    const key = `join:${link.shareId}`;
+    if (busy.has(key)) return fail("forbidden");
+    busy.add(key);
+    try {
+      const secret = new Uint8Array(Buffer.from(link.secret, "base64url"));
+      const token =
+        link.role === "edit" ? authEditFrom(secret) : authViewFrom(secret);
+      const status = await request(
+        "GET",
+        `/api/shares/${link.shareId}/status`,
+        { token },
+      );
+      if (!status.ok) return status;
+      if (status.value.status === "ended") return fail("sharing_stopped");
+      if (status.value.status !== "committed") return fail("not_found");
+      const sealed = deps.sealer.seal(secret);
+      const created = await deps.call("createDoc", {});
+      try {
+        await deps.call("putRemote", {
+          docId: created.id,
+          server: deps.server,
+          shareId: link.shareId,
+          role: link.role,
+          status:
+            link.role === "view" || status.value.view_only === true
+              ? "view_only"
+              : "live",
+          statusReason: null,
+          secrets:
+            link.role === "edit"
+              ? { edit: sealed, view: null, owner: null }
+              : { edit: null, view: sealed, owner: null },
+        });
+      } catch {
+        // Not recorded: the empty document goes too.
+        await deps.call("trashDoc", { id: created.id }).catch(() => 0);
+        await deps.call("purgeDoc", { id: created.id }).catch(() => 0);
+        return fail("server_error");
+      }
+      log("share_joined");
+      return ok({ docId: created.id, existing: false });
+    } finally {
+      busy.delete(key);
+    }
+  }
+
+  /** The document already holding this share in the library, if any. */
+  async function findShare(shareId: string): Promise<string | null> {
+    if (!isShareId(shareId)) return null;
+    return deps.call("findRemote", { server: deps.server, shareId });
+  }
+
   return {
+    findShare,
     info,
     begin,
+    join,
     commit,
     cancel,
     recoverPending,

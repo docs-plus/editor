@@ -602,3 +602,173 @@ describe("managing a share", () => {
     expect(library.getRemote(id)).toBeNull();
   });
 });
+
+describe("joining a shared document (P4.5)", () => {
+  /** A committed share, and the edit secret its links carry. */
+  async function shared() {
+    const owner = service();
+    const { id } = library.createDoc();
+    await owner.begin(id);
+    const shareId = library.getRemote(id)?.shareId ?? "";
+    recordShareStored(db, shareId, 10);
+    await owner.commit(id);
+    const sealer = createSealer(fakeSafe, "darwin");
+    const e = sealer.open(library.remoteSecrets(id)?.edit as Uint8Array);
+    return { owner, ownerDoc: id, shareId, e };
+  }
+  const secretOf = (bytes: Uint8Array) =>
+    Buffer.from(bytes).toString("base64url");
+
+  test("an edit link makes a new live document holding only the sealed edit secret", async () => {
+    const { ownerDoc, shareId, e } = await shared();
+    // Another device: this library forgets the owner's copy.
+    library.deleteRemote(ownerDoc);
+    const joined = await service().join({
+      shareId,
+      role: "edit",
+      secret: secretOf(e),
+    });
+    if (!joined.ok) throw new Error(joined.code);
+    expect(joined.value.existing).toBe(false);
+    const row = library.getRemote(joined.value.docId);
+    expect(row).toMatchObject({ shareId, role: "edit", status: "live" });
+    const sealed = library.remoteSecrets(joined.value.docId);
+    expect(sealed?.owner ?? null).toBeNull();
+    expect(sealed?.view ?? null).toBeNull();
+    const opened = createSealer(fakeSafe, "darwin").open(
+      sealed?.edit as Uint8Array,
+    );
+    expect(secretOf(opened)).toBe(secretOf(e));
+    // Sealed at rest, and never in the logs or on the server.
+    expect(Buffer.from(sealed?.edit as Uint8Array).toString()).not.toContain(
+      secretOf(e),
+    );
+    for (const secret of forms(e)) {
+      expect(logs.join("\n")).not.toContain(secret);
+      expect(serverDump()).not.toContain(secret);
+    }
+    expect(logs.some((line) => line.includes("share_joined"))).toBe(true);
+  });
+
+  test("a view link, or an edit link to a view-only share, joins view-only", async () => {
+    const { ownerDoc, shareId, e } = await shared();
+    library.deleteRemote(ownerDoc);
+    const viewer = await service().join({
+      shareId,
+      role: "view",
+      secret: secretOf(viewFrom(e)),
+    });
+    if (!viewer.ok) throw new Error(viewer.code);
+    expect(library.getRemote(viewer.value.docId)).toMatchObject({
+      role: "view",
+      status: "view_only",
+    });
+    expect(library.remoteSecrets(viewer.value.docId)?.edit ?? null).toBeNull();
+
+    // The owner makes it view-only; a fresh device joins with the edit link.
+    db.query("UPDATE shares SET view_only = 1 WHERE share_id = ?").run(shareId);
+    library.deleteRemote(viewer.value.docId);
+    const late = await service().join({
+      shareId,
+      role: "edit",
+      secret: secretOf(e),
+    });
+    if (!late.ok) throw new Error(late.code);
+    expect(library.getRemote(late.value.docId)?.status).toBe("view_only");
+  });
+
+  test("joining a share already here opens that document, offline too", async () => {
+    const { shareId, e, ownerDoc } = await shared();
+    const offline = service({
+      fetch: async () => {
+        throw new Error("net::ERR_INTERNET_DISCONNECTED");
+      },
+    });
+    // The owner's own document holds it.
+    expect(
+      await offline.join({ shareId, role: "edit", secret: secretOf(e) }),
+    ).toEqual({ ok: true, value: { docId: ownerDoc, existing: true } });
+    expect(await offline.findShare(shareId)).toBe(ownerDoc);
+  });
+
+  test("an ended, uncommitted or unknown share, or a wrong secret, creates nothing", async () => {
+    const { owner, ownerDoc, shareId, e } = await shared();
+    library.deleteRemote(ownerDoc);
+    const before = library.listRemotes().length;
+    const wrong = new Uint8Array(16).fill(7);
+    expect(
+      (await service().join({ shareId, role: "edit", secret: secretOf(wrong) }))
+        .ok,
+    ).toBe(false);
+
+    // Uncommitted: a fresh pending share from another document.
+    const { id: other } = library.createDoc();
+    await owner.begin(other);
+    const pending = library.getRemote(other);
+    const pendingE = createSealer(fakeSafe, "darwin").open(
+      library.remoteSecrets(other)?.edit as Uint8Array,
+    );
+    library.deleteRemote(other);
+    expect(
+      await service().join({
+        shareId: pending?.shareId ?? "",
+        role: "edit",
+        secret: secretOf(pendingE),
+      }),
+    ).toEqual({ ok: false, code: "not_found" });
+
+    // Ended by its owner.
+    db.query(
+      "UPDATE shares SET status = 'ended', ended_reason = 'sharing_stopped' WHERE share_id = ?",
+    ).run(shareId);
+    expect(
+      await service().join({ shareId, role: "edit", secret: secretOf(e) }),
+    ).toEqual({ ok: false, code: "sharing_stopped" });
+
+    // Malformed input never reaches the server.
+    let asked = 0;
+    const counting = service({
+      fetch: (url, init) => {
+        asked++;
+        return direct(url, init);
+      },
+    });
+    for (const link of [
+      { shareId: "not-a-uuid", role: "edit" as const, secret: secretOf(e) },
+      { shareId, role: "edit" as const, secret: "short" },
+      { shareId, role: "view" as const, secret: secretOf(e) },
+    ])
+      expect(await counting.join(link)).toEqual({
+        ok: false,
+        code: "not_found",
+      });
+    expect(asked).toBe(0);
+    expect(library.listRemotes().length).toBe(before);
+  });
+
+  test("a join that can't be recorded leaves no empty document behind", async () => {
+    const { ownerDoc, shareId, e } = await shared();
+    library.deleteRemote(ownerDoc);
+    const created: string[] = [];
+    const realCreate = library.createDoc.bind(library);
+    library.createDoc = (input) => {
+      const doc = realCreate(input);
+      created.push(doc.id);
+      return doc;
+    };
+    const realPut = library.putRemote.bind(library);
+    library.putRemote = () => {
+      throw Object.assign(new Error("disk"), { code: "disk_full" });
+    };
+    try {
+      expect(
+        await service().join({ shareId, role: "edit", secret: secretOf(e) }),
+      ).toEqual({ ok: false, code: "server_error" });
+    } finally {
+      library.putRemote = realPut;
+      library.createDoc = realCreate;
+    }
+    expect(created).toHaveLength(1);
+    expect(library.exists(created[0] as string)).toBe(false);
+  });
+});

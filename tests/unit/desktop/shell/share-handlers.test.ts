@@ -264,3 +264,176 @@ describe("the contract", () => {
     expect(calls["consent.answer"].req({ accept: "yes" })).toBe(false);
   });
 });
+
+describe("share.join (P4.5)", () => {
+  const SHARE = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const target = {
+    kind: "join" as const,
+    shareId: SHARE,
+    role: "edit" as const,
+    secret: "x".repeat(22),
+  };
+
+  function joinSetup(
+    options: {
+      existing?: string | null;
+      answer?: number;
+      joined?:
+        | { ok: true; value: { docId: string } }
+        | { ok: false; code: string };
+      remote?: Record<string, unknown> | null;
+      docBytes?: number;
+    } = {},
+  ) {
+    const registry = new OpenDocRegistry();
+    registry.claim(DOC, WINDOW);
+    const prompts: { message: string; detail?: string; buttons: string[] }[] =
+      [];
+    const joins: unknown[] = [];
+    const service = {
+      findShare: async () => options.existing ?? null,
+      join: async (link: unknown) => {
+        joins.push(link);
+        return (
+          options.joined ?? {
+            ok: true,
+            value: { docId: "new-doc", existing: false },
+          }
+        );
+      },
+    } as unknown as ShareServiceMain;
+    const call = async (op: string) => {
+      if (op === "getRemote") return options.remote ?? null;
+      if (op === "shareSize")
+        return { title: "", docBytes: options.docBytes ?? 0, imageBytes: 0 };
+      throw new Error(`unexpected ${op}`);
+    };
+    const handlers = createShareHandlers({
+      registry,
+      call: call as never,
+      service,
+      enabled: true,
+      protection: () => "os_keychain",
+      askConsent: async () => undefined,
+      askPrompt: async (_windowId, prompt) => {
+        prompts.push(prompt);
+        return options.answer ?? 0;
+      },
+      now: () => 0,
+    });
+    return { handlers, prompts, joins };
+  }
+
+  test("asks before joining, then answers the new document", async () => {
+    const { handlers, prompts, joins } = joinSetup();
+    expect(await handlers.join(WINDOW, target)).toEqual({
+      ok: true,
+      value: { docId: "new-doc" },
+    });
+    expect(prompts.map((p) => p.message)).toEqual(["Join this live document?"]);
+    expect(prompts[0]?.buttons).toEqual(["Join", "Cancel"]);
+    expect(joins).toEqual([target]);
+  });
+
+  test("Cancel joins nothing", async () => {
+    const { handlers, joins } = joinSetup({ answer: 1 });
+    expect(await handlers.join(WINDOW, target)).toMatchObject({
+      ok: false,
+      error: { code: "cancelled" },
+    });
+    expect(joins).toEqual([]);
+  });
+
+  test("a share already here opens without asking", async () => {
+    const { handlers, prompts, joins } = joinSetup({ existing: DOC });
+    expect(await handlers.join(WINDOW, target)).toEqual({
+      ok: true,
+      value: { docId: DOC },
+    });
+    expect(prompts).toEqual([]);
+    expect(joins).toEqual([]);
+  });
+
+  test("a refused link says why and joins nothing", async () => {
+    const { handlers, prompts, joins } = joinSetup();
+    expect(
+      await handlers.join(WINDOW, { kind: "refused", message: "Not a link." }),
+    ).toMatchObject({ ok: false, error: { code: "invalid_argument" } });
+    expect(prompts).toEqual([
+      {
+        message: "TinyDocy can't open this link.",
+        detail: "Not a link.",
+        buttons: ["OK"],
+      },
+    ]);
+    expect(joins).toEqual([]);
+  });
+
+  test("a failed join explains itself in words for its cause", async () => {
+    for (const [code, words] of [
+      ["sharing_stopped", "doesn't exist anymore"],
+      ["not_found", "doesn't exist anymore"],
+      ["offline", "Connect to the internet"],
+      ["server_error", "again in a moment"],
+    ] as const) {
+      const { handlers, prompts } = joinSetup({ joined: { ok: false, code } });
+      expect(await handlers.join(WINDOW, target)).toMatchObject({
+        ok: false,
+        error: { code },
+      });
+      expect(prompts.at(-1)?.detail).toContain(words);
+    }
+  });
+
+  test("a joined document reads as joining until it holds content", async () => {
+    const remote = {
+      shareId: SHARE,
+      role: "edit",
+      owner: false,
+      status: "live",
+      statusReason: null,
+    };
+    const empty = joinSetup({ remote, docBytes: 0 });
+    expect(await empty.handlers.state(WINDOW, { docId: DOC })).toMatchObject({
+      ok: true,
+      value: { status: "joining" },
+    });
+    const synced = joinSetup({ remote, docBytes: 120 });
+    expect(await synced.handlers.state(WINDOW, { docId: DOC })).toMatchObject({
+      ok: true,
+      value: { status: "live" },
+    });
+    // The owner's own empty document never reads as joining.
+    const owned = joinSetup({
+      remote: { ...remote, owner: true },
+      docBytes: 0,
+    });
+    expect(await owned.handlers.state(WINDOW, { docId: DOC })).toMatchObject({
+      ok: true,
+      value: { status: "live" },
+    });
+  });
+
+  test("off unless enabled, and rate-limited per window", async () => {
+    const { handlers } = joinSetup({ existing: DOC });
+    for (let i = 0; i < SHARE_CALLS_PER_WINDOW; i++)
+      expect((await handlers.join(WINDOW, target)).ok).toBe(true);
+    expect(await handlers.join(WINDOW, target)).toMatchObject({
+      ok: false,
+      error: { code: "rate_limited" },
+    });
+    const off = setup({ enabled: false });
+    expect(await off.handlers.join(WINDOW, target)).toMatchObject({
+      ok: false,
+      error: { code: "shares_off" },
+    });
+  });
+
+  test("the guard refuses anything but a bounded string", () => {
+    const guard = calls["share.join"].req;
+    expect(guard({ url: "https://tiny.docs.plus/s/x#e=y" })).toBe(true);
+    expect(guard({ url: 42 })).toBe(false);
+    expect(guard({ url: "x".repeat(5000) })).toBe(false);
+    expect(guard({})).toBe(false);
+  });
+});

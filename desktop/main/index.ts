@@ -48,6 +48,7 @@ import { createFileOps } from "./file-ops";
 import { electronFileOpsDeps } from "./file-ops-electron";
 import { createIndexFanout } from "./index-fanout";
 import { installIpc } from "./ipc";
+import { fromDeepLink } from "./join-link";
 import { type LaunchIntent, parseLaunchArgs, userArgs } from "./launch-args";
 import { AppMenu } from "./menu";
 import { menuTarget } from "./menu-target";
@@ -474,6 +475,15 @@ function start(): void {
         windows.focus(window.id);
         await files.offer(window.id, [intent.path]);
         window.webContents.send("import.requested", {});
+      } else if (intent.kind === "openShare" && SHARING) {
+        // Join (P4.5): confirm, check the link, record it, then open it.
+        const window = windows.latest() ?? windows.create(null);
+        windows.focus(window.id);
+        const joined = await sharing.handlers.join(
+          window.id,
+          fromDeepLink(intent.link),
+        );
+        if (joined.ok) await openDoc(joined.value.docId);
       } else focusOrCreate();
     }
   };

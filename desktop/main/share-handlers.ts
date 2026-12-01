@@ -36,6 +36,7 @@ import type {
 import type { SafeFields } from "./diagnostics";
 import { errorCodeOf, type StorageCall } from "./doc-handlers";
 import { parseIdentityJson, validIdentity } from "./identity-handlers";
+import type { JoinTarget } from "./join-link";
 import { FixedWindowLimiter } from "./rate-limit";
 import type { OpenDocRegistry } from "./registry";
 import type { ShareServiceMain } from "./share-service";
@@ -430,17 +431,19 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
 
     state: byDoc(async (docId): Promise<IpcResult<ShareStateValue>> => {
       const row = await deps.call("getRemote", { docId });
-      return ok(
-        row
-          ? {
-              shareId: row.shareId,
-              role: row.role,
-              owner: row.owner,
-              status: row.status,
-              statusReason: row.statusReason,
-            }
-          : null,
-      );
+      if (!row) return ok(null);
+      // Joined but never received content: it syncs before it may seed.
+      const joining =
+        !row.owner &&
+        (row.status === "live" || row.status === "view_only") &&
+        (await deps.call("shareSize", { docId })).docBytes === 0;
+      return ok({
+        shareId: row.shareId,
+        role: row.role,
+        owner: row.owner,
+        status: joining ? "joining" : row.status,
+        statusReason: row.statusReason,
+      });
     }),
 
     links: byDoc(async (docId) =>
@@ -522,6 +525,60 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
         until: (deps.now?.() ?? Date.now()) + ANSWER_TTL_MS,
       });
       return result;
+    },
+
+    /**
+     * Join (P4.5; plan §5.4): a link from outside (`tinydocy://`) or Open
+     * Link…. A document this library already has opens at once. Otherwise
+     * the person confirms in a native dialog first, then main checks the
+     * link against the server and records it. A refused link (another
+     * server, a newer build, a truncated one, a share that ended) is
+     * explained in the same dialog; nothing is created.
+     */
+    async join(
+      windowId: number,
+      target: JoinTarget,
+    ): Promise<IpcResult<{ docId: string }>> {
+      if (!deps.enabled) return fail("shares_off");
+      if (limiter.take(windowId) !== "ok") return fail("rate_limited");
+      if (target.kind === "refused") {
+        await deps.askPrompt?.(windowId, {
+          message: "TinyDocy can't open this link.",
+          detail: target.message,
+          buttons: ["OK"],
+        });
+        return fail("invalid_argument");
+      }
+      return settle(async () => {
+        // Already here (joined or shared before): open it, even offline.
+        const existing = await deps.service.findShare(target.shareId);
+        if (existing) return ok({ docId: existing });
+        const choice = await deps.askPrompt?.(windowId, {
+          message: "Join this live document?",
+          detail:
+            target.role === "edit"
+              ? "Anyone with the link can edit it, and your changes sync to everyone who has it. Names aren't verified. A copy is kept on this computer."
+              : "You can read it as it changes. Ask for an edit link to make changes. A copy is kept on this computer.",
+          buttons: ["Join", "Cancel"],
+          defaultId: 0,
+        });
+        if (choice !== 0) return fail("cancelled");
+        const joined = await deps.service.join(target);
+        if (!joined.ok) {
+          await deps.askPrompt?.(windowId, {
+            message: "TinyDocy couldn't join this document.",
+            detail:
+              joined.code === "not_found" || joined.code === "sharing_stopped"
+                ? "This live document doesn't exist anymore. Ask for a new link."
+                : joined.code === "offline" || joined.code === "captive"
+                  ? "Connect to the internet, then open the link again."
+                  : "Try opening the link again in a moment.",
+            buttons: ["OK"],
+          });
+          return fail(joined.code);
+        }
+        return ok({ docId: joined.value.docId });
+      });
     },
 
     /**

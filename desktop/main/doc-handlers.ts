@@ -10,6 +10,7 @@
  * storage host (P2.4b) runs this same core over a WebSocket.
  */
 
+import { DEFAULT_SHARE_HOST } from "../shared/app-identity";
 import type { IpcResult } from "../shared/errors";
 import { type ErrorCode, fail, isErrorCode, ok } from "../shared/errors";
 import {
@@ -40,6 +41,7 @@ import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
 import type { SafeFields } from "./diagnostics";
 import type { FileOps } from "./file-ops";
 import { createIdentityHandlers } from "./identity-handlers";
+import { parseJoinText } from "./join-link";
 import type { OpenDocRegistry } from "./registry";
 import {
   createRenameForwarding,
@@ -117,6 +119,8 @@ export type DocHandlerDeps = {
     channel: LibraryChannel,
     args: unknown,
   ) => Promise<IpcResult<never> | null>;
+  /** The share host links point at (`tiny.docs.plus`); tests pass their own. */
+  shareHost?: string;
   /** Sharing (P4.4a). Absent: every `share.*` call is `shares_off`. */
   sharing?: { handlers: ShareHandlers; consent: ConsentBroker };
 };
@@ -631,6 +635,14 @@ function createRawHandlers(
     "share.stopSyncing": typed("share.stopSyncing", async (windowId, args) =>
       sharing
         ? sharing.handlers.stopSyncing(windowId, args)
+        : fail("shares_off"),
+    ),
+    "share.join": typed("share.join", async (windowId, { url }) =>
+      sharing
+        ? sharing.handlers.join(
+            windowId,
+            parseJoinText(url, deps.shareHost ?? DEFAULT_SHARE_HOST),
+          )
         : fail("shares_off"),
     ),
     "share.fork": typed("share.fork", async (windowId, args) =>
