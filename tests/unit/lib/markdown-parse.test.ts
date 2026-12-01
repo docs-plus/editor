@@ -13,6 +13,7 @@ import {
   MARKDOWN_PASTE_MAX_CHARS,
   MARKDOWN_PASTE_MAX_COST,
   MARKDOWN_PASTE_MAX_RUNS,
+  MARKDOWN_PASTE_TAG_COST,
   markdownParseCost,
   markdownPasteSlice,
   parseMarkdownFragment,
@@ -316,8 +317,24 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
       (n) => `**b** ${"_a ".repeat(n / 20)}${"word ".repeat(n / 20)}`,
     ],
     [
-      "<, then a plain tail",
-      (n) => `**b** ${"<a ".repeat(n / 20)}${"word ".repeat(n / 20)}`,
+      "[, then a plain tail",
+      (n) => `**b** ${"[a ".repeat(n / 20)}${"word ".repeat(n / 20)}`,
+    ],
+    // Inline HTML: each tag is a DOMParser and a ProseMirror parse, on
+    // the main thread (145 ms in Chromium here before tags were charged).
+    [
+      "inline HTML tags in 3,900 list items (under the runs cap)",
+      () => `**b**\n\n${"- <b><b><b><b>\n".repeat(3_900)}`,
+    ],
+    // Comments and declarations are HTML tokens too (177–227 ms here).
+    [
+      "HTML comments in 3,300 list items",
+      () => `<u>x</u>\n\n${"- x<!--><!--><!-->\n".repeat(3_300)}`,
+    ],
+    // Over the cap only through its local part's charge.
+    [
+      "an 8,000-character email local part",
+      (n) => `**b** ${"a.".repeat(n / 5)}@`,
     ],
   ];
 
@@ -387,16 +404,44 @@ describe("markdownPasteSlice on text that would keep the parser busy", () => {
     const lengthSquared = (n: number) => n ** 2 / 250;
     const charge = (text: string) =>
       markdownParseCost(parser(), text) - lengthSquared(text.length);
-    // `<` scans from where it is: ahead of the plain text, all of it…
-    const angles = "<a ".repeat(100);
-    expect(charge(angles + plain)).toBeGreaterThan(100 * plain.length);
+    // `[` scans from where it is: ahead of the plain text, all of it…
+    const brackets = "[a ".repeat(100);
+    expect(charge(brackets + plain)).toBeGreaterThan(100 * plain.length);
     // …after it, only what follows.
-    expect(charge(plain + angles)).toBeLessThan(100 * angles.length);
+    expect(charge(plain + brackets)).toBeLessThan(100 * brackets.length);
     // A matched `*` pair re-lexes what it holds, so `*` costs the whole
     // run wherever it is.
     const stars = "*a ".repeat(100);
     expect(charge(plain + stars)).toBe(charge(stars + plain));
     expect(charge(plain + stars)).toBe(100 * (plain.length + stars.length));
+  });
+
+  it("charges an email local part ending in @ at every character", () => {
+    const local = "a.".repeat(1_000);
+    const plain = markdownParseCost(parser(), `${local} x`);
+    // Read again from each of its 2,000 characters, to the run's end.
+    expect(markdownParseCost(parser(), `${local}@x`) - plain).toBeGreaterThan(
+      (2_000 * 2_000) / 10,
+    );
+    // Without an `@` after it, it is read once: no charge of its own.
+    expect(plain).toBeLessThan((2_002 * 2_002) / 250 + 1);
+    // Ended by any other character, the run before an `@` is a new one.
+    expect(markdownParseCost(parser(), `${local} x@x`) - plain).toBeLessThan(
+      100,
+    );
+  });
+
+  it("charges each inline HTML tag, and a bare < nothing of its own", () => {
+    const tags = markdownParseCost(parser(), "a <u>b</u> <br> c");
+    expect(tags).toBeGreaterThanOrEqual(3 * MARKDOWN_PASTE_TAG_COST);
+    expect(tags).toBeLessThan(4 * MARKDOWN_PASTE_TAG_COST);
+    expect(markdownParseCost(parser(), "a < b, 1 <2 and c>d")).toBeLessThan(
+      MARKDOWN_PASTE_TAG_COST,
+    );
+    // Comments, declarations and processing instructions too.
+    expect(
+      markdownParseCost(parser(), "a <!--> b <!a > c <?x?> d"),
+    ).toBeGreaterThanOrEqual(3 * MARKDOWN_PASTE_TAG_COST);
   });
 
   it("keeps long paragraphs with code spans (the specs' shape)", () => {

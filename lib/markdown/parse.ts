@@ -26,11 +26,46 @@ export interface MarkdownParser {
 }
 
 /** A marked token, as far as the raw HTML check reads it. */
-interface MarkdownToken {
+export interface MarkdownToken {
   type: string;
   block?: boolean;
   tokens?: MarkdownToken[];
   items?: MarkdownToken[];
+  /** A table's header cells and body rows. */
+  header?: { tokens?: MarkdownToken[] }[];
+  rows?: { tokens?: MarkdownToken[] }[][];
+}
+
+/** The tokens inside `token`: its own, a list's items, a table's cells. */
+export function childTokens(token: MarkdownToken): MarkdownToken[] {
+  const children = [...(token.tokens ?? []), ...(token.items ?? [])];
+  for (const cell of token.header ?? []) children.push(...(cell.tokens ?? []));
+  for (const row of token.rows ?? [])
+    for (const cell of row) children.push(...(cell.tokens ?? []));
+  return children;
+}
+
+/**
+ * Most HTML tokens a paste may hold (tags, comments, declarations). The
+ * worker hands a paste with any of them to the main thread, which reads
+ * each with a `DOMParser`: 9,900 `<!-->` comments in list items took
+ * 177–227 ms there. Past this the paste is plain text.
+ */
+export const MARKDOWN_PASTE_MAX_HTML_TOKENS = 1_000;
+
+/** HTML tokens in `tokens`, at any depth, counting stops past `limit`. */
+export function htmlTokenCount(
+  tokens: readonly MarkdownToken[],
+  limit = MARKDOWN_PASTE_MAX_HTML_TOKENS,
+): number {
+  let count = 0;
+  const stack = [...tokens];
+  while (stack.length > 0 && count <= limit) {
+    const token = stack.pop() as MarkdownToken;
+    if (token.type === "html") count++;
+    stack.push(...childTokens(token));
+  }
+  return count;
 }
 
 /**
@@ -66,11 +101,14 @@ export const MARKDOWN_PASTE_MAX_CHARS = 64 * 1024;
  * Most inline work the paste rule allows on the main thread, in
  * {@link markdownParseCost} units: at most about 25 ns each in Chromium in
  * the shapes measured, so about 25 ms on a desktop and under ~100 ms on a
- * slower phone. Worst measured at the cap (2026-11-30, Apple M5 Max, best
- * of 5): nested emphasis pairs (`*a ` … ` a*`), 18 ms in Chromium and 61 ms
- * in Bun; unmatched `_` or `*` spread through one paragraph, 12 ms and
- * 24 ms; hard breaks, 10 ms and 27 ms. The specs' first 64 KiB cost at
- * most 68% of it and parse in under 5 ms.
+ * slower phone. Worst measured at the cap in Chromium (2026-12-01, Apple
+ * M5 Max, best of 5): inline `<span>` tags in list items, 22 ms to parse
+ * (the whole main-thread replay, inserting the 339 items too, 30–74 ms);
+ * nested emphasis pairs (`*a ` … ` a*`), 15–18 ms (61 ms in Bun);
+ * unmatched `_` or `*` spread through one paragraph, 12–13 ms; hard breaks
+ * and a long email local part, about 10 ms. One known exception, fixed in
+ * `extensions/markdown-linear` next: closing parentheses after a URL. The
+ * specs' first 64 KiB cost at most 69% of it and parse in under 5 ms.
  */
 export const MARKDOWN_PASTE_MAX_COST = 1_000_000;
 
@@ -222,12 +260,62 @@ function delimiterReach(run: string): number {
   return reach;
 }
 
+/**
+ * Characters marked's GFM text rule reads as an email's local part, in
+ * maximal runs (greedy and global, so finding them is linear).
+ */
+const LOCAL_PART_RUN = /[\w.!#$%&'*+/=?`{|}~-]+/g;
+
+/** A local part's charge, in delimiter units (calibrated, see below). */
+const LOCAL_PART_DIVISOR = 10;
+
+/**
+ * What the local parts ending in `@` in `run` cost: marked's text rule
+ * stops after every character of one, and at each stop its lookahead (and
+ * the URL rule's email branch) reads on to the `@` and the start hooks
+ * read the rest of the run. So each costs its length times the rest of
+ * the run from it. A run without an `@` after it is read once.
+ */
+function localPartRescan(run: string): number {
+  let work = 0;
+  for (const match of run.matchAll(LOCAL_PART_RUN))
+    if (run[match.index + match[0].length] === "@")
+      work += match[0].length * (run.length - match.index);
+  return work;
+}
+
+/**
+ * What may start an inline HTML token: `<` and a letter (`<b>`), `/`
+ * (`</b>`), `!` (`<!-->`, `<!a >`) or `?` (`<?x?>`).
+ */
+const INLINE_TAG = /<[A-Za-z!?/]/g;
+
+/**
+ * What one inline HTML token costs, in delimiter units: `@tiptap/markdown`
+ * reads each with a `DOMParser` and ProseMirror's DOM parser, about 18 µs
+ * in Chromium (`<span>`; about 20 µs for `<!-->`), and inline HTML makes
+ * the paste worker hand the parse to the main thread. 700 a token admits
+ * about 1,430 at the cap; the worker also answers plain text past
+ * {@link MARKDOWN_PASTE_MAX_HTML_TOKENS} exact tokens. The main-thread
+ * replay of `<span>` list items at the cap, parse and insertion, took
+ * 30–74 ms on an Apple M5 Max.
+ */
+export const MARKDOWN_PASTE_TAG_COST = 700;
+
+/** Inline HTML tags (or what could start one) in `run`. */
+function inlineTags(run: string): number {
+  return run.match(INLINE_TAG)?.length ?? 0;
+}
+
 /** {@link markdownParseCost} of a set of inline runs. */
 function runsCost(runs: readonly string[]): number {
   let cost = 0;
   for (const run of runs)
     cost +=
-      delimiterReach(run) + (run.length * run.length) / LENGTH_SQUARED_DIVISOR;
+      delimiterReach(run) +
+      (run.length * run.length) / LENGTH_SQUARED_DIVISOR +
+      localPartRescan(run) / LOCAL_PART_DIVISOR +
+      inlineTags(run) * MARKDOWN_PASTE_TAG_COST;
   return cost;
 }
 
@@ -246,7 +334,14 @@ function runsCost(runs: readonly string[]): number {
  * - at every inline stop marked copies the rest of the run for the start
  *   hooks (`src.slice(1)`), so a long run is quadratic even without
  *   delimiters (hard breaks, `Http ` repeated). Charged as the run's
- *   length squared over {@link LENGTH_SQUARED_DIVISOR}.
+ *   length squared over {@link LENGTH_SQUARED_DIVISOR};
+ * - a run of email local-part characters ending in `@` (`"a."` repeated,
+ *   then `@`) is read again from every character in it: 15 KB took 195 ms
+ *   in Chromium. Charged as its length times the rest of the run from
+ *   it, over {@link LOCAL_PART_DIVISOR};
+ * - each inline HTML tag is parsed on its own (a `DOMParser` and a
+ *   ProseMirror parse), on the main thread: 15,600 `<b>` in list items
+ *   took 145 ms in Chromium. Charged {@link MARKDOWN_PASTE_TAG_COST} each.
  */
 export function markdownParseCost(
   parser: MarkdownPasteParser,
@@ -385,8 +480,7 @@ function hasHtmlBlock(tokens: readonly MarkdownToken[]): boolean {
   return tokens.some(
     (token) =>
       (token.type === "html" && token.block === true) ||
-      hasHtmlBlock(token.tokens ?? []) ||
-      hasHtmlBlock(token.items ?? []),
+      hasHtmlBlock(childTokens(token)),
   );
 }
 

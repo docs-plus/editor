@@ -9,6 +9,31 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Markdown paste: charge email local parts and inline HTML
+
+#### Fixed
+
+- **Markdown paste:** a long run of email local-part characters ending in
+  `@` (`"a."` repeated, then `@`) stayed under the paste cost cap at
+  15 KB yet took 195 ms to parse in Chromium, and with inline HTML in the
+  paste the main thread parses it. marked stops after each of its
+  characters and reads on to the `@` and the run's end from every one, so
+  it is now charged its length times the rest of the run: admitted only
+  up to about 3 KB, which parses in 10 ms. A paragraph listing
+  addresses (`first.last@example.com, ` repeated) still converts up to
+  4.6 KB, as on `main`; no spec's headroom changes.
+- **Markdown paste:** inline HTML tags had no cost of their own, yet
+  `@tiptap/markdown` parses each one with a `DOMParser`, and any inline
+  HTML moves the parse to the main thread: 3,900 list items of
+  `<b><b><b><b>` (58.5 KB) froze the tab for 145 ms in Chromium. Each tag
+  now costs `MARKDOWN_PASTE_TAG_COST` (700), comments (`<!-->`),
+  declarations and processing instructions included, and the paste worker
+  answers plain text past 1,000 exact HTML tokens
+  (`MARKDOWN_PASTE_MAX_HTML_TOKENS`). The specs still convert (at most
+  69% of the cap).
+- **Markdown paste:** inline HTML in a table cell pasted as literal text:
+  the worker's HTML check never looked inside cells. It does now.
+
 ### Web library: Export all (W7), dark
 
 #### Added
@@ -1260,8 +1285,8 @@ signing key (runbook "Owner actions").
   cells full of `code`, links and HTML no longer count as an attack: the
   architecture spec's first 64 KiB drops from 98% of
   `MARKDOWN_PASTE_MAX_COST` to 68%, and no spec is above that. The cap is
-  unchanged, and its worst shape (nested emphasis pairs) is admitted at
-  the same size as before: 18 ms in Chromium.
+  unchanged, and nested emphasis pairs are admitted at the same size as
+  before (18 ms in Chromium).
 - **Tests:** the spec paste test names the file, its cost and its share
   of the cap when a spec outgrows it, and five adversarial shapes, each
   one run under 8,000 characters searched up to just under the cap, are

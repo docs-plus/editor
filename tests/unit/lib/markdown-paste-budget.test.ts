@@ -303,6 +303,18 @@ const AT_CAP: [string, (n: number) => string][] = [
     "unmatched ![a ahead of a plain tail",
     (n) => `**b** ${"![a".repeat(n)}${"word ".repeat(1_000)}`,
   ],
+  // marked stops at every character of an email local part that ends in
+  // `@` and reads on from each: 15 KB of it took 195 ms in Chromium.
+  ["an email local part", (n) => `**b** ${"a.".repeat(n)}@`],
+  // Inline HTML makes the worker answer `main`: the main thread parses it.
+  [
+    "an email local part after inline HTML",
+    (n) => `<u>x</u> **b** ${"a.".repeat(n)}@`,
+  ],
+  [
+    "email local parts through one run",
+    (n) => `**b** ${`${"a.".repeat(200)}@ `.repeat(n)}`,
+  ],
 ];
 
 /** The largest `n` whose text costs no more than the cap. */
