@@ -111,9 +111,44 @@ async function pastePng(page: Page, seed: number): Promise<void> {
   // caret moves by keyboard: clicks at one spot within 500 ms of each
   // other are a triple click to ProseMirror (it counts them itself), which
   // selects the title, and Enter would then replace it.
-  await page.locator(EDITOR).first().focus();
-  await page.keyboard.press("ControlOrMeta+Home");
-  await page.keyboard.press("End");
+  // The caret goes to the title's end through the editor: clicks at one
+  // spot within 500 ms are a triple click to ProseMirror (it selects the
+  // title, and Enter replaces it), and from a just-pasted, selected image
+  // the caret keys move around the image rather than to the title.
+  await page.evaluate((selector) => {
+    const root = document.querySelector(selector) as unknown as {
+      editor: {
+        state: { doc: { firstChild: { nodeSize: number } | null } };
+        commands: { focus(position: number): boolean };
+      };
+    };
+    const title = root.editor.state.doc.firstChild;
+    if (title) root.editor.commands.focus(title.nodeSize - 1);
+  }, EDITOR);
+  await expect
+    .poll(() =>
+      page.evaluate((selector) => {
+        type Pos = {
+          depth: number;
+          index(depth: number): number;
+          parentOffset: number;
+          parent: { type: { name: string }; content: { size: number } };
+        };
+        const root = document.querySelector(selector) as unknown as {
+          editor: { state: { selection: { empty: boolean; $from: Pos } } };
+        };
+        const { empty, $from } = root.editor.state.selection;
+        // Collapsed at the end of the first block, the title.
+        return (
+          empty &&
+          $from.depth === 1 &&
+          $from.index(0) === 0 &&
+          $from.parent.type.name === "heading" &&
+          $from.parentOffset === $from.parent.content.size
+        );
+      }, EDITOR),
+    )
+    .toBe(true);
   await page.keyboard.press("Enter");
   await page.evaluate(
     async ([hue, selector]) => {
