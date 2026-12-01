@@ -468,8 +468,7 @@ describe("images (P4.4d)", () => {
     expect(shareFailedNotice("asset_quota")).toContain("over the server");
   });
 
-  test("Cancel during the image upload cancels at once, before it ends (#343 review)", async () => {
-    let finishUpload: (value: unknown) => void = () => {};
+  test("Cancel during the image upload returns at once, while the upload still hangs (#343 review)", async () => {
     const { deps, target, attached, channels } = setup({
       "share.start": STARTED,
     });
@@ -477,9 +476,8 @@ describe("images (P4.4d)", () => {
     deps.invoke = (async (channel: string, args: unknown) => {
       if (channel === "share.syncAssets") {
         await invoke(channel, args);
-        return new Promise((resolve) => {
-          finishUpload = resolve;
-        });
+        // Main's run never answers here: in-flight PUTs, 429 waits.
+        return new Promise(() => {});
       }
       return invoke(channel, args);
     }) as never;
@@ -489,24 +487,13 @@ describe("images (P4.4d)", () => {
     await tick();
     expect(channels()).toEqual(["share.start", "share.syncAssets"]);
     abort.abort();
-    // Main is told at once; its in-flight PUTs then answer 410.
+    expect(await outcome).toEqual({ kind: "failed", code: "cancelled" });
     expect(channels()).toEqual([
       "share.start",
       "share.syncAssets",
       "share.cancel",
     ]);
-    finishUpload({
-      ok: true,
-      value: {
-        total: 3,
-        uploaded: 1,
-        missingLocal: 0,
-        refused: "sharing_stopped",
-      },
-    });
-    expect(await outcome).toEqual({ kind: "failed", code: "cancelled" });
     expect(attached).toEqual([]);
-    expect(channels().filter((c) => c === "share.cancel")).toHaveLength(1);
   });
 
   test("a document without images asks main for no upload", async () => {
