@@ -34,6 +34,26 @@ export type ShareAlert = {
   text: string;
 };
 
+/** What the operator runs for each alert, in the takedown runbook's words. */
+const NEXT_STEP: Record<ShareAlertMetric, string> = {
+  shares_created: "Check the Hocus log for share_created lines.",
+  failed_tokens:
+    "Check the Hocus log for ws_guardrail_rejected lines with reason share_unavailable.",
+  bans: "Check the Hocus log for ws_throttle_ban lines.",
+  reports: "Run `bun scripts/share-admin.ts list-reports` on the server.",
+  asset_bytes_uploaded:
+    "Find the shares in the Hocus log's share_asset_stored lines, then run `bun scripts/share-admin.ts assets <share-id>` on the server.",
+  quota_refusals:
+    "Find the shares in the Hocus log's share_asset_quota lines, then run `bun scripts/share-admin.ts assets <share-id>` on the server.",
+  blocked_hash_hits:
+    "Find the shares in the Hocus log's share_asset_blocked lines, then run `bun scripts/share-admin.ts assets <share-id>` on the server.",
+};
+
+/** The distinct next steps for the metrics over their thresholds. */
+export function alertNextSteps(over: readonly ShareAlertMetric[]): string {
+  return [...new Set(over.map((metric) => NEXT_STEP[metric]))].join(" ");
+}
+
 export type ShareAlerts = {
   count(metric: ShareAlertMetric, amount?: number): void;
   /** Ends the hour: sends an alert if any count crossed, then resets. */
@@ -83,9 +103,7 @@ export function createShareAlerts(options: ShareAlertOptions): ShareAlerts {
       over,
       text: `TinyDocy share alert: ${over
         .map((metric) => `${metric} ${snapshot[metric]}`)
-        .join(
-          ", ",
-        )} in the last hour. Run \`bun scripts/share-admin.ts list-reports\` on the server.`,
+        .join(", ")} in the last hour. ${alertNextSteps(over)}`,
     };
     options.send(alert);
     return alert;
