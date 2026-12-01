@@ -376,6 +376,8 @@ Today the server already:
 - Over the limit, the connection is refused with a `comment_rate` guardrail refusal.
 - Honest clients stop earlier (6 and 20) with their own copy, so only scripted clients hit this. Reconnects are bounded by the existing upgrade rate limit and Throttle.
 - `a:` rewrites aren't rate-limited (a section move can touch many threads at once). Their size is bounded by the thread cap.
+- **Restore with deleted comments (C8, P4.11)** writes in one live update, so on a live share it brings back at most the server's per-minute numbers (10 threads and 40 messages, newest threads first; `/api/info` doesn't report the server's values, so the client uses the defaults) and says how many stay deleted ("Restore again to bring back more"). Local documents have no rate.
+- **Who may bring back a thread** *(decision, #372 review, recorded for the owner)*: a thread whose head someone else wrote comes back only for whoever may delete it, the sharer or the owner of a Local document (`canManageAll()`), so a restore can't undo a sharer's moderation delete or an operator's takedown. Your own threads need only `canComment()`. The dialog lists the rest: "N deleted comment threads by others won't come back: only the sharer can restore others' comments."
 
 ### 7.5 Awareness
 
