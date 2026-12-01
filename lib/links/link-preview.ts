@@ -32,6 +32,11 @@ import type { LinkState } from "@/lib/links/resolve";
 export interface LinkPopoverDeps {
   resolve(href: string): LinkState | null;
   /**
+   * Remove Link for a chip: its label stays as plain text (§4.2a). Without
+   * it, the link mark around the caret is removed.
+   */
+  remove?(): void;
+  /**
    * The ⌘K popover (`createLinkPicker`, LK2) when the host has a library;
    * the package's own create popover otherwise.
    */
@@ -83,7 +88,15 @@ export function docLinkPreview(
       }
     );
   };
-  const editable = editor.isEditable && link !== undefined;
+  // A chip has no anchor: it can still be removed (`deps.remove`).
+  const editable =
+    editor.isEditable && (link !== undefined || deps.remove !== undefined);
+  const removeLink = (): (() => void) | undefined => {
+    if (!editable) return undefined;
+    if (deps.remove) return () => act(() => deps.remove?.());
+    if (link) return () => act(() => edited(removeLinkAt(editor, link)));
+    return undefined;
+  };
   const card = createLinkCard(
     { state, linkText: link ? linkTextOf(link) : "", details: details() },
     {
@@ -101,10 +114,7 @@ export function docLinkPreview(
         editable && link
           ? (title) => act(() => edited(replaceLinkText(editor, link, title)))
           : undefined,
-      removeLink:
-        editable && link
-          ? () => act(() => edited(removeLinkAt(editor, link)))
-          : undefined,
+      removeLink: removeLink(),
     },
     { mode: "dialog", editable },
   );

@@ -144,6 +144,10 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   (with Q7's 34 B) + 837 = 3,127 on #220's own branch.
  * - The status pill's placement map and `shell` placement (#212, desktop
  *   library gaps): +1 B (+16,662 B → +16,663 B, clean A/B builds).
+ * - LK2 smart chips (C3): 17 B of LK1's 60 B line (14 B net with LK1's
+ *   −3 B): only the `linkHost.extensions` destructure and spread are
+ *   eager; the node, view, card and CSS are the host's chunk (+20,622 →
+ *   +20,639 B over LK5, clean builds).
  * - LK3 `[[` link trigger: 140 B against its 120 B line (the second
  *   trigger string and `kind` in `slash-trigger.ts`, plus #268's review
  *   fixes: the remote-step `from`, the inline-code check on the first "[",

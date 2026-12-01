@@ -14,12 +14,16 @@
 import {
   buildPreviewOptionsFromAnchor,
   copyToClipboard,
+  focusPreviewFromKeyboard,
   openPreviewHyperlink,
+  openPreviewPopover,
 } from "@docs.plus/extension-hyperlink";
 import type { Editor } from "@tiptap/core";
 
 import { findTocAnchor } from "@/extensions/table-of-contents/table-of-contents-items";
 import type { ScrollBlock } from "@/lib/heading-navigation";
+import { createDocChip, type DocChipHandle } from "@/lib/links/doc-chip";
+import { DOC_CHIP } from "@/lib/links/doc-chip-node";
 import { isOurScheme, isWebLink, parseDocLink } from "@/lib/links/doc-link";
 import { trackLinkGestures } from "@/lib/links/gestures";
 import { type LinkCardModel, sheetGroups } from "@/lib/links/link-card";
@@ -39,7 +43,7 @@ import {
 import { createLinkIcon, refreshLinkIcons } from "@/lib/links/link-icon";
 import { trackLinkLongPress } from "@/lib/links/link-long-press";
 import { createLinkPicker, type LinkPickerDeps } from "@/lib/links/link-picker";
-import { createLinkPopovers } from "@/lib/links/link-preview";
+import { createLinkPopovers, docLinkPreview } from "@/lib/links/link-preview";
 import type { OpenLinkSheet } from "@/lib/links/link-sheet-types";
 import {
   createLinkNavigator,
@@ -79,6 +83,12 @@ export interface LinkHostDeps
    * long-press does what the platform does.
    */
   openSheet?: OpenLinkSheet;
+  /**
+   * Smart chips (§4.2a): render `docChip` nodes; `insert` is
+   * `NEXT_PUBLIC_DOC_CHIPS` (whether chips may be inserted). Absent: the
+   * host's editors don't know chips.
+   */
+  chips?: { readonly insert: boolean };
 }
 
 /**
@@ -120,6 +130,8 @@ function showPreviewAt(
 export interface LinkHostHandle {
   /** Created once; pass it to every editor as is. */
   readonly host: LinkHost;
+  /** The chip registry, when the host renders chips. */
+  readonly chips: DocChipHandle | null;
   /**
    * Redraws the link icons under `root` (an editor's `view.dom`) after the
    * index changes; the extension only draws them when a link renders.
@@ -182,7 +194,44 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
         },
       })
     : () => {};
+  const chips = deps.chips
+    ? createDocChip({
+        resolve,
+        follow,
+        insertEnabled: deps.chips.insert,
+        openCard: (editor, anchor, href, pos) => {
+          const card = docLinkPreview(
+            { editor, attrs: { href } as never },
+            {
+              resolve,
+              follow,
+              // A chip's Remove Link leaves its label as text (§4.2a).
+              remove: () => {
+                const node = editor.state.doc.nodeAt(pos);
+                if (node?.type.name !== DOC_CHIP || node.attrs.href !== href) {
+                  return;
+                }
+                const label = String(node.attrs.label || "Document");
+                editor
+                  .chain()
+                  .focus()
+                  .insertContentAt(
+                    { from: pos, to: pos + node.nodeSize },
+                    { type: "text", text: label },
+                  )
+                  .run();
+              },
+            },
+          );
+          openPreviewPopover(anchor, card);
+          // Keyboard and click alike: focus the first action, never Remove
+          // Link (Q4); Esc returns to the text.
+          focusPreviewFromKeyboard(() => editor.commands.focus());
+        },
+      })
+    : null;
   const host: LinkHost = Object.freeze({
+    ...(chips ? { extensions: [chips.extension] } : {}),
     isAllowedUri: isAllowedLinkUri,
     navigate,
     linkIcon: createLinkIcon(resolve),
@@ -220,8 +269,10 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
   });
   return {
     host,
+    chips,
     refreshIcons: (root) => {
       refreshLinkIcons(root, resolve);
+      chips?.refresh();
     },
     dispose: () => {
       gestures.dispose();

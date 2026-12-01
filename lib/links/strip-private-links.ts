@@ -29,6 +29,23 @@ interface Strip {
   readonly length: number;
 }
 
+/** A smart chip (§4.2a) to replace with its label. */
+interface ChipStrip {
+  readonly chip: Y.XmlElement;
+}
+
+/** The href when `href` is ours and must not be shared. */
+function privateLink(
+  href: unknown,
+  sharedKeys: ReadonlySet<string>,
+): string | null {
+  if (typeof href !== "string" || !isOurScheme(href)) return null;
+  const link = parseDocLink(href);
+  if (link?.kind === "here") return null;
+  if (link?.kind === "doc" && sharedKeys.has(link.key)) return null;
+  return href;
+}
+
 /** The href when `item` is a link of ours that must not be shared. */
 function privateHref(
   item: DeltaItem,
@@ -38,12 +55,7 @@ function privateHref(
   if (typeof mark !== "object" || mark === null || !("href" in mark)) {
     return null;
   }
-  const { href } = mark;
-  if (typeof href !== "string" || !isOurScheme(href)) return null;
-  const link = parseDocLink(href);
-  if (link?.kind === "here") return null;
-  if (link?.kind === "doc" && sharedKeys.has(link.key)) return null;
-  return href;
+  return privateLink(mark.href, sharedKeys);
 }
 
 /**
@@ -55,6 +67,7 @@ function collect(
   element: Y.XmlElement | Y.XmlFragment,
   sharedKeys: ReadonlySet<string>,
   strips: Strip[],
+  chips: ChipStrip[] = [],
 ): number {
   let count = 0;
   let previous: string | null = null;
@@ -78,8 +91,14 @@ function collect(
       }
     } else {
       previous = null;
-      if (child instanceof Y.XmlElement) {
-        count += collect(child, sharedKeys, strips);
+      if (child instanceof Y.XmlElement && child.nodeName === "docChip") {
+        // A chip to a private document becomes its label (§4.2a).
+        if (privateLink(child.getAttribute("href"), sharedKeys) !== null) {
+          chips.push({ chip: child });
+          count++;
+        }
+      } else if (child instanceof Y.XmlElement) {
+        count += collect(child, sharedKeys, strips, chips);
       }
     }
   }
@@ -104,12 +123,25 @@ export function stripPrivateDocLinks(
   sharedKeys: ReadonlySet<string>,
 ): number {
   const strips: Strip[] = [];
-  const count = collect(fragment, sharedKeys, strips);
-  if (strips.length === 0) return 0;
+  const chips: ChipStrip[] = [];
+  const count = collect(fragment, sharedKeys, strips, chips);
+  if (strips.length === 0 && chips.length === 0) return 0;
   const apply = () => {
     // Formatting never shifts offsets, so the order doesn't matter.
     for (const { text, index, length } of strips) {
       text.format(index, length, { [LINK_MARK]: null });
+    }
+    // Then each chip, by its live index, as plain text of its label.
+    for (const { chip } of chips) {
+      const parent = chip.parent;
+      if (!(parent instanceof Y.XmlElement)) continue;
+      const at = parent.toArray().indexOf(chip);
+      if (at < 0) continue;
+      const label = chip.getAttribute("label");
+      const text = new Y.XmlText();
+      text.insert(0, typeof label === "string" && label ? label : "Document");
+      parent.delete(at, 1);
+      parent.insert(at, [text]);
     }
   };
   if (fragment.doc) fragment.doc.transact(apply);

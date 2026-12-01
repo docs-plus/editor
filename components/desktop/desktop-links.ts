@@ -163,7 +163,12 @@ export function createDesktopLinks(options: DesktopLinksOptions): DesktopLinks {
     loadHeadings: options.docHeadings,
     hintSeen: readHint,
     markHintSeen: writeHint,
+    // Smart chips render in every library document; inserting them waits
+    // for NEXT_PUBLIC_DOC_CHIPS=1 (§4.2a Kill switch, off by default).
+    chips: { insert: process.env.NEXT_PUBLIC_DOC_CHIPS === "1" },
   });
+  // A rename changes no icon but does change a chip's title.
+  const unsubscribeChips = index.subscribe(() => handle.chips?.refresh());
 
   // The extension draws a link's icon once: redraw on key or Trash changes.
   const refresher = createIconRefresher({
@@ -266,6 +271,7 @@ export function createDesktopLinks(options: DesktopLinksOptions): DesktopLinks {
       live.clear();
       document.removeEventListener("copy", onCopy);
       document.removeEventListener("cut", onCopy);
+      unsubscribeChips();
       refresher.dispose();
       handle.dispose();
     },

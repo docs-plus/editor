@@ -109,6 +109,10 @@ const link = (text: string, href: string): JSONContent => ({
   text,
   marks: [{ type: "hyperlink", attrs: { href } }],
 });
+const chip = (href: string, label: string): JSONContent => ({
+  type: "docChip",
+  attrs: { href, label },
+});
 const line = (label: string, text: string, href: string): JSONContent => ({
   type: "paragraph",
   content: [{ type: "text", text: `${label}: ` }, link(text, href)],
@@ -133,6 +137,22 @@ const CONTENT: Record<string, JSONContent> = {
       line("Newer version", "From the future", "tinydocy:board/next"),
       line("Here", "Second section", hereHref(TOC.demoSecond)),
       line("External", "example.com", "https://example.com/"),
+      // Smart chips (LK2, §4.2a): one per state.
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Chips: " },
+          chip(docHref(KEY.budget), "Old budget title"),
+          { type: "text", text: " " },
+          chip(docHref(KEY.old), "Old plan"),
+          { type: "text", text: " " },
+          chip(docHref(KEY.stranger), "Someone else's"),
+          { type: "text", text: " " },
+          chip(hereHref(TOC.demoSecond), "Second section"),
+          { type: "text", text: " " },
+          chip("tinydocy:board/next", "From the future"),
+        ],
+      },
       heading(TOC.demoSecond, "Second section"),
       { type: "paragraph", content: [{ type: "text", text: "The end." }] },
     ],
@@ -387,6 +407,7 @@ export function LinksHarness() {
       openExternal: (href) => setExternal((list) => [...list, href]),
       announce: (message) => announce(message),
       onFollow: () => setFollows((n) => n + 1),
+      chips: { insert: true },
       // The first document link's one-time hint (LK2), once per page.
       hintSeen: () => hintShown,
       markHintSeen: () => {
@@ -403,6 +424,7 @@ export function LinksHarness() {
 
   useEffect(() => {
     if (!mount.current) return;
+    const { extensions: chipExtensions, ...hyperlinkOptions } = handle.host;
     const editor = new Editor({
       element: mount.current,
       extensions: [
@@ -419,7 +441,8 @@ export function LinksHarness() {
         TableRow,
         TableHeader,
         TableCell,
-        Hyperlink.configure({ ...handle.host }),
+        Hyperlink.configure(hyperlinkOptions),
+        ...(chipExtensions ?? []),
         SlashTrigger,
       ],
       content: FIRST,
@@ -439,7 +462,10 @@ export function LinksHarness() {
       getSnapshot: () => index.snapshot(),
       refresh: () => handle.refreshIcons(editor.view.dom),
     });
+    // A rename repaints chips (their titles), not link icons.
+    const unsubscribeChips = index.subscribe(() => handle.chips?.refresh());
     return () => {
+      unsubscribeChips();
       trigger.dispose();
       refresher.dispose();
       editor.destroy();

@@ -172,3 +172,184 @@
   max-block-size: min(360px, 60vh);
   overflow: hidden;
 }
+
+/*
+ * Smart chips (search-linking §4.2a). Inline, so the line box never grows;
+ * sizes in em; tokens are `--doc-chip-*` (Blue, the default colour, C10;
+ * the colour preference maps `data-chip-color` here in its own PR). Broken
+ * states are always Neutral and dashed: the tint means "a link you can
+ * follow". Only logical properties.
+ */
+@media (forced-colors: none) {
+  :root {
+    --doc-chip-bg: oklch(0.958 0.03 255);
+    --doc-chip-fg: oklch(0.4 0.13 255);
+    --doc-chip-border: oklch(0.556 0.12 255);
+    --doc-chip-icon: oklch(0.5 0.12 255);
+    --doc-chip-hover: oklch(0.93 0.042 255);
+    --doc-chip-active: oklch(0.9 0.05 255);
+    --doc-chip-broken-bg: oklch(0.967 0.001 286.375);
+    --doc-chip-broken-fg: oklch(0.145 0 0);
+    --doc-chip-broken-border: oklch(0.556 0 0);
+    --doc-chip-broken-hover: oklch(0.93 0.002 286);
+    --doc-chip-border-strong: var(--foreground);
+  }
+
+  .dark {
+    --doc-chip-bg: oklch(0.29 0.045 255);
+    --doc-chip-fg: oklch(0.92 0.05 255);
+    --doc-chip-border: oklch(0.708 0.1 255);
+    --doc-chip-icon: oklch(0.76 0.1 255);
+    --doc-chip-hover: oklch(0.33 0.053 255);
+    --doc-chip-active: oklch(0.37 0.057 255);
+    --doc-chip-broken-bg: oklch(0.274 0.006 286.033);
+    --doc-chip-broken-fg: oklch(0.985 0 0);
+    --doc-chip-broken-border: oklch(0.708 0 0);
+    --doc-chip-broken-hover: oklch(0.32 0.006 286);
+  }
+}
+
+.ProseMirror .doc-chip {
+  display: inline;
+  padding-inline: 0.3em 0.45em;
+  border: max(1px, 0.0625em) solid var(--doc-chip-border);
+  border-radius: var(--radius-sm, 0.27rem);
+  background: var(--doc-chip-bg);
+  color: var(--doc-chip-fg);
+  font-weight: inherit;
+  box-decoration-break: slice;
+  -webkit-box-decoration-break: slice;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+@supports (text-box: trim-both cap alphabetic) {
+  .ProseMirror .doc-chip {
+    text-box: trim-both cap alphabetic;
+    padding-block: 0.06em 0.22em;
+  }
+
+  .ProseMirror .doc-chip:dir(rtl) {
+    padding-block-end: 0.3em;
+  }
+}
+
+.ProseMirror .doc-chip:hover {
+  background: var(--doc-chip-hover);
+}
+
+.ProseMirror .doc-chip bdi {
+  word-break: keep-all;
+}
+
+/* The icon is out of flow so it is never stranded at a line's end. */
+.ProseMirror .doc-chip-icon {
+  position: relative;
+  padding-inline-end: 1.25em;
+  white-space: nowrap;
+}
+
+.ProseMirror .doc-chip-icon > svg {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  inline-size: 1em;
+  block-size: 1em;
+  color: var(--doc-chip-icon);
+}
+
+/* In the name ("Q4 budget, document"), never on screen. */
+.ProseMirror .doc-chip-suffix {
+  font-size: 0;
+  line-height: 0;
+  white-space: nowrap;
+}
+
+.ProseMirror .doc-chip[data-link-state="not_available"],
+.ProseMirror .doc-chip[data-link-state="invalid"],
+.ProseMirror .doc-chip[data-link-state="unknown_form"] {
+  border-style: dashed;
+  border-color: var(--doc-chip-broken-border);
+  background: var(--doc-chip-broken-bg);
+  color: var(--doc-chip-broken-fg);
+}
+
+.ProseMirror .doc-chip[data-link-state="not_available"]:hover,
+.ProseMirror .doc-chip[data-link-state="invalid"]:hover,
+.ProseMirror .doc-chip[data-link-state="unknown_form"]:hover {
+  background: var(--doc-chip-broken-hover);
+}
+
+.ProseMirror .doc-chip[data-link-state="not_available"] .doc-chip-icon > svg,
+.ProseMirror .doc-chip[data-link-state="invalid"] .doc-chip-icon > svg,
+.ProseMirror .doc-chip[data-link-state="unknown_form"] .doc-chip-icon > svg {
+  color: var(--muted-foreground);
+}
+
+.ProseMirror .doc-chip:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--ring));
+  outline-offset: 2px;
+}
+
+/* In the selection: its fill, Neutral text and a strong border. */
+.ProseMirror .doc-chip.is-in-selection {
+  background: var(--tt-selection-color, Highlight);
+  color: var(--foreground);
+  border-color: var(--doc-chip-border-strong);
+}
+
+.ProseMirror .doc-chip.is-in-selection .doc-chip-icon > svg {
+  color: var(--muted-foreground);
+}
+
+.ProseMirror .doc-chip.is-after-chip {
+  margin-inline-start: 0.25em;
+}
+
+@media (forced-colors: active) {
+  .ProseMirror .doc-chip {
+    background: Canvas;
+    color: LinkText;
+    border-color: LinkText;
+  }
+
+  .ProseMirror .doc-chip .doc-chip-icon > svg {
+    color: LinkText;
+  }
+
+  .ProseMirror .doc-chip[data-link-state="not_available"],
+  .ProseMirror .doc-chip[data-link-state="invalid"],
+  .ProseMirror .doc-chip[data-link-state="unknown_form"] {
+    border-style: dashed;
+    border-color: CanvasText;
+    color: CanvasText;
+  }
+
+  .ProseMirror .doc-chip.is-in-selection {
+    background: Highlight;
+    color: HighlightText;
+    border-color: HighlightText;
+  }
+
+  .ProseMirror .doc-chip:focus-visible {
+    outline-color: Highlight;
+  }
+}
+
+@media print {
+  .ProseMirror .doc-chip {
+    border: 0;
+    padding: 0;
+    background: none;
+    color: inherit;
+    text-box: normal;
+  }
+
+  .ProseMirror .doc-chip-icon {
+    display: none;
+  }
+}

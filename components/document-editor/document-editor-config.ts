@@ -279,8 +279,9 @@ export function buildDocumentEditorExtensions({
   images,
   hostExtensions = [],
 }: BuildDocumentEditorExtensionsOptions) {
+  const { extensions: linkExtensions = [], ...hyperlinkHost } = linkHost ?? {};
   return [
-    ...hostExtensions,
+    ...linkExtensions,
     StarterKit.configure({
       document: false,
       horizontalRule: false,
@@ -313,7 +314,7 @@ export function buildDocumentEditorExtensions({
         rel: "noopener noreferrer nofollow ugc",
         class: null,
       },
-      ...linkHost,
+      ...hyperlinkHost,
     }),
     CODE_TYPING_ATTRIBUTES
       ? InlineCode.configure({ HTMLAttributes: CODE_TYPING_ATTRIBUTES })
@@ -414,5 +415,7 @@ export function buildDocumentEditorExtensions({
     TextColor,
     FontSize,
     EditorActionShortcuts,
+    // Library documents only: `docChip` (search-linking §4.2a, C3).
+    ...(hostExtensions ?? []),
   ];
 }
