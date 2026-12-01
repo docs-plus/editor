@@ -25,8 +25,10 @@ since the previous tag.
   the sharer or a Local document's owner (as for delete), so a restore
   can't undo a moderation delete or a takedown; the dialog says how many
   of those stay deleted. On a live share at most the server's
-  per-minute numbers come back (10 threads, 40 comments, newest first),
-  so the restore never trips `comment_rate`.
+  per-minute numbers come back (10 threads, 40 comments, newest first;
+  a longer thread comes back with its newest comments), so a restore
+  alone stays within them; comments posted in the same minute still
+  count, so the share may pause briefly on `comment_rate` and recover.
 - **One undoable step:** the comments come back in the restore's own
   undo step, so ⌘Z and the pill's Undo take back the text and the
   comments together.
