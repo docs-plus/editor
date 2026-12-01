@@ -23,7 +23,9 @@ since the previous tag.
     in the killable import worker (20 s, 50 MiB per file) with external
     file access off.
   - mammoth's HTML (at most 2 M characters) goes through the import
-    sanitiser on the renderer. Word's images travel beside it as bytes
+    sanitiser on the renderer, split between its top-level elements into
+    fragments the window parses in one short task each; one element too
+    large for that (a table of about 3,000 rows) makes the file too large. Word's images travel beside it as bytes
     and go through the image pipeline: each distinct image once, at most
     200 reads and 32 MB of image bytes per document.
   - The zip reader now refuses a second end record inside the archive
