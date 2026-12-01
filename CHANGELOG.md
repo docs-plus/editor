@@ -9,6 +9,114 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: Version History… in the File and ⋯ menus
+
+#### Added
+
+- **File › Version History…** (macOS; "Version history…" on Windows and
+  Linux), enabled while a document is open, and **⋯ › Version
+  History…** in the document's toolbar menu, both open the version
+  history of the document on screen (P4.8). The ⋯ entry is desktop only;
+  the web build folds it away.
+
+**Deploy:** none.
+
+### Desktop: version history and the Updated marker (P4.8)
+
+#### Added
+
+- **Version History…** in a document's row menu (desktop): the
+  document's saved versions, newest first, each with when it was saved,
+  and a read-only preview. **Save Version…** names the document as it is
+  now. **Restore This Version** first keeps the current text as an
+  automatic version, then brings the chosen one back as one forward edit
+  with Undo (the pill and ⌘Z). Only the text changes; comments and other
+  parts of the document are left alone. Not the daily snapshots, and not
+  a backup restore.
+- **Versions are P4.0's** (#276): built by the worker from the stored
+  document, never from the window's copy, with its limits (20 named, 14
+  automatic, a byte budget) and image protection. This adds the UI and
+  the `versions.*` channels over them.
+- **The Updated marker:** a dot (and "Updated" for screen readers) on a
+  document someone else changed since you last opened it, in the
+  sidebar and lists, never on the document a window shows. Every stored
+  `remote` update stamps `docs.remote_changed_at` (P4.0's format 3);
+  opening, closing or leaving the document clears it. Nothing stores
+  remote updates until Live, so it shows nowhere yet.
+- **IPC:** `versions.list`, `versions.read` and `versions.save` (no
+  `pre_wipe` from a window), in the window's library budget.
+
+**Deploy:** none (desktop only).
+
+### P4.0 desktop sync foundations
+
+#### Added
+
+- **Sync state:** `lib/sync/doc-sync-state.ts` is the pure reducer of
+  architecture §6.1. It covers Local, Sharing, Joining, Live (connecting,
+  online, offline), Paused (too large, update needed, busy, refused,
+  comments full), View only, Ended, Removed and sharing turned off on the
+  server.
+  - Sharing turned off keeps, persists and restores the state it
+    interrupted.
+  - Joining backs off offline and can be cancelled, and a join refused
+    before its first sync stores nothing.
+  - The backoff is jittered: 2 s base, doubling, 5 min cap, ±50%.
+  - `share_unavailable` waits like a busy server and is never terminal.
+  - Unknown reasons pause as refused and never retry on their own.
+  - Paused reasons persist (except busy), so a restart never redials a
+    refused document.
+  - Editability priority and app health are kept apart.
+  - `components/desktop/status-chip/present.ts` gives the chip's word,
+    popover and actions for every row of plan §5.5. A test checks each
+    row word for word. Nothing renders the chip until P4.4.
+- **Ports:** `SyncAttachment`, `ShareService` and `SecretStore`, types
+  only. Their comments carry the S1 secret rules: client-made secrets,
+  hashes only to the server, owner secrets in main, nothing logged.
+- **Desktop storage, format 3:** a plain step that adds two tables and one column.
+  - `remotes`: a document's server, share id, role and persisted sync
+    state. Secrets arrive sealed by main and are returned only through
+    `remoteSecrets`; `setRemoteSecret` replaces or clears one. A
+    `pending` row is written as soon as the server mints a share, so a
+    crash never loses its owner secret. Every field is validated: the
+    server must be an origin, the share id a UUID, and the role/secret
+    and status/reason pairs must match. Templates and trashed documents
+    are refused, and one share belongs to one document. Every write or
+    delete of secrets truncates the WAL.
+  - `versions`, the one versions store P4.8 also uses: `INTEGER PRIMARY
+    KEY`, with 14 automatic and 20 labelled versions per document,
+    newest by id.
+    - A version is at most 16 MiB, and a document's versions at most
+      64 MiB together (the oldest automatic versions go first).
+    - States are garbage-collected, an identical automatic save is
+      skipped, and a caller may pass its own state.
+    - A pre-wipe version is built from the rows before a remote batch;
+      it is refused once a compaction has folded those rows in.
+    - Each version's image hashes are kept in `assets`, so pruning and
+      GC never parse a state.
+  - `docs.remote_changed_at`, for P4.8's Updated marker.
+  - Both tables cascade with a purge. The daily copy and the repair
+    rebuild copy them too.
+- **Identity:** `identity.get` and `identity.set` keep your name and caret
+  colour in `meta('identity')`. Main checks every write with the F2
+  rules, which move to a DOM-free `lib/identity-rules.ts` that
+  `lib/user-identity.ts` re-exports. The editor chunk is unchanged
+  (−51 B gz, measured on clean builds).
+- **Settings › General:** a "Your name" field and colour swatches. A
+  refused name shows its error inline, the document windows' copy
+  follows, and Reset to defaults keeps both.
+- **Tests:**
+  - every §6.1 transition, the backoff and persistence;
+  - every §5.5 chip row;
+  - the format-3 tables (validation, secrets, pruning, pre-wipe, image
+    pins, purge cascade);
+  - the identity channels;
+  - an `electron` spec for the row, with restart persistence and main's
+    refusals;
+  - soak T8, which now saves versions and checks their limits.
+
+**Deploy:** none (desktop only). Libraries move to format 3 on the next
+desktop build's first open, after the usual pre-migration copy.
 ### Desktop: reset every document's own width
 
 #### Added

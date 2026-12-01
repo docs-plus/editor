@@ -21,6 +21,8 @@ export const SETTINGS_LIMITS: Readonly<Record<string, [number, number]>> = {
   "update.openDownloadPage": [3, 10_000],
   // Opens (or brings forward) one window.
   "app.whatsNew": [3, 10_000],
+  "identity.get": [10, 1_000],
+  "identity.set": [20, 1_000],
 };
 
 export class SettingsLimits {

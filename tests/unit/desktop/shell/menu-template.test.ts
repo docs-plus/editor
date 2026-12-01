@@ -380,3 +380,18 @@ describe("contract guards", () => {
     expect(events["app.windowState"]({ fullScreen: true })).toBe(true);
   });
 });
+
+describe("File › Version History… (P4.8)", () => {
+  test("sends its intent, only with a document, in each OS's case", () => {
+    const mac = build("darwin", { hasDoc: true });
+    const item = byId(mac.template, "doc.versions");
+    expect(item?.label).toBe("Version History…");
+    expect(item?.enabled).toBe(true);
+    click(item);
+    expect(mac.sent).toEqual(["doc.versions"]);
+    expect(byId(build("darwin").template, "doc.versions")?.enabled).toBe(false);
+    expect(
+      byId(build("win32", { hasDoc: true }).template, "doc.versions")?.label,
+    ).toBe("Version history…");
+  });
+});

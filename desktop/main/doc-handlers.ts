@@ -50,6 +50,7 @@ import type { CallMeter, StorageOp, StorageOps } from "../storage/protocol";
 import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
 import type { SafeFields } from "./diagnostics";
 import type { FileOps } from "./file-ops";
+import { createIdentityHandlers } from "./identity-handlers";
 import type { OpenDocRegistry } from "./registry";
 import { isFetchableUrl } from "./remote-image-net";
 import type { RemoteImageGrants } from "./remote-image-route";
@@ -299,6 +300,21 @@ function createRawHandlers(
 
   const generationOf = (windowId: number) => generations.get(windowId) ?? 0;
 
+  const identity = createIdentityHandlers({
+    read: () => call("readIdentity", {}),
+    write: (json) => call("writeIdentity", { json }),
+  });
+  /** A storage failure in a handler that answers `IpcResult` itself. */
+  const settle = async <T>(
+    run: () => Promise<IpcResult<T>>,
+  ): Promise<IpcResult<T>> => {
+    try {
+      return await run();
+    } catch (error) {
+      return fail(errorCodeOf(error));
+    }
+  };
+
   /**
    * Each window's share of the worker (`window-work.ts`): the worker is one
    * thread, and every window's saves wait behind a long library call, so
@@ -544,6 +560,53 @@ function createRawHandlers(
       },
     ),
 
+    // Version history (P4.8): library work, in the window's budget. A save
+    // reads the whole stored document, like a load.
+    "versions.list": typed("versions.list", async (windowId, { docId }) =>
+      budgeted(windowId, 1, (meter) =>
+        forward(async () =>
+          // Only what the list shows: no document id or seq leaves main.
+          (await call("listVersions", { docId }, meter)).map(
+            ({ id, createdAt, kind, label, sizeBytes }) => ({
+              id,
+              createdAt,
+              kind,
+              label,
+              sizeBytes,
+            }),
+          ),
+        ),
+      ),
+    ),
+
+    "versions.read": typed("versions.read", async (windowId, { docId, id }) =>
+      budgeted(windowId, 1, (meter) =>
+        forward(() => call("readVersion", { docId, id }, meter)),
+      ),
+    ),
+
+    "versions.save": typed(
+      "versions.save",
+      async (windowId, { docId, kind, label }) =>
+        budgeted(windowId, 1, (meter) =>
+          forward(async () => ({
+            id: (
+              await call(
+                "saveVersion",
+                {
+                  docId,
+                  input:
+                    kind === "labelled"
+                      ? { kind, label: label ?? "" }
+                      : { kind: "auto" },
+                },
+                meter,
+              )
+            ).id,
+          })),
+        ),
+    ),
+
     "doc.flush": typed("doc.flush", async (windowId) =>
       budgeted(windowId, 1, (meter) => forward(() => call("flush", {}, meter))),
     ),
@@ -708,6 +771,14 @@ function createRawHandlers(
         renames.answer(windowId, requestId, done, code)
           ? ok(null)
           : fail("forbidden"),
+    ),
+
+    // Identity (P4.0): F2-checked in main, stored in `meta('identity')`.
+    "identity.get": typed("identity.get", async () =>
+      settle(() => identity.get()),
+    ),
+    "identity.set": typed("identity.set", async (_windowId, args) =>
+      settle(() => identity.set(args)),
     ),
   };
 }

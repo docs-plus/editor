@@ -352,6 +352,7 @@ async function startPackaged(
     ipcBlobs,
     refs,
     desktopImages,
+    ipcVersions,
   ] = await Promise.all([
     import("@/lib/platform/desktop/ipc-doc-store"),
     import("@/lib/platform/local-session"),
@@ -362,6 +363,7 @@ async function startPackaged(
     import("@/lib/platform/desktop/ipc-blob-store"),
     import("@/lib/assets/asset-recount"),
     import("./desktop-images"),
+    import("@/lib/platform/desktop/ipc-versions"),
   ]);
   const hello = await bridge.invoke("app.hello", { build: bridge.build });
   if (!hello.ok) throw new Error(hello.error.code);
@@ -420,6 +422,7 @@ async function startPackaged(
       desktopImages.createDesktopRemoteImages(bridge.invoke.bind(bridge)),
     ),
     backlinks: index,
+    versions: ipcVersions.createIpcVersions(bridge),
     flush: () => session.flush(),
   };
 }

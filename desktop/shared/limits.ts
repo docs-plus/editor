@@ -130,3 +130,13 @@ export const MAX_UPDATE_FEED_URL_LENGTH = 512;
 export const MAX_UPDATE_MANIFEST_BYTES = 256 * 1024;
 /** A manifest's detached signature envelope (`latest-linux.yml.sig`). */
 export const MAX_UPDATE_SIGNATURE_BYTES = 4 * 1024;
+// ── Identity (P4.0; preferences design §5.12, F2). Mirrors
+// `lib/user-identity.ts`; main re-validates with the F2 rules.
+
+/** A display name, in UTF-16 code units (`NAME_MAX_CODE_UNITS`). */
+export const MAX_IDENTITY_NAME_LENGTH = 320;
+/** A caret colour: `#rrggbb`, one of `CARET_COLORS`. */
+export const MAX_IDENTITY_COLOR_LENGTH = 7;
+
+/** A version's name (P4.8; mirrors the engine's `MAX_VERSION_LABEL`). */
+export const MAX_VERSION_LABEL = 100;

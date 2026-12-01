@@ -62,6 +62,8 @@ export interface ShellIntents {
   /** File › Import… (P2.8b's picker, into the folder on screen). */
   importFiles(): void;
   toggleSidebar(): void;
+  /** File › Version History… for the document on screen (P4.8). */
+  versionHistory?(): void;
 }
 
 /** The document's editor, found as Find finds it (no editor-chunk import). */
@@ -139,6 +141,9 @@ export function runMenuIntent(intent: MenuIntent, shell: ShellIntents): void {
       break;
     case "import":
       shell.importFiles();
+      break;
+    case "doc.versions":
+      shell.versionHistory?.();
       break;
     case "edit.undo":
       runHistory("undo");

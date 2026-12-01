@@ -52,6 +52,8 @@ import {
   MAX_ERROR_CODE_LENGTH,
   MAX_EXPORT_BYTES,
   MAX_FILE_NAME_LENGTH,
+  MAX_IDENTITY_COLOR_LENGTH,
+  MAX_IDENTITY_NAME_LENGTH,
   MAX_IMPORT_FILES,
   MAX_IMPORT_STATE_BYTES,
   MAX_IMPORT_TAGS,
@@ -64,6 +66,7 @@ import {
   MAX_SNIPPET_LENGTH,
   MAX_SORT_KEY_LENGTH,
   MAX_TITLE_LENGTH,
+  MAX_VERSION_LABEL,
   MAX_VIEW_COLUMN_LENGTH,
   MAX_VIEW_JSON_LENGTH,
 } from "./limits";
@@ -478,6 +481,9 @@ export const SETTINGS_WINDOW_CHANNELS: readonly string[] = [
   ...Object.keys(settingsCalls),
   ...Object.keys(updateCalls),
   ...Object.keys(docWidthSettingsCalls),
+  // Settings › General › Your name (P4.0).
+  "identity.get",
+  "identity.set",
 ];
 
 const SETTINGS_ONLY = new Set<string>(SETTINGS_WINDOW_CHANNELS);
@@ -711,6 +717,65 @@ const remoteImageCalls = {
   },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
+/** Your name and colour as collaborators see them (P4.0, F2). */
+export type IdentityValue = { name: string; color: string };
+
+/**
+ * `meta('identity')` (P4.0; preferences design §5.12). `get` answers null
+ * until the first share, join or Settings change moves the identity there
+ * (until then the renderer keeps `tinydocy-user`, D-A8). `set` is checked
+ * by main with the F2 rules (`lib/user-identity.ts`): a name that cleans to
+ * nothing or runs past 32 graphemes, or a colour outside the palette, is
+ * `invalid_argument`, and nothing is stored.
+ */
+const identityCalls = {
+  "identity.get": { req: empty, res: null as IdentityValue | null },
+  "identity.set": {
+    req: obj({
+      name: str(MAX_IDENTITY_NAME_LENGTH),
+      color: str(MAX_IDENTITY_COLOR_LENGTH),
+    }),
+    res: {} as IdentityValue,
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/** One saved version of a document, without its state (P4.8). */
+export type DocVersionRow = {
+  id: number;
+  createdAt: number;
+  kind: "auto" | "labelled" | "pre_wipe";
+  label: string | null;
+  sizeBytes: number;
+};
+
+/**
+ * Version history (P4.8; details spec §7). Versions are built and pruned by
+ * the worker from the stored state; a renderer may list and read any
+ * document's (like the daily snapshots) and save one, within its library
+ * budget. `pre_wipe` versions are main's alone. Restoring is the
+ * renderer's: a forward edit through the editor.
+ */
+const versionCalls = {
+  "versions.list": { req: docId, res: [] as DocVersionRow[] },
+  "versions.read": {
+    req: obj({ docId: uuid, id: int(1) }),
+    res: null as unknown as Uint8Array,
+  },
+  /**
+   * Saves the stored state as a version: `labelled` with a name, or `auto`
+   * (before a restore). An automatic one equal to the newest version is
+   * not stored again: that version's id comes back.
+   */
+  "versions.save": {
+    req: obj({
+      docId: uuid,
+      kind: oneOf(["auto", "labelled"] as const),
+      label: opt(str(MAX_VERSION_LABEL)),
+    }),
+    res: {} as { id: number },
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
 /** renderer → main (`ipcRenderer.invoke`). `res` documents the result type. */
 export const calls = {
   /** First call from every window: build check, and which document it is for. */
@@ -822,6 +887,8 @@ export const calls = {
   },
   ...assetCalls,
   ...remoteImageCalls,
+  ...identityCalls,
+  ...versionCalls,
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;

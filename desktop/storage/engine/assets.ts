@@ -340,10 +340,20 @@ export function gcAssets(
   };
 }
 
+function hasTable(db: SqliteDriver, name: string): boolean {
+  return (
+    db
+      .prepare(
+        "SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?",
+      )
+      .get(name) !== undefined
+  );
+}
+
 /**
  * Every asset hash the stored content names: one pass over each snapshot
- * and update row, read one at a time so a large library never sits in
- * memory whole.
+ * and update row, plus each version's `assets` list, read one at a time
+ * so a large library never sits in memory whole.
  */
 function storedRefs(db: SqliteDriver): Set<string> {
   const found = new Set<string>();
@@ -357,6 +367,12 @@ function storedRefs(db: SqliteDriver): Set<string> {
     const data = update.get(Number(row.seq))?.data;
     if (data instanceof Uint8Array) collectAssetRefsInBytes(data, found);
   }
+  // Format 3: an unpruned version keeps its images (image store §3.4),
+  // read from its `assets` list, never its bytes.
+  if (hasTable(db, "versions"))
+    for (const row of db.prepare("SELECT assets FROM versions").all())
+      for (const hex of String(row.assets).split(","))
+        if (HEX.test(hex)) found.add(hex);
   return found;
 }
 

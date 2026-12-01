@@ -170,6 +170,11 @@ export function buildMenuTemplate(
         enabled: state.canImport === true,
       }),
       separator,
+      // P4.8: the document on screen's versions.
+      item(mac ? "Version History…" : "Version history…", "doc.versions", {
+        enabled: hasDoc,
+      }),
+      separator,
       // One document per window until tabs arrive, so ⌘W closes the
       // window (UX §2.6: ⌘W on the last tab closes the window).
       {

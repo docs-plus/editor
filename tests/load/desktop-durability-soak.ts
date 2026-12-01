@@ -49,6 +49,11 @@ import {
 } from "@/desktop/storage/engine/library";
 import { LOCK_FILE } from "@/desktop/storage/engine/lock";
 import { updatesInvariant } from "@/desktop/storage/engine/migrations";
+import {
+  MAX_AUTO_VERSIONS,
+  MAX_LABELLED_VERSIONS,
+  VERSION_BUDGET_BYTES,
+} from "@/desktop/storage/engine/versions";
 import { createNodeHost } from "@/desktop/storage/node-host";
 import {
   STEP_ROWS,
@@ -648,6 +653,7 @@ async function caseT8(): Promise<CaseResult> {
   let appends = 0;
   let compactions = 0;
   let trashed = 0;
+  let versionsSaved = 0;
 
   for (let day = 0; day < days; day += 1) {
     const today = new Set<string>(
@@ -691,7 +697,18 @@ async function caseT8(): Promise<CaseResult> {
       library.compact(id, "w", Y.encodeStateAsUpdate(doc), acked);
       compactions += 1;
       library.close(id, "w");
-      if (watched.has(id)) watched.set(id, doc.getText(TEXT).toString());
+      if (watched.has(id)) {
+        watched.set(id, doc.getText(TEXT).toString());
+        // P4.0: versions as a live document collects them, an automatic
+        // one per session and a labelled one a week, pruned on save.
+        library.saveVersion(id, { kind: "auto" });
+        if (day % 7 === 0)
+          library.saveVersion(id, {
+            kind: "labelled",
+            label: `Week ${day / 7}`,
+          });
+        versionsSaved += 1;
+      }
     }
     // One new document a day, and one old one trashed (purged after 30 days).
     createSeeded();
@@ -745,10 +762,27 @@ async function caseT8(): Promise<CaseResult> {
     if (!ids.includes(id)) continue;
     const { text } = textOf(library, id);
     if (text !== expected) failures.push(`watched document ${id} lost text`);
+    // P4.0's exit: versions stay within their count limits.
+    const versions = library.listVersions(id);
+    const automatic = versions.filter((v) => v.kind !== "labelled").length;
+    const labelled = versions.length - automatic;
+    if (automatic > MAX_AUTO_VERSIONS || labelled > MAX_LABELLED_VERSIONS)
+      failures.push(
+        `document ${id} keeps ${automatic} automatic and ${labelled} labelled versions`,
+      );
+    const bytes = versions.reduce((sum, v) => sum + v.sizeBytes, 0);
+    if (bytes > VERSION_BUDGET_BYTES)
+      failures.push(`document ${id} keeps ${bytes} B of versions`);
   }
   // Growth: the year's text is small next to the seed; the library must not
-  // keep history it no longer needs.
-  const growth = stats.bytes / seededBytes;
+  // keep history it no longer needs. Versions are history it does need,
+  // bounded by their count and byte limits above, so they are left out here
+  // and reported on their own.
+  const versionBytes = [...watched.keys()]
+    .filter((id) => ids.includes(id))
+    .flatMap((id) => library.listVersions(id))
+    .reduce((sum, version) => sum + version.sizeBytes, 0);
+  const growth = (stats.bytes - versionBytes) / seededBytes;
   if (growth > 1.5)
     failures.push(`library grew ${growth.toFixed(2)}× in a year`);
   const liveDocs = library.sidebar().docs.length;
@@ -809,12 +843,14 @@ async function caseT8(): Promise<CaseResult> {
   return {
     name: "T8",
     pass: failures.length === 0,
-    summary: `${days} days, ${appends} appends, ${compactions} compactions, ${trashed} trashed; ${(seededBytes / 1048576).toFixed(0)} → ${(stats.bytes / 1048576).toFixed(0)} MB; ${dailies.length} daily copies (bun inline median ${copyMedian.toFixed(0)} ms, max ${copyMax.toFixed(0)} ms)${comparison ? `; batched copy on node:sqlite ${comparison.batchedMs?.toFixed(0)} ms, ${(comparison.batchedBytes / 1048576).toFixed(1)} MB vs VACUUM INTO ${comparison.vacuumMs.toFixed(0)} ms, ${(comparison.vacuumBytes / 1048576).toFixed(1)} MB` : ""}; ${liveDocs} documents: worker ready ${toWorkerReady.toFixed(0)} ms and sidebar rows ${toSidebar.toFixed(0)} ms after process start (median of 5; §10 ${budget.workerReadyMs} / ${budget.sidebarMs} ms; excludes renderer IPC and paint); unclean-exit open with quick_check ${unclean ? unclean.openMs.toFixed(0) : "n/a"} ms`,
+    summary: `${days} days, ${appends} appends, ${compactions} compactions, ${versionsSaved} version saves (${(versionBytes / 1048576).toFixed(1)} MB kept), ${trashed} trashed; ${(seededBytes / 1048576).toFixed(0)} → ${(stats.bytes / 1048576).toFixed(0)} MB; ${dailies.length} daily copies (bun inline median ${copyMedian.toFixed(0)} ms, max ${copyMax.toFixed(0)} ms)${comparison ? `; batched copy on node:sqlite ${comparison.batchedMs?.toFixed(0)} ms, ${(comparison.batchedBytes / 1048576).toFixed(1)} MB vs VACUUM INTO ${comparison.vacuumMs.toFixed(0)} ms, ${(comparison.vacuumBytes / 1048576).toFixed(1)} MB` : ""}; ${liveDocs} documents: worker ready ${toWorkerReady.toFixed(0)} ms and sidebar rows ${toSidebar.toFixed(0)} ms after process start (median of 5; §10 ${budget.workerReadyMs} / ${budget.sidebarMs} ms; excludes renderer IPC and paint); unclean-exit open with quick_check ${unclean ? unclean.openMs.toFixed(0) : "n/a"} ms`,
     details: {
       days,
       docs: liveDocs,
       appends,
       compactions,
+      versionsSaved,
+      versionBytes,
       trashed,
       seededBytes,
       finalBytes: stats.bytes,

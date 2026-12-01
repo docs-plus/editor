@@ -508,7 +508,7 @@ What ships when:
 | P4.4 | Consent in a modal window owned by main, links with a derived view secret, the disabled state. Images upload before the link appears (image store §5.1). |
 | **P4.9–P4.12** (new) | Comments: core, UI, sharing and copies, suggested replacement ([comments design](2026-11-16-comments-design.md) §12). |
 | **P4.7** (new) | Presence (§8.2). |
-| **P4.8** (new) | The Updated marker, and version history with preview and whole-version restore (§7). |
+| **P4.8** (new) | The Updated marker, and version history with preview and whole-version restore (§7). *As built (#274, on P4.0's #276):* P4.0's format 3 holds the versions (built in the worker from the stored state, with its limits and image protection) and `docs.remote_changed_at`, which every stored `remote` update stamps. Version History… (the row menu) lists versions newest first with a read-only preview; Save Version… names one; Restore This Version first keeps the current text as an automatic version, then applies the chosen one as one forward edit with Undo (text only: other Y.Doc roots, comments included, are untouched). That save can prune the oldest automatic version, even the one being restored; the restore still applies, from the copy the dialog already read. The Updated dot shows while `remote_changed_at` is later than the last open, never on the document a window shows; closing or leaving a document stamps its open time. The pre-large-batch and pre-wipe versions are P4.0/P4.4's sync code's; no compare or diff (Later, roadmap T8). |
 
 **Tripwire additions.** Cut these first if Gate 2 slips:
 1. ~~P2.13 (right-to-left)~~ Removed from the tripwire: D26 commits right-to-left documents to v1 (call, v7).

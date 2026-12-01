@@ -54,6 +54,10 @@ import type { BacklinkSource } from "@/lib/platform/backlinks";
 import type { DesktopFiles, ImportJob } from "@/lib/platform/desktop-files";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
+import {
+  type DocVersions,
+  VERSION_HISTORY_EVENT,
+} from "@/lib/platform/doc-versions";
 import type { LibraryIndex } from "@/lib/platform/document-index";
 import { subscribeDocWidths } from "@/lib/prefs/doc-width";
 import { subscribePrefs } from "@/lib/prefs/store-web";
@@ -123,6 +127,8 @@ export interface DesktopShellProps {
   images?: ImageStoreHost;
   /** Linked from's rows (LK4): the library's derived `links`. */
   backlinks?: BacklinkSource;
+  /** Version history (P4.8): each document's saved versions. */
+  versions?: DocVersions;
 }
 
 type FileModules = [
@@ -217,6 +223,7 @@ export function DesktopShell(props: DesktopShellProps) {
     showDocument,
     images,
     backlinks,
+    versions,
   } = props;
   const narrow = useNarrow();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -457,6 +464,34 @@ export function DesktopShell(props: DesktopShellProps) {
     };
   }, [files, index, loadFileModules, runImport, session]);
 
+  // Version history (P4.8): its own lazy chunk and dialog.
+  const [historyDialog, setHistoryDialog] = useState<{
+    docId: string;
+    title: string;
+  } | null>(null);
+  const [history, setHistory] = useState<
+    typeof import("./version-history") | null
+  >(null);
+  const libraryFileActions = useMemo<LibraryFileActions | null>(() => {
+    if (!versions) return fileActions;
+    return {
+      ...fileActions,
+      openVersions: (id) => {
+        void import("./version-history").then(
+          (module) => {
+            setHistory(module);
+            const entry = index.snapshot().items.find((doc) => doc.id === id);
+            setHistoryDialog({
+              docId: id,
+              title: entry ? entryTitle(entry) : "",
+            });
+          },
+          () => announce("Couldn't open the version history. Try again."),
+        );
+      },
+    };
+  }, [fileActions, index, versions]);
+
   // Files opened with the app (Open With, argv): main keeps them as jobs
   // until this window takes them, at start and on each nudge.
   useEffect(() => {
@@ -500,7 +535,7 @@ export function DesktopShell(props: DesktopShellProps) {
         onOpenDocument={onOpenDocument}
         onOpenPlace={onOpenPlace}
         activeDocumentId={view.kind === "doc" ? view.id : null}
-        fileActions={fileActions}
+        fileActions={libraryFileActions}
       >
         <ShellLayout
           view={view}
@@ -551,6 +586,42 @@ export function DesktopShell(props: DesktopShellProps) {
             }}
           />
         ) : null}
+        {history && versions && historyDialog ? (
+          <history.VersionHistoryDialog
+            versions={versions}
+            docId={historyDialog.docId}
+            title={historyDialog.title}
+            beforeSave={() => session.flush()}
+            onClose={() => setHistoryDialog(null)}
+            onRestore={(version, json) => {
+              const { docId, title } = historyDialog;
+              acted.current = true;
+              void import("./restore-version").then(({ restoreVersion }) =>
+                restoreVersion({
+                  docId,
+                  title,
+                  date: "",
+                  json,
+                  message: history.restoredVersionMessage(title, version),
+                  open: openDocument,
+                  isCurrent: () => shownDoc.current === docId,
+                  // The text as it is now becomes an automatic version
+                  // first, so the restore can be undone after this session.
+                  beforeApply: async () => {
+                    try {
+                      await session.flush();
+                      await versions.save(docId, null);
+                      return true;
+                    } catch {
+                      announce(history.VERSION_COPY.keepFailed);
+                      return false;
+                    }
+                  },
+                }),
+              );
+            }}
+          />
+        ) : null}
       </LibraryProvider>
     </DocSessionProvider>
   );
@@ -584,6 +655,7 @@ function useNativeMenu(
     quickOpen(): void;
     importFiles(): void;
     toggleSidebar(): void;
+    versionHistory(): void;
   },
 ): void {
   const latest = useRef(shell);
@@ -597,6 +669,7 @@ function useNativeMenu(
         quickOpen: () => latest.current.quickOpen(),
         importFiles: () => latest.current.importFiles(),
         toggleSidebar: () => latest.current.toggleSidebar(),
+        versionHistory: () => latest.current.versionHistory(),
       }),
     );
   }, [chrome]);
@@ -677,6 +750,10 @@ function ShellLayout({
   }, [narrow, sidebarOpen, sidebarHidden, setSidebarOpen, setSidebarHidden]);
   const title = useViewTitle(view);
   const platform = chrome?.platform ?? null;
+  /** File › and ⋯ › Version History… for the document on screen (P4.8). */
+  const versionHistory = useCallback(() => {
+    if (view.kind === "doc") fileActions?.openVersions?.(view.id);
+  }, [view, fileActions]);
 
   useEffect(() => {
     if (platform) document.title = windowTitle(title, platform);
@@ -696,7 +773,15 @@ function ShellLayout({
           : null,
       ),
     toggleSidebar,
+    versionHistory,
   });
+
+  // The document's ⋯ › Version History… (a window event from the menu chunk).
+  useEffect(() => {
+    window.addEventListener(VERSION_HISTORY_EVENT, versionHistory);
+    return () =>
+      window.removeEventListener(VERSION_HISTORY_EVENT, versionHistory);
+  }, [versionHistory]);
 
   useEffect(() => {
     const stop = trackRegionFocus(document.body);

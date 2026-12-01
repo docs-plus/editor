@@ -76,6 +76,8 @@ export type SidebarDoc = {
   createdAt: number;
   modifiedAt: number;
   openedAt: number | null;
+  /** When someone else last changed it (format 3; the Updated marker). */
+  remoteChangedAt: number | null;
   sizeBytes: number;
   linkKey: string;
   kind: DocKind;
@@ -372,7 +374,7 @@ export function sidebarSnapshot(db: SqliteDriver): SidebarSnapshot {
   const docs = db
     .prepare(
       `SELECT id, title, folder_id, sort_key, pin_key, pinned, created_at,
-         modified_at, opened_at, size_bytes, kind, link_key
+         modified_at, opened_at, remote_changed_at, size_bytes, kind, link_key
        FROM docs WHERE trashed_at IS NULL`,
     )
     .all()
@@ -387,6 +389,7 @@ export function sidebarSnapshot(db: SqliteDriver): SidebarSnapshot {
         createdAt: row.created_at as number,
         modifiedAt: row.modified_at as number,
         openedAt: nullableNumber(row.opened_at),
+        remoteChangedAt: nullableNumber(row.remote_changed_at),
         sizeBytes: row.size_bytes as number,
         linkKey: row.link_key as string,
         kind: row.kind as DocKind,
