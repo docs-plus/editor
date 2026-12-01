@@ -9,6 +9,47 @@ since the previous tag.
 
 ## [Unreleased]
 
+### P4.4d-1 share asset endpoints in Hocus
+
+#### Added
+
+- **Share assets on the server** (image store design §4), dark behind
+  `HOCUS_SHARES` and the new `HOCUS_ASSETS` (default `off`; `on`,
+  `readonly` for downloads only):
+  - `POST /api/shares/:id/assets/missing` (edit token): which hashes this
+    share doesn't have yet.
+  - `PUT /api/shares/:id/assets/:hex` (edit token), with the checks in
+    order: share state, the switch, `Content-Length`, the quotas, the
+    blocklist, streaming to `tmp/` while hashing (cut off at the cap),
+    the hash, magic bytes (PNG, JPEG, WebP, GIF only), header-only
+    dimensions (≤ 40 MP, ≤ 16,384 a side), no JPEG Exif, then into
+    `assets/ab/<hex>` and linked with the quotas checked again in one
+    transaction. Then an `asset_available` stateless message goes to the
+    share's connections; clients can't send it.
+  - `GET /api/shares/:id/assets/:hex` (either token): the bytes with the
+    sniffed type, `nosniff`, `attachment`, a `sandbox` CSP, `immutable`
+    private caching and an ETag.
+  - No existence oracle: bytes are deduplicated on disk only; a wrong
+    token, an unknown share and an unlinked hash answer the same 404;
+    every upload sends its full body and is charged in full.
+  - Limits: 2 MiB per asset, 25 MiB and 300 assets per share, a 10 GiB
+    store, 200 MiB of uploads per address an hour and 600 downloads per
+    address a minute, apart from the WebSocket limits.
+  - Links end with their share; a reset link keeps them.
+  - `/api/info` reports `features.assets` and the limits while on.
+- **Wire contract** `lib/sharing/share-assets-contract.ts` for the
+  desktop uploader (P4.4d-2).
+- **Tests:** the endpoints against the real handler (every check, quotas
+  and a commit-time race, anti-probing, headers, retention, logs), the
+  image sniffer, the config, and a real Hocus process delivering
+  `asset_available` to a provider and not relaying a client's own.
+
+**Deploy:** none while `HOCUS_ASSETS` is unset. Before turning it on:
+route `ws.tiny.docs.plus/api/shares/*` (PUT included) to Hocus in
+Traefik, make sure `dirname(DB_PATH)/assets` is on a disk with room for
+`MAX_ASSET_STORE_BYTES`, and back the folder up with `db.sqlite`
+(`rsync --ignore-existing` plus `VACUUM INTO`).
+
 ### P4.5 join a shared document on desktop
 
 #### Added

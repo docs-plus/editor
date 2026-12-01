@@ -202,6 +202,7 @@ operational guidance is in the
 | `HOCUS_REWRITE_LEGACY_HIGHLIGHTS` | off | `1` rewrites stored legacy highlight colours (`var(--tt-color-highlight-X)`) to their token on load. Turn it on only once release N tabs are gone. |
 | `HOCUS_ALLOW_ISOLATED_TABS_DOCS` | off | `1` in dev and tests only. The server refuses to start with it in production. |
 | `HOCUS_SHARES` | off | Live-share server (not launched yet): `on`, `readonly` or `off`. Off means no `shares` table, `share:*` refused and the share endpoints answering 404. Limits and CORS origins are in `lib/sharing/share-config.ts`. |
+| `HOCUS_ASSETS` | off | Images in live shares (needs `HOCUS_SHARES`): `on`, `readonly` (downloads only) or `off`. Files go in `dirname(DB_PATH)/assets`; off means the asset endpoints answer 404. Limits (`MAX_ASSET_BYTES`, `MAX_SHARE_ASSET_BYTES`, `MAX_SHARE_ASSETS`, `MAX_ASSET_STORE_BYTES`, `ASSET_UPLOAD_BYTES_PER_IP_HOUR`, `ASSET_GETS_PER_IP_MINUTE`) are in `lib/sharing/share-config.ts`. |
 | `HOCUS_DELETE_ROUTE` | off | `on` serves `DELETE /api/documents/:id` from Hocuspocus too. Leave it off until the Traefik route moves (P4.1). |
 
 ## Deploying
