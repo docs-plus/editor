@@ -89,6 +89,8 @@ export const SEND_COPY = {
     "Downloaded. Open it on a computer with TinyDocy, or import it in My documents.",
   couldntPrepare: "Couldn't make the file. Try again.",
   copied: "Copied as Markdown.",
+  noClipboard:
+    "This browser won't let TinyDocy copy. Use Share as text or Download instead.",
 } as const;
 
 /**

@@ -8,23 +8,28 @@
  * - **HTML:** tap → "Preparing Q4 plan.html…" → [Share…] [Download], or
  *   Download alone where `canShare` says no. Share… is a second tap, so
  *   `share()` runs inside a fresh activation.
- * - **Markdown:** [Share as text] (Notes, Mail, chat apps) and
- *   [Download .md]; prepared when the sheet opens, so both taps act at
- *   once. [Copy as Markdown] uses the clipboard from the tap.
+ * - **Markdown:** [Share as text] (Notes, Mail, chat apps), [Download]
+ *   (a `.md`, or a `.zip` with an images folder) and [Copy as Markdown].
  * - **TinyDocy document:** [Download] only (`.tinydoc` isn't shareable).
- * - **PDF:** [Print…], the OS print sheet (iOS offers Save to Files and
- *   Share there).
+ * - **PDF:** [Print…], the app's print path, which loads every image
+ *   first (`printWithImages`).
  *
- * The copy is made headless from what is stored (`send-copy.ts`, a lazy
- * chunk), never from the open editor.
+ * The files are P2.8+'s exports with their images (`documentCopy` in
+ * `lib/document-download.ts`, the path web Download takes too), made from
+ * the open document; nothing here serialises a document of its own.
  */
+import type { Editor } from "@tiptap/core";
 import { useEffect, useState } from "react";
 
-import { useLibrary } from "@/components/library/library-context";
 import { LibrarySurface } from "@/components/library/library-surface";
 import { Button } from "@/components/ui/button";
 import { announce } from "@/lib/announce";
-import type { LibraryDb } from "@/lib/platform/web/library/library-db";
+import type {
+  CopyKind,
+  DocumentFile,
+  ImagesDownload,
+} from "@/lib/document-download";
+import { fileName } from "@/lib/filenames";
 import {
   canShareFile,
   canShareText,
@@ -32,94 +37,129 @@ import {
   shareFile,
   shareText,
 } from "@/lib/platform/web/library/phone-share";
-import type {
-  CopyKind,
-  PreparedCopy,
-} from "@/lib/platform/web/library/send-copy";
 
-const load = () => import("@/lib/platform/web/library/send-copy");
+const loadDownload = () => import("@/lib/document-download");
+
+/** The open document's editor (Tiptap keeps it on its own element). */
+function openEditor(docId: string): Editor | null {
+  const dom = document.querySelector(
+    `.lw-doc[data-document-id="${CSS.escape(docId)}"] .ProseMirror`,
+  ) as (HTMLElement & { editor?: Editor }) | null;
+  const editor = dom?.editor ?? null;
+  return editor && !editor.isDestroyed ? editor : null;
+}
 
 type RowState =
   | { kind: "idle" }
   | { kind: "preparing" }
-  | { kind: "ready"; copy: PreparedCopy }
-  | { kind: "failed" };
+  | { kind: "ready"; file: File; missing: number }
+  | { kind: "problem"; text: string };
 
-/** The document's file name for `kind`, before it is made (for the copy). */
-const nameFor = (title: string, kind: CopyKind) =>
-  `${title.trim() || "Untitled"}.${kind}`;
+const asFile = ({ name, blob }: DocumentFile) =>
+  new File([blob], name, { type: blob.type });
+
+/** The copy for `kind`, as the row shows it. */
+async function prepare(
+  docId: string,
+  kind: CopyKind,
+  title: string,
+): Promise<RowState> {
+  const editor = openEditor(docId);
+  if (!editor) return { kind: "problem", text: SEND_COPY.couldntPrepare };
+  const { documentCopy, tooLargeMessage } = await loadDownload();
+  let made: ImagesDownload | null = null;
+  try {
+    made = await documentCopy(editor, kind);
+  } catch {
+    made = null;
+  }
+  if (!made) return { kind: "problem", text: SEND_COPY.couldntPrepare };
+  if ("tooLarge" in made)
+    return { kind: "problem", text: tooLargeMessage(title, made.tooLarge) };
+  return { kind: "ready", file: asFile(made.file), missing: made.missing };
+}
+
+/** Downloads `file` and says so, naming images that weren't found. */
+function download(file: File, missing: number, after?: string): void {
+  void loadDownload().then(({ saveDocumentFile, downloadedMessage }) => {
+    saveDocumentFile({ name: file.name, blob: file });
+    announce(after ?? downloadedMessage(file.name, missing), { done: true });
+  });
+}
 
 export function SendCopySheet({
   phone,
-  library,
   docId,
   title,
   onClose,
 }: {
   phone: boolean;
-  library: LibraryDb;
   docId: string;
   title: string;
   onClose: () => void;
 }) {
-  // The document's tag names, for Markdown's front matter.
-  const { snapshot } = useLibrary();
-  const tagIds = snapshot.items.find((doc) => doc.id === docId)?.tagIds;
-  const tagKey = (tagIds ?? [])
-    .flatMap((id) => {
-      const tag = snapshot.tags.find((entry) => entry.id === id);
-      return tag ? [tag.name] : [];
-    })
-    .join("\n");
   const [html, setHtml] = useState<RowState>({ kind: "idle" });
   const [md, setMd] = useState<RowState>({ kind: "preparing" });
   const [tinydoc, setTinydoc] = useState<RowState>({ kind: "preparing" });
-  const [htmlProblem, setHtmlProblem] = useState<string | null>(null);
-  const [mdProblem, setMdProblem] = useState<string | null>(null);
+  const [mdText, setMdText] = useState<string | null>(null);
+  const [problem, setProblem] = useState<{ row: string; text: string } | null>(
+    null,
+  );
   const [tinydocDone, setTinydocDone] = useState(false);
+  // "Preparing Q4 plan.html…", named as the file will be.
+  const nameFor = (kind: CopyKind) => fileName(title, { extension: kind });
 
-  // Markdown and the TinyDocy file are made at once: their buttons then
-  // act inside the tap (a share, a download), with nothing to wait for.
+  // Markdown and the TinyDocy file are made at once, so their buttons
+  // then act inside the tap (a share, a download) with nothing to wait for.
   useEffect(() => {
     let live = true;
-    const tags = tagKey ? tagKey.split("\n") : [];
-    const make = (kind: CopyKind, set: (state: RowState) => void) =>
-      load()
-        .then(({ prepareCopy }) => prepareCopy(library, docId, kind, tags))
-        .then(
-          (copy) =>
-            live && set(copy ? { kind: "ready", copy } : { kind: "failed" }),
-          () => live && set({ kind: "failed" }),
-        );
-    void make("md", setMd);
-    void make("tinydoc", setTinydoc);
+    void prepare(docId, "md", title).then((state) => live && setMd(state));
+    void prepare(docId, "tinydoc", title).then(
+      (state) => live && setTinydoc(state),
+    );
+    // The text to share or copy: the Markdown on its own, without images.
+    void import("@/lib/download/live-markdown").then(({ liveMarkdown }) => {
+      const editor = openEditor(docId);
+      if (live && editor) setMdText(liveMarkdown(editor));
+    });
     return () => {
       live = false;
     };
-  }, [library, docId, tagKey]);
+  }, [docId, title]);
 
   const prepareHtml = () => {
     setHtml({ kind: "preparing" });
-    setHtmlProblem(null);
-    load()
-      .then(({ prepareCopy }) => prepareCopy(library, docId, "html", []))
-      .then(
-        (copy) => {
-          setHtml(copy ? { kind: "ready", copy } : { kind: "failed" });
-          if (copy) announce(SEND_COPY.ready(copy.file.name));
-        },
-        () => setHtml({ kind: "failed" }),
-      );
+    setProblem(null);
+    void prepare(docId, "html", title).then((state) => {
+      setHtml(state);
+      if (state.kind === "ready") announce(SEND_COPY.ready(state.file.name));
+    });
   };
 
-  const download = (copy: PreparedCopy) =>
-    void load().then(({ downloadFile }) => downloadFile(copy.file));
+  const copyMarkdown = () => {
+    if (!navigator.clipboard?.writeText || mdText === null) {
+      setProblem({ row: "md", text: SEND_COPY.noClipboard });
+      return;
+    }
+    navigator.clipboard.writeText(mdText).then(
+      () => announce(SEND_COPY.copied),
+      () => setProblem({ row: "md", text: SEND_COPY.noClipboard }),
+    );
+  };
 
-  const htmlReady = html.kind === "ready" ? html.copy : null;
+  const htmlReady = html.kind === "ready" ? html : null;
   const htmlShareable =
     htmlReady !== null && canShareFile(navigator, "html", htmlReady.file);
-  const mdReady = md.kind === "ready" ? md.copy : null;
-  const tinydocReady = tinydoc.kind === "ready" ? tinydoc.copy : null;
+  const mdReady = md.kind === "ready" ? md : null;
+  const tinydocReady = tinydoc.kind === "ready" ? tinydoc : null;
+  const rowProblem = (row: string) =>
+    problem?.row === row ? <p role="alert">{problem.text}</p> : null;
+  const stateLine = (state: RowState, kind: CopyKind) =>
+    state.kind === "preparing" ? (
+      <p role="status">{SEND_COPY.preparing(nameFor(kind))}</p>
+    ) : state.kind === "problem" ? (
+      <p role="alert">{state.text}</p>
+    ) : null;
 
   return (
     <LibrarySurface
@@ -139,9 +179,7 @@ export function SendCopySheet({
               Make a web page
             </Button>
           ) : null}
-          {html.kind === "preparing" ? (
-            <p role="status">{SEND_COPY.preparing(nameFor(title, "html"))}</p>
-          ) : null}
+          {stateLine(html, "html")}
           {htmlReady ? (
             <>
               <p role="status">
@@ -149,76 +187,67 @@ export function SendCopySheet({
                   ? SEND_COPY.ready(htmlReady.file.name)
                   : SEND_COPY.cantShare}
               </p>
-              {htmlProblem ? <p role="alert">{htmlProblem}</p> : null}
+              {rowProblem("html")}
               <div className="lw-actions">
                 {htmlShareable ? (
                   <Button
                     onClick={() =>
-                      void shareFile(
-                        navigator,
-                        htmlReady.file,
-                        htmlReady.title,
-                      ).then((outcome) => {
-                        if (outcome === "failed")
-                          setHtmlProblem(SEND_COPY.shareFailed);
-                      })
+                      void shareFile(navigator, htmlReady.file, title).then(
+                        (outcome) => {
+                          if (outcome === "failed")
+                            setProblem({
+                              row: "html",
+                              text: SEND_COPY.shareFailed,
+                            });
+                        },
+                      )
                     }
                   >
                     Share…
                   </Button>
                 ) : null}
-                <Button variant="outline" onClick={() => download(htmlReady)}>
+                <Button
+                  variant="outline"
+                  onClick={() => download(htmlReady.file, htmlReady.missing)}
+                >
                   Download
                 </Button>
               </div>
             </>
           ) : null}
-          {html.kind === "failed" ? (
-            <p role="alert">{SEND_COPY.couldntPrepare}</p>
-          ) : null}
         </section>
 
         <section className="lwp-send-row" data-copy="md" aria-label="Markdown">
           <h3>Markdown</h3>
-          {mdProblem ? <p role="alert">{mdProblem}</p> : null}
+          {stateLine(md, "md")}
+          {rowProblem("md")}
           {mdReady ? (
             <div className="lw-actions">
-              {canShareText(navigator) && mdReady.text !== undefined ? (
+              {canShareText(navigator) && mdText !== null ? (
                 <Button
                   onClick={() =>
-                    void shareText(
-                      navigator,
-                      mdReady.title,
-                      mdReady.text ?? "",
-                    ).then((outcome) => {
+                    void shareText(navigator, title, mdText).then((outcome) => {
                       if (outcome === "failed")
-                        setMdProblem(SEND_COPY.shareFailed);
+                        setProblem({ row: "md", text: SEND_COPY.shareFailed });
                     })
                   }
                 >
                   Share as text
                 </Button>
               ) : null}
-              <Button variant="outline" onClick={() => download(mdReady)}>
-                Download .md
-              </Button>
               <Button
                 variant="outline"
-                onClick={() =>
-                  void navigator.clipboard?.writeText(mdReady.text ?? "").then(
-                    () => announce(SEND_COPY.copied),
-                    () => setMdProblem("Couldn't copy. Try Download .md."),
-                  )
-                }
+                onClick={() => download(mdReady.file, mdReady.missing)}
               >
+                {mdReady.file.name.endsWith(".zip")
+                  ? "Download with images (.zip)"
+                  : "Download .md"}
+              </Button>
+              <Button variant="outline" onClick={copyMarkdown}>
                 Copy as Markdown
               </Button>
             </div>
-          ) : md.kind === "failed" ? (
-            <p role="alert">{SEND_COPY.couldntPrepare}</p>
-          ) : (
-            <p role="status">{SEND_COPY.preparing(nameFor(title, "md"))}</p>
-          )}
+          ) : null}
         </section>
 
         <section
@@ -227,13 +256,18 @@ export function SendCopySheet({
           aria-label="TinyDocy document"
         >
           <h3>TinyDocy document</h3>
+          {stateLine(tinydoc, "tinydoc")}
           {tinydocReady ? (
             <>
               <div className="lw-actions">
                 <Button
                   variant="outline"
                   onClick={() => {
-                    download(tinydocReady);
+                    download(
+                      tinydocReady.file,
+                      tinydocReady.missing,
+                      SEND_COPY.tinydocDone,
+                    );
                     setTinydocDone(true);
                   }}
                 >
@@ -244,13 +278,7 @@ export function SendCopySheet({
                 <p role="status">{SEND_COPY.tinydocDone}</p>
               ) : null}
             </>
-          ) : tinydoc.kind === "failed" ? (
-            <p role="alert">{SEND_COPY.couldntPrepare}</p>
-          ) : (
-            <p role="status">
-              {SEND_COPY.preparing(nameFor(title, "tinydoc"))}
-            </p>
-          )}
+          ) : null}
         </section>
 
         <section className="lwp-send-row" data-copy="pdf" aria-label="PDF">
@@ -260,9 +288,15 @@ export function SendCopySheet({
               variant="outline"
               onClick={() => {
                 onClose();
-                // After the sheet has gone, so it isn't printed.
+                // After the sheet has gone, so it isn't printed; images
+                // load first (P2.9b+).
                 requestAnimationFrame(() =>
-                  requestAnimationFrame(() => window.print()),
+                  requestAnimationFrame(
+                    () =>
+                      void import("@/lib/print-images").then(
+                        ({ printWithImages }) => printWithImages(),
+                      ),
+                  ),
                 );
               }}
             >

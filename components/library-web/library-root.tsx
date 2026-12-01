@@ -1184,7 +1184,6 @@ function Shell({
       {sendOpen && open && view.kind === "doc" ? (
         <SendCopySheet
           phone={phone}
-          library={library.db}
           docId={view.id}
           title={entryTitle(open)}
           onClose={() => setSendOpen(false)}
