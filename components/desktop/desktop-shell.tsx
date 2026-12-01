@@ -670,7 +670,7 @@ export function DesktopShell(props: DesktopShellProps) {
       copyMarkdown: (id) => {
         void withDocument(id, "Copy", async (actions, doc) => {
           await actions.copyMarkdown(doc);
-          announce("Copied as Markdown.", { done: true });
+          announce(actions.copiedMessage(), { done: true });
         });
       },
       ...(isMac()
@@ -691,7 +691,7 @@ export function DesktopShell(props: DesktopShellProps) {
                   ? actions.tooLargeMessage(meta.title, shared.tooLarge)
                   : shared.shown
                     ? actions.sharedMessage(shared.missingImages)
-                    : `Couldn't share “${meta.title}”.`;
+                    : actions.shareFailedMessage(meta.title);
                 if (message) announce(message);
               });
             },
