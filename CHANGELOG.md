@@ -9,6 +9,30 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web library backups UI: Export all and reminders (W7), dark
+
+#### Added
+
+- **Export all…** in the storage card, the Can't save and Storage almost
+  full banners, the Delete my library dialog and the reminder card. It
+  saves `TinyDocy backup <date>.zip` through the browser's save picker
+  where there is one, else a download, with a progress pill ("Exporting
+  34 of 120…" [Cancel], a `progressbar` with text) and the done message.
+  A library too big for one file says so before anything is written.
+- **"Back up your documents"** in the sidebar footer when a backup is
+  due (§6.2). It opens the storage card, led by "You changed 4 documents
+  since your last backup on 2 Nov." with [Export all…], [Remind me in a
+  week] and, when offered, [Don't remind me again]. It is announced
+  politely once per session.
+- **First-run nudge:** the storage card opens once by itself when the
+  library first holds 3 documents, on the next list view, never while
+  a document is being written; one tab claims it.
+- The export, the zip writer, `fflate` and the reminder rules load when
+  used. Library chunk +2,174 B gz, plus 36 B from the merged W7 modules
+  (ledger lines); the sandbox doesn't load any of it.
+
+**Deploy:** none.
+
 ### Web library storage honesty UI (W6), dark
 
 #### Added
