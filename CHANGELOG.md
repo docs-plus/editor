@@ -9,6 +9,24 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Long documents: inserting a block no longer re-styles the rest (LD1)
+
+#### Fixed
+
+- **Performance:** in a long document, inserting a top-level block near
+  the top (the first key typed in the title, Enter, a paste) no longer
+  re-styles every block after it. The rule that keeps the blocks after a
+  floated image rendered used a general-sibling combinator, which makes
+  Chromium re-style all later siblings on every insertion. It now applies
+  only while the document has a floated block (`has-floats` on the
+  editor root, set by CaretBlockVisible), and nothing changes for
+  documents with one. In the desktop app at 8 MiB, the first key in the
+  title drops from 3.7 to 1.2 s and opening from 3.56 to 0.75 s (interleaved runs against `main`:
+  `docs/research/spike-evidence/b0/ld1-interleaved/`, #269). Editor chunk +135 B gz (ledger line
+  recorded; +1,153 B for the four LD1 changes together).
+
+**Deploy:** none.
+
 ### Long documents: heading sizes no longer cost blocks × headings (LD1)
 
 #### Changed

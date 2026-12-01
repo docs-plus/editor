@@ -200,8 +200,10 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   (+6,136 B), so never `require` it.
  * - LD1 heading sizes (HeadingScale on the editor root, exceptions only):
  *   +275 B (398,371 → 398,646 B on main at f3f33b1, clean builds).
+ * - LD1 first-key restyle (`has-floats` root class, CaretBlockVisible):
+ *   +135 B (398,371 → 398,506 B on main at f3f33b1, clean builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 9_728;
+export const EDITOR_CHUNK_LEDGER_BYTES = 9_863;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
