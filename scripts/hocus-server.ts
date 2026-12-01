@@ -380,19 +380,23 @@ console.log(
 console.log(`Hocuspocus listening on ws://${server.hostname}:${server.port}`);
 
 /**
- * The operator socket (`share-admin delete-comment`): a Unix socket only,
- * owner-only, token-checked, and only while shares are on.
+ * The operator socket (`share-admin delete-comment`, `ping`): a Unix socket
+ * only, owner-only, token-checked, and only while shares are on. Any setup
+ * problem is logged and Hocus keeps serving without it.
  */
+const adminConfig = {
+  socketPath: process.env.HOCUS_ADMIN_SOCKET,
+  token: process.env.HOCUS_ADMIN_TOKEN,
+  tokenFile: process.env.HOCUS_ADMIN_TOKEN_FILE,
+};
 const adminListener = shares
-  ? startAdminListener(
-      process.env.HOCUS_ADMIN_SOCKET,
-      process.env.HOCUS_ADMIN_TOKEN,
-      {
-        deleteComment: (shareId, threadId) =>
-          deleteShareComment(hocuspocus, db, shareId, threadId),
-      },
-    )
+  ? await startAdminListener(adminConfig, {
+      deleteComment: (shareId, threadId) =>
+        deleteShareComment(hocuspocus, db, shareId, threadId),
+    })
   : null;
+if (!shares && adminConfig.socketPath?.trim())
+  console.log("[hocus] admin socket off: sharing is off (HOCUS_SHARES)");
 
 let shuttingDown = false;
 
