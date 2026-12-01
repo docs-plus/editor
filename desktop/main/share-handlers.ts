@@ -235,8 +235,7 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
       }
       return null;
     }
-    if (channel !== "index.trashDoc" && channel !== "index.purgeDoc")
-      return null;
+    // The rest of PROMPTED_LIBRARY_CHANNELS: index.trashDoc, index.purgeDoc.
     const row = await deps.call("getRemote", { docId: id }).catch(() => null);
     if (!row || row.status === "ended" || row.status === "removed") return null;
     if (row.status === "pending") {
@@ -510,6 +509,7 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
       args: unknown,
     ): Promise<IpcResult<never> | null> {
       if (!deps.enabled || !deps.askPrompt) return null;
+      if (!PROMPTED_LIBRARY_CHANNELS.has(channel)) return null;
       const id = (args as { id?: unknown }).id;
       if (typeof id !== "string") return null;
       const key = `${windowId}:${channel}:${id}`;

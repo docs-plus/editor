@@ -14,8 +14,10 @@ import { OpenDocRegistry } from "@/desktop/main/registry";
 import {
   type AskPrompt,
   createShareHandlers,
+  PROMPTED_LIBRARY_CHANNELS,
 } from "@/desktop/main/share-handlers";
 import type { ShareServiceMain } from "@/desktop/main/share-service";
+import { LIBRARY_OPS } from "@/desktop/shared/ipc-contract";
 import {
   shouldFork,
   trackOfflineEdits,
@@ -84,6 +86,21 @@ function setup(
 }
 
 describe("Trash prompts", () => {
+  test("only the prompted channels are looked at; each of them is", async () => {
+    const shared = { status: "live", owner: true };
+    for (const channel of Object.keys(LIBRARY_OPS)) {
+      const { handlers, asked } = setup(shared, {
+        answer: 1,
+        open: false,
+        folder: [{ docId: DOC, owner: true, title: "Q4 plan" }],
+      });
+      await handlers.beforeLibrary(1, channel, { id: DOC });
+      expect(asked.length > 0).toBe(PROMPTED_LIBRARY_CHANNELS.has(channel));
+    }
+    for (const channel of PROMPTED_LIBRARY_CHANNELS)
+      expect(Object.keys(LIBRARY_OPS)).toContain(channel);
+  });
+
   test("a Local document is trashed without a question", async () => {
     const { handlers, asked } = setup(null);
     expect(
