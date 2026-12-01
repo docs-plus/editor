@@ -21,8 +21,8 @@ since the previous tag.
   differently, so a document with one title section has none. Sizes are
   unchanged. In the desktop app at 8 MiB (5,373 headings), typing p95 at
   the end of the document drops from 829 to 250 ms and open from 3.56 to
-  2.75 s (spike B0's scripts, interleaved with `main`). Editor chunk
-  +275 B gz (ledger line recorded).
+  2.75 s (interleaved runs against `main`: `docs/research/spike-evidence/b0/ld1-interleaved/`, #269). Editor chunk
+  +275 B gz (ledger line recorded; +1,153 B for the four LD1 changes together).
 
 **Deploy:** none.
 
