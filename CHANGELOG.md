@@ -41,7 +41,10 @@ since the previous tag.
     neither the server nor the update provides. This mirrors
     `integrateStructs` and `getMissing`.
   - A struct pointing at its own client's future clock is refused
-    (`#forward-reference`, from the production hotfix).
+    (`#forward-reference`, from the production hotfix), and so is one
+    rewriting clocks the server holds, integrated or pending, elsewhere
+    (`#overlap`, from the second hotfix); the validator counts it as
+    forged.
   - Writing back the same value is no overwrite and no change in any mode,
     so an offline delete followed by Undo goes through.
   - An update with more than one struct block for a client (Yjs keeps
@@ -63,14 +66,18 @@ since the previous tag.
       and a message keeps its author and time.
     - **It also enforces:**
       - `HOCUS_COMMENTS` as stored;
-      - the caps: a transaction that leaves the counts past one has its own
-        additions and edits reverted. Writes count as live whatever the
-        update's own delete set says, since a throwing apply never reaches
-        it.
+      - the caps, as the validator counts them: when a transaction leaves
+        a count past its cap, the heads and messages it added or grew
+        there are reverted (never anchors or status, so a resolve at the
+        bytes cap stays). Writes count as live whatever the update's own
+        delete set says, since a throwing apply never reaches it.
     - **What it does:** a failing value goes back to the last value the
-      server accepted for that key, else it is deleted. The counts are then
-      recounted from the map, and the same check runs at load. An
-      unchanged value (a losing concurrent write) is left alone.
+      server accepted for that key, else it is deleted. The same check
+      runs at load. An unchanged value (a losing concurrent write) is left
+      alone.
+    - **Counts:** kept per changed key from the value counted before, never
+      from Yjs's event (a forged struct can misreport an overwrite as an
+      add), so they can't drift and a repair costs no recount.
     - **Logging:** `comments_post_apply_repair`, once per document per minute.
     - **Cost:** it runs only when the comments map changes, so a keystroke
       still costs about 6 µs through the guard.
