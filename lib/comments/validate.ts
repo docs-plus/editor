@@ -436,24 +436,29 @@ export function tallyComments(map: Y.Map<unknown>): CommentTally {
 }
 
 /**
- * Keeps `tally` equal to the map's live counts from its own change events
- * (overwrites subtract the old value, so re-anchors never grow it).
- * Returns the unsubscribe.
+ * Keeps `tally` (`tallyComments(map)` when attached) equal to the map's
+ * live counts, per changed key: it subtracts the value it counted for the
+ * key and adds the one the map holds now. It never reads the event's old
+ * value, which a forged struct can misreport (an "add" over a live key),
+ * so the counts can't drift and never need a full recount. O(changed
+ * keys) per transaction. Returns the unsubscribe.
  */
 export function trackComments(
   map: Y.Map<unknown>,
   tally: CommentTally,
 ): () => void {
+  const counted = new Map<string, unknown>();
+  map.forEach((value, key) => {
+    counted.set(key, value);
+  });
   const observer = (event: Y.YMapEvent<unknown>) => {
-    // After a post-apply repair, recount from the map itself, so a value
-    // that slipped past the validator can't leave the caps wrong.
-    if (event.transaction.origin === COMMENT_VALUE_SWEEP_ORIGIN) {
-      Object.assign(tally, tallyComments(map));
-      return;
-    }
-    for (const [key, change] of event.changes.keys) {
-      if (change.action !== "add") addEntry(tally, key, change.oldValue, -1);
-      if (change.action !== "delete") addEntry(tally, key, map.get(key), 1);
+    for (const key of event.keysChanged) {
+      if (counted.has(key)) addEntry(tally, key, counted.get(key), -1);
+      if (map.has(key)) {
+        const value = map.get(key);
+        addEntry(tally, key, value, 1);
+        counted.set(key, value);
+      } else counted.delete(key);
     }
   };
   map.observe(observer);
