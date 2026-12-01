@@ -48,6 +48,7 @@ import { LibraryList, placeTitle } from "@/components/library/library-list";
 import { LibrarySidebar } from "@/components/library/library-sidebar";
 import { ShortcutSheetLoader } from "@/components/shortcut-sheet/shortcut-sheet-loader";
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
+import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { announce } from "@/lib/announce";
 import { FileTextIcon, FlaskConicalIcon } from "@/lib/icons";
 import {
@@ -83,6 +84,8 @@ import {
   RemoteImagesBanner,
 } from "./remote-images-banner";
 import type { OpenOutcome } from "./restore-version";
+import { ShareControl } from "./share/share-control";
+import { useLiveShare } from "./share/use-live-share";
 import {
   installSettingsKey,
   installWheelTextSize,
@@ -145,6 +148,8 @@ export interface DesktopShellProps {
   docHeadings?(docId: string): Promise<readonly PickerHeading[]>;
   /** The Playground and the first run (OB1); absent: neither. */
   onboarding?: DesktopOnboarding;
+  /** The preload's bridge (the packaged app only): sharing (P4.4b). */
+  bridge?: TinydocyBridge;
 }
 
 export interface DesktopOnboarding {
@@ -317,6 +322,7 @@ export function DesktopShell(props: DesktopShellProps) {
     versions,
     docHeadings,
     onboarding,
+    bridge,
   } = props;
   const playgroundId = onboarding?.playgroundId ?? null;
   const narrow = useNarrow();
@@ -785,6 +791,8 @@ export function DesktopShell(props: DesktopShellProps) {
             void openPlayground();
           }}
           resetPlayground={askReset}
+          bridge={bridge}
+          session={session}
         />
         {/* Portals into the document's page card, after the last block. */}
         {view.kind === "doc" && backlinks ? (
@@ -997,6 +1005,8 @@ function ShellLayout({
   playgroundId,
   openPlayground,
   resetPlayground,
+  bridge,
+  session,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
@@ -1012,6 +1022,8 @@ function ShellLayout({
   playgroundId: string | null;
   openPlayground: () => void;
   resetPlayground: () => void;
+  bridge?: TinydocyBridge;
+  session: DocSession;
 }) {
   const { actions, fileActions } = useLibrary();
   const showSidebar = narrow ? sidebarOpen : !sidebarHidden;
@@ -1021,6 +1033,13 @@ function ShellLayout({
   }, [narrow, sidebarOpen, sidebarHidden, setSidebarOpen, setSidebarHidden]);
   const title = useViewTitle(view, playgroundId);
   const showingPlayground = view.kind === "doc" && view.id === playgroundId;
+  // One document's live sharing, kept by the shell, not the titlebar: a
+  // resize or a platform without a titlebar never stops its sync.
+  const live = useLiveShare(
+    bridge,
+    session,
+    view.kind === "doc" ? view.id : null,
+  );
   const platform = chrome?.platform ?? null;
   /** File › and ⋯ › Version History… for the document on screen (P4.8). */
   const versionHistory = useCallback(() => {
@@ -1116,7 +1135,13 @@ function ShellLayout({
           title={platform === null || platform === "linux" ? "" : title}
           sidebarShown={showSidebar}
           onToggleSidebar={toggleSidebar}
+          trailing={<ShareControl live={live} title={title} />}
         />
+      ) : null}
+      {!titlebar && live.enabled ? (
+        <div className="dk-share-floating">
+          <ShareControl live={live} title={title} />
+        </div>
       ) : null}
       <div className="dk-body">
         {showSidebar ? (

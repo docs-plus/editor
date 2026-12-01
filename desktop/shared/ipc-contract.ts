@@ -977,6 +977,24 @@ const shareCalls = {
   "share.viewOnly": { req: shareDoc, res: null },
   "share.stop": { req: shareDoc, res: null },
   "share.stopSyncing": { req: shareDoc, res: null },
+  /**
+   * What the window's sync driver persists (P4.4b): the storage engine
+   * checks the status and reason pair; only a live share's row changes.
+   */
+  "share.setStatus": {
+    req: obj({
+      docId: uuid,
+      status: oneOf([
+        "live",
+        "paused",
+        "view_only",
+        "ended",
+        "removed",
+      ] as const),
+      statusReason: nullable(str(32)),
+    }),
+    res: null,
+  },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /** The consent window's own calls: it holds no document (`SenderKind` `consent`). */

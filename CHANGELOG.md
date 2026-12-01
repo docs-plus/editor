@@ -9,6 +9,35 @@ since the previous tag.
 
 ## [Unreleased]
 
+### P4.4b desktop sync driver and the titlebar share controls
+
+#### Added
+
+- **Desktop sharing, the renderer's half** (still off unless main runs
+  with `TINYDOCY_SHARING=1`).
+  - The sync driver runs over the reducer: at least 1 s between dials,
+    a 10 s grace before Offline, and jittered retries only when Offline
+    or the server is busy. It persists through a holder-checked
+    `share.setStatus`.
+  - A Hocus attachment: one provider per live document that never
+    reconnects by itself and sends `?schema=`. Remote edits are stored
+    with origin `remote`.
+  - The live share flow: consent, upload, then commit. Any failure,
+    abort or timeout cancels the share, and a window that closes or
+    reloads mid-upload cancels it too. Reset link uploads and commits
+    the same way.
+  - The titlebar's status chip, with its popover from plan §5.5, the
+    Share button (disabled with the reason when the server has sharing
+    off), Copy link shown cut short, and Manage sharing (Reset,
+    view-only, Stop). The provider is imported only when a document
+    goes live.
+- **Tests:** the driver and the flow with a fake clock, and an
+  `electron` spec that shares a document from the titlebar against
+  Hocus with `HOCUS_SHARES=on`, sees the server commit it, reads Live
+  and copies the link.
+
+**Deploy:** none (desktop only, off by default).
+
 ### Markdown paste: decline on blank lines first
 
 #### Changed

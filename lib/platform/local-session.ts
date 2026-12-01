@@ -38,6 +38,24 @@ import {
 } from "@/lib/platform/doc-store";
 
 /** A released session waits this long for a re-open before it closes. */
+
+/**
+ * Transaction origins whose updates came from a sync server (P4.4b): a
+ * `SyncAttachment` registers its provider, and `local-session` stores
+ * those updates with origin `"remote"`, never `"local"`.
+ */
+const remoteOrigins = new WeakSet<object>();
+
+export function registerRemoteOrigin(origin: object): void {
+  remoteOrigins.add(origin);
+}
+
+function isRemoteOrigin(origin: unknown): boolean {
+  return (
+    typeof origin === "object" && origin !== null && remoteOrigins.has(origin)
+  );
+}
+
 export const RELEASE_DELAY_MS = 1000;
 
 /** One forward migration: brings a document from schema `to - 1` to `to`. */
@@ -148,7 +166,8 @@ export function createLocalSession(options: LocalSessionOptions): DocSession {
     if (origin === HYDRATE_ORIGIN || origin === STORAGE_ORIGIN) return null;
     if (origin === MIGRATION_ORIGIN || origin === ASSET_MIGRATION_ORIGIN)
       return "migration";
-    // (Live) the provider maps to "remote" once `SyncAttachment` lands.
+    // (Live) a sync provider's own transactions: someone else's edits.
+    if (isRemoteOrigin(origin)) return "remote";
     return "local";
   }
 

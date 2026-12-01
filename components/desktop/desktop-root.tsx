@@ -417,6 +417,7 @@ async function startPackaged(
       void bridge.invoke("app.openWindow", { docId: id });
     },
     chrome: bridgeChrome(bridge),
+    bridge,
     files: ipcFiles.createIpcFiles(bridge),
     showDocument: (id) => {
       void bridge
