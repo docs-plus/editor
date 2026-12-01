@@ -9,6 +9,22 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Markdown import keeps relative links as written
+
+#### Fixed
+
+- **Import:** a relative Markdown link (`[t](Other.md)`, `[t](./Other.md)`,
+  `[t](../Home.md)`, `[t](#section)`) no longer becomes a web link to
+  `https://Other.md` or loses its target: the importer keeps such a link
+  as the text it was written as, as search-linking §4.9 asks, so Link
+  Imported Notes (LK5) can resolve it. A reference link (`[t][ref]` with
+  `[ref]: Other.md`) is written inline, keeping its target. Links with a
+  scheme (`https:`, `mailto:`) import as before, unsafe schemes are still
+  blanked, and pasting Markdown is unchanged (import has its own parser
+  configuration).
+
+**Deploy:** none (desktop import only).
+
 ### Markdown paste: charge email local parts and inline HTML
 
 #### Fixed

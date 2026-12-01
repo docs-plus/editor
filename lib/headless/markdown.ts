@@ -8,6 +8,7 @@ import { escapeHighlightSyntax } from "./markdown-render";
 import { buildHeadlessSchemaExtensions } from "./schema-extensions";
 
 let manager: MarkdownManager | null = null;
+let importManager: MarkdownManager | null = null;
 
 /**
  * One Markdown manager over the headless extensions, with its own `marked`
@@ -25,6 +26,22 @@ export function getMarkdownManager(): MarkdownManager {
   return manager;
 }
 
+/**
+ * The manager Markdown import parses with: the same schema, but relative
+ * links stay the text they were written as (search-linking §4.9). Paste
+ * (`lib/markdown/paste-worker.ts`) keeps `getMarkdownManager`.
+ */
+function getImportMarkdownManager(): MarkdownManager {
+  if (!importManager) {
+    importManager = new MarkdownManager({
+      marked: createLinearMarked(),
+      extensions: buildHeadlessSchemaExtensions({ importing: true }),
+    });
+    escapeHighlightSyntax(importManager);
+  }
+  return importManager;
+}
+
 /** Markdown for a document, with no front matter. */
 export function serializeMarkdownBody(doc: PMNode | JSONContent): string {
   const json = "toJSON" in doc ? (doc.toJSON() as JSONContent) : doc;
@@ -39,4 +56,9 @@ export function serializeMarkdownBody(doc: PMNode | JSONContent): string {
  */
 export function parseMarkdownBody(markdown: string): JSONContent {
   return getMarkdownManager().parse(markdown);
+}
+
+/** `parseMarkdownBody` for an imported file: relative links kept (§4.9). */
+export function parseImportedMarkdownBody(markdown: string): JSONContent {
+  return getImportMarkdownManager().parse(markdown);
 }

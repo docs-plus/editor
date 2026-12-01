@@ -8,7 +8,7 @@ import {
   proseMirrorFromJSON,
   SchemaMismatchError,
 } from "./headless-schema";
-import { parseMarkdownBody } from "./markdown";
+import { parseImportedMarkdownBody } from "./markdown";
 
 /** Library tag limits (details spec §3). */
 export const TAG_MAX_LENGTH = 40;
@@ -156,7 +156,7 @@ export function importMarkdown(
   options: MarkdownImportOptions = {},
 ): MarkdownImport {
   const { data, body, rejected } = readFrontMatter(text);
-  const parsed = liftBlocks(parseMarkdownBody(body));
+  const parsed = liftBlocks(parseImportedMarkdownBody(body));
   const blocks = parsed.content ?? [];
 
   const frontTitle = stringValue(data.get("title"));
