@@ -12,15 +12,18 @@ import * as Y from "yjs";
 
 import { COMMENTS_ROOT } from "@/lib/comments/model";
 import {
+  COMMENT_VALUE_SWEEP_ORIGIN,
   type CommentChanges,
   type CommentsMode,
   type CommentTally,
   emptyCommentChanges,
   findOrphanKeys,
+  findStrayValueKeys,
   noteCommentItem,
   tallyComments,
   trackComments,
   validateCommentChanges,
+  watchCommentValues,
 } from "@/lib/comments/validate";
 import {
   isAllowedMarkKey,
@@ -74,6 +77,17 @@ export const SCHEMA_REJECTED = {
  * (comments full)" and recovers by deleting comments and retrying.
  */
 export const COMMENTS_FULL = { code: 4409, reason: "comments_full" } as const;
+
+/**
+ * Close for an update holding pending items that could land in `comments`
+ * unchecked (§7.3). An honest client gets here only by racing its own
+ * offline edits: it reconnects after a short backoff, and its next sync
+ * step 2 carries the missing items with them.
+ */
+export const COMMENTS_UNRESOLVED = {
+  code: 4425,
+  reason: "comments_unresolved",
+} as const;
 
 /** Close for a connection over the comment rates (§7.4). */
 export const COMMENT_RATE = { code: 4429, reason: "comment_rate" } as const;
@@ -552,6 +566,20 @@ export class DocumentGuard implements Extension {
    */
   private loadComments(documentName: string, document: Y.Doc): void {
     const map = document.getMap<unknown>(COMMENTS_ROOT);
+    const logStray = (keys: string[]) =>
+      logAbuseEvent("comments_values_swept", {
+        documentName,
+        removed: keys.length,
+      });
+    // Values that aren't plain records (stored before the validator, or
+    // released from pending): readers can't take them.
+    const stray = findStrayValueKeys(map);
+    if (stray.length > 0) {
+      document.transact(() => {
+        for (const key of stray) map.delete(key);
+      }, COMMENT_VALUE_SWEEP_ORIGIN);
+      logStray(stray);
+    }
     const orphans = findOrphanKeys(map);
     if (orphans.length > 0) {
       document.transact(() => {
@@ -564,9 +592,14 @@ export class DocumentGuard implements Extension {
     }
     this.commentTallies.get(documentName)?.stop();
     const tally = tallyComments(map);
+    const stopTally = trackComments(map, tally);
+    const stopSweep = watchCommentValues(map, logStray);
     this.commentTallies.set(documentName, {
       tally,
-      stop: trackComments(map, tally),
+      stop: () => {
+        stopSweep();
+        stopTally();
+      },
     });
   }
 
@@ -667,7 +700,11 @@ export class DocumentGuard implements Extension {
         code: verdict.code,
         reason: verdict.reason,
       });
-      throw verdict.code === "comments_full" ? COMMENTS_FULL : SCHEMA_REJECTED;
+      throw verdict.code === "comments_full"
+        ? COMMENTS_FULL
+        : verdict.code === "comments_unresolved"
+          ? COMMENTS_UNRESOLVED
+          : SCHEMA_REJECTED;
     }
     if (!rated || !connection) return;
     if (verdict.newThreads === 0 && verdict.newMessages === 0) return;

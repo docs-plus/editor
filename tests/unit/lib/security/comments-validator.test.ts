@@ -8,11 +8,14 @@ import { describe, expect, it, spyOn } from "bun:test";
 import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
+import { checkEntry } from "@/lib/comments/entry-check";
 import { SERVER_LIMITS } from "@/lib/comments/limits";
+import { readThreads } from "@/lib/comments/threads";
 import {
   type CommentsMode,
   checkCommentUpdate,
   findOrphanKeys,
+  findStrayValueKeys,
   parseCommentsMode,
   tallyComments,
   trackComments,
@@ -307,7 +310,9 @@ describe("comments validator: refusal matrix (§7.3)", () => {
     const pending = updateOf(offline, () =>
       comments(offline).set(`s:${T1}`, { r: false, at: NOW, by: ALICE }),
     );
-    expect(verdict(pending, new Y.Doc())).toBe("schema_rejected:unresolved");
+    expect(verdict(pending, new Y.Doc())).toBe(
+      "comments_unresolved:unresolved",
+    );
   });
 
   it("never counts a delete toward a cap", () => {
@@ -674,12 +679,262 @@ describe("DocumentGuard comments (§7.3, §7.4)", () => {
   });
 });
 
-describe("comments validator cost", () => {
-  it("adds nothing measurable to a keystroke in a share", async () => {
+/**
+ * Review probe (P4.2f-2 blocker): an overwrite held pending (its origin
+ * not on the server yet) used to pass any content; once the origin arrived
+ * it integrated over the key unchecked.
+ */
+describe("pending and direct content of every type (§7.3)", () => {
+  /** An offline head (O) and an overwrite of it (P) sent first. */
+  function pendingOverwrite(make: (doc: Y.Doc) => void) {
+    const client = new Y.Doc();
+    comments(client).set(`t:${T1}`, head());
+    const sv = Y.encodeStateVector(client);
+    const origin = Y.encodeStateAsUpdate(client);
+    make(client);
+    return { origin, overwrite: Y.encodeStateAsUpdate(client, sv) };
+  }
+
+  const cases: [string, (doc: Y.Doc) => void][] = [
+    [
+      "a Y.Text",
+      (doc) => comments(doc).set(`t:${T1}`, new Y.Text("x".repeat(5000))),
+    ],
+    ["a Y.Map", (doc) => comments(doc).set(`t:${T1}`, new Y.Map())],
+    [
+      "a nested Y.Array with values",
+      (doc) => {
+        const list = new Y.Array<unknown>();
+        comments(doc).set(`t:${T1}`, list);
+        list.push([head(), head()]);
+      },
+    ],
+    ["binary", (doc) => comments(doc).set(`t:${T1}`, new Uint8Array(4096))],
+    ["a plain value", (doc) => comments(doc).set(`t:${T1}`, head({ q: "x" }))],
+  ];
+
+  for (const [what, make] of cases)
+    it(`refuses ${what} pending on an origin the server lacks, in every mode`, () => {
+      for (const mode of ["on", "readonly", "off"] as const) {
+        const server = new Y.Doc();
+        const { origin, overwrite } = pendingOverwrite(make);
+        expect(verdict(overwrite, server, mode)).toBe(
+          "comments_unresolved:unresolved",
+        );
+        // And the origin alone is still a valid head.
+        expect(verdict(origin, server, "on")).toBe("ok");
+      }
+    });
+
+  it("refuses a pending embed (never editor content)", () => {
+    const client = new Y.Doc();
+    client.getText("scratch").insert(0, "x");
+    const sv = Y.encodeStateVector(client);
+    client.getText("scratch").insertEmbed(1, { evil: true });
+    const update = Y.encodeStateAsUpdate(client, sv);
+    expect(verdict(update, new Y.Doc())).toBe("comments_unresolved:unresolved");
+  });
+
+  it("lets pending editor content through (the resume race)", () => {
+    const { server, client } = pair();
+    const offline = new Y.Doc();
+    Y.applyUpdate(offline, Y.encodeStateAsUpdate(client));
+    textOf(offline).insert(0, "offline ");
+    const sv = Y.encodeStateVector(offline);
+    textOf(offline).insert(8, "typed");
+    textOf(offline).format(0, 3, { bold: true });
+    offline
+      .getXmlFragment("default")
+      .insert(1, [new Y.XmlElement("paragraph")]);
+    const typed = Y.encodeStateAsUpdate(offline, sv);
+    expect(verdict(typed, server)).toBe("ok");
+  });
+
+  it("refuses the same content written directly", () => {
+    const direct: [string, (doc: Y.Doc) => void, string][] = [
+      [
+        "Y.Text",
+        (doc) => comments(doc).set(`t:${T1}`, new Y.Text("x")),
+        "content_type",
+      ],
+      [
+        "Y.Map",
+        (doc) => comments(doc).set(`t:${T1}`, new Y.Map()),
+        "content_type",
+      ],
+      [
+        "binary",
+        (doc) => comments(doc).set(`t:${T1}`, new Uint8Array(4)),
+        "content_type",
+      ],
+      [
+        "an embed in a text root",
+        (doc) => doc.getText("comments").insertEmbed(0, { evil: true }),
+        "map_shape",
+      ],
+    ];
+    for (const [, write, reason] of direct) {
+      const doc = new Y.Doc();
+      expect(
+        verdict(
+          updateOf(doc, () => write(doc)),
+          new Y.Doc(),
+        ),
+      ).toBe(`schema_rejected:${reason}`);
+    }
+  });
+});
+
+/** Review probe: lib0 decodes `__proto__` by assignment, setting the prototype. */
+describe("prototype keys (§7.3)", () => {
+  const T = `t:${T1}`;
+  const viaJson = (json: string) => {
+    const doc = new Y.Doc();
+    return updateOf(doc, () => comments(doc).set(T, JSON.parse(json)));
+  };
+
+  it("refuses a head whose fields come from __proto__", () => {
+    const inner = { ...head(), junk: "x".repeat(200_000) };
+    const update = viaJson(`{"__proto__":${JSON.stringify(inner)}}`);
+    expect(verdict(update, new Y.Doc())).toBe("schema_rejected:shape");
+  });
+
+  it("refuses __proto__ in a nested author", () => {
+    const update = viaJson(
+      JSON.stringify({ ...head(), au: "AU" }).replace(
+        '"AU"',
+        `{"__proto__":${JSON.stringify(ALICE)}}`,
+      ),
+    );
+    expect(verdict(update, new Y.Doc())).toBe("schema_rejected:author");
+  });
+
+  it("refuses constructor and prototype keys", () => {
+    // Yjs can't encode a value with its own `constructor` through map.set,
+    // but lib0 decodes one: checked at the per-entry level.
+    for (const key of ["constructor", "prototype"])
+      expect(
+        checkEntry(
+          `t:${T1}`,
+          { ...head(), [key]: 1 },
+          {
+            limits: SERVER_LIMITS,
+            now: NOW,
+          },
+        ),
+      ).toBe("shape");
+  });
+});
+
+describe("the value sweep backstop (§7.3)", () => {
+  /**
+   * A struct no API writes: text content (allowed pending, as the editor's
+   * own text is) whose origin is a comment value, so it would land under
+   * that key once its origin arrives.
+   */
+  function forgedTextOverwrite(origin: Y.Item, client: number): Uint8Array {
+    const item = new Y.Item(
+      Y.createID(client, origin.id.clock + 1),
+      null,
+      origin.lastId,
+      null,
+      null,
+      null,
+      null,
+      new Y.ContentString("not a record"),
+    );
+    const encoder = new Y.UpdateEncoderV1();
+    encoding.writeVarUint(encoder.restEncoder, 1);
+    encoding.writeVarUint(encoder.restEncoder, 1);
+    encoder.writeClient(client);
+    encoding.writeVarUint(encoder.restEncoder, item.id.clock);
+    item.write(encoder, 0);
+    encoding.writeVarUint(encoder.restEncoder, 0);
+    return encoder.toUint8Array();
+  }
+
+  it("deletes a value Yjs released from pending that isn't a record", async () => {
     const guard = new DocumentGuard({
       maxDocumentBytes: () => 1e9,
       maxAwarenessStateBytes: 4096,
       comments: "on",
+      now: () => NOW,
+    });
+    const { server } = pair();
+    await guard.afterLoadDocument({
+      document: server,
+      documentName: SHARE,
+    } as unknown as Parameters<DocumentGuard["afterLoadDocument"]>[0]);
+    const attacker = new Y.Doc();
+    Y.applyUpdate(attacker, Y.encodeStateAsUpdate(server));
+    const valid = updateOf(attacker, () => writeThread(attacker));
+    const headItem = comments(attacker)._map.get(`t:${T1}`) as Y.Item;
+    const forged = forgedTextOverwrite(headItem, attacker.clientID);
+    const send = (update: Uint8Array) => {
+      const encoder = encoding.createEncoder();
+      encoding.writeVarString(encoder, SHARE);
+      encoding.writeVarUint(encoder, 0);
+      encoding.writeVarUint(encoder, 2);
+      encoding.writeVarUint8Array(encoder, update);
+      return guard
+        .beforeHandleMessage({
+          documentName: SHARE,
+          update: encoding.toUint8Array(encoder),
+          requestHeaders: new Headers(),
+          document: server,
+        } as unknown as Parameters<DocumentGuard["beforeHandleMessage"]>[0])
+        .then(() => Y.applyUpdate(server, update));
+    };
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // The forged text passes as possible editor content and waits.
+      await send(forged);
+      expect(server.store.pendingStructs).not.toBeNull();
+      // Its origin arrives as a valid thread: Yjs releases the text over
+      // the head, and the sweep deletes it in the same turn.
+      await send(valid);
+      expect(comments(server).has(`t:${T1}`)).toBe(false);
+      expect(findStrayValueKeys(comments(server))).toEqual([]);
+      expect(() => readThreads(comments(server))).not.toThrow();
+      expect(
+        warn.mock.calls.map((call) => JSON.parse(String(call[0])).event),
+      ).toContain("comments_values_swept");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("sweeps stray values a stored share holds when it loads", async () => {
+    const guard = new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+      comments: "on",
+    });
+    const { server } = pair((doc) => {
+      writeThread(doc);
+      comments(doc).set(`t:${T2}`, new Y.Text("legacy"));
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await guard.afterLoadDocument({
+        document: server,
+        documentName: SHARE,
+      } as unknown as Parameters<DocumentGuard["afterLoadDocument"]>[0]);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(comments(server).has(`t:${T2}`)).toBe(false);
+    expect(comments(server).has(`t:${T1}`)).toBe(true);
+  });
+});
+
+describe("comments validator cost", () => {
+  it("costs microseconds per keystroke and per comment write in a share with 300 threads", async () => {
+    const guard = new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+      comments: "on",
+      now: () => NOW,
     });
     const { server, client } = pair((doc) => {
       for (let n = 0; n < 300; n++)
@@ -689,45 +944,49 @@ describe("comments validator cost", () => {
       document: server,
       documentName: SHARE,
     } as unknown as Parameters<DocumentGuard["afterLoadDocument"]>[0]);
-    const text = (client.getXmlFragment("default").get(0) as Y.XmlElement).get(
-      0,
-    ) as Y.XmlText;
-    const frames: Uint8Array[] = [];
-    for (let n = 0; n < 500; n++)
-      frames.push(
-        (() => {
-          const encoder = encoding.createEncoder();
-          encoding.writeVarString(encoder, SHARE);
-          encoding.writeVarUint(encoder, 0);
-          encoding.writeVarUint(encoder, 2);
-          encoding.writeVarUint8Array(
-            encoder,
-            updateOf(client, () => text.insert(text.length, "x")),
-          );
-          return encoding.toUint8Array(encoder);
-        })(),
-      );
-    const reply = updateOf(client, () =>
-      comments(client).set(
-        `m:${"0".repeat(21)}b:${M1}`,
-        message({ b: "A reply" }),
+    const frameOf = (update: Uint8Array) => {
+      const encoder = encoding.createEncoder();
+      encoding.writeVarString(encoder, SHARE);
+      encoding.writeVarUint(encoder, 0);
+      encoding.writeVarUint(encoder, 2);
+      encoding.writeVarUint8Array(encoder, update);
+      return encoding.toUint8Array(encoder);
+    };
+    /** Checks then applies each update, as Hocus does; returns µs per check. */
+    const timeChecks = async (updates: Uint8Array[]) => {
+      let checking = 0;
+      for (const update of updates) {
+        const start = performance.now();
+        await guard.beforeHandleMessage({
+          documentName: SHARE,
+          update: frameOf(update),
+          requestHeaders: new Headers(),
+          document: server,
+        } as unknown as Parameters<DocumentGuard["beforeHandleMessage"]>[0]);
+        checking += performance.now() - start;
+        Y.applyUpdate(server, update);
+      }
+      return (checking / updates.length) * 1000;
+    };
+    const keystrokes = Array.from({ length: 500 }, () =>
+      updateOf(client, () => textOf(client).insert(textOf(client).length, "x")),
+    );
+    // Replies to the existing threads: validated, counted, never recounted.
+    const replies = Array.from({ length: 100 }, (_, n) =>
+      updateOf(client, () =>
+        comments(client).set(
+          `m:${String(n).padStart(21, "0")}b:${M1}`,
+          message({ b: `Reply ${n}` }),
+        ),
       ),
     );
-    const start = performance.now();
-    for (const update of frames)
-      await guard.beforeHandleMessage({
-        documentName: SHARE,
-        update,
-        requestHeaders: new Headers(),
-        document: server,
-      } as unknown as Parameters<DocumentGuard["beforeHandleMessage"]>[0]);
-    const keystroke = (performance.now() - start) / frames.length;
-    const replyStart = performance.now();
-    expect(checkCommentUpdate(reply, server, { now: NOW }).ok).toBe(true);
-    const replyMs = performance.now() - replyStart;
+    const keystroke = await timeChecks(keystrokes);
+    const reply = await timeChecks(replies);
+    expect(tallyComments(comments(server)).messages).toBe(400);
     console.info(
-      `[bench] share keystroke through the guard: ${(keystroke * 1000).toFixed(1)} µs; a reply with a full recount of 300 threads: ${replyMs.toFixed(2)} ms`,
+      `[bench] share with 300 threads, checked then applied: ${keystroke.toFixed(1)} µs per keystroke, ${reply.toFixed(1)} µs per reply`,
     );
-    expect(keystroke).toBeLessThan(budget(0.1));
+    expect(keystroke).toBeLessThan(budget(100));
+    expect(reply).toBeLessThan(budget(500));
   });
 });
