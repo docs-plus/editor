@@ -76,6 +76,8 @@ export type SidebarDoc = {
   createdAt: number;
   modifiedAt: number;
   openedAt: number | null;
+  /** When someone else last changed it (format 3; the Updated marker). */
+  remoteChangedAt: number | null;
   sizeBytes: number;
   linkKey: string;
   kind: DocKind;
@@ -351,8 +353,15 @@ const nullableNumber = (value: SqlRow[string]) =>
   typeof value === "number" ? value : null;
 
 /**
+ * The Playground's id (`meta('playground_id')`, onboarding OB1): the
+ * shell shows it as its own row, never in the library's lists.
+ */
+const PLAYGROUND_ID_SQL =
+  "(SELECT value FROM meta WHERE key = 'playground_id')";
+
+/**
  * The files sidebar's whole picture in one read: every live (untrashed)
- * folder and document, and the tags. Reads no BLOB column. P2.6's exit
+ * folder and document but the Playground, and the tags. Reads no BLOB column. P2.6's exit
  * budget (architecture §10): populated within 600 ms on an M1 and 1.0 s on
  * Windows with 1,000 documents.
  */
@@ -361,7 +370,8 @@ export function sidebarSnapshot(db: SqliteDriver): SidebarSnapshot {
   for (const row of db
     .prepare(
       `SELECT doc_tags.doc_id, doc_tags.tag_id FROM doc_tags
-       JOIN docs ON docs.id = doc_tags.doc_id WHERE docs.trashed_at IS NULL`,
+       JOIN docs ON docs.id = doc_tags.doc_id WHERE docs.trashed_at IS NULL
+         AND docs.id IS NOT ${PLAYGROUND_ID_SQL}`,
     )
     .all()) {
     const docId = row.doc_id as string;
@@ -372,8 +382,8 @@ export function sidebarSnapshot(db: SqliteDriver): SidebarSnapshot {
   const docs = db
     .prepare(
       `SELECT id, title, folder_id, sort_key, pin_key, pinned, created_at,
-         modified_at, opened_at, size_bytes, kind, link_key
-       FROM docs WHERE trashed_at IS NULL`,
+         modified_at, opened_at, remote_changed_at, size_bytes, kind, link_key
+       FROM docs WHERE trashed_at IS NULL AND id IS NOT ${PLAYGROUND_ID_SQL}`,
     )
     .all()
     .map(
@@ -387,6 +397,7 @@ export function sidebarSnapshot(db: SqliteDriver): SidebarSnapshot {
         createdAt: row.created_at as number,
         modifiedAt: row.modified_at as number,
         openedAt: nullableNumber(row.opened_at),
+        remoteChangedAt: nullableNumber(row.remote_changed_at),
         sizeBytes: row.size_bytes as number,
         linkKey: row.link_key as string,
         kind: row.kind as DocKind,

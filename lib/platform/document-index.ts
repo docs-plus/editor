@@ -42,6 +42,11 @@ export interface DocumentEntry {
   /** `LibraryIndex` only: when it was last opened, if ever. */
   readonly openedAt?: number;
   /**
+   * `LibraryIndex` only: when someone else last changed it (a stored
+   * `remote` update, P4.8). Later than `openedAt`: it shows as Updated.
+   */
+  readonly remoteChangedAt?: number;
+  /**
    * `LibraryIndex` only: the document's link key (32 lowercase hex),
    * minted when it is created and never derived from its id; links to it
    * are `tinydocy:doc/<linkKey>` (search-linking §4.1).
@@ -232,6 +237,12 @@ export interface LibraryIndexSnapshot extends DocumentIndexSnapshot {
    * §4.6). Optional: an index that doesn't list them yet leaves it out.
    */
   readonly trashed?: readonly DocumentEntry[];
+  /**
+   * Templates (`kind = 'template'`, onboarding design §3.2, TM1): never in
+   * `items`, so never in Library, Recent, Pinned, Tags or Quick Open.
+   * Sorted by title. Optional: an index without templates leaves it out.
+   */
+  readonly templates?: readonly DocumentEntry[];
 }
 
 export type LibraryIndexListener = (
@@ -382,4 +393,11 @@ export interface LibraryIndex extends DocumentIndex {
    * `fromId`; false when either is unknown or they are the same.
    */
   mergeTags(fromId: string, intoId: string): boolean;
+  /**
+   * Lists a new, empty template (TM1); its content is written through a
+   * session. Null when refused. Optional: only libraries with templates.
+   */
+  createTemplate?(init: { title: string }): DocumentEntry | null;
+  /** Moves a template to the Trash; false when refused (TM1). */
+  trashTemplate?(id: string): Promise<boolean>;
 }

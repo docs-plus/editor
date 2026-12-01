@@ -15,12 +15,8 @@ import {
 } from "@/components/desktop/desktop-root";
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { getNotice } from "@/lib/announce";
-import {
-  describeDoc,
-  setTitleText,
-  titleText,
-} from "@/lib/platform/desktop/doc-title";
 import type { DocStoreError } from "@/lib/platform/doc-store";
+import { describeDoc, setTitleText, titleText } from "@/lib/platform/doc-title";
 import { createLocalSession } from "@/lib/platform/local-session";
 import {
   MemoryDocLibrary,

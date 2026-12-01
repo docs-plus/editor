@@ -112,7 +112,7 @@ test("a session from start to quit sends nothing off the machine", async () => {
     page.getByRole("button", { name: "Load YouTube video from youtube.com" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("img", { name: "Image from picsum.photos: A lake" }),
+    page.getByRole("group", { name: "Image from picsum.photos: A lake" }),
   ).toBeVisible();
   await expect(page.locator(".tiptap iframe, .tiptap img")).toHaveCount(0);
   // Long enough for a spellcheck dictionary fetch or a prefetch to start.

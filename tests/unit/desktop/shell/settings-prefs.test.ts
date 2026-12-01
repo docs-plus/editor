@@ -165,7 +165,8 @@ describe("Settings channels", () => {
     expect(calls["backup.showSnapshots"].req({})).toBe(true);
     expect(calls["backup.showSnapshots"].req({ path: "/" })).toBe(false);
     expect(calls["settings.open"].req({ pane: "page" })).toBe(true);
-    expect(calls["settings.open"].req({ pane: "updates" })).toBe(false);
+    expect(calls["settings.open"].req({ pane: "updates" })).toBe(true);
+    expect(calls["settings.open"].req({ pane: "network" })).toBe(false);
   });
 
   test("events carry whole, valid preferences", () => {
@@ -202,6 +203,23 @@ describe("Settings channels", () => {
       "backup.now",
       "backup.showSnapshots",
       "app.about",
+      "update.status",
+      "update.check",
+      "update.download",
+      "update.openDownloadPage",
+      "app.whatsNew",
+      // Settings › Page "Reset them" (preferences §5.8).
+      "view.widthCount",
+      "view.resetWidths",
+      "view.undoResetWidths",
+      "backup.chooseFolder",
+      "backup.showFolder",
+      "backup.restore",
+      "backup.exportAll",
+      "backup.exportStatus",
+      "backup.exportCancel",
+      "backup.showExport",
+      "backup.releaseHeld",
     ];
     for (const channel of CALL_CHANNELS)
       expect(channelAllowed("document", channel)).toBe(
@@ -211,6 +229,7 @@ describe("Settings channels", () => {
 
   test("handlers forward to main's services, or fail without them", async () => {
     const opened: unknown[] = [];
+    let cancels = 0;
     const base = {
       registry: new OpenDocRegistry(),
       call: (async () => null) as never,
@@ -227,13 +246,32 @@ describe("Settings channels", () => {
       ...base,
       settings: {
         getPrefs: () => DEFAULT_PREFS,
-        setPrefs: async (patch) => ({ ...DEFAULT_PREFS, ...patch }),
+        setPrefs: async (patch) => parsePrefs(mergePrefs(null, patch)),
         openSettings: (pane) => opened.push(pane),
         backupStatus: async () => {
           throw Object.assign(new Error("x"), { code: "library_read_only" });
         },
         backupNow: async () => ({ started: true }),
         showSnapshots: async () => true,
+        chooseBackupFolder: async () => ({
+          changed: false,
+          problem: "library",
+        }),
+        showBackupFolder: async () => false,
+        restoreFromBackup: async () => ({ picked: false }),
+        exportAll: async () => ({ started: false, problem: "library" }),
+        exportStatus: () => ({
+          running: false,
+          done: 0,
+          total: 0,
+          folder: null,
+          result: null,
+        }),
+        cancelExport: () => {
+          cancels += 1;
+        },
+        showExport: async () => false,
+        releaseHeldBackups: async () => true,
         about: async () => ({
           version: "1",
           electron: "e",
@@ -241,6 +279,7 @@ describe("Settings channels", () => {
           node: "n",
           formatVersion: 2,
         }),
+        openWhatsNew: () => opened.push("whatsNew"),
       },
     }).handlers;
     expect(await handlers["prefs.set"](1, { zoom: 110 })).toEqual({
@@ -253,6 +292,14 @@ describe("Settings channels", () => {
       value: null,
     });
     expect(opened).toEqual(["page"]);
+    expect(await handlers["app.whatsNew"](1, {})).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(await handlers["app.whatsNew"](1, { extra: 1 })).toMatchObject({
+      ok: false,
+    });
+    expect(opened).toEqual(["page", "whatsNew"]);
     expect(await handlers["backup.status"](1, {})).toMatchObject({
       ok: false,
       error: { code: "library_read_only" },
@@ -260,6 +307,39 @@ describe("Settings channels", () => {
     expect(await handlers["backup.now"](1, {})).toEqual({
       ok: true,
       value: { started: true },
+    });
+    expect(await handlers["backup.chooseFolder"](1, {})).toEqual({
+      ok: true,
+      value: { changed: false, problem: "library" },
+    });
+    // The picker takes no path from the page.
+    expect(
+      (await handlers["backup.chooseFolder"](1, { path: "/tmp" })).ok,
+    ).toBe(false);
+    expect(await handlers["backup.restore"](1, {})).toEqual({
+      ok: true,
+      value: { picked: false },
+    });
+    // No path from the page: the picker is main's.
+    expect(
+      (await handlers["backup.restore"](1, { paths: ["/etc/passwd"] })).ok,
+    ).toBe(false);
+    expect(await handlers["backup.exportAll"](1, {})).toEqual({
+      ok: true,
+      value: { started: false, problem: "library" },
+    });
+    expect((await handlers["backup.exportAll"](1, { to: "/tmp" })).ok).toBe(
+      false,
+    );
+    expect(await handlers["backup.exportStatus"](1, {})).toMatchObject({
+      ok: true,
+      value: { running: false, result: null },
+    });
+    await handlers["backup.exportCancel"](1, {});
+    expect(cancels).toBe(1);
+    expect(await handlers["backup.showFolder"](1, {})).toEqual({
+      ok: true,
+      value: { opened: false },
     });
   });
 });

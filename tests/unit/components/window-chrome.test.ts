@@ -186,6 +186,8 @@ describe("menu state", () => {
       hasSidebar: true,
       sidebar: false,
       canImport: false,
+      playground: false,
+      canSaveTemplate: false,
       outline: true,
       simpleToolbar: false,
       readingMode: true,
@@ -196,6 +198,22 @@ describe("menu state", () => {
       minTextSize: 14,
       maxTextSize: 32,
     });
+  });
+
+  it("Document › Reset Playground… follows the Playground on screen (OB1)", async () => {
+    const { chrome } = await load();
+    expect(
+      chrome.menuStateOf({ hasDoc: true, sidebar: true, playground: true })
+        .playground,
+    ).toBe(true);
+    let asked = 0;
+    chrome.runMenuIntent("playground.reset", {
+      ...shell().intents,
+      resetPlayground: () => {
+        asked += 1;
+      },
+    });
+    expect(asked).toBe(1);
   });
 
   it("the previous look checks no width and shows 15 px", async () => {

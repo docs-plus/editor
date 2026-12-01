@@ -270,14 +270,15 @@ Every new workflow (`nightly-desktop.yml`, `release-desktop.yml`, `update-snapsh
 
 **On signing:**
 - PR builds stay **unsigned**, because fork PRs get no secrets.
-- Signing happens only in the `desktop-release` environment, in a job that **installs nothing** and only signs and notarizes artifacts built by a job with no secrets (P3.1).
+- Signing happens only in the `desktop-release` environment, in a job that **installs nothing** and only signs and notarizes artifacts built by a job with no secrets (P3.1). *P3.2:* Windows signing uses `azure/login`, the only action on the secrets-job allowlist besides artifact upload and download (`workflow-permissions.test.ts`). It also downloads Microsoft's signing client before the login, pinned by SHA-256 and checked for Microsoft's Authenticode signature, and signs with the runner's `signtool`. Nothing is installed. macOS uses only the runner's own tools ([signing runbook](../../operations/desktop-signing-runbook.md)).
 - S3 must show that `bun electron-builder` and `_electron` work with the Node stub on PATH. Electron's own bundled Node is fine; the system `node` is what the stub blocks. If S3 shows a builder step needs `node`, the exception is written into the workflow test, scoped to that one step.
 
 **On the renderer (#103, [Windows export spike](../../research/2026-11-17-spike-windows-export.md)):**
 - Windows never runs the desktop `next build`. Next 16.4.6 exports segment-prefetch files there under the wrong path (`__next.<segment>/__PAGE__.txt`), and prefetch 404s. Upstream: vercel/next.js#85374, still unfixed in 16.5 canary.
 - `release-desktop.yml` and `nightly-desktop.yml` export the renderer once, in a Linux job with no secrets, and upload `out/` with a sha256 manifest. Each OS's packaging job downloads it and checks the manifest before staging. Every installer in a release then carries byte-identical renderer files, and one build provenance covers them. The signing job is unchanged: it still installs nothing and signs what the packaging jobs built.
 - The PR job `electron-mac` may export on its own macOS runner; macOS and Linux write the same layout.
-- The stage step fails on any `__next.*` directory in `out/` (architecture §3.1), so a Windows-built renderer can't reach a package by accident.
+- `bun run build:desktop` flattens a Windows export's `__next.<segment>/` payloads into the dotted names (`flattenSegmentLayout`, unit-tested on the Windows layout), so a local Windows build is correct too; releases still export once on Linux for identical bytes.
+- The stage step fails on any `__next.*` directory left in `out/` (architecture §3.1), so an unflattened Windows-built renderer can't reach a package by accident.
 - Revisit when a Next release with the fix (vercel/next.js#92340 or vercel/next.js#99058) is pinned: Windows may then export again, but the single Linux build stays, for the identical bytes.
 
 ---
@@ -568,7 +569,7 @@ electron-builder documents `stagingPercentage` (0–100), set by editing `latest
 2. Post a note on the download page.
 3. Open an S0 or S1 incident issue.
 
-**Verify in P3.3:** a community report says a manual "Check for Updates" can bypass staging unless the value is exactly 0. Until that is confirmed, the halt always uses 0, never a small percentage.
+**Verify in P3.3:** a community report says a manual "Check for Updates" can bypass staging unless the value is exactly 0. Until that is confirmed, the halt always uses 0, never a small percentage. **Checked in P3.3 (electron-updater 6.8.11):** a manual check goes through the same `isUpdateAvailable` → `isStagingMatch` as the automatic one (an install is offered the update only when its own number is below the percentage), so there is no bypass in this version. The halt still uses 0, which offers it to nobody. The app also drops a download the feed has withdrawn at its next check (Windows and Linux), and **Download and Install** checks again first. Procedure: [update feed runbook](../../operations/desktop-update-feed.md).
 
 ### 5.6 Rollback, hotfix and the `format_version` guard
 
@@ -708,10 +709,10 @@ Effort is in agent-days. Rows marked "in P…" ride inside an existing plan PR. 
 | Q8 | `test(a11y): keyboard checklist and region focus specs` | UX §8.3 items 1–12, F6, the helper extended to Electron windows | 1.5 | P2.7a, P2.9b |
 | Q9 | `test(visual): Linux baselines and update-snapshots workflow` | the `classic` and page-matrix baselines, ≤ 40 images | 1.0 | P2.9c-1 |
 | Q10 | `test(security): ZAP baseline against staging` | `security-scan.yml` (`workflow_dispatch`, read-only, staging URL from an environment variable, refuses non-staging hosts) | 1.0 | P4.2 |
-| Q11 | `test: golden libraries and the local update feed` | `make-golden-library.ts`, the every-PR golden open, N-1 → N with a Bun static feed | 2.0 | P2.6, P3.3 |
-| Q12 | `test(ci): tag-pattern and release-workflow rules` | `v*` vs `desktop-v*` in both directions; the secrets-job rule | 0.5 | P3.1 |
-| Q13 | `docs(ops): desktop release and beta runbook` | in P3.4: §4 and §5 as `docs/operations/desktop-release-runbook.md` and `desktop-beta-program.md`; the `desktop-release` issue template; the check-in template | 1.0 | P3.4 |
-| Q14 | `feat(desktop): Report a Problem and What's New` | in P3.4: the dialog, `mailto` template (to the D31 alias), `desktop-bug` issue form, `desktop-release-notes.ts`, the bundled What's New page and pill. **Merged with OB3** (onboarding design): one PR, one What's New. **Design review.** | 1.5 | P3.4 |
+| Q11 | `test: golden libraries and the local update feed` | `make-golden-library.ts`, the every-PR golden open, N-1 → N with a Bun static feed. **Local feed built (P3.3, 2026-11-30):** `scripts/fixtures/local-update-feed.ts`; electron-updater with `FeedProvider` against it over HTTP (channels, downgrade, halt, signed Linux manifests) on every PR; the `electron` spec checks N-1 → N on the local feed (find, halt, downgrade, channel) on each OS. Left: installing N from signed builds (pre-release and nightly once signing lands, D35), and the golden libraries. | 2.0 | P2.6, P3.3 |
+| Q12 | `test(ci): tag-pattern and release-workflow rules` | `v*` vs `desktop-v*` in both directions; the secrets-job rule. **Built** (2026-11-30, with P3.1): `release-desktop-workflow.test.ts` and the secrets rule in `workflow-permissions.test.ts`. | 0.5 | P3.1 |
+| Q13 | `docs(ops): desktop release and beta runbook` | in P3.4: §4 and §5 as `docs/operations/desktop-release-runbook.md` and `desktop-beta-program.md`; the `desktop-release` issue template; the check-in template. **Built (2026-11-30)**, with `SECURITY.md`, the `desktop-bug` form and `tests/unit/ci/release-hygiene.test.ts` (the override needs an advisory id and an expiry). | 1.0 | P3.4 |
+| Q14 | `feat(desktop): Report a Problem and What's New` | in P3.4: the dialog, `mailto` template (to the D31 alias), `desktop-bug` issue form, `desktop-release-notes.ts`, the bundled What's New page and pill. **Merged with OB3** (onboarding design): one PR, one What's New. **Design review.** **Built (2026-11-30)** (`feat/p3-4-report-problem-whats-new`): the native dialog (Email by default to `TINYDOCY_FEEDBACK_EMAIL`, set at build time, GitHub only until the owner creates the alias), `lib/whats-new/notes.ts`, `scripts/desktop-release-notes.ts`, the desktop `/whats-new` page in a preload-free window, About › Release notes over `app.whatsNew`. Left: the after-update pill, which needs P3.3's manifest `notes` flag and `last_seen_version`. | 1.5 | P3.4 |
 | Q15 | `test(perf): trend reports` | `perf-trend.ts`, 90-day artifacts, the 15% drift issue | 1.0 | P2.6 |
 | Q16 | `feat(web): download page` | `/download` from `site-config.ts`, checksums, README section. **Merged with OB4** (onboarding design): one PR, one `/download` page. **Design review.** | 1.0 | before Gate 5 |
 | Q17 | `docs(tests): TESTING.md for the new layers` | projects, rings, streak, flake policy, fixtures | 0.5 | with Q4 |

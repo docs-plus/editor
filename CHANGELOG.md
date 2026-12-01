@@ -74,156 +74,17 @@ since the previous tag.
 
 **Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
 
-### Comments: highlights only near the viewport (P4.10 typing gate)
+### Dependencies: cross-spawn and fflate security updates
 
-#### Changed
-
-- **Typing with many comments costs less (dark):** the comments layer
-  draws highlights only for the threads near the viewport (visible plus
-  two on each side), the active thread and the draft, and moves that
-  window on scroll. ProseMirror's `DecorationSet.forChild` scans the
-  decorated top-level blocks once per top-level block on every view
-  update, so 300 highlights added about 10% to a keystroke's dispatch in
-  a 500-heading document; with the window the dispatch costs the same
-  as with none (in-page A/B, CPU ×4: 5.6 → 5.5 ms median against 5.5 ms
-  without threads).
-- **Typing after a comment skips its Yjs check:** after a keystroke at
-  or after a thread's range in the same paragraph, the thread is no
-  longer resolved from Yjs (the sync plugin's common-prefix diff puts a
-  plain insertion no earlier than ProseMirror does, and deletes
-  nothing), while the range's end anchor sits on a live character: a
-  deleted end (a tombstone behind a format item) keeps the check, which
-  repairs it. Insertions before or inside a range are checked as before;
-  the review's repro, a seeded A/B property (the skip changes no range or
-  resolution across typing, deletes and bold), the anchor fuzz and the
-  50,000-case stress fuzz (unchanged residuals) hold the rule.
-- **The comments typing case** gets a second look (extra rounds) when
-  its first rounds are close, as `performance.spec.ts` does. It stays
-  opt-in (`PERF_COMMENTS=1`): with the heading-size fix (#324) merged
-  locally it measured 1.007, 1.034, 1.082, 1.065 and 0.957 in five runs,
-  not yet within 5% in every run (see the PR).
-
-**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
-
-### Comments UI, part 3: keyboard, palette and copy rows (P4.10)
-
-#### Added
-
-- **Keyboard (dark, comments design §11.5):** on a focused card, ↑ / ↓
-  or J / K move between threads, R replies in the thread's own field, E
-  resolves or reopens, Enter puts the caret at the range's start with
-  its line at the top, and Delete asks before deleting the thread. Keys
-  never act while focus is in a field or on a button. After E or a
-  Delete the card can leave its list; focus moves to the next card (else
-  the previous one, the panel or the editor), so J and K keep working.
-- **Palette:** "Comments" (the panel), "Next comment" and "Previous
-  comment" (the caret to the next or previous thread's start, wrapping,
-  no default key) and "Hide Comments" or, while hidden, "Show Comments",
-  offered wherever comments are
-  mounted, view links included (they read comments). Registry stubs in
-  the editor chunk: +192 B gz (ledger line recorded).
-- **Copy rows:** e2e cases for the length count and limit, the client
-  rate limit, "(edited)" and "Reply deleted", Detached with Re-attach to
-  selection (disabled with "Select text, then re-attach." until there is
-  one), a view link's read-only panel ("You can read this document and
-  its comments. Ask for an edit link to comment."), and the 300-thread
-  cap.
-
-#### Changed
-
-- **Typing with comments costs less:** after a keystroke in a commented
-  paragraph, a thread the re-anchor check finds unchanged is no longer
-  resolved from Yjs a second time in the next frame, local typing
-  schedules no frame, ranges outside a change keep their objects, and
-  rail cards and markers are layout-contained.
-- **The comments typing case moves** from `performance.spec.ts` to its
-  own `tests/e2e/comments-perf.spec.ts` (still opt-in with
-  `PERF_COMMENTS=1`), typing with the whole comments UI mounted, on 500
-  headings rather than §8's 1,000, which is over the 2 MiB document cap
-  every Hocus runs with. The typing trial is shared from
-  `tests/e2e/helpers/typing-trial.ts`.
-
-**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
-
-### Comments UI, part 2: filters, count, Hide Comments, reading mode (P4.10)
-
-#### Added
-
-- **Comments panel filters (dark):** Open (n) and Resolved (n) tabs
-  (arrow keys move between them) and a sort, Document order or Newest
-  (latest activity first), comments design §11.6. Resolved cards read
-  "Resolved by Ana · 14:10" and offer Reopen; the empty tabs say "No
-  comments yet. Select text and choose Comment." (⌥⌘M on macOS) and "No
-  resolved comments.".
-- **Comment count:** with open threads, the toolbar row shows
-  `MessageSquare` and their number ("Comments (5)"), which opens and
-  closes the panel; hidden with none unless the panel is open (§11.7).
-  The lazy layer adds it before the Theme group, so the editor chunk
-  carries none of it.
-- **Hide Comments:** the panel's Hide Comments hides the rail, markers
-  and highlights for this window (the `comments.hide` intent toggles it),
-  remembered across reloads in the tab's `sessionStorage` slot
-  `tinydocy-window` (`{ v: 1, hideComments }`, preferences design C14);
-  another window still shows them, and the panel and count stay.
-- **Reading mode allows comments:** reading mode blocks text edits but
-  comments still post, reply and resolve (§6.2); an e2e case checks the
-  text stays untouched.
-- **Fixes:** with Hide Comments on, Comment opens the draft in the
-  panel (there is no rail to hold it); the count button comes back when
-  the row is re-created (crossing the phone width and back); the
-  Resolved count counts resolved threads directly; Hide Comments applies
-  as the controller attaches, so highlights never flash.
-- **Fix:** clicking a button on an inactive card no longer misses when
-  activating it would collapse the previous card's reply field under
-  the pointer.
-
-**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
-
-### Comments UI, part 1: draft card, rail, markers and panel (P4.10)
-
-#### Added
-
-- **Comments UI (dark):** the comments core (P4.9) gets its interface,
-  comments design §11. **Comment** (the selection bubble, menu and
-  palette's `comment.add`, and ⌥⌘M on macOS) opens a draft card beside
-  the range with a "draft" tint and "Commenting as … · Change" on first
-  use; ⌘Enter posts, Esc cancels (asking "Discard this comment?" when
-  there is text), and focus returns to the editor at the range's end.
-  Open threads draw an underline plus a tint (forced-colours `Mark`),
-  the active one stronger; a click activates the innermost thread
-  (⌥-click cycles) and the caret entering a range activates its thread.
-  The right margin holds the **rail** (cards beside their lines, the
-  active card pinned and the cards above walked up, only threads near
-  the viewport placed) from 280 px, else one 20 px **marker** per
-  commented line, else highlights only (phones). The **Comments panel**
-  is a 360 px sheet over the right side (a bottom sheet on phones),
-  opened by a marker, a tap on phones or ⌥⌘⇧M, with reply, edit and
-  delete of your own messages, resolve with an Undo pill, delete with a
-  confirm and Undo, Detached threads with Re-attach to selection, and
-  "Names aren't verified.". Everything renders as plain text.
-- **Lazy, and dark on the web:** the UI is one lazy chunk (11.6 KB gz,
-  plus 1.7 KB gz CSS) loaded once the controller attaches; it imports
-  no editor-chunk module and never calls `registerPlugin` (the draft,
-  active and hidden tints are the controller's `comments` decoration
-  layer, which maps through edits). Hosts pass `comments` to
-  `DocumentEditor`; nothing does yet (the desktop and web library need
-  the document's lineage in the renderer), and a build without
-  `NEXT_PUBLIC_COMMENTS=on` drops the mount: editor chunk group +18 B gz
-  (ledger line recorded). With the flag on the mount measures +1,159 B
-  gz (the D23 line was 420 B for `mountComments` alone).
-- **Safety:** the draft keeps a Yjs anchor pair, so a collaborator
-  typing in its paragraph never collapses it; the UI renders only
-  entries that pass a shape check (a malformed peer or import value is
-  left out, never thrown on); `DocumentEditor` takes `readOnlyReason`,
-  and only `"reading"` lets a read-only document take comments (a
-  trashed one doesn't).
-- **Tests:** `tests/e2e/comments.spec.ts` (rail, markers, panel, phone
-  sheet, Esc and discard, reply, resolve and delete with Undo, a
-  collaborator in a second context) on the sandbox's editor through the
-  dev hook `window.__COMMENTS_TEST` (renamed from `__COMMENTS_PERF`);
-  unit tests for the layout rules, the copy and the controller's tints.
-
-**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+- **`cross-spawn` 7.1.2** (was 7.0.6, through ESLint, the shadcn CLI and
+  electron-builder): fixes GHSA-ghv9-86vm-4v8m (critical, command
+  injection on Windows when spawning batch files). Development and
+  packaging tools only; nothing the app ships runs it.
+- **`fflate` 0.8.3** (was 0.8.2, the zip module for web library backups):
+  the patch release `bun audit fix` moved to. The archive tests pass on it.
+- **Tests:** the phone tap-target audit lists W5's Public place chip
+  (28 px in the 38 px tab strip, library builds only) until M21 moves it
+  out of the strip on phones.
 
 ### P4.5 join a shared document on desktop
 
@@ -257,6 +118,186 @@ since the previous tag.
   joining from Open Link… and from `tinydocy://`.
 
 **Deploy:** none (desktop only, off by default).
+
+### Web library Import UI (W7), dark
+
+#### Added
+
+- **Import…** in the first run, in the storage card and, as "Import a
+  backup…", in Library removed. You can choose files (`.tinydoc`, `.md`,
+  `.txt`, a backup zip) or a folder, or drop files on My documents. A
+  dialog shows the import with [Cancel], then the summary ("Imported 118
+  documents. 2 files couldn't be read." [Show details], with each file's
+  reason).
+- **Lineage dialog:** each backup of a document already here gets "This
+  is a backup of "Q4 plan" from 12 Nov." with [Open current], [Restore
+  this version…] (confirmed, then one forward edit in the open document
+  that a single undo takes back) and [Keep as separate copy].
+- The import, the converter worker, the zip reader and Restore this
+  version load when the dialog opens. Library chunk +419 B gz (ledger
+  line).
+
+**Deploy:** none.
+
+### Web library backups UI: Export all and reminders (W7), dark
+
+#### Added
+
+- **Export all…** in the storage card, the Can't save and Storage almost
+  full banners, the Delete my library dialog and the reminder card. It
+  saves `TinyDocy backup <date>.zip` through the browser's save picker
+  where there is one, else a download, with a progress pill ("Exporting
+  34 of 120…" [Cancel], a `progressbar` with text) and the done message.
+  A library too big for one file says so before anything is written.
+- **"Back up your documents"** in the sidebar footer when a backup is
+  due (§6.2). It opens the storage card, led by "You changed 4 documents
+  since your last backup on 2 Nov." with [Export all…], [Remind me in a
+  week] and, when offered, [Don't remind me again]. It is announced
+  politely once per session.
+- **First-run nudge:** the storage card opens once by itself when the
+  library first holds 3 documents, on the next list view, never while
+  a document is being written; one tab claims it.
+- The export, the zip writer, `fflate` and the reminder rules load when
+  used. Library chunk +2,174 B gz, plus 36 B from the merged W7 modules
+  (ledger lines); the sandbox doesn't load any of it.
+
+**Deploy:** none.
+
+### Comments: highlights only near the viewport (P4.10 typing gate)
+
+#### Changed
+
+- **Typing with many comments costs less (dark):** the comments layer
+  draws highlights only for the threads near the viewport (visible plus
+  two on each side), the active thread and the draft, and moves that
+  window on scroll. ProseMirror's `DecorationSet.forChild` scans the
+  decorated top-level blocks once per top-level block on every view
+  update, so 300 highlights added about 10% to a keystroke's dispatch in
+  a 500-heading document; with the window the dispatch costs the same
+  as with none (in-page A/B, CPU ×4: 5.6 → 5.5 ms median against 5.5 ms
+  without threads).
+- **Typing after a comment skips its Yjs check:** after a keystroke at
+  or after a thread's range in the same paragraph, the thread is no
+  longer resolved from Yjs (the sync plugin's common-prefix diff puts a
+  plain insertion no earlier than ProseMirror does, and deletes
+  nothing), while the range's end anchor sits on a live character: a
+  deleted end (a tombstone behind a format item) keeps the check, which
+  repairs it. Insertions before or inside a range are checked as before;
+  the review's repro, a seeded A/B property (the skip changes no range or
+  resolution across typing, deletes and bold), the anchor fuzz and the
+  50,000-case stress fuzz (unchanged residuals) hold the rule.
+- **The comments typing case** gets a second look (extra rounds) when
+  its first rounds are close, as `performance.spec.ts` does. It stays
+  opt-in (`PERF_COMMENTS=1`): with the heading-size fix (#324) merged
+  locally it measured 1.007, 1.034, 1.082, 1.065 and 0.957 in five runs,
+  not yet within 5% in every run (see the PR).
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
+### Document links: LK2 meets LK4 in the desktop window
+
+#### Added
+
+- **The desktop link host gets LK4's card wiring:** `peek`
+  (`index.linkPeek`, a closed document's snippet and heading), the card's
+  Restore and `openSheet` (the phone sheet on a long-press), next to LK2's
+  picker, `[[`, chips and Back.
+- **Turn into Chip / Turn into Link** sit in the link card's ⋯ menu (the
+  dialog and the hover card) and the phone sheet's edits group, before Use
+  Current Title (search-linking §4.2a, §4.5a). A chip's card has no Use
+  Current Title (it shows the live title), is named by the chip's label
+  when it has no title of its own, and its Remove Link leaves the label as
+  text and says so ("Removed link to X", or "Removed link. The text is now
+  “label”." when the chip showed another title).
+- **The card's Restore announces** like the Trash list's ("Restored “X” to
+  Work.", or why it couldn't), through one shared helper
+  (`lib/library/restore-trashed.ts`).
+
+**Deploy:** none.
+
+### Web library storage honesty UI (W6), dark
+
+#### Added
+
+- **Storage card:** the This browser chip now opens the §9 storage card:
+  what this browser promises (persistent, not persistent, refused after
+  Keep my documents, or a Safari tab), how much is used, the
+  private-window line, **Keep my documents** (`persist()` from a click),
+  and **Delete my library from this browser…**.
+- **Delete my library** (§6.5): a dialog that names how many documents
+  go, keeps [Delete everything] disabled for 2 seconds (announced), and
+  says when another tab holds the library open. It closes this tab's
+  library, deletes it with its eviction marker, and reloads empty.
+- **Deleted in another tab:** the other tabs close their connection
+  without saving into the deleted library, drop their queued edits,
+  disarm `beforeunload`, and show an alert with [Reload] (proposed copy).
+- **Banners:** Can't save (`role="alert"`, with Empty Trash and Try
+  again) while a document's saves fail, and Storage almost full (with
+  Open Trash). A library the browser cleared (the eviction marker, now
+  recorded at open) shows "Your browser removed the documents stored
+  here." with [Start empty].
+- The card, banners and dialog load only when shown. Library chunk
+  +1,349 B gz (ledger line); editor chunk unchanged.
+
+Export all… and Import a backup… join these surfaces with W7. Dark:
+`NEXT_PUBLIC_LIBRARY=0`.
+
+**Deploy:** none.
+
+### Web library: nightly soak and Firefox run (W12)
+
+#### Added
+
+- **Nightly:** a 30-minute web library soak, with three tabs on one
+  document, random typing, Edit here, reloads and abrupt tab kills,
+  checking after every step that no tab and, at the end, no stored row
+  lost a word (seeded; a failure prints the seed). The library harness
+  specs also run on Firefox once a night, informational until they have
+  a green week.
+
+**Deploy:** none.
+
+### Web library: Copy to My documents (W9)
+
+#### Added
+
+- **Web library (dark):** with the library on, the sandbox's Public chip
+  offers **Copy to My documents**. The document is made into a
+  `.tinydoc` in the page and sent to the library window that the click
+  opens, only to the library's origin; the library accepts one copy,
+  only from the sandbox's origin and its own opener, asks before
+  storing it, and imports it through the `.tinydoc` import path as a new
+  private document with a new lineage. Later sandbox changes never reach
+  it. No server request; a blocked window points to Download and Import.
+
+**Deploy:** none. With the library's own origin, `LIBRARY_HOST` at build
+sets the origin the sandbox sends to (`NEXT_PUBLIC_LIBRARY_ORIGIN`).
+
+### Floated images: an end-to-end wrap check
+
+#### Added
+
+- **Tests:** `tests/e2e/float-wrap.spec.ts` checks that text wraps
+  around a floated image with the off-screen block rules on (in the
+  document, after the float is unset and set again, and when a
+  collaborator floats it), and that the editor root carries
+  `has-floats` only while a block floats. The spec records the known
+  limit: a long document with a floated image still pays the restyle
+  when a block is inserted near the top.
+
+**Deploy:** none.
+
+### Heading sizes stay right after deleting a whole heading
+
+#### Fixed
+
+- **Editor:** deleting a whole heading (a selected H1, for example) now
+  re-sizes the headings of the sections it merges; before, they kept
+  their old sizes until the next structural edit. The fast path that
+  maps heading sizes took a step that removes whole top-level blocks for
+  a plain text edit. Editor chunk +3 B gz (ledger line recorded).
+
+**Deploy:** none.
 
 ### P4.4c Trash prompts and forks for live documents
 
@@ -305,6 +346,320 @@ since the previous tag.
 
 **Deploy:** none (desktop only, off by default).
 
+### Smart chips: chip colour (LK2 part 2, chips 3 of 3)
+
+#### Added
+
+- **Chip colour** (search-linking §4.2a C10): one setting per device,
+  Neutral, **Blue** (the default), Green, Amber, Rose or Teal, in desktop
+  Settings › Page as a radio group of mini-chip swatches (one Tab stop;
+  the arrows move and apply it). It lives in the `tinydocy-ui` slot
+  `chipColor`, never in Yjs or an export. The boot script sets
+  `data-chip-color` on `<html>` before the first paint (none for Blue), so
+  chips never flash, and every window repaints through CSS alone. Broken
+  chips stay Neutral and dashed in every colour; increased contrast gives
+  the border and icon the text colour; forced colours ignore it all.
+- Each colour's nine contrast pairs (text on its fills, the border on the
+  page, the chip and every highlight, the icon, the focus ring, the open
+  state, increased contrast, the selection) are pinned in both themes.
+
+The boot script grows by about 130 characters in every HTML response
+(2,994 now); on the web nothing sets the slot, since only libraries have
+chips. Editor chunk group: +8 B (the `chipColor` choice slot; ledger
+raised by 8 B).
+
+**Deploy:** none.
+
+### Smart chips: inserting them (LK2 part 2, chips 2 of 3)
+
+#### Added
+
+- **Insert as** (search-linking §4.2a, C4): with `NEXT_PUBLIC_DOC_CHIPS=1`,
+  the ⌘K picker's footer offers "Insert as: Chip | Link text" (Chip with
+  no selection, Link text over one; ⇧↵ inserts the other). Chip is
+  refused, with its reason shown, in the title, for a web address and for
+  a heading in another document. A chip is followed by a space in the same
+  undo step.
+- **Paste** (C5): a lone document link pasted with a collapsed selection
+  becomes a chip in two undo steps, so the first ⌘Z leaves a plain link.
+  While the library is still loading, the paste waits up to 1 s for it, so
+  the chip's stored label is the title rather than "Document". The first
+  time only, a pill says "Pasted as a chip. ⌘Z keeps it as a link." and
+  offers [Keep as Link], which undoes only the chip step, and does nothing
+  once the writer has typed or the chip is gone. Pasting over a selection
+  keeps a link.
+- **Turn into Chip / Turn into Link** on a document link's or a chip's
+  card (Turn into Chip is not offered in the title), and **Backspace or
+  Delete** beside a chip removes it in one press; each is announced
+  ("Changed to chip: …", "Deleted link to …"). Converting in place adds no
+  space, so "see Plans, ok" round-trips unchanged.
+- **Document schema 1** (C8): a no-op migration step marks documents that
+  may hold chips, so an older build opens them read-only (`doc_too_new`)
+  instead of losing chips it can't read.
+
+#### Fixed
+
+- The ⌘K picker's ⇥ no longer also moves focus to the popover's next
+  control.
+
+`NEXT_PUBLIC_DOC_CHIPS` defaults to off: nothing inserts a chip until it is
+`1` (desktop and the web library only; the sandbox has no chips).
+Editor chunk group: +0 B (measured over the reviewed stack).
+
+**Deploy:** no operator step, but two compatibility effects of schema 1:
+
+- `.tinydoc` files downloaded from the web sandbox are now stamped schema
+  1, and desktop builds from before this PR refuse them as too new.
+- Rolling the desktop app back to a build from before this PR opens every
+  document this build has opened read-only (`doc_too_new`). Nothing is
+  lost: a current build opens them again.
+
+The live sandbox itself is unaffected (it neither reads nor writes chips).
+
+### Desktop: the reinstall restore sheet
+
+#### Added
+
+- **Reinstall restore (desktop, UX §5.1):** when a new or emptied
+  library finds another library's backups in the backup folder, a sheet
+  asks "Restore your documents from the 12 Nov backup?" [Restore]
+  [Start Empty]; a library with documents is asked whether to add the
+  other library's documents [Restore] [Not Now]. Restore uses Restore
+  from backup's pipeline, adopts the restored files and those whose
+  document the library already has with the same content (old copies
+  move to `Deleted/`; a different copy, such as a newer one from another
+  computer, stays) and says "Restored 214 documents from the 12 Nov backup."
+  in a pill, or which files couldn't be read in a sheet with Show Files.
+  The answer is remembered for that other library.
+
+#### Fixed
+
+- A desktop window whose remembered document is gone (deleted, or an
+  old id after a reinstall) now falls back to Recent quietly instead of
+  saying "Couldn't open that document."
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
+### Languages L2c: the tab strip, outline and shell notices in `t()`
+
+The fourth L2 step (languages design §9, L2c): the tab strip and Recently
+closed, the outline, the offline banner and notices, install and retry,
+the analytics consent and the shared dialog's Close now go through `t()`
+(`components/tab-bar`, `toc-sidebar`, `pwa`, `analytics`, `editor-app`,
+`ui`, and the tab messages in `hooks/use-synced-tabs.ts`,
+`lib/closed-tabs-api.ts` and `lib/tab-restore.ts`). Tab titles in the strip
+and in Recently closed are isolated in `<bdi>` (§4.6), as outline titles
+already were. English is unchanged (the English snapshot matches), and
+nothing visible changes on the site.
+
+#### Changed
+
+- **i18n:** new catalogs `tabs` (34), `pwa` (15) and `consent` (9); the
+  outline's text is in `core` (it renders from the editor chunk). dnd-kit's
+  drag instructions and "sortable" role description are one key family
+  (`core.dnd.*`) passed to dnd-kit only when a catalog translates them, so
+  English keeps dnd-kit's own text and whitespace. The tab strip and the
+  outline join the en-XA detector.
+- **Editor chunk:** −310 B gz on clean builds (+21,590 → +21,280 B); the
+  ledger is unchanged. The whole L2 sweep is +797 B gz on the editor chunk
+  group against `main`.
+- **First-load JS:** +920 B gz (324,226 → 325,146 B, the scripts the
+  prerendered `/` references): `t-core` joins the page shell, with the tab
+  strip, offline and install notices and consent messages. The whole L2
+  sweep is +1,224 B gz of first-load JS against `main` (323,922 B), of
+  which 304 B is #257's re-chunking (one more first-load file; no
+  pseudo-locale code or catalog ships).
+
+#### Still in English after L2
+
+Areas other tracks are changing now keep their text until their work
+lands: `components/library`, `settings`, `desktop` and `prefs` (Page width
+and the Page popover), the phone bar and `mobile-toolbar-content.tsx`, the
+comments UI, onboarding, `components/site-intro` and `site-page`, and
+public SEO copy (English by design, §11). Rich text that needs tags is
+marked `i18n-ignore` for L1b; `bun run i18n:hardcoded <path>` lists what
+is left in any folder.
+
+### Long documents: the outline re-renders only the rows that changed (LD1)
+
+#### Changed
+
+- **Performance:** typing in a heading no longer re-renders every row of
+  the outline. dnd-kit hands each draggable a new context value whenever
+  the outline renders, so every row re-rendered on each outline change
+  (5,373 rows at 8 MiB). Rows now read what they show from a per-heading
+  store and re-render only when it changes, and the drag-and-drop tree
+  re-renders only when the list of headings or a drag changes. Drag and
+  drop, section moves, folding and filtering work as before. In the
+  desktop app at 8 MiB, typing p95 in the title drops from 1,230 to
+  836 ms, and to 164 ms with the other LD1 changes (interleaved runs against `main`:
+  `docs/research/spike-evidence/b0/ld1-interleaved/`, #269). Editor chunk +658 B gz (ledger line
+  recorded; +1,153 B for the four LD1 changes together).
+
+**Deploy:** none.
+
+### Languages L2b: the editor's strings in `t()`
+
+The third L2 step (languages design §9, L2b): every interface string in
+`components/document-editor` (except `mobile-toolbar-content.tsx`, which
+the phones work owns), `components/tiptap-ui`, `components/tiptap-node`,
+`extensions`, `components/find` and `components/word-count` now goes
+through `t()`. English is unchanged (the English snapshot matches), and
+nothing visible changes on the site.
+
+#### Changed
+
+- **i18n:** the editor shell, continue chip, status strip, image and media
+  states, list menu, identity dialog, word count and find bar read their
+  text from `t()`: `core` grows to 158 messages, with `find` 17 and more in
+  `menus`, `colour` and `insert`. The main editor's `aria-label` is a
+  getter, so it reads the locale when Tiptap creates the view (its English
+  stays the editor-chunk check's marker). The alt-text Save button is
+  built with `textContent` rather than `innerHTML`, so no catalog can
+  inject markup.
+- **Tests:** the find bar and the list menu join the en-XA detector, and
+  the swept folders join `MIGRATED_PATHS`.
+- **Editor chunk:** −931 B gz (clean builds +22,521 → +21,590 B): a shared
+  chunk that joined the group with L2a leaves it again; no ledger line.
+  First-load JS is unchanged (+3 B).
+
+### Languages L2a: the toolbar's strings in `t()`
+
+The second L2 step (languages design §9, L2a): every interface string in
+`components/smart-toolbar` (the row, its menus and popovers, the colour
+panel, Insert, the palette, the "/" menu and the selection bubble, apart
+from the phone bar's files, which the phones work owns) and `lib/slash-menu`
+now goes through `t()`, and the registry's labels and disabled reasons are
+translated where they render. English is unchanged: the English snapshot
+of every editor surface matches the one taken before the sweep. Nothing
+visible changes on the site.
+
+#### Added
+
+- **i18n:** the registry render boundary is wired: the row, menus,
+  palette, tooltips, bubble and "/" menu show `actionLabel()` and
+  `reasonText()`, the palette also matches translated keywords
+  (`actionKeywords()`) besides the English ones, and `optionLabel()`
+  translates fixed action options (sizes, colours, diagram templates) as
+  `action.<id>.option.<value>`.
+- **i18n:** `i18n:extract` collects the registry's `Enabled` reasons
+  (`reason:` fields and `*_REASON` constants in `lib/editor-actions`) into
+  `locales/en/reasons.json`, and each action's fixed options into
+  `actions.json`. New catalogs: `core` 62, `menus` 51, `palette` 30,
+  `colour` 15, `slash` 16, `insert` 8, `reasons` 51 messages.
+- **i18n:** where the English already ships as registry data, the toolbar
+  reads it through the boundary instead of adding a second copy: colour
+  names (`core.colour.<token>`, falling back to `colorLabel`), swatch
+  names, Undo, Font size, the language tooltips and the colour panel's
+  headings, through `optionLabel`, `actionLabel` and the new
+  `registeredLabel(id)`.
+- **Tests:** the swept toolbar surfaces join the en-XA detector
+  (`i18n-pseudo.spec.ts`), and `components/smart-toolbar` (without the
+  phone files) and `lib/slash-menu` join `MIGRATED_PATHS`.
+
+#### Changed
+
+- **Editor chunk:** +2,038 B gz (clean builds +20,483 → +22,521 B): L1a's
+  400 B line pays for `t-core`, the registry lookups and their render
+  sites; the other 1,638 B (62 `core` messages, each call carrying its key
+  and English) are added to the ledger, now 7,360 B. About 650 B is a
+  Turbopack chunk boundary that moves back out with L2b. First-load JS is
+  unchanged (−3 B).
+
+### Long documents: the outline finds its headings in one pass (LD1)
+
+#### Changed
+
+- **Performance:** the outline's rebuild no longer costs headings ×
+  blocks. It looked up each heading's element with ProseMirror's
+  `nodeDOM`, which scans the document's top-level blocks from the start;
+  it now maps every heading to its element in one pass (nested headings
+  and a repeated id still use `nodeDOM`). In the desktop app at 8 MiB,
+  typing p95 at the end of the document drops from 829 to 262 ms (interleaved runs against `main`: `docs/research/spike-evidence/b0/ld1-interleaved/`, #269). Editor chunk +85 B gz (ledger
+  line recorded; +1,153 B for the four LD1 changes together).
+
+**Deploy:** none.
+
+### Web library: images stored in this browser (W11 wiring)
+
+#### Added
+
+- **Web library (dark):** images in My documents are stored in this
+  browser's library (`IdbBlobStore`): pasted and uploaded images become
+  `asset:` references, render from the stored bytes after a reload, and
+  each document's references are recounted whenever its state is
+  stored. Unused images are collected once a day by one tab (the
+  maintenance lock), and purging a document from Trash drops its
+  references. Library chunk +4,377 B gz (ledger line); the sandbox and
+  the editor chunk are unchanged.
+
+**Deploy:** none.
+
+### Long documents: inserting a block no longer re-styles the rest (LD1)
+
+#### Fixed
+
+- **Performance:** in a long document, inserting a top-level block near
+  the top (the first key typed in the title, Enter, a paste) no longer
+  re-styles every block after it. The rule that keeps the blocks after a
+  floated image rendered used a general-sibling combinator, which makes
+  Chromium re-style all later siblings on every insertion. It now applies
+  only while the document has a floated block (`has-floats` on the
+  editor root, set by CaretBlockVisible), and nothing changes for
+  documents with one. In the desktop app at 8 MiB, the first key in the
+  title drops from 3.7 to 1.2 s and opening from 3.56 to 0.75 s (interleaved runs against `main`:
+  `docs/research/spike-evidence/b0/ld1-interleaved/`, #269). Editor chunk +135 B gz (ledger line
+  recorded; +1,153 B for the four LD1 changes together).
+
+**Deploy:** none.
+
+### Templates TM1 (desktop)
+
+#### Added
+
+- **Desktop:** File › New from Template… opens a picker of your
+  templates and four starters (Meeting notes, Project plan, Journal
+  entry, Weekly plan), with a filter and a read-only preview filled for
+  today (onboarding design §3). Create makes a new document in the
+  folder on screen, else the Library root, with `{{date}}`,
+  `{{date:iso}}` and `{{time}}` filled once (never in code), its own
+  heading ids and the template's tags, and puts the caret at the end of
+  its title. Edit a Copy makes a template of yours from a starter.
+- **Desktop:** Document › Save as Template… names a template after the
+  document (it copies the content and tags; comments stay behind) and
+  says "Saved “Client call” as a template." with Show; the first time,
+  a tip explains `{{date}}`. File › Manage Templates… lists yours, to
+  open or move to the Trash; an open template says "A template.
+  Documents made from it don't change when you edit it."
+- **Desktop:** templates are library rows with `kind = 'template'`:
+  never in Library, Recent, Pinned, Tags or Quick Open. The palette has
+  "New from template…" and "Save as template…". The recently used
+  templates live in the `tinydocy-ui` slot `recentTemplates`.
+- **Desktop:** the Playground's Your documents section names New from
+  Template again.
+
+Editor chunk group +9 B gz (the `recentTemplates` slot's name; ledger
+line recorded).
+
+**Deploy:** none.
+
+### Long documents: heading sizes no longer cost blocks × headings (LD1)
+
+#### Changed
+
+- **Performance:** heading sizes no longer slow typing in long
+  documents. HeadingScale put one node decoration on every heading, and
+  ProseMirror scans all of them for every top-level block on every
+  keystroke. It now puts the common level sizes on the editor root
+  (`--hd-l1`…`--hd-l6`) and decorates only headings a section sizes
+  differently, so a document with one title section has none. Sizes are
+  unchanged. In the desktop app at 8 MiB (5,373 headings), typing p95 at
+  the end of the document drops from 829 to 250 ms and open from 3.56 to
+  2.75 s (interleaved runs against `main`: `docs/research/spike-evidence/b0/ld1-interleaved/`, #269). Editor chunk
+  +275 B gz (ledger line recorded; +1,153 B for the four LD1 changes together).
+
+**Deploy:** none.
+
 ### P4.4b desktop sync driver and the titlebar share controls
 
 #### Added
@@ -333,6 +688,79 @@ since the previous tag.
   and copies the link.
 
 **Deploy:** none (desktop only, off by default).
+
+### Comments UI, part 3: keyboard, palette and copy rows (P4.10)
+
+#### Added
+
+- **Keyboard (dark, comments design §11.5):** on a focused card, ↑ / ↓
+  or J / K move between threads, R replies in the thread's own field, E
+  resolves or reopens, Enter puts the caret at the range's start with
+  its line at the top, and Delete asks before deleting the thread. Keys
+  never act while focus is in a field or on a button. After E or a
+  Delete the card can leave its list; focus moves to the next card (else
+  the previous one, the panel or the editor), so J and K keep working.
+- **Palette:** "Comments" (the panel), "Next comment" and "Previous
+  comment" (the caret to the next or previous thread's start, wrapping,
+  no default key) and "Hide Comments" or, while hidden, "Show Comments",
+  offered wherever comments are
+  mounted, view links included (they read comments). Registry stubs in
+  the editor chunk: +192 B gz (ledger line recorded).
+- **Copy rows:** e2e cases for the length count and limit, the client
+  rate limit, "(edited)" and "Reply deleted", Detached with Re-attach to
+  selection (disabled with "Select text, then re-attach." until there is
+  one), a view link's read-only panel ("You can read this document and
+  its comments. Ask for an edit link to comment."), and the 300-thread
+  cap.
+
+#### Changed
+
+- **Typing with comments costs less:** after a keystroke in a commented
+  paragraph, a thread the re-anchor check finds unchanged is no longer
+  resolved from Yjs a second time in the next frame, local typing
+  schedules no frame, ranges outside a change keep their objects, and
+  rail cards and markers are layout-contained.
+- **The comments typing case moves** from `performance.spec.ts` to its
+  own `tests/e2e/comments-perf.spec.ts` (still opt-in with
+  `PERF_COMMENTS=1`), typing with the whole comments UI mounted, on 500
+  headings rather than §8's 1,000, which is over the 2 MiB document cap
+  every Hocus runs with. The typing trial is shared from
+  `tests/e2e/helpers/typing-trial.ts`.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
+### Phones M28: the mobile test ring
+
+#### Added
+
+- **Playwright projects** (phones and tablets design §9.2, PR M28):
+  - `mobile` (Pixel 7) runs on every PR, in the chromium shards.
+  - `mobile-webkit` (iPhone 15) runs nightly, informational until it has
+    a green week.
+  - `mobile-perf` (Pixel 7 at 4× CPU and Fast 4G, its own nightly job on
+    a production build, informational until it has a green week) checks
+    the §6.2 cold-load and Aa sheet budgets with 1.5× slack.
+- **Phone target-size audit:** every visible control on the editor page,
+  the Aa sheet and the Insert sheet is at least 44 px. The sandbox's tab
+  strip and status strip controls are listed as known follow-ups.
+- **`tests/e2e/helpers/touch.ts`:** `waitForScrollRest` and
+  `smallTargets`, for every touch spec.
+- **`docs/operations/phone-release-checklist.md`:** the real-device pass
+  for Gate 5 and stable promotions.
+
+### Markdown paste: stop the block pass at the caps
+
+#### Changed
+
+- **Markdown paste:** while the block pass runs, the runs and cost caps
+  are checked against the inline runs marked has queued so far, a lower
+  bound, so text past either cap stops being read there instead of at its
+  end; the exact check still follows the pass, and the decisions are the
+  same (tested on every Markdown file in the repository). 64 KiB of
+  headings is declined in 2.7 ms instead of 7.9 ms. A list, a
+  table or one long paragraph is still read whole first (15–30 ms at
+  64 KiB on a loaded machine): their tokenizers read every line before
+  the first run.
 
 ### P4.4a desktop share service and consent window
 
@@ -387,6 +815,1141 @@ since the previous tag.
     Keychain prompt, and the release bundle check forbids it.
 
 **Deploy:** none (desktop only, and off by default).
+
+### Desktop: File › Export All…
+
+#### Added
+
+- **File › Export All… (desktop, UX §2.4, §5.4):** the native menu item
+  opens the export folder picker over the focused window, then shows
+  the progress in that window's pill: "Exporting 37 of 214…", a
+  determinate bar and Cancel (one pill, spoken once), then the summary
+  with Show in Finder. Settings › Export all… keeps its own progress
+  row. New IPC: the `app.exportProgress` event and `app.exportCancel` /
+  `app.showExport` for document windows; the picker and its checks are
+  shared with Settings (`startExportAll`).
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
+### Smart chips: the node, its view and its card (LK2 part 2, chips 1 of 3)
+
+#### Added
+
+- **`docChip`** (search-linking §4.2a): an inline atom `{ href, label }`
+  that shows a document's **current** title in library documents, resolved
+  only when it renders (a rename repaints the chip's DOM, never a
+  transaction; no title is ever written to Yjs). Every §4.2a state has its
+  icon and its name ("Q4 budget, document", "…, in Trash", "…, not in your
+  library", "…, section", "…, needs a newer version of TinyDocy"); there is
+  no `href` in the editor DOM. A click while editing opens the card (focus
+  on its first action, never Remove Link), ⌘-click, ⌥↵ and Enter in read-only
+  follow, ⌘K next to a chip opens the card, and Remove Link leaves the label
+  as text. Chips are never in the title. Blue chip tokens (C10's default),
+  broken states Neutral and dashed, forced colours and print rules.
+- **Data paths:** the headless schema (export, derive, IM1) reads chips;
+  Markdown writes the label; the links pass and share consent count chips,
+  and a private chip becomes its label when stripped; local imports accept
+  `docChip`. The sandbox's Hocus still refuses it (`SCHEMA_NODE_NAMES`
+  unchanged). A host schema snapshot (`schema-snapshot-host.json`) sits
+  beside the sandbox's.
+
+Nothing can insert a chip yet: pasting chip HTML makes one only with
+`NEXT_PUBLIC_DOC_CHIPS=1` (off), and the picker's Insert as comes with the
+next PR. Editor chunk group: +17 B (the `linkHost.extensions` spread,
+inside LK1's 60 B ledger line).
+
+**Deploy:** none.
+
+### Markdown paste: closing parentheses after a URL
+
+#### Fixed
+
+- **Markdown paste:** marked trims closing parentheses after a URL one
+  per pass over the whole URL, so a URL followed by 15,000 `)` took
+  55 ms to parse in Chromium, on the main thread when the paste also had
+  inline HTML. The linear URL trim (`extensions/markdown-linear`) now
+  treats `)` like the other trailing punctuation and keeps a `(…)` group
+  whole, as marked does: 0.3 ms. Editor chunk +50 B gz (ledger line
+  recorded).
+
+### Desktop: backup images cleaned up
+
+#### Added
+
+- **Backup `assets/` cleanup (desktop, image store §5.4):** once a week
+  the readable backup folder's pass removes image files this library
+  wrote that no current, held or `Deleted/` copy links to any more. The
+  folder's manifest records which images this library wrote and what
+  each copy links to; files written by another library, an older build
+  or by hand are never removed.
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
+### Desktop: Show in Finder for a document
+
+#### Added
+
+- **Show in Finder (desktop, UX §5.6):** a library row's menu reveals
+  the document's readable backup file (`.md`) in the backup folder, with
+  the OS's own label. A document with no file yet is mirrored on its own
+  first ("Preparing the backup file…" after 400 ms); with backups
+  failing, a sheet says "“Q4 plan” has no backup file yet." with Open
+  Settings. New IPC: `backup.revealDoc` (document id only; main finds
+  the path).
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
+### Web library: the My documents UI (W5)
+
+#### Added
+
+- **Web library (dark):** My documents now uses the same library UI as
+  desktop, stored in this browser: the files sidebar with search,
+  Recent, Pinned, folders, tags and Trash, list views with sort, group
+  and filter, Move to…, tag rename and merge, and Quick Open (⌘O /
+  Ctrl+O). The sidebar is headed "My documents · Stored in this
+  browser" and links to the public sandbox; the header has the **This
+  browser** chip, which says what this browser promises about the
+  documents (Safari tabs always get the 7-day warning). Renaming in the
+  sidebar edits the document's title heading, in this tab, through the
+  tab that edits it, or headless. The index is `IdbDocumentIndex`, on
+  the same contract suite as desktop's.
+- **Sandbox (with `NEXT_PUBLIC_LIBRARY=1` only):** the tab bar ends with
+  a **Public** chip ("Everyone who visits tiny.docs.plus can see, edit
+  and delete the documents here…") and a My documents link. A build
+  without the flag leaves both out.
+
+#### Changed
+
+- **Library chunk** (builds with the library on): +75,599 B gz, the
+  shared library UI (ledger line). The editor chunk group is unchanged,
+  and a build with the library off ships none of it.
+
+**Deploy:** none.
+
+### Comments: suggested replacements (P4.12)
+
+#### Added
+
+- **Suggest a change** on the draft card (comments design §9.2): a
+  one-line field pre-filled with the selected text. It is off, with "Select
+  text inside one paragraph to suggest a change.", for a range over two
+  blocks, and with "Select less text to suggest a change." for one longer
+  than a quote (280), whose quote would be cut.
+- **Apply** on a thread with a suggestion: one transaction replaces the
+  anchored text with the suggestion as plain text, inside the editor's
+  undo and through `WriteGate`, carries `commentApply` so the thread
+  re-anchors to the new text, and resolves the thread as applied
+  ("Applied by Ana"). ⌘Z reverts only the text; the pill's Undo
+  ("Suggestion applied. [Undo]") reverts it while the Apply is still the
+  top undo step, then reopens the thread. Apply is disabled, with "The
+  text has changed since this suggestion. Edit it by hand.", once the
+  text changed, and the card warns "Replaces formatting in this range."
+  over marked text. Screen readers hear "Replace “old” with “new”."
+- Comments stay dark on the web, as the rest of the comments UI.
+
+**Deploy:** none.
+
+### Onboarding OB4: the /download page and the private options (dark)
+
+#### Added
+
+- **Web, behind `NEXT_PUBLIC_PRODUCT_PAGES` (off):** `/download`, the
+  desktop app's page (brand design §4.2, = Q16): the hero with the
+  detected OS's download (Apple Silicon by default on a Mac, Intel
+  offered; phones are sent to My documents), the three proof points,
+  what stays on your computer, every build with its size and SHA-256
+  (each with a Copy button), how to verify a download and the official
+  sources, first-launch notes per OS, system requirements and the FAQ.
+  Server-rendered from `lib/desktop-release.json` (B3) at build time; the
+  hero works without JavaScript and swaps to one button after mount.
+  Before the first release it says the app isn't out yet. Its share
+  image is B7's. Off, `/download` is a 404 and nothing below appears.
+- **Web, same flag:** `PRIVATE_OPTIONS` in `site-config.ts` ("For private
+  documents, use My documents in your browser, or the TinyDocy desktop
+  app, which keeps everything on your computer."), shown after the
+  sandbox notice in the SEO intro (with both as links), in the /about
+  FAQ, `llms.txt` and the JSON-LD description.
+
+No change on tiny.docs.plus while the flag is off; editor chunk group
+unchanged.
+
+- **Release record:** `lib/desktop-release.json` gains an optional
+  `signing` (`{ mac, windows }`: the Developer ID and the Windows
+  publisher, null while unsigned), kept from the current record by
+  `scripts/desktop-web-release.ts` like `notice`. The page's identity
+  lines and first-launch notes follow it; a record without it reads as
+  unsigned. The page refuses a record whose files aren't https on one
+  feed host.
+
+**Deploy:** none. Turning it on is the Gate 5 switch:
+`NEXT_PUBLIC_PRODUCT_PAGES=1` in `.env.production` (a build-time value),
+with `lib/desktop-release.json` from the first release (and its
+`signing` filled in once builds are signed). My documents links point to
+`NEXT_PUBLIC_LIBRARY_SITE_URL` (default `https://my.tiny.docs.plus`),
+which needs the web library (W5) live before the flag turns on.
+
+### Bubble P5: Comment in the selection bubble
+
+#### Added
+
+- **Bubble (bubble design §7.2, §7.6):** where a document takes comments,
+  the selection bubble's Comment has its icon (💬), last after a
+  separator; in reading mode with comments, selecting text shows a
+  comment-only bubble with 💬 alone, which opens the draft card while the
+  document stays read-only. Lands dark with the comments UI
+  (`NEXT_PUBLIC_COMMENTS`): the web sandbox never offers Comment and
+  carries no icon. Editor chunk group +13 B in the dark build, +141 B with
+  comments on (ledger line recorded).
+
+**Deploy:** none.
+
+### Desktop: failing backups in every window
+
+#### Added
+
+- **Backups failing (desktop, plan §5.5, UX §5.1):** while the readable
+  backup folder can't be written, every document window's sidebar
+  footer shows a ⚠ beside Trash. Its popover says where, since when and
+  why, with Open Settings (on Storage). Once a day main shows the pill
+  "Backups aren't being written. Your documents are safe." [Open
+  Settings] in one window; the day is kept in main's prefs, so a restart
+  doesn't repeat it. New IPC: `app.backupHealth` and the
+  `app.backupHealthChanged` / `app.backupsPill` events. The chip's ⚠ dot
+  waits for the desktop Local chip.
+
+#### Fixed
+
+- At phone widths the desktop sidebar overlay sits above the format bar,
+  so its footer (Trash, the ⚠) is no longer hidden behind it.
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
+### Onboarding OB3: the What's New pill (desktop)
+
+#### Added
+
+- **Desktop:** after an update to a new minor or major release, the
+  first document's window shows one pill, 10 s after the document is on
+  screen: "TinyDocy is updated to 1.4." with [What's New], which opens
+  Help › What's New (onboarding design §1.5), when the release bundles
+  notes. One pill per launch, in one window. Never at the first run,
+  never for a patch or a prerelease step, never after a downgrade, never
+  over a dialog or another pill (it waits for a quiet moment, then gives
+  up until the next launch), and it never takes focus. The library keeps
+  `meta('last_seen_version')`; it is recorded once the pill has shown.
+- **Desktop IPC:** `onboarding.whatsNewShown` and
+  `onboarding.openWhatsNew`; `onboarding.state` also names the release.
+
+**Deploy:** none.
+
+### The link card names a closed document's heading (LK4, part 5)
+
+#### Added
+
+- **Desktop IPC:** `index.linkPeek` (`{ id, tocId }`) answers a closed
+  document's snippet and the text of heading `tocId` from the derived
+  `doc_headings` (search-linking Q10 as decided), with no document load.
+  `RpcLibraryIndex.linkPeek` is the link host's `peek`, so a heading
+  link's card reads "Q4 budget › Travel" for a document no window has
+  open. Used once LK2 wires the production link host.
+
+**Deploy:** none.
+
+### Markdown import keeps relative links as written
+
+#### Fixed
+
+- **Import:** a relative Markdown link (`[t](Other.md)`, `[t](./Other.md)`,
+  `[t](../Home.md)`, `[t](#section)`) no longer becomes a web link to
+  `https://Other.md` or loses its target: the importer keeps such a link
+  as the text it was written as, as search-linking §4.9 asks, so Link
+  Imported Notes (LK5) can resolve it. A reference link (`[t][ref]` with
+  `[ref]: Other.md`) is written inline, keeping its target. Links with a
+  scheme (`https:`, `mailto:`) import as before, unsafe schemes are still
+  blanked, and pasting Markdown is unchanged (import has its own parser
+  configuration).
+
+**Deploy:** none (desktop import only).
+
+### Markdown paste: decline on blank lines first
+
+#### Changed
+
+- **Markdown paste:** text with more than 4,000 blank lines
+  (`MARKDOWN_PASTE_MAX_RUNS`, which counts them with the inline runs) is
+  now declined before the block pass instead of after it. The decision
+  is unchanged; 64 KiB of short paragraphs, quotes or loose list items
+  is declined in under 1 ms instead of 30–90 ms, which used most of the
+  paste's 100 ms test budget.
+
+### Links to This Document (LK4, part 4)
+
+#### Added
+
+- **Links to This Document** (desktop): in ⋯ › Document, the palette and
+  the phone Aa sheet, it expands the Linked from section, scrolls it to
+  the top (below the toolbar) and focuses its first row. Unavailable,
+  with "No other document links here.", while nothing links to the
+  document; never offered in the web sandbox, which has no backlinks.
+- **Word count:** in the desktop app the popover gains "Linked from N
+  documents", a link to the same section.
+- Editor chunk group +14 B gz with no editor code: the action is
+  desktop-only, so the web build drops it; the loader list names lazy
+  chunks whose hashes changed (ledger line recorded,
+  `EDITOR_CHUNK_LEDGER_BYTES` 5,736).
+
+#### Changed
+
+- Toolbar menu items wrap a long label beside its icon instead of moving
+  it below the icon.
+
+**Deploy:** none.
+
+### Web library: Import (W7), dark
+
+#### Added
+
+- **Import** (`lib/platform/web/library/import-library.ts`): what the
+  person picks or drops into the web library, whether `.tinydoc`, `.md`,
+  `.txt`, a backup zip or a folder. A backup's `library.json` restores its
+  folders, tags, pins and views. Into an empty library every id and
+  lineage is kept; into a non-empty one lineage is kept, and an id or
+  `link_key` is minted only when it is taken. A folder whose name is
+  taken gets " (2)", and tags merge by name. Loose files become new
+  documents. An `.md` beside a `.tinydoc` of the same name (an export
+  pair) is skipped. Images come from the backup's `assets/` through the
+  image store, which re-checks each one, so a swapped file is dropped.
+  Everything is untrusted: zips go through the capped reader, every
+  path must be a safe relative path, every document goes through the
+  import converter, and an image file is stored only when its bytes
+  hash to its name. A zip is read whole before anything is written, so
+  a damaged entry anywhere refuses it instead of leaving a half-restored
+  library. A backup from a newer TinyDocy is reported and skipped. A
+  view from another library's backup never turns remote images on.
+  Each document is written with its content, tags, view and import
+  source in one transaction, and after a cancel the documents already
+  imported still get their images. Summary copy: "Imported 118 documents. 2 files couldn't be
+  read."
+- **Lineage dialog logic:** a `.tinydoc` of a document already here is
+  not imported but returned for the dialog ("This is a backup of "Q4
+  plan" from 12 Nov." [Open current] [Restore this version…] [Keep as
+  separate copy]). `keepAsSeparateCopy` imports it with a new lineage.
+  `restoreVersion` (`lib/import/restore-version.ts`) makes the open
+  document the backup's content as one forward edit that one undo takes
+  back.
+
+#### Changed
+
+- **Import converter:** an image whose source is an image store ref
+  (`asset:sha256-<hex>`) is kept instead of dropped, so restored backups
+  keep their images on the web and on desktop. The ref only resolves to
+  bytes stored in the library.
+
+Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
+the Import… entry, drop target and dialogs are W5/W6's. Editor chunk +0 B.
+
+**Deploy:** none.
+
+### Document links in exports and imported notes (LK5)
+
+#### Added
+
+- **Single-document exports drop document links** (search-linking §4.7):
+  Markdown export (desktop Export as Markdown, backups' renderer and web
+  Download, which share `prepareForMarkdown`) makes a `here#` link
+  `#slug` of its heading and keeps any other `tinydocy:` link's text,
+  dropping the link; web links are unchanged.
+- **Export all's link rewrite** (`lib/links/export-links.ts`, for P2.9b's
+  Export all and W7): document links become relative paths to the exported
+  files with GitHub-style heading slugs (`-1`, `-2` for duplicates),
+  `here#` links become `#slug`, and links to documents outside the export
+  become plain text. Not wired yet: Export all (T5) calls it.
+- **Link Imported Notes** (§4.9): `lib/links/import-links.ts` rewrites
+  `[[Note]]`, `[[Folder/Note]]`, `[[Note|Alias]]`, `[[Note#Heading]]`,
+  `[[#Heading]]`, `[[Note#^block]]`, `![[Note]]` and relative `.md` links
+  into document links (shortest path for an ambiguous basename, headings
+  by text, accent- and case-insensitive, never inside code), keeping
+  targets that weren't imported as text, and counts them for the §8 result
+  sheet. `lib/links/link-imported-notes.ts` applies it to each note's
+  Y.Doc as a forward edit outside undo. Lands dark: IM1's import report,
+  which offers the action, doesn't exist yet.
+
+Editor chunk group: −1 B (the Download chunk's hash changed; no editor
+code).
+
+**Deploy:** none.
+
+### Markdown paste: charge email local parts and inline HTML
+
+#### Fixed
+
+- **Markdown paste:** a long run of email local-part characters ending in
+  `@` (`"a."` repeated, then `@`) stayed under the paste cost cap at
+  15 KB yet took 195 ms to parse in Chromium, and with inline HTML in the
+  paste the main thread parses it. marked stops after each of its
+  characters and reads on to the `@` and the run's end from every one, so
+  it is now charged its length times the rest of the run: admitted only
+  up to about 3 KB, which parses in 10 ms. A paragraph listing
+  addresses (`first.last@example.com, ` repeated) still converts up to
+  4.6 KB, as on `main`; no spec's headroom changes.
+- **Markdown paste:** inline HTML tags had no cost of their own, yet
+  `@tiptap/markdown` parses each one with a `DOMParser`, and any inline
+  HTML moves the parse to the main thread: 3,900 list items of
+  `<b><b><b><b>` (58.5 KB) froze the tab for 145 ms in Chromium. Each tag
+  now costs `MARKDOWN_PASTE_TAG_COST` (700), comments (`<!-->`),
+  declarations and processing instructions included, and the paste worker
+  answers plain text past 1,000 exact HTML tokens
+  (`MARKDOWN_PASTE_MAX_HTML_TOKENS`). The specs still convert (at most
+  69% of the cap).
+- **Markdown paste:** inline HTML in a table cell pasted as literal text:
+  the worker's HTML check never looked inside cells. It does now.
+
+### Onboarding OB2: the keyboard shortcut sheet and one-time hints
+
+#### Added
+
+- **Keyboard shortcuts sheet** (onboarding design §2.2), on the sandbox
+  and the desktop app: ⌘/ (Ctrl+/ off macOS, by the physical key), the
+  palette's "Keyboard shortcuts" and, on desktop, Help › Keyboard
+  Shortcuts. Every row is generated: editor keys from the action
+  registry, app keys from the new `lib/app-keymap.ts` (the table the
+  desktop menus now read their accelerators from), and "Markdown you can
+  type" from the registry's Markdown hints. A filter folds case and
+  accents and announces the count; keys carry spoken labels ("Command
+  Shift 7"). A lazy chunk in plain CSS (`components/shortcut-sheet/`).
+- **One-time hints** (`lib/hints.ts`, §2.1): once per id, ever (the
+  `tinydocy-ui` slot `hints`, which Forget my choices keeps), at most one
+  per window per 10 minutes, never over a dialog or menu, and never in
+  the first minute after the welcome sheet. Desktop ⌘S now says
+  "TinyDocy saves as you type." once and does nothing else.
+
+Editor chunk group +6 B gz (the `hints` slot's name), inside OB2's 10 B
+ledger line; the sheet, its key listener and the hints load outside it.
+
+**Deploy:** none.
+
+### Web library: Export all (W7), dark
+
+#### Added
+
+- **Export all** (`lib/platform/web/library/export-all.ts`): the whole
+  web library as one zip, `TinyDocy backup <date>.zip`. It holds
+  `library.json` first (LJ1); each document, Trash included, as a
+  `.tinydoc` (images `"external"`) and a `.md` with front matter; and
+  each image once in `assets/`. Documents are read straight from
+  storage, so no editor mounts and no tab's lease is taken. The Markdown
+  body comes from the new `md` cache when it is fresh, else from the
+  headless serializer, and the front matter (tags, dates) always comes
+  from the library at export time, so a tag change without an edit is
+  never missed. A document whose Markdown fails still gets its
+  `.tinydoc`; one deleted for good while the export runs is left out
+  and counted. A library too big for one archive the import could read
+  back is refused before anything is written. Files stream to the sink one at a time: a picked file
+  where the browser has a save picker (Chromium), else a download.
+  Cancel aborts the file and records nothing. Success records
+  `last_full_export_at` (the reminder clock) and each document's
+  `exported_at`. Copy: "Exporting 34 of 120…" and "Exported 120
+  documents." (with the "exported from their last save" sentence only
+  when it applies).
+- **`md` cache** (`md-cache.ts`): each document's title and Markdown
+  body with the `modified_at` they reflect, for the editing tab to write
+  on idle and on release. The headless renderer now exposes the body
+  and the front matter separately (`markdownBody`, `withFrontMatter`).
+
+#### Changed
+
+- **`library.json` web reader:** image rows are read one at a time and
+  only their metadata is kept, now that a `blobs` row also holds the
+  image's bytes (W11).
+
+Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
+the menu items, the storage card and the progress pill are W5/W6's.
+Editor chunk +0 B.
+
+**Deploy:** none.
+
+### Spike B0: long documents measured, T20's marks set
+
+#### Added
+
+- **Research:** spike B0 (offline data-model revision §5.3) measures
+  1, 2, 4, 8 and 32 MiB documents at T20's density (625 headings, 250
+  links and 37.5 comment threads per MiB) in the desktop app (Electron,
+  production renderer, real storage worker), in plain Chromium (the web
+  build) and in the storage engine. The note,
+  `docs/research/2026-11-30-spike-b0-long-docs.md`, records the numbers,
+  where a keystroke's time goes in a long document, and T20's marks.
+  The scripts are in `scripts/spike-b0/` (`electron.ts`, `web.ts`,
+  `storage.ts`, `profile.ts`); nothing ships to users.
+
+### Document links: `[[` (LK3)
+
+#### Added
+
+- **Typing `[[` links from the text** (search-linking §4.2): in a
+  paragraph of a library document, `[[` opens the ⌘K picker's list under
+  the caret while the query stays ordinary text. `[[q4` lists documents
+  and this document's headings, `[[#risk` this document's headings,
+  `[[q4#trav` the top document's headings. ↑ ↓ move, Enter replaces
+  `[[query` with the link as one undo step, Esc and `]` (so `[[x]]` stays
+  text) leave what was typed. It never opens in the title, a heading, a
+  code block or inline code, and the combobox attributes sit on the
+  editor, which keeps focus.
+
+Editor chunk group: +140 B gz, the second trigger string in
+`slash-trigger.ts` and its review fixes, 20 B over LK3's 120 B ledger line
+(recorded and added to the ledger; the menu is the desktop link host's
+lazy chunk). `slash-trigger` with `SlashMenuHost` measures 1,346 B gz
+(1,251 B on `main`, already over the 1,000 B rule). The web sandbox has no
+menu for it, so `[[` stays text there.
+
+**Deploy:** none.
+
+### Link card on phones: the long-press sheet (LK4, part 3)
+
+#### Added
+
+- **Link sheet:** a long-press on a document link on a touch screen opens
+  the link card as a bottom sheet (search-linking §4.5a, Phone): the same
+  body one type size up, and every action as a 44px row (Open or Go to
+  Section, Copy Link, Open in New Tab, Restore | Use Current Title |
+  Remove Link). The trigger is the platform's long-press (`contextmenu`;
+  a 500 ms hold on iOS, which sends none), and the hold's own events never
+  reach the link however long it lasts, so no preview opens beside the
+  sheet. The page behind it is inert; a Not available sheet takes focus
+  itself, never Remove Link; focus returns to the link while reading and
+  nowhere while editing, so the keyboard stays down. A plain tap still
+  shows the preview, and a mouse hold opens nothing. The host passes
+  `openLinkSheet` (`components/links/link-sheet.tsx`) as the link host's
+  `openSheet`; until LK2 wires the production host, nothing changes in
+  the app.
+
+#### Fixed
+
+- The link card's and Linked from's right-to-left rules use an ancestor's
+  `dir` instead of `:dir()`, which CSS builds lower to a list of
+  languages.
+
+### Web library: the My documents route (W4)
+
+#### Added
+
+- **Web library (dark):** `/library`, My documents, behind
+  `NEXT_PUBLIC_LIBRARY` (off in production, so the page only says the
+  library is turned off). With the flag on it opens the library stored
+  in this browser with a basic document list, the editor, and the
+  writer lease across tabs; the open document lives in `history.state`,
+  never in the URL. It opens no socket, loads no analytics, is never
+  indexed, opens offline after one visit, and has its own strict CSP:
+  inline scripts by hash (computed after `next build`), no third-party
+  script host, `connect-src 'self'` and no referrer. `LIBRARY_HOST`
+  gives the library its own origin once DNS exists.
+- **CI:** the e2e dev server runs with the library on. The library's
+  size fence (`scripts/check-library-chunk-size.ts`) measures a build
+  with the library on, so it runs by hand for now; CI's production build
+  has the library off, and the step there only reports that. A
+  production build with the library on and no `LIBRARY_HOST` fails: the
+  library never ships on the sandbox's origin.
+
+#### Changed
+
+- **Editor:** the heading filter keeps `history.state` when it updates
+  the URL, and the read-only notice leaves "open in another tab" to the
+  library's banner. Editor chunk group +24 B gz (ledger line recorded);
+  a build with the library off ships none of it.
+
+**Deploy:** none. `bun run build` now also writes `.next/library-csp.json`;
+`scripts/deploy.sh` already moves it with `.next`. Later, for the
+library's own origin: DNS and a certificate for `my.tiny.docs.plus`, a
+Traefik route to Next, and `LIBRARY_HOST=my.tiny.docs.plus` both in
+`.env.production` (the build refuses the flag without it) and in
+`ecosystem.config.cjs` (the server routes by it).
+
+### Comments UI, part 2: filters, count, Hide Comments, reading mode (P4.10)
+
+#### Added
+
+- **Comments panel filters (dark):** Open (n) and Resolved (n) tabs
+  (arrow keys move between them) and a sort, Document order or Newest
+  (latest activity first), comments design §11.6. Resolved cards read
+  "Resolved by Ana · 14:10" and offer Reopen; the empty tabs say "No
+  comments yet. Select text and choose Comment." (⌥⌘M on macOS) and "No
+  resolved comments.".
+- **Comment count:** with open threads, the toolbar row shows
+  `MessageSquare` and their number ("Comments (5)"), which opens and
+  closes the panel; hidden with none unless the panel is open (§11.7).
+  The lazy layer adds it before the Theme group, so the editor chunk
+  carries none of it.
+- **Hide Comments:** the panel's Hide Comments hides the rail, markers
+  and highlights for this window (the `comments.hide` intent toggles it),
+  remembered across reloads in the tab's `sessionStorage` slot
+  `tinydocy-window` (`{ v: 1, hideComments }`, preferences design C14);
+  another window still shows them, and the panel and count stay.
+- **Reading mode allows comments:** reading mode blocks text edits but
+  comments still post, reply and resolve (§6.2); an e2e case checks the
+  text stays untouched.
+- **Fixes:** with Hide Comments on, Comment opens the draft in the
+  panel (there is no rail to hold it); the count button comes back when
+  the row is re-created (crossing the phone width and back); the
+  Resolved count counts resolved threads directly; Hide Comments applies
+  as the controller attaches, so highlights never flash.
+- **Fix:** clicking a button on an inactive card no longer misses when
+  activating it would collapse the previous card's reply field under
+  the pointer.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
+### Onboarding OB1: the teaching Playground and the welcome sheet (desktop)
+
+#### Added
+
+- **Desktop:** the Playground is a fixed teaching document
+  (`components/document-editor/playground-teaching.ts`, onboarding
+  design §1.3): a title and nine short sections (Write, the outline,
+  sections, lists and tables, a diagram, an image, the page, your
+  documents, shortcuts), each with one "Try it" line, key glyphs for the
+  OS (⌘ on macOS, Ctrl elsewhere), the same every time. Its one image is
+  bundled (`public/playground/welcome.png`) and enters the library's
+  image store when the Playground is first filled, so it makes no
+  network request. The sandbox keeps its random Playground and
+  Regenerate.
+- **Desktop:** the Playground has its own sidebar row and is never in the
+  library's lists (`meta('playground_id')`, left out of the sidebar
+  snapshot). An empty library opens it instead of making an "Untitled".
+- **Desktop:** the first run opens the Playground behind the welcome
+  sheet (§1.1): where documents live, the backups folder with Change…
+  (Settings › Storage), and "Nothing you write leaves this computer…".
+  Start Writing (the default) makes "Untitled" with the caret in its
+  title; Explore the Playground (or Esc) puts the caret at its first
+  section. Either sets `meta('first_run_done')`; a library that already
+  has documents never shows the sheet.
+- **Desktop:** Document › Reset Playground… (a new Document menu, before
+  Window) asks "Reset the Playground?" and puts the original back as one
+  edit, so ⌘Z undoes it.
+- **Desktop IPC:** `onboarding.state` and `onboarding.done`, document
+  windows only; the `TINYDOCY_ONBOARDING=off` test hook (test builds
+  only) keeps the other Electron specs in an empty library.
+
+Editor chunk group unchanged (everything here loads with the desktop
+shell or on demand). The web sandbox is unchanged.
+
+### Languages L2: the string sweep's tooling (hard-coded string guard, pseudo-locales in dev, English snapshot)
+
+The first step of L2 (languages design §8.2, §9), which moves the web
+editor's interface text into `t()` folder by folder. This step moves no
+string yet: it adds the checks every later step is held to. Nothing
+changes for people using the site: the production build is unchanged
+apart from one dev-only branch in the shell, and the editor chunk is
+unchanged.
+
+#### Added
+
+- **i18n:** `bun run i18n:hardcoded [paths…]` lists interface text written
+  outside `t()` (JSX text, interface attributes such as `aria-label`,
+  `title` and `placeholder`, fields such as `label:` and `reason:`, and
+  `announce()` / `toast()` messages), read from the TypeScript syntax
+  tree. `bun run i18n:check`, and so CI, fails when a folder already
+  swept (`MIGRATED_PATHS`) gains such text again; folders not yet swept
+  are not checked. A line marked `// i18n-ignore: <why>` is skipped.
+- **i18n:** `bun run i18n:extract` also writes `locales/loaders.ts`, one
+  lazy `import()` per locale and catalog (§3.2), and the check fails when
+  it is stale.
+- **i18n:** with `NEXT_PUBLIC_PSEUDO_LOCALES=1` (which `make dev` now
+  sets; never in a production build), `?lang=en-XA` or `?lang=ar-XB`
+  shows the web editor in a pseudo-locale built from the English
+  catalogs in the browser, sets `<html lang dir>` and remembers the
+  choice for the tab's session; `?lang=en` goes back.
+- **Tests:** `i18n-english.spec.ts` pins the text and accessible names of
+  every editor surface (the page, each row menu, popover and submenu at
+  two widths, the palette, the "/" menu, the selection bubble and the find
+  bar) to a snapshot taken before the sweep, so moving strings into
+  `t()` can't change a byte of English; `i18n-pseudo.spec.ts` checks the
+  pseudo-locales and is the en-XA hard-coded string detector for swept
+  surfaces.
+
+### Document links: ⌘K picker and the desktop link host (LK2, part 1)
+
+#### Added
+
+- **⌘K Link lists documents** (search-linking §4.2): with a library host,
+  ⌘K's popover searches document titles and folder names through the
+  Quick Open matcher (Documents) and this document's headings (In this
+  document). ⇥ (→, ← in a right-to-left field) on a document lists its
+  headings, Whole document first; ⇧⇥ goes back with the query. Enter links
+  the pick as one undo step: the selection becomes the link text, or the
+  title, "Title › Heading" or the heading is inserted. Typing a web address
+  links to it as before. The field is a combobox over a grouped listbox,
+  the result count is said once typing settles, and the first document
+  link a device inserts announces the one-time hint ("Link text is part of
+  the document…"). Templates and the open document are never listed.
+- **Closed documents' headings** come from format 2's derived
+  `doc_headings` table through a new `index.docHeadings` call (storage,
+  guarded IPC channel, `RpcLibraryIndex.docHeadings`), with no document
+  load (Q10 as superseded by format 2).
+- **The desktop window wires the production link host** (Q8): one lazy
+  chunk (`components/desktop/desktop-links.ts`) gives every library
+  document `isAllowedUri`, `navigate`, state icons (redrawn on key and
+  Trash changes), the document preview and the picker. ⌘-click follows a
+  link (a heading link lands on its heading and announces it once), and
+  **Back** (⌘[ on macOS, Alt+← elsewhere) returns to the link a follow
+  left from, caret in the link (focus on it when read-only).
+- **Copy Link to Document** in the files sidebar's row menu copies the
+  link as HTML (and the href as text), so pasting it into another document
+  makes a link. A `here#` heading link copied out of its document becomes
+  `doc/<key>#…`, so it still finds its heading elsewhere.
+
+Editor chunk group: +0 B (everything is in the desktop shell's lazy
+chunk; the web sandbox has no link host).
+
+**Deploy:** none (desktop only; the web sandbox is unchanged).
+
+### Comments UI, part 1: draft card, rail, markers and panel (P4.10)
+
+#### Added
+
+- **Comments UI (dark):** the comments core (P4.9) gets its interface,
+  comments design §11. **Comment** (the selection bubble, menu and
+  palette's `comment.add`, and ⌥⌘M on macOS) opens a draft card beside
+  the range with a "draft" tint and "Commenting as … · Change" on first
+  use; ⌘Enter posts, Esc cancels (asking "Discard this comment?" when
+  there is text), and focus returns to the editor at the range's end.
+  Open threads draw an underline plus a tint (forced-colours `Mark`),
+  the active one stronger; a click activates the innermost thread
+  (⌥-click cycles) and the caret entering a range activates its thread.
+  The right margin holds the **rail** (cards beside their lines, the
+  active card pinned and the cards above walked up, only threads near
+  the viewport placed) from 280 px, else one 20 px **marker** per
+  commented line, else highlights only (phones). The **Comments panel**
+  is a 360 px sheet over the right side (a bottom sheet on phones),
+  opened by a marker, a tap on phones or ⌥⌘⇧M, with reply, edit and
+  delete of your own messages, resolve with an Undo pill, delete with a
+  confirm and Undo, Detached threads with Re-attach to selection, and
+  "Names aren't verified.". Everything renders as plain text.
+- **Lazy, and dark on the web:** the UI is one lazy chunk (11.6 KB gz,
+  plus 1.7 KB gz CSS) loaded once the controller attaches; it imports
+  no editor-chunk module and never calls `registerPlugin` (the draft,
+  active and hidden tints are the controller's `comments` decoration
+  layer, which maps through edits). Hosts pass `comments` to
+  `DocumentEditor`; nothing does yet (the desktop and web library need
+  the document's lineage in the renderer), and a build without
+  `NEXT_PUBLIC_COMMENTS=on` drops the mount: editor chunk group +18 B gz
+  (ledger line recorded). With the flag on the mount measures +1,159 B
+  gz (the D23 line was 420 B for `mountComments` alone).
+- **Safety:** the draft keeps a Yjs anchor pair, so a collaborator
+  typing in its paragraph never collapses it; the UI renders only
+  entries that pass a shape check (a malformed peer or import value is
+  left out, never thrown on); `DocumentEditor` takes `readOnlyReason`,
+  and only `"reading"` lets a read-only document take comments (a
+  trashed one doesn't).
+- **Tests:** `tests/e2e/comments.spec.ts` (rail, markers, panel, phone
+  sheet, Esc and discard, reply, resolve and delete with Undo, a
+  collaborator in a second context) on the sandbox's editor through the
+  dev hook `window.__COMMENTS_TEST` (renamed from `__COMMENTS_PERF`);
+  unit tests for the layout rules, the copy and the controller's tints.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
+### Desktop: Export all…
+
+#### Added
+
+- **Settings › Storage › Export all… (desktop):** every document (not
+  the Trash) as `<title>.md` and `.tinydoc`, with images once in
+  `assets/`, into a new "TinyDocy Export 15 Nov" folder inside a folder
+  picked in main's own dialog (UX §5.4; plan §5.2 "Moving to a new
+  computer"). It runs in main with its own Markdown thread, never on the
+  window's thread; the row shows a determinate progress bar,
+  "Exporting 37 of 214…" and Cancel (stops between documents, keeps what
+  was written), then "Exported 214 documents to …" with Show in Finder.
+  A new folder every time (created on its own, so an existing one is
+  never written into), so nothing is overwritten; the library's folder
+  is refused. Long and CJK titles fit the name limit; a document whose
+  files can't be written, or that was deleted meanwhile, is counted in
+  the summary and the export goes on. Cancel stops before the next
+  document is rendered or written, and before the first leaves no
+  folder. Quitting cancels a running export; it can leave a hidden
+  `.tdy-<uuid>.tmp` file in the export folder, safe to delete.
+
+#### Fixed
+
+- Settings status lines wrap a long path instead of scrolling the pane
+  sideways in a narrow window.
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
+### Web library: one writer tab per document (W3)
+
+#### Added
+
+- **Web library (dark):** the writer lease across tabs (web library §4).
+  A Web Lock per document picks the tab that edits; other tabs on the
+  same document are live, read-only mirrors over BroadcastChannel, with
+  **Edit here** (the writer saves and hands over), **Edit here anyway**
+  after 3 s without an answer (steals the lock; the old tab's queued
+  edits are still saved), automatic promotion of a visible mirror when
+  the writer closes or crashes (its unsaved last second is rescued from
+  the mirror's copy), lock release on `pagehide` so pages stay
+  bfcache-eligible, and a fallback without Web Locks where every tab
+  writes. The maintenance lock runs Trash purge and backup-folder work
+  in one tab only. Nothing in the web app imports it yet
+  (`NEXT_PUBLIC_LIBRARY` stays off); the web build is unchanged.
+
+### Desktop: Restore from backup…
+
+#### Added
+
+- **Settings › Storage › Restore from backup… (desktop):** brings
+  documents back from readable backup files (UX §5.1, §5.5 "Two meanings
+  of restore"). Main's own file picker opens at the backup folder; each
+  picked `.tinydoc` is read in main (a regular file, no link, under the
+  cap) and converted in the backup thread exactly as an import is: the
+  import guard, migrations (a newer document schema is refused), links
+  other than web and mail addresses kept as text, heading ids, and a fresh
+  document with no edit history, at the current schema. A document the
+  library already has (same lineage), or has in the Trash, is left as it
+  is, so restoring twice never adds a copy; the rest come back with their
+  title, lineage and images (from `assets/` beside the file, verified by
+  hash, and for a file in `Deleted/` from the backup folder's own
+  `assets/`; a file referencing more than 10,000 images is refused). An
+  image that can't be restored is a broken image, never a failed file,
+  and the result line names the documents that lost images. Files
+  restored from the backup folder itself are adopted by it: their old
+  copies move to `Deleted/`. Any
+  number of files can be picked; one restore runs at a time. One result line, also announced:
+  restored, already there, and each file that couldn't be restored with
+  its reason. Spinner after 400 ms.
+
+#### Changed
+
+- `nodeFileOpsFs` moved from `file-ops-electron.ts` to the
+  Electron-free `node-file-ops-fs.ts`, so Restore from backup and its
+  unit tests share the no-symlink, no-FIFO read.
+- `convertImportFile` and `filterAddresses` (`lib/import/single-file.ts`)
+  take `{ allowAssetRefs }`, which keeps `asset:sha256-<64 hex>` image
+  sources for a backup restore; ordinary imports are unchanged.
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
+### Desktop: the readable backup folder
+
+#### Added
+
+- **Backups (desktop):** TinyDocy now keeps a readable copy of every
+  document in `~/TinyDocy Backups` (plan §3.2, architecture D-A7): a
+  `<title>-<short id>.md` with front matter and a `.tinydoc`
+  (`TINYDOC2`, images `"external"`) per document, and each image once
+  in `assets/`, which the Markdown links to. A pass runs a minute after
+  launch and then every 5 minutes, writes only documents changed since
+  their last copy (a document being edited waits 30 s; a pass is skipped
+  when nothing changed), renames files with the title, and moves the
+  copies of a document deleted forever to `Deleted/` for 30 days. Every
+  file is written to a short temp file (`.tdy-<uuid>.tmp`), synced and
+  renamed; one that can't be written (a locked or read-only file) is
+  retried next pass without stopping the others, and only a folder that
+  refuses the manifest itself reads as failing. A `.md` that couldn't be
+  made is retried too.
+  Images are copied even when the Markdown fails. The Markdown is made in its own thread
+  (`backup-worker.cjs`, the headless serializer, 20 s per document), so
+  main never decodes Yjs.
+- **Settings › Storage › Backups:** the folder with Show and Change…
+  (main's own folder picker; the library's folder, a folder around it
+  and a disk's root are refused), "Last backup: today, 09:12", the
+  "Backups aren't being written" copy with the reason, Try Again and
+  Change Folder…, and the iCloud/OneDrive/Dropbox note. Back up now
+  brings the folder up to date and takes today's snapshot.
+
+#### Security
+
+- No path crosses IPC: `backup.chooseFolder` and `backup.showFolder`
+  take `{}` and only the Settings window may call them (rate-limited).
+  The folder is a main-only preference in `meta('prefs')`, never sent to
+  a window and never settable through `prefs.set`. Every backup file
+  name is one checked path component, and a `Deleted/` or `assets/`
+  that is a link or junction is refused. The folder's manifest
+  (`.tinydocy-backup.json`) is re-validated on every read and each entry
+  must name a file ending in its own document's id, so a hand-edited one
+  can't reach a person's own files or anything outside the folder.
+- **Safe with a new or damaged library:** the manifest records which
+  library wrote it. A reinstalled (empty) library never moves the old
+  library's backups. A pass that finds many documents newly gone at once
+  (more than 10 and over 20%, or an empty library) holds their files in
+  place and says so in Settings; they move to `Deleted/` after three
+  passes and a day with nothing more missing (never while the library
+  is empty),
+  or at once with **Move to Deleted**. A document that comes back is
+  current again. Files a restore brings back from the folder are adopted:
+  their old copies move to `Deleted/`, so the folder never holds two
+  current copies of one document (also when two computers share it).
+  A `.md` moved to `Deleted/` links its images as `../assets/`. A chosen folder whose manifest has
+  disappeared (an unplugged drive's empty mount point) reads as missing
+  instead of being filled again.
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
+### `library.json` v1, the shared library archive index (LJ1)
+
+#### Added
+
+- **Library format:** `lib/library-format/` defines `library.json`
+  version 1, the index that Export all, Restore from backup and the
+  backup mirror (desktop) and the web library's Export all and Import
+  will read and write. It carries every user-intent column: folders with
+  their list choices and Trash, documents with pins (`pin_key`), Trash,
+  templates, views and import sources, tags by name with their colours,
+  and the image rows. A pure, canonical writer gives the same bytes on
+  both platforms. A strict reader treats the file as untrusted (32 MiB
+  and per-list caps, every value and reference checked, archive paths
+  that can't leave the archive), ignores keys it doesn't know, never
+  takes derived or platform-only columns, and refuses a newer `format`
+  as "made with a newer TinyDocy". A file from another library comes in
+  with remote images off (loading them would reveal your IP address to
+  their hosts). Each platform reads its rows with one
+  call (`readLibraryTables` on desktop, `readWebLibraryStores` on the
+  web). Nothing calls it yet; no user-visible change.
+- **Tests:** a desktop → web → desktop identity round trip through
+  real SQLite and IndexedDB is byte-equal, and a coverage test fails
+  when a new column is in no `library.json` list.
+
+### Phones M27: tablets with a trackpad or hardware keyboard (dark)
+
+#### Added
+
+- **`NEXT_PUBLIC_TABLET_INPUT`** (build time, off by default; phones and
+  tablets design §5.10, PR M27): on a touch-first device, a trackpad
+  hover shows tooltips (a finger never does), and shortcut glyphs appear
+  in menus after the first ⌘, Ctrl or Alt key press. The listener is in
+  the app shell, not the editor chunk.
+- **Tests:** the toolbar ladder spec sweeps real iPad sizes in both
+  orientations (simplified toolbar off and on) and checks iPad mini
+  portrait gets the phone bar; `text-scale-measure.spec.ts` records the
+  OS text scale and 200% zoom measurements. Android's `text-scale` meta
+  stays out of v1: the touch row overflows at 130% (768 px) and at 200%.
+
+### Phones M22: touch organise (dark)
+
+#### Added
+
+- **`NEXT_PUBLIC_TOUCH_ORGANISE`** (build time, off by default; phones and
+  tablets design §5.2–§5.4, PR M22). With `1`:
+  - Phones get the outline: Aa sheet › Document › Toggle outline opens
+    it as a left sheet with a close button.
+  - Every outline row gets a ⋯ menu with Fold, Move up and Move down.
+    Moves are one undo step, announced, and focus stays on the ⋯.
+  - A finger reorders outline rows and tabs only after a 250 ms press,
+    so a swipe scrolls the tab strip. It uses one pointer sensor that
+    picks its activation per gesture: no non-passive touch listener.
+  - Outline targets grow to 44 px on touch; touch tablets show the
+    outline's drag handle; the editor's section handle no longer
+    appears after a tap.
+
+  Editor chunk group +51 B gz with the flag off, +922 B with it on
+  (ledger raised by 922 B, so turning it on never trips the fence).
+
+### Desktop signing: Windows in two passes (P3.2)
+
+#### Changed
+
+- **Release:** Windows releases now sign everything they install, not
+  only the installer. electron-builder still never runs in a job with
+  signing credentials.
+  1. `package` builds the unpacked app, and a throwaway NSIS build
+     harvests the two binaries NSIS adds (`elevate.exe` and the
+     uninstaller) through electron-builder's sign hook
+     (`desktop/build/windows-sign-hook.mjs`).
+  2. `sign-windows-app` signs every unsigned `.exe` and `.dll` of the app,
+     plus those two.
+  3. `installer-windows`, with no secrets, builds the installer from the
+     signed folder. The hook swaps in the signed copies and refuses any
+     file that differs from the harvest. The job then installs the
+     installer and checks that every installed binary, the uninstaller
+     included, is validly signed.
+  4. `sign-installer` signs the installer.
+- **Release:** the signing jobs are now `sign-mac` (read-only token),
+  `sign-windows-app` and `sign-installer`. Only the two Windows jobs hold
+  an OIDC token.
+- **Release:** a signing job signs only what it was handed. Windows
+  packaging is its own job (`package-windows`). Each Windows job reports
+  the SHA-256 of what it hands on as a job output, and the next one checks
+  it before doing anything. The app signer also requires the harvest to be
+  exactly `elevate.exe` and one uninstaller, as recorded; the installer
+  signer requires exactly one `*-<version>-setup.exe`. Unsigned runs
+  rebuild from a changed app copy to prove NSIS output ignores the
+  payload. The runbook states the trust boundary: build jobs are trusted,
+  and signing jobs catch swapped artifacts, not compromised builds.
+- **CI:** a job with secrets may fetch a file in one step only, checked
+  against a pinned SHA-256.
+- **Release:** the update manifests are refreshed in `release`, and only
+  for files whose bytes changed. Unchanged files and their block maps
+  (Linux, every dry run) stay exactly as built.
+
+**Deploy:** none for the web app. A signed Windows release asks for one
+more approval (`sign-installer`), after the installer builds.
+
+### Web library backups: the zip archive module (W7), dark
+
+#### Added
+
+- **Archive module** (`lib/archive/`): zip writing and reading for the web
+  library's Export all and Import, on `fflate` (new dependency, loaded
+  only when an export or import starts).
+  - **Writing:** each file is handed to the sink before the next one, so
+    memory stays near the largest document. The writer refuses anything
+    the reader would refuse: unsafe or colliding names, more entries or
+    bytes than the import limits, and archives past 4 GiB (no ZIP64).
+  - **Reading** treats a zip as hostile and parses its structure from the
+    central directory itself; fflate only inflates raw DEFLATE (its
+    streaming reader could loop forever on a forged ZIP64 header).
+    - Before anything is inflated: entry count, sizes, the inflation
+      ratio, overlapping entries, ZIP64, encryption and compression
+      methods are checked. Names must be safe relative paths (no `..`,
+      absolute or drive paths, backslashes, C0/C1 controls or bidi
+      overrides) and may not collide by case or Unicode normalisation.
+    - Each entry inflates 1 KiB at a time (at most about 1 MiB out per
+      step), with its CRC-32 computed as the bytes arrive. The directory
+      is read 1,000 entries at a time, and the page gets its thread back
+      every 8 ms throughout. Each entry must match its declared size and
+      CRC-32 exactly: one byte more stops it, so memory is bounded by one
+      entry.
+    - Names without the UTF-8 flag are read as UTF-8 when they are valid
+      UTF-8 (as macOS writes them), else as CP437.
+    - Local headers must agree with the directory, so a smuggled header
+      is never read. Directories and macOS litter are skipped without
+      being inflated.
+  - `backup-layout.ts` names the files: `library.json`,
+    `Documents/<folders>/<title>-<id>` `.tinydoc` and `.md`, `Trash/`, and
+    `assets/<hex>.<ext>`.
+
+Nothing imports it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`).
+Editor chunk +0 B.
+
+**Deploy:** none (one new dependency, installed from the lockfile).
+
+### Presence for shared documents (P4.7), landing dark
+
+#### Added
+
+- **Presence** for shared documents: an avatar row (up to 4, then "+N")
+  and a People list that says "Names aren't verified.", lists you first,
+  numbers repeated names ("Sam (2)") so someone using your name is the one
+  numbered, marks the viewers the server marks, and has **Go to** to
+  scroll to a collaborator's caret. A view link shows **View only**.
+  Names are cleaned with the F2 rules (controls and bidi overrides
+  stripped, at most 32 graphemes) and shown only as text. A coarse store
+  updates the row when people, names, colours or roles change, never
+  when a caret moves; the toolbar never subscribes to it. It lands dark:
+  the desktop share window (P4.4) mounts it, and the sandbox shows it
+  only with `NEXT_PUBLIC_PRESENCE=1`.
+
+#### Fixed
+
+- **Collaborator names:** carets in the sandbox showed no name, because
+  the caret plugin broadcast an empty identity after the editor had sent
+  the real one. The caret is now configured with your identity.
+
+#### Security
+
+- **Awareness ownership (Hocus):** a connection can no longer write or
+  remove awareness for a client id another connection owns (it could
+  overwrite someone else's name and caret). Dropped states are logged as
+  `ws_awareness_foreign_client` once per document per minute; dropped
+  removals are silent (clients send them when a peer's computer sleeps).
+  An id is owned only while the server holds its state, so a reconnect is
+  accepted once the old state times out. `viewer` is the server's on
+  every document: shares set it for view-only links, everything else
+  drops it.
+
+**Deploy:** none (`NEXT_PUBLIC_PRESENCE` stays unset). The awareness check
+ships with Hocus on deploy; watch `ws_awareness_foreign_client` in the
+abuse log for a day.
+
+### Live shares keep to their schema floor (P4.6)
+
+#### Added
+
+- **Sharing:** a live share stays readable by its oldest allowed client.
+  `lib/schema-names.ts` records the client schema that first knows each
+  node and mark (`textColor` and `fontSize` since 2). Hocus refuses names
+  above the share floor in share documents, and the `/s/` view keeps its
+  editor inside the floor: actions above it are off, a paste drops marks
+  the floor doesn't know, and any other local change that would add one
+  is filtered (changes from Yjs always pass). Today's floor knows every
+  name, so nothing changes yet; this is what keeps an older desktop from
+  freezing when a newer web build ships a new mark.
+
+### Web share view `/s/[id]`, dark (P4.3, P4.3+)
+
+#### Added
+
+- **Sharing (dark):** the `/s/[id]` page for live shares, behind
+  `NEXT_PUBLIC_SHARES=1` (off in production, where `/s/` stays a 404).
+  The page loads nothing until the reader clicks: it shows a generic card
+  ("A live document on TinyDocy"), reads the link's secret once into
+  memory and strips it from the address bar and history. **Continue in
+  browser** derives the join token in the page (WebCrypto HKDF, S1) and
+  opens the one document over its own socket, never touching
+  `global-tabs` or storing the document; **Open in TinyDocy** hands the
+  link to the desktop app (hidden on iOS, iPadOS and Android; Copy link on
+  iOS in Safari). The view follows the share server's contract
+  (`share_unavailable` and `busy` retry with backoff, `view_only` reads
+  read-only, an ended share says why and turns read-only; a close the
+  server would repeat, `document_too_large` or `schema_rejected`, stops
+  syncing instead of reconnecting), disables toolbar actions above the
+  share's schema floor, and draws `asset:` images fetched with the token,
+  verified by hash and cached in IndexedDB (P4.3+; dropped after 14 days
+  unused, at most 200 images or 64 MiB, deleted by Delete offline copies
+  and by `NEXT_PUBLIC_OFFLINE_CACHE=0`). `/s/` sends
+  `Referrer-Policy: no-referrer`, `noindex` and `no-store`, loads no
+  analytics and stores no continue position or folds. Report
+  opens an email to the privacy contact until the report endpoint
+  (P4.2e) ships.
+
+#### Deploy
+
+- None while dark. To turn it on: build with `NEXT_PUBLIC_SHARES=1`, run
+  Hocus with `HOCUS_SHARES=on`, add the site's origin
+  (`https://tiny.docs.plus`) to `HOCUS_SHARE_ORIGINS` (the page reads
+  `/api/info` and images across origins), and route
+  `ws.tiny.docs.plus/api/*` to Hocus.
+
+### Desktop: Version History… in the File and ⋯ menus
+
+#### Added
+
+- **File › Version History…** (macOS; "Version history…" on Windows and
+  Linux), enabled while a document is open, and **⋯ › Version
+  History…** in the document's toolbar menu, both open the version
+  history of the document on screen (P4.8). The ⋯ entry is desktop only;
+  the web build folds it away.
+
+**Deploy:** none.
+
+### Desktop: version history and the Updated marker (P4.8)
+
+#### Added
+
+- **Version History…** in a document's row menu (desktop): the
+  document's saved versions, newest first, each with when it was saved,
+  and a read-only preview. **Save Version…** names the document as it is
+  now. **Restore This Version** first keeps the current text as an
+  automatic version, then brings the chosen one back as one forward edit
+  with Undo (the pill and ⌘Z). Only the text changes; comments and other
+  parts of the document are left alone. Not the daily snapshots, and not
+  a backup restore.
+- **Versions are P4.0's** (#276): built by the worker from the stored
+  document, never from the window's copy, with its limits (20 named, 14
+  automatic, a byte budget) and image protection. This adds the UI and
+  the `versions.*` channels over them.
+- **The Updated marker:** a dot (and "Updated" for screen readers) on a
+  document someone else changed since you last opened it, in the
+  sidebar and lists, never on the document a window shows. Every stored
+  `remote` update stamps `docs.remote_changed_at` (P4.0's format 3);
+  opening, closing or leaving the document clears it. Nothing stores
+  remote updates until Live, so it shows nowhere yet.
+- **IPC:** `versions.list`, `versions.read` and `versions.save` (no
+  `pre_wipe` from a window), in the window's library budget.
+
+**Deploy:** none (desktop only).
 
 ### P4.0 desktop sync foundations
 
@@ -458,6 +2021,758 @@ since the previous tag.
 **Deploy:** none (desktop only). Libraries move to format 3 on the next
 desktop build's first open, after the usual pre-migration copy.
 
+### Desktop: reset every document's own width
+
+#### Added
+
+- **Settings › Page (preferences §4.6, §5.8):** under Width, "3 documents
+  have their own width." with **Reset them**, which makes every document
+  follow the default width in one step; the pill says "3 documents now use
+  your default width." with Undo, and open documents change at once. The
+  reset and its Undo are Settings-window-only channels; main keeps the
+  removed widths for Undo. Reset to defaults now says that documents with
+  their own width keep it.
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
+### Desktop: a page width per document
+
+#### Added
+
+- **Desktop (preferences §4.3, §5.8):** a document can keep a page width of
+  its own. The Page popover now starts with **This document**: its Width
+  sets this document only, with "Wider than your default." (or Narrower,
+  or Full), **Use for all documents** (the default becomes it) and
+  **Reset**. View › Page Width, ⋯ › View › Page width and the palette's
+  Page width set this document too; the palette adds Default page width.
+  The width lives in the library's `doc_view` table, written through a new
+  guarded IPC channel (`view.setWidth`, only by the window that holds the
+  document) and read before the editor mounts, so the page never jumps and
+  the width survives a relaunch. Choosing the default's width removes the
+  override. The web is unchanged: the sandbox keeps one app-wide width.
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
+### Palette: every page and view preference
+
+#### Added
+
+- **Palette (preferences §4.5):** Alt+/ now reaches every page and view
+  preference: Page settings, Appearance, Larger text, Smaller text and
+  Reset text size, Page style, Page width, Font, Spacing, Letter spacing,
+  Reading mode, Check spelling while typing, Smart quotes and dashes,
+  Remember my place, Increase contrast and Reduce motion (web) and the
+  Settings panes (desktop). Each applies at once, changes nothing in the
+  document, and shows a check on the choice in effect. They live in a lazy
+  `lib/editor-actions/prefs-actions.ts` that reaches the prefs store
+  through `lib/prefs/prefs-api.ts`, which the page now loads on idle in
+  place of the prefs runtime, so the palette's first open stays at
+  19,762 B gz (budget 20 KB) and the editor chunk group is unchanged.
+
+**Deploy:** none.
+
+### Page fonts: Arabic-script and Hebrew fallback faces
+
+#### Added
+
+- **Page fonts (preferences §5.13, languages §5.2):** Arabic-script and
+  Hebrew text in the page now has bundled faces of its own, so it looks
+  the same on every system instead of falling to whatever the OS has.
+  Default, Sans, Mono and Legible use Vazirmatn and Noto Sans Hebrew;
+  Serif uses Noto Naskh Arabic and Noto Serif Hebrew. Only the Arabic or
+  Hebrew subset of each is bundled (46, 94, 12 and 18 KB woff2), fetched
+  only when such text renders, cached offline and shipped in the desktop
+  app; their OFL notices are on `/licenses`. Each face takes the page
+  font's baseline, so a mixed line keeps its height. Browsers still on
+  the previous look (`classic`) keep today's fonts. First load and the
+  editor chunk group are unchanged; the page-text stylesheet, which loads
+  with the editor, grows 254 B gz.
+
+### Library lists test: pinned clock for "groups by date"
+
+- **Tests:** `library-lists.spec.ts` "groups by date" pins the page's
+  clock to midday. The harness seeds a document an hour before "now", so
+  before 01:00 it fell on yesterday and the Today group never showed.
+
+**Deploy:** none.
+
+### Press kit, claims table and the Gate 5 launch checklist
+
+#### Added
+
+- **`brand/press/`** (brand design §4.8, B9): the press kit (a 100-word
+  blurb and a one-liner, name and pronunciation rules, "by docs.plus",
+  facts, the privacy sentence as written, screenshot pointers, colour and
+  type; the mark and lockups wait for B1; a press contact placeholder) and
+  **`claims.md`**, every public claim about the desktop app with the test
+  that backs it: 11 rows backed, 5 not yet (the update check as the only
+  automatic request and its payload, readable backups, sharing, the
+  diagnostics privacy test), so they are cut or tested
+  before the product pages turn on.
+- **`tests/unit/brand/claims.test.ts`**: every product feature has a claims
+  row, every test file the table names exists, every row has a status, and
+  "No account" stays true (no sign-in, log-in or account route under `app/`).
+- **The `Gate 5 launch` issue template**: §4.8's website, claims, press and
+  community checklist, and the announcement draft in the tone rules.
+
+**Deploy:** none (documents and a test).
+
+### Screenshots for the download page
+
+#### Added
+
+- **`scripts/capture-marketing.ts`** (brand design §4.7, B8) regenerates the
+  `/download` screenshots from the desktop app's test build: it runs
+  `tests/electron/marketing.spec.ts` (skipped unless `CAPTURE_MARKETING=1`,
+  so the electron job doesn't run it), which types three fictional sample
+  documents, tags them and captures at 2× in light and dark, then checks
+  every shot and prints the masters' sizes.
+- **`app/download/_media/`**: the first set, 8 PNG masters (Library and a
+  document with its outline, a folded section, Quick Open, Settings › Page;
+  77–204 KB each), `shots.ts` with each shot's alt text and the shots still
+  to come (the per-OS hero with its native frame, the first-run sheet, the
+  share dialog), and the demo video's storyboard and transcript draft. A
+  private folder: nothing is served until OB4's `/download` uses them.
+
+**Deploy:** none (no route serves these files).
+
+### Web library storage honesty: states and copy (W6), dark
+
+#### Added
+
+- **Storage states** (`lib/platform/web/library/storage-states.ts`):
+  which web library §9 state shows, with its exact copy and actions,
+  decided from plain inputs so the components only render.
+  - **Main area:** turned off, unavailable, removed by the browser (the
+    eviction marker names a library that is gone), the installed Safari
+    app's empty library, first run, or documents.
+  - **Storage card:** persistent, not persistent, refused after Keep my
+    documents, or a Safari tab, whose 7-day cap applies whatever
+    `persisted()` says. It adds "About 12 MB used.", the private-window
+    line, and "Back up to a folder" only where the browser can pick one.
+  - **Banners and dialogs:** Can't save (with its reason), Storage almost
+    full (with what is left), the reminder card ("You changed 4 documents
+    since your last backup on 2 Nov."), the backup-folder states, and the
+    Delete my library dialog with its 2-second delay.
+  - `countChangedSince`, and `deleteLibrary` in its own file
+    (`delete-library.ts`). The eviction marker is cleared first, so a
+    half-finished delete reads as a fresh start, and it is put back if
+    the delete fails. The kill-switch guard test now scans the app's
+    code: only `delete-library.ts` may delete the library database, and
+    only the §6.5 dialog may import it.
+  - Other tabs: a delete reaches them as `versionchange` with no new
+    version. They now close at once without draining into the deleted
+    library, and report `library_deleted` instead of "updated in another
+    tab". Proposed §9 copy for that state and for a delete waiting on
+    other tabs is marked for the owner.
+
+Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
+the card, banners and pages are W5/W6 components. Editor chunk +0 B.
+
+**Deploy:** none.
+
+### Web library backups: reminder rules (W7), dark
+
+#### Added
+
+- **Backup reminders** (`lib/platform/web/library/backup-reminders.ts`):
+  the web library §6.2 rules for the sidebar's "Back up your documents"
+  pill. The interval is none with a healthy backup folder, 3 days on
+  Safari, 14 days with persistent storage, else 7 days. A reminder shows
+  only once a document has changed since the last full export.
+  "Remind me in a week" snoozes it, and "Don't remind me again" is
+  offered (and honoured) only while storage is persistent or a folder
+  is connected, and never in a Safari tab. The installed Safari app is
+  exempt from the 7-day cap and follows persistence. Times from a clock
+  that ran ahead (an export or snooze in the future) never silence
+  reminders. The first-run nudge opens the storage card once, at 3
+  documents or 30 minutes of editing, claimed by one tab only. The state
+  lives in the library's `meta` store, so every tab agrees, and editing
+  time from several tabs adds up.
+
+Nothing shows it yet: the library stays off (`NEXT_PUBLIC_LIBRARY=0`), and
+the pill and card are W5/W6's. Editor chunk +0 B.
+
+**Deploy:** none.
+
+### Product copy, the download share image and desktop JSON-LD (dark)
+
+#### Added
+
+- **Product register** in `lib/site-config.ts` (brand design §3.6, B7):
+  `PRIVACY_PROMISE` (the first-run sentences, verbatim), `PRODUCT_ANSWER`,
+  `PRODUCT_FEATURES`, `PRODUCT_PLATFORMS`, `PRODUCT_OPERATING_SYSTEMS` and
+  the `/download` title, description, headline and subhead (§3.5). A unit
+  test keeps the privacy sentence verbatim and the copy free of the words
+  the tone rules forbid.
+- **`/download` share image** (`lib/og/download-og-image.tsx`, §4.6):
+  1200 × 630 on paper, the mark at 120 px, the lockup with "by docs.plus"
+  in Inter (subset WOFF files and their OFL licence in `lib/og/fonts/`,
+  because Satori can't use `next/font`), the headline and the platforms
+  line. Not served yet: OB4's `/download` wires it in one line.
+- **With `NEXT_PUBLIC_PRODUCT_PAGES=1` only:** the JSON-LD graph gains the
+  desktop app as a `SoftwareApplication` (`/download#desktop`; no ratings or
+  reviews, so no rich result is expected), and `llms.txt` gains a "for your
+  computer" section with the product answer, links and facts.
+
+**Deploy:** none. Off by default, the live site's JSON-LD and `llms.txt`
+are unchanged.
+
+### Desktop signing steps (P3.2)
+
+#### Added
+
+- **Release:** the `sign` job of `release-desktop.yml` now signs, once the
+  owner sets the credentials (`docs/operations/desktop-signing-runbook.md`).
+  - **macOS:** each app is signed inside out in a writable copy of its DMG,
+    which keeps the DMG's layout. Every signature has the hardened runtime
+    and a secure timestamp, and the app and helpers get
+    `desktop/build/entitlements.mac.plist`, which holds `allow-jit` only.
+    The DMG is then signed, notarized with an App Store Connect API key,
+    stapled and checked (`codesign --verify --deep --strict`, the Team ID,
+    and `spctl` "Notarized Developer ID"). The update zip is rebuilt from
+    the notarized app.
+  - **Windows:** the installer is signed with Azure Artifact Signing over
+    OIDC. The job fetches Microsoft's signing client before `azure/login`,
+    pinned by version and SHA-256 and checked for Microsoft's
+    Authenticode. It then signs with the runner's `signtool` and that
+    client. It installs nothing: no signing action, no PowerShell module.
+    It checks the signature is valid and timestamped, and its CN is the
+    publisher name.
+  - **Both:** `sha512` and `size` in the update manifests are rewritten for
+    re-signed files, and their stale block maps are dropped.
+  - Credentials are all or none per OS. None leaves the files unsigned and
+    labelled so; some fails the job and names what is missing.
+- **Updates:** on tag runs the build learns its signer through
+  `TINYDOCY_UPDATE_PUBLISHER_NAME` (Windows) and
+  `TINYDOCY_UPDATE_MAC_TEAM_ID` (macOS), from repository variables, for
+  the updater (P3.3). They are empty on dry runs and before enrolment.
+- **Builder:** `electron-builder.yml` gains the hardened runtime, the
+  entitlements and `notarize: false`. These are inert while
+  `identity: null`, so PR builds stay ad-hoc signed.
+- **Tests:** the secrets-job allowlist adds `azure/login` only. Workflow
+  tests cover every credential missing on its own, the step conditions,
+  the manifest rewrite, and (on macOS) an ad-hoc sign of a tiny app inside
+  a DMG.
+
+**Deploy:** none for the web app. Desktop releases stay unsigned until the
+owner sets the variables and secrets in the signing runbook's owner
+checklist.
+
+### Releases page and feed (dark)
+
+#### Added
+
+- **`/releases`** (brand design §4.4, B6): the desktop release notes from
+  `desktop/whats-new/*.md`, newest first, each with its version anchor
+  (`#1-2-0`), date, channel and a **Security** label for a release with a
+  `**Security:**` bullet, plus the format and schema line. It renders with
+  the same `ReleaseSection` as the app's Help › What's New. An Atom feed of
+  the same notes is at **`/releases/feed.xml`** (linked from the page's head
+  and text). Both are built once at build time; nothing is fetched.
+- **`NEXT_PUBLIC_PRODUCT_PAGES`**, off by default: off, `/releases` and the
+  feed answer 404 and stay out of the sitemap; on, the sitemap lists
+  `/releases` and the desktop app's Settings › About gains "All releases".
+  The web's ⋯ › Help › What's new still links to this CHANGELOG.
+
+**Deploy:** none. The pages stay dark until the owner sets
+`NEXT_PUBLIC_PRODUCT_PAGES=1` in `.env.production` (Gate 5).
+
+### Web library image store (W11), dark
+
+#### Added
+
+- **Web library images:** `IdbBlobStore` keeps images for the web library
+  in IndexedDB (`blobs` and `doc_blobs`, created empty by W2), behind the
+  same `BlobStore` port as desktop and passing the same contract suite.
+  Every put re-checks the size cap and the magic bytes, recomputes the
+  SHA-256 with Web Crypto, and stores the bytes and the provisional
+  reference in one strict transaction before the image is inserted. A
+  full browser refuses the image with "Your browser is out of space for
+  TinyDocy. Export or delete some documents, then try again." and stores
+  nothing. GC matches desktop: 30-day grace, nothing a stored snapshot or
+  update still names, batches of 100 re-checked in each transaction, at
+  most once a day across tabs (`gcIfDue`). Images render through the
+  shared object-URL cache, and every URL is revoked once its views and
+  the editor go. `createWebLibraryImages` is the editor host for the
+  library root (W4) to pass; the desktop host now shares its code
+  (`components/document-editor/store-images.ts`).
+- **Tests:** the contract on `fake-indexeddb`, quota, GC and leak cases,
+  and `image-store-idb.spec.ts`, the store on a real browser's IndexedDB
+  with a real `QuotaExceededError` from Chromium's quota override.
+
+Nothing in the web app imports it yet: the library stays off
+(`NEXT_PUBLIC_LIBRARY=0`) and the public sandbox keeps inline images.
+Editor chunk +0 B.
+
+**Deploy:** none.
+
+### Phones M20a: the slash menu on the keyboard store
+
+#### Changed
+
+- **"/" menu** (phones and tablets design §4.6, PR M20a): the menu no
+  longer adds a `visualViewport` listener of its own; it follows the
+  keyboard and rotations through the page's one measurement
+  (`lib/keyboard-inset.ts`), held once per open, without the page-wide
+  CSS variables: the store now writes `--keyboard-inset` and
+  `--visual-viewport-height` only while something styles with them, so
+  opening "/" on a desktop never restyles the page (about 80 ms per write
+  in a 1,000-heading document). Placement is unchanged.
+
+### Phones M19: writing on phone keyboards (dark)
+
+#### Added
+
+- **`NEXT_PUBLIC_PROSE_AUTOCORRECT`** (build time, `off` by default;
+  phones and tablets design §5.7, PR M19): `on` lets a phone keyboard
+  autocorrect prose and capitalise sentences, `caps` capitalises only.
+  Either way inline code and code blocks are never corrected,
+  capitalised or spellchecked. The desktop build ignores it. It stays
+  off until the M18 real-device checks (§5.8) pass. Editor chunk group
+  +11 B gz off, +61 B on (ledger raised by the 21 B over M19's line).
+
+#### Fixed
+
+- **IME composition (§5.8 audit):** a heading fold's animation end and a
+  Markdown paste whose conversion finishes mid-word no longer dispatch
+  into a phone keyboard's composition; both wait for it to end.
+
+### P2.5b direct storage port: measured, not built
+
+#### Added
+
+- **Docs:** `docs/research/2026-11-30-p2-5b-storage-port.md` measures the
+  direct renderer-to-storage port before anything was built. Electron 45
+  refuses a `MessagePortMain` in a `worker_thread`'s transfer list, so the
+  port can't reach the storage worker (D-A1). A port that main relays
+  stalls main longer than today's IPC: an 8 MiB load costs main 1.8 ms
+  that way, against 1.1 ms over IPC (median). Only a utility process takes
+  main out of the path. At the 32 MiB document cap, today's path stalls
+  main 15.1 ms median (45 ms worst) for a compaction, over S5's 8 ms
+  rule: an owner decision. T22 over today's path: typing p95 while the queue
+  drains is 0.94× idle. The probe that produced these numbers is in
+  `docs/research/spike-evidence/p2-5b/` and runs with
+  `node_modules/.bin/electron` alone. The write-up recommends closing
+  P2.5b and lists what a utility-process port would have to keep:
+  per-window authorisation, SEC-003, the library and derive budgets, the
+  guards, and teardown on reload.
+
+#### Changed
+
+- **Docs:** the offline revision's Transport paragraph and P2.5b row, and
+  architecture D-A1, record the measurement and leave the utility-process
+  choice to the owner.
+
+**Deploy:** none.
+
+### Linked from (LK4, part 2)
+
+#### Added
+
+- **Linked from (desktop):** after a document's last block, inside its
+  page card, a collapsed "Linked from 3 documents" row lists the
+  documents that link to it, including ones never opened (the derive
+  queue's rows): each section's title, "› Heading" and two lines of
+  context with the link text in bold. Activating a row opens that
+  document at the section. The list updates about a second after a link
+  changes in any window (reads at most once a second), and it is hidden
+  when nothing links here.
+- **Desktop IPC:** `index.linkedFrom` (`{ linkKey }`, 32 hex) answers
+  the rows (each with its source's title and section heading, newest
+  opened first, links from the document to itself left out), the exact
+  number of linking documents, and whether the rows stopped at the
+  2,000-row cap. The read's cost is bounded by the cap.
+- The section lives in the desktop shell and the library components, so
+  the web build and the editor chunk are unchanged.
+
+**Deploy:** none.
+
+### Local update feed and the N-1 → N update test (Q11)
+
+#### Added
+
+- **Tests:** Q11's local generic update feed,
+  `scripts/fixtures/local-update-feed.ts` (a Bun static server on
+  127.0.0.1 with release writers). electron-updater 6.8.11 with the app's
+  feed provider runs against it over HTTP on every PR: a build reads its
+  platform's channel file, a beta build is offered a stable release, Beta
+  → Stable never downgrades (with the spike's negative control), a halt
+  (`stagingPercentage: 0`) reaches nobody and the controller drops the
+  download it had (the download itself is stubbed there), and signed
+  Linux manifests are checked, including a replayed older one. The
+  `electron` spec runs the app against the same feed (automatic checks
+  off with the new test hook `TINYDOCY_UPDATE_MANUAL_ONLY`): N-1 finds N,
+  a halt and a lower version offer nothing, and choosing Beta reads the
+  beta file and still isn't offered the lower version. It also checks
+  that an unsigned Windows or macOS build only offers Download, and that
+  a redirect off the feed, a manifest naming another origin and (on
+  Linux) a badly signed manifest are refused before anything reaches
+  another host. Nothing in the
+  unit job loads the `electron` package, whose entry downloads the
+  Electron binary.
+
+**Deploy:** none.
+
+### Drafts: desktop privacy section and install help
+
+#### Added
+
+- **Docs (drafts for the owner, not published):**
+  `docs/operations/privacy-desktop-draft.md` is the proposed `/privacy`
+  summary row and `#desktop` section (local library, no telemetry, update
+  checks, what goes online and when, crash information, Report a Problem).
+  Each claim is traced to the code or to the PR that will make it true, and
+  the open items (controller, contact, retention, update host) are listed.
+  `docs/operations/desktop-install-help-draft.md` is the install help copy
+  for Gate 3 testers: Gatekeeper, SmartScreen and Defender, the `.deb` (recommended
+  on Ubuntu 24.04+) and the AppImage with `libfuse2t64`, checksums, and the
+  library folder. The live `/privacy` page is unchanged (P3.5 is owner-only).
+
+**Deploy:** none. Owner: review both drafts before Gate 3.
+
+### Desktop: Load for remote images, with the per-document consent (OF2 follow-up)
+
+#### Added
+
+- **Remote images on desktop wait for the user, then load through the
+  app.** A document that opens with remote (`http`/`https`) images shows
+  the "Remote images blocked" banner with it (UX §5.3): "This document has
+  images from the internet. Loading them tells those sites you opened
+  it." **Load Images** ("Always load images in this document") is saved
+  for that document only (`doc_view.remote_images`, never a setting), and
+  every image in it loads, now and each time it opens. Each image's
+  placeholder has **Load** (that image, until the window reloads), named
+  "Load image from example.com" for screen readers; Enter or Space on a
+  selected placeholder does the same. An image pasted later gets its
+  placeholder only, never the banner.
+- **The fetch is main's, after a check.** The CSP keeps `img-src 'self'`.
+  A loaded image draws from `app://tinydocy/_remote/<token>/<src>`. The
+  token is random, one per window and document (`remoteImages.get`),
+  never stored, and forgotten when the page reloads; a request from any
+  other window is cancelled. Main answers only while that window holds
+  the document and its consent is on, or that window loaded the image,
+  and refuses (403, logged) before any request otherwise. A stored src
+  naming the route itself never loads. The consent is per document, so an
+  image added later loads without asking.
+- **Where main fetches from:** Node `http`/`https`, never the page's
+  network stack. Single-label names and `.local`, `.internal`, `.lan`,
+  `.home.arpa`, `.localhost` are refused before resolving (trailing dot
+  dropped). Every address a name resolves to must be global (IPv4-mapped,
+  NAT64 and 6to4 checked as the IPv4 they carry), and the socket connects
+  to the checked address, so DNS rebinding has no window. Address literals
+  get the same check. Redirects are followed by hand, at most 3, each
+  re-checked. At most 2 MiB in 20 s, six fetches at once (four per
+  document, one per src), only PNG, JPEG, GIF or WebP within the pixel
+  caps, served `no-store`. Remote images ignore the system proxy.
+- **IPC:** `remoteImages.get`, `remoteImages.set` and
+  `remoteImages.allowOne`, each behind the holder check; storage ops
+  `remoteImages` and `setRemoteImages`.
+- **Tests:** `tests/electron/remote-images.spec.ts` counts every request
+  a local image server gets: none before consent (the route's 403 and the
+  CSP's `img-src` refusal included), one per image after; a redirect to a
+  refused target never reaches it; another window can't use a token. Unit
+  tests cover the address ranges, the name rules, the resolver with a
+  fake lookup, redirects and caps against local servers, the guards, the
+  route, the tokens, the fetch limits, the storage row and the gate.
+  Video and audio stay placeholders. Web build unchanged (+0 B editor
+  chunk).
+
+**Deploy:** none (desktop only; ships in the next desktop build).
+
+### Desktop update feed (P3.3)
+
+#### Added
+
+- **Desktop: updates.** TinyDocy checks for updates a minute after it
+  starts and every 4 hours, downloads them in the background and installs
+  them when you quit; it never restarts by itself. Settings › Updates has
+  "Download and install updates automatically", the channel (Stable or
+  Beta: a beta build starts on Beta, and nothing is stored until you
+  choose) and the status with Check Now, Download and Install, Restart
+  Now or, where this copy can't update itself, Download. TinyDocy ›
+  Check for Updates… (Help on Windows and Linux) and Restart to Update…
+  sit in the menu, and the window in front shows a "ready" pill once per
+  launch. It also says when the Intel build runs on an Apple silicon Mac
+  or the x64 build on Windows on Arm.
+- **Feed:** electron-updater 6.8.11 with a generic feed on the owner's
+  host (`TINYDOCY_UPDATE_FEED_URL`, default
+  `https://updates.tiny.docs.plus/desktop/`), never GitHub: GitHub hosts
+  are refused at build and run time, and the updater's network session is
+  confined to the feed's origin, redirects included. A dev run, and a test
+  build without a test feed, never checks. `allowDowngrade = false` is set
+  after the channel setter before every check. electron-updater's
+  `x-user-staging-id` header is dropped.
+- **Signed builds only:** Windows installs updates in-app only from a
+  build made with `TINYDOCY_UPDATE_PUBLISHER_NAME` (the signing
+  certificate's full subject DN), and requires every downloaded
+  installer's Authenticode signature to match it; macOS only from a build
+  made with `TINYDOCY_UPDATE_MAC_TEAM_ID`. The signing release job sets
+  both. Unsigned builds, every Gate 2 build included, offer Download
+  update. When a check keeps failing (an expired Linux signature, a wrong
+  clock), Settings › Updates also offers the website's download, with a
+  hint to check the computer's clock when that is the likely cause.
+- **Linux:** an AppImage built with `TINYDOCY_UPDATE_PUBLIC_KEY` installs
+  only manifests whose Ed25519 envelope (channel file, feed URL, version,
+  issue time, expiry, SHA-512) checks out and is not expired. It refuses
+  one older than the newest it accepted (or a different one with the
+  same time), and one issued before the build itself. Signatures last 30
+  days by default (90 at most), so the owner re-signs at least monthly.
+  A `.deb`, or a build without the key, offers Download update. Channel
+  files are read with a size cap enforced while streaming, and verified
+  on the exact bytes received.
+- **Operator tool and runbook:** `bun scripts/update-feed.ts`
+  (`keygen`, `sign`, `stage <percent>`, `verify`) and
+  [the update feed runbook](docs/operations/desktop-update-feed.md):
+  feed host, cache headers, signing key, staged rollout and the halt
+  (`stagingPercentage: 0`; electron-updater 6.8.11 has no manual-check
+  bypass). macOS builds now also make the `zip` the updater installs.
+
+**Deploy:** none for the web app. Before the first release that uses it,
+the owner provisions the feed host's DNS and TLS and generates the Linux
+signing key (runbook "Owner actions").
+
+### Desktop: Report a Problem and What's New
+
+#### Added
+
+- **Desktop:** Help › Report a Problem… emails us from your mail app, with
+  no account needed; GitHub is there too if you have an account. Nothing
+  from your documents is ever included.
+- **Desktop:** Help › What's New shows the release notes, built into the
+  app, so it works offline. Settings › About › Release notes opens it too.
+- **Report a Problem** (plan P3.4, test and release strategy §4.5, D31): a
+  native dialog in main with Email (the default) and GitHub. Email opens a
+  `mailto:` to the feedback alias with the subject `TinyDocy <version>
+  problem`, a short form and the app and OS versions; GitHub opens the
+  `desktop-bug` form with the version filled in. The alias is set at build
+  time (`TINYDOCY_FEEDBACK_EMAIL`, a plain address or the build fails);
+  until the owner creates it the dialog offers GitHub only. No IPC.
+- **What's New** (§5.4, Q14 with OB3's page): `desktop/whats-new/<version>.md`
+  in a small format (`lib/whats-new/notes.ts`, also for the web's future
+  `/releases`), `scripts/desktop-release-notes.ts` to draft a release's file
+  from these `Desktop:` bullets (and `--check`), and a desktop-only
+  `/whats-new` page built from the files. Help › What's New opens it in one
+  window with no preload, which loads no other app page; links in it open
+  in the browser. About › Release notes reaches it over one new guarded,
+  Settings-only, rate-limited channel, `app.whatsNew`. The after-update pill
+  waits for P3.3's release manifest.
+
+**Deploy:** none (desktop only; the web build is unchanged). Owner: set
+`TINYDOCY_FEEDBACK_EMAIL` for desktop release builds once the alias exists.
+
+### Link card for document links (LK4, part 1)
+
+#### Added
+
+- **Link card:** document links get the approved link card
+  (search-linking §4.5a) as both their hover card and their preview
+  dialog: the state icon, the current title (with "› Heading" for a
+  heading link), "In Trash · folder path · Edited 12 Nov", a two-line
+  snippet, and Open, Copy Link and ⋯ (Open in New Tab, Restore, Use
+  Current Title, Remove Link). Hover opens it in reading mode and
+  read-only documents, and with ⌘ (Ctrl) held while editing; Mod-K is the
+  keyboard path. Details come from the local index (no network request);
+  the raw link and its key never show. Web links keep the package's
+  popovers and get no hover card.
+- The card and its CSS (`lib/links/link-card.css`, with the extension's
+  `hovercard.css`) live in the link host's chunk. No production host
+  passes a link host yet (LK2 wires it), so nothing changes on the live
+  site; the editor chunk group is unchanged.
+
+**Deploy:** none.
+
+### Quit during a daily copy stays inside the 2 s budget on Windows (#223)
+
+#### Fixed
+
+- **Desktop:** quitting while the daily copy runs no longer waits on a
+  copy thread stuck in one native SQLite call (a slow write on a loaded
+  Windows disk, `integrity_check`, the `COMMIT` fsync). After 400 ms
+  without an answer the storage worker terminates the thread and closes
+  the library anyway (the copy only reads it, and the quit checkpoint
+  never waits for readers), replies, and deletes the partial copy once
+  the thread lets go of it (until 1.3 s after the stop, or main's own
+  deadline if sooner; the next open sweeps anything left). Main counts that reply as a clean close and no
+  longer waits past the 2 s budget for the worker's exit, and the wait
+  for a worker still opening comes out of the same budget. The copy now
+  yields between every step of its verify tail and writes batches of
+  1 MiB instead of 4 MiB, and soak `T4-copy` names the copy step any
+  terminated stop was stuck in.
+
+### Desktop release checksums and the web release record (B3)
+
+#### Added
+
+- **Release:** the desktop release job writes `SHA256SUMS` (SHA-256 hex,
+  `sha256sum` format) next to the installers and checks it, failing on an
+  empty folder, a subdirectory or a symbolic link, and the
+  provenance and SBOM attestations now cover exactly the files it lists.
+  People can compare the sums with `shasum -a 256`; electron-updater's
+  `latest*.yml` only carries base64 SHA-512.
+- **Release:** `scripts/desktop-web-release.ts` turns a downloaded release
+  folder into `lib/desktop-release.json`, the download page's record (brand
+  spec §4.2). It lists only the installers (DMG, NSIS, deb, AppImage) with
+  their sizes, sums and feed URLs. Each name must be exactly the version's
+  electron-builder name (a stable `1.0.0` never takes `1.0.0-beta.1`
+  files), all five installers must be present unless `--allow-partial` is
+  passed, and it refuses a checksum mismatch, a missing file, a symbolic
+  link, CRLF sums, an impossible date, a dry run or an internal build. It
+  keeps the hand-edited `notice` and `requirements` after checking their
+  shape. The types live in
+  `lib/desktop-release.ts`, which nothing in the web build imports yet.
+
+**Deploy:** none.
+
+### Markdown paste cost: room for long specs
+
+#### Changed
+
+- **Markdown paste:** the cost estimate charges a delimiter that doesn't
+  pair (`` ` ``, `<`, `[`, `|`, `@` …) the rest of its run, which is what
+  marked scans from it, instead of the whole run. Emphasis, strike and
+  highlight delimiters (`*`, `_`, `~`, `=`) keep the whole-run charge,
+  because a matched pair re-lexes what it holds. Long paragraphs and table
+  cells full of `code`, links and HTML no longer count as an attack: the
+  architecture spec's first 64 KiB drops from 98% of
+  `MARKDOWN_PASTE_MAX_COST` to 68%, and no spec is above that. The cap is
+  unchanged, and nested emphasis pairs are admitted at the same size as
+  before (18 ms in Chromium).
+- **Tests:** the spec paste test names the file, its cost and its share
+  of the cap when a spec outgrows it, and five adversarial shapes, each
+  one run under 8,000 characters searched up to just under the cap, are
+  admitted and timed (nested pairs in the wrong order among them).
+
+### Desktop release workflow (P3.1)
+
+#### Added
+
+- **CI:** `.github/workflows/release-desktop.yml` builds the desktop
+  installers for a `desktop-vX.Y.Z[-beta.N|-internal.N]` tag on `main`.
+  The renderer is exported once on Linux with a SHA-256 manifest that each
+  package leg (macOS arm64 and x64 DMGs, Windows NSIS, Linux deb and
+  AppImage) checks before staging; the tag names the app version. Builds
+  run with no secrets. A signing job in the `desktop-release` environment
+  (owner approval) installs and checks out nothing; until signing lands
+  (P3.2) it passes the files on and the run says "unsigned", and it fails
+  closed if credentials are set before the signing steps exist. Tag runs
+  attest build provenance and the SBOM (`actions/attest-build-provenance`,
+  `actions/attest-sbom`). A manual run is a dry run: version
+  `0.0.0-dryrun.<run>`, unsigned, no environment, no attestations.
+- **Supply chain:** `scripts/desktop-sbom.ts` writes a CycloneDX 1.6 SBOM
+  from `bun.lock` (the production dependency closure plus the Electron
+  runtime, with `bun patch` files noted); `scripts/sha256-manifest.ts`
+  writes and checks `sha256sum`-format folder manifests.
+- **Tests:** a job that uses secrets must name an environment and install
+  nothing (`workflow-permissions.test.ts`), and
+  `release-desktop-workflow.test.ts` pins that `desktop-v*` tags never
+  start the web release and `v*` tags never start the desktop release.
+
+- **Supply chain:** the release workflow installs Bun without the Actions
+  cache, compares the renderer manifest with a hash passed between jobs
+  (not one inside the same artifact), downloads each artifact by name, and
+  checks the tag against the SHA of `refs/heads/main`. No workflow may put a
+  secret in its top-level `env` or `defaults`, which every job (including
+  the ones that install) inherits. The secrets rule is
+  an allowlist: a job with secrets or an environment may use only
+  `actions/download-artifact` and `actions/upload-artifact`, no container
+  or service containers, and none of a list of shell installs (Bun,
+  Node, pip, system package managers, `dotnet tool`, `nuget`,
+  `Install-Module`, piped `curl | sh`). `secrets['X']` and
+  `toJSON(secrets)` count as using secrets.
+
+**Deploy:** none for the web app. Tag releases are unsigned until P3.2.
+Before the first desktop tag, the owner creates:
+- the `desktop-release` environment, with the owner as required reviewer
+  and deployment branches and tags set to "Selected" with only the tag rule
+  `desktop-v*`;
+- a tag ruleset that lets only the owner create, update or delete
+  `desktop-v*` tags.
+
+Anything that verifies a release's attestations (the feed publish in P3.3,
+the release runbook) must pin `--signer-workflow
+docs-plus/editor/.github/workflows/release-desktop.yml`, `--source-ref
+refs/tags/desktop-v<version>` and `--source-digest <the tag's commit>`, and
+pass `--deny-self-hosted-runners`, because a branch copy of the workflow can
+also mint attestations. Attestation runs in its own job, on tag runs only,
+so a dry run never holds an id-token.
+
+### Desktop release and beta runbooks, SECURITY.md and issue templates
+
+#### Added
+
+- **Docs:** `docs/operations/desktop-release-runbook.md` (versions and
+  tags, the weekly beta train, the release steps, staged rollout, halt,
+  roll-forward rollback, hotfixes, `format_version` in two steps, security
+  releases within 7 days with the documented `minimumReleaseAge` override
+  for Electron, Windows Defender false-positive submission, key compromise,
+  renewals with named owners, crash triage) and
+  `docs/operations/desktop-beta-program.md` (testers, onboarding email,
+  weekly focus tasks and check-in, feedback without accounts, severity and
+  the 2-working-day reply for data loss, the D0 bar and the exit to Gate 5).
+  The schema rollout runbook gains a "Desktop builds" section: server floors
+  follow the oldest supported desktop build.
+- **`SECURITY.md`:** private reporting through GitHub or email (the email
+  contact is a marked placeholder until the owner fills it in), response
+  times, scope (the public sandbox is public by design) and testing rules.
+- **Issue templates:** the `desktop-bug` form (version, OS, steps, "is a
+  document missing or wrong?", optional diagnostics, and "Don't paste
+  document text") and the `desktop-release` checklist, plus links to the
+  security policy and account-free feedback.
+- **Tests:** `tests/unit/ci/release-hygiene.test.ts` keeps every
+  `bunfig.toml` at the 3-day `minimumReleaseAge` and refuses a per-package
+  exception without an advisory id and an expiry date, and pins the
+  templates' field ids and release gates.
+
+**Deploy:** none. Owner, before Gate 3: create the feedback alias and the
+labels `desktop`, `beta-feedback` and `desktop-release`, enable private
+vulnerability reporting, and fill in the `SECURITY.md` contact and the
+runbook's names and renewal dates.
+
+### Windows-built desktop renderer: segment prefetches answer (#103)
+
+#### Fixed
+
+- **Desktop build:** Next 16.4's static export on Windows writes
+  segment-prefetch payloads as `out/about/__next.about/__PAGE__.txt`
+  where macOS and Linux write `out/about/__next.about.__PAGE__.txt`, the
+  name the client requests (upstream vercel/next.js#85374).
+  `bun run build:desktop` now moves every file under a `__next.<x>/`
+  directory to the dotted name in its parent before checking the export,
+  so a renderer exported on Windows prefetches instead of 404ing. Only
+  plain files move, each within its own folder; a symlink or a name
+  already taken by different bytes fails the build. The protocol handler
+  still serves files only under their exported names, releases still
+  export once on Linux, and nothing changes on macOS or Linux.
+
+### Right-to-left headings: the drag grip on the start side
+
+#### Fixed
+
+- **Editor:** the heading drag grip now sits on the start side of each
+  heading: on the right of a right-to-left heading (a `dir="auto"`
+  heading with Persian text included), on the left as before otherwise.
+  The fold widget's page-wide margins are logical. Editor chunk group
+  +6 B gz (ledger line recorded). Screenshots in
+  `docs/design/fix-rtl-heading-gutters/`.
+
+**Deploy:** none.
+
+### Smart quotes by script: « » in Arabic-script text
+
+#### Added
+
+- **Editor:** with smart quotes on, a `"` typed in Arabic-script text
+  (Persian, Arabic, Urdu) becomes « or », following the block's first
+  letter (languages design §6.5). An empty line takes the script of the
+  text before it, so a Persian line can open with «, and a closing mark
+  matches the open one before it, so «Next.js» pairs up. Hebrew and Latin
+  text keep “ ”, single quotes are unchanged in every script, and English
+  typing is unchanged except after a typed « (`<<`), which now closes
+  with ». Editor chunk group +218 B gz (ledger line recorded).
+
+**Deploy:** none.
+
 ### Tiptap 3.35.1, with the patches carried over
 
 #### Changed
@@ -484,6 +2799,7 @@ desktop build's first open, after the usual pre-migration copy.
   share one version.
 
 **Deploy:** none (dependencies install from the lockfile as usual).
+
 ### Markdown paste: the replay's slice in a named helper
 
 - **Refactor:** the replayed paste's slice (the worker's, or a main-thread
@@ -497,6 +2813,7 @@ desktop build's first open, after the usual pre-migration copy.
   (`EDITOR_CHUNK_LEDGER_BYTES` 5,117 → 5,120 B).
 
 **Deploy:** none.
+
 ### Docs: Phase 2 status after v0.3.0
 
 Documentation only; no app or server change.
@@ -1054,7 +3371,6 @@ without it, over `integrate/wave-1-batch` at bcaf3d6).
 - **Desktop:** IPC `app.menuState` and `app.popupMenu` (calls), and
   `app.menuIntent` and `app.windowState` (events), each with its guard.
 
-
 ### Desktop: import, daily snapshots and Show in Finder (P2.8b)
 
 The packaged app can bring files into the library, look at a document's
@@ -1218,6 +3534,7 @@ links and their caps (#70) work as before. The editor chunk group shrinks
 - **Tests:** `heading-extensions-boundary.test.ts` fails on any import
   that leaves the heading folders or `extensions/shared` (an `@/` alias, an
   app module or an undeclared package).
+
 ### CI: nightly starts again, the docs.plus update gets its desktop check
 
 - **Fixed:** Nightly failed with `startup_failure` on every run since
@@ -1240,6 +3557,7 @@ links and their caps (#70) work as before. The editor chunk group shrinks
   `.claude/agent-memory/`.
 
 **Deploy:** none.
+
 ### Docs: plans and specs brought in line with `main` after batches #139–#190
 
 Documentation only; no app or server change.
@@ -1270,6 +3588,7 @@ Documentation only; no app or server change.
 - **Docs:** `AGENTS.md` records that the merge queue is on, the three
   required checks (`Desktop shell (gate)` included), `blob-store.ts` among
   the port files, and shard timings smoothed with the previous timings.
+
 ### Links between documents LK4a: the headless derive and the derive queue
 
 Linked from, headings, title and snippet for documents no editor has open
@@ -1336,6 +3655,7 @@ start come next. Editor chunk group unchanged.
   the queue running in Electron.
 
 **Deploy:** none.
+
 ### Sharing: the HKDF label registry (seam S1c)
 
 - **Sharing:** `lib/crypto/labels.ts` lists every key-derivation label
@@ -1349,6 +3669,7 @@ start come next. Editor chunk group unchanged.
   versioned and never reused; a seam audit fails if a label appears
   anywhere outside the registry. The share test helper now reads its
   labels from the registry.
+
 ### Desktop: share deep links keep their server (seam S5b)
 
 - **Sharing:** `lib/sharing/deep-link.ts` reads and writes
@@ -1379,6 +3700,7 @@ start come next. Editor chunk group unchanged.
   agreement with the server's base64url decoder, unknown keys with
   percent-laden values in any order, truncation and one-character
   mutations never opening a link).
+
 ### Desktop quit: a regression test for #106 with a 500-heading document
 
 Spike S5 saw Electron never exit after typing into a 500-heading document
@@ -1393,6 +3715,7 @@ ignored unload veto already fix it; this pins it on all three OSes.
 - **Tests:** the `electron` specs read the Hocus port from `E2E_HOCUS_PORT`
   (default 1234), so a renderer exported for another port can be tested
   beside other local servers.
+
 ### Desktop: Linux spellcheck, offline with a bundled dictionary
 
 Linux spellcheck was off because Chromium downloads its Hunspell dictionary
@@ -1420,6 +3743,7 @@ from Google at startup (#100). It is now on, with no network.
   OS. The offline net-log spec proves it while spellcheck is on. Unit tests
   cover the copy (once, atomic, a truncated copy replaced) and the build
   check.
+
 ### Page controls P2.9c-2: the Page popover and ⋯ › Page width
 
 The page engine (P2.9c-1) gets its on-screen controls on the web
@@ -1464,6 +3788,7 @@ from ⋯, or 10,856 B of JS from the phone's Aa sheet, which doesn't share
 - **Prefs:** `startPrefsRuntime()` starts once per page, so a control
   used before the idle load starts the runtime itself. The store gains
   `clearPage()`, which is the Undo for leaving the previous look.
+
 ### Desktop: embeds and remote images wait for a click (OF2)
 
 Opening a document on desktop no longer reaches the network by itself
@@ -1530,6 +3855,7 @@ measurement ID would ask for consent and then load gtag.js
 - **Tests:** `tests/unit/lib/analytics.test.ts` sets the GA ID through env
   and a fresh import instead of `mock.module`, whose mock outlived the file
   and leaked the ID into later files.
+
 ### Desktop: the library in the packaged app
 
 The packaged app opens on the SQLite library instead of one default
@@ -1838,6 +4164,7 @@ that noise, so a shard could carry 16% more than planned.
   pins that the publish step reads the timings the run packed by.
 
 **Deploy:** none.
+
 ### CI: four shards, two perf jobs and parallel unit tests
 
 The suite has grown to 627 browser tests (about 3,500 s), so three packed
@@ -1886,6 +4213,7 @@ The condition on D-A6's amendment (derived rows commit at
   and points to the test.
 
 **Deploy:** none.
+
 ### Desktop P2.6f: repair and rebuild the library
 
 Repair and rebuild for the format-2 library (offline data-model revision
@@ -1938,8 +4266,6 @@ idempotent: a second run changes nothing.
     than 4, and that a malformed file made open throw instead of opening
     read-only as `corrupt`. P2.6d fixes both, and the folder case runs here
     as an ordinary test.
-
-
 
 ### P2.12 part 2: plain-text Markdown pastes as formatting
 
@@ -2306,6 +4632,7 @@ desktop release (N2).
   the always-denied `window.open`, and the release fuses pinned in
   `electron-builder.yml` (SEC-001). `codesign --verify` on the installed
   Mac app is now a hard check.
+
 ### CI: draft pull requests run the checks job only
 
 About a dozen agent sessions keep draft pull requests open, and each CI run
@@ -6137,6 +8464,7 @@ it restarts, so pulling without building puts the server half live first.
 - **Focus no longer drops to the page** when a toolbar control disappears.
 - **Undo no longer wipes a new document:** the empty-document seed is kept
   out of the undo history.
+
 ### Security
 - **Top-level content can no longer lock a document:** content other than an
   element directly in a document's editor fragment made y-tiptap throw before
@@ -6162,7 +8490,6 @@ it restarts, so pulling without building puts the server half live first.
 4. Leave `HOCUS_MIN_CLIENT_SCHEMA` unset. Read the `client_schema` counts.
 5. From now on, never roll back below this release, and never lower the gate
    once raised (see the runbook). `NEXT_PUBLIC_BUILD_ID` is optional.
-
 ## 2026-11-11 · #23 Unit tests on bun test, advisory gate in CI
 
 ### Changed

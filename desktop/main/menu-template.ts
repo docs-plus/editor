@@ -19,6 +19,8 @@
  */
 import type { MenuItemConstructorOptions } from "electron";
 
+import { type AppKeyId, menuAccelerator } from "@/lib/app-keymap";
+
 import {
   MENU_PAGE_FONTS,
   MENU_PAGE_WIDTHS,
@@ -38,14 +40,25 @@ export type MenuDeps = {
   send: (intent: MenuIntent) => void;
   /** Opens a window on Recent (UX §2.6: never an "Untitled" document). */
   newWindow: () => void;
-  /** Opens TinyDocy's help or issue page in the system browser. */
-  openHelp: (page: "help" | "report") => void;
+  /** Opens TinyDocy's help page in the system browser. */
+  openHelp: () => void;
+  /** Help › What's New: the bundled release notes (P3.4). */
+  openWhatsNew: () => void;
+  /** Help › Report a Problem…: the email-or-GitHub dialog (P3.4). */
+  reportProblem: () => void;
   /** Windows and Linux "About TinyDocy" (macOS uses the role). */
   showAbout: () => void;
   /** Opens Settings (P2.9b), or brings it forward. */
   openSettings: () => void;
+  /** Check for Updates… (P3.3): Settings › Updates, and a check. */
+  checkForUpdates: () => void;
+  /** Restart to Update… (P3.3, UX §5.7), shown once an update is ready. */
+  restartToUpdate: () => void;
+  updateReady: boolean;
   /** Live sharing is on in this build (P4.5): File › Open Link… shows. */
   sharing?: boolean;
+  /** File › Export All… (UX §5.4): main's picker over the focused window. */
+  exportAll?: () => void;
 };
 
 const WIDTH_LABELS: Record<MenuPageWidth, string> = {
@@ -80,8 +93,8 @@ export function buildMenuTemplate(
     click: () => send(intent),
     ...extra,
   });
-  /** The key shown on every OS, or on macOS only (AltGr elsewhere). */
-  const macOnly = (accelerator: string) => (mac ? { accelerator } : {});
+  /** The key from the app keymap (`lib/app-keymap.ts`), if this OS has one. */
+  const key = (id: AppKeyId) => menuAccelerator(id, mac);
   const hasDoc = state.hasDoc === true;
   const size = state.textSize;
   const atMax =
@@ -98,14 +111,33 @@ export function buildMenuTemplate(
   const settings: MenuItemConstructorOptions = {
     label: "Settings…",
     id: "settings.open",
-    accelerator: "CmdOrCtrl+,",
+    ...key("settings.open"),
     click: () => deps.openSettings(),
   };
+
+  // P3.3 (UX §2.4, §5.7): the app menu on macOS, Help elsewhere.
+  const updateItems: MenuItemConstructorOptions[] = [
+    {
+      label: mac ? "Check for Updates…" : "Check for updates…",
+      id: "update.check",
+      click: () => deps.checkForUpdates(),
+    },
+    ...(deps.updateReady
+      ? [
+          {
+            label: mac ? "Restart to Update…" : "Restart to update…",
+            id: "update.restart",
+            click: () => deps.restartToUpdate(),
+          },
+        ]
+      : []),
+  ];
 
   const appMenu: MenuItemConstructorOptions = {
     role: "appMenu",
     submenu: [
       { role: "about" },
+      ...updateItems,
       separator,
       settings,
       separator,
@@ -125,32 +157,51 @@ export function buildMenuTemplate(
       // The page binds ⌘N and ⌘O (`desktop-shell.tsx`), so the menu only
       // shows them: one key press never runs twice.
       item("New Document", "doc.new", {
-        accelerator: "CmdOrCtrl+N",
+        ...key("doc.new"),
         registerAccelerator: false,
       }),
       {
         label: "New Window",
         id: "window.new",
         click: () => deps.newWindow(),
-        ...macOnly("Alt+Cmd+N"),
+        ...key("window.new"),
       },
       separator,
       item("Quick Open…", "quickOpen", {
-        accelerator: "CmdOrCtrl+O",
+        ...key("quickOpen"),
         registerAccelerator: false,
       }),
+      // Templates (TM1; onboarding design §3.4): no shortcut (⌘⇧N is New
+      // Folder). The picker lists the starters and recent ones.
+      item(mac ? "New from Template…" : "New from template…", "template.new"),
+      item(mac ? "Manage Templates…" : "Manage templates…", "template.manage"),
+      separator,
       item("Import…", "import", {
-        ...macOnly("Alt+Cmd+O"),
+        ...key("import"),
         enabled: state.canImport === true,
       }),
       ...(deps.sharing ? [item("Open Link…", "openLink")] : []),
+      ...(deps.exportAll
+        ? [
+            {
+              label: mac ? "Export All…" : "Export all…",
+              id: "export.all",
+              click: () => deps.exportAll?.(),
+            },
+          ]
+        : []),
+      separator,
+      // P4.8: the document on screen's versions.
+      item(mac ? "Version History…" : "Version history…", "doc.versions", {
+        enabled: hasDoc,
+      }),
       separator,
       // One document per window until tabs arrive, so ⌘W closes the
       // window (UX §2.6: ⌘W on the last tab closes the window).
       {
         label: mac ? "Close Window" : "Close window",
         role: "close",
-        accelerator: "CmdOrCtrl+W",
+        ...key("window.close"),
       },
       ...(mac
         ? []
@@ -210,7 +261,7 @@ export function buildMenuTemplate(
     label: mac ? "Text Size" : "Text size",
     submenu: [
       item(mac ? "Larger Text" : "Larger text", "text.larger", {
-        accelerator: "CmdOrCtrl+=",
+        ...key("text.larger"),
         enabled: !atMax,
       }),
       // ⌘+ (Shift+= on US layouts, the numpad +) as a hidden twin, so
@@ -223,11 +274,11 @@ export function buildMenuTemplate(
         enabled: !atMax,
       }),
       item(mac ? "Smaller Text" : "Smaller text", "text.smaller", {
-        accelerator: "CmdOrCtrl+-",
+        ...key("text.smaller"),
         enabled: !atMin,
       }),
       item(mac ? "Actual Size" : "Actual size", "text.reset", {
-        accelerator: "CmdOrCtrl+0",
+        ...key("text.reset"),
       }),
     ],
   };
@@ -255,7 +306,7 @@ export function buildMenuTemplate(
             : "Hide sidebar",
         "sidebar.toggle",
         {
-          accelerator: mac ? "Ctrl+Cmd+S" : "Ctrl+Shift+D",
+          ...key("sidebar.toggle"),
           enabled: state.hasSidebar === true,
         },
       ),
@@ -283,13 +334,28 @@ export function buildMenuTemplate(
         type: "checkbox",
         checked: state.readingMode === true,
         enabled: hasDoc,
-        ...macOnly("Alt+Cmd+R"),
+        ...key("reading.toggle"),
       }),
       separator,
       {
         role: "togglefullscreen",
-        accelerator: mac ? "Ctrl+Cmd+F" : "F11",
+        ...key("fullscreen.toggle"),
       },
+    ],
+  };
+
+  // Document (OB1; UX §2.4): Reset Playground… while it is shown. Later
+  // PRs add Save as Template… here.
+  const documentMenu: MenuItemConstructorOptions = {
+    label: "Document",
+    submenu: [
+      item(mac ? "Save as Template…" : "Save as template…", "template.save", {
+        enabled: state.canSaveTemplate === true,
+      }),
+      separator,
+      item("Reset Playground…", "playground.reset", {
+        enabled: state.playground === true,
+      }),
     ],
   };
 
@@ -314,17 +380,35 @@ export function buildMenuTemplate(
       {
         label: mac ? "TinyDocy Help" : "TinyDocy help",
         id: "help.open",
-        click: () => deps.openHelp("help"),
+        click: () => deps.openHelp(),
         ...(mac ? {} : { accelerator: "F1" }),
       },
       {
+        label: mac ? "What's New" : "What's new",
+        id: "help.whatsNew",
+        click: () => deps.openWhatsNew(),
+      },
+      // ⌘/ (OB2): the page binds it by the physical key, so the menu only
+      // shows it.
+      item(
+        mac ? "Keyboard Shortcuts" : "Keyboard shortcuts",
+        "shortcuts.open",
+        {
+          ...key("shortcuts.open"),
+          registerAccelerator: false,
+        },
+      ),
+      separator,
+      {
         label: mac ? "Report a Problem…" : "Report a problem…",
         id: "help.report",
-        click: () => deps.openHelp("report"),
+        click: () => deps.reportProblem(),
       },
       ...(mac
         ? []
         : [
+            separator,
+            ...updateItems,
             separator,
             {
               label: "About TinyDocy",
@@ -340,6 +424,7 @@ export function buildMenuTemplate(
     fileMenu,
     editMenu,
     viewMenu,
+    documentMenu,
     windowMenu,
     helpMenu,
   ];

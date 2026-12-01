@@ -1,0 +1,17 @@
+{
+  "pwa.data.delete": "Delete offline copies",
+  "pwa.data.deleted": "Offline copies deleted from this browser.",
+  "pwa.data.failed": "Couldn't delete them. Clear this site's data in your browser settings.",
+  "pwa.data.off": "Offline copies are turned off on this deployment.",
+  "pwa.install.addToHome": "Add to Home Screen",
+  "pwa.install.label": "Install TinyDocy",
+  "pwa.install.share": "Share",
+  "pwa.install.tooltip": "Install TinyDocy as an app",
+  "pwa.offline.banner": "You're offline. Keep this tab open: your edits stay here and sync when you reconnect. Others won't see them until then.",
+  "pwa.offline.hide": "Hide offline message",
+  "pwa.offline.intro": "You're offline. TinyDocy opens your documents when you reconnect.",
+  "pwa.offline.retry": "Try now",
+  "pwa.offline.tabHint": "Reconnect to create or close tabs",
+  "pwa.tryAgain": "Try again",
+  "pwa.unreachable": "Can't reach the collaboration server. Check your connection and reload."
+}

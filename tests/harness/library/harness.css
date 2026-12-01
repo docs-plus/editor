@@ -172,3 +172,45 @@ body {
 .h-list {
   height: 100%;
 }
+
+/* The writer-lease page (lease.tsx). */
+.h-lease {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 24px 16px;
+}
+.h-lease h1 {
+  margin: 0;
+  font-size: 18px;
+}
+.h-lease textarea {
+  min-height: 240px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+}
+.h-lease textarea[readonly] {
+  background: var(--muted);
+}
+
+/*
+ * The app maps the Hyperlink package's popover tokens to shadcn variables
+ * (`document-editor.scss`); the harness does the same, since Bun's CSS
+ * lowering of the package's `light-dark()` leaves them unset here.
+ */
+html:root {
+  --hl-bg: var(--popover);
+  --hl-fg: var(--popover-foreground);
+  --hl-muted: var(--muted-foreground);
+  --hl-border: var(--border);
+  --hl-hover: var(--accent);
+  --hl-radius: var(--radius);
+  --hl-radius-sm: calc(var(--radius) * 0.8);
+  --hl-font: var(--font-sans), system-ui, sans-serif;
+}

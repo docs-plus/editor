@@ -27,9 +27,12 @@ import "@/components/prefs/page-text-styles";
 
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { announce } from "@/lib/announce";
+import { DOC_MIGRATIONS, DOC_SCHEMA } from "@/lib/doc-migrations";
+import { createIpcDocWidthStore } from "@/lib/platform/desktop/ipc-doc-width";
 import type { DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
 import { type DocStore, isDocStoreError } from "@/lib/platform/doc-store";
+import { installDocWidthStore, refreshDocWidths } from "@/lib/prefs/doc-width";
 
 import { installAppearanceSync } from "./appearance-sync";
 import {
@@ -51,8 +54,41 @@ export function bridgeChrome(bridge: TinydocyBridge): WindowChrome {
     reportMenuState: (state) => {
       void bridge.invoke("app.menuState", state);
     },
-    openSettings: () => {
-      void bridge.invoke("settings.open", {});
+    openSettings: (pane) => {
+      void bridge.invoke("settings.open", pane ? { pane } : {});
+    },
+    onBackupHealth: (listener) => {
+      let live = true;
+      const off = bridge.on("app.backupHealthChanged", ({ health }) => {
+        if (live) listener(health);
+      });
+      void bridge.invoke("app.backupHealth", {}).then((result) => {
+        if (live && result.ok) listener(result.value);
+      });
+      return () => {
+        live = false;
+        off();
+      };
+    },
+    onBackupsPill: (listener) => bridge.on("app.backupsPill", () => listener()),
+    onExportProgress: (listener) => bridge.on("app.exportProgress", listener),
+    onNotice: (listener) => {
+      // Take what main kept now (the page may have started after the
+      // nudge), and again on each nudge.
+      const take = () => {
+        void bridge.invoke("app.takeNotice", {}).then((result) => {
+          if (result.ok && result.value)
+            listener(result.value.message, result.value.done);
+        });
+      };
+      take();
+      return bridge.on("app.notice", take);
+    },
+    cancelExport: () => {
+      void bridge.invoke("app.exportCancel", {});
+    },
+    showExport: () => {
+      void bridge.invoke("app.showExport", {});
     },
     popupMenu: (x, y) => {
       void bridge.invoke("app.popupMenu", {
@@ -188,6 +224,24 @@ export function answerRenameRequests(
     await bridge
       .invoke("doc.renamed", { requestId: request.requestId, ...answer })
       .catch(() => undefined);
+  });
+}
+
+/**
+ * An update finished downloading (P3.3, UX §5.7): main tells the window in
+ * front once per launch, and it shows the pill with [Restart Now]. Never
+ * an automatic restart. Returns the unsubscribe.
+ */
+export function showUpdateReady(bridge: TinydocyBridge): () => void {
+  return bridge.on("update.ready", ({ version }) => {
+    announce(`TinyDocy ${version} is ready. It installs when you restart.`, {
+      action: {
+        label: "Restart Now",
+        run: () => {
+          void bridge.invoke("update.restart", {}).catch(() => undefined);
+        },
+      },
+    });
   });
 }
 
@@ -332,23 +386,35 @@ async function startPackaged(
     ipcBlobs,
     refs,
     desktopImages,
+    ipcVersions,
   ] = await Promise.all([
     import("@/lib/platform/desktop/ipc-doc-store"),
     import("@/lib/platform/local-session"),
     import("@/lib/platform/desktop/library-index-rpc"),
     import("@/lib/platform/desktop/ipc-library-index"),
-    import("@/lib/platform/desktop/doc-title"),
+    import("@/lib/platform/doc-title"),
     import("@/lib/platform/desktop/ipc-files"),
     import("@/lib/platform/desktop/ipc-blob-store"),
     import("@/lib/assets/asset-recount"),
     import("./desktop-images"),
+    import("@/lib/platform/desktop/ipc-versions"),
   ]);
   const hello = await bridge.invoke("app.hello", { build: bridge.build });
   if (!hello.ok) throw new Error(hello.error.code);
+  // The Playground's row and the first run (OB1). Without an answer the
+  // window opens as before: no Playground, no welcome sheet.
+  const started = await bridge.invoke("onboarding.state", {}).catch(() => null);
+  const onboardingState = started?.ok
+    ? started.value
+    : { firstRun: false, playgroundId: null, whatsNew: null };
   // Images this window stores stay current until a stored state names them.
   const blobs = refs.withPendingRefs(ipcBlobs.createIpcBlobStore(bridge));
   const session = local.createLocalSession({
     store: ipc.createIpcDocStore(bridge),
+    // The schema this build writes and its forward steps (C8: 1 = chips),
+    // so a document this build stamped is never `doc_too_new` here.
+    schema: DOC_SCHEMA,
+    migrations: DOC_MIGRATIONS,
     describe: title.describeDoc,
     // References follow each stored state, at open and compaction (§3.4).
     onStoredState: refs.recountStoredStates(blobs),
@@ -360,6 +426,7 @@ async function startPackaged(
   });
   const renameHere = renameThroughSession(session, title.setTitleText);
   const offRename = answerRenameRequests(bridge, renameHere);
+  const offUpdateReady = showUpdateReady(bridge);
   const index = new rpc.RpcLibraryIndex({
     call: ipcLibrary.createIpcLibraryCall(bridge),
     renameTitle: renameAcrossWindows(bridge, renameHere),
@@ -379,6 +446,7 @@ async function startPackaged(
     offChanged();
     offFlush();
     offRename();
+    offUpdateReady();
     stopDerive();
     index.destroy();
   });
@@ -399,7 +467,35 @@ async function startPackaged(
         .invoke("app.showDocument", { docId: id })
         .catch(() => undefined);
     },
-    images: desktopImages.createDesktopImages(blobs),
+    images: desktopImages.createDesktopImages(
+      blobs,
+      desktopImages.createDesktopRemoteImages(bridge.invoke.bind(bridge)),
+    ),
+    backlinks: index,
+    versions: ipcVersions.createIpcVersions(bridge),
+    docHeadings: (id) => index.docHeadings(id),
+    linkPeek: (id, tocId) => index.linkPeek(id, tocId),
+    onboarding: {
+      ...onboardingState,
+      done: () => {
+        void bridge.invoke("onboarding.done", {}).catch(() => undefined);
+      },
+      whatsNewShown: () => {
+        void bridge
+          .invoke("onboarding.whatsNewShown", {})
+          .catch(() => undefined);
+      },
+      openWhatsNew: () => {
+        void bridge
+          .invoke("onboarding.openWhatsNew", {})
+          .catch(() => undefined);
+      },
+      openStorageSettings: () => {
+        void bridge
+          .invoke("settings.open", { pane: "storage" })
+          .catch(() => undefined);
+      },
+    },
     flush: () => session.flush(),
   };
 }
@@ -435,6 +531,8 @@ export function DesktopRoot() {
           await bridge.call("create", { docId });
           const session = local.createLocalSession({
             store: retryWhileReleasing(rpc.createRpcDocStore(bridge.call)),
+            schema: DOC_SCHEMA,
+            migrations: DOC_MIGRATIONS,
           });
           return { session, docId };
         })
@@ -454,11 +552,22 @@ export function DesktopRoot() {
       const unroute = installLinkRouter(bridge);
       // Appearance is main's (Settings › General); this page follows it.
       const unsync = installAppearanceSync(bridge);
+      // A document's own page width lives in `doc_view` (preferences §5.8).
+      const uninstallWidths = installDocWidthStore(
+        createIpcDocWidthStore(bridge),
+      );
+      // Settings › Page "Reset them" (or its Undo) changed them all.
+      const offWidths = bridge.on("view.widthsChanged", refreshDocWidths);
+      const unwidths = () => {
+        offWidths();
+        uninstallWidths();
+      };
       let stop = () => {};
       close = () => {
         stop();
         unroute();
         unsync();
+        unwidths();
       };
       startPackaged(bridge, (off) => {
         stop = off;

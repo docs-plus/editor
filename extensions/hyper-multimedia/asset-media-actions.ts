@@ -11,8 +11,8 @@
  * `imageActions` builds the image toolbar from the kit's defaults: these
  * two, and Alt text… (spec §7).
  *
- * It imports nothing from the editor chunk: a shared module would split the
- * editor group.
+ * It imports nothing from the editor chunk but `t-core` (the L2 sweep's one
+ * shared module): any other would split the editor group.
  */
 import type {
   MediaAction,
@@ -21,6 +21,8 @@ import type {
 } from "@docs.plus/extension-hypermultimedia";
 
 import type { parseAssetRef } from "@/lib/assets/asset-ref";
+import { isRemoteImagePath } from "@/lib/assets/remote-image";
+import { t } from "@/lib/i18n/t-core";
 
 import { type AltTextDeps, openAltTextPopover } from "./alt-text-popover";
 
@@ -48,8 +50,13 @@ const EXTENSIONS: Record<string, string> = {
 export function isOnDeviceUrl(url: string): boolean {
   if (!url.trim()) return false;
   try {
-    const { protocol, origin } = new URL(url.trim(), window.location.href);
-    return ON_DEVICE.has(protocol) || origin === window.location.origin;
+    const { protocol, origin, pathname } = new URL(
+      url.trim(),
+      window.location.href,
+    );
+    if (ON_DEVICE.has(protocol)) return true;
+    // Main's remote image route fetches off the device.
+    return origin === window.location.origin && !isRemoteImagePath(pathname);
   } catch {
     return false;
   }
@@ -159,7 +166,8 @@ export function imageActions(
   if (nodeType !== "image") return defaults;
   const altText: MediaAction = {
     id: "alt-text",
-    label: () => "Alt text…",
+    label: () => t("menus.altText.action", "Alt text…"),
+
     icon: () => ALT_TEXT_ICON,
     placement: "overflow",
     run: (ctx) => openAltTextPopover(ctx, deps),

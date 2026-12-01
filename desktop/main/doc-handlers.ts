@@ -15,6 +15,7 @@ import type { IpcResult } from "../shared/errors";
 import { type ErrorCode, fail, isErrorCode, ok } from "../shared/errors";
 import {
   type AboutInfo,
+  type BackupHealth,
   type BackupStatus,
   type CallArgs,
   type CallChannel,
@@ -36,6 +37,17 @@ import type {
   PrefsPatch,
   SettingsPane,
 } from "../shared/prefs-contract";
+import type { UpdateStatus } from "../shared/update-contract";
+import type { DocWidthRow } from "../storage/engine/doc-view";
+
+/**
+ * The widths Settings' last "Reset them" removed, for its Undo, and the
+ * window that reset them: only that window's Undo restores them, and they
+ * are dropped when that window reloads or closes (a library switch
+ * reloads every window), so an Undo never reaches a different library.
+ */
+type WidthReset = { current: { windowId: number; rows: DocWidthRow[] } | null };
+
 import type { CallMeter, StorageOp, StorageOps } from "../storage/protocol";
 import { createDeriveHandlers, type DeriveHandlers } from "./derive-handlers";
 import type { SafeFields } from "./diagnostics";
@@ -43,6 +55,8 @@ import type { FileOps } from "./file-ops";
 import { createIdentityHandlers } from "./identity-handlers";
 import { parseJoinText } from "./join-link";
 import type { OpenDocRegistry } from "./registry";
+import { isFetchableUrl } from "./remote-image-net";
+import type { RemoteImageGrants } from "./remote-image-route";
 import {
   createRenameForwarding,
   type RenameAnswer,
@@ -53,6 +67,11 @@ import {
   PROMPTED_LIBRARY_CHANNELS,
   type ShareHandlers,
 } from "./share-handlers";
+import {
+  bundledNotesVersions,
+  parseVersion,
+  whatsNewDecision,
+} from "./whats-new-pill";
 import { REFUSED, TIMED_OUT, WindowWork, type WorkMeter } from "./window-work";
 
 /**
@@ -67,6 +86,12 @@ export type StorageCall = <K extends StorageOp>(
 
 export type DocHandlerDeps = {
   registry: OpenDocRegistry;
+  /**
+   * Single remote images each window loaded (`remoteImages.allowOne`),
+   * which the `/_remote/` route reads. Absent (the dev storage host): the
+   * call is accepted and nothing serves the image.
+   */
+  remoteImages?: RemoteImageGrants;
   call: StorageCall;
   /** Brings a window forward (a document it holds was opened elsewhere). */
   focusWindow: (windowId: number) => void;
@@ -93,6 +118,11 @@ export type DocHandlerDeps = {
   /** Pops the application menu at a point in the window (`app.popupMenu`). */
   popupMenu?: (windowId: number, x: number, y: number) => void;
   /**
+   * Tells every document window that Settings reset (or put back) the
+   * documents' own widths (`view.widthsChanged`). Absent: nobody is told.
+   */
+  docWidthsChanged?: () => void;
+  /**
    * Import, export, daily copies and Show in Finder (P2.8b). Absent in
    * the dev storage host, which refuses those channels (`forbidden`).
    */
@@ -107,6 +137,22 @@ export type DocHandlerDeps = {
   appFocused?: () => boolean;
   /** The clock of the library budget (tests pass their own). */
   now?: () => number;
+  /** A pill main kept for a window (`app.takeNotice`), taken once. */
+  takeNotice?: (windowId: number) => { message: string; done: boolean } | null;
+  /** File › Export All… from a document window: Cancel and Show in Finder. */
+  windowExport?: {
+    cancel: (windowId: number) => void;
+    show: (windowId: number) => Promise<boolean>;
+  };
+  /** Show in Finder for a document's readable backup (UX §5.6). */
+  revealBackup?: (
+    windowId: number,
+    docId: string,
+  ) => Promise<"shown" | "no_file" | "failed" | "gone">;
+  /** The backups' app health (`app.backupHealth`); absent: always fine. */
+  backupHealth?: () => Promise<BackupHealth | null>;
+  /** A document's content is being written (the backup folder's next pass looks). */
+  onContentWrite?: () => void;
   /** Settings, backups and About (P2.9b). Absent: those calls fail. */
   settings?: SettingsDeps;
   /**
@@ -123,6 +169,27 @@ export type DocHandlerDeps = {
   shareHost?: string;
   /** Sharing (P4.4a). Absent: every `share.*` call is `shares_off`. */
   sharing?: { handlers: ShareHandlers; consent: ConsentBroker };
+  /** Tests (`TINYDOCY_ONBOARDING=off`): no Playground, no welcome sheet. */
+  onboardingOff?: boolean;
+  /** `app.getVersion()`, for the What's New pill (OB3). */
+  appVersion?: () => string;
+  /** Versions with bundled notes (OB3); default: what the build lists. */
+  notesVersions?: () => readonly string[];
+  /** Test builds: the one `host:port` remote images may come from anyway. */
+  exemptAuthority?: string;
+  /** The update feed (P3.3). Absent (the dev storage host): `forbidden`. */
+  updates?: UpdateDeps;
+};
+
+/** What the update calls reach in main (P3.3, `updater/`). */
+export type UpdateDeps = {
+  status: () => UpdateStatus;
+  /** Starts a check (or a download) and answers at once. */
+  check: () => void;
+  download: () => void;
+  restart: () => boolean;
+  /** Opens the download page from this window; false if it didn't. */
+  openDownloadPage: (windowId: number) => boolean;
 };
 
 /** What the Settings calls reach in main (P2.9b). */
@@ -134,6 +201,20 @@ export type SettingsDeps = {
   backupNow: () => Promise<{ started: boolean }>;
   showSnapshots: () => Promise<boolean>;
   about: () => Promise<AboutInfo>;
+  /** Opens Help › What's New, or brings it forward (P3.4). */
+  openWhatsNew: () => void;
+  /** The readable backup folder (the mirror): main's picker and Show. */
+  chooseBackupFolder: () => Promise<CallResult<"backup.chooseFolder">>;
+  showBackupFolder: () => Promise<boolean>;
+  /** Restore from backup…: main's picker, then the picked files. */
+  restoreFromBackup: () => Promise<CallResult<"backup.restore">>;
+  /** Export all…: main's folder picker, then a background export. */
+  exportAll: () => Promise<CallResult<"backup.exportAll">>;
+  exportStatus: () => CallResult<"backup.exportStatus">;
+  cancelExport: () => void;
+  showExport: () => Promise<boolean>;
+  /** Moves the brake's held files to `Deleted/` now. */
+  releaseHeldBackups: () => Promise<boolean>;
 };
 
 export type DocHandler = (
@@ -200,13 +281,18 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
    * a reply the old page was waiting for can't touch the new page's claims.
    */
   const generations = new Map<number, number>();
+  const widthReset: WidthReset = { current: null };
   const handlers = createRawHandlers(
     deps,
     greeted,
     derive,
     renames,
     generations,
+    widthReset,
   );
+  const forgetWidthReset = (windowId: number) => {
+    if (widthReset.current?.windowId === windowId) widthReset.current = null;
+  };
   return {
     handlers,
     dispatch(channel, windowId, raw) {
@@ -216,6 +302,8 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
     },
     forgetWindow(windowId) {
       greeted.delete(windowId);
+      deps.remoteImages?.forgetWindow(windowId);
+      forgetWidthReset(windowId);
       derive.forgetWindow(windowId);
       renames.forgetWindow(windowId);
       // The old page's queued library calls see the new generation when
@@ -226,6 +314,8 @@ export function createDocHandlers(deps: DocHandlerDeps): DocHandlers {
     },
     closeWindow(windowId) {
       greeted.delete(windowId);
+      deps.remoteImages?.forgetWindow(windowId);
+      forgetWidthReset(windowId);
       derive.closeWindow(windowId);
       renames.forgetWindow(windowId);
       generations.set(windowId, (generations.get(windowId) ?? 0) + 1);
@@ -239,9 +329,14 @@ function createRawHandlers(
   derive: DeriveHandlers,
   renames: ReturnType<typeof createRenameForwarding>,
   generations: Map<number, number> = new Map(),
+  widthReset: WidthReset = { current: null },
 ): Record<CallChannel, DocHandler> {
-  const { registry, call, focusWindow, files, settings, sharing } = deps;
+  const { registry, call, focusWindow, files, settings, updates, sharing } =
+    deps;
   const build = deps.build ?? IPC_BUILD;
+
+  /** The What's New pill went to a window this launch (OB3). */
+  let whatsNewHandedOut = false;
 
   const forward = async <T>(run: () => Promise<T>): Promise<IpcResult<T>> => {
     try {
@@ -396,6 +491,7 @@ function createRawHandlers(
     "doc.append": typed("doc.append", async (windowId, { docId, record }) => {
       const refused = requireHolder(docId, windowId);
       if (refused) return refused;
+      deps.onContentWrite?.();
       // `remote` is an advisory label (SEC-011): it authorises nothing.
       // Once the share is gone (stopped, left, kept as Local) a batch the
       // provider queued earlier is still the person's content: it is
@@ -512,6 +608,88 @@ function createRawHandlers(
       },
     ),
 
+    // Remote images (OF2 follow-up): the consent is a `doc_view` write
+    // behind the holder check, like the document's content.
+    "remoteImages.get": typed(
+      "remoteImages.get",
+      async (windowId, { docId }) => {
+        const refused = requireHolder(docId, windowId);
+        if (refused) return refused;
+        return forward(async () => ({
+          on: await call("remoteImages", { docId }),
+          token: deps.remoteImages?.tokenFor(windowId, docId) ?? "",
+        }));
+      },
+    ),
+
+    "remoteImages.set": typed(
+      "remoteImages.set",
+      async (windowId, { docId, on }) => {
+        const refused = requireHolder(docId, windowId);
+        if (refused) return refused;
+        return forward(() => call("setRemoteImages", { docId, on }));
+      },
+    ),
+
+    "remoteImages.allowOne": typed(
+      "remoteImages.allowOne",
+      async (windowId, { docId, src }) => {
+        const refused = requireHolder(docId, windowId);
+        if (refused) return refused;
+        if (!isFetchableUrl(src, { exemptAuthority: deps.exemptAuthority }))
+          return fail("invalid_argument");
+        deps.remoteImages?.allow(windowId, docId, src);
+        return ok(null);
+      },
+    ),
+
+    // Version history (P4.8): library work, in the window's budget. A save
+    // reads the whole stored document, like a load.
+    "versions.list": typed("versions.list", async (windowId, { docId }) =>
+      budgeted(windowId, 1, (meter) =>
+        forward(async () =>
+          // Only what the list shows: no document id or seq leaves main.
+          (await call("listVersions", { docId }, meter)).map(
+            ({ id, createdAt, kind, label, sizeBytes }) => ({
+              id,
+              createdAt,
+              kind,
+              label,
+              sizeBytes,
+            }),
+          ),
+        ),
+      ),
+    ),
+
+    "versions.read": typed("versions.read", async (windowId, { docId, id }) =>
+      budgeted(windowId, 1, (meter) =>
+        forward(() => call("readVersion", { docId, id }, meter)),
+      ),
+    ),
+
+    "versions.save": typed(
+      "versions.save",
+      async (windowId, { docId, kind, label }) =>
+        budgeted(windowId, 1, (meter) =>
+          forward(async () => ({
+            id: (
+              await call(
+                "saveVersion",
+                {
+                  docId,
+                  input:
+                    kind === "labelled"
+                      ? { kind, label: label ?? "" }
+                      : { kind: "auto" },
+                },
+                meter,
+              )
+            ).id,
+          })),
+        ),
+    ),
+
     "doc.flush": typed("doc.flush", async (windowId) =>
       budgeted(windowId, 1, (meter) => forward(() => call("flush", {}, meter))),
     ),
@@ -544,6 +722,55 @@ function createRawHandlers(
         : fail("library_unavailable"),
     ),
 
+    // Per-document view (P2.9c-2): the guard allowed only the four widths
+    // or null. A read spends the window's budget; a write is the holder's.
+    "view.get": typed("view.get", async (windowId, { docId }) =>
+      budgeted(windowId, 1, (meter) =>
+        forward(async () => ({
+          width: await call("docWidth", { docId }, meter),
+        })),
+      ),
+    ),
+
+    "view.setWidth": typed(
+      "view.setWidth",
+      async (windowId, { docId, width }) => {
+        const refused = requireHolder(docId, windowId);
+        if (refused) return refused;
+        return forward(() => call("setDocWidth", { docId, width }));
+      },
+    ),
+
+    // Settings › Page "Reset them" (preferences §5.8); the channel check
+    // keeps these to the Settings window. Undo puts back the last reset's
+    // widths, kept here, never sent by the renderer.
+    "view.widthCount": typed("view.widthCount", async () =>
+      forward(async () => ({ count: await call("docWidthCount", {}) })),
+    ),
+
+    "view.resetWidths": typed("view.resetWidths", async (windowId) =>
+      forward(async () => {
+        const rows = await call("clearDocWidths", {});
+        // A second reset (a double click) clears nothing: it must not
+        // replace the first one's Undo with an empty one.
+        if (rows.length > 0) widthReset.current = { windowId, rows };
+        deps.docWidthsChanged?.();
+        return { count: rows.length };
+      }),
+    ),
+
+    "view.undoResetWidths": typed("view.undoResetWidths", async (windowId) =>
+      forward(async () => {
+        const last = widthReset.current;
+        if (!last || last.windowId !== windowId) return { count: 0 };
+        const count = await call("restoreDocWidths", { rows: last.rows });
+        // Only after the restore landed: a failed one can be retried.
+        if (widthReset.current === last) widthReset.current = null;
+        deps.docWidthsChanged?.();
+        return { count };
+      }),
+    ),
+
     "settings.open": typed("settings.open", async (_windowId, { pane }) => {
       settings?.openSettings(pane);
       return ok(null);
@@ -569,6 +796,112 @@ function createRawHandlers(
 
     "app.about": typed("app.about", async () =>
       settings ? forward(() => settings.about()) : fail("library_unavailable"),
+    ),
+    "app.whatsNew": typed("app.whatsNew", async () => {
+      if (!settings) return fail("library_unavailable");
+      settings.openWhatsNew();
+      return ok(null);
+    }),
+
+    // The update feed (P3.3).
+    "update.status": typed("update.status", async () =>
+      updates ? ok(updates.status()) : fail("forbidden"),
+    ),
+    "update.check": typed("update.check", async () => {
+      if (!updates) return fail("forbidden");
+      updates.check();
+      return ok(updates.status());
+    }),
+    "update.download": typed("update.download", async () => {
+      if (!updates) return fail("forbidden");
+      updates.download();
+      return ok(updates.status());
+    }),
+    "update.restart": typed("update.restart", async () =>
+      updates ? ok({ restarting: updates.restart() }) : fail("forbidden"),
+    ),
+    "update.openDownloadPage": typed(
+      "update.openDownloadPage",
+      async (windowId) =>
+        updates
+          ? ok({ opened: updates.openDownloadPage(windowId) })
+          : fail("forbidden"),
+    ),
+
+    "app.backupHealth": typed("app.backupHealth", async () =>
+      forward(async () => (deps.backupHealth ? deps.backupHealth() : null)),
+    ),
+
+    "backup.revealDoc": typed(
+      "backup.revealDoc",
+      async (windowId, { docId }) =>
+        deps.revealBackup
+          ? forward(async () => ({
+              outcome: (await deps.revealBackup?.(windowId, docId)) ?? "gone",
+            }))
+          : fail("library_unavailable"),
+    ),
+
+    "app.takeNotice": typed("app.takeNotice", async (windowId) =>
+      ok(deps.takeNotice?.(windowId) ?? null),
+    ),
+
+    "app.exportCancel": typed("app.exportCancel", async (windowId) => {
+      deps.windowExport?.cancel(windowId);
+      return ok(null);
+    }),
+
+    "app.showExport": typed("app.showExport", async (windowId) =>
+      forward(async () => ({
+        opened: (await deps.windowExport?.show(windowId)) ?? false,
+      })),
+    ),
+
+    "backup.chooseFolder": typed("backup.chooseFolder", async () =>
+      settings
+        ? forward(() => settings.chooseBackupFolder())
+        : fail("library_unavailable"),
+    ),
+
+    "backup.releaseHeld": typed("backup.releaseHeld", async () =>
+      settings
+        ? forward(async () => ({
+            started: await settings.releaseHeldBackups(),
+          }))
+        : fail("library_unavailable"),
+    ),
+
+    "backup.showFolder": typed("backup.showFolder", async () =>
+      settings
+        ? forward(async () => ({ opened: await settings.showBackupFolder() }))
+        : fail("library_unavailable"),
+    ),
+
+    "backup.restore": typed("backup.restore", async () =>
+      settings
+        ? forward(() => settings.restoreFromBackup())
+        : fail("library_unavailable"),
+    ),
+
+    "backup.exportAll": typed("backup.exportAll", async () =>
+      settings
+        ? forward(() => settings.exportAll())
+        : fail("library_unavailable"),
+    ),
+
+    "backup.exportStatus": typed("backup.exportStatus", async () =>
+      settings ? ok(settings.exportStatus()) : fail("library_unavailable"),
+    ),
+
+    "backup.exportCancel": typed("backup.exportCancel", async () => {
+      settings?.cancelExport();
+      return ok(null);
+    }),
+
+    "backup.showExport": typed("backup.showExport", async () =>
+      settings
+        ? forward(async () => ({ opened: await settings.showExport() }))
+        : fail("library_unavailable"),
     ),
     "derive.next": derive["derive.next"],
     "derive.put": derive["derive.put"],
@@ -598,6 +931,47 @@ function createRawHandlers(
       if (!admitted.ok) return admitted;
       return asked.answer ?? fail("forbidden");
     }),
+
+    // Onboarding (OB1): the Playground's row and the first-run flag.
+    "onboarding.state": typed("onboarding.state", async () => {
+      if (deps.onboardingOff)
+        return ok({ firstRun: false, playgroundId: null, whatsNew: null });
+      return forward(async () => {
+        const state = await call("onboarding", { ensurePlayground: true });
+        const firstRun = !state.firstRunDone && state.playgroundId !== null;
+        const current = deps.appVersion?.() ?? "";
+        const decision = whatsNewDecision({
+          current,
+          lastSeen: state.lastSeenVersion,
+          firstRun,
+          notes: (deps.notesVersions ?? bundledNotesVersions)(),
+        });
+        if (decision.markSeen && current !== state.lastSeenVersion)
+          await call("setLastSeenVersion", { version: current }).catch(
+            () => null,
+          );
+        // One pill per launch: only the first window to ask gets it.
+        const whatsNew = whatsNewHandedOut ? null : decision.release;
+        if (whatsNew) whatsNewHandedOut = true;
+        return { firstRun, playgroundId: state.playgroundId, whatsNew };
+      });
+    }),
+
+    "onboarding.whatsNewShown": typed("onboarding.whatsNewShown", async () => {
+      const current = deps.appVersion?.() ?? "";
+      if (!parseVersion(current)) return fail("invalid_argument");
+      return forward(() => call("setLastSeenVersion", { version: current }));
+    }),
+
+    "onboarding.openWhatsNew": typed("onboarding.openWhatsNew", async () => {
+      if (!settings) return fail("library_unavailable");
+      settings.openWhatsNew();
+      return ok(null);
+    }),
+
+    "onboarding.done": typed("onboarding.done", async () =>
+      forward(() => call("setFirstRunDone", {})),
+    ),
 
     "doc.renamed": typed(
       "doc.renamed",

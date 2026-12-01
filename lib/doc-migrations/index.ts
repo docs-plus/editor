@@ -12,7 +12,7 @@
  * - **At import** (P2.8), the same functions run on `.tinydoc` and web
  *   downloads.
  *
- * The list starts empty: schema 0 is today's documents. Each entry raises
+ * Schema 0 is the documents from before the list began. Each entry raises
  * `DOC_SCHEMA` by one. A document whose schema is above `DOC_SCHEMA` was
  * written by a newer app and opens read-only (`doc_too_new`).
  */
@@ -25,7 +25,16 @@ export type DocMigration = {
   migrate(doc: Y.Doc): void;
 };
 
-export const DOC_MIGRATIONS: readonly DocMigration[] = [];
+export const DOC_MIGRATIONS: readonly DocMigration[] = [
+  {
+    // 1: documents may hold smart chips (`docChip`, search-linking §4.2a,
+    // C8). Nothing changes in the content; the stamp makes an older build,
+    // whose schema has no chip, open such a document read-only
+    // (`doc_too_new`) instead of dropping the chips it can't read.
+    to: 1,
+    migrate() {},
+  },
+];
 
 /** The schema documents written by this build are at. */
 export const DOC_SCHEMA: number = DOC_MIGRATIONS.at(-1)?.to ?? 0;

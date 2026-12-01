@@ -32,9 +32,9 @@
  */
 import * as Y from "yjs";
 
+import { collectAssetRefsInBytes } from "@/lib/assets/asset-ref";
 import { cleanText } from "@/lib/clean-text";
 
-import { refsIn } from "./assets";
 import type { SqliteDriver } from "./driver";
 import { StorageError } from "./errors";
 import { transaction } from "./sql";
@@ -180,7 +180,7 @@ export function saveVersion(
         return toInfo(newest);
     }
     const hashes = new Set<string>();
-    refsIn(state, hashes);
+    collectAssetRefsInBytes(state, hashes);
     const { lastInsertRowid } = db
       .prepare(
         `INSERT INTO versions (doc_id, kind, label, created_at, upto_seq,

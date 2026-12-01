@@ -366,6 +366,189 @@ describe("derive.put (§4.3)", () => {
     expect(library.backlinks("cd".repeat(16))).toHaveLength(1);
   });
 
+  test("backlinks carry the source title and section heading, newest opened first", () => {
+    const target = "cd".repeat(16);
+    const older = library.createDoc().id;
+    const newer = library.createDoc().id;
+    const withHeading = (text: string): DerivedRows => ({
+      ...rows(text),
+      links: [
+        {
+          ord: 0,
+          src_toc_id: "h1",
+          target_key: target,
+          target_toc_id: "",
+          text: "see",
+          context: "see the other",
+        },
+      ],
+    });
+    expect(
+      library.putDerived(older, write(older, "a"), withHeading("Older")),
+    ).toBe("ok");
+    expect(library.putDerived(newer, write(newer, "b"), rows("Newer"))).toBe(
+      "ok",
+    );
+    row("UPDATE docs SET opened_at = ? WHERE id = ?", 1, older).all();
+    row("UPDATE docs SET opened_at = ? WHERE id = ?", 2, newer).all();
+    const found = library.backlinks(target);
+    expect(found.map((r) => r.src_doc_id)).toEqual([newer, older]);
+    expect(found[1]).toMatchObject({
+      src_title: "Title",
+      src_heading: "Older",
+    });
+    // A link outside any heading's section has none.
+    expect(found[0]?.src_heading).toBeNull();
+  });
+
+  /** A raw `links` row from `src` to `key` (what a derive would write). */
+  const linkRow = (src: string, ord: number, key: string) =>
+    row(
+      `INSERT INTO links (src_doc_id, ord, src_toc_id, target_key, target_toc_id, text, context)
+       VALUES (?, ?, '', ?, '', 'see', 'see it')`,
+      src,
+      ord,
+      key,
+    ).all();
+
+  test("Linked from past the row cap: the exact count, a bounded part of the rows", () => {
+    const target = library.createDoc({ title: "Target" });
+    // 450 sources with 5 links each: 2,250 links, past the 2,000 cap.
+    const sources: string[] = [];
+    for (let i = 0; i < 450; i += 1) {
+      const { id } = library.createDoc();
+      sources.push(id);
+      for (let ord = 0; ord < 5; ord += 1) linkRow(id, ord, target.linkKey);
+    }
+    linkRow(target.id, 0, target.linkKey); // to itself: no backlink
+
+    const page = library.linkedFrom(target.linkKey);
+    expect(page.documents).toBe(450);
+    expect(page.capped).toBe(true);
+    expect(page.rows).toHaveLength(2_000);
+    expect(page.rows.some((r) => r.src_doc_id === target.id)).toBe(false);
+    // The part kept is the first 2,000 links by source and link order.
+    const kept = page.rows.map((r) => `${r.src_doc_id}:${r.ord}`).sort();
+    const first = sources
+      .flatMap((id) => [0, 1, 2, 3, 4].map((ord) => `${id}:${ord}`))
+      .sort()
+      .slice(0, 2_000);
+    expect(kept).toEqual(first);
+  });
+
+  test("Linked from orders by the last open, never-opened sources last", () => {
+    const target = library.createDoc({ title: "Target" });
+    const [never, older, newer] = [0, 1, 2].map(() => library.createDoc().id);
+    for (const id of [never, older, newer])
+      linkRow(id as string, 0, target.linkKey);
+    linkRow(target.id, 0, target.linkKey);
+    // A new document starts opened: clear that, then open two.
+    row("UPDATE docs SET opened_at = NULL").all();
+    row("UPDATE docs SET opened_at = 5 WHERE id = ?", older as string).all();
+    row("UPDATE docs SET opened_at = 9 WHERE id = ?", newer as string).all();
+    const page = library.linkedFrom(target.linkKey);
+    expect(page.rows.map((r) => r.src_doc_id)).toEqual([newer, older, never]);
+    expect(page).toMatchObject({ documents: 3, capped: false });
+  });
+
+  test("linkPeek names a closed document's heading and snippet (Q10)", () => {
+    const { id } = library.createDoc();
+    expect(library.putDerived(id, write(id, "x"), rows("Travel"))).toBe("ok");
+    expect(library.linkPeek(id, "h1")).toEqual({
+      snippet: "snippet",
+      heading: "Travel",
+    });
+    expect(library.linkPeek(id, "gone")).toEqual({
+      snippet: "snippet",
+      heading: null,
+    });
+    expect(library.linkPeek(id, null).heading).toBeNull();
+    expect(library.linkPeek("no-such-doc", "h1")).toEqual({
+      snippet: null,
+      heading: null,
+    });
+  });
+
+  test("Linked from under the cap says so", () => {
+    const target = library.createDoc({ title: "Target" });
+    const { id } = library.createDoc();
+    linkRow(id, 0, target.linkKey);
+    expect(library.linkedFrom(target.linkKey)).toMatchObject({
+      documents: 1,
+      capped: false,
+    });
+    expect(library.linkedFrom(target.linkKey).rows).toHaveLength(1);
+  });
+
+  test("docHeadings lists one live document's headings in order (LK2)", () => {
+    const { id } = library.createDoc();
+    const headings: DerivedRows["headings"] = [
+      { ord: 0, toc_id: "h-title", level: 1, text: "Title" },
+      { ord: 1, toc_id: "h-b", level: 2, text: "Budget" },
+      { ord: 2, toc_id: "h-a", level: 3, text: "Approvals" },
+    ];
+    library.putDerived(id, write(id, "x"), { ...rows(), headings });
+    expect(library.docHeadings(id)).toEqual([
+      { tocId: "h-title", level: 1, text: "Title" },
+      { tocId: "h-b", level: 2, text: "Budget" },
+      { tocId: "h-a", level: 3, text: "Approvals" },
+    ]);
+    expect(library.docHeadings("missing")).toEqual([]);
+    library.trashDoc(id);
+    expect(library.docHeadings(id)).toEqual([]);
+  });
+
+  test("docHeadings of an Untitled document starts at its first section, and templates have none", () => {
+    // A blank title has no data-toc-id, so the derive pass stores no row.
+    const { id } = library.createDoc();
+    library.putDerived(id, write(id, "x"), {
+      ...rows(),
+      headings: [{ ord: 0, toc_id: "h-intro", level: 2, text: "Intro" }],
+    });
+    expect(library.docHeadings(id)).toEqual([
+      { tocId: "h-intro", level: 2, text: "Intro" },
+    ]);
+    const template = library.createDoc({ kind: "template", title: "Weekly" });
+    library.putDerived(template.id, write(template.id, "t"), {
+      ...rows(),
+      headings: [{ ord: 0, toc_id: "h-week", level: 1, text: "Weekly" }],
+    });
+    expect(library.docHeadings(template.id)).toEqual([]);
+  });
+
+  test("a no-op migration (schema only) keeps a derived document fresh (C8)", () => {
+    const stale = (docId: string) =>
+      Number(
+        (
+          row(
+            "SELECT derived_seq IS NOT head_seq AS stale FROM docs WHERE id = ?",
+            docId,
+          ).get() as { stale: number }
+        ).stale,
+      );
+    const { id } = library.createDoc();
+    library.putDerived(id, write(id, "x"), rows());
+    expect(stale(id)).toBe(0);
+    library.append(id, "w1", {
+      origin: "migration",
+      update: Y.encodeStateAsUpdate(new Y.Doc()),
+      schemaTo: 1,
+    });
+    expect(stale(id)).toBe(0);
+    expect(row("SELECT schema FROM docs WHERE id = ?", id).get()).toEqual({
+      schema: 1,
+    });
+    // A migration that changes content still makes it stale.
+    const doc = new Y.Doc();
+    doc.getText("t").insert(0, "moved");
+    library.append(id, "w1", {
+      origin: "migration",
+      update: Y.encodeStateAsUpdate(doc),
+      schemaTo: 2,
+    });
+    expect(stale(id)).toBe(1);
+  });
+
   test("a derive from an older state is stale and writes nothing; one from the future is refused", () => {
     const { id } = library.createDoc();
     const first = write(id, "a");

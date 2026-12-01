@@ -66,6 +66,7 @@ import {
   MAX_SNIPPET_LENGTH,
   MAX_SORT_KEY_LENGTH,
   MAX_TITLE_LENGTH,
+  MAX_VERSION_LABEL,
   MAX_VIEW_COLUMN_LENGTH,
   MAX_VIEW_JSON_LENGTH,
 } from "./limits";
@@ -81,6 +82,13 @@ import {
   SETTINGS_PANES,
   ZOOM_LEVELS,
 } from "./prefs-contract";
+import {
+  UPDATE_CHANNELS,
+  UPDATE_MODES,
+  UPDATE_PHASES,
+  UPDATE_REFUSALS,
+  type UpdateStatus,
+} from "./update-contract";
 
 /** Replaced with the git SHA by `desktop/build/build.ts` (`define`). */
 declare const __TINYDOCY_IPC_BUILD__: string | undefined;
@@ -150,8 +158,9 @@ const docTag = obj({ docId: safeId, tagId: safeId });
  * they are typed on the renderer side, by `LibraryCall`.
  *
  * New rows a renderer creates carry UUIDs it minted (the port answers
- * synchronously); a renderer never picks a `kind` (templates) or a
- * `schema`. Rows it acts on may have any engine id ({@link safeId}): that
+ * synchronously); its `kind` is `doc` or `template` (TM1, onboarding
+ * design §3.2), never anything else, and it never picks a `schema`. Rows
+ * it acts on may have any engine id ({@link safeId}): that
  * is the engine's own bound, safe in SQL, file names and logs, and the
  * shared `LibraryIndex` contract's fixtures use such ids.
  *
@@ -173,6 +182,8 @@ const libraryCalls = {
       title: opt(str(MAX_TITLE_LENGTH)),
       folderId: opt(nullable(safeId)),
       sortKey: opt(str(MAX_SORT_KEY_LENGTH)),
+      // TM1: a template is a library row with `kind = 'template'`.
+      kind: opt(oneOf(["doc", "template"] as const)),
     }),
     res: null as unknown,
   },
@@ -254,6 +265,15 @@ const libraryCalls = {
   },
   "index.searchTitles": { req: query, res: null as unknown },
   "index.searchHeadings": { req: query, res: null as unknown },
+  // LK4: Linked from, the documents linking to one link key.
+  "index.linkedFrom": { req: obj({ linkKey: hex32 }), res: null as unknown },
+  // LK2: one document's headings for the ⌘K picker's heading step.
+  "index.docHeadings": { req: byId, res: null as unknown },
+  // LK4: the link card's snippet and heading for a closed document.
+  "index.linkPeek": {
+    req: obj({ id: safeId, tocId: nullable(str(MAX_DERIVED_TEXT)) }),
+    res: null as unknown,
+  },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**
@@ -290,6 +310,10 @@ export const LIBRARY_CHANNELS = {
   snippets: "index.snippets",
   searchTitles: "index.searchTitles",
   searchHeadings: "index.searchHeadings",
+  // LK4: Linked from.
+  linkedFrom: "index.linkedFrom",
+  docHeadings: "index.docHeadings",
+  linkPeek: "index.linkPeek",
   flush: "doc.flush",
 } as const satisfies Record<string, CallChannel>;
 
@@ -316,6 +340,8 @@ const menuState: Guard<MenuState> = obj({
   readingMode: opt(bool),
   spellcheck: opt(bool),
   canImport: opt(bool),
+  playground: opt(bool),
+  canSaveTemplate: opt(bool),
   pageWidth: opt(oneOf(MENU_PAGE_WIDTHS)),
   pageFont: opt(oneOf(MENU_PAGE_FONTS)),
   textSize: opt(int(1, 200)),
@@ -341,6 +367,7 @@ const prefsPatch = obj({
   appearance: opt(oneOf(APPEARANCES)),
   zoom: opt(numberIn(ZOOM_LEVELS)),
   settingsPane: opt(oneOf(SETTINGS_PANES)),
+  updates: opt(obj({ auto: opt(bool), channel: opt(oneOf(UPDATE_CHANNELS)) })),
 });
 
 export type BackupStatus = {
@@ -356,6 +383,83 @@ export type BackupStatus = {
   failed: boolean;
   /** The library opened read-only: no copy can be taken. */
   readOnly: boolean;
+} & BackupFolderStatus;
+
+/** Why the readable backup folder isn't being written (plan §5.5). */
+export type BackupProblem =
+  | "permission"
+  | "disk_full"
+  | "missing"
+  | "unsafe"
+  | "unavailable";
+
+/** A sync service that copies the backup folder (UX §5.1, informational). */
+export type BackupCloud =
+  | "icloud"
+  | "onedrive"
+  | "dropbox"
+  | "google_drive"
+  | "box"
+  | "other";
+
+/** Why a picked backup file wasn't restored. */
+export type RestoreFailure =
+  | "unsupported"
+  | "unreadable"
+  | "damaged"
+  | "too_new"
+  | "too_large";
+
+/** What Restore from backup… did (base names only, never a path). */
+export type RestoreReport = {
+  restored: number;
+  /** Already in the library: left as they are. */
+  existing: number;
+  /** Their document is in the Trash: left there (restore it from the Trash). */
+  inTrash: number;
+  failed: { name: string; reason: RestoreFailure }[];
+  /** Restored documents some of whose images couldn't be found or stored. */
+  imagesMissing: { name: string; count: number }[];
+};
+
+/** Export all… as the Settings window follows it (`backup.exportStatus`). */
+export type ExportStatus = {
+  running: boolean;
+  /** Documents written so far, of `total`. */
+  done: number;
+  total: number;
+  /** The export folder, for display only, once made. */
+  folder: string | null;
+  result: {
+    outcome: "done" | "cancelled" | "failed";
+    exported: number;
+    total: number;
+    markdownFailed: number;
+    /** Documents whose files couldn't be written (the export went on). */
+    failed: number;
+    /** Documents deleted while the export ran. */
+    skipped: number;
+    problem: BackupProblem | null;
+  } | null;
+};
+
+/** The readable backup folder (the mirror), in `backup.status`. */
+export type BackupFolderStatus = {
+  /** The backup folder, for display only (`~` for the home folder). */
+  backupFolder: string;
+  /** The service that syncs it, if one does. */
+  backupCloud: BackupCloud | null;
+  /** When the folder was last brought up to date (epoch ms), or null. */
+  lastBackup: number | null;
+  /** A pass is writing the folder now. */
+  backupRunning: boolean;
+  /** Why the last pass failed, or null. */
+  backupProblem: BackupProblem | null;
+  /**
+   * Documents gone from the library whose backup files were kept in place
+   * because too many went at once (the brake), or 0.
+   */
+  backupHeld: number;
 };
 
 export type AboutInfo = {
@@ -380,6 +484,183 @@ const settingsCalls = {
   /** Shows the daily snapshots' folder in the file manager. */
   "backup.showSnapshots": { req: obj({}), res: {} as { opened: boolean } },
   "app.about": { req: obj({}), res: {} as AboutInfo },
+  // P3.4: About › Release notes opens Help › What's New, the bundled notes.
+  "app.whatsNew": { req: obj({}), res: null },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
+ * The update feed (P3.3; UX §5.7, preferences rows 22–23). Main owns the
+ * updater and the feed URL; no call takes a URL, a version or a path.
+ * `update.check` and `update.download` answer at once and report progress
+ * through `update.changed`. `update.restart` flushes every window, then
+ * installs the downloaded update and relaunches; a document window may
+ * send it too (the "ready" pill's [Restart Now]).
+ */
+const UPDATE_VERSION_LENGTH = 64;
+
+const updateStatus: Guard<UpdateStatus> = obj({
+  mode: oneOf(UPDATE_MODES),
+  phase: oneOf(UPDATE_PHASES),
+  version: str(UPDATE_VERSION_LENGTH),
+  available: nullable(str(UPDATE_VERSION_LENGTH)),
+  percent: nullable(int(0, 100)),
+  checkedAt: nullable(int()),
+  channel: oneOf(UPDATE_CHANNELS),
+  channelChosen: bool,
+  failed: nullable(oneOf(["check", "download"] as const)),
+  refusal: nullable(oneOf(UPDATE_REFUSALS)),
+  archNote: nullable(oneOf(["rosetta", "windows-arm"] as const)),
+});
+
+const updateCalls = {
+  "update.status": { req: obj({}), res: {} as UpdateStatus },
+  "update.check": { req: obj({}), res: {} as UpdateStatus },
+  /** Downloads the offered update (when `updates.auto` is off). */
+  "update.download": { req: obj({}), res: {} as UpdateStatus },
+  "update.restart": { req: obj({}), res: {} as { restarting: boolean } },
+  /** Opens the download page in the browser (`manual` mode, the arch note). */
+  "update.openDownloadPage": { req: obj({}), res: {} as { opened: boolean } },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
+ * The page width a document may keep for itself (preferences design §5.8;
+ * `doc_view.width`'s CHECK), the same four as `lib/prefs` (a test pins
+ * them equal). `null` means it follows the app default.
+ */
+export const DOC_VIEW_WIDTHS = ["narrow", "standard", "wide", "full"] as const;
+export type DocViewWidth = (typeof DOC_VIEW_WIDTHS)[number];
+
+/**
+ * Per-document view (P2.9c-2, preferences design §5.2, §5.8): the
+ * `doc_view` row's width. A read is any window's (the shell reads it
+ * before the editor mounts and claims the document), metered by the
+ * window's budget; a write is the holder's, like `doc.append`.
+ */
+const docViewCalls = {
+  /** The document's own width, or null. */
+  "view.get": { req: docId, res: {} as { width: DocViewWidth | null } },
+  /** Sets the document's own width; `null` removes it (§5.8 "Reset"). */
+  "view.setWidth": {
+    req: obj({ docId: uuid, width: nullable(oneOf(DOC_VIEW_WIDTHS)) }),
+    res: null,
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
+ * Settings › Page's "N documents have their own width. [Reset them]"
+ * (preferences design §4.6, §5.8). The Settings window only. Main keeps
+ * the widths a reset removed, so Undo sends no rows back; after either,
+ * main tells every document window (`view.widthsChanged`).
+ */
+const docWidthSettingsCalls = {
+  "view.widthCount": { req: obj({}), res: {} as { count: number } },
+  /** Every document follows the default again; `count` were reset. */
+  "view.resetWidths": { req: obj({}), res: {} as { count: number } },
+  /** Puts back what the last reset removed; `count` were restored. */
+  "view.undoResetWidths": { req: obj({}), res: {} as { count: number } },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
+ * The readable backup folder (P2.9b follow-up; plan §3.2, UX §7 Storage).
+ * Main owns the path: the picker is main's own native dialog, and no
+ * call carries a path either way except the display path in the status.
+ */
+const backupFolderCalls = {
+  /**
+   * Main's native folder picker; the folder is checked (absolute, not a
+   * root, not the library or a folder around it) before it is kept, and a
+   * pass into it starts at once. `problem` says why a pick was refused.
+   */
+  "backup.chooseFolder": {
+    req: obj({}),
+    res: {} as { changed: boolean; problem: "library" | "root" | null },
+  },
+  /** Shows the backup folder in the file manager. */
+  "backup.showFolder": { req: obj({}), res: {} as { opened: boolean } },
+  /**
+   * Restore from backup… (UX §5.5 "Two meanings of restore"): main's
+   * native file picker, opening at the backup folder, then each picked
+   * `.tinydoc` read and checked in main, decoded in the backup thread and
+   * imported through the import guard. A document the library already
+   * has is left as it is. Never a single document's Restore This Version.
+   */
+  "backup.restore": {
+    req: obj({}),
+    res: {} as { picked: false } | ({ picked: true } & RestoreReport),
+  },
+  /**
+   * Export all… (UX §5.4): main's native folder picker, then every
+   * document into a new "TinyDocy Export 15 Nov" folder inside the pick,
+   * in the background. `started` is false when the picker was cancelled,
+   * the pick was refused (`problem`) or an export is already running.
+   */
+  "backup.exportAll": {
+    req: obj({}),
+    res: {} as { started: boolean; problem: "library" | "root" | null },
+  },
+  /** The running or last export's progress and result. */
+  "backup.exportStatus": { req: obj({}), res: {} as ExportStatus },
+  /** Stops the running export between documents; written files stay. */
+  "backup.exportCancel": { req: obj({}), res: null },
+  /** Shows the last export's folder in the file manager. */
+  "backup.showExport": { req: obj({}), res: {} as { opened: boolean } },
+  /**
+   * "Move to Deleted": the files the brake held (documents gone from the
+   * library while many went at once) move to `Deleted/` now.
+   */
+  "backup.releaseHeld": { req: obj({}), res: {} as { started: boolean } },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
+ * App health for the readable backup folder (plan §5.5 "Backups failing",
+ * UX §5.1): what a document window's sidebar footer and popover show.
+ * Null while backups are fine.
+ */
+export type BackupHealth = {
+  /** The backup folder, for display only (`~` for the home folder). */
+  folder: string;
+  /** When the folder was last brought up to date (epoch ms), or null. */
+  lastBackup: number | null;
+  problem: BackupProblem;
+};
+
+const BACKUP_PROBLEMS = [
+  "permission",
+  "disk_full",
+  "missing",
+  "unsafe",
+  "unavailable",
+] as const satisfies readonly BackupProblem[];
+
+const healthCalls = {
+  /** The backups' health now (a window asks once, then follows the event). */
+  "app.backupHealth": { req: obj({}), res: null as BackupHealth | null },
+  /**
+   * Show in Finder for a document (UX §5.6): main reveals its readable
+   * backup file, mirroring it first when it has none yet. `no_file`: there
+   * is none and backups are failing (main showed the sheet); `failed`:
+   * the folder is fine but this file couldn't be written; `gone`: no such
+   * document. Main finds the path itself; none crosses IPC.
+   */
+  "backup.revealDoc": {
+    req: obj({ docId: uuid }),
+    res: {} as { outcome: "shown" | "no_file" | "failed" | "gone" },
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
+ * File › Export All… in a document window (UX §5.4): main started it from
+ * the menu and sends `app.exportProgress` to that window, whose pill
+ * offers Cancel, then Show in Finder. No path crosses either way.
+ */
+const exportWindowCalls = {
+  /** A pill main kept for this window (see the `app.notice` event); taken once. */
+  "app.takeNotice": {
+    req: obj({}),
+    res: null as { message: string; done: boolean } | null,
+  },
+  "app.exportCancel": { req: obj({}), res: null },
+  "app.showExport": { req: obj({}), res: {} as { opened: boolean } },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /**
@@ -393,9 +674,12 @@ export const SETTINGS_WINDOW_CHANNELS: readonly string[] = [
   // window exports nothing, so it holds no export token.
   "shell.reveal",
   ...Object.keys(settingsCalls),
+  ...Object.keys(updateCalls),
+  ...Object.keys(docWidthSettingsCalls),
   // Settings › General › Your name (P4.0).
   "identity.get",
   "identity.set",
+  ...Object.keys(backupFolderCalls),
 ];
 
 const SETTINGS_ONLY = new Set<string>(SETTINGS_WINDOW_CHANNELS);
@@ -409,6 +693,14 @@ const SETTINGS_WINDOW_ONLY = new Set<string>([
   "backup.now",
   "backup.showSnapshots",
   "app.about",
+  // The update feed: a document window only restarts (its pill).
+  "update.status",
+  "update.check",
+  "update.download",
+  "update.openDownloadPage",
+  "app.whatsNew",
+  ...Object.keys(docWidthSettingsCalls),
+  ...Object.keys(backupFolderCalls),
 ]);
 
 /** May this kind of window use this channel? (main's sender check) */
@@ -593,6 +885,37 @@ const assetCalls = {
   },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
+/**
+ * Remote images (OF2 follow-up; UX §5.3 "Remote images blocked"). Main
+ * checks the window holds `docId` for each. The consent lives in
+ * `doc_view.remote_images` (per document, never a setting: UX §7); a Load
+ * of one image lasts for the window's page. Bytes never cross IPC: the page
+ * draws `app://tinydocy/_remote/<token>/<src>`, which main serves only
+ * to that window, after the same checks (`remote-image-route.ts`).
+ */
+const remoteImageCalls = {
+  /**
+   * The document's "Load Images" consent, read when it opens, and this
+   * window's token for the document's `/_remote/` paths (random, never
+   * stored; a page reset forgets it).
+   */
+  "remoteImages.get": {
+    req: docId,
+    res: {} as { on: boolean; token: string },
+  },
+  /** Load Images (on), remembered for this document. */
+  "remoteImages.set": { req: obj({ docId: uuid, on: bool }), res: null },
+  /**
+   * Load on one image: main may fetch `src` for this window's page.
+   * `invalid_argument` when main would never fetch it (not `http(s)`,
+   * credentials, a local name or a non-global address literal).
+   */
+  "remoteImages.allowOne": {
+    req: obj({ docId: uuid, src: str(MAX_LINK_LENGTH) }),
+    res: null,
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
 /** Your name and colour as collaborators see them (P4.0, F2). */
 export type IdentityValue = { name: string; color: string };
 
@@ -613,6 +936,71 @@ const identityCalls = {
     }),
     res: {} as IdentityValue,
   },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/** One saved version of a document, without its state (P4.8). */
+export type DocVersionRow = {
+  id: number;
+  createdAt: number;
+  kind: "auto" | "labelled" | "pre_wipe";
+  label: string | null;
+  sizeBytes: number;
+};
+
+/**
+ * Version history (P4.8; details spec §7). Versions are built and pruned by
+ * the worker from the stored state; a renderer may list and read any
+ * document's (like the daily snapshots) and save one, within its library
+ * budget. `pre_wipe` versions are main's alone. Restoring is the
+ * renderer's: a forward edit through the editor.
+ */
+const versionCalls = {
+  "versions.list": { req: docId, res: [] as DocVersionRow[] },
+  "versions.read": {
+    req: obj({ docId: uuid, id: int(1) }),
+    res: null as unknown as Uint8Array,
+  },
+  /**
+   * Saves the stored state as a version: `labelled` with a name, or `auto`
+   * (before a restore). An automatic one equal to the newest version is
+   * not stored again: that version's id comes back.
+   */
+  "versions.save": {
+    req: obj({
+      docId: uuid,
+      kind: oneOf(["auto", "labelled"] as const),
+      label: opt(str(MAX_VERSION_LABEL)),
+    }),
+    res: {} as { id: number },
+  },
+} as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
+
+/**
+ * Onboarding (OB1, onboarding design §1.1, §1.3): the Playground's
+ * document and the first-run sheet. Main makes the Playground's row the
+ * first time it is asked; the renderer writes its content.
+ */
+const onboardingCalls = {
+  /**
+   * `firstRun` is true until the welcome sheet is answered, and never for a
+   * library that already has documents. `playgroundId` is null when the
+   * library can't be written (read-only, too new).
+   */
+  "onboarding.state": {
+    req: obj({}),
+    res: {} as {
+      firstRun: boolean;
+      playgroundId: string | null;
+      /** The release the What's New pill names ("1.4"), or null (OB3). */
+      whatsNew: string | null;
+    },
+  },
+  /** The welcome sheet was answered (either button, or Esc). */
+  "onboarding.done": { req: obj({}), res: null },
+  /** The What's New pill showed: this version is seen (OB3). */
+  "onboarding.whatsNewShown": { req: obj({}), res: null },
+  /** The pill's [What's New]: opens Help › What's New (OB3). */
+  "onboarding.openWhatsNew": { req: obj({}), res: null },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 /** What a document window connects a live document with (P4.4a). */
@@ -823,7 +1211,10 @@ export const calls = {
   ...libraryCalls,
   ...windowCalls,
   ...settingsCalls,
+  ...docViewCalls,
+  ...docWidthSettingsCalls,
   ...fileCalls,
+  ...updateCalls,
   /**
    * The derive queue's next stale document (LK4a, offline revision §4.3):
    * one no window holds and not in `skip` (the queue's failures). Main
@@ -876,9 +1267,15 @@ export const calls = {
     res: null,
   },
   ...assetCalls,
+  ...remoteImageCalls,
   ...identityCalls,
+  ...versionCalls,
+  ...backupFolderCalls,
+  ...onboardingCalls,
   ...shareCalls,
   ...consentCalls,
+  ...healthCalls,
+  ...exportWindowCalls,
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
 export type CallChannel = keyof typeof calls;
@@ -932,6 +1329,7 @@ export const events = {
     appearance: oneOf(APPEARANCES),
     zoom: numberIn(ZOOM_LEVELS),
     settingsPane: oneOf(SETTINGS_PANES),
+    updates: obj({ auto: bool, channel: nullable(oneOf(UPDATE_CHANNELS)) }),
   }),
   /** The open Settings window was asked for a pane ("Page settings…"). */
   "settings.pane": obj({ pane: oneOf(SETTINGS_PANES) }),
@@ -959,6 +1357,60 @@ export const events = {
     requestId: int(1),
     docId: uuid,
     title: str(MAX_TITLE_LENGTH),
+  }),
+  /** The update status changed (P3.3): the Settings window redraws. */
+  "update.changed": updateStatus,
+  /**
+   * An update finished downloading (P3.3, UX §5.7): the focused document
+   * window shows the "ready" pill once per launch.
+   */
+  "update.ready": obj({ version: str(UPDATE_VERSION_LENGTH) }),
+  /**
+   * Settings › Page reset (or put back) every document's own width: drop
+   * what the window remembers and read the shown document's again.
+   */
+  "view.widthsChanged": obj({}),
+  /** The backups' health changed (null: fine again). */
+  "app.backupHealthChanged": obj({
+    health: nullable(
+      obj({
+        folder: str(4096),
+        lastBackup: nullable(int()),
+        problem: oneOf(BACKUP_PROBLEMS),
+      }),
+    ),
+  }),
+  /**
+   * Backups are failing: this window shows the once-a-day pill (main
+   * picks one window and remembers the day).
+   */
+  "app.backupsPill": obj({}),
+  /**
+   * Main has a pill for this window (the reinstall restore's result, UX
+   * §5.1): a nudge only, so a page not listening yet loses nothing; it
+   * takes the pill with `app.takeNotice` when it starts.
+   */
+  "app.notice": obj({}),
+  /**
+   * File › Export All… from this window: its progress, then its result
+   * (UX §5.4 "determinate progress in the pill, then a summary").
+   */
+  "app.exportProgress": obj({
+    running: bool,
+    done: int(),
+    total: int(),
+    folder: nullable(str(4096)),
+    result: nullable(
+      obj({
+        outcome: oneOf(["done", "cancelled", "failed"] as const),
+        exported: int(),
+        total: int(),
+        markdownFailed: int(),
+        failed: int(),
+        skipped: int(),
+        problem: nullable(oneOf(BACKUP_PROBLEMS)),
+      }),
+    ),
   }),
 } as const satisfies Record<string, Guard<unknown>>;
 

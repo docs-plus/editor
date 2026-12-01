@@ -38,6 +38,7 @@ import { AboutPane } from "./panes/about-pane";
 import { GeneralPane } from "./panes/general-pane";
 import { PagePane } from "./panes/page-pane";
 import { StoragePane } from "./panes/storage-pane";
+import { UpdatesPane } from "./panes/updates-pane";
 import { WritingPane } from "./panes/writing-pane";
 
 export const PANE_LABELS: Record<SettingsPane, string> = {
@@ -45,6 +46,7 @@ export const PANE_LABELS: Record<SettingsPane, string> = {
   page: "Page",
   writing: "Writing",
   storage: "Storage",
+  updates: "Updates",
   about: "About",
 };
 
@@ -132,9 +134,12 @@ export function SettingsRoot() {
     tabs.current.get(pane)?.focus();
   }, [pane]);
 
+  // Again once prefs arrive: a pane named by the opener (`?pane=`) is set
+  // before the page's own <title> is applied.
+  const loaded = prefs !== null;
   useEffect(() => {
-    if (pane) document.title = PANE_LABELS[pane];
-  }, [pane]);
+    if (pane && loaded) document.title = PANE_LABELS[pane];
+  }, [pane, loaded]);
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -169,6 +174,8 @@ export function SettingsRoot() {
   else if (pane === "page") body = <PagePane />;
   else if (pane === "writing") body = <WritingPane />;
   else if (pane === "storage") body = <StoragePane bridge={bridge} />;
+  else if (pane === "updates")
+    body = <UpdatesPane bridge={bridge} prefs={prefs} />;
   else body = <AboutPane bridge={bridge} />;
 
   return (

@@ -494,8 +494,11 @@ describe("memory layer (PR D2)", () => {
       a11y: "ui",
       spellcheck: "ui",
       smartQuotes: "ui",
+      chipColor: "ui",
       rememberPlace: "ui",
       markdownPasteHint: "ui",
+      hints: "ui",
+      recentTemplates: "ui",
     });
   });
 

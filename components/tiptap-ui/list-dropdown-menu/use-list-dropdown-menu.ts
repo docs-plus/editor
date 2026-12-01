@@ -9,6 +9,7 @@ import {
   isListActive,
   type ListType,
   listIcons,
+  listLabels,
   setListTypeInPlace,
   toggleList,
 } from "@/components/tiptap-ui/list-button";
@@ -16,6 +17,7 @@ import {
 import { useTiptapEditor } from "@/hooks/use-tiptap-editor";
 // --- Lib ---
 import { isNodeInSchema } from "@/lib/editor-utils";
+import { t } from "@/lib/i18n/t-core";
 // --- Icons ---
 import { ListIcon, ListOrderedIcon, ListTodoIcon } from "@/lib/icons";
 
@@ -45,19 +47,26 @@ export interface ListOption {
   icon: React.ElementType;
 }
 
+/** Labels are `listLabels`' getters, read at render in the interface language. */
 export const listOptions: ListOption[] = [
   {
-    label: "Bullet list",
+    get label() {
+      return listLabels.bulletList;
+    },
     type: "bulletList",
     icon: ListIcon,
   },
   {
-    label: "Numbered list",
+    get label() {
+      return listLabels.orderedList;
+    },
     type: "orderedList",
     icon: ListOrderedIcon,
   },
   {
-    label: "Task list",
+    get label() {
+      return listLabels.taskList;
+    },
     type: "taskList",
     icon: ListTodoIcon,
   },
@@ -221,7 +230,8 @@ export function useListDropdownMenu(config?: UseListDropdownMenuConfig) {
     canToggle: canToggleAny,
     types,
     filteredLists,
-    label: "List",
+    label: t("core.list.label", "List"),
+
     Icon: activeList ? listIcons[activeList.type] : ListIcon,
   };
 }

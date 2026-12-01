@@ -498,3 +498,43 @@
 .cm-pill button:hover {
   background-color: color-mix(in oklab, currentColor 15%, transparent);
 }
+
+/* Suggested replacement (§9.2, P4.12): the toggle row in the draft card,
+   and the old text struck through beside the new one on a thread. */
+.cm-suggest {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-block-end: 6px;
+}
+.cm-suggest-field {
+  width: 100%;
+}
+.cm-suggestion {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-block: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--muted);
+}
+.cm-suggest-label {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.cm-suggest-diff {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.cm-suggest-diff del {
+  color: var(--muted-foreground);
+}
+.cm-suggest-diff ins {
+  text-decoration: underline;
+  text-decoration-color: var(--foreground);
+}

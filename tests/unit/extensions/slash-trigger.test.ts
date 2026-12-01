@@ -381,3 +381,129 @@ describe("SlashTrigger: collaboration", () => {
     expect(open(local.editor)).toBe(false);
   });
 });
+
+describe("SlashTrigger: the [[ link trigger (LK3)", () => {
+  const link = (ed: Editor) => getSlashState(ed, true);
+
+  it("opens on '[[' at a paragraph start or after a space, never for '/'", () => {
+    const ed = setup(para(), para("see"));
+    caretAfter(ed, "");
+    type(ed, "[[");
+    // `from` is the first "[" (after the 7-position title, at the paragraph start).
+    expect(link(ed)).toEqual({ open: true, from: 8, query: "", kind: "link" });
+    expect(ed.state.doc.textBetween(8, 10)).toBe("[[");
+    // The "/" menu reads closed while the link trigger is open.
+    expect(open(ed)).toBe(false);
+    type(ed, "q4 bu");
+    const typed = link(ed);
+    expect(typed.open && typed.query).toBe("q4 bu");
+
+    closeSlash(ed);
+    expect(link(ed).open).toBe(false);
+    caretAfter(ed, "see");
+    type(ed, " [[");
+    expect(link(ed).open).toBe(true);
+  });
+
+  it("never opens mid-word, after one '[', in the title, a heading, a code block or inline code", () => {
+    const ed = setup(
+      para("a"),
+      { type: "heading", attrs: { level: 2 }, content: [] },
+      { type: "codeBlock", content: [{ type: "text", text: "x " }] },
+      para("code ", [{ type: "inlineCode" }]),
+    );
+    caretAfter(ed, "a");
+    type(ed, "[[");
+    expect(link(ed).open).toBe(false);
+    caretAfter(ed, "Title");
+    type(ed, " [[");
+    expect(link(ed).open).toBe(false);
+    caretAfter(ed, "");
+    type(ed, "[[");
+    expect(link(ed).open).toBe(false);
+    caretAfter(ed, "x ");
+    type(ed, "[[");
+    expect(link(ed).open).toBe(false);
+    caretAfter(ed, "code ");
+    type(ed, "[[");
+    expect(link(ed).open).toBe(false);
+  });
+
+  it("closes on ']' (so '[[x]]' stays text), on two spaces, and when '[[' is broken", () => {
+    const ed = setup(para());
+    caretAfter(ed, "");
+    type(ed, "[[note]");
+    expect(link(ed).open).toBe(false);
+
+    type(ed, " [[a  ");
+    expect(link(ed).open).toBe(false);
+
+    type(ed, " [[ab");
+    expect(link(ed).open).toBe(true);
+    // Delete back over the query and one "[".
+    for (let n = 0; n < 3; n++) {
+      const head = ed.state.selection.head;
+      ed.view.dispatch(ed.state.tr.delete(head - 1, head));
+    }
+    expect(link(ed).open).toBe(false);
+  });
+
+  it("keeps a long title query open where the '/' menu would close", () => {
+    const ed = setup(para());
+    caretAfter(ed, "");
+    type(ed, "[[");
+    type(ed, "a".repeat(SLASH_MAX_QUERY + 10));
+    expect(link(ed).open).toBe(true);
+    type(ed, "#travel");
+    const typed = link(ed);
+    expect(typed.open && typed.query).toBe(`${"a".repeat(34)}#travel`);
+  });
+
+  it("stays open with its query through a remote insert before the '[['", () => {
+    const local = createCollabEditor({
+      extensions: [SlashTrigger] as Extension[],
+    });
+    fixtures.push(local);
+    const remote = createCollabEditor({
+      server: local.server,
+      extensions: [SlashTrigger] as Extension[],
+    });
+    fixtures.push(remote);
+    caretAfter(local.editor, "hello world");
+    type(local.editor, " [[q4");
+    const title = local.editor.state.doc.firstChild?.nodeSize ?? 0;
+    remote.editor.view.dispatch(
+      remote.editor.state.tr.insertText("XY", 2 + title - 1),
+    );
+    expect(local.editor.state.doc.textContent).toContain("XYhello world [[q4");
+    const state = link(local.editor);
+    if (!state.open) throw new Error("closed");
+    expect(state.query).toBe("q4");
+    expect(local.editor.state.doc.textBetween(state.from, state.from + 2)).toBe(
+      "[[",
+    );
+  });
+
+  it("never opens when the first '[' is inline code", () => {
+    const ed = setup(para("x [", [{ type: "inlineCode" }]));
+    caretAfter(ed, "x [");
+    // The second "[" is typed outside the code mark.
+    ed.view.dispatch(ed.state.tr.setStoredMarks([]));
+    type(ed, "[");
+    expect(link(ed).open).toBe(false);
+  });
+
+  it("a '/' typed into a '[[' query closes it and opens the '/' menu when it may", () => {
+    const ed = setup(para());
+    caretAfter(ed, "");
+    type(ed, "[[ ");
+    // "[[ " closed at the space; a "/" after the space opens "/".
+    expect(link(ed).open).toBe(false);
+    type(ed, "/");
+    expect(open(ed)).toBe(true);
+    closeSlash(ed);
+    type(ed, " [[a /");
+    expect(link(ed).open).toBe(false);
+    expect(open(ed)).toBe(true);
+  });
+});

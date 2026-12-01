@@ -141,7 +141,8 @@ body {
        ink that overflows it (collaborator caret labels sit above the first
        line). Browsers without it keep the plain layout.
      - A contained block does not wrap around a float, so nothing after a
-       floated (wrap left / right) media block is contained.
+       floated (wrap left / right) media block is contained (gated on the
+       root's `has-floats`, below).
      - Print lays out everything.
      - The block holding the caret stays rendered (`.is-caret-block`).
        Chromium misplaces the caret when typing into a skipped block.
@@ -172,8 +173,16 @@ body {
          by Enter. */
       > .is-caret-block,
       > .ProseMirror-widget,
-      > :is([style*="float: left"], [style*="float: right"]),
-      > :is([style*="float: left"], [style*="float: right"]) ~ * {
+      > :is([style*="float: left"], [style*="float: right"]) {
+        content-visibility: visible;
+      }
+
+      /* The blocks after a float, only while one floats (`has-floats`,
+         CaretBlockVisible). A general-sibling combinator here makes every
+         insertion of a top-level block re-style all the blocks after it;
+         without the class Chromium rejects the rule before looking at
+         siblings (spike B0, LD1: 3.4 s → 0.09 s at 8 MiB). */
+      &.has-floats > :is([style*="float: left"], [style*="float: right"]) ~ * {
         content-visibility: visible;
       }
     }
@@ -273,5 +282,16 @@ $highlight-tokens: "gray", "brown", "red", "orange", "yellow", "green", "teal",
   .tiptap mark[data-highlight="#{$token}"] {
     background-color: var(--tt-color-highlight-#{$token});
     color: inherit;
+  }
+}
+
+// Phones and tablets §5.4 (M22, touch organise; compiled out without its
+// flag): section drag in the editor is mouse only, so its handle never
+// shows for a finger, whose tap the browser follows with a `mousemove`.
+@if $touch-organise {
+  @media (pointer: coarse) {
+    .heading-drag-wrapper {
+      display: none;
+    }
   }
 }

@@ -21,6 +21,8 @@ import * as Y from "yjs";
 import { buildDocumentEditorExtensions } from "@/components/document-editor/document-editor-config";
 import {
   MARKDOWN_PASTE_MAX_CHARS,
+  MARKDOWN_PASTE_MAX_COST,
+  markdownParseCost,
   markdownPasteSlice,
 } from "@/lib/markdown/parse";
 import { budget, fastestOf } from "@/tests/helpers/time-budget";
@@ -166,6 +168,12 @@ const BUILT: [string, (size: number) => string][] = [
     "a wide table, CR only",
     (size) => wideTable(size, "a\n").replaceAll("\n", "\r"),
   ],
+  // marked trims closing parentheses after a URL one a pass (55 ms in
+  // Chromium at the cost cap); `extensions/markdown-linear` in one step.
+  [
+    "a URL, then closing parentheses",
+    (size) => `http://a.b/a${")".repeat(size)}`,
+  ],
 ];
 
 const SIZES = [8 * 1024, 16 * 1024, 32 * 1024, MAX];
@@ -277,6 +285,115 @@ describe("Markdown paste stays within its time budget", () => {
   });
 });
 
+/**
+ * Shapes the cost charge must price, each one run kept under 8,000
+ * characters so its length squared alone (under 0.26 million) can't
+ * decline it: the delimiter count is searched up to just under the cap,
+ * so the input is admitted and its parse is what gets timed.
+ */
+const AT_CAP: [string, (n: number) => string][] = [
+  ["unmatched _ spread through a run", (n) => `**b** ${"_a ".repeat(n)}`],
+  ["unmatched <u> spread through a run", (n) => `**b** ${"<u>a ".repeat(n)}`],
+  // A matched pair re-lexes its content, so nested pairs are charged
+  // the whole run: here in the wrong order, `*a _` … `_ a*`.
+  [
+    "nested pairs, wrong order",
+    (n) => `**b** ${"*a _".repeat(n)}x${"_ a*".repeat(n)}`,
+  ],
+  // Charged as the rest of the run: ahead of a tail, each scans all of it.
+  [
+    "unmatched <u> ahead of a plain tail",
+    (n) => `**b** ${"<u>a ".repeat(n)}${"word ".repeat(1_000)}`,
+  ],
+  [
+    "unmatched ![a ahead of a plain tail",
+    (n) => `**b** ${"![a".repeat(n)}${"word ".repeat(1_000)}`,
+  ],
+  // marked stops at every character of an email local part that ends in
+  // `@` and reads on from each: 15 KB of it took 195 ms in Chromium.
+  ["an email local part", (n) => `**b** ${"a.".repeat(n)}@`],
+  // Inline HTML makes the worker answer `main`: the main thread parses it.
+  [
+    "an email local part after inline HTML",
+    (n) => `<u>x</u> **b** ${"a.".repeat(n)}@`,
+  ],
+  [
+    "email local parts through one run",
+    (n) => `**b** ${`${"a.".repeat(200)}@ `.repeat(n)}`,
+  ],
+];
+
+/** The largest `n` whose text costs no more than the cap. */
+function largestUnderCap(make: (n: number) => string): string {
+  const cost = (n: number) => markdownParseCost(parser(), make(n));
+  let low = 0;
+  let high = 1;
+  while (cost(high) <= MARKDOWN_PASTE_MAX_COST) high *= 2;
+  while (high - low > 1) {
+    const mid = (low + high) >> 1;
+    if (cost(mid) <= MARKDOWN_PASTE_MAX_COST) low = mid;
+    else high = mid;
+  }
+  return make(low);
+}
+
+describe("Markdown paste admitted just under the cost cap", () => {
+  it.each(AT_CAP)("%s", (_name, make) => {
+    const text = largestUnderCap(make);
+    expect(text.length).toBeLessThan(8_000);
+    const { ms, markdown } = paste(text);
+    expect(markdown, "admitted").toBe(true);
+    expect(ms, `${text.length} chars`).toBeLessThan(BUDGET_MS);
+  });
+});
+
+/**
+ * Block shapes that fill the runs cap (`MARKDOWN_PASTE_MAX_RUNS`: inline
+ * runs plus blank lines) rather than the cost cap: the largest text the
+ * rule still converts, timed. Past the cap their blank lines decline them
+ * before the block pass.
+ */
+const AT_RUNS_CAP: [string, (n: number) => string][] = [
+  ["short paragraphs", (n) => `**b**\n\n${"a\n\n".repeat(n)}`],
+  ["quoted paragraphs", (n) => `**b**\n\n${"> a\n\n".repeat(n)}`],
+  ["loose list items", (n) => `**b**\n\n${"- a\n\n".repeat(n)}`],
+  ["loose task items", (n) => `**b**\n\n${"- [ ] a\n\n".repeat(n)}`],
+  ["email paragraphs", (n) => `**b**\n\n${"a@b.c\n\n".repeat(n)}`],
+  ["blank lines", (n) => `**b**\n${"\n".repeat(n)}a`],
+  // One run a line, no blank lines: past the cap the block pass stops at
+  // the run that crosses it.
+  ["headings", (n) => `**b**\n\n${"# a\n".repeat(n)}`],
+  ["list items", (n) => `**b**\n\n${"- a\n".repeat(n)}`],
+  [
+    "table rows",
+    (n) => `**b**\n\n| a | b |\n|---|---|\n${"| a | b |\n".repeat(n)}`,
+  ],
+];
+
+/** The largest `n` whose text the rule converts. */
+function largestConverted(make: (n: number) => string): string {
+  const converts = (n: number) =>
+    markdownPasteSlice(parser(), editor.schema, make(n), MODEL) !== null;
+  let low = 0;
+  let high = 1;
+  while (converts(high)) high *= 2;
+  while (high - low > 1) {
+    const mid = (low + high) >> 1;
+    if (converts(mid)) low = mid;
+    else high = mid;
+  }
+  return make(low);
+}
+
+describe("Markdown paste admitted just under the runs cap", () => {
+  it.each(AT_RUNS_CAP)("%s", (_name, make) => {
+    const text = largestConverted(make);
+    expect(text.length).toBeGreaterThan(1_000);
+    const { ms } = paste(text);
+    expect(ms, `${text.length} chars`).toBeLessThan(BUDGET_MS);
+  });
+});
+
 describe("ordinary documents still paste as Markdown", () => {
   const docs = [
     "tests/TESTING.md",
@@ -285,7 +402,17 @@ describe("ordinary documents still paste as Markdown", () => {
       .map((file) => `docs/superpowers/specs/${file}`),
   ];
   it.each(docs)("%s (first 64 KiB)", (file) => {
-    const { markdown } = paste(readFileSync(file, "utf8").slice(0, MAX));
+    const text = readFileSync(file, "utf8").slice(0, MAX);
+    // Long runs dense with delimiters (a table cell or a paragraph full of
+    // `code` and **bold**) are what fills the budget: say which file and
+    // by how much, rather than only that it pasted as plain text.
+    const cost = Math.round(markdownParseCost(parser(), text));
+    const share = Math.round((cost / MARKDOWN_PASTE_MAX_COST) * 100);
+    expect(
+      cost,
+      `${file}: Markdown paste cost ${cost} is ${share}% of MARKDOWN_PASTE_MAX_COST; split its longest paragraphs or table cells (tests/TESTING.md, "Markdown paste cost")`,
+    ).toBeLessThanOrEqual(MARKDOWN_PASTE_MAX_COST);
+    const { markdown } = paste(text);
     expect(markdown).toBe(true);
   });
 });

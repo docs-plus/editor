@@ -24,7 +24,15 @@ import { editorActions } from "@/lib/editor-actions";
 // keeping the block-move engine out of the editor chunk.
 import { prefetchDownload } from "@/lib/editor-actions/document-actions-body";
 import { runAction } from "@/lib/editor-actions/registry";
-import { FileDownIcon, SquareCheckIcon, SquareIcon } from "@/lib/icons";
+import { actionLabel, reasonText } from "@/lib/i18n/registry-labels";
+import { t } from "@/lib/i18n/t-core";
+import {
+  FileDownIcon,
+  HistoryIcon,
+  SquareCheckIcon,
+  SquareIcon,
+} from "@/lib/icons";
+import { VERSION_HISTORY_EVENT } from "@/lib/platform/doc-versions";
 import {
   PAGE_LOAD_FAILED,
   WIDTH_LABELS,
@@ -126,7 +134,7 @@ export function AlignMenuItems({
         ))}
       </DropdownMenuRadioGroup>
       <DropdownMenuSeparator />
-      <MenuGroup label="Text direction">
+      <MenuGroup label={t("menus.more.textDirection", "Text direction")}>
         <DropdownMenuRadioGroup value={direction}>
           {DIRECTIONS.map((dir) => (
             <ActionRadioItem
@@ -156,16 +164,24 @@ const BLOCK_IDS = ["block.moveUp", "block.moveDown", "block.duplicate"];
 const DOWNLOADS =
   process.env.NEXT_PUBLIC_APP_TARGET === "desktop"
     ? []
-    : ([
-        ["document.downloadTinydoc", "TinyDocy document (.tinydoc)"],
-        ["document.downloadMarkdown", "Markdown (.md)"],
-      ] as const);
+    : (["document.downloadTinydoc", "document.downloadMarkdown"] as const);
 
-const THEME_LABELS: Record<ThemePreference, string> = {
-  system: "System",
-  light: "Light",
-  dark: "Dark",
-};
+/** A download item's name: the format, not the action's label. */
+const downloadLabel = (id: (typeof DOWNLOADS)[number]) =>
+  id === "document.downloadTinydoc"
+    ? t("menus.download.tinydoc", "TinyDocy document (.tinydoc)")
+    : t("menus.download.markdown", "Markdown (.md)");
+
+function themeLabel(preference: ThemePreference): string {
+  switch (preference) {
+    case "light":
+      return t("menus.theme.light", "Light");
+    case "dark":
+      return t("menus.theme.dark", "Dark");
+    default:
+      return t("menus.theme.system", "System");
+  }
+}
 
 /**
  * Appearance ▸ System, Light, Dark (F3), at every width. The row button
@@ -183,7 +199,7 @@ function AppearanceMenu() {
       }}
     >
       <DropdownMenuSubTrigger inset>
-        <span>Appearance</span>
+        <span>{t("menus.more.appearance", "Appearance")}</span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="min-w-32">
         <DropdownMenuRadioGroup
@@ -200,7 +216,7 @@ function AppearanceMenu() {
               value={preference}
               closeOnClick
             >
-              {THEME_LABELS[preference]}
+              {themeLabel(preference)}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
@@ -220,7 +236,8 @@ const loadPageControls = () =>
 
 /**
  * View › Page width ▸ (bubble design §9.1, preferences design §4.5): the
- * app-wide width in the sandbox, at once (§2.1 row 7). In `classic` no
+ * app-wide width in the sandbox, this document's on a library host, at
+ * once (§2.1 rows 7, 8). In `classic` no
  * width is checked; a pick leaves it for Default, with Undo on the pill.
  * Read when the submenu opens, like Appearance.
  */
@@ -235,13 +252,13 @@ function PageWidthMenu() {
       onOpenChange={(open) => {
         if (!open) return;
         loadPageControls().then(
-          ({ currentPageWidth }) => setValue(currentPageWidth()),
+          ({ shownPageWidth }) => setValue(shownPageWidth()),
           () => undefined,
         );
       }}
     >
       <DropdownMenuSubTrigger inset>
-        <span>Page width</span>
+        <span>{t("menus.more.pageWidth", "Page width")}</span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="min-w-32">
         <DropdownMenuRadioGroup
@@ -250,7 +267,7 @@ function PageWidthMenu() {
             const width = next as PageWidth;
             setValue(width);
             loadPageControls().then(
-              ({ choosePageKnob }) => choosePageKnob("width", width),
+              ({ choosePageWidth }) => choosePageWidth(width),
               () => announceLater(PAGE_LOAD_FAILED),
             );
           }}
@@ -298,13 +315,13 @@ function PageMenuItem({ editor }: { editor: Editor }) {
               ),
             () =>
               announceLater(PAGE_LOAD_FAILED, {
-                action: { label: "Retry", run: open },
+                action: { label: t("menus.retry", "Retry"), run: open },
               }),
           );
         open();
       }}
     >
-      Page…
+      {t("menus.more.page", "Page…")}
     </DropdownMenuItem>
   );
 }
@@ -326,7 +343,8 @@ function DensityMenuItem({ editor }: { editor: Editor }) {
   const reasonId = useId();
   const action = editorActions.get(SIMPLE_TOOLBAR);
   if (!action || !view) return null;
-  const reason = view.enabled === true ? undefined : view.enabled.reason;
+  const reason =
+    view.enabled === true ? undefined : reasonText(view.enabled.reason);
   return (
     <DropdownMenuCheckboxItem
       className={OWN_BOX}
@@ -342,7 +360,7 @@ function DensityMenuItem({ editor }: { editor: Editor }) {
       ) : (
         <SquareIcon aria-hidden="true" />
       )}
-      <span>{action.label}</span>
+      <span>{actionLabel(action)}</span>
       {reason ? (
         <DropdownMenuReason id={reasonId} className="ps-5.5">
           {reason}
@@ -372,15 +390,15 @@ function DownloadMenu({
     <DropdownMenuSub>
       <DropdownMenuSubTrigger>
         <FileDownIcon aria-hidden="true" />
-        <span>Download</span>
+        <span>{t("menus.more.download", "Download")}</span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="min-w-52">
-        {DOWNLOADS.map(([id, label]) => (
+        {DOWNLOADS.map((id) => (
           <ActionMenuItem
             key={id}
             id={id}
             editor={editor}
-            label={label}
+            label={downloadLabel(id)}
             onPicked={onPicked}
           />
         ))}
@@ -406,6 +424,28 @@ function MenuGroup({
 }
 
 const hasAction = (id: string) => editorActions.has(id);
+
+/**
+ * Version History… (P4.8), desktop only: folded away on the web. The
+ * desktop shell opens the dialog for the document on screen.
+ */
+function VersionHistoryMenuItem({ onPicked }: { onPicked: () => void }) {
+  return (
+    <DropdownMenuItem
+      className="pe-8"
+      data-action-id="document.versionHistory"
+      onClick={() => {
+        onPicked();
+        window.dispatchEvent(new Event(VERSION_HISTORY_EVENT));
+      }}
+    >
+      <HistoryIcon aria-hidden="true" />
+      <span dir="auto">
+        {t("menus.more.versionHistory", "Version History…")}
+      </span>
+    </DropdownMenuItem>
+  );
+}
 
 /**
  * Touch tablets whose row has no room for Redo (owner decision 2026-11-22,
@@ -453,7 +493,7 @@ export function OverflowMenuItems({
           <DropdownMenuSeparator />
         </>
       ) : null}
-      <MenuGroup label="Text">
+      <MenuGroup label={t("menus.more.text", "Text")}>
         {TOGGLES.map((id) => (
           <ActionMenuItem
             key={id}
@@ -466,24 +506,32 @@ export function OverflowMenuItems({
         {TEXT_COMMANDS.filter(hasAction).map(plain)}
       </MenuGroup>
       <DropdownMenuSeparator />
-      <MenuGroup label="Block">{BLOCK_IDS.map(plain)}</MenuGroup>
+      <MenuGroup label={t("menus.more.block", "Block")}>
+        {BLOCK_IDS.map(plain)}
+      </MenuGroup>
       <DropdownMenuSeparator />
-      <MenuGroup label="View">
+      <MenuGroup label={t("menus.more.view", "View")}>
         <PageWidthMenu />
         <PageMenuItem editor={editor} />
         <DensityMenuItem editor={editor} />
         <AppearanceMenu />
       </MenuGroup>
       <DropdownMenuSeparator />
-      <MenuGroup label="Document">
+      <MenuGroup label={t("menus.more.document", "Document")}>
         {plain("document.wordCount")}
+        {plain("document.linksToThis")}
         <DownloadMenu editor={editor} onPicked={onPicked} />
         {plain("document.print")}
+        {process.env.NEXT_PUBLIC_APP_TARGET === "desktop" ? (
+          <VersionHistoryMenuItem onPicked={onPicked} />
+        ) : null}
       </MenuGroup>
       {hasAction("palette.open") ? (
         <>
           <DropdownMenuSeparator />
-          <MenuGroup label="Help">{plain("palette.open")}</MenuGroup>
+          <MenuGroup label={t("menus.more.help", "Help")}>
+            {plain("palette.open")}
+          </MenuGroup>
         </>
       ) : null}
       {hasAction("memory.forget") ? (

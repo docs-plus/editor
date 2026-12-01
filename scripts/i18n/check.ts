@@ -3,8 +3,11 @@
  * `bun run i18n:check`, and `tests/unit/i18n/catalog-check.test.ts` in CI.
  *
  * Errors:
- * - `locales/en` differs from what `extract.ts` writes (stale, missing or
- *   extra catalogs and notes), or the extractor reports a problem;
+ * - `locales/en` or `locales/loaders.ts` differs from what `extract.ts`
+ *   writes (stale, missing or extra catalogs and notes), or the extractor
+ *   reports a problem;
+ * - a path in `MIGRATED_PATHS` (`hardcoded.ts`) has interface text outside
+ *   `t()` again (D30: new strings through `t()`);
  * - a message isn't valid in the ICU subset (`selectordinal`, nested
  *   plurals and `offset:` included);
  * - a `core` message uses more than `{name}` (the editor chunk has no
@@ -24,6 +27,7 @@
  * It still ships, which beats English mid-sentence; the coverage report
  * lists it.
  */
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -34,6 +38,7 @@ import {
 } from "@/lib/i18n/format";
 import {
   isNamespace,
+  LOADERS_FILE,
   LOCALES_DIR,
   localeDirs,
   NOTES_SUFFIX,
@@ -45,9 +50,15 @@ import {
 } from "@/scripts/i18n/catalog";
 import {
   type ExtractableAction,
+  extractionInputs,
   extractMessages,
-  registryActions,
+  loadersSource,
 } from "@/scripts/i18n/extract";
+import {
+  formatFinding,
+  MIGRATED_PATHS,
+  scanPaths,
+} from "@/scripts/i18n/hardcoded";
 
 export interface CheckableAction extends ExtractableAction {
   readonly shortcut?: string;
@@ -90,11 +101,21 @@ function diffKeys(
 
 export function checkCatalogs(
   root: string,
-  { actions }: { actions: readonly CheckableAction[] },
+  {
+    actions,
+    boundary,
+    migrated = MIGRATED_PATHS,
+  }: {
+    actions: readonly CheckableAction[];
+    /** Render-boundary messages (`extract.ts`'s `boundaryMessages`). */
+    boundary?: Readonly<Record<string, string>>;
+    /** Paths whose interface text must be in `t()` (default: the sweep's). */
+    migrated?: readonly string[];
+  },
 ): CheckResult {
   const errors: string[] = [];
   const warnings: string[] = [];
-  const extraction = extractMessages(root, { actions });
+  const extraction = extractMessages(root, { actions, boundary });
   errors.push(...extraction.errors);
   const enDir = `${LOCALES_DIR}/${SOURCE_LOCALE_DIR}`;
   const rerun = "run `bun run i18n:extract`";
@@ -114,6 +135,16 @@ export function checkCatalogs(
     if (!extraction.catalogs.has(ns as never)) {
       errors.push(`${enDir}/${ns}.json has no messages in code: ${rerun}`);
     }
+  }
+  const loaders = join(root, LOCALES_DIR, LOADERS_FILE);
+  const loadersWant = loadersSource(root, extraction);
+  if (!existsSync(loaders) || readFileSync(loaders, "utf8") !== loadersWant) {
+    errors.push(`${LOCALES_DIR}/${LOADERS_FILE} is stale: ${rerun}`);
+  }
+  for (const finding of scanPaths(root, migrated)) {
+    errors.push(
+      `${formatFinding(finding)}: hard-coded in a migrated path; use t() or mark it // i18n-ignore: <why>`,
+    );
   }
   const notes = readNotes(root);
   const noteNamespaces = new Set([...extraction.notes.keys(), ...notes.keys()]);
@@ -236,9 +267,7 @@ export function checkCatalogs(
 
 if (import.meta.main) {
   const root = join(import.meta.dir, "..", "..");
-  const { errors, warnings } = checkCatalogs(root, {
-    actions: await registryActions(),
-  });
+  const { errors, warnings } = checkCatalogs(root, await extractionInputs());
   if (warnings.length) console.warn(warnings.join("\n"));
   if (errors.length) {
     console.error(errors.join("\n"));

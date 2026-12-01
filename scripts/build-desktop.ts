@@ -1,8 +1,8 @@
 /**
  * Builds the desktop renderer into `out/`: the static export with
  * NEXT_PUBLIC_APP_TARGET=desktop (desktop architecture §3.1 step 1), then
- * checks it (`scripts/desktop-export.ts`). Release builds run it on Linux
- * only (#103).
+ * moves a Windows build's segment-prefetch payloads into the flat layout
+ * every other OS writes (#103) and checks it (`scripts/desktop-export.ts`).
  *
  *   bun run build:desktop
  */
@@ -14,7 +14,7 @@ import { loadEnvConfig } from "@next/env";
 import { buildBootScript } from "@/lib/prefs/boot-script";
 
 import { buildWorkers } from "./build-workers";
-import { checkDesktopExport } from "./desktop-export";
+import { checkDesktopExport, flattenSegmentLayout } from "./desktop-export";
 
 async function main(): Promise<number> {
   // One env for the build and for the checks on its output: the boot
@@ -35,10 +35,19 @@ async function main(): Promise<number> {
   const code = await build.exited;
   if (code !== 0) return code;
 
-  const problems = checkDesktopExport(join(process.cwd(), "out"), {
-    bootScript: buildBootScript(env.NEXT_PUBLIC_REMEMBER_CHOICES !== "0"),
-    gaMeasurementId: env.NEXT_PUBLIC_GA_MEASUREMENT_ID,
-  });
+  const out = join(process.cwd(), "out");
+  const layout = flattenSegmentLayout(out);
+  if (layout.moved.length > 0)
+    console.log(
+      `[desktop-export] moved ${layout.moved.length} segment payloads into the flat layout (#103)`,
+    );
+  const problems = [
+    ...layout.problems,
+    ...checkDesktopExport(out, {
+      bootScript: buildBootScript(env.NEXT_PUBLIC_REMEMBER_CHOICES !== "0"),
+      gaMeasurementId: env.NEXT_PUBLIC_GA_MEASUREMENT_ID,
+    }),
+  ];
   for (const problem of problems) console.error(`[desktop-export] ${problem}`);
   if (problems.length > 0) return 1;
   console.log("[desktop-export] out/ is a valid desktop renderer");
