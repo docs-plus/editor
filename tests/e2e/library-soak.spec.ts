@@ -2,10 +2,11 @@
  * The web library soak (web library §10 "Nightly", W12): three tabs on one
  * library document, on the harness's `/lease` page (the real
  * `IdbDocStore`, Web Locks and BroadcastChannel), for `LIBRARY_SOAK_MS`
- * (default 60 s; the nightly runs 30 minutes). Each step does one random
- * thing: types a word in a tab that writes, asks for Edit here in a
- * mirror, reloads a tab, or kills one (closed without unload handlers)
- * and opens a new one. The reference is every word typed so far; after
+ * (default 60 s; the nightly runs 30 minutes), or exactly
+ * `LIBRARY_SOAK_STEPS` steps (with `LIBRARY_SOAK_SEED`, an exact replay).
+ * Each step does one random thing: types a word in a tab that writes,
+ * compacts the writer's rows, asks for Edit here in a mirror, reloads a
+ * tab, or kills one and opens a new one. The reference is every word typed so far; after
  * each step settles, every open tab must hold all of them, and at the end
  * so must storage. Seeded (`LIBRARY_SOAK_SEED`, printed on failure).
  *
@@ -15,6 +16,8 @@
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 
 const DURATION = Number(process.env.LIBRARY_SOAK_MS ?? 60_000);
+/** A fixed step count overrides the duration: the same seed, the same run. */
+const STEPS = Number(process.env.LIBRARY_SOAK_STEPS ?? 0);
 const SEED = Number(process.env.LIBRARY_SOAK_SEED ?? Date.now() % 1_000_000);
 const TABS = 3;
 /** Long enough for a batch (1 s at most), a handoff or a promotion. */
@@ -53,9 +56,11 @@ async function typeWord(page: Page, word: string): Promise<void> {
 test("three tabs survive random typing, handoffs, reloads and kills", async ({
   context,
 }, testInfo) => {
-  test.setTimeout(DURATION + 300_000);
+  test.setTimeout((STEPS > 0 ? STEPS * 10_000 : DURATION) + 300_000);
   testInfo.annotations.push({ type: "seed", description: String(SEED) });
-  console.log(`library soak: LIBRARY_SOAK_SEED=${SEED}, ${DURATION} ms`);
+  console.log(
+    `library soak: LIBRARY_SOAK_SEED=${SEED}, ${STEPS > 0 ? `${STEPS} steps` : `${DURATION} ms`}`,
+  );
   const next = random(SEED);
   const pick = <T>(list: readonly T[]) =>
     list[Math.floor(next() * list.length)] as T;
@@ -63,7 +68,7 @@ test("three tabs survive random typing, handoffs, reloads and kills", async ({
   const tabs: Page[] = [];
   for (let i = 0; i < TABS; i++) tabs.push(await openTab(context, url));
   const typed: string[] = [];
-  const counts = { type: 0, editHere: 0, reload: 0, kill: 0 };
+  const counts = { type: 0, compact: 0, editHere: 0, reload: 0, kill: 0 };
 
   const holdsAll = async (page: Page, what: string) => {
     const now = await text(page);
@@ -73,7 +78,7 @@ test("three tabs survive random typing, handoffs, reloads and kills", async ({
 
   const deadline = Date.now() + DURATION;
   let step = 0;
-  while (Date.now() < deadline) {
+  while (STEPS > 0 ? step < STEPS : Date.now() < deadline) {
     step++;
     const action = next();
     if (action < 0.55) {
@@ -87,7 +92,15 @@ test("three tabs survive random typing, handoffs, reloads and kills", async ({
         typed.push(word);
         counts.type++;
       }
-    } else if (action < 0.7) {
+    } else if (action < 0.62) {
+      // Fold the rows into the snapshot while other tabs may append.
+      for (const page of tabs) {
+        if ((await role(page)) !== "writer") continue;
+        await page.evaluate(() => window.__lease?.compact());
+        counts.compact++;
+        break;
+      }
+    } else if (action < 0.74) {
       const mirrors = [];
       for (const page of tabs)
         if ((await role(page)) === "mirror") mirrors.push(page);
@@ -99,13 +112,14 @@ test("three tabs survive random typing, handoffs, reloads and kills", async ({
         if (await button.first().isVisible()) await button.first().click();
         counts.editHere++;
       }
-    } else if (action < 0.85) {
+    } else if (action < 0.87) {
       const page = pick(tabs);
       await page.reload();
       await page.waitForFunction(() => window.__lease?.role() !== "pending");
       counts.reload++;
     } else {
-      // A crash or a discard: no unload handlers, the lock goes with it.
+      // A crash or a discard: the tab closes without asking (beforeunload
+      // is skipped, pagehide still fires) and its lock goes with it.
       // Half the time it hits a writer right after it typed, before its
       // batch is saved: a mirror must rescue the word.
       let at = Math.floor(next() * tabs.length);
