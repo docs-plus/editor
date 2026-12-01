@@ -9,6 +9,26 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Web library Import UI (W7), dark
+
+#### Added
+
+- **Import…** in the first run, in the storage card and, as "Import a
+  backup…", in Library removed. You can choose files (`.tinydoc`, `.md`,
+  `.txt`, a backup zip) or a folder, or drop files on My documents. A
+  dialog shows the import with [Cancel], then the summary ("Imported 118
+  documents. 2 files couldn't be read." [Show details], with each file's
+  reason).
+- **Lineage dialog:** each backup of a document already here gets "This
+  is a backup of "Q4 plan" from 12 Nov." with [Open current], [Restore
+  this version…] (confirmed, then one forward edit in the open document
+  that a single undo takes back) and [Keep as separate copy].
+- The import, the converter worker, the zip reader and Restore this
+  version load when the dialog opens. Library chunk +419 B gz (ledger
+  line).
+
+**Deploy:** none.
+
 ### Desktop: the reinstall restore sheet
 
 #### Added

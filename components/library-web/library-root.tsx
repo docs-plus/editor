@@ -120,6 +120,12 @@ const DocumentEditor = dynamic(
   { ssr: false, loading: () => <SkeletonDocument /> },
 );
 
+/** W7's import dialog loads when it opens. */
+const ImportDialog = dynamic(
+  () => import("./import-dialog").then((module) => module.ImportDialog),
+  { ssr: false },
+);
+
 /** W6's storage card, banners and delete dialog load when first shown. */
 const InstalledSafariEmpty = dynamic(
   () =>
@@ -661,6 +667,53 @@ function Shell({
   const { actions, snapshot } = useLibrary();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [cardOpen, setCardOpen] = useState(false);
+  // Import (§6.4): open with the picker, or with dropped files.
+  const [importing, setImporting] = useState<{
+    files: { path: string; blob: Blob }[] | null;
+    entries?: FileSystemEntry[] | null;
+  } | null>(null);
+  // Nothing comes in while the library is read-only, deleted or closed.
+  const canImport = !readOnly && !libraryClosed;
+  const importable = useRef(canImport);
+  importable.current = canImport;
+  // Files and folders dropped on My documents are imported (§6.4); a
+  // drop the editor took (an image into a document), or a link or text
+  // dropped, is left alone.
+  const shellRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    const onDragOver = (event: DragEvent) => {
+      if (importable.current && event.dataTransfer?.types.includes("Files"))
+        event.preventDefault();
+    };
+    const onDrop = (event: DragEvent) => {
+      const transfer = event.dataTransfer;
+      if (event.defaultPrevented || !transfer || !importable.current) return;
+      const items = [...transfer.items].filter((item) => item.kind === "file");
+      if (items.length === 0) return;
+      event.preventDefault();
+      // Entries can be read only during the drop: folders are walked
+      // later, in the import dialog's chunk.
+      const entries = items.map((item) => item.webkitGetAsEntry?.() ?? null);
+      if (entries.every((entry) => entry !== null)) {
+        setImporting({ files: null, entries: entries as FileSystemEntry[] });
+        return;
+      }
+      setImporting({
+        files: [...transfer.files].map((file) => ({
+          path: file.name,
+          blob: file,
+        })),
+      });
+    };
+    shell.addEventListener("dragover", onDragOver);
+    shell.addEventListener("drop", onDrop);
+    return () => {
+      shell.removeEventListener("dragover", onDragOver);
+      shell.removeEventListener("drop", onDrop);
+    };
+  }, []);
   const openCard = useCallback(() => setCardOpen(true), []);
   // Backups (W7): the reminder pill and card, Export all and its pill.
   const reminder = useBackupReminder(library.db);
@@ -734,7 +787,11 @@ function Shell({
         snapshot.trashed?.find((doc) => doc.id === view.id))
       : undefined;
   return (
-    <div className="lw-shell" data-narrow={narrow ? "" : undefined}>
+    <div
+      ref={shellRef}
+      className="lw-shell"
+      data-narrow={narrow ? "" : undefined}
+    >
       {showSidebar ? (
         <div
           ref={sideRef}
@@ -793,6 +850,14 @@ function Shell({
                   setCardOpen(false);
                   setDeleteOpen(true);
                 }}
+                onImport={
+                  canImport
+                    ? () => {
+                        setCardOpen(false);
+                        setImporting({ files: null });
+                      }
+                    : undefined
+                }
                 reminder={
                   reminder.card
                     ? {
@@ -830,10 +895,27 @@ function Shell({
             readOnly={readOnly}
             onHome={onHome}
             storage={storage}
+            onImport={
+              canImport ? () => setImporting({ files: null }) : undefined
+            }
           />
         </section>
       </div>
       {view.kind === "doc" ? null : <StatusPill placement="shell" />}
+      {importing ? (
+        <ImportDialog
+          db={library.db}
+          session={library.session}
+          initialFiles={importing.files}
+          initialEntries={importing.entries ?? null}
+          onOpenDocument={(id) => actions.open(id)}
+          onClose={() => {
+            setImporting(null);
+            // Imported rows were written straight to storage.
+            library.index.reload();
+          }}
+        />
+      ) : null}
       <ExportPill
         status={exporter.status}
         onCancel={exporter.cancel}
@@ -874,6 +956,7 @@ function MainArea({
   readOnly,
   onHome,
   storage,
+  onImport,
 }: {
   library: Library;
   view: View;
@@ -881,6 +964,8 @@ function MainArea({
   readOnly: boolean;
   onHome: () => void;
   storage: StorageHealth;
+  /** Absent while the library is read-only, deleted or closed. */
+  onImport?: () => void;
 }): ReactNode {
   const { snapshot, actions } = useLibrary();
   if (!snapshot.ready) return null;
@@ -911,13 +996,25 @@ function MainArea({
   ) {
     // The browser cleared a library this one held (W6, §3.4).
     if (storage.removed) {
-      return <LibraryRemoved handlers={{ start_empty: storage.startEmpty }} />;
+      return (
+        <LibraryRemoved
+          handlers={{
+            start_empty: storage.startEmpty,
+            import_backup: onImport,
+          }}
+        />
+      );
     }
     // The installed Safari app has its own library (§9).
     if (detectEngine(navigator.userAgent) === "webkit" && isStandalone()) {
-      return <InstalledSafariEmpty handlers={{}} />;
+      return <InstalledSafariEmpty handlers={{ import: onImport }} />;
     }
-    return <FirstRun onCreate={() => actions.createDocumentHere()} />;
+    return (
+      <FirstRun
+        onCreate={() => actions.createDocumentHere()}
+        onImport={onImport}
+      />
+    );
   }
   if (!place) return null;
   return (
@@ -927,7 +1024,13 @@ function MainArea({
   );
 }
 
-function FirstRun({ onCreate }: { onCreate: () => void }) {
+function FirstRun({
+  onCreate,
+  onImport,
+}: {
+  onCreate: () => void;
+  onImport?: () => void;
+}) {
   return (
     <section className="lw-first-run" aria-labelledby="lw-first-run-title">
       <h1 id="lw-first-run-title">My documents</h1>
@@ -940,6 +1043,11 @@ function FirstRun({ onCreate }: { onCreate: () => void }) {
       </p>
       <div className="lw-actions">
         <Button onClick={onCreate}>New document</Button>
+        {onImport ? (
+          <Button variant="outline" onClick={onImport}>
+            Import…
+          </Button>
+        ) : null}
       </div>
       <p>
         {/* A full page load: the sandbox is another place (§5.1). */}
