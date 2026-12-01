@@ -397,6 +397,13 @@ function reasonOfError(error: unknown): SkippedFile["reason"] {
 }
 
 /**
+ * Conversions that time out in a row before the import stops: each costs
+ * the worker's full 20 s, so a folder of crafted files would otherwise
+ * hold the import for minutes (review of #359).
+ */
+export const MAX_SLOW_IN_A_ROW = 3;
+
+/**
  * Imports the preflight's documents (§5.1 step 3). Never throws for one
  * file; a commit refused for a reason that stops everything (disk full,
  * read-only library) rethrows after the report so far is kept on the
@@ -512,8 +519,14 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
   };
 
   let done = 0;
+  let slowInARow = 0;
   options.onProgress?.(0, plan.length);
   for (const doc of plan) {
+    if (slowInARow >= MAX_SLOW_IN_A_ROW) {
+      report.cancelled = true;
+      report.stoppedSlow = true;
+      break;
+    }
     if (aborted(signal)) {
       report.cancelled = true;
       break;
@@ -537,8 +550,10 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
       }
       if (!converted.ok) {
         skip(failureReason(converted.failure), size);
+        slowInARow = converted.failure === "too_slow" ? slowInARow + 1 : 0;
         continue;
       }
+      slowInARow = 0;
       const { draft } = converted;
       const finished = await finishDraft(draft, {
         htmlToBlocks: options.htmlToBlocks,

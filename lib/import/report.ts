@@ -62,6 +62,8 @@ export type ImportReport = {
   removedLinks: number;
   removedMedia: number;
   cancelled: boolean;
+  /** Stopped because files in a row took too long to convert. */
+  stoppedSlow: boolean;
 };
 
 export function emptyReport(label: string | null, total: number): ImportReport {
@@ -85,6 +87,7 @@ export function emptyReport(label: string | null, total: number): ImportReport {
     removedLinks: 0,
     removedMedia: 0,
     cancelled: false,
+    stoppedSlow: false,
   };
 }
 
@@ -265,7 +268,9 @@ export function cancelledLines(report: ImportReport): {
   const into = report.label ? ` into ${quoted(report.label)}` : "";
   const planned = report.documents;
   return {
-    title: "Import stopped.",
+    title: report.stoppedSlow
+      ? "Import stopped: 3 files in a row took too long to convert."
+      : "Import stopped.",
     message: `${n.toLocaleString("en-US")} of ${count(Math.max(planned, n), "document", "documents")} ${n === 1 ? "was" : "were"} imported${into}.`,
   };
 }

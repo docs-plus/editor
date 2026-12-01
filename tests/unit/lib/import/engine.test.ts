@@ -19,6 +19,7 @@ import {
 } from "@/lib/import/engine";
 import type { ManifestEntry } from "@/lib/import/manifest";
 import { IMPORT_LIMITS } from "@/lib/import/manifest";
+import { cancelledLines } from "@/lib/import/report";
 
 const enc = (text: string) => new TextEncoder().encode(text);
 
@@ -338,6 +339,50 @@ describe("duplicates, cancel and stops", () => {
     );
     expect(report.cancelled).toBe(true);
     expect(report.imported).toHaveLength(1);
+  });
+
+  test("3 files in a row that take too long stop the import; one between resets the count", async () => {
+    // Files named slow-* time out in the worker.
+    const converter: DocumentConverter = {
+      convertDocument: async (name, bytes) =>
+        name.startsWith("slow")
+          ? { ok: false, failure: "too_slow" }
+          : convertDocument(name, bytes),
+    };
+    const files = (names: string[]) =>
+      source(Object.fromEntries(names.map((n) => [n, `# ${n}`])));
+    const run = (names: string[]) =>
+      importAll(files(names), target().target, { converter });
+
+    const stopped = await run([
+      "a.md",
+      "slow-1.md",
+      "slow-2.md",
+      "slow-3.md",
+      "b.md",
+      "c.md",
+    ]);
+    expect(stopped).toMatchObject({ cancelled: true, stoppedSlow: true });
+    expect(stopped.imported.map((d) => d.path)).toEqual(["a.md"]);
+    expect(stopped.skipped.map((f) => [f.path, f.reason])).toEqual([
+      ["slow-1.md", "too_slow"],
+      ["slow-2.md", "too_slow"],
+      ["slow-3.md", "too_slow"],
+    ]);
+    expect(cancelledLines(stopped).title).toBe(
+      "Import stopped: 3 files in a row took too long to convert.",
+    );
+
+    const kept = await run([
+      "slow-1.md",
+      "slow-2.md",
+      "a.md",
+      "slow-3.md",
+      "slow-4.md",
+      "b.md",
+    ]);
+    expect(kept).toMatchObject({ cancelled: false, stoppedSlow: false });
+    expect(kept.imported.map((d) => d.path)).toEqual(["a.md", "b.md"]);
   });
 
   test("a full disk stops the import, with the report so far", async () => {
