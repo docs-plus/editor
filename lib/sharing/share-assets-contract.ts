@@ -145,7 +145,7 @@ export const SHARE_ASSET_ERRORS = {
   too_many_pixels: 422,
   /** A JPEG with an Exif APP1 segment (strip metadata before hashing). */
   metadata_present: 422,
-  /** A malformed `missing` body or `:hex`. */
+  /** A malformed `missing` body, or a PUT body shorter than its length. */
   invalid_body: 400,
   /** `missing` without `Content-Type: application/json`. */
   json_required: 415,
