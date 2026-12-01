@@ -34,6 +34,7 @@ import {
   parseKey,
   type Status,
   statusKey,
+  type ThreadHead,
   threadKey,
 } from "@/lib/comments/model";
 import {
@@ -49,6 +50,14 @@ import {
   type CommentStore,
   createCommentStore,
 } from "@/lib/comments/store";
+import {
+  applyTransaction,
+  type SuggestionView,
+  suggestableText,
+  suggestionOf,
+  undoManagerOf,
+  viewSuggestion,
+} from "@/lib/comments/suggestion";
 import { readThreads, type Thread } from "@/lib/comments/threads";
 
 /** The decoration host layer comments draw in (document-editor-config). */
@@ -111,7 +120,26 @@ export interface CommentsController {
   createFromSelection(
     body: string,
     range?: CommentRange | null,
+    /** A suggested replacement for the range's text (§9.2). */
+    suggestion?: string,
   ): CommentResult<{ tid: Id }>;
+  /**
+   * The text a suggestion on `range` would start from, or why Suggest a
+   * change is off (it spans blocks, or is longer than a quote).
+   */
+  suggestable(range: CommentRange): ReturnType<typeof suggestableText>;
+  /**
+   * Whether `tid`'s suggestion can be applied now, over formatting, and
+   * whether the editor takes edits at all (Apply shows only then).
+   */
+  suggestion(tid: Id): SuggestionView & { editable: boolean };
+  /**
+   * Apply (§9.2): the range becomes the suggestion in one transaction
+   * inside the editor's undo, then the thread is resolved as applied. The
+   * returned `undo` is the pill's: an editor undo while the Apply is still
+   * the top step, then a reopen.
+   */
+  applySuggestion(tid: Id): CommentResult<{ undo: () => void }>;
   /**
    * The range a new comment on the selection would take, or `null` ("Select
    * text to comment on."). Reads the document only.
@@ -208,6 +236,8 @@ export function attachComments({
   let draftMoved = false;
   let active: Id | null = null;
   let hidden = false;
+  /** The active card shows a suggestion: its Apply follows the text. */
+  let suggestionTouched = false;
 
   const binding = () => deps.syncBinding(editor.state);
 
@@ -372,9 +402,11 @@ export function attachComments({
     const moved = resolve(tids);
     if (moved || commentsChanged || draftMoved) draw();
     draftMoved = false;
-    // Typing that only maps ranges notifies nobody (no per-keystroke work).
-    if (moved || commentsChanged) notify();
+    // Typing that only maps ranges notifies nobody (no per-keystroke work),
+    // unless the active card shows a suggestion whose Apply it may change.
+    if (moved || commentsChanged || suggestionTouched) notify();
     commentsChanged = false;
+    suggestionTouched = false;
   }
 
   function requestFrame() {
@@ -388,6 +420,9 @@ export function attachComments({
       resolveOnOpen(rest);
     }
     if (!transaction.docChanged) return;
+    if (active && (store.map.get(threadKey(active)) as ThreadHead)?.sg) {
+      suggestionTouched = true;
+    }
     if (draft) moveDraft(transaction);
     if (deps.isChangeOrigin(transaction)) {
       // Never re-anchor from a remote change: its mapping is one replace
@@ -440,7 +475,7 @@ export function attachComments({
   return {
     store,
 
-    createFromSelection(body, at) {
+    createFromSelection(body, at, suggestion) {
       const current = binding();
       const { doc: pmDoc, selection } = editor.state;
       const range = at
@@ -449,10 +484,14 @@ export function attachComments({
       if (!range) return { ok: false, reason: "empty" };
       const anchors = current && createAnchorPair(deps, current, range);
       if (!anchors) return { ok: false, reason: "empty" };
+      if (suggestion !== undefined && !suggestableText(pmDoc, range).ok) {
+        return { ok: false, reason: "empty" };
+      }
       const result = store.create({
         anchors,
         quote: quoteOf(pmDoc, range),
         body,
+        ...(suggestion === undefined ? {} : { suggestion }),
       });
       if (result.ok) {
         tracker.ranges.set(result.tid, range);
@@ -461,6 +500,66 @@ export function attachComments({
         draw();
       }
       return result;
+    },
+
+    suggestable: (range) => suggestableText(editor.state.doc, range),
+
+    suggestion(tid) {
+      const head = store.map.get(threadKey(tid)) as ThreadHead | undefined;
+      if (!head || detached.has(tid)) {
+        return { fresh: false, formatted: false, editable: false };
+      }
+      return {
+        ...viewSuggestion(editor.state.doc, tracker.ranges.get(tid), head),
+        editable: editor.isEditable,
+      };
+    },
+
+    applySuggestion(tid) {
+      const head = store.map.get(threadKey(tid)) as ThreadHead | undefined;
+      const range = tracker.ranges.get(tid);
+      // Read from the shared map: only a suggestion that passes the same
+      // rule as the server's entry check is ever written into the text.
+      const sg = suggestionOf(head);
+      if (!sg || !range || detached.has(tid)) {
+        return { ok: false, reason: "missing" };
+      }
+      if (!canComment() || !editor.isEditable) {
+        return { ok: false, reason: "not-allowed" };
+      }
+      // Resolved already (applied here or elsewhere, or by hand).
+      if (!isOpen(tid)) return { ok: false, reason: "resolved" };
+      if (!viewSuggestion(editor.state.doc, range, head as ThreadHead).fresh) {
+        return { ok: false, reason: "stale" };
+      }
+      const blocked = store.writable(tid);
+      if (blocked) return { ok: false, reason: blocked };
+      const before = editor.state.doc;
+      const manager = undoManagerOf(editor.state);
+      manager?.stopCapturing();
+      editor.view.dispatch(applyTransaction(editor.state, tid, range, sg));
+      manager?.stopCapturing();
+      // `WriteGate` drops a local change it refuses: nothing was applied.
+      if (editor.state.doc === before) {
+        return { ok: false, reason: "not-allowed" };
+      }
+      const step = manager?.undoStack.at(-1);
+      store.markApplied(tid);
+      return {
+        ok: true,
+        undo: () => {
+          if (editor.isDestroyed) return;
+          // Only while the Apply is still the top step (§9.2).
+          if (
+            manager &&
+            step !== undefined &&
+            manager.undoStack.at(-1) === step
+          ) {
+            editor.commands.undo?.();
+          }
+          store.setResolved(tid, false);
+        },
+      };
     },
 
     selectionRange() {

@@ -1,8 +1,8 @@
 /**
  * Every comments string of the UI (comments design §11.10), in one place
  * so the e2e suite and the design review read the same copy. Rows owned
- * by later PRs (P4.11 sharing and copies, P4.12 suggestions, the Report
- * path) are not here yet.
+ * by later PRs (P4.11 sharing and copies, the Report path) are not here
+ * yet.
  */
 import type { CommentRefusal } from "@/lib/comments/store";
 
@@ -68,7 +68,25 @@ export const COMMENT_COPY = {
   show: "Show Comments",
   folded: "In a folded section",
   markerLabel: "Show comments on this line",
+  // Suggested replacement (§9.2, P4.12).
+  suggestToggle: "Suggest a change",
+  suggestSpans: "Select text inside one paragraph to suggest a change.",
+  suggestLong: "Select less text to suggest a change.",
+  suggestionField: "Suggested text",
+  suggestionLabel: "Suggested change",
+  apply: "Apply",
+  stale: "The text has changed since this suggestion. Edit it by hand.",
+  replacesFormatting: "Replaces formatting in this range.",
+  appliedPill: "Suggestion applied.",
+  alreadyResolved: "This comment is already resolved.",
 } as const;
+
+/** "Applied by Ana" (§11.10): a thread resolved by Apply. */
+export const appliedBy = (name: string) => `Applied by ${name}`;
+
+/** The suggestion for screen readers: "Replace “old” with “new”." */
+export const suggestionDescription = (quote: string, suggestion: string) =>
+  `Replace “${quote}” with “${suggestion}”.`;
 
 /** "Delete this comment and its 2 replies?", and the live suffix (§11.10). */
 export function deleteThreadQuestion(replies: number, shared: boolean): string {
@@ -127,6 +145,10 @@ export function refusalCopy(reason: CommentRefusal): string {
     case "not-own":
     case "not-allowed":
       return COMMENT_COPY.viewLink;
+    case "stale":
+      return COMMENT_COPY.stale;
+    case "resolved":
+      return COMMENT_COPY.alreadyResolved;
   }
 }
 

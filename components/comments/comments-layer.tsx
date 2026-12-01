@@ -15,8 +15,10 @@ import { createPortal } from "react-dom";
 
 import type { UserIdentityDialogProps } from "@/components/tiptap-ui/user-identity-dialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import type { CommentsController } from "@/extensions/comments/comments-controller";
 import type { CommentRange } from "@/lib/comments/anchors";
+import { CLIENT_LIMITS } from "@/lib/comments/limits";
 import type { Id } from "@/lib/comments/model";
 import type { CommentRole } from "@/lib/comments/permissions";
 import { isOpen, type Thread } from "@/lib/comments/threads";
@@ -485,10 +487,16 @@ export function CommentsLayer({
       name={identity.current().name}
       onChangeIdentity={() => setIdentityOpen(true)}
       offline={offline}
-      onSubmit={(body) => {
+      suggestable={(() => {
+        const range = controller.draftRange();
+        return range
+          ? controller.suggestable(range)
+          : ({ ok: false, reason: "spans" } as const);
+      })()}
+      onSubmit={(body, suggestion) => {
         const range = controller.draftRange();
         if (!range) return { ok: false, reason: "empty" } as const;
-        const result = controller.createFromSelection(body, range);
+        const result = controller.createFromSelection(body, range, suggestion);
         if (result.ok) {
           setDraftOpen(false);
           // Focus returns to the editor, collapsed at the range's end.
@@ -612,12 +620,16 @@ export function CommentsLayer({
   );
 }
 
-/** "Commenting as Calm Otter · Change", then the field (§11.1). */
+/**
+ * "Commenting as Calm Otter · Change", then the field (§11.1), and Suggest
+ * a change (§9.2): a one-line field pre-filled with the quoted text.
+ */
 function DraftCard({
   firstUse,
   name,
   onChangeIdentity,
   offline,
+  suggestable,
   onSubmit,
   onCancel,
 }: {
@@ -625,9 +637,25 @@ function DraftCard({
   name: string;
   onChangeIdentity: () => void;
   offline: boolean;
-  onSubmit: Parameters<typeof CommentField>[0]["onSubmit"];
+  /** The text a suggestion would start from, or why it can't be made. */
+  suggestable:
+    | { ok: true; text: string }
+    | { ok: false; reason: "spans" | "long" };
+  onSubmit: (
+    body: string,
+    suggestion: string | undefined,
+  ) => ReturnType<Parameters<typeof CommentField>[0]["onSubmit"]>;
   onCancel: () => void;
 }) {
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestion, setSuggestion] = useState(
+    suggestable.ok ? suggestable.text : "",
+  );
+  const blocked = suggestable.ok
+    ? undefined
+    : suggestable.reason === "spans"
+      ? COMMENT_COPY.suggestSpans
+      : COMMENT_COPY.suggestLong;
   return (
     <article className="cm-card" data-comment-draft data-active>
       <CommentField
@@ -635,22 +663,54 @@ function DraftCard({
         placeholder={COMMENT_COPY.draftPlaceholder}
         submitLabel={COMMENT_COPY.post}
         autoFocus
-        onSubmit={onSubmit}
+        onSubmit={(body) =>
+          onSubmit(body, suggesting && !blocked ? suggestion : undefined)
+        }
         onCancel={onCancel}
         header={
-          firstUse ? (
-            <p className="cm-muted" data-comment-as>
-              {COMMENT_COPY.commentingAs} <strong dir="auto">{name}</strong>
-              {" · "}
-              <button
-                type="button"
-                className="cm-link"
-                onClick={onChangeIdentity}
+          <>
+            {firstUse ? (
+              <p className="cm-muted" data-comment-as>
+                {COMMENT_COPY.commentingAs} <strong dir="auto">{name}</strong>
+                {" · "}
+                <button
+                  type="button"
+                  className="cm-link"
+                  onClick={onChangeIdentity}
+                >
+                  {COMMENT_COPY.change}
+                </button>
+              </p>
+            ) : null}
+            <div className="cm-suggest">
+              <Button
+                size="xs"
+                variant="outline"
+                aria-pressed={suggesting && !blocked}
+                disabled={!!blocked}
+                title={blocked}
+                aria-description={blocked}
+                data-comment-suggest
+                onClick={() => setSuggesting((on) => !on)}
               >
-                {COMMENT_COPY.change}
-              </button>
-            </p>
-          ) : null
+                {COMMENT_COPY.suggestToggle}
+              </Button>
+              {suggesting && !blocked ? (
+                <Input
+                  className="cm-suggest-field"
+                  aria-label={COMMENT_COPY.suggestionField}
+                  dir="auto"
+                  maxLength={CLIENT_LIMITS.suggestion}
+                  value={suggestion}
+                  onChange={(event) => setSuggestion(event.target.value)}
+                  onKeyDown={(event) => {
+                    // One line: Enter never posts from here by accident.
+                    if (event.key === "Enter") event.preventDefault();
+                  }}
+                />
+              ) : null}
+            </div>
+          </>
         }
         footer={
           offline ? <p className="cm-muted">{COMMENT_COPY.offline}</p> : null

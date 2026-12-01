@@ -9,6 +9,29 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Comments: suggested replacements (P4.12)
+
+#### Added
+
+- **Suggest a change** on the draft card (comments design §9.2): a
+  one-line field pre-filled with the selected text. It is off, with "Select
+  text inside one paragraph to suggest a change.", for a range over two
+  blocks, and with "Select less text to suggest a change." for one longer
+  than a quote (280), whose quote would be cut.
+- **Apply** on a thread with a suggestion: one transaction replaces the
+  anchored text with the suggestion as plain text, inside the editor's
+  undo and through `WriteGate`, carries `commentApply` so the thread
+  re-anchors to the new text, and resolves the thread as applied
+  ("Applied by Ana"). ⌘Z reverts only the text; the pill's Undo
+  ("Suggestion applied. [Undo]") reverts it while the Apply is still the
+  top undo step, then reopens the thread. Apply is disabled, with "The
+  text has changed since this suggestion. Edit it by hand.", once the
+  text changed, and the card warns "Replaces formatting in this range."
+  over marked text. Screen readers hear "Replace “old” with “new”."
+- Comments stay dark on the web, as the rest of the comments UI.
+
+**Deploy:** none.
+
 ### Onboarding OB4: the /download page and the private options (dark)
 
 #### Added
