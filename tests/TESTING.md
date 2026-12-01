@@ -451,13 +451,13 @@ The web behaviour with the flag off, and the flag-on branches, are unit tested i
 
 **WebKit and Firefox** (test strategy Q7): the same specs run as
 `library-webkit` and `library-firefox` on the same harness, in CI's
-"Browsers (webkit)" and "Browsers (firefox)" jobs on every pull request
-(not required checks). Playwright's WebKit sends a Mac user agent on every
+"Browsers (webkit)" and "Browsers (firefox)" jobs on pull requests only (not
+the merge queue or `main`; not required checks). Playwright's WebKit sends a Mac user agent on every
 OS, so off a Mac the `library-webkit` project sends a Linux one: otherwise
 the app would take ⌘ shortcuts while `ControlOrMeta` presses Ctrl. On a Mac,
 WebKit's Tab key skips buttons (Safari's default), so two keyboard specs fail
 there locally; Linux CI runs them. "dropping on Pinned pins, on Trash
-trashes" is `fixme` on WebKit (the Trash drop never lands). Locally:
+trashes" is `fixme` on WebKit (the Trash drop never lands; issue #374). Locally:
 `LIBRARY_BASE_URL=http://127.0.0.1:3871 CI= bun playwright test --project=library-webkit`.
 
 `library-links.spec.ts` (same project) runs the document links core (LK1)
