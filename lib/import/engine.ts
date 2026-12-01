@@ -14,16 +14,15 @@
  *
  * Titles are never used to find duplicates: two notes may share a title.
  */
+import type { JSONContent } from "@tiptap/core";
+
 import { sha256Hex } from "@/lib/assets/hash";
 import { nameKey, uniqueName } from "@/lib/filenames";
 
 import type { DraftResult } from "./convert-document";
-import {
-  type FinishDeps,
-  finishDraft,
-  type ImageResolution,
-  isLocalImageSource,
-} from "./finish";
+import type { EncodeResult } from "./encode-draft";
+import { type FinishDeps, finishDraft, type ImageResolution } from "./finish";
+import { imageRefsOf } from "./image-refs";
 import {
   baseNameOf,
   dirOf,
@@ -34,6 +33,7 @@ import {
   isDocumentKind,
   isSkippedPath,
   MAX_BYTES_BY_KIND,
+  MAX_INLINE_IMAGE_CHARS_PER_DOC,
   type ManifestEntry,
   nameFromSegment,
 } from "./manifest";
@@ -93,12 +93,22 @@ export interface ImportTarget {
 }
 
 /** The import worker, as the engine needs it (`convert-client.ts`). */
+type Encode = (
+  json: JSONContent,
+  title: string,
+) => Promise<
+  | EncodeResult
+  | { ok: false; failure: "too_slow" | "unreadable" | "too_large" | "corrupt" }
+>;
+
 export interface DocumentConverter {
   /** Takes ownership of `bytes`. */
   convertDocument(
     name: string,
     bytes: Uint8Array,
   ): Promise<DraftResult | { ok: false; failure: "too_slow" | "unreadable" }>;
+  /** The last step in the worker (finished JSON to a state); in-thread when absent. */
+  encodeDocument?: Encode;
 }
 
 export type PreflightDoc = {
@@ -106,6 +116,8 @@ export type PreflightDoc = {
   kind: EntryKind;
   hash: string | null;
   before: ImportedBefore | null;
+  /** Image entries (by index) its text references, as far as the preflight sees. */
+  images: number[];
 };
 
 export type Preflight = {
@@ -130,9 +142,6 @@ export type PreflightOptions = {
   /** Called after each document is read, for the Scanning pill. */
   onScan?: (done: number, total: number) => void;
 };
-
-const IMAGE_REF = /!\[[^\]\n]*\]\(\s*<?([^)>\s]+)>?(?:\s+"[^"]*")?\s*\)/g;
-const EMBED_REF = /!\[\[([^\]|\n]+)(?:\|[^\]\n]*)?\]\]/g;
 
 function aborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
@@ -234,19 +243,6 @@ function skippedOf(
   return null;
 }
 
-/** The image references a Markdown text makes (for the preflight count). */
-function imageRefsOf(text: string): string[] {
-  const refs: string[] = [];
-  for (const match of text.matchAll(IMAGE_REF))
-    if (isLocalImageSource(match[1])) refs.push(match[1]);
-  for (const match of text.matchAll(EMBED_REF)) {
-    const target = match[1].trim();
-    if (entryKindOf(target) === "image")
-      refs.push(`${EMBED_SCHEME}${encodeURIComponent(target)}`);
-  }
-  return refs;
-}
-
 /**
  * The preflight (§5.1 step 2, §5.2): what will be imported, skipped and
  * found again. Reads each document once to hash it. Refuses the whole
@@ -291,7 +287,13 @@ export async function preflightImport(
     }
     if (!isDocumentKind(kind)) continue;
     bytes += entry.size;
-    preflight.documents.push({ entry, kind, hash: null, before: null });
+    preflight.documents.push({
+      entry,
+      kind,
+      hash: null,
+      before: null,
+      images: [],
+    });
   }
   for (const image of preflight.images) bytes += image.size;
   if (bytes > limits.maxTotalBytes) {
@@ -318,7 +320,9 @@ export async function preflightImport(
       if (doc.kind === "markdown") {
         for (const ref of imageRefsOf(decoder.decode(data))) {
           const image = images.find(ref, doc.entry.path);
-          if (image) used.add(image.index);
+          if (!image) continue;
+          used.add(image.index);
+          doc.images.push(image.index);
         }
       }
     } catch {
@@ -411,7 +415,12 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
   });
   report.documents = plan.length;
   const images = new ImageIndex(preflight.images);
+  // Prepared images, kept only while a later document still uses them.
   const imageCache = new Map<number, Promise<ImageResolution>>();
+  const usesLeft = new Map<number, number>();
+  for (const doc of plan)
+    for (const index of new Set(doc.images))
+      usesLeft.set(index, (usesLeft.get(index) ?? 0) + 1);
   const folders = new Map<string, string | null>();
   const merged = new Set<string>();
   /** The import's own folder (§4.3), made when its first document lands. */
@@ -451,11 +460,26 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
     return created ?? parent;
   };
 
-  const resolveFor =
-    (notePath: string) =>
-    (src: string): Promise<ImageResolution> => {
+  /** One document's image resolver, with its inline budget. */
+  const resolverFor = (notePath: string, touched: Set<number>) => {
+    let spent = 0;
+    const fit = (resolved: ImageResolution): ImageResolution => {
+      if (!resolved.ok) return resolved;
+      if (spent + resolved.src.length > MAX_INLINE_IMAGE_CHARS_PER_DOC)
+        return { ok: false, reason: "over_budget" };
+      spent += resolved.src.length;
+      return resolved;
+    };
+    return async (src: string): Promise<ImageResolution> => {
       const image = images.find(src, notePath);
-      if (!image) return Promise.resolve({ ok: false, reason: "missing" });
+      if (!image) return { ok: false, reason: "missing" };
+      touched.add(image.index);
+      return fit(await cachedImage(image));
+    };
+  };
+
+  const cachedImage = (image: ManifestEntry): Promise<ImageResolution> => {
+    {
       let pending = imageCache.get(image.index);
       if (!pending) {
         pending = (async (): Promise<ImageResolution> => {
@@ -473,7 +497,19 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
         imageCache.set(image.index, pending);
       }
       return pending;
-    };
+    }
+  };
+
+  /** After a document: forget the images no later document uses. */
+  const release = (doc: PreflightDoc, touched: Set<number>) => {
+    for (const index of new Set(doc.images)) {
+      const left = (usesLeft.get(index) ?? 1) - 1;
+      usesLeft.set(index, left);
+      if (left <= 0) imageCache.delete(index);
+    }
+    for (const index of touched)
+      if ((usesLeft.get(index) ?? 0) <= 0) imageCache.delete(index);
+  };
 
   let done = 0;
   options.onProgress?.(0, plan.length);
@@ -485,6 +521,7 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
     const { entry } = doc;
     const skip = (reason: SkippedFile["reason"], size = entry.size) =>
       report.skipped.push({ path: entry.path, kind: doc.kind, reason, size });
+    const touched = new Set<number>();
     try {
       const bytes = await source.read(entry.index);
       const size = bytes.byteLength;
@@ -505,7 +542,22 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
       const { draft } = converted;
       const finished = await finishDraft(draft, {
         htmlToBlocks: options.htmlToBlocks,
-        resolveImage: resolveFor(entry.path),
+        resolveImage: resolverFor(entry.path, touched),
+        encode: converter.encodeDocument
+          ? (json, title) =>
+              (converter.encodeDocument as Encode)(json, title).then(
+                (result): EncodeResult =>
+                  result.ok
+                    ? result
+                    : {
+                        ok: false,
+                        failure:
+                          result.failure === "too_large"
+                            ? "too_large"
+                            : "corrupt",
+                      },
+              )
+          : undefined,
       });
       const dir = dirOf(entry.path);
       const folderId = await folderFor(dir);
@@ -536,6 +588,7 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
         report.droppedTags += draft.notes.droppedTags;
         report.imagesMissing += finished.imagesMissing;
         report.imagesFailed += finished.imagesFailed;
+        report.imagesOverBudget += finished.imagesOverBudget;
         report.removedLinks += finished.removedLinks;
         report.removedMedia += finished.removedMedia;
       } else if (result.outcome === "existing" && result.id) {
@@ -549,6 +602,7 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
       }
       skip(reasonOfError(error));
     } finally {
+      release(doc, touched);
       done += 1;
       options.onProgress?.(done, plan.length);
     }

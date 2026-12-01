@@ -5,8 +5,11 @@
  * the sheet shows.
  */
 import { shortDate } from "./dates";
-import type { EntryKind } from "./manifest";
-import { kindLabelOf } from "./manifest";
+import {
+  type EntryKind,
+  kindLabelOf,
+  MAX_INLINE_IMAGE_CHARS_PER_DOC,
+} from "./manifest";
 
 export { shortDate };
 
@@ -54,6 +57,8 @@ export type ImportReport = {
   mergedDocuments: number;
   imagesMissing: number;
   imagesFailed: number;
+  /** Left out: past their document's inline image budget. */
+  imagesOverBudget: number;
   removedLinks: number;
   removedMedia: number;
   cancelled: boolean;
@@ -76,6 +81,7 @@ export function emptyReport(label: string | null, total: number): ImportReport {
     mergedDocuments: 0,
     imagesMissing: 0,
     imagesFailed: 0,
+    imagesOverBudget: 0,
     removedLinks: 0,
     removedMedia: 0,
     cancelled: false,
@@ -177,7 +183,11 @@ export function reportLines(report: ImportReport): ReportLines {
     );
   if (report.imagesFailed > 0)
     changed.push(
-      `${count(report.imagesFailed, "image", "images")} couldn't be read and ${report.imagesFailed === 1 ? "is" : "are"} marked “Image not found”.`,
+      `${count(report.imagesFailed, "image", "images")} couldn't be read. ${report.imagesFailed === 1 ? "Its place is" : "Their places are"} marked “Image couldn't be read”.`,
+    );
+  if (report.imagesOverBudget > 0)
+    changed.push(
+      `${count(report.imagesOverBudget, "image was", "images were")} left out: a document holds at most ${megabytes(MAX_INLINE_IMAGE_CHARS_PER_DOC)} of images. ${report.imagesOverBudget === 1 ? "Its place is" : "Their places are"} marked.`,
     );
   if (report.removedLinks > 0)
     changed.push(

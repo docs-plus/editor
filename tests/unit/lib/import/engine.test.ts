@@ -248,6 +248,46 @@ describe("images", () => {
     expect(report.imagesMissing).toBe(2);
   });
 
+  test("a document's images past its budget are left out; the note imports", async () => {
+    const { target: t, commits } = target();
+    const big = `data:image/png;base64,${"A".repeat(20 * 1024 * 1024)}`;
+    const report = await importAll(
+      source({
+        "a.md": "# A\n\n![](one.png)\n\n![](two.png)",
+        "one.png": new Uint8Array(4),
+        "two.png": new Uint8Array(4),
+      }),
+      t,
+      { prepareImage: async () => big },
+    );
+    expect(commits).toHaveLength(1);
+    expect(report.imagesOverBudget).toBe(1);
+    expect(new TextDecoder().decode(commits[0].state)).toContain(
+      "Image left out",
+    );
+  });
+
+  test("an image several notes use is prepared once, then let go", async () => {
+    const { target: t } = target();
+    let prepared = 0;
+    await importAll(
+      source({
+        "a.md": "# A\n\n![](pic.png)",
+        "b.md": "# B",
+        "c.md": "# C\n\n![](pic.png)",
+        "pic.png": new Uint8Array(4),
+      }),
+      t,
+      {
+        prepareImage: async () => {
+          prepared += 1;
+          return "data:image/png;base64,AAAA";
+        },
+      },
+    );
+    expect(prepared).toBe(1);
+  });
+
   test("ImageIndex resolution order", () => {
     const entries: ManifestEntry[] = [
       "Notes/pics/one.png",
