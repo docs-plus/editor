@@ -45,6 +45,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { ArrowLeftIcon, ChevronRightIcon, CloseIcon } from "@/lib/icons";
+import { NOT_SAVED_LINE } from "@/lib/prefs/page-copy";
 import {
   WEB_PANE_LABELS,
   WEB_SETTINGS_PANES,
@@ -66,9 +67,6 @@ import { WebGeneralPane } from "./web-general-pane";
 
 /** Below this width the dialog is a full-height sheet (§4.2). */
 export const WIDE_QUERY = "(min-width: 640px)";
-
-export const NO_SAVE_LINE =
-  "This site doesn't save settings. They reset when you reload.";
 
 interface HostState {
   open: boolean;
@@ -153,7 +151,7 @@ function PaneBody({ pane }: { pane: WebSettingsPane }) {
 /** The R=0 line under every pane title (§4.2 "Kill switch"). */
 function NoSaveLine() {
   return REMEMBER_CHOICES_ENABLED ? null : (
-    <p className="st-hint wst-no-save">{NO_SAVE_LINE}</p>
+    <p className="st-hint wst-no-save">{NOT_SAVED_LINE}</p>
   );
 }
 

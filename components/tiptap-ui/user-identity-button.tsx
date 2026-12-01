@@ -293,33 +293,18 @@ export function UserIdentityButton() {
         </div>
       </div>
 
-      {/* W13 dark: `IdentitySync` is null, and this folds to the second
-          branch, the dialog alone, exactly as before the dialog existed. */}
       {IdentitySync ? (
-        <>
-          <IdentitySync editor={editor} onChange={setIdentity} />
-          {openings > 0 && (
-            <LazyIdentityDialog
-              key={openings}
-              open={dialogOpen}
-              onOpenChange={setDialogOpen}
-              currentUser={identity}
-              colors={CARET_COLORS}
-              onSave={handleSave}
-            />
-          )}
-        </>
-      ) : (
-        openings > 0 && (
-          <LazyIdentityDialog
-            key={openings}
-            open={dialogOpen}
-            onOpenChange={setDialogOpen}
-            currentUser={identity}
-            colors={CARET_COLORS}
-            onSave={handleSave}
-          />
-        )
+        <IdentitySync editor={editor} onChange={setIdentity} />
+      ) : null}
+      {openings > 0 && (
+        <LazyIdentityDialog
+          key={openings}
+          open={dialogOpen}
+          onOpenChange={setDialogOpen}
+          currentUser={identity}
+          colors={CARET_COLORS}
+          onSave={handleSave}
+        />
       )}
     </>
   );

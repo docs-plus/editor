@@ -57,12 +57,7 @@ export const CHOICE_SLOTS = {
   smartQuotes: "ui",
   rememberPlace: "ui",
   markdownPasteHint: "ui", // the one-time Markdown paste hint (P2.12)
-  // The web Settings dialog's last pane (W13): listed only where the
-  // dialog can exist (dark: NEXT_PUBLIC_WEB_SETTINGS).
-  ...(process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
-  process.env.NODE_ENV !== "production"
-    ? { settingsPane: "ui" as const }
-    : {}),
+  settingsPane: "ui", // the web Settings dialog's last pane (W13)
 } as const satisfies Record<string, "choices" | "ui">;
 
 export type ChoiceSlot = keyof typeof CHOICE_SLOTS;
@@ -117,10 +112,8 @@ const OUR_KEYS = new Set<string>(Object.values(STORAGE_KEYS));
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-// `settingsPane` is listed only where a build has the W13 dialog, the one
-// place that reads or writes it.
 const keyOf = (slot: ChoiceSlot): StorageKey =>
-  STORAGE_KEYS[CHOICE_SLOTS[slot] as "choices" | "ui"];
+  STORAGE_KEYS[CHOICE_SLOTS[slot]];
 
 /** The slots of one key, or none when missing, hostile or another version. */
 function readSlots(key: StorageKey): Slots {
