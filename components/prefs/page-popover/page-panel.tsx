@@ -11,6 +11,7 @@ import {
 } from "react";
 
 import { Button } from "@/components/ui/button";
+import { announce } from "@/lib/announce";
 import {
   docWidthOf,
   docWidthTarget,
@@ -52,6 +53,8 @@ import {
   TEXT_SIZES,
 } from "@/lib/prefs/schema";
 import { getPrefs, subscribePrefs } from "@/lib/prefs/store-web";
+import { SETTINGS_LOAD_FAILED } from "@/lib/prefs/web-settings-panes";
+import { closingSurface } from "@/lib/when-gone";
 
 import { PageSwitch, Segmented } from "./controls";
 import { LargerTextIcon, SmallerTextIcon } from "./text-size-icons";
@@ -74,14 +77,23 @@ type SettingsOpener = {
 };
 
 /**
- * "Page settings…" (§4.3): the desktop app opens Settings › Page. The web
- * has no Settings dialog until W13, so the link is desktop-only.
+ * "Page settings…" (§4.3): the desktop app opens Settings › Page; the web
+ * closes this surface (`onLeave`) and opens the Settings dialog (W13) on
+ * Page, which hands focus back to where this surface returned it.
  */
-function pageSettingsOpener(): (() => void) | null {
+function pageSettingsOpener(onLeave?: () => void): (() => void) | null {
   const bridge = (window as { tinydocy?: SettingsOpener }).tinydocy;
-  return bridge
-    ? () => void bridge.invoke("settings.open", { pane: "page" })
-    : null;
+  if (bridge)
+    return () => void bridge.invoke("settings.open", { pane: "page" });
+  if (process.env.NEXT_PUBLIC_APP_TARGET === "desktop") return null;
+  return () => {
+    const closing = closingSurface();
+    onLeave?.();
+    import("@/components/settings/web/settings-host").then(
+      ({ openSettings }) => openSettings("page", closing),
+      () => announce(SETTINGS_LOAD_FAILED),
+    );
+  };
 }
 const SMALLEST = TEXT_SIZES[0];
 const LARGEST = TEXT_SIZES[TEXT_SIZES.length - 1];
@@ -327,6 +339,7 @@ export function PagePanel({
   editor,
   toggleOutline,
   onReadingMode,
+  onLeave,
   scope,
   afterWidth,
 }: {
@@ -336,6 +349,8 @@ export function PagePanel({
   toggleOutline?: () => void;
   /** Turning reading mode on hides the toolbar: the surface closes. */
   onReadingMode?: () => void;
+  /** Closes the surface before "Page settings…" opens Settings (web). */
+  onLeave?: () => void;
   /** Settings' scope line; leaves out the per-window rows. */
   scope?: string;
   /** Under the app-wide Width (Settings › Page: documents with their own). */
@@ -348,7 +363,9 @@ export function PagePanel({
   const classic = page.style === "classic";
   // Settings shows every row; the popover keeps the rarer ones folded.
   const [adjustOpen, setAdjustOpen] = useState(scope !== undefined);
-  const [pageSettings] = useState(() => (scope ? null : pageSettingsOpener()));
+  const [pageSettings] = useState(() =>
+    scope ? null : pageSettingsOpener(onLeave),
+  );
   const custom = !classic && Object.keys(page).length > 1;
   const width = pageWidthOf(page);
   const doc = useDocWidth();

@@ -30,6 +30,7 @@ import { DiscordIcon, GithubIcon, PencilIcon } from "@/lib/icons";
 import {
   CARET_COLORS,
   getUserIdentity,
+  IDENTITY_CHANGE_EVENT,
   type NameResult,
   saveUserIdentity,
   type UserIdentity,
@@ -177,6 +178,17 @@ export function UserIdentityButton() {
   useEffect(() => {
     setIdentity(getUserIdentity());
   }, []);
+
+  // Settings › General saved a new identity: show it, tell collaborators.
+  useEffect(() => {
+    const sync = () => {
+      const next = getUserIdentity();
+      setIdentity(next);
+      editor?.commands.updateUser(next);
+    };
+    window.addEventListener(IDENTITY_CHANGE_EVENT, sync);
+    return () => window.removeEventListener(IDENTITY_CHANGE_EVENT, sync);
+  }, [editor]);
 
   if (!identity) return null;
 

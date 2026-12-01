@@ -193,10 +193,19 @@ describe("prefs actions", () => {
     expect(html.classList.contains("dark")).toBe(false);
   });
 
-  it("offer Settings only where a Settings window exists (desktop)", async () => {
+  it("offer the web Settings dialog's panes (W13)", async () => {
     const { byId } = await load();
     const ctx = computeContext(editor as Editor);
-    expect(byId("prefs.settings").offered?.(ctx)).toBe(false);
+    const settings = byId("prefs.settings");
+    expect(settings.offered?.(ctx)).toBe(true);
+    expect(settings.options?.(ctx).map((option) => option.label)).toEqual([
+      "Settings: General",
+      "Settings: Page",
+      "Settings: Writing",
+      "Settings: Privacy",
+    ]);
+    // Desktop-only panes are refused.
+    expect(settings.run(editor as Editor, "about")).toBe(false);
   });
 
   it("run in a read-only document: they change no text", async () => {

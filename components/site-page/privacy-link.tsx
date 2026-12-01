@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 import { SITE_URL } from "@/lib/site-config";
 
@@ -7,9 +8,18 @@ import { SITE_URL } from "@/lib/site-config";
  * (`NEXT_PUBLIC_APP_TARGET=desktop`) link to the website's copy instead: a
  * new window, which the desktop shell opens in the system browser. A plain
  * anchor is never prefetched, so the app never asks its own origin for
- * `/privacy`. The comparison folds at build time.
+ * `/privacy`. The comparison folds at build time. `newTab` (the web
+ * Settings dialog, W13) keeps the editor open behind it.
  */
-export function PrivacyLink({ className }: { className?: string }) {
+export function PrivacyLink({
+  className,
+  newTab = false,
+  children = "Privacy",
+}: {
+  className?: string;
+  newTab?: boolean;
+  children?: ReactNode;
+}) {
   if (process.env.NEXT_PUBLIC_APP_TARGET === "desktop") {
     return (
       <a
@@ -18,13 +28,25 @@ export function PrivacyLink({ className }: { className?: string }) {
         rel="noopener noreferrer"
         className={className}
       >
-        Privacy
+        {children}
+      </a>
+    );
+  }
+  if (newTab) {
+    return (
+      <a
+        href="/privacy"
+        target="_blank"
+        rel="noopener noreferrer"
+        className={className}
+      >
+        {children}
       </a>
     );
   }
   return (
     <Link href="/privacy" className={className}>
-      Privacy
+      {children}
     </Link>
   );
 }

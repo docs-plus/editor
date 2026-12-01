@@ -57,6 +57,7 @@ export const CHOICE_SLOTS = {
   smartQuotes: "ui",
   rememberPlace: "ui",
   markdownPasteHint: "ui", // the one-time Markdown paste hint (P2.12)
+  settingsPane: "ui", // the web Settings dialog's last pane (W13)
 } as const satisfies Record<string, "choices" | "ui">;
 
 export type ChoiceSlot = keyof typeof CHOICE_SLOTS;

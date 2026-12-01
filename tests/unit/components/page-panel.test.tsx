@@ -233,9 +233,10 @@ describe("Page panel", () => {
       expect(html.hasAttribute(name)).toBe(false);
   });
 
-  it("Page settings… is the desktop app's only", async () => {
+  it("Page settings… is offered on the web too (W13)", async () => {
+    // Clicking it opens the Settings dialog: `tests/e2e/web-settings.spec.ts`.
     const panel = await render();
-    expect(panel.textContent).not.toContain("Page settings…");
+    expect(named(panel, "button", "Page settings…")).toBeTruthy();
   });
 
   it("reading mode is a switch; turning it on closes the surface", async () => {

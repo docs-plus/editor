@@ -1,0 +1,171 @@
+"use client";
+
+/**
+ * Web Settings › Privacy (W13, sandbox only; preferences design §2.1 row
+ * 24, §4.2): Share anonymous usage statistics (the consent the banner and
+ * /privacy already keep, off until turned on, and locked off when the
+ * browser sends Global Privacy Control or Do Not Track), Delete offline
+ * copies… (with a confirmation step), and the privacy policy.
+ */
+import { useEffect, useState } from "react";
+
+import { PrivacyLink } from "@/components/site-page/privacy-link";
+import { Button } from "@/components/ui/button";
+import {
+  ANALYTICS_CONSENT_EVENT,
+  hasPrivacySignal,
+  readConsent,
+  saveConsent,
+} from "@/lib/analytics";
+import { GA_MEASUREMENT_ID } from "@/lib/analytics-config";
+import { clearOfflineData, OFFLINE_CACHE_ENABLED } from "@/lib/offline";
+
+import { SettingRow, SettingSwitch } from "../controls";
+
+export const DELETE_CONFIRM_TEXT =
+  "Delete the offline copies of every document in this browser? The documents stay on the server, but edits that haven't reached it yet are lost.";
+
+export const USAGE_HINTS = {
+  on: "Counts pages visited, without document names or content. Off until you turn it on.",
+  signal:
+    "Your browser asks sites not to track you, so usage statistics stay off.",
+} as const;
+
+function UsageStatsRow() {
+  const [state, setState] = useState<{
+    granted: boolean;
+    signal: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    const sync = () =>
+      setState({
+        granted: readConsent() === "granted",
+        signal: hasPrivacySignal(navigator),
+      });
+    sync();
+    window.addEventListener(ANALYTICS_CONSENT_EVENT, sync);
+    return () => window.removeEventListener(ANALYTICS_CONSENT_EVENT, sync);
+  }, []);
+
+  if (!GA_MEASUREMENT_ID) {
+    return <p className="st-status">This site collects no usage data.</p>;
+  }
+  if (!state) return null;
+  return (
+    <SettingRow
+      label="Share anonymous usage statistics"
+      hint={state.signal ? USAGE_HINTS.signal : USAGE_HINTS.on}
+      inline
+    >
+      {({ labelId, hintId }) => (
+        <SettingSwitch
+          labelId={labelId}
+          hintId={hintId}
+          checked={state.granted && !state.signal}
+          disabled={state.signal}
+          onChange={(on) => saveConsent(on ? "granted" : "denied")}
+        />
+      )}
+    </SettingRow>
+  );
+}
+
+type DeleteStatus = "idle" | "confirm" | "deleting" | "deleted" | "failed";
+
+const DELETE_STATUS_TEXT: Partial<Record<DeleteStatus, string>> = {
+  deleted: "Offline copies deleted from this browser.",
+  failed:
+    "Couldn't delete them. Clear this site's data in your browser settings.",
+};
+
+function OfflineCopiesRow() {
+  const [status, setStatus] = useState<DeleteStatus>("idle");
+
+  const onDelete = async () => {
+    setStatus("deleting");
+    try {
+      await clearOfflineData();
+      setStatus("deleted");
+    } catch {
+      setStatus("failed");
+    }
+  };
+
+  return (
+    <SettingRow
+      label="Offline copies"
+      hint="Documents you open are kept in this browser for 14 days so they work offline."
+    >
+      {({ hintId }) =>
+        !OFFLINE_CACHE_ENABLED ? (
+          <p className="st-status">
+            Offline copies are turned off on this site.
+          </p>
+        ) : (
+          <div className="wst-stack">
+            {status === "confirm" || status === "deleting" ? (
+              <div
+                role="group"
+                aria-labelledby={`${hintId}-confirm`}
+                className="wst-confirm"
+              >
+                <p id={`${hintId}-confirm`} className="st-status">
+                  {DELETE_CONFIRM_TEXT}
+                </p>
+                <div className="st-buttons">
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={status === "deleting"}
+                    onClick={onDelete}
+                  >
+                    Delete offline copies
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={status === "deleting"}
+                    onClick={() => setStatus("idle")}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="st-buttons">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-describedby={hintId}
+                  onClick={() => setStatus("confirm")}
+                >
+                  Delete offline copies…
+                </Button>
+              </div>
+            )}
+            <p role="status" className="st-hint">
+              {DELETE_STATUS_TEXT[status] ?? ""}
+            </p>
+          </div>
+        )
+      }
+    </SettingRow>
+  );
+}
+
+export function PrivacyPane() {
+  return (
+    <>
+      <UsageStatsRow />
+      <OfflineCopiesRow />
+      <p className="st-hint">
+        <PrivacyLink newTab className="wst-link">
+          Privacy policy
+          <span aria-hidden="true"> ↗</span>
+          <span className="sr-only"> (opens in a new tab)</span>
+        </PrivacyLink>
+      </p>
+    </>
+  );
+}

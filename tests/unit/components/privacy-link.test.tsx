@@ -55,6 +55,8 @@ describe("PrivacyLink", () => {
       "components/site-page/site-page.tsx",
       "components/tiptap-ui/user-identity-button.tsx",
       "components/analytics/google-analytics.tsx",
+      "components/settings/web/settings-host.tsx",
+      "components/settings/web/privacy-pane.tsx",
     ];
     for (const file of linkers) {
       const source = readFileSync(file, "utf8");

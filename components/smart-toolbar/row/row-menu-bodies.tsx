@@ -37,6 +37,7 @@ import {
   WIDTH_ORDER,
 } from "@/lib/prefs/page-copy";
 import type { PageWidth } from "@/lib/prefs/schema";
+import { SETTINGS_LOAD_FAILED } from "@/lib/prefs/web-settings-panes";
 import {
   readThemePreference,
   setTheme,
@@ -316,6 +317,41 @@ function PageMenuItem({ editor }: { editor: Editor }) {
   );
 }
 
+/** The web Settings dialog's lazy chunk (W13), fetched as ⋯ opens. */
+const loadSettings = () => import("@/components/settings/web/settings-host");
+
+/**
+ * Settings… (preferences design §4.2, §4.5), web only: the desktop app has
+ * its own Settings window. The dialog opens once this menu has closed and
+ * handed focus back to ⋯, and returns it there.
+ */
+function SettingsMenuItem() {
+  useEffect(() => {
+    loadSettings().catch(() => undefined);
+  }, []);
+  return (
+    <DropdownMenuItem
+      inset
+      aria-haspopup="dialog"
+      data-action-id="settings.open"
+      onClick={(event) => {
+        const menu = event.currentTarget.closest('[role="menu"]');
+        const open = () =>
+          loadSettings().then(
+            ({ openSettings }) => openSettings(null, menu),
+            () =>
+              announceLater(SETTINGS_LOAD_FAILED, {
+                action: { label: "Retry", run: open },
+              }),
+          );
+        open();
+      }}
+    >
+      Settings…
+    </DropdownMenuItem>
+  );
+}
+
 /** Hides the base check: Simplified toolbar draws its own box in the icon slot. */
 const OWN_BOX = "*:data-[slot=dropdown-menu-checkbox-item-indicator]:hidden";
 
@@ -450,7 +486,8 @@ const redoInMore = () =>
 /**
  * ⋯ More formatting (spec §9.2): Text (superscript, subscript, inline code,
  * clear formatting, paint format), Block (move up, move down, duplicate),
- * View (Page width, Page…, Simplified toolbar, Appearance), Document (Word
+ * View (Page width, Page…, Simplified toolbar, Appearance, Settings… on
+ * the web), Document (Word
  * count, Download ▸ on the web, Print…), Help (All actions…), then Forget my choices on its
  * own. Every row keeps
  * the 16 px leading slot, so the labels line up. On a touch tablet whose
@@ -500,6 +537,9 @@ export function OverflowMenuItems({
         <PageMenuItem editor={editor} />
         <DensityMenuItem editor={editor} />
         <AppearanceMenu />
+        {process.env.NEXT_PUBLIC_APP_TARGET === "desktop" ? null : (
+          <SettingsMenuItem />
+        )}
       </MenuGroup>
       <DropdownMenuSeparator />
       <MenuGroup label="Document">

@@ -293,8 +293,10 @@ test.describe("Page popover", () => {
     await expect(
       dialog.getByRole("radio", { name: "High legibility · Custom" }),
     ).toBeChecked();
-    // The web has no Settings dialog yet (W13): no "Page settings…".
-    await expect(dialog.getByText("Page settings…")).toHaveCount(0);
+    // "Page settings…" opens the web Settings dialog (W13).
+    await expect(
+      dialog.getByRole("button", { name: "Page settings…" }),
+    ).toBeVisible();
   });
 
   /** Each page font's metric-matched fallback faces (`_page-text.scss`). */
