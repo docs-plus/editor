@@ -9,6 +9,7 @@ import {
   isListActive,
   type ListType,
   listIcons,
+  listLabels,
   setListTypeInPlace,
   toggleList,
 } from "@/components/tiptap-ui/list-button";
@@ -46,25 +47,25 @@ export interface ListOption {
   icon: React.ElementType;
 }
 
-/** Labels are getters, read at render in the interface language. */
+/** Labels are `listLabels`' getters, read at render in the interface language. */
 export const listOptions: ListOption[] = [
   {
     get label() {
-      return t("core.list.bullet", "Bullet list");
+      return listLabels.bulletList;
     },
     type: "bulletList",
     icon: ListIcon,
   },
   {
     get label() {
-      return t("core.list.ordered", "Numbered list");
+      return listLabels.orderedList;
     },
     type: "orderedList",
     icon: ListOrderedIcon,
   },
   {
     get label() {
-      return t("core.list.task", "Task list");
+      return listLabels.taskList;
     },
     type: "taskList",
     icon: ListTodoIcon,
