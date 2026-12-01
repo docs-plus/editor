@@ -13,6 +13,7 @@ import type { ConsentImages } from "@/desktop/shared/ipc-contract";
 import {
   ASSET_IMAGE_COPY,
   missingCopy,
+  placeholderTone,
 } from "@/extensions/hyper-multimedia/asset-image-view";
 
 const BASE: ConsentImages = {
@@ -83,5 +84,20 @@ describe("progress and placeholders", () => {
     expect(missingCopy("removed")).toContain("server operator");
     expect(missingCopy("ended")).toContain("before sharing ended");
     expect(missingCopy("invalid")).toBe(ASSET_IMAGE_COPY.missing);
+  });
+
+  test("passing states are quiet; only what won't change by itself is an error (#343 review)", () => {
+    expect(placeholderTone("pending")).toBe("loading");
+    expect(placeholderTone("not_uploaded")).toBe("waiting");
+    expect(placeholderTone("offline")).toBe("waiting");
+    for (const reason of [
+      "removed",
+      "ended",
+      "invalid",
+      "unshared",
+      null,
+    ] as const)
+      expect(placeholderTone(reason)).toBe("error");
+    expect(missingCopy("pending")).toBe(ASSET_IMAGE_COPY.loading);
   });
 });

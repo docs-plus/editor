@@ -356,7 +356,8 @@ async function startPackaged(
         docId,
         hexes,
       });
-      return result.ok ? result.value : null;
+      if (result.ok) return result.value;
+      return result.error.code === "rate_limited" ? "rate_limited" : null;
     },
     warm: (hexes) => ipcStore.has(hexes),
     clock: {

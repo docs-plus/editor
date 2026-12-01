@@ -103,6 +103,8 @@ export interface BlobStore {
 
 /** Why a live document's image isn't on this computer yet (spec §7). */
 export type MissingReason =
+  /** Asked for, no answer yet (a rate limit held the call back). */
+  | "pending"
   /** The server doesn't have it yet (404): its author is offline. */
   | "not_uploaded"
   /** Not downloaded yet: the server can't be reached. */

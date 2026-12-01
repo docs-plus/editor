@@ -48,13 +48,17 @@ function fakeClock() {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function harness(answer: (hex: string) => FetchOutcome) {
+function harness(
+  answer: (hex: string) => FetchOutcome,
+  refuse: () => boolean = () => false,
+) {
   const clock = fakeClock();
   const calls: string[][] = [];
   const warmed: string[] = [];
   const live = createLiveAssets({
     fetch: async (_docId, hexes) => {
       calls.push([...hexes]);
+      if (refuse()) return "rate_limited" as const;
       return hexes.map((hex) => ({ hex, outcome: answer(hex) }));
     },
     warm: async (hexes) => {
@@ -132,12 +136,64 @@ describe("live assets", () => {
     expect(clock.pending()).toEqual([]);
   });
 
+  test("100 images that 404 retry as one call, never one per image (#343 review)", async () => {
+    let outcome: FetchOutcome = "not_uploaded";
+    const { live, calls, clock } = harness(() => outcome);
+    live.attach(DOC);
+    const hexes = Array.from(
+      { length: 100 },
+      (_, i) => i.toString(16).padStart(64, "0") as AssetHex,
+    );
+    live.prefetch(DOC, hexes);
+    await flush();
+    expect(calls).toHaveLength(1);
+    expect(live.timers()).toBe(1);
+    await clock.advance(RETRY_FIRST_MS);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toHaveLength(100);
+    outcome = "stored";
+    await clock.advance(2 * RETRY_FIRST_MS);
+    expect(calls).toHaveLength(3);
+    expect(live.timers()).toBe(0);
+  });
+
+  test("a refused call keeps each image's reason and retries; never offline", async () => {
+    let refused = false;
+    const { live, calls, clock } = harness(
+      () => "not_uploaded",
+      () => refused,
+    );
+    live.attach(DOC);
+    await live.request(DOC, A);
+    expect(live.reasonOf(A)).toBe("not_uploaded");
+    refused = true;
+    await clock.advance(RETRY_FIRST_MS);
+    expect(calls).toHaveLength(2);
+    expect(live.reasonOf(A)).toBe("not_uploaded");
+    // A first answer that is a refusal is pending, not offline.
+    await live.request(DOC, B);
+    expect(live.reasonOf(B)).toBe("pending");
+    expect(live.timers()).toBe(1);
+  });
+
+  test("a view asking again during the backoff makes no call", async () => {
+    const { live, calls } = harness(() => "not_uploaded");
+    live.attach(DOC);
+    await live.request(DOC, A);
+    expect(await live.request(DOC, A)).toBe(false);
+    expect(calls).toHaveLength(1);
+    live.reconnected(DOC);
+    await flush();
+    expect(calls).toHaveLength(2);
+  });
+
   test("detach stops every retry of the document", async () => {
     const { live, clock } = harness(() => "offline");
     live.attach(DOC);
     await live.request(DOC, A);
     expect(clock.pending()).toHaveLength(1);
     live.detach(DOC);
+    expect(live.timers()).toBe(0);
     expect(clock.pending()).toEqual([]);
     expect(live.reasonOf(A)).toBeNull();
   });

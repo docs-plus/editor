@@ -14,6 +14,15 @@
  *   5 min, at once on `asset_available` (`available`) or on a reconnect
  *   (`reconnected`), and never after 24 h: the placeholder stays.
  *   Removed, ended and invalid images are final.
+ * - **One retry timer per document** (#343 review): every image due at
+ *   that time goes in one call, so 100 images that 404 retry as one call,
+ *   never 100 against the window's image budget. A request made while an
+ *   image waits out its backoff (a view rebuilt by a decoration) waits
+ *   too; only a reconnect, `asset_available` and the sync's prefetch skip
+ *   it.
+ * - **Rate limits are no reason:** a refused call (the window's budget)
+ *   or a server 429 keeps each image's previous reason (`pending` the
+ *   first time) and retries on the same backoff; never "offline".
  * - **Views follow along** through {@link LiveAssets.watch}: the placeholder
  *   changes its copy as the reason changes, and refreshes once the bytes
  *   are stored (after `warm`, so the store's synchronous URL is ready).
@@ -39,11 +48,14 @@ export type LiveAssetsClock = {
 };
 
 export type LiveAssetsDeps = {
-  /** `share.fetchAssets`; null when the call itself failed. */
+  /**
+   * `share.fetchAssets`: one outcome per hash, `rate_limited` when the call
+   * itself was refused for the window's budget, null when it failed.
+   */
   fetch(
     docId: string,
     hexes: AssetHex[],
-  ): Promise<{ hex: string; outcome: FetchOutcome }[] | null>;
+  ): Promise<{ hex: string; outcome: FetchOutcome }[] | "rate_limited" | null>;
   /** Makes the store's synchronous URL ready for stored hashes. */
   warm(hexes: AssetHex[]): Promise<unknown>;
   clock: LiveAssetsClock;
@@ -62,13 +74,23 @@ const RETRYABLE: ReadonlySet<FetchOutcome> = new Set([
   "rate_limited",
 ]);
 
+/** Reasons a retry is still due for. */
+const WAITING: ReadonlySet<MissingReason> = new Set([
+  "not_uploaded",
+  "offline",
+  "pending",
+]);
+
 type Entry = {
   docId: string;
   reason: MissingReason;
   attempts: number;
   firstMiss: number;
-  stopTimer: (() => void) | null;
+  /** When the next retry is due, or null (final, or given up). */
+  dueAt: number | null;
 };
+
+type Answers = { hex: string; outcome: FetchOutcome }[] | "rate_limited" | null;
 
 export type LiveAssets = ReturnType<typeof createLiveAssets>;
 
@@ -83,67 +105,93 @@ export function createLiveAssets(deps: LiveAssetsDeps) {
   >();
   /** Hashes a call is out for: a second request joins the first. */
   const inFlight = new Map<AssetHex, Promise<boolean>>();
+  /** The one retry timer of each document. */
+  const timers = new Map<string, { at: number; stop: () => void }>();
 
   const notify = (hex: AssetHex, present: boolean) => {
     for (const listener of watchers.get(hex) ?? []) listener(present);
   };
 
-  const clearTimer = (entry: Entry | undefined) => {
-    entry?.stopTimer?.();
-    if (entry) entry.stopTimer = null;
-  };
+  const backoff = (attempts: number) =>
+    Math.min(RETRY_FIRST_MS * 2 ** Math.max(0, attempts - 1), RETRY_MAX_MS);
 
-  function schedule(hex: AssetHex, entry: Entry) {
-    clearTimer(entry);
-    if (deps.clock.now() - entry.firstMiss >= GIVE_UP_MS) return;
-    const delay = Math.min(
-      RETRY_FIRST_MS * 2 ** Math.max(0, entry.attempts - 1),
-      RETRY_MAX_MS,
-    );
-    entry.stopTimer = deps.clock.setTimer(delay, () => {
-      entry.stopTimer = null;
-      if (live.has(entry.docId)) void request(entry.docId, hex);
+  /** Sets the document's timer to its earliest due retry, or none. */
+  function reschedule(docId: string) {
+    let next: number | null = null;
+    for (const entry of entries.values())
+      if (entry.docId === docId && entry.dueAt !== null)
+        next = next === null ? entry.dueAt : Math.min(next, entry.dueAt);
+    const current = timers.get(docId);
+    if (current && current.at === next) return;
+    current?.stop();
+    timers.delete(docId);
+    if (next === null || !live.has(docId)) return;
+    const at = next;
+    timers.set(docId, {
+      at,
+      stop: deps.clock.setTimer(Math.max(0, at - deps.clock.now()), () => {
+        timers.delete(docId);
+        retryDue(docId);
+      }),
     });
+  }
+
+  /** Every image of `docId` due now, in one call. */
+  function retryDue(docId: string) {
+    if (!live.has(docId)) return;
+    const now = deps.clock.now();
+    for (const [hex, entry] of entries)
+      if (entry.docId === docId && entry.dueAt !== null && entry.dueAt <= now)
+        void request(docId, hex, { force: true });
+    reschedule(docId);
   }
 
   async function settle(
     docId: string,
-    answers: { hex: string; outcome: FetchOutcome }[] | null,
+    answers: Answers,
     asked: AssetHex[],
   ): Promise<Map<AssetHex, boolean>> {
     const byHex = new Map(
-      (answers ?? []).map((answer) => [answer.hex, answer.outcome]),
+      Array.isArray(answers)
+        ? answers.map((answer) => [answer.hex, answer.outcome] as const)
+        : [],
     );
     const stored = asked.filter((hex) => byHex.get(hex) === "stored");
     if (stored.length > 0) await deps.warm(stored).catch(() => undefined);
+    const now = deps.clock.now();
     const result = new Map<AssetHex, boolean>();
     for (const hex of asked) {
-      const outcome: FetchOutcome = byHex.get(hex) ?? "offline";
+      const outcome: FetchOutcome =
+        answers === "rate_limited"
+          ? "rate_limited"
+          : (byHex.get(hex) ?? "offline");
       if (outcome === "stored") {
-        clearTimer(entries.get(hex));
         entries.delete(hex);
         result.set(hex, true);
         notify(hex, true);
         continue;
       }
+      const previous = entries.get(hex);
       const reason: MissingReason =
-        outcome === "rate_limited" ? "offline" : outcome;
-      const now = deps.clock.now();
-      const entry: Entry = entries.get(hex) ?? {
+        outcome === "rate_limited" ? (previous?.reason ?? "pending") : outcome;
+      const entry: Entry = previous ?? {
         docId,
         reason,
         attempts: 0,
         firstMiss: now,
-        stopTimer: null,
+        dueAt: null,
       };
       entry.reason = reason;
       entry.attempts += 1;
+      entry.dueAt =
+        RETRYABLE.has(outcome) && now - entry.firstMiss < GIVE_UP_MS
+          ? now + backoff(entry.attempts)
+          : null;
       entries.set(hex, entry);
-      if (RETRYABLE.has(outcome) && live.has(docId)) schedule(hex, entry);
-      else clearTimer(entry);
       result.set(hex, false);
       notify(hex, false);
     }
+    reschedule(docId);
     return result;
   }
 
@@ -156,7 +204,7 @@ export function createLiveAssets(deps: LiveAssetsDeps) {
       const asked = hexes.slice(i, i + FETCH_BATCH);
       const call = deps
         .fetch(docId, asked)
-        .catch(() => null)
+        .catch((): Answers => null)
         .then((answers) => settle(docId, answers, asked));
       for (const hex of asked) {
         const done = call.then((result) => result.get(hex) === true);
@@ -169,11 +217,27 @@ export function createLiveAssets(deps: LiveAssetsDeps) {
     }
   }
 
-  /** Fetches `hex` for a live document; true once its bytes are stored. */
-  function request(docId: string, hex: AssetHex): Promise<boolean> {
+  /**
+   * Fetches `hex` for a live document; true once its bytes are stored. An
+   * image waiting out its backoff answers false at once, without a call,
+   * unless `force` (a reconnect, `asset_available`, the sync's prefetch).
+   */
+  function request(
+    docId: string,
+    hex: AssetHex,
+    options: { force?: boolean } = {},
+  ): Promise<boolean> {
     if (!live.has(docId)) return Promise.resolve(false);
     const running = inFlight.get(hex);
     if (running) return running;
+    const entry = entries.get(hex);
+    if (
+      !options.force &&
+      entry?.dueAt != null &&
+      entry.dueAt > deps.clock.now()
+    )
+      return Promise.resolve(false);
+    if (entry) entry.dueAt = null;
     return new Promise((resolve) => {
       let batch = batches.get(docId);
       if (!batch) {
@@ -187,13 +251,6 @@ export function createLiveAssets(deps: LiveAssetsDeps) {
     });
   }
 
-  /** Retries now every image of `docId` still waiting (a reconnect). */
-  function retryWaiting(docId: string) {
-    for (const [hex, entry] of entries)
-      if (entry.docId === docId && RETRYABLE.has(entry.reason as FetchOutcome))
-        void request(docId, hex);
-  }
-
   return {
     /** The document is live: its missing images may be fetched. */
     attach(docId: string): void {
@@ -202,28 +259,33 @@ export function createLiveAssets(deps: LiveAssetsDeps) {
     /** The document closed or stopped being live: no more retries for it. */
     detach(docId: string): void {
       live.delete(docId);
+      timers.get(docId)?.stop();
+      timers.delete(docId);
       for (const [hex, entry] of entries)
-        if (entry.docId === docId) {
-          clearTimer(entry);
-          entries.delete(hex);
-        }
+        if (entry.docId === docId) entries.delete(hex);
     },
     isLive: (docId: string) => live.has(docId),
-    request,
+    request: (docId: string, hex: AssetHex) => request(docId, hex),
     /**
      * After a document syncs (a join, every reconnect): every image it
      * references is asked for, in document order; present ones cost main
      * one `has` and come back `stored`.
      */
     prefetch(docId: string, hexes: readonly AssetHex[]): void {
-      for (const hex of hexes) void request(docId, hex);
+      for (const hex of hexes) void request(docId, hex, { force: true });
     },
     /** `asset_available` arrived for `hex`: retry it now. */
     available(hex: AssetHex): void {
       const entry = entries.get(hex);
-      if (entry && live.has(entry.docId)) void request(entry.docId, hex);
+      if (entry && live.has(entry.docId))
+        void request(entry.docId, hex, { force: true });
     },
-    reconnected: retryWaiting,
+    /** Retries now every image of `docId` still waiting (a reconnect). */
+    reconnected(docId: string): void {
+      for (const [hex, entry] of entries)
+        if (entry.docId === docId && WAITING.has(entry.reason))
+          void request(docId, hex, { force: true });
+    },
     /** Why `hex` isn't here yet, or null (never asked, or stored). */
     reasonOf(hex: AssetHex): MissingReason | null {
       return entries.get(hex)?.reason ?? null;
@@ -241,8 +303,8 @@ export function createLiveAssets(deps: LiveAssetsDeps) {
         if (set.size === 0) watchers.delete(hex);
       };
     },
-    /** Tests: retries scheduled. */
-    waiting: () => [...entries.values()].filter((e) => e.stopTimer).length,
+    /** Tests: retry timers running (one per document at most). */
+    timers: () => timers.size,
   };
 }
 

@@ -42,6 +42,7 @@ export const ASSET_IMAGE_COPY = {
  * reason the store gives; anything else reads as missing.
  */
 export const LIVE_IMAGE_COPY: Record<MissingReason, string> = {
+  pending: ASSET_IMAGE_COPY.loading,
   not_uploaded:
     "This image hasn't been shared yet. It appears when the person who added it is back online.",
   offline: "Image not downloaded yet. It will appear when you're back online.",
@@ -54,6 +55,20 @@ export const LIVE_IMAGE_COPY: Record<MissingReason, string> = {
 /** The placeholder copy for a missing image, live or not. */
 export function missingCopy(reason: MissingReason | null): string {
   return reason ? LIVE_IMAGE_COPY[reason] : ASSET_IMAGE_COPY.missing;
+}
+
+/**
+ * How a placeholder looks (#343 review): `loading` is the shimmer;
+ * `waiting` is a normal, passing state (not shared yet, not downloaded
+ * yet), shown as a quiet label; `error` is for what won't change by
+ * itself (removed, ended, missing, a newer format).
+ */
+export type PlaceholderTone = "loading" | "waiting" | "error";
+
+export function placeholderTone(reason: MissingReason | null): PlaceholderTone {
+  if (reason === "pending") return "loading";
+  if (reason === "not_uploaded" || reason === "offline") return "waiting";
+  return "error";
 }
 
 /**
@@ -214,17 +229,37 @@ function stateView(
     );
   dom.append(shell.dom);
   /** Shows `copy` (and the alt text) to sighted and screen-reader users. */
-  const show = (copy: string, error: boolean) => {
+  const show = (copy: string, tone: PlaceholderTone) => {
     const alt = node.attrs.alt as string | null;
     dom.setAttribute("aria-label", alt ? `${alt}: ${copy}` : copy);
-    if (error) shell.controller.markError(copy);
+    dom.dataset.assetState = tone;
+    // The kit's message slot shows the copy; a passing state takes the
+    // page's muted text colour instead of the error red.
+    if (tone === "waiting") {
+      dom.style.setProperty("--hm-loading-error", "var(--muted-foreground)");
+      dom.style.setProperty("--hm-loading-provider", "var(--muted-foreground)");
+    } else {
+      dom.style.removeProperty("--hm-loading-error");
+      dom.style.removeProperty("--hm-loading-provider");
+    }
+    if (tone !== "loading") shell.controller.markError(copy);
   };
-  show(ASSET_IMAGE_COPY.loading, false);
+  show(ASSET_IMAGE_COPY.loading, "loading");
+  const refresh = refreshOf(props.decorations);
+  const same = (next: PMNode) =>
+    next.type === node.type &&
+    next.attrs.src === node.attrs.src &&
+    next.attrs.alt === node.attrs.alt &&
+    next.attrs.width === node.attrs.width &&
+    next.attrs.height === node.attrs.height;
   return {
     show,
     view: {
       dom,
-      update: () => false,
+      // Another decoration (the caret's block) never rebuilds it, since a
+      // rebuild asks the store again; `refreshMediaSrc` still does.
+      update: (next: PMNode, decorations: readonly Decoration[]) =>
+        same(next) && refreshOf(decorations) === refresh,
       ignoreMutation: (mutation: MutationRecord | { type: "selection" }) =>
         mutation.type !== "selection",
       destroy: () => {
@@ -251,8 +286,8 @@ export function assetImageView(
     if (url) return resolvedView(parent, props, url, controller);
   }
   const { show, view } = stateView(props, controller, deps);
-  if (ref?.alg !== "sha256") show(ASSET_IMAGE_COPY.newer, true);
-  else if (!scope) show(ASSET_IMAGE_COPY.missing, true);
+  if (ref?.alg !== "sha256") show(ASSET_IMAGE_COPY.newer, "error");
+  else if (!scope) show(ASSET_IMAGE_COPY.missing, "error");
   else {
     const { store } = scope;
     void assetResolver.load(scope, ref.hex, controller.signal).then((url) => {
@@ -261,12 +296,16 @@ export function assetImageView(
         refreshAssetViews(props.editor, src, deps);
         return;
       }
-      show(missingCopy(store.missingReason?.(ref.hex) ?? null), true);
+      const showReason = () => {
+        const reason = store.missingReason?.(ref.hex) ?? null;
+        show(missingCopy(reason), placeholderTone(reason));
+      };
+      showReason();
       // A live document keeps trying (retries, `asset_available`): the
       // copy follows the reason, and the view refreshes once it's here.
       const stop = store.watchMissing?.(ref.hex, (present) => {
         if (present) refreshAssetViews(props.editor, src, deps);
-        else show(missingCopy(store.missingReason?.(ref.hex) ?? null), true);
+        else showReason();
       });
       if (stop) controller.signal.addEventListener("abort", stop);
     });
