@@ -641,6 +641,10 @@ const TEST_STEPS = [
   "Property test",
   // The firefox project on Gecko (test strategy Q7).
   "Run the firefox project",
+  // The web library soak and its Gecko run (W12): the harness is the app
+  // under test, so starting it counts as a test step, like dev servers.
+  "Start library harness",
+  "Run the library-firefox project",
   // CI's parallel unit tests checked against a serial run (unit-runs).
   "Unit tests (serial)",
   "Unit tests (as CI runs them)",
@@ -733,5 +737,12 @@ describe("step classification guard", () => {
     );
     expect(stale).toEqual([]);
     expect(TEST_STEPS.filter((name) => !named.includes(name))).toEqual([]);
+  });
+});
+
+describe("W12 library jobs", () => {
+  it("leaves the library's Gecko run informational, and counts the soak", () => {
+    expect(isInformationalJob("Firefox library (harness specs)")).toBe(true);
+    expect(isInformationalJob("Web library soak (3 tabs, 30 min)")).toBe(false);
   });
 });

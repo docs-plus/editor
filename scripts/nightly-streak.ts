@@ -88,7 +88,11 @@ export function isSetupStep(name: string): boolean {
  * has a green week (owner, #215). Their failures never make a run red or
  * void, and a re-run never waits on them.
  */
-export const INFORMATIONAL_JOBS: readonly string[] = ["Firefox ("];
+export const INFORMATIONAL_JOBS: readonly string[] = [
+  "Firefox (",
+  // W12: the library harness specs on Gecko, until a green week.
+  "Firefox library",
+];
 
 export function isInformationalJob(name: string): boolean {
   return INFORMATIONAL_JOBS.some((prefix) => name.startsWith(prefix));
