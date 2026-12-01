@@ -8,9 +8,11 @@
  */
 import { afterEach, describe, expect, it } from "bun:test";
 
+import type { JSONContent } from "@tiptap/core";
 import { strToU8 } from "fflate";
 
 import { convertDocumentAsync } from "@/lib/import/convert-document";
+import { encodeDraftJson } from "@/lib/import/encode-draft";
 import { convertImportFile } from "@/lib/import/single-file";
 import {
   collectDroppedFiles,
@@ -30,6 +32,19 @@ const converter = {
     convertImportFile(name, bytes),
   convertDocument: async (name: string, bytes: Uint8Array) =>
     convertDocumentAsync(name, bytes),
+  encodeDocument: async (json: JSONContent, title: string) =>
+    encodeDraftJson(json, title),
+};
+
+/**
+ * What the app passes besides the converter. The sanitiser stands in as
+ * "drop the HTML": DOMPurify can't run under happy-dom, and its corpus
+ * runs in Chromium (`import-sanitizer.spec.ts`).
+ */
+const engineDeps = {
+  converter,
+  htmlToBlocks: () => [],
+  prepareImage: async () => "data:image/png;base64,iVBORw0KGgo=",
 };
 
 const libraries: LibraryDb[] = [];
@@ -70,7 +85,7 @@ describe("a folder through the engine", () => {
       library: db,
       blobs,
       files: vault(),
-      converter,
+      ...engineDeps,
       prepareImage: async () => "data:image/png;base64,iVBORw0KGgo=",
     });
     expect(report.imported).toBe(2);
@@ -95,12 +110,17 @@ describe("a folder through the engine", () => {
 
   it("files imported before are skipped by hash, unless imported again", async () => {
     const { db, blobs } = await library();
-    await importIntoLibrary({ library: db, blobs, files: vault(), converter });
+    await importIntoLibrary({
+      library: db,
+      blobs,
+      files: vault(),
+      ...engineDeps,
+    });
     const again = await importIntoLibrary({
       library: db,
       blobs,
       files: vault(),
-      converter,
+      ...engineDeps,
     });
     expect(again.imported).toBe(0);
     expect(again.engine?.duplicates).toBe(2);
@@ -108,7 +128,7 @@ describe("a folder through the engine", () => {
       library: db,
       blobs,
       files: vault(),
-      converter,
+      ...engineDeps,
       reimport: true,
     });
     expect(forced.imported).toBe(2);
@@ -117,13 +137,56 @@ describe("a folder through the engine", () => {
     expect(stores.folders.map((f) => f.name).sort()).toContain("Vault (2)");
   });
 
+  it("a cancel keeps what was imported, and the error carries the report", async () => {
+    const { db, blobs } = await library();
+    const controller = new AbortController();
+    let imported = 0;
+    const error = await importIntoLibrary({
+      library: db,
+      blobs,
+      files: Array.from({ length: 5 }, (_, i) =>
+        file(`Notes/${i}.md`, `# N${i}`),
+      ),
+      ...engineDeps,
+      signal: controller.signal,
+      onProgress: (done) => {
+        imported = done;
+        if (done === 2) controller.abort();
+      },
+    }).catch((e: unknown) => e);
+    expect((error as { name: string }).name).toBe("AbortError");
+    const report = (
+      error as { report?: { imported: number; engine?: unknown } }
+    ).report;
+    expect(report?.imported).toBe(imported);
+    expect(report?.imported).toBe(2);
+    const stores = await readWebLibraryStores(db);
+    expect(stores.docs).toHaveLength(2);
+    // Imports don't fill Recent: never opened.
+    expect(stores.docs.every((doc) => doc.opened_at === null)).toBe(true);
+  });
+
+  it("more files than an import takes are reported as too many", async () => {
+    const { db, blobs } = await library();
+    const report = await importIntoLibrary({
+      library: db,
+      blobs,
+      files: Array.from({ length: 10_001 }, (_, i) => file(`Big/${i}.md`, "x")),
+      ...engineDeps,
+    });
+    expect(report.imported).toBe(0);
+    expect(report.failed).toEqual([
+      { path: "files", reason: "too_many_files" },
+    ]);
+  });
+
   it("loose picked files go to the top level; a Word file comes through", async () => {
     const { db, blobs } = await library();
     const report = await importIntoLibrary({
       library: db,
       blobs,
       files: [file("a.md", "# A"), file("b.txt", "b")],
-      converter,
+      ...engineDeps,
     });
     expect(report.imported).toBe(2);
     const stores = await readWebLibraryStores(db);
@@ -182,6 +245,25 @@ describe("dropped folders", () => {
       "loose.md",
     ]);
     expect(gitRead).toBe(false);
+  });
+
+  it("a huge folder is read only as far as the limit", async () => {
+    let handed = 0;
+    const huge: DropEntry = {
+      name: "Huge",
+      isFile: false,
+      isDirectory: true,
+      createReader: () => ({
+        readEntries: (ok) => {
+          // Batches of 100, forever: only the limit stops it.
+          handed += 100;
+          ok(Array.from({ length: 100 }, (_, i) => entry(`${handed + i}.md`)));
+        },
+      }),
+    };
+    const files = await collectDroppedFiles([huge], 250);
+    expect(files).toHaveLength(250);
+    expect(handed).toBeLessThanOrEqual(300);
   });
 
   it("stops one past the limit, so the preflight can refuse", async () => {

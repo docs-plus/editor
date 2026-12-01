@@ -10,6 +10,7 @@ import * as Y from "yjs";
 
 import { yDocToJSON } from "@/lib/headless/headless-schema";
 import { convertDocumentAsync } from "@/lib/import/convert-document";
+import { encodeDraftJson } from "@/lib/import/encode-draft";
 import { prepareImportImage } from "@/lib/import/image-step";
 import { reportLines } from "@/lib/import/report";
 import { htmlToBlocks } from "@/lib/import/sanitize-html";
@@ -58,6 +59,7 @@ window.__import = {
       converter: {
         convert: async (name, bytes) => convertImportFile(name, bytes),
         convertDocument: (name, bytes) => convertDocumentAsync(name, bytes),
+        encodeDocument: async (json, title) => encodeDraftJson(json, title),
       },
       htmlToBlocks,
       prepareImage: (bytes) => prepareImportImage(bytes),

@@ -93,7 +93,9 @@ export type ImportProblem = {
     | "too_slow"
     | "unreadable"
     | "unsafe_path"
-    | "missing_file";
+    | "missing_file"
+    /** More files than an import takes (IM4). */
+    | "too_many_files";
 };
 
 /** A `.tinydoc` of a document already here (§6.4 lineage dialog). */
@@ -125,15 +127,15 @@ export type ImportOptions = {
   blobs: BlobStore;
   files: readonly ImportFile[];
   /** The import converter (`createImportConverter()` in the app). */
-  converter: Pick<Converter, "convert" | "convertDocument">;
+  converter: Pick<Converter, "convert" | "convertDocument" | "encodeDocument">;
   /** Where loose files go (IM4; null: the top level). */
   folderId?: string | null;
   /** "Import them again": files imported before aren't skipped. */
   reimport?: boolean;
   /** The renderer's sanitiser for HTML in Markdown and Word files. */
-  htmlToBlocks?: FinishDeps["htmlToBlocks"];
+  htmlToBlocks: FinishDeps["htmlToBlocks"];
   /** The image pipeline for images the notes use (a stored `src`). */
-  prepareImage?: (bytes: Uint8Array, path: string) => Promise<string>;
+  prepareImage: (bytes: Uint8Array, path: string) => Promise<string>;
   now?: () => number;
   newId?: () => string;
   signal?: AbortSignal;
@@ -685,6 +687,21 @@ async function restoreBackup(
   report.restored += 1;
 }
 
+/**
+ * Only a `.tinydoc` carries `asset:` refs (Markdown and Word images are
+ * inline); its refs are read now, so no document's state is kept for the
+ * rest of the import (review of #371).
+ */
+async function noteAssetRefs(
+  doc: { entry: { path: string }; state: Uint8Array },
+  docId: string,
+  assetRefs: Map<string, string[]>,
+): Promise<void> {
+  if (!/\.tinydoc$/i.test(doc.entry.path)) return;
+  const refs = await refsOf(doc.state);
+  if (refs.length > 0) assetRefs.set(docId, refs);
+}
+
 /** How an engine skip shows in W7's problem list. */
 function problemOf(
   reason: EngineReport["skipped"][number]["reason"],
@@ -703,7 +720,8 @@ function engineTarget(
   options: ImportOptions,
   existing: Existing,
   report: ImportReport,
-  states: Map<string, Uint8Array>,
+  /** A `.tinydoc`'s `asset:` refs by document, for its images from `assets/`. */
+  assetRefs: Map<string, string[]>,
 ): ImportTarget {
   const { library } = options;
   const now = (options.now ?? Date.now)();
@@ -802,7 +820,7 @@ function engineTarget(
         ? existing.lineages.get(doc.lineage)
         : undefined;
       if (known) {
-        states.set(known.id, doc.state);
+        await noteAssetRefs(doc, known.id, assetRefs);
         report.matches.push({
           path: doc.sourcePath,
           file,
@@ -825,6 +843,8 @@ function engineTarget(
       });
       row.folder_id = doc.folderId;
       row.list_key = listKey(doc.folderId, null);
+      // Never opened yet: an import doesn't fill Recent (review of #359).
+      row.opened_at = null;
       await insertDoc(library, row, doc.state, {
         tagIds,
         importSource: {
@@ -844,7 +864,7 @@ function engineTarget(
           modified_at: now,
           trashed_at: null,
         });
-      states.set(row.id, doc.state);
+      await noteAssetRefs(doc, row.id, assetRefs);
       report.imported += 1;
       report.docIds.push(row.id);
       options.onProgress?.(report.imported);
@@ -880,15 +900,21 @@ async function importLoose(
     report.failed.push({ path: source.label, reason: "unreadable" });
     return;
   }
-  const states = new Map<string, Uint8Array>();
-  const target = engineTarget(options, existing, report, states);
+  const assetRefs = new Map<string, string[]>();
+  const target = engineTarget(options, existing, report, assetRefs);
   const preflight = await preflightImport(engine, target, {
     limits: IMPORT_LIMITS.web,
     docx: true,
     signal: options.signal,
   });
   if (preflight.refused && preflight.refused.reason !== "nothing") {
-    report.failed.push({ path: source.label, reason: "too_large" });
+    report.failed.push({
+      path: source.label,
+      reason:
+        preflight.refused.reason === "too_many_files"
+          ? "too_many_files"
+          : "too_large",
+    });
     return;
   }
   let result: EngineReport;
@@ -906,8 +932,8 @@ async function importLoose(
     });
   } finally {
     const wanted = new Map<string, string[]>();
-    for (const [docId, state] of states)
-      for (const hex of await refsOf(state)) {
+    for (const [docId, refs] of assetRefs)
+      for (const hex of refs) {
         const list = wanted.get(hex) ?? [];
         list.push(docId);
         wanted.set(hex, list);
@@ -999,7 +1025,8 @@ export function importSummaryText(
 /**
  * Imports `files` into the library. Zips are read one by one; the other
  * files are one folder. Rejects with an `AbortError` when `signal`
- * aborts (what was imported stays, each document whole).
+ * aborts (what was imported stays, each document whole); the error's
+ * `report` says what was.
  */
 export async function importIntoLibrary(
   options: ImportOptions,
@@ -1021,7 +1048,7 @@ export async function importIntoLibrary(
     ...(others.length > 0 ? [filesSource(others, report.failed)] : []),
   ];
   for (const source of sources) {
-    if (options.signal?.aborted) throw abortError();
+    if (options.signal?.aborted) throw Object.assign(abortError(), { report });
     try {
       // First pass: the whole source, before anything is written, so a
       // damaged entry anywhere refuses the zip instead of leaving a
@@ -1065,7 +1092,11 @@ export async function importIntoLibrary(
         await importLoose(options, source, existing, report);
       }
     } catch (error) {
-      if ((error as { name?: string }).name === "AbortError") throw error;
+      // A cancel keeps what was imported; the report says what that is.
+      if ((error as { name?: string }).name === "AbortError") {
+        (error as { report?: ImportReport }).report = report;
+        throw error;
+      }
       if (error instanceof ZipError) {
         report.failed.push({ path: source.label, reason: zipProblem(error) });
         continue;
