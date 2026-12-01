@@ -26,11 +26,13 @@ since the previous tag.
   exports the same files. The image folder is always a new one
   (`<name>-images-2` when the name is taken), the `.md` is written last,
   and a failed export removes the folder it made.
-- **A size cap for single-file copies:** a `.tinydoc`, web page or Share…
-  whose document and images come to more than 64 MiB (the import cap) is
-  refused before any image is read, with a pill that says how large it is
-  and how far over. Markdown has no total cap: it writes images one at a
-  time.
+- **A size cap for single-file copies:** a `.tinydoc` (its whole file,
+  header and length fields included, as the import counts it), web page
+  or Share… whose document and images come to more than 64 MiB (the
+  import cap) is refused before any image is read, with a pill that says
+  how large it is and how far over. Markdown has no total cap: it writes
+  images one at a time, and a failed export removes the image folder it
+  made, whether an image or the `.md` failed.
 - **Importing a `.tinydoc` keeps its images:** main verifies each asset
   (SHA-256, type, size) and the storage worker stores the good ones
   before the document row, in the import; a damaged one is dropped and
