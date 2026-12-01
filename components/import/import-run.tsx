@@ -183,6 +183,11 @@ export function ImportRun(props: ImportRunProps) {
     const p = propsRef.current;
     const label = p.source.label;
     let live = true;
+    // One controller per mount: unmounting (the window or the host going
+    // away) stops the import, and a remount (React's dev double effect)
+    // starts with a fresh one.
+    const run = new AbortController();
+    controller.current = run;
     void (async () => {
       let preflight: Preflight;
       try {
@@ -236,6 +241,7 @@ export function ImportRun(props: ImportRunProps) {
     })();
     return () => {
       live = false;
+      run.abort();
     };
   }, [finish]);
 

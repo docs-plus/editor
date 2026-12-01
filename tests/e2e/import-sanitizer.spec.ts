@@ -57,15 +57,30 @@ const CORPUS = [
   '<details open ontoggle="window.__ran = 5">x</details>',
   // mammoth's documented hazard: javascript: hyperlinks in a .docx.
   '<p><a href="JaVaScRiPt:alert(1)">word link</a></p>',
+  // Review of #359: protocol-relative and plain http images, noscript and
+  // namespace confusion.
+  '<img src="//track.example/p.gif">',
+  '<img src="http://track.example/p.gif">',
+  '<noscript><p title="</noscript><img src=x onerror=window.__ran=6>"></p></noscript>',
+  "<math><mtext><table><mglyph><style><img src=x onerror=window.__ran=7>",
+  '<svg></p><style><a id="</style><img src=1 onerror=window.__ran=8>">',
+  "<form><math><mtext></form><form><mglyph><style></math><img src onerror=window.__ran=9>",
 ];
 
 const FORBIDDEN =
   /<script|<style|<svg|<math|<form|<object|<embed|<iframe|<details|\son\w+=|javascript:|data:text|url\(|file:/i;
 
-test("no hostile markup survives the sanitiser, and nothing runs", async ({
+test("no hostile markup survives the sanitiser, and nothing runs or loads", async ({
   page,
 }) => {
   await load(page);
+  // Nothing may be fetched while sanitising and parsing (the fragment
+  // stays in DOMPurify's inert document).
+  const fetched: string[] = [];
+  await page.route("**/*", (route) => {
+    fetched.push(route.request().url());
+    return route.abort();
+  });
   for (const html of CORPUS) {
     const clean = await page.evaluate(
       (input) =>
@@ -84,6 +99,7 @@ test("no hostile markup survives the sanitiser, and nothing runs", async ({
   expect(
     await page.evaluate(() => (window as unknown as { __ran: number }).__ran),
   ).toBe(0);
+  expect(fetched).toEqual([]);
 });
 
 test("kept: formatting, web links, text-align and code languages; iframes become links", async ({
@@ -131,4 +147,25 @@ test("kept: formatting, web links, text-align and code languages; iframes become
   expect(text).toContain("mailto:a@b.example");
   expect(text).toContain('"highlight"');
   expect(text).toContain('"bold"');
+});
+
+test("the HTML cap's worth of fragment parses in one measured task", async ({
+  page,
+}) => {
+  await load(page);
+  // `MAX_DRAFT_HTML_CHARS` (2 MiB) of ordinary rich HTML.
+  const unit =
+    '<p>Some text with <b>bold</b>, <i>italic</i> and a <a href="https://example.com">link</a>.</p>';
+  const html = unit.repeat(Math.floor((2 * 1024 * 1024) / unit.length));
+  const ms = await page.evaluate((input) => {
+    const start = performance.now();
+    (window as unknown as { __import: Api }).__import.blocks(input);
+    return performance.now() - start;
+  }, html);
+  console.log(
+    `htmlToBlocks: ${(html.length / 1024).toFixed(0)} KB in ${ms.toFixed(0)} ms`,
+  );
+  // One task, not yet sliced (a known gap, recorded in the spec): it must
+  // at least stay bounded at the cap.
+  expect(ms).toBeLessThan(5000);
 });

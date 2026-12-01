@@ -114,7 +114,12 @@ function getPurifier(): DOMPurify {
     } else if (element.tagName === "IMG") {
       const src = element.getAttribute("src")?.trim() ?? "";
       // Relative sources are resolved inside the import set later.
-      if (!IMAGE_SRC.test(src) && (src === "" || SCHEME.test(src)))
+      // Not https or a raster data URL, and not a relative path in the
+      // import set: `http:`, other schemes and `//host` (remote) go.
+      if (
+        !IMAGE_SRC.test(src) &&
+        (src === "" || SCHEME.test(src) || src.startsWith("//"))
+      )
         element.setAttribute("src", "");
     }
   });
@@ -150,13 +155,28 @@ function framesToLinks(html: string): string {
   return doc.body.innerHTML;
 }
 
+const PROFILE = {
+  ALLOWED_TAGS,
+  ALLOWED_ATTR,
+  ALLOW_DATA_ATTR: false,
+  ALLOW_ARIA_ATTR: false,
+};
+
 /** The sanitised HTML string (exported for the security corpus tests). */
 export function sanitizeImportHtml(html: string): string {
+  return getPurifier().sanitize(framesToLinks(html), PROFILE);
+}
+
+/**
+ * The sanitised nodes, without serialising and parsing them again. They
+ * stay in DOMPurify's own inert document (it imports them into the page
+ * only for shadow-root attributes, which the profile never allows), so
+ * no image loads.
+ */
+function sanitizeToFragment(html: string): DocumentFragment {
   return getPurifier().sanitize(framesToLinks(html), {
-    ALLOWED_TAGS,
-    ALLOWED_ATTR,
-    ALLOW_DATA_ATTR: false,
-    ALLOW_ARIA_ATTR: false,
+    ...PROFILE,
+    RETURN_DOM_FRAGMENT: true,
   });
 }
 
@@ -166,8 +186,7 @@ export function sanitizeImportHtml(html: string): string {
  * as highlight sentinels, for `applyImportMarks`.
  */
 export function htmlToBlocks(html: string): JSONContent[] {
-  const clean = sanitizeImportHtml(html);
-  const container = inert(clean).body;
+  const container = sanitizeToFragment(html);
   // `<mark>` carries no colour token, which the highlight mark requires;
   // the pre-pass's sentinels make it the default highlight instead
   // (`applyImportMarks`, which runs after the splice).
