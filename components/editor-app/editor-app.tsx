@@ -26,6 +26,46 @@ import {
   hasUnsyncedCollabChanges,
   subscribeUnsyncedChanges,
 } from "@/lib/collab-session";
+import { pseudoLocaleAsked } from "@/lib/i18n/pseudo-request";
+
+/**
+ * Dev and CI only (languages design §3.12): `?lang=en-XA` or `?lang=ar-XB`
+ * applies a pseudo-locale before the shell renders; a page that didn't ask
+ * loads nothing. The flag is checked inline so a production build, where
+ * it is never set, drops the import.
+ */
+const pseudoLocale: Promise<unknown> | null =
+  process.env.NEXT_PUBLIC_PSEUDO_LOCALES === "1" &&
+  typeof window !== "undefined" &&
+  pseudoLocaleAsked()
+    ? import("@/lib/i18n/pseudo-boot").then((boot) => boot.bootPseudoLocale())
+    : null;
+
+/** True once the requested pseudo-locale is applied. */
+function usePseudoLocaleApplied(): boolean {
+  // The same on the server and the client's first render: the shell shows
+  // the skeleton until the tabs sync anyway.
+  const [ready, setReady] = useState(pseudoLocale === null);
+  useEffect(() => {
+    let live = true;
+    void pseudoLocale?.then(() => {
+      if (live) setReady(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return ready;
+}
+
+/**
+ * Whether the shell may render. The flag is inlined, so a production
+ * build keeps only `() => true` and drops the hook above.
+ */
+const usePseudoLocaleReady: () => boolean =
+  process.env.NEXT_PUBLIC_PSEUDO_LOCALES === "1"
+    ? usePseudoLocaleApplied
+    : () => true;
 
 /** How long the intro waits for the collab server before showing a notice. */
 const UNREACHABLE_AFTER_MS = 10_000;
@@ -109,7 +149,7 @@ const LazyPresence =
 
 export function EditorApp({ intro }: EditorAppProps) {
   const {
-    ready,
+    ready: tabsReady,
     tabs,
     activeTabId,
     canCreateTab,
@@ -122,6 +162,7 @@ export function EditorApp({ intro }: EditorAppProps) {
     switchTab,
     updateTabTitle,
   } = useSyncedTabs();
+  const ready = usePseudoLocaleReady() && tabsReady;
 
   const [playgroundRegenerateTrigger, setPlaygroundRegenerateTrigger] =
     useState(0);
