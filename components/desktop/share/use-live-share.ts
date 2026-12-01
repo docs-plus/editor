@@ -115,17 +115,35 @@ export function useLiveShare(
       const next = await flow.openLive(deps, live, (value) => {
         if (generation.current !== mine) return;
         if (flow.shouldFork(previous, value, edits.dirty())) {
-          edits.clear();
-          // Fork on downgrade (architecture §6.1): save first, then copy.
-          void handle.flush().then(async () => {
-            const copy = await bridge.invoke("share.fork", { docId });
-            if (copy.ok && generation.current === mine)
+          // Fork on downgrade (architecture §6.1): save first, then copy;
+          // the edits count as kept only once the copy exists.
+          void (async () => {
+            try {
+              await handle.flush();
+              const copy = await bridge.invoke("share.fork", { docId });
+              if (generation.current !== mine) return;
+              if (!copy.ok) throw new Error(copy.error.code);
+              edits.clear();
               setForkId(copy.value.id);
-          });
+              setNotice(
+                "Your offline edits are in a Local copy. This document keeps them too, but they won't sync.",
+              );
+            } catch {
+              if (generation.current === mine)
+                setNotice(
+                  "Couldn't copy your offline edits. They're still in this document here; copy them out before closing it.",
+                );
+            }
+          })();
         }
         if (value.kind === "live" && value.connection === "online")
           edits.clear();
         previous = value;
+        // View-only refuses edits in the editor too (#323 review).
+        session.setReadOnly?.(
+          docId,
+          value.kind === "view_only" ? "view_only" : null,
+        );
         setState(value);
       });
       if (!next || generation.current !== mine) {
@@ -136,10 +154,15 @@ export function useLiveShare(
       }
       current = next;
       previous = next.getState();
+      session.setReadOnly?.(
+        docId,
+        previous.kind === "view_only" ? "view_only" : null,
+      );
       const stop = next.stop.bind(next);
       next.stop = () => {
         stop();
         edits.stop();
+        session.setReadOnly?.(docId, null);
         handle.release();
       };
       driver.current = next;
@@ -164,12 +187,20 @@ export function useLiveShare(
       setServerOff(info.ok && !info.value.shares);
       if (on) void goLive(mine);
     });
+    // Stopped or left elsewhere (a Trash prompt): re-read the share.
+    const offStopped = bridge.on("share.stopped", (payload) => {
+      if (payload.docId !== docId || generation.current !== mine) return;
+      stopDriver();
+      setState(LOCAL);
+      void goLive(mine);
+    });
     const online = () => driver.current?.dispatch({ type: "NAV_ONLINE" });
     const offline = () => driver.current?.dispatch({ type: "NAV_OFFLINE" });
     window.addEventListener("online", online);
     window.addEventListener("offline", offline);
     return () => {
       generation.current++;
+      offStopped();
       window.removeEventListener("online", online);
       window.removeEventListener("offline", offline);
       upload.current?.abort();

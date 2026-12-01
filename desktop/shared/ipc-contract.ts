@@ -925,6 +925,11 @@ export const events = {
    * Another window asks this one, which holds `docId`, to rename it
    * through its session (`doc.rename`); answer with `doc.renamed`.
    */
+  /**
+   * A share this window holds stopped or was left (Trash prompts, P4.4c):
+   * its sync driver re-reads the share and stops.
+   */
+  "share.stopped": obj({ docId: uuid }),
   "doc.renameRequested": obj({
     requestId: int(1),
     docId: uuid,

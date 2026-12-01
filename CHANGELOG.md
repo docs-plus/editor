@@ -23,12 +23,18 @@ since the previous tag.
       running, Cancel).
     - Trashing a document you joined only stops syncing.
     - A stop that can't reach the server keeps the document out of
-      Trash.
+      Trash and says "Connect to stop sharing."; refusals are never
+      retried, and each request is asked once.
+    - Trashing a folder asks once for the shared documents inside;
+      deleting a folder that holds a link only this device can stop is
+      refused; the automatic 30-day purge keeps such documents in Trash.
+    - A stopped or left share tells the window holding it, which stops
+      syncing.
   - **Fork on downgrade** (architecture §6.1): when a live document
     turns view-only while it holds edits made offline, the window saves
     them, main copies the document to a Local one (`share.fork`), and
     the chip says "Changes you made offline are in a Local copy" with
-    Open it.
+    Open it. A view-only document is read-only in the editor.
 - **Tests:** the prompts (shared, joined, pending, ended, an offline
   stop, Cancel), the fork channel's holder check, the fork rule and the
   offline-edit tracker.

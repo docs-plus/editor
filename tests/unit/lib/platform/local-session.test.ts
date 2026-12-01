@@ -160,6 +160,16 @@ describe("local-session open", () => {
     expect(store.appends[0]).toMatchObject({ origin: "local", title: "hello" });
   });
 
+  it("a view-only share makes the document read-only, and lets go again (P4.4c)", async () => {
+    const { session } = makeSession();
+    const handle = session.open(DOC);
+    await settle();
+    session.setReadOnly?.(DOC, "view_only");
+    expect(handle.getState().readOnlyReason).toBe("view_only");
+    session.setReadOnly?.(DOC, null);
+    expect(handle.getState().readOnlyReason).toBeNull();
+  });
+
   it("stores a sync provider's transactions with origin remote (P4.4b)", async () => {
     const { session, store } = makeSession();
     const handle = session.open(DOC);

@@ -331,7 +331,7 @@ function start(): void {
           message: prompt.message,
           detail: prompt.detail,
           buttons: prompt.buttons,
-          defaultId: 0,
+          defaultId: prompt.defaultId ?? prompt.buttons.length - 1,
           cancelId: prompt.buttons.length - 1,
           noLink: true,
         };
@@ -339,6 +339,11 @@ function start(): void {
           ? await dialog.showMessageBox(parent, options)
           : await dialog.showMessageBox(options);
         return answer.response;
+      },
+      notifyStopped: (docId) => {
+        const holder = registry.holder(docId);
+        if (holder !== undefined)
+          windows.get(holder)?.webContents.send("share.stopped", { docId });
       },
       log: (event, fields) => diagnostics.log(event, fields),
     }),

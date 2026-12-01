@@ -186,6 +186,7 @@ export type StorageOps = {
   putRemote: { args: PutRemoteInput; result: Out<"putRemote"> };
   getRemote: { args: { docId: string }; result: Out<"getRemote"> };
   shareSize: { args: { docId: string }; result: Out<"shareSize"> };
+  sharesInFolder: { args: { folderId: string }; result: Out<"sharesInFolder"> };
   findRemote: {
     args: { server: string; shareId: string };
     result: Out<"findRemote">;
@@ -418,6 +419,8 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.writeIdentity(request.args.json);
     case "putRemote":
       return library.putRemote(request.args);
+    case "sharesInFolder":
+      return library.sharesInFolder(request.args.folderId);
     case "shareSize":
       return library.shareSize(request.args.docId);
     case "getRemote":

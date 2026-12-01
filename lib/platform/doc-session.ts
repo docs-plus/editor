@@ -117,4 +117,10 @@ export interface DocSession {
   open(docId: string): DocHandle;
   /** Saves every open document's edits (blur, hide, quit, update). */
   flush(): Promise<void>;
+  /**
+   * (Live, P4.4c) The share made the document view-only, or no longer:
+   * the editor refuses edits (`WriteGate`). A reason the session found
+   * itself (a newer schema) always wins over this one.
+   */
+  setReadOnly?(docId: string, reason: "view_only" | null): void;
 }

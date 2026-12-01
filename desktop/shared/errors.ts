@@ -45,6 +45,12 @@ export const ERROR_CODES = {
   server_error: { retryable: true },
   /** `safeStorage` can't encrypt here: nothing is shared rather than stored in the clear. */
   secrets_unavailable: { retryable: false },
+  /** Stop sharing couldn't reach the server: "Connect to stop sharing." (P4.4c) */
+  share_unreachable: { retryable: false },
+  /** A folder can't be deleted while a link inside it still runs (P4.4c). */
+  live_share: { retryable: false },
+  /** The person chose Cancel in a prompt: nothing to report. */
+  cancelled: { retryable: false },
 } as const satisfies Record<string, { retryable: boolean }>;
 
 export type ErrorCode = keyof typeof ERROR_CODES;
