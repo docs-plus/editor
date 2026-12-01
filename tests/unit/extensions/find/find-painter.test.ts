@@ -38,6 +38,18 @@ afterEach(() => {
 
 const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
+/**
+ * Painting is chunked across frames, and a loaded runner paints fewer
+ * ranges a frame: waits frame by frame until `name` holds `count` ranges,
+ * or `cap` frames have passed (the assertion after it then fails).
+ */
+async function settled(name: string, count: number, cap = 60) {
+  for (let i = 0; i < cap; i++) {
+    if ((registry.get(name)?.size ?? 0) >= count) return;
+    await frame();
+  }
+}
+
 function setup(content: JSONContent[], query: string) {
   editor = createTestEditor({ content: { type: "doc", content } });
   document.body.append(editor.view.dom);
@@ -83,7 +95,7 @@ describe("HighlightPainter", () => {
     const html = e.view.dom.innerHTML;
     p.paint(hits, [], hits[1]);
     expect(painted(FIND_CURRENT_HIGHLIGHT)).toEqual(["fox"]);
-    await frame();
+    await settled(FIND_HIGHLIGHT, 2);
     expect(painted(FIND_HIGHLIGHT).sort()).toEqual(["Fox", "fox"]);
     expect(registry.get(FIND_CURRENT_HIGHLIGHT)?.priority).toBe(1);
     expect(e.view.dom.innerHTML).toBe(html);
@@ -105,13 +117,14 @@ describe("HighlightPainter", () => {
       "cat",
     );
     p.paint(hits, [], hits[0]);
-    await frame();
+    await settled(FIND_HIGHLIGHT, 2);
     // Bold over "one" redraws the paragraph's DOM; the text nodes holding
     // the old ranges are replaced.
     e.commands.setTextSelection({ from: 8, to: 11 });
     e.commands.toggleBold();
     await frame();
     await frame();
+    await settled(FIND_HIGHLIGHT, 2);
     expect(painted(FIND_HIGHLIGHT)).toEqual(["cat", "cat"]);
     p.paint([hits[1]], [hits[0]], hits[1]);
     expect(painted(FIND_HIGHLIGHT)).toEqual(["cat"]);
@@ -134,7 +147,7 @@ describe("HighlightPainter", () => {
       "pin",
     );
     p.paint(hits, [], hits[0]);
-    await frame();
+    await settled(FIND_HIGHLIGHT, 50);
     const before = [...(registry.get(FIND_HIGHLIGHT) ?? [])];
     expect(before).toHaveLength(50);
     // A text change the browser made in place (typing): live ranges shift
@@ -143,6 +156,7 @@ describe("HighlightPainter", () => {
     textNode.appendData("");
     await frame();
     await frame();
+    await settled(FIND_HIGHLIGHT, 50);
     const after = [...(registry.get(FIND_HIGHLIGHT) ?? [])];
     expect(after).toHaveLength(50);
     expect(after.every((range) => before.includes(range))).toBe(true);

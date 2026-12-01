@@ -142,6 +142,11 @@
   line-height: 1.4;
 }
 
+.st-mark {
+  width: 48px;
+  height: 48px;
+}
+
 .st-version {
   margin: 0;
   font-size: 15px;
@@ -271,7 +276,7 @@
   color: var(--muted-foreground);
   font-size: 12px;
 }
-.st-swatch {
+.st-caret-swatch {
   display: grid;
   place-items: center;
   width: 22px;
@@ -280,7 +285,7 @@
   /* The swatch's colour comes in as `color`. */
   background: currentColor;
 }
-.st-swatch input {
+.st-caret-swatch input {
   appearance: none;
   width: 100%;
   height: 100%;
@@ -288,12 +293,12 @@
   border-radius: 999px;
   cursor: default;
 }
-.st-swatch input:checked {
+.st-caret-swatch input:checked {
   box-shadow:
     0 0 0 2px var(--background),
     0 0 0 4px var(--foreground);
 }
-.st-swatch input:focus-visible {
+.st-caret-swatch input:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 4px;
 }

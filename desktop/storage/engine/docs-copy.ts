@@ -7,6 +7,7 @@
  */
 import * as Y from "yjs";
 
+import { stateWithoutComments } from "@/lib/comments/copies";
 import { cleanTagName, MAX_TAGS_PER_DOC } from "@/lib/library/tag-rules";
 
 import { DOC_CAP_BYTES, load, stateOf } from "./content";
@@ -47,12 +48,17 @@ function writeState(
 /**
  * `duplicateDoc` (§4.2): a new document (new id, `link_key` and `lineage`)
  * in the same folder, with the merged state, the tags, the view row and
- * the `current` image rows.
+ * the `current` image rows. Duplicate leaves comments out (comments C7,
+ * §6.4); `keepComments` keeps them for a view-only share's fork, so its
+ * offline edits keep their discussion. The new lineage gives this device
+ * a new author id there (SEC-002): its owner resolves or deletes any
+ * thread, but can't edit messages written under the old id.
  */
 export function duplicateDoc(
   db: SqliteDriver,
   sourceId: string,
   now: number,
+  { keepComments = false }: { keepComments?: boolean } = {},
 ): { id: string; linkKey: string; rev: number } {
   const id = crypto.randomUUID();
   const linkKey = randomHex32();
@@ -80,7 +86,8 @@ export function duplicateDoc(
       },
       now,
     );
-    writeState(db, id, stateOf(load(db, sourceId)), now);
+    const state = stateOf(load(db, sourceId));
+    writeState(db, id, keepComments ? state : stateWithoutComments(state), now);
     db.prepare(
       "INSERT INTO doc_tags (doc_id, tag_id) SELECT ?, tag_id FROM doc_tags WHERE doc_id = ?",
     ).run(id, sourceId);
@@ -234,6 +241,8 @@ export function importDoc(
   input: ImportDocInput,
   state: Uint8Array,
   now: number,
+  /** Inside the transaction, once the row exists: the import's image rows. */
+  withDoc?: (id: string) => void,
 ): { id: string; linkKey: string; lineage: string; rev: number } {
   if (state.byteLength === 0)
     throw new StorageError("invalid_argument", "empty state");
@@ -293,6 +302,7 @@ export function importDoc(
     db.prepare(
       "INSERT INTO import_sources (doc_id, relative_path, source_app, imported_at) VALUES (?, ?, 'file', ?)",
     ).run(id, input.sourceName?.slice(0, 255) ?? null, now);
+    withDoc?.(id);
   });
   return { id, linkKey, lineage, rev };
 }

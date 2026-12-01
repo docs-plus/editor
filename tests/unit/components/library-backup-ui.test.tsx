@@ -57,6 +57,17 @@ const settle = () =>
     for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
   });
 
+/**
+ * Settles until `done()` holds, at most `capMs`: the card needs a second
+ * dynamic import and an IndexedDB read, more than a fixed few turns.
+ */
+async function settleUntil(done: () => boolean, capMs = 2_000) {
+  const until = Date.now() + capMs;
+  while (!done() && Date.now() < until) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+}
+
 async function oldLibraryWithAChange() {
   const browser = createFakeBrowser();
   const db = await browser.open();
@@ -139,7 +150,7 @@ describe("backup reminder", () => {
     });
     const { db } = await oldLibraryWithAChange();
     const container = render(<ReminderProbe db={db} />);
-    await settle();
+    await settleUntil(() => Boolean(latest.reminder?.card));
     expect(container.textContent).toBe("Back up your documents");
     expect(latest.reminder?.card?.lines[0]).toBe(
       "You changed 1 document since you started.",
@@ -149,7 +160,7 @@ describe("backup reminder", () => {
       "remind_in_a_week",
     ]);
     act(() => latest.reminder?.snooze());
-    await settle();
+    await settleUntil(() => container.textContent === "");
     expect(container.textContent).toBe("");
   });
 

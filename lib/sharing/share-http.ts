@@ -1,13 +1,20 @@
 import type { Database } from "bun:sqlite";
 import { createHmac, randomBytes } from "node:crypto";
 
-import { logAbuseEvent } from "@/lib/security/abuse-log";
+import { createAbuseLogLimiter } from "@/lib/security/abuse-log-limiter";
 import { readJsonBody, withBusyRetry } from "@/lib/security/json-body";
 import {
   createSlidingWindowLimiter,
   type RateLimitDecision,
 } from "@/lib/security/rate-limit";
 import { addressKeys } from "@/lib/sharing/failed-tokens";
+import type { ShareAlertMetric } from "@/lib/sharing/share-alerts";
+import {
+  type AssetReplyKit,
+  isAssetHex,
+  type ShareAssets,
+} from "@/lib/sharing/share-assets";
+import type { ShareAssetInfo } from "@/lib/sharing/share-assets-contract";
 import {
   authenticateShare,
   SHARE_BUSY,
@@ -21,9 +28,19 @@ import {
   shareDocumentName,
 } from "@/lib/sharing/share-name";
 import {
+  isShareReportReason,
+  parseReportContact,
+  parseReportThreadId,
+} from "@/lib/sharing/share-report-reasons";
+import {
+  countOpenReports,
+  insertShareReport,
+} from "@/lib/sharing/share-reports";
+import {
   countActiveShares,
   createShareRow,
   endShare,
+  getShare,
   isHashInUseError,
   resetShare,
   SHARE_END_REASONS,
@@ -43,6 +60,8 @@ import { parseShareHash, readBearerToken } from "@/lib/sharing/share-token";
  * | `DELETE /api/shares/:id` | owner | stop sharing |
  * | `POST /api/shares/:id/reset` | owner | new share id from three new hashes |
  * | `POST /api/shares/:id/view-only` | owner | turn editing off for everyone |
+ * | `… /api/shares/:id/assets/…` | edit or view | share assets (`share-assets.ts`) |
+ * | `POST /api/shares/:id/report` | none (rate-limited) | abuse report (P4.2e) |
  *
  * Bodies are JSON only (`application/json`, small caps, unknown keys
  * refused). Tokens travel only in `Authorization: Bearer`. Browsers may
@@ -59,7 +78,7 @@ const HOUR_MS = 60 * MINUTE_MS;
 const PREFLIGHT_MAX_AGE_S = 600;
 /** A refused `Origin` is attacker-chosen: only its start is logged. */
 const MAX_LOGGED_ORIGIN_CHARS = 200;
-const ALLOWED_METHODS = ["GET", "POST", "DELETE"];
+const ALLOWED_METHODS = ["GET", "POST", "PUT", "DELETE"];
 const ALLOWED_HEADERS = "authorization, content-type";
 
 /**
@@ -82,8 +101,8 @@ export type ServerInfo = {
   maxDocBytes: number;
   maxFrameBytes: number;
   yjsFormat: 1;
-  features: { shares: SharesMode };
-};
+  features: { shares: SharesMode } & Partial<ShareAssetInfo["features"]>;
+} & Partial<Omit<ShareAssetInfo, "features">>;
 
 export type ShareHttpLimits = {
   maxTotalShares: number;
@@ -95,7 +114,21 @@ export type ShareHttpLimits = {
   /** Lowest and highest client schema a share may be created with. */
   minSchema: number;
   maxSchema: number;
+  /**
+   * Abuse reports per address per hour, per hour overall, and open per
+   * share; `SHARE_REPORT_DEFAULTS` when absent.
+   */
+  reportsPerHourPerIp?: number;
+  reportsPerHour?: number;
+  reportsPerShare?: number;
 };
+
+/** The report limits' defaults (`SHARE_REPORT_*` in `share-config`). */
+export const SHARE_REPORT_DEFAULTS = {
+  reportsPerHourPerIp: 5,
+  reportsPerHour: 100,
+  reportsPerShare: 20,
+} as const;
 
 export type ShareHttpOptions = {
   auth: ShareAuthContext;
@@ -111,6 +144,14 @@ export type ShareHttpOptions = {
   now?: () => number;
   /** Keys each HTTP limiter tracks; `RATE_LIMIT_MAX_KEYS` by default. */
   maxKeys?: number;
+  /** The asset endpoints (P4.4d-1); absent, their paths answer 404. */
+  assets?: ShareAssets | null;
+  /** Counts events for the hourly operator alerts (`share-alerts`). */
+  onMetric?: (metric: ShareAlertMetric) => void;
+  /** True while the disk watch says the volume is low: new shares are refused. */
+  isDiskLow?: () => boolean;
+  /** Refused requests log one line per address and event per window (60 s). */
+  abuseLogWindowMs?: number;
 };
 
 export type ShareHttp = {
@@ -133,6 +174,10 @@ type Route =
   | { kind: "stop"; shareId: string }
   | { kind: "reset"; shareId: string }
   | { kind: "view-only"; shareId: string }
+  | { kind: "assets-missing"; shareId: string }
+  | { kind: "asset-put"; shareId: string; hex: string }
+  | { kind: "asset-get"; shareId: string; hex: string }
+  | { kind: "report"; shareId: string }
   | { kind: "not-found" }
   | { kind: "method"; allow: string };
 
@@ -150,15 +195,26 @@ function matchRoute(method: string, pathname: string): Route {
   const [shareId, action, ...rest] = pathname
     .slice(SHARES_PATH.length + 1)
     .split("/");
-  if (!shareId || !isShareId(shareId) || rest.length > 0) {
-    return { kind: "not-found" };
+  if (!shareId || !isShareId(shareId)) return { kind: "not-found" };
+  if (action === "assets" && rest.length === 1) {
+    const [name] = rest as [string];
+    if (name === "missing") {
+      return method === "POST"
+        ? { kind: "assets-missing", shareId }
+        : { kind: "method", allow: "POST" };
+    }
+    if (!isAssetHex(name)) return { kind: "not-found" };
+    if (method === "PUT") return { kind: "asset-put", shareId, hex: name };
+    if (method === "GET") return { kind: "asset-get", shareId, hex: name };
+    return { kind: "method", allow: "GET, PUT" };
   }
+  if (rest.length > 0) return { kind: "not-found" };
   if (action === undefined) {
     return method === "DELETE"
       ? { kind: "stop", shareId }
       : { kind: "method", allow: "DELETE" };
   }
-  const post = (kind: "reset" | "view-only"): Route =>
+  const post = (kind: "reset" | "view-only" | "report"): Route =>
     method === "POST" ? { kind, shareId } : { kind: "method", allow: "POST" };
   if (action === "status") {
     return method === "GET"
@@ -167,6 +223,7 @@ function matchRoute(method: string, pathname: string): Route {
   }
   if (action === "reset") return post("reset");
   if (action === "view-only") return post("view-only");
+  if (action === "report") return post("report");
   return { kind: "not-found" };
 }
 
@@ -185,6 +242,13 @@ const CREATE_KEYS = [
   "schema",
 ];
 const RESET_KEYS = ["edit_hash", "view_hash", "owner_hash", "schema"];
+const REPORT_KEYS = ["reason", "contact", "thread_id"];
+const MAX_REPORT_BODY_BYTES = 1024;
+
+/** Every key is one of `keys` (a report's optional fields may be absent). */
+function hasOnlyKeys(body: Record<string, unknown>, keys: string[]): boolean {
+  return Object.keys(body).every((key) => keys.includes(key));
+}
 
 function hasExactKeys(body: Record<string, unknown>, keys: string[]): boolean {
   const present = Object.keys(body);
@@ -311,6 +375,40 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
     windowMs: HOUR_MS,
     now,
   });
+  const reportLimits = {
+    perIp:
+      limits.reportsPerHourPerIp ?? SHARE_REPORT_DEFAULTS.reportsPerHourPerIp,
+    perHour: limits.reportsPerHour ?? SHARE_REPORT_DEFAULTS.reportsPerHour,
+    perShare: limits.reportsPerShare ?? SHARE_REPORT_DEFAULTS.reportsPerShare,
+  };
+  const reportsPerIp = addressLimiter(reportLimits.perIp, HOUR_MS);
+  const reportsGlobal = createSlidingWindowLimiter({
+    limit: reportLimits.perHour,
+    windowMs: HOUR_MS,
+    now,
+  });
+  const metric = (name: ShareAlertMetric) => options.onMetric?.(name);
+  const abuseLog = createAbuseLogLimiter({
+    windowMs: options.abuseLogWindowMs ?? MINUTE_MS,
+    maxKeys: options.maxKeys,
+    now,
+  });
+  /**
+   * One line per address (IPv4 or /64) and event per window; a server-wide
+   * limit (`global`) gets one line per window whoever hits it.
+   */
+  const logRefusal = (
+    event: string,
+    ip: string,
+    payload: Record<string, unknown>,
+    { global = false } = {},
+  ) =>
+    abuseLog.log(
+      event,
+      global ? "global" : addressKeys(ip)[0],
+      { ip, ...payload },
+      { shared: global },
+    );
 
   function respond(
     request: Request,
@@ -358,8 +456,14 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
     decision: { retryAfterSeconds: number },
     ip: string,
     event: string,
+    { global = false } = {},
   ): Response {
-    logAbuseEvent(event, { ip, retry_after_s: decision.retryAfterSeconds });
+    logRefusal(
+      event,
+      ip,
+      { retry_after_s: decision.retryAfterSeconds },
+      { global },
+    );
     return respond(
       request,
       429,
@@ -397,8 +501,14 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
     { ownerCall = false } = {},
   ): Response | null {
     const at = now();
+    // A reset replaces its share (and deletes its document), so it takes
+    // no new space: only creates wait for the disk.
+    if (!ownerCall && options.isDiskLow?.()) {
+      logRefusal("share_create_refused", ip, { reason: "disk_low" });
+      return error(request, 503, "shares_full");
+    }
     if (countActiveShares(db, at, limits.expiryMs) >= limits.maxTotalShares) {
-      logAbuseEvent("share_create_refused", { ip, reason: "shares_full" });
+      logRefusal("share_create_refused", ip, { reason: "shares_full" });
       return error(request, 503, "shares_full");
     }
     const perIp = creationsPerIp.check(ip, { prefix48: !ownerCall });
@@ -407,7 +517,9 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
     }
     const global = creations.check("global");
     if (!global.allowed) {
-      return throttled(request, global, ip, "share_create_global_throttled");
+      return throttled(request, global, ip, "share_create_global_throttled", {
+        global: true,
+      });
     }
     return null;
   }
@@ -458,6 +570,7 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
       return true;
     });
     if (created === HASH_IN_USE) return error(request, 409, HASH_IN_USE);
+    metric("shares_created");
     console.info(
       JSON.stringify({
         type: "share",
@@ -570,6 +683,134 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
     return respond(request, 201, { share_id: nextId });
   }
 
+  /** Headers every share response carries, for an asset's file body. */
+  function assetKit(request: Request): AssetReplyKit {
+    return {
+      json: (status, body, extra) => respond(request, status, body, extra),
+      headers(extra) {
+        const headers: Record<string, string> = {
+          "X-Content-Type-Options": "nosniff",
+          "X-Robots-Tag": "noindex, nofollow",
+          Vary: "Origin",
+          ...extra,
+        };
+        const origin = request.headers.get("origin");
+        if (origin && allowedOrigins.has(origin))
+          headers["Access-Control-Allow-Origin"] = origin;
+        return headers;
+      },
+    };
+  }
+
+  /**
+   * Asset routes have their own limits (`share-assets.ts`: upload bytes
+   * per hour, GETs per minute); `missing` counts as a mutation. Uploads
+   * and `missing` from a browser need an allowed `Origin`, like every
+   * other mutation.
+   */
+  async function assetRoute(
+    request: Request,
+    ip: string,
+    route: Extract<
+      Route,
+      { kind: "assets-missing" | "asset-put" | "asset-get" }
+    >,
+    assets: ShareAssets,
+  ): Promise<Response> {
+    if (route.kind !== "asset-get") {
+      if (route.kind === "assets-missing") {
+        const decision = mutations.check(ip);
+        if (!decision.allowed)
+          return throttled(request, decision, ip, "share_http_throttled");
+      }
+      const origin = request.headers.get("origin");
+      if (origin && !allowedOrigins.has(origin)) {
+        logRefusal("share_origin_rejected", ip, {
+          origin: origin.slice(0, MAX_LOGGED_ORIGIN_CHARS),
+        });
+        return error(request, 403, "origin_not_allowed");
+      }
+    }
+    const kit = assetKit(request);
+    try {
+      switch (route.kind) {
+        case "assets-missing":
+          return await assets.missing(request, ip, route.shareId, kit);
+        case "asset-put":
+          return await assets.put(request, ip, route.shareId, route.hex, kit);
+        case "asset-get":
+          return await assets.get(request, ip, route.shareId, route.hex, kit);
+      }
+    } catch (err) {
+      logRefusal("share_http_failed", ip, {
+        route: route.kind,
+        error: err instanceof Error ? err.message : "unknown_error",
+      });
+      return error(request, 500, "internal_error");
+    }
+  }
+
+  /**
+   * An abuse report (plan §6 "Abuse reporting"). Needs no token: the share
+   * id is in the `/s/` path, and a reader whose link lost its fragment must
+   * still be able to report. Every well-formed report answers the same
+   * `202`, whether the share exists, ended or is over its per-share cap,
+   * so the endpoint is no existence oracle; only reports on a live share
+   * are stored.
+   */
+  async function report(
+    request: Request,
+    ip: string,
+    shareId: string,
+  ): Promise<Response> {
+    if (!isJsonRequest(request)) return error(request, 415, "json_required");
+    const body = asObject(await readJsonBody(request, MAX_REPORT_BODY_BYTES));
+    if (!body || !hasOnlyKeys(body, REPORT_KEYS)) {
+      return error(request, 400, "invalid_body");
+    }
+    const reason = body.reason;
+    const contact = parseReportContact(body.contact);
+    const threadId = parseReportThreadId(body.thread_id);
+    if (
+      !isShareReportReason(reason) ||
+      contact === undefined ||
+      threadId === undefined
+    ) {
+      return error(request, 400, "invalid_body");
+    }
+    const perIp = reportsPerIp.check(ip);
+    if (!perIp.allowed) {
+      return throttled(request, perIp, ip, "share_report_throttled");
+    }
+    const global = reportsGlobal.check("global");
+    if (!global.allowed) {
+      return throttled(request, global, ip, "share_report_global_throttled", {
+        global: true,
+      });
+    }
+    const stored = withBusyRetry(() => {
+      const share = getShare(db, shareId);
+      if (!share || share.status === "ended") return "not_live" as const;
+      if (countOpenReports(db, shareId) >= reportLimits.perShare) {
+        return "over_cap" as const;
+      }
+      insertShareReport(db, { shareId, reason, threadId, contact }, now());
+      return "stored" as const;
+    });
+    if (stored !== "not_live") metric("reports");
+    // Share id and reason only: the contact never reaches a log line.
+    console.info(
+      JSON.stringify({
+        type: "share",
+        event: "share_report",
+        share_id: shareId,
+        reason,
+        outcome: stored,
+      }),
+    );
+    return respond(request, 202, { received: true });
+  }
+
   return {
     async handle(request, ip) {
       if (request.method === "OPTIONS") return preflight(request);
@@ -582,6 +823,15 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
           { error: "method_not_allowed" },
           { Allow: route.allow },
         );
+      }
+
+      if (
+        route.kind === "asset-put" ||
+        route.kind === "asset-get" ||
+        route.kind === "assets-missing"
+      ) {
+        if (!options.assets) return error(request, 404, "not_found");
+        return await assetRoute(request, ip, route, options.assets);
       }
 
       const isRead = route.kind === "info" || route.kind === "status";
@@ -606,8 +856,7 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
       if (!isRead) {
         const origin = request.headers.get("origin");
         if (origin && !allowedOrigins.has(origin)) {
-          logAbuseEvent("share_origin_rejected", {
-            ip,
+          logRefusal("share_origin_rejected", ip, {
             origin: origin.slice(0, MAX_LOGGED_ORIGIN_CHARS),
           });
           return error(request, 403, "origin_not_allowed");
@@ -628,10 +877,11 @@ export function createShareHttp(options: ShareHttpOptions): ShareHttp {
             return viewOnly(request, ip, route.shareId);
           case "reset":
             return await reset(request, ip, route.shareId);
+          case "report":
+            return await report(request, ip, route.shareId);
         }
       } catch (err) {
-        logAbuseEvent("share_http_failed", {
-          ip,
+        logRefusal("share_http_failed", ip, {
           route: route.kind,
           error: err instanceof Error ? err.message : "unknown_error",
         });

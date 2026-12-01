@@ -67,14 +67,18 @@ image; put captions beside it.
 
 ## Mark and lockup
 
-**Waiting for B1** (the mark drawn from one SVG geometry, brand design §2).
-When it lands, this folder gets:
+The mark is concept A, "Title page" (brand design §2.2, D34): a page with
+a heavy title bar. Every file is generated from `lib/brand/mark.ts` by
+`bun scripts/brand-assets.ts`; never edit them by hand.
 
-- `mark-plated.svg` / `.png` (1024 px), `mark-unplated.svg` / `.png`
-- `lockup.svg` / `.png` and `lockup-dark.svg` / `.png`: the mark, "TinyDocy"
-  and "by docs.plus" (§3.1)
+- `mark-plated.svg` / `.png` (1024 px): the app icon, amber plate
+- `mark-unplated.svg` / `.png` (1024 px): the page alone, for light
+  backgrounds and small sizes
+- Every other variant (dark, sandbox grey, maskable, the hand-tuned 16, 20
+  and 24 px frames) is in `brand/masters/`.
 
-Until then, don't use the current "T" favicon as the logo in print.
+The lockup files (mark, "TinyDocy" and "by docs.plus", §3.1) follow with
+B7's bundled Inter.
 
 Rules (§3.1): the wordmark is Inter SemiBold; the lockup's gap is half the
 mark's height; don't recolour the mark outside the palette, add effects, put

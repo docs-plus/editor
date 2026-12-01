@@ -67,6 +67,8 @@ test.describe("catch-up render budget", () => {
     );
     writeReport(`toolbar-catch-up-${Date.now()}.json`, {
       timestamp: new Date().toISOString(),
+      // The trend keeps only a retried test's last attempt.
+      retry: test.info().retry,
       headings: 500,
       keystrokes: 150,
       burstMs,
@@ -219,6 +221,8 @@ test.describe("catch-up render budget", () => {
     );
     writeReport(`toolbar-arrow-p95-${Date.now()}.json`, {
       timestamp: new Date().toISOString(),
+      // The trend keeps only a retried test's last attempt.
+      retry: test.info().retry,
       headings: 500,
       rounds: ARROW_ROUNDS,
       withToolbar,

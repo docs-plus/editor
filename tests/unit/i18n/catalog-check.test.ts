@@ -14,6 +14,7 @@ import {
   extractionInputs,
   extractMessages,
   loadersSource,
+  sourceLoadersSource,
 } from "@/scripts/i18n/extract";
 
 const ROOT = join(import.meta.dir, "..", "..", "..");
@@ -55,9 +56,16 @@ function check(
 ) {
   const root = fixture(files);
   if (!("locales/loaders.ts" in files)) {
-    const loaders = loadersSource(root, extractMessages(root, { actions }));
     mkdirSync(join(root, "locales"), { recursive: true });
-    writeFileSync(join(root, "locales/loaders.ts"), loaders);
+    writeFileSync(join(root, "locales/loaders.ts"), loadersSource(root));
+  }
+  if (!("locales/source-loaders.ts" in files)) {
+    const extraction = extractMessages(root, { actions });
+    mkdirSync(join(root, "locales"), { recursive: true });
+    writeFileSync(
+      join(root, "locales/source-loaders.ts"),
+      sourceLoadersSource(extraction),
+    );
   }
   return checkCatalogs(root, { actions, migrated });
 }

@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/sheet";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { onUiIntent } from "@/lib/editor-actions/ui-intents";
+import { lazyWithMessages } from "@/lib/i18n/lazy-messages";
 import { PlusIcon } from "@/lib/icons";
 
 import type { InsertSheetStep as Step } from "./insert-sheet-body";
@@ -31,14 +32,18 @@ import type { InsertSheetStep as Step } from "./insert-sheet-body";
  * Insert cell's press, so the sheet opens with its cells in place; a
  * failed fetch says so in the sheet, with Retry.
  */
-const loadInsertSheetBody = () =>
-  Promise.all([
-    import("./insert-sheet-body"),
-    import("../slash/slash-menu"),
-  ]).then(([body, slash]) => {
-    body.setSlashHelpers(slash);
-    return body;
-  });
+const loadInsertSheetBody = lazyWithMessages(
+  // The Insert steps and the "/" rows, which are registry actions.
+  ["insert", "slash", "menus", "actions", "reasons"],
+  () =>
+    Promise.all([
+      import("./insert-sheet-body"),
+      import("../slash/slash-menu"),
+    ]).then(([body, slash]) => {
+      body.setSlashHelpers(slash);
+      return body;
+    }),
+);
 const preloadInsertSheetBody = () => {
   loadInsertSheetBody().catch(() => undefined);
 };

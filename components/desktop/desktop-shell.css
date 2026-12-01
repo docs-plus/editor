@@ -204,6 +204,14 @@
   font-weight: 600;
 }
 
+/* Send a copy › TinyDocy document with comments (comments §6.4). */
+.dk-export-comments {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
 .dk-snap-dialog {
   max-width: min(760px, calc(100% - 2rem));
 }
@@ -442,6 +450,32 @@ body:has(.dk-sidebar[data-overlay]) [data-status-pill="shell"] {
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 12px;
   color: var(--muted-foreground);
+}
+/* A share's image upload (P4.4d): "Uploading images: 4 of 12". */
+.dk-share-progress {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.dk-share-progress progress {
+  width: 100%;
+  height: 4px;
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--muted);
+}
+.dk-share-progress progress::-webkit-progress-bar {
+  background: var(--muted);
+}
+.dk-share-progress progress::-webkit-progress-value {
+  background: var(--primary);
+}
+.dk-chip-count {
+  margin-inline-start: 4px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
 }
 .dk-share-actions {
   display: flex;

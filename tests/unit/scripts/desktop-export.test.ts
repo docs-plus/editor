@@ -68,7 +68,7 @@ describe("desktop routes", () => {
 });
 
 describe("checkDesktopExport", () => {
-  const PAGE = '<html><head><link rel="icon" href="/icon"/></head></html>';
+  const PAGE = '<html><head><link rel="icon" href="/icon.svg"/></head></html>';
 
   function validExport(): void {
     write("out/index.html", PAGE);
@@ -191,7 +191,7 @@ describe("flattenSegmentLayout (#103)", () => {
       "_not-found/__next._not-found/__PAGE__.txt",
   };
 
-  const PAGE = '<html><head><link rel="icon" href="/icon"/></head></html>';
+  const PAGE = '<html><head><link rel="icon" href="/icon.svg"/></head></html>';
 
   it("turns a Windows export into the layout macOS and Linux write", () => {
     for (const [flat, windows] of Object.entries(FLAT_TO_WINDOWS))

@@ -25,6 +25,7 @@ import {
 } from "@/lib/sync/doc-sync-state";
 
 import {
+  type ImageProgress,
   type LiveShare,
   type ManageAction,
   SERVER_OFF_REASON,
@@ -39,6 +40,16 @@ export function shortLink(url: string): string {
   } catch {
     return "";
   }
+}
+
+/** The popover's progress line (spec §7 "Sharing progress"). */
+export function uploadingImages(progress: ImageProgress): string {
+  return `Uploading images: ${progress.done} of ${progress.total}`;
+}
+
+/** The chip's short form of it. */
+export function imageCount(progress: ImageProgress): string {
+  return `${progress.done}/${progress.total}`;
 }
 
 const ACTION_LABELS: Record<ChipAction, string> = {
@@ -72,6 +83,7 @@ const HANDLED: ReadonlySet<ChipAction> = new Set([
   "manage_sharing",
   "try_now",
   "retry",
+  "show_comments",
   "keep_as_local",
   "share_again",
 ]);
@@ -116,9 +128,12 @@ export function actionsFor(
 export function ShareControl({
   live,
   title,
+  onShowComments,
 }: {
   live: LiveShare;
   title: string;
+  /** Show Comments (Paused, `comments_full`): opens the Comments panel. */
+  onShowComments?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [managing, setManaging] = useState(false);
@@ -201,6 +216,10 @@ export function ShareControl({
       case "open_fork":
         live.openFork();
         return;
+      case "show_comments":
+        setOpen(false);
+        onShowComments?.();
+        return;
       case "keep_as_local":
         live.keepAsLocal();
         return;
@@ -222,6 +241,9 @@ export function ShareControl({
       >
         {view.word}
         {view.warn ? <span aria-hidden="true"> ⚠</span> : null}
+        {live.progress ? (
+          <span className="dk-chip-count">{imageCount(live.progress)}</span>
+        ) : null}
       </button>
       {state.kind === "local" ? (
         <>
@@ -249,6 +271,16 @@ export function ShareControl({
           aria-label="Sharing"
         >
           <p className="dk-share-text">{view.popover}</p>
+          {live.progress ? (
+            <div className="dk-share-progress" role="status">
+              <span>{uploadingImages(live.progress)}</span>
+              <progress
+                max={live.progress.total}
+                value={live.progress.done}
+                aria-hidden="true"
+              />
+            </div>
+          ) : null}
           {shown ? (
             <p className="dk-share-link" title="The secret part is hidden">
               {shortLink(shown.url)}

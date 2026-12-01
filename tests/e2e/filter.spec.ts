@@ -1,6 +1,26 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 import { EditorPage } from "./helpers/editor-page";
+import { getPlaywrightModifierKey } from "./helpers/playwright-modifier-key";
+
+/**
+ * ⌘⇧F (Ctrl+Shift+F off macOS) pressed on a Persian layout, where the F key
+ * types "ب": a real key event, so `event.key` is not a Latin letter.
+ */
+async function pressFilterKeyOnPersianLayout(page: Page) {
+  const mac = getPlaywrightModifierKey() === "Meta";
+  const cdp = await page.context().newCDPSession(page);
+  const event = {
+    key: "ب",
+    code: "KeyF",
+    windowsVirtualKeyCode: 70,
+    // CDP modifiers: Ctrl 2, Meta 4, Shift 8.
+    modifiers: (mac ? 4 : 2) | 8,
+  };
+  await cdp.send("Input.dispatchKeyEvent", { ...event, type: "rawKeyDown" });
+  await cdp.send("Input.dispatchKeyEvent", { ...event, type: "keyUp" });
+  await cdp.detach();
+}
 
 test.describe("heading filter", () => {
   let editorPage: EditorPage;
@@ -21,6 +41,57 @@ test.describe("heading filter", () => {
     await editorPage.openFilter();
     const panel = page.getByRole("search", { name: "Document filter" });
     await expect(panel).toBeVisible({ timeout: 2000 });
+  });
+
+  test("CMD+SHIFT+F works on a Persian layout", async ({ page }) => {
+    await page.click(".tiptap");
+    await pressFilterKeyOnPersianLayout(page);
+    await expect(page.getByLabel("Filter term")).toBeVisible();
+  });
+
+  test("CMD+SHIFT+F toggles: in the filter's own field it closes the bar", async ({
+    page,
+  }) => {
+    await editorPage.openFilter();
+    const input = page.getByLabel("Filter term");
+    await expect(input).toBeFocused();
+    await page.keyboard.press(`${getPlaywrightModifierKey()}+Shift+f`);
+    await expect(input).toBeHidden();
+    // Back in the editor, the same key opens it again.
+    await expect(page.locator(".tiptap")).toBeFocused();
+    await page.keyboard.press(`${getPlaywrightModifierKey()}+Shift+f`);
+    await expect(input).toBeVisible();
+  });
+
+  test("CMD+SHIFT+F works in reading mode (a read-only document)", async ({
+    page,
+  }) => {
+    // The preferences runtime (and its dev hook) loads once the page idles.
+    await page.waitForFunction(() => window.__tinydocyPrefs !== undefined);
+    await page.evaluate(() => window.__tinydocyPrefs?.setReadingMode(true));
+    await expect(page.locator(".tiptap.ProseMirror")).toHaveAttribute(
+      "contenteditable",
+      "false",
+    );
+    await page.locator(".tiptap h2").first().click();
+    await pressFilterKeyOnPersianLayout(page);
+    await expect(page.getByLabel("Filter term")).toBeVisible();
+    await page.evaluate(() => window.__tinydocyPrefs?.setReadingMode(false));
+  });
+
+  test("another text field keeps CMD+SHIFT+F", async ({ page }) => {
+    await page.evaluate(() => {
+      const field = document.createElement("input");
+      field.setAttribute("aria-label", "Other field");
+      document.body.append(field);
+    });
+    await page.getByLabel("Other field").focus();
+    await page.keyboard.press(`${getPlaywrightModifierKey()}+Shift+f`);
+    // Give a stray listener a frame to open the bar.
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(resolve)),
+    );
+    await expect(page.getByLabel("Filter term")).toBeHidden();
   });
 
   test("typing filter query highlights matches", async ({ page }) => {

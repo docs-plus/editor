@@ -12,6 +12,12 @@ export * from "@/lib/identity-rules";
 const STORAGE_KEY = "tinydocy-user";
 
 /**
+ * Fired on `window` when Settings › General (W13) saved a new identity, so
+ * the editor's status card shows it and tells collaborators.
+ */
+export const IDENTITY_CHANGE_EVENT = "tinydocy:identity-change";
+
+/**
  * The session's identity when storage is blocked, empty or not writable, so
  * every caller sees the same one. Updated by every successful read and save.
  */

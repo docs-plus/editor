@@ -11,7 +11,7 @@
  */
 import { checkImport } from "@/lib/doc-migrations/import-guard";
 
-import type { PutAssetInput } from "./engine/assets";
+import type { ImportAssetInput, PutAssetInput } from "./engine/assets";
 import type { AppendInput, LoadedContent } from "./engine/content";
 import type { DerivedRows } from "./engine/derive";
 import type { ImportDocInput } from "./engine/docs-copy";
@@ -98,7 +98,10 @@ export type StorageOps = {
   trashFolder: { args: ById; result: Out<"trashFolder"> };
   restoreFolder: { args: ById; result: Out<"restoreFolder"> };
   purgeFolder: { args: ById; result: Out<"purgeFolder"> };
-  duplicateDoc: { args: ById; result: Out<"duplicateDoc"> };
+  duplicateDoc: {
+    args: ById & { keepComments?: boolean };
+    result: Out<"duplicateDoc">;
+  };
   markOpened: { args: ById; result: number };
   renameTag: { args: { id: string; name: string }; result: Out<"renameTag"> };
   mergeTags: {
@@ -174,7 +177,12 @@ export type StorageOps = {
   backupNow: { args: None; result: { started: boolean } };
   // Single-file import (P2.8b).
   importDoc: {
-    args: { input: ImportDocInput; state: Uint8Array };
+    /** `images`: a `.tinydoc`'s assets main verified (P2.8+); checked again. */
+    args: {
+      input: ImportDocInput;
+      state: Uint8Array;
+      images?: ImportAssetInput[];
+    };
     result: Out<"importDoc">;
   };
   findLineage: { args: { lineage: string }; result: Out<"findLineage"> };
@@ -211,6 +219,11 @@ export type StorageOps = {
   recountAssets: {
     args: { docId: string; owner: string; hexes: string[] };
     result: null;
+  };
+  /** Stored sizes of present images: an export's total (P2.8+), the share pre-check (P4.4d). */
+  assetSizes: {
+    args: { hexes: string[] };
+    result: { hex: string; size: number }[];
   };
   /** Tests and the dev host; the worker collects on its own idle passes. */
   readAsset: {
@@ -252,6 +265,27 @@ export type StorageOps = {
     result: null;
   };
   deleteRemote: { args: { docId: string; shareId?: string }; result: boolean };
+  // Share images (P4.4d, format 4): main's uploader and downloader only.
+  confirmedShareBlobs: {
+    args: { shareId: string; hashes: string[] };
+    result: string[];
+  };
+  confirmShareBlobs: {
+    args: { shareId: string; hashes: string[] };
+    result: number;
+  };
+  forgetShareBlobs: {
+    args: { shareId: string; hashes: string[] };
+    result: number;
+  };
+  docBlobHashes: {
+    args: { docId: string; hashes: string[] };
+    result: string[];
+  };
+  putSharedAsset: {
+    args: { input: Omit<PutAssetInput, "origin">; shareId: string };
+    result: { hex: string };
+  };
   saveVersion: {
     args: { docId: string; input: SaveVersionInput };
     result: Out<"saveVersion">;
@@ -360,7 +394,9 @@ function run(library: Library, request: StorageRequest): unknown {
     case "purgeFolder":
       return library.purgeFolder(request.args.id);
     case "duplicateDoc":
-      return library.duplicateDoc(request.args.id);
+      return library.duplicateDoc(request.args.id, {
+        keepComments: request.args.keepComments === true,
+      });
     case "markOpened":
       return library.markOpened(request.args.id);
     case "renameTag":
@@ -450,7 +486,11 @@ function run(library: Library, request: StorageRequest): unknown {
       // and only node, mark and root names this build knows.
       const verdict = checkImport(request.args.state);
       if (!verdict.ok) throw new StorageError(verdict.code, verdict.code);
-      return library.importDoc(request.args.input, request.args.state);
+      return library.importDoc(
+        request.args.input,
+        request.args.state,
+        request.args.images,
+      );
     }
     case "findLineage":
       return library.findLineage(request.args.lineage);
@@ -476,6 +516,8 @@ function run(library: Library, request: StorageRequest): unknown {
       return null;
     case "readAsset":
       return library.readAsset(request.args.hex);
+    case "assetSizes":
+      return library.assetSizes(request.args.hexes);
     case "gcAssets":
       return library.gcAssets(request.args.now, request.args.graceMs);
     case "remoteImages":
@@ -516,6 +558,25 @@ function run(library: Library, request: StorageRequest): unknown {
       );
     case "deleteRemote":
       return library.deleteRemote(request.args.docId, request.args.shareId);
+    case "confirmedShareBlobs":
+      return library.confirmedShareBlobs(
+        request.args.shareId,
+        request.args.hashes,
+      );
+    case "confirmShareBlobs":
+      return library.confirmShareBlobs(
+        request.args.shareId,
+        request.args.hashes,
+      );
+    case "forgetShareBlobs":
+      return library.forgetShareBlobs(
+        request.args.shareId,
+        request.args.hashes,
+      );
+    case "docBlobHashes":
+      return library.docBlobHashes(request.args.docId, request.args.hashes);
+    case "putSharedAsset":
+      return library.putSharedAsset(request.args.input, request.args.shareId);
     case "saveVersion":
       return library.saveVersion(request.args.docId, request.args.input);
     case "listVersions":

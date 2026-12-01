@@ -67,8 +67,16 @@ export const LOCALES_DIR = "locales";
 export const SOURCE_LOCALE_DIR = "en";
 export const PSEUDO_DIR = "pseudo";
 export const NOTES_SUFFIX = ".notes.json";
-/** The generated loader map, `locales/loaders.ts`. */
+/** The generated loader map of the translations, `locales/loaders.ts`. */
 export const LOADERS_FILE = "loaders.ts";
+/**
+ * The English catalogs' loaders, `locales/source-loaders.ts`: only the
+ * pseudo-locales read them, so they live apart from {@link LOADERS_FILE},
+ * which every build reaches through `lazyWithMessages`. A build without
+ * `NEXT_PUBLIC_PSEUDO_LOCALES` then ships no English catalog at all
+ * (English is in the code), so flag-only copy stays out of it.
+ */
+export const SOURCE_LOADERS_FILE = "source-loaders.ts";
 
 export type SourceCatalog = Record<string, string>;
 export interface TranslatedEntry {

@@ -233,9 +233,20 @@ describe("Page panel", () => {
       expect(html.hasAttribute(name)).toBe(false);
   });
 
-  it("Page settings… is the desktop app's only", async () => {
+  it("Page settings… stays off the web while W13 is dark", async () => {
     const panel = await render();
     expect(panel.textContent).not.toContain("Page settings…");
+  });
+
+  it("Page settings… is offered on the web with the dialog on (W13)", async () => {
+    window.__TINYDOCY_WEB_SETTINGS = true;
+    try {
+      // Clicking it opens the Settings dialog: `tests/e2e/web-settings.spec.ts`.
+      const panel = await render();
+      expect(named(panel, "button", "Page settings…")).toBeTruthy();
+    } finally {
+      delete window.__TINYDOCY_WEB_SETTINGS;
+    }
   });
 
   it("reading mode is a switch; turning it on closes the surface", async () => {

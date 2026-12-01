@@ -288,7 +288,8 @@ blobs(hash TEXT PRIMARY KEY, mime, size, width, height, created_at, origin)  -- 
 doc_blobs(doc_id, hash, kind, dropped_at, PRIMARY KEY (doc_id, hash, kind))  -- kind: provisional | current | version
 INDEX updates(doc_id, seq); INDEX docs(folder_id, trashed_at, opened_at); INDEX doc_blobs(hash)
 INDEX import_sources(source_hash)
--- Format 3 (P4.0, format-3.ts): remotes (secrets sealed by main), versions (pre-wipe is a kind); P4.4 adds share_blobs(share_id, hash, confirmed_at)
+-- Format 3 (P4.0, format-3.ts): remotes (secrets sealed by main), versions (pre-wipe is a kind)
+-- Format 4 (P4.4d, format-4.ts): share_blobs(share_id, hash, confirmed_at), WITHOUT ROWID; a trigger deletes a share's rows with its remotes row
 -- Format 3 also has docs.remote_changed_at (P4.8's Updated marker, stamped by remote appends)
 ```
 

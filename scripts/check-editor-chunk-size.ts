@@ -32,7 +32,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * The D23 editor-chunk ledger (desktop details spec §1 rule 5): every line
  * the desktop, library and v1 feature work may add to this chunk, each
  * measured in its PR. While D41's conditional 80 B undo line is
- * unconfirmed the total is 9,421 B (1,580 B, plus P2.1c's 275 B sandbox
+ * unconfirmed the total is 11,417 B (1,580 B, plus P2.1c's 275 B sandbox
  * DocSession line, K14, #134's 198 B status-chip boundary line,
  * P2.12's 152 B Markdown paste hook and the bubble and quick insert
  * work's 26 B, owner-approved 2026-11-22, P2.9c-2's 11 B page
@@ -47,7 +47,9 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * P4.3 share view's 2,105 B, P4.6's 421 B, P4.7's 6 B and M22's touch
  * organise 922 B, then wave 3 batch D's measured 1,438 B (its PRs'
  * lines below sum to 3,143 B; see the `integrate/wave3-d` reconciliation
- * line) for 10,859 B; if spike M18 confirms it, this becomes 10,939 B
+ * line), then wave 4 batch E's measured 558 B (its PRs' lines below sum
+ * to 490 B; see the `integrate/wave4-e` reconciliation line), for
+ * 11,417 B; if spike M18 confirms it, this becomes 11,497 B
  * with no further approval. P4.10's
  * 420 B line (in the details spec) is spent by the PR that turns comments
  * on (`NEXT_PUBLIC_COMMENTS=on`): a build without the flag drops the
@@ -292,8 +294,64 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   four lines, comments part 3, the chips) on its own branch. Included:
  *   this branch's i18n follow-up (strings other tracks added in swept
  *   folders, moved into `t()`).
+ * - P4.4d-3 (feat/p4-4d-3-web-share-images): +11 B. `DocumentNotice`
+ *   stays quiet for a view-only share, whose bar already says View only.
+ *   Clean builds without and with the change: +24,773 → +24,784 B.
+ * - P2.10+ web Download with images (`feat/web-download-images`): no
+ *   line. Its only change to the group is the loader stub naming the
+ *   Download chunk's new hashed file (same 2,061 B raw); the gzip size of
+ *   that name moves by a few bytes either way with the hash. Clean builds
+ *   against `feat/print-loads-images` at 4a5d36e: +24,782 → +24,782 B
+ *   (an earlier head measured +4 B against 2daaa09, the same churn).
+ * - W13 web Settings dialog, dark: +10 B with `NEXT_PUBLIC_WEB_SETTINGS`
+ *   off as it ships (main f741112 401,223 → 401,233 B, clean builds). The
+ *   dialog, its entry points and the status card's identity listener
+ *   compile out; what stays is the "Delete offline copies" fix (the
+ *   `BroadcastChannel` listener that makes every tab save its open
+ *   documents' copies again, and `flush(force)`), and the `settingsPane`
+ *   slot name in `CHOICE_SLOTS`.
+ * - M24 Send a copy on phones, with T30's #348, #352 and #362 merged in:
+ *   +34 B (clean builds with no flags, as CI: 402,659 → 402,693 B gz over
+ *   M23, 12 files both). The HTML copy's page wrapper (`html-page.ts`)
+ *   holds no schema, so the editor's merged module stays whole; the 34 B
+ *   come with the merged branches' shared modules.
+ * - Submenu chevrons (`fix/bubble-submenu-chevron`, bubble design §17):
+ *   +1 B. The side tracking lives in `components/ui/dropdown-menu.tsx`,
+ *   outside the editor group; the byte is chunk bookkeeping (clean builds
+ *   on main at f741112: +23,335 → +23,336 B).
+ * - ⌘⇧F heading filter key (`fix/heading-filter-key-code`): +145 B, a
+ *   window listener like Find's: `isHeadingFilterKey` (the F key by
+ *   `event.code` off Latin layouts) and `isHeadingFilterTarget` (Find's
+ *   field and dialog gate, repeated: importing `find-keys.ts` would split
+ *   the group), and the filter field closing on the key (clean builds on
+ *   fix/bubble-submenu-chevron at 4825735: +23,336 → +23,481 B).
+ * - RTL submenus (`fix/rtl-submenu-direction`): +201 B. The shared menu
+ *   root (`dropdown-menu-trigger.tsx`, eager) wraps Base UI's
+ *   `DirectionProvider`, set from the trigger's direction as the menu
+ *   opens (or the page's when opened from code); the bubble's own
+ *   provider, which was lazy, goes (clean builds on
+ *   fix/bubble-submenu-chevron at 4825735: +23,336 → +23,537 B).
+ * - L1a `lazyWithMessages` (languages §3.7, `feat/l1a-lazy-messages`):
+ *   +88 B, over L1a's 400 B line (L2a spent it). The helper in
+ *   `lib/i18n/lazy-messages.ts` and its wrap of the editor's surface
+ *   loaders (colour, Insert, identity dialog, bubble, menu bodies, "/"
+ *   menu, palette, with `actions` and `reasons` where rows are registry
+ *   actions); the loader map and catalogs stay behind `import()`. The
+ *   English `core` catalog now ships as a lazy chunk holding
+ *   `EDITOR_MARKER` too, so the editor chunk is the largest one with it.
+ *   Clean builds on feat/l2-chrome at 81c08bc: +21,280 → +21,368 B.
+ *   7,360 + 88 = 7,448.
+ * - integrate/wave4-e reconciliation: +68 B. Batch E's lines above
+ *   (P4.4d-3 11, W13 10, M24 34, submenu chevrons 1, ⌘⇧F 145, RTL
+ *   submenus 201, L1a `lazyWithMessages` 88), each measured on its own
+ *   branch, sum to 490 B (10,859 → 11,349 B), but the merged batch
+ *   measures +558 B over `main` at b070217 (clean builds, no flags:
+ *   +24,773 → +25,331 B, 402,661 → 403,219 B gz), so the ledger takes
+ *   10,859 + 558 = 11,417 B, this branch's integration fixes included.
+ *   P2.10+ and #375 add no line (loader-name churn only).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 10_859;
+export const EDITOR_CHUNK_LEDGER_BYTES = 11_417;
+
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
@@ -359,9 +417,14 @@ export function measureEditorChunk(nextDir: string): EditorChunkReport {
   const sources = new Map(
     scripts.map((name) => [name, readFileSync(join(chunksDir, name), "utf8")]),
   );
-  const editor = scripts.find((name) =>
-    sources.get(name)?.includes(EDITOR_MARKER),
-  );
+  // The English `core` catalog holds the marker too: a small lazy chunk
+  // that `lazyWithMessages` never fetches in English. The editor's own
+  // chunk is by far the largest that holds it.
+  const editor = scripts
+    .filter((name) => sources.get(name)?.includes(EDITOR_MARKER))
+    .sort(
+      (a, b) => (sources.get(b)?.length ?? 0) - (sources.get(a)?.length ?? 0),
+    )[0];
   if (!editor) throw new Error(`No chunk contains "${EDITOR_MARKER}".`);
 
   const editorPath = `static/chunks/${editor}`;
@@ -388,9 +451,51 @@ export function measureEditorChunk(nextDir: string): EditorChunkReport {
   return { files: group, gzipBytes };
 }
 
+/**
+ * Strings only the web Settings dialog (W13) ships: its host, its
+ * stylesheet, its dev hook and its own copy. A build without
+ * `NEXT_PUBLIC_WEB_SETTINGS=1` (production today, and CI's) must contain
+ * none of them, so the dialog stays dark (as the library's
+ * `LIBRARY_ONLY_STRINGS`).
+ */
+export const WEB_SETTINGS_ONLY_STRINGS = [
+  "data-settings-host",
+  "wst-dialog",
+  "__TINYDOCY_WEB_SETTINGS",
+  "Settings couldn't open",
+  // General › Your name's web hint (the Page popover shares the
+  // "doesn't save settings" line, so that one isn't dialog-only).
+  "Shown next to your cursor to people editing the same document.",
+] as const;
+
+/** Every dialog-only string found under `nextDir/static`, with its file. */
+export function webSettingsLeaks(nextDir: string): string[] {
+  const root = join(nextDir, "static");
+  const leaks: string[] = [];
+  const files = readdirSync(root, { recursive: true, encoding: "utf8" });
+  for (const file of files) {
+    if (!/\.(js|css|html)$/.test(file)) continue;
+    const source = readFileSync(join(root, file), "utf8");
+    for (const text of WEB_SETTINGS_ONLY_STRINGS)
+      if (source.includes(text)) leaks.push(`${file}: "${text}"`);
+  }
+  return leaks;
+}
+
 function main() {
   const dirFlag = process.argv.indexOf("--dir");
   const nextDir = dirFlag === -1 ? ".next" : process.argv[dirFlag + 1];
+  if (process.env.NEXT_PUBLIC_WEB_SETTINGS?.trim() !== "1") {
+    const leaks = webSettingsLeaks(nextDir);
+    if (leaks.length > 0) {
+      console.error(
+        "Web Settings dialog code in a build with NEXT_PUBLIC_WEB_SETTINGS off:",
+      );
+      for (const leak of leaks) console.error(`  ${leak}`);
+      process.exit(1);
+    }
+    console.log("Web Settings dialog: dark (no dialog string in the build).");
+  }
   const { files, gzipBytes } = measureEditorChunk(nextDir);
   const growth = gzipBytes - EDITOR_CHUNK_BASELINE_BYTES;
   const bytes = (n: number) => `${n.toLocaleString("en-US")} B`;

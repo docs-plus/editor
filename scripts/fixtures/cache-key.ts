@@ -42,6 +42,12 @@ export const FIXTURE_SOURCES: readonly string[] = [
   "lib/assets/limits.ts",
   "lib/assets/asset-ref.ts",
   "lib/clean-text.ts",
+  "lib/comments/copies.ts",
+  // The golden libraries' comment thread and .tinydoc export (Q11).
+  "lib/comments/list-threads.ts",
+  "lib/comments/model.ts",
+  "lib/comments/threads.ts",
+  "lib/tinydoc/format.ts",
   "bun.lock",
 ];
 

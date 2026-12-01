@@ -70,6 +70,11 @@ export interface LibraryHostProps {
   activeDocumentId?: string | null;
   /** Import, Export and Daily Snapshots, where the host has files (desktop). */
   fileActions?: LibraryFileActions | null;
+  /**
+   * The host is on a phone (web library, phones and tablets §4.5, M21):
+   * row menus, Quick Open and Move to… open as sheets. Desktop never sets it.
+   */
+  phone?: boolean;
   children?: ReactNode;
 }
 
@@ -81,7 +86,12 @@ export interface LibraryHostProps {
 export interface LibraryFileActions {
   /** Import… into a folder (null: the Library root). */
   importFiles?(folderId: string | null): void;
-  exportDocument?(id: string, format: "md" | "tinydoc"): void;
+  /** Export as Markdown (with an image folder), HTML or `.tinydoc` (P2.8+). */
+  exportDocument?(id: string, format: "md" | "tinydoc" | "html"): void;
+  /** Copy as Markdown (details spec E7): the body, `asset:` refs kept. */
+  copyMarkdown?(id: string): void;
+  /** The macOS Share menu with the document as a web page (§8.1). */
+  shareDocument?(id: string): void;
   /** Daily Snapshots…: a read-only look at the document's daily copies. */
   openSnapshots?(id: string): void;
   /** Version History…: the document's saved versions (P4.8). */
@@ -197,6 +207,8 @@ export interface LibraryContextValue {
   renamingTag: string | null;
   actions: LibraryActions;
   fileActions: LibraryFileActions | null;
+  /** Sheets instead of menus and dialogs (`LibraryHostProps.phone`). */
+  phone: boolean;
 }
 
 const LibraryContext = createContext<LibraryContextValue | null>(null);
@@ -245,6 +257,7 @@ export function LibraryProvider({
   onRenameDocument,
   activeDocumentId = null,
   fileActions = null,
+  phone = false,
   children,
 }: LibraryHostProps) {
   const subscribe = useCallback(
@@ -621,6 +634,7 @@ export function LibraryProvider({
       renamingTag,
       actions,
       fileActions,
+      phone,
     }),
     [
       index,
@@ -634,6 +648,7 @@ export function LibraryProvider({
       renamingTag,
       actions,
       fileActions,
+      phone,
     ],
   );
 

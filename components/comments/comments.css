@@ -76,6 +76,18 @@
   text-align: start;
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
   outline: none;
+  position: relative;
+}
+
+/* The New dot (§11.9): a thread with messages you haven't seen. */
+.cm-new {
+  position: absolute;
+  inset-block-start: 0.5rem;
+  inset-inline-end: 0.5rem;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background-color: var(--primary);
 }
 
 .cm-card[data-active] {
@@ -376,9 +388,12 @@
 @media (max-width: 639.98px) {
   .cm-panel {
     top: auto;
+    /* Rides the keyboard (phones design §4.6): the phone bar keeps
+       --keyboard-inset live on <html>, so the reply field stays above it. */
+    bottom: var(--keyboard-inset, 0px);
     inset-inline: 0;
     width: 100%;
-    max-height: 70dvh;
+    max-height: min(70dvh, var(--visual-viewport-height, 70dvh));
     border-inline-start: none;
     border-top: 1px solid var(--border);
     border-radius: 0.75rem 0.75rem 0 0;

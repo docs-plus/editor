@@ -268,6 +268,25 @@ export class LocalDocStore {
   }
 
   /**
+   * "Delete offline copies": every copy except this server's copies of the
+   * documents in `keep` (the same rule as `prune`'s `keep` argument: the
+   * documents this tab has open or holds unsynced edits for). Other
+   * servers' copies go too.
+   */
+  async clearExcept(keep: ReadonlySet<string>): Promise<void> {
+    if (keep.size === 0) return this.clear();
+    const prefixes = [
+      storeKey(this.serverHost, ""),
+      legacyStoreKey(this.serverHost, ""),
+    ];
+    for (const doc of await this.backend.all()) {
+      const ours = prefixes.some((prefix) => doc.key.startsWith(prefix));
+      if (ours && keep.has(doc.name)) continue;
+      await this.backend.delete(doc.key);
+    }
+  }
+
+  /**
    * Deletes expired and other-epoch copies, copies whose names `isWanted`
    * rejects, and the least recently saved documents beyond `maxDocs` (both
    * keys of a document count once and go together). Names in `keep` (open
@@ -329,8 +348,11 @@ export class LocalDocStore {
 export type LocalBinding = {
   /** Resolves once the local copy (if any) is applied; true if it had content. */
   hydrated: Promise<boolean>;
-  /** Writes pending changes now. */
-  flush(): Promise<void>;
+  /**
+   * Writes pending changes now; with `force`, writes the copy even when
+   * nothing is pending (another tab deleted the offline copies).
+   */
+  flush(force?: boolean): Promise<void>;
   destroy(): void;
 };
 
@@ -429,9 +451,9 @@ export function bindLocalCopy(
 
   return {
     hydrated,
-    async flush() {
+    async flush(force = false) {
       await migration;
-      if (!timer) return;
+      if (!timer && !force) return;
       clearTimeout(timer);
       await write();
     },

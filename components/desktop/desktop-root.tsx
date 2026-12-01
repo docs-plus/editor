@@ -386,6 +386,7 @@ async function startPackaged(
     ipcBlobs,
     refs,
     desktopImages,
+    liveAssetsModule,
     ipcVersions,
   ] = await Promise.all([
     import("@/lib/platform/desktop/ipc-doc-store"),
@@ -397,6 +398,7 @@ async function startPackaged(
     import("@/lib/platform/desktop/ipc-blob-store"),
     import("@/lib/assets/asset-recount"),
     import("./desktop-images"),
+    import("@/lib/assets/live-assets"),
     import("@/lib/platform/desktop/ipc-versions"),
   ]);
   const hello = await bridge.invoke("app.hello", { build: bridge.build });
@@ -408,7 +410,29 @@ async function startPackaged(
     ? started.value
     : { firstRun: false, playgroundId: null, whatsNew: null };
   // Images this window stores stay current until a stored state names them.
-  const blobs = refs.withPendingRefs(ipcBlobs.createIpcBlobStore(bridge));
+  // A live document's missing images are fetched by main first (P4.4d).
+  const ipcStore = ipcBlobs.createIpcBlobStore(bridge);
+  const liveAssets = liveAssetsModule.createLiveAssets({
+    fetch: async (docId, hexes) => {
+      const result = await bridge.invoke("share.fetchAssets", {
+        docId,
+        hexes,
+      });
+      if (result.ok) return result.value;
+      return result.error.code === "rate_limited" ? "rate_limited" : null;
+    },
+    warm: (hexes) => ipcStore.has(hexes),
+    clock: {
+      now: () => Date.now(),
+      setTimer: (ms, run) => {
+        const timer = setTimeout(run, ms);
+        return () => clearTimeout(timer);
+      },
+    },
+  });
+  const blobs = refs.withPendingRefs(
+    liveAssetsModule.withLiveAssets(ipcStore, liveAssets),
+  );
   const session = local.createLocalSession({
     store: ipc.createIpcDocStore(bridge),
     // The schema this build writes and its forward steps (C8: 1 = chips),
@@ -496,6 +520,7 @@ async function startPackaged(
           .catch(() => undefined);
       },
     },
+    liveAssets,
     flush: () => session.flush(),
   };
 }

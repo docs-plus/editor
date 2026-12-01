@@ -10,6 +10,8 @@ const ENV_KEYS = [
   "MAX_TOTAL_SHARES",
   "HOCUS_SHARE_ORIGINS",
   "SHARE_WS_CONNECTIONS_PER_IP",
+  "HOCUS_ASSETS",
+  "MAX_ASSET_BYTES",
 ] as const;
 
 function loadConfig(): Promise<ConfigModule> {
@@ -42,6 +44,22 @@ describe("share server flags", () => {
     expect(parseSharesMode("1")).toBe("off");
     expect(parseSharesMode("true")).toBe("off");
     expect(parseSharesMode(undefined)).toBe("off");
+  });
+
+  it("ships assets dark: HOCUS_ASSETS defaults to off; on and readonly only when set (P4.4d-1)", async () => {
+    delete process.env.HOCUS_ASSETS;
+    const config = await loadConfig();
+    expect(config.HOCUS_ASSETS).toBe("off");
+    expect(config.MAX_ASSET_BYTES).toBe(2_097_152);
+    expect(config.parseAssetsMode(" On ")).toBe("on");
+    expect(config.parseAssetsMode("readonly")).toBe("readonly");
+    expect(config.parseAssetsMode("yes")).toBe("off");
+    process.env.HOCUS_ASSETS = "on";
+    process.env.MAX_ASSET_BYTES = "1048576";
+    resetModules();
+    const set = await loadConfig();
+    expect(set.HOCUS_ASSETS).toBe("on");
+    expect(set.MAX_ASSET_BYTES).toBe(1_048_576);
   });
 
   it("turns the delete route on only for on", async () => {

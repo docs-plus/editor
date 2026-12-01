@@ -45,6 +45,7 @@ import { isShareId, shareDocumentName } from "@/lib/sharing/share-name";
 import type { SafeFields } from "./diagnostics";
 import type { StorageCall } from "./doc-handlers";
 import type { Sealer } from "./secret-sealer";
+import { assetLimitsOf } from "./share-assets";
 import {
   authEditFrom,
   authViewFrom,
@@ -169,6 +170,7 @@ export function createShareService(deps: ShareServiceDeps) {
       shares: features?.shares === "on",
       maxDocBytes: value.maxDocBytes,
       minClientSchema: value.minClientSchema,
+      assets: assetLimitsOf(value),
     });
   }
 

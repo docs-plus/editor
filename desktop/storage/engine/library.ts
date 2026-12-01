@@ -27,6 +27,7 @@
  * after a worker restart); main's own content writes (purge, and P2.8's
  * import-into and restore) refuse an open document with `document_open`.
  */
+import { countThreadsInState } from "@/lib/comments/copies";
 import { DERIVE_VERSION } from "@/lib/links/derive-version";
 
 import * as assets from "./assets";
@@ -72,6 +73,7 @@ import * as remote from "./remote-images";
 import * as remotes from "./remotes";
 import * as repair from "./repair";
 import { FORMAT_VERSION, SCHEMA_V1, YJS_ENCODING } from "./schema";
+import * as shareBlobs from "./share-blobs";
 import { readMeta, readRev, scalar, transaction, writeMeta } from "./sql";
 import * as tags from "./tags";
 import * as versions from "./versions";
@@ -679,9 +681,14 @@ export class Library {
     return rev;
   }
 
-  duplicateDoc(id: string) {
+  duplicateDoc(id: string, options?: { keepComments?: boolean }) {
     this.assertWritable();
-    const created = docsCopy.duplicateDoc(this.conn, id, this.host.now());
+    const created = docsCopy.duplicateDoc(
+      this.conn,
+      id,
+      this.host.now(),
+      options,
+    );
     this.wrote();
     this.changed("doc", created.id);
     return created;
@@ -704,14 +711,22 @@ export class Library {
   /**
    * A single file's import (P2.8b): the import guard, then a new document
    * with its content, tags and `import_sources` row in one transaction.
+   * A `.tinydoc`'s images (P2.8+) are verified and made durable first, and
+   * their rows join that transaction, so no reference precedes its bytes.
    */
-  importDoc(input: docsCopy.ImportDocInput, state: Uint8Array) {
+  importDoc(
+    input: docsCopy.ImportDocInput,
+    state: Uint8Array,
+    images: readonly assets.ImportAssetInput[] = [],
+  ) {
     this.assertWritable();
-    const created = docsCopy.importDoc(
-      this.conn,
-      input,
-      state,
-      this.host.now(),
+    const now = this.host.now();
+    const prepared =
+      images.length > 0
+        ? assets.prepareImportAssets(this.host, this.assetsRoot, images, now)
+        : null;
+    const created = docsCopy.importDoc(this.conn, input, state, now, (id) =>
+      prepared?.rows(this.conn, id),
     );
     this.wrote();
     this.changed("doc", created.id);
@@ -1347,8 +1362,65 @@ export class Library {
     return remotes.sharesInFolder(this.conn, folderId);
   }
 
+  /** The consent window's facts, with its comment count (comments §6.4). */
   shareSize(docId: string) {
-    return remotes.shareSize(this.conn, docId);
+    const size = remotes.shareSize(this.conn, docId);
+    return { ...size, comments: countThreadsInState(this.stateOf(docId)) };
+  }
+
+  // ── Share images (P4.4d, format 4) ─────────────────────────────────────
+
+  /** Which of `hashes` the server has confirmed for `shareId`. */
+  confirmedShareBlobs(shareId: string, hashes: readonly string[]): string[] {
+    return shareBlobs.confirmedShareBlobs(this.conn, shareId, hashes);
+  }
+
+  /** The server has `hashes` for `shareId` (a PUT, or `missing` left them out). */
+  confirmShareBlobs(shareId: string, hashes: readonly string[]): number {
+    this.assertWritable();
+    return shareBlobs.confirmShareBlobs(
+      this.conn,
+      shareId,
+      hashes,
+      this.host.now(),
+    );
+  }
+
+  /** The server answered 404 after all: ask about these again. */
+  forgetShareBlobs(shareId: string, hashes: readonly string[]): number {
+    this.assertWritable();
+    return shareBlobs.forgetShareBlobs(this.conn, shareId, hashes);
+  }
+
+  /** Which of `hashes` the document has `doc_blobs` rows for. */
+  docBlobHashes(docId: string, hashes: readonly string[]): string[] {
+    return shareBlobs.docBlobHashes(this.conn, docId, hashes);
+  }
+
+  /**
+   * Each present image's stored size, from its row (no image is read): an
+   * export's total before it reads (P2.8+) and the share pre-check (P4.4d).
+   */
+  assetSizes(hexes: readonly string[]): { hex: string; size: number }[] {
+    return assets.assetSizes(this.conn, this.hasAssets(hexes));
+  }
+
+  /** A joiner's verified download, stored with its share's row. */
+  putSharedAsset(
+    input: Omit<assets.PutAssetInput, "origin">,
+    shareId: string,
+  ): { hex: string } {
+    this.assertWritable();
+    const stored = shareBlobs.putSharedAsset(
+      this.conn,
+      this.host,
+      this.assetsRoot,
+      input,
+      shareId,
+      this.host.now(),
+    );
+    this.wrote();
+    return stored;
   }
 
   getRemote(docId: string): remotes.RemoteRow | null {

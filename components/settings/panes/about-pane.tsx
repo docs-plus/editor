@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { AboutInfo, TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { announce } from "@/lib/announce";
+import { TinyDocyMark } from "@/lib/icons";
 
 const REPO = "https://github.com/docs-plus/editor";
 
@@ -70,6 +71,7 @@ export function AboutPane({ bridge }: { bridge: TinydocyBridge }) {
   return (
     <>
       <div className="st-row">
+        <TinyDocyMark className="st-mark" />
         <p className="st-version">{lines?.[0] ?? "TinyDocy"}</p>
         <p className="st-hint">{lines?.[1] ?? "…"}</p>
         <div className="st-buttons">

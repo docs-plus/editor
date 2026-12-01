@@ -145,7 +145,8 @@ interface DocumentEditorProps {
   /**
    * Comments for a document that takes them (comments design §6.3): a
    * Local or library document, or a live share. Mounted only in a build
-   * with `NEXT_PUBLIC_COMMENTS=on`; keep one object for the editor's life.
+   * with `NEXT_PUBLIC_COMMENTS=on`. It may arrive after the editor (the
+   * lineage loads later) and its role may change (a share turned view-only).
    */
   comments?: DocumentComments;
 }
@@ -182,6 +183,14 @@ const CommentsMount: typeof import("./comments-mount").CommentsMount | null =
  * The comments to mount: the host's, or in dev the test hook's
  * (`window.__COMMENTS_TEST`), a Local document on the sandbox's editor.
  */
+/** The dev hook's New dot record (`window.__COMMENTS_SEEN`), per page. */
+const TEST_SEEN: NonNullable<DocumentComments["seen"]> = {
+  read: () => window.__commentsSeenRecord ?? null,
+  write: (record) => {
+    window.__commentsSeenRecord = record;
+  },
+};
+
 function commentsFor(comments?: DocumentComments): DocumentComments | null {
   if (process.env.NODE_ENV !== "production" && window.__COMMENTS_TEST) {
     return {
@@ -189,6 +198,7 @@ function commentsFor(comments?: DocumentComments): DocumentComments | null {
       kind: "local",
       role: window.__COMMENTS_TEST === "view" ? "view" : "owner",
       feature: "on",
+      seen: window.__COMMENTS_SEEN ? TEST_SEEN : undefined,
     };
   }
   return comments ?? null;
@@ -474,9 +484,10 @@ function DocumentEditorContent({
 
   const toolbarOff = useToolbarOffForTests();
   const density = useToolbarDensity();
-  const [mountedComments] = useState(() =>
-    CommentsMount ? commentsFor(comments) : null,
-  );
+  // Read each render: a desktop host learns the lineage after the content
+  // loads, and a share's role can change (P4.11). `CommentsMount` remounts
+  // the core only when the lineage changes; the role is read at each write.
+  const mountedComments = CommentsMount ? commentsFor(comments) : null;
 
   return (
     <main className="document-editor-wrapper" data-nosnippet>

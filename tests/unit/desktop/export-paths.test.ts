@@ -11,7 +11,7 @@ const OUT = new Set([
   "about.txt",
   "about/__next.about.__PAGE__.txt",
   "__next._tree.txt",
-  "icon",
+  "icon.svg",
   "favicon.ico",
   "_next/static/chunks/abc.js",
   "_next/static/chunks/abc.css",
@@ -41,12 +41,13 @@ describe("resolveExportFile", () => {
     expect(resolve("/__next._tree.txt")?.file).toBe("__next._tree.txt");
   });
 
-  it("gives the extension-less icon its image type", () => {
-    expect(resolve("/icon")).toEqual({
-      file: "icon",
-      contentType: "image/png",
+  it("types the browser-tab icons and serves no extension-less file", () => {
+    expect(resolve("/icon.svg")).toEqual({
+      file: "icon.svg",
+      contentType: "image/svg+xml",
     });
     expect(resolve("/favicon.ico")?.contentType).toBe("image/x-icon");
+    expect(resolveExportFile("/icon", (f) => f === "icon")).toBeNull();
   });
 
   it("types static assets", () => {

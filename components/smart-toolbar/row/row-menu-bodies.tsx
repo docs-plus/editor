@@ -29,16 +29,23 @@ import { t } from "@/lib/i18n/t-core";
 import {
   FileDownIcon,
   HistoryIcon,
+  ShareIcon,
   SquareCheckIcon,
   SquareIcon,
 } from "@/lib/icons";
 import { VERSION_HISTORY_EVENT } from "@/lib/platform/doc-versions";
+import {
+  requestSendCopy,
+  SEND_COPY_ITEMS,
+  type SendCopyKind,
+} from "@/lib/platform/send-copy";
 import {
   PAGE_LOAD_FAILED,
   WIDTH_LABELS,
   WIDTH_ORDER,
 } from "@/lib/prefs/page-copy";
 import type { PageWidth } from "@/lib/prefs/schema";
+import { isMac } from "@/lib/shortcuts";
 import {
   readThemePreference,
   setTheme,
@@ -47,6 +54,13 @@ import {
 } from "@/lib/theme";
 
 import { lazySurface } from "../lazy-surface";
+import {
+  SEND_COPY_ICONS,
+  sendCopyLabel,
+  sendCopyNote,
+  sendCopyPrint,
+  sendCopyTitle,
+} from "../send-copy-ui";
 import { ActionMenuItem, ActionRadioItem } from "./menu-items";
 
 /*
@@ -326,6 +340,65 @@ function PageMenuItem({ editor }: { editor: Editor }) {
   );
 }
 
+/**
+ * The web Settings dialog's lazy chunk (W13), fetched as ⋯ opens. Dark: a
+ * production build without `NEXT_PUBLIC_WEB_SETTINGS=1` drops it.
+ */
+const loadSettings =
+  process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
+  process.env.NODE_ENV !== "production"
+    ? () => import("@/components/settings/web/settings-host")
+    : null;
+
+/**
+ * `webSettingsOn()` inline: importing `lib/prefs/web-settings-panes` here
+ * would make it a chunk shared with the palette's, splitting both.
+ */
+/** `SETTINGS_LOAD_FAILED`, for the same reason. */
+const SETTINGS_LOAD_FAILED_TEXT =
+  "Settings couldn't open. Check your connection and try again.";
+
+const settingsOn = () =>
+  process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
+  (process.env.NODE_ENV !== "production" &&
+    window.__TINYDOCY_WEB_SETTINGS === true);
+
+/**
+ * Settings… (preferences design §4.2, §4.5), web only: the desktop app has
+ * its own Settings window. The dialog opens once this menu has closed and
+ * handed focus back to ⋯, and returns it there.
+ */
+function SettingsMenuItem({
+  load,
+}: {
+  load: () => Promise<typeof import("@/components/settings/web/settings-host")>;
+}) {
+  useEffect(() => {
+    load().catch(() => undefined);
+  }, [load]);
+  return (
+    <DropdownMenuItem
+      inset
+      aria-haspopup="dialog"
+      data-action-id="settings.open"
+      onClick={(event) => {
+        const menu = event.currentTarget.closest('[role="menu"]');
+        const open = () =>
+          load().then(
+            ({ openSettings }) => openSettings(null, menu),
+            () =>
+              announceLater(SETTINGS_LOAD_FAILED_TEXT, {
+                action: { label: t("menus.retry", "Retry"), run: open },
+              }),
+          );
+        open();
+      }}
+    >
+      {t("menus.more.settings", "Settings…")}
+    </DropdownMenuItem>
+  );
+}
+
 /** Hides the base check: Simplified toolbar draws its own box in the icon slot. */
 const OWN_BOX = "*:data-[slot=dropdown-menu-checkbox-item-indicator]:hidden";
 
@@ -448,6 +521,68 @@ function VersionHistoryMenuItem({ onPicked }: { onPicked: () => void }) {
 }
 
 /**
+ * Send a Copy ▸ (P2.8+; details spec §8.1), desktop only: folded away on
+ * the web, which has Download ▸. Each item asks the desktop shell (a
+ * window event) to export, copy or share the document on screen; Print
+ * runs the registry's action. Share… (the macOS Share menu) is offered on
+ * a Mac only. The note says a copy is a snapshot.
+ */
+function SendCopyMenu({
+  editor,
+  onPicked,
+}: {
+  editor: Editor;
+  onPicked: () => void;
+}) {
+  const send = (kind: SendCopyKind) => {
+    onPicked();
+    requestSendCopy(kind);
+  };
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger data-action-id="document.sendCopy">
+        <ShareIcon aria-hidden="true" />
+        <span>{sendCopyTitle()}</span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="min-w-60">
+        {SEND_COPY_ITEMS.map((kind) => {
+          const Icon = SEND_COPY_ICONS[kind];
+          return (
+            <DropdownMenuItem
+              key={kind}
+              data-action-id={`document.sendCopy.${kind}`}
+              onClick={() => send(kind)}
+            >
+              <Icon aria-hidden="true" />
+              <span>{sendCopyLabel(kind)}</span>
+            </DropdownMenuItem>
+          );
+        })}
+        <ActionMenuItem
+          id="document.print"
+          editor={editor}
+          label={sendCopyPrint()}
+          onPicked={onPicked}
+        />
+        {isMac() ? (
+          <DropdownMenuItem
+            data-action-id="document.sendCopy.share"
+            onClick={() => send("share")}
+          >
+            <ShareIcon aria-hidden="true" />
+            <span>{sendCopyLabel("share")}</span>
+          </DropdownMenuItem>
+        ) : null}
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="max-w-60 text-xs font-normal text-muted-foreground">
+          {sendCopyNote()}
+        </DropdownMenuLabel>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
+
+/**
  * Touch tablets whose row has no room for Redo (owner decision 2026-11-22,
  * option b): the same query as the rule in `app/globals.css` that hides it
  * from the row, so Redo is in exactly one place. Read when the menu opens
@@ -463,9 +598,10 @@ const redoInMore = () =>
 /**
  * ⋯ More formatting (spec §9.2): Text (superscript, subscript, inline code,
  * clear formatting, paint format), Block (move up, move down, duplicate),
- * View (Page width, Page…, Simplified toolbar, Appearance), Document (Word
- * count, Download ▸ on the web, Print…), Help (All actions…), then Forget my choices on its
- * own. Every row keeps
+ * View (Page width, Page…, Simplified toolbar, Appearance, Settings… on
+ * the web), Document (Word count, Download ▸ on the web, Print…, then Send
+ * a Copy ▸ and Version History… on desktop), Help (All actions…), then
+ * Forget my choices on its own. Every row keeps
  * the 16 px leading slot, so the labels line up. On a touch tablet whose
  * row hides Redo, Redo leads, on its own (`TOUCH_ROW_REDO_IN_MORE`).
  */
@@ -515,6 +651,11 @@ export function OverflowMenuItems({
         <PageMenuItem editor={editor} />
         <DensityMenuItem editor={editor} />
         <AppearanceMenu />
+        {process.env.NEXT_PUBLIC_APP_TARGET !== "desktop" &&
+        loadSettings &&
+        settingsOn() ? (
+          <SettingsMenuItem load={loadSettings} />
+        ) : null}
       </MenuGroup>
       <DropdownMenuSeparator />
       <MenuGroup label={t("menus.more.document", "Document")}>
@@ -523,7 +664,10 @@ export function OverflowMenuItems({
         <DownloadMenu editor={editor} onPicked={onPicked} />
         {plain("document.print")}
         {process.env.NEXT_PUBLIC_APP_TARGET === "desktop" ? (
-          <VersionHistoryMenuItem onPicked={onPicked} />
+          <>
+            <SendCopyMenu editor={editor} onPicked={onPicked} />
+            <VersionHistoryMenuItem onPicked={onPicked} />
+          </>
         ) : null}
       </MenuGroup>
       {hasAction("palette.open") ? (

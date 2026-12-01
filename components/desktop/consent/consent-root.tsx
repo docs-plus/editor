@@ -12,6 +12,10 @@
  * - The size line counts the document and its images against the
  *   server's cap; over it, Share is disabled with the reason.
  * - On Linux without a keyring, it says the link is stored unencrypted.
+ * - The image pre-check (P4.4d; image store spec §5.1, §7): how many images
+ *   go and their size; images over the server's limits stop the share
+ *   with the reason; images not on this computer go without ("Share
+ *   anyway").
  */
 import "./consent.css";
 
@@ -21,8 +25,10 @@ import { installAppearanceSync } from "@/components/desktop/appearance-sync";
 import { DEFAULT_SHARE_HOST } from "@/desktop/shared/app-identity";
 import type {
   ConsentDetails,
+  ConsentImages,
   TinydocyBridge,
 } from "@/desktop/shared/ipc-contract";
+import { precheckRefusal } from "@/desktop/shared/share-precheck";
 import { normalizeName } from "@/lib/identity-rules";
 
 /** The terms the window links to (opened in the browser by main). */
@@ -32,6 +38,50 @@ export const TERMS_URL = `https://${DEFAULT_SHARE_HOST}/privacy`;
 export function megabytes(bytes: number): string {
   const mb = bytes / 1_000_000;
   return `${mb < 0.1 ? "0.1" : Number.isInteger(mb) ? mb : mb.toFixed(1)} MB`;
+}
+
+const plural = (n: number, one: string, many: string) =>
+  `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The pre-check's lines: what goes, what stops it (`blocked`), and what
+ * stays behind (`missing`). Spec §7 copy.
+ */
+export function imageLines(images: ConsentImages | null): {
+  summary: string | null;
+  blocked: string | null;
+  missing: string | null;
+} {
+  if (!images || images.count === 0)
+    return { summary: null, blocked: null, missing: null };
+  const shared = images.count - images.missing;
+  const refusal = precheckRefusal(images);
+  const blocked =
+    refusal === "assets_off"
+      ? "The server isn't taking images right now. Remove the images to share this document live, or send a copy."
+      : refusal === "over_image"
+        ? `${plural(images.overLimit, "image is", "images are")} larger than the server's ${megabytes(images.maxAssetBytes)} limit for one image. Make ${images.overLimit === 1 ? "it" : "them"} smaller, then share again.`
+        : refusal === "over_count"
+          ? `This document has ${shared} images, over the limit of ${images.maxShareAssets} for live documents. Remove some images, then share again.`
+          : refusal === "over_bytes"
+            ? `This document's images (${megabytes(images.bytes)}) are over the ${megabytes(images.maxShareAssetBytes)} limit for live documents. Remove some images, then share again.`
+            : null;
+  return {
+    summary:
+      shared > 0
+        ? `${plural(shared, "image", "images")}, ${megabytes(images.bytes)}, upload before the link appears.`
+        : null,
+    blocked,
+    missing:
+      images.missing > 0
+        ? `${plural(images.missing, "image isn't", "images aren't")} on this computer. Share without ${images.missing === 1 ? "it" : "them"}? Collaborators will see a placeholder.`
+        : null,
+  };
+}
+
+/** Comments go live with the document (comments §6.4, §11.10). */
+export function consentCommentsLine(count: number): string {
+  return `Everyone with the link will see this document and its ${count} ${count === 1 ? "comment" : "comments"}.`;
 }
 
 const NAME_ERRORS = {
@@ -77,6 +127,8 @@ export function ConsentRoot() {
 
   const total = details.docBytes + details.imageBytes;
   const tooLarge = details.docBytes > details.maxDocBytes;
+  const images = imageLines(details.images);
+  const blocked = tooLarge || images.blocked !== null;
 
   const answer = async (accept: boolean) => {
     if (busy) return;
@@ -99,7 +151,9 @@ export function ConsentRoot() {
           ? NAME_ERRORS.empty
           : result.error.code === "document_too_large"
             ? "This document is larger than the server allows."
-            : "Couldn't share. Try again.",
+            : result.error.code === "too_large"
+              ? "This document's images are over the server's limits."
+              : "Couldn't share. Try again.",
       );
   };
 
@@ -115,6 +169,9 @@ export function ConsentRoot() {
           A copy goes to the server, and its operator can read it. The server
           deletes it after 30 days without edits.
         </li>
+        {details.comments > 0 ? (
+          <li>{consentCommentsLine(details.comments)}</li>
+        ) : null}
         <li>Your copy stays here.</li>
         {details.protection === "plain_text" ? (
           <li className="cs-warn">
@@ -129,6 +186,19 @@ export function ConsentRoot() {
           ? `This document is larger than the server allows (${megabytes(details.docBytes)} of ${megabytes(details.maxDocBytes)}). You can still send a copy.`
           : `Uploads ${megabytes(total)}${details.imageBytes > 0 ? ", with its images" : ""}.`}
       </p>
+      {images.summary || images.blocked || images.missing ? (
+        <div className="cs-images" role="group" aria-label="Images">
+          {images.summary && !images.blocked ? (
+            <p className="cs-size">{images.summary}</p>
+          ) : null}
+          {images.blocked ? (
+            <p className="cs-size cs-error">{images.blocked}</p>
+          ) : null}
+          {images.missing && !images.blocked ? (
+            <p className="cs-size cs-warn">{images.missing}</p>
+          ) : null}
+        </div>
+      ) : null}
 
       {details.needsName ? (
         <div className="cs-field">
@@ -146,7 +216,7 @@ export function ConsentRoot() {
               setError(null);
             }}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !tooLarge) void answer(true);
+              if (event.key === "Enter" && !blocked) void answer(true);
             }}
           />
           <p className="cs-hint">
@@ -186,10 +256,10 @@ export function ConsentRoot() {
           ref={share}
           type="button"
           className="cs-button cs-primary"
-          disabled={tooLarge || busy}
+          disabled={blocked || busy}
           onClick={() => void answer(true)}
         >
-          Share live
+          {images.missing ? "Share anyway" : "Share live"}
         </button>
       </div>
     </main>

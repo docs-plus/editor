@@ -42,7 +42,13 @@ import {
   lineageDialogText,
 } from "@/lib/platform/web/library/import-library";
 import type { LibraryDb } from "@/lib/platform/web/library/library-db";
+import {
+  FOLDER_IMPORT_HIDDEN,
+  folderImportAvailable,
+} from "@/lib/platform/web/library/phone-share";
 import type { WebDocSession } from "@/lib/platform/web/library/web-doc-session";
+
+import { currentPhonePlatform } from "./phone-platform";
 
 /** What the picker offers; the import decides what it can read. */
 const ACCEPT = ".tinydoc,.md,.markdown,.txt,.zip";
@@ -202,6 +208,10 @@ export function ImportDialog({
   const controller = useRef<AbortController | null>(null);
   const filesInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
+  // Folder import is hidden on iOS, iPadOS and Android (by platform).
+  const [folders] = useState(() =>
+    folderImportAvailable(currentPhonePlatform()),
+  );
 
   const run = useCallback(
     async (files: ImportFile[]) => {
@@ -283,8 +293,9 @@ export function ImportDialog({
           <>
             <DialogTitle>Import</DialogTitle>
             <DialogDescription>
-              TinyDocy documents (.tinydoc), Markdown, text, a backup zip or a
-              backup folder. You can also drop files on My documents.
+              {folders
+                ? "TinyDocy documents (.tinydoc), Markdown, text, a backup zip or a backup folder. You can also drop files on My documents."
+                : "TinyDocy documents (.tinydoc), Markdown, text or a backup zip."}
             </DialogDescription>
             <input
               ref={filesInput}
@@ -297,23 +308,32 @@ export function ImportDialog({
                 if (event.target.files) void run(filesOf(event.target.files));
               }}
             />
-            <input
-              ref={folderInput}
-              type="file"
-              hidden
-              data-testid="import-folder"
-              {...{ webkitdirectory: "", directory: "" }}
-              onChange={(event) => {
-                if (event.target.files) void run(filesOf(event.target.files));
-              }}
-            />
+            {folders ? (
+              <input
+                ref={folderInput}
+                type="file"
+                hidden
+                data-testid="import-folder"
+                {...{ webkitdirectory: "", directory: "" }}
+                onChange={(event) => {
+                  if (event.target.files) void run(filesOf(event.target.files));
+                }}
+              />
+            ) : (
+              // Phones and tablets have no folder picker (§2, §7, M24).
+              <p className="text-muted-foreground text-sm">
+                {FOLDER_IMPORT_HIDDEN}
+              </p>
+            )}
             <DialogFooter className="flex-wrap">
-              <Button
-                variant="outline"
-                onClick={() => folderInput.current?.click()}
-              >
-                Choose a folder…
-              </Button>
+              {folders ? (
+                <Button
+                  variant="outline"
+                  onClick={() => folderInput.current?.click()}
+                >
+                  Choose a folder…
+                </Button>
+              ) : null}
               <Button onClick={() => filesInput.current?.click()}>
                 Choose files…
               </Button>

@@ -7,7 +7,9 @@
 import { describe, expect, test } from "bun:test";
 
 import { OpenDocRegistry } from "@/desktop/main/registry";
+import type { ShareAssetsMain } from "@/desktop/main/share-assets";
 import {
+  ASSET_CALLS_PER_WINDOW,
   type AskConsent,
   type ConsentAnswer,
   ConsentBroker,
@@ -17,6 +19,8 @@ import {
 import type { ShareServiceMain } from "@/desktop/main/share-service";
 import {
   CONSENT_WINDOW_CHANNELS,
+  type ConsentDetails,
+  type ConsentImages,
   calls,
   channelAllowed,
 } from "@/desktop/shared/ipc-contract";
@@ -27,6 +31,12 @@ const DOC = "4f1c2a3b-5d6e-4f70-8a9b-0c1d2e3f4a5b";
 const WINDOW = 1;
 const OTHER = 2;
 const CONSENT_WINDOW = 9;
+const LIMITS = {
+  mode: "on" as const,
+  maxAssetBytes: 2_097_152,
+  maxShareAssetBytes: 26_214_400,
+  maxShareAssets: 300,
+};
 
 function setup(
   options: {
@@ -34,6 +44,7 @@ function setup(
     identity?: string | null;
     docBytes?: number;
     answers?: ConsentAnswer[];
+    assets?: ShareAssetsMain;
   } = {},
 ) {
   const registry = new OpenDocRegistry();
@@ -63,7 +74,12 @@ function setup(
   const service = {
     info: async () => ({
       ok: true,
-      value: { shares: true, maxDocBytes: 2_000_000, minClientSchema: 3 },
+      value: {
+        shares: true,
+        maxDocBytes: 2_000_000,
+        minClientSchema: 3,
+        assets: LIMITS,
+      },
     }),
     begin: async (docId: string) => {
       begun.push(docId);
@@ -80,7 +96,9 @@ function setup(
     cancel: async () => undefined,
   } as unknown as ShareServiceMain;
   const broker = new ConsentBroker();
+  const shown: ConsentDetails[] = [];
   const askConsent: AskConsent = async (_windowId, details, answer) => {
+    shown.push(details);
     broker.register(CONSENT_WINDOW, details, answer);
     for (const value of options.answers ?? [{ accept: false }]) {
       const reply = await broker.answer(CONSENT_WINDOW, value);
@@ -93,12 +111,13 @@ function setup(
     registry,
     call: call as never,
     service,
+    assets: options.assets,
     enabled: options.enabled ?? true,
     protection: () => "os_keychain",
     askConsent,
     now: () => 0,
   });
-  return { handlers, broker, stored, begun, replies };
+  return { handlers, broker, stored, begun, replies, shown };
 }
 
 describe("share.* gates", () => {
@@ -492,5 +511,125 @@ describe("share.join (P4.5)", () => {
     expect(guard({ url: 42 })).toBe(false);
     expect(guard({ url: "x".repeat(5000) })).toBe(false);
     expect(guard({})).toBe(false);
+  });
+});
+
+describe("images (P4.4d)", () => {
+  const HEX = "a".repeat(64);
+  function fakeAssets(check: Partial<ConsentImages> = {}) {
+    const uploads: string[][] = [];
+    const downloads: string[][] = [];
+    const assets = {
+      precheck: async (hexes: readonly string[]) => ({
+        count: hexes.length,
+        bytes: 1_000,
+        missing: 0,
+        overLimit: 0,
+        ...LIMITS,
+        ...check,
+      }),
+      upload: async (_docId: string, hexes: readonly string[]) => {
+        uploads.push([...hexes]);
+        return { total: 1, uploaded: 1, missingLocal: 0, refused: null };
+      },
+      download: async (_docId: string, hexes: readonly string[]) => {
+        downloads.push([...hexes]);
+        return hexes.map((hex) => ({ hex, outcome: "stored" as const }));
+      },
+    } as unknown as ShareAssetsMain;
+    return { assets, uploads, downloads };
+  }
+
+  test("the consent sheet gets the pre-check for the window's images", async () => {
+    const { assets } = fakeAssets({ missing: 1 });
+    const { handlers, shown, begun } = setup({
+      identity: JSON.stringify({ name: "Ana", color: "#E57373" }),
+      answers: [{ accept: true }],
+      assets,
+    });
+    await handlers.start(WINDOW, { docId: DOC, hexes: [HEX, HEX] });
+    expect(shown[0]?.images).toEqual({
+      count: 2,
+      bytes: 1_000,
+      missing: 1,
+      overLimit: 0,
+      ...LIMITS,
+    });
+    expect(shown[0]?.imageBytes).toBe(1_000);
+    // Missing images never stop a share.
+    expect(begun).toEqual([DOC]);
+  });
+
+  test("images over the server's limits can't be shared, even if the sheet is bypassed", async () => {
+    const { assets } = fakeAssets({ bytes: 30_000_000 });
+    const { handlers, replies, begun } = setup({
+      identity: JSON.stringify({ name: "Ana", color: "#E57373" }),
+      answers: [{ accept: true }],
+      assets,
+    });
+    const started = await handlers.start(WINDOW, { docId: DOC, hexes: [HEX] });
+    expect(replies[0]).toMatchObject({
+      ok: false,
+      error: { code: "too_large" },
+    });
+    expect(started).toEqual({
+      ok: true,
+      value: { started: false, connection: null },
+    });
+    expect(begun).toEqual([]);
+  });
+
+  test("no image refs: no pre-check", async () => {
+    const { assets } = fakeAssets();
+    const { handlers, shown } = setup({ assets });
+    await handlers.start(WINDOW, { docId: DOC });
+    expect(shown[0]?.images).toBeNull();
+  });
+
+  test("uploads and downloads only for the holder, on their own budget", async () => {
+    const { assets, uploads, downloads } = fakeAssets();
+    const { handlers } = setup({ assets });
+    expect(
+      await handlers.syncAssets(OTHER, { docId: DOC, hexes: [HEX] }),
+    ).toMatchObject({ ok: false, error: { code: "forbidden" } });
+    expect(
+      await handlers.syncAssets(WINDOW, { docId: DOC, hexes: [HEX] }),
+    ).toMatchObject({ ok: true, value: { uploaded: 1 } });
+    expect(
+      await handlers.fetchAssets(WINDOW, { docId: DOC, hexes: [HEX] }),
+    ).toEqual({ ok: true, value: [{ hex: HEX, outcome: "stored" }] });
+    expect(uploads).toEqual([[HEX]]);
+    expect(downloads).toEqual([[HEX]]);
+    // Spending the image budget leaves the share calls alone.
+    for (let i = 2; i < ASSET_CALLS_PER_WINDOW; i++)
+      await handlers.fetchAssets(WINDOW, { docId: DOC, hexes: [HEX] });
+    expect(
+      await handlers.fetchAssets(WINDOW, { docId: DOC, hexes: [HEX] }),
+    ).toMatchObject({ ok: false, error: { code: "rate_limited" } });
+    expect((await handlers.state(WINDOW, { docId: DOC })).ok).toBe(true);
+  });
+
+  test("off without sharing or an uploader", async () => {
+    const { handlers } = setup({ enabled: false, assets: fakeAssets().assets });
+    expect(
+      await handlers.fetchAssets(WINDOW, { docId: DOC, hexes: [] }),
+    ).toMatchObject({ ok: false, error: { code: "shares_off" } });
+    const bare = setup();
+    expect(
+      await bare.handlers.syncAssets(WINDOW, { docId: DOC, hexes: [] }),
+    ).toMatchObject({ ok: false, error: { code: "shares_off" } });
+  });
+
+  test("the guards take only hex digests, and a bounded batch", () => {
+    const sync = calls["share.syncAssets"].req;
+    const fetch = calls["share.fetchAssets"].req;
+    expect(sync({ docId: DOC, hexes: [HEX] })).toBe(true);
+    expect(sync({ docId: DOC, hexes: ["../x"] })).toBe(false);
+    expect(sync({ docId: DOC, hexes: [HEX.toUpperCase()] })).toBe(false);
+    expect(fetch({ docId: DOC, hexes: new Array(500).fill(HEX) })).toBe(true);
+    expect(fetch({ docId: DOC, hexes: new Array(501).fill(HEX) })).toBe(false);
+    expect(calls["share.start"].req({ docId: DOC, hexes: ["nope"] })).toBe(
+      false,
+    );
   });
 });

@@ -36,6 +36,7 @@ import {
   useSyncExternalStore,
 } from "react";
 
+import type { DocumentComments } from "@/components/document-editor/comments-mount";
 import { DocumentEditor } from "@/components/document-editor/document-editor";
 import type { ImageStoreHost } from "@/components/document-editor/image-store-host";
 import {
@@ -50,6 +51,9 @@ import { ShortcutSheetLoader } from "@/components/shortcut-sheet/shortcut-sheet-
 import { StatusPill } from "@/components/smart-toolbar/status-pill";
 import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import { announce } from "@/lib/announce";
+import type { LiveAssets } from "@/lib/assets/live-assets";
+import { authorIdFor } from "@/lib/comments/author-id";
+import { emitUiIntent } from "@/lib/editor-actions/ui-intents";
 import { FileTextIcon, FlaskConicalIcon } from "@/lib/icons";
 import {
   isBackKey,
@@ -69,6 +73,11 @@ import {
   VERSION_HISTORY_EVENT,
 } from "@/lib/platform/doc-versions";
 import type { LibraryIndex } from "@/lib/platform/document-index";
+import {
+  requestSendCopy,
+  SEND_COPY_EVENT,
+  type SendCopyDetail,
+} from "@/lib/platform/send-copy";
 import { subscribeDocWidths } from "@/lib/prefs/doc-width";
 import { subscribePrefs } from "@/lib/prefs/store-web";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
@@ -86,7 +95,7 @@ import type { DesktopLinks } from "./desktop-links";
 import { DesktopTitlebar } from "./desktop-titlebar";
 import { DocPageFrame } from "./doc-page-frame";
 import { ExportPill } from "./export-pill";
-import type { ImportProblem } from "./file-actions";
+import type { ExportMeta, ImportProblem } from "./file-actions";
 import { revealLabel } from "./file-words";
 import {
   REMOTE_IMAGES_BANNER_COPY,
@@ -95,7 +104,9 @@ import {
 import type { OpenOutcome } from "./restore-version";
 import type { OpenLinkDialog as OpenLinkDialogType } from "./share/open-link-dialog";
 import { ShareControl } from "./share/share-control";
+import { useDocComments } from "./share/use-doc-comments";
 import { useLiveShare } from "./share/use-live-share";
+import type { CommentsNow } from "./version-history";
 import {
   installSettingsKey,
   installWheelTextSize,
@@ -164,6 +175,8 @@ export interface DesktopShellProps {
   onboarding?: DesktopOnboarding;
   /** The preload's bridge (the packaged app only): sharing (P4.4b). */
   bridge?: TinydocyBridge;
+  /** Live documents' image fetching (P4.4d; the packaged app only). */
+  liveAssets?: LiveAssets;
 }
 
 export interface DesktopOnboarding {
@@ -207,6 +220,8 @@ function teachingPlatform(
   return isMac() ? "darwin" : "linux";
 }
 
+type FileActionsModule = typeof import("./file-actions");
+
 type FileModules = [
   typeof import("./file-actions"),
   typeof import("./file-dialogs"),
@@ -216,6 +231,13 @@ type FileModules = [
 type FileDialog =
   | { kind: "problems"; problems: ImportProblem[]; total: number }
   | { kind: "snapshots"; docId: string; title: string }
+  | {
+      kind: "export-comments";
+      title: string;
+      threads: number;
+      /** `true`: with comments; `false`: without; `null`: cancelled. */
+      answer: (include: boolean | null) => void;
+    }
   | null;
 
 function readLastDoc(): string | null {
@@ -357,6 +379,7 @@ export function DesktopShell(props: DesktopShellProps) {
     linkPeek,
     onboarding,
     bridge,
+    liveAssets,
   } = props;
   const playgroundId = onboarding?.playgroundId ?? null;
   const narrow = useNarrow();
@@ -587,6 +610,50 @@ export function DesktopShell(props: DesktopShellProps) {
 
   const fileActions = useMemo<LibraryFileActions | null>(() => {
     if (!files) return null;
+    /**
+     * Opens `id` through this window's session (a document another window
+     * holds is refused: it is exported from there), runs on its
+     * state with its library details (`run`), and releases it. `verb` names the
+     * action in the messages.
+     */
+    const withDocument = async (
+      id: string,
+      verb: "Export" | "Copy" | "Share",
+      run: (
+        actions: FileActionsModule,
+        doc: DocHandle["doc"],
+        meta: ExportMeta,
+      ) => Promise<void>,
+    ) => {
+      const [actions] = await loadFileModules();
+      const library = index.snapshot();
+      const entry = library.items.find((doc) => doc.id === id);
+      const title = entry ? entryTitle(entry) : "Untitled";
+      const opened = await loadThrough(session, id);
+      if (!opened.ok) {
+        announce(
+          opened.code === "already_open"
+            ? `“${title}” is open in another window. ${verb} it from there.`
+            : `Couldn't ${verb.toLowerCase()} that document.`,
+        );
+        return;
+      }
+      try {
+        const tagNames = new Map(library.tags.map((tag) => [tag.id, tag.name]));
+        await run(actions, opened.handle.doc, {
+          title,
+          tags: (entry?.tagIds ?? [])
+            .map((tagId) => tagNames.get(tagId))
+            .filter((name): name is string => Boolean(name)),
+          createdAt: entry?.createdAt ?? null,
+          modifiedAt: entry?.modifiedAt ?? null,
+        });
+      } catch {
+        announce(`Couldn't ${verb.toLowerCase()} “${title}”.`);
+      } finally {
+        opened.handle.release();
+      }
+    };
     return {
       copyDocumentLink: (id) => {
         const entry = index.snapshot().items.find((doc) => doc.id === id);
@@ -604,53 +671,68 @@ export function DesktopShell(props: DesktopShellProps) {
           .catch(() => announce("Couldn't import those files."));
       },
       exportDocument: (id, format) => {
-        void (async () => {
-          const [actions] = await loadFileModules();
-          const library = index.snapshot();
-          const entry = library.items.find((doc) => doc.id === id);
-          const title = entry ? entryTitle(entry) : "Untitled";
-          const opened = await loadThrough(session, id);
-          if (!opened.ok) {
-            announce(
-              opened.code === "already_open"
-                ? `“${title}” is open in another window. Export it from there.`
-                : "Couldn't export that document.",
-            );
+        void withDocument(id, "Export", async (actions, doc, meta) => {
+          // Send a copy strips comments unless asked (comments §6.4).
+          const threads = format === "tinydoc" ? actions.countThreads(doc) : 0;
+          const includeComments =
+            threads > 0
+              ? await new Promise<boolean | null>((answer) =>
+                  setFileDialog({
+                    kind: "export-comments",
+                    title: meta.title,
+                    threads,
+                    answer,
+                  }),
+                )
+              : false;
+          if (includeComments === null) return;
+          const request = await actions.exportRequest(id, doc, format, meta, {
+            includeComments,
+          });
+          const saved = await files.exportFile(request);
+          if (!saved.saved) {
+            if (saved.tooLarge)
+              announce(actions.tooLargeMessage(meta.title, saved.tooLarge));
             return;
           }
-          try {
-            const tagNames = new Map(
-              library.tags.map((tag) => [tag.id, tag.name]),
-            );
-            const request = actions.exportRequest(
-              id,
-              opened.handle.doc,
-              format,
-              {
-                title,
-                tags: (entry?.tagIds ?? [])
-                  .map((tagId) => tagNames.get(tagId))
-                  .filter((name): name is string => Boolean(name)),
-                createdAt: entry?.createdAt ?? null,
-                modifiedAt: entry?.modifiedAt ?? null,
-              },
-            );
-            const saved = await files.exportFile(request);
-            if (saved.saved) {
-              announce(`Exported “${saved.name}”.`, {
-                action: {
-                  label: actions.revealLabel(),
-                  run: () => void files.reveal({ token: saved.token }),
-                },
-              });
-            }
-          } catch {
-            announce(`Couldn't export “${title}”.`);
-          } finally {
-            opened.handle.release();
-          }
-        })();
+          announce(actions.exportedMessage(saved.name, saved.missingImages), {
+            action: {
+              label: actions.revealLabel(),
+              run: () => void files.reveal({ token: saved.token }),
+            },
+          });
+        });
       },
+      copyMarkdown: (id) => {
+        void withDocument(id, "Copy", async (actions, doc) => {
+          await actions.copyMarkdown(doc);
+          announce(actions.copiedMessage(), { done: true });
+        });
+      },
+      ...(isMac()
+        ? {
+            shareDocument: (id: string) => {
+              void withDocument(id, "Share", async (actions, doc, meta) => {
+                const request = await actions.exportRequest(
+                  id,
+                  doc,
+                  "html",
+                  meta,
+                );
+                const shared = await files.shareFile({
+                  name: request.name,
+                  data: request.data,
+                });
+                const message = shared.tooLarge
+                  ? actions.tooLargeMessage(meta.title, shared.tooLarge)
+                  : shared.shown
+                    ? actions.sharedMessage(shared.missingImages)
+                    : actions.shareFailedMessage(meta.title);
+                if (message) announce(message);
+              });
+            },
+          }
+        : {}),
       ...(files.revealBackup
         ? {
             revealBackup: {
@@ -976,6 +1058,7 @@ export function DesktopShell(props: DesktopShellProps) {
           }}
           resetPlayground={askReset}
           bridge={bridge}
+          liveAssets={liveAssets}
           session={session}
         />
         {/* Portals into the document's page card, after the last block. */}
@@ -1074,6 +1157,16 @@ export function DesktopShell(props: DesktopShellProps) {
             onClose={() => setFileDialog(null)}
           />
         ) : null}
+        {dialogs && files && fileDialog?.kind === "export-comments" ? (
+          <dialogs.ExportCommentsDialog
+            title={fileDialog.title}
+            threads={fileDialog.threads}
+            onAnswer={(include) => {
+              fileDialog.answer(include);
+              setFileDialog(null);
+            }}
+          />
+        ) : null}
         {dialogs && files && fileDialog?.kind === "snapshots" ? (
           <dialogs.SnapshotsDialog
             files={files}
@@ -1102,8 +1195,9 @@ export function DesktopShell(props: DesktopShellProps) {
             docId={historyDialog.docId}
             title={historyDialog.title}
             beforeSave={() => session.flush()}
+            commentsNow={(docId) => commentsNow(session, bridge, docId)}
             onClose={() => setHistoryDialog(null)}
-            onRestore={(version, json) => {
+            onRestore={(version, json, comments) => {
               const { docId, title } = historyDialog;
               acted.current = true;
               void import("./restore-version").then(({ restoreVersion }) =>
@@ -1112,6 +1206,7 @@ export function DesktopShell(props: DesktopShellProps) {
                   title,
                   date: "",
                   json,
+                  comments,
                   message: history.restoredVersionMessage(title, version),
                   open: openDocument,
                   isCurrent: () => shownDoc.current === docId,
@@ -1135,6 +1230,60 @@ export function DesktopShell(props: DesktopShellProps) {
       </LibraryProvider>
     </DocSessionProvider>
   );
+}
+
+/**
+ * The document's comments as they are now, for Version History's "Also
+ * bring back deleted comments" (C8), and who is asking: this device's
+ * author id, whether it manages every thread (the sharer, or a Local
+ * document's owner) and whether the document is a live share. Read from
+ * this window's open copy (opened briefly if it isn't on screen), or null
+ * when it can't be.
+ */
+async function commentsNow(
+  session: DocSession,
+  bridge: TinydocyBridge | undefined,
+  docId: string,
+): Promise<CommentsNow | null> {
+  if (!bridge) return null;
+  const handle = session.open(docId);
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const ready = await new Promise<boolean>((resolve) => {
+      const check = () => {
+        const state = handle.getState();
+        if (state.error) resolve(false);
+        else if (state.ready) resolve(true);
+        else return false;
+        return true;
+      };
+      if (check()) return;
+      const off = handle.subscribe(() => {
+        if (check()) off();
+      });
+      timer = setTimeout(() => {
+        off();
+        resolve(false);
+      }, 10_000);
+    });
+    if (!ready) return null;
+    // The window holds it now, so main answers its lineage and share.
+    const identity = await bridge.invoke("doc.lineage", { docId });
+    if (!identity.ok) return null;
+    const { share } = identity.value;
+    const { doc } = handle;
+    return {
+      comments: doc.share.has("comments")
+        ? new Map(doc.getMap("comments").entries())
+        : new Map(),
+      myId: await authorIdFor(identity.value.lineage),
+      manageAll: share === null || share.owner,
+      live: share !== null,
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+    handle.release();
+  }
 }
 
 /** The window's title: the document's, or the list's. */
@@ -1181,6 +1330,8 @@ function useNativeMenu(
     openLink(): void;
     toggleSidebar(): void;
     versionHistory(): void;
+    /** File › Send a Copy ▸ works here (the window has file actions). */
+    canExport: boolean;
   },
 ): void {
   const latest = useRef(shell);
@@ -1196,6 +1347,14 @@ function useNativeMenu(
         openLink: () => latest.current.openLink(),
         toggleSidebar: () => latest.current.toggleSidebar(),
         versionHistory: () => latest.current.versionHistory(),
+        // The same path as ⋯ › Send a Copy ▸: the shell's listener acts
+        // on the document on screen.
+        sendCopy: (kind) => requestSendCopy(kind),
+        // As ⋯ › Print… runs it: once any open surface has gone.
+        print: () =>
+          void import("@/lib/print-images").then(({ printWhenClosed }) =>
+            printWhenClosed(),
+          ),
         resetPlayground: () => latest.current.resetPlayground(),
         newFromTemplate: () => latest.current.newFromTemplate(),
         manageTemplates: () => latest.current.manageTemplates(),
@@ -1204,8 +1363,14 @@ function useNativeMenu(
     );
   }, [chrome]);
 
-  const { hasDoc, sidebarShown, canImport, playground, canSaveTemplate } =
-    shell;
+  const {
+    hasDoc,
+    sidebarShown,
+    canImport,
+    canExport,
+    playground,
+    canSaveTemplate,
+  } = shell;
   useEffect(() => {
     if (!chrome) return;
     let sent = "";
@@ -1214,6 +1379,7 @@ function useNativeMenu(
         hasDoc,
         sidebar: sidebarShown,
         canImport,
+        canExport,
         playground,
         canSaveTemplate,
       });
@@ -1239,7 +1405,15 @@ function useNativeMenu(
       offWidths();
       observer.disconnect();
     };
-  }, [chrome, hasDoc, sidebarShown, canImport, playground, canSaveTemplate]);
+  }, [
+    chrome,
+    hasDoc,
+    sidebarShown,
+    canImport,
+    canExport,
+    playground,
+    canSaveTemplate,
+  ]);
 
   useEffect(() => (chrome ? installWheelTextSize() : undefined), [chrome]);
   useEffect(
@@ -1271,10 +1445,12 @@ function ShellLayout({
   openPlayground,
   resetPlayground,
   bridge,
+  liveAssets,
   session,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
+  liveAssets?: LiveAssets;
   loadImages: (id: string) => Promise<boolean>;
   /** Undefined while the links chunk loads; null if it failed. */
   links: DesktopLinks | null | undefined;
@@ -1312,7 +1488,24 @@ function ShellLayout({
     session,
     view.kind === "doc" ? view.id : null,
     (id) => actions.open(id),
+    liveAssets,
   );
+  const comments = useDocComments(
+    bridge,
+    session,
+    view.kind === "doc" ? view.id : null,
+    live,
+  );
+  // The chip's Show Comments (Paused, `comments_full`): the panel opens on
+  // the document this window shows.
+  const showComments = useCallback(() => {
+    if (view.kind !== "doc") return;
+    const docId = view.id;
+    void import("./restore-version").then(({ editorOf }) => {
+      const editor = editorOf(docId);
+      if (editor) emitUiIntent(editor, { type: "comments.panel" });
+    });
+  }, [view]);
   const showingTemplate = view.kind === "doc" && templateIds.has(view.id);
   const platform = chrome?.platform ?? null;
   /** File › and ⋯ › Version History… for the document on screen (P4.8). */
@@ -1341,6 +1534,7 @@ function ShellLayout({
     hasDoc: view.kind === "doc",
     sidebarShown: showSidebar,
     canImport: fileActions?.importFiles !== undefined,
+    canExport: fileActions?.exportDocument !== undefined,
     playground: showingPlayground,
     // Not on the Playground, a template or a document in the Trash (§3.6).
     canSaveTemplate:
@@ -1370,6 +1564,21 @@ function ShellLayout({
     return () =>
       window.removeEventListener(VERSION_HISTORY_EVENT, versionHistory);
   }, [versionHistory]);
+
+  // The document's ⋯ › Send a Copy ▸ (P2.8+): the same exports, copy and
+  // Share… the library's item menu offers, for the document on screen.
+  useEffect(() => {
+    if (view.kind !== "doc" || !fileActions) return;
+    const id = view.id;
+    const onSendCopy = (event: Event) => {
+      const { kind } = (event as CustomEvent<SendCopyDetail>).detail;
+      if (kind === "copyMarkdown") fileActions.copyMarkdown?.(id);
+      else if (kind === "share") fileActions.shareDocument?.(id);
+      else fileActions.exportDocument?.(id, kind);
+    };
+    window.addEventListener(SEND_COPY_EVENT, onSendCopy);
+    return () => window.removeEventListener(SEND_COPY_EVENT, onSendCopy);
+  }, [view, fileActions]);
 
   useEffect(() => {
     const stop = trackRegionFocus(document.body);
@@ -1430,7 +1639,13 @@ function ShellLayout({
           title={platform === null || platform === "linux" ? "" : title}
           sidebarShown={showSidebar}
           onToggleSidebar={toggleSidebar}
-          trailing={<ShareControl live={live} title={title} />}
+          trailing={
+            <ShareControl
+              live={live}
+              title={title}
+              onShowComments={showComments}
+            />
+          }
         />
       ) : null}
       {OpenLink && bridge ? (
@@ -1442,7 +1657,11 @@ function ShellLayout({
       ) : null}
       {!titlebar && live.enabled ? (
         <div className="dk-share-floating">
-          <ShareControl live={live} title={title} />
+          <ShareControl
+            live={live}
+            title={title}
+            onShowComments={showComments}
+          />
         </div>
       ) : null}
       <div className="dk-body">
@@ -1476,6 +1695,7 @@ function ShellLayout({
             links={links}
             playgroundId={playgroundId}
             templateIds={templateIds}
+            comments={comments}
           />
         </section>
       </div>
@@ -1518,6 +1738,7 @@ function MainArea({
   links,
   playgroundId,
   templateIds,
+  comments,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
@@ -1525,6 +1746,8 @@ function MainArea({
   links: DesktopLinks | null | undefined;
   playgroundId: string | null;
   templateIds: ReadonlySet<string>;
+  /** Its comments, once its lineage is known (`useDocComments`). */
+  comments?: DocumentComments;
 }): ReactNode {
   const { snapshot } = useLibrary();
   if (view.kind === "place") {
@@ -1586,6 +1809,7 @@ function MainArea({
                 outlineOverlay={outlineOverlay}
                 images={images}
                 linkHost={links?.host}
+                comments={comments}
               />
             )}
           </DocPageFrame>

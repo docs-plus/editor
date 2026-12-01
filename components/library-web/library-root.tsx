@@ -17,6 +17,11 @@
  * never in the URL (§5.3): reload, Back and Forward work, and a copied
  * address is only the library home. A new tab gets its document through
  * `window.name`, which a URL never carries.
+ *
+ * On a phone (below 768 px, M21) the shell is one thing at a time: a list
+ * home with a drawer, a back button, sheets and a floating New button
+ * (`phone-shell.tsx`). The sidebar docks only when the window fits it and
+ * the page card (`useLibraryLayout`, phones and tablets §4.3).
  */
 import "./library-web.css";
 // The page rules the first paint doesn't need; this root is a lazy chunk.
@@ -53,7 +58,8 @@ import {
   recountStoredStates,
   withPendingRefs,
 } from "@/lib/assets/asset-recount";
-import { ExternalLinkIcon, PanelLeftIcon } from "@/lib/icons";
+import { pseudoLocaleAsked } from "@/lib/i18n/pseudo-request";
+import { ExternalLinkIcon, PanelLeftIcon, ShareIcon } from "@/lib/icons";
 import {
   RECEIVE_WINDOW_NAME,
   sandboxOrigin,
@@ -71,10 +77,19 @@ import { IdbBlobStore } from "@/lib/platform/web/library/idb-blob-store";
 import { IdbDocStore } from "@/lib/platform/web/library/idb-doc-store";
 import { IdbDocumentIndex } from "@/lib/platform/web/library/idb-document-index";
 import {
+  dismissIosCard,
+  readIosCardDismissed,
+} from "@/lib/platform/web/library/install-meta";
+import {
   type LibraryDb,
   type LibraryEvent,
   openLibraryDb,
 } from "@/lib/platform/web/library/library-db";
+import {
+  inAppBrowserCopy,
+  showAndroidInstall,
+  showIosFirstRunCard,
+} from "@/lib/platform/web/library/phone-storage";
 import {
   convertCopy,
   type ReceivedCopy,
@@ -93,6 +108,7 @@ import {
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { isMac } from "@/lib/shortcuts";
 
+import { useBackupFolder } from "./backup-folder-ui";
 import {
   ExportPill,
   prefetchExport,
@@ -104,6 +120,26 @@ import {
 import { BrowserChip } from "./browser-chip";
 import { CopyDialog } from "./copy-dialog";
 import { LibraryProblem, type ProblemKind } from "./library-problem";
+import {
+  InAppBanner,
+  InstallStepsSheet,
+  IosFirstRunCard,
+  installApp,
+  useAppInstalledPersist,
+  useInstallPrompt,
+} from "./phone-install";
+import { currentPhonePlatform } from "./phone-platform";
+import {
+  DrawerHead,
+  DrawerStorageRow,
+  NewFab,
+  PhoneHeader,
+  PhoneHome,
+  PhonePlace,
+  PhoneTrash,
+  RenameSheet,
+  StorageSheet,
+} from "./phone-shell";
 import { isStandalone } from "./standalone";
 import {
   deleteThisLibrary,
@@ -111,6 +147,18 @@ import {
   StorageNotices,
   useStorageHealth,
 } from "./storage-health-ui";
+import { useLibraryLayout } from "./use-library-layout";
+
+/**
+ * Dev and CI only (languages design §3.12), as the sandbox does:
+ * `?lang=en-XA` or `?lang=ar-XB` applies a pseudo-locale (`<html lang
+ * dir>`) before the library renders. The flag is inlined, so a build
+ * without it drops the import.
+ */
+const pseudoLocale: Promise<unknown> | null =
+  process.env.NEXT_PUBLIC_PSEUDO_LOCALES === "1" && pseudoLocaleAsked()
+    ? import("@/lib/i18n/pseudo-boot").then((boot) => boot.bootPseudoLocale())
+    : null;
 
 const DocumentEditor = dynamic(
   () =>
@@ -118,6 +166,12 @@ const DocumentEditor = dynamic(
       (module) => module.DocumentEditor,
     ),
   { ssr: false, loading: () => <SkeletonDocument /> },
+);
+
+/** Send a copy (M24) loads when it opens. */
+const SendCopySheet = dynamic(
+  () => import("./send-copy-sheet").then((module) => module.SendCopySheet),
+  { ssr: false },
 );
 
 /** W7's import dialog loads when it opens. */
@@ -148,8 +202,6 @@ const DeleteLibraryDialog = dynamic(
   { ssr: false },
 );
 
-/** Below this width the sidebar is an overlay (UX §4.5). */
-const NARROW = 720;
 /** A new tab's document, passed as its `window.name` (never a URL). */
 const OPEN_NAME = "tinydocy-doc:";
 
@@ -191,25 +243,42 @@ function viewFromHistory(): View {
   return { kind: "home" };
 }
 
-/** Writes `view` into a new history entry, keeping the router's keys. */
-function pushView(view: View): void {
+/** How many of our entries sit below this one (`libDepth`): Back can pop. */
+function historyDepth(): number {
+  const depth = (history.state as { libDepth?: unknown } | null)?.libDepth;
+  return typeof depth === "number" && depth > 0 ? depth : 0;
+}
+
+/** `view` as history state, keeping the router's keys. */
+function stateFor(view: View, depth: number): Record<string, unknown> {
   const {
     doc: _doc,
     place: _place,
+    libDepth: _depth,
     ...router
   } = (history.state ?? {}) as {
     doc?: unknown;
     place?: unknown;
+    libDepth?: unknown;
   };
-  const next =
-    view.kind === "doc"
-      ? { ...router, doc: view.id }
-      : view.kind === "place"
-        ? { ...router, place: view.place }
-        : router;
+  const base = depth > 0 ? { ...router, libDepth: depth } : router;
+  return view.kind === "doc"
+    ? { ...base, doc: view.id }
+    : view.kind === "place"
+      ? { ...base, place: view.place }
+      : base;
+}
+
+/** Writes `view` into a new history entry, keeping the router's keys. */
+function pushView(view: View): void {
   // No URL argument: the App Router then treats it as state, not a
   // navigation, and keeps our keys beside its own.
-  history.pushState(next, "");
+  history.pushState(stateFor(view, historyDepth() + 1), "");
+}
+
+/** Replaces this entry's view (a Back with nothing of ours below it). */
+function replaceView(view: View): void {
+  history.replaceState(stateFor(view, historyDepth()), "");
 }
 
 /** A document handed over by the tab that opened this one (`window.name`). */
@@ -430,22 +499,22 @@ function useLibraryConnection() {
   return { library, problem, setProblem, blocked, storage, closeLibrary };
 }
 
-function useNarrow(): boolean {
-  return useSyncExternalStore(
-    (onChange) => {
-      window.addEventListener("resize", onChange);
-      return () => window.removeEventListener("resize", onChange);
-    },
-    () => window.innerWidth < NARROW,
-    () => false,
-  );
-}
-
 export function LibraryRoot() {
   const { library, problem, setProblem, blocked, storage, closeLibrary } =
     useLibraryConnection();
   const [view, setView] = useState<View>({ kind: "home" });
-  const narrow = useNarrow();
+  const [localeReady, setLocaleReady] = useState(pseudoLocale === null);
+  useEffect(() => {
+    let live = true;
+    void pseudoLocale?.then(() => {
+      if (live) setLocaleReady(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  const { phone, docked } = useLibraryLayout();
+  const narrow = !docked;
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   // The editor chunk starts loading at once, as the sandbox does.
@@ -470,6 +539,17 @@ export function LibraryRoot() {
     },
     [narrow],
   );
+
+  // ‹ Back (phones): the system Back when the entry below is ours, else
+  // home in place (a reload or a new tab opened on a document).
+  const onBack = useCallback(() => {
+    if (historyDepth() > 0) {
+      history.back();
+      return;
+    }
+    replaceView({ kind: "home" });
+    setView({ kind: "home" });
+  }, []);
 
   const onOpenDocument = useCallback(
     (id: string, target: OpenTarget) => {
@@ -561,7 +641,7 @@ export function LibraryRoot() {
   if (problem === "library_unavailable") {
     return <LibraryProblem kind="library_unavailable" />;
   }
-  if (!library) return null;
+  if (!library || !localeReady) return null;
 
   return (
     <LibraryProvider
@@ -569,6 +649,7 @@ export function LibraryRoot() {
       onOpenDocument={onOpenDocument}
       onOpenPlace={onOpenPlace}
       activeDocumentId={view.kind === "doc" ? view.id : null}
+      phone={phone}
     >
       <CopyDialog
         title={copy ? copy.title : null}
@@ -580,6 +661,8 @@ export function LibraryRoot() {
         library={library}
         view={view}
         narrow={narrow}
+        phone={phone}
+        onBack={onBack}
         sidebarOpen={sidebarOpen}
         setSidebarOpen={setSidebarOpen}
         onHome={() => show({ kind: "home" })}
@@ -636,10 +719,27 @@ function SandboxLink() {
   );
 }
 
+/**
+ * An open flag scoped to one view: closed as soon as the view changes (a
+ * Back gesture), and never reopened by coming back to it.
+ */
+function useViewSheet(viewKey: string): [boolean, (open: boolean) => void] {
+  const [openFor, setOpenFor] = useState<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new view is the trigger
+  useEffect(() => setOpenFor(null), [viewKey]);
+  const setOpen = useCallback(
+    (open: boolean) => setOpenFor(open ? viewKey : null),
+    [viewKey],
+  );
+  return [openFor === viewKey, setOpen];
+}
+
 function Shell({
   library,
   view,
   narrow,
+  phone,
+  onBack,
   sidebarOpen,
   setSidebarOpen,
   onHome,
@@ -653,6 +753,9 @@ function Shell({
   library: Library;
   view: View;
   narrow: boolean;
+  /** Below 768 px: the phone shell (M21). */
+  phone: boolean;
+  onBack: () => void;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
   onHome: () => void;
@@ -718,6 +821,8 @@ function Shell({
   // Backups (W7): the reminder pill and card, Export all and its pill.
   const reminder = useBackupReminder(library.db);
   const exporter = useExportAll(library.db, library.session, reminder.refresh);
+  // The backup folder (W8, Chromium only): mirrors on its own schedule.
+  const folder = useBackupFolder(library.db, reminder.refresh);
   useFirstRunNudge(
     library.db,
     snapshot.items.length,
@@ -786,11 +891,145 @@ function Shell({
       ? (snapshot.items.find((doc) => doc.id === view.id) ??
         snapshot.trashed?.find((doc) => doc.id === view.id))
       : undefined;
+  const openLive =
+    view.kind === "doc" && snapshot.items.some((doc) => doc.id === view.id);
+  const title = open
+    ? entryTitle(open)
+    : view.kind === "home" && phone
+      ? "My documents"
+      : place
+        ? placeTitle(place, snapshot)
+        : "";
+  // Sheets that belong to one view: a Back gesture (popstate) changes the
+  // view under them, and they must not reappear on the next one.
+  const viewKey =
+    view.kind === "doc"
+      ? `doc:${view.id}`
+      : view.kind === "place"
+        ? listPlaceKey(view.place)
+        : view.kind;
+  const [renaming, setRenaming] = useViewSheet(viewKey);
+  // Storage and install on phones (M23): the platform gates OS
+  // capabilities and copy only, never layout (PT-D2).
+  const [platform] = useState(currentPhonePlatform);
+  const [engine] = useState(() => detectEngine(navigator.userAgent));
+  const [installOpen, setInstallOpen] = useViewSheet(viewKey);
+  // Send a copy belongs to its document (M24 review): a Back gesture
+  // closes it for good, as Rename.
+  const [sendOpen, setSendOpen] = useViewSheet(viewKey);
+  const promptAvailable = useInstallPrompt();
+  const persistedAfterInstall = useAppInstalledPersist(engine);
+  const canInstall = showAndroidInstall({
+    platform,
+    promptAvailable,
+    documentCount: snapshot.items.length,
+  });
+  const [iosDismissed, setIosDismissed] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    readIosCardDismissed(library.db).then(
+      (value) => live && setIosDismissed(value),
+      () => live && setIosDismissed(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, [library.db]);
+  const showIosCard =
+    iosDismissed === false &&
+    showIosFirstRunCard({
+      platform,
+      standalone: isStandalone(),
+      empty: snapshot.items.length + snapshot.trashCount === 0,
+      removed: storage.removed,
+      dismissed: false,
+    });
+  const inAppCopy = inAppBrowserCopy({
+    userAgent: navigator.userAgent,
+    platform,
+  });
+  // The chip's (or the phone header's) warning: saving, then backups (W8).
+  const storageWarning = storage.failing
+    ? "Can’t save"
+    : folder.status.kind === "needs_permission"
+      ? "Reconnect backups"
+      : undefined;
+  const storageCard = (
+    <StorageCard
+      onExportAll={() => {
+        setCardOpen(false);
+        void exporter.start();
+      }}
+      onDeleteLibrary={() => {
+        setCardOpen(false);
+        setDeleteOpen(true);
+      }}
+      onImport={
+        canImport
+          ? () => {
+              setCardOpen(false);
+              setImporting({ files: null });
+            }
+          : undefined
+      }
+      folder={folder}
+      reminder={
+        reminder.card
+          ? {
+              copy: reminder.card,
+              onSnooze: reminder.snooze,
+              onDontRemind: reminder.dontRemind,
+            }
+          : null
+      }
+      phone={
+        platform
+          ? {
+              platform,
+              onHowToInstall: () => {
+                setCardOpen(false);
+                setInstallOpen(true);
+              },
+              install: canInstall,
+              persistedAfterInstall,
+            }
+          : null
+      }
+    />
+  );
+  // A document's ⋯ on a phone: its row menu, plus the storage card (the
+  // chip moves into ⋯ there, §4.2).
+  const onDocMore = (anchor: HTMLElement) => {
+    if (view.kind !== "doc") return;
+    actions.openMenu({ kind: "doc", id: view.id }, anchor, false, [
+      {
+        id: "send-copy",
+        label: "Send a copy…",
+        run: () => setSendOpen(true),
+      },
+      {
+        id: "storage",
+        label: "Stored in this browser…",
+        run: () => setCardOpen(true),
+      },
+      // ⋯ › Install app, only while Android's prompt is captured (§3.2).
+      ...(canInstall
+        ? [{ id: "install", label: "Install app", run: installApp }]
+        : []),
+    ]);
+  };
+  const showFab =
+    phone &&
+    view.kind === "home" &&
+    !readOnly &&
+    !libraryClosed &&
+    snapshot.items.length + snapshot.trashCount > 0;
   return (
     <div
       ref={shellRef}
       className="lw-shell"
       data-narrow={narrow ? "" : undefined}
+      data-phone={phone ? "" : undefined}
     >
       {showSidebar ? (
         <div
@@ -801,12 +1040,32 @@ function Shell({
           <LibrarySidebar
             label="My documents"
             currentPlace={place}
-            header={<SidebarHead />}
+            header={
+              phone ? (
+                <DrawerHead onClose={() => setSidebarOpen(false)}>
+                  <SidebarHead />
+                </DrawerHead>
+              ) : (
+                <SidebarHead />
+              )
+            }
             footer={
-              <>
-                <ReminderPill reminder={reminder} onOpen={openCard} />
-                <SandboxLink />
-              </>
+              phone ? (
+                <>
+                  <DrawerStorageRow
+                    onOpen={() => {
+                      setSidebarOpen(false);
+                      setCardOpen(true);
+                    }}
+                  />
+                  <SandboxLink />
+                </>
+              ) : (
+                <>
+                  <ReminderPill reminder={reminder} onOpen={openCard} />
+                  <SandboxLink />
+                </>
+              )
             }
           />
         </div>
@@ -820,57 +1079,66 @@ function Shell({
         />
       ) : null}
       <div className="lw-main" inert={overlay}>
-        <header className="lw-bar">
-          {narrow ? (
-            <button
-              type="button"
-              ref={toggleRef}
-              className="lw-toggle"
-              aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-              aria-expanded={sidebarOpen}
-              onClick={() => setSidebarOpen(!sidebarOpen)}
-            >
-              <PanelLeftIcon aria-hidden="true" />
-            </button>
-          ) : null}
-          <span className="lw-bar-title" dir="auto">
-            {open ? entryTitle(open) : place ? placeTitle(place, snapshot) : ""}
-          </span>
-          <BrowserChip
-            warning={storage.failing ? "Can’t save" : undefined}
-            open={cardOpen}
-            onOpenChange={setCardOpen}
-            card={
-              <StorageCard
-                onExportAll={() => {
-                  setCardOpen(false);
-                  void exporter.start();
-                }}
-                onDeleteLibrary={() => {
-                  setCardOpen(false);
-                  setDeleteOpen(true);
-                }}
-                onImport={
-                  canImport
-                    ? () => {
-                        setCardOpen(false);
-                        setImporting({ files: null });
-                      }
-                    : undefined
-                }
-                reminder={
-                  reminder.card
-                    ? {
-                        copy: reminder.card,
-                        onSnooze: reminder.snooze,
-                        onDontRemind: reminder.dontRemind,
-                      }
-                    : null
-                }
-              />
+        {phone ? (
+          <PhoneHeader
+            title={title}
+            home={view.kind === "home"}
+            menuOpen={sidebarOpen}
+            menuRef={toggleRef}
+            onMenu={() => setSidebarOpen(!sidebarOpen)}
+            onBack={onBack}
+            onSearch={view.kind === "doc" ? undefined : actions.openQuickOpen}
+            onStorage={view.kind === "doc" ? undefined : openCard}
+            storageWarning={storageWarning}
+            onRename={
+              view.kind === "doc" && openLive && !readOnly
+                ? () => setRenaming(true)
+                : undefined
+            }
+            onMore={view.kind === "doc" ? onDocMore : undefined}
+            actions={
+              view.kind === "doc" && open ? (
+                <button
+                  type="button"
+                  className="lwp-icon"
+                  aria-label="Share"
+                  onClick={() => setSendOpen(true)}
+                >
+                  <ShareIcon aria-hidden="true" />
+                </button>
+              ) : null
             }
           />
-        </header>
+        ) : (
+          <header className="lw-bar">
+            {narrow ? (
+              <button
+                type="button"
+                ref={toggleRef}
+                className="lw-toggle"
+                aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+                aria-expanded={sidebarOpen}
+                onClick={() => setSidebarOpen(!sidebarOpen)}
+              >
+                <PanelLeftIcon aria-hidden="true" />
+              </button>
+            ) : null}
+            <span className="lw-bar-title" dir="auto">
+              {open
+                ? entryTitle(open)
+                : place
+                  ? placeTitle(place, snapshot)
+                  : ""}
+            </span>
+            <BrowserChip
+              warning={storageWarning}
+              open={cardOpen}
+              onOpenChange={setCardOpen}
+              card={storageCard}
+            />
+          </header>
+        )}
+        {inAppCopy ? <InAppBanner copy={inAppCopy} /> : null}
         {notices}
         {/* Nothing to save into once the library is gone or closed. */}
         {libraryClosed ? null : (
@@ -891,6 +1159,22 @@ function Shell({
           <MainArea
             library={library}
             view={view}
+            phone={phone}
+            reminderPill={
+              <ReminderPill reminder={reminder} onOpen={openCard} />
+            }
+            firstRunCard={
+              showIosCard ? (
+                <IosFirstRunCard
+                  platform={platform}
+                  onHowTo={() => setInstallOpen(true)}
+                  onDismiss={() => {
+                    setIosDismissed(true);
+                    void dismissIosCard(library.db, Date.now()).catch(() => {});
+                  }}
+                />
+              ) : null
+            }
             place={place}
             readOnly={readOnly}
             onHome={onHome}
@@ -902,6 +1186,40 @@ function Shell({
         </section>
       </div>
       {view.kind === "doc" ? null : <StatusPill placement="shell" />}
+      {showFab ? (
+        <NewFab onCreate={() => actions.createDocumentHere()} />
+      ) : null}
+      {phone && cardOpen ? (
+        <StorageSheet card={storageCard} onClose={() => setCardOpen(false)} />
+      ) : null}
+      {sendOpen && open && view.kind === "doc" ? (
+        <SendCopySheet
+          phone={phone}
+          docId={view.id}
+          title={entryTitle(open)}
+          onClose={() => setSendOpen(false)}
+        />
+      ) : null}
+      {installOpen ? (
+        <InstallStepsSheet
+          phone={phone}
+          hasDocuments={snapshot.items.length > 0}
+          onExportAll={() => {
+            setInstallOpen(false);
+            void exporter.start();
+          }}
+          onClose={() => setInstallOpen(false)}
+        />
+      ) : null}
+      {renaming && open && view.kind === "doc" ? (
+        <RenameSheet
+          title={entryTitle(open)}
+          onRename={(next) =>
+            actions.rename({ kind: "doc", id: view.id }, next)
+          }
+          onClose={() => setRenaming(false)}
+        />
+      ) : null}
       {importing ? (
         <ImportDialog
           db={library.db}
@@ -952,6 +1270,9 @@ function Shell({
 function MainArea({
   library,
   view,
+  phone,
+  reminderPill,
+  firstRunCard,
   place,
   readOnly,
   onHome,
@@ -960,6 +1281,11 @@ function MainArea({
 }: {
   library: Library;
   view: View;
+  phone: boolean;
+  /** "Back up your documents ›": on a phone it heads the home list. */
+  reminderPill: ReactNode;
+  /** The iOS first-run choice card (M23), above [New document]. */
+  firstRunCard: ReactNode;
   place: LibraryPlace | null;
   readOnly: boolean;
   onHome: () => void;
@@ -1013,10 +1339,19 @@ function MainArea({
       <FirstRun
         onCreate={() => actions.createDocumentHere()}
         onImport={onImport}
+        card={firstRunCard}
       />
     );
   }
   if (!place) return null;
+  if (phone) {
+    if (view.kind === "home") return <PhoneHome top={reminderPill} />;
+    return place.kind === "trash" ? (
+      <PhoneTrash />
+    ) : (
+      <PhonePlace key={listPlaceKey(place)} place={place} />
+    );
+  }
   return (
     <div className="lw-list" data-title={placeTitle(place, snapshot)}>
       <LibraryList key={listPlaceKey(place)} place={place} />
@@ -1027,9 +1362,12 @@ function MainArea({
 function FirstRun({
   onCreate,
   onImport,
+  card,
 }: {
   onCreate: () => void;
   onImport?: () => void;
+  /** iOS in a Safari tab: install first (phones and tablets §3.2). */
+  card?: ReactNode;
 }) {
   return (
     <section className="lw-first-run" aria-labelledby="lw-first-run-title">
@@ -1041,6 +1379,7 @@ function FirstRun({
       <p className="lw-muted">
         Had documents here before? Your browser may have removed them.
       </p>
+      {card}
       <div className="lw-actions">
         <Button onClick={onCreate}>New document</Button>
         {onImport ? (

@@ -6,6 +6,8 @@
  */
 import { expect, test } from "@playwright/test";
 
+import { writeReport } from "@/tests/helpers/report-writer";
+
 import { openHarness, preparePhoto } from "./helpers/asset-encoder-page";
 
 test("encoding a 12 MP photo in the worker leaves the main thread free", async ({
@@ -19,6 +21,14 @@ test("encoding a 12 MP photo in the worker leaves the main thread free", async (
     `[encoder perf] longest main-thread gap: worker ${Math.round(worker.longestGapMs)} ms, ` +
       `main thread ${Math.round(main.longestGapMs)} ms`,
   );
+  // For the trend report (scripts/perf-trend.ts, Q15).
+  writeReport(`image-encoder-perf-${Date.now()}.json`, {
+    timestamp: new Date().toISOString(),
+    // The trend keeps only a retried test's last attempt.
+    retry: test.info().retry,
+    workerLongestGapMs: worker.longestGapMs,
+    mainLongestGapMs: main.longestGapMs,
+  });
   expect(worker.usedFallback).toBe(false);
   expect(worker.longestGapMs).toBeLessThan(50);
 });

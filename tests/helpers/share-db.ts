@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import { DOCUMENTS_SCHEMA } from "@/lib/hocus-persistence";
 import { bootstrapDocumentActivityTable } from "@/lib/security/activity-store";
 import { mintShareId } from "@/lib/sharing/share-name";
+import { bootstrapShareReportsTable } from "@/lib/sharing/share-reports";
 import {
   bootstrapSharesTable,
   createShareRow,
@@ -13,12 +14,17 @@ import {
   type ShareSecrets,
 } from "@/tests/helpers/share-secrets";
 
-/** An in-memory database with the tables the Hocus process creates. */
-export function createShareDb(): Database {
-  const db = new Database(":memory:");
+/**
+ * A database with the tables the Hocus process creates: in memory, or a
+ * WAL file at `path` that a second connection can open (another process).
+ */
+export function createShareDb(path = ":memory:"): Database {
+  const db = new Database(path);
+  if (path !== ":memory:") db.exec("PRAGMA journal_mode = WAL");
   db.exec(DOCUMENTS_SCHEMA);
   bootstrapDocumentActivityTable(db);
   bootstrapSharesTable(db);
+  bootstrapShareReportsTable(db);
   return db;
 }
 

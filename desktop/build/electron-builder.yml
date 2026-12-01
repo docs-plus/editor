@@ -14,6 +14,10 @@ electronVersion: 45.3.2
 directories:
   app: ../../dist/desktop-app
   output: ../../dist/desktop-release
+  # App and document icons (brand design §2.4, B2), generated from
+  # lib/brand/mark.ts by `bun scripts/brand-assets.ts`; never edit them by
+  # hand. electron-builder finds icon.icns, icon.ico and icons/ here by name.
+  buildResources: resources
 asar: true
 npmRebuild: false
 
@@ -57,8 +61,12 @@ fileAssociations:
   - ext: tinydoc
     name: TinyDocy document
     description: TinyDocy document
-    mimeType: application/x-tinydoc
     role: Editor
+    # resources/tinydoc.icns (macOS) and tinydoc.ico (Windows).
+    icon: tinydoc
+    # No mimeType here: electron-builder would write its own shared-mime-info
+    # entry with the generic x-office-document icon. linux.mimeTypes and the
+    # deb's fpm inputs below install ours, with the document icon.
 
 mac:
   # zip: electron-updater's macOS payload (P3.3); the DMG is the download.
@@ -97,8 +105,18 @@ linux:
     entry:
       # The class Electron sets from desktopName (S3 run 43911539534).
       StartupWMClass: TinyDocy
+  # ── .tinydoc on Linux (brand design §2.4, B2) ──
+  # The desktop entry's MimeType; the scheme handler is added from protocols.
+  mimeTypes: [application/x-tinydoc]
 deb:
   artifactName: ${name}_${version}_${arch}.${ext}
+  # ── .tinydoc on Linux (B2): fpm inputs, relative to this folder ──
+  # The shared-mime-info entry (the postinst runs update-mime-database) and
+  # the hicolor mimetype icons it names by default (application-x-tinydoc),
+  # and the scalable app icon (electron-builder reads only icons/NxN.png).
+  fpm:
+    - resources/linux/tinydocy-mime.xml=/usr/share/mime/packages/tinydocy.xml
+    - resources/linux/hicolor/=/usr/share/icons/hicolor/
 
 # ── Update feed (P3.3) ──────────────────────────────────────────────────
 # A generic electron-updater feed on the owner's host (plan §8.3), never

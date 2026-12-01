@@ -52,13 +52,15 @@ test.describe("desktop build", () => {
     const paths = urls.map((url) => new URL(url).pathname);
     expect(paths.some((path) => path.endsWith(".txt"))).toBe(true);
     // The page links it; headless Chromium doesn't fetch icons itself.
-    const href = await page.locator('link[rel="icon"]').getAttribute("href");
+    const href = await page
+      .locator('link[rel="icon"][type="image/x-icon"]')
+      .getAttribute("href");
     const icon = await page.request.get(href ?? "");
     expect(icon.status()).toBe(200);
     expect(icon.headers()["content-type"]).toBe("image/x-icon");
     expect(
       paths.filter((path) =>
-        /^\/(manifest\.webmanifest|opengraph-image|apple-icon|icon$|sitemap|robots|api\/|privacy|offline)/.test(
+        /^\/(manifest\.webmanifest|opengraph-image|apple-icon|sitemap|robots|api\/|privacy|offline)/.test(
           path,
         ),
       ),

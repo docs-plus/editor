@@ -176,6 +176,7 @@ building; setting them at runtime has no effect.
 | `NEXT_PUBLIC_PSEUDO_LOCALES` | off | `1` (development and CI only; `make dev` sets it) lets `?lang=en-XA` (accented, longer, in ⟦ ⟧) or `?lang=ar-XB` (right to left) show the interface in a pseudo-locale, to find hard-coded strings and mirroring bugs; `?lang=en` goes back. Never set it for a production build. Languages design §3.12. |
 | `NEXT_PUBLIC_FIND` | on | `0` turns off Find and replace: ⌘F / Ctrl+F opens the browser's own find bar again, and the key listener is left out of the build. |
 | `NEXT_PUBLIC_PROSE_AUTOCORRECT` | `off` | Phone keyboards in the editor (phones and tablets design §5.7, M19). `on`: prose gets the keyboard's autocorrect and capital letters at the start of sentences; `caps`: capitals only, autocorrect stays off. Either way code blocks and inline code are never corrected, capitalised or spellchecked. `off` keeps both off, as before. Build time; the desktop build ignores it. Turn it on after the M18 device checks pass. |
+| `NEXT_PUBLIC_WEB_SETTINGS` | off | `1` turns on the web Settings dialog (preferences design §4.2, W13): ⋯ › View › Settings…, the palette's "Settings: General / Page / Writing / Privacy" and the Page popover's "Page settings…". Off, none of them shows and the dialog's chunk is left out of the build. Dark until its design review. Build time. |
 | `NEXT_PUBLIC_TOUCH_ORGANISE` | off | `1` turns on touch organise (phones and tablets design §5.2–§5.4, M22): phones get the outline from the Aa sheet as a left sheet, every outline row gets a ⋯ menu (Fold, Move up, Move down), a finger reorders outline rows and tabs only after a 250 ms press (so a swipe scrolls), touch targets in the outline grow to 44 px, and the editor's section drag handle never shows for a finger. Build time. |
 | `NEXT_PUBLIC_TABLET_INPUT` | off | `1` turns on tablet input (phones and tablets design §5.10, M27): on a touch-first device, a trackpad or mouse hover shows tooltips (a finger still never does), and shortcut glyphs appear in menus after the first key press with ⌘, Ctrl or Alt on a hardware keyboard. Build time; the listener lives in the app shell, not the editor chunk. |
 | `NEXT_PUBLIC_REMEMBER_CHOICES` | on | `0` stops the toolbar remembering choices (last colours, recent colours, list type, table size, Simplified toolbar) and the "Continue where you left off" place: it shows the defaults and writes nothing, and the Simplified toolbar item is disabled with the reason. Choices stay in this browser (`tinydocy-choices`, `tinydocy-ui`, `tinydocy-continue`) and never reach the document, the server, URLs or analytics. |
@@ -192,7 +193,8 @@ building; setting them at runtime has no effect.
 ### Runtime settings (server processes)
 
 These are read when the Next.js app, Hocuspocus or the retention script
-starts. The full list, with defaults, is in `lib/security/guardrail-config.ts`;
+starts. Numbers are plain digits: a value such as `1G` or `1e3` is refused
+with an `env_int_invalid` log line and the default is used. The full list, with defaults, is in `lib/security/guardrail-config.ts`;
 operational guidance is in the
 [abuse guardrails runbook](docs/operations/abuse-guardrails-runbook.md).
 
@@ -212,7 +214,23 @@ operational guidance is in the
 | `HOCUS_MIN_CLIENT_SCHEMA` | 0 | Raises the minimum client schema above the built-in floor of 2 (`SCHEMA_FLOOR`); lower values have no effect. Never set it above the highest schema a shipped bundle sends (currently 2). See the [schema rollout runbook](docs/operations/schema-rollout-runbook.md). |
 | `HOCUS_REWRITE_LEGACY_HIGHLIGHTS` | off | `1` rewrites stored legacy highlight colours (`var(--tt-color-highlight-X)`) to their token on load. Turn it on only once release N tabs are gone. |
 | `HOCUS_ALLOW_ISOLATED_TABS_DOCS` | off | `1` in dev and tests only. The server refuses to start with it in production. |
+| `HOCUS_ROOT_ALLOWLIST` | `log` | Root allowlist per document kind (tab lists `tabs`, `meta`; sandbox and Playground `default`; shares `default`, `comments`), checked on inserts and deletes. `log` applies and logs `ws_root_rejected`; `on` refuses with `schema_rejected`; `off` skips it. Run `bun scripts/audit-doc-roots.ts` on a copy of the database before `on`. |
 | `HOCUS_SHARES` | off | Live-share server (not launched yet): `on`, `readonly` or `off`. Off means no `shares` table, `share:*` refused and the share endpoints answering 404. Limits and CORS origins are in `lib/sharing/share-config.ts`. |
+| `HOCUS_ASSETS` | off | Images in live shares (needs `HOCUS_SHARES`): `on`, `readonly` (downloads only) or `off`. Files go in `dirname(DB_PATH)/assets`; off means the asset endpoints answer 404. Limits (`MAX_ASSET_BYTES`, `MAX_SHARE_ASSET_BYTES`, `MAX_SHARE_ASSETS`, `MAX_ASSET_STORE_BYTES`, `ASSET_UPLOAD_BYTES_PER_IP_HOUR`, `ASSET_GETS_PER_IP_MINUTE`) are in `lib/sharing/share-config.ts`. Do not turn it on until the asset sweep is deployed. |
+| `ASSET_UPLOADS_PER_IP_AT_ONCE` | 4 | Share image uploads one address may run at once (the desktop sends 2). |
+| `ASSET_DOWNLOAD_BYTES_PER_IP_HOUR` | 1073741824 | Share image bytes one address (IPv4, IPv6 /64) may download per hour. |
+| `ASSET_UNREFERENCED_GRACE_HOURS` | 24 | The daily `editor-purge` run drops share image links and files unreferenced for this long (dry-run only counts). |
+| `SHARE_EXPIRY_DAYS` | 30 | A live share ends this many days after its last stored edit (a share never stored ends after an hour). Hocus ends it when someone next connects, and the `editor-purge` asset sweep lets an expired share's image links age out, both with the same check. Set it only in the shared `storageEnv` in `ecosystem.config.cjs` (used by `editor-hocus` and `editor-purge`), never on Hocus alone, or the sweep and Hocus disagree on when a share has expired. |
+| `SHARE_REPORT_RATE_LIMIT`, `SHARE_REPORT_GLOBAL_LIMIT`, `SHARE_REPORTS_PER_SHARE` | 5/h, 100/h, 20 | Abuse reports on shares (`POST /api/shares/:id/report`): per address (an IPv6 /48 shares 8×), across the server, and open reports stored per share. See the [share takedown runbook](docs/operations/share-takedown-runbook.md). |
+| `SHARE_REPORT_CONTACT_DAYS` | 90 | Days a report's optional contact address is kept. |
+| `SHARE_ALERT_SHARES_CREATED`, `SHARE_ALERT_FAILED_TOKENS`, `SHARE_ALERT_BANS`, `SHARE_ALERT_REPORTS` | 100, 300, 10, 1 | Hourly operator alert thresholds (counts only); `0` turns one off. |
+| `SHARE_ALERT_ASSET_BYTES`, `SHARE_ALERT_QUOTA_REFUSALS`, `SHARE_ALERT_BLOCKED_HITS` | 1 GiB, 50, 1 | Hourly alert thresholds for share images: bytes uploaded, uploads refused for quota, uploads of a blocked image (451); `0` turns one off. |
+| `SHARE_ALERT_WEBHOOK_URL` | unset | Where alerts are POSTed as JSON besides the Hocus log (https, or a relay on localhost). |
+| `SHARE_WS_CONNECTIONS_PER_IP`, `SHARE_WS_PENDING_SECONDS` | 10, 15 | Share connections per IP (apart from `WS_CONNECTION_LIMIT`); an attach holds a slot from its first check, freed when it connects, is refused, or after `SHARE_WS_PENDING_SECONDS`. More are refused as `busy` (the client retries), never banned. |
+| `SHARE_THROTTLE_MAX_ATTEMPTS`, `SHARE_THROTTLE_WINDOW_SECONDS`, `SHARE_THROTTLE_BAN_MINUTES` | 120, 60 s, 5 min | Throttle for share documents, separate from the sandbox's `HOCUS_THROTTLE_*`, so readers of a share behind one address reconnecting after a restart aren't banned. Off with `HOCUS_THROTTLE=0`. |
+| `SHARE_ABUSE_LOG_WINDOW_SECONDS` | 60 | Refused share HTTP requests (429, refused origins, errors) write one abuse line per address and event per window, with a count of the ones left out. |
+| `SHARE_DISK_MIN_FREE_BYTES`, `SHARE_DISK_WARN_FREE_PERCENT`, `SHARE_DISK_CHECK_SECONDS` | 1 GiB, 10%, 60 s | Disk watch on the database volume: below the minimum, new shares answer `503 shares_full` (existing ones keep working); below the percentage, the hourly alert fires (`SHARE_ALERT_DISK_LOW`, 1; `0` turns it off). A failing check keeps the last state, logs once per `SHARE_ABUSE_LOG_WINDOW_SECONDS` and fires `SHARE_ALERT_DISK_CHECK_FAILED` (1). |
+| `SHARE_ENDED_POLL_SECONDS` | 10 | How soon Hocus closes connections to a share that `share-admin` ended. |
 | `HOCUS_DELETE_ROUTE` | off | `on` serves `DELETE /api/documents/:id` from Hocuspocus too. Leave it off until the Traefik route moves (P4.1). |
 
 ## Deploying
@@ -318,6 +336,7 @@ version it blocks.
 |---|---|
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each release, with deploy steps. |
 | [Abuse guardrails runbook](docs/operations/abuse-guardrails-runbook.md) | Limits, abuse events, alerts, scheduled jobs, content takedown. |
+| [Share takedown runbook](docs/operations/share-takedown-runbook.md) | Abuse reports on live shares, alerts, `share-admin`, takedown, evidence and restore. |
 | [Schema rollout runbook](docs/operations/schema-rollout-runbook.md) | Client version gate, ingress allowlist, release order, rollback rules, update banners. |
 | [Service worker runbook](docs/operations/service-worker-runbook.md) | Caching rules, kill switch, deployment checks. |
 | [Deploy runbook](docs/operations/deploy-runbook.md) | The Deploy workflow, its one-time SSH setup, and rollback. |

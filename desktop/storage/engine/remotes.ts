@@ -14,6 +14,7 @@
  */
 import type { SqliteDriver } from "./driver";
 import { StorageError } from "./errors";
+import { dropShareBlobs } from "./share-blobs";
 import { transaction } from "./sql";
 
 export type RemoteRole = "edit" | "view";
@@ -156,7 +157,7 @@ export function putRemote(
         "share already belongs to a document",
       );
     const created = db
-      .prepare("SELECT created_at FROM remotes WHERE doc_id = ?")
+      .prepare("SELECT created_at, share_id FROM remotes WHERE doc_id = ?")
       .get(input.docId);
     db.prepare(
       `INSERT OR REPLACE INTO remotes (doc_id, server, share_id, role, status,
@@ -175,6 +176,9 @@ export function putRemote(
       created ? Number(created.created_at) : now,
       now,
     );
+    // A reset replaced the share id: the old share's images (format 4) go.
+    if (created && created.share_id !== input.shareId)
+      dropShareBlobs(db, String(created.share_id));
     return getRemote(db, input.docId) as RemoteRow;
   });
 }

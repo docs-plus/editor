@@ -24,11 +24,19 @@ import {
 } from "@/lib/prefs/page-copy";
 import type { BooleanPref, PageKnob, PageKnobs } from "@/lib/prefs/schema";
 import {
+  isWebSettingsPane,
+  SETTINGS_LOAD_FAILED,
+  WEB_PANE_LABELS,
+  WEB_SETTINGS_PANES,
+  webSettingsOn,
+} from "@/lib/prefs/web-settings-panes";
+import {
   readThemePreference,
   setTheme,
   THEME_PREFERENCES,
   type ThemePreference,
 } from "@/lib/theme";
+import { closingSurface } from "@/lib/when-gone";
 
 /**
  * The palette's preferences (preferences design §4.5): every page and view
@@ -373,18 +381,44 @@ function build(prefs: PrefsApi): readonly AnyAction[] {
         ),
       ];
 
-  /** Settings and its panes: desktop (the web's dialog is W13). */
+  /**
+   * Settings and its panes: the desktop Settings window through main, the
+   * web dialog (W13) from its lazy chunk once the palette has closed. The
+   * web dialog lands dark (`NEXT_PUBLIC_WEB_SETTINGS`): a production build
+   * without it drops the import.
+   */
+  const loadWebSettings =
+    process.env.NEXT_PUBLIC_WEB_SETTINGS === "1" ||
+    process.env.NODE_ENV !== "production"
+      ? () => import("@/components/settings/web/settings-host")
+      : null;
   const settings = prefAction({
     id: "prefs.settings",
     label: "Settings",
     keywords: ["preferences", "options"],
-    offered: () => bridge() !== null,
+    offered: () =>
+      DESKTOP ? bridge() !== null : loadWebSettings !== null && webSettingsOn(),
     options: () =>
-      SETTINGS_PANES.map((pane) => ({
-        value: pane,
-        label: `Settings: ${PANE_LABELS[pane]}`,
-      })),
+      DESKTOP
+        ? SETTINGS_PANES.map((pane) => ({
+            value: pane,
+            label: `Settings: ${PANE_LABELS[pane]}`,
+          }))
+        : WEB_SETTINGS_PANES.map((pane) => ({
+            value: pane,
+            label: `Settings: ${WEB_PANE_LABELS[pane]}`,
+          })),
     run: (pane) => {
+      if (!DESKTOP) {
+        if (!loadWebSettings || !webSettingsOn() || !isWebSettingsPane(pane))
+          return false;
+        const closing = closingSurface();
+        loadWebSettings().then(
+          ({ openSettings }) => openSettings(pane, closing),
+          () => announce(SETTINGS_LOAD_FAILED),
+        );
+        return true;
+      }
       const desktop = bridge();
       if (!desktop || !oneOf(SETTINGS_PANES)(pane)) return false;
       void desktop.invoke("settings.open", { pane });

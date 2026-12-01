@@ -12,6 +12,7 @@ import { StorageError } from "@/desktop/storage/engine/errors";
 import { IDLE_MS, type Library } from "@/desktop/storage/engine/library";
 import { TRASH_RETENTION_MS } from "@/desktop/storage/engine/library-index";
 import type { PutRemoteInput } from "@/desktop/storage/engine/remotes";
+import { FORMAT_VERSION } from "@/desktop/storage/engine/schema";
 import {
   MAX_AUTO_VERSIONS,
   MAX_LABELLED_VERSIONS,
@@ -94,14 +95,14 @@ function textOf(state: Uint8Array): string {
 }
 
 describe("format 3", () => {
-  test("a format-1 library migrates through 2 to 3 and keeps its content", () => {
+  test("a format-1 library migrates through 2 and 3 and keeps its content", () => {
     library.shutdown();
     const older = createTempDir();
     try {
       writeFormat1Library(older.dir, { docs: 3, folders: 1 });
       const migrated = openTestLibrary(older.dir, createTestHost(clock));
       expect(migrated.status).toMatchObject({
-        formatVersion: 3,
+        formatVersion: FORMAT_VERSION,
         readOnly: null,
       });
       expect(migrated.listRemotes()).toEqual([]);

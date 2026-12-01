@@ -205,6 +205,80 @@ describe("import a backup zip (library.json)", () => {
     expect(report.images).toBe(1);
   });
 
+  it("a look-alike that differs only in case never replaces the exact file", async () => {
+    const { zip } = await backupZip();
+    const { readZipEntries } = await import("@/lib/archive/zip");
+    const entries = new Map<string, Uint8Array>();
+    for await (const entry of readZipEntries(zip))
+      entries.set(entry.path, entry.data);
+    const json = JSON.parse(
+      new TextDecoder().decode(entries.get("library.json")),
+    ) as { docs: { id: string; file: string }[] };
+    // doc-1 holds "Q4 plan"; doc-3 is empty. The source also holds a
+    // stale look-alike of doc-1's file (doc-3's bytes, a name that differs
+    // only in case), as a case-sensitive folder can.
+    const files: ImportFile[] = [];
+    let doc3: Uint8Array | undefined;
+    for (const doc of json.docs) {
+      const bytes = entries.get(doc.file) as Uint8Array;
+      entries.delete(doc.file);
+      if (doc.id === "doc-3") doc3 = bytes;
+      if (doc.id === "doc-1") doc.file = "Documents/Notes.tinydoc";
+      files.push(file(`Backup/${doc.file}`, bytes));
+    }
+    files.push(file("Backup/Documents/notes.tinydoc", doc3 as Uint8Array));
+    for (const [path, data] of entries)
+      if (path !== "library.json" && !path.endsWith(".md"))
+        files.push(file(`Backup/${path}`, data));
+    files.push(file("Backup/library.json", JSON.stringify(json)));
+
+    const { db, blobs } = await library();
+    const report = await importIntoLibrary({
+      library: db,
+      blobs,
+      files,
+      converter,
+    });
+    expect(report.failed).toEqual([]);
+    expect(await contentOf(db, "doc-1")).toContain("Q4 plan");
+  });
+
+  it("refuses a library.json listing two files that differ only in case (LJ1)", async () => {
+    const { zip } = await backupZip();
+    const { readZipEntries } = await import("@/lib/archive/zip");
+    const entries = new Map<string, Uint8Array>();
+    for await (const entry of readZipEntries(zip))
+      entries.set(entry.path, entry.data);
+    const json = JSON.parse(
+      new TextDecoder().decode(entries.get("library.json")),
+    ) as { docs: { id: string; file: string }[] };
+    // On macOS and Windows these are one file: the format refuses them.
+    const renamed: Record<string, string> = {
+      "doc-1": "Documents/Notes.tinydoc",
+      "doc-3": "Documents/notes.tinydoc",
+    };
+    const files: ImportFile[] = [];
+    for (const doc of json.docs) {
+      const bytes = entries.get(doc.file) as Uint8Array;
+      entries.delete(doc.file);
+      doc.file = renamed[doc.id] ?? doc.file;
+      files.push(file(`Backup/${doc.file}`, bytes));
+    }
+    files.push(file("Backup/library.json", JSON.stringify(json)));
+
+    const { db, blobs } = await library();
+    const report = await importIntoLibrary({
+      library: db,
+      blobs,
+      files,
+      converter,
+    });
+    expect(report.failed).toEqual([
+      { path: "library.json", reason: "corrupt" },
+    ]);
+    expect(report.restored).toBe(0);
+  });
+
   it("reports a damaged library.json and imports nothing from it", async () => {
     const zip = zipSync({ "library.json": strToU8("{not json") });
     const { db, blobs } = await library();

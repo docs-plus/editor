@@ -111,6 +111,9 @@ describe("desktop/storage/engine", () => {
     "lib/library-format/validate.ts",
     "lib/library-format/write.ts",
     "lib/library/folder-rules.ts",
+    // Duplicate leaves comments out and the consent window counts them
+    // (comments §6.4): Yjs only, no DOM.
+    "lib/comments/copies.ts",
   ];
 
   test("stays inside desktop/storage/engine, but for the pure key functions", () => {
@@ -130,6 +133,8 @@ const LIB_ALLOWED = [
   /^lib\/doc-migrations\//,
   /^lib\/prefs\/schema\.ts$/,
   /^lib\/comments\/validate\.ts$/,
+  // Comments left out of a Duplicate and counted for consent (Yjs only).
+  /^lib\/comments\/copies\.ts$/,
   /^lib\/assets\//,
   // Pure name lists the import guard checks against (amended in §3.3).
   /^lib\/schema-names\.ts$/,
@@ -144,10 +149,15 @@ const LIB_ALLOWED = [
   /^lib\/library\/tag-rules\.ts$/,
   // The derive version, a constant (LK4a).
   /^lib\/links\/derive-version\.ts$/,
-  // The share deep link and fragment grammar the argv filter reads (S5b).
-  /^lib\/sharing\/(deep-link|link|share-name)\.ts$/,
+  // The share deep link and fragment grammar the argv filter reads (S5b),
+  // and the share asset wire contract main uploads and downloads with
+  // (P4.4d): constants and path builders, no imports.
+  /^lib\/sharing\/(deep-link|link|share-name|share-assets-contract)\.ts$/,
   // The `.tinydoc` codec (P2.8b): main wraps exports, backups write it.
-  /^lib\/tinydoc\/format\.ts$/,
+  // Its asset reader verifies an import's images (P2.8+).
+  /^lib\/tinydoc\/(format|assets)\.ts$/,
+  // Export image names, links and data URLs, pure (P2.8+).
+  /^lib\/export\/export-images\.ts$/,
   // `library.json` v1 (LJ1), pure, and the folder depth its reader checks.
   /^lib\/library-format\//,
   /^lib\/library\/folder-rules\.ts$/,

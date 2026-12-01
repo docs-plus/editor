@@ -572,6 +572,9 @@ function createRawHandlers(
     "shell.reveal": typed("shell.reveal", async (windowId, args) =>
       files ? files.reveal(windowId, args) : fail("forbidden"),
     ),
+    "share.file": typed("share.file", async (windowId, args) =>
+      files ? files.share(windowId, args) : fail("forbidden"),
+    ),
 
     // Images (P2.6b): the guard capped size and type; the worker sniffs and
     // rehashes before anything is written. A put and a recount are content
@@ -693,6 +696,29 @@ function createRawHandlers(
     "doc.flush": typed("doc.flush", async (windowId) =>
       budgeted(windowId, 1, (meter) => forward(() => call("flush", {}, meter))),
     ),
+
+    "doc.lineage": typed("doc.lineage", async (windowId, { docId }) => {
+      const refused = requireHolder(docId, windowId);
+      if (refused) return refused;
+      return forward(async () => {
+        const [identity, remote] = await Promise.all([
+          call("docIdentity", { docId }),
+          call("getRemote", { docId }),
+        ]);
+        return {
+          lineage: identity.lineage,
+          share: remote
+            ? {
+                role:
+                  remote.role === "view" || remote.status === "view_only"
+                    ? ("view" as const)
+                    : ("edit" as const),
+                owner: remote.owner,
+              }
+            : null,
+        };
+      });
+    }),
 
     "app.menuState": typed("app.menuState", async (windowId, state) => {
       deps.onMenuState?.(windowId, state);
@@ -1021,6 +1047,17 @@ function createRawHandlers(
     ),
     "share.fork": typed("share.fork", async (windowId, args) =>
       sharing ? sharing.handlers.fork(windowId, args) : fail("shares_off"),
+    ),
+    // Images in live documents (P4.4d, `share-assets.ts`).
+    "share.syncAssets": typed("share.syncAssets", async (windowId, args) =>
+      sharing
+        ? sharing.handlers.syncAssets(windowId, args)
+        : fail("shares_off"),
+    ),
+    "share.fetchAssets": typed("share.fetchAssets", async (windowId, args) =>
+      sharing
+        ? sharing.handlers.fetchAssets(windowId, args)
+        : fail("shares_off"),
     ),
     "share.setStatus": typed("share.setStatus", async (windowId, args) =>
       sharing ? sharing.handlers.setStatus(windowId, args) : fail("shares_off"),

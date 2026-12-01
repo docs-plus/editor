@@ -224,6 +224,8 @@ test.describe("Find: typing cost with the bar open", () => {
       test.info().annotations.push({ type: "perf", description: summary });
       writeReport(`find-perf-${Date.now()}.json`, {
         timestamp: new Date().toISOString(),
+        // The trend keeps only a retried test's last attempt.
+        retry: test.info().retry,
         case: c.name,
         rounds: ROUNDS,
         keysPerRound: KEYS_PER_ROUND,

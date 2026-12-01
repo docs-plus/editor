@@ -99,4 +99,9 @@ describe("DocumentNotice Reload", () => {
     const container = render(<DocumentNotice reason="open_elsewhere" />);
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
+
+  it("says nothing for a view-only share: its bar says View only", () => {
+    const container = render(<DocumentNotice reason="view_only" />);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
 });

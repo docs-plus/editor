@@ -51,6 +51,7 @@ import {
   MAX_DOC_SCHEMA,
   MAX_ERROR_CODE_LENGTH,
   MAX_EXPORT_BYTES,
+  MAX_EXPORT_IMAGES,
   MAX_FILE_NAME_LENGTH,
   MAX_IDENTITY_COLOR_LENGTH,
   MAX_IDENTITY_NAME_LENGTH,
@@ -62,6 +63,7 @@ import {
   MAX_NAME_LENGTH,
   MAX_PLACE_LENGTH,
   MAX_QUERY_LENGTH,
+  MAX_SHARE_FETCH_HASHES,
   MAX_SNIPPET_IDS,
   MAX_SNIPPET_LENGTH,
   MAX_SORT_KEY_LENGTH,
@@ -123,15 +125,31 @@ const appendRecord = ((value: unknown) =>
 
 const empty = obj({});
 
+/** An export's size with its images, and the cap it is over (bytes). */
+export type ExportTooLarge = { bytes: number; limit: number };
+
+/** What a single-document export writes (P2.8b; HTML since P2.8+). */
+export const EXPORT_FORMATS = ["md", "tinydoc", "html"] as const;
+export type ExportFormat = (typeof EXPORT_FORMATS)[number];
+
 const exportShape = obj({
   name: str(MAX_FILE_NAME_LENGTH),
-  format: oneOf(["md", "tinydoc"] as const),
+  format: oneOf(EXPORT_FORMATS),
   data: bytes(MAX_EXPORT_BYTES),
   docId: opt(safeId),
+  /**
+   * Markdown only (P2.8+): the bytes of inline (`data:`) images, which the
+   * renderer swapped for their `asset:` refs. Main checks each digest and
+   * type and writes them to the image folder with the stored ones.
+   */
+  images: opt(
+    arr(obj({ hex: hex64, bytes: bytes(MAX_ASSET_BYTES) }), MAX_EXPORT_IMAGES),
+  ),
 });
 const exportRequest = ((value: unknown) =>
   exportShape(value) &&
-  (value.format === "md" || value.docId !== undefined)) as typeof exportShape;
+  (value.format !== "tinydoc" || value.docId !== undefined) &&
+  (value.images === undefined || value.format === "md")) as typeof exportShape;
 
 const revealShape = obj({
   target: opt(oneOf(["library"] as const)),
@@ -340,6 +358,7 @@ const menuState: Guard<MenuState> = obj({
   readingMode: opt(bool),
   spellcheck: opt(bool),
   canImport: opt(bool),
+  canExport: opt(bool),
   playground: opt(bool),
   canSaveTemplate: opt(bool),
   pageWidth: opt(oneOf(MENU_PAGE_WIDTHS)),
@@ -800,8 +819,36 @@ const fileCalls = {
   "dialog.export": {
     req: exportRequest,
     res: null as unknown as
-      | { saved: false }
-      | { saved: true; name: string; token: string },
+      | {
+          saved: false;
+          /** Over `MAX_EXPORT_TOTAL_BYTES`: nothing was read or written. */
+          tooLarge?: ExportTooLarge;
+        }
+      | {
+          saved: true;
+          name: string;
+          token: string;
+          /** `asset:` images the library no longer has, left out (P2.8+). */
+          missingImages: number;
+        },
+  },
+  /**
+   * Send a Copy › Share… (P2.8+; details spec §8.1), macOS only: `data` is
+   * the document as a web page (`asset:` refs kept); main inlines the
+   * images, writes it to a temp folder and opens the macOS Share menu
+   * with it. `shown: false` elsewhere, or when the menu can't open.
+   */
+  "share.file": {
+    req: obj({
+      name: str(MAX_FILE_NAME_LENGTH),
+      data: bytes(MAX_EXPORT_BYTES),
+    }),
+    res: null as unknown as {
+      shown: boolean;
+      /** `asset:` images the library no longer has, left out. */
+      missingImages: number;
+      tooLarge?: ExportTooLarge;
+    },
   },
   /**
    * Show in Finder / File Explorer / Files: the library folder, or a file
@@ -1028,6 +1075,26 @@ export type ShareStateValue = {
   statusReason: string | null;
 } | null;
 
+/**
+ * The images a share would upload (P4.4d pre-check; image store spec §5.1,
+ * §7): counted from the document's referenced set, sized from the store,
+ * against the server's limits (`/api/info`).
+ */
+export type ConsentImages = {
+  count: number;
+  /** Bytes of the referenced images present on this computer. */
+  bytes: number;
+  /** Referenced images this computer doesn't have (shared without them). */
+  missing: number;
+  /** Images over the server's one-image cap. */
+  overLimit: number;
+  /** `HOCUS_ASSETS`: anything but `on` takes no new images. */
+  mode: "on" | "readonly" | "off";
+  maxAssetBytes: number;
+  maxShareAssetBytes: number;
+  maxShareAssets: number;
+};
+
 /** What the consent window shows (details spec §8.2, plan §5.4). */
 export type ConsentDetails = {
   title: string;
@@ -1035,12 +1102,50 @@ export type ConsentDetails = {
   docBytes: number;
   imageBytes: number;
   maxDocBytes: number;
+  /** Open and resolved threads, which go live with it (comments §6.4). */
+  comments: number;
   /** No `meta('identity')` yet: the window asks for a name. */
   needsName: boolean;
   /** The name the window starts from (this computer's own, until moved). */
   name: string;
   /** Linux without a keyring stores link secrets in plain text. */
   protection: "os_keychain" | "plain_text";
+  /** The pre-check (P4.4d); null when the window sent no image refs. */
+  images: ConsentImages | null;
+};
+
+/** How one share image upload run went (`share.syncAssets`, P4.4d). */
+export type ShareAssetUploadValue = {
+  /** Images the server lacked when this run asked. */
+  total: number;
+  uploaded: number;
+  /** Referenced images this computer doesn't have. */
+  missingLocal: number;
+  /** Why the run stopped early, or null. */
+  refused:
+    | "asset_quota"
+    | "assets_disabled"
+    | "asset_refused"
+    | "sharing_stopped"
+    | "forbidden"
+    | "rate_limited"
+    | "offline"
+    | "server_error"
+    | null;
+};
+
+/** One image a joiner asked main to fetch (`share.fetchAssets`, P4.4d). */
+export type ShareAssetFetchValue = {
+  hex: string;
+  outcome:
+    | "stored"
+    | "not_uploaded"
+    | "removed"
+    | "ended"
+    | "offline"
+    | "rate_limited"
+    | "invalid"
+    | "unshared";
 };
 
 const shareDoc = obj({ docId: uuid });
@@ -1077,6 +1182,8 @@ const shareCalls = {
           color: str(MAX_IDENTITY_COLOR_LENGTH),
         }),
       ),
+      /** The document's referenced images, for the pre-check (P4.4d). */
+      hexes: opt(arr(hex64, MAX_ASSET_HASHES)),
     }),
     res: {} as { started: boolean; connection: ShareConnectionValue | null },
   },
@@ -1125,6 +1232,30 @@ const shareCalls = {
       statusReason: nullable(str(32)),
     }),
     res: null,
+  },
+  // ── Images in live documents (P4.4d; image store spec §5) ──────────────
+  /**
+   * Uploads what the share lacks of `hexes` (the document's full
+   * referenced set): before a pending share's document upload, and on
+   * every reconcile while live. Main asks the server, PUTs two at a time
+   * with its token and sends `share.assetProgress`; an edit share only.
+   */
+  "share.syncAssets": {
+    req: obj({
+      docId: uuid,
+      hexes: arr(hex64, MAX_ASSET_HASHES),
+      /** Ask the server about every image, confirmed or not (each sync). */
+      recheck: opt(bool),
+    }),
+    res: {} as ShareAssetUploadValue,
+  },
+  /**
+   * A joiner's missing images: main fetches each with the share's token,
+   * two at a time, verifies and stores it; one outcome per hash.
+   */
+  "share.fetchAssets": {
+    req: obj({ docId: uuid, hexes: arr(hex64, MAX_SHARE_FETCH_HASHES) }),
+    res: [] as ShareAssetFetchValue[],
   },
 } as const satisfies Record<string, { req: Guard<unknown>; res: unknown }>;
 
@@ -1183,6 +1314,20 @@ export const calls = {
   "doc.close": { req: docId, res: null },
   /** Resolves after every request this window sent before it is durable. */
   "doc.flush": { req: obj({}), res: null },
+  /**
+   * The document's frozen lineage, which keys this device's comment author
+   * id in it (comments §6.1, SEC-002), and its stored share, if any: the
+   * comment role while the live state loads or sharing is off in main
+   * (`view` for a view link or a share turned view-only). Only the window
+   * holding it.
+   */
+  "doc.lineage": {
+    req: docId,
+    res: {} as {
+      lineage: string;
+      share: { role: "edit" | "view"; owner: boolean } | null;
+    },
+  },
   /**
    * Opens an `https` link in the system browser (N2). Main accepts it from
    * the app's top frame only and rate-limits it; `window.open` itself is
@@ -1346,6 +1491,12 @@ export const events = {
    * its sync driver re-reads the share and stops.
    */
   "share.stopped": obj({ docId: uuid }),
+  /** A share's image upload moved on (P4.4d): the chip shows it. */
+  "share.assetProgress": obj({
+    docId: uuid,
+    done: int(0, MAX_ASSET_HASHES),
+    total: int(0, MAX_ASSET_HASHES),
+  }),
   "doc.renameRequested": obj({
     requestId: int(1),
     docId: uuid,
