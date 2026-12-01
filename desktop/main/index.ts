@@ -19,11 +19,23 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 
-import { app, BrowserWindow, dialog, nativeTheme } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  nativeTheme,
+  net,
+  safeStorage,
+} from "electron";
 
 import { MAX_ASSET_BYTES } from "@/lib/assets/limits";
 
-import { DEEP_LINK_SCHEME, DOWNLOAD_PAGE_URL } from "../shared/app-identity";
+import {
+  DEEP_LINK_SCHEME,
+  DEFAULT_SHARE_HOST,
+  DOWNLOAD_PAGE_URL,
+} from "../shared/app-identity";
+import { SHARE_CLIENT_SCHEMA } from "../shared/limits";
 import { StorageClient } from "../storage/client";
 import { ASSETS_DIR } from "../storage/engine/assets";
 import { createAppFocus } from "./app-focus";
@@ -35,6 +47,7 @@ import {
   defaultBackupFolder,
 } from "./backup/names";
 import { nodeBackupFs } from "./backup/node-backup-fs";
+import { createAskConsent } from "./consent-window";
 import {
   DEEP_LINK_PROBES,
   DEEP_LINK_WINDOW_MS,
@@ -58,12 +71,15 @@ import { FixedWindowLimiter } from "./rate-limit";
 import { OpenDocRegistry } from "./registry";
 import { fetchImageBytes, REMOTE_IMAGE_TIMEOUT_MS } from "./remote-image-net";
 import { limitFetches, RemoteImageGrants } from "./remote-image-route";
+import { createSealer } from "./secret-sealer";
 import { hardenSession, openExternally } from "./session-hardening";
 import { createSettingsServices } from "./settings-services";
 import { SettingsWindow } from "./settings-window";
+import { ConsentBroker, createShareHandlers } from "./share-handlers";
+import { createShareService } from "./share-service";
 import { installSpellcheckGuard } from "./spellcheck";
 import { StorageSupervisor } from "./storage-supervisor";
-import { testHooks } from "./test-hooks";
+import { testHooks, testSafeStorage } from "./test-hooks";
 import type { UpdateController } from "./updater/update-controller";
 import { createUpdates } from "./updater/updater-electron";
 import { WhatsNewWindow } from "./whats-new-window";
@@ -99,6 +115,11 @@ function defaultBackupDir(): string {
 
 /** Set by the build (`desktop/build/build.ts`) from the renderer's build env. */
 const SYNC_URL = process.env.TINYDOCY_SYNC_URL ?? "ws://127.0.0.1:1234";
+/**
+ * Live sharing (P4.4a) lands dark: off unless `TINYDOCY_SHARING=1`, until
+ * the upload (P4.4b, d) completes the flow.
+ */
+const SHARING = process.env.TINYDOCY_SHARING === "1";
 const RUNTIME_STYLE_HASHES: string[] = JSON.parse(
   process.env.TINYDOCY_RUNTIME_STYLE_HASHES ?? "[]",
 );
@@ -197,8 +218,10 @@ function start(): void {
     onClosed: (windowId) => {
       menu.forget(windowId);
       popupGuard.forget(windowId);
-      registry.releaseWindow(windowId);
+      const released = registry.releaseWindow(windowId);
       handlers.closeWindow(windowId);
+      // A share it was uploading is stopped, never left half-published.
+      void sharing.handlers.closeWindow(released).catch(() => undefined);
       files.forgetWindow(windowId);
       quit.forgetWindow(windowId);
       if (quit.phase === "running")
@@ -223,6 +246,8 @@ function start(): void {
       const released = resetWindow(windowId, windowReset);
       if (released.length > 0)
         diagnostics.log("navigation_released", { count: released.length });
+      // A reload mid-upload stops the share it was making.
+      void sharing.handlers.closeWindow(released).catch(() => undefined);
     },
     onRendererGone: (window: BrowserWindow) => {
       // Architecture §6.2: the documents go to Closing. In-flight appends
@@ -353,10 +378,45 @@ function start(): void {
       (windowId) => windows.get(windowId) ?? undefined,
     ),
   );
+  // Sharing (P4.4a): owner calls through `net.fetch`, secrets sealed with
+  // `safeStorage`, consent in a modal window main owns.
+  const sealer = createSealer(
+    (testHooks?.testSecrets && testSafeStorage) || safeStorage,
+    process.platform,
+  );
+  const shareService = createShareService({
+    fetch: (url, init) => net.fetch(url, init),
+    call: storage.call,
+    sealer,
+    server: SYNC_URL,
+    linkHost: DEFAULT_SHARE_HOST,
+    schema: SHARE_CLIENT_SCHEMA,
+    log: (event, fields) => diagnostics.log(event, fields),
+  });
+  const consent = new ConsentBroker();
+  const sharing = {
+    consent,
+    handlers: createShareHandlers({
+      registry,
+      call: storage.call,
+      service: shareService,
+      enabled: SHARING,
+      protection: () => sealer.protection(),
+      askConsent: createAskConsent({
+        appPath,
+        broker: consent,
+        parentOf: (windowId) => windows.get(windowId) ?? null,
+        forget: (windowId) => handlers.forgetWindow(windowId),
+      }),
+      log: (event, fields) => diagnostics.log(event, fields),
+    }),
+  };
+
   const handlers = createDocHandlers({
     registry,
     remoteImages: remoteImageGrants,
     exemptAuthority: testHooks?.remoteImagesAllowHost,
+    sharing,
     files,
     call: storage.call,
     focusWindow: (windowId) => windows.focus(windowId),
@@ -640,6 +700,7 @@ function start(): void {
     installIpc(handlers, {
       windows,
       isSettings: (windowId) => settingsWindow.isOurs(windowId),
+      isConsent: (windowId) => consent.isConsentWindow(windowId),
     });
     updates = createUpdates({
       prefs: () => prefs.get().updates,
@@ -663,6 +724,15 @@ function start(): void {
       .then(() => {
         if (!testHooks?.updateManualOnly) updates?.start();
       });
+    // A share left pending by a quit or crash is never published (plan
+    // §5.4): stop it on the server and forget it.
+    if (SHARING)
+      void storageReady
+        .then(() => shareService.recoverPending())
+        .then((count) => {
+          if (count > 0) diagnostics.log("share_pending_recovered", { count });
+        })
+        .catch(() => diagnostics.log("share_pending_recovery_failed"));
     if (app.isPackaged && process.platform === "win32")
       // `"…\TinyDocy.exe" -- "%1"`: the link is always last and after
       // `--`, so it can never be read as a switch (SEC-001).

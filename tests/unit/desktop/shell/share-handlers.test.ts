@@ -1,0 +1,266 @@
+/**
+ * P4.4a: `share.*` and `consent.*` in main. Off unless enabled; only the
+ * holder window may act on a document; a window's calls are rate-limited;
+ * consent comes first and only the consent window may answer it; the
+ * identity moves on the first share, through the F2 rules.
+ */
+import { describe, expect, test } from "bun:test";
+
+import { OpenDocRegistry } from "@/desktop/main/registry";
+import {
+  type AskConsent,
+  type ConsentAnswer,
+  ConsentBroker,
+  createShareHandlers,
+  SHARE_CALLS_PER_WINDOW,
+} from "@/desktop/main/share-handlers";
+import type { ShareServiceMain } from "@/desktop/main/share-service";
+import {
+  CONSENT_WINDOW_CHANNELS,
+  calls,
+  channelAllowed,
+} from "@/desktop/shared/ipc-contract";
+import { SHARE_CLIENT_SCHEMA } from "@/desktop/shared/limits";
+import { CLIENT_SCHEMA } from "@/lib/schema-version";
+
+const DOC = "4f1c2a3b-5d6e-4f70-8a9b-0c1d2e3f4a5b";
+const WINDOW = 1;
+const OTHER = 2;
+const CONSENT_WINDOW = 9;
+
+function setup(
+  options: {
+    enabled?: boolean;
+    identity?: string | null;
+    docBytes?: number;
+    answers?: ConsentAnswer[];
+  } = {},
+) {
+  const registry = new OpenDocRegistry();
+  registry.claim(DOC, WINDOW);
+  const stored = { identity: options.identity ?? null };
+  const begun: string[] = [];
+  const replies: unknown[] = [];
+  const call = async (op: string, args: { json?: string }) => {
+    switch (op) {
+      case "getRemote":
+        return null;
+      case "readIdentity":
+        return stored.identity;
+      case "writeIdentity":
+        stored.identity = args.json ?? null;
+        return null;
+      case "shareSize":
+        return {
+          title: "Q4 plan",
+          docBytes: options.docBytes ?? 1000,
+          imageBytes: 0,
+        };
+      default:
+        throw new Error(`unexpected ${op}`);
+    }
+  };
+  const service = {
+    info: async () => ({
+      ok: true,
+      value: { shares: true, maxDocBytes: 2_000_000, minClientSchema: 3 },
+    }),
+    begin: async (docId: string) => {
+      begun.push(docId);
+      return {
+        ok: true,
+        value: {
+          server: "wss://s",
+          documentName: "share:x",
+          role: "edit",
+          token: "t",
+        },
+      };
+    },
+    cancel: async () => undefined,
+  } as unknown as ShareServiceMain;
+  const broker = new ConsentBroker();
+  const askConsent: AskConsent = async (_windowId, details, answer) => {
+    broker.register(CONSENT_WINDOW, details, answer);
+    for (const value of options.answers ?? [{ accept: false }]) {
+      const reply = await broker.answer(CONSENT_WINDOW, value);
+      replies.push(reply);
+      if (reply.ok) break;
+    }
+    broker.forget(CONSENT_WINDOW);
+  };
+  const handlers = createShareHandlers({
+    registry,
+    call: call as never,
+    service,
+    enabled: options.enabled ?? true,
+    protection: () => "os_keychain",
+    askConsent,
+    now: () => 0,
+  });
+  return { handlers, broker, stored, begun, replies };
+}
+
+describe("share.* gates", () => {
+  test("off unless enabled", async () => {
+    const { handlers } = setup({ enabled: false });
+    expect(await handlers.info(WINDOW)).toMatchObject({
+      ok: false,
+      error: { code: "shares_off" },
+    });
+    expect(await handlers.start(WINDOW, { docId: DOC })).toMatchObject({
+      ok: false,
+      error: { code: "shares_off" },
+    });
+  });
+
+  test("only the window that holds the document", async () => {
+    const { handlers, begun } = setup({
+      answers: [{ accept: true, name: "Ana" }],
+    });
+    for (const run of [
+      () => handlers.start(OTHER, { docId: DOC }),
+      () => handlers.links(OTHER, { docId: DOC }),
+      () => handlers.stop(OTHER, { docId: DOC }),
+      () => handlers.connection(OTHER, { docId: DOC }),
+    ])
+      expect(await run()).toMatchObject({
+        ok: false,
+        error: { code: "forbidden" },
+      });
+    expect(begun).toEqual([]);
+  });
+
+  test("a window's share calls are rate-limited", async () => {
+    const { handlers } = setup();
+    for (let i = 0; i < SHARE_CALLS_PER_WINDOW; i++)
+      expect((await handlers.state(WINDOW, { docId: DOC })).ok).toBe(true);
+    expect(await handlers.state(WINDOW, { docId: DOC })).toMatchObject({
+      ok: false,
+      error: { code: "rate_limited" },
+    });
+    expect((await handlers.state(OTHER, { docId: DOC })).ok).toBe(false);
+  });
+});
+
+describe("consent first", () => {
+  test("Cancel starts nothing", async () => {
+    const { handlers, begun, stored } = setup();
+    expect(await handlers.start(WINDOW, { docId: DOC })).toEqual({
+      ok: true,
+      value: { started: false, connection: null },
+    });
+    expect(begun).toEqual([]);
+    expect(stored.identity).toBeNull();
+  });
+
+  test("Share moves the asked name with the window's colour, then begins", async () => {
+    const { handlers, begun, stored } = setup({
+      answers: [{ accept: true, name: "  Ana  Lima " }],
+    });
+    const result = await handlers.start(WINDOW, {
+      docId: DOC,
+      identity: { name: "Gentle Bear", color: "#4db6ac" },
+    });
+    expect(result).toMatchObject({ ok: true, value: { started: true } });
+    expect(begun).toEqual([DOC]);
+    expect(JSON.parse(stored.identity ?? "")).toEqual({
+      name: "Ana Lima",
+      color: "#4DB6AC",
+    });
+  });
+
+  test("a name F2 refuses keeps the window open for another try", async () => {
+    const { handlers, replies, stored } = setup({
+      answers: [
+        { accept: true, name: "‮\u0000" },
+        { accept: true, name: "Sam" },
+      ],
+    });
+    const result = await handlers.start(WINDOW, { docId: DOC });
+    expect(replies[0]).toMatchObject({
+      ok: false,
+      error: { code: "invalid_argument" },
+    });
+    expect(result).toMatchObject({ ok: true, value: { started: true } });
+    expect(JSON.parse(stored.identity ?? "").name).toBe("Sam");
+  });
+
+  test("an identity already in the library is kept", async () => {
+    const before = '{"name":"Kept","color":"#E57373"}';
+    const { handlers, stored } = setup({
+      identity: before,
+      answers: [{ accept: true }],
+    });
+    await handlers.start(WINDOW, {
+      docId: DOC,
+      identity: { name: "Other", color: "#64B5F6" },
+    });
+    expect(stored.identity).toBe(before);
+  });
+
+  test("a document over the server's cap can't be shared", async () => {
+    const { handlers, begun, replies } = setup({
+      docBytes: 3_000_000,
+      answers: [{ accept: true, name: "Ana" }, { accept: false }],
+    });
+    expect(await handlers.start(WINDOW, { docId: DOC })).toEqual({
+      ok: true,
+      value: { started: false, connection: null },
+    });
+    expect(replies[0]).toMatchObject({
+      ok: false,
+      error: { code: "document_too_large" },
+    });
+    expect(begun).toEqual([]);
+  });
+
+  test("a second start from the window while the first asks is refused at once", async () => {
+    const { handlers, begun } = setup({
+      answers: [{ accept: true, name: "Ana" }],
+    });
+    const [first, second] = await Promise.all([
+      handlers.start(WINDOW, { docId: DOC }),
+      handlers.start(WINDOW, { docId: DOC }),
+    ]);
+    expect(first).toMatchObject({ ok: true, value: { started: true } });
+    expect(second).toMatchObject({ ok: false, error: { code: "forbidden" } });
+    expect(begun).toEqual([DOC]);
+  });
+
+  test("only the open consent window may read or answer", async () => {
+    const broker = new ConsentBroker();
+    expect(broker.info(CONSENT_WINDOW)).toMatchObject({ ok: false });
+    expect(await broker.answer(WINDOW, { accept: true })).toMatchObject({
+      ok: false,
+      error: { code: "forbidden" },
+    });
+  });
+});
+
+describe("the contract", () => {
+  test("the consent window gets its own channels only; nobody else gets them", () => {
+    for (const channel of Object.keys(calls))
+      expect(channelAllowed("consent", channel)).toBe(
+        CONSENT_WINDOW_CHANNELS.includes(channel),
+      );
+    for (const kind of ["document", "settings"] as const) {
+      expect(channelAllowed(kind, "consent.answer")).toBe(false);
+      expect(channelAllowed(kind, "consent.info")).toBe(false);
+    }
+    expect(channelAllowed("settings", "share.start")).toBe(false);
+    expect(channelAllowed("document", "share.start")).toBe(true);
+  });
+
+  test("the share schema mirrors the client schema", () => {
+    expect(SHARE_CLIENT_SCHEMA).toBe(CLIENT_SCHEMA);
+  });
+
+  test("guards refuse a bad document id or identity", () => {
+    expect(calls["share.start"].req({ docId: "not-a-uuid" })).toBe(false);
+    expect(
+      calls["share.start"].req({ docId: DOC, identity: { name: "x" } }),
+    ).toBe(false);
+    expect(calls["consent.answer"].req({ accept: "yes" })).toBe(false);
+  });
+});

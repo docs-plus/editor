@@ -27,6 +27,9 @@
  *   Windows or macOS build (in-app mode).
  * - `TINYDOCY_ONBOARDING=off`: no Playground and no welcome sheet (OB1),
  *   so specs about other things start in an empty library as before.
+ * - `TINYDOCY_TEST_SECRETS=1`: share secrets sealed by {@link testSafeStorage}
+ *   instead of `safeStorage`, whose first use on an unsigned macOS build
+ *   asks for Keychain access (a dialog a hidden run can't answer).
  */
 declare const __TINYDOCY_TEST_HOOKS__: boolean | undefined;
 
@@ -44,6 +47,7 @@ export type TestHooks = {
   updateTestPublisher: string | undefined;
   updateTestMacTeamId: string | undefined;
   onboardingOff: boolean;
+  testSecrets: boolean;
 };
 
 export const testHooks: TestHooks | null =
@@ -68,6 +72,24 @@ export const testHooks: TestHooks | null =
         updateTestMacTeamId:
           process.env.TINYDOCY_UPDATE_TEST_MAC_TEAM_ID || undefined,
         onboardingOff: process.env.TINYDOCY_ONBOARDING === "off",
+        testSecrets: process.env.TINYDOCY_TEST_SECRETS === "1",
+      }
+    : null;
+
+/**
+ * Test builds only: a reversible stand-in for `safeStorage` (not
+ * encryption). Folds to `null` in the release flavor, like {@link testHooks}.
+ */
+export const testSafeStorage =
+  typeof __TINYDOCY_TEST_HOOKS__ === "undefined" || __TINYDOCY_TEST_HOOKS__
+    ? {
+        isEncryptionAvailable: () => true,
+        encryptString: (plain: string) =>
+          Buffer.from(`test-sealed:${[...plain].reverse().join("")}`),
+        decryptString: (sealed: Buffer) =>
+          [...sealed.toString().slice("test-sealed:".length)]
+            .reverse()
+            .join(""),
       }
     : null;
 

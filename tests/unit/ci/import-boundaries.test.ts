@@ -133,6 +133,8 @@ const LIB_ALLOWED = [
   // and `identity.set` (P4.0).
   /^lib\/clean-text\.ts$/,
   /^lib\/identity-rules\.ts$/,
+  // The HKDF label registry: main derives share tokens (P4.4a, seam S1c).
+  /^lib\/crypto\/labels\.ts$/,
   /^lib\/library\/tag-rules\.ts$/,
   // The derive version, a constant (LK4a).
   /^lib\/links\/derive-version\.ts$/,

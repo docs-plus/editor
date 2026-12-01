@@ -196,7 +196,8 @@ describe("Settings channels", () => {
       "app.menuState",
     ])
       expect(channelAllowed("settings", channel)).toBe(false);
-    // A document window gets every channel but the Settings window's own.
+    // A document window gets every channel but the Settings window's own
+    // and the consent window's (P4.4a).
     const settingsOnly = [
       "backup.status",
       "backup.now",
@@ -217,7 +218,7 @@ describe("Settings channels", () => {
     ];
     for (const channel of CALL_CHANNELS)
       expect(channelAllowed("document", channel)).toBe(
-        !settingsOnly.includes(channel),
+        !settingsOnly.includes(channel) && !channel.startsWith("consent."),
       );
   });
 

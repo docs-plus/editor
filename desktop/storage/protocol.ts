@@ -214,13 +214,19 @@ export type StorageOps = {
   writeIdentity: { args: { json: string }; result: null };
   putRemote: { args: PutRemoteInput; result: Out<"putRemote"> };
   getRemote: { args: { docId: string }; result: Out<"getRemote"> };
+  shareSize: { args: { docId: string }; result: Out<"shareSize"> };
   findRemote: {
     args: { server: string; shareId: string };
     result: Out<"findRemote">;
   };
   listRemotes: { args: None; result: Out<"listRemotes"> };
   setRemoteStatus: {
-    args: { docId: string; status: RemoteStatus; statusReason: string | null };
+    args: {
+      docId: string;
+      status: RemoteStatus;
+      statusReason: string | null;
+      shareId?: string;
+    };
     result: Out<"setRemoteStatus">;
   };
   remoteSecrets: { args: { docId: string }; result: Out<"remoteSecrets"> };
@@ -228,7 +234,7 @@ export type StorageOps = {
     args: { docId: string; kind: SecretKind; sealed: Uint8Array | null };
     result: null;
   };
-  deleteRemote: { args: { docId: string }; result: boolean };
+  deleteRemote: { args: { docId: string; shareId?: string }; result: boolean };
   saveVersion: {
     args: { docId: string; input: SaveVersionInput };
     result: Out<"saveVersion">;
@@ -460,6 +466,8 @@ function run(library: Library, request: StorageRequest): unknown {
       return library.writeIdentity(request.args.json);
     case "putRemote":
       return library.putRemote(request.args);
+    case "shareSize":
+      return library.shareSize(request.args.docId);
     case "getRemote":
       return library.getRemote(request.args.docId);
     case "findRemote":
@@ -471,6 +479,7 @@ function run(library: Library, request: StorageRequest): unknown {
         request.args.docId,
         request.args.status,
         request.args.statusReason,
+        request.args.shareId,
       );
     case "remoteSecrets":
       return library.remoteSecrets(request.args.docId);
@@ -481,7 +490,7 @@ function run(library: Library, request: StorageRequest): unknown {
         request.args.sealed,
       );
     case "deleteRemote":
-      return library.deleteRemote(request.args.docId);
+      return library.deleteRemote(request.args.docId, request.args.shareId);
     case "saveVersion":
       return library.saveVersion(request.args.docId, request.args.input);
     case "listVersions":

@@ -27,6 +27,8 @@ export const TEST_HOOK_MARKERS = [
   "TINYDOCY_UPDATE_TEST_PUBLISHER",
   "TINYDOCY_UPDATE_TEST_MAC_TEAM_ID",
   "TINYDOCY_ONBOARDING",
+  "TINYDOCY_TEST_SECRETS",
+  "test-sealed:",
   "__tinydocyDiagnostics",
 ] as const;
 

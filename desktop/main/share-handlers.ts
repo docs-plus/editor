@@ -1,0 +1,322 @@
+/**
+ * `share.*` and `consent.*` (P4.4a; plan §5.4, details spec §8.2): main's
+ * half of going live. Electron-free, like `doc-handlers.ts`, which serves
+ * these handlers; the consent window itself is `consent-window.ts`.
+ *
+ * - **Who may call:** `share.*` only from a document window holding the
+ *   document (main's registry), `consent.*` only from the consent window
+ *   main opened for that request (`ipc.ts` sender kinds). The renderer
+ *   never picks the server, never sees the owner secret, and gets its
+ *   connection token only for a document it holds.
+ * - **Consent first:** `share.start` opens the consent window over the
+ *   document's window and waits. Only Share continues; closing the window,
+ *   Esc or Cancel publishes nothing. One request per document window.
+ * - **Identity moves on first share** (plan P4.0 row): if
+ *   `meta('identity')` is empty, the name the consent window asked for, or
+ *   else the window's own `tinydocy-user`, is stored there after the F2
+ *   checks. A name F2 refuses is answered `invalid_argument`, and the
+ *   window stays open to correct it.
+ * - **Rate limits:** each window gets {@link SHARE_CALLS_PER_WINDOW} share
+ *   calls per {@link SHARE_WINDOW_MS}, so a page can't loop share creation
+ *   (the server's own limits stay the real check).
+ * - **Logs** carry event names and codes only, never an id or a token.
+ */
+
+import { CARET_COLORS } from "@/lib/identity-rules";
+import type { ShareResult } from "@/lib/platform/share-service";
+
+import { fail, type IpcResult, ok } from "../shared/errors";
+import type {
+  CallArgs,
+  ConsentDetails,
+  IdentityValue,
+  ShareConnectionValue,
+  ShareStateValue,
+} from "../shared/ipc-contract";
+import type { SafeFields } from "./diagnostics";
+import { errorCodeOf, type StorageCall } from "./doc-handlers";
+import { parseIdentityJson, validIdentity } from "./identity-handlers";
+import { FixedWindowLimiter } from "./rate-limit";
+import type { OpenDocRegistry } from "./registry";
+import type { ShareServiceMain } from "./share-service";
+
+export const SHARE_CALLS_PER_WINDOW = 30;
+export const SHARE_WINDOW_MS = 10_000;
+
+/** The person's answer in the consent window. */
+export type ConsentAnswer = { accept: boolean; name?: string };
+
+/**
+ * Opens the consent window over `windowId` with `details` and resolves with
+ * the answer; a window closed without one is a Cancel. The Electron side
+ * routes `consent.info` / `consent.answer` back through {@link ConsentBroker}.
+ */
+export type AskConsent = (
+  windowId: number,
+  details: ConsentDetails,
+  answer: (value: ConsentAnswer) => Promise<IpcResult<null>>,
+) => Promise<void>;
+
+export type ShareHandlerDeps = {
+  registry: OpenDocRegistry;
+  call: StorageCall;
+  service: ShareServiceMain;
+  /** `TINYDOCY_SHARING=1`: otherwise every call answers `shares_off`. */
+  enabled: boolean;
+  protection: () => "os_keychain" | "plain_text";
+  askConsent: AskConsent;
+  log?: (event: string, fields?: SafeFields) => void;
+  now?: () => number;
+};
+
+/**
+ * The open consent requests, by the consent window's id. The Electron side
+ * registers a window when it creates it, and removes it when it closes.
+ */
+export class ConsentBroker {
+  private readonly open = new Map<
+    number,
+    {
+      details: ConsentDetails;
+      answer: (value: ConsentAnswer) => Promise<IpcResult<null>>;
+    }
+  >();
+
+  register(
+    consentWindowId: number,
+    details: ConsentDetails,
+    answer: (value: ConsentAnswer) => Promise<IpcResult<null>>,
+  ): void {
+    this.open.set(consentWindowId, { details, answer });
+  }
+
+  forget(consentWindowId: number): void {
+    this.open.delete(consentWindowId);
+  }
+
+  isConsentWindow(windowId: number): boolean {
+    return this.open.has(windowId);
+  }
+
+  info(consentWindowId: number): IpcResult<ConsentDetails> {
+    const request = this.open.get(consentWindowId);
+    return request ? ok(request.details) : fail("forbidden");
+  }
+
+  async answer(
+    consentWindowId: number,
+    value: ConsentAnswer,
+  ): Promise<IpcResult<null>> {
+    const request = this.open.get(consentWindowId);
+    if (!request) return fail("forbidden");
+    return request.answer(value);
+  }
+}
+
+const fromShare = <T, U>(
+  result: ShareResult<T>,
+  map: (value: T) => U,
+): IpcResult<U> => (result.ok ? ok(map(result.value)) : fail(result.code));
+
+export function createShareHandlers(deps: ShareHandlerDeps) {
+  const log = deps.log ?? (() => {});
+  const limiter = new FixedWindowLimiter(
+    SHARE_CALLS_PER_WINDOW,
+    SHARE_WINDOW_MS,
+    deps.now,
+  );
+  /** Document windows with a consent window open. */
+  const asking = new Set<number>();
+
+  /** The gate every `share.*` call passes first; null to go on. */
+  const gate = (
+    windowId: number,
+    docId: string | null,
+  ): IpcResult<never> | null => {
+    if (!deps.enabled) return fail("shares_off");
+    if (limiter.take(windowId) !== "ok") {
+      log("share_rate_limited", { window: windowId });
+      return fail("rate_limited");
+    }
+    if (docId !== null && !deps.registry.holds(docId, windowId))
+      return fail("forbidden");
+    return null;
+  };
+
+  const settle = async <T>(
+    run: () => Promise<IpcResult<T>>,
+  ): Promise<IpcResult<T>> => {
+    try {
+      return await run();
+    } catch (error) {
+      return fail(errorCodeOf(error));
+    }
+  };
+
+  /** Stores the identity on first share: the asked name, else the window's own. */
+  async function moveIdentity(
+    asked: string | undefined,
+    local: IdentityValue | undefined,
+  ): Promise<IpcResult<null>> {
+    const stored = parseIdentityJson(await deps.call("readIdentity", {}));
+    if (stored && asked === undefined) return ok(null);
+    const color =
+      stored?.color ??
+      validIdentity({ name: "x", color: local?.color })?.color ??
+      CARET_COLORS[0];
+    const name = asked ?? local?.name;
+    const identity = validIdentity({ name, color });
+    if (!identity) return fail("invalid_argument");
+    await deps.call("writeIdentity", { json: JSON.stringify(identity) });
+    log("identity_moved");
+    return ok(null);
+  }
+
+  const byDoc =
+    <T>(
+      run: (docId: string) => Promise<IpcResult<T>>,
+    ): ((windowId: number, args: { docId: string }) => Promise<IpcResult<T>>) =>
+    async (windowId, { docId }) =>
+      gate(windowId, docId) ?? settle(() => run(docId));
+
+  return {
+    async info(windowId: number) {
+      const refused = gate(windowId, null);
+      if (refused) return refused;
+      return settle(async () => {
+        const answer = await deps.service.info();
+        return answer.ok
+          ? ok({
+              enabled: true,
+              shares: answer.value.shares,
+              maxDocBytes: answer.value.maxDocBytes,
+              protection: deps.protection(),
+            })
+          : fail(answer.code);
+      });
+    },
+
+    async start(
+      windowId: number,
+      args: CallArgs<"share.start">,
+    ): Promise<
+      IpcResult<{ started: boolean; connection: ShareConnectionValue | null }>
+    > {
+      const refused = gate(windowId, args.docId);
+      if (refused) return refused;
+      if (asking.has(windowId)) return fail("forbidden");
+      // Taken before the first await: a second start from this window,
+      // while this one reads storage or waits on consent, is refused.
+      asking.add(windowId);
+      type Started = {
+        started: boolean;
+        connection: ShareConnectionValue | null;
+      };
+      const result = settle<Started>(async () => {
+        if (await deps.call("getRemote", { docId: args.docId }))
+          return fail("forbidden");
+        const server = await deps.service.info();
+        if (!server.ok) return fail(server.code);
+        if (!server.value.shares) return fail("shares_off");
+        const [size, stored] = await Promise.all([
+          deps.call("shareSize", { docId: args.docId }),
+          deps.call("readIdentity", {}),
+        ]);
+        const identity = parseIdentityJson(stored);
+        const details: ConsentDetails = {
+          title: size.title,
+          docBytes: size.docBytes,
+          imageBytes: size.imageBytes,
+          maxDocBytes: server.value.maxDocBytes,
+          needsName: identity === null,
+          name: identity?.name ?? args.identity?.name ?? "",
+          protection: deps.protection(),
+        };
+        let accepted = false;
+        try {
+          await deps.askConsent(windowId, details, async (answer) => {
+            if (!answer.accept) return ok(null);
+            if (details.docBytes > details.maxDocBytes)
+              return fail("document_too_large");
+            const moved = await moveIdentity(
+              details.needsName ? answer.name : undefined,
+              args.identity,
+            );
+            if (moved.ok) accepted = true;
+            return moved;
+          });
+        } finally {
+          // Begin (below) has its own per-document lock in the service.
+          asking.delete(windowId);
+        }
+        if (!accepted) {
+          log("share_declined");
+          return ok({ started: false, connection: null });
+        }
+        const begun = await deps.service.begin(args.docId);
+        return fromShare(begun, (connection) => ({
+          started: true,
+          connection,
+        }));
+      });
+      try {
+        return await result;
+      } finally {
+        asking.delete(windowId);
+      }
+    },
+
+    commit: byDoc(async (docId) =>
+      fromShare(await deps.service.commit(docId), (record) => ({
+        shareId: record.shareId,
+      })),
+    ),
+
+    cancel: byDoc(async (docId) => {
+      await deps.service.cancel(docId);
+      return ok(null);
+    }),
+
+    state: byDoc(async (docId): Promise<IpcResult<ShareStateValue>> => {
+      const row = await deps.call("getRemote", { docId });
+      return ok(
+        row
+          ? {
+              shareId: row.shareId,
+              role: row.role,
+              owner: row.owner,
+              status: row.status,
+              statusReason: row.statusReason,
+            }
+          : null,
+      );
+    }),
+
+    links: byDoc(async (docId) =>
+      fromShare(await deps.service.links(docId), (links) => links),
+    ),
+    connection: byDoc(async (docId) =>
+      fromShare(await deps.service.connection(docId), (value) => value),
+    ),
+    // The new share is pending: the window uploads and commits it (P4.4b).
+    reset: byDoc(async (docId) =>
+      fromShare(await deps.service.resetLink(docId), (value) => value),
+    ),
+    viewOnly: byDoc(async (docId) =>
+      fromShare(await deps.service.makeViewOnly(docId), () => null),
+    ),
+    stop: byDoc(async (docId) =>
+      fromShare(await deps.service.stopSharing(docId), () => null),
+    ),
+    stopSyncing: byDoc(async (docId) =>
+      fromShare(await deps.service.stopSyncingHere(docId), () => null),
+    ),
+
+    /** The window closed or reloaded: a pending share it began is stopped. */
+    async closeWindow(docIds: readonly string[]): Promise<void> {
+      for (const docId of docIds) await deps.service.cancel(docId);
+    },
+  };
+}
+
+export type ShareHandlers = ReturnType<typeof createShareHandlers>;
