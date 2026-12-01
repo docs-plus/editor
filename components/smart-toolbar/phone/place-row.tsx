@@ -19,7 +19,7 @@ import { ChevronRightIcon, UsersIcon } from "@/lib/icons";
 import {
   copyToLibrary,
   getSandboxPlace,
-  PUBLIC_CHIP_COPY,
+  publicChipCopy,
 } from "@/lib/library/sandbox-place";
 import { LIBRARY_PATH } from "@/lib/library/surface";
 
@@ -63,7 +63,7 @@ export function PlaceRow() {
         />
       </button>
       <div id={panel} hidden={!open} className="grid gap-2 px-1 pt-1 pb-2">
-        <p className="text-sm leading-snug">{PUBLIC_CHIP_COPY}</p>
+        <p className="text-sm leading-snug">{publicChipCopy()}</p>
         <div className="flex flex-wrap gap-2">
           {/* A full page load: the library is another place (§5.1). */}
           <a href={LIBRARY_PATH} className={ACTION}>
