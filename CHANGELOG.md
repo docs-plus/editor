@@ -19,8 +19,11 @@ since the previous tag.
   Export all layout on open, every 5 minutes and when the tab is hidden,
   as the maintenance tab. A document is written when it changed or its
   path moved (move, Trash, restore, folder rename), and its old files are
-  removed; images are written once; `library.json` goes last; a run with
-  nothing new writes nothing. The handle lives in the library's `meta`; a
+  removed once `library.json` no longer lists them (a rename that only
+  changes capitals removes the old name first, as macOS and Windows match
+  names); images are written once; a run with nothing new writes nothing.
+  Import matches `library.json`'s files by `nameKey` (case-insensitive),
+  since a folder there keeps the case it was made with. The handle lives in the library's `meta`; a
   lost grant shows **Reconnect** (and "Reconnect backups" on the This
   browser chip); a folder holding another library's backups, or files
   that aren't ours, is refused. A healthy folder turns the backup
