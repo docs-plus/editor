@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, it } from "bun:test";
 
-import { act } from "react";
+import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 import {
@@ -121,10 +121,14 @@ describe("export pill", () => {
   });
 });
 
-let reminder: Reminder | null = null;
+/** The hook's latest value, kept by `ReminderProbe` (a ref, never a reassigned global). */
+const latest: { reminder: Reminder | null } = { reminder: null };
 function ReminderProbe({ db }: { db: LibraryDb }) {
-  reminder = useBackupReminder(db);
-  return <ReminderPill reminder={reminder} onOpen={() => {}} />;
+  const value = useBackupReminder(db);
+  useEffect(() => {
+    latest.reminder = value;
+  });
+  return <ReminderPill reminder={value} onOpen={() => {}} />;
 }
 
 describe("backup reminder", () => {
@@ -137,11 +141,14 @@ describe("backup reminder", () => {
     const container = render(<ReminderProbe db={db} />);
     await settle();
     expect(container.textContent).toBe("Back up your documents");
-    expect(reminder?.card?.lines[0]).toBe(
+    expect(latest.reminder?.card?.lines[0]).toBe(
       "You changed 1 document since you started.",
     );
-    expect(reminder?.card?.actions).toEqual(["export_all", "remind_in_a_week"]);
-    act(() => reminder?.snooze());
+    expect(latest.reminder?.card?.actions).toEqual([
+      "export_all",
+      "remind_in_a_week",
+    ]);
+    act(() => latest.reminder?.snooze());
     await settle();
     expect(container.textContent).toBe("");
   });
