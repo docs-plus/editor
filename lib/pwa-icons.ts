@@ -2,7 +2,9 @@
  * Install icons served by app/pwa-icons/[id]. Imports nothing from
  * components so the manifest and the icon route share one table.
  */
-export type BrandMarkVariant = "rounded" | "square" | "maskable";
+import type { PlatedShape } from "@/lib/brand/mark";
+
+export type BrandMarkVariant = PlatedShape;
 
 export const PWA_ICONS = {
   "any-192": { size: 192, variant: "rounded", purpose: "any" },

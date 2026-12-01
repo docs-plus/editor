@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { PrivacyLink } from "@/components/site-page/privacy-link";
+import { TinyDocyMark } from "@/lib/icons";
 import { REPO_URL, SITE_NAME } from "@/lib/site-config";
 
 import "./site-page.scss";
@@ -12,6 +13,7 @@ export function SitePage({ children }: { children: ReactNode }) {
     <div className="site-page">
       <header className="site-page-header">
         <Link href="/" className="site-page-brand">
+          <TinyDocyMark className="size-6" />
           {SITE_NAME}
         </Link>
         <nav aria-label="Site">

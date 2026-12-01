@@ -9,6 +9,64 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Brand B2: desktop app and document icons
+
+#### Added
+
+- **App icons** (brand design §2.4, PR B2): the desktop app shows the
+  TinyDocy mark instead of Electron's default icon. `bun
+  scripts/brand-assets.ts` now also writes `desktop/build/resources/`:
+  `icon.icns` (macOS, Apple's 824 px template, 32–1024 px), `icon.ico`
+  (Windows, 14 frames from 16 to 256 px, hand-tuned at 16, 20 and 24) and
+  `icons/NxN.png` (Linux, 16–512 px, plus a scalable `tinydocy.svg`
+  that the `.deb` installs), all from `lib/brand/mark.ts`. `--check`
+  covers them and also fails on a file in `brand/masters/` or
+  `desktop/build/resources/` that the script no longer writes (a write
+  run removes it).
+- **`.tinydoc` document icons:** a white page with a folded corner and the
+  app mark (`lib/brand/document-icon.ts`), as `tinydoc.icns`,
+  `tinydoc.ico` and hicolor mimetype icons. The `.deb` installs its own
+  shared-mime-info entry for `application/x-tinydoc`, so Linux file
+  managers show it instead of the generic document icon.
+- **Icon Composer layers** in `brand/masters/layer-*.svg`, for the
+  macOS 26 `.icon` bundle that is built by hand.
+
+#### Changed
+
+- `electron-builder.yml`: `directories.buildResources` is
+  `desktop/build/resources`; the `.tinydoc` association names its icon;
+  the MIME type moves from the association to `linux.mimeTypes` and the
+  deb's `fpm` inputs.
+
+### Brand B1: the mark drawn from one SVG geometry
+
+#### Changed
+
+- **New mark** (brand design §2, D34, PR B1): concept A, "Title page", an
+  amber page with a heavy title bar and two body lines, replaces the
+  font-rendered "T" in the favicon, the browser-tab icon, the Apple touch
+  icon, the PWA install icons and the share images. It is drawn from one
+  geometry module, `lib/brand/mark.ts`; `BrandMark` (Satori) and the new
+  `TinyDocyMark` (`lib/icons.tsx`) render its rectangles, so no icon
+  depends on a font any more.
+- **Browser-tab icon:** `app/icon.svg` (with a dark-mode palette) replaces
+  the 512 px PNG route `app/icon.tsx`; `/icon` is now `/icon.svg`.
+  `app/favicon.ico` carries a hand-tuned 16 px frame and a 32 px frame.
+- **In-app mark:** the site pages' header (`/about`, `/privacy`,
+  `/licenses`) and the desktop app's Settings › About show the mark.
+
+#### Added
+
+- **`bun scripts/brand-assets.ts`** writes `app/icon.svg`,
+  `app/favicon.ico`, every master in `brand/masters/` (amber, macOS dark
+  and the sandbox grey for Gate 5; square, rounded and maskable; the
+  unplated 48 grid and the 16, 20 and 24 px frames) and the press kit's
+  mark files; `--check` regenerates them in memory and fails on drift,
+  run by `tests/unit/brand/brand-assets.test.ts`. It replaces
+  `scripts/generate-favicon.tsx`.
+- Installed iOS Home Screen icons keep the old "T" until the app is
+  removed and added again; Android updates its installed icon itself.
+
 ### Phones M24: export, import and the share sheet on phones (dark)
 
 #### Added

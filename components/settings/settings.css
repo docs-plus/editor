@@ -142,6 +142,11 @@
   line-height: 1.4;
 }
 
+.st-mark {
+  width: 48px;
+  height: 48px;
+}
+
 .st-version {
   margin: 0;
   font-size: 15px;
