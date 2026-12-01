@@ -24,13 +24,15 @@
  * - An unknown reason pauses as `refused` and is never retried on its own.
  * - A captive portal (an HTML answer or a TLS error) is Offline, never a
  *   refusal.
- * - Paused reasons persist, except busy and comments_retry, so a restart
+ * - Paused reasons persist, except busy and transient, so a restart
  *   never redials a document the server refused.
- * - `comments_unresolved` and `comment_rate` (comments design §7.3–§7.4)
- *   are transient for an honest client: an edit raced its own offline
- *   comments, or it posted faster than the server's rate. They pause as
- *   `comments_retry` and retry on their own at most
- *   {@link COMMENT_RETRY_TRIES} times (2 s doubling, 30 s cap), counted
+ * - `update_overlap` (the guard's overlap rule), `comments_unresolved` and
+ *   `comment_rate` (comments design §7.3–§7.4) are transient for an honest
+ *   client: its sync step 2 repeated clocks the server collected or holds
+ *   elsewhere since, an edit raced its own offline comments, or it posted
+ *   faster than the server's rate. They pause as `transient` and retry on
+ *   their own at most
+ *   {@link TRANSIENT_RETRY_TRIES} times (2 s doubling, 30 s cap), counted
  *   across syncs (the refusal comes right after each sync) until a
  *   `SYNC_STABLE`, then wait for the person. Five tries stay well under
  *   Throttle's 15 connections a minute.
@@ -50,7 +52,7 @@ export type PausedReason =
   | "busy"
   | "refused"
   | "comments_full"
-  | "comments_retry";
+  | "transient";
 
 /** Why a share ended (§5.5 "Ended" rows; `not_found` is a failed join). */
 export type EndedReason = "stopped" | "link_reset" | "expired" | "not_found";
@@ -69,14 +71,14 @@ export type SyncState =
   | { kind: "joining"; connection: "connecting" | "offline"; attempt: number }
   /**
    * `attempt` counts tries since the last sync, for {@link retryDelayMs}.
-   * `commentTries`: `comments_retry` refusals in a row, kept across syncs
+   * `transientTries`: `transient` refusals in a row, kept across syncs
    * until `SYNC_STABLE`.
    */
   | {
       kind: "live";
       connection: Connection;
       attempt: number;
-      commentTries?: number;
+      transientTries?: number;
     }
   | {
       kind: "paused";
@@ -90,10 +92,10 @@ export type SyncState =
        */
       joining?: true;
       /**
-       * `comments_retry` refusals carried through another pause (busy, …),
-       * so alternating refusals still reach {@link COMMENT_RETRY_TRIES}.
+       * `transient` refusals carried through another pause (busy, …),
+       * so alternating refusals still reach {@link TRANSIENT_RETRY_TRIES}.
        */
-      commentTries?: number;
+      transientTries?: number;
     }
   /** `forkedEdits`: offline edits made before the role changed went to a Local copy. */
   | { kind: "view_only"; forkedEdits: boolean }
@@ -127,6 +129,7 @@ export type RefusalReason =
   | "rate_limited"
   | "share_unavailable"
   | "comments_full"
+  | "update_overlap"
   | "comments_unresolved"
   | "comment_rate"
   | "sharing_stopped"
@@ -144,10 +147,8 @@ export type SyncEvent =
   | { type: "SHARE_AGAIN" }
   | { type: "SYNCED"; role: "edit" | "view" }
   /**
-   * Synced and unrefused for {@link SYNC_STABLE_MS}: clears `commentTries`.
-   * TODO(P4.4b): the desktop sync driver must send it, as the web share
-   * session does with its own 30 s timer (`STABLE_SYNC_MS`). Until a driver
-   * does, `commentTries` clears only on the person's Retry.
+   * Synced and unrefused for {@link SYNC_STABLE_MS}: clears `transientTries`.
+   * The sync driver sends it from its stable timer (`sync-driver.ts`).
    */
   | { type: "SYNC_STABLE" }
   | { type: "SOCKET_DOWN" }
@@ -198,8 +199,9 @@ const REFUSALS: Readonly<Record<RefusalReason, Refusal>> = {
   rate_limited: { to: "paused", reason: "busy" },
   share_unavailable: { to: "paused", reason: "busy" },
   comments_full: { to: "paused", reason: "comments_full" },
-  comments_unresolved: { to: "paused", reason: "comments_retry" },
-  comment_rate: { to: "paused", reason: "comments_retry" },
+  update_overlap: { to: "paused", reason: "transient" },
+  comments_unresolved: { to: "paused", reason: "transient" },
+  comment_rate: { to: "paused", reason: "transient" },
   sharing_stopped: { to: "ended", reason: "stopped" },
   link_reset: { to: "ended", reason: "link_reset" },
   expired: { to: "ended", reason: "expired" },
@@ -226,21 +228,20 @@ function refuse(
   if (refusal.to === "ended") return { kind: "ended", reason: refusal.reason };
   // A view-only document has nothing to push: only an end moves it.
   if (state.kind === "view_only") return state;
-  // Comment refusals count across syncs: the refusal follows each sync.
+  // Transient refusals count across syncs: the refusal follows each sync.
   const attempt =
-    refusal.reason === "comments_retry"
-      ? commentTriesOf(state) + 1
+    refusal.reason === "transient"
+      ? transientTriesOf(state) + 1
       : state.attempt + 1;
   const joining =
     state.kind === "joining" || (state.kind === "paused" && state.joining);
-  // Another refusal keeps the comment count it interrupts.
-  const carried =
-    refusal.reason === "comments_retry" ? 0 : commentTriesOf(state);
+  // Another refusal keeps the transient count it interrupts.
+  const carried = refusal.reason === "transient" ? 0 : transientTriesOf(state);
   return {
     kind: "paused",
     reason: refusal.reason,
     attempt,
-    ...(carried > 0 ? { commentTries: carried } : {}),
+    ...(carried > 0 ? { transientTries: carried } : {}),
     ...(refusal.reason === "too_large" && event.size
       ? { size: event.size }
       : {}),
@@ -248,26 +249,26 @@ function refuse(
   };
 }
 
-/** The `comments_retry` refusals in a row so far. */
-function commentTriesOf(
+/** The `transient` refusals in a row so far. */
+function transientTriesOf(
   state: Extract<SyncState, { kind: "joining" | "live" | "paused" }>,
 ): number {
-  if (state.kind === "live") return state.commentTries ?? 0;
+  if (state.kind === "live") return state.transientTries ?? 0;
   if (state.kind === "paused")
-    return state.reason === "comments_retry"
+    return state.reason === "transient"
       ? state.attempt
-      : (state.commentTries ?? 0);
+      : (state.transientTries ?? 0);
   return 0;
 }
 
-/** A Live state that keeps `from`'s comment retry count. */
+/** A Live state that keeps `from`'s transient retry count. */
 function live(
   from: Extract<SyncState, { kind: "live" }>,
   connection: Connection,
   attempt: number,
 ): Extract<SyncState, { kind: "live" }> {
-  return from.commentTries
-    ? { kind: "live", connection, attempt, commentTries: from.commentTries }
+  return from.transientTries
+    ? { kind: "live", connection, attempt, transientTries: from.transientTries }
     : { kind: "live", connection, attempt };
 }
 
@@ -295,7 +296,7 @@ const RESUMES: Readonly<Record<PausedReason, ReadonlySet<SyncEvent["type"]>>> =
     // Recovery is Retry after deleting comments (comments design §7.3).
     comments_full: new Set(["RETRY_NOW"]),
     // Transient: backs off on its own a few times, then waits for Retry.
-    comments_retry: new Set(["BACKOFF_TICK", "RETRY_NOW"]),
+    transient: new Set(["BACKOFF_TICK", "RETRY_NOW"]),
   };
 
 export function reduceSync(state: SyncState, event: SyncEvent): SyncState {
@@ -342,7 +343,7 @@ export function reduceSync(state: SyncState, event: SyncEvent): SyncState {
       if (event.type === "ROLE_VIEW")
         return { kind: "view_only", forkedEdits: event.forkedEdits };
       if (!RESUMES[state.reason].has(event.type)) return state;
-      if (state.reason === "comments_retry") {
+      if (state.reason === "transient") {
         // Past its tries it waits for the person, whatever the driver does.
         if (event.type === "BACKOFF_TICK" && !retriesOnItsOwn(state))
           return state;
@@ -353,15 +354,15 @@ export function reduceSync(state: SyncState, event: SyncEvent): SyncState {
               kind: "live",
               connection: "connecting",
               attempt: 0,
-              commentTries: state.attempt,
+              transientTries: state.attempt,
             };
       }
-      return state.commentTries
+      return state.transientTries
         ? {
             kind: "live",
             connection: "connecting",
             attempt: state.attempt,
-            commentTries: state.commentTries,
+            transientTries: state.transientTries,
           }
         : { kind: "live", connection: "connecting", attempt: state.attempt };
 
@@ -445,7 +446,7 @@ function reduceLive(
         ? state
         : live(state, "online", 0);
     case "SYNC_STABLE":
-      return state.commentTries
+      return state.transientTries
         ? { kind: "live", connection: state.connection, attempt: state.attempt }
         : state;
     case "SOCKET_DOWN":
@@ -509,22 +510,22 @@ export function retryDelayMs(
  */
 export const SYNC_STABLE_MS = 30_000;
 
-/** Automatic retries of a `comments_retry` pause before it waits for Retry. */
-export const COMMENT_RETRY_TRIES = 5;
-/** The backoff cap for `comments_retry`: an honest client recovers fast. */
-export const COMMENT_RETRY_CAP_MS = 30_000;
+/** Automatic retries of a `transient` pause before it waits for Retry. */
+export const TRANSIENT_RETRY_TRIES = 5;
+/** The backoff cap for `transient`: an honest client recovers fast. */
+export const TRANSIENT_RETRY_CAP_MS = 30_000;
 
 /** How long the driver waits before its `BACKOFF_TICK` in `state`. */
 export function retryDelayFor(state: SyncState, random: () => number): number {
-  if (state.kind === "paused" && state.reason === "comments_retry")
-    return retryDelayMs(state.attempt, random, COMMENT_RETRY_CAP_MS);
+  if (state.kind === "paused" && state.reason === "transient")
+    return retryDelayMs(state.attempt, random, TRANSIENT_RETRY_CAP_MS);
   return "attempt" in state ? retryDelayMs(state.attempt, random) : 0;
 }
 
 /**
  * Whether the driver should schedule a `BACKOFF_TICK` in this state. Only
- * Offline, Paused(busy) and the first {@link COMMENT_RETRY_TRIES} of
- * Paused(comments_retry) retry on their own; every other refusal waits for
+ * Offline, Paused(busy) and the first {@link TRANSIENT_RETRY_TRIES} of
+ * Paused(transient) retry on their own; every other refusal waits for
  * the person or a new build.
  */
 export function retriesOnItsOwn(state: SyncState): boolean {
@@ -533,8 +534,8 @@ export function retriesOnItsOwn(state: SyncState): boolean {
       state.connection === "offline") ||
     (state.kind === "paused" && state.reason === "busy") ||
     (state.kind === "paused" &&
-      state.reason === "comments_retry" &&
-      state.attempt <= COMMENT_RETRY_TRIES)
+      state.reason === "transient" &&
+      state.attempt <= TRANSIENT_RETRY_TRIES)
   );
 }
 
@@ -571,7 +572,7 @@ export function persistedRemote(state: SyncState): PersistedRemote | null {
     case "paused":
       if (state.joining) return null;
       // Transient pauses redial after a restart.
-      return state.reason === "busy" || state.reason === "comments_retry"
+      return state.reason === "busy" || state.reason === "transient"
         ? { status: "live", statusReason: null }
         : { status: "paused", statusReason: state.reason };
     case "view_only":

@@ -1401,9 +1401,11 @@ describe("partly duplicate structs (§7.1, §7.3)", () => {
         expect(verdict(update, server, mode)).toBe(
           "schema_rejected:forged_overlap",
         );
-        expect(inspectUpdate(update, { document: server })?.names).toEqual([
-          "#overlap",
-        ]);
+        // The guard closes with the retryable `update_overlap`.
+        expect(inspectUpdate(update, { document: server })).toMatchObject({
+          names: [],
+          overlap: true,
+        });
       }
     });
 
@@ -1418,8 +1420,8 @@ describe("partly duplicate structs (§7.1, §7.3)", () => {
       document: server,
       allowedRoots: new Set(["default", "comments"]),
     });
-    // Refused as a name, whatever the allowlist's mode.
-    expect(found?.names).toEqual(["#overlap"]);
+    // Refused as an overlap (`update_overlap`), whatever the allowlist's mode.
+    expect(found).toMatchObject({ names: [], overlap: true });
   });
 
   it("passes an honest overlapping re-send", () => {
@@ -2296,7 +2298,7 @@ describe("seventh review: pending overlap and caps after apply (§7.3)", () => {
                 ? [pending, unchanged]
                 : [unchanged, pending];
             expect(await send(first)).toBe("applied");
-            expect(await send(second)).toBe("refused schema_rejected");
+            expect(await send(second)).toBe("refused update_overlap");
             expect(comments(server).get(key)).toEqual(value);
             expect(comments(fresh(server)).get(key)).toEqual(value);
             expect(comments(fresh(server)).toJSON()).toEqual(
@@ -2390,6 +2392,71 @@ describe("seventh review: pending overlap and caps after apply (§7.3)", () => {
       expect(tally()).toEqual(tallyComments(comments(server)));
     } finally {
       done();
+    }
+  });
+});
+
+describe("seventh review follow-ups: rate and net caps (§7.3, §7.4)", () => {
+  it("counts a message for the rate even behind a bigger delete marker", () => {
+    const { server } = pair((doc) => {
+      comments(doc).set(`t:${T1}`, head());
+    });
+    // Without garbage collection the overwritten marker stays in the update.
+    const client = new Y.Doc({ gc: false });
+    Y.applyUpdate(client, Y.encodeStateAsUpdate(server));
+    const big = { ...ALICE, n: "Z".repeat(40) };
+    const update = updateOf(client, () => {
+      for (let index = 0; index < 25; index++) {
+        const key = `m:${T1}:${String(index).padStart(22, "x")}`;
+        comments(client).set(key, { au: big, c: NOW, del: true });
+        comments(client).set(key, message({ b: `spam ${index}` }));
+      }
+    });
+    const result = checkCommentUpdate(update, server, { now: NOW });
+    expect(result).toMatchObject({ ok: true, newMessages: 25 });
+  });
+
+  it("keeps a head swap at the thread cap: no net growth", async () => {
+    const tid = (index: number) => String(index).padStart(22, "h");
+    const guard = new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+      comments: "on",
+      now: () => NOW,
+    });
+    const { server } = pair((doc) => {
+      // Stored past the cap (before the validator): one head over.
+      for (let index = 0; index <= SERVER_LIMITS.threads; index++)
+        comments(doc).set(`t:${tid(index)}`, head());
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await guard.afterLoadDocument({
+        document: server,
+        documentName: SHARE,
+      } as unknown as Parameters<DocumentGuard["afterLoadDocument"]>[0]);
+      const writer = new Y.Doc();
+      Y.applyUpdate(writer, Y.encodeStateAsUpdate(server));
+      // Applied without the pre-check: one head deleted, one added.
+      Y.applyUpdate(
+        server,
+        updateOf(writer, () => {
+          comments(writer).delete(`t:${tid(0)}`);
+          comments(writer).set(`t:${"N".repeat(22)}`, head());
+        }),
+      );
+      expect(comments(server).has(`t:${"N".repeat(22)}`)).toBe(true);
+      expect(comments(server).has(`t:${tid(0)}`)).toBe(false);
+      // Growing past it still goes back.
+      Y.applyUpdate(
+        server,
+        updateOf(writer, () => {
+          comments(writer).set(`t:${"P".repeat(22)}`, head());
+        }),
+      );
+      expect(comments(server).has(`t:${"P".repeat(22)}`)).toBe(false);
+    } finally {
+      warn.mockRestore();
     }
   });
 });

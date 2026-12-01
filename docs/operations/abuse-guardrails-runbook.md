@@ -154,6 +154,17 @@ Search logs for these JSON event names:
   connection is closed with `4422` `schema_rejected`, while the socket and its
   other documents stay open). Alert at more than a handful per hour or any
   multi-IP burst after a deploy; see the [schema rollout runbook](schema-rollout-runbook.md).
+- `ws_update_overlap` (an update rewrote clocks the server holds for its
+  client, integrated or still pending, with another placement or content,
+  or ran past a collected clock; closed with `4423` `update_overlap`).
+  Retryable: clients rejoin with backoff at most five times in a row, then
+  pause. An honest client sees it only when its sync step 2 races a
+  change to the same clocks, and recovers on the next try. Repeated lines
+  from one IP are a client forging overlaps; Throttle bans it if it keeps
+  reconnecting. The schema check and, with `HOCUS_ROOT_ALLOWLIST=on`, the
+  root check come first: an update that also names a disallowed node or
+  root closes with `schema_rejected` instead. Nothing of a refused update
+  is applied.
 - `document_store_dropped_pending` (a document's state wouldn't load with the
   structs Yjs held pending, so Hocus stored it without them and dropped them
   from the live document; honest edits are kept) and

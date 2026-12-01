@@ -110,6 +110,17 @@ const COMMENT_RATE_WINDOW_MS = 60_000;
 /** Transaction origin of the load-time orphan cleanup. */
 export const COMMENT_ORPHAN_ORIGIN = "comments-orphan-sweep";
 
+/**
+ * Close for an update rewriting clocks the server holds with another
+ * placement or content (`update-overlap.ts`). Retryable, unlike
+ * `schema_rejected`: an honest client hits it only in a race with its own
+ * sync step 2, and its retry diffs against the server's new state.
+ */
+export const UPDATE_OVERLAP = {
+  code: 4423,
+  reason: "update_overlap",
+} as const;
+
 const MAX_LOGGED_NAME_LENGTH = 40;
 
 type DocumentGuardOptions = {
@@ -231,14 +242,6 @@ export function referencesOwnFuture(item: Y.Item): boolean {
   return later(item.origin) || later(item.rightOrigin) || later(item.parent);
 }
 
-/**
- * Reported for an update rewriting clocks the server already holds,
- * integrated or pending, with another placement or content
- * ({@link hasConflictingOverlap}), and for a partly duplicate struct the
- * root resolver finds placed apart from the server struct it continues.
- */
-const OVERLAP_NAME = "#overlap";
-
 /** Reported for content stored directly in the editor fragment. */
 const ROOT_CONTENT_NAME = "#text";
 
@@ -257,6 +260,12 @@ export type UpdateInspection = {
   comments: CommentChanges | null;
   /** The update's delete set. */
   ds: UpdateDeleteSet;
+  /**
+   * The update rewrites clocks the server holds, integrated or pending,
+   * with another placement or content ({@link hasConflictingOverlap});
+   * checked only with `document`.
+   */
+  overlap: boolean;
 };
 
 export type InspectOptions = {
@@ -315,6 +324,7 @@ export function inspectUpdate(
   const changes = comments ? emptyCommentChanges() : null;
   let ds: UpdateDeleteSet;
   let rootsFailed = false;
+  let overlap = false;
   /** The root half, apart from names and comments: a throw only marks it failed. */
   const checkRoots = (check: () => void) => {
     if (!allowedRoots || rootsFailed) return;
@@ -329,8 +339,9 @@ export function inspectUpdate(
     // Yjs keeps one block per client: never check structs it would drop.
     if (hasRepeatedClientBlock(update, decoded.structs)) return null;
     ds = decoded.ds;
-    if (document && hasConflictingOverlap(decoded.structs, document))
-      note(names, OVERLAP_NAME);
+    overlap = document
+      ? hasConflictingOverlap(decoded.structs, document)
+      : false;
     const items = decoded.structs.filter(
       (struct): struct is Y.Item => struct instanceof Y.Item,
     );
@@ -356,13 +367,8 @@ export function inspectUpdate(
       // would no longer load (the production hotfix's rule).
       if (referencesOwnFuture(item)) note(names, FORWARD_REFERENCE_NAME);
       // A partly duplicate struct placed apart from the server's struct it
-      // continues: never an honest re-send.
-      if (
-        document &&
-        item.id.clock < Y.getState(document.store, item.id.client) &&
-        placeOf(item).forged
-      )
-        note(names, OVERLAP_NAME);
+      // continues is an overlap (`overlap`, retryable): the comments
+      // validator still counts it as forged.
       // Names half: loose content placed directly in the editor fragment.
       if (isNonElementContent(item)) {
         const { root, top } = placeOf(item);
@@ -400,6 +406,7 @@ export function inspectUpdate(
   return {
     names,
     roots: rootsFailed ? null : roots,
+    overlap,
     comments: changes,
     ds,
   };
@@ -700,8 +707,11 @@ export class DocumentGuard implements Extension {
     if (found === null || found.names.length > 0) {
       this.refuseSchema(requestHeaders, documentName, found?.names ?? null);
     }
+    // Roots before overlaps: a disallowed root is never honest, so with
+    // `on` it stops sync (`schema_rejected`) even when it also overlaps.
     if (found.roots === null || found.roots.length > 0)
       this.refuseRoots(requestHeaders, documentName, found.roots, mode);
+    if (found.overlap) this.refuseOverlap(requestHeaders, documentName);
     if (found.comments)
       this.checkComments(found.comments, {
         document,
@@ -815,6 +825,18 @@ export class DocumentGuard implements Extension {
       enforced: true,
     });
     throw SCHEMA_REJECTED;
+  }
+
+  /** Closes with `update_overlap` (retryable): see {@link UPDATE_OVERLAP}. */
+  private refuseOverlap(
+    requestHeaders: beforeHandleMessagePayload["requestHeaders"],
+    documentName: string,
+  ): never {
+    logAbuseEvent("ws_update_overlap", {
+      ip: getPinnedClientIp(requestHeaders),
+      documentName,
+    });
+    throw UPDATE_OVERLAP;
   }
 
   /** Closes with `schema_rejected`; undecodable input logs `names: []`. */

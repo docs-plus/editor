@@ -84,9 +84,9 @@ export const SHARE_REFUSED_COPY: Readonly<Record<string, string>> = {
   other: "The server didn't open this document.",
 };
 
-/** A comment refusal still there after its retries (share-doc-session). */
+/** A retryable refusal still there after its retries (share-doc-session). */
 export const SHARE_PAUSED_COPY =
-  "The server keeps turning down a comment change, so syncing is paused. Your edits stay on this page until you retry.";
+  "The server keeps turning down a change, so syncing is paused. Your edits stay on this page until you retry.";
 
 /** The status line under the header, or null when live. */
 export function shareStatusCopy(
