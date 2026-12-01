@@ -31,7 +31,7 @@ since the previous tag.
 
 #### Changed
 
-- **Library chunk** (builds with the library on): +74,938 B gz, the
+- **Library chunk** (builds with the library on): +75,599 B gz, the
   shared library UI (ledger line). The editor chunk group is unchanged,
   and a build with the library off ships none of it.
 
