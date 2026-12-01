@@ -10,6 +10,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
+// espree is ESLint's parser, installed with it.
+import * as espree from "espree";
 import { parse } from "yaml";
 
 import { DEPLOY_MARKER_NAME } from "@/scripts/purge-retention";
@@ -196,5 +198,19 @@ describe("ecosystem.config.cjs operator socket", () => {
     expect(readFileSync(configPath, "utf8")).not.toMatch(
       /HOCUS_ADMIN_TOKEN\s*:/,
     );
+  });
+});
+
+describe("ecosystem.config.cjs runs on the host's Node 14 (PM2's CLI)", () => {
+  const source = readFileSync(path.join(ROOT, "ecosystem.config.cjs"), "utf8");
+
+  it("requires no node: modules", () => {
+    expect(source).not.toMatch(/require\(\s*["']node:/);
+  });
+
+  it("parses as ES2019", () => {
+    expect(() =>
+      espree.parse(source, { ecmaVersion: 2019, sourceType: "script" }),
+    ).not.toThrow();
   });
 });

@@ -24,7 +24,9 @@
  * updates the app finds scripts/deploy.sh's marker and exits.
  */
 
-const { existsSync } = require("node:fs");
+// Plain "fs", not "node:fs", and nothing newer than ES2019: PM2's CLI runs
+// this file on the host's Node 14, which only knows "node:" from 14.18.
+const { existsSync } = require("fs");
 
 /**
  * The Hocus operator socket (`share-admin delete-comment`, `ping`): on only
