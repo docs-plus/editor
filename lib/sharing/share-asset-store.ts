@@ -143,11 +143,21 @@ export type NewAsset = {
 export type LinkResult =
   | { kind: "linked" }
   | { kind: "already_linked" }
-  | { kind: "refused"; reason: QuotaRefusal };
+  | { kind: "refused"; reason: QuotaRefusal }
+  /** The share ended while the upload ran (stopped, reset, expired). */
+  | { kind: "ended"; reason: string }
+  /** The share turned view-only while the upload ran. */
+  | { kind: "view_only" };
 
 /**
- * Links an uploaded asset to `shareId`, checking the quotas again inside
- * one immediate transaction, so two uploads at the edge can't both pass.
+ * Links an uploaded asset to `shareId` in one immediate transaction:
+ * the share must still take edits (an upload that ran while the share
+ * was stopped, reset or made view-only is refused), and the quotas are
+ * checked again, so two uploads at the edge can't both pass.
+ *
+ * `place` puts the verified file in place (if it isn't there already)
+ * inside that same transaction, only once the link is allowed: a refused
+ * upload never leaves a file on disk that no row counts (#335 review).
  */
 export function linkAsset(
   db: Database,
@@ -155,16 +165,33 @@ export function linkAsset(
   asset: NewAsset,
   quota: AssetQuota,
   nowMs: number,
+  place: () => void,
 ): LinkResult {
   return db
     .transaction((): LinkResult => {
+      const share = db
+        .query(
+          "SELECT status, ended_reason, view_only FROM shares WHERE share_id = ?",
+        )
+        .get(shareId) as {
+        status: string;
+        ended_reason: string | null;
+        view_only: number;
+      } | null;
+      if (!share || share.status === "ended")
+        return {
+          kind: "ended",
+          reason: share?.ended_reason ?? "sharing_stopped",
+        };
+      if (share.view_only === 1) return { kind: "view_only" };
       if (linkedAsset(db, shareId, asset.hash))
         return { kind: "already_linked" };
       const refused = quotaRefusal(db, shareId, asset.size, quota);
       if (refused) return { kind: "refused", reason: refused };
+      place();
       db.prepare(
         `INSERT OR IGNORE INTO assets (hash, mime, size, width, height, first_seen_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?)`,
       ).run(
         asset.hash,
         asset.mime,

@@ -8,7 +8,14 @@
  */
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -65,7 +72,9 @@ const LIMITS: ShareAssetLimits = {
   maxShareAssets: 5,
   maxAssetStoreBytes: 1_000_000,
   uploadBytesPerIpHour: 1_000_000,
+  uploadsPerIpAtOnce: 100,
   getsPerIpMinute: 1000,
+  downloadBytesPerIpHour: 1_000_000,
 };
 
 let db: Database;
@@ -573,18 +582,151 @@ describe("PUT …/assets/:hex", () => {
     );
   });
 
-  it("two uploads racing for the last slot: one is linked, the other refused at commit", async () => {
-    const api = http({ limits: { maxShareAssets: 1 } });
-    const { shareId, secrets } = await newShare(api);
-    const [one, two] = await Promise.all([
-      put(api, shareId, pngBytes(11, 11, 2000), secrets.authEdit),
-      put(api, shareId, pngBytes(12, 12, 2000), secrets.authEdit),
-    ]);
-    expect([one.status, two.status].sort()).toEqual([201, 507]);
-    // One link; the refused upload's file waits for the unreferenced sweep.
-    expect(db.query("SELECT COUNT(*) AS n FROM share_assets").get()).toEqual({
-      n: 1,
+  it("20 uploads racing for one slot: one linked, the rest refused, and every file on disk has its row (#335 review)", async () => {
+    const api = http({
+      limits: { maxShareAssets: 1, maxAssetStoreBytes: 3000 },
     });
+    const { shareId, secrets } = await newShare(api);
+    const responses = await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        put(api, shareId, pngBytes(20 + i, 20 + i, 80), secrets.authEdit),
+      ),
+    );
+    const statuses = responses.map((r) => r.status).sort();
+    expect(statuses.filter((status) => status === 201)).toHaveLength(1);
+    expect(statuses.filter((status) => status === 507)).toHaveLength(19);
+    const rows = db.query("SELECT hash, size FROM assets").all() as {
+      hash: string;
+      size: number;
+    }[];
+    expect(
+      files()
+        .map((path) => path.split(/[\\/]/).at(-1))
+        .sort(),
+    ).toEqual(rows.map((row) => row.hash).sort());
+    const onDisk = files().reduce(
+      (sum, path) => sum + Bun.file(join(dir, path)).size,
+      0,
+    );
+    expect(onDisk).toBe(rows.reduce((sum, row) => sum + row.size, 0));
+  });
+
+  /** A PUT whose body waits until the test says, for mid-upload changes. */
+  function heldPut(api: Http, shareId: string, token: string, seed: number) {
+    const bytes = pngBytes(seed, seed, 200);
+    let release: () => void = () => undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes.subarray(0, 50));
+        release = () => {
+          controller.enqueue(bytes.subarray(50));
+          controller.close();
+        };
+      },
+    });
+    const response = api.handle(
+      new Request(`${BASE}${shareAssetPath(shareId, hexOf(bytes))}`, {
+        method: "PUT",
+        headers: {
+          ...bearer(token),
+          "content-type": "image/png",
+          "content-length": String(bytes.byteLength),
+        },
+        body,
+        duplex: "half",
+      } as RequestInit),
+      IP,
+    );
+    return { response, release: () => release() };
+  }
+
+  const owner = (
+    api: Http,
+    method: string,
+    path: string,
+    token: string,
+    body?: unknown,
+  ) =>
+    api.handle(
+      new Request(`${BASE}${path}`, {
+        method,
+        headers: {
+          ...bearer(token),
+          ...(body ? { "content-type": "application/json" } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+      IP,
+    );
+
+  it("a share stopped, reset or made view-only during an upload gets no link (#335 review)", async () => {
+    const api = http();
+    for (const [change, expected] of [
+      ["stop", "sharing_stopped"],
+      ["reset", "link_reset"],
+      ["view-only", "forbidden"],
+    ] as const) {
+      const { shareId, secrets } = await newShare(api);
+      const held = heldPut(api, shareId, secrets.authEdit, 40);
+      await Bun.sleep(5);
+      const changed =
+        change === "stop"
+          ? await owner(
+              api,
+              "DELETE",
+              `/api/shares/${shareId}`,
+              secrets.ownerToken,
+            )
+          : change === "reset"
+            ? await owner(
+                api,
+                "POST",
+                `/api/shares/${shareId}/reset`,
+                secrets.ownerToken,
+                {
+                  ...makeShareSecrets().hashes,
+                  schema: 3,
+                },
+              )
+            : await owner(
+                api,
+                "POST",
+                `/api/shares/${shareId}/view-only`,
+                secrets.ownerToken,
+              );
+      expect(changed.status).toBeLessThan(300);
+      held.release();
+      await expectError(await held.response, expected);
+    }
+    expect(db.query("SELECT COUNT(*) AS n FROM share_assets").get()).toEqual({
+      n: 0,
+    });
+    expect(files()).toEqual([]);
+    expect(broadcasts).toEqual([]);
+  });
+
+  it("an address may run only so many uploads at once", async () => {
+    const api = http({ limits: { uploadsPerIpAtOnce: 1 } });
+    const { shareId, secrets } = await newShare(api);
+    const held = heldPut(api, shareId, secrets.authEdit, 41);
+    await Bun.sleep(5);
+    await expectError(
+      await put(api, shareId, pngBytes(42, 42), secrets.authEdit),
+      "rate_limited",
+    );
+    held.release();
+    expect((await held.response).status).toBe(201);
+    expect(
+      (await put(api, shareId, pngBytes(42, 42), secrets.authEdit)).status,
+    ).toBe(201);
+  });
+
+  it("clears tmp/ left over from a crash when it starts", () => {
+    const leftover = join(dir, "tmp", "crashed-upload");
+    mkdirSync(join(dir, "tmp"), { recursive: true });
+    writeFileSync(leftover, "x");
+    http();
+    expect(existsSync(leftover)).toBe(false);
   });
 
   it("an address's upload bytes per hour are capped (429 with Retry-After)", async () => {
@@ -653,6 +795,20 @@ describe("GET …/assets/:hex", () => {
     await expectError(
       await get(api, shareId, hex, secrets.authView),
       "removed",
+    );
+  });
+
+  it("an address's download bytes per hour are capped", async () => {
+    const api = http({ limits: { downloadBytesPerIpHour: 150 } });
+    const { shareId, secrets } = await newShare(api);
+    const bytes = pngBytes(50, 50, 80);
+    await put(api, shareId, bytes, secrets.authEdit);
+    expect(
+      (await get(api, shareId, hexOf(bytes), secrets.authView)).status,
+    ).toBe(200);
+    await expectError(
+      await get(api, shareId, hexOf(bytes), secrets.authView),
+      "rate_limited",
     );
   });
 

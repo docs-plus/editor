@@ -7,8 +7,8 @@ import {
   openSync,
   renameSync,
   rmSync,
-  writeSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 
 import { logAbuseEvent } from "@/lib/security/abuse-log";
@@ -73,7 +73,11 @@ export type ShareAssetLimits = {
   maxShareAssets: number;
   maxAssetStoreBytes: number;
   uploadBytesPerIpHour: number;
+  /** Uploads one address may have running at once. */
+  uploadsPerIpAtOnce: number;
   getsPerIpMinute: number;
+  /** Asset bytes one address may download per hour. */
+  downloadBytesPerIpHour: number;
 };
 
 export type ShareAssetsOptions = {
@@ -179,6 +183,13 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
   const now = options.now ?? Date.now;
   const maxKeys = options.maxKeys ?? RATE_LIMIT_MAX_KEYS;
   const uploads = createByteBudget(limits.uploadBytesPerIpHour, now, maxKeys);
+  const downloads = createByteBudget(
+    limits.downloadBytesPerIpHour,
+    now,
+    maxKeys,
+  );
+  /** Uploads running per address (one process: Hocus is single). */
+  const running = new Map<string, number>();
   const gets = createSlidingWindowLimiter({
     limit: limits.getsPerIpMinute,
     windowMs: MINUTE_MS,
@@ -186,6 +197,9 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
     maxKeys,
   });
   const tmpDir = join(options.dir, "tmp");
+  // Nothing uploads before the server starts: anything in tmp/ is left
+  // over from a crash or a kill (#335 review).
+  rmSync(tmpDir, { recursive: true, force: true });
   const quota = {
     maxShareAssetBytes: limits.maxShareAssetBytes,
     maxShareAssets: limits.maxShareAssets,
@@ -294,14 +308,17 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
     });
   }
 
-  /** Streams the body to `tmp/` while hashing; null when it ran over `max`. */
+  /**
+   * Streams the body to `tmp/` while hashing; null when it ran over `max`.
+   * Async writes, so a slow disk never stalls the WebSockets on this thread.
+   */
   async function receive(
     body: ReadableStream<Uint8Array>,
     tmp: string,
     max: number,
   ): Promise<{ digest: string; size: number } | null> {
     const hasher = new Bun.CryptoHasher("sha256");
-    const fd = openSync(tmp, "wx", 0o600);
+    const file = await open(tmp, "wx", 0o600);
     let size = 0;
     try {
       for await (const chunk of body) {
@@ -310,13 +327,25 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
         hasher.update(chunk);
         let written = 0;
         while (written < chunk.byteLength)
-          written += writeSync(fd, chunk, written, chunk.byteLength - written);
+          written += (
+            await file.write(chunk, written, chunk.byteLength - written)
+          ).bytesWritten;
       }
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    return { digest: hasher.digest("hex"), size };
+  }
+
+  /** Makes a rename durable: fsyncs the directory that now holds it. */
+  function syncDir(path: string): void {
+    const fd = openSync(path, "r");
+    try {
       fsyncSync(fd);
     } finally {
       closeSync(fd);
     }
-    return { digest: hasher.digest("hex"), size };
   }
 
   async function put(
@@ -376,6 +405,18 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
       });
       return fail(kit, "asset_blocked", 451);
     }
+    // At most this many uploads at once per address.
+    const key = addressKeys(ip)[0] as string;
+    const inFlight = running.get(key) ?? 0;
+    if (inFlight >= limits.uploadsPerIpAtOnce) {
+      logAbuseEvent("share_asset_uploads_at_once", { ip });
+      return kit.json(
+        429,
+        { error: "rate_limited", retryAfter: 1 },
+        { "Retry-After": "1" },
+      );
+    }
+    running.set(key, inFlight + 1);
     // 6: stream to tmp/ while hashing, never past the cap.
     mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
     const tmp = join(tmpDir, `${hex}.${crypto.randomUUID()}`);
@@ -402,18 +443,11 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
       )
         return fail(kit, "too_many_pixels", 422);
       if (image.exif) return fail(kit, "metadata_present", 422);
-      // 11: into place (silent dedupe), then the rows, quotas checked
-      // again. A file placed for a link refused here stays for the
-      // unreferenced sweep: deleting it could race another upload of the
-      // same bytes that found it already in place.
+      // 11: one immediate transaction re-checks the share and the quotas,
+      // then puts the file in place (silent dedupe when it is already
+      // there; the directory fsynced) and writes the rows. A refused link
+      // places nothing, so every file on disk has its row (#335 review).
       const target = filePath(hex);
-      if (!existsSync(target)) {
-        mkdirSync(join(options.dir, hex.slice(0, 2)), {
-          recursive: true,
-          mode: 0o700,
-        });
-        renameSync(tmp, target);
-      }
       const result = withBusyRetry(() =>
         linkAsset(
           db,
@@ -421,8 +455,17 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
           { hash: hex, mime: image.type, size: received.size, width, height },
           quota,
           now(),
+          () => {
+            if (existsSync(target)) return;
+            const prefixDir = join(options.dir, hex.slice(0, 2));
+            mkdirSync(prefixDir, { recursive: true, mode: 0o700 });
+            renameSync(tmp, target);
+            syncDir(prefixDir);
+          },
         ),
       );
+      if (result.kind === "ended") return fail(kit, result.reason, 410);
+      if (result.kind === "view_only") return fail(kit, "forbidden", 403);
       if (result.kind === "refused") {
         logAbuseEvent("share_asset_quota", {
           ip,
@@ -451,6 +494,9 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
       return kit.json(201, reply);
     } finally {
       rmSync(tmp, { force: true });
+      const left = (running.get(key) ?? 1) - 1;
+      if (left > 0) running.set(key, left);
+      else running.delete(key);
     }
   }
 
@@ -490,6 +536,10 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
     });
     if (request.headers.get("if-none-match") === etag)
       return new Response(null, { status: 304, headers: common });
+    // A per-address download byte budget, charged before the bytes go.
+    const budget = downloads.charge(ip, asset.size);
+    if (!budget.allowed)
+      return throttled(kit, budget, ip, "share_asset_download_throttled");
     const file = Bun.file(filePath(hex));
     if (!(await file.exists())) {
       logAbuseEvent("share_asset_file_missing", {
