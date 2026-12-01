@@ -1,0 +1,468 @@
+/**
+ * The comments validator (comments design §7.3, P4.2f-2): the struct-level
+ * half on top of the per-entry check (`entry-check.ts`). Pure, with no
+ * Hocuspocus imports: the Hocus document guard runs it on every update that
+ * touches the `comments` root, and `checkCommentUpdate` runs it on a bare
+ * update for the client agreement tests and import guards.
+ *
+ * It rejects and never repairs. Two outcomes refuse:
+ * - `schema_rejected`: shape, key, content type, anchors, times, overwrites,
+ *   or a write the server's `HOCUS_COMMENTS` mode doesn't allow. Only a
+ *   hostile, broken or outdated client gets here.
+ * - `comments_full`: a cap. An honest client can get here (a week of
+ *   offline comments), so it has its own reason and recovery: caps count
+ *   net live keys after the update, and an update that lowers or keeps
+ *   every count always passes.
+ */
+import * as Y from "yjs";
+
+import { checkEntry } from "@/lib/comments/entry-check";
+import { type CommentLimits, SERVER_LIMITS } from "@/lib/comments/limits";
+import { entryBytes } from "@/lib/comments/measure";
+import { COMMENTS_ROOT, parseKey } from "@/lib/comments/model";
+import {
+  createRootResolver,
+  createTypeRootLookup,
+  forEachNewlyDeleted,
+  type Placement,
+  type UpdateDeleteSet,
+} from "@/lib/security/update-roots";
+
+/**
+ * `HOCUS_COMMENTS` (§7.7): `on` accepts valid writes; `readonly` refuses
+ * new `t:` and `m:` keys and message edits (resolve, re-anchor and deletes
+ * pass); `off` refuses every comment write except deletes (key deletions
+ * and a message's delete marker).
+ */
+export type CommentsMode = "on" | "readonly" | "off";
+
+export function parseCommentsMode(value: string | undefined): CommentsMode {
+  const raw = value?.trim().toLowerCase();
+  return raw === "on" || raw === "readonly" ? raw : "off";
+}
+
+/** An update's writes and deletions in the `comments` root. */
+export type CommentChanges = {
+  /** Items placed in `comments`, with their placement. */
+  writes: { item: Y.Item; placement: Placement }[];
+  /**
+   * Items whose root isn't known yet (Yjs holds them pending) that could be
+   * a root map's direct value: an overwrite (it encodes only an origin)
+   * whose origin is in neither the update nor the server's document, with
+   * content that isn't the editor's own text, marks, elements or deletions.
+   * In a document that holds comments they fail closed with
+   * `comments_unresolved` (4425): once their origin arrives they would
+   * integrate over its key unchecked. Items inside a type (an element's
+   * attributes, set on a new element or one the server lacks) are never
+   * counted.
+   *
+   * An honest client gets here only when an update overwrites a value the
+   * server hasn't received yet, before the update carrying it lands:
+   * editing a comment made offline, or **changing** an attribute (heading
+   * level, alignment, `dir`, a task's check) of an element the server
+   * doesn't have yet, typically right after a resume or a dropped update.
+   * The client reconnects after a short backoff and its next sync step 2
+   * carries both.
+   */
+  unresolvedValues: number;
+  /** Keys of `comments` entries the delete set newly deletes. */
+  deletedKeys: string[];
+};
+
+export const emptyCommentChanges = (): CommentChanges => ({
+  writes: [],
+  unresolvedValues: 0,
+  deletedKeys: [],
+});
+
+/**
+ * What the editor fragment's own writes hold: text, marks, elements and
+ * deletions. Only these may stay pending in a document that holds
+ * comments: a client resuming from its device copy types before its sync
+ * step 2 lands, and refusing that would loop. Should one of them land in
+ * `comments` once its origin arrives, {@link watchCommentValues} removes it.
+ */
+function isEditorContent(content: Y.Item["content"]): boolean {
+  return (
+    content instanceof Y.ContentString ||
+    content instanceof Y.ContentFormat ||
+    content instanceof Y.ContentDeleted ||
+    (content instanceof Y.ContentType &&
+      (content.type instanceof Y.XmlElement ||
+        content.type instanceof Y.XmlText))
+  );
+}
+
+/** Adds `item` to `changes` when it lands in `comments` or may (pending). */
+export function noteCommentItem(
+  changes: CommentChanges,
+  item: Y.Item,
+  placement: Placement,
+): void {
+  if (placement.root === COMMENTS_ROOT)
+    changes.writes.push({ item, placement });
+  // Only an item that could still be a root map's direct value: anything
+  // reached through a nesting hop (an element's attributes) never is.
+  else if (
+    placement.root === undefined &&
+    placement.key === undefined &&
+    !isEditorContent(item.content)
+  )
+    changes.unresolvedValues += 1;
+}
+
+/** A plain JSON object: no other prototype (lib0 sets one for `__proto__`). */
+export function isPlainRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
+}
+
+/** The key's live value is one plain record in a `ContentAny` (or none). */
+function holdsPlainValue(map: Y.Map<unknown>, key: string): boolean {
+  const item = map._map.get(key);
+  if (!item || item.deleted) return true;
+  const { content } = item;
+  return (
+    content instanceof Y.ContentAny &&
+    content.arr.length === 1 &&
+    isPlainRecord(content.arr[0])
+  );
+}
+
+/** Origin of the server's sweep of values that aren't plain records. */
+export const COMMENT_VALUE_SWEEP_ORIGIN = "comments-value-sweep";
+
+/** Keys whose live value isn't a plain record (a type, text, binary, …). */
+export function findStrayValueKeys(map: Y.Map<unknown>): string[] {
+  return [...map._map.keys()].filter((key) => !holdsPlainValue(map, key));
+}
+
+/**
+ * The backstop behind the validator: deletes any key whose value stops
+ * being one plain record, in its own transaction. The validator refuses
+ * such writes at ingress; this catches content Yjs held pending and
+ * released into `comments` later, which no ingress check sees. Returns
+ * the unsubscribe.
+ */
+export function watchCommentValues(
+  map: Y.Map<unknown>,
+  onSwept: (keys: string[]) => void,
+): () => void {
+  const observer = (event: Y.YMapEvent<unknown>) => {
+    const stray = [...event.keysChanged].filter(
+      (key) => !holdsPlainValue(map, key),
+    );
+    if (stray.length === 0) return;
+    map.doc?.transact(() => {
+      for (const key of stray) map.delete(key);
+    }, COMMENT_VALUE_SWEEP_ORIGIN);
+    onSwept(stray);
+  };
+  map.observe(observer);
+  return () => map.unobserve(observer);
+}
+
+/** Live counts of a comments map, per thread too. */
+export type CommentTally = {
+  threads: number;
+  messages: number;
+  bytes: number;
+  perThread: Map<string, number>;
+};
+
+function addEntry(
+  tally: CommentTally,
+  key: string,
+  value: unknown,
+  sign: 1 | -1,
+) {
+  // A nested type stored before the validator holds a document reference:
+  // count its key only, never walk it.
+  tally.bytes +=
+    sign *
+    (value instanceof Y.AbstractType
+      ? entryBytes(key, null)
+      : entryBytes(key, value));
+  const parsed = parseKey(key);
+  if (parsed?.kind === "t") tally.threads += sign;
+  if (parsed?.kind === "m") {
+    tally.messages += sign;
+    const count = (tally.perThread.get(parsed.tid) ?? 0) + sign;
+    if (count > 0) tally.perThread.set(parsed.tid, count);
+    else tally.perThread.delete(parsed.tid);
+  }
+}
+
+/** Counts every live entry of `map`. O(keys): load time only. */
+export function tallyComments(map: Y.Map<unknown>): CommentTally {
+  const tally: CommentTally = {
+    threads: 0,
+    messages: 0,
+    bytes: 0,
+    perThread: new Map(),
+  };
+  map.forEach((value, key) => {
+    addEntry(tally, key, value, 1);
+  });
+  return tally;
+}
+
+/**
+ * Keeps `tally` equal to the map's live counts from its own change events
+ * (overwrites subtract the old value, so re-anchors never grow it).
+ * Returns the unsubscribe.
+ */
+export function trackComments(
+  map: Y.Map<unknown>,
+  tally: CommentTally,
+): () => void {
+  const observer = (event: Y.YMapEvent<unknown>) => {
+    for (const [key, change] of event.changes.keys) {
+      if (change.action !== "add") addEntry(tally, key, change.oldValue, -1);
+      if (change.action !== "delete") addEntry(tally, key, map.get(key), 1);
+    }
+  };
+  map.observe(observer);
+  return () => map.unobserve(observer);
+}
+
+/** Keys of anchors, status and messages whose thread head is gone. */
+export function findOrphanKeys(map: Y.Map<unknown>): string[] {
+  const orphans: string[] = [];
+  for (const key of map.keys()) {
+    const parsed = parseKey(key);
+    if (parsed && parsed.kind !== "t" && !map.has(`t:${parsed.tid}`))
+      orphans.push(key);
+  }
+  return orphans;
+}
+
+export type CommentVerdict =
+  | {
+      ok: true;
+      /** New live `t:` keys, for the per-connection rate (§7.4). */
+      newThreads: number;
+      /** New or edited live messages (not delete markers). */
+      newMessages: number;
+    }
+  | { ok: false; code: "schema_rejected"; reason: string }
+  /** Pending items that could be comment values: transient for an honest client. */
+  | { ok: false; code: "comments_unresolved"; reason: "unresolved" }
+  | {
+      ok: false;
+      code: "comments_full";
+      reason: "threads" | "messages" | "messagesPerThread" | "bytes";
+    };
+
+export type ValidateContext = {
+  /** The server's `comments` map, before the update. */
+  map: Y.Map<unknown>;
+  /** Its live counts (`tallyComments`, kept by `trackComments`). */
+  tally: CommentTally;
+  /** The update's delete set: values it deletes in the same update don't count. */
+  ds: UpdateDeleteSet;
+  mode: CommentsMode;
+  now: number;
+  limits?: CommentLimits;
+};
+
+/** The live value a key holds on the server (`undefined` when none). */
+function liveValue(map: Y.Map<unknown>, key: string): unknown {
+  const item = map._map.get(key);
+  if (!item || item.deleted || !(item.content instanceof Y.ContentAny))
+    return undefined;
+  return item.content.arr[0];
+}
+
+/** Own properties only: a value's prototype is never read. */
+const own = (value: unknown, key: string): unknown =>
+  isPlainRecord(value) && Object.hasOwn(value, key) ? value[key] : undefined;
+
+const authorId = (value: unknown) => own(own(value, "au"), "id");
+
+const isDeleteMarker = (value: unknown) => own(value, "del") === true;
+
+const UNRESOLVED: CommentVerdict = {
+  ok: false,
+  code: "comments_unresolved",
+  reason: "unresolved",
+};
+
+const refuse = (reason: string): CommentVerdict => ({
+  ok: false,
+  code: "schema_rejected",
+  reason,
+});
+
+/** Why `changes` must be refused, or what they add, for the rate limits. */
+export function validateCommentChanges(
+  changes: CommentChanges,
+  { map, tally, ds, mode, now, limits = SERVER_LIMITS }: ValidateContext,
+): CommentVerdict {
+  if (changes.unresolvedValues > 0) return UNRESOLVED;
+  // The value each key holds after the update (the largest, when one
+  // update writes a key twice), or null when the update leaves it deleted.
+  const after = new Map<string, unknown>();
+  for (const { item, placement } of changes.writes) {
+    if (!placement.top) return refuse("nested");
+    const { key } = placement;
+    if (key === undefined) return UNRESOLVED;
+    if (key === null) return refuse("map_shape");
+    const { content } = item;
+    if (content instanceof Y.ContentDeleted) {
+      if (!after.has(key)) after.set(key, null);
+      continue;
+    }
+    if (!(content instanceof Y.ContentAny) || content.arr.length !== 1)
+      return refuse("content_type");
+    const parsed = parseKey(key);
+    if (!parsed) return refuse("key");
+    const value = content.arr[0];
+    const reason = checkEntry(key, value, { limits, now });
+    if (reason) return refuse(reason);
+    const marker = parsed.kind === "m" && isDeleteMarker(value);
+    if (mode === "off" && !marker) return refuse("comments_off");
+    if (
+      mode === "readonly" &&
+      (parsed.kind === "t" || (parsed.kind === "m" && !marker))
+    )
+      return refuse("comments_readonly");
+    const previous = liveValue(map, key);
+    if (previous !== undefined) {
+      if (parsed.kind === "t") return refuse("head_overwrite");
+      if (
+        parsed.kind === "m" &&
+        (authorId(previous) !== authorId(value) ||
+          own(previous, "c") !== own(value, "c"))
+      )
+        return refuse("message_overwrite");
+    }
+    if (Y.isDeleted(ds, item.id)) {
+      if (!after.has(key)) after.set(key, null);
+      continue;
+    }
+    const kept = after.get(key);
+    if (kept == null || entryBytes(key, value) > entryBytes(key, kept))
+      after.set(key, value);
+  }
+  for (const key of changes.deletedKeys)
+    if (!after.has(key)) after.set(key, null);
+  return countVerdict(after, map, tally, limits);
+}
+
+/**
+ * Applies the update's net change per key to the live counts. A cap refuses
+ * only an update that grows threads, messages (in all or in one thread) or
+ * the bytes of heads and messages; anchors and status overwrites never do,
+ * so a re-anchor or a resolve always passes.
+ *
+ * `after`: per touched key, the value it holds after the update, or `null`
+ * when the update leaves it deleted (a map key shows its newest item, so a
+ * deleted newest item hides the key).
+ */
+function countVerdict(
+  after: Map<string, unknown>,
+  map: Y.Map<unknown>,
+  tally: CommentTally,
+  limits: CommentLimits,
+): CommentVerdict {
+  let threads = 0;
+  let messages = 0;
+  let bytes = 0;
+  let grown = 0;
+  let newThreads = 0;
+  let newMessages = 0;
+  const perThread = new Map<string, number>();
+  for (const [key, next] of after) {
+    const parsed = parseKey(key);
+    if (!parsed) continue;
+    const before = liveValue(map, key);
+    const wasLive = before !== undefined;
+    const nowLive = next !== null;
+    const delta = Number(nowLive) - Number(wasLive);
+    const change =
+      (nowLive ? entryBytes(key, next) : 0) -
+      (wasLive ? entryBytes(key, before) : 0);
+    bytes += change;
+    if (parsed.kind === "t") {
+      threads += delta;
+      if (delta > 0) newThreads += 1;
+    } else if (parsed.kind === "m") {
+      messages += delta;
+      if (delta !== 0)
+        perThread.set(parsed.tid, (perThread.get(parsed.tid) ?? 0) + delta);
+      if (nowLive && !isDeleteMarker(next)) newMessages += 1;
+    } else continue;
+    if (change > 0) grown += change;
+  }
+  const full = (
+    reason: "threads" | "messages" | "messagesPerThread" | "bytes",
+  ): CommentVerdict => ({ ok: false, code: "comments_full", reason });
+  if (threads > 0 && tally.threads + threads > limits.threads)
+    return full("threads");
+  if (messages > 0 && tally.messages + messages > limits.messages)
+    return full("messages");
+  for (const [tid, delta] of perThread)
+    if (
+      delta > 0 &&
+      (tally.perThread.get(tid) ?? 0) + delta > limits.messagesPerThread
+    )
+      return full("messagesPerThread");
+  if (grown > 0 && tally.bytes + bytes > limits.bytes) return full("bytes");
+  return { ok: true, newThreads, newMessages };
+}
+
+/**
+ * Collects the `comments` changes of an update with its own decode: for
+ * callers outside the Hocus guard (which collects them in its one pass).
+ */
+export function collectCommentChanges(
+  update: Uint8Array,
+  document: Y.Doc,
+): { changes: CommentChanges; ds: UpdateDeleteSet } {
+  const { structs, ds } = Y.decodeUpdate(update);
+  const items = structs.filter(
+    (struct): struct is Y.Item => struct instanceof Y.Item,
+  );
+  const rootOfType = createTypeRootLookup();
+  const placeOf = createRootResolver(items, document, rootOfType);
+  const changes = emptyCommentChanges();
+  for (const item of items) noteCommentItem(changes, item, placeOf(item));
+  forEachNewlyDeleted(ds, document, rootOfType, (item, root) => {
+    if (root === COMMENTS_ROOT && item.parentSub !== null)
+      changes.deletedKeys.push(item.parentSub);
+    return true;
+  });
+  return { changes, ds };
+}
+
+/**
+ * Validates `update` against `document` (not applied). Counts the map from
+ * scratch, so it is O(keys): for tests and imports, not per live update.
+ */
+export function checkCommentUpdate(
+  update: Uint8Array,
+  document: Y.Doc,
+  options: { mode?: CommentsMode; now: number; limits?: CommentLimits },
+): CommentVerdict {
+  let collected: ReturnType<typeof collectCommentChanges>;
+  try {
+    collected = collectCommentChanges(update, document);
+  } catch {
+    return refuse("malformed");
+  }
+  const map = document.getMap<unknown>(COMMENTS_ROOT);
+  return validateCommentChanges(collected.changes, {
+    map,
+    tally: tallyComments(map),
+    ds: collected.ds,
+    mode: options.mode ?? "on",
+    now: options.now,
+    limits: options.limits,
+  });
+}

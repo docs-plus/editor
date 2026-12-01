@@ -5,17 +5,16 @@
  */
 import { describe, expect, it } from "bun:test";
 
-import {
-  SHARE_REPORT_REASONS,
-  shareReportHref,
-} from "@/components/share/share-report";
+import { shareReportHref } from "@/components/share/share-report";
 import {
   SHARE_ENDED_COPY,
+  SHARE_PAUSED_COPY,
   SHARE_REFUSED_COPY,
   shareStatusCopy,
 } from "@/components/share/share-view";
 import { isAnalyticsExcludedPath } from "@/lib/analytics-config";
 import { SHARE_END_REASONS } from "@/lib/sharing/share-reasons";
+import { SHARE_REPORT_REASONS } from "@/lib/sharing/share-report-reasons";
 
 const ID = "7f3a2c1e-9b4d-4e8f-a1b2-c3d4e5f6a7b8";
 
@@ -29,13 +28,14 @@ describe("analytics on /s/", () => {
   });
 });
 
-describe("Report link", () => {
+describe("Report email fallback", () => {
   it("emails the operator the share id and the reasons, never a secret", () => {
     const href = shareReportHref(ID, "abuse@example.test");
     expect(href.startsWith("mailto:abuse@example.test?")).toBe(true);
     const body = decodeURIComponent(href.split("body=")[1]);
     expect(body).toContain(ID);
-    for (const reason of SHARE_REPORT_REASONS) expect(body).toContain(reason);
+    for (const reason of SHARE_REPORT_REASONS)
+      expect(body).toContain(reason.label);
     expect(href).not.toContain("#");
   });
 
@@ -80,5 +80,14 @@ describe("share status copy", () => {
     expect(shareStatusCopy({ kind: "refused", reason: "new" }, "edit")).toBe(
       SHARE_REFUSED_COPY.other,
     );
+  });
+
+  it("says syncing is paused after a comment refusal's retries", () => {
+    expect(
+      shareStatusCopy(
+        { kind: "paused", reason: "comments_unresolved" },
+        "edit",
+      ),
+    ).toBe(SHARE_PAUSED_COPY);
   });
 });

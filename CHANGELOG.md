@@ -9,6 +9,119 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Comments P4.2f-2: server comments validator (dark)
+
+#### Added
+
+- **Comments validator** (comments design §7.3, `lib/comments/validate.ts`,
+  shared with the agreement tests): every struct a share's update adds to
+  the `comments` root must be one plain value under a model key (read
+  from the origin chain for an overwrite) that passes the per-entry
+  check, as a plain record with its own fields only (a `__proto__`
+  value is refused); heads are immutable and a message overwrite keeps its
+  author and time. Refusals close with `schema_rejected` (4422), never
+  repair, and log `ws_comment_rejected` without content.
+- **Pending values fail closed:** in a share, an update is refused with
+  `comments_unresolved` (4425), in every mode, when it holds an overwrite
+  (it encodes only an origin) whose origin is in neither the update nor
+  the server's document, unless its content is the editor's own (text,
+  marks, elements, deletions). Yjs would hold such an item pending and
+  integrate it over the origin's key unchecked once the origin arrived.
+  Anything inside a type passes: element attributes, set on a new element
+  or on one the server lacks.
+  - **When an honest client hits it:** only when it overwrites a value the
+    server hasn't received yet, before the update carrying that value
+    lands. That means editing a comment made offline, or changing an
+    attribute (heading level, alignment, `dir`, a task's check) of an
+    element the server doesn't have yet, typically just after a resume or
+    a dropped update. A real-Hocus test measures one refusal per such
+    edit, and one more for an edit made while it waits; the next sync
+    step 2 carries both, so it recovers.
+  - **Backstop:** any `comments` value that isn't one plain record is
+    deleted, at load and whenever one lands (`comments_values_swept`).
+- **Clients treat `comments_unresolved` and `comment_rate` as transient:**
+  desktop pauses as `comments_retry` and the web `/s/` view as
+  `retrying`, retrying 2 s doubling to 30 s at most five times (counted
+  across syncs, cleared after a stable stretch), then wait for Retry.
+- **Cost** (unit benchmark, each frame checked then applied, as Hocus
+  does): in a share with 300 threads, about 4–5 µs per keystroke and
+  7–9 µs per reply through the whole guard.
+- **Caps** on net live keys after the update (320 threads, 120 messages
+  per thread, 3,200 messages, 384 KiB), from per-document counters kept
+  by the map's own change events; over a cap closes with
+  `comments_full` (4409). Deletes, re-anchors and resolves never hit a cap.
+- **Rates** per connection on live updates: `HOCUS_COMMENT_THREADS_PER_MINUTE`
+  (10) and `HOCUS_COMMENT_MESSAGES_PER_MINUTE` (40), closing with
+  `comment_rate` (4429) and logging `ws_comment_rate`. A connection's first
+  sync step 2 (its offline work) is exempt.
+- **Load-time orphan cleanup:** anchors, status and messages whose head
+  is gone are deleted when Hocus loads a share (`comments_orphans_removed`).
+- **`HOCUS_COMMENTS`** (`on`, `readonly`, `off`; default `off`), reported
+  in `/api/info.features.comments`.
+- **`share-admin comments <share-id> [--json]`**: threads with authors,
+  times and the first 80 characters of each message, terminal-safe.
+
+### Comments P4.2f-1: root allowlist per document kind (log only)
+
+#### Added
+
+- **Root allowlist** (comments design §7.1–§7.2): Hocus checks every update
+  against the roots its document kind writes (tab lists `tabs` and `meta`;
+  sandbox documents and the Playground `default`; shares `default` and
+  `comments`), for inserted items (nested ones too, through the update or
+  the server's copy) and for items its delete set newly deletes. It runs in
+  the same decode as the schema-name check; a unit benchmark measures about
+  1–2 µs per keystroke update on a 2,000-block document.
+- **`HOCUS_ROOT_ALLOWLIST`** (`log` by default): `log` applies such updates
+  and logs `ws_root_rejected` (`enforced: false`) once per document per
+  minute; `on` refuses them with `schema_rejected` (4422); `off` skips the
+  check. Stored documents keep stray roots; only new writes are refused.
+- **`scripts/audit-doc-roots.ts`**: a read-only audit of the roots stored
+  documents hold, per kind, listing the documents outside the allowlist
+  (exit 2) or confirming none are (exit 0). It takes the path of a copy
+  (required: it never falls back to `DB_PATH`), opens it read-only and
+  `immutable`, never writes, and refuses a file whose `-wal` holds
+  unmerged pages.
+
+#### Deploy
+
+- Nothing changes on deploy: the allowlist only logs. Operator: run
+  `bun scripts/audit-doc-roots.ts` against a copy of the production DB
+  before enabling (`sqlite3 db.sqlite ".backup /tmp/audit.sqlite"`, then
+  `bun scripts/audit-doc-roots.ts /tmp/audit.sqlite`). If it exits 0 and
+  no `ws_root_rejected` line from an ordinary client shows up in the logs,
+  set `HOCUS_ROOT_ALLOWLIST: "on"` for `editor-hocus` in
+  `ecosystem.config.cjs` and restart with `--update-env`.
+
+### Sharing P4.2e: abuse reports, `share-admin`, alerts (dark)
+
+#### Added
+
+- **Report endpoint** `POST /api/shares/:id/report` on the Hocus server
+  (only with `HOCUS_SHARES` on): JSON `{reason, contact?, thread_id?}`,
+  reasons `illegal`, `spam`, `image`, `other`. Stores no IP address,
+  token or free text; the optional contact is cleared after
+  `SHARE_REPORT_CONTACT_DAYS` (90). Limited per address
+  (`SHARE_REPORT_RATE_LIMIT`, 5/h), across the server
+  (`SHARE_REPORT_GLOBAL_LIMIT`, 100/h) and per share
+  (`SHARE_REPORTS_PER_SHARE`, 20 open). Every well-formed report answers
+  the same `202`, so it reveals nothing about a share.
+- **The `/s/` Report button** opens a small form (reason, optional email)
+  that posts to the endpoint, loaded only when clicked; if the server
+  can't take it, it offers the old email link.
+- **`bun scripts/share-admin.ts`**: `list-reports`, `inspect`, `export`,
+  `end --reason removed [--preserve]`, `restore` (only a preserved
+  takedown) and `dismiss`. Hocus closes the connections of a share ended
+  from the tool within `SHARE_ENDED_POLL_SECONDS` (10).
+- **Hourly alerts** for shares created, failed share tokens, Throttle bans
+  and reports, with `SHARE_ALERT_*` thresholds, as one log line and
+  optionally a JSON POST to `SHARE_ALERT_WEBHOOK_URL`.
+- [Share takedown runbook](docs/operations/share-takedown-runbook.md).
+
+#### Deploy
+
+None while `HOCUS_SHARES` is off (production). The `share_reports` table
+is created only when sharing is on.
 ### Comments on phones and tablets (M26)
 
 #### Added

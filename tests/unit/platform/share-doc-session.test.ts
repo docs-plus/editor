@@ -9,6 +9,7 @@ import { EventEmitter } from "node:events";
 
 import {
   CLIENT_OUTDATED_REASON,
+  COMMENT_RETRY_TRIES,
   createShareSession,
   DOCUMENT_TOO_LARGE_REASON,
   RETRY_MAX_MS,
@@ -247,5 +248,68 @@ describe("closes the server would repeat (no reconnect loop)", () => {
     const sandbox = await import("@/lib/collab-session");
     expect(DOCUMENT_TOO_LARGE_REASON).toBe(sandbox.DOCUMENT_TOO_LARGE_REASON);
     expect(SCHEMA_REJECTED_REASON).toBe(sandbox.SCHEMA_REJECTED_REASON);
+  });
+});
+
+describe("comment refusals are transient (comments design §7.3–§7.4)", () => {
+  type Timer = { run: () => void; ms: number };
+  /** Closes with `reason`; returns the timer that close scheduled, if any. */
+  const closeWith = (events: EventEmitter, timers: Timer[], reason: string) => {
+    const before = timers.length;
+    events.emit("close", { event: { reason } });
+    return timers.length > before ? timers[before] : undefined;
+  };
+  const dials = (calls: string[]) =>
+    calls.filter((call) => call.startsWith("connect")).length;
+
+  it.each(["comments_unresolved", "comment_rate"])(
+    "%s retries 2 s doubling to 30 s, five times across syncs, then pauses",
+    (reason) => {
+      const { share, events, calls, timers } = setup();
+      const delays: number[] = [];
+      for (let tries = 1; tries <= COMMENT_RETRY_TRIES; tries++) {
+        events.emit("synced", {});
+        const timer = closeWith(events, timers, reason);
+        expect(share.getConnection()).toMatchObject({
+          kind: "retrying",
+          reason,
+        });
+        delays.push(timer?.ms ?? -1);
+        timer?.run();
+      }
+      expect(delays).toEqual([2000, 4000, 8000, 16000, RETRY_MAX_MS]);
+      const before = dials(calls);
+      events.emit("synced", {});
+      // Paused: no timer, no dial of its own.
+      expect(closeWith(events, timers, reason)).toBeUndefined();
+      expect(share.getConnection()).toEqual({ kind: "paused", reason });
+      expect(dials(calls)).toBe(before);
+      share.retry();
+      expect(share.getConnection()).toEqual({ kind: "connecting" });
+      timers.at(-1)?.run();
+      expect(dials(calls)).toBe(before + 1);
+      // Retry starts the count over.
+      expect(closeWith(events, timers, reason)?.ms).toBe(2000);
+    },
+  );
+
+  it("a stable stretch clears the count", () => {
+    const { share, events, timers } = setup();
+    events.emit("synced", {});
+    closeWith(events, timers, "comments_unresolved")?.run();
+    events.emit("synced", {});
+    timers.at(-1)?.run(); // the stable stretch
+    closeWith(events, timers, "comments_unresolved");
+    expect(share.getConnection()).toMatchObject({
+      kind: "retrying",
+      retryInMs: 2000,
+    });
+  });
+
+  it("retry does nothing unless paused", () => {
+    const { share, calls } = setup();
+    const before = calls.length;
+    share.retry();
+    expect(calls).toHaveLength(before);
   });
 });

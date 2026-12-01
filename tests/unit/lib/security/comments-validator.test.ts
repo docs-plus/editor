@@ -1,0 +1,1174 @@
+/**
+ * The server comments validator's refusal matrix (comments design §7.3,
+ * §7.4, §7.7, §10, P4.2f-2): `lib/comments/validate.ts` on bare updates,
+ * and the Hocus document guard around it (caps, rates, modes, orphans).
+ */
+import { describe, expect, it, spyOn } from "bun:test";
+
+import * as encoding from "lib0/encoding";
+import * as Y from "yjs";
+
+import { checkEntry } from "@/lib/comments/entry-check";
+import { SERVER_LIMITS } from "@/lib/comments/limits";
+import { readThreads } from "@/lib/comments/threads";
+import {
+  COMMENT_VALUE_SWEEP_ORIGIN,
+  type CommentsMode,
+  checkCommentUpdate,
+  findOrphanKeys,
+  findStrayValueKeys,
+  parseCommentsMode,
+  tallyComments,
+  trackComments,
+  watchCommentValues,
+} from "@/lib/comments/validate";
+import {
+  COMMENT_RATE,
+  COMMENTS_FULL,
+  DocumentGuard,
+  SCHEMA_REJECTED,
+} from "@/lib/security/hocus-document-guard";
+import { budget } from "@/tests/helpers/time-budget";
+
+const NOW = Date.UTC(2026, 11, 1);
+const SHARE = "share:0b0e0f6a-8c1d-4e2f-9a3b-4c5d6e7f8a9b";
+const T1 = "T".repeat(21) + "1";
+const T2 = "T".repeat(21) + "2";
+const M1 = "M".repeat(21) + "1";
+const ALICE = { id: "A".repeat(22), n: "Alice", k: "#64B5F6" };
+const BOB = { id: "B".repeat(22), n: "Bob", k: "#64B5F6" };
+
+const head = (extra: Record<string, unknown> = {}) => ({
+  v: 1,
+  q: "quoted text",
+  c: NOW,
+  au: ALICE,
+  ...extra,
+});
+const message = (extra: Record<string, unknown> = {}) => ({
+  au: ALICE,
+  b: "Hello",
+  c: NOW,
+  ...extra,
+});
+
+/** A server copy with some text, and a client synced to it. */
+function pair(seed?: (doc: Y.Doc) => void) {
+  const server = new Y.Doc();
+  const paragraph = new Y.XmlElement("paragraph");
+  paragraph.insert(0, [new Y.XmlText("some text to quote")]);
+  server.getXmlFragment("default").insert(0, [paragraph]);
+  seed?.(server);
+  const client = new Y.Doc();
+  Y.applyUpdate(client, Y.encodeStateAsUpdate(server));
+  return { server, client };
+}
+
+const textOf = (doc: Y.Doc) =>
+  (doc.getXmlFragment("default").get(0) as Y.XmlElement).get(0) as Y.XmlText;
+
+function anchors(doc: Y.Doc) {
+  const text = textOf(doc);
+  const at = (index: number) =>
+    Y.encodeRelativePosition(
+      Y.createRelativePositionFromTypeIndex(text, index),
+    );
+  return { s: at(0), e: at(4) };
+}
+
+function updateOf(doc: Y.Doc, change: () => void): Uint8Array {
+  const updates: Uint8Array[] = [];
+  const listen = (update: Uint8Array) => updates.push(update);
+  doc.on("update", listen);
+  try {
+    doc.transact(change);
+  } finally {
+    doc.off("update", listen);
+  }
+  return Y.mergeUpdates(updates);
+}
+
+const comments = (doc: Y.Doc) => doc.getMap<unknown>("comments");
+
+/** A full thread: head, anchors and its opening message. */
+function writeThread(doc: Y.Doc, tid = T1, author = ALICE) {
+  const map = comments(doc);
+  map.set(`t:${tid}`, head({ au: author }));
+  map.set(`a:${tid}`, anchors(doc));
+  map.set(`m:${tid}:${tid}`, message({ au: author }));
+}
+
+const verdict = (
+  update: Uint8Array,
+  server: Y.Doc,
+  mode: CommentsMode = "on",
+  limits = SERVER_LIMITS,
+) => {
+  const result = checkCommentUpdate(update, server, { now: NOW, mode, limits });
+  return result.ok ? "ok" : `${result.code}:${result.reason}`;
+};
+
+describe("comments validator: refusal matrix (§7.3)", () => {
+  it("accepts a valid thread, reply, resolve, re-anchor and delete", () => {
+    const { server, client } = pair();
+    const steps = [
+      () => writeThread(client),
+      () => comments(client).set(`m:${T1}:${M1}`, message({ au: BOB })),
+      () => comments(client).set(`s:${T1}`, { r: true, at: NOW, by: BOB }),
+      () => comments(client).set(`a:${T1}`, anchors(client)),
+      () =>
+        comments(client).set(
+          `m:${T1}:${M1}`,
+          message({ au: BOB, b: "Edited", ed: NOW }),
+        ),
+      () =>
+        comments(client).set(`m:${T1}:${M1}`, { au: BOB, c: NOW, del: true }),
+      () => {
+        for (const key of [...comments(client).keys()])
+          comments(client).delete(key);
+      },
+    ];
+    for (const step of steps) {
+      const update = updateOf(client, step);
+      expect(verdict(update, server)).toBe("ok");
+      Y.applyUpdate(server, update);
+    }
+    expect(comments(server).size).toBe(0);
+  });
+
+  const refusals: [string, (doc: Y.Doc) => void, string][] = [
+    [
+      "a nested Y type",
+      (doc) => comments(doc).set(`t:${T1}`, new Y.Map()),
+      "schema_rejected:content_type",
+    ],
+    [
+      "binary content",
+      (doc) => comments(doc).set(`t:${T1}`, new Uint8Array([1, 2])),
+      "schema_rejected:content_type",
+    ],
+    [
+      "a bad key",
+      (doc) => comments(doc).set("t:short", head()),
+      "schema_rejected:key",
+    ],
+    [
+      "an unknown field",
+      (doc) => comments(doc).set(`t:${T1}`, head({ x: 1 })),
+      "schema_rejected:shape",
+    ],
+    [
+      "a future head version",
+      (doc) => comments(doc).set(`t:${T1}`, head({ v: 2 })),
+      "schema_rejected:version",
+    ],
+    [
+      "an oversized body",
+      (doc) =>
+        comments(doc).set(`m:${T1}:${T1}`, message({ b: "x".repeat(2001) })),
+      "schema_rejected:body",
+    ],
+    [
+      "an oversized quote",
+      (doc) => comments(doc).set(`t:${T1}`, head({ q: "q".repeat(301) })),
+      "schema_rejected:quote",
+    ],
+    [
+      "an oversized name",
+      (doc) =>
+        comments(doc).set(
+          `t:${T1}`,
+          head({ au: { ...ALICE, n: "n".repeat(41) } }),
+        ),
+      "schema_rejected:author",
+    ],
+    [
+      "an unknown colour",
+      (doc) =>
+        comments(doc).set(
+          `t:${T1}`,
+          head({ au: { ...ALICE, k: "red;background:url(x)" } }),
+        ),
+      "schema_rejected:author",
+    ],
+    [
+      "bidi characters",
+      (doc) => comments(doc).set(`m:${T1}:${T1}`, message({ b: "abc‮def" })),
+      "schema_rejected:body",
+    ],
+    [
+      "a name-based anchor",
+      (doc) => {
+        const named = Y.encodeRelativePosition(
+          Y.createRelativePositionFromTypeIndex(doc.getText("x"), 0),
+        );
+        comments(doc).set(`a:${T1}`, { s: named, e: named });
+      },
+      "schema_rejected:anchor",
+    ],
+    [
+      "an anchor over 64 bytes",
+      (doc) =>
+        comments(doc).set(`a:${T1}`, {
+          s: new Uint8Array(65),
+          e: new Uint8Array(65),
+        }),
+      "schema_rejected:anchor",
+    ],
+    [
+      "a time from the future",
+      (doc) =>
+        comments(doc).set(`t:${T1}`, head({ c: NOW + 25 * 3600 * 1000 })),
+      "schema_rejected:time",
+    ],
+    [
+      "an ancient time",
+      (doc) => comments(doc).set(`t:${T1}`, head({ c: Date.UTC(2025, 0, 1) })),
+      "schema_rejected:time",
+    ],
+  ];
+
+  for (const [what, write, expected] of refusals)
+    it(`refuses ${what}`, () => {
+      const { server, client } = pair();
+      expect(
+        verdict(
+          updateOf(client, () => write(client)),
+          server,
+        ),
+      ).toBe(expected);
+    });
+
+  it("refuses a string or a format in the comments root", () => {
+    const doc = new Y.Doc();
+    const update = updateOf(doc, () => doc.getText("comments").insert(0, "x"));
+    // A text root encodes no key: an array-style insert.
+    expect(verdict(update, new Y.Doc())).toBe("schema_rejected:map_shape");
+  });
+
+  it("refuses an array-style insert into the map root", () => {
+    const doc = new Y.Doc();
+    const update = updateOf(doc, () => doc.getArray("comments").push([head()]));
+    expect(verdict(update, new Y.Doc())).toBe("schema_rejected:map_shape");
+  });
+
+  it("refuses writes into a nested type already stored", () => {
+    const { server, client } = pair((doc) =>
+      comments(doc).set("legacy", new Y.Map()),
+    );
+    const nested = comments(client).get("legacy") as Y.Map<unknown>;
+    const update = updateOf(client, () => nested.set("k", 1));
+    expect(verdict(update, server)).toBe("schema_rejected:nested");
+  });
+
+  it("refuses overwriting a head, on the server or in the update", () => {
+    const { server, client } = pair();
+    const created = updateOf(client, () => writeThread(client));
+    Y.applyUpdate(server, created);
+    const overwrite = updateOf(client, () =>
+      comments(client).set(`t:${T1}`, head({ q: "changed" })),
+    );
+    expect(verdict(overwrite, server)).toBe("schema_rejected:head_overwrite");
+  });
+
+  it("reads an overwrite's key from the origin chain on the server", () => {
+    const { server, client } = pair();
+    Y.applyUpdate(
+      server,
+      updateOf(client, () => writeThread(client)),
+    );
+    // Overwrites encode an origin, not a key: the key must come from the
+    // server's item, so a forged body can't pass as another key.
+    const forged = updateOf(client, () =>
+      comments(client).set(`m:${T1}:${T1}`, message({ au: BOB })),
+    );
+    const { structs } = Y.decodeUpdate(forged);
+    expect((structs[0] as Y.Item).parentSub).toBeNull();
+    expect(verdict(forged, server)).toBe("schema_rejected:message_overwrite");
+    const synced = new Y.Doc();
+    Y.applyUpdate(synced, Y.encodeStateAsUpdate(server));
+    const time = updateOf(synced, () =>
+      comments(synced).set(`m:${T1}:${T1}`, message({ c: NOW - 1 })),
+    );
+    expect(verdict(time, server)).toBe("schema_rejected:message_overwrite");
+  });
+
+  it("checks the value an overwrite writes under the origin's key", () => {
+    const { server, client } = pair();
+    Y.applyUpdate(
+      server,
+      updateOf(client, () => writeThread(client)),
+    );
+    // A head's shape under an anchor key: refused by the key's type.
+    const update = updateOf(client, () =>
+      comments(client).set(`a:${T1}`, head()),
+    );
+    expect(verdict(update, server)).toBe("schema_rejected:shape");
+  });
+
+  it("fails closed on comment values whose key isn't known yet", () => {
+    const offline = new Y.Doc();
+    comments(offline).set(`s:${T1}`, { r: true, at: NOW, by: ALICE });
+    const pending = updateOf(offline, () =>
+      comments(offline).set(`s:${T1}`, { r: false, at: NOW, by: ALICE }),
+    );
+    expect(verdict(pending, new Y.Doc())).toBe(
+      "comments_unresolved:unresolved",
+    );
+  });
+
+  it("never counts a delete toward a cap", () => {
+    const limits = { ...SERVER_LIMITS, threads: 1 };
+    const { server, client } = pair();
+    Y.applyUpdate(
+      server,
+      updateOf(client, () => writeThread(client, T1)),
+    );
+    Y.applyUpdate(
+      server,
+      Y.encodeStateAsUpdate(
+        (() => {
+          const other = new Y.Doc();
+          Y.applyUpdate(other, Y.encodeStateAsUpdate(server));
+          writeThread(other, T2, BOB);
+          return other;
+        })(),
+      ),
+    );
+    Y.applyUpdate(client, Y.encodeStateAsUpdate(server));
+    expect(tallyComments(comments(server)).threads).toBe(2);
+    const removal = updateOf(client, () => comments(client).delete(`t:${T2}`));
+    expect(verdict(removal, server, "on", limits)).toBe("ok");
+  });
+});
+
+describe("comments validator: caps (§7.3)", () => {
+  it("refuses the thread past the cap with comments_full", () => {
+    const limits = { ...SERVER_LIMITS, threads: 1 };
+    const { server, client } = pair();
+    Y.applyUpdate(
+      server,
+      updateOf(client, () => writeThread(client, T1)),
+    );
+    const second = updateOf(client, () => writeThread(client, T2));
+    expect(verdict(second, server, "on", limits)).toBe("comments_full:threads");
+  });
+
+  it("counts net live keys: create-and-delete in one update passes", () => {
+    const limits = { ...SERVER_LIMITS, threads: 1 };
+    const { server, client } = pair();
+    Y.applyUpdate(
+      server,
+      updateOf(client, () => writeThread(client, T1)),
+    );
+    const swap = updateOf(client, () => {
+      for (const key of [...comments(client).keys()])
+        comments(client).delete(key);
+      writeThread(client, T2);
+    });
+    expect(verdict(swap, server, "on", limits)).toBe("ok");
+  });
+
+  it("caps messages per thread and per document", () => {
+    const { server, client } = pair();
+    Y.applyUpdate(
+      server,
+      updateOf(client, () => writeThread(client)),
+    );
+    const reply = updateOf(client, () =>
+      comments(client).set(`m:${T1}:${M1}`, message()),
+    );
+    expect(
+      verdict(reply, server, "on", { ...SERVER_LIMITS, messagesPerThread: 1 }),
+    ).toBe("comments_full:messagesPerThread");
+    expect(
+      verdict(reply, server, "on", { ...SERVER_LIMITS, messages: 1 }),
+    ).toBe("comments_full:messages");
+  });
+
+  it("caps bytes, but never refuses a re-anchor or a resolve", () => {
+    const { server, client } = pair();
+    Y.applyUpdate(
+      server,
+      updateOf(client, () => writeThread(client)),
+    );
+    const bytes = tallyComments(comments(server)).bytes;
+    const limits = { ...SERVER_LIMITS, bytes };
+    const reply = updateOf(client, () =>
+      comments(client).set(`m:${T1}:${M1}`, message()),
+    );
+    expect(verdict(reply, server, "on", limits)).toBe("comments_full:bytes");
+    const { s, e } = anchors(client);
+    const reanchor = updateOf(client, () =>
+      comments(client).set(`a:${T1}`, { s, e, ps: s, pe: e }),
+    );
+    expect(verdict(reanchor, server, "on", limits)).toBe("ok");
+    const resolve = updateOf(client, () =>
+      comments(client).set(`s:${T1}`, { r: true, at: NOW, by: ALICE }),
+    );
+    expect(verdict(resolve, server, "on", limits)).toBe("ok");
+  });
+});
+
+describe("comments validator: HOCUS_COMMENTS modes (§7.7)", () => {
+  it("parses the mode, defaulting to off", () => {
+    expect(parseCommentsMode(undefined)).toBe("off");
+    expect(parseCommentsMode("bogus")).toBe("off");
+    expect(parseCommentsMode(" ON ")).toBe("on");
+    expect(parseCommentsMode("readonly")).toBe("readonly");
+  });
+
+  function stored() {
+    const { server, client } = pair();
+    Y.applyUpdate(
+      server,
+      updateOf(client, () => writeThread(client)),
+    );
+    return { server, client };
+  }
+
+  it("readonly refuses new threads, messages and edits; passes the rest", () => {
+    const { server } = stored();
+    const cases: [(doc: Y.Doc) => void, string][] = [
+      [(doc) => writeThread(doc, T2), "schema_rejected:comments_readonly"],
+      [
+        (doc) => comments(doc).set(`m:${T1}:${M1}`, message()),
+        "schema_rejected:comments_readonly",
+      ],
+      [
+        (doc) =>
+          comments(doc).set(`m:${T1}:${T1}`, message({ b: "x", ed: NOW })),
+        "schema_rejected:comments_readonly",
+      ],
+      [
+        (doc) => comments(doc).set(`s:${T1}`, { r: true, at: NOW, by: ALICE }),
+        "ok",
+      ],
+      [(doc) => comments(doc).set(`a:${T1}`, anchors(doc)), "ok"],
+      [
+        (doc) =>
+          comments(doc).set(`m:${T1}:${T1}`, { au: ALICE, c: NOW, del: true }),
+        "ok",
+      ],
+      [(doc) => comments(doc).delete(`t:${T1}`), "ok"],
+    ];
+    for (const [change, expected] of cases) {
+      // Each case on a fresh client, against the unchanged server.
+      const fresh = new Y.Doc();
+      Y.applyUpdate(fresh, Y.encodeStateAsUpdate(server));
+      expect(
+        verdict(
+          updateOf(fresh, () => change(fresh)),
+          server,
+          "readonly",
+        ),
+      ).toBe(expected);
+    }
+  });
+
+  it("off refuses every write except deletes", () => {
+    const { server, client } = stored();
+    const map = comments(client);
+    expect(
+      verdict(
+        updateOf(client, () =>
+          map.set(`s:${T1}`, { r: true, at: NOW, by: ALICE }),
+        ),
+        server,
+        "off",
+      ),
+    ).toBe("schema_rejected:comments_off");
+    expect(
+      verdict(
+        updateOf(client, () =>
+          map.set(`m:${T1}:${T1}`, { au: ALICE, c: NOW, del: true }),
+        ),
+        server,
+        "off",
+      ),
+    ).toBe("ok");
+    expect(
+      verdict(
+        updateOf(client, () => map.delete(`t:${T1}`)),
+        server,
+        "off",
+      ),
+    ).toBe("ok");
+  });
+});
+
+describe("comment counts and orphans", () => {
+  it("tracks live counts through adds, overwrites and deletes", () => {
+    const doc = pair().server;
+    const map = comments(doc);
+    const tally = tallyComments(map);
+    const stop = trackComments(map, tally);
+    writeThread(doc);
+    map.set(`m:${T1}:${M1}`, message({ b: "A longer reply" }));
+    map.set(`m:${T1}:${M1}`, message({ b: "Short", ed: NOW }));
+    map.delete(`a:${T1}`);
+    expect(tally).toEqual(tallyComments(map));
+    expect(tally.messages).toBe(2);
+    expect(tally.perThread.get(T1)).toBe(2);
+    stop();
+    map.delete(`t:${T1}`);
+    expect(tally.threads).toBe(1);
+  });
+
+  it("finds anchors, status and messages without a head", () => {
+    const doc = pair().server;
+    writeThread(doc, T1);
+    comments(doc).set(`m:${T2}:${M1}`, message());
+    comments(doc).set(`s:${T2}`, { r: true, at: NOW, by: ALICE });
+    expect(findOrphanKeys(comments(doc)).sort()).toEqual([
+      `m:${T2}:${M1}`,
+      `s:${T2}`,
+    ]);
+  });
+});
+
+describe("DocumentGuard comments (§7.3, §7.4)", () => {
+  function frame(name: string, syncType: number, update: Uint8Array) {
+    const encoder = encoding.createEncoder();
+    encoding.writeVarString(encoder, name);
+    encoding.writeVarUint(encoder, 0);
+    encoding.writeVarUint(encoder, syncType);
+    encoding.writeVarUint8Array(encoder, update);
+    return encoding.toUint8Array(encoder);
+  }
+
+  async function setup(mode: CommentsMode, seed?: (doc: Y.Doc) => void) {
+    const clock = { now: NOW };
+    const guard = new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+      comments: mode,
+      commentRates: { threadsPerMinute: 2, messagesPerMinute: 3 },
+      now: () => clock.now,
+    });
+    const { server, client } = pair(seed);
+    await guard.afterLoadDocument({
+      document: server,
+      documentName: SHARE,
+    } as unknown as Parameters<DocumentGuard["afterLoadDocument"]>[0]);
+    const connection = {};
+    // A fresh client per frame: a refused update would leave a clock gap
+    // that holds the same client's later updates pending on the server.
+    const send = async (
+      change: (doc: Y.Doc) => void,
+      syncType = 2,
+      on: object = connection,
+    ) => {
+      const fresh = new Y.Doc();
+      Y.applyUpdate(fresh, Y.encodeStateAsUpdate(server));
+      const update = updateOf(fresh, () => change(fresh));
+      await guard.beforeHandleMessage({
+        documentName: SHARE,
+        update: frame(SHARE, syncType, update),
+        requestHeaders: new Headers(),
+        document: server,
+        connection: on,
+      } as unknown as Parameters<DocumentGuard["beforeHandleMessage"]>[0]);
+      Y.applyUpdate(server, update);
+    };
+    void client;
+    return { guard, server, send, clock };
+  }
+
+  async function quiet<T>(run: () => Promise<T>) {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const outcome = await run().then(
+        () => "passed" as const,
+        (error: unknown) => error,
+      );
+      return {
+        outcome,
+        events: warn.mock.calls.map((call) => JSON.parse(String(call[0]))),
+      };
+    } finally {
+      warn.mockRestore();
+    }
+  }
+
+  it("is off by default: refuses a new thread, logs no content", async () => {
+    const guard = new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+    });
+    const { server, client } = pair();
+    const update = updateOf(client, () => writeThread(client));
+    const result = await quiet(() =>
+      guard.beforeHandleMessage({
+        documentName: SHARE,
+        update: frame(SHARE, 2, update),
+        requestHeaders: new Headers(),
+        document: server,
+      } as unknown as Parameters<DocumentGuard["beforeHandleMessage"]>[0]),
+    );
+    expect(result.outcome).toEqual(SCHEMA_REJECTED);
+    expect(result.events).toEqual([
+      expect.objectContaining({
+        event: "ws_comment_rejected",
+        code: "schema_rejected",
+        reason: "comments_off",
+      }),
+    ]);
+    expect(JSON.stringify(result.events)).not.toContain("quoted text");
+  });
+
+  it("ignores updates that don't touch comments, in any mode", async () => {
+    const { send } = await setup("off");
+    const typed = await quiet(() => send((doc) => textOf(doc).insert(0, "x")));
+    expect(typed.outcome).toBe("passed");
+  });
+
+  it("refuses a cap with comments_full (4409) from live counts", async () => {
+    const { send } = await setup("on", (doc) => {
+      for (let index = 0; index < SERVER_LIMITS.threads; index++)
+        writeThread(doc, `${String(index).padStart(21, "0")}x`);
+    });
+    const result = await quiet(() => send((doc) => writeThread(doc, T1)));
+    expect(result.outcome).toEqual(COMMENTS_FULL);
+    expect(result.events[0]).toMatchObject({
+      event: "ws_comment_rejected",
+      code: "comments_full",
+      reason: "threads",
+    });
+  });
+
+  it("rates new threads and messages per connection, exempting the catch-up", async () => {
+    const { send, clock } = await setup("on");
+    const thread = (tid: string) => (doc: Y.Doc) => writeThread(doc, tid);
+    const tid = (n: number) => `${String(n).padStart(21, "0")}t`;
+    // The first step 2 carries offline work: capped, never rated.
+    await send((doc) => {
+      for (let n = 0; n < 5; n++) writeThread(doc, tid(n));
+    }, 1);
+    await send(thread(tid(10)));
+    await send(thread(tid(11)));
+    const over = await quiet(() => send(thread(tid(12))));
+    expect(over.outcome).toEqual(COMMENT_RATE);
+    expect(over.events[0]).toMatchObject({
+      event: "ws_comment_rate",
+      over: "threads",
+    });
+    // Another connection has its own window; a later step 2 counts.
+    expect((await quiet(() => send(thread(tid(13)), 2, {}))).outcome).toBe(
+      "passed",
+    );
+    const later = await quiet(() => send(thread(tid(14)), 1));
+    expect(later.outcome).toEqual(COMMENT_RATE);
+    clock.now += 60_000;
+    expect((await quiet(() => send(thread(tid(15))))).outcome).toBe("passed");
+    // Re-anchors are never rated.
+    for (let n = 0; n < 10; n++)
+      await send((doc) => comments(doc).set(`a:${tid(15)}`, anchors(doc)));
+  });
+
+  it("deletes orphaned keys at load, in one update", async () => {
+    const updates: Uint8Array[] = [];
+    const { server } = await setup("on", (doc) => {
+      writeThread(doc, T1);
+      comments(doc).set(`m:${T2}:${M1}`, message());
+      comments(doc).set(`a:${T2}`, anchors(doc));
+      doc.on("update", (update: Uint8Array) => updates.push(update));
+    });
+    expect([...comments(server).keys()].sort()).toEqual(
+      [`a:${T1}`, `m:${T1}:${T1}`, `t:${T1}`].sort(),
+    );
+    expect(updates).toHaveLength(1);
+  });
+});
+
+/**
+ * Review probe (P4.2f-2 blocker): an overwrite held pending (its origin
+ * not on the server yet) used to pass any content; once the origin arrived
+ * it integrated over the key unchecked.
+ */
+describe("pending and direct content of every type (§7.3)", () => {
+  /** An offline head (O) and an overwrite of it (P) sent first. */
+  function pendingOverwrite(make: (doc: Y.Doc) => void) {
+    const client = new Y.Doc();
+    comments(client).set(`t:${T1}`, head());
+    const sv = Y.encodeStateVector(client);
+    const origin = Y.encodeStateAsUpdate(client);
+    make(client);
+    return { origin, overwrite: Y.encodeStateAsUpdate(client, sv) };
+  }
+
+  const cases: [string, (doc: Y.Doc) => void][] = [
+    [
+      "a Y.Text",
+      (doc) => comments(doc).set(`t:${T1}`, new Y.Text("x".repeat(5000))),
+    ],
+    ["a Y.Map", (doc) => comments(doc).set(`t:${T1}`, new Y.Map())],
+    [
+      "a nested Y.Array with values",
+      (doc) => {
+        const list = new Y.Array<unknown>();
+        comments(doc).set(`t:${T1}`, list);
+        list.push([head(), head()]);
+      },
+    ],
+    ["binary", (doc) => comments(doc).set(`t:${T1}`, new Uint8Array(4096))],
+    ["a plain value", (doc) => comments(doc).set(`t:${T1}`, head({ q: "x" }))],
+  ];
+
+  for (const [what, make] of cases)
+    it(`refuses ${what} pending on an origin the server lacks, in every mode`, () => {
+      for (const mode of ["on", "readonly", "off"] as const) {
+        const server = new Y.Doc();
+        const { origin, overwrite } = pendingOverwrite(make);
+        expect(verdict(overwrite, server, mode)).toBe(
+          "comments_unresolved:unresolved",
+        );
+        // And the origin alone is still a valid head.
+        expect(verdict(origin, server, "on")).toBe("ok");
+      }
+    });
+
+  it("refuses a pending embed (never editor content)", () => {
+    const client = new Y.Doc();
+    client.getText("scratch").insert(0, "x");
+    const sv = Y.encodeStateVector(client);
+    client.getText("scratch").insertEmbed(1, { evil: true });
+    const update = Y.encodeStateAsUpdate(client, sv);
+    expect(verdict(update, new Y.Doc())).toBe("comments_unresolved:unresolved");
+  });
+
+  it("lets pending editor content through (the resume race)", () => {
+    const { server, client } = pair();
+    const offline = new Y.Doc();
+    Y.applyUpdate(offline, Y.encodeStateAsUpdate(client));
+    textOf(offline).insert(0, "offline ");
+    const sv = Y.encodeStateVector(offline);
+    textOf(offline).insert(8, "typed");
+    textOf(offline).format(0, 3, { bold: true });
+    offline
+      .getXmlFragment("default")
+      .insert(1, [new Y.XmlElement("paragraph")]);
+    const typed = Y.encodeStateAsUpdate(offline, sv);
+    expect(verdict(typed, server)).toBe("ok");
+  });
+
+  it("refuses the same content written directly", () => {
+    const direct: [string, (doc: Y.Doc) => void, string][] = [
+      [
+        "Y.Text",
+        (doc) => comments(doc).set(`t:${T1}`, new Y.Text("x")),
+        "content_type",
+      ],
+      [
+        "Y.Map",
+        (doc) => comments(doc).set(`t:${T1}`, new Y.Map()),
+        "content_type",
+      ],
+      [
+        "binary",
+        (doc) => comments(doc).set(`t:${T1}`, new Uint8Array(4)),
+        "content_type",
+      ],
+      [
+        "an embed in a text root",
+        (doc) => doc.getText("comments").insertEmbed(0, { evil: true }),
+        "map_shape",
+      ],
+    ];
+    for (const [, write, reason] of direct) {
+      const doc = new Y.Doc();
+      expect(
+        verdict(
+          updateOf(doc, () => write(doc)),
+          new Y.Doc(),
+        ),
+      ).toBe(`schema_rejected:${reason}`);
+    }
+  });
+});
+
+/** Review probe: lib0 decodes `__proto__` by assignment, setting the prototype. */
+describe("prototype keys (§7.3)", () => {
+  const T = `t:${T1}`;
+  const viaJson = (json: string) => {
+    const doc = new Y.Doc();
+    return updateOf(doc, () => comments(doc).set(T, JSON.parse(json)));
+  };
+
+  it("refuses a head whose fields come from __proto__", () => {
+    const inner = { ...head(), junk: "x".repeat(200_000) };
+    const update = viaJson(`{"__proto__":${JSON.stringify(inner)}}`);
+    expect(verdict(update, new Y.Doc())).toBe("schema_rejected:shape");
+  });
+
+  it("refuses __proto__ in a nested author", () => {
+    const update = viaJson(
+      JSON.stringify({ ...head(), au: "AU" }).replace(
+        '"AU"',
+        `{"__proto__":${JSON.stringify(ALICE)}}`,
+      ),
+    );
+    expect(verdict(update, new Y.Doc())).toBe("schema_rejected:author");
+  });
+
+  it("refuses constructor and prototype keys", () => {
+    // Yjs can't encode a value with its own `constructor` through map.set,
+    // but lib0 decodes one: checked at the per-entry level.
+    for (const key of ["constructor", "prototype"])
+      expect(
+        checkEntry(
+          `t:${T1}`,
+          { ...head(), [key]: 1 },
+          {
+            limits: SERVER_LIMITS,
+            now: NOW,
+          },
+        ),
+      ).toBe("shape");
+  });
+});
+
+describe("the value sweep backstop (§7.3)", () => {
+  /**
+   * A struct no API writes: text content (allowed pending, as the editor's
+   * own text is) whose origin is a comment value, so it would land under
+   * that key once its origin arrives.
+   */
+  function forgedTextOverwrite(origin: Y.Item, client: number): Uint8Array {
+    const item = new Y.Item(
+      Y.createID(client, origin.id.clock + 1),
+      null,
+      origin.lastId,
+      null,
+      null,
+      null,
+      null,
+      new Y.ContentString("not a record"),
+    );
+    const encoder = new Y.UpdateEncoderV1();
+    encoding.writeVarUint(encoder.restEncoder, 1);
+    encoding.writeVarUint(encoder.restEncoder, 1);
+    encoder.writeClient(client);
+    encoding.writeVarUint(encoder.restEncoder, item.id.clock);
+    item.write(encoder, 0);
+    encoding.writeVarUint(encoder.restEncoder, 0);
+    return encoder.toUint8Array();
+  }
+
+  it("deletes a value Yjs released from pending that isn't a record", async () => {
+    const guard = new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+      comments: "on",
+      now: () => NOW,
+    });
+    const { server } = pair();
+    await guard.afterLoadDocument({
+      document: server,
+      documentName: SHARE,
+    } as unknown as Parameters<DocumentGuard["afterLoadDocument"]>[0]);
+    const attacker = new Y.Doc();
+    Y.applyUpdate(attacker, Y.encodeStateAsUpdate(server));
+    const valid = updateOf(attacker, () => writeThread(attacker));
+    const headItem = comments(attacker)._map.get(`t:${T1}`) as Y.Item;
+    const forged = forgedTextOverwrite(headItem, attacker.clientID);
+    const send = (update: Uint8Array) => {
+      const encoder = encoding.createEncoder();
+      encoding.writeVarString(encoder, SHARE);
+      encoding.writeVarUint(encoder, 0);
+      encoding.writeVarUint(encoder, 2);
+      encoding.writeVarUint8Array(encoder, update);
+      return guard
+        .beforeHandleMessage({
+          documentName: SHARE,
+          update: encoding.toUint8Array(encoder),
+          requestHeaders: new Headers(),
+          document: server,
+        } as unknown as Parameters<DocumentGuard["beforeHandleMessage"]>[0])
+        .then(() => Y.applyUpdate(server, update));
+    };
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // The forged text passes as possible editor content and waits.
+      await send(forged);
+      expect(server.store.pendingStructs).not.toBeNull();
+      // Its origin arrives as a valid thread: Yjs releases the text over
+      // the head, and the sweep deletes it in the same turn.
+      await send(valid);
+      expect(comments(server).has(`t:${T1}`)).toBe(false);
+      expect(findStrayValueKeys(comments(server))).toEqual([]);
+      expect(() => readThreads(comments(server))).not.toThrow();
+      expect(
+        warn.mock.calls.map((call) => JSON.parse(String(call[0])).event),
+      ).toContain("comments_values_swept");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("sweeps stray values a stored share holds when it loads", async () => {
+    const guard = new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+      comments: "on",
+    });
+    const { server } = pair((doc) => {
+      writeThread(doc);
+      comments(doc).set(`t:${T2}`, new Y.Text("legacy"));
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await guard.afterLoadDocument({
+        document: server,
+        documentName: SHARE,
+      } as unknown as Parameters<DocumentGuard["afterLoadDocument"]>[0]);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(comments(server).has(`t:${T2}`)).toBe(false);
+    expect(comments(server).has(`t:${T1}`)).toBe(true);
+  });
+});
+
+describe("comments validator cost", () => {
+  it("costs microseconds per keystroke and per comment write in a share with 300 threads", async () => {
+    const guard = new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+      comments: "on",
+      now: () => NOW,
+    });
+    const { server, client } = pair((doc) => {
+      for (let n = 0; n < 300; n++)
+        writeThread(doc, `${String(n).padStart(21, "0")}b`);
+    });
+    await guard.afterLoadDocument({
+      document: server,
+      documentName: SHARE,
+    } as unknown as Parameters<DocumentGuard["afterLoadDocument"]>[0]);
+    const frameOf = (update: Uint8Array) => {
+      const encoder = encoding.createEncoder();
+      encoding.writeVarString(encoder, SHARE);
+      encoding.writeVarUint(encoder, 0);
+      encoding.writeVarUint(encoder, 2);
+      encoding.writeVarUint8Array(encoder, update);
+      return encoding.toUint8Array(encoder);
+    };
+    /** Checks then applies each update, as Hocus does; returns µs per check. */
+    const timeChecks = async (updates: Uint8Array[]) => {
+      let checking = 0;
+      for (const update of updates) {
+        const start = performance.now();
+        await guard.beforeHandleMessage({
+          documentName: SHARE,
+          update: frameOf(update),
+          requestHeaders: new Headers(),
+          document: server,
+        } as unknown as Parameters<DocumentGuard["beforeHandleMessage"]>[0]);
+        checking += performance.now() - start;
+        Y.applyUpdate(server, update);
+      }
+      return (checking / updates.length) * 1000;
+    };
+    const keystrokes = Array.from({ length: 500 }, () =>
+      updateOf(client, () => textOf(client).insert(textOf(client).length, "x")),
+    );
+    // Replies to the existing threads: validated, counted, never recounted.
+    const replies = Array.from({ length: 100 }, (_, n) =>
+      updateOf(client, () =>
+        comments(client).set(
+          `m:${String(n).padStart(21, "0")}b:${M1}`,
+          message({ b: `Reply ${n}` }),
+        ),
+      ),
+    );
+    const keystroke = await timeChecks(keystrokes);
+    const reply = await timeChecks(replies);
+    expect(tallyComments(comments(server)).messages).toBe(400);
+    console.info(
+      `[bench] share with 300 threads, checked then applied: ${keystroke.toFixed(1)} µs per keystroke, ${reply.toFixed(1)} µs per reply`,
+    );
+    expect(keystroke).toBeLessThan(budget(100));
+    expect(reply).toBeLessThan(budget(500));
+  });
+});
+
+/**
+ * Review probe (fp.test.ts): element attributes are `ContentAny` map
+ * entries of the element, so honest edits on elements the server doesn't
+ * have yet looked like pending comment values. Items reached through a
+ * nesting hop are never a root's direct value: they pass, in every mode.
+ */
+describe("honest editor edits on elements the server lacks (§7.3)", () => {
+  /** The server has a title; the client adds an offline block first. */
+  function offlineBlock() {
+    const { server, client } = pair();
+    const fragment = client.getXmlFragment("default");
+    const offline = new Y.XmlElement("paragraph");
+    offline.insert(0, [new Y.XmlText("offline")]);
+    fragment.insert(1, [offline]);
+    // Everything after this is sent before the block reaches the server.
+    const sv = Y.encodeStateVector(client);
+    const since = (change: () => void) => {
+      client.transact(change);
+      return Y.encodeStateAsUpdate(client, sv);
+    };
+    return { server, client, fragment, offline, since };
+  }
+  const element = (name: string, attrs: Record<string, unknown> = {}) => {
+    const node = new Y.XmlElement(name);
+    for (const [key, value] of Object.entries(attrs))
+      node.setAttribute(key, value as string);
+    return node;
+  };
+
+  const edits: [
+    string,
+    (fragment: Y.XmlFragment, offline: Y.XmlElement) => void,
+  ][] = [
+    [
+      "a new heading after it (level, id)",
+      (fragment) => {
+        const heading = element("heading", { level: 2, id: "h-1" });
+        heading.insert(0, [new Y.XmlText("Next")]);
+        fragment.insert(2, [heading]);
+      },
+    ],
+    [
+      "an ordered list with a start",
+      (fragment) => {
+        const item = element("listItem");
+        item.insert(0, [element("paragraph", { textAlign: "left" })]);
+        const list = element("orderedList", { start: 3 });
+        list.insert(0, [item]);
+        fragment.insert(2, [list]);
+      },
+    ],
+    [
+      "a task item with checked",
+      (fragment) => {
+        const task = element("taskItem", { checked: true });
+        task.insert(0, [element("paragraph")]);
+        const list = element("taskList");
+        list.insert(0, [task]);
+        fragment.insert(2, [list]);
+      },
+    ],
+    [
+      "a table with colspan",
+      (fragment) => {
+        const cell = element("tableCell", { colspan: 2, rowspan: 1 });
+        cell.insert(0, [element("paragraph")]);
+        const row = element("tableRow");
+        row.insert(0, [cell]);
+        const table = element("table");
+        table.insert(0, [row]);
+        fragment.insert(2, [table]);
+      },
+    ],
+    [
+      "an image with src",
+      (fragment) =>
+        fragment.insert(2, [
+          element("image", { src: "https://example.com/a.png" }),
+        ]),
+    ],
+    [
+      "dir set on the offline block itself",
+      (_fragment, offline) => offline.setAttribute("dir", "rtl"),
+    ],
+    [
+      "text, marks and a split in the offline block",
+      (_fragment, offline) => {
+        const text = offline.get(0) as Y.XmlText;
+        text.insert(7, " more");
+        text.format(0, 3, { bold: true });
+      },
+    ],
+  ];
+
+  for (const [what, edit] of edits)
+    it(`passes ${what}, even with comments off`, () => {
+      const { server, fragment, offline, since } = offlineBlock();
+      const update = since(() => edit(fragment, offline));
+      for (const mode of ["off", "readonly", "on"] as const)
+        expect(verdict(update, server, mode)).toBe("ok");
+    });
+
+  it("still refuses changing an attribute the server hasn't received yet", () => {
+    // An overwrite encodes only its origin: with that origin unknown, it
+    // could as well be a comment value. The client retries (2 s, 4 s, …)
+    // and its next sync step 2 carries both; see hocus-comments.test.ts.
+    const { server, client } = pair();
+    const heading = new Y.XmlElement("heading");
+    heading.setAttribute("level", 2 as unknown as string);
+    client.getXmlFragment("default").insert(1, [heading]);
+    const lost = Y.encodeStateVector(client);
+    heading.setAttribute("level", 3 as unknown as string);
+    const change = Y.encodeStateAsUpdate(client, lost);
+    expect(verdict(change, server, "off")).toBe(
+      "comments_unresolved:unresolved",
+    );
+  });
+});
+
+/** Review probe: the sweep never touches what an honest client writes. */
+describe("the value sweep leaves client-shaped values alone", () => {
+  it("keeps a head, anchors, status and a message", () => {
+    const { server, client } = pair();
+    const swept: string[][] = [];
+    const stop = watchCommentValues(comments(server), (keys) =>
+      swept.push(keys),
+    );
+    writeThread(client);
+    comments(client).set(`s:${T1}`, { r: true, at: NOW, by: ALICE });
+    comments(client).set(`m:${T1}:${M1}`, message());
+    Y.applyUpdate(server, Y.encodeStateAsUpdate(client));
+    stop();
+    expect(swept).toEqual([]);
+    expect(comments(server).size).toBe(5);
+  });
+
+  it("sweeps a pending text value released over a head, and the counts follow", () => {
+    const server = new Y.Doc();
+    const map = comments(server);
+    const tally = tallyComments(map);
+    const stopTally = trackComments(map, tally);
+    const swept: string[][] = [];
+    const stopSweep = watchCommentValues(map, (keys) => swept.push(keys));
+    const origins: unknown[] = [];
+    server.on("update", (_update: Uint8Array, origin: unknown) =>
+      origins.push(origin),
+    );
+    const client = new Y.Doc();
+    const clientMap = comments(client);
+    clientMap.set(`t:${T1}`, head());
+    const headUpdate = Y.encodeStateAsUpdate(client);
+    const sv = Y.encodeStateVector(client);
+    client.transact((transaction) => {
+      const left = clientMap._map.get(`t:${T1}`) as Y.Item;
+      new Y.Item(
+        Y.createID(client.clientID, Y.getState(client.store, client.clientID)),
+        left,
+        left.lastId,
+        null,
+        null,
+        clientMap as unknown as Y.AbstractType<unknown>,
+        `t:${T1}`,
+        new Y.ContentString("evil"),
+      ).integrate(transaction, 0);
+    });
+    const textUpdate = Y.encodeStateAsUpdate(client, sv);
+    // Text is the editor's own content: it may wait pending.
+    expect(verdict(textUpdate, server)).toBe("ok");
+    Y.applyUpdate(server, textUpdate);
+    expect(verdict(headUpdate, server)).toBe("ok");
+    Y.applyUpdate(server, headUpdate);
+    stopSweep();
+    stopTally();
+    expect(map.has(`t:${T1}`)).toBe(false);
+    expect(swept).toEqual([[`t:${T1}`]]);
+    expect(origins).toEqual([null, COMMENT_VALUE_SWEEP_ORIGIN]);
+    expect(tally).toMatchObject({ threads: 0, messages: 0, bytes: 0 });
+  });
+});

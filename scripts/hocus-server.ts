@@ -21,9 +21,14 @@ import {
   shouldDropOutdatedFrame,
 } from "../lib/security/client-schema-gate";
 import {
+  HOCUS_COMMENT_RATES,
+  HOCUS_COMMENTS,
+} from "../lib/security/comments-config";
+import {
   isSystemDocumentId,
   isValidWsDocumentName,
 } from "../lib/security/doc-id-validator";
+import { HOCUS_ROOT_ALLOWLIST } from "../lib/security/doc-roots";
 import { BROADCAST_FLUSH_OPTIONS } from "../lib/security/editor-root-sweep";
 import {
   HOCUS_ALLOW_ISOLATED_TABS_DOCS,
@@ -131,9 +136,12 @@ const shares =
         serverVersion: packageJson.version,
         maxDocBytes: MAX_DOC_SIZE_BYTES,
         maxFrameBytes: HOCUS_MAX_PAYLOAD_BYTES,
+        commentsMode: HOCUS_COMMENTS,
         mutationsPerMinute: HTTP_MUTATION_RATE_LIMIT_PER_MINUTE,
         // `hocuspocus` is assigned below, before any request can arrive.
         closeDocument: (name) => hocuspocus.closeConnections(name),
+        loadedDocumentNames: (): Iterable<string> =>
+          hocuspocus.documents.keys(),
       });
 const isShareDocument = (name: string) =>
   shares !== null && isShareNamespace(name);
@@ -145,6 +153,9 @@ const routeHttp = createHocusHttpRoutes({
 const documentGuard = new DocumentGuard({
   maxDocumentBytes: guardrails.maxDocumentBytes,
   maxAwarenessStateBytes: MAX_AWARENESS_STATE_BYTES,
+  rootAllowlist: HOCUS_ROOT_ALLOWLIST,
+  comments: HOCUS_COMMENTS,
+  commentRates: HOCUS_COMMENT_RATES,
   isDeletedDocument: (name) => isTombstoned(db, name),
 });
 
@@ -175,11 +186,13 @@ const persistence = createSqlitePersistence(db, {
   },
 });
 
-const hocuspocus = new Hocuspocus({
+const hocuspocus: Hocuspocus = new Hocuspocus({
   // No early flush: the root sweep must reach clients with the update it fixes.
   ...BROADCAST_FLUSH_OPTIONS,
   extensions: [
-    ...buildHocusServerExtensions(persistence, documentGuard),
+    ...buildHocusServerExtensions(persistence, documentGuard, {
+      onBan: (): void => shares?.alerts.count("bans"),
+    }),
     ...(shares ? [shares.awareness] : []),
   ],
   // Checks only: a connection counts once it is established (`connected`),

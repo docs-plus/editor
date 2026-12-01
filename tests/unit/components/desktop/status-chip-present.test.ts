@@ -125,6 +125,20 @@ const ROWS: Row[] = [
     ["show_comments", "retry"],
   ],
   [
+    "Paused: a comment change, retrying",
+    input({ kind: "paused", reason: "comments_retry", attempt: 5 }),
+    "Paused",
+    "Sync paused: the server turned down a comment change for now. We'll try again shortly.",
+    ["try_now"],
+  ],
+  [
+    "Paused: a comment change, waiting for Retry",
+    input({ kind: "paused", reason: "comments_retry", attempt: 6 }),
+    "Paused",
+    "Sync paused: the server keeps turning down a comment change. Your changes are saved here. Choose Retry to try again.",
+    ["retry"],
+  ],
+  [
     "View-only",
     input({ kind: "view_only", forkedEdits: false }, { readOnly: "view_only" }),
     "View only",

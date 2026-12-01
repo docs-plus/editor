@@ -8,6 +8,7 @@ import type {
   onAuthenticatePayload,
 } from "@hocuspocus/server";
 
+import type { CommentsMode } from "@/lib/comments/validate";
 import { logAbuseEvent } from "@/lib/security/abuse-log";
 import { getPinnedClientIp } from "@/lib/security/client-ip";
 import {
@@ -18,6 +19,13 @@ import { guardrailRefusal } from "@/lib/security/guardrail-refusal";
 import { withBusyRetry } from "@/lib/security/json-body";
 import { createFailedTokenLimiter } from "@/lib/sharing/failed-tokens";
 import {
+  createAlertSender,
+  createShareAlerts,
+  parseAlertWebhookUrl,
+  type ShareAlert,
+  type ShareAlerts,
+} from "@/lib/sharing/share-alerts";
+import {
   authenticateShare,
   SHARE_BUSY,
   SHARE_UNAVAILABLE,
@@ -26,7 +34,10 @@ import {
 import {
   HOCUS_SHARE_ORIGINS,
   MAX_TOTAL_SHARES,
+  SHARE_ALERT_THRESHOLDS,
+  SHARE_ALERT_WEBHOOK_URL,
   SHARE_CREATION_RATE_LIMIT_PER_HOUR,
+  SHARE_ENDED_POLL_SECONDS,
   SHARE_EXPIRY_DAYS,
   SHARE_FAILED_TOKENS_PER_PREFIX,
   SHARE_FAILED_TOKENS_PER_SHARE,
@@ -34,6 +45,10 @@ import {
   SHARE_IP_HASH_KEY,
   SHARE_IP_HASH_RETENTION_DAYS,
   SHARE_READ_RATE_LIMIT_PER_MINUTE,
+  SHARE_REPORT_CONTACT_DAYS,
+  SHARE_REPORT_GLOBAL_LIMIT_PER_HOUR,
+  SHARE_REPORT_RATE_LIMIT_PER_HOUR,
+  SHARE_REPORTS_PER_SHARE,
   SHARE_SCHEMA_FLOOR,
   SHARE_WS_CONNECTIONS_PER_IP,
   type SharesMode,
@@ -49,6 +64,10 @@ import {
   shareIdFromDocumentName,
 } from "@/lib/sharing/share-name";
 import {
+  bootstrapShareReportsTable,
+  clearOldReportContacts,
+} from "@/lib/sharing/share-reports";
+import {
   bootstrapSharesTable,
   clearOldCreatorIpHashes,
   getShare,
@@ -61,6 +80,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export type ShareConnectionContext = { shareReadOnly?: boolean };
 
 export type ShareServerOptions = {
+  /** `HOCUS_COMMENTS`, reported in `/api/info.features.comments`. */
+  commentsMode?: CommentsMode;
   db: Database;
   mode: Exclude<SharesMode, "off">;
   /** The sandbox gate's minimum; shares use `max(this, SHARE_SCHEMA_FLOOR)`. */
@@ -72,6 +93,14 @@ export type ShareServerOptions = {
   maxFrameBytes: number;
   mutationsPerMinute: number;
   closeDocument: (documentName: string) => void;
+  /**
+   * Names of the documents loaded in memory. Shares ended from another
+   * process (`share-admin end`) are found here and their connections
+   * closed within `SHARE_ENDED_POLL_SECONDS`.
+   */
+  loadedDocumentNames?: () => Iterable<string>;
+  /** Where alerts go; by default a log line plus `SHARE_ALERT_WEBHOOK_URL`. */
+  sendAlert?: (alert: ShareAlert) => void;
   now?: () => number;
 };
 
@@ -99,9 +128,16 @@ export type ShareServer = {
   onDisconnect(ip: string): void;
   /** Marks viewers in awareness: no cursor, `viewer: true` (details §8.2). */
   awareness: Extension;
-  /** Hourly upkeep, also run at start: clears old `created_ip_hash` values. */
+  /** Hourly counts for the operator (P4.2e); the Throttle feeds `bans`. */
+  alerts: ShareAlerts;
+  /**
+   * Hourly upkeep, also run at start: clears old `created_ip_hash` values
+   * and report contacts.
+   */
   sweep(): void;
-  /** Stops the sweep timer. */
+  /** Closes connections to loaded shares that ended in another process. */
+  closeEndedShares(): void;
+  /** Stops the timers. */
   stop(): void;
 };
 
@@ -114,7 +150,20 @@ const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 export function createShareServer(options: ShareServerOptions): ShareServer {
   const { db, mode } = options;
   bootstrapSharesTable(db);
+  bootstrapShareReportsTable(db);
   const now = options.now ?? Date.now;
+  const alerts = createShareAlerts({
+    thresholds: SHARE_ALERT_THRESHOLDS,
+    send:
+      options.sendAlert ??
+      createAlertSender(parseAlertWebhookUrl(SHARE_ALERT_WEBHOOK_URL)),
+    now,
+  });
+  const failedTokens = createFailedTokenLimiter({
+    perShare: SHARE_FAILED_TOKENS_PER_SHARE,
+    perPrefix: SHARE_FAILED_TOKENS_PER_PREFIX,
+    now,
+  });
   const expiryMs = SHARE_EXPIRY_DAYS * DAY_MS;
   const shareMinSchema = Math.max(options.minClientSchema, SHARE_SCHEMA_FLOOR);
   const maxSchema = Math.max(options.serverSchema, SHARE_SCHEMA_FLOOR);
@@ -123,11 +172,13 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
     mode,
     expiryMs,
     now,
-    failedTokens: createFailedTokenLimiter({
-      perShare: SHARE_FAILED_TOKENS_PER_SHARE,
-      perPrefix: SHARE_FAILED_TOKENS_PER_PREFIX,
-      now,
-    }),
+    failedTokens: {
+      ...failedTokens,
+      recordFailure(ip, shareId) {
+        alerts.count("failed_tokens");
+        failedTokens.recordFailure(ip, shareId);
+      },
+    },
     onEnded: (shareId) => options.closeDocument(shareDocumentName(shareId)),
   };
   const info: ServerInfo = {
@@ -143,7 +194,7 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
     maxDocBytes: options.maxDocBytes,
     maxFrameBytes: options.maxFrameBytes,
     yjsFormat: 1,
-    features: { shares: mode },
+    features: { shares: mode, comments: options.commentsMode ?? "off" },
   };
   const http = createShareHttp({
     auth,
@@ -154,6 +205,7 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
     closeDocument: options.closeDocument,
     ipHashKey: SHARE_IP_HASH_KEY,
     now,
+    onMetric: (metric) => alerts.count(metric),
     limits: {
       maxTotalShares: MAX_TOTAL_SHARES,
       expiryMs,
@@ -163,28 +215,59 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
       creationsPerHour: SHARE_GLOBAL_CREATION_LIMIT_PER_HOUR,
       minSchema: SHARE_SCHEMA_FLOOR,
       maxSchema,
+      reportsPerHourPerIp: SHARE_REPORT_RATE_LIMIT_PER_HOUR,
+      reportsPerHour: SHARE_REPORT_GLOBAL_LIMIT_PER_HOUR,
+      reportsPerShare: SHARE_REPORTS_PER_SHARE,
     },
   });
   const activeConnections = new Map<string, number>();
   const ipHashRetentionMs = SHARE_IP_HASH_RETENTION_DAYS * DAY_MS;
+  const contactRetentionMs = SHARE_REPORT_CONTACT_DAYS * DAY_MS;
   const sweep = () => {
     withBusyRetry(() => clearOldCreatorIpHashes(db, now() - ipHashRetentionMs));
+    withBusyRetry(() => clearOldReportContacts(db, now() - contactRetentionMs));
   };
-  sweep();
-  const sweepTimer = setInterval(() => {
+  const closeEndedShares = () => {
+    for (const name of options.loadedDocumentNames?.() ?? []) {
+      const shareId = shareIdFromDocumentName(name);
+      if (!shareId) continue;
+      const share = getShare(db, shareId);
+      if (!share || share.status === "ended") options.closeDocument(name);
+    }
+  };
+  const guarded = (event: string, run: () => void) => () => {
     try {
-      sweep();
+      run();
     } catch (err) {
-      logAbuseEvent("share_sweep_failed", {
+      logAbuseEvent(event, {
         error: err instanceof Error ? err.message : "unknown_error",
       });
     }
-  }, SWEEP_INTERVAL_MS);
+  };
+  sweep();
+  const sweepTimer = setInterval(
+    guarded("share_sweep_failed", sweep),
+    SWEEP_INTERVAL_MS,
+  );
   sweepTimer.unref();
+  const endedTimer = options.loadedDocumentNames
+    ? setInterval(
+        guarded("share_ended_poll_failed", closeEndedShares),
+        SHARE_ENDED_POLL_SECONDS * 1000,
+      )
+    : null;
+  endedTimer?.unref();
+  alerts.start();
 
   return {
     sweep,
-    stop: () => clearInterval(sweepTimer),
+    closeEndedShares,
+    alerts,
+    stop: () => {
+      clearInterval(sweepTimer);
+      if (endedTimer) clearInterval(endedTimer);
+      alerts.stop();
+    },
     http,
     info,
     checkConnect(documentName, headers, params) {

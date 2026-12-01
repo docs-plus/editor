@@ -17,13 +17,23 @@ import {
 
 /** Throttle that reports each new ban, so the runbook's alerts can fire. */
 class LoggingThrottle extends Throttle {
+  constructor(
+    configuration: ConstructorParameters<typeof Throttle>[0],
+    private readonly onBan?: () => void,
+  ) {
+    super(configuration);
+  }
+
   override async onConnect(data: onConnectPayload): Promise<unknown> {
     const ip = data.request.headers.get("x-real-ip") ?? "";
     const wasBanned = this.isBanned(ip);
     try {
       return await super.onConnect(data);
     } catch (error) {
-      if (!wasBanned) logAbuseEvent("ws_throttle_ban", { ip });
+      if (!wasBanned) {
+        logAbuseEvent("ws_throttle_ban", { ip });
+        this.onBan?.();
+      }
       throw error;
     }
   }
@@ -45,16 +55,20 @@ function logHocusMessage(...args: unknown[]): void {
 export function buildHocusServerExtensions(
   persistence: Extension,
   documentGuard: Extension,
+  { onBan }: { onBan?: () => void } = {},
 ): Extension[] {
   const extensions: Extension[] = [];
 
   if (HOCUS_THROTTLE_ENABLED) {
     extensions.push(
-      new LoggingThrottle({
-        throttle: HOCUS_THROTTLE_MAX_ATTEMPTS,
-        banTime: HOCUS_THROTTLE_BAN_MINUTES,
-        consideredSeconds: HOCUS_THROTTLE_WINDOW_SECONDS,
-      }),
+      new LoggingThrottle(
+        {
+          throttle: HOCUS_THROTTLE_MAX_ATTEMPTS,
+          banTime: HOCUS_THROTTLE_BAN_MINUTES,
+          consideredSeconds: HOCUS_THROTTLE_WINDOW_SECONDS,
+        },
+        onBan,
+      ),
     );
   }
 

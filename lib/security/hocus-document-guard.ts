@@ -10,6 +10,21 @@ import { isTransactionOrigin } from "@hocuspocus/server";
 import * as decoding from "lib0/decoding";
 import * as Y from "yjs";
 
+import { COMMENTS_ROOT } from "@/lib/comments/model";
+import {
+  COMMENT_VALUE_SWEEP_ORIGIN,
+  type CommentChanges,
+  type CommentsMode,
+  type CommentTally,
+  emptyCommentChanges,
+  findOrphanKeys,
+  findStrayValueKeys,
+  noteCommentItem,
+  tallyComments,
+  trackComments,
+  validateCommentChanges,
+  watchCommentValues,
+} from "@/lib/comments/validate";
 import {
   isAllowedMarkKey,
   isAllowedNodeName,
@@ -18,6 +33,11 @@ import {
 import { logAbuseEvent } from "@/lib/security/abuse-log";
 import { getPinnedClientIp } from "@/lib/security/client-ip";
 import { isTabsDocumentId } from "@/lib/security/doc-id-validator";
+import {
+  allowedRootsFor,
+  documentKindOf,
+  type RootAllowlistMode,
+} from "@/lib/security/doc-roots";
 import {
   isNonElementContent,
   type RootSweep,
@@ -29,6 +49,12 @@ import {
   HOCUS_SYNC_MESSAGE_TYPES,
 } from "@/lib/security/hocus-frame";
 import { repairTabsArray } from "@/lib/security/tabs-doc-repair";
+import {
+  createRootResolver,
+  createTypeRootLookup,
+  forEachNewlyDeleted,
+  type UpdateDeleteSet,
+} from "@/lib/security/update-roots";
 import { isShareNamespace } from "@/lib/sharing/share-name";
 import { SHARE_SCHEMA_FLOOR } from "@/lib/sharing/share-schema";
 import { EDITOR_FRAGMENT_NAME } from "@/lib/yjs-mark-migration";
@@ -45,6 +71,43 @@ export const SCHEMA_REJECTED = {
   reason: "schema_rejected",
 } as const;
 
+/**
+ * Close for a comment write over a cap (§7.3). An honest client can get
+ * here (offline comments, many writers at the cap); it shows "Paused
+ * (comments full)" and recovers by deleting comments and retrying.
+ */
+export const COMMENTS_FULL = { code: 4409, reason: "comments_full" } as const;
+
+/**
+ * Close for an update holding pending items that could land in `comments`
+ * unchecked (§7.3). An honest client gets here only by racing its own
+ * offline edits: it reconnects after a short backoff, and its next sync
+ * step 2 carries the missing items with them.
+ */
+export const COMMENTS_UNRESOLVED = {
+  code: 4425,
+  reason: "comments_unresolved",
+} as const;
+
+/** Close for a connection over the comment rates (§7.4). */
+export const COMMENT_RATE = { code: 4429, reason: "comment_rate" } as const;
+
+/** Per-connection comment writes per minute (§7.4). */
+export type CommentRates = {
+  threadsPerMinute: number;
+  messagesPerMinute: number;
+};
+
+const DEFAULT_COMMENT_RATES: CommentRates = {
+  threadsPerMinute: 10,
+  messagesPerMinute: 40,
+};
+
+const COMMENT_RATE_WINDOW_MS = 60_000;
+
+/** Transaction origin of the load-time orphan cleanup. */
+export const COMMENT_ORPHAN_ORIGIN = "comments-orphan-sweep";
+
 const MAX_LOGGED_NAME_LENGTH = 40;
 
 type DocumentGuardOptions = {
@@ -60,7 +123,16 @@ type DocumentGuardOptions = {
   sweepLogWindowMs?: number;
   /** Clock for the sweep log window (tests). */
   now?: () => number;
+  /** `HOCUS_ROOT_ALLOWLIST` (default `log`): see {@link RootAllowlistMode}. */
+  rootAllowlist?: RootAllowlistMode;
+  /** `HOCUS_COMMENTS` (default `off`): see {@link CommentsMode}. */
+  comments?: CommentsMode;
+  /** `HOCUS_COMMENT_*_PER_MINUTE` (defaults 10 and 40). */
+  commentRates?: CommentRates;
 };
+
+/** Logged for an update writing to a root its document kind doesn't allow. */
+const ROOT_REJECTED_EVENT = "ws_root_rejected";
 
 /** Sweeps of one document since its last logged line, not logged one by one. */
 type SweepLogWindow = {
@@ -92,14 +164,14 @@ const MALFORMED = Symbol("malformed-sync-frame");
  */
 function readSyncUpdate(
   frame: Uint8Array,
-): Uint8Array | null | typeof MALFORMED {
+): { syncType: number; payload: Uint8Array } | null | typeof MALFORMED {
   try {
     const { decoder, messageType } = decodeFrameHeader(frame);
     if (!HOCUS_SYNC_MESSAGE_TYPES.has(messageType)) return null;
     const syncType = decoding.readVarUint(decoder);
     if (syncType === SYNC_STEP_1) return null;
     if (syncType !== SYNC_STEP_2 && syncType !== SYNC_UPDATE) return MALFORMED;
-    return decoding.readVarUint8Array(decoder);
+    return { syncType, payload: decoding.readVarUint8Array(decoder) };
   } catch {
     return MALFORMED;
   }
@@ -117,7 +189,7 @@ export function isDocumentUpdateFrame(frame: Uint8Array): boolean {
   return (
     update !== null &&
     update !== MALFORMED &&
-    update.byteLength > EMPTY_UPDATE_BYTES
+    update.payload.byteLength > EMPTY_UPDATE_BYTES
   );
 }
 
@@ -139,98 +211,42 @@ export function addsNoItems(update: Uint8Array, document: Y.Doc): boolean {
 /** Reported for content stored directly in the editor fragment. */
 const ROOT_CONTENT_NAME = "#text";
 
-/** A root type's name, `null` inside a nested type, `undefined` if not known yet. */
-type RootName = string | null | undefined;
+/** What {@link inspectUpdate} found; each list is capped at `limit`. */
+export type UpdateInspection = {
+  /** Node and mark names outside the schema (or `#text` in the fragment). */
+  names: string[];
+  /**
+   * Roots outside `allowedRoots` that the update inserts into or deletes
+   * from; null when the root check itself failed (it runs apart from the
+   * name and comment checks, so a failure there never refuses on its own:
+   * the caller decides by its mode).
+   */
+  roots: string[] | null;
+  /** With `comments`: the update's writes and deletions in `comments`. */
+  comments: CommentChanges | null;
+  /** The update's delete set. */
+  ds: UpdateDeleteSet;
+};
+
+export type InspectOptions = {
+  /** The server's copy: resolves origins, parents and the delete set. */
+  document?: Y.Doc;
+  /** A live share's schema floor (P4.6). */
+  floor?: number;
+  /** The document kind's root allowlist; omitted, roots aren't checked. */
+  allowedRoots?: ReadonlySet<string>;
+  /** Most names (and roots) reported, for logging. Default 3. */
+  limit?: number;
+  /** Collect the `comments` changes for the validator (§7.3). */
+  comments?: boolean;
+};
 
 /**
- * Finds the root type each item of an update lands in. An item encodes its
- * parent only when it has no origin; otherwise it inherits the parent of its
- * left (or right) origin, found among the update's own items or, failing
- * that, in the server's document.
- */
-function createRootResolver(
-  structs: readonly Y.Item[],
-  document: Y.Doc | undefined,
-): (item: Y.Item) => RootName {
-  const byClient = new Map<number, Y.Item[]>();
-  for (const struct of structs) {
-    const items = byClient.get(struct.id.client) ?? [];
-    items.push(struct);
-    byClient.set(struct.id.client, items);
-  }
-  const memo = new Map<Y.Item, RootName>();
-
-  /** Items of one client arrive in clock order: binary search the range. */
-  function findInUpdate(id: Y.ID): Y.Item | undefined {
-    const items = byClient.get(id.client);
-    if (!items) return undefined;
-    let low = 0;
-    let high = items.length - 1;
-    while (low <= high) {
-      const middle = (low + high) >> 1;
-      const item = items[middle];
-      if (id.clock < item.id.clock) high = middle - 1;
-      else if (id.clock >= item.id.clock + item.length) low = middle + 1;
-      else return item;
-    }
-    return undefined;
-  }
-
-  function findInDocument(id: Y.ID): RootName {
-    if (!document) return undefined;
-    let found: Y.AbstractStruct;
-    try {
-      found = Y.getItem(document.store, id);
-    } catch {
-      return undefined;
-    }
-    // Yjs discards an item whose origin was garbage collected.
-    if (!(found instanceof Y.Item)) return null;
-    const parent = found.parent;
-    if (!(parent instanceof Y.AbstractType)) return null;
-    return parent._item === null ? Y.findRootTypeKey(parent) : null;
-  }
-
-  return (item) => {
-    const path: Y.Item[] = [];
-    // A Set, not `path.includes`: a hostile chain would make that quadratic.
-    const seen = new Set<Y.Item>();
-    let current = item;
-    let root: RootName;
-    for (;;) {
-      if (memo.has(current)) {
-        root = memo.get(current);
-        break;
-      }
-      const parent = current.parent as unknown;
-      if (typeof parent === "string") {
-        root = parent;
-        break;
-      }
-      // An ID: the parent is an item, so a nested type.
-      if (parent !== null) {
-        root = null;
-        break;
-      }
-      path.push(current);
-      seen.add(current);
-      const origin = current.origin ?? current.rightOrigin;
-      const next = origin ? findInUpdate(origin) : undefined;
-      if (!origin || next === undefined || seen.has(next)) {
-        root = origin ? findInDocument(origin) : undefined;
-        break;
-      }
-      current = next;
-    }
-    for (const visited of path) memo.set(visited, root);
-    return root;
-  };
-}
-
-/**
- * Node and mark names in `update` that the schema allowlist does not know, at
- * most `limit` of them (truncated for logging). Null when the update cannot
- * be decoded, so callers fail closed.
+ * Checks an update in one decode: node and mark names against the schema
+ * allowlist, and (with `allowedRoots`) the root of every inserted item and
+ * every newly deleted one against the document kind's root allowlist
+ * (comments design §7.1–§7.2). Null when the update cannot be decoded, so
+ * callers fail closed.
  *
  * Content placed directly in the editor fragment (`default`) that is not an
  * element is reported as `#text`: y-tiptap cannot project it and throws. Its
@@ -241,9 +257,112 @@ function createRootResolver(
  * (`watchEditorRoot`) deletes it in the same broadcast; the client repair
  * cannot, because y-tiptap throws before reporting invalid content.
  *
+ * Roots that aren't known yet pass the same way: a pending item lands in its
+ * origin's root, so it lands nowhere new until the update carrying that
+ * origin passes this check.
+ *
  * Known gap: element attribute keys and marks on inline atom nodes are not
  * checked. y-prosemirror stores no marks on elements, and Tiptap drops
  * unknown attributes.
+ */
+export function inspectUpdate(
+  update: Uint8Array,
+  { document, floor, allowedRoots, limit = 3, comments }: InspectOptions = {},
+): UpdateInspection | null {
+  const names: string[] = [];
+  const roots: string[] = [];
+  // A format run emits a start and an end item with the same key.
+  const note = (list: string[], name: string) => {
+    if (list.length >= limit) return;
+    const shown = name.slice(0, MAX_LOGGED_NAME_LENGTH);
+    if (!list.includes(shown)) list.push(shown);
+  };
+  const reportRoot = (root: string) => {
+    if (!allowedRoots?.has(root)) note(roots, root);
+    return roots.length < limit;
+  };
+  const changes = comments ? emptyCommentChanges() : null;
+  let ds: UpdateDeleteSet;
+  let rootsFailed = false;
+  /** The root half, apart from names and comments: a throw only marks it failed. */
+  const checkRoots = (check: () => void) => {
+    if (!allowedRoots || rootsFailed) return;
+    try {
+      check();
+    } catch {
+      rootsFailed = true;
+    }
+  };
+  try {
+    const decoded = Y.decodeUpdate(update);
+    ds = decoded.ds;
+    const items = decoded.structs.filter(
+      (struct): struct is Y.Item => struct instanceof Y.Item,
+    );
+    const rootOfType = createTypeRootLookup();
+    const placeOf = createRootResolver(items, document, rootOfType);
+    for (const item of items) {
+      // Any name refuses the update, so a full list ends the walk.
+      if (names.length >= limit) break;
+      const { content } = item;
+      if (content instanceof Y.ContentType) {
+        if (
+          content.type instanceof Y.XmlElement &&
+          !isAllowedNodeName(content.type.nodeName, floor)
+        )
+          note(names, content.type.nodeName);
+      } else if (
+        content instanceof Y.ContentFormat &&
+        !isAllowedMarkKey(content.key, floor)
+      ) {
+        note(names, markNameFromKey(content.key));
+      }
+      // Names half: loose content placed directly in the editor fragment.
+      if (isNonElementContent(item)) {
+        const { root, top } = placeOf(item);
+        if (top && root === EDITOR_FRAGMENT_NAME)
+          note(names, ROOT_CONTENT_NAME);
+      }
+      // Comments fail closed: a throw here refuses the update.
+      if (changes) noteCommentItem(changes, item, placeOf(item));
+      checkRoots(() => {
+        const { root } = placeOf(item);
+        if (typeof root === "string") reportRoot(root);
+      });
+    }
+    if (document && changes)
+      // One walk for both: comments need it (fail closed), and reporting a
+      // root can't throw.
+      forEachNewlyDeleted(ds, document, rootOfType, (deleted, root) => {
+        if (root === COMMENTS_ROOT && deleted.parentSub !== null)
+          changes.deletedKeys.push(deleted.parentSub);
+        if (root !== null && allowedRoots && !rootsFailed) reportRoot(root);
+        return true;
+      });
+    else if (document && roots.length < limit)
+      checkRoots(() =>
+        forEachNewlyDeleted(
+          ds,
+          document,
+          rootOfType,
+          (_deleted, root) => root === null || reportRoot(root),
+        ),
+      );
+  } catch {
+    return null;
+  }
+  return {
+    names,
+    roots: rootsFailed ? null : roots,
+    comments: changes,
+    ds,
+  };
+}
+
+/**
+ * Node and mark names in `update` that the schema allowlist does not know, at
+ * most `limit` of them (truncated for logging). Null when the update cannot
+ * be decoded, so callers fail closed. See {@link inspectUpdate}.
  *
  * `floor`: a live share's schema floor (P4.6): names it doesn't know are
  * reported too, so a newer client can't write what an older one can't read.
@@ -254,40 +373,7 @@ export function findDisallowedSchemaNames(
   document?: Y.Doc,
   floor?: number,
 ): string[] | null {
-  const found: string[] = [];
-  // A format run emits a start and an end item with the same key.
-  const report = (name: string) => {
-    const shown = name.slice(0, MAX_LOGGED_NAME_LENGTH);
-    if (!found.includes(shown)) found.push(shown);
-  };
-  try {
-    const items = Y.decodeUpdate(update).structs.filter(
-      (struct): struct is Y.Item => struct instanceof Y.Item,
-    );
-    const rootOf = createRootResolver(items, document);
-    for (const item of items) {
-      if (found.length >= limit) break;
-      const { content } = item;
-      if (content instanceof Y.ContentType) {
-        if (
-          content.type instanceof Y.XmlElement &&
-          !isAllowedNodeName(content.type.nodeName, floor)
-        )
-          report(content.type.nodeName);
-      } else if (
-        content instanceof Y.ContentFormat &&
-        !isAllowedMarkKey(content.key, floor)
-      ) {
-        report(markNameFromKey(content.key));
-      }
-      if (!isNonElementContent(item)) continue;
-      const root = rootOf(item);
-      if (root === EDITOR_FRAGMENT_NAME) report(ROOT_CONTENT_NAME);
-    }
-  } catch {
-    return null;
-  }
-  return found;
+  return inspectUpdate(update, { document, floor, limit })?.names ?? null;
 }
 
 /**
@@ -351,8 +437,48 @@ function ownedElsewhere(
   return false;
 }
 
-/** Dropped foreign states for one document, logged once per window. */
-type ForeignLogWindow = { since: number; dropped: number };
+/**
+ * One abuse event per document per window: the first occurrence is logged
+ * with its fields, the rest are counted and logged as `held` when the next
+ * window opens or the document unloads. Keyed by document only: per IP,
+ * rotating addresses would bypass it.
+ */
+class WindowedEventLog {
+  private readonly windows = new Map<string, { since: number; held: number }>();
+
+  constructor(
+    private readonly event: string,
+    private readonly windowMs: number,
+    private readonly now: () => number,
+  ) {}
+
+  record(documentName: string, fields: Record<string, unknown>): void {
+    const now = this.now();
+    const current = this.windows.get(documentName);
+    if (current && now - current.since < this.windowMs) {
+      current.held += 1;
+      return;
+    }
+    logAbuseEvent(this.event, {
+      ...fields,
+      documentName,
+      held: current?.held ?? 0,
+    });
+    this.windows.set(documentName, { since: now, held: 0 });
+  }
+
+  flush(documentName: string): void {
+    const current = this.windows.get(documentName);
+    this.windows.delete(documentName);
+    if (current && current.held > 0)
+      logAbuseEvent(this.event, { documentName, held: current.held });
+  }
+
+  flushAll(): void {
+    for (const documentName of [...this.windows.keys()])
+      this.flush(documentName);
+  }
+}
 
 /**
  * Enforces document size while updates arrive, not only at save time.
@@ -373,9 +499,35 @@ export class DocumentGuard implements Extension {
     ReturnType<typeof setTimeout>
   >();
   private readonly sweepLogs = new Map<string, SweepLogWindow>();
-  private readonly foreignLogs = new Map<string, ForeignLogWindow>();
+  /** Live comment counts per loaded document that holds comments. */
+  private readonly commentTallies = new Map<
+    string,
+    { tally: CommentTally; stop: () => void }
+  >();
+  /** Per-connection comment writes in the current minute. */
+  private readonly commentRates = new WeakMap<
+    object,
+    { since: number; threads: number; messages: number }
+  >();
+  /** Connections whose first sync step 2 (the catch-up) has arrived. */
+  private readonly caughtUp = new WeakSet<object>();
+  private readonly foreignLogs: WindowedEventLog;
+  private readonly rootLogs: WindowedEventLog;
 
-  constructor(private readonly options: DocumentGuardOptions) {}
+  private get commentsMode(): CommentsMode {
+    return this.options.comments ?? "off";
+  }
+
+  constructor(private readonly options: DocumentGuardOptions) {
+    const windowMs = options.sweepLogWindowMs ?? SWEEP_LOG_WINDOW_MS;
+    const now = () => (options.now ?? Date.now)();
+    this.foreignLogs = new WindowedEventLog(
+      "ws_awareness_foreign_client",
+      windowMs,
+      now,
+    );
+    this.rootLogs = new WindowedEventLog(ROOT_REJECTED_EVENT, windowMs, now);
+  }
 
   /** Call after persistence writes `sizeBytes` for `documentName`. */
   recordStored(documentName: string, sizeBytes: number): void {
@@ -402,7 +554,53 @@ export class DocumentGuard implements Extension {
         this.logUpdateSweep(documentName, sweep, origin),
       );
     }
+    if (allowedRootsFor(documentName).has(COMMENTS_ROOT))
+      this.loadComments(documentName, document);
     this.recordStored(documentName, Y.encodeStateAsUpdate(document).byteLength);
+  }
+
+  /**
+   * Before any client connects: deletes anchors, status and messages whose
+   * thread head is gone (a reply that raced a delete; §7.3's one load-time
+   * cleanup), then counts the live comments and keeps the count current.
+   */
+  private loadComments(documentName: string, document: Y.Doc): void {
+    const map = document.getMap<unknown>(COMMENTS_ROOT);
+    const logStray = (keys: string[]) =>
+      logAbuseEvent("comments_values_swept", {
+        documentName,
+        removed: keys.length,
+      });
+    // Values that aren't plain records (stored before the validator, or
+    // released from pending): readers can't take them.
+    const stray = findStrayValueKeys(map);
+    if (stray.length > 0) {
+      document.transact(() => {
+        for (const key of stray) map.delete(key);
+      }, COMMENT_VALUE_SWEEP_ORIGIN);
+      logStray(stray);
+    }
+    const orphans = findOrphanKeys(map);
+    if (orphans.length > 0) {
+      document.transact(() => {
+        for (const key of orphans) map.delete(key);
+      }, COMMENT_ORPHAN_ORIGIN);
+      logAbuseEvent("comments_orphans_removed", {
+        documentName,
+        removed: orphans.length,
+      });
+    }
+    this.commentTallies.get(documentName)?.stop();
+    const tally = tallyComments(map);
+    const stopTally = trackComments(map, tally);
+    const stopSweep = watchCommentValues(map, logStray);
+    this.commentTallies.set(documentName, {
+      tally,
+      stop: () => {
+        stopSweep();
+        stopTally();
+      },
+    });
   }
 
   async beforeHandleMessage({
@@ -410,11 +608,20 @@ export class DocumentGuard implements Extension {
     update,
     requestHeaders,
     document,
+    connection,
   }: beforeHandleMessagePayload): Promise<void> {
-    const payload = readSyncUpdate(update);
-    if (payload === null) return;
-    if (payload === MALFORMED) {
+    const frame = readSyncUpdate(update);
+    if (frame === null) return;
+    if (frame === MALFORMED) {
       this.refuseSchema(requestHeaders, documentName, null);
+    }
+    const { syncType, payload } = frame;
+    // A connection's first sync step 2 carries what it wrote offline: it is
+    // capped but never rate-limited (§7.4). Later ones count.
+    let catchUp = false;
+    if (syncType === SYNC_STEP_2 && connection) {
+      catchUp = !this.caughtUp.has(connection);
+      this.caughtUp.add(connection);
     }
     if (payload.byteLength <= EMPTY_UPDATE_BYTES) return;
     // Size first: arithmetic, and a delete-only update decodes to no structs.
@@ -423,15 +630,133 @@ export class DocumentGuard implements Extension {
     const floor = isShareNamespace(documentName)
       ? SHARE_SCHEMA_FLOOR
       : undefined;
-    const names = findDisallowedSchemaNames(
-      payload,
-      undefined,
+    const mode = this.options.rootAllowlist ?? "log";
+    const roots = allowedRootsFor(documentName);
+    const found = inspectUpdate(payload, {
       document,
       floor,
-    );
-    if (names === null || names.length > 0) {
-      this.refuseSchema(requestHeaders, documentName, names);
+      allowedRoots: mode === "off" ? undefined : roots,
+      comments: roots.has(COMMENTS_ROOT),
+    });
+    if (found === null || found.names.length > 0) {
+      this.refuseSchema(requestHeaders, documentName, found?.names ?? null);
     }
+    if (found.roots === null || found.roots.length > 0)
+      this.refuseRoots(requestHeaders, documentName, found.roots, mode);
+    if (found.comments)
+      this.checkComments(found.comments, found.ds, {
+        document,
+        documentName,
+        requestHeaders,
+        connection,
+        rated: !catchUp,
+      });
+  }
+
+  /**
+   * The comments validator (§7.3) and the per-connection rates (§7.4) for
+   * an update in a document kind that holds comments. Updates that don't
+   * touch `comments` return at once.
+   */
+  private checkComments(
+    changes: CommentChanges,
+    ds: UpdateDeleteSet,
+    {
+      document,
+      documentName,
+      requestHeaders,
+      connection,
+      rated,
+    }: {
+      document: Y.Doc;
+      documentName: string;
+      requestHeaders: Headers;
+      connection: object | undefined;
+      rated: boolean;
+    },
+  ): void {
+    if (
+      changes.writes.length === 0 &&
+      changes.unresolvedValues === 0 &&
+      changes.deletedKeys.length === 0
+    )
+      return;
+    const map = document.getMap<unknown>(COMMENTS_ROOT);
+    const tally =
+      this.commentTallies.get(documentName)?.tally ?? tallyComments(map);
+    const now = (this.options.now ?? Date.now)();
+    const verdict = validateCommentChanges(changes, {
+      map,
+      tally,
+      ds,
+      mode: this.commentsMode,
+      now,
+    });
+    const ip = getPinnedClientIp(requestHeaders);
+    if (!verdict.ok) {
+      logAbuseEvent("ws_comment_rejected", {
+        ip,
+        documentName,
+        code: verdict.code,
+        reason: verdict.reason,
+      });
+      throw verdict.code === "comments_full"
+        ? COMMENTS_FULL
+        : verdict.code === "comments_unresolved"
+          ? COMMENTS_UNRESOLVED
+          : SCHEMA_REJECTED;
+    }
+    if (!rated || !connection) return;
+    if (verdict.newThreads === 0 && verdict.newMessages === 0) return;
+    const rates = this.options.commentRates ?? DEFAULT_COMMENT_RATES;
+    let window = this.commentRates.get(connection);
+    if (!window || now - window.since >= COMMENT_RATE_WINDOW_MS) {
+      window = { since: now, threads: 0, messages: 0 };
+      this.commentRates.set(connection, window);
+    }
+    const over =
+      window.threads + verdict.newThreads > rates.threadsPerMinute
+        ? "threads"
+        : window.messages + verdict.newMessages > rates.messagesPerMinute
+          ? "messages"
+          : null;
+    if (over) {
+      logAbuseEvent("ws_comment_rate", { ip, documentName, over });
+      throw COMMENT_RATE;
+    }
+    window.threads += verdict.newThreads;
+    window.messages += verdict.newMessages;
+  }
+
+  /**
+   * An update writing to a root its document kind doesn't allow (comments
+   * design §7.1). `on` closes with `schema_rejected` and logs every refusal,
+   * as for unknown names; `log` applies the update and logs once per
+   * document per window, so a client looping on it can't flood the log.
+   */
+  private refuseRoots(
+    requestHeaders: beforeHandleMessagePayload["requestHeaders"],
+    documentName: string,
+    roots: string[] | null,
+    mode: RootAllowlistMode,
+  ): void {
+    // `roots: null`: the check failed. `on` fails closed; `log` never
+    // refuses, whatever happened.
+    const fields = {
+      ip: getPinnedClientIp(requestHeaders),
+      kind: documentKindOf(documentName),
+      ...(roots === null ? { roots: [], failed: true } : { roots }),
+    };
+    if (mode !== "on") {
+      this.rootLogs.record(documentName, { ...fields, enforced: false });
+      return;
+    }
+    logAbuseEvent(ROOT_REJECTED_EVENT, {
+      ...fields,
+      documentName,
+      enforced: true,
+    });
+    throw SCHEMA_REJECTED;
   }
 
   /** Closes with `schema_rejected`; undecodable input logs `names: []`. */
@@ -512,7 +837,9 @@ export class DocumentGuard implements Extension {
       for (const clientId of states.keys()) {
         if (!ownedElsewhere(document, connection, clientId)) continue;
         states.delete(clientId);
-        this.logForeignState(documentName, requestHeaders);
+        this.foreignLogs.record(documentName, {
+          ip: getPinnedClientIp(requestHeaders),
+        });
       }
     }
     if (!isShareNamespace(documentName))
@@ -536,7 +863,10 @@ export class DocumentGuard implements Extension {
     const sweepLog = this.sweepLogs.get(documentName);
     if (sweepLog) logHeldSweeps(documentName, sweepLog);
     this.sweepLogs.delete(documentName);
-    this.flushForeignLog(documentName);
+    this.foreignLogs.flush(documentName);
+    this.rootLogs.flush(documentName);
+    this.commentTallies.get(documentName)?.stop();
+    this.commentTallies.delete(documentName);
     this.sizes.delete(documentName);
     clearTimeout(this.repairTimers.get(documentName));
     this.repairTimers.delete(documentName);
@@ -549,40 +879,10 @@ export class DocumentGuard implements Extension {
       logHeldSweeps(documentName, sweepLog);
     }
     this.sweepLogs.clear();
-    for (const documentName of [...this.foreignLogs.keys()])
-      this.flushForeignLog(documentName);
-  }
-
-  /**
-   * Logs the first dropped foreign state of a document per window and
-   * counts the rest (logged as `held` when the next window opens or the
-   * document unloads), so a looping client can't flood the log. Keyed by
-   * document only, as the sweep log is.
-   */
-  private logForeignState(documentName: string, requestHeaders: Headers): void {
-    const now = (this.options.now ?? Date.now)();
-    const windowMs = this.options.sweepLogWindowMs ?? SWEEP_LOG_WINDOW_MS;
-    const current = this.foreignLogs.get(documentName);
-    if (current && now - current.since < windowMs) {
-      current.dropped += 1;
-      return;
-    }
-    logAbuseEvent("ws_awareness_foreign_client", {
-      ip: getPinnedClientIp(requestHeaders),
-      documentName,
-      held: current?.dropped ?? 0,
-    });
-    this.foreignLogs.set(documentName, { since: now, dropped: 0 });
-  }
-
-  private flushForeignLog(documentName: string): void {
-    const current = this.foreignLogs.get(documentName);
-    this.foreignLogs.delete(documentName);
-    if (current && current.dropped > 0)
-      logAbuseEvent("ws_awareness_foreign_client", {
-        documentName,
-        held: current.dropped,
-      });
+    this.foreignLogs.flushAll();
+    this.rootLogs.flushAll();
+    for (const { stop } of this.commentTallies.values()) stop();
+    this.commentTallies.clear();
   }
 
   /**
