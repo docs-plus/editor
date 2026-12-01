@@ -2415,4 +2415,48 @@ describe("seventh review follow-ups: rate and net caps (§7.3, §7.4)", () => {
     const result = checkCommentUpdate(update, server, { now: NOW });
     expect(result).toMatchObject({ ok: true, newMessages: 25 });
   });
+
+  it("keeps a head swap at the thread cap: no net growth", async () => {
+    const tid = (index: number) => String(index).padStart(22, "h");
+    const guard = new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+      comments: "on",
+      now: () => NOW,
+    });
+    const { server } = pair((doc) => {
+      // Stored past the cap (before the validator): one head over.
+      for (let index = 0; index <= SERVER_LIMITS.threads; index++)
+        comments(doc).set(`t:${tid(index)}`, head());
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await guard.afterLoadDocument({
+        document: server,
+        documentName: SHARE,
+      } as unknown as Parameters<DocumentGuard["afterLoadDocument"]>[0]);
+      const writer = new Y.Doc();
+      Y.applyUpdate(writer, Y.encodeStateAsUpdate(server));
+      // Applied without the pre-check: one head deleted, one added.
+      Y.applyUpdate(
+        server,
+        updateOf(writer, () => {
+          comments(writer).delete(`t:${tid(0)}`);
+          comments(writer).set(`t:${"N".repeat(22)}`, head());
+        }),
+      );
+      expect(comments(server).has(`t:${"N".repeat(22)}`)).toBe(true);
+      expect(comments(server).has(`t:${tid(0)}`)).toBe(false);
+      // Growing past it still goes back.
+      Y.applyUpdate(
+        server,
+        updateOf(writer, () => {
+          comments(writer).set(`t:${"P".repeat(22)}`, head());
+        }),
+      );
+      expect(comments(server).has(`t:${"P".repeat(22)}`)).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });

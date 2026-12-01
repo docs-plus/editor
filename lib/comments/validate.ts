@@ -300,6 +300,9 @@ export function watchCommentValues(
     const mode = modeOf();
     /** Keys this transaction changed and the backstop let stand. */
     const kept: string[] = [];
+    /** Each changed key's last accepted value, before this transaction. */
+    const before = new Map<string, unknown>();
+    for (const key of event.keysChanged) before.set(key, accepted.get(key));
     for (const key of event.keysChanged) {
       const value = liveValue(map, key);
       if (repairing || (value === undefined && holdsPlainValue(map, key))) {
@@ -325,8 +328,9 @@ export function watchCommentValues(
     // count): what this transaction grew there goes back, as the validator
     // would have refused it. Anchors and status never count, so a resolve
     // or re-anchor at the cap stays.
+    const repaired = new Set(repairs.map((repair) => repair.key));
     const capped = options.tally
-      ? capGrowth(map, kept, accepted, options.tally, limits)
+      ? capGrowth(map, kept, repaired, before, options.tally, limits)
       : null;
     for (const key of kept)
       if (capped?.has(key))
@@ -356,38 +360,65 @@ export function watchCommentValues(
 }
 
 /**
- * Of `keys` (changed values the backstop let stand), those that grew a
- * count now past its cap, as {@link countVerdict} decides: a new head past
- * the thread cap, a new message past the message caps, a head or message
- * that grew while the bytes are past theirs. `accepted` holds the values
- * before the change.
+ * Of `kept` (changed values the backstop let stand), those to revert at the
+ * caps, as {@link countVerdict} decides: on the transaction's net change.
+ * New heads go back when the heads grew in all and are past their cap; new
+ * messages when the messages grew in all, or in their thread, past theirs;
+ * heads and messages that grew when the bytes of heads and messages grew
+ * and are past theirs. `before` holds every changed key's value before the
+ * transaction; `repaired` keys go back anyway and count no change.
  */
 function capGrowth(
   map: Y.Map<unknown>,
-  keys: readonly string[],
-  accepted: ReadonlyMap<string, unknown>,
+  kept: readonly string[],
+  repaired: ReadonlySet<string>,
+  before: ReadonlyMap<string, unknown>,
   tally: CommentTally,
   limits: CommentLimits,
 ): Set<string> {
-  const grew = new Set<string>();
-  if (!overCaps(tally, limits)) return grew;
-  for (const key of keys) {
+  const back = new Set<string>();
+  if (!overCaps(tally, limits)) return back;
+  let threads = 0;
+  let messages = 0;
+  let grown = 0;
+  const perThread = new Map<string, number>();
+  for (const [key, previous] of before) {
+    if (repaired.has(key)) continue;
     const parsed = parseKey(key);
     if (parsed?.kind !== "t" && parsed?.kind !== "m") continue;
-    const before = accepted.get(key);
-    const after = liveValue(map, key);
-    const added = before === undefined;
-    const overCount =
-      parsed.kind === "t"
-        ? tally.threads > limits.threads
-        : tally.messages > limits.messages ||
-          (tally.perThread.get(parsed.tid) ?? 0) > limits.messagesPerThread;
-    const bytesGrew =
-      tally.bytes > limits.bytes &&
-      entryBytes(key, after) > (added ? 0 : entryBytes(key, before));
-    if ((added && overCount) || bytesGrew) grew.add(key);
+    const next = liveValue(map, key);
+    const delta = Number(next !== undefined) - Number(previous !== undefined);
+    const change =
+      (next === undefined ? 0 : entryBytes(key, next)) -
+      (previous === undefined ? 0 : entryBytes(key, previous));
+    if (change > 0) grown += change;
+    if (parsed.kind === "t") threads += delta;
+    else {
+      messages += delta;
+      perThread.set(parsed.tid, (perThread.get(parsed.tid) ?? 0) + delta);
+    }
   }
-  return grew;
+  const headsOver = threads > 0 && tally.threads > limits.threads;
+  const messagesOver = messages > 0 && tally.messages > limits.messages;
+  const bytesOver = grown > 0 && tally.bytes > limits.bytes;
+  for (const key of kept) {
+    const parsed = parseKey(key);
+    if (parsed?.kind !== "t" && parsed?.kind !== "m") continue;
+    const previous = before.get(key);
+    const next = liveValue(map, key);
+    const added = previous === undefined;
+    const countOver =
+      parsed.kind === "t"
+        ? headsOver
+        : messagesOver ||
+          ((perThread.get(parsed.tid) ?? 0) > 0 &&
+            (tally.perThread.get(parsed.tid) ?? 0) > limits.messagesPerThread);
+    const bytesGrew =
+      bytesOver &&
+      entryBytes(key, next) > (added ? 0 : entryBytes(key, previous));
+    if ((added && countOver) || bytesGrew) back.add(key);
+  }
+  return back;
 }
 
 /** Live counts of a comments map, per thread too. */
