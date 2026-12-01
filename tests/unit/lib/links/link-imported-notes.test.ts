@@ -190,4 +190,34 @@ describe("linkImportedNotes over the fixture vault", () => {
       ),
     ).toBe(true);
   });
+
+  it("counts a note's links only once its write succeeded", async () => {
+    const { docs, notes } = loadVault();
+    const result = await linkImportedNotes(notes, {
+      open: async (docId) => {
+        const ydoc = docs.get(docId) as Y.Doc;
+        // A note whose rewrite can't be written (read fine, write fails).
+        if (docId === "Home.md") {
+          const transact = ydoc.transact.bind(ydoc);
+          ydoc.transact = ((
+            fn: (tr: Y.Transaction) => unknown,
+            origin?: unknown,
+          ) => {
+            if (origin === LINK_IMPORT_ORIGIN) throw new Error("refused");
+            return transact(fn, origin);
+          }) as typeof ydoc.transact;
+        }
+        return { ydoc, release: () => {} };
+      },
+    });
+    expect(result.skipped).toEqual(["Home.md"]);
+    // Only Work/Q4 budget's [[Home]] and Work/Plans' ../Home.md remain.
+    expect(result.counts).toEqual({
+      total: 2,
+      linked: 2,
+      notImported: 0,
+      blocks: 0,
+      embeds: 0,
+    });
+  });
 });

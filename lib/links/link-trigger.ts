@@ -91,10 +91,12 @@ export function replaceWithLink(
   undo?.stopCapturing();
   const mark = editor.schema.marks.hyperlink?.create({ href });
   if (!mark) return false;
+  // The typed "[[query" marks (bold, a colour) stay on the link text.
+  const kept = editor.state.doc.resolve(from + 1).marks();
   const tr = editor.state.tr.replaceWith(
     from,
     to,
-    editor.schema.text(text, [mark]),
+    editor.schema.text(text, mark.addToSet(kept)),
   );
   // The link ends here: what is typed next is plain text.
   tr.removeStoredMark(mark.type);

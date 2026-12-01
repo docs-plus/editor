@@ -30,7 +30,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * The D23 editor-chunk ledger (desktop details spec §1 rule 5): every line
  * the desktop, library and v1 feature work may add to this chunk, each
  * measured in its PR. While D41's conditional 80 B undo line is
- * unconfirmed the total is 5,729 B (1,580 B, plus P2.1c's 275 B sandbox
+ * unconfirmed the total is 5,750 B (1,580 B, plus P2.1c's 275 B sandbox
  * DocSession line, K14, #134's 198 B status-chip boundary line,
  * P2.12's 152 B Markdown paste hook and the bubble and quick insert
  * work's 26 B, owner-approved 2026-11-22, P2.9c-2's 11 B page
@@ -40,9 +40,9 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * inline-image watch, P2.12's 238 B surfaces, P2.10's 69 B Download,
  * #219's 490 B paste rule budget, #217's 1,028 B linear Markdown
  * tokenizers and #221's 14 B paste worker), the Tiptap 3.35.1 bump's
- * 602 B (#225), the paste rule refactor's 3 B (#226), LK5's 1 B export
- * hash, chips 2's 2 B and chips 3's 4 B (below); if spike M18
- * confirms it, this becomes 5,809 B with no further approval. P4.10's
+ * 602 B (#225), the paste rule refactor's 3 B (#226), LK3's 20 B over
+ * its line and chips 3's 8 B (below); if spike M18
+ * confirms it, this becomes 5,830 B with no further approval. P4.10's
  * 420 B line (in the details spec) is added by its own PR.
  *
  * Lines (gz): P2.2 no-provider + `WriteGate` + decoration host 300 (294
@@ -122,33 +122,37 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   (with Q7's 34 B) + 837 = 3,127 on #220's own branch.
  * - The status pill's placement map and `shell` placement (#212, desktop
  *   library gaps): +1 B (+16,662 B → +16,663 B, clean A/B builds).
- * - LK2 smart chips (C3): 14 B of LK1's 60 B line (11 B net with LK1's
+ * - LK2 smart chips (C3): 17 B of LK1's 60 B line (14 B net with LK1's
  *   −3 B): only the `linkHost.extensions` destructure and spread are
- *   eager; the node, view, card and CSS are the host's chunk (+20,572 →
- *   +20,586 B over LK5, clean builds).
- * - LK2 chips 2 (C8's `DOC_SCHEMA` step): +2 B with no editor code; the
- *   editor's loader list names the Download chunk, whose content hash
- *   changed (`DOC_MIGRATIONS` gains its first step; +20,586 → +20,588 B
- *   over chips 1, clean builds). Raised the ledger by 2 B.
- * - LK2 chips 3 (C10 chip colour): +4 B, the `chipColor` slot in
+ *   eager; the node, view, card and CSS are the host's chunk (+20,622 →
+ *   +20,639 B over LK5, clean builds).
+ * - LK2 chips 2 (inserting chips, C8's `DOC_SCHEMA` step): +0 B
+ *   (+20,639 → +20,639 B over chips 1, clean builds; earlier, over an
+ *   older base, the Download chunk's hash cost 2 B). No ledger change.
+ * - LK2 chips 3 (C10 chip colour): +8 B, the `chipColor` slot in
  *   `remembered-choice`'s `CHOICE_SLOTS`, which the editor chunk carries
- *   (+20,588 → +20,592 B over chips 2, clean builds). Raised the ledger
- *   by 4 B.
- * - LK3 `[[` link trigger: 88 B of its 120 B line (the second trigger
- *   string and `kind` in `slash-trigger.ts`; its menu is the link host's
- *   lazy chunk; +20,483 → +20,571 B over #256 at 077d99e, clean builds).
- *   `slash-trigger.ts` alone, minified and gzipped with Tiptap external:
- *   854 B on `main`, 946 B with LK3.
- * - LK5 single-document export drops document links: +1 B with no
- *   editor code; the editor's loader list names the Download chunk,
- *   whose content hash changed (`markdown-render.ts` reads
- *   `lib/links/scheme.ts`; +20,571 → +20,572 B over LK3, clean builds).
- *   Raised the ledger by 1 B.
+ *   (+20,639 → +20,647 B over chips 2, clean builds). Raised the ledger
+ *   by 8 B.
+ * - LK3 `[[` link trigger: 140 B against its 120 B line (the second
+ *   trigger string and `kind` in `slash-trigger.ts`, plus #268's review
+ *   fixes: the remote-step `from`, the inline-code check on the first "[",
+ *   reopening "/" from a closed "[[" query; its menu is the link host's
+ *   lazy chunk; +20,483 → +20,623 B over #256, clean builds). The 20 B
+ *   over the line is added here (byte budgets don't block features,
+ *   owner 2026-11-22). `slash-trigger.ts` alone, minified and gzipped with
+ *   Tiptap external: 854 B on `main`, 983 B with LK3. With
+ *   `SlashMenuHost`, measured in #268's review: 1,251 B on `main` (over
+ *   the 1,000 B rule already) and 1,346 B with LK3.
+ * - LK5 single-document export (document links as text, `here#` links
+ *   as `#slug`): −1 B with no editor code; the editor's loader list names
+ *   the Download chunk, whose content hash changed (`markdown-render.ts`
+ *   reads `lib/links/scheme.ts` and `slugs.ts`; +20,623 → +20,622 B over
+ *   LK3, clean builds). No ledger change.
  * - Paste rule refactor (`replaySlice`): +3 B with no editor code; the
  *   editor's loader list names the lazy rule chunk, whose content hash
  *   changed (+19,882 → +19,885 B on main at c57b825, clean A/B builds).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 5_729;
+export const EDITOR_CHUNK_LEDGER_BYTES = 5_750;
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
  * the ledger's bytes. Raising it needs an amendment to that rule.
